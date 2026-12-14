@@ -11,6 +11,8 @@ import { nextPostSequence, stampServed } from '$lib/posts/postCardSync';
 import { actReasonBody, type ModerationActReason } from '$lib/moderation/reasons';
 import {
   refreshAppVersionCheck,
+  awaitVersionFirstAttempt,
+  isVersionVerdictSettled,
   serverLiveReplaysMode,
   serverRankedFeeds,
 } from '$lib/stores/appVersionCheck.svelte';
@@ -702,6 +704,29 @@ export async function searchComments(
 }
 
 /**
+ * Whether a read of posts asks for live replays: the server switch reads `on`, AFTER the version check
+ * has settled or ITS FIRST ATTEMPT has. `serverLiveReplaysMode()` answers `off` until `/api/version`
+ * has answered, so a COLD page load (the first read leaves before the answer) asked without
+ * `withReplays` and omitted a person's replay posts until an in-app navigation re-read them. The
+ * wait is on the FACT, never on a clock, and never on the whole retry ladder (~26 s with the server
+ * unanswered, a captive portal for one): a first attempt that failed leaves the switch `off`, and
+ * the read goes WITHOUT replays; the next read, once the verdict has settled, asks again.
+ */
+async function liveReplaysWanted(): Promise<boolean> {
+  if (!isVersionVerdictSettled()) {
+    Log.d(
+      'POSTS',
+      'the live-replays switch is not known yet - the version check first attempt is awaited'
+    );
+    await awaitVersionFirstAttempt();
+    if (!isVersionVerdictSettled() && serverLiveReplaysMode() !== 'on') {
+      Log.d('POSTS', 'the version check is still retrying - this read goes without replays');
+    }
+  }
+  return serverLiveReplaysMode() === 'on';
+}
+
+/**
  * One page of a publisher's posts, for its profile (`GET /api/posts/published-by`, `publishedBy.ts`):
  * the rows are stamped like every read of posts, and `nextCursor` is null on the last page.
  */
@@ -710,12 +735,13 @@ export async function listPublishedBy(
   cursor: string | null,
   limit?: number
 ): Promise<{ posts: PostEntity[]; nextCursor: string | null }> {
-  const issuedAt = nextPostSequence();
+  // The switch is awaited BEFORE the point is issued: the stamp must be the read's, not the wait's.
   const q = publishedByQuery(publisher, {
     cursor,
     limit,
-    withReplays: serverLiveReplaysMode() === 'on',
+    withReplays: await liveReplaysWanted(),
   });
+  const issuedAt = nextPostSequence();
   const page = await request<{ posts: PostEntity[]; nextCursor: string | null }>(
     `/api/posts/published-by?${q}`
   );
@@ -736,7 +762,7 @@ async function readPosts<T extends PostEntity | PostEntity[]>(path: string): Pro
 
 export async function getPost(postId: string): Promise<PostEntity> {
   // A replay opened by its link (a notification, a share) is served only to a client that says it can draw one.
-  const q = serverLiveReplaysMode() === 'on' ? '?withReplays=true' : '';
+  const q = (await liveReplaysWanted()) ? '?withReplays=true' : '';
   return readPosts<PostEntity>(`/api/posts/${postId}${q}`);
 }
 
@@ -840,7 +866,7 @@ export async function listPosts(
   const reader = signedInUserId();
   const opts: ListPostsOptions =
     typeof limitOrOptions === 'number' ? { limit: limitOrOptions } : limitOrOptions;
-  const withReplays = opts.withReplays ?? serverLiveReplaysMode() === 'on';
+  const withReplays = opts.withReplays ?? (await liveReplaysWanted());
   const rankedFeeds = opts.rankedFeeds ?? (await rankedFeedsKnown(opts));
   if (!rankedFeeds && (opts.feed === 'foryou' || opts.ranked)) {
     Log.d('POSTS', `this estate serves no ranked list - ${opts.feed} asked in its older shape`);

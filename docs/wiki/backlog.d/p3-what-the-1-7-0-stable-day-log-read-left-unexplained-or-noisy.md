@@ -1,6 +1,6 @@
 ## P3 - what the production log read of the `1.7.0` stable day left unexplained: one line remains (2026-11-18)
 
-target: 1.10.2
+target: 1.10.3
 
 _2026-12-10: retargeted from `1.10.1`: that version holds the work in flight and the P1 entries only (owner, 2026-12-10)._
 

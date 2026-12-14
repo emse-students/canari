@@ -1,6 +1,6 @@
 ## P3 - `dm_group_members.role` promises group admins that do not exist (a held migration)
 
-target: 1.10.2
+target: 1.10.3
 
 _2026-12-10: retargeted from `1.10.1`: that version holds the work in flight and the P1 entries only (owner, 2026-12-10)._
 
@@ -13,20 +13,20 @@ encrypted group ALL MEMBERS ARE EQUAL - *"A quoi sert un role d'admin dans les g
 communautes oui, les groupes, tout le monde est a egalite non ?"*. Removing a member stays open to
 every member.
 
-**Today.** `role: 'admin' | 'member'` (`apps/chat-delivery-service/src/entities/group-member.entity.ts`)
-is written `member` by `utils/group-membership.ts` and read nowhere: `assertCallerMayMutateMembership`
-(`controllers/members.controller.ts`) lets every admitted member add and remove. Its entity comment
-promised the reverse until the comment-only fix of the moderation-grid pull request.
+**Done (2026-12-13).** `utils/group-membership.ts` no longer writes `role`
+and the entity maps it INERT (`select`, `insert` and `update` all false, the database default fills it):
+fully unmapped, `tools/migration-baseline/baseline.test.mjs` diverges from the frozen baseline, which
+still holds the column. `assertCallerMayMutateMembership` never read it. The code is in `prod` only
+after the next release, so the column is still there. The DROP migration drops the entity property
+and regenerates the baseline in the same pull request.
 
-**The change.** Remove the field from the entity and its one writer, then drop the column (and its
-enum type) in a chat-delivery migration. **A DROP is held** by `infrastructure/lib/migration-hold.sh`,
-so it ships only with its approval line ([cicd](../cicd.md#a-migration-the-owner-must-approve-is-held-2026-11-01)):
-merged after an adversarial review and a pass on dev, approved by the owner or by the lead under the
-2026-11-03 delegation. Order: the code stops writing and reading the column in one release, the held
-migration drops it in the next, so no running build names a missing column. Before writing it,
-enumerate every reader of the table OUTSIDE the entity (raw SQL in chat-delivery, any other service or
-script reading `dm_group_members`): the column must be read nowhere, not only in TypeORM.
+**Left: the held DROP, ONE RELEASE AFTER the one that unmapped the column** (a migration applies
+BEFORE the rolling replacement, and a still-running old image names `role` in its INSERTs). Next
+chat-delivery migration: `ALTER TABLE dm_group_members DROP COLUMN IF EXISTS role;` then
+`DROP TYPE IF EXISTS dm_group_members_role_enum;`, with `-- canari:hold-for-owner`, `SET lock_timeout`,
+and its approval line merged by the owner or by the lead (2026-11-03 delegation,
+[cicd](../cicd.md#a-migration-the-owner-must-approve-is-held-2026-11-01)). Before writing it,
+enumerate every reader of the table outside the entity (raw SQL, other services, scripts).
 
-**Proof.** `members.controller.grid.spec.ts` (every member adds and removes, the platform admin is
-refused - the `[MLS]` rows of the [grid spec](../moderation-authority.md#how-the-grid-is-asserted)),
-the migration's pass on dev, and `migrations.lock-timeout.spec.ts`.
+**Proof.** The migration's pass on dev, `migrations.lock-timeout.spec.ts`, and the grid spec todo
+(`members.controller.grid.spec.ts`) turned into nothing once the column is gone.

@@ -21,6 +21,7 @@ export const NOTIFICATION_CATEGORIES = [
   'birthdays',
   'suggestions',
   'moderation',
+  'booking_managers',
 ] as const;
 
 export type NotificationCategory = (typeof NOTIFICATION_CATEGORIES)[number];
@@ -32,7 +33,17 @@ export type NotificationCategory = (typeof NOTIFICATION_CATEGORIES)[number];
  * the suggested posts of Pour toi, the trend rows of the bell) - and its push, OFF until turned on.
  * Each is switched off in one gesture (principle 3); the push never outlives the app switch.
  */
-export const OPT_IN_CATEGORIES: readonly NotificationCategory[] = ['suggestions'];
+export const OPT_IN_CATEGORIES: readonly NotificationCategory[] = [
+  'suggestions',
+  'booking_managers',
+];
+
+/**
+ * The opt-in categories with ONE switch, the push's: there is nothing in the app to switch off
+ * separately, so the settings screen draws the push switch alone (`booking_managers`, decision
+ * 2026-12-13: a manager is told of a booking made on a space they manage, once they turned it on).
+ */
+export const PUSH_ONLY_CATEGORIES: readonly NotificationCategory[] = ['booking_managers'];
 
 /** True when `value` is one of the closed set. */
 export function isNotificationCategory(value: unknown): value is NotificationCategory {

@@ -1,6 +1,6 @@
 ## P3 - the iOS callers of a PushSecret route are not shown to stop, or drop the secret, on the typed 403 `push_secret_rejected`
 
-target: 1.10.2
+target: 1.10.3
 
 _2026-12-10: retargeted from `1.10.1`: that version holds the work in flight and the P1 entries only (owner, 2026-12-10)._
 

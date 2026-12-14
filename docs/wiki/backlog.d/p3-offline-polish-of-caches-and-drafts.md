@@ -1,6 +1,6 @@
 ## P3 - offline polish: composer images, comment media, the forms builder's reconnect trigger, the reels and the leaderboard caches (2026-11-30)
 
-target: 1.10.2
+target: 1.10.3
 
 _2026-12-10: retargeted from `1.10.1`: that version holds the work in flight and the P1 entries only (owner, 2026-12-10)._
 

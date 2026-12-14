@@ -92,7 +92,7 @@ the counts.
 - **Sealed names (#3785):** an invitation link carries the name in its `#fragment` (never sent to a
   server; link unfurlers show a generic card); the minimum client version for step 2 is the version
   carrying step 1 plus the creation dating
-  ([entry](../backlog.d/p1-encrypt-the-names-of-groups-communities-and-salons.md)).
+  ([entry](../protocols/sealed-names.md)).
 - **(lead, reversible, #3784)** A mention in the sender's own bubble takes the own-bubble variant
   (`currentColor`, no tint); incoming bubbles keep the accent.
 - **Noise filed** (P3, `1.7.1`, none of them a regression shown since `1.6.12`):
@@ -131,7 +131,7 @@ the counts.
   - the members' first names in that notification are a `1.7.1` entry, native on Android and iOS
     (entry);
   - an older build shows "Groupe" for an unnamed group until step 3 of
-    [sealed names](../backlog.d/p1-encrypt-the-names-of-groups-communities-and-salons.md) raises the minimum
+    [sealed names](../protocols/sealed-names.md) raises the minimum
     version - accepted;
   - **a named group can NEVER be un-named** - a decision, not an open question;
   - group creation stays create-then-invite, and a partial invite names who is missing (the

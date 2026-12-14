@@ -657,7 +657,7 @@ Two findings the sweep produced that the eye could not:
 
 | left alone | why |
 | --- | --- |
-| `legal/cgu`, `legal/privacy`, `legal/child-safety` | public legal documents, not app pages |
+| `legal/cgu`, `legal/privacy`, `legal/child-safety` | public legal documents drawn by `LegalDocument` through `PageHeader` (the app's one heading and back arrow); outside French a note says the French text alone governs (`legal_french_only_note`; MiConnect's page is localized and opts out) |
 | `c/join/[token]`, `g/join/[token]` | invite landing cards, outside the shell |
 | `forms/[id]` | the public form view, whose coloured hero IS its heading |
 | `profile`, `profile/[id]` | on the shared COLUMN, but with no `PageHeader`: a profile's title is the person, drawn inside the identity card, and a name above it would say it twice |

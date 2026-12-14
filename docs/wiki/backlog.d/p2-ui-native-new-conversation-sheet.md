@@ -1,6 +1,6 @@
 ## P2 - Native "Nouvelle discussion" opens in a real sheet, with a handle and swipe-down to close
 
-target: 1.10.2
+target: 1.10.3
 
 Part of the 1.10.0 UI-homogeneity programme ([decision](../decisions/owner-decisions-of-2026-12-08-ui-homogeneity.md)). On the native apps "Nouvelle
 discussion" opens as a full page that cannot be dismissed like the other sheets. It must open in the

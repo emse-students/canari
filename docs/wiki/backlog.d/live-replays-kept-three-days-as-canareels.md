@@ -1,6 +1,6 @@
 ## Live replays - a finished live is kept three days and shown as a CanaReel (owner, 2026-11-07; designed and decided 2026-11-09; built, on since 2026-11-19, the readings owed)
 
-target: 1.10.2
+target: 1.10.3
 
 _2026-12-11, dev, reading 9 taken ([readings](../device-readings-1-10-1-web.md)): **PASS.** A 81 s live from a web seat on dev (`live_replays_mode` on) ended with "Sa rediffusion sera visible 3 jours"; its `kind = 'replay'` post has `expiresAt` = the live's `endedAt` + 3 days to the millisecond (end 2026-12-11 14:14:40.036, expiry 2026-12-14 14:14:40.036), and the replay opens in the CanaReels viewer. The expiry is read as scheduled, not waited for. What stays for production, read-only: the first-week bytes per hour of live against the 20 GB cap; the restic listing (reading 7) is the owner's hand, considered passed.
 

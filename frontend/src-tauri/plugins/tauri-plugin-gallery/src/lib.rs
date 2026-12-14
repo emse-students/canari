@@ -16,7 +16,9 @@
 //! It serves the SAVE dialog too, on Android: `write_staged_document` copies a staged file into the
 //! document `ACTION_CREATE_DOCUMENT` created, through the provider's own stream, because the
 //! `plugin-fs` write detaches the descriptor and the provider records a size of 0
-//! (`utils/fileDownload.ts`).
+//! (`utils/fileDownload.ts`). `save_staged_download` writes into the shared Downloads collection
+//! instead, with no dialog at all (`MediaStore.Downloads`, Android 10+): the dialog is another
+//! activity, which ends the process of an app holding a one-time microphone or camera grant.
 //!
 //! And the conversations the share sheet SUGGESTS (sharing lot S5), on both phones:
 //! `publish_share_targets` replaces them (Android sharing shortcuts, iOS `INSendMessageIntent`
@@ -69,6 +71,7 @@ pub fn init<R: Runtime>() -> TauriPlugin<R> {
             commands::share_staged,
             commands::discard_shared_out,
             commands::write_staged_document,
+            commands::save_staged_download,
             commands::publish_share_targets,
             commands::clear_share_targets,
             commands::clear_conversation_shortcuts

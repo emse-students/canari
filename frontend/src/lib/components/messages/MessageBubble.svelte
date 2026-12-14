@@ -14,7 +14,7 @@
     mediaFailureCause,
     type MediaFailureCause,
   } from '$lib/utils/mediaErrors';
-  import { parseEnvelope } from '$lib/envelope';
+  import { callRecordDisplayText, parseEnvelope } from '$lib/envelope';
   import { noticeDisplayText, noticeUserIds } from '$lib/utils/chat/noticeText';
   import Modal from '../shared/Modal.svelte';
   import MessageEmojiPicker from './MessageEmojiPicker.svelte';
@@ -423,14 +423,36 @@
       ? (notice.targets ?? []).filter((t) => offerHistoryTo(t))
       : []
   );
+  /**
+   * A call row with a typed outcome is worded from it, in the active locale (`callRecordDisplayText`);
+   * a missed one names its starter, fetched by the same resolver as a notice's names.
+   */
+  let callStarterId = $derived(
+    envelope.kind === 'system' && envelope.callEvent?.outcome ? envelope.callEvent.starterId : null
+  );
+  $effect(() => {
+    const id = callStarterId;
+    if (!id || peekUserDisplayName(id) !== null) return;
+    void resolveUserDisplayName(id).then((name) => {
+      if (name && noticeNames[id] !== name) noticeNames = { ...noticeNames, [id]: name };
+    });
+  });
   let textContent = $derived(
     notice && envelope.kind === 'system'
       ? noticeDisplayText(notice, envelope.text, (id) => noticeNames[id] ?? peekUserDisplayName(id))
-      : envelope.kind === 'text' || envelope.kind === 'system'
-        ? envelope.text
-        : envelope.kind === 'media'
-          ? (envelope.caption ?? '')
-          : ''
+      : envelope.kind === 'system' && envelope.callEvent
+        ? callRecordDisplayText(
+            envelope.callEvent,
+            envelope.text,
+            currentUserId,
+            noticeNames[envelope.callEvent.starterId] ??
+              peekUserDisplayName(envelope.callEvent.starterId)
+          )
+        : envelope.kind === 'text' || envelope.kind === 'system'
+          ? envelope.text
+          : envelope.kind === 'media'
+            ? (envelope.caption ?? '')
+            : ''
   );
   let effectiveReplyTo = $derived(
     replyTo ??

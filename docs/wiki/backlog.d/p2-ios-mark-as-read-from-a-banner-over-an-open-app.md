@@ -1,6 +1,6 @@
 ## P2 - iOS: "mark as read" from a banner over an open app is refused, and its watermark erased
 
-target: 1.10.2
+target: 1.10.3
 
 _2026-12-10: retargeted from `1.10.1`: that version holds the work in flight and the P1 entries only (owner, 2026-12-10)._
 

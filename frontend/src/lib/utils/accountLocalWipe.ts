@@ -13,6 +13,7 @@ import { forgetPlaceSeen } from '$lib/navigation/placeSeen.svelte';
 import { clearConversationAnchors } from '$lib/utils/chat/scrollAnchors';
 import { isTauriRuntime } from '$lib/utils/openExternal';
 import { purgeMediaCachesOfAccount } from '$lib/utils/accountMediaCachePurge';
+import { caseCollisionEvidence, reportCaseCollisionOnce } from '$lib/utils/caseCollisionReport';
 import { otherAccountOnInstall } from '$lib/utils/installAccounts';
 import {
   ACCOUNT_KEY,
@@ -278,10 +279,15 @@ export async function wipeDeletedAccountLocalData(
   if (!options.stopIf && !options.accountStillExists) noteDeletedAccountWipeStarted(userId);
   const twins = caseCollidingAccountIdsIn(localStorage, userId);
   if (twins.length > 0) {
-    // Kept as owed on purpose: reported at ERROR once per start (the resume and the live wipe may
-    // both ask), with the twins named, until a human looks.
+    // Kept as owed on purpose, and NOTHING is wiped by itself: reported at ERROR once per start (the
+    // resume and the live wipe may both ask), with the twins named, and told to the server once per
+    // marker (`caseCollisionReport.ts`) - the human who decides reads it there, not in a console.
     if (!reportedCaseCollisions.has(userId)) {
       reportedCaseCollisions.add(userId);
+      void reportCaseCollisionOnce(
+        userId,
+        caseCollisionEvidence(userId, twins, pendingDeletedAccountWipes(), reason, isTauriRuntime())
+      );
       console.error(
         `${tag} refusing to wipe, and the wipe stays OWED: ${twins.length} other account(s) on this device (${twins.map((t) => t.slice(0, 8)).join(', ')}) differ from it only by letter case, and three keys and the native database file would be shared - a human must decide`
       );

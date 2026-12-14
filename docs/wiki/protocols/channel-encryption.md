@@ -2467,6 +2467,8 @@ with nothing to send stays silent rather than claiming "I hold nothing" (section
 
 Pinned by `frameHandler.test.ts`, "the salon scope of an answer".
 
+**The "join as administrator" row of a private salon the administrator is not in appears at the NEXT FULL LOAD, not live (owner, 2026-12-13, by decision).** Creation and deletion of such a salon reach only its roster, and widening the audience is what leaked private-salon traffic; the live row would need a new contentless server signal for a cosmetic gain, so the stale or missing row heals at reload and nothing is built for it.
+
 **The native mirror cannot make that check** - it knows neither which salons are private nor which
 key group a frame came on. So a bundle's seeds are marked `relayed` by `proto_fields::graine_seeds`,
 and `store_graine_seeds_json` mirrors a relayed seed only for a salon the mirror already holds a

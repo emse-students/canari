@@ -1193,7 +1193,7 @@ Notification Center over an open app was lost. The fix:
   10 s heartbeat refreshes (`FOREGROUND_GRACE_MS`, 30 s). A leave releases it at once
   (`pause_mls_foreground`); a leave that never ran it - its hold rejected across the MLS port, or the page was frozen
   first - leaves it to lapse 30 s after the last heartbeat, and a reply in that span is routed to the
-  page ([the port hold](../backlog.d/hand-off-hold-failure-stops-the-ratchet.md)). **A reply that
+  page ([the port hold](mls-shared-worker.md)). **A reply that
   arrives DURING the leave, after the hand-off and before the release**, sees the guard held and goes
   to the page, whose MLS operations are parked by then: its send waits for the return, the page
   answers `pending`, and the line leaves with the next native drain once the release has run.
@@ -2637,6 +2637,47 @@ Diagnose from `docker logs canari-local-nginx-1` (the plugin's user agent is
 `tauri-plugin-http`, the WebView's is the iPhone's) and `idevicesyslog`.
 
 ## Android specifics
+
+### A one-time microphone or camera grant ends the process at the save dialog (2026-12-13)
+
+A microphone or camera permission granted "only this time" is revoked by the system when the app
+leaves the foreground, and Android ends the process with it (`am_kill ... one-time permission
+revoked`). The save dialog (`ACTION_CREATE_DOCUMENT`, through `plugin-dialog`) is another activity, so
+opening it counts as leaving: the grid viewer's Download died a minute after the dialog opened (Mi 9T,
+2026-11-30).
+
+**Decision (owner, 2026-12-13): no dialog on Android, the file goes to Downloads through MediaStore.**
+The first build (detect the one-time grant and explain it) was withdrawn the same day: the flag word
+is read with `PackageManager.getPermissionFlags`, a hidden system API that needs
+`GRANT_RUNTIME_PERMISSIONS` / `REVOKE_RUNTIME_PERMISSIONS` / `GET_RUNTIME_PERMISSIONS`, so an ordinary
+app could never read `FLAG_PERMISSION_ONE_TIME` and the guard would always have answered "unreadable".
+Nothing of that detection remains.
+
+**The only call site** is `writeThroughSaveDialog` in `utils/fileDownload.ts`, which every UI download
+(`downloadDecryptedFile`, `saveObjectUrlAs`, `saveBlobAs`) goes through. On Android it first calls
+`saveIntoDownloads`:
+
+1. The bytes are staged (`stageBlob`, like a reel) and the gallery plugin's `save_staged_download`
+   command (Rust, then `GalleryPlugin.saveDownload`) inserts a row in `MediaStore.Downloads`
+   (`RELATIVE_PATH = Download`, `IS_PENDING = 1`), copies the staged file into it, then flips
+   `IS_PENDING = 0`. No permission and no picker: nothing leaves the app, so the one-time grant is
+   never revoked.
+2. The file keeps the media's own name (`DownloadFile.safeName`: last path segment, reserved and control
+   characters replaced, capped at 120 characters keeping the extension) and the type is decided by the
+   extension first, the caller's hint second (`DownloadFile.mimeFor`); both are pure and pinned by
+   `DownloadFileTest`. A name already taken is suffixed by MediaStore itself (`name (1).ext`); the
+   page shows the name MediaStore kept (`common_download_saved_to_downloads`).
+3. A failure deletes the half-written row and rejects (typed `GalleryError`, logged at entry, decision
+   and error); the page discards the staged copy and surfaces the failure.
+4. `minSdk` is 28 and `MediaStore.Downloads` starts at API 29: on Android 9 the command answers
+   `{status: "unsupported"}` (a native fact, not a learned failure) and the page keeps the system save
+   dialog. **There, and only there, a one-time grant can still end the process at the dialog**; this is
+   accepted.
+
+Desktop, iOS and the web are unchanged (the dialog or the browser download). The attach pickers
+(`nativeAttachPicker.ts`, `plugin-dialog`'s `open`) leave the app the same way and are not touched
+here. Read on the Mi 9T on 2026-12-13 (`1.10.2-alpha.3`): PASS
+([reading](../device-verification.md#the-readings-of-2026-12-13-1102-alpha3-a-download-lands-in-downloads-with-no-save-dialog)).
 
 ### The process exists before the first unlock, and nothing in it may assume otherwise (WP-DIRECTBOOT-1)
 
@@ -4333,6 +4374,8 @@ Both Android and the iOS NSE run the same ladder when an encrypted MLS message p
 
    The iOS NSE cannot enqueue work from the extension, so it shows the fallback directly.
 
+   **A first-seen group while the app is suspended gets the generic line, and that is the decided text** (2026-12-13, [NOTIF-2](../cross-client-campaign.md)): a group's name is sealed in its MLS state, which the NSE does not hold for a group it has never joined, so no name can be known at that point; opening the app joins the group and the real line replaces the generic one.
+
 **Every answer of this ladder may carry `ownDeviceAdded`** - the keys of the "a new device was added to your account" alerts the commits it merged in memory produced. Both platforms claim them in a shared marker ledger and raise one local notification for the keys they claimed (`announceOwnDevicesAdded` in Kotlin and in the NSE); see [mls-protocol](../protocols/mls-protocol.md#new-device-notices-decided-by-the-user-2026-10-22-refined-the-same-day).
 
 This order matters because a silent commit push advances the epoch but cannot persist state while the app is closed; the next message push therefore looks like an epoch gap on a group that is already joined. Running catch-up first for local groups avoids the old ~9.6 s retry loop.
@@ -5158,6 +5201,10 @@ included. Whether the rows already stuck are worth recovering is the user's deci
 **The cache also carries OUTGOING messages, not only received ones.** A notification quick reply is built and delivered entirely natively (`writeSentMessageToCache` on Android, `CanariWriteSentMessageToCache` on iOS), so it never becomes a TypeScript outbox entry - and `reconcileOutboxSent` only *deletes* entries. Without an entry here, a reply the peers received would leave no trace whatsoever on the device that sent it, which from the app is indistinguishable from a reply that was never sent. The entry carries OUR user id as `senderId`, which is all the injection path needs: `mapStoredMessagesToChatMessages` derives `isOwn` from it, so the row renders as our own message and raises no phantom unread. It is written only once the drain reports the reply delivered - an undelivered reply must not appear as sent.
 
 An undelivered quick reply is kept in `outbox_pending.ndjson` only, and `store_outbox_mirror` **rewrites** that file from the TypeScript queue - which has never heard of an entry the native side appended. That used to erase it on the next foreground outbox mutation. `adoptOrphanedMirrorEntries` closes it: see [Outbox mirror](#outbox-mirror) below. The notification is still left up as the immediate retry affordance, since adoption only happens at the next login.
+
+### A quick reply the server refuses for good is told not sent (2026-12-14)
+
+The native drain classifies each `POST /api/mls/push/send` answer where its status is known (`CanariClassifyQueuedSendStatus`, iOS) with the SAME table as Android (`QueuedSendAnswer`, `OutboxRetry.isFinalRefusal`): 200 and 201 accepted; no answer, 408, 425, 429 and every 5xx transient; 401 and a 403 typed `push_secret_rejected` the credential (the drain stops, entries stay sendable, the app must register again); a 403 typed `sender_not_active` with status `pending` transient (a re-add is in flight); any other 4xx, a plain 403 included, a permanent refusal of THIS frame. A refused entry is marked `unsendable` with `unsendableCause` `refused` and parked: later drains skip it, it does not count as owed (no endless outbox retry), and the page adopts it as a failed row with its Retry when the app opens (`outboxMirror.ts`, `NativeRefusal`) - the one owner of the failed row. A quick reply whose own entry was refused posts the not-sent notice at once and no pending-sync notice. A drain with no reply of its own (BGTask, push, read watermark, welcome) that refuses an entry while the app is not in the foreground raises the pending-sync notice once, as Android's `OutboxRetry.tells` does for any entry refused for good; the quick reply's own entry is excluded from that nudge (`ownReplyId`) because it says its own outcome. **No second not-sent notice is possible:** the notice has the fixed id 9997 (a repeat replaces, never stacks), and a reply sent by the native route has NO quick-reply hold (holds exist only for a reply handed to the page, `CanariHandQuickReplyToPage`), so the page adopting the parked line through the outbox mirror cannot release a `Failed` outcome against it; pinned by source. The 403 body is read by its typed fields only, never its prose. Pinned by source in `iosQueuedSendRefusal.test.ts` (a mutation of the table or of the notice branch fails it).
 
 ### Background execution
 

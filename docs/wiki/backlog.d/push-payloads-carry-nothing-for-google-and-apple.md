@@ -1,6 +1,6 @@
 ## P1 - push payloads carry nothing for Google and Apple (owner, recorded 2026-11-01; decided and built 2026-11-02, switch OFF; raised from P2 on 2026-11-10 by principle 1 of the charter)
 
-target: 1.10.2
+target: 1.10.3
 
 _2026-12-09: moved to 1.10.1 (was 1.9.1; 1.10.0 holds in-flight work only)._
 
@@ -149,7 +149,7 @@ Owner, 2026-11-02: build it, behind a SERVER-SIDE switch that is OFF by default,
 cannot read your messages and that data is kept to a minimum; a push that hands Google and Apple the
 sender, the group name and the plaintext opening of comments and posts is the largest leak left
 against it. This chantier now ranks with the other principle-1 debts, and with
-[encrypting the names](p1-encrypt-the-names-of-groups-communities-and-salons.md), which it closes
+[encrypting the names](../protocols/sealed-names.md), which it closes
 for the push path. The steps and gates below are unchanged; what changes is their place in the queue.
 
 ### The whole design (2026-11-04) - what step 1 leaves, on its own page

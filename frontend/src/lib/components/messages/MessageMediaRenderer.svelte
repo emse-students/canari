@@ -40,7 +40,7 @@
     stackFanColumns,
     stackCardHeight,
     stackFanTransform,
-    STACK_FAN_MAX_ANGLE,
+    stackFanMaxAngle,
     STACK_FAN_SPREAD,
     STACK_CARD_WIDTH,
     stackInFlight,
@@ -49,6 +49,7 @@
   } from '$lib/utils/chat/mediaBatchGrouping';
   import { nearViewport } from '$lib/actions/nearViewport';
   import ChatReelTile from './ChatReelTile.svelte';
+  import StackBackCard from './StackBackCard.svelte';
   import UploadAction from './UploadAction.svelte';
   import { uploadCaption } from '$lib/utils/chat/uploadLabel';
   import type { UploadView } from '$lib/utils/chat/uploadProgress.svelte';
@@ -618,8 +619,8 @@
         </MediaFrame>
       {/snippet}
       {#if mediaStack && fanned}
-        <!-- A FAN OF PHOTOS (owner, 2026-12-10): the cards fill [-14, +14] degrees uniformly about
-             their bottom centre, the front photo at +14 and the others behind it in order. The
+        <!-- A FAN OF PHOTOS (owner, 2026-12-10): the cards fill [-M, +M] degrees uniformly about
+             their bottom centre (M grows with the count, 6 for a pair), the front photo at +M and the others behind it in order. The
              wrapper's padding (stackFanPadding) is the room the turned corners need AT REST, inside
              the layout box: nothing is clipped (no overflow-hidden here or above) and the bubble
              does not move when the fan appears. Hover, or a finger down, multiplies every angle by
@@ -647,17 +648,24 @@
                 aria-hidden="true"
                 data-media-stack-sheet={sheet.depth}
                 data-angle={sheet.angle}
-                class="media-fan-card border-cn-border pointer-events-none absolute inset-0 rounded-3xl border {sheet.depth ===
+                class="media-fan-card border-cn-border pointer-events-none absolute inset-0 overflow-hidden rounded-3xl border {sheet.depth ===
                 1
                   ? 'bg-cn-surface-alt'
                   : 'bg-control-fill'}"
                 style="transform: {sheet.transform}"
-              ></div>
+              >
+                {#if mediaStack.members[sheet.depth]}
+                  <StackBackCard
+                    media={mediaStack.members[sheet.depth].media}
+                    enabled={!!blobUrl}
+                  />
+                {/if}
+              </div>
             {/each}
             <div
               data-media-fan-front
               class="media-fan-card relative"
-              style="transform: {stackFanTransform(STACK_FAN_MAX_ANGLE)}"
+              style="transform: {stackFanTransform(stackFanMaxAngle(mediaStack.members.length))}"
             >
               {@render pictureFrame()}
               <span

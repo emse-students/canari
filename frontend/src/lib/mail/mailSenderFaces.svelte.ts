@@ -1,9 +1,11 @@
 import { SvelteMap } from 'svelte/reactivity';
 import { onBlocksChanged } from '$lib/users/blocks';
+import { connectivity } from '$lib/stores/connectivity.svelte';
 import { apiFetch } from '$lib/utils/apiFetch';
 import { coreUrl } from '$lib/utils/apiUrl';
 import { Log } from '$lib/utils/Log';
 import { registerPerReaderCache } from '$lib/utils/sharedCache';
+import { isTransportFailure } from '$lib/utils/transportFailure';
 import { mailClassOf, normalizeMailAddress } from './eligibility';
 
 /**
@@ -85,6 +87,10 @@ let readerRefused: 'no-class' | 'daily-cap' | null = null;
  * one on screen asks again at once, for the reader and the blocks that hold now.
  */
 let generation = $state(0);
+/** Bumped by a reconnect that finds senders deferred offline; the drawing effects read it. */
+let retryEpoch = $state(0);
+/** Whether a lookup was deferred offline since the last reconnect. */
+let deferredOffline = false;
 
 registerPerReaderCache(() => {
   readerRefused = null;
@@ -93,6 +99,19 @@ registerPerReaderCache(() => {
 onBlocksChanged(() => {
   Log.d('MAIL-FACE', 'blocks changed here - every sender is asked again');
   forgetMailSenderFaces();
+});
+
+/** The epoch a sender deferred offline waits on, read by the drawing effect itself. */
+export function senderRetryEpoch(): number {
+  return retryEpoch;
+}
+
+/** Connectivity PROVEN again offers the senders deferred offline to their next ask (reactive). */
+connectivity.onReconnect(() => {
+  if (!deferredOffline) return;
+  deferredOffline = false;
+  Log.d('MAIL-FACE', 'reconnected: the senders deferred offline are offered again');
+  retryEpoch++;
 });
 
 /**
@@ -142,6 +161,13 @@ export async function askCanariSenders(addresses: readonly string[]): Promise<vo
     .map(normalizeMailAddress)
     .filter((a, i, all) => all.indexOf(a) === i && !answers.has(a) && !asking.has(a));
   if (fresh.length === 0) return;
+  if (connectivity.isOffline) {
+    // Known offline (the store's verdict, never `navigator.onLine` alone): the lookup is DEFERRED,
+    // not failed. Nothing is held, so the next draw while reachable asks.
+    deferredOffline = true;
+    Log.d('MAIL-FACE', `${fresh.length} sender(s) not looked up - offline, asked at the next draw`);
+    return;
+  }
   const chunks: string[][] = [];
   for (let i = 0; i < fresh.length; i += MAX_ASKED_PER_REQUEST) {
     chunks.push(fresh.slice(i, i + MAX_ASKED_PER_REQUEST));
@@ -198,7 +224,13 @@ async function askOnce(chunk: string[]): Promise<void> {
       `${chunk.length} sender(s) looked up, ${matched} member(s), ${chunk.length - matched} not`
     );
   } catch (err) {
-    Log.w('MAIL-FACE', `ERROR: ${chunk.length} sender(s) not looked up (${String(err)})`);
+    if (isTransportFailure(err)) {
+      // The link dropped under the ask: the connectivity store owns that verdict, so this is no
+      // failure of the lookup - the addresses stay unknown and are asked at the next draw.
+      Log.d('MAIL-FACE', `${chunk.length} sender(s) not looked up - no transport, asked again`);
+    } else {
+      Log.w('MAIL-FACE', `ERROR: ${chunk.length} sender(s) not looked up (${String(err)})`);
+    }
   } finally {
     // A forget already emptied `asking`; the faces have asked again under the new generation.
     if (sentIn === generation) for (const a of chunk) asking.delete(a);

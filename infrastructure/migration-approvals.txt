@@ -139,3 +139,10 @@ apps/social-service/src/migrations/199_queued_write_ids.sql da23640389c3f3f51751
 # 0 legacy) and dev (135, 0 legacy), the dump the deploy takes right before it, and a pass on dev
 # through the next pre-release (dev must then read would_null=0) before any stable ships it.
 apps/chat-delivery-service/src/migrations/064_null_the_group_names_at_rest.sql 17e08f4195c172f02f1327a9e50ff19d924c521adb60ec18edb5ea3335165fb4
+
+# 213: drops submissions.email, empty on all 1566 production rows and no longer mapped, written or read
+# since 2026-12-08 (#4611, in prod-released since 1.10.1). DROP COLUMN IF EXISTS, no CASCADE, catalogue
+# change only (ACCESS EXCLUSIVE on submissions until COMMIT, no scan). Approved by the lead under the
+# 2026-11-03 delegation, after an adversarial Opus review, 2026-12-14. It runs on dev through the next
+# pre-release, with its backup, before any stable ships it. Any edit holds it again.
+apps/social-service/src/migrations/213_drop_submissions_email.sql c4181eef69c85a089afd9f3a3040d8cc7adf82ed4f0b94956f2b2c8059209510

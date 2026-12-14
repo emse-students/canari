@@ -1,6 +1,6 @@
 ## P2 - the iOS share sheet still offers the previous account's sender as a person after a sign-out (2026-11-24)
 
-target: 1.10.2
+target: 1.10.3
 
 **How to verify the fix:** Signed in as gamma, delta (and beta) DM gamma while the app is killed ("donation ledger: owner recorded"); sign gamma out; Photos > Share at once and 2 min later; sign in as alpha and have delta DM alpha once. PASS = syslog (CanariNSE) "the donations of an account no longer signed in are erased" and within a minute no person suggestion from gamma's senders. If the line is present and senders stay, the cause is the system cache: keep the entry open with that evidence. Re-admit the device afterwards.
 

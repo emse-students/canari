@@ -1,9 +1,13 @@
 version: 1.10.2
 Nouveau :
-- Le paiement Lydia s'ouvre sans quitter l'application
-- Mettre en forme ses mails et choisir la police
+- Payer avec Lydia sans quitter l'application
+- Mails mis en forme, police au choix
+- Un son par type de notification
+- Un lien montre son adresse et la page qu'il ouvre
+- Les gérants peuvent être prévenus des réservations
 Corrigé :
-- Une notification rejouée après une coupure réseau ne sonne plus deux fois
-- Un appel n'apparaît plus en cours quand l'appelant est hors ligne
+- Les longues vidéos sont compressées avant publication
+- Un envoi de plusieurs photos les montre toutes
+- Une réponse rapide refusée est dite non envoyée
+- Un appel n'apparaît plus en cours à tort
 - Un rechargement de solde parvient toujours au Cercle
-- Les en-têtes ne passent plus sous la barre d'état sur Android

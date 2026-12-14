@@ -3,6 +3,7 @@
   import { notificationPreferences } from '$lib/stores/notificationPreferences.svelte';
   import {
     NOTIFICATION_CATEGORIES,
+    PUSH_ONLY_CATEGORIES,
     type NotificationCategory,
   } from '$lib/notifications/categories';
   import { m } from '$lib/paraglide/messages';
@@ -39,6 +40,11 @@
     moderation: {
       label: m.settings_notif_moderation_label,
       desc: m.settings_notif_moderation_desc,
+    },
+    // Drawn as its push switch alone (`PUSH_ONLY_CATEGORIES`); kept here so the record stays total.
+    booking_managers: {
+      label: m.settings_notif_booking_managers_label,
+      desc: m.settings_notif_booking_managers_desc,
     },
   };
 
@@ -86,6 +92,10 @@
       label: m.settings_notif_suggestions_push_label,
       desc: m.settings_notif_suggestions_push_desc,
     },
+    booking_managers: {
+      label: m.settings_notif_booking_managers_label,
+      desc: m.settings_notif_booking_managers_desc,
+    },
   };
 </script>
 
@@ -117,17 +127,19 @@
     <PushPermissionSetting />
     {#each NOTIFICATION_CATEGORIES as category (category)}
       {@const on = notificationPreferences.isEnabled(category)}
-      <div data-category={category}>
-        <Toggle
-          layout="row"
-          checked={on}
-          label={COPY[category].label()}
-          hint={COPY[category].desc()}
-          onchange={() => void toggle(category)}
-        />
-      </div>
-      {@const push = PUSH_COPY[category]}
-      {#if push}
+      {#if !PUSH_ONLY_CATEGORIES.includes(category)}
+        <div data-category={category}>
+          <Toggle
+            layout="row"
+            checked={on}
+            label={COPY[category].label()}
+            hint={COPY[category].desc()}
+            onchange={() => void toggle(category)}
+          />
+        </div>
+      {/if}
+      {#if PUSH_COPY[category]}
+        {@const push = PUSH_COPY[category]!}
         {@const pushOn = notificationPreferences.isPushEnabled(category)}
         <div data-category-push={category}>
           <Toggle

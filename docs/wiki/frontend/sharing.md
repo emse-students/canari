@@ -903,3 +903,7 @@ public media id now goes through `publicMediaSrc` (`apiUrl.ts`, built on `mediaU
 `LINK_PREVIEW`), draws the shared avatar placeholder with the community's initials
 (`CanariLinkPreview.placeholder`). Tests: `canariLinkPreview.communityInvite.test.ts`,
 `CanariLinkPreviewMedia.svelte.test.ts`.
+
+## A link shows its address, its card names the page (2026-12-13)
+
+In message text `AppLink` shows `shortUrlForDisplay(href)` (scheme and `www.` dropped, punycode never decoded, full URL in `title` and `aria-label`); the in-app card title comes from the `ROUTE_LABELS` table in `publicAppUrl.ts`, and is "Lien" when the reader cannot see the target. [Decision](../decisions/2026-12-13/a-link-shows-where-it-goes.md).

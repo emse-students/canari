@@ -1,6 +1,6 @@
 ## P2 - the other native entry points of a push still answer a bare boolean, so Kotlin cannot say why one failed
 
-target: 1.10.2
+target: 1.10.3
 
 _2026-12-10: retargeted from `1.10.1`: that version holds the work in flight and the P1 entries only (owner, 2026-12-10)._
 

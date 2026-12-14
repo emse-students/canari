@@ -327,6 +327,7 @@ CI_SHELL_SCRIPTS = .github/scripts/*.sh .github/scripts/lib/*.sh .github/scripts
 test-ci-scripts: lint-ci-scripts
 	@echo "${BLUE}🧪 CI script self-tests…${RESET}"
 	@bash .github/scripts/tests/ceiling.test.sh
+	@bash .github/scripts/tests/apt-install.test.sh
 	@bash .github/scripts/tests/workflow-expressions.test.sh
 	@bun .github/scripts/tests/action-pins.test.mjs
 	@bun .github/scripts/tests/image-digest-pins.test.mjs

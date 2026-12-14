@@ -457,6 +457,8 @@ export interface ChannelRowAck {
   id: string;
   /** Its `createdAt` in ms, or undefined when the reply did not carry a readable one. */
   serverMs?: number;
+  /** The server's answer says it vouched for this row's `@tous` (`ChannelMessageRow.mentionsEveryone`). */
+  everyoneVouched?: boolean;
 }
 
 export async function sendEncryptedChannelMessage(
@@ -505,7 +507,11 @@ export async function sendEncryptedChannelMessage(
   }
   // The id the SERVER gave its row, which the sender's own echo is re-keyed to (WP-OFF-2).
   if (typeof row?.id === 'string' && row.id) {
-    return { id: row.id, serverMs: parseServerTimestampMs(row.createdAt) };
+    return {
+      id: row.id,
+      serverMs: parseServerTimestampMs(row.createdAt),
+      ...(row.mentionsEveryone === true ? { everyoneVouched: true } : {}),
+    };
   }
   console.error(
     `[CHANNEL] send of ${channel.slice(0, 8)} was accepted but the reply carries no row id (got ${typeof row?.id})`

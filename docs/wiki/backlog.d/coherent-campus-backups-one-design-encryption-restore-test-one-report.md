@@ -1,6 +1,6 @@
 ## P2 - Coherent campus backups: one design, archive encryption, a nightly restore test, one report
 
-target: 1.10.2
+target: 1.10.3
 
 _2026-12-10: retargeted from `1.10.1`: that version holds the work in flight and the P1 entries only (owner, 2026-12-10)._
 
@@ -21,5 +21,5 @@ them, decided 2026-12-03 ([decisions](../decisions/owner-decisions-of-2026-12-03
   good archive was made, whether it is encrypted, and when it last restored. It already covers Le
   Cercle's offsite copy (fixed 2026-12-03, #4404); the rest join it.
 
-Related: [MiGallery's offsite](p2-migallery-s-only-offsite-still-lands-on-the-old-canari-vm.md).
+Related: [the map of every backup and its reader](../infrastructure/every-backup-and-who-holds-its-copy.md).
 Host names and routes stay in the private operations notes; none belongs here.

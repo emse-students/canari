@@ -1,6 +1,6 @@
 ## P2 - during an MLS hand-off to background engines, ratchet-advancing ops still run: DM creation, the drain, applied/flush checkpoints
 
-target: 1.10.2
+target: 1.10.3
 
 _2026-12-10: retargeted from `1.10.1`: that version holds the work in flight and the P1 entries only (owner, 2026-12-10)._
 
@@ -17,4 +17,4 @@ Entry points that skip the hold today:
 
 Proposed fix: ONE choke point in the Tauri port through which every ratchet-advancing `invoke` passes and awaits `handOff.takenBack`, so a new op cannot forget the gate; plus a native counter in `recharger_mls_au_resume` (`src-tauri/src/commands/storage.rs:151`) that names the op which advanced the ratchet while handed off, so the next leak is accused by name instead of found by a regression. No key handling changes. Needs a deep review (MLS).
 
-Related: [hand-off-hold-failure-stops-the-ratchet](hand-off-hold-failure-stops-the-ratchet.md).
+Related: the closed hand-off-hold failure (answered at the MLS port host).

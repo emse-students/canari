@@ -1,6 +1,6 @@
 ## P3 - The outbox sends into a group whose commit outcome it already knows is unknown (DUP-5, 2026-10-25)
 
-target: 1.10.2
+target: 1.10.3
 
 _2026-12-10: retargeted from `1.10.1`: that version holds the work in flight and the P1 entries only (owner, 2026-12-10)._
 
@@ -17,3 +17,12 @@ unknown-outcome state to where the outbox decides to attempt a send, so that it 
 settlement instead of trying and failing.
 
 Re-read 2026-11-11 (batch 12): still real - the outbox does not consult `CommitOutcomeUnknownError` before a send. Re-read again 2026-12-11.
+
+_2026-12-13, examined and left open (not small): the premise is partly wrong. The outbox's send path
+itself runs `settleBeforeSend` (`BaseMlsService`), which resubmits the kept commit and throws
+`CommitOutcomeUnknownError` only if the outcome is STILL unknown; nothing is sealed meanwhile. That
+attempt is, with a reconnect (`settleUnresolvedCommits`), the only thing that settles the commit, so
+a pre-gate on `ownCommitState(groupId) === 'unresolved'` would deadlock the entry until a reconnect.
+The error is already a `TransportFailureError`, so it is already a transport hold: what is left is
+the attempt log line and the backoff step. A real fix is a design of its own (a settle step the
+outbox drives, with the hold keyed on its answer), not a one-line pre-gate._

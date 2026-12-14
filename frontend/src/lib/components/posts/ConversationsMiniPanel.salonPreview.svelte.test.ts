@@ -1,7 +1,7 @@
 // @vitest-environment happy-dom
 /**
  * The "Discussions" card draws a salon's last message from the copy of its last page this device
- * keeps (F4), with no history request, ONLY while that row is PROVEN to be the salon's current last
+ * keeps (F4), from the stored copy with no history request, ONLY while that row is PROVEN to be the salon's current last
  * message (`serverLastMessageId`). A deleted message is never a preview (owner, 2026-12-08).
  */
 import { afterEach, beforeEach, expect, it, vi } from 'vitest';

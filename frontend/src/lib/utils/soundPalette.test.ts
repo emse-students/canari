@@ -43,10 +43,10 @@ function fakeContext() {
 }
 
 describe('the Gazouillis palette', () => {
-  it('has twelve sounds, each different from every other', () => {
-    expect(SOUND_NAMES).toHaveLength(12);
+  it('has seventeen sounds, each different from every other', () => {
+    expect(SOUND_NAMES).toHaveLength(17);
     const fingerprints = SOUND_NAMES.map((n) => JSON.stringify(GAZOUILLIS[n]));
-    expect(new Set(fingerprints).size).toBe(12);
+    expect(new Set(fingerprints).size).toBe(17);
   });
 
   it('holds the seven event sounds the owner chose on 2026-12-09, at their offsets', () => {
@@ -70,6 +70,24 @@ describe('the Gazouillis palette', () => {
       [0.03, 3320],
     ]);
     expect(GAZOUILLIS.delivered[1].peak).toBe(0.08);
+  });
+
+  it('holds the five notification sounds the owner chose on 2026-12-13, at their offsets', () => {
+    const offsets = (name: (typeof SOUND_NAMES)[number]) => [
+      ...new Set(GAZOUILLIS[name].map((v) => v.offset)),
+    ];
+    // Posts B (a long round song), social A (two high pips), device A (two low calls), sync B
+    // (two ticks), reply A (three descents), as listened to on the candidates page.
+    expect(offsets('post')).toEqual([0, 0.16]);
+    expect(offsets('social')).toEqual([0, 0.07]);
+    expect(offsets('device')).toEqual([0, 0.27]);
+    expect(offsets('sync')).toEqual([0, 0.18]);
+    expect(offsets('reply')).toEqual([0, 0.2, 0.4]);
+    expect(GAZOUILLIS.post[0].path).toEqual([
+      [0, 1700],
+      [0.14, 2400],
+    ]);
+    expect(GAZOUILLIS.reply.map((v) => v.peak)).toEqual([0.14, 0.14, 0.13]);
   });
 
   it('keeps the prototype numbers the user chose (message first voice, reaction)', () => {

@@ -1,6 +1,6 @@
 ## P3 - what the keyboard readings of 2026-11-14 left open: the composer steps 12 CSS px down one frame before every close
 
-target: 1.10.2
+target: 1.10.3
 
 _2026-12-10: retargeted from `1.10.1`: that version holds the work in flight and the P1 entries only (owner, 2026-12-10)._
 

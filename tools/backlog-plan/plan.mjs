@@ -51,7 +51,7 @@ import { fileURLToPath } from 'node:url';
  * new one is INSERTED where its version falls (1.8.1 between 1.8.0 and 1.9.0), its opening logged in
  * roadmap.md.
  */
-export const TIERS = ['1.10.2'];
+export const TIERS = ['1.10.3', '1.11.0'];
 
 /** The title prefix that makes an entry a reading - owed a measurement and nothing else. */
 export const READING_PREFIX = 'Reading owed - ';
@@ -77,7 +77,7 @@ export const READING_WHEN = ['now', 'next-alpha'];
  * request, in plain sight of the reviewer, instead of the count growing in silence (it went from 86
  * to 134 across three triages, 2026-12-06 to 2026-12-10). Lower it whenever readings are taken.
  */
-export const READING_CEILING = 2;
+export const READING_CEILING = 3;
 
 const VERSION = /^\d+\.\d+\.\d+$/;
 const GROUPS = [

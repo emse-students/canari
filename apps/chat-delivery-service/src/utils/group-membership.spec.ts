@@ -117,7 +117,6 @@ describe('ensureGroupMember', () => {
     expect(inserts.find((i) => i.target === GroupMember)?.values).toEqual({
       groupId: 'g-1',
       userId: 'alice',
-      role: 'member',
       // Only an invitation link's acceptance writes a seat that awaits a member's admission.
       awaitingAdmission: false,
     });

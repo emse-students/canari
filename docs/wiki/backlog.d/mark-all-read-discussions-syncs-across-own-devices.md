@@ -1,6 +1,6 @@
 ## P2 - "Tout marquer comme lu" on Discussions does not reach the member's other devices
 
-target: 1.10.2
+target: 1.10.3
 
 _2026-12-10: retargeted from `1.10.1`: that version holds the work in flight and the P1 entries only (owner, 2026-12-10)._
 
@@ -19,3 +19,9 @@ Design options, none chosen:
 
 Whichever it is must keep the rule that the receipt ("Vu") moves only where the reader saw the message.
 Mechanism today: [chat](../frontend/modules/chat.md#mark-all-as-read-on-the-discussions-and-communities-lists-owner-2026-12-09).
+
+**Decided by the owner, 2026-12-13 ([decisions](../decisions/2026-12-13/backlog-closures-of-2026-12-13.md)):
+the SELF-ADDRESSED MLS FRAME, not a server marker** (principle 1, your messages are yours: the server
+never learns what a member has read). Each device applies the frame as a `localReadSeed` raise; the
+server-marker option above is refused. The entry stays open: the build is MEDIUM (a frame kind on the
+self thread, its apply path, a test per device pair).

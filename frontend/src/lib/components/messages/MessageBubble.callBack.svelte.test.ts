@@ -12,6 +12,13 @@ vi.mock('$lib/stores/globalChatSingleton.svelte', () => ({
   getGlobalChat: () => null,
 }));
 
+// The row names its starter (a missed call), resolved by the display-name lookup: no network here.
+vi.mock('$lib/utils/users/displayName', async (importOriginal) => ({
+  ...(await importOriginal<typeof import('$lib/utils/users/displayName')>()),
+  peekUserDisplayName: () => 'Alice',
+  resolveUserDisplayName: async () => 'Alice',
+}));
+
 import MessageBubble from './MessageBubble.svelte';
 import { serializeEnvelope } from '$lib/envelope';
 import type { CallEndReason } from '$lib/proto/codec';

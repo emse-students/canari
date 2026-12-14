@@ -22,7 +22,8 @@ describe('InternalController.deleteUserData - the successor of an erased duplica
     { removeAccountFromWorkspaces } as unknown as ChannelService,
     {} as never,
     {} as never,
-    {} as never
+    {} as never,
+    { deliverOwedTopUpsBeforeErasure: async () => ({ delivered: 0, stillOwed: 0 }) } as never
   );
   let warn: jest.SpyInstance;
 
@@ -73,7 +74,8 @@ describe('InternalController.deleteUserData - the successor of an erased duplica
       } as unknown as ChannelService,
       { incr: async () => 1, deleteByPattern: async () => 0 } as never,
       { keepForAssociation: async () => undefined } as never,
-      { revokeBeforeErasure: async () => new Set() } as never
+      { revokeBeforeErasure: async () => new Set() } as never,
+      { deliverOwedTopUpsBeforeErasure: async () => ({ delivered: 0, stillOwed: 0 }) } as never
     );
     return { ctrl, query };
   }

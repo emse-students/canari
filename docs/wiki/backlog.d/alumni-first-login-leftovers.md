@@ -1,6 +1,6 @@
 ## P3 - the first connection of an alumnus: what the 2026-12-11 pass left
 
-target: 1.10.2
+target: 1.10.3
 
 What the first-connection pass ([texts](../infrastructure/miconnect-sign-in-paths.md#the-texts-of-the-first-connection-2026-12-11)) did not do:
 

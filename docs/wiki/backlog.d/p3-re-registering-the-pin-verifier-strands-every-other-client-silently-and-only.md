@@ -1,6 +1,6 @@
 ## P3 - re-registering the PIN verifier: two readings are left (2026-09-04)
 
-target: 1.10.2
+target: 1.10.3
 
 Built on main (2026-12-13): the pushed `pin_reset_elsewhere` frame, the durable salt-fingerprint check on reconnect and on return
 (`pinResetElsewhereSuspectedImpl`), the re-seal while the old key is in memory, and the gate's `local_state_sealed_before_reset`

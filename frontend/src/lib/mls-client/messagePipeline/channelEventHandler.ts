@@ -20,6 +20,7 @@ import { ADMIN_QUEUES_CHANGED_FRAME, adminQueuesChanged } from '$lib/admin/admin
 import { applyPin } from '$lib/stores/pinStore.svelte';
 import { applyChannelEdit } from '$lib/utils/chat/channelEdit';
 import { withdrawSalonLastMessageProof } from '$lib/utils/chat/salonUnread';
+import { noteTailFrameArrival, noteTailLiveChange } from '$lib/utils/chat/salonTailLedger.svelte';
 import { applyChannelReactionFrame } from '$lib/stores/reactionStore.svelte';
 import { setPollMeta } from '$lib/stores/pollStore.svelte';
 import { mergeReadWatermark, withOwnReadAdvanced } from '$lib/utils/chat/readState';
@@ -483,6 +484,13 @@ export async function handleChannelEvent(event: any, ctx: ChannelEventContext): 
     const convoKey: string | undefined = conversations.has(channelId) ? channelId : undefined;
 
     if (convoKey) {
+      // EVERY FRAME OF A KNOWN SALON, silent or not, moves its revision AT ARRIVAL, before any open
+      // (which awaits): a fetched tail answered while this frame settles may predate an edit in it.
+      noteTailFrameArrival(channelId);
+      // A NEW VISIBLE ROW IS NEWER THAN ANY LINE FETCHED FOR THIS SALON (the home card, salonTailLedger): it
+      // withdraws the line and refuses an answer still on the wire. A silent frame (an edit, a
+      // reaction) is told apart below, once opened.
+      if (data.silent !== true) noteTailLiveChange(channelId);
       /**
        * Whether this frame must be dropped undecided once its open settles (possibly after a key
        * group's drain): its salon left this device, or the row was removed live meanwhile - the
@@ -637,6 +645,9 @@ export async function handleChannelEvent(event: any, ctx: ChannelEventContext): 
           return;
         }
       } catch (e) {
+        // A silent frame this device cannot open may be an EDIT of the row a fetched line speaks for:
+        // withdrawn BEFORE the abandon check, which returns early.
+        noteTailLiveChange(channelId);
         if (abandoned('not opened')) return;
         unopened = true;
         // The SAME decision the history path takes, and for the same reason a live bubble is opened
@@ -723,7 +734,12 @@ export async function handleChannelEvent(event: any, ctx: ChannelEventContext): 
           conversations,
           convoKey,
           ownClientId,
-          { kind: 'settled', serverId: renderedId, serverMs: channelServerMs },
+          {
+            kind: 'settled',
+            serverId: renderedId,
+            serverMs: channelServerMs,
+            ...(data.mentionsEveryone === true ? { everyoneVouched: true } : {}),
+          },
           log
         );
         // The frame is the proof the server holds it: the unsent ledger must not hand it back, and

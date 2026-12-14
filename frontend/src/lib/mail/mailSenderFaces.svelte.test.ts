@@ -13,6 +13,15 @@ vi.mock('$lib/utils/apiFetch', () => ({
   }),
 }));
 vi.mock('$lib/utils/apiUrl', () => ({ coreUrl: () => '' }));
+const link = vi.hoisted(() => ({ offline: false }));
+vi.mock('$lib/stores/connectivity.svelte', () => ({
+  connectivity: {
+    get isOffline() {
+      return link.offline;
+    },
+    onReconnect: () => () => undefined,
+  },
+}));
 const hooks = vi.hoisted(() => ({
   blocks: [] as Array<() => void>,
   reader: [] as Array<() => void>,
@@ -28,6 +37,7 @@ vi.mock('$lib/utils/sharedCache', () => ({
 }));
 
 import { Log } from '$lib/utils/Log';
+import { TransportFailureError } from '$lib/utils/transportFailure';
 import contract from '../../../../libs/contracts/mail-senders.json';
 import {
   MAX_ASKED_ADDRESS_LENGTH,
@@ -52,6 +62,7 @@ beforeEach(() => {
   for (const f of hooks.reader) f();
   net.calls = [];
   net.answer = () => json({});
+  link.offline = false;
 });
 
 describe('mailSenderFaces', () => {
@@ -165,6 +176,48 @@ describe('mailSenderFaces', () => {
     net.answer = () => json({ 'b@etu.emse.fr': 'u2' });
     await askCanariSenders(['b@etu.emse.fr']);
     expect(canariSenderOf('b@etu.emse.fr')).toBe('u2');
+  });
+
+  it('offline, the lookup is deferred: no request, no ERROR, one debug line, and asked again once reachable', async () => {
+    const debug: string[] = [];
+    const warn: string[] = [];
+    const d = vi.spyOn(Log, 'd').mockImplementation((_t: string, m?: unknown) => {
+      debug.push(String(m));
+    });
+    const w = vi.spyOn(Log, 'w').mockImplementation((_t: string, m?: unknown) => {
+      warn.push(String(m));
+    });
+    link.offline = true;
+    await askCanariSenders(['a@etu.emse.fr', 'b@etu.emse.fr']);
+    expect(net.calls).toEqual([]);
+    expect(canariSenderOf('a@etu.emse.fr')).toBeUndefined();
+    link.offline = false;
+    net.answer = () => json({ 'a@etu.emse.fr': 'u1' });
+    await askCanariSenders(['a@etu.emse.fr', 'b@etu.emse.fr']);
+    d.mockRestore();
+    w.mockRestore();
+    expect(canariSenderOf('a@etu.emse.fr')).toBe('u1');
+    expect(debug.filter((l) => l.includes('offline'))).toHaveLength(1);
+    expect(warn).toEqual([]);
+  });
+
+  it('a transport failure under an ask is no ERROR; any other throw still is', async () => {
+    const warn: string[] = [];
+    const w = vi.spyOn(Log, 'w').mockImplementation((_t: string, m?: unknown) => {
+      warn.push(String(m));
+    });
+    net.answer = () => {
+      throw new TransportFailureError(new TypeError('Failed to fetch'));
+    };
+    await askCanariSenders(['a@etu.emse.fr']);
+    expect(warn).toEqual([]);
+    net.answer = () => {
+      throw new RangeError('a programming error');
+    };
+    await askCanariSenders(['b@etu.emse.fr']);
+    w.mockRestore();
+    expect(warn).toHaveLength(1);
+    expect(warn[0]).toContain('ERROR');
   });
 
   it('holds an estate that cannot match (`unknown`) as "cannot tell" for every sender asked', async () => {

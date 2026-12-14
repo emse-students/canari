@@ -1012,8 +1012,8 @@ So `retire` now also prints, from the same window, every error line of the stopp
 `[RETIRED_ERRORS] <service> <id>: <line>`, then `[RETIRED_ERRORS] service=<name> container=<id>
 count=<n>` (`unknown` with a `::warning::` when the log cannot be read). `deploy-rolling.test.sh` case
 1 asserts the exact counts (api 1, frontend 0) and, when a POST fails, prints these lines beside the
-running proxies' logs, so the next failure names its hop. The cause itself is still open:
-[backlog](backlog.d/p2-the-deploy-s-rolling-replace-two-posts-answered-502-across-a-release-cause.md).
+running proxies' logs, so the next failure names its hop. The cause itself was never reproduced and the entry is closed (owner, 2026-12-13):
+[closure decision](decisions/2026-12-13/backlog-closures-of-2026-12-13.md).
 
 **What it does not cover:**
 
@@ -4291,6 +4291,18 @@ is the tool that reads all four and records that it does not yet assert it.
 **Refuted: a shared or half-written cache.** Every failed job logged `Cache hit for: bun-tw6RmwqZSA0Bnj0yIUzvSupv0Nk=` with `~34 MB (35658635 B)`: the SAME key and size in all nine, and in the green jobs. That cache is `setup-bun`'s copy of the bun binary (`Using a cached version of Bun`), not a package cache. Nothing in the repo restores a package cache for `bun install`, so every install downloads from registry.npmjs.org and no entry can be shared mid-write. The runner image (`ubuntu-24.04` 20261122.23.1) and `.bun-version` did not change, so what changed on those two days is the network path, and the defect is bun's handling of it.
 
 **Fix.** `.bun-version` 1.4.0 -> 1.4.5, the pin CI reads. The service Dockerfiles already pin `oven/bun:1.4.5-alpine` (the rolling fixture pins 1.4.3) and had run 1.4.5 with `--frozen-lockfile`, which is evidence for this bump. No retry loop: the retry belongs to the installer, which now has it. **What would refute this:** a stall on 1.4.5 with a retry line before the failure would put the blame on the network, and the next step would be a registry mirror.
+
+## apt on a hosted runner reads Ubuntu's archive only
+
+`.github/scripts/apt-install.sh` installs every system package the Linux jobs need, and all of them come from Ubuntu's own archive. **apt is pointed at the Ubuntu sources only, an allowlist:** before the first `update`, every file in `sources.list.d` that names neither an `ubuntu.com` host nor the runner's mirror list (`mirror+file:/etc/apt/apt-mirrors.txt`) is set aside (`.disabled`) and logged by name.
+
+**The first allowlist (#4842) set Ubuntu itself aside, on 2026-12-14.** The runner image's own `ubuntu.sources` names no host, only `URIs: mirror+file:/etc/apt/apt-mirrors.txt`, so it was moved with Microsoft's, and every job that ran the script failed with `Unable to locate package cmake`. The script was then tested only with `bash -n` and shellcheck, which cannot see that. `apt-install.test.sh` (in `make test-ci-scripts`) now runs the allowlist over the source formats the runner ships: the mirror-list `.sources`, a host-named `.sources`, a `.list`, Microsoft's, and a host in a comment. A mutation back to the first predicate fails it.
+
+The allowlist has two causes:
+- **2026-11-11:** `azure.archive.ubuntu.com` did not resolve three times. Retries cover a blip, and a mirror that stays dark is rewritten to `archive.ubuntu.com`.
+- **2026-12-13:** `packages.microsoft.com`, a repository the runner image ships and nothing here uses, answered 403. The `update` exited 100 on both attempts and failed "Test Rust (Frontend Mail TLS)" on #4833, because the mirror rewrite touched only the Ubuntu hosts.
+
+A source nothing installs from can only fail a job, never help one. **What would refute this:** a package that needs a third-party source. It would fail with the set-aside file named in the log, and the fix would be to keep that one source by name.
 
 ## See also
 

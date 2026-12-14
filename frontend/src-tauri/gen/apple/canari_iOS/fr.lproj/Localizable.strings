@@ -118,6 +118,8 @@
 "notif.social.booking_changed.body" = "Retrouvez le nouvel horaire dans Réservations";
 "notif.social.booking_removed.title" = "%@ vous a retiré d'une réservation";
 "notif.social.booking_removed.body" = "Vous n'en faites plus partie";
+"notif.social.booking_new.title" = "%@ a fait une réservation";
+"notif.social.booking_new.body" = "Retrouvez-la dans Réservations";
 "notif.social.booking_reminder.title" = "Rappel de réservation";
 "notif.social.booking_reminder.body" = "Votre réservation commence bientôt";
 "notif.form.opening_soon.title" = "Formulaire bientôt ouvert";
