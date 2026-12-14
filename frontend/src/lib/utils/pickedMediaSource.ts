@@ -9,7 +9,7 @@
  */
 
 /** What `slice` returns: something that can hand its bytes over - a `Blob` is one. */
-export interface PickedSlice {
+interface PickedSlice {
   arrayBuffer(): Promise<ArrayBuffer>;
 }
 

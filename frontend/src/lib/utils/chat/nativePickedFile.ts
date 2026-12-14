@@ -36,11 +36,6 @@ export class PickedFileError extends Error {
   }
 }
 
-/** Whether `err` is a {@link PickedFileError}. */
-export function isPickedFileError(err: unknown): err is PickedFileError {
-  return err instanceof PickedFileError;
-}
-
 const KINDS: readonly PickedFileErrorKind[] = [
   'outside-picker-dirs',
   'not-found',

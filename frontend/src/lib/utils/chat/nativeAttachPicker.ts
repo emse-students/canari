@@ -97,7 +97,7 @@ class PickRefused extends Error {
 }
 
 /** What Rust says of a copy, plus its type: what a caller's {@link PickPrecheck} decides on, before any byte moves. */
-export interface PickProbe {
+interface PickProbe {
   size: number;
   durationMs: number | null;
   type: string;
