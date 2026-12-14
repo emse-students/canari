@@ -2,16 +2,19 @@ import { m } from '$lib/paraglide/messages';
 import { looksLikeVideo, type MediaService } from '$lib/media';
 import { readVideoMetadata } from '$lib/reels/videoDuration';
 import { showToast } from '$lib/stores/toast.svelte';
-import { AUDIO_BITRATE, VIDEO_BUDGET_SHARE, VIDEO_MIN_BITRATE } from './videoEncodingPlan';
+import { VIDEO_BUDGET_SHARE, VIDEO_MIN_BITRATE } from './videoEncodingPlan';
 
 /**
- * The longest video, in seconds, the encoder can fit under `maxBytes`: the point where
- * `budgetedVideoBitrate` falls to {@link VIDEO_MIN_BITRATE} and a plan is refused `too-long`. The
- * SAME arithmetic, solved for the duration (about 23.8 min at 100 MiB). The audio is taken at the
- * bitrate an encode asks for; a copied track dearer than that is still refused by the encoder.
+ * The longest video, in seconds, that could EVER fit under `maxBytes`: the point where
+ * `budgetedVideoBitrate` falls to {@link VIDEO_MIN_BITRATE} with NO audio cost at all (the cheapest
+ * output the encoder can make: a silent video), about 31.4 min at 100 MiB. The pick check must
+ * never refuse what the encoder would accept, and the pick cannot know the source's audio, so it
+ * takes the LOWEST audio cost and refuses only what the encoder surely refuses. Between this limit
+ * and what the audio costs (128 kb/s encoded, more when copied: about 23.8 min with encoded audio)
+ * the encoder's own `too-long` stays the authority, told after the file is read.
  */
 export function maxVideoSeconds(maxBytes: number): number {
-  return (maxBytes * 8 * VIDEO_BUDGET_SHARE) / (VIDEO_MIN_BITRATE + AUDIO_BITRATE);
+  return (maxBytes * 8 * VIDEO_BUDGET_SHARE) / VIDEO_MIN_BITRATE;
 }
 
 /** {@link maxVideoSeconds} in whole minutes, rounded DOWN: the number the member is told. */
@@ -49,7 +52,9 @@ export async function withoutOverLongVideos(
   console.debug(`[VIDEO-LIMIT] checking ${candidates.length} picked file(s)`);
   const limits = await media.uploadLimits();
   if (!limits) {
-    console.debug('[VIDEO-LIMIT] no ceiling known: the server stays the judge');
+    console.warn(
+      '[VIDEO-LIMIT] no upload ceiling (/media/limits gave none): the duration is not checked at pick, the server stays the judge'
+    );
     return files;
   }
   const limitSeconds = maxVideoSeconds(limits.maxPlaintextBytes);
@@ -60,6 +65,9 @@ export async function withoutOverLongVideos(
       continue;
     }
     const { durationMs } = await readVideoMetadata(file);
+    if (durationMs === null) {
+      console.warn(`[VIDEO-LIMIT] ${file.name}: duration unreadable, left to the encoder to judge`);
+    }
     if (durationMs !== null && durationMs / 1000 > limitSeconds) {
       console.info(
         `[VIDEO-LIMIT] ${file.name} lasts ${Math.round(durationMs / 1000)} s, over ${Math.floor(limitSeconds)} s: refused at pick`

@@ -221,13 +221,13 @@ describe('CreatePostForm - a video over the upload ceiling', () => {
       maxBytes: 110 * 1024 * 1024,
       maxPlaintextBytes: 100 * 1024 * 1024,
     });
-    pickedDuration.ms = 25 * 60_000;
+    pickedDuration.ms = 33 * 60_000;
     let target = await pickAndPublish(video(5), true);
     expect(target.querySelectorAll('[role="listitem"]')).toHaveLength(0);
     expect(enqueuePost).not.toHaveBeenCalled();
     while (mounted.length) unmount(mounted.pop()!);
     document.body.innerHTML = '';
-    pickedDuration.ms = 20 * 60_000;
+    pickedDuration.ms = 30 * 60_000;
     target = await pickAndPublish(video(5), true);
     expect(target.querySelectorAll('[role="listitem"]')).toHaveLength(1);
   });

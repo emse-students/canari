@@ -36,7 +36,13 @@ export function preparedShapeOf(prepared: PreparedMedia): NonNullable<QueuedMedi
 
 /** The raw size above which a video is prepared BEFORE it is queued. */
 export function rawQueueCeiling(limits: { maxPlaintextBytes: number } | null): number {
-  return limits?.maxPlaintextBytes ?? RAW_QUEUE_FALLBACK_BYTES;
+  if (!limits) {
+    console.warn(
+      `[publishQueue] no upload ceiling (/media/limits gave none): falling back to ${RAW_QUEUE_FALLBACK_BYTES} bytes`
+    );
+    return RAW_QUEUE_FALLBACK_BYTES;
+  }
+  return limits.maxPlaintextBytes;
 }
 
 /** One media the composer prepared itself: the prepared file and the shape the queue records. */

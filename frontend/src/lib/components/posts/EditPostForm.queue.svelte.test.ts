@@ -265,6 +265,36 @@ describe('EditPostForm - a media added on edit goes through the queue', () => {
     expect(env.queueEdit.mock.calls[0][1].files[0].early).toBeNull();
   });
 
+  it('the media are frozen while the edit prepares: a pick or a removal during it changes nothing, and the raw file is never queued', async () => {
+    env.ceiling = 10;
+    env.queueEdit.mockResolvedValue('edit-id');
+    const prepared = new File(['p'], 'clip.mp4', { type: 'video/mp4' });
+    let release!: () => void;
+    env.prepareForQueue.mockImplementation(
+      () => new Promise((resolve) => (release = () => resolve({ file: prepared })))
+    );
+    const { target } = await open();
+    const raw = new File([new Uint8Array(11)], 'clip.mp4', { type: 'video/mp4' });
+    await paste(target, raw);
+    [...target.querySelectorAll<HTMLButtonElement>('button')]
+      .find((b) => b.textContent?.trim() === m.post_edit_save_button())!
+      .click();
+    for (let i = 0; i < 8; i++) await tick();
+    expect(env.prepareForQueue).toHaveBeenCalledTimes(1);
+    // While preparing: no remove button is offered, and a pick is ignored.
+    expect(
+      target.querySelectorAll(`button[aria-label="${m.post_edit_remove_image_aria()}"]`)
+    ).toHaveLength(0);
+    await paste(target, new File([new Uint8Array([1])], 'late.jpg', { type: 'image/jpeg' }));
+    release();
+    for (let i = 0; i < 12; i++) await tick();
+    expect(env.queueEdit).toHaveBeenCalledOnce();
+    const [, edit] = env.queueEdit.mock.calls[0];
+    expect(edit.keep).toEqual([KEPT]);
+    expect(edit.files.map((f: { file: File }) => f.file)).toEqual([raw]);
+    expect(edit.files[0].early.file).toBe(prepared);
+  });
+
   it('a preparation that fails keeps the editor open, queues nothing and says why', async () => {
     env.ceiling = 10;
     env.prepareForQueue.mockRejectedValue(new VideoPrepareError('unsupported', 'no encoder'));
@@ -278,10 +308,10 @@ describe('EditPostForm - a media added on edit goes through the queue', () => {
   it('an over-long video is refused at pick, from its duration alone, and an in-limit one is kept', async () => {
     env.ceiling = 100 * 1024 * 1024;
     const { target } = await open();
-    pickedDuration.ms = 25 * 60_000;
+    pickedDuration.ms = 33 * 60_000;
     await paste(target, new File(['v'], 'long.mp4', { type: 'video/mp4' }));
     expect(target.querySelectorAll('[role="listitem"]').length).toBe(1);
-    pickedDuration.ms = 20 * 60_000;
+    pickedDuration.ms = 30 * 60_000;
     await paste(target, new File(['v'], 'ok.mp4', { type: 'video/mp4' }));
     expect(target.querySelectorAll('[role="listitem"]').length).toBe(2);
   });
