@@ -1877,7 +1877,7 @@ instead of living in one browser's storage. So today an anonymous answer, once s
 nobody: the page says "already answered" from the registry's yes (`hasSubmitted`, a boolean that
 names no answer and no time), and the register and the privacy policy are unchanged (nothing new is
 kept anywhere). **The follow-up** is the backlog entry
-[the anonymous answer copy through the conversation with oneself](../../backlog.d/p3-forms-anonymous-answer-copy-through-the-conversation-with-oneself.md).
+[the anonymous answer copy through the conversation with oneself](../../backlog.d/forms-payments-and-shop.md#p3---an-anonymous-forms-answer-copied-to-its-sender-through-the-conversation-with-oneself).
 
 **What an older app shows.** Nothing changes for it: it never asks `answers=1`, and `GET
 :id/submission` and `GET :id/my-answers` answer as before - a pending-cash single answer and an
@@ -1972,7 +1972,7 @@ string, and nothing ever deleted a replaced or removed image.
 
 | Piece | What holds |
 |---|---|
-| Media path | a PUBLIC asset (`POST media/upload/public`, `size=content`): no session reads it, so a guest on `/f/:id` sees it. Not the encrypted post path - a guest holds no key - and not the avatar route, whose URLs are signed per viewer since phase 1 ([backlog](../../backlog.d/p2-avatar-urls-refuse-unsigned-requests.md)); `/api/media/public/` is unsigned and stays so. Re-encoded to WebP by the media service, EXIF and GPS dropped |
+| Media path | a PUBLIC asset (`POST media/upload/public`, `size=content`): no session reads it, so a guest on `/f/:id` sees it. Not the encrypted post path - a guest holds no key - and not the avatar route, whose URLs are signed per viewer since phase 1 ([backlog](../../backlog.d/avatars-and-media-credentials.md#p2---signed-avatar-urls-phase-2-refuse-an-avatar-request-that-carries-no-token-once-the-measurement-says-the-old-builds-are-gone)); `/api/media/public/` is unsigned and stays so. Re-encoded to WebP by the media service, EXIF and GPS dropped |
 | Size | the device resizes with the post preset (`IMAGE_COMPRESS_PRESETS.post`, 1600 px / 0.85, `questionImage.ts`) and the media service stores it inside 1600 px (`PUBLIC_IMAGE_BOUNDS.content`); a result still over the public route's 2 MiB is refused on the device with its own sentence |
 | Stored as | `items[].imageUrl` = `/api/media/public/<uuid>`, the ONLY shape the DTO accepts (`@Matches`, empty string = none), and an optional `items[].imageAlt` (300 characters) |
 | Who may cite it | `form_item_images` (migration 136), one row per image: uploaded on an existing form, the row names it; uploaded from the create page (`POST /api/forms/items/image`), the row is UNBOUND and only its uploader's next save may cite it, which binds it. A save citing any other id is a 400 `QUESTION_IMAGE_NOT_YOURS` (`claimForSave`, inside the save's transaction). An id is not a secret: without this a manager could cite another form's image and then have it deleted by removing it |
@@ -2028,7 +2028,7 @@ PUBLIC asset a guest on `/f/:id` can read, re-encoded to WebP with EXIF dropped,
 2 MiB, cited through `form_item_images`, released when no form or revision cites it and swept by the
 hourly reconciliation - all of it keyed on `items[].imageUrl` whatever the item's type
 ([a question's image](#a-questions-image-2026-11-06)). Only a form MANAGER uploads one, so the
-guest-upload abuse design ([backlog](../../backlog.d/a-file-question-on-a-public-form-needs-an-abuse-design.md))
+guest-upload abuse design ([backlog](../../backlog.d/forms-payments-and-shop.md#a-file-question-on-a-public-form-needs-an-abuse-design-first-asked-by-the-user-2026-10-15-re-read-2026-11-11))
 does not apply; no E2E path is involved, a public form being unencrypted.
 
 **What makes a block not a question - one module per side** (`apps/social-service/src/forms/form-blocks.ts`,
@@ -2085,7 +2085,7 @@ no `{@html}`: raw HTML becomes inert components with attributes sanitised, and l
 allowlisted (`http`, `https`, `mailto`, `tel`, relative) by `@humanspeak/svelte-markdown` - the
 posture the form description and every post already have. Asserted in `FormQuestion.svelte.test.ts`.
 
-**Not built**: page breaks and "go to section" (G-SECTIONS, [backlog](../../backlog.d/p2-forms-the-gaps-left-after-the-priced-grid.md)).
+**Not built**: page breaks and "go to section" (G-SECTIONS, [backlog](../../backlog.d/forms-payments-and-shop.md#p2---forms-the-gaps-associations-hit-that-the-priced-grid-did-not-close-audit-of-2026-11-06-section-5-from-g-dup-down)).
 A future `section` item would be one more block kind in the same list; nothing here assumes the list
 is a single page beyond the fill pages' one loop.
 
@@ -3396,7 +3396,7 @@ responses' pill. The owner's answer, "Oui, sobrement" ([decisions](../../decisio
 
 ### Lydia's payer page opens inside the app (2026-12-12)
 
-Owner's question of 2026-11-13, answered YES on 2026-12-12 ([backlog entry](../../backlog.d/lydia-payer-page-inside-the-app.md)). On a native phone, `navigateToPayerPage` (`lib/utils/paymentPage.ts`) replaces `navigateExternal` at the five checkout call sites (form submit, form reopen and resume, public form, shop submit and reopen); web and desktop keep the redirect / system browser.
+Owner's question of 2026-11-13, answered YES on 2026-12-12 ([backlog entry](../../backlog.d/forms-payments-and-shop.md#p2---lydias-payer-page-inside-the-app-not-in-the-system-browser-owners-question-2026-11-13)). On a native phone, `navigateToPayerPage` (`lib/utils/paymentPage.ts`) replaces `navigateExternal` at the five checkout call sites (form submit, form reopen and resume, public form, shop submit and reopen); web and desktop keep the redirect / system browser.
 
 - **Surface.** `tauri-plugin-customtabs` (already shipped for the sign-in) gained two commands: `open_payment_page` and `close_payment_page`. Android: a Chrome Custom Tab, the same surface as the sign-in tab, answered `handedOff`; the OS ends it when the https App Link return (or the payer's back gesture) brings the activity forward. iOS: a `SFSafariViewController`, NOT the authentication session (that one is for sign-ins: it asks consent to "sign in" and only ends on a redirect to our own scheme). It answers `dismissed` when the page goes away.
 - **What cannot be removed.** A Lydia-account payment still leaves for the Lydia / Sumeria app to confirm; only the card path now never leaves Canari.

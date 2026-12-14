@@ -1178,7 +1178,7 @@ class NotificationService: UNNotificationServiceExtension {
   }
 
   /// A CONTENT-FREE WAKE-UP PUSH (`push_mode = wake`, owner 2026-11-02;
-  /// docs/wiki/backlog.d/push-payloads-carry-nothing-for-google-and-apple.md): Apple carried only
+  /// docs/wiki/backlog.d/push-payloads-content-free-push.md): Apple carried only
   /// `type`, `queuedMessageId` and `silent`, and a generic `Canari` / `Nouveau message`. The frame is
   /// fetched with the device's PushSecret, merged into the notification's `userInfo` (so the tap and
   /// every later reader see the full push), then dispatched through the same switch.

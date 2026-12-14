@@ -286,7 +286,7 @@ half, [below](#share-suggestions-ios---lot-s5), **which has the same gap**: a do
 `INSendMessageIntent` carries a `speakableGroupName` and no `INImage` (see its first lines), so the
 iOS suggestions show no photo either. Not fixed here (it needs an image per donation through
 `INInteraction`/`setImage(_:forParameterNamed:)` and a cached file the extension can read); planned in
-[its backlog entry](../backlog.d/p3-ios-share-suggestions-carry-no-photo.md).
+[its backlog entry](../backlog.d/ios-native-share-theme-glass-and-traces.md#p3---the-ios-share-suggestions-carry-no-photo-2026-11-20).
 
 **The late picture, pinned by a JVM test (2026-11-22, `1.7.3-alpha.6`).** No test account has a profile photo and a
 sign-out would drop the shared bench seat's state, so the upgrade is `ShareTargetsUpgradeTest.kt` over

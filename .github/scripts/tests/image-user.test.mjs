@@ -23,7 +23,7 @@ const LOCAL = join(ROOT, 'infrastructure', 'local');
 
 /**
  * The images still root, and why. Each reason is the thing that must change first - see the backlog
- * fragment `p3-two-service-images-still-run-as-root.md`.
+ * fragment `infrastructure-images-pins-and-dated-drift.md`.
  */
 const ROOT_ALLOWED = {
   'Dockerfile.frontend':

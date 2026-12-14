@@ -390,7 +390,7 @@ is sealed:
   more than is true: the session ends at the sign-out, at the browser's close unless the browser
   restores its tabs, and at the latest twelve hours after the sign-in; the messages are erased at the
   sign-out or at the next opening of the site. Closing the
-  gap is planned: [a passing computer keeps no readable metadata after a close](backlog.d/p2-a-passing-computer-keeps-no-readable-metadata-after-a-close.md).
+  gap is planned: [a passing computer keeps no readable metadata after a close](backlog.d/mls-state-ownership-native-checkpoint-and-resume.md#p2---a-passing-computer-keeps-no-readable-metadata-after-a-close).
 
 The next open of the site in that browser erases the account's stores. A browser set to restore its
 previous session keeps session cookies alive across a restart: the session then continues as the

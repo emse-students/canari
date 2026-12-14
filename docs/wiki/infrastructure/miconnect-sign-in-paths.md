@@ -84,7 +84,7 @@ browser, which before stayed on MiConnect's settings page; it now ends on the ap
 Owner, 2026-12-11: *"Tout, parcours compris"* - an alumnus's first connection must be short and clear.
 The audit counted every screen's words and listed 22 frictions; this PR fixes those that live in this
 repository (the other repositories' screens and the Alumnforce SAML promo are in the
-[backlog entry](../backlog.d/alumni-first-login-leftovers.md)). One register ("tu"), no jargon
+[backlog entry](../backlog.d/alumni-merge-sso-window-and-notices.md#p3---the-first-connection-of-an-alumnus-what-the-2026-12-11-pass-left)). One register ("tu"), no jargon
 (the CAS is "ton compte de l'École", to link is "relier"), and a public contact on every dead end:
 `bureau@rootz-emse.fr`. The rule behind the cotisant refusal is stated the way the owner asked: these
 services are reserved to students and to Mines Saint-Étienne Alumni members for the current calendar

@@ -53,7 +53,7 @@ Recorded so no question answered here is asked again.
    - **(B), later**: once Apple grants the notification-filtering entitlement the owner is requesting, an
      alert push with `mutable-content` that the notification service extension checks the mailbox for and
      drops when nothing is new - instant, and unaffected by a force-quit. Designed, not built
-     ([backlog entry](../backlog.d/ios-new-mail-notifications-through-the-notification-filter.md)).
+     ([backlog entry](../backlog.d/ios-native-push-extension-and-share.md#ios-new-mail-notices-through-the-notification-filter-path-b-once-apple-grants-the-entitlement)).
 
 9. **The ten-minute cadence of (A) is the product, not a heal** (lead, 2026-11-29, reversible): the rule
    "idempotence from durable state, never from a clock" governs a clock standing in for a fact; this one

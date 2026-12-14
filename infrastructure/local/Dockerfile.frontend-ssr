@@ -32,7 +32,7 @@
 # and node:25-alpine has not been rebuilt since, so its OpenSSL and bundled npm
 # carry fixed advisories the image scan reports (#2308 moved off it, Dependabot's
 # #2338 moved back; `.github/dependabot.yml` now leaves node majors to a hand move).
-FROM node:24-alpine@sha256:c20202e30389495313c0525dea9595a486ff2b09dda6bdf40bf95706e2498a54
+FROM node:24-alpine@sha256:0b019592717d952c939500c73f855a8441f7b6d0b9ad4b4cdcaf086c7de477c4
 
 # NO NPM, AND A BARE UPGRADE (2026-12-08): the bundled npm ships node-tar 7.5.22 with seventeen HIGH
 # advisories. The server runs `node index.js` and never npm, npx or corepack, so they are deleted

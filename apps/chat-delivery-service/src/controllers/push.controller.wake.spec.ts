@@ -29,7 +29,7 @@ const sweep = sweepDeviceEnvelopes as jest.MockedFunction<typeof sweepDeviceEnve
 
 /**
  * The two server halves a wake-up push needs from this controller
- * (docs/wiki/backlog.d/push-payloads-carry-nothing-for-google-and-apple.md):
+ * (docs/wiki/backlog.d/push-payloads-content-free-push.md):
  *
  * - `POST /mls/push/register` records whether the binary understands a wake, on EVERY registration;
  * - `GET /mls/push/wake` hands the woken device the map the full push would have carried, behind

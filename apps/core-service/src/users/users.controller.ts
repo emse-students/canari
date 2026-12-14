@@ -150,7 +150,7 @@ export class UsersController {
    * PHASE 1 OF THE SIGNED AVATAR URL: a request carrying no token is ANSWERED, and its line says
    * `access=unsigned` - its rate against every `[AVATAR]` line is the population of builds (or
    * callers) that do not send one yet. Phase 2 refuses them once that rate says the old builds are
-   * gone (docs/wiki/backlog.d/p2-avatar-urls-refuse-unsigned-requests.md). An unsigned line carries
+   * gone (docs/wiki/backlog.d/avatars-and-media-credentials.md). An unsigned line carries
    * what separates its causes, since it cannot tell them apart itself:
    * - `via=nginx` (nginx always writes `X-Real-IP`) is a client - an old build, or a page that
    *   builds the URL by hand; `via=direct` is a service on the Docker network that forgot its

@@ -185,7 +185,7 @@ class CanariNotificationActionReceiver : BroadcastReceiver() {
             // WORDED ON WHAT IS KNOWN, and at WARN in every case - each is a reply not seen
             // delivered. Still in the mirror: its send failed. Absent: adopted by the app's outbox,
             // which sends or settles it, and nothing native will clear that pending line
-            // ([backlog](docs/wiki/backlog.d/p3-a-quick-reply-whose-process-died-leaves-its-banner-spinning.md)).
+            // ([backlog](docs/wiki/backlog.d/android-native-and-the-tauri-shell.md)).
             // Unreadable: unknown.
             when (CanariFirebaseMessagingService.mirrorPresence(context, messageId)) {
                 MirrorPresence.QUEUED ->

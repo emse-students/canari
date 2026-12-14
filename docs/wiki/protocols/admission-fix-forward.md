@@ -4,9 +4,9 @@
 shipped and the owner disarmed on 2026-10-31: a group conversation refusing an external commit by a
 user who holds no leaf in its tree. The mechanism as it stands today (the verdict, the count, the
 member-side card) is on [mls-protocol](mls-protocol.md#who-admits-a-new-person-2026-10-23); the
-plan's entries are [the emission side](../backlog.d/p1-admission-fix-forward-the-emission-side.md),
-[unfreeze and never drop](../backlog.d/p1-admission-fix-forward-unfreeze-and-never-drop.md) and
-[the production readings](../backlog.d/p1-admission-fix-forward-the-production-readings.md). This page is the only copy of the order and of the gate.
+plan's entries are [the emission side](../backlog.d/admission-fix-forward.md#p1---the-admission-fix-forward-slice-3-a-user-holding-no-leaf-asks-a-member-instead-of-entering-a-group-conversation-alone),
+[unfreeze and never drop](../backlog.d/admission-fix-forward.md#p1---the-admission-fix-forward-slice-5-only-re-arm-the-refusal-at-the-commit-gate-behind-its-gate-slice-4-the-disarmed-reading-is-built-and-read) and
+[the production readings](../backlog.d/admission-fix-forward.md#p1---the-admission-fix-forward-the-production-readings-behind-their-waits). This page is the only copy of the order and of the gate.
 
 ## The end state
 
@@ -120,9 +120,9 @@ and `1.7.1`, slice 3 in `1.8.4`).
 | --- | --- | --- | --- |
 | 1 | **The entrant's own word**, classified at the throw (built 2026-11-25, below) | which legitimate path produces each entry, and how often; which member `new-person` rows a client at this build explains | 1.8.5 |
 | 2 | **The member side, read and floored** - the card for a seat that is not an ask (built 2026-11-19); its rig reading on a constructed state ([read 2026-11-26](#slice-2s-reading-on-a-built-state-2026-11-26)); `minClientVersion` raised to it once both stores serve it (**met 2026-11-29**: the floor reads `1.8.3`, and slice 2 shipped in `1.7.1`) | every client allowed to connect can answer an ask, so an asker never waits for ever | 1.8.5 |
-| 3 | **The emission side**: `no-leaf-of-user` in a group conversation asks a member, never self-joins ([built 2026-11-30](#slice-3---the-emission-side-built-2026-11-30), [entry](../backlog.d/p1-admission-fix-forward-the-emission-side.md)); then its floor | the gate's TEST; after 14 days at its floor, the gate's MEASUREMENT | 1.8.5 |
-| 4 | **The unfreeze path - designed as no freeze at all**: the refusal belongs to the ordering point ([designed 2026-12-01](#slice-4---the-refusal-belongs-to-the-ordering-point-designed-2026-12-01), [entry](../backlog.d/p1-admission-fix-forward-unfreeze-and-never-drop.md)); its server reading built DISARMED, counted as (c) | a refusal leaves nothing to lift; the gate's measurement gains a word no report can lose | 1.9.2 |
-| 5 | **The re-arm**: the commit gate refuses what (c) counts, behind the gate and [its prerequisites](#slice-5s-prerequisites) ([same entry](../backlog.d/p1-admission-fix-forward-unfreeze-and-never-drop.md)) | the end state | 1.9.2 |
+| 3 | **The emission side**: `no-leaf-of-user` in a group conversation asks a member, never self-joins ([built 2026-11-30](#slice-3---the-emission-side-built-2026-11-30), [entry](../backlog.d/admission-fix-forward.md#p1---the-admission-fix-forward-slice-3-a-user-holding-no-leaf-asks-a-member-instead-of-entering-a-group-conversation-alone)); then its floor | the gate's TEST; after 14 days at its floor, the gate's MEASUREMENT | 1.8.5 |
+| 4 | **The unfreeze path - designed as no freeze at all**: the refusal belongs to the ordering point ([designed 2026-12-01](#slice-4---the-refusal-belongs-to-the-ordering-point-designed-2026-12-01), [entry](../backlog.d/admission-fix-forward.md#p1---the-admission-fix-forward-slice-5-only-re-arm-the-refusal-at-the-commit-gate-behind-its-gate-slice-4-the-disarmed-reading-is-built-and-read)); its server reading built DISARMED, counted as (c) | a refusal leaves nothing to lift; the gate's measurement gains a word no report can lose | 1.9.2 |
+| 5 | **The re-arm**: the commit gate refuses what (c) counts, behind the gate and [its prerequisites](#slice-5s-prerequisites) ([same entry](../backlog.d/admission-fix-forward.md#p1---the-admission-fix-forward-slice-5-only-re-arm-the-refusal-at-the-commit-gate-behind-its-gate-slice-4-the-disarmed-reading-is-built-and-read)) | the end state | 1.9.2 |
 
 Slices 1 and 2 have no dependency on each other. Slice 3 needs slice 2's floor (an older member asks
 nobody). Slice 5 needs slice 3's measurement at zero and slice 4 built - and, since slice 4, (c)

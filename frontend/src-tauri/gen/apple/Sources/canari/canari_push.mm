@@ -6178,7 +6178,7 @@ static void CanariHandleBackgroundFrame(NSDictionary *data, void (^done)(UIBackg
 
 /**
  * A SILENT CONTENT-FREE WAKE-UP PUSH (`push_mode = wake`, owner 2026-11-02;
- * docs/wiki/backlog.d/push-payloads-carry-nothing-for-google-and-apple.md): Apple carried only
+ * docs/wiki/backlog.d/push-payloads-content-free-push.md): Apple carried only
  * `type`, `queuedMessageId` and `silent`. The frame is fetched with the device's PushSecret
  * (`GET /api/mls/push/wake`, the auth `fetch-proto` uses) and handed to `CanariHandleBackgroundFrame`
  * - the same allowlist a full silent frame meets, never a second one.

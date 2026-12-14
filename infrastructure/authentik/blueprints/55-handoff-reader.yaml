@@ -1,6 +1,6 @@
 # The READ-ONLY account Canari asks, at every sign-in handoff it mints, whether MiConnect would let
 # the person into the target site (F3-bound, decided 2026-11-11 by the lead under the owner's
-# delegation: docs/wiki/backlog.d/sign-in-handoff-to-the-ecosystem-sites-and-migallery-notifications.md,
+# delegation: docs/wiki/backlog.d/ecosystem-sign-in-handoff-sky-cercle-migallery.md,
 # section 9). A SERVICE ACCOUNT that may READ and do nothing else - not the editor of 80-profile-editor.yaml.
 #
 # Applied by infrastructure/authentik/apply-blueprints.py, never by the worker's own discovery

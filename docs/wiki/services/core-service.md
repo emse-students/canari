@@ -280,7 +280,7 @@ Docker network only.
   A `403` is never cached, so recovery was immediate. **Transition:** while `MIGALLERY_AVATAR_API_KEY` is unset
   the service uses the legacy shared key and says so at WARN once at boot; never narrow a key before the
   service holding it reads its own variable ([legacy-compatibility](../legacy-compatibility.md#the-shared-migallery-key-2026-12-06),
-  order of operations in `infrastructure/MIGRATION.md`; [backlog](../backlog.d/p2-canari-uses-one-migallery-key-per-purpose.md)).
+  order of operations in `infrastructure/MIGRATION.md`; [backlog](../backlog.d/avatars-and-media-credentials.md#p2---canari-uses-one-migallery-key-per-purpose)).
 - **The budget is 4 000 ms**, the number Le Cercle justified for the same endpoint. The four proxies
   of this one URL state the same budget rather than each inventing one.
 - **An absence is the common case, not the edge one** (the campaign's two accounts measure 40/40

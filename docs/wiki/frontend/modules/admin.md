@@ -677,7 +677,7 @@ reopen is the link-back ask's); the web keeps it, its socket is not paused.
 
 The owner asked for `/admin/storage`, `/admin/usage` and `/admin/status` to become one observatory of
 global statistics and charts. **Slice 1 is `/admin/storage`**; the other two are in
-[the backlog entry](../../backlog.d/the-admin-observatory-usage-and-status-pages.md).
+[the backlog entry](../../backlog.d/admin-people-and-observatory.md#p2---the-admin-observatory-adminusage-and-adminstatus-get-the-same-rebuild-as-adminstorage).
 
 **Charter principle 3** (*ton attention n'est pas a vendre*) decides the shape: the admin observes
 the SYSTEM, never an individual. Everything on screen is an aggregate; a per-account figure is a

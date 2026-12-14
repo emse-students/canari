@@ -514,4 +514,4 @@ What this changes:
 - [chat-delivery calls](../../services/chat-delivery.md#calls) - room tokens, ICE, ring fan-out
 - [mobile](../mobile.md#where-the-submission-stands-and-what-each-half-is-waiting-on) - the App Review letter
 - [device-verification](../../device-verification.md) - the bench and its rules
-- [backlog: calls held off](../../backlog.d/p3-the-sfu-runs-six-webrtc-majors-it-has-never-placed-a-call-on-2026-0.md)
+- [backlog: calls held off](../../backlog.d/group-calls-roster-resume-and-ios-ring.md#p3---the-sfu-runs-six-webrtc-majors-it-has-never-placed-a-call-on-2026-08-27-re-read-2026-11-11-video-through-the-sfu-is-what-is-left)

@@ -872,7 +872,7 @@ floor refuses them. The column still holds what older builds wrote, until slice 
   edit an older build made in between is moved by the next run, as a second message.
 - **The fact is asked first (2026-12-10).** `readNotepadForMove` calls `GET /users/me/notepad-held` (always `200`, `{ held }`) before `me/notes`, so a new device holding no notepad never asks for the `410` the browser would print as a console error. The `410` stays for the race where another device moves the notepad between the two calls. The held-check goes with the routes below.
 - **Removal condition.** No row holding a notepad (the count in
-  [the entry](backlog.d/p3-drop-the-notepad-columns-once-every-notepad-moved.md)) AND `minClientVersion`
+  [the entry](backlog.d/held-migrations-and-dead-schema.md#p3---drop-the-three-notepad-columns-of-users-once-every-notepad-has-moved)) AND `minClientVersion`
   past `1.8.2`: the three routes, `POST /users/me/notes/moved`, `users/notepad.ts`, the client's
   `notepadMigration.ts`, `GET /users/me/notepad-held` and the three columns go together (a held migration).
 
@@ -932,7 +932,7 @@ the field.
 **The cost while it stands:** none beyond the route.
 **Removal condition:** `minClientVersion` covers the first release carrying 147 on BOTH stores. Then
 delete the controller, its `anonymous-surface` and `auth-request-coverage` lines, and this entry -
-together with the drop of the table ([backlog](backlog.d/drop-the-global-association-categories.md)).
+together with the drop of the table ([backlog](backlog.d/held-migrations-and-dead-schema.md#p3---drop-association_categories-and-associationscategoryid-left-in-the-schema-by-migration-147)).
 
 ### No date yet - the full roster pass for a server without key-group versions (2026-11-22)
 
@@ -1505,7 +1505,7 @@ Add), the conversation base is served without the asking device's seat (a join r
 ([the gate](protocols/mls-availability-no-holder.md#the-gate-d1-waits-for-d2-and-d3-on-every-member-client)).
 **Removal condition, two parts, in order:** (1) the self-join and a member's Add of the same device
 made exclusive on the server - today a `pending` row withdrawn from Redis is still served by
-`getPendingInvitations` ([backlog](backlog.d/p2-the-further-device-self-join-and-a-members-add-are-not-exclusive.md));
+`getPendingInvitations` ([backlog](backlog.d/mls-joins-welcomes-and-the-add-lock.md#p2---before-d1-opens-a-further-devices-self-join-and-a-members-add-of-it-are-not-exclusive-on-the-server));
 (2) a CLIENT FLOOR - `minClientVersion` at least the first release carrying D2/D3 (`1.6.7` at the
 earliest; read it from `gh release list` and the merge commit). Then the constant flips to `true` in its own one-line pull request, and once a later floor is
 reached the constant and its two reads go.
@@ -1660,7 +1660,7 @@ challenges, and its sign-in fails against the older server until it reads `/api/
 **Removal condition:** `minClientVersion` at or above the first stable carrying the client half, on
 both estates with both stores serving it, AND the warning silent on production for a week. Then the
 branch becomes a 400, which is what makes PKCE REQUIRED rather than offered. It also needs the
-redirect hardening in [backlog](backlog.d/p2-the-mobile-sign-in-returns-through-a-custom-scheme-pkce-binds-the-code-not.md)
+redirect hardening in [backlog](backlog.d/auth-refresh-sign-out-and-sessions.md#p2---the-mobile-sign-in-returns-through-a-custom-scheme-pkce-binds-the-code-not-the-app-2026-10-23)
 to close what PKCE alone does not.
 
 ### No date yet - the exclusions route answered without `withheld`, by a server older than 2026-10-22

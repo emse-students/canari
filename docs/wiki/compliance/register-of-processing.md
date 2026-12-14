@@ -2,7 +2,7 @@
 
 **Status: first version, 2026-10-16**, written from the code and the wiki inventories named in each
 row, after the owner's GDPR review of the same day. Items marked **OPEN** are gaps or unverified
-facts; each is in [backlog](../backlog.d/p2-gdpr-compliance-the-open-items-of-the-register-2026-10-16.md)
+facts; each is in [backlog](../backlog.d/backups-retention-and-gdpr.md#p2---gdpr-compliance-the-open-items-of-the-register-2026-10-16)
 and in the [DPO dossier](dso-dossier.md). The public face of the Canari rows is the privacy policy
 (`frontend/src/routes/legal/privacy/+page.svelte`, <https://canari.emse.fr/legal/privacy>): **a
 change to one is a change to the other.**
@@ -108,7 +108,7 @@ through Alumni - not the synthetic address our sites get), the name, the usernam
 the member's direct MiConnect groups ([50-providers.yaml](../../../infrastructure/authentik/blueprints/50-providers.yaml),
 `miconnect-jeu-bde`). **Retention:** MiConnect keeps the client's refresh tokens 30 days at most; what
 the game keeps is its operator's (the student office) to state, an open item of
-[the register entry](../backlog.d/p2-gdpr-compliance-the-open-items-of-the-register-2026-10-16.md)
+[the register entry](../backlog.d/backups-retention-and-gdpr.md#p2---gdpr-compliance-the-open-items-of-the-register-2026-10-16)
 (n) until answered. A MATERIAL change of the terms, folded into the one re-acceptance of the `1.8.4`
 stable (version `2026-11-30`). The school's CAS is the source. **The public face is `/legal/miconnect`, the ONE detailed copy** (the notice of
 `45-consent.yaml` is two sentences and its link since 2026-11-27). Its revision of 2026-11-27 names
@@ -183,7 +183,7 @@ director and the host (**OPEN**, owed by a human).
 | Recipient | Role | Data | Location | Safeguard |
 | --- | --- | --- | --- | --- |
 | The school's DSI | hosting provider / administrator of the shared host | everything at rest on the host | France | **agreement to write (OPEN)** |
-| Google Firebase Cloud Messaging | processor | push token, push payload (ciphertext, sender and group names, social excerpt; for a call ring, C21: the `call_ring` data to every token of the members who accept calls - the conversation, call and caller ids and whether the call is video, never a name; `call_ring_end` to every member device, call id and reason only; for an iPhone that asked for new-mail notices, every ten minutes a silent push carrying only `type: mail_check` - no name, no address, no count). **With `platform_config.push_mode = wake`** (the content-free push, [entry](../backlog.d/push-payloads-carry-nothing-for-google-and-apple.md)), an MLS frame to a device whose app declared the wake (Android only, until iOS declares) carries only `type: wake`, an opaque random `queuedMessageId`, the `silent` bit and, on a `mentions` conversation, `notifLevel: mentions` - no name, no conversation id, no ciphertext; the device fetches the rest from chat-delivery. Salon, social and form pushes stay as above until step 2 (WP-W4). The privacy policy renders the switch's live value (`/api/version` `push.mode`), so it and this row describe the same estate | USA | **to be confirmed** (Firebase data processing terms; DPF / SCC not documented here) |
+| Google Firebase Cloud Messaging | processor | push token, push payload (ciphertext, sender and group names, social excerpt; for a call ring, C21: the `call_ring` data to every token of the members who accept calls - the conversation, call and caller ids and whether the call is video, never a name; `call_ring_end` to every member device, call id and reason only; for an iPhone that asked for new-mail notices, every ten minutes a silent push carrying only `type: mail_check` - no name, no address, no count). **With `platform_config.push_mode = wake`** (the content-free push, [entry](../backlog.d/push-payloads-content-free-push.md#p1---push-payloads-carry-nothing-for-google-and-apple-owner-recorded-2026-11-01-decided-and-built-2026-11-02-switch-off-raised-from-p2-on-2026-11-10-by-principle-1-of-the-charter)), an MLS frame to a device whose app declared the wake (Android only, until iOS declares) carries only `type: wake`, an opaque random `queuedMessageId`, the `silent` bit and, on a `mentions` conversation, `notifLevel: mentions` - no name, no conversation id, no ciphertext; the device fetches the rest from chat-delivery. Salon, social and form pushes stay as above until step 2 (WP-W4). The privacy policy renders the switch's live value (`/api/version` `push.mode`), so it and this row describe the same estate | USA | **to be confirmed** (Firebase data processing terms; DPF / SCC not documented here) |
 | Apple Push Notification service | processor | device token, alert title (sender or group name); a call: the generic `Appel entrant` alert, without any name (C21, once #2299 is merged); the data FCM relays to it | USA | **to be confirmed** |
 | Cloudflare | processor (legacy names only) | requests, IPs, payloads outside E2E content | USA / global edge | **to be confirmed** |
 | Cloudflare Realtime STUN/TURN | processor (calls, C21) | every ANSWERED call: each device's IP and the call time; RELAYED calls also the other device's IP, the duration, the volume and the E2E-encrypted media; no account identifier | USA / global edge | **OPEN (owner): which Cloudflare data processing addendum covers Realtime/TURN** |
