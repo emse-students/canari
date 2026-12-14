@@ -20,6 +20,12 @@ import MailCompose from './MailCompose.svelte';
 vi.mock('$lib/mail/mailClient.svelte', () => ({
   currentMailClient: () => ({ userId: 'u1' }),
 }));
+// The recipient chips draw `MailSenderAvatar`; its Canari lookup is its own suite's business.
+vi.mock('$lib/mail/mailSenderFaces.svelte', () => ({
+  canariSenderOf: () => null,
+  wantCanariSender: () => undefined,
+  senderRetryEpoch: () => 0,
+}));
 
 // The font menu's outro is a Web Animation that may finish after the last test: the shim stays for the file.
 adoptTransitionAnimations();

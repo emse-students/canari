@@ -7,19 +7,23 @@
    * Every keystroke may ask the directory; an answer is applied only if it answers the text STILL
    * typed (a counter of requests, never a timer), so a slow answer for "le" never replaces the one
    * for "leca". Enter, a comma or a semicolon turns the text into a chip when it is an address.
+   *
+   * Faces are `MailSenderAvatar`, the face of a person everywhere in Mail: a member's Canari photo.
+   * A burst of new rows costs ONE batched member lookup (`mailSenderFaces`), answers are held, and a
+   * Gravatar is asked only for a row near the viewport, so a typed query never costs more than its
+   * directory calls and rows scrolled out of view load nothing.
    */
   import { X } from '@lucide/svelte';
   import type { Snippet } from 'svelte';
   import Button from '$lib/components/ui/Button.svelte';
   import Input from '$lib/components/ui/Input.svelte';
-  import AvatarPlaceholder from '$lib/components/shared/AvatarPlaceholder.svelte';
+  import MailSenderAvatar from './MailSenderAvatar.svelte';
   import { m } from '$lib/paraglide/messages';
   import type { MailApi } from '$lib/mail/mailApi';
   import { classifyMailFailure } from '$lib/mail/mailErrors';
   import { displayNameOf } from '$lib/mail/mailFormat';
   import type { DirectoryMatch, MailAddress } from '$lib/mail/mailTypes';
   import { parseMailbox } from '$lib/mail/zimbraParse';
-  import { getInitials } from '$lib/utils/avatar';
   import { Log } from '$lib/utils/Log';
 
   interface Props {
@@ -119,9 +123,10 @@
           class="bg-cn-surface-alt text-text-main flex items-center gap-1.5 rounded-full py-0.5 pr-1 pl-0.5 text-sm font-semibold"
           data-mail-chip
         >
-          <AvatarPlaceholder
+          <MailSenderAvatar
+            address={recipient.address}
+            name={displayNameOf(recipient)}
             seed={recipient.address}
-            initials={getInitials(displayNameOf(recipient))}
             class="text-2xs h-6 w-6 rounded-full"
           />
           <span class="text-fade max-w-32" title={recipient.address}
@@ -173,9 +178,10 @@
             class="hover:bg-cn-surface-alt flex w-full items-center gap-3 px-4 py-2 text-left"
             onclick={() => add(suggestion)}
           >
-            <AvatarPlaceholder
+            <MailSenderAvatar
+              address={suggestion.address}
+              name={displayNameOf(suggestion)}
               seed={suggestion.address}
-              initials={getInitials(displayNameOf(suggestion))}
               class="h-8 w-8 shrink-0 rounded-full text-xs"
             />
             <span class="flex min-w-0 flex-col">
