@@ -23,7 +23,7 @@ export interface ProfileEditResult {
  *
  * THE ORDER IS THE DESIGN: authentik first, because it is the source of truth and every other
  * application reads it at the next sign-in (D14); then Canari's own row, because Canari never
- * re-reads authentik for an active session (a session is 7 days idle, so "the next sign-in" would be
+ * re-reads authentik for an active session (a session is 30 days idle, so "the next sign-in" would be
  * never); then the audit row, in the SAME transaction as that row, so a trace exists exactly when
  * both sources were written. A failure at authentik stops everything with nothing changed; a failure
  * after it is logged loud, because the sources now disagree until the person's next sign-in
