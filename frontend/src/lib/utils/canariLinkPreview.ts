@@ -28,7 +28,6 @@ import {
   postPreviewTitle,
   type CanariLinkPreview,
 } from '$lib/utils/canariLinkPreviewFormat';
-import { publicAppLinkLabel } from '$lib/utils/publicAppUrl';
 import { getUserDisplayNameSync, resolveUserDisplayName } from '$lib/utils/users/displayName';
 
 export type { CanariLinkPreview, CanariLinkTarget } from '$lib/utils/canariLinkPreviewFormat';
@@ -48,11 +47,6 @@ function cachePreview(href: string, preview: CanariLinkPreview): CanariLinkPrevi
   }
   previewCache.set(href, preview);
   return preview;
-}
-
-/** Returns a cached preview for `href` when already loaded. */
-export function getCachedCanariLinkPreview(href: string): CanariLinkPreview | null {
-  return previewCache.get(href) ?? null;
 }
 
 async function fetchPostPreview(postId: string): Promise<CanariLinkPreview> {
@@ -265,7 +259,8 @@ export async function fetchCanariLinkPreview(href: string): Promise<CanariLinkPr
     const fallback: CanariLinkPreview = {
       kind: 'route',
       categoryLabel: CANARI_BADGE_LABEL,
-      title: publicAppLinkLabel(href) ?? m.link_label_generic(),
+      // The reader cannot see the target (or it did not answer): no name, no kind of thing.
+      title: m.link_label_generic(),
       subtitle: m.link_preview_unavailable(),
     };
     return answered ? cachePreview(href, fallback) : fallback;
