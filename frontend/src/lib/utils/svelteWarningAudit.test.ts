@@ -1,5 +1,6 @@
 // @vitest-environment happy-dom
 import { Log } from './Log';
+import { forgetConsoleWrapperForTest, installConsoleIdTruncation } from './logTruncate';
 import {
   forgetSvelteWarningAuditForTest,
   installSvelteWarningAudit,
@@ -9,14 +10,19 @@ import {
 describe('installSvelteWarningAudit', () => {
   const originalWarn = console.warn;
   let logged: string[];
+  let native: ReturnType<typeof vi.fn>;
 
   beforeEach(() => {
     forgetSvelteWarningAuditForTest();
+    forgetConsoleWrapperForTest();
     logged = [];
     vi.spyOn(Log, 'i').mockImplementation((_tag: string, message?: unknown) => {
       logged.push(String(message));
     });
-    console.warn = vi.fn();
+    native = vi.fn();
+    console.warn = native as unknown as typeof console.warn;
+    // The audit reads the warning on the console wrapper the app installs, so the tests use that one.
+    installConsoleIdTruncation();
   });
 
   afterEach(() => {
@@ -33,10 +39,9 @@ describe('installSvelteWarningAudit', () => {
   });
 
   it('passes the warning through and ignores every other one', () => {
-    const inner = console.warn as ReturnType<typeof vi.fn>;
     installSvelteWarningAudit();
     console.warn('something else');
-    expect(inner).toHaveBeenCalledWith('something else');
+    expect(native).toHaveBeenCalledWith(expect.any(String), 'something else');
     expect(logged).toHaveLength(0);
   });
 

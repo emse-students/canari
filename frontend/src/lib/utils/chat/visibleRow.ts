@@ -83,3 +83,29 @@ export function resolveAnchor(
   if (at >= 0) return { index: at, exact: true };
   return { index: Math.min(Math.max(anchor.index, 0), ids.length - 1), exact: false };
 }
+
+/**
+ * Remembers which boxless rows of the open thread were already accused, so a row that stays boxless
+ * through hundreds of scroll measures is reported ONCE (the repeat count is kept for the caller) and
+ * not once per probe (260 lines in one 1.10.1 log, five rows). Reset when the thread changes.
+ */
+export class BoxlessLedger {
+  private readonly seen = new Map<string, number>();
+
+  /** Records one sighting of row `id`; `first` is true only for the sighting worth a log line. */
+  note(id: string): { first: boolean; count: number } {
+    const count = (this.seen.get(id) ?? 0) + 1;
+    this.seen.set(id, count);
+    return { first: count === 1, count };
+  }
+
+  /** How many times `id` was met boxless since the last reset (0 when never). */
+  countOf(id: string): number {
+    return this.seen.get(id) ?? 0;
+  }
+
+  /** Forgets every sighting: the thread changed, a row accused before may be accused again. */
+  reset(): void {
+    this.seen.clear();
+  }
+}
