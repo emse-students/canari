@@ -3654,3 +3654,13 @@ puts a `CAGradientLayer` mask on the title's label, over its last `2em`, only wh
 is wider than the label, mirrored for right-to-left. Every layout pass decides it from the measure,
 so no timer. NOT YET READ ON A DEVICE: the label is found by walking the subviews, which the
 configuration API does not expose. The "Ajouter un commentaire..." placeholder is not a name and stays.
+
+## Mail thread view (owner, 2026-12-14)
+
+Reference: **Gmail Android's conversation view**. Every message of a thread, folded or open, sits on
+ONE grid: the same outer inset (the reader's `px-4`), the same 40 px avatar at the same x, then the
+name column. Messages are separated by thin `divide-y` dividers, never a card on one and a bare row
+on the next. The open message's body and its "..." quote pill start at the INSET (under the avatar; in `theme` mode the text itself is at the inset, while the forced-light HTML panel has its EDGE there and its text 12 px further in, `mailHtml.ts` body `padding:12px`),
+not under the name. `MailThread.svelte` draws the avatar from one `AVATAR_CLASS`; `mailPanelGutters.test.ts`
+holds the contract. Before: the folded row was a card inset by `px-3` with a 32 px avatar, the open one
+a bare 40 px row.
