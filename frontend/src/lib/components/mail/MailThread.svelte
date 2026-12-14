@@ -195,6 +195,13 @@
     })
   );
 
+  /**
+   * ONE grid for every message, folded or open (owner, 2026-12-14, Gmail's conversation view): the
+   * same outer inset, this avatar at the same x, then the name column. Bodies and the quote pill
+   * start at the inset, not under the name.
+   */
+  const AVATAR_CLASS = 'h-10 w-10 shrink-0 rounded-full text-sm';
+
   /** Oldest first, Sent included, Trash and Junk out, one copy per Message-ID. */
   const messages = $derived(threadMessages(conversation?.messages ?? []));
 
@@ -374,13 +381,13 @@
         {/if}
       </div>
 
-      <div class="flex flex-col gap-3">
+      <div class="divide-cn-border flex flex-col divide-y" data-mail-thread-list>
         {#each layout as item, i (item.kind === 'gap' ? `gap-${i}` : item.message.id)}
           {#if item.kind === 'gap'}
             <Button
               variant="soft"
               size="compact"
-              class="self-start rounded-full"
+              class="my-3 self-start rounded-full"
               onclick={() => (showMiddle = true)}
               data-mail-thread-gap
             >
@@ -399,7 +406,7 @@
             {#if !expanded.has(message.id)}
               <Button
                 variant="bare"
-                class="bg-cn-surface-alt flex items-center gap-3 rounded-lg px-3 py-2 text-left"
+                class="flex w-full items-center gap-3 py-3 text-left"
                 onclick={() => toggleExpanded(message.id)}
                 data-mail-message-folded
               >
@@ -407,7 +414,7 @@
                   address={sender?.address ?? null}
                   name={senderName}
                   seed={message.id}
-                  class="h-8 w-8 shrink-0 rounded-full text-xs"
+                  class={AVATAR_CLASS}
                 />
                 <span class="flex min-w-0 flex-1 flex-col">
                   <span class="text-text-main text-fade text-sm font-bold">{senderName}</span>
@@ -419,7 +426,7 @@
               </Button>
             {:else}
               <article
-                class="flex flex-col gap-3"
+                class="flex flex-col gap-3 py-3"
                 data-mail-message
                 data-mail-message-id={message.id}
               >
@@ -428,7 +435,7 @@
                     address={sender?.address ?? null}
                     name={senderName}
                     seed={message.id}
-                    class="h-10 w-10 shrink-0 rounded-full text-sm"
+                    class={AVATAR_CLASS}
                   />
                   <div class="flex min-w-0 flex-1 flex-col">
                     <Button
