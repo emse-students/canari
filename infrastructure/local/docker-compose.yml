@@ -354,7 +354,6 @@ services:
       GARAGE_ACCESS_KEY_ID: ${GARAGE_ACCESS_KEY_ID:?run 'make local-env' - infrastructure/.env carries no GARAGE_ACCESS_KEY_ID}
       GARAGE_SECRET_ACCESS_KEY: ${GARAGE_SECRET_ACCESS_KEY:?run 'make local-env' - infrastructure/.env carries no GARAGE_SECRET_ACCESS_KEY}
       GARAGE_BUCKET: ${GARAGE_BUCKET:?run 'make local-env' - infrastructure/.env carries no GARAGE_BUCKET}
-      MEDIA_MAX_SIZE_MB: "${MEDIA_MAX_SIZE_MB:-50}"
       # THE INDEX IS IN POSTGRES since slice 1 of the move (docs/wiki/services/media-service.md,
       # "Moving the state to Postgres"): the estate's database, through the variables core reads.
       DB_HOST: postgres

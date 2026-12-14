@@ -83,6 +83,7 @@ describe('PlatformService', () => {
       retentionLiveReplayDays: 3,
       retentionChatReelDays: 30,
       retentionIdleFileDays: 90,
+      mediaMaxMb: 200,
     };
     expect(service.isAccessBlockedByMaintenance(config, false)).toBe(true);
     expect(service.isAccessBlockedByMaintenance(config, true)).toBe(false);
@@ -107,6 +108,7 @@ describe('PlatformService', () => {
       retentionLiveReplayDays: 3,
       retentionChatReelDays: 30,
       retentionIdleFileDays: 90,
+      mediaMaxMb: 200,
     };
     expect(service.isAccessBlockedByMaintenance(config, false)).toBe(false);
     expect(service.isAccessBlockedByMaintenance(config, true)).toBe(false);
@@ -135,6 +137,7 @@ describe('PlatformService', () => {
       retentionLiveReplayDays: 3,
       retentionChatReelDays: 30,
       retentionIdleFileDays: 90,
+      mediaMaxMb: 200,
     });
 
     await service.ensureDefaults();
@@ -221,6 +224,7 @@ describe('PlatformService', () => {
       retentionLiveReplayDays: 3,
       retentionChatReelDays: 30,
       retentionIdleFileDays: 90,
+      mediaMaxMb: 200,
     };
     repo.findOne.mockResolvedValue(existing);
     repo.findOneOrFail.mockResolvedValue(existing);
@@ -297,6 +301,7 @@ describe('PlatformService', () => {
         retentionLiveReplayDays: 3,
         retentionChatReelDays: 30,
         retentionIdleFileDays: 90,
+        mediaMaxMb: 200,
       };
       repo.findOne.mockResolvedValue(existing);
       repo.findOneOrFail.mockResolvedValue(existing);
@@ -381,6 +386,7 @@ describe('PlatformService', () => {
         retentionLiveReplayDays: 3,
         retentionChatReelDays: 30,
         retentionIdleFileDays: 90,
+        mediaMaxMb: 200,
       };
       repo.findOne.mockResolvedValue(existing);
       repo.findOneOrFail.mockResolvedValue(existing);
@@ -450,6 +456,7 @@ describe('PlatformService', () => {
       retentionLiveReplayDays: 3,
       retentionChatReelDays: 30,
       retentionIdleFileDays: 90,
+      mediaMaxMb: 200,
     };
     repo.findOne.mockResolvedValue(existing);
     repo.findOneOrFail.mockResolvedValue(existing);
@@ -483,6 +490,7 @@ describe('PlatformService', () => {
       retentionLiveReplayDays: 3,
       retentionChatReelDays: 30,
       retentionIdleFileDays: 90,
+      mediaMaxMb: 200,
     };
     repo.findOne.mockResolvedValue(existing);
     repo.findOneOrFail.mockResolvedValue(existing);
@@ -725,6 +733,7 @@ describe('PlatformService', () => {
       retentionLiveReplayDays: 3,
       retentionChatReelDays: 14,
       retentionIdleFileDays: 90,
+      mediaMaxMb: 200,
     });
   });
 
@@ -814,6 +823,24 @@ describe('PlatformService', () => {
         { actorId: ADMIN, field: 'pushMode', oldValue: 'full', newValue: 'wake' },
         { actorId: ADMIN, field: 'retentionReelDays', oldValue: '365', newValue: '180' },
       ]);
+    });
+
+    it('journals the upload ceiling (mediaMaxMb) with both values and logs it at warn', async () => {
+      const existing = rowWithMin('0.13.0');
+      existing.mediaMaxMb = 200;
+      const warn = jest.spyOn(Logger.prototype, 'warn').mockImplementation(() => undefined);
+
+      const result = await service.updateConfig({ mediaMaxMb: 300 }, ADMIN);
+
+      expect(result.mediaMaxMb).toBe(300);
+      expect(repo.update).toHaveBeenCalledWith({ id: 1 }, { mediaMaxMb: 300 });
+      expect(inserted).toHaveBeenCalledWith(PlatformConfigChange, [
+        { actorId: ADMIN, field: 'mediaMaxMb', oldValue: '200', newValue: '300' },
+      ]);
+      expect(warn.mock.calls.map((c) => String(c[0]))).toContain(
+        'mediaMaxMb 200 -> 300 by=aaaaaaaa'
+      );
+      warn.mockRestore();
     });
 
     it('keeps a cleared message as null, not as the text "null"', async () => {

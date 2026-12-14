@@ -30,6 +30,7 @@ describe('VersionService', () => {
       retentionLiveReplayDays: 3,
       retentionChatReelDays: 14,
       retentionIdleFileDays: 90,
+      mediaMaxMb: 200,
     }),
   } as unknown as PlatformService;
 

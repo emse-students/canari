@@ -130,6 +130,8 @@ media_columns=$(find apps -name '*.entity.ts' -print0 2>/dev/null | xargs -0 -r 
     sub(/[?!]?[ \t]*:.*$/, "", name);
     # `media` as a camelCase WORD (`media`, `mediaId`, `reelMediaId`), never inside another one: `medianGapMs`
     # is a time, and a substring match read it as a media column (2026-12-10).
+    # `mediaMaxMb` is the platform upload ceiling, a plain number: it references no object (2026-12-14).
+    if (name == "mediaMaxMb") { col = ""; next }
     if (name ~ /(^m|M)edia([A-Z0-9_]|$)/ || name == "logoUrl" || name == "imageUrl" || name == "attachments")
       print (col != "" ? col : name);
     col = "";
