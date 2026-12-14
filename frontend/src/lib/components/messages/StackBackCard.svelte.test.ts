@@ -48,7 +48,7 @@ function ref(over: Partial<MediaRef> = {}): MediaRef {
 }
 
 const live: Array<() => void> = [];
-function show(props: { media: MediaRef; enabled: boolean }) {
+function show(props: { media: MediaRef; enabled: boolean; distance?: () => number }) {
   const p = $state(props);
   const inst = mount(StackBackCard, { target: document.body, props: p });
   const off = () => unmount(inst);
@@ -74,10 +74,11 @@ afterEach(() => {
 });
 
 describe('StackBackCard', () => {
-  it('loads in the background lane with no distance, so it never outranks a real photo', async () => {
-    show({ media: ref(), enabled: true });
+  it('loads in the foreground lane ranked by the front row distance, so a visible card never waits behind the background lane', async () => {
+    const distance = () => 0;
+    show({ media: ref(), enabled: true, distance });
     await tick();
-    expect(h.calls).toEqual([{ id: 'media-1', lane: 'background', distance: undefined }]);
+    expect(h.calls).toEqual([{ id: 'media-1', lane: undefined, distance }]);
     expect(document.querySelector('[data-media-stack-thumb]')?.getAttribute('src')).toBe(
       'blob:test/media-1'
     );

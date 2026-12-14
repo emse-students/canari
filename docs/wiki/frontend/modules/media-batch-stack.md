@@ -40,7 +40,7 @@ and `MessageMediaRenderer`. A stack WITH a caption (`bleed`) keeps its own path,
   the card `depth` k behind it, in order. The pill (the count of the send) stays on the front card.
 - **Thumbnails on the back cards (2026-12-13):** they were empty decoration; each card now draws its
   own photo (`StackBackCard.svelte`: member `depth`'s decrypted blob through the ordinary pool, an
-  `<img>`). It asks only once the front card has its blob (so only a row near the screen pays), and
+  `<img>`). It asks only once the front card has its blob (so only a row near the screen pays), in the foreground lane ranked by the row's distance like the front photo (2026-12-14: the background lane left a visible card empty behind a busy thread), and
   only for the at most three cards drawn, never for all ten of a send. A video member or a failed
   load leaves its card plain (logged). The cards keep `overflow-hidden` so the photo follows the corner.
 - **Pivot:** every card turns about its bottom centre (`transform-origin: 50% 100%`), no scale-down.

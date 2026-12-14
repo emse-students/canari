@@ -1463,6 +1463,7 @@
                 <MessageMediaRenderer
                   {mediaRef}
                   {mediaStack}
+                  distance={rowDistance}
                   onReactSend={onReact ? (emoji) => onReact!(messageId, emoji) : undefined}
                   reactedByMe={stackMine}
                   {blobUrl}

@@ -5,8 +5,9 @@
    * loaded), through the ordinary decrypted-media pool, so a send of ten photos pays for the cards
    * the fan DRAWS (at most three behind the front), never for all ten.
    *
-   * It loads in the gate's `background` lane: a decorative card must never outrank a real photo of a
-   * nearby row (no distance getter would rank it as visible). The effect is keyed on the media id, a
+   * It loads in the FOREGROUND lane ranked by the front row's distance (2026-12-14): the background
+   * lane waits behind every foreground waiter, and a tall screenshot is a LARGE body, so on a busy
+   * thread a visible back card could stay plain. The effect is keyed on the media id, a
    * string, with the ref read untracked: a refetch or a reaction hands the row a fresh `media`
    * object with the same content, and tracking the object released, blanked and re-requested the
    * card (the same defect as `MessageBubble`'s download effect). A video or a failure leaves the
@@ -27,8 +28,14 @@
     media: MediaRef;
     /** Whether the fan may fetch this card now (the front card is loaded). */
     enabled: boolean;
+    /**
+     * How far the fan's row is from the screen, the SAME getter the front card ranks by: a back
+     * card is on screen whenever its front card is, so it queues like that photo (foreground lane,
+     * nearest first), never behind every real photo in the background lane.
+     */
+    distance?: () => number;
   }
-  let { media, enabled }: Props = $props();
+  let { media, enabled, distance }: Props = $props();
 
   let url = $state<string | null>(null);
   let failure = $state<MediaFailureCause | null>(null);
@@ -55,7 +62,7 @@
     const abort = new AbortController();
     Log.d('MESSAGE', `fan card ${mediaId.slice(0, 8)}: thumbnail requested`);
     new MediaService()
-      .downloadAndDecrypt(ref, abort.signal, undefined, 'background')
+      .downloadAndDecrypt(ref, abort.signal, distance)
       .then((blob) => {
         if (destroyed) {
           releaseDecryptedMediaBlobUrl(ref);
