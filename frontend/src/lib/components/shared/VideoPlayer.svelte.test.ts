@@ -744,8 +744,8 @@ it('the reel variant draws its video over the WHOLE box, never at its intrinsic 
   expect(video.classList.contains('h-full')).toBe(true);
   expect(video.classList.contains('w-full')).toBe(true);
   expect(video.className).not.toContain('max-h-full');
-  expect(video.style.objectFit).toBe('cover');
-  expect(video.dataset.reelVideoFit).toBe('cover');
+  expect(video.classList.contains('object-contain')).toBe(true);
+  expect(video.className).not.toContain('object-cover');
 });
 
 // ------------------------------------------------------- a conversation's viewer (owner, 2026-11-10)

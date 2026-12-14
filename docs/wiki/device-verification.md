@@ -86,7 +86,7 @@ The lead read the group-call mesh on dev (`group_calls_mode = mesh`, relay none)
 | 3-way audio | PASS |
 | 3-way video | PASS |
 | Caps (room full) | PASS |
-| Empty-room ring (a, b, c first half) | PASS; the SECOND half of (c), a non-caller hanging up last with C killed, is OWED ([entry](backlog.d/reading-owed-group-call-ring-outlives-a-non-callers-last-hangup-killed-app.md)) |
+| Empty-room ring (a, b, c first half) | PASS; second half of (c), read 2026-12-14 on dev 1.10.3-alpha.1: PASS. A caller first, a participant last, and the killed Mi 9T rang its full 60 s window. |
 | One device per user | PASS |
 | Late join | Not built ([the entry](backlog.d/p2-an-active-group-call-can-be-joined.md) stays) |
 | Old-app UX | Not verified ([a reading entry](backlog.d/reading-owed-group-call-ring-on-an-old-app.md)) |

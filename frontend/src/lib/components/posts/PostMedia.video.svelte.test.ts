@@ -87,6 +87,16 @@ describe("PostMedia - a video is Canari's to play", () => {
     expect(video.getAttribute('src')).toBe('blob:clip');
   });
 
+  it('the gallery viewer fills its box and contains, so a small clip is scaled UP (owner, 2026-12-14)', async () => {
+    const target = await mountVideo({ galleryMode: true });
+    const video = target.querySelector('video')!;
+    for (const cls of ['h-full', 'w-full', 'object-contain']) {
+      expect(video.classList.contains(cls), cls).toBe(true);
+    }
+    expect(video.className).not.toContain('max-h-full');
+    expect(video.className).not.toContain('max-w-full');
+  });
+
   it('the single-media viewer opened from the feed does too', async () => {
     const target = await mountVideo({});
     expect(player()).toBeNull();
