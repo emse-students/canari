@@ -33,7 +33,7 @@ export function maxVideoMinutes(maxBytes: number): number {
  * planned: the encoder's own refusal stays the authority). The source's audio is unknown at pick,
  * so the encoded cost is assumed.
  */
-export function reducedResolutionFor(
+function reducedResolutionFor(
   facts: { width: number | null; height: number | null; durationSeconds: number },
   maxBytes: number
 ): number | null {

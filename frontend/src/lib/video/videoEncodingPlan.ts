@@ -27,7 +27,7 @@ export const VIDEO_MIN_BITRATE = 400_000;
  * 0.49 Mb/s at 720p came out blocky). A profile's `maxShortSide` is the top of ITS ladder, so `chat`
  * (540) walks 540, 480, 360 and `feed` walks 720, 540, 480, 360.
  */
-export const VIDEO_RESOLUTION_LADDER = [720, 540, 480, 360] as const;
+const VIDEO_RESOLUTION_LADDER = [720, 540, 480, 360] as const;
 
 /**
  * The fewest bits a rung may spend per pixel per frame. 0.054 is C3's own density, read off 720p
@@ -163,7 +163,7 @@ export function outputDimensions(
  * it is below what the profile (and the source) would give with no budget. The last rung is taken
  * whatever the density, since the floor bitrate already sustains it.
  */
-export function chooseOutputDimensions(
+function chooseOutputDimensions(
   displayWidth: number,
   displayHeight: number,
   videoBitrate: number,
