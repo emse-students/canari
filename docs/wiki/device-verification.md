@@ -62,6 +62,22 @@ only" was stale), [NOTIF-15](cross-client-testing-archive.md) (was `pending`), t
 [2026-11-14 decision](decisions/owner-decisions-of-2026-11-14.md) (dated note), and
 [device-readings-2026-10](device-readings-2026-10.md) (a row read `NOT-OBSERVABLE`).
 
+## The readings of 2026-12-14 (`1.10.2-alpha.5`): a link shows its address, a large video is compressed before it is queued
+
+Taken by a reading agent on the Mi 9T (release APK installed in place, `versionCode 101000205`, data kept), signed in on dev as the Alpha test account; the Alpha web seat of the harness sent the link messages into the account's own Notes chat. Dev's live media ceiling is 50 MiB (`/api/media/limits`), not the 100 MiB the entry assumed, so the pick-time duration limit is 15 minutes there (about 31 minutes at 100 MiB). The large videos were generated locally with ffmpeg and deleted from the phone and the PC afterwards.
+
+| Reading | Where | Verdict |
+| --- | --- | --- |
+| A link shows its address | Mi 9T, Alpha web seat | **PASS.** Three messages: a dev `/bookings` link, a production `/bookings` link and a long external URL with a query. The link text reads `dev.canari-emse.fr/bookings` and `canari-emse.fr/bookings` (no `https://`), the long one shows the host `example.org` then a faded, cut path; the accessibility tree keeps the full URL. Same on web and phone. |
+| An in-app link's card names the page | Mi 9T | **PASS.** The `/bookings` cards are titled "Réservations" with the subtitle "Ouvrir dans Canari"; the external card is titled with its host and carries the external icon. |
+| A link to a target the reader cannot see shows "Lien" | none | **NOT READ.** No fixture on the bench produced a 403 or 404 target; the entry stays open for this one case. |
+| A large video is prepared in the composer | Mi 9T | **PASS.** A 1 minute 1080p clip of 227 MB attached to a new post, Publish pressed: within about 2 s the line "Préparation de la vidéo... 2 %" with its cancel button showed, Photo/vidéo, camera and file were greyed, the button read "Publication...". It then published with no "could not be saved on this device" message; the post plays in the feed and the Reels viewer, and its information sheet shows 21,5 MB at 1280 x 720. |
+| The same in the post editor | Mi 9T | **PASS.** "Modifier le post", the same video added, Save: "Préparation de la vidéo... 4 %" then 58 %, the thumbnail's remove button hidden, the pickers greyed, button "Sauvegarde..."; about 60 s later the toast "Modifications enregistrées" and a playable video on the post. |
+| A cancel mid-way | Mi 9T | **PASS.** Publish, then the cancel button about 2 s in: the composer kept its text, the thumbnail and "1/10 pièces jointes", Publish was enabled again, no error, no post created. |
+| A video over the limit is refused at pick | Mi 9T | **PASS.** A 33 minute video picked from the composer: the toast "Vidéo trop longue : 15 min maximum." and nothing added (15 minutes because of dev's 50 MiB ceiling). |
+
+Fixtures left on dev, all the Alpha test account: three messages (`R5 dev`, `R5 prod`, `R5 long`) in its Notes chat. The two posts made for the video checks were deleted. Not read: iOS (neither entry needs it), the "Lien" fallback.
+
 ## The readings of 2026-12-14 (`1.10.2-alpha.4`): a manager told of a booking, the house sounds, salon previews, the photo fan
 
 Taken by a reading agent on the Mi 9T (release APK installed in place, `versionCode 101000204`, data kept), signed in on dev as the Alpha test account, with the Beta, Delta and Zeta web seats of the harness as the second accounts and the Alpha desktop seat for the Discussions card (the card is mounted on wide web layouts only, never on the phone). The bench iPhone 12 was updated to `alpha.4` later the same day through the TestFlight app driven over WebDriverAgent (the Update button), and read from its syslog.
