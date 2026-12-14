@@ -25,6 +25,12 @@ pub const MAX_CONNECTIONS: usize = 1_000;
 /// stops here and takes nothing from members.
 pub const MAX_GUEST_CONNECTIONS: usize = 2_000;
 
+/// Live sockets ONE guest subject (`qg:<playerId>`) holds at most. A guest is one phone with one
+/// socket, plus the one a reconnect opens before the old one is declared dead: 2. The member cap of
+/// 32 would be a hole: a `device_id` is chosen by the client, so one address making 63 guest joins
+/// (the per-minute abuse bound) could hold 63 x 32 = 2 016 sockets and fill the whole guest pool.
+pub const MAX_CONNECTIONS_PER_GUEST: usize = 2;
+
 /// Devices one account may enrol: chat-delivery's `MAX_DEVICES_PER_USER`
 /// (`apps/chat-delivery-service/src/retention.constants.ts`), which is the source; a test reads
 /// both and fails when they differ.
@@ -108,6 +114,8 @@ pub struct AppState {
     pub max_connections_per_account: usize,
     /// [`MAX_GUEST_CONNECTIONS`] outside tests.
     pub max_guest_connections: usize,
+    /// [`MAX_CONNECTIONS_PER_GUEST`] outside tests.
+    pub max_connections_per_guest: usize,
     /// Says a subject's refused sockets once, then at each power of ten of their count
     /// ([`AppState::note_refusal`]); a subject is forgotten when it is admitted with room to spare
     /// ([`AppState::admit`]), so a later episode is said from its first refusal again.
@@ -161,6 +169,7 @@ impl AppState {
             max_connections: MAX_CONNECTIONS,
             max_connections_per_account: MAX_CONNECTIONS_PER_ACCOUNT,
             max_guest_connections: MAX_GUEST_CONNECTIONS,
+            max_connections_per_guest: MAX_CONNECTIONS_PER_GUEST,
             refused_admissions: crate::log_repeat::RepeatCounter::new(4_096),
             upgrade_origins: crate::origin::UpgradeOrigins::Wildcard,
             refused_origins: crate::log_repeat::RepeatCounter::new(256),
@@ -213,7 +222,12 @@ impl AppState {
                 held_by_account += senders.len();
             }
         }
-        if held_by_account >= self.max_connections_per_account {
+        let account_limit = if guest {
+            self.max_connections_per_guest
+        } else {
+            self.max_connections_per_account
+        };
+        if held_by_account >= account_limit {
             return Err(AdmissionRefusal::Account {
                 held: held_by_account,
             });
@@ -233,7 +247,7 @@ impl AppState {
         // A REFUSAL EPISODE ENDS WHEN ITS SUBJECT IS ADMITTED WITH ROOM TO SPARE - a fact, not a
         // delay. "With room to spare" because a subject sitting AT its limit is admitted each time
         // one of its sockets leaves and refused again at once: that is one episode, not many.
-        if held_by_account + 1 < self.max_connections_per_account {
+        if held_by_account + 1 < account_limit {
             self.refused_admissions.forget(user_id);
         }
         if guest {
@@ -503,6 +517,21 @@ mod tests {
         let (refused, _rx) = ask(&state, "user-3", "device-1", 3);
 
         assert_eq!(refused, Err(AdmissionRefusal::Process { held: 2 }));
+    }
+
+    /// A guest holds at most 2 sockets whatever `device_id` it names; a member keeps its own cap.
+    #[test]
+    fn a_guest_s_third_socket_is_refused_while_a_member_s_is_not() {
+        let state = state();
+        let (_a, _ra) = ask(&state, "qg:p1", "d1", 1);
+        let (_b, _rb) = ask(&state, "qg:p1", "d2", 2);
+        let (third, _rc) = ask(&state, "qg:p1", "d3", 3);
+        assert_eq!(third, Err(AdmissionRefusal::Account { held: 2 }));
+        let _held: Vec<_> = (0..3)
+            .map(|i| ask(&state, "user-1", &format!("d{i}"), 10 + i))
+            .collect();
+        let (member, _rm) = ask(&state, "user-1", "d9", 20);
+        assert_eq!(member, Ok(1));
     }
 
     #[test]

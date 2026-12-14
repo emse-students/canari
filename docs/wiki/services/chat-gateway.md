@@ -131,6 +131,12 @@ can be passed. Two limits, per process:
   signed with a key derived from `JWT_SECRET`, see the CanaQuiz module page) have their OWN pool,
   **2000** (`MAX_GUEST_CONNECTIONS`), counted apart under the same lock: a guest never takes a
   member's place. An abuse bound, not a product limit; the reasoning is on the module page.
+  **Each guest subject holds at most 2 sockets** (`MAX_CONNECTIONS_PER_GUEST`: one phone and the
+  socket its reconnect opens), not the member 32: with 32, one address (63 guest joins a minute, 32
+  client-chosen `device_id`s each) could hold 2,016 sockets and fill the pool alone. **The pool is
+  still global**: one address hosting its own games could fill it in about 17 min (2,000 sockets at
+  120 joins a minute) until the 12 h game close; the event-driven close of a game's guest sockets is
+  the slice-4 item.
 
 **The place is taken BEFORE the upgrade, and a refusal is a `503`.** A client resets its
 reconnection delay when its socket OPENS (`openGatewayConnection`), so a refusal delivered as a

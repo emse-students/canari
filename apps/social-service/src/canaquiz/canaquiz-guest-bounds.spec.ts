@@ -51,6 +51,39 @@ describe('GuestJoinBounds', () => {
     bounds.admit('a', G1, 0);
   });
 
+  it('gives the counted unit back when the save fails', () => {
+    const bounds = build({ perAddressPerMinute: 1, perAddressPerGame: 1, perGame: 100 });
+    bounds.admit('a', G1, 0);
+    bounds.release('a', G1);
+    bounds.admit('a', G1, 0);
+    expect(() => bounds.admit('a', G1, 1)).toThrow(limited);
+  });
+
+  /** The race: every join reads the SAME count, then saves. Serialized, the bound holds. */
+  it('serializes the joins of one game so concurrent joins cannot overshoot its ceiling', async () => {
+    const bounds = build({ perAddressPerMinute: 100, perAddressPerGame: 100, perGame: 3 });
+    let saved = 0;
+    const join = (visitor: string) =>
+      bounds.serialized(G1, async () => {
+        const seen = saved;
+        await new Promise((resolve) => setImmediate(resolve));
+        bounds.admit(visitor, G1, seen);
+        saved += 1;
+      });
+    const results = await Promise.allSettled(['a', 'b', 'c', 'd', 'e'].map(join));
+    expect(results.filter((r) => r.status === 'fulfilled')).toHaveLength(3);
+    expect(saved).toBe(3);
+    expect(bounds.size()).toBeGreaterThan(0);
+  });
+
+  it('keeps a failed join from blocking the next one in its game', async () => {
+    const bounds = build();
+    await expect(
+      bounds.serialized(G1, () => Promise.reject(new Error('save failed')))
+    ).rejects.toThrow('save failed');
+    await expect(bounds.serialized(G1, async () => 'ok')).resolves.toBe('ok');
+  });
+
   it('forgets a stale game and an idle address, so memory stays bounded', () => {
     const bounds = build();
     bounds.admit('a', G1, 0);

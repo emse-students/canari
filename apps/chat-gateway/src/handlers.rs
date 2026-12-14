@@ -1508,7 +1508,11 @@ mod tests {
             .send(r#"{"type":"canaquiz.game"}"#.to_string())
             .await
             .unwrap();
-        match socket.next().await {
+        // BOUNDED, so a frame that never arrives FAILS the test instead of hanging it.
+        let next = tokio::time::timeout(std::time::Duration::from_secs(5), socket.next())
+            .await
+            .expect("the frame must arrive within 5 s");
+        match next {
             Some(Ok(Wire::Text(text))) => assert_eq!(text.as_str(), r#"{"type":"canaquiz.game"}"#),
             other => panic!("the frame must arrive, got {other:?}"),
         }

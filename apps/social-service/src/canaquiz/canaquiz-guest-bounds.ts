@@ -28,6 +28,9 @@ export const DEFAULT_GUEST_JOIN_LIMITS: GuestJoinLimits = {
  * on the injected clock, like the failed-join brake; the per-game ceiling counts the players already
  * in the game, which the caller reads from the database so it survives a restart.
  *
+ * The per-address-per-game window opens at the game's FIRST guest join and ends with the game (12 h
+ * at most): it is a count for the game, not a rate.
+ *
  * Bounded memory: the minute window is swept on every call, and a game's per-address counters are
  * dropped once the game is older than the stale-game bound (it is closed by then).
  */
@@ -35,6 +38,8 @@ export class GuestJoinBounds {
   private readonly logger = new Logger(GuestJoinBounds.name);
   private readonly recent = new Map<string, number[]>();
   private readonly perGame = new Map<string, { since: number; byAddress: Map<string, number> }>();
+  /** The tail of each game's queue of joins in flight (see `serialized`). */
+  private readonly queues = new Map<string, Promise<unknown>>();
 
   constructor(
     private readonly now: () => number,
@@ -66,6 +71,47 @@ export class GuestJoinBounds {
     this.recent.set(visitor, times);
     game.byAddress.set(visitor, joined + 1);
     this.perGame.set(gameId, game);
+  }
+
+  /**
+   * Runs `join` (count the game's guests, `admit`, save) ALONE for its game: joins of one game queue
+   * behind each other in this process, so concurrent joins cannot all read the same count and
+   * overshoot the per-game bound. The queue entry is dropped when the game has no join left, so it
+   * holds only games with a join in flight. (Two social-service processes would still each judge
+   * alone: the bound is an abuse bound, not an exact one, and the bounds are per process anyway.)
+   */
+  async serialized<T>(gameId: string, join: () => Promise<T>): Promise<T> {
+    const previous = this.queues.get(gameId) ?? Promise.resolve();
+    const mine = previous.then(
+      () => join(),
+      () => join()
+    );
+    const tail = mine.catch(() => undefined);
+    this.queues.set(gameId, tail);
+    try {
+      return await mine;
+    } finally {
+      if (this.queues.get(gameId) === tail) this.queues.delete(gameId);
+    }
+  }
+
+  /**
+   * Gives back the units `admit` counted for a join whose save then failed: a failed join must not
+   * spend the address's allowance.
+   */
+  release(visitor: string, gameId: string): void {
+    this.logger.debug(
+      `[CANAQUIZ] guest bounds: ${visitor} given back for game ${gameId.slice(0, 8)}`
+    );
+    const times = this.recent.get(visitor);
+    if (times && times.length > 0) {
+      times.pop();
+      if (times.length === 0) this.recent.delete(visitor);
+    }
+    const game = this.perGame.get(gameId);
+    const joined = game?.byAddress.get(visitor) ?? 0;
+    if (game && joined > 1) game.byAddress.set(visitor, joined - 1);
+    else game?.byAddress.delete(visitor);
   }
 
   /** Entries the bounds currently hold (a spec reads it to prove memory stays bounded). */

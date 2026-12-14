@@ -380,15 +380,25 @@ export class CanaquizGameService {
       });
     }
     this.assertJoinsOpen(game, 'a guest');
-    // ABUSE BOUNDS, never a visible player ceiling (owner, 2026-12-14): the guests already in the
-    // game are read from the database, so the per-game bound survives a restart.
-    const guestsInGame = await this.dataSource
-      .getRepository(QuizPlayer)
-      .count({ where: { gameId: game.id, userId: IsNull() } });
-    this.guestBounds.admit(visitor, game.id, guestsInGame);
-    const player = await this.dataSource
-      .getRepository(QuizPlayer)
-      .save({ gameId: game.id, userId: null, pseudonym: name });
+    // ABUSE BOUNDS, never a visible player ceiling (owner, 2026-12-14). Count, admit and save run
+    // ALONE per game (concurrent joins cannot all read one count and overshoot), the guests already
+    // in the game are read from the database so the per-game bound survives a restart, and a save
+    // that fails gives the counted unit back.
+    const player = await this.guestBounds.serialized(game.id, async () => {
+      const guestsInGame = await this.dataSource
+        .getRepository(QuizPlayer)
+        .count({ where: { gameId: game.id, userId: IsNull() } });
+      this.guestBounds.admit(visitor, game.id, guestsInGame);
+      try {
+        return await this.dataSource
+          .getRepository(QuizPlayer)
+          .save({ gameId: game.id, userId: null, pseudonym: name });
+      } catch (e) {
+        this.logger.warn(`[CANAQUIZ] guest join save failed, allowance given back: ${String(e)}`);
+        this.guestBounds.release(visitor, game.id);
+        throw e;
+      }
+    });
     this.logger.log(`[CANAQUIZ] guest ${player.id.slice(0, 8)} joined game ${game.id.slice(0, 8)}`);
     this.publish([{ type: 'player.joined', gameId: game.id, playerId: player.id, name }]);
     return { gameId: game.id, playerId: player.id };
