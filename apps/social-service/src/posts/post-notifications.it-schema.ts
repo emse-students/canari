@@ -99,7 +99,6 @@ export async function createBellTargetTables(q: (sql: string) => Promise<unknown
       -- erasure on this schema executes its statements on every table present, so a table here
       -- carries every column they name, typed as the entity declares it.
       ADD COLUMN IF NOT EXISTS "userId" varchar(255),
-      ADD COLUMN IF NOT EXISTS email varchar,
       ADD COLUMN IF NOT EXISTS answers jsonb NOT NULL DEFAULT '{}',
       ADD COLUMN IF NOT EXISTS "respondentIdentity" jsonb,
       ADD COLUMN IF NOT EXISTS "paymentSettledBy" varchar(64);
