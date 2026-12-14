@@ -421,7 +421,13 @@ maybe('a key-group frame stored once, against PostgreSQL', () => {
       groupId: KEY_GROUP,
       proto: 'cm93LQ-us',
     });
-    await ds.query(`UPDATE queued_message SET "createdAt" = '2026-10-22 10:00:00.123456'`);
+    // A Date parameter, as the tie test above binds one: a zone-less literal would read back
+    // shifted wherever Node does not run in UTC. A Date carries milliseconds only, so the
+    // microseconds are added in SQL on the SAME session-zone reading.
+    await ds.query(
+      `UPDATE queued_message SET "createdAt" = $1::timestamp + interval '456 microseconds'`,
+      [new Date('2026-10-22T10:00:00.123Z')]
+    );
 
     const first = await service.fetchMessages(
       SEATS[0].userId,
@@ -432,7 +438,8 @@ maybe('a key-group frame stored once, against PostgreSQL', () => {
     expect(first).toHaveLength(1);
     // What the client sends back: the row's own createdAt as a JSON date (milliseconds).
     const cursor = new Date(first[0].createdAt).toISOString();
-    expect(cursor).toBe('2026-10-22T10:00:00.123Z');
+    // Derived from the read, not a hard-coded ISO: only its millisecond truncation is asserted.
+    expect(new Date(cursor).getTime() % 1000).toBe(123);
 
     const next = await service.fetchMessages(
       SEATS[0].userId,

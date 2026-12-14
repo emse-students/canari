@@ -401,7 +401,7 @@ export async function eraseStaleStoredName(params: {
   name: string;
   saveConversation?: (key: string) => Promise<void>;
   /** The store, to repair a stored row the live map does not carry or no longer mirrors. */
-  storage?: Pick<IStorage, 'getConversation' | 'saveConversation'>;
+  storage?: Pick<IStorage, 'getConversation' | 'clearStaleConversationName'>;
 }): Promise<boolean> {
   const { conversations, groupId, name, saveConversation, storage } = params;
   const tag = `[GROUP_LABEL] ${groupId.slice(0, 8)}...`;
@@ -420,23 +420,29 @@ export async function eraseStaleStoredName(params: {
 
   // The live row has nothing to erase (no row, a dated name, or a name it already replaced): the
   // stored copy may still hold the stale text, and it is what the next page load reads.
-  let stored: ConversationMeta | null = null;
-  try {
-    stored = (await storage?.getConversation(groupId)) ?? null;
-  } catch (err) {
-    console.warn(`${tag} the stored row could not be read to erase a stale name: ${String(err)}`);
-    return false;
-  }
-  if (!storage || !stored || stored.nameAt != null || (stored.name ?? '').trim() !== stale) {
-    console.debug(`${tag} no undated stale name left to erase (row: ${convo ? 'live' : 'none'})`);
+  if (!storage) {
+    console.debug(
+      `${tag} no undated stale name left to erase (row: ${convo ? 'live' : 'none'}, no store)`
+    );
     return false;
   }
   try {
     if (key !== undefined && convo && saveConversation) {
-      // The live row is the truth; persisting it carries its newer name over the stale stored one.
+      // The live row is the truth: when the store still holds the stale text, persisting the live
+      // row carries its newer name over it. The read only decides whether that save is needed.
+      const stored = await storage.getConversation(groupId);
+      if (!stored || stored.nameAt != null || (stored.name ?? '').trim() !== stale) {
+        console.debug(`${tag} no undated stale name left to erase (live row kept)`);
+        return false;
+      }
       await saveConversation(key);
     } else {
-      await storage.saveConversation({ ...stored, name: '' });
+      // No live row to carry: the store checks and clears in ONE atomic step, so a rename landing
+      // meanwhile survives (a read here followed by a write would revert it).
+      if (!(await storage.clearStaleConversationName(groupId, stale))) {
+        console.debug(`${tag} no undated stale name left to erase (row: none)`);
+        return false;
+      }
     }
   } catch (err) {
     console.warn(`${tag} the stale stored name was not erased: ${String(err)}`);
