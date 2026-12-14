@@ -40,8 +40,9 @@
  * X-Internal-Secret so only social-service (which owns association-admin authz) can
  * remove blobs - a logged-in client cannot delete another association's public assets.
  *
- * Size limit: configurable via MEDIA_MAX_SIZE_MB (default 100 MB, capped at 100 by policy), and
- * published by GET /media/limits so a client never has to carry a build-time copy of it.
+ * Size limit: the platform setting `media_max_mb` (migration 049, `/admin/platform`), read per request
+ * through social-service's relay (`media-limit.ts`) and published by GET /media/limits so a client
+ * never has to carry a build-time copy of it. There is no env var and no code constant.
  * The service never inspects the ciphertext content.
  */
 import {
@@ -102,21 +103,13 @@ import { assertInternalSecret } from './internal-secret.util';
 import { datingAccessToken, readAccessToken, type AccessCredential } from './access-token';
 import { assertMintableUserId } from './user-id';
 import { fetchLivesMode } from './lives-mode';
+import { fetchMediaMaxBytes, MEDIA_MAX_MB_HARD } from './media-limit';
 import { handedRetention, mediaRetention, type MediaRetentionDays } from './retention-settings';
 import { requireUploadedFile, uploadedFileBuffer, uploadedFileMime } from './uploaded-file';
 import { RouteParams } from '../common/route-params';
 
-const POLICY_MAX_MEDIA_MB = 100;
-const CONFIGURED_MAX_MB = parseInt(process.env.MEDIA_MAX_SIZE_MB ?? '100', 10);
-const MAX_BYTES =
-  Math.min(
-    Number.isFinite(CONFIGURED_MAX_MB) && CONFIGURED_MAX_MB > 0
-      ? CONFIGURED_MAX_MB
-      : POLICY_MAX_MEDIA_MB,
-    POLICY_MAX_MEDIA_MB
-  ) *
-  1024 *
-  1024;
+/** What multer may parse of a single-shot body: the platform setting's own maximum (the handler enforces the real ceiling). */
+const MULTER_MAX_BYTES = MEDIA_MAX_MB_HARD * 1024 * 1024;
 const CHUNK_MAX_BYTES = 50 * 1024 * 1024;
 
 /** Public branding images (association logos); JWT required for upload only. */
@@ -204,6 +197,14 @@ export class MediaController {
       this.logger.debug('[LIVE] a live route was called while lives_mode is off - 404');
       throw new NotFoundException();
     }
+  }
+
+  /**
+   * The upload ceiling in force right now, in bytes (the platform setting, read through the relay -
+   * `media-limit.ts`). A 503 when it cannot be read: an upload is never bounded by a guess.
+   */
+  private maxBytes(): Promise<number> {
+    return fetchMediaMaxBytes(this.logger);
   }
 
   // ---------------------------------------------------------------------------
@@ -313,8 +314,8 @@ export class MediaController {
    *   AES-GCM tag, the IV travelling beside the blob rather than inside it.
    */
   @Get('limits')
-  limits(): { maxBytes: number } {
-    return { maxBytes: MAX_BYTES };
+  async limits(): Promise<{ maxBytes: number }> {
+    return { maxBytes: await this.maxBytes() };
   }
 
   // ---------------------------------------------------------------------------
@@ -323,7 +324,7 @@ export class MediaController {
   @Post('upload')
   @UseInterceptors(
     FileInterceptor('file', {
-      limits: { fileSize: MAX_BYTES },
+      limits: { fileSize: MULTER_MAX_BYTES },
       // Store entirely in memory - we pass raw bytes to Garage
       storage: undefined,
     })
@@ -334,16 +335,21 @@ export class MediaController {
     @Req() req: Request
   ): Promise<{ mediaId: string }> {
     const { sub: ownerId, issuedAt } = this.verifyCredential(req);
+    const maxBytes = await this.maxBytes();
 
     let upload: ReturnType<typeof requireUploadedFile>;
     try {
       upload = requireUploadedFile(file);
     } catch {
-      // NAMES THE CONFIGURED CEILING, NOT THE POLICY ONE. This said `POLICY_MAX_MEDIA_MB` - 100 -
-      // on a service that has always run at 50, so the one line a caller reads when an upload is
-      // refused announced a limit twice the real one.
+      // NAMES THE CEILING IN FORCE: the one line a caller reads when an upload is refused.
       throw new PayloadTooLargeException(
-        `No file provided or file exceeds size limit (${MAX_BYTES} bytes max)`
+        `No file provided or file exceeds size limit (${maxBytes} bytes max)`
+      );
+    }
+    if (upload.size > maxBytes) {
+      this.logger.warn(`Upload refused for ${ownerId}: ${upload.size} bytes over ${maxBytes}`);
+      throw new PayloadTooLargeException(
+        `No file provided or file exceeds size limit (${maxBytes} bytes max)`
       );
     }
 
@@ -443,7 +449,7 @@ export class MediaController {
       ownerId,
       retentionClass,
       totalBytes,
-      MAX_BYTES,
+      await this.maxBytes(),
       issuedAt
     );
     // The service logs the opening (one line); the controller adds none.
@@ -456,7 +462,7 @@ export class MediaController {
   @Post('upload/chunk/:id')
   @UseInterceptors(
     FileInterceptor('chunk', {
-      limits: { fileSize: CHUNK_MAX_BYTES }, // Max 50 MB per chunk
+      limits: { fileSize: CHUNK_MAX_BYTES }, // one LEGACY chunk, never the file: the file's ceiling is the platform setting
       storage: undefined,
     })
   )
@@ -467,7 +473,7 @@ export class MediaController {
   ): Promise<{ ok: boolean }> {
     const ownerId = this.verifyToken(req);
     const buffer = uploadedFileBuffer(file);
-    await this.uploadSessions.chunkAppend(ownerId, id, buffer, MAX_BYTES);
+    await this.uploadSessions.chunkAppend(ownerId, id, buffer, await this.maxBytes());
     return { ok: true };
   }
 
@@ -499,7 +505,7 @@ export class MediaController {
     const mediaId = await this.uploadSessions.chunkComplete(
       ownerId,
       id,
-      MAX_BYTES,
+      await this.maxBytes(),
       retentionClass,
       issuedAt
     );
@@ -537,7 +543,7 @@ export class MediaController {
         header: body?.header,
         encoding: body?.encoding,
       },
-      MAX_BYTES,
+      await this.maxBytes(),
       issuedAt
     );
   }

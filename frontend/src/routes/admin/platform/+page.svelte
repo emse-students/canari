@@ -37,6 +37,7 @@
     type MailMode,
   } from '$lib/utils/appVersion';
   import { PUSH_MODES, type PushMode } from '$lib/admin/pushMode';
+  import { MEDIA_MAX_MB_BOUNDS } from '$lib/admin/mediaMaxMb';
   import { RETENTION_ADMIN_SETTINGS, type RetentionAdminKey } from '$lib/legal/retention';
 
   type PaymentProviderChoice = 'lydia' | 'disabled';
@@ -55,6 +56,7 @@
     mailMode: MailMode;
     groupCallsMode: GroupCallsMode;
     callRelay: CallRelay;
+    mediaMaxMb: number;
   } & Record<RetentionAdminKey, number>;
 
   /**
@@ -97,6 +99,11 @@
     retentionChatReelDays: 30,
     retentionIdleFileDays: 90,
   });
+  /**
+   * The largest upload in MB (migration 049): ONE platform setting, enforced by media-service per
+   * request. A ceiling, not a target.
+   */
+  let mediaMaxMb = $state(200);
   /** One label per retention setting, typed so a new setting cannot reach the form unlabelled. */
   const RETENTION_LABELS: Record<RetentionAdminKey, () => string> = {
     retentionReelDays: m.admin_platform_retention_reel_label,
@@ -325,6 +332,7 @@
     mailMode = data.mailMode;
     groupCallsMode = data.groupCallsMode;
     callRelay = data.callRelay;
+    mediaMaxMb = data.mediaMaxMb;
     retention = Object.fromEntries(
       RETENTION_ADMIN_SETTINGS.map(({ key }) => [key, data[key]])
     ) as Record<RetentionAdminKey, number>;
@@ -351,6 +359,7 @@
       mailMode,
       groupCallsMode,
       callRelay,
+      mediaMaxMb,
       ...retention,
     };
     return Object.fromEntries(
@@ -743,6 +752,32 @@
           {m.admin_platform_call_relay_hint()}
         </p>
       </div>
+
+      <fieldset class="space-y-3">
+        <legend class="text-text-main text-sm font-bold"
+          >{m.admin_platform_media_max_title()}</legend
+        >
+        <p class="text-text-muted text-xs">{m.admin_platform_media_max_hint()}</p>
+        <div class="max-w-xs space-y-1">
+          <Input
+            id="media-max-mb"
+            type="number"
+            label={m.admin_platform_media_max_label()}
+            inputmode="numeric"
+            step="1"
+            min={MEDIA_MAX_MB_BOUNDS.min}
+            max={MEDIA_MAX_MB_BOUNDS.max}
+            required
+            bind:value={mediaMaxMb}
+          />
+          <p class="text-text-muted text-xs">
+            {m.admin_platform_media_max_bounds({
+              min: MEDIA_MAX_MB_BOUNDS.min,
+              max: MEDIA_MAX_MB_BOUNDS.max,
+            })}
+          </p>
+        </div>
+      </fieldset>
 
       <fieldset class="space-y-3">
         <legend class="text-text-main text-sm font-bold"

@@ -291,6 +291,8 @@ parameter nobody declared, and whoever adds a parameter that IS a database key w
 
 ## The upload ceiling is ONE number, and the box publishes it (2026-09-24)
 
+**Since 2026-12-14 the number is the platform setting `media_max_mb`** (default 200 MB, bounds 10 to 1000, edited at `/admin/platform`, journaled), read at every request through social-service's `/api/internal/media-limit` relay (`media-limit.ts`; `503` when the relay is down, no default, no cache). The environment variable below is deleted ([decision](../decisions/2026-12-14/the-upload-ceiling-is-a-platform-setting.md)). The history that follows is why the client asks.
+
 `GET /api/media/limits` answers `{ "maxBytes": <number> }` and takes no token. It exists because the
 client used to carry its OWN copy of the ceiling.
 
@@ -795,7 +797,7 @@ routes in `media.controller.ts` (NO `FileInterceptor`: a spec reads the route me
 - **`init`** declares `totalBytes`, `partBytes` (1 KiB to **8 MiB**, else `400`/`413`; at most 4096 parts) and
   the 20 public `segmented-v1` header bytes as 40 hex digits. Keyless check: magic, version, and
   `20 + plaintext + segments x 16 == totalBytes`. Then, in this order and each a typed answer: `413` over the
-  ceiling (`MEDIA_MAX_SIZE_MB`, 50 on both estates), `429` past **4 open sessions per member** or the staging
+  ceiling (the platform setting `media_max_mb`, 200 MB by default), `429` past **4 open sessions per member** or the staging
   budget (2 GiB declared), `429` past the daily `chat-reel` budget - **reserved ONCE here** with
   `reserveChatReelBudget`, the same machinery as the single POST. A sparse staging file of exactly
   `totalBytes` is created. The part size travels in `init`; the server assumes none.
@@ -1934,7 +1936,6 @@ through the variable.
 | `GARAGE_ACCESS_KEY_ID`                  | yes      | The key Garage provisions on first boot - the only S3 identity in the stack                                                                                                                                  |
 | `GARAGE_SECRET_ACCESS_KEY`              | yes      | Its secret                                                                                                                                                                                                   |
 | `GARAGE_BUCKET`                         | yes      | Bucket name for media blobs (default `canari-media`), **also used for public assets**                                                                                                                        |
-| `MEDIA_MAX_SIZE_MB`                     | no       | Max upload size in MB, measured on the CIPHERTEXT (default 100, capped at 100). **Both estates run `50`.** Published by `GET /api/media/limits` and the only copy of the number                              |
 | `MEDIA_CHAT_REEL_RETENTION_MS`          | no       | The `chat-reel` age window (default 30 days); a bench shortens it to cross it in seconds                                                                                                                     |
 | `MEDIA_PENDING_REEL_TTL_MS`             | no       | How long an unclaimed `reel-pending` upload lives (default 24 h). Milliseconds; under 1 h (3600000) the service REFUSES TO START, and the effective value is logged at boot                                  |
 | `MEDIA_CHAT_REEL_DAILY_BYTES`           | no       | Per-member `chat-reel` upload budget per rolling 24 h (default 500 MB)                                                                                                                                       |

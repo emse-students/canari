@@ -171,7 +171,18 @@ export class PlatformConfig {
   /** See {@link retentionReelDays}: a file sent in a conversation, from its last download. */
   @Column({ name: 'retention_idle_file_days', type: 'int', default: 90 })
   retentionIdleFileDays!: number;
+
+  /**
+   * The largest file an upload may carry, in MB, measured on the ciphertext (migration 049; owner,
+   * 2026-12-14). A CEILING, not a target. Read per request by media-service through social-service's
+   * relay, and published to clients by `GET /api/media/limits`.
+   */
+  @Column({ name: 'media_max_mb', type: 'int', default: 200 })
+  mediaMaxMb!: number;
 }
+
+/** The bounds of {@link PlatformConfig.mediaMaxMb} and its default - the column's CHECK and DEFAULT. */
+export const MEDIA_MAX_MB = { min: 10, max: 1000, default: 200 } as const;
 
 /**
  * Which calls an estate lets start. `off` refuses every call request; `audio` refuses a ring that
