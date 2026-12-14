@@ -77,7 +77,7 @@ Taken by a reading agent on the Mi 9T (release APK installed in place, `versionC
 | A cancel mid-way | Mi 9T | **PASS.** Publish, then the cancel button about 2 s in: the composer kept its text, the thumbnail and "1/10 pièces jointes", Publish was enabled again, no error, no post created. |
 | A video over the limit is refused at pick | Mi 9T | **PASS.** A 33 minute video picked from the composer: the toast "Vidéo trop longue : 15 min maximum." and nothing added (15 minutes because of dev's 50 MiB ceiling). |
 
-Fixtures left on dev, all the Alpha test account: seven messages (`R5 dev`, `R5 prod`, `R5 long` and four `R5 gone` links to targets that do not exist) in its Notes chat. The two posts made for the video checks were deleted; the feed was re-read afterwards and the "R5" post is gone. Not read: iOS (neither entry needs it), a 403 target.
+Fixtures left on dev, all the Alpha test account: eight messages (`R5 dev`, `R5 prod`, `R5 long` and five `R5 gone` links to targets that do not exist) in its Notes chat. The two posts made for the video checks were deleted; the feed was re-read afterwards and the "R5" post is gone. Not read: iOS (neither entry needs it), a 403 target.
 
 ## The readings of 2026-12-14 (`1.10.2-alpha.4`): a manager told of a booking, the house sounds, salon previews, the photo fan
 
