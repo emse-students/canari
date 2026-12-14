@@ -5537,7 +5537,6 @@
   "channel_poll_vote_error": "Vote impossible",
   "pdf_preview_alt": "Aperçu de la première page du document",
   "pdf_open_document_label": "Ouvrir le document",
-  "post_file_ready_to_save": "Prêt - touchez pour enregistrer",
   "pdf_viewer_page_alt": "Page {page} sur {total}",
   "pdf_viewer_page_count": [
     {

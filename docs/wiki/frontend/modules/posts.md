@@ -1601,10 +1601,11 @@ compacted into the gallery; documents were not.
   (`fileCard`). What a tap does (`activate`):
   - **Feedback**: while the fetch runs the card is `aria-busy` and the download icon is a spinner.
   - **The first request wins**: a second tap while one is pending is ignored (it used to overwrite it).
-  - **An open** runs as soon as the file is in (showing the viewer needs no gesture). **A save does
-    not**: a download started from an effect, after the tap, is what WKWebView and Tauri may refuse,
-    so the row turns "ready - tap to save" and the save runs on that second tap. The iPhone reading
-    is owed ([device-verification](../../device-verification.md#m-bis-several-documents-in-a-post-compact-rows-and-the-save-that-needs-its-own-tap---owed-on-iphone)).
+  - **An open and a save both run as soon as the file is in**: the viewer opens, or the same
+    `downloadBlob` as the ready path saves it. One tap on every platform (owner, 2026-12-14: a
+    download is never refused, so the second action follows the first). The old "ready - tap to
+    save" second tap is gone. The reading is taken by the lead on the bench iPhone and the Mi 9T
+    ([device-verification](../../device-verification.md#m-bis-several-documents-in-a-post-compact-rows-and-the-save-that-needs-its-own-tap---owed-on-iphone)).
   - **A failure drops the pending request.** "Reessayer" fetches again and the row is then simply
     ready: the next tap acts at once, the old request never comes back by itself.
   - **A tap beats `deferred`**: a row far from the viewport still fetches when tapped.

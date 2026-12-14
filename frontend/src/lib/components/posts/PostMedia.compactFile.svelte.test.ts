@@ -4,8 +4,8 @@
  * preview, and NO DOWNLOAD UNTIL THE READER ASKS - a post of ten PDFs is ten rows, not ten fetches.
  *
  * What is pinned: the row costs nothing; a tap shows it is working and keeps the FIRST request
- * (a second tap is ignored); an OPEN runs once the file is in, a SAVE waits for a tap of its own
- * (a download started from an effect is outside the gesture WKWebView and Tauri require); a
+ * (a second tap is ignored); an OPEN runs once the file is in, a SAVE runs once as well,
+ * with no second tap (owner, 2026-12-14); a
  * failure drops the request and a retry leaves the row ready; and a tap beats `deferred`.
  */
 import { it, expect, afterEach, vi } from 'vitest';
@@ -126,24 +126,20 @@ it('shows it is working after a tap, then opens the viewer once the file is in',
   expect(save).not.toHaveBeenCalled();
 });
 
-it('a save is NOT run from the effect: the row turns "ready", and the next tap saves', async () => {
+it('a save runs ONCE by itself when the file arrives: one tap, none before', async () => {
   const target = mountFile(true);
   const slow = slowDownload();
   downloadButton(target).click();
   flushSync();
   await tick();
+  expect(save).not.toHaveBeenCalled();
   slow.finish();
   await settle();
 
-  expect(save).not.toHaveBeenCalled();
-  expect(card(target).hasAttribute('data-save-ready')).toBe(true);
-  expect(target.textContent).toContain(m.post_file_ready_to_save());
-
-  downloadButton(target).click();
-  flushSync();
   expect(save).toHaveBeenCalledTimes(1);
   expect(save).toHaveBeenCalledWith('blob:downloaded', 'cours.pdf', { photo: false });
-  expect(card(target).hasAttribute('data-save-ready')).toBe(false);
+  await settle();
+  expect(save).toHaveBeenCalledTimes(1);
 });
 
 it('keeps the FIRST request: a second tap while it is fetching is ignored', async () => {
@@ -162,7 +158,6 @@ it('keeps the FIRST request: a second tap while it is fetching is ignored', asyn
 
   expect(download).toHaveBeenCalledTimes(1);
   expect(viewerOpen(target)).toBe(true);
-  expect(card(target).hasAttribute('data-save-ready')).toBe(false);
   expect(save).not.toHaveBeenCalled();
 });
 
