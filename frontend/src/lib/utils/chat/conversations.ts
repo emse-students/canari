@@ -384,10 +384,15 @@ export function isGroupRowRemoved(
 /**
  * Erases a stale member name from a group's stored row (`isStaleMemberName`): the name an older
  * build wrote there before sealed names, which every cold start has since recognised, ignored and
- * reported again. The row is repaired ONCE, and only when it still holds exactly that undated name -
+ * reported again. The row is repaired ONCE, and only while it still holds exactly that undated name -
  * a name the members gave since (dated), or one written meanwhile, is never touched.
  *
- * @returns whether the row was changed
+ * The name is detected on the STORED meta as often as on the live row (held lists, a stub the page
+ * has not hydrated), so the erase reaches the store itself: erasing the in-memory row alone left the
+ * stored copy untouched whenever the two had parted, and the line came back at every page load
+ * (8 times in 4 days on one phone, 1.10.1).
+ *
+ * @returns whether anything was changed, live row or stored row
  */
 export async function eraseStaleStoredName(params: {
   conversations: Map<string, Conversation>;
@@ -395,28 +400,50 @@ export async function eraseStaleStoredName(params: {
   /** The stale text that was recognised. */
   name: string;
   saveConversation?: (key: string) => Promise<void>;
+  /** The store, to repair a stored row the live map does not carry or no longer mirrors. */
+  storage?: Pick<IStorage, 'getConversation' | 'saveConversation'>;
 }): Promise<boolean> {
-  const { conversations, groupId, name, saveConversation } = params;
+  const { conversations, groupId, name, saveConversation, storage } = params;
+  const tag = `[GROUP_LABEL] ${groupId.slice(0, 8)}...`;
+  const stale = name.trim();
   const key = findConversationKeyByGroupId(conversations, groupId);
   const convo = key === undefined ? undefined : conversations.get(key);
-  if (key === undefined || !convo) {
-    console.debug(
-      `[GROUP_LABEL] ${groupId.slice(0, 8)}... no stored row to erase a stale name from`
+
+  if (key !== undefined && convo && convo.nameAt == null && convo.name.trim() === stale) {
+    conversations.set(key, { ...convo, name: '' });
+    console.debug(`${tag} stale stored name erased`);
+    await saveConversation?.(key).catch((err: unknown) =>
+      console.warn(`${tag} the erased name was not saved: ${String(err)}`)
     );
+    return true;
+  }
+
+  // The live row has nothing to erase (no row, a dated name, or a name it already replaced): the
+  // stored copy may still hold the stale text, and it is what the next page load reads.
+  let stored: ConversationMeta | null = null;
+  try {
+    stored = (await storage?.getConversation(groupId)) ?? null;
+  } catch (err) {
+    console.warn(`${tag} the stored row could not be read to erase a stale name: ${String(err)}`);
     return false;
   }
-  if (convo.nameAt != null || convo.name.trim() !== name.trim()) {
-    console.debug(
-      `[GROUP_LABEL] ${groupId.slice(0, 8)}... the row no longer holds that undated name - left as it is`
-    );
+  if (!storage || !stored || stored.nameAt != null || (stored.name ?? '').trim() !== stale) {
+    console.debug(`${tag} no undated stale name left to erase (row: ${convo ? 'live' : 'none'})`);
     return false;
   }
-  conversations.set(key, { ...convo, name: '' });
-  console.debug(`[GROUP_LABEL] ${groupId.slice(0, 8)}... stale stored name erased`);
-  await saveConversation?.(key).catch((err: unknown) =>
-    console.warn(
-      `[GROUP_LABEL] ${groupId.slice(0, 8)}... the erased name was not saved: ${String(err)}`
-    )
+  try {
+    if (key !== undefined && convo && saveConversation) {
+      // The live row is the truth; persisting it carries its newer name over the stale stored one.
+      await saveConversation(key);
+    } else {
+      await storage.saveConversation({ ...stored, name: '' });
+    }
+  } catch (err) {
+    console.warn(`${tag} the stale stored name was not erased: ${String(err)}`);
+    return false;
+  }
+  console.debug(
+    `${tag} stale stored name erased from the store (live row: ${convo ? 'kept' : 'none'})`
   );
   return true;
 }
