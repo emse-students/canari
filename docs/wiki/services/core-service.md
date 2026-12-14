@@ -27,7 +27,7 @@ The core-service is the authentication and user management hub. It:
 ### Sessions (`auth_sessions`)
 
 One row per long-lived login - one browser, one phone, one desktop app. The row is what makes
-revocation possible at all: before it existed the refresh token was a self-describing 30-day bearer
+revocation possible at all: before it existed the refresh token was a self-describing 7-day bearer
 credential, `logout` only cleared the cookie (revoking nothing), a stolen cookie minted a fresh
 7 days on every use in parallel with the real user, and the single lever available was rotating
 `JWT_SECRET` - which signs every user out of all six services at once.

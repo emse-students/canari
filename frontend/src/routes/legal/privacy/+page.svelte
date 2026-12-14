@@ -1416,7 +1416,7 @@
           <tr>
             <td>Cookie <code>canari_refresh</code> (inaccessible au code de la page)</td>
             <td>Garder votre session ouverte</td>
-            <td>7 jours</td>
+            <td>30 jours</td>
           </tr>
           <tr>
             <td>Cookie <code>canari_ws_token</code></td>

@@ -36,3 +36,8 @@ register of processing (C2) and the privacy policy say 30 days.
 Principle 2 ("L'essentiel ne se perd pas", [principes](../../../principes.md#2-lessentiel-ne-se-perd-pas))
 is served: a member away for two weeks is not signed out. Principle 1 (messages are yours) is the one
 the longer window weighs on, which is why revocation paths and fork detection stay as they were.
+
+## Two more costs
+
+- **A stolen Android restore key** kept in the Google backup is bound to its session, so it is now usable for up to 30 idle days instead of 7.
+- **Rollback.** Rolling back to the 7-day code leaves tokens and rows already issued with 30-day deadlines, and the old sweep would drop `device_revoked_sessions` records 7 days after the session ended, so a refresh of a device-revoked session inside that gap would get "no such session" instead of `DEVICE_REVOKED_BY_OWNER`. Accepted: the plain 401 is what an older client always read.

@@ -8,8 +8,8 @@ import { Column, Entity, Index, PrimaryColumn } from 'typeorm';
  * (`/api/auth/verify`, nginx's `auth_request`) reads it by the token's `sid`,
  * so an access token lives no longer than its session
  * (`AuthSessionsService.isLive`). It is what makes revocation possible at all: before it existed, a
- * refresh token was a self-describing 30-day bearer credential that `logout`
- * could not invalidate and that minted a fresh 30 days on every use.
+ * refresh token was a self-describing 7-day bearer credential that `logout`
+ * could not invalidate and that minted a fresh 7 days on every use.
  *
  * The refresh JWT carries `sid` (this row's {@link id}) and `jti` (its current
  * {@link tokenId}). Presenting a `jti` that is not the current one means two

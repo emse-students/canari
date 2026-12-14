@@ -1019,8 +1019,14 @@ describe('AuthController sessions', () => {
         });
         expect(body.visitor).toBeUndefined();
         expect(out.cookieOptions['canari_refresh']?.['maxAge']).toBe(30 * 24 * 60 * 60 * 1000);
-        const claims = jwt.verify(out.cookies['canari_refresh'], JWT_SECRET) as { vis?: boolean };
+        const claims = jwt.verify(out.cookies['canari_refresh'], JWT_SECRET) as {
+          vis?: boolean;
+          iat: number;
+          exp: number;
+        };
         expect(claims.vis).toBeUndefined();
+        // The credential's own deadline is thirty days, written out (owner, 2026-12-14).
+        expect(claims.exp - claims.iat).toBe(30 * 24 * 60 * 60);
       });
 
       it('refuses a visitor field that is not a boolean', async () => {

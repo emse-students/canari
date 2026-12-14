@@ -1126,7 +1126,7 @@ export class AuthController {
    *
    * Deleting the row is the part that revokes anything: clearing a cookie only
    * asks the browser in front of us to forget a credential that would still
-   * have worked for another seven days anywhere else.
+   * have worked for another thirty days anywhere else.
    */
   @Post('logout')
   @HttpCode(200)

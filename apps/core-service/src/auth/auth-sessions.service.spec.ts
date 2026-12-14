@@ -1360,7 +1360,13 @@ describe('AuthSessionsService', () => {
       const { service, repo } = makeService();
       const opened = await service.create('user-1', { ip: '10.0.0.1' });
 
-      await service.rotate(opened.sessionId, opened.tokenId, 'receipt', { ip: '10.0.0.2' });
+      const rotated = await service.rotate(opened.sessionId, opened.tokenId, 'receipt', {
+        ip: '10.0.0.2',
+      });
+      // An existing session (deadline up to 7 days out) is moved to now + 30 days by its next rotation.
+      expect((rotated as { expiresAt: Date }).expiresAt.getTime() - Date.now()).toBeGreaterThan(
+        30 * 24 * 60 * 60 * 1000 - 5000
+      );
 
       const row = repo.rows[0];
       expect(row.lastIp).toBe('10.0.0.2');

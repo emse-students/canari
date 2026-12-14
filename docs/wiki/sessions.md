@@ -347,11 +347,11 @@ column, whose previous token is still answered). **What the order costs: a rollb
 own overlap, is safe against sign-outs but LOOSENS FORK DETECTION.** A row the old code rotated
 counts as not received, so its spent previous token is answerable again (with the current token,
 rotating nothing) until the client uses an access token carrying `rti` - its next request for an
-active session, up to the 30-day expiry for an idle one. Accepted: the other order fails toward the
+active session, up to the 7-day expiry for an idle one. Accepted: the other order fails toward the
 sign-out this fixes.
 
 **Both sides of the backfill.** WITHOUT it, NULL reads as "not yet proven", so every session's spent
-previous token would become answerable again at the deploy - for an idle session up to its 30-day
+previous token would become answerable again at the deploy - for an idle session up to its 7-day
 expiry: a deploy resurrecting credentials the clock had already retired. WITH it, a rotation made
 before the deploy keeps exactly today's verdict: older than 60 s, its previous token is a replay; younger,
 it is answered until the receipt, as the clock would have answered it. **The accepted cost:** a phone
