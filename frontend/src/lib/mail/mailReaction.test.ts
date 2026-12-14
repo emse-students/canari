@@ -85,12 +85,12 @@ describe('reactionOf', () => {
       reactionOf(msg('m2', { text: `${thumbs} Bob Sample a réagi à votre message :\n> quoted` }))
     ).toEqual({ emojis: [thumbs], source: 'outlook' });
   });
-  it('keeps an Outlook reaction whose emoji is an image (no emoji in the text)', () => {
+  it('shows an Outlook-like line whose emoji is an image: no public source says the fallback embeds one', () => {
     const image = msg('m2', {
       text: null,
       html: '<p><img src="cid:x"> Bob Sample reacted to your message:</p>',
     });
-    expect(reactionOf(image)).toEqual({ emojis: [], source: 'outlook' });
+    expect(reactionOf(image)).toBeNull();
   });
   it('leaves an ordinary message alone, even one that mentions reactions later on', () => {
     expect(
@@ -108,7 +108,7 @@ describe('reactionOf never hides a real message (principle 2)', () => {
     expect(reactionOf(m)).toBeNull();
     expect(reason(m)).toContain('real text');
   });
-  it('shows an RFC 9078 part beside a real attachment, and folds it beside an inline image', () => {
+  it('shows an RFC 9078 part beside a real attachment or an inline image', () => {
     const attachment = {
       messageId: 'm2',
       part: '2',
@@ -123,7 +123,40 @@ describe('reactionOf never hides a real message (principle 2)', () => {
     expect(reactionOf(m)).toBeNull();
     expect(reason(m)).toContain('attachment');
     m.attachments = [{ ...attachment, contentId: 'x', inline: true }];
-    expect(reactionOf(m)).not.toBeNull();
+    expect(reactionOf(m)).toBeNull();
+    expect(reason(m)).toContain('image');
+  });
+  it('shows a reaction line beside an inline screenshot, as attachment or as <img> in the HTML', () => {
+    const outlook = outlookReaction('m2', 'm1');
+    outlook.attachments = [
+      {
+        messageId: 'm2',
+        part: '3',
+        filename: 'shot.png',
+        contentType: 'image/png',
+        size: 5,
+        contentId: 'shot',
+        inline: true,
+      },
+    ];
+    expect(reactionOf(outlook)).toBeNull();
+    const html = rfcReaction('m3', 'm1');
+    html.text = null;
+    html.html = '<p>Bob reacted</p><img src="cid:shot">';
+    expect(reactionOf(html)).toBeNull();
+    expect(reason(html)).toContain('image');
+    const plain = rfcReaction('m4', 'm1');
+    plain.text = null;
+    plain.html = '<p>Bob reacted</p>';
+    expect(reactionOf(plain)).not.toBeNull();
+  });
+  it('requires the fallback sentence shape beside an RFC 9078 part', () => {
+    const m = rfcReaction('m2', 'm1');
+    m.text = 'Please remember: the room reacted badly to the draft';
+    expect(reactionOf(m)).toBeNull();
+    const sentence = rfcReaction('m3', 'm1');
+    sentence.text = 'Bob Sample a réagi avec un pouce';
+    expect(reactionOf(sentence)).not.toBeNull();
   });
   it('shows an RFC 9078 part that is not where the RFC places it', () => {
     const m = rfcReaction('m2', 'm1');

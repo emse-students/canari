@@ -39,8 +39,9 @@ const OUTLOOK_BODY = new RegExp(
   'u'
 );
 const MAX_NAME_WORDS = 6;
-/** The words a fallback sentence of RFC 9078 mails carries ("Ana reacted via Gmail"). */
-const FALLBACK_WORD = /\b(?:reacted|réagi)\b/i;
+/** The shape of a fallback sentence beside an RFC 9078 part: "<name> reacted ..." / "<name> a réagi ...", name-shaped. */
+const FALLBACK_LINE =
+  /^([\p{L}][\p{L}\p{M}.'\u2019 -]{0,80}?)\s+(?:reacted|a réagi)\b[^\n]{0,100}$/u;
 /** More visible text than this is a message, whatever it says. */
 const MAX_FALLBACK_CHARS = 200;
 
@@ -50,7 +51,7 @@ export interface MailReaction {
   source: 'rfc9078' | 'outlook';
 }
 
-/** One chip under a message: an emoji (or none, for an Outlook reaction whose emoji is an image) and who sent it. */
+/** One chip under a message: an emoji (or none, when the line carried no emoji) and who sent it. */
 export interface ReactionChip {
   emoji: string | null;
   from: MailAddress[];
@@ -84,10 +85,18 @@ function flatten(html: string): string {
 }
 
 /** The visible texts of a message (what its author wrote, quotes removed): the plain body and the HTML, flattened. */
-const visibleCache = new WeakMap<MailMessage, string[] | null>();
-function visibleTexts(message: MailMessage): string[] | null {
-  if (visibleCache.has(message)) return visibleCache.get(message) ?? null;
+interface Visible {
+  /** `null`: too large to be a reaction. */
+  texts: string[] | null;
+  /** An `<img>` in the visible HTML (outside the quote): flattening drops it, so it must block a fold. */
+  image: boolean;
+}
+const visibleCache = new WeakMap<MailMessage, Visible>();
+function visibleOf(message: MailMessage): Visible {
+  const cached = visibleCache.get(message);
+  if (cached) return cached;
   let result: string[] | null = [];
+  let image = false;
   if (message.text !== null && message.text !== undefined) {
     result.push(splitQuotedText(message.text).visible.trim());
   }
@@ -96,14 +105,17 @@ function visibleTexts(message: MailMessage): string[] | null {
     if (message.html.length > 20000) result = null;
     else {
       // Outlook's collapsed-quote pill ("...") is the quote's own marker, not text.
-      const lines = flatten(splitQuotedHtml(message.html).visible)
+      const visibleHtml = splitQuotedHtml(message.html).visible;
+      image = /<img\b/i.test(visibleHtml);
+      const lines = flatten(visibleHtml)
         .split('\n')
         .filter((line) => !/^[.\u2026\s]+$/.test(line));
       result?.push(lines.join('\n').trim());
     }
   }
-  visibleCache.set(message, result);
-  return result;
+  const visible = { texts: result, image };
+  visibleCache.set(message, visible);
+  return visible;
 }
 
 /** Whether `text` is nothing but emoji and, at most, the fallback sentence of a reaction mail. */
@@ -116,7 +128,14 @@ function fallbackOnly(text: string): boolean {
   // Every remaining line must itself be the fallback sentence: a footer or a signature is content.
   return (
     lines.length <= 2 &&
-    lines.every((line) => line.length <= MAX_FALLBACK_CHARS && FALLBACK_WORD.test(line))
+    lines.every((line) => {
+      const match = FALLBACK_LINE.exec(line);
+      return (
+        line.length <= MAX_FALLBACK_CHARS &&
+        match !== null &&
+        (match[1] ?? '').trim().split(/\s+/).length <= MAX_NAME_WORDS
+      );
+    })
   );
 }
 
@@ -129,14 +148,17 @@ export interface ReactionVerdict {
 
 /** Whether a message is a reaction that loses nothing when folded. Pure: the caller logs the verdict once. */
 export function reactionVerdict(message: MailMessage): ReactionVerdict {
-  const texts = visibleTexts(message);
+  const { texts, image } = visibleOf(message);
+  // Any attachment, inline ones included, and any image in the visible HTML, is content a fold would
+  // hide (a pasted screenshot): no public source says Outlook's fallback embeds its emoji as an image.
+  const hasAttachment = message.attachments.length > 0;
   if (message.reactionPart) {
     const { emojis, placed } = message.reactionPart;
     if (emojis.length === 0) return { reaction: null, why: 'rfc9078 part without its content' };
     if (placed === false)
       return { reaction: null, why: 'rfc9078 part not where the RFC places it' };
-    if (message.attachments.some((a) => !a.inline)) {
-      return { reaction: null, why: 'rfc9078 part beside an attachment' };
+    if (hasAttachment || image) {
+      return { reaction: null, why: 'rfc9078 part beside an attachment or an image' };
     }
     if (texts === null) return { reaction: null, why: 'rfc9078 part beside a large html body' };
     if (!texts.every(fallbackOnly)) {
@@ -155,8 +177,8 @@ export function reactionVerdict(message: MailMessage): ReactionVerdict {
   if ((first[2] ?? '').trim().split(/\s+/).length > MAX_NAME_WORDS) {
     return { reaction: null, why: 'outlook-like line whose name is a sentence' };
   }
-  if (message.attachments.some((a) => !a.inline)) {
-    return { reaction: null, why: 'outlook-like line beside an attachment' };
+  if (hasAttachment || image) {
+    return { reaction: null, why: 'outlook-like line beside an attachment or an image' };
   }
   return {
     reaction: { emojis: (first[1] ?? '').match(EMOJI_GLOBAL) ?? [], source: 'outlook' },

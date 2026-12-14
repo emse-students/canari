@@ -74,6 +74,10 @@ describe('MailReactionChips', () => {
     mounted.push(() => void unmount(app));
     flushSync();
     expect(host.querySelector('ul')).toBeNull();
+    // A role-less span's aria-label is not announced: the label must be real (hidden) text in the row.
+    expect(host.querySelector('[data-mail-reaction-label]')!.textContent).toBe(
+      m.mail_reaction_label({ names: 'Bob Sample', emoji: '\u{1F44D}' })
+    );
     expect(
       host.querySelector('[data-mail-reactions-compact] [data-mail-reaction]')!.textContent
     ).toContain('\u{1F44D}');

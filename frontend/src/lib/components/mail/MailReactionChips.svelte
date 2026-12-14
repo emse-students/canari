@@ -45,8 +45,12 @@
 {#if chips.length > 0 && compact}
   <span class="flex shrink-0 gap-1 text-sm" data-mail-reactions-compact>
     {#each chips as chip (chip.emoji ?? 'generic')}
-      <span title={label(chip)} aria-label={label(chip)} data-mail-reaction>
-        {#if chip.emoji}{chip.emoji}{:else}<Smile size={14} aria-hidden="true" />{/if}
+      <span title={label(chip)} data-mail-reaction>
+        <!-- aria-label on a role-less span is not announced: the label is read from real text. -->
+        <span aria-hidden="true">
+          {#if chip.emoji}{chip.emoji}{:else}<Smile size={14} />{/if}
+        </span>
+        <span class="sr-only" data-mail-reaction-label>{label(chip)}</span>
       </span>
     {/each}
   </span>

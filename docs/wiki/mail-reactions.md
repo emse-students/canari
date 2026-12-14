@@ -69,22 +69,24 @@ answer. It takes one line, under what it reacts to, never a card in the thread.
 - **A message is folded only when nothing else would be lost** (principle 2, the essential is never lost; the
   review of 2026-12-14 found two ways to hide a real mail). It stays a message when: the RFC 9078 part is
   not where the RFC puts it (`placed`: the whole body, or the FIRST part of the outermost multipart); it
-  has a non-inline attachment; its visible text (quotes and Outlook's "..." pill removed) is more than the
-  fallback sentence (at most two short lines, each naming "reacted"/"reage"); its HTML is large.
+  has ANY attachment (inline images included) or an `<img>` in its visible HTML (a pasted screenshot would be
+  hidden; no public source says Outlook's fallback embeds its emoji as an image, so an image never folds); its
+  visible text (quotes and Outlook's "..." pill removed) is more than the fallback sentence (at most two
+  lines, each shaped "<name> reacted ..." / "<name> a reagi ..."); its HTML is large.
 - Shape 1, RFC 9078: `reactionPart` (set by `readParts` from a `cd: reaction` part; the part never becomes
   the body) with its parsed emoji line. A part sent without its content has no emoji: shown as a message.
 - Shape 2, Outlook fallback: the WHOLE visible body (plain and HTML, each when present) is
   `<emoji>* <name> reacted to your message:` (English, French) and nothing after the colon; the name is a
   name-shaped run (letters, spaces, hyphens, apostrophes, dots; no `, ; : ! ?`, at most 6 words). "FYI, Ana
   reacted to your message: she liked the plan" is a message. Known limit: a line with a name-shaped prefix
-  and nothing after the colon still folds. The emoji may be an image in the HTML: the chip then carries a
-  generic smile icon and the label "X reacted".
+  and nothing after the colon still folds. An emoji drawn as an image is NOT folded (see above); the
+  generic smile chip stays only for a line that carried no emoji.
 - Matching: `In-Reply-To` against the thread's `Message-ID` headers (brackets removed, several ids
   allowed). **No `In-Reply-To`, or a target outside the thread: the message is shown as today.**
 - The chip (`MailReactionChips.svelte`, one `<li>` per emoji, who named, "You reacted" in the label of the
   account's own) sits under the target's body in the open message. A COLLAPSED target shows the same
   reactions as a compact emoji run on its folded row (`compact`, phrasing content inside the row's
-  button), so a reaction is always drawn somewhere.
+  button; the label is visually hidden text, since an aria-label on a role-less span is not announced), so a reaction is always drawn somewhere.
 - `MailThread.svelte` gets the minimum: one derived (`foldReactions(threadMessages(...))`), the same call
   where the initial layout is computed (so the last open message is the last REAL one, and where the report
   is logged) and one child element per row kind. The visible texts are memoised per message object. The list row's preview ("<name> reacted...") is not touched.
