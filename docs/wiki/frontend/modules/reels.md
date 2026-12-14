@@ -1784,13 +1784,7 @@ Not the cause: object-fit (contain was the intent), a wrapper max-width (none), 
 (not checked per file; if a clip carries its own bars, a trim at upload is a backlog item, never a blind
 crop).
 
-**The rule (`reelVideoFit`, pure, in `reels/reelFrame.ts`).** The reel's video is the WHOLE frame
-(`absolute inset-0 h-full w-full`) and is fitted by comparing the file's `videoWidth/videoHeight` (read
-at `loadedmetadata`) with the frame's box: `cover` (Instagram, TikTok) whenever it crops at most 20 %
-of either dimension (`REEL_COVER_MAX_CROP`), `contain` (letterboxed) only when the shape is clearly
-different, and `cover` while the shape is unknown. The frame is drawn at the clip's own ratio, so a
-reel normally fills it exactly; `contain` is the exception (metadata that disagrees with the file).
-Pinned by `reelFrame.test.ts` (the function) and `VideoPlayer.svelte.test.ts` (the element fills).
+**The rule (owner, 2026-12-14, "Agrandir partout"; replaces the 2026-11-09 `reelVideoFit` cover rule, deleted).** The reel's video is the WHOLE frame (`absolute inset-0 h-full w-full`) and is ALWAYS `object-contain`: a clip smaller than the frame is scaled up until it touches the edges, never cropped, with at most two bars and only when the shapes differ. The frame is drawn at the clip's own ratio, so a reel normally fills it exactly. Pinned by `VideoPlayer.svelte.test.ts`; the rule for every full-screen viewer is in [media-frame](../media-frame.md#8-full-screen-viewers-contain-and-upscale-never-crop-owner-2026-12-14-agrandir-partout).
 
 **The desktop frame stays the clip's own ratio, not a 9:16 column (decided by the lead, reversible).**
 A landscape reel (owner, 2026-11-09: landscape CanaReels are shown letterboxed in the vertical pager)

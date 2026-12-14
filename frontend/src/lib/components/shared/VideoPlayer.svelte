@@ -407,10 +407,6 @@
    * sides; sized to the box there are at most two, and only when the shapes differ.
    */
   const REEL_VIDEO_CLASS = 'absolute inset-0 h-full w-full object-contain';
-  let boxWidth = $state(0);
-  let boxHeight = $state(0);
-  let naturalWidth = $state(0);
-  let naturalHeight = $state(0);
 
   let paused = $state(true);
   let muted = $state(true);
@@ -1010,18 +1006,10 @@
     class="{minimal ? REEL_VIDEO_CLASS : videoClass} {backdrop && !frameReady && !unplayable
       ? 'opacity-0'
       : ''}"
-    bind:clientWidth={boxWidth}
-    bind:clientHeight={boxHeight}
     style="transform: var(--lightbox-zoom, none); transform-origin: center;"
     onloadstart={onLoadStart}
     onloadedmetadata={(e) => {
       if (video) {
-        naturalWidth = video.videoWidth;
-        naturalHeight = video.videoHeight;
-        Log.d(
-          'VideoPlayer',
-          `intrinsic ${naturalWidth}x${naturalHeight} in a ${boxWidth}x${boxHeight} box`
-        );
         // NO LENGTH, NO SEEK (owner, 2026-11-10): a FILE that declares none is said, so the
         // population of such videos is countable (`mp4Duration.ts`). A STREAM is not said here: at
         // its metadata it has only its head, and its length comes later from its tail - the

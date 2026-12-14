@@ -248,7 +248,7 @@ after (painted 400x300).
 
 Where it applies: the conversation viewer (`ConversationMediaViewer`, photo and `VideoPlayer`
 `conversation`), the post and gallery viewers (`PostMedia` photo, `lightbox` player), CanaReels
-(`variant="reel"`: `object-contain`, the 2026-11-09 `cover` rule and `reelVideoFit` are gone) and
+(`variant="reel"`, [reels](modules/reels.md): `object-contain`, the 2026-11-09 `cover` rule and `reelVideoFit` are gone) and
 `LiveViewer` (already `object-contain` over `absolute inset-0`). Zoom and pan act on the wrapper or
 `--lightbox-zoom`, so they are unchanged; a zoom of 1 is now the fitted size. Inline (feed, chat)
 boxes keep the MediaFrame rules above. Pinned by `ConversationMediaViewer.svelte.test.ts`,
