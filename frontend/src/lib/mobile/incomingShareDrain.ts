@@ -16,7 +16,7 @@ import { invoke } from '@tauri-apps/api/core';
 import { Log } from '$lib/utils/Log';
 import { appendLog } from '$lib/utils/sessionLog';
 import { refusedBeforePreparation } from '$lib/media';
-import { fileFromNativePick } from '$lib/utils/chat/nativeAttachPicker';
+import { fileFromNativePick, pickFailureKind } from '$lib/utils/chat/nativeAttachPicker';
 import { releasePickedFile } from '$lib/utils/chat/nativePickedFile';
 import { nativePick } from '$lib/utils/chat/nativePickState.svelte';
 import { discardSharedFiles, parseSharedManifest } from '$lib/mobile/sharedInbox';
@@ -137,7 +137,7 @@ export async function stageSharedFiles(
       });
     } catch (error) {
       result.lost++;
-      console.error(`[SHARE] a shared file could not be read: ${String(error)}`);
+      console.error(`[SHARE] a shared file could not be read: ${pickFailureKind(error)}`, error);
       continue;
     } finally {
       flow.end();

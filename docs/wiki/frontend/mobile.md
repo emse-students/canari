@@ -6924,16 +6924,23 @@ for every size, and nothing whole in the page above what the server could take a
   lazy range reads. `prepareVideoForUpload` takes it and feeds mediabunny a `CustomSource`, so the
   demuxer asks for the slices it needs. Only the INPUT of the encoder changed; the plan and profiles did not.
 - **What becomes of a pick is decided from its size, known natively** (`pickNatively`,
-  `fileFromNativePick`): a VIDEO over the upload ceiling (`rawQueueCeiling`) is ENCODED FROM RANGES at
+  `fileFromNativePick`): a VIDEO over `WHOLE_PICK_MAX_BYTES` (50 MiB, whatever the server ceiling is) is ENCODED FROM RANGES at
   pick time and the small result is handed back, recorded in `preparedAtPick` with the byte budget it was encoded for (a conversation that allows less encodes it again), so the post composer
   (`prepareOversizedVideos`) and the chat (`prepareOneChatVideo`) stage it as prepared and never encode
-  it twice; any other type over the ceiling is refused unread (`chat_media_pick_too_large`); the rest is
-  assembled into a `File` in 4 MiB range reads - what the queue keeps raw anyway, bounded by the server
-  ceiling (the composers' previews, drafts and chat staging all take a `File`, which is why small picks
-  keep one: that is the only place a `File` of a pick is made, and it is never larger than the ceiling).
+  it twice; any other type over that bound is refused unread (`chat_media_pick_too_large`); the rest is
+  assembled into a `File` in 4 MiB range reads (the composers' previews, drafts and chat staging all
+  take a `File`, which is why small picks keep one). **THE BOUND IS NOT THE SERVER CEILING** (review of
+  #4867 after #4868): the ceiling is a platform setting, 200 MB by default, and a 190 MB pick assembled
+  whole costs the WebView about 380 MB at the peak, the crash class of the 1.8 GB video. 50 MiB (about
+  100 MB at the peak) is what shipped before the setting; the smaller of the bound and the server
+  ceiling applies.
 - **`preferredAssetRepresentationMode = .current`** (`DialogPlugin.swift`, `CANARI PATCH`): with
   `.automatic` the system may transcode a movie to a "compatible" representation before it offers it;
-  `.current` never does, so the copy is the library's file as it is. Not verified on the device: the
+  `.current` never does, so the copy is the library's file as it is. **Set only when the picker is
+  VIDEO-ONLY** (the `.videos` filter): `.current` also hands a photo back as stored (HEIC), which the
+  image consumers refuse (`forms/fileQuestion.ts`). The app's own library menu is MIXED (photos and
+  videos, no filter), so it keeps `.automatic` and a mixed pick may still wait for the system's
+  transcode; a video-only entry point would get the fix. Not verified on the device: the
   reading below says whether the 2m16s changes. What it must not change is the design above, which does
   not depend on how long the system takes.
 - **The member sees it.** `NativePickProgress.svelte` (post composer, chat composer, comment composer,

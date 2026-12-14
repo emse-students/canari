@@ -168,6 +168,7 @@ describe('stageSharedFiles', () => {
   const limits = { maxPlaintextBytes: 50 * MB };
 
   it('reads and stages one copy at a time, and counts the ones lost', async () => {
+    const errorLog = vi.spyOn(console, 'error').mockImplementation(() => {});
     const order: string[] = [];
     // Only the share's commands are answered: the logger reaches `invoke` too, and refusing its
     // command would fail the test on a rejection nothing under test owns.
@@ -189,6 +190,11 @@ describe('stageSharedFiles', () => {
       }
     );
     expect(result).toEqual({ staged: 2, lost: 1, tooLarge: [] });
+    // The loss is logged by its TYPED kind, not by the error's prose.
+    expect(errorLog.mock.calls.map((c) => String(c[0]))).toContainEqual(
+      expect.stringMatching(/could not be read: picked-file:[a-z-]+$/)
+    );
+    errorLog.mockRestore();
     // Each copy is staged before the next is read: the WebView holds one share file at a time.
     expect(order).toEqual([
       'read /c/0_a.png',

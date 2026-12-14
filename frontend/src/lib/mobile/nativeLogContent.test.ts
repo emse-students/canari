@@ -472,7 +472,7 @@ const REVIEWED_GROUPS: [string, string[]][] = [
       '2x native_push_log.rs|name',
       'nse_outcomes.rs|key',
       '3x nse_outcomes.rs|name',
-      'picked_files.rs|name',
+      '2x picked_files.rs|name',
       '3x push.rs|name',
       '2x storage.rs|base',
       'storage.rs|loggable_path(dir)',

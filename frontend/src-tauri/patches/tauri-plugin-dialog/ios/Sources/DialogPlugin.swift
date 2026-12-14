@@ -105,7 +105,8 @@ class DialogPlugin: Plugin {
           // file the copy below makes is the library's own, and Canari's encoder (WebCodecs, in the
           // page) is the one place that decides what is uploaded. The page reads the copy by RANGES
           // (`commands/picked_files.rs`), so its size no longer matters to the WebView.
-          configuration.preferredAssetRepresentationMode = .current
+          // ONLY for a VIDEO-only picker: `.current` also hands a photo back as stored (HEIC), and
+          // the image consumers (comments, `forms/fileQuestion.ts`) refuse HEIC; a photo keeps `.automatic`.
 
           // If the filters include image or video, use the appropriate filter.
           // If both are true, don't define a filter, which means we will display all media.
@@ -113,6 +114,7 @@ class DialogPlugin: Plugin {
             configuration.filter = .images
           } else if args.pickerMode == .video || (filtersIncludeVideo && !filtersIncludeImage) {
             configuration.filter = .videos
+            configuration.preferredAssetRepresentationMode = .current
           }
 
           let picker = PHPickerViewController(configuration: configuration)

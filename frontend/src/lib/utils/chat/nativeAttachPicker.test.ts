@@ -172,6 +172,38 @@ describe('pickNatively - a video over the ceiling never crosses whole', () => {
     for (const t of toastStore.toasts) dismissToast(t.id);
   });
 
+  it('a 190 MB video under a 200 MB ceiling is STREAMED, never assembled whole', async () => {
+    uploadLimits.mockResolvedValue({ maxPlaintextBytes: 200 * MB });
+    const mid = 'file:///Library/Caches/canari-pick-a/mid.mov';
+    dialogOpen.mockResolvedValue(mid);
+    fakeNative({ [mid]: 190 * MB });
+    const file = encoded();
+    expect(await pickNatively('library', { single: true })).toEqual([file]);
+    expect(prepareVideo).toHaveBeenCalledTimes(1);
+    expect(prepareVideo.mock.calls[0][0]).not.toBeInstanceOf(Blob);
+  });
+
+  it('a 190 MB document under a 200 MB ceiling is refused unread, as is one over the bound', async () => {
+    const { toastStore, dismissToast } = await import('$lib/stores/toast.svelte');
+    uploadLimits.mockResolvedValue({ maxPlaintextBytes: 200 * MB });
+    const pdf = 'file:///Library/Caches/canari-pick-a/mid.pdf';
+    dialogOpen.mockResolvedValue(pdf);
+    const slices = fakeNative({ [pdf]: 190 * MB });
+    expect(await pickNatively('files')).toEqual([]);
+    expect(slices).toEqual([]);
+    expect(prepareVideo).not.toHaveBeenCalled();
+    for (const x of toastStore.toasts) dismissToast(x.id);
+  });
+
+  it('a lower server ceiling still wins over the bound', async () => {
+    uploadLimits.mockResolvedValue({ maxPlaintextBytes: 10 * MB });
+    const pdf = 'file:///Library/Caches/canari-pick-a/low.pdf';
+    dialogOpen.mockResolvedValue(pdf);
+    const slices = fakeNative({ [pdf]: 20 * MB });
+    expect(await pickNatively('files')).toEqual([]);
+    expect(slices).toEqual([]);
+  });
+
   it('refuses a non-video over the ceiling without reading a byte of it', async () => {
     const { toastStore, dismissToast } = await import('$lib/stores/toast.svelte');
     const pdf = 'file:///Library/Caches/canari-pick-a/big.pdf';
@@ -182,6 +214,20 @@ describe('pickNatively - a video over the ceiling never crosses whole', () => {
     expect(slices).toEqual([]);
     expect(invoke).toHaveBeenLastCalledWith('release_picked_file', { path: pdf });
     for (const t of toastStore.toasts) dismissToast(t.id);
+  });
+
+  it('a cancel drops the WHOLE batch: the later picks are not encoded, and every copy is released', async () => {
+    const { VideoPrepareError } = await import('$lib/video/prepareVideoForUpload');
+    const second = 'file:///Library/Caches/canari-pick-b/second.mov';
+    dialogOpen.mockResolvedValue([path, second]);
+    fakeNative({ [path]: SIZE, [second]: SIZE });
+    prepareVideo.mockRejectedValue(new VideoPrepareError('aborted', 'cancelled'));
+    expect(await pickNatively('library')).toEqual([]);
+    expect(prepareVideo).toHaveBeenCalledTimes(1);
+    const released = invoke.mock.calls
+      .filter(([cmd]) => cmd === 'release_picked_file')
+      .map(([, args]) => (args as { path: string }).path);
+    expect(released.sort()).toEqual([path, second].sort());
   });
 
   it('a cancelled encode says nothing and still releases the copy', async () => {

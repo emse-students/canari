@@ -11,6 +11,7 @@ import { assembleFile, type PickedMediaSource } from '$lib/utils/pickedMediaSour
 import {
   inspectPickedFile,
   nativePickedSource,
+  PickedFileError,
   releasePickedFile,
 } from '$lib/utils/chat/nativePickedFile';
 import { nativePick, type NativePickFlow } from '$lib/utils/chat/nativePickState.svelte';
@@ -28,13 +29,19 @@ import { nativePick, type NativePickFlow } from '$lib/utils/chat/nativePickState
  * and duration first (`inspect_picked_file`), the page reads it by ranges (`nativePickedFile.ts`),
  * and releases it when done. What becomes of it is decided from the size, known before a byte moves:
  *
- * - a video over the upload ceiling is ENCODED FROM RANGES (the demuxer asks for the slices it
+ * - a video over `WHOLE_PICK_MAX_BYTES` is ENCODED FROM RANGES (the demuxer asks for the slices it
  *   needs) and the picker hands back the small result, recorded in `preparedAtPick` so no later step
  *   encodes it twice;
- * - anything else over the ceiling is refused, unread (a document the server would refuse anyway);
- * - the rest is assembled into a `File` slice by slice: at most the ceiling (50 MB on the shipped
- *   servers), the size the queue keeps whole on the device regardless (`prepareBeforeQueue.ts`),
- *   and the composers' previews, drafts and chat staging all take a `File`.
+ * - anything else over that bound is refused, unread;
+ * - the rest is assembled into a `File` slice by slice, and the composers' previews, drafts and chat
+ *   staging all take a `File`.
+ *
+ * THE BOUND IS NOT THE SERVER'S CEILING. The ceiling is a platform setting (200 MB by default since
+ * #4868) and assembling a 190 MB pick whole costs the WebView about twice that at the peak (the parts,
+ * then the `File`): the same crash class as the 1.8 GB one. 50 MiB is what shipped before the setting
+ * (about 100 MB at the peak, which iPhones carried); a video above it is streamed whatever the
+ * ceiling, and a document or image above it is refused, as a photo or a PDF that large is not a
+ * thing a member attaches from a phone.
  *
  * The `File` is named as the picker named it, typed from its extension - the picker hands no MIME
  * type, and the rest of the pipeline reads `file.type` exactly as it does for an input's files.
@@ -96,6 +103,17 @@ class PickRefused extends Error {
   readonly userMessage: string | undefined;
 }
 
+/**
+ * The TYPED way a pick failed, for a log line: `pick-refused:<reason>` (cancelled, too-large,
+ * prepare-failed, refused), `picked-file:<kind>` (a read the native side refused) or `unexpected`.
+ * Never the message: a distinction carried in prose is one nobody can count.
+ */
+export function pickFailureKind(error: unknown): string {
+  if (error instanceof PickRefused) return `pick-refused:${error.reason}`;
+  if (error instanceof PickedFileError) return `picked-file:${error.kind}`;
+  return 'unexpected';
+}
+
 /** What Rust says of a copy, plus its type: what a caller's {@link PickPrecheck} decides on, before any byte moves. */
 interface PickProbe {
   size: number;
@@ -109,6 +127,12 @@ interface PickProbe {
  * longest a reel may be was once encoded for minutes and only then refused.
  */
 export type PickPrecheck = (probe: PickProbe) => string | null;
+
+/**
+ * The largest pick assembled whole in the WebView, whatever the upload ceiling says (see the module
+ * doc): 50 MiB, the old shipped ceiling.
+ */
+const WHOLE_PICK_MAX_BYTES = 50 * 1024 * 1024;
 
 /** Encodes a video from its native copy, by ranges, and records the result as prepared. */
 async function prepareFromRanges(
@@ -189,11 +213,20 @@ export async function fileFromNativePick(
     });
   }
   const source = nativePickedSource(path, name, type, info.size);
-  const ceiling = rawQueueCeiling(limits);
-  if (info.size > ceiling) {
+  // The smaller of the two: a lower server ceiling still wins, a higher one never lets a pick in whole.
+  const bound = Math.min(rawQueueCeiling(limits), WHOLE_PICK_MAX_BYTES);
+  if (info.size > bound) {
     if (!type.startsWith('video/')) {
-      throw new PickRefused('too-large', `a ${type || 'typeless'} pick over the ceiling`);
+      Log.w(
+        'NativeAttachPicker',
+        `a ${type || 'typeless'} pick of ${info.size} bytes is refused (bound ${bound})`
+      );
+      throw new PickRefused('too-large', `a ${type || 'typeless'} pick over the bound`);
     }
+    Log.i(
+      'NativeAttachPicker',
+      `a video of ${info.size} bytes over the bound ${bound}: encoded from ranges`
+    );
     return prepareFromRanges(flow, source, limits, info.durationMs);
   }
   return assembleFile(source, name);
@@ -230,12 +263,23 @@ export async function pickNatively(
     let tooLarge = 0;
     const failures: string[] = [];
     const refusals: string[] = [];
+    // A cancel is the member's answer for the WHOLE batch, not for the one encode it interrupted.
+    let cancelledBatch = false;
     for (const path of paths) {
+      if (cancelledBatch) {
+        Log.i('NativeAttachPicker', 'a pick left unread: the member cancelled the batch');
+        await releasePickedFile(path);
+        continue;
+      }
       try {
         files.push(await fileFromNativePick(path, limits, { flow, precheck: options.precheck }));
       } catch (error) {
         if (error instanceof PickRefused && error.reason === 'cancelled') {
-          Log.i('NativeAttachPicker', 'the member cancelled a pick');
+          Log.i(
+            'NativeAttachPicker',
+            'the member cancelled a pick: the rest of the batch is dropped'
+          );
+          cancelledBatch = true;
         } else if (error instanceof PickRefused && error.reason === 'refused') {
           if (error.userMessage) refusals.push(error.userMessage);
           Log.i('NativeAttachPicker', 'a pick was refused by its caller: left out, unencoded');
@@ -267,7 +311,9 @@ export async function pickNatively(
     if (tooLarge > 0) {
       showToast(
         m.chat_media_pick_too_large({
-          limit: Math.floor(rawQueueCeiling(limits) / (1024 * 1024)),
+          limit: Math.floor(
+            Math.min(rawQueueCeiling(limits), WHOLE_PICK_MAX_BYTES) / (1024 * 1024)
+          ),
         }),
         'error'
       );

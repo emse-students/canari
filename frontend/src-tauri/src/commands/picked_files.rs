@@ -44,6 +44,10 @@ pub(crate) const MAX_RANGE_BYTES: u64 = 8 * 1024 * 1024;
 /// the page then learns it from the encoder, which reads the same box by ranges.
 const MAX_MOOV_BYTES: u64 = 32 * 1024 * 1024;
 
+/// The most top-level boxes `mp4_duration_ms` walks before it gives up: a real file has a handful
+/// before its `moov`; a file of millions of 8-byte boxes would cost one read each.
+const MAX_TOP_LEVEL_BOXES: usize = 4096;
+
 /// Why a picked-file command refused, TYPED so the page classifies it at the throw (it never reads a
 /// message): serialized as `{ "kind": "...", ... }`.
 #[derive(Debug, PartialEq, Serialize)]
@@ -320,7 +324,13 @@ fn read_at(file: &mut std::fs::File, at: u64, buf: &mut [u8]) -> std::io::Result
 fn mp4_duration_ms(path: &Path, size: u64) -> std::io::Result<Option<u64>> {
     let mut file = std::fs::File::open(path)?;
     let mut at = 0u64;
-    while at + 8 <= size {
+    let mut walked = 0usize;
+    while at.saturating_add(8) <= size {
+        walked += 1;
+        if walked > MAX_TOP_LEVEL_BOXES {
+            log::debug!("[PickedFiles] no moov within {MAX_TOP_LEVEL_BOXES} boxes: no duration");
+            return Ok(None);
+        }
         let mut head = [0u8; 8];
         if !read_at(&mut file, at, &mut head)? {
             return Ok(None);
@@ -343,7 +353,7 @@ fn mp4_duration_ms(path: &Path, size: u64) -> std::io::Result<Option<u64>> {
         }
         if &kind == b"moov" {
             let payload = box_len - header_len;
-            if payload > MAX_MOOV_BYTES || at + box_len > size {
+            if payload > MAX_MOOV_BYTES || at.checked_add(box_len).is_none_or(|end| end > size) {
                 return Ok(None);
             }
             let mut moov = vec![0u8; payload as usize];
@@ -352,7 +362,12 @@ fn mp4_duration_ms(path: &Path, size: u64) -> std::io::Result<Option<u64>> {
             }
             return Ok(mvhd_duration_ms(&moov));
         }
-        at += box_len;
+        // A `largesize` can name any u64: an overflow is a corrupt file, not a panic.
+        let Some(next) = at.checked_add(box_len) else {
+            log::debug!("[PickedFiles] a box length overflows the file offset: no duration");
+            return Ok(None);
+        };
+        at = next;
     }
     Ok(None)
 }
@@ -463,17 +478,24 @@ pub(crate) fn release_copy(canonical: &Path, inbox: Option<&Path>) -> Result<(),
 /// Starts the orphan sweep for a page that is starting to load. THE LIST IS TAKEN HERE, before the
 /// page can pick, and the deletion (possibly seconds for a multi-GB copy) runs in a blocking task
 /// that removes ONLY that list: a pick made by the new page while it runs is never in it, so it can
-/// never be deleted by the sweep. A panic of the task is logged, never lost.
+/// never be deleted by the sweep. A panic of the task is logged, never lost. BOTH roots the picker
+/// may have used are swept: the caches directory, and the temporary one it falls back to.
 #[cfg(target_os = "ios")]
 pub(crate) fn start_orphan_sweep<R: Runtime>(app: &AppHandle<R>) {
-    let cache = match app.path().cache_dir() {
-        Ok(cache) => cache,
-        Err(e) => {
-            log::warn!("[PickedFiles] no cache directory to sweep for orphan picks: {e}");
-            return;
+    let mut roots = Vec::new();
+    for (name, dir) in [
+        ("cache", app.path().cache_dir()),
+        ("temp", app.path().temp_dir()),
+    ] {
+        match dir {
+            Ok(dir) if !roots.contains(&dir) => roots.push(dir),
+            Ok(_) => {}
+            Err(e) => {
+                log::warn!("[PickedFiles] no {name} directory to sweep for orphan picks: {e}")
+            }
         }
-    };
-    let orphans = snapshot_orphan_pick_dirs(&cache);
+    }
+    let orphans = snapshot_orphan_pick_dirs(&roots);
     log::info!(
         "[PickedFiles] {} orphan pick directory(ies) to remove",
         orphans.len()
@@ -482,7 +504,7 @@ pub(crate) fn start_orphan_sweep<R: Runtime>(app: &AppHandle<R>) {
         return;
     }
     let task = tauri::async_runtime::spawn_blocking(move || {
-        remove_pick_dirs(&cache, &orphans);
+        remove_pick_dirs(&roots, &orphans);
     });
     tauri::async_runtime::spawn(async move {
         if let Err(e) = task.await {
@@ -491,38 +513,41 @@ pub(crate) fn start_orphan_sweep<R: Runtime>(app: &AppHandle<R>) {
     });
 }
 
-/// The `canari-pick-*` directories directly under `cache_dir` RIGHT NOW: copies a page that died
+/// The `canari-pick-*` directories directly under one of `roots` RIGHT NOW: copies a page that died
 /// (or an app that was killed) mid-pick never released. ALLOWLIST: only a directory so named,
-/// directly under the cache. Taken before the new page can pick, so it holds no live pick.
+/// directly under a root. Taken before the new page can pick, so it holds no live pick.
 #[cfg(any(target_os = "ios", test))]
-pub(crate) fn snapshot_orphan_pick_dirs(cache_dir: &Path) -> Vec<PathBuf> {
-    let entries = match std::fs::read_dir(cache_dir) {
-        Ok(e) => e,
-        Err(e) => {
-            log::warn!(
-                "[PickedFiles] the cache could not be listed for orphan picks: {:?}",
-                e.kind()
-            );
-            return Vec::new();
-        }
-    };
-    let roots = [cache_dir.to_path_buf()];
-    entries
-        .flatten()
-        .map(|entry| entry.path())
-        // The commands' own predicate: a directory named for a pick, directly under the cache.
-        .filter(|path| path.is_dir() && is_pick_dir(path, &roots))
-        .collect()
+pub(crate) fn snapshot_orphan_pick_dirs(roots: &[PathBuf]) -> Vec<PathBuf> {
+    let mut found = Vec::new();
+    for root in roots {
+        let entries = match std::fs::read_dir(root) {
+            Ok(e) => e,
+            Err(e) => {
+                log::warn!(
+                    "[PickedFiles] a root could not be listed for orphan picks: {:?}",
+                    e.kind()
+                );
+                continue;
+            }
+        };
+        // The commands' own predicate: a directory named for a pick, directly under a root.
+        found.extend(
+            entries
+                .flatten()
+                .map(|entry| entry.path())
+                .filter(|path| path.is_dir() && is_pick_dir(path, roots)),
+        );
+    }
+    found
 }
 
 /// Deletes the directories of a [`snapshot_orphan_pick_dirs`] list, each re-checked against the
 /// allowlist; a failure to remove one is logged and the sweep goes on. Returns how many were removed.
 #[cfg(any(target_os = "ios", test))]
-pub(crate) fn remove_pick_dirs(cache_dir: &Path, dirs: &[PathBuf]) -> usize {
-    let roots = [cache_dir.to_path_buf()];
+pub(crate) fn remove_pick_dirs(roots: &[PathBuf], dirs: &[PathBuf]) -> usize {
     let mut removed = 0;
     for dir in dirs {
-        if !is_pick_dir(dir, &roots) {
+        if !is_pick_dir(dir, roots) {
             log::warn!("[PickedFiles] a directory outside the allowlist was not removed");
             continue;
         }
@@ -821,6 +846,47 @@ mod tests {
     }
 
     #[test]
+    fn a_hostile_box_length_or_a_flood_of_boxes_gives_no_duration_and_no_panic() {
+        let dir = scratch("dur-hostile");
+        let large = |kind: &[u8; 4], len: u64| {
+            let mut b = 1u32.to_be_bytes().to_vec();
+            b.extend_from_slice(kind);
+            b.extend_from_slice(&len.to_be_bytes());
+            b
+        };
+        // A second box whose largesize overflows the offset (the first is 24 bytes long).
+        let mut overflow = bx(b"free", &[0u8; 16]);
+        overflow.extend(large(b"free", u64::MAX));
+        let a = dir.join("overflow.mp4");
+        std::fs::write(&a, overflow).expect("file");
+        assert_eq!(inspect(&a).unwrap().duration_ms, None);
+
+        // A moov whose largesize overflows `at + len`.
+        let mut moov = bx(b"free", &[0u8; 16]);
+        moov.extend(large(b"moov", u64::MAX));
+        let b = dir.join("moov.mp4");
+        std::fs::write(&b, moov).expect("file");
+        assert_eq!(inspect(&b).unwrap().duration_ms, None);
+
+        // A moov behind more boxes than are ever walked is not looked for.
+        let mut flood = Vec::new();
+        for _ in 0..(MAX_TOP_LEVEL_BOXES + 10) {
+            flood.extend(bx(b"free", &[]));
+        }
+        flood.extend(bx(b"moov", &mvhd_v0(1000, 5000)));
+        let c = dir.join("flood.mp4");
+        std::fs::write(&c, flood).expect("file");
+        assert_eq!(inspect(&c).unwrap().duration_ms, None);
+        // Control: the same moov right behind a few boxes IS found, so the flood above is what hides it.
+        let mut few = bx(b"free", &[]);
+        few.extend(bx(b"moov", &mvhd_v0(1000, 5000)));
+        let d = dir.join("few.mp4");
+        std::fs::write(&d, few).expect("file");
+        assert_eq!(inspect(&d).unwrap().duration_ms, Some(5000));
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
     fn the_orphan_sweep_removes_pick_directories_and_nothing_else() {
         let cache = scratch("sweep");
         let pick = cache.join(format!("{PICK_DIR_PREFIX}A1"));
@@ -832,9 +898,10 @@ mod tests {
         std::fs::write(other.join("keep.db"), b"x").expect("file");
         std::fs::write(cache.join(format!("{PICK_DIR_PREFIX}file")), b"x").expect("file");
 
-        let snapshot = snapshot_orphan_pick_dirs(&cache);
+        let roots = vec![cache.clone()];
+        let snapshot = snapshot_orphan_pick_dirs(&roots);
         assert_eq!(snapshot, vec![pick.clone()]);
-        assert_eq!(remove_pick_dirs(&cache, &snapshot), 1);
+        assert_eq!(remove_pick_dirs(&roots, &snapshot), 1);
 
         assert!(!pick.exists(), "the orphan pick directory goes");
         assert!(
@@ -845,20 +912,47 @@ mod tests {
     }
 
     #[test]
+    fn both_roots_are_swept_and_a_directory_outside_them_never_is() {
+        let cache = scratch("sweep-cache");
+        let tmp = scratch("sweep-tmp");
+        let elsewhere = scratch("sweep-else");
+        let dirs: Vec<PathBuf> = [&cache, &tmp, &elsewhere]
+            .iter()
+            .map(|root| root.join(format!("{PICK_DIR_PREFIX}x")))
+            .collect();
+        for d in &dirs {
+            std::fs::create_dir_all(d).expect("dir");
+        }
+        let roots = vec![cache.clone(), tmp.clone()];
+        let snapshot = snapshot_orphan_pick_dirs(&roots);
+        assert_eq!(snapshot.len(), 2, "the cache one and the temporary one");
+        // A forged entry outside the roots is refused again at removal.
+        let mut forged = snapshot.clone();
+        forged.push(dirs[2].clone());
+        assert_eq!(remove_pick_dirs(&roots, &forged), 2);
+        assert!(!dirs[0].exists() && !dirs[1].exists());
+        assert!(dirs[2].exists());
+        for r in [&cache, &tmp, &elsewhere] {
+            let _ = std::fs::remove_dir_all(r);
+        }
+    }
+
+    #[test]
     fn a_pick_made_after_the_snapshot_survives_the_sweep() {
         let cache = scratch("sweep-race");
         let orphan = cache.join(format!("{PICK_DIR_PREFIX}old"));
         std::fs::create_dir_all(&orphan).expect("dir");
         std::fs::write(orphan.join("big.mov"), b"x").expect("file");
 
-        let snapshot = snapshot_orphan_pick_dirs(&cache);
+        let roots = vec![cache.clone()];
+        let snapshot = snapshot_orphan_pick_dirs(&roots);
 
         // The new page picks while the (slow) deletion is still to run.
         let fresh = cache.join(format!("{PICK_DIR_PREFIX}new"));
         std::fs::create_dir_all(&fresh).expect("dir");
         std::fs::write(fresh.join("live.mov"), b"x").expect("file");
 
-        assert_eq!(remove_pick_dirs(&cache, &snapshot), 1);
+        assert_eq!(remove_pick_dirs(&roots, &snapshot), 1);
         assert!(!orphan.exists(), "the orphan goes");
         assert!(
             fresh.join("live.mov").exists(),
