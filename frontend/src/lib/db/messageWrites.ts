@@ -91,6 +91,7 @@ export const NOT_A_MESSAGE_WRITE: readonly string[] = [
   'close',
   'isOpen',
   'saveConversation',
+  'clearStaleConversationName',
   'mergeConversation',
   'getConversations',
   'getConversation',

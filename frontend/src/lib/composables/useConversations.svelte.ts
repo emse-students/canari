@@ -7,6 +7,7 @@
  * - Storage helpers (save, load history, reload)
  */
 import type { JoinAnswerResult, JoinRequest } from '$lib/utils/chat/joinRequests.svelte';
+import { rosterReadVerdict } from '$lib/utils/chat/rosterReadFailure';
 import {
   admitJoinRequest,
   declineJoinRequest as declineJoinAsk,
@@ -2569,10 +2570,14 @@ export function useConversations() {
       groupMembersWithoutDevice = view.withoutDevice;
       groupMembersJoining = view.joining;
     } catch (e) {
-      console.warn('[GroupMembers]', e);
-      groupMembers = [];
-      groupMembersWithoutDevice = [];
-      groupMembersJoining = [];
+      const verdict = rosterReadVerdict(id, e);
+      console[verdict.level](verdict.line);
+      // Only an authoritative answer replaces the list: no answer (a weak network) keeps the last one.
+      if (verdict.replaceList) {
+        groupMembers = [];
+        groupMembersWithoutDevice = [];
+        groupMembersJoining = [];
+      }
     }
   }
 

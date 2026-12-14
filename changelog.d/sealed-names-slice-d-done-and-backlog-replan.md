@@ -1,0 +1,3 @@
+### Changed - sealed names slice D is closed, and the backlog is replanned
+
+A read-only measure on 2026-12-14 found nothing left to null (`would_null=0`: 85 names already nulled on production, 293 on dev), so the slice-D entry is deleted. Slice E, the push payloads and the content-free push entries are split per step, with the tiers `1.10.4` and `1.10.5` opened ([sealed names](docs/wiki/protocols/sealed-names.md), [roadmap](docs/wiki/roadmap.md)). The group-call mesh readings of 2026-12-14 are recorded ([device-verification](docs/wiki/device-verification.md#the-group-call-mesh-readings-of-2026-12-14-on-dev)).

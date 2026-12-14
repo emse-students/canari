@@ -2730,6 +2730,7 @@ export async function loginImpl(
           groupId,
           name,
           saveConversation: cb.saveConversation,
+          storage: ctx.getStorage() ?? undefined,
         }),
     });
     setupMessageHandler({

@@ -53,6 +53,9 @@ vi.mock('$lib/services/CallService', () => ({
   CallService: class {
     readonly callState = { subscribe: () => () => {} };
     readonly retire = vi.fn();
+    servedAccount() {
+      return null;
+    }
     // The service reads the session's CURRENT client through a getter, as the real one does.
     constructor(private readonly source: IMlsService | (() => IMlsService)) {}
     get mls(): IMlsService {

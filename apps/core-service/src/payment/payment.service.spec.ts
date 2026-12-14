@@ -22,6 +22,7 @@ function makeService(paymentProvider: 'lydia' | 'disabled') {
     retentionLiveReplayDays: 3,
     retentionChatReelDays: 30,
     retentionIdleFileDays: 90,
+    mediaMaxMb: 200,
   };
   const platformService = {
     getConfig: jest.fn().mockResolvedValue(config),
@@ -72,6 +73,7 @@ describe('PaymentService provider selection', () => {
       retentionLiveReplayDays: 3,
       retentionChatReelDays: 30,
       retentionIdleFileDays: 90,
+      mediaMaxMb: 200,
     };
     const platformService = {
       getConfig: jest.fn().mockResolvedValue(config),

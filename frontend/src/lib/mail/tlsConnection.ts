@@ -137,6 +137,13 @@ export interface PlaintextStream {
    * everything the server sent arrived; any other end may have cut a response anywhere.
    */
   readonly end: StreamEnd | null;
+  /**
+   * Whether {@link close} was EVER called, even on a stream that had already ended another way.
+   * An exchange that fails after the order is a request this device gave up on, whatever the
+   * stream's recorded end: a peer or OS end that landed first (a socket killed while the app was
+   * off screen, the exchange's write still stuck) must not be reported as a failure we did not order.
+   */
+  readonly closeOrdered: boolean;
   /** Ends the stream: a close_notify, then the transport. */
   close(): void;
 }
@@ -190,6 +197,7 @@ export class TlsConnection implements PlaintextStream {
   private endedWith: StreamEnd | null = null;
   private handshake: { resolve: () => void; reject: (e: unknown) => void } | null = null;
   private abandoned = false;
+  private closeAsked = false;
 
   constructor(private readonly engine: TlsEngine) {}
 
@@ -200,6 +208,10 @@ export class TlsConnection implements PlaintextStream {
   /** How the stream ended, `null` while it runs. */
   get end(): StreamEnd | null {
     return this.endedWith;
+  }
+
+  get closeOrdered(): boolean {
+    return this.closeAsked;
   }
 
   /** Opens the transport, sends the ClientHello, and waits for the handshake to complete. */
@@ -252,6 +264,8 @@ export class TlsConnection implements PlaintextStream {
   }
 
   close(): void {
+    // Recorded even when the stream already ended another way: see PlaintextStream.closeOrdered.
+    this.closeAsked = true;
     if (this.endedWith) return;
     if (!this.transport) {
       this.abandoned = true;

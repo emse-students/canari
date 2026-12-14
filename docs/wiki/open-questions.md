@@ -615,7 +615,7 @@ the group client treats the replaced device as gone. The alternative - keys per 
 (`<callId>|<userId>|<deviceId>`) - changes the derivation and every receiver's key map, and buys a
 case (one person, two devices, one call) nobody asked for. Recorded in
 [calls](frontend/modules/calls.md#one-key-per-sender-wp-gc1-2026-11-13); the check that it holds end
-to end is [a backlog entry](backlog.d/group-calls-one-device-per-user.md). Reopen only if two devices
+to end is [a reading, PASS on dev 2026-12-14](device-verification.md#the-group-call-mesh-readings-of-2026-12-14-on-dev). Reopen only if two devices
 of one user in one group call becomes a wanted case.
 
 ## Whether the three legal documents should be localized at all - DECIDED (owner, 2026-12-06)
