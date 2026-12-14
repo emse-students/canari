@@ -946,4 +946,17 @@ describe('stopping and restarting the watch', () => {
     const httpWarnings = warn.mock.calls.filter(([tag]) => tag === 'MAIL-HTTP');
     expect(httpWarnings).toEqual([]);
   });
+
+  it('gives every socket back on each stop of a live run, N times over', async () => {
+    const { box, zimbra, watcher } = await setup();
+    const w = watcher();
+    for (let round = 0; round < 6; round++) {
+      w.start();
+      await vi.waitFor(() => expect(box.waiting).toBe(true));
+      await w.stop('a fact turned false');
+      // Only the session's own connection (opened by the sign-in) is still open: the run's
+      // connection and the spare that released its wait set are all closed.
+      expect(zimbra.streams.filter((s) => !s.ended)).toHaveLength(1);
+    }
+  });
 });
