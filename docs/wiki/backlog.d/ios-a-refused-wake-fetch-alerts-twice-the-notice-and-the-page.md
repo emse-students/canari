@@ -18,3 +18,5 @@ the row id the page already sends in `AnnouncedMessage.frameId` (#4566) and trea
 announced. Test: a Swift or Rust ledger test where a recorded row makes the claim silent, failing
 without the row lookup; then a reading on the bench iPhone (wake with the network refused, then open
 the app: one alert).
+
+_2026-12-14: folded in `a-held-wake-replay-alerts-again-after-the-notice-alerted` (same iOS defect, same fix; its Android half closed with #4566)._ A held wake's replay can alert again after the notice alerted, for the same reason: the page's claim is keyed `conv:sender:at`, which the wake does not know, and the Swift ledger ignores the queue row id the page already sends (`claim_message_announcement`, `frontend/src-tauri/src/commands/notifications.rs`, passes only sender and `at`). The ledger records the wake notice by queue row and the later draw asks for it, posting silently when the notice alerted, then forgets the row. Test: a Swift unit test on that ledger decision (target `canari_NSETests`), failing without the lookup.
