@@ -1,6 +1,6 @@
 /**
  * THE HANDOFF LANDING PAGE'S LOGIC - step 1 of the redemption contract every MiConnect site
- * implements (Canari's docs/wiki/backlog.d/sign-in-handoff-to-the-ecosystem-sites-and-migallery-notifications.md,
+ * implements (Canari's docs/wiki/backlog.d/ecosystem-sign-in-handoff-sky-cercle-migallery.md,
  * section 8). The site's `/auth/handoff` page draws the interstitial and builds its own login URL;
  * everything else is here, so it is the same on every site.
  *

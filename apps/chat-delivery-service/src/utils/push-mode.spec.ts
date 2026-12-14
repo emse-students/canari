@@ -11,7 +11,7 @@ import {
 
 /**
  * The switch of the content-free wake-up push, read straight from `platform_config`
- * (docs/wiki/backlog.d/push-payloads-carry-nothing-for-google-and-apple.md).
+ * (docs/wiki/backlog.d/push-payloads-content-free-push.md).
  */
 describe('readPushMode', () => {
   const managerAnswering = (rows: unknown[]) =>

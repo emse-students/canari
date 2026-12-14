@@ -2,7 +2,7 @@
 
 target: 1.10.3
 
-_2026-12-14: SPLIT PER STEP (owner): this entry is E1 only, `1.10.3`; E2 is [its own entry](p1-sealed-community-state-e2-the-readers-move-to-the-device.md) (`1.10.4`), E3 and E4 are [E3](p1-sealed-community-state-e3-the-server-stops-accepting-and-serving-the-plaintext.md) and [E4](p1-sealed-community-state-e4-the-held-migration-and-the-slugs-index.md) (`1.10.5`; the tier is opened for them)._
+_2026-12-14: SPLIT PER STEP (owner): this entry is E1 only, `1.10.3`; E2 is [its own entry](p1-sealed-community-state-e2-the-readers-move-to-the-device.md) (`1.10.4`), E3 and E4 are [E3](sealed-community-state-server-and-held-migration-1-10-5.md#p1---sealed-community-state-slice-e3-the-server-stops-accepting-and-serving-the-plaintext) and [E4](sealed-community-state-server-and-held-migration-1-10-5.md#p1---sealed-community-state-slice-e4-the-held-migration-nulling-the-names-and-the-slug-and-the-slugs-index) (`1.10.5`; the tier is opened for them)._
 
 _2026-12-09: moved to 1.10.1 (was 1.10.0; 1.10.0 holds in-flight work only)._
 

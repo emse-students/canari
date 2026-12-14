@@ -5,7 +5,7 @@
  * A device answering a new device's restore commits one Add per group, and each Add held the global
  * MLS mutex alone: a stage, a checkpoint of the WHOLE state, a round trip to the commit gate, a merge.
  * 153 groups were 153 holds in a row, ~2 Welcomes a second (measured 2026-11-24,
- * `docs/wiki/backlog.d/p2-a-new-device-restore-is-paced-by-one-device-adding-it-group-by-group.md`).
+ * `docs/wiki/backlog.d/history-reconciliation-graine-and-restored-history.md`).
  * Groups are independent: each has its own epoch, its own commit gate and its own add lock, so Adds
  * into DIFFERENT groups never compete for an epoch. What serialised them was only this device's
  * mutex, and a batch shares one hold among them: K stages, ONE checkpoint covering every stage, the

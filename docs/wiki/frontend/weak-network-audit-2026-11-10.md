@@ -424,6 +424,6 @@ rows marked fixed are the numbers to compare.
   cold start, deadlines.
 - [community-open-budget](community-open-budget.md) - the community open, measured on the Mi 9T.
 - [local-first-ui](local-first-ui.md) - why the stored screens paint in 0 RTT.
-- Backlog: [weak-network-audit-2-what-is-left](../backlog.d/weak-network-audit-2-what-is-left.md).
+- Backlog: [weak-network-audit-2-what-is-left](../backlog.d/slow-and-weak-links.md#p2---the-app-is-slow-everywhere-on-a-weak-link-owner-2026-11-10-five-serial-chains-cut-the-rest-designed).
 - The chantier it opened (owner, 2026-11-10, after `1.6.10`):
-  [slow-link-local-first-chantier](../backlog.d/slow-link-local-first-chantier.md).
+  [slow-link-local-first-chantier](../backlog.d/slow-and-weak-links.md#p2---the-slow-link-chantier-no-screen-waits-for-the-network-to-draw-owner-2026-11-10-starts-right-after-1610).

@@ -1093,7 +1093,7 @@ the old caption back over the edit - and `persistSent` stored it. Two places fix
   alone - a tombstone does not get its attachment back.
 
 The edit of a message that then never leaves (withdrawn, or failed for good) is not handled yet:
-[backlog](../../backlog.d/p3-an-edit-of-a-queued-message-whose-send-never-happens.md). A salon echo still uploading is not editable at all (`awaitingServerId` withholds every
+[backlog](../../backlog.d/owed-writes-and-offline-copies.md#p3---an-edit-of-a-queued-message-whose-file-is-then-withdrawn-or-fails-for-good-still-goes-out-naming-a-message-nobody-receives). A salon echo still uploading is not editable at all (`awaitingServerId` withholds every
 action addressed by a server id), so the salon has no such window.
 
 **The sender's other devices** receive the edit like any member and apply it by the same rule; the
@@ -2324,7 +2324,7 @@ page blink and come back on the same route, typically right after they unlocked,
 a session expire in ANOTHER tab. A gesture the tab had handed to the old leader is adopted and run
 by the reloaded page (above). The reload goes away only with the browser-wide worker of `1.9.0`,
 where one worker holds the state and no tab needs to reload to lead
-([design](../../backlog.d/a-browser-wide-worker-holds-the-mls-state-instead-of-a-leader-tab.md)).
+([design](../../backlog.d/mls-state-ownership-native-checkpoint-and-resume.md#p2---a-browser-wide-worker-holds-the-mls-state-instead-of-a-leader-tab)).
 `leader-unavailable` remains in the four branches listed
 [above](#a-follower-tabs-commits-are-run-by-the-leader-2026-11-08) (an asker signed out, an asking
 session ended, and two account mismatches); an engine without Web Locks hands nothing over in the
@@ -2355,7 +2355,7 @@ first place (`not-delegable`).
 
 A tab asleep in Firefox or Safari keeps the lead while it lives and is answered for by the
 hand-over. The owner's decision of the same day is to replace the leader tab with one browser-wide
-worker in `1.9.0` ([design](../../backlog.d/a-browser-wide-worker-holds-the-mls-state-instead-of-a-leader-tab.md)).
+worker in `1.9.0` ([design](../../backlog.d/mls-state-ownership-native-checkpoint-and-resume.md#p2---a-browser-wide-worker-holds-the-mls-state-instead-of-a-leader-tab)).
 
 **Pinned by:**
 - `tabLeader.cannotServe.test.ts`, two documents sharing one lock manager
@@ -9409,7 +9409,7 @@ session the notepad stays on the server, unread but whole. An older build keeps 
 notepad not moved yet; once moved, its read answers `410` (its load error is shown) and nothing it
 saves is accepted - the notes are in "Mes notes" on the moving device. Recorded in
 [legacy-compatibility](../../legacy-compatibility.md). The three emptied columns are dropped by a later
-held migration ([the entry](../../backlog.d/p3-drop-the-notepad-columns-once-every-notepad-moved.md)).
+held migration ([the entry](../../backlog.d/held-migrations-and-dead-schema.md#p3---drop-the-three-notepad-columns-of-users-once-every-notepad-has-moved)).
 
 **The retention line** (item 13). Below the loss notice, always: the photos, files and voice notes of
 "Mes notes" follow the ordinary conversation retention - the server deletes them after 90 days
@@ -9627,7 +9627,7 @@ read on 1.10.1-alpha.2). Held by `threadSearch.test.ts`.
 
 ### An attachments tab item opens its message (2026-12-11)
 
-Owner relay: *"si on clique on doit arriver au message lie, pas directement au lien ou au fichier. Et ca doit se faire meme si le message est vieux."* In `ConversationMediaPanel` the PRIMARY tap of a media tile, a link row or a file row now calls `onOpenMessage(messageId)`. `MainChatPage.openMessageFromPanel` closes the side panel (a phone's overlay, a desktop's third column) and calls the thread's exported `ChatArea.jumpToMessage`. That is NOT a second jump: it is `navigateToMessageEnsureLoaded`, the path a search hit and the in-conversation search take - older history paged in until the message is held, then scrolled and outlined with `chat-message-jump-highlight`. **ONE STORE READ FIRST** (`onMessageStored` -> `isMessageStored` -> `getMessage`): a message the store no longer holds is told at once, with no paging. A stored one is reached by the contiguous paging, which ends by proof (the message is held, or the store is exhausted) with **no page cap** - a 120-page cap wrongly answered "gone" beyond 6000 messages. Its memory cost is the distance to the message; the O(1) window around it needs a newer-than store read and a gap-aware thread ([backlog](../../backlog.d/attachments-jump-window-around-message.md)). **One jump in flight**: a second tap on the same message joins it, a tap on another retires the first at its next page. No timer.
+Owner relay: *"si on clique on doit arriver au message lie, pas directement au lien ou au fichier. Et ca doit se faire meme si le message est vieux."* In `ConversationMediaPanel` the PRIMARY tap of a media tile, a link row or a file row now calls `onOpenMessage(messageId)`. `MainChatPage.openMessageFromPanel` closes the side panel (a phone's overlay, a desktop's third column) and calls the thread's exported `ChatArea.jumpToMessage`. That is NOT a second jump: it is `navigateToMessageEnsureLoaded`, the path a search hit and the in-conversation search take - older history paged in until the message is held, then scrolled and outlined with `chat-message-jump-highlight`. **ONE STORE READ FIRST** (`onMessageStored` -> `isMessageStored` -> `getMessage`): a message the store no longer holds is told at once, with no paging. A stored one is reached by the contiguous paging, which ends by proof (the message is held, or the store is exhausted) with **no page cap** - a 120-page cap wrongly answered "gone" beyond 6000 messages. Its memory cost is the distance to the message; the O(1) window around it needs a newer-than store read and a gap-aware thread ([backlog](../../backlog.d/boot-render-and-load-performance.md#p3---a-jump-to-an-old-message-loads-a-window-around-it-not-the-distance-to-it)). **One jump in flight**: a second tap on the same message joins it, a tap on another retires the first at its next page. No timer.
 
 A message the store does not hold (deleted, never stored here), or one the exhausted history never yielded, gives the toast `chat_attachment_message_gone` and a `Log.w` line; a reader who left the thread meanwhile gets neither. **Opening the file or link directly** is the secondary control of each item: a small expand button on a media tile (the lightbox), an external-link button on a link row, a download button on a file row. Tests: `ConversationMediaPanel.openMessage.svelte.test.ts` (the tap passes the right message id, the secondary controls still act) and `ChatArea.messageJump.svelte.test.ts` (`jumpToMessage` of an old message calls `onLoadOlderMessages` and outlines it; a gone one toasts). **Owed on a phone:** tap an old file, link and photo in a long conversation on Android and iOS and read the landing.
 

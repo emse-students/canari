@@ -1159,7 +1159,7 @@ Notification Center over an open app was lost. The fix:
   `READ_ELSEWHERE.lock`; never under `OUTBOX_LOCK`, and Rust tells Kotlin only outside its file lock.
   Not done on Android: the read watermark of the answer (as on iOS's page path), and mark-as-read
   from a banner over the open app, which still queues natively (the
-  [backlog entry](../backlog.d/p2-ios-mark-as-read-from-a-banner-over-an-open-app.md) names both
+  [backlog entry](../backlog.d/ios-native-push-extension-and-share.md#p2---ios-mark-as-read-from-a-banner-over-an-open-app-is-refused-and-its-watermark-erased) names both
   platforms' shared cause). Tests: `QuickReplyRouteTest` (the route, the settlements, the sweep's
   selection), `androidQuickReplyHandoff.test.ts` (the route on the guard, the line written, recorded
   and drawn sending before the page is told, the settlement wiring), the Android cases of
@@ -1176,7 +1176,7 @@ Notification Center over an open app was lost. The fix:
   `CanariSendQuickReplyNatively`, from `mls.bin`, which that leave made current - when its
   checkpoint succeeded: a FAILED checkpoint still releases (`runLeave`'s `finally`), over a live
   manager ahead of the file, and a native send then re-issues a generation it spent. Rare (a failed
-  seal or write at the leave), not closed here: [entry](../backlog.d/p2-a-failed-leave-checkpoint-releases-the-guard-over-a-live-manager-ahead.md).
+  seal or write at the leave), not closed here: [entry](../backlog.d/mls-state-ownership-native-checkpoint-and-resume.md#p2---a-leave-whose-checkpoint-failed-still-releases-the-guard-over-a-live-manager-ahead-of-mlsbin).
   "Delivered" is decided on THE REPLY'S OWN ID (`receivedAts[messageId]`, every entry the drain sent,
   a receive time of 0 included - else the durable record `outbox_sent.ndjson`, read under the mirror
   lock by `CanariOutboxSentReceivedAt`, since the reply's journal append is outside that lock and a
@@ -1354,7 +1354,7 @@ Notification Center over an open app was lost. The fix:
   own lines, the outcome codes reaching the listener).
 - **Mark-as-read from the banner over an open app is still native.** Its watermark goes through the
   same outbox mirror, so the same refusal and erasure apply to it. It is OPEN
-  ([backlog](../backlog.d/p2-ios-mark-as-read-from-a-banner-over-an-open-app.md)).
+  ([backlog](../backlog.d/ios-native-push-extension-and-share.md#p2---ios-mark-as-read-from-a-banner-over-an-open-app-is-refused-and-its-watermark-erased)).
 - **A notification response is completed ON THE MAIN THREAD (2026-11-15).** Read on the iPhone 12
   (TestFlight `1.6.12-alpha.2`): "Marquer comme lu" from a KILLED app did all its work - the
   conversation's notification cleared, the badge at 0, the watermark at the sender's instant drained -
@@ -1574,7 +1574,7 @@ restore) would replay the same way. And a declared change means the app must re-
 Compose-less WebView text scaling already does through the system. The defect was the replay, so the
 replay is fixed where it starts.
 
-**Reading owed:** [the reading](../backlog.d/reading-owed-a-recreated-activity-keeps-the-session-and-shows-no-failure.md).
+**Reading owed:** [the reading](../backlog.d/android-native-and-the-tauri-shell.md#p2---a-recreated-android-activity-still-logs-destroyed-webview-calls-session-is-kept).
 
 ### The install-source probe
 
@@ -2313,7 +2313,7 @@ refused pass after one succeeded keeps the native bar** at error level, with its
 is not retried until the next change; only a refusal before any pass hands the bottom to the web
 bar. **A pass that outlives a destroy configures nothing**, and the mount's setup removes a bar the
 plugin already holds, since `onDestroy` removed none while the status was `pending`. The visible 4-then-5 rebuild of every cold start remains - the gate is `off` until the
-live answer - and is its own entry, [mail mode at cold start](../backlog.d/native-tab-bar-mail-mode-at-cold-start.md).
+live answer - and is its own entry, [mail mode at cold start](../backlog.d/ios-native-share-theme-glass-and-traces.md#p3---the-ios-tab-bar-is-built-with-four-tabs-then-five-on-every-cold-start-the-servers-mail-mode-is-not-known-until-apiversion-answers).
 Android has no native bar: `BottomNav` draws `places` in one synchronous `{#each}`, so there is no
 second read to disagree with the first.
 
@@ -3375,7 +3375,7 @@ letter-only), the iOS app
 is a `[PUSH_WAKE]` ERROR and a notification that says the message could not be loaded - never the
 generic text. On Android a fetch that never reached the server is also HELD and replayed once a
 network is back ([below](#a-wake-up-push-the-network-refused-is-held-too-2026-12-03)). Design, failure table and the P1 interlock:
-[push-payloads-carry-nothing](../backlog.d/push-payloads-carry-nothing-for-google-and-apple.md).
+[push-payloads-carry-nothing](../backlog.d/push-payloads-content-free-push.md#p1---push-payloads-carry-nothing-for-google-and-apple-owner-recorded-2026-11-01-decided-and-built-2026-11-02-switch-off-raised-from-p2-on-2026-11-10-by-principle-1-of-the-charter).
 
 MessagingStyle takes two `Person`s and **both** need an icon. The sender's comes from `fetchAvatar(senderId)`; ours comes from `fetchAvatar(loadUserId())` - Android attributes the inline reply to the self `Person` while the reply is in flight, so an iconless self is a blank face on the only message in that thread the user actually wrote. `MlsContextLoader.loadUserId` reads just the `userId` field of `push_context.json`, deliberately not `loadPushContext`, whose expensive half is a Keystore round trip this caller has no use for. iOS shows a single attachment image rather than a thread, so it has no self `Person` and nothing to fix there.
 
@@ -4100,7 +4100,7 @@ identity (below), and the author sees a SYSTEM NOTIFICATION or nothing - never a
 | Force-stopped (`am force-stop`, "Force stop" in Settings) | **nothing until the app is next opened** | none: Android delivers no FCM to a force-stopped app. An OS rule, not a Canari defect |
 | Foreground, ANOTHER screen (feed, another conversation) | notification | the frame trigger (the push is suppressed by `MainActivity.isInForeground`) |
 | Foreground, THAT conversation open | **nothing, by design** | the bubble on screen carries the reaction; both triggers stand down |
-| Reactor OFFLINE when reacting | the reaction is durable, **the push is dropped** | [p3 entry](../backlog.d/p3-a-conversation-created-offline-and-the-reaction-notice-are-not-owed.md) (`notifyReaction` is fire-and-forget) |
+| Reactor OFFLINE when reacting | the reaction is durable, **the push is dropped** | [p3 entry](../backlog.d/owed-writes-and-offline-copies.md#p3---creating-a-conversation-or-adding-a-member-offline-is-told-after-the-tap-and-the-reaction-notice-to-the-author-is-dropped-2026-11-30) (`notifyReaction` is fire-and-forget) |
 
 A reaction by the author on their own message notifies nobody (the server drops it, MUT-13). A removal
 notifies nobody (a second tap on the same emoji toggles it off). On the web and desktop there is no
@@ -6724,7 +6724,7 @@ plugin builder too. A source test (`android_never_builds_the_plugin_as_a_logger`
 
 **Still open.** The same typed answer as the Welcome join
 ([above](#the-background-join-says-why-it-failed-owners-log-of-2026-11-27-184)) for the other native
-entry points that answer a bare boolean ([entry](../backlog.d/p2-the-other-native-push-entry-points-answer-a-bare-boolean.md)).
+entry points that answer a bare boolean ([entry](../backlog.d/android-native-and-the-tauri-shell.md#p2---the-other-native-entry-points-of-a-push-still-answer-a-bare-boolean-so-kotlin-cannot-say-why-one-failed)).
 
 Tests: `process_logger::tests` (a record before the sink reaches the fallback; after it, the sink only;
 a second sink is refused; the fallback drops `openmls` and trace as the plugin does, and a module merely

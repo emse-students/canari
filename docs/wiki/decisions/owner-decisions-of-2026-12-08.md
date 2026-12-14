@@ -30,7 +30,7 @@ d'user etc. Meme s'ils ne se sont jamais connectes sur Canari."* Charter princip
 7. **Scope**: profile (names, promo and cursus, formation, campus, status), groups (create, add or
    remove members, never-signed-in people included), account activation and deactivation, CAS and
    Alumni links and merges.
-8. **Version: 1.10.0.** Entry: [miconnect-console-in-canari](../backlog.d/miconnect-console-in-canari.md).
+8. **Version: 1.10.0.** Entry: [miconnect-console-in-canari](../backlog.d/miconnect-reform-sync-and-console.md#p2---the-miconnect-console-in-canari-groups-people-and-activation-for-people-who-never-signed-in).
    Trigger: an alumni account enrolled with a mistyped promo had to be fixed by hand on MiConnect and
    Sky; no correction existed for a person with no Canari row
    ([profiles-and-access](../profiles-and-access.md)).

@@ -760,7 +760,7 @@ ordering is the guarantee.
     leaves a kept frame dropped at error at the second opening (above); its seed comes back through
     a seed request.
   - Nothing on screen says a community's keys are pending on this device: the log only
-    ([backlog](../backlog.d/p3-no-ui-signal-for-keys-pending-on-this-device.md)).
+    ([backlog](../backlog.d/mls-key-package-pool-and-device-admission.md#p3---nothing-on-screen-says-a-communitys-keys-are-pending-on-this-device-review-of-4086-2026-11-25)).
   - A follower tab's kept values die with its copy, like its seen marks.
 - **It also closes** the crash window the rows-before-ratchet review filed for this path (a
   checkpoint exporting a key-group frame's advance before its seed was stored,

@@ -47,7 +47,7 @@ export const EXEMPT = [
     file: /^infrastructure\/authentik\/compose\.yml$/,
     ref: /^ghcr\.io\/goauthentik\/server:/,
     reason:
-      'the authentik release gate (ak_pin_image, ak_decide) reads this line as ONE literal orderable version and compares it with the running tag; a digest needs that logic taught first (backlog entry container-auto-update)',
+      'the authentik release gate (ak_pin_image, ak_decide) reads this line as ONE literal orderable version and compares it with the running tag; a digest needs that logic taught first (backlog entry infrastructure-images-pins-and-dated-drift)',
   },
   {
     ref: /^scratch$/,

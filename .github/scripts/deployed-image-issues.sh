@@ -24,7 +24,7 @@
 #
 # The follow-up the owner decided on 2026-11-19 (a digest bump already merged on `main` triggers the
 # server-only release) is NOT here: it needs the release kind that does not exist yet
-# (docs/wiki/backlog.d/container-auto-update.md). Until then the issue is what a human acts on.
+# (docs/wiki/backlog.d/infrastructure-images-pins-and-dated-drift.md). Until then the issue is what a human acts on.
 #
 # DEPLOYED_IMAGE_DRY_RUN=1 prints every decision and writes nothing. Needs REPO and GH_TOKEN (or `GH`
 # pointing at a stub).

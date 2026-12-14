@@ -3609,7 +3609,7 @@ Decided after the owner reviewed every screen on web, Android and iOS
 - **Refused, by `lib/styles/backPatternGuard.test.ts`**: a "Retour aux ..." or "Retour" text link, a
   breadcrumb, a hand-drawn left arrow beside a back label, a `data-back-link` written by hand. Today's
   offenders are listed in `backPatternRatchet.json`, which only shrinks
-  ([the rest of the stock](../backlog.d/p2-ui-back-pattern-the-rest-of-the-stock.md)).
+  ([the rest of the stock](../backlog.d/ui-layout-shell-empty-state-back-pattern-and-copy.md#p2---one-back-pattern-migrate-the-remaining-hand-made-backs)).
 
 ### The desktop grid
 
@@ -3618,7 +3618,7 @@ Decided after the owner reviewed every screen on web, Android and iOS
   `reading` 680px for prose pages (the feed, a post, settings, a profile), `tool` for forms and
   editors, `grid` for tables, the calendar and card grids.
 - **A list and its detail side by side** where the page has both (directory, settings, forms, shop): a
-  master-detail shell over `PageContainer`, [entry](../backlog.d/p2-ui-desktop-layout-shell-and-its-migration.md).
+  master-detail shell over `PageContainer`, [entry](../backlog.d/ui-layout-shell-empty-state-back-pattern-and-copy.md#p2---one-desktop-grid-navigation-on-the-left-a-centred-column-of-limited-width).
 - **The button corner stays 8px** (owner, 2026-12-08, confirming 2026-11-07): `rounded-lg`, the
   `--radius-lg` step. 999px is for chips, filters and badges only.
 

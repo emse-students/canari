@@ -145,7 +145,7 @@ export const KEY_GROUP_PUSH_LIMIT_PER_MINUTE = 64;
 
 /**
  * Wake-up fetches one USER may make per minute on `mls/push/wake`, PER REPLICA (one per wake push a
- * device received; docs/wiki/backlog.d/push-payloads-carry-nothing-for-google-and-apple.md).
+ * device received; docs/wiki/backlog.d/push-payloads-content-free-push.md).
  *
  * What the number is, and is not: the throttler keys on the user (`PushSecretThrottlerGuard`), so
  * every device of that user shares it, and its storage is the replica's own memory, so N replicas
@@ -709,7 +709,7 @@ export class PushController {
   /**
    * What a CONTENT-FREE WAKE-UP push left on this server: the data map the full push would have
    * carried, for the device that was woken (owner, 2026-11-02;
-   * docs/wiki/backlog.d/push-payloads-carry-nothing-for-google-and-apple.md).
+   * docs/wiki/backlog.d/push-payloads-content-free-push.md).
    *
    * Auth: `Authorization: PushSecret {secret}` with the device's own `userId` and `deviceId` in the
    * QUERY - the Android service and the iOS extension and app already hold that secret and have no

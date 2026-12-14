@@ -151,7 +151,7 @@ that is only a placement of the speaker. The drift risk is in the CONTROLS, hand
 art-direction decision (one table of controls, flat at rest and glass while transient), not by
 merging the shells.
 
-**Owner, 2026-11-26 ([decisions](../../decisions/owner-decisions-of-2026-11-26.md)): the CONTROLS converge, the shell question stands.** Full-screen video controls are the same everywhere - a thin draggable scrubber, tap = play or pause, long press = pause, the time shown while dragging - the conversation viewer included; it stays `MediaLightbox`. A POST, however, opens the CanaReels viewer for every media, a photo or the "+N" too, and stops at the edge (counter and dots); built in `1.9.0` ([entry](../../backlog.d/p2-a-post-s-media-layout-one-to-many-pictures-and-videos.md)).
+**Owner, 2026-11-26 ([decisions](../../decisions/owner-decisions-of-2026-11-26.md)): the CONTROLS converge, the shell question stands.** Full-screen video controls are the same everywhere - a thin draggable scrubber, tap = play or pause, long press = pause, the time shown while dragging - the conversation viewer included; it stays `MediaLightbox`. A POST, however, opens the CanaReels viewer for every media, a photo or the "+N" too, and stops at the edge (counter and dots); built in `1.9.0` ([entry](../../backlog.d/social-spaces-audience-and-communities.md#p2---a-posts-pictures-and-videos-the-layout-from-one-to-many-designed-owner-2026-11-15)).
 
 ## The owner's decisions (2026-11-09, final)
 
@@ -331,7 +331,7 @@ It hands the length to `MediaSource.duration` **inside the append chain**: the s
   `seeking` element with nothing buffered at its new time is a demand (`wanted`), and the loop runs
   up to the target. A seek to 90 % of a 60 MB video downloads 54 MB first: minutes on a weak link.
   The `mfra` this reader now parses is the time-to-byte index a direct seek needs, which is
-  [its own entry](../../backlog.d/p2-a-seek-ahead-in-a-stream-fetches-every-segment-before-it.md).
+  [its own entry](../../backlog.d/video-sound-sync-and-playback.md#p2---a-seek-ahead-in-a-streamed-video-fetches-every-segment-before-its-target).
 - **A stream that cannot learn its length** says why, once, at WARN (a fallback is a signal): `[media-seg] <label> <id>: no
   declared length, and none read from its tail - <why>` (`no mfro at the end of the file`, `no moov in
   the head`, its last segments did not arrive, ...). Its line stays at an UNKNOWN length
@@ -467,7 +467,7 @@ like the theme: not per account, not wiped by a sign-out.
     chat video. Tests: `volumeSlider.svelte.test.ts`, `volumeSlider.twoPlayers.svelte.test.ts`.
 - **Not yet: the device volume.** No WebView exposes the system volume; following it (the struck
   glyph at volume 0, as Instagram does) needs a native bridge on each phone - owed in
-  [backlog](../../backlog.d/video-sound-follows-the-device-volume.md).
+  [backlog](../../backlog.d/video-sound-sync-and-playback.md#p3---the-video-speaker-does-not-follow-the-device-volume-owner-2026-11-09).
 - Tests: `videoSound.svelte.test.ts`.
 
 ## Loudness
@@ -935,7 +935,7 @@ judge) and it is not a clip with a duration - and takes the kit around it:
 
 ## A link slower than the video: one honest load (2026-11-11)
 
-**The defect** (slow-link chantier, [gap 6](../../backlog.d/slow-link-local-first-chantier.md)). On
+**The defect** (slow-link chantier, [gap 6](../../backlog.d/slow-and-weak-links.md#p2---the-slow-link-chantier-no-screen-waits-for-the-network-to-draw-owner-2026-11-10-starts-right-after-1610)). On
 the owner's link (about 262 KB/s) a reel at about 318 KB/s stalled 29 times: every segment that
 landed was appended at once, the engine resumed on it, played its 3 s and starved again. A longer
 lookahead does not help - the buffer never grows past what the link brings - and the total waiting is

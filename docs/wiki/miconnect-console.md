@@ -3,7 +3,7 @@
 **Status: DESIGN, nothing built.** Owner, 2026-12-08 (French): *"Il faut que tout ce qui est dans
 MiConnect soit gerable via Canari, groupes, edition d'user etc. Meme s'ils ne se sont jamais connectes
 sur Canari."* The decisions are in [the record](decisions/owner-decisions-of-2026-12-08.md); the work
-item is [its entry](backlog.d/miconnect-console-in-canari.md). The trigger: an alumni account enrolled
+item is [its entry](backlog.d/miconnect-reform-sync-and-console.md#p2---the-miconnect-console-in-canari-groups-people-and-activation-for-people-who-never-signed-in). The trigger: an alumni account enrolled
 with a mistyped promo had to be fixed by hand on MiConnect and Sky, and no correction exists
 for a person with no Canari row ([profiles-and-access](profiles-and-access.md): WP4 corrects people who
 have a row) - D9 and D10 promised the correction, and only half of it exists.
@@ -182,6 +182,6 @@ row-keyed one resolving the uuid and calling it.
 
 ## Open questions
 
-See [the entry](backlog.d/miconnect-console-in-canari.md#open-design-questions): none remains open: groups, session end and links were answered by the owner on 2026-12-08
+See [the entry](backlog.d/miconnect-reform-sync-and-console.md#open-design-questions): none remains open: groups, session end and links were answered by the owner on 2026-12-08
 ([decisions](decisions/owner-decisions-of-2026-12-08.md)), the one write path (widen the editor's token)
 on 2026-12-09 ([decisions](decisions/owner-decisions-of-2026-12-09.md)).

@@ -2064,7 +2064,7 @@ id - both rows and both MLS groups kept, each frame landing on its own row, send
 nothing moved - and no client deletes the other group on the server: its end is proven by the
 server (no member device has undelivered frames for it, nobody has posted in it since a post in the
 survivor), never by a clock. The cost is an alias-aware reader everywhere a conversation is read by
-id. What is left: [backlog](../backlog.d/p2-a-crossed-dm-pair-what-the-convergent-merge-left.md).
+id. What is left: [backlog](../backlog.d/conversations-dm-pairs-unread-sync-and-banners.md#p2---a-crossed-11-pair-what-the-1611-fix-left-owners-decision-of-2026-11-12).
 
 #### A stored message is keyed by its conversation (review of #2936; the key itself, 2026-11-24)
 
@@ -2580,7 +2580,7 @@ M1 then existed here only through the mailbox or a peer re-sending it. The live 
 same fact the other way round: `dispositionOfUnreadableFrame` refuses the ACK of a frame that "may
 still become readable - the join has not landed". Seen on the 2026-12-04 web readings as ~500
 `History msg error: Error: Group not found` lines per fresh device
-([entry](../backlog.d/p3-noise-met-during-the-2026-12-04-web-readings.md)).
+([entry](../backlog.d/browser-storage-and-frontend-hygiene.md#p3---the-console-lines-met-during-the-web-readings-of-2026-12-04-that-are-neither-expected-nor-necessary)).
 
 **The fix.** A replay of an unheld group returns at entry: no page fetched (the head pin
 included), no mailbox barrier, no session, no row consumed, no cursor moved, one line -
@@ -3408,7 +3408,7 @@ it is not that. On a phone this is a minute of an empty conversation.
 
 ## HEAL-repair lands on a coin flip: the measurement and the root cause (2026-09-08)
 
-**Built 2026-11-17** - see [the fix](#the-fix-the-walk-advances-on-an-answer-built-2026-11-17) below; the harness batch that confirms it is owed in [backlog](../backlog.d/p2-a-repair-ask-is-absorbed-by-another-device-s-exchange.md). The row HEAL-repair and its `PASS` of 2026-09-06 were one draw of a three-sided coin (ten runs across three builds, 2026-09-08). Two candidate causes were refuted by A/B and are not to be re-opened without new evidence ([durable-rules](../durable-rules.md)).
+**Built 2026-11-17** - see [the fix](#the-fix-the-walk-advances-on-an-answer-built-2026-11-17) below; the harness batch that confirms it is owed in [backlog](../backlog.d/history-reconciliation-graine-and-restored-history.md#p2---a-repair-ask-is-absorbed-by-another-devices-exchange-and-the-walk-never-reaches-the-holder-reading-of-2026-11-17-built-as-the-repair-walks-to-the-member-that-holds-the-messages). The row HEAL-repair and its `PASS` of 2026-09-06 were one draw of a three-sided coin (ten runs across three builds, 2026-09-08). Two candidate causes were refuted by A/B and are not to be re-opened without new evidence ([durable-rules](../durable-rules.md)).
 
 **What separates a healed run from a partial one is not the asking.** The cadence is identical: three asks about 33 s apart, `escalated: true` every time. The difference is whether any one is ANSWERED. Every PARTIAL run contains zero `[HISTORY_BUNDLE]` lines; every HEALED run contains exactly one, answering the LAST ask (172 ms after it in the sampled run), never the first.
 
@@ -3441,7 +3441,7 @@ Three earlier attempts to carry "this group is incomplete" across an exchange we
 
 **Mixed versions.** An older responder ignores `incomplete` and stays silent - the silence escalation still applies. An older asker never sends `incomplete`, so it never receives the new frame; an unknown system event is acked silently anyway.
 
-**Known costs, stated.** A device that ACCUSES frames falsely (the TAB-3b shape below) now walks the online membership once per evidence edge instead of asking once - bounded and logged at each step, but about 2·N_online·M decrypts per cold start where it used to be about M; the figures, the measurement owed and the candidate answers are in [backlog](../backlog.d/p2-a-false-accuser-costs-n-online-elections-per-cold-start.md). And the 01:07 `same state` anomaly above is not explained by this fix: if a state key ever agrees falsely, the walk excludes a member that held the messages. The reading entry says what would show that.
+**Known costs, stated.** A device that ACCUSES frames falsely (the TAB-3b shape below) now walks the online membership once per evidence edge instead of asking once - bounded and logged at each step, but about 2·N_online·M decrypts per cold start where it used to be about M; the figures, the measurement owed and the candidate answers are in [backlog](../backlog.d/mls-joins-welcomes-and-the-add-lock.md#p2---a-device-that-accuses-frames-falsely-walks-the-whole-online-membership-at-every-cold-start-3762). And the 01:07 `same state` anomaly above is not explained by this fix: if a state key ever agrees falsely, the walk excludes a member that held the messages. The reading entry says what would show that.
 
 ## Open questions
 

@@ -15,7 +15,7 @@ Recorded so no question answered here is asked again. Taken by the owner in pers
    **and is not a regression is deferred by the lead alone to the next version's alpha**, written in
    [device-verification](../device-verification.md) and the [plan](../plan.md) (its entry's `target:`
    line moves). **A regression stays blocking.**
-3. **After `1.7.1` the lead continues the plan** - the [slow-link chantier](../backlog.d/slow-link-local-first-chantier.md),
+3. **After `1.7.1` the lead continues the plan** - the [slow-link chantier](../backlog.d/slow-and-weak-links.md#p2---the-slow-link-chantier-no-screen-waits-for-the-network-to-draw-owner-2026-11-10-starts-right-after-1610),
    then the oldest entries - under the same release rules: pre-releases and stables after readings on
    both phones and nothing blocking, the owner told each time, no feature he did not ask for.
 4. **Production data repairs: the lead runs them alone under four conditions** - the rows backed up

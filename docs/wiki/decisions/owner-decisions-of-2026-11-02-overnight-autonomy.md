@@ -22,7 +22,7 @@ readings are queue item 21's.
 - **Started the same night**: RC-12, the "Envoyer à..." sheet on the main camera, behind the writer
   switch; WP-F7 (register and policy) - WP-F6 was already merged (#2859, 2026-11-01), so it gets a security review after the fact instead, since its own was owed before arming and none is recorded; the content-free wake-up push,
   behind a server switch that is OFF by default
-  ([entry](../backlog.d/push-payloads-carry-nothing-for-google-and-apple.md)); one local MLS store per account
+  ([entry](../backlog.d/push-payloads-content-free-push.md#p1---push-payloads-carry-nothing-for-google-and-apple-owner-recorded-2026-11-01-decided-and-built-2026-11-02-switch-off-raised-from-p2-on-2026-11-10-by-principle-1-of-the-charter)); one local MLS store per account
   instead of one per install ([entry](../plan.md#readings-owed)).
 - **For the day of 2026-11-02**, answered in the morning:
   - read-only SELECTs on the production and dev databases are always allowed to the lead agent
