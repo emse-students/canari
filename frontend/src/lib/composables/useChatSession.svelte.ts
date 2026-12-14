@@ -21,6 +21,7 @@ import {
 } from '$lib/utils/chat/connection';
 import { CallService } from '$lib/services/CallService';
 import {
+  clearPendingCallAccept,
   markConnectionCaughtUp,
   setPendingCallAcceptHandler,
   setSessionCaughtUp,
@@ -138,6 +139,8 @@ export function useChatSession() {
   let storage: IStorage | null = $state(null);
   let callService = $state<any>(null);
   let callState = $state<any>('idle');
+  /** Ends the subscription of the CURRENT call service's state feed (see `ensureCallService`). */
+  let unsubscribeCallState: (() => void) | null = null;
 
   // ── Reconnection bookkeeping ──────────────────────────────────────────────
   /**
@@ -214,12 +217,17 @@ export function useChatSession() {
       log(
         `[Call] the call service serves another account than the session's - rebuilt (client unchanged=${callServiceMls === svc})`
       );
+      // A native answer parked for the PREVIOUS account's ring is that account's: replayed on the
+      // new service it would join a call the signed-in account was never rung for.
+      clearPendingCallAccept('the call service was rebuilt for another account');
     }
     callServiceMls = svc;
     log(isTauriRuntime() ? 'Initialised in TAURI mode' : 'Initialised in WEB mode (WASM)');
     // The replaced service (an account switch) ends its call locally and withdraws what it told
     // the native ring, so neither outlives it, and it sends nothing more (`CallService.retire`).
     callService?.retire('the session built a new call service over a new client or account');
+    // The retired service's state feed must not keep writing the session's call state.
+    unsubscribeCallState?.();
     // The session's CURRENT client, read at each use: an answer given at the PIN gate joins on the
     // client the retried login brings up, never on the one this service was built beside - and
     // only while the session holds the account it was built for (`CallServiceRetiredError`).
@@ -227,7 +235,7 @@ export function useChatSession() {
       () => ensureMls(),
       () => userId || null
     );
-    callService.callState.subscribe((s: any) => (callState = s));
+    unsubscribeCallState = callService.callState.subscribe((s: any) => (callState = s));
     // An answer given on the ring is handed to this service as soon as both it and the service
     // exist, whichever comes second: the call screen shows at once, and only its keys wait for the
     // call's own group to be proven current (`pendingCallAccept.ts`, `callGroupCurrent.ts`;

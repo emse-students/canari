@@ -60,6 +60,13 @@ vi.mock('./sessionAuth', async (importOriginal) => {
 
 const { clearAuth, setSignOutHandler } = await import('$lib/stores/auth');
 const { useChatSession } = await import('../useChatSession.svelte');
+const { CallService } = await import('$lib/services/CallService');
+const {
+  setPendingCallAccept,
+  setPendingCallAcceptHandler,
+  hasPendingCallAccept,
+  clearPendingCallAccept,
+} = await import('$lib/stores/pendingCallAccept');
 
 /** What `CallService.acceptCall` and the hangup read first: the client, or the typed refusal. */
 const readClient = (service: unknown) => (service as { mlsService: unknown }).mlsService;
@@ -105,5 +112,52 @@ describe('a call is answered after an account switch in the same process', () =>
     expect(() => readClient(serviceA)).toThrow(/retired/);
     expect(readClient(session.callService)).toBe(session.ensureMls());
     expect(session.ensureMls()).toBe(made[1]);
+  });
+
+  it("drops A's parked native answer instead of replaying it on B's service", async () => {
+    vi.spyOn(console, 'debug').mockImplementation(() => {});
+    made.length = 0;
+    vi.stubGlobal(
+      'fetch',
+      vi.fn(async () => new Response('', { status: 200 }))
+    );
+    const session = useChatSession();
+    const cb = {
+      log: vi.fn(),
+      conversations: new Map(),
+      invalidateRestores: vi.fn(),
+      forgetUnconfirmedSalonDraws: vi.fn(),
+      setSelectedContact: vi.fn(),
+    } as unknown as ChatSessionCallbacks;
+    setSignOutHandler(() => session.endSession(cb));
+
+    session.userId = 'user-a';
+    session.initServices(() => {});
+    live = true;
+    readClient(session.callService);
+
+    // A's ring was answered on the native surface while no handler listened: the intent is parked.
+    setPendingCallAcceptHandler(null);
+    setPendingCallAccept({
+      groupId: 'g1',
+      callId: 'call-a',
+      hasVideo: false,
+      callerId: null,
+      acceptedAt: Date.now(),
+    });
+    expect(hasPendingCallAccept('call-a')).toBe(true);
+
+    const replayed = vi
+      .spyOn(CallService.prototype, 'answerFromSystemSurface')
+      .mockImplementation(() => {});
+
+    await clearAuth('chosen');
+    session.userId = 'user-b';
+    await session.login(cb);
+
+    // The new service's handler registration would hand a held intent to B's service: it must not.
+    expect(replayed).not.toHaveBeenCalled();
+    expect(hasPendingCallAccept('call-a')).toBe(false);
+    clearPendingCallAccept('test cleanup');
   });
 });
