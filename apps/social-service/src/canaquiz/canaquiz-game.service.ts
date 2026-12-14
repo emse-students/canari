@@ -42,6 +42,7 @@ import {
   type PublicQuestion,
   type RevealView,
 } from './canaquiz-game-view';
+import { GuestJoinBounds } from './canaquiz-guest-bounds';
 import { CanaquizDirectory } from './canaquiz-directory';
 import { CanaquizClock, CanaquizEvents, type CanaquizGameEvent } from './canaquiz-events';
 import {
@@ -147,6 +148,8 @@ export class CanaquizGameService {
   private readonly logger = new Logger(CanaquizGameService.name);
   /** Failed join times per member, for the sliding-window brake (see checkJoinAllowance). */
   private readonly failedJoins = new Map<string, number[]>();
+  /** Abuse bounds on successful guest joins (see GuestJoinBounds). */
+  private readonly guestBounds: GuestJoinBounds;
 
   constructor(
     @InjectRepository(Quiz) private readonly quizRepo: Repository<Quiz>,
@@ -157,7 +160,9 @@ export class CanaquizGameService {
     private readonly clock: CanaquizClock,
     private readonly events: CanaquizEvents,
     private readonly directory: CanaquizDirectory
-  ) {}
+  ) {
+    this.guestBounds = new GuestJoinBounds(() => this.clock.now());
+  }
 
   private readonly mayActFor: MayAct = (userId, associationId, flag, opts) =>
     this.associations.mayAct(userId, associationId, flag, opts);
@@ -375,6 +380,12 @@ export class CanaquizGameService {
       });
     }
     this.assertJoinsOpen(game, 'a guest');
+    // ABUSE BOUNDS, never a visible player ceiling (owner, 2026-12-14): the guests already in the
+    // game are read from the database, so the per-game bound survives a restart.
+    const guestsInGame = await this.dataSource
+      .getRepository(QuizPlayer)
+      .count({ where: { gameId: game.id, userId: IsNull() } });
+    this.guestBounds.admit(visitor, game.id, guestsInGame);
     const player = await this.dataSource
       .getRepository(QuizPlayer)
       .save({ gameId: game.id, userId: null, pseudonym: name });

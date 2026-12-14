@@ -9,6 +9,7 @@ import {
   ServiceUnavailableException,
   UnauthorizedException,
 } from '@nestjs/common';
+import { hkdfSync } from 'node:crypto';
 import type { Request, Response } from 'express';
 import * as jwt from 'jsonwebtoken';
 import { mintAvatarToken } from './avatar-token';
@@ -1651,6 +1652,24 @@ describe('AuthController sessions', () => {
     });
 
     /**
+     * ONLY AN ACCESS TOKEN IS ONE (an allowlist, not a denylist of 'refresh'): a CanaQuiz guest token
+     * carrying a live-looking `sid` is refused by its TYPE, so it is not the missing `sid` that
+     * stops it. Signed with the root secret here, which a guest token never is, to prove the type
+     * check alone does it.
+     */
+    it('refuses a guest game token even when it names a live session', async () => {
+      const bearer = jwt.sign(
+        { sub: 'qg:player', type: 'quiz_guest', sid: '0a0a0a0a-0000-4000-8000-0000000000a3' },
+        JWT_SECRET,
+        { expiresIn: '1h' }
+      );
+      await expect(controller.listSessions(makeReq({ bearer }))).rejects.toThrow(
+        UnauthorizedException
+      );
+      expect(sessions.listForUser).not.toHaveBeenCalled();
+    });
+
+    /**
      * The session routes read the token themselves (`requireAccessToken`), so they apply the same
      * liveness rule as `verify`: a token whose session has ended lists, revokes and binds nothing.
      */
@@ -1745,6 +1764,34 @@ describe('AuthController sessions', () => {
     });
 
     const SID = '0a0a0a0a-0000-4000-8000-0000000000a1';
+
+    /**
+     * A CANAQUIZ GUEST TOKEN IS NOT A MEMBER (`apps/social-service/src/canaquiz/canaquiz-guest-token.ts`):
+     * signed with a key derived from the secret it fails the signature, and signed with the secret
+     * itself it fails the type allowlist - with a `sid` named, so the missing-session path is not
+     * what answers. Neither may log anyone in.
+     */
+    it('does not authenticate a guest game token, signed either way', async () => {
+      const derived = hkdfSync(
+        'sha256',
+        Buffer.from(JWT_SECRET),
+        Buffer.from('canari-quiz-guest'),
+        Buffer.from('quiz-guest/v1'),
+        32
+      );
+      const body = { sub: 'qg:player', type: 'quiz_guest', sid: SID };
+      for (const key of [JWT_SECRET, Buffer.from(derived)]) {
+        const out = makeRes();
+        await controller.verify(
+          makeReq({ bearer: jwt.sign(body, key, { expiresIn: '1h' }) }),
+          out.res
+        );
+        expect(out.headers['X-Logged-In']).toBe('false');
+        expect(out.headers['X-User-Id']).toBe('');
+      }
+      expect(sessions.isLive).not.toHaveBeenCalled();
+    });
+
     const accessFor = (sid: string | undefined, admin = false): string =>
       jwt.sign({ sub: 'user-1', admin, type: 'access', ...(sid ? { sid } : {}) }, JWT_SECRET, {
         expiresIn: '1h',

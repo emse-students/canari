@@ -31,6 +31,17 @@ pub enum TokenRejection {
 pub const GUEST_TOKEN_KIND: &str = "quiz_guest";
 pub const GUEST_SUBJECT_PREFIX: &str = "qg:";
 
+/// HKDF salt and label of the key guest tokens are signed with, from the same contract file. A
+/// guest token is signed with a key DERIVED from `JWT_SECRET`, never with `JWT_SECRET`: it cannot
+/// verify as any account token, and no account token verifies as it.
+pub const GUEST_KEY_SALT: &[u8] = b"canari-quiz-guest";
+pub const GUEST_KEY_INFO: &[u8] = b"quiz-guest/v1";
+
+/// The key guest tokens are signed and verified with, derived from the gateway's `JWT_SECRET`.
+pub fn guest_key(secret: &[u8]) -> [u8; 32] {
+    crate::usage::hkdf_sha256_32(GUEST_KEY_SALT, secret, GUEST_KEY_INFO)
+}
+
 /// Who a socket upgrade token names.
 #[derive(Debug)]
 pub enum SocketIdentity {
@@ -40,17 +51,35 @@ pub enum SocketIdentity {
     Guest(Claims),
 }
 
-/// Verifies an HS256 token for `/api/ws`: an ACCESS token opens the member socket, a guest game
-/// token the receive-only one, anything else (a refresh token, any other kind) is refused.
+/// Verifies an HS256 token for `/api/ws`: an ACCESS token (signed with `JWT_SECRET`) opens the member
+/// socket, a guest game token (signed with the DERIVED guest key) the receive-only one, anything else
+/// is refused. The two keys never overlap, so which verifier accepts a token IS its kind; the `type`
+/// claim and the subject shape are checked on top, never instead.
 /// [`decode_access_claims`] stays the check of every route that is for accounts alone.
 pub fn decode_socket_claims(token: &str, secret: &[u8]) -> Result<SocketIdentity, TokenRejection> {
-    let claims = decode_claims(token, secret)?;
-    match claims.kind.as_deref() {
-        None | Some("access") => Ok(SocketIdentity::Member(claims)),
-        Some(GUEST_TOKEN_KIND) if claims.sub.starts_with(GUEST_SUBJECT_PREFIX) => {
-            Ok(SocketIdentity::Guest(claims))
+    match decode_claims(token, secret) {
+        Ok(claims) => match claims.kind.as_deref() {
+            None | Some("access") => Ok(SocketIdentity::Member(claims)),
+            // Includes a `quiz_guest` body signed with the root secret: a forgery of the kind, not
+            // a guest token.
+            Some(other) => Err(TokenRejection::NotAnAccessToken(other.to_string())),
+        },
+        Err(root_refusal) => {
+            let claims = match decode_claims(token, &guest_key(secret)) {
+                Ok(claims) => claims,
+                // Neither key verifies it: the refusal is the account verifier's.
+                Err(_) => return Err(root_refusal),
+            };
+            if claims.kind.as_deref() == Some(GUEST_TOKEN_KIND)
+                && claims.sub.starts_with(GUEST_SUBJECT_PREFIX)
+            {
+                Ok(SocketIdentity::Guest(claims))
+            } else {
+                Err(TokenRejection::NotAnAccessToken(
+                    claims.kind.unwrap_or_else(|| "none".to_string()),
+                ))
+            }
         }
-        Some(other) => Err(TokenRejection::NotAnAccessToken(other.to_string())),
     }
 }
 
@@ -98,7 +127,21 @@ mod tests {
     }
 
     fn guest_token(sub: &str) -> String {
-        token_for(sub, Some(GUEST_TOKEN_KIND))
+        signed_with(&guest_key(SECRET), sub, Some(GUEST_TOKEN_KIND))
+    }
+
+    fn signed_with(key: &[u8], sub: &str, kind: Option<&str>) -> String {
+        let claims = Claims {
+            sub: sub.into(),
+            exp: 4_000_000_000,
+            kind: kind.map(str::to_string),
+        };
+        encode(
+            &Header::new(Algorithm::HS256),
+            &claims,
+            &EncodingKey::from_secret(key).unwrap(),
+        )
+        .unwrap()
     }
 
     fn token_for(sub: &str, kind: Option<&str>) -> String {
@@ -125,6 +168,49 @@ mod tests {
             serde_json::from_str(&std::fs::read_to_string(path).unwrap()).unwrap();
         assert_eq!(contract["type"], GUEST_TOKEN_KIND);
         assert_eq!(contract["subjectPrefix"], GUEST_SUBJECT_PREFIX);
+        assert_eq!(
+            contract["keySalt"].as_str().unwrap().as_bytes(),
+            GUEST_KEY_SALT
+        );
+        assert_eq!(
+            contract["keyInfo"].as_str().unwrap().as_bytes(),
+            GUEST_KEY_INFO
+        );
+        // The derivation itself is pinned by a vector the TypeScript side reads too.
+        let vector = &contract["vector"];
+        let key = guest_key(vector["secret"].as_str().unwrap().as_bytes());
+        let hex: String = key.iter().map(|b| format!("{b:02x}")).collect();
+        assert_eq!(hex, vector["keyHex"].as_str().unwrap());
+    }
+
+    #[test]
+    fn a_guest_token_never_verifies_as_an_account_token_and_the_reverse() {
+        let guest = guest_token("qg:player-1");
+        // Not under the root secret: every account verifier (here the account-only decode) refuses it.
+        assert!(matches!(
+            decode_access_claims(&guest, SECRET),
+            Err(TokenRejection::Invalid(_))
+        ));
+        // The reverse: an account's access token and refresh token are no guest pass, and a
+        // `quiz_guest` body signed with the ROOT secret is a forgery, not a guest token.
+        let forged = signed_with(SECRET, "qg:player-1", Some(GUEST_TOKEN_KIND));
+        for token in [
+            token_for("user-1", None),
+            token_for("user-1", Some("refresh")),
+            forged,
+        ] {
+            assert!(!matches!(
+                decode_socket_claims(&token, SECRET),
+                Ok(SocketIdentity::Guest(_))
+            ));
+        }
+        // And a guest-key token of another kind or with an account subject is no guest either.
+        for token in [
+            signed_with(&guest_key(SECRET), "qg:p", None),
+            signed_with(&guest_key(SECRET), "user-1", Some(GUEST_TOKEN_KIND)),
+        ] {
+            assert!(decode_socket_claims(&token, SECRET).is_err());
+        }
     }
 
     #[test]
@@ -134,10 +220,10 @@ mod tests {
             decode_socket_claims(&signed, SECRET),
             Ok(SocketIdentity::Guest(_))
         ));
-        // Every route that is for accounts alone refuses it.
+        // Every route that is for accounts alone refuses it: its signature is not the account key's.
         assert!(matches!(
             decode_access_claims(&signed, SECRET),
-            Err(TokenRejection::NotAnAccessToken(_))
+            Err(TokenRejection::Invalid(_))
         ));
     }
 

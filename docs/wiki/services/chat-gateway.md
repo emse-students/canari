@@ -127,7 +127,10 @@ can be passed. Two limits, per process:
   live devices, so 6 x 4 = 24 fits; and 32 covers the 15 devices an account may enrol
   (chat-delivery's `MAX_DEVICES_PER_USER`; a gateway test reads both numbers) with one socket and
   its replacement each;
-- **1000 in all** (`MAX_CONNECTIONS`).
+- **1000 in all** (`MAX_CONNECTIONS`), MEMBER sockets only. CanaQuiz guest sockets (`qg:` subjects,
+  signed with a key derived from `JWT_SECRET`, see the CanaQuiz module page) have their OWN pool,
+  **2000** (`MAX_GUEST_CONNECTIONS`), counted apart under the same lock: a guest never takes a
+  member's place. An abuse bound, not a product limit; the reasoning is on the module page.
 
 **The place is taken BEFORE the upgrade, and a refusal is a `503`.** A client resets its
 reconnection delay when its socket OPENS (`openGatewayConnection`), so a refusal delivered as a

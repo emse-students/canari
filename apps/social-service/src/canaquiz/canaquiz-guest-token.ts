@@ -1,15 +1,19 @@
-import { createHmac, timingSafeEqual } from 'node:crypto';
+import { createHmac, hkdfSync, timingSafeEqual } from 'node:crypto';
 import { readFileSync } from 'node:fs';
 import { join } from 'node:path';
 
 /**
  * The GUEST GAME TOKEN of CanaQuiz: what a visitor with no account holds to be a player. It is an
- * HS256 JWT signed with the platform's `JWT_SECRET`, so chat-gateway (which holds the same secret)
- * verifies it with the machinery it already has, and it is NOT an access token: its `type` claim is
- * `quiz_guest`, which core-service and every other service refuse (`type` must be absent or `access`),
- * and which the gateway admits only to a receive-only game socket. It names ONE player of ONE game and
- * lives no longer than a game may live (`CANAQUIZ_STALE_GAME_MS`). The names are one shared contract
- * (`libs/contracts/canaquiz-guest-token.json`) that the gateway's tests read as well.
+ * HS256 JWT, but NOT signed with `JWT_SECRET`: it is signed with a key DERIVED from it
+ * ({@link deriveGuestKey}, HKDF-SHA256 under the label `quiz-guest/v1`), the way the gateway's usage
+ * key and media's erased-owners key are. So the separation is STRUCTURAL: a guest token fails the
+ * signature check of every account verifier (core-service, the gateway's member path, media), and an
+ * account token or a refresh token fails the guest check here, whatever its claims say; no verifier
+ * has to remember to refuse the `quiz_guest` kind. Its `type` claim is checked as well, as a second
+ * line, and the gateway admits it only to a receive-only game socket. It names ONE player of ONE game
+ * and lives no longer than a game may live (`CANAQUIZ_STALE_GAME_MS`). The names and the derivation
+ * labels are one shared contract (`libs/contracts/canaquiz-guest-token.json`) that the gateway's
+ * tests read as well, with a test vector for the key.
  */
 export interface GuestTokenClaims {
   gameId: string;
@@ -19,6 +23,9 @@ export interface GuestTokenClaims {
 export interface GuestTokenContract {
   type: string;
   subjectPrefix: string;
+  keySalt: string;
+  keyInfo: string;
+  vector: { secret: string; keyHex: string };
 }
 
 /** Reads the shared contract: the spec and the gateway's tests assert the same two names. */
@@ -36,7 +43,30 @@ export function readGuestTokenContract(): GuestTokenContract {
   return JSON.parse(readFileSync(file, 'utf8')) as GuestTokenContract;
 }
 
-const CONTRACT: GuestTokenContract = { type: 'quiz_guest', subjectPrefix: 'qg:' };
+/** The literals of the contract: the spec asserts they equal the shared file (a built image has no `libs/`). */
+const CONTRACT = {
+  type: 'quiz_guest',
+  subjectPrefix: 'qg:',
+  keySalt: 'canari-quiz-guest',
+  keyInfo: 'quiz-guest/v1',
+} as const;
+
+/**
+ * The key guest tokens are signed with: HKDF-SHA256 of `secret` (the platform's `JWT_SECRET`) under
+ * the contract's salt and label. One way: a guest token tells nothing of `JWT_SECRET`. A rotation of
+ * `JWT_SECRET` ends every guest token, which is harmless (a guest rejoins with the code).
+ */
+export function deriveGuestKey(secret: string): Buffer {
+  return Buffer.from(
+    hkdfSync(
+      'sha256',
+      Buffer.from(secret, 'utf8'),
+      Buffer.from(CONTRACT.keySalt, 'utf8'),
+      Buffer.from(CONTRACT.keyInfo, 'utf8'),
+      32
+    )
+  );
+}
 
 /** The routing subject a guest's events are addressed to (the gateway keys sockets by `sub`). */
 export function guestSubject(playerId: string): string {
@@ -46,7 +76,7 @@ export function guestSubject(playerId: string): string {
 const b64 = (input: Buffer | string): string => Buffer.from(input).toString('base64url');
 
 const sign = (data: string, secret: string): Buffer =>
-  createHmac('sha256', secret).update(data).digest();
+  createHmac('sha256', deriveGuestKey(secret)).update(data).digest();
 
 /** Mints a token for a player; `nowMs` is the injected clock, `ttlMs` the life of the token. */
 export function mintGuestToken(

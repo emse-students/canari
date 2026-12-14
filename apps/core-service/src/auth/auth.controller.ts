@@ -69,6 +69,7 @@ import { HandoffMintDto } from './handoff/handoff-mint.dto';
 import { RefusalCode, refusalBody } from '../common/refusal-codes';
 import type { AuthenticationResponseJSON, RegistrationResponseJSON } from '@simplewebauthn/server';
 import { RouteParams } from '../common/route-params';
+import { isAccessTokenType } from './access-token-type';
 
 interface OidcCallbackDto {
   code: string;
@@ -513,10 +514,9 @@ export class AuthController {
     } catch {
       throw new UnauthorizedException('Invalid or expired access token');
     }
-    // A refresh token is signed with the same key, so nothing but this check
-    // stops it from being presented as an access token.
-    if (payload.type === 'refresh')
-      throw new UnauthorizedException('Refresh token is not an access token');
+    // Other kinds of token (the refresh token, a CanaQuiz guest token) share the platform's secret
+    // family, so only an ALLOWLIST of the access kind keeps them from standing in for an access token.
+    if (!isAccessTokenType(payload.type)) throw new UnauthorizedException('Not an access token');
     if (!payload.sub) throw new UnauthorizedException('Token carries no subject');
     const session = await this.sessionOfToken({
       sub: payload.sub,
@@ -1579,10 +1579,9 @@ export class AuthController {
       return res.status(200).send();
     }
 
-    // The refresh token is signed with the same key, so it verifies here too.
-    // Nothing but this check stops it from being spent as an access token -
-    // which would hand a 30-day credential the reach of a 1-hour one.
-    if (payload.type === 'refresh') {
+    // Another kind of token (the refresh token, a CanaQuiz guest token) must never be spent as an
+    // access token - a 30-day credential would get the reach of a 1-hour one. The ALLOWLIST decides.
+    if (!isAccessTokenType(payload.type)) {
       return res.status(200).send();
     }
 

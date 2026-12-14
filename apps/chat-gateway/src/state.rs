@@ -14,6 +14,17 @@ type ConnectedUser = mpsc::Sender<String>;
 /// `docs/wiki/services/chat-gateway.md`.
 pub const MAX_CONNECTIONS: usize = 1_000;
 
+/// Live GUEST sockets (`qg:` subjects, CanaQuiz players without an account) this process holds at
+/// most, counted APART from [`MAX_CONNECTIONS`]: a guest can never take a member's place.
+///
+/// AN ABUSE BOUND, NOT A PRODUCT LIMIT (owner, 2026-12-14: no visible ceiling on players): no real
+/// game gets near it. The whole school has about 2 000 students, and a game where ALL of them play
+/// at once on one gateway process is already far past any event measured or imagined; 2 000 also
+/// keeps the guests' share of file descriptors and buffers (a 64-frame queue each) bounded to about
+/// twice the member ceiling's footprint at worst. A script holding sockets open under valid codes
+/// stops here and takes nothing from members.
+pub const MAX_GUEST_CONNECTIONS: usize = 2_000;
+
 /// Devices one account may enrol: chat-delivery's `MAX_DEVICES_PER_USER`
 /// (`apps/chat-delivery-service/src/retention.constants.ts`), which is the source; a test reads
 /// both and fails when they differ.
@@ -37,6 +48,9 @@ const _: () = assert!(MAX_CONNECTIONS_PER_ACCOUNT >= 2 * MAX_DEVICES_PER_ACCOUNT
 /// The subject a full PROCESS is counted under in [`AppState::refused_admissions`]: one line for
 /// it, not one per account it turned away.
 pub const PROCESS_REFUSAL_SUBJECT: &str = "process";
+
+/// The subject a full GUEST pool is counted under: one line for it, not one per guest turned away.
+pub const GUEST_REFUSAL_SUBJECT: &str = "guest-pool";
 
 /// Drop the senders of `key` whose socket is gone, and the key with them when none is left.
 ///
@@ -66,8 +80,10 @@ pub fn prune_closed_senders(
 pub enum AdmissionRefusal {
     /// The account already holds [`AppState::max_connections_per_account`] sockets here.
     Account { held: usize },
-    /// The process already holds [`AppState::max_connections`] sockets.
+    /// The process already holds [`AppState::max_connections`] sockets (members only).
     Process { held: usize },
+    /// The process already holds [`AppState::max_guest_connections`] guest sockets.
+    Guests { held: usize },
 }
 
 /// Shared application state injected into every Axum handler via `State<Arc<AppState>>`.
@@ -90,6 +106,8 @@ pub struct AppState {
     pub max_connections: usize,
     /// [`MAX_CONNECTIONS_PER_ACCOUNT`] outside tests.
     pub max_connections_per_account: usize,
+    /// [`MAX_GUEST_CONNECTIONS`] outside tests.
+    pub max_guest_connections: usize,
     /// Says a subject's refused sockets once, then at each power of ten of their count
     /// ([`AppState::note_refusal`]); a subject is forgotten when it is admitted with room to spare
     /// ([`AppState::admit`]), so a later episode is said from its first refusal again.
@@ -142,6 +160,7 @@ impl AppState {
             session_caps: Arc::new(Mutex::new(HashMap::new())),
             max_connections: MAX_CONNECTIONS,
             max_connections_per_account: MAX_CONNECTIONS_PER_ACCOUNT,
+            max_guest_connections: MAX_GUEST_CONNECTIONS,
             refused_admissions: crate::log_repeat::RepeatCounter::new(4_096),
             upgrade_origins: crate::origin::UpgradeOrigins::Wildcard,
             refused_origins: crate::log_repeat::RepeatCounter::new(256),
@@ -179,10 +198,17 @@ impl AppState {
     ) -> Result<usize, AdmissionRefusal> {
         let mut map = self.connected_users.lock().unwrap();
         let of_account = format!("{user_id}:");
+        let guest = user_id.starts_with(crate::models::GUEST_SUBJECT_PREFIX);
         let mut held_by_account = 0;
+        // Members and guests are counted in two separate pools: a guest never takes a member's place.
         let mut held = 0;
+        let mut held_guests = 0;
         for (key, senders) in map.iter() {
-            held += senders.len();
+            if key.starts_with(crate::models::GUEST_SUBJECT_PREFIX) {
+                held_guests += senders.len();
+            } else {
+                held += senders.len();
+            }
             if key.starts_with(&of_account) {
                 held_by_account += senders.len();
             }
@@ -192,7 +218,11 @@ impl AppState {
                 held: held_by_account,
             });
         }
-        if held >= self.max_connections {
+        if guest {
+            if held_guests >= self.max_guest_connections {
+                return Err(AdmissionRefusal::Guests { held: held_guests });
+            }
+        } else if held >= self.max_connections {
             return Err(AdmissionRefusal::Process { held });
         }
         let senders = map.entry(conn_key.to_string()).or_default();
@@ -206,7 +236,11 @@ impl AppState {
         if held_by_account + 1 < self.max_connections_per_account {
             self.refused_admissions.forget(user_id);
         }
-        if held + 1 < self.max_connections {
+        if guest {
+            if held_guests + 1 < self.max_guest_connections {
+                self.refused_admissions.forget(GUEST_REFUSAL_SUBJECT);
+            }
+        } else if held + 1 < self.max_connections {
             self.refused_admissions.forget(PROCESS_REFUSAL_SUBJECT);
         }
         Ok(active)
@@ -219,6 +253,7 @@ impl AppState {
         let subject = match refusal {
             AdmissionRefusal::Account { .. } => user_id,
             AdmissionRefusal::Process { .. } => PROCESS_REFUSAL_SUBJECT,
+            AdmissionRefusal::Guests { .. } => GUEST_REFUSAL_SUBJECT,
         };
         self.refused_admissions.hit(subject)
     }
@@ -468,6 +503,48 @@ mod tests {
         let (refused, _rx) = ask(&state, "user-3", "device-1", 3);
 
         assert_eq!(refused, Err(AdmissionRefusal::Process { held: 2 }));
+    }
+
+    #[test]
+    fn guests_are_refused_past_their_own_ceiling() {
+        let mut state = state();
+        state.max_guest_connections = 2;
+        let (_x, _a) = ask(&state, "qg:p1", "d", 1);
+        let (_y, _b) = ask(&state, "qg:p2", "d", 2);
+
+        let (refused, _rx) = ask(&state, "qg:p3", "d", 3);
+
+        assert_eq!(refused, Err(AdmissionRefusal::Guests { held: 2 }));
+        assert_eq!(
+            state.note_refusal("qg:p3", &AdmissionRefusal::Guests { held: 2 }),
+            Some(1)
+        );
+    }
+
+    /// THE POINT OF THE SEPARATE POOL: a full guest pool refuses no member, and a full member
+    /// process refuses no guest.
+    #[test]
+    fn guests_never_take_a_member_s_place_and_members_never_take_a_guest_s() {
+        let mut state = state();
+        state.max_connections = 1;
+        state.max_guest_connections = 1;
+        let (_g, _a) = ask(&state, "qg:p1", "d", 1);
+        let (member, _b) = ask(&state, "user-1", "d", 2);
+        assert_eq!(
+            member,
+            Ok(1),
+            "a member is admitted with the guest pool full"
+        );
+
+        let (full, _c) = ask(&state, "user-2", "d", 3);
+        assert_eq!(full, Err(AdmissionRefusal::Process { held: 1 }));
+        state.remove_session("qg:p1:d", 1);
+        let (guest, _d) = ask(&state, "qg:p2", "d", 4);
+        assert_eq!(
+            guest,
+            Ok(1),
+            "a guest is admitted with the member process full"
+        );
     }
 
     #[test]

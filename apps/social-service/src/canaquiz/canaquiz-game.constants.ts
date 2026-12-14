@@ -41,6 +41,20 @@ export const CANAQUIZ_JOIN_LIMITED = 'CANAQUIZ_JOIN_LIMITED';
 
 /** A visitor's network may fail more joins than a member: a class shares one address (`clientAddress`). */
 export const CANAQUIZ_GUEST_JOIN_FAILURES_MAX = 60;
+/**
+ * ABUSE BOUNDS on SUCCESSFUL guest joins - NOT product limits (owner, 2026-12-14: no visible ceiling
+ * on the number of players, and none is shown). One valid code must not let a script mint unlimited
+ * players and tokens. Why these numbers (`docs/wiki/frontend/modules/canaquiz.md`):
+ * - per address per minute: a class on one school network joins within seconds; 120 a minute is
+ *   2 a second, far past any room scanning a QR code, and a script is stopped inside one minute.
+ * - per address per game: a lecture hall behind one NAT is a few hundred players; 300 covers it.
+ * - per game: 1 000, under the gateway's guest socket pool (2 000, `MAX_GUEST_CONNECTIONS`) so ONE
+ *   game can never fill the pool alone, and above any event the school can hold.
+ */
+export const CANAQUIZ_GUEST_JOINS_PER_ADDRESS_PER_MINUTE = 120;
+export const CANAQUIZ_GUEST_JOINS_PER_ADDRESS_PER_GAME = 300;
+export const CANAQUIZ_GUEST_JOINS_PER_GAME = 1_000;
+export const CANAQUIZ_GUEST_JOIN_LIMITED = 'CANAQUIZ_GUEST_JOIN_LIMITED';
 export const CANAQUIZ_MEMBERS_ONLY = 'CANAQUIZ_MEMBERS_ONLY';
 export const CANAQUIZ_PSEUDONYM_REQUIRED = 'CANAQUIZ_PSEUDONYM_REQUIRED';
 export const CANAQUIZ_JOINS_CLOSED = 'CANAQUIZ_JOINS_CLOSED';

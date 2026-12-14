@@ -464,6 +464,29 @@ fn guest_upgrade(
         .on_upgrade(move |socket| handle_guest_socket(socket, guard, rx))
 }
 
+/// What the guest socket does with a frame its client sent.
+#[derive(Debug, PartialEq, Eq)]
+enum GuestInbound {
+    /// Heartbeat traffic: nothing to do.
+    Continue,
+    /// A frame a receive-only socket has no use for, or the client's own Close: end the socket.
+    Close,
+}
+
+/// THE WHOLE INBOUND RULE OF A GUEST SOCKET, as a pure function so a mutation of it fails a unit
+/// test: only the heartbeat (ping, pong) is tolerated; text and binary are a client this socket was
+/// not made for (logged), a Close is the client leaving.
+fn guest_inbound(message: &Message) -> GuestInbound {
+    match message {
+        Message::Ping(_) | Message::Pong(_) => GuestInbound::Continue,
+        Message::Close(_) => GuestInbound::Close,
+        Message::Text(_) | Message::Binary(_) => {
+            tracing::warn!("[quiz-ws] a data frame on a receive-only socket - closing");
+            GuestInbound::Close
+        }
+    }
+}
+
 /// Drives a guest's socket: relays the frames routed to it and keeps the heartbeat. THERE IS NO
 /// INBOUND PROTOCOL: a text or binary frame from a guest is a client this socket was not made for, and
 /// ends it (logged), so a guest pass can never be used to speak to the gateway.
@@ -504,17 +527,19 @@ async fn handle_guest_socket(
     let key = guard.conn_key.clone();
     let mut recv_task = tokio::spawn(async move {
         while let Some(msg) = receiver.next().await {
-            match msg {
-                Ok(Message::Pong(_)) => missed.store(0, Ordering::Relaxed),
-                Ok(Message::Ping(_)) => {}
-                Ok(Message::Close(_)) | Err(_) => break,
-                Ok(Message::Text(_) | Message::Binary(_)) => {
-                    tracing::warn!(
-                        "[quiz-ws] {} sent a data frame on a receive-only socket - closing",
-                        key
-                    );
-                    break;
-                }
+            let msg = match msg {
+                Ok(msg) => msg,
+                Err(_) => break,
+            };
+            if matches!(msg, Message::Pong(_)) {
+                missed.store(0, Ordering::Relaxed);
+            }
+            if guest_inbound(&msg) == GuestInbound::Close {
+                tracing::debug!(
+                    "[quiz-ws] {} ended its socket or spoke on it - closing",
+                    key
+                );
+                break;
             }
         }
     });
@@ -542,11 +567,12 @@ struct Admitted {
 fn refuse_admission(state: &AppState, user_id: &str, refusal: &AdmissionRefusal) -> Response {
     if let Some(n) = state.note_refusal(user_id, refusal) {
         tracing::warn!(
-            "[ws] socket REFUSED for {} ({:?}; limits {} per account, {} in all) - refusal #{} of this episode",
+            "[ws] socket REFUSED for {} ({:?}; limits {} per account, {} members and {} guests in all) - refusal #{} of this episode",
             user_id,
             refusal,
             state.max_connections_per_account,
             state.max_connections,
+            state.max_guest_connections,
             n
         );
     }
@@ -1227,9 +1253,12 @@ mod tests {
 
     // ── Admission, as a client sees it ────────────────────────────────────
 
-    use super::{Admitted, ConnectionGuard, refuse_admission, ws_handler};
+    use super::{
+        Admitted, ConnectionGuard, GuestInbound, guest_inbound, refuse_admission, ws_handler,
+    };
     use crate::audience::PresenceAudience;
     use crate::state::{AdmissionRefusal, AppState};
+    use axum::extract::ws::Message;
     use axum::{Router, http::StatusCode, routing::get};
     use std::sync::Arc;
     use tokio::sync::mpsc;
@@ -1434,6 +1463,12 @@ mod tests {
 
     /// The upgrade URL of a token of any kind: the base of [`serve`]'s URL with its own token.
     fn url_with(base: &str, sub: &str, kind: &str, device: &str) -> String {
+        // A guest pass is signed with the DERIVED guest key; everything else with the root secret.
+        let key: Vec<u8> = if kind == "quiz_guest" && sub.starts_with("qg:") {
+            crate::models::guest_key(SECRET.as_bytes()).to_vec()
+        } else {
+            SECRET.as_bytes().to_vec()
+        };
         let token = jsonwebtoken::encode(
             &jsonwebtoken::Header::new(jsonwebtoken::Algorithm::HS256),
             &crate::models::Claims {
@@ -1441,7 +1476,7 @@ mod tests {
                 exp: 4_000_000_000,
                 kind: Some(kind.to_string()),
             },
-            &jsonwebtoken::EncodingKey::from_secret(SECRET.as_bytes()).unwrap(),
+            &jsonwebtoken::EncodingKey::from_secret(&key).unwrap(),
         )
         .unwrap();
         let root = base.split('?').next().unwrap();
@@ -1496,12 +1531,20 @@ mod tests {
             .await
             .unwrap();
         // The server ends the socket: the stream finishes (a Close frame, then None, or an error).
-        while let Some(Ok(frame)) = socket.next().await {
-            assert!(
-                !matches!(frame, Wire::Text(_)),
-                "no reply to a guest's frame"
-            );
-        }
+        // BOUNDED, so a socket that stays open FAILS the test instead of hanging it.
+        let ended = tokio::time::timeout(std::time::Duration::from_secs(5), async {
+            while let Some(Ok(frame)) = socket.next().await {
+                assert!(
+                    !matches!(frame, Wire::Text(_)),
+                    "no reply to a guest's frame"
+                );
+            }
+        })
+        .await;
+        assert!(
+            ended.is_ok(),
+            "the guest socket that spoke was never closed"
+        );
         // The guard runs when the task ends; give the runtime its turn, without a clock.
         for _ in 0..50 {
             if state.connected_users.lock().unwrap().is_empty() {
@@ -1525,6 +1568,28 @@ mod tests {
             }
         }
         assert!(state.connected_users.lock().unwrap().is_empty());
+    }
+
+    /// The inbound rule, frame by frame.
+    #[test]
+    fn a_guest_socket_tolerates_only_the_heartbeat() {
+        assert_eq!(
+            guest_inbound(&Message::Ping(vec![].into())),
+            GuestInbound::Continue
+        );
+        assert_eq!(
+            guest_inbound(&Message::Pong(vec![].into())),
+            GuestInbound::Continue
+        );
+        assert_eq!(
+            guest_inbound(&Message::Text("x".into())),
+            GuestInbound::Close
+        );
+        assert_eq!(
+            guest_inbound(&Message::Binary(vec![1].into())),
+            GuestInbound::Close
+        );
+        assert_eq!(guest_inbound(&Message::Close(None)), GuestInbound::Close);
     }
 
     #[test]
