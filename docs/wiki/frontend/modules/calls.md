@@ -911,6 +911,16 @@ either. So:
   `CallServiceRetiredError`, so a hangup or a key derivation of account A's call never leaves as
   account B. `initServices` RETIRES the replaced service (`CallService.retire`): its call ends
   locally - no notice, no record, no presence - and its held hangup notices are dropped.
+  **THE SERVICE IS ENSURED WHEN A LOGIN GOES LIVE, NOT ONLY ON THE SHELL'S MOUNT** (defect D1, found by
+  the group-call readings of 2026-12-14): a sign-out then a sign-in as ANOTHER account in the same
+  process left the session holding account A's service - the shell rebuilds it on a mount, or on a
+  user id appearing off the login routes, and a login run from `/login` does neither - so answering
+  a call threw `CallServiceRetiredError` ("the session holds another account"). `ensureCallService`
+  (`useChatSession`) is keyed on the (client, account) pair and runs from `initServices` AND from
+  `setIsLoggedIn(true)`; a service not yet bound to an account (built before the login) is kept, since it
+  may hold a ring. The native-answer handler reads the session's CURRENT service when it acts, so
+  nothing captures the old one. 1:1 and group calls share this path, hence one fix
+  (`callServiceAccountSwitch.test.ts`).
 - **The native ring is the leader's.** Only the leader tab drains the native answer file
   (`drainNativePendingCallAccept`; an undecided election is waited for): a follower leaves it for the
   leader, which reads it on its next drain, on the native event, or when it takes the lead
@@ -2518,7 +2528,7 @@ holds one receive key per other participant.
   apart. A user holds ONE seat: the second device's join REPLACES the first - call-service already
   evicts a sibling device in p2p mode, and the group client treats the replaced device as left.
   ([open-questions](../../open-questions.md#a-group-call-holds-one-device-per-user-decided-2026-11-13-reversible),
-  [backlog](../../backlog.d/group-calls-one-device-per-user.md).)
+  read PASS on dev, [2026-12-14](../../device-verification.md#the-group-call-mesh-readings-of-2026-12-14-on-dev).)
 
 Pinned by `utils/callKeys.test.ts` (four participants agree on every sender key, the contexts and
 label on the wire, the lowercasing, a late participant, the 1:1 keys never coincide with a group
@@ -3006,7 +3016,7 @@ conversation is unchanged. Nothing here is proven on hardware yet: the readings 
   the kind from the invite (`incomingKind`) until the token says it - sent as `call`, the decline
   reached the caller as a 1:1 hangup and ended the whole call. The decline tests send their decline
   through a real ringing device and route the sent frame as the message pipeline does. Owed before
-  `groupMode` flips: [an empty-room answer and a ring after an outcome-less end](../../backlog.d/group-call-empty-room-answer-and-outcome-less-ring.md),
+  `groupMode` flips: [an empty-room answer and a ring after an outcome-less end](../../device-verification.md#the-group-call-mesh-readings-of-2026-12-14-on-dev) (read PASS 2026-12-14),
   built as [WP-GC6](#an-empty-room-is-a-fact-wp-gc6-2026-11-16).
 - **A replaced device's stream is unpublished at once**: a second `PeerReady` naming the same
   participant (the relay's `peer` is a user id, see [one device per user](#a-participants-second-device-replaces-the-first-the-client-half-wp-gc8-2026-12-02)) rebuilds the leg and takes the old stream off `remoteStreams` there, not when the new
@@ -3029,7 +3039,7 @@ conversation is unchanged. Nothing here is proven on hardware yet: the readings 
 
 **Built, behind `group_calls_mode`.** Two holes of the mesh, both invisible while the switch is
 `off`, closed by facts the relay states - no timer
-([backlog](../../backlog.d/group-call-empty-room-answer-and-outcome-less-ring.md)).
+([read PASS on dev, 2026-12-14](../../device-verification.md#the-group-call-mesh-readings-of-2026-12-14-on-dev)).
 
 - **The room as the relay says it** (`services/callRoomOccupancy.ts`, `CallRoomOccupancy`).
   call-service's p2p `Joined` now carries `others`: the seats OTHER users hold at that join, an

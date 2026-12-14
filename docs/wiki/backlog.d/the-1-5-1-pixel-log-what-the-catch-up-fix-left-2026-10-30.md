@@ -20,7 +20,7 @@ and its re-read is a row of the verification table. The boot restore's refusals 
 ([architecture](../frontend/architecture.md)) reached from the salon send path: a `$derived` read
 after its owner was destroyed. Owed: name the component whose effect outlives the send - the stack
 of the first `derived_inert` read on a build with the console kept - then fix that effect's
-teardown, with a test that sends and unmounts.
+teardown, with a test that sends and unmounts. **1.10.1 logs (2026-12-14): 9 lines and the audit line never appeared; the audit now observes the in-app log wrapper itself (#4691 wrapped a second time), so the NEXT log carries the reading frames.**
 **Not reproduced on the web (2026-11-12, dev `1.6.11-alpha.1`):** the W1 rig profile sent three
 messages in a community salon on desktop Chrome, and three more under mobile emulation (412x915,
 touch, after a reload) before going back to the list, the console kept with stack traces: no

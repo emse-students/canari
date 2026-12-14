@@ -202,7 +202,7 @@ async function setup(
 ) {
   const box = new Box();
   const zimbra = new FakeZimbra(box.answer);
-  const session = new MailSession(new ZimbraSoapClient(zimbra.openStream), {
+  const session = new MailSession(new ZimbraSoapClient(() => zimbra.openStream()), {
     userId: USER,
     deviceKey: () => KEY,
     mailAddress: async () => ADDRESS,
@@ -903,5 +903,60 @@ describe('the wait timeout', () => {
     expect(retryDelayFor('relay_unavailable', 1)).toBe(5_000);
     expect(retryDelayFor('relay_unavailable', 9)).toBe(300_000);
     expect(retryDelayFor('transport', 3)).toBe(retryDelayMs(3));
+  });
+});
+
+describe('stopping and restarting the watch', () => {
+  it('a stop after the stream already ended is ours, logs no warning, and every socket is given back, N times over', async () => {
+    const warn = vi.spyOn(Log, 'w').mockImplementation(() => {});
+    const { box, zimbra, watcher } = await setup();
+    // The run's connection is one whose first write is stuck (the paused IPC off screen): the OS
+    // ends the socket meanwhile, then the watch stops, then the write returns (it never reached the
+    // server: the connection is gone).
+    const original = zimbra.openStream;
+    let hold = false;
+    let held: { stream: FakeStream; release: () => void } | null = null;
+    (zimbra as { openStream: typeof original }).openStream = async () => {
+      const stream = (await original()) as FakeStream;
+      if (hold) {
+        hold = false;
+        stream.write = () =>
+          new Promise<void>((resolve) => {
+            held = { stream, release: resolve };
+          });
+      }
+      return stream;
+    };
+    const w = watcher();
+    for (let round = 0; round < 6; round++) {
+      held = null;
+      hold = true;
+      w.start();
+      await vi.waitFor(() => expect(held).not.toBeNull());
+      const stuck = held!;
+      stuck.stream.finish({ kind: 'peer_closed' });
+      const stopping = w.stop('a fact turned false');
+      stuck.release();
+      await stopping;
+      // Only the session's own connection (opened by the sign-in) is still open: the run's
+      // connection and the spare that released its wait set are all given back.
+      expect(zimbra.streams.filter((s) => !s.ended)).toHaveLength(1);
+    }
+    expect(box.waiting).toBe(false);
+    const httpWarnings = warn.mock.calls.filter(([tag]) => tag === 'MAIL-HTTP');
+    expect(httpWarnings).toEqual([]);
+  });
+
+  it('gives every socket back on each stop of a live run, N times over', async () => {
+    const { box, zimbra, watcher } = await setup();
+    const w = watcher();
+    for (let round = 0; round < 6; round++) {
+      w.start();
+      await vi.waitFor(() => expect(box.waiting).toBe(true));
+      await w.stop('a fact turned false');
+      // Only the session's own connection (opened by the sign-in) is still open: the run's
+      // connection and the spare that released its wait set are all closed.
+      expect(zimbra.streams.filter((s) => !s.ended)).toHaveLength(1);
+    }
   });
 });

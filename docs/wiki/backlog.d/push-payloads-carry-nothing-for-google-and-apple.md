@@ -2,6 +2,8 @@
 
 target: 1.10.3
 
+_2026-12-14: SPLIT (owner replan): WP-W4, WP-W5, WP-W3c and WP-W7 (items 4 to 7 of "What is left") are [W4](push-payloads-w4-android-envelope-wakes.md) (`1.10.4`), [W5](push-payloads-w5-ios-envelope-wakes.md) and [W3c](push-payloads-w3c-drop-wakecapable.md) (`1.10.5`) and [W7](push-payloads-w7-retire-the-full-path.md) (`1.11.0`); what stays here, in `1.10.3`, is the readings and the flips (items 1 and 3)._
+
 _2026-12-09: moved to 1.10.1 (was 1.9.1; 1.10.0 holds in-flight work only)._
 
 _2026-12-08: retargeted from `1.9.0` (shipped 2026-12-08)._

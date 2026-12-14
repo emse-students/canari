@@ -102,7 +102,7 @@ export function installConsoleIdTruncation(
   const methods = ['log', 'debug', 'info', 'warn', 'error'] as const;
   for (const method of methods) {
     const original = console[method].bind(console) as (...args: unknown[]) => void;
-    console[method] = (...args: unknown[]): void => {
+    const wrapper = (...args: unknown[]): void => {
       const condensed = args.map((a) => (typeof a === 'string' ? truncateLogIds(a) : a));
       original(
         logPrefix(),
@@ -111,8 +111,94 @@ export function installConsoleIdTruncation(
           : condensed)
       );
       if (sink && method !== 'debug') sink(method, condensed);
+      if (method === 'warn') notifyWarningObservers(args, wrapper);
     };
+    console[method] = wrapper;
   }
+}
+
+/** One `console.warn` call, as a warning observer sees it. */
+export interface ConsoleWarning {
+  /** The arguments exactly as the caller passed them (not condensed). */
+  args: readonly unknown[];
+  /**
+   * The stack of the CALLER of `console.warn`, wrapper frames excluded: V8 drops everything above the
+   * wrapper itself, WebKit has no such API so the two frames this module owns are cut by position.
+   * Empty when the engine gave none. Built on first read: an observer that never reads it costs no
+   * stack.
+   */
+  readonly callerStack: string;
+}
+
+const warningObservers: Array<(warning: ConsoleWarning) => void> = [];
+let notifying = false;
+
+/**
+ * Registers a reader of every warning the console wrapper prints. It runs on the wrapper
+ * {@link installConsoleIdTruncation} installs, AFTER the line reached the sink - so it sees exactly
+ * the warnings that reach the in-app log, and it needs neither a second `console.warn` wrapper nor
+ * an install order. 1.10.1 shipped two audits that each wrapped `console.warn` themselves after this
+ * module did: 106 + 9 warnings reached the log and not one audit line followed them (what those
+ * stand-alone wrappers could not see is not established, docs/wiki/frontend/mobile.md).
+ * Idempotent per function. An observer that throws is reported and does not stop the next one.
+ */
+export function observeConsoleWarnings(observer: (warning: ConsoleWarning) => void): void {
+  if (!warningObservers.includes(observer)) warningObservers.push(observer);
+}
+
+/**
+ * Frames of the caller, taken while the wrapper is still on the stack. V8 only needs the wrapper to
+ * be somewhere above, so this may run LATER (from a getter, inside an observer); WebKit has no such
+ * API and its frames are cut by position, so that path is only valid when called eagerly from
+ * {@link notifyWarningObservers}.
+ */
+function callerStackOf(wrapper: (...args: unknown[]) => void): string {
+  const holder: { stack?: string } = {};
+  Error.captureStackTrace(holder, wrapper);
+  return String(holder.stack ?? '');
+}
+
+/** WebKit: this function, notifyWarningObservers and the wrapper come first, then the caller. */
+function eagerCallerStackOf(): string {
+  return String(new Error().stack ?? '')
+    .split('\n')
+    .slice(3)
+    .join('\n');
+}
+
+function notifyWarningObservers(args: unknown[], wrapper: (...args: unknown[]) => void): void {
+  if (notifying || warningObservers.length === 0) return;
+  // An observer logs through the console; a warning it raised itself must not start a second round.
+  notifying = true;
+  try {
+    // The stack is built only when an observer READS it: every warning of the app passes here, and
+    // most observers look at the text first and never need the frames (V8; WebKit builds it up front).
+    let stack: string | undefined =
+      typeof Error.captureStackTrace === 'function' ? undefined : eagerCallerStackOf();
+    const warning: ConsoleWarning = {
+      args,
+      get callerStack(): string {
+        stack ??= callerStackOf(wrapper);
+        return stack;
+      },
+    };
+    for (const observer of warningObservers) {
+      try {
+        observer(warning);
+      } catch (e) {
+        console.error('[LOG] a console warning observer threw', e);
+      }
+    }
+  } finally {
+    notifying = false;
+  }
+}
+
+/** Forgets the install and the observers, for a test that starts afresh. */
+export function forgetConsoleWrapperForTest(): void {
+  installed = false;
+  warningObservers.length = 0;
+  notifying = false;
 }
 
 /** Where a printed console line goes next. `debug` never reaches it. */

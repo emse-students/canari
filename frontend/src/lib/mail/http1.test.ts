@@ -255,3 +255,63 @@ describe('Http1Connection, a close ordered by this device', () => {
     warn.mockRestore();
   });
 });
+
+describe('Http1Connection, a stop ordered after the stream already ended', () => {
+  it('a body framed by the end is cut by our stop: closed_by_us, no warning; by a peer: ended', async () => {
+    const warn = vi.spyOn(Log, 'w').mockImplementation(() => {});
+    for (const ordered of [true, false]) {
+      const stream = new FakeStream();
+      stream.onWrite = () => stream.push('HTTP/1.1 200 OK\r\n\r\npartial');
+      const http = new Http1Connection(stream, 'h');
+      const inFlight = http.request({ method: 'GET', path: '/' });
+      const settled = expect(inFlight).rejects.toMatchObject({
+        kind: ordered ? 'closed_by_us' : 'ended',
+      });
+      await Promise.resolve();
+      if (ordered) stream.close();
+      else stream.finish({ kind: 'peer_closed' });
+      await settled;
+    }
+    expect(warn).toHaveBeenCalledTimes(1);
+    warn.mockRestore();
+  });
+
+  /** A stream whose write is stuck (the IPC paused off screen) until the test lets it through. */
+  function stuckWrite(stream: FakeStream): () => void {
+    let release = () => {};
+    stream.write = () => new Promise<void>((resolve) => (release = resolve));
+    return () => release();
+  }
+
+  it('is typed closed_by_us and never warned: the stop is what abandoned the request', async () => {
+    const warn = vi.spyOn(Log, 'w').mockImplementation(() => {});
+    const stream = new FakeStream();
+    const letWriteThrough = stuckWrite(stream);
+    const http = new Http1Connection(stream, 'h');
+    const inFlight = http.request({ method: 'POST', path: '/service/soap', body: utf8('w') });
+    const settled = expect(inFlight).rejects.toMatchObject({ kind: 'closed_by_us' });
+    await Promise.resolve();
+    // The OS ends the socket first, then the watch stops (its close finds the stream ended).
+    stream.finish({ kind: 'peer_closed' });
+    stream.close();
+    letWriteThrough();
+    await settled;
+    expect(warn).not.toHaveBeenCalled();
+    warn.mockRestore();
+  });
+
+  it('the same end with NO stop ordered is still ended and warned once', async () => {
+    const warn = vi.spyOn(Log, 'w').mockImplementation(() => {});
+    const stream = new FakeStream();
+    const letWriteThrough = stuckWrite(stream);
+    const http = new Http1Connection(stream, 'h');
+    const inFlight = http.request({ method: 'POST', path: '/service/soap', body: utf8('w') });
+    const settled = expect(inFlight).rejects.toMatchObject({ kind: 'ended' });
+    await Promise.resolve();
+    stream.finish({ kind: 'failed', detail: 'read_failed: reset' });
+    letWriteThrough();
+    await settled;
+    expect(warn).toHaveBeenCalledTimes(1);
+    warn.mockRestore();
+  });
+});

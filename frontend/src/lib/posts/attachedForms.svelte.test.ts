@@ -14,6 +14,7 @@ import { SessionExpiredError } from '$lib/stores/auth';
 import {
   attachedFormSources,
   attachedFormsLoader,
+  resetUnreadableFormWarningsForTest,
   type AttachedFormReads,
   type AttachedFormSource,
 } from './attachedForms.svelte';
@@ -267,5 +268,28 @@ describe('attachedFormsLoader - a read the session ending cancelled', () => {
     expect(error).not.toHaveBeenCalled();
     cleanup();
     vi.restoreAllMocks();
+  });
+});
+
+describe('a form the reader cannot read', () => {
+  it('is said ONCE per form id for the whole session, however often the card re-reads it', async () => {
+    resetUnreadableFormWarningsForTest();
+    const warn = vi.spyOn(console, 'warn').mockImplementation(() => {});
+    const reads: AttachedFormReads = { readSummary: vi.fn(async () => null) };
+    const sources = $state<AttachedFormSource[]>([{ id: 'hidden-1', title: 'h' }]);
+    for (let card = 0; card < 3; card++) {
+      const cleanup = $effect.root(() => {
+        attachedFormsLoader(() => sources, reads);
+      });
+      flushSync();
+      await settle();
+      cleanup();
+    }
+    const said = warn.mock.calls.filter((c) =>
+      String(c[0]).includes('not readable by this reader')
+    );
+    expect(said).toHaveLength(1);
+    expect(String(said[0][0])).toContain('hidden-1');
+    warn.mockRestore();
   });
 });

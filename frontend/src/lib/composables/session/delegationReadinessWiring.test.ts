@@ -11,7 +11,12 @@ import type { ChatSessionCallbacks, SessionContext } from './sessionTypes';
  */
 
 vi.mock('$lib/mlsService', () => ({
-  createMlsService: () => ({ pauseSocket: vi.fn(), isWsOpen: () => false, destroy: vi.fn() }),
+  createMlsService: () => ({
+    pauseSocket: vi.fn(),
+    isWsOpen: () => false,
+    destroy: vi.fn(),
+    onWelcomeDelivered: vi.fn(),
+  }),
 }));
 vi.mock('$lib/services/CallService', () => ({
   CallService: class {

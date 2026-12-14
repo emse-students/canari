@@ -1,6 +1,8 @@
-## P1 - sealed community state (slice E of the sealed names): the readers move to the device, the server stops, the held migration
+## P1 - sealed community state, slice E1: the format and the sealing of the community state, written beside the plaintext
 
 target: 1.10.3
+
+_2026-12-14: SPLIT PER STEP (owner): this entry is E1 only, `1.10.3`; E2 is [its own entry](p1-sealed-community-state-e2-the-readers-move-to-the-device.md) (`1.10.4`), E3 and E4 are [E3](p1-sealed-community-state-e3-the-server-stops-accepting-and-serving-the-plaintext.md) and [E4](p1-sealed-community-state-e4-the-held-migration-and-the-slugs-index.md) (`1.10.5`; the tier is opened for them)._
 
 _2026-12-09: moved to 1.10.1 (was 1.10.0; 1.10.0 holds in-flight work only)._
 
@@ -13,7 +15,6 @@ by then. Principle 1 of [Nos principes](../../principes.md) is why it stays P1.
 The slicing, one draft pull request each, each safe alone (the detail is on
 [sealed-names](../protocols/sealed-names.md#the-remaining-steps-in-order---the-slicing-2026-12-01)):
 
-1. **E1** - the format and the sealing of the community state, written beside the plaintext.
-2. **E2** - the readers move to the device.
-3. **E3** - the server stops accepting and serving the plaintext.
-4. **E4** - the held migration, and the slug's index.
+1. **E1** (this entry) - the state's format and its sealing under a key the community's key group (Graine) distributes, versioned by a monotone counter, written BESIDE the plaintext columns.
+
+E2, E3 and E4 are the three entries linked above.
