@@ -8,7 +8,7 @@ import { CREDENTIAL_SKEW_SECONDS } from './token-lifetimes';
 import { EndedSession, SessionEndCause, SessionPushEndService } from './session-push-end.service';
 
 /** Idle lifetime of a session. Every successful refresh pushes the deadline forward. */
-export const SESSION_TTL_SECONDS = 7 * 24 * 60 * 60;
+export const SESSION_TTL_SECONDS = 30 * 24 * 60 * 60;
 
 /**
  * Lifetime of a PASSING-COMPUTER session ({@link AuthSession.visitor}, owner decision of 2026-12-03),
@@ -112,7 +112,7 @@ export function isCurrentTokenReceived(
  * housekeeping - but the sweep is also what deletes `lastIp` and `userAgent`, and the privacy
  * policy promises IP logs are kept 90 days at most. Every write of `lastIp` on an ordinary session
  * moves `expiresAt` to `SESSION_TTL_SECONDS` later in the same statement, so a stored IP is never
- * older than the TTL plus this interval: 7 days and 1 hour, with no job of its own
+ * older than the TTL plus this interval: 30 days and 1 hour, with no job of its own
  * (docs/wiki/infrastructure/logging.md, "the 90-day ceiling"). A PASSING session's `lastIp` write
  * does not move its `expiresAt`, which is at most `VISITOR_SESSION_TTL_SECONDS` after the sign-in,
  * so its IP is kept 12 hours and 1 hour at most - the 90-day bound holds there too.
@@ -566,7 +566,7 @@ export class AuthSessionsService implements OnModuleInit, OnModuleDestroy {
    * without being revoked - cleared cookies, a reinstall, a login that never
    * signed the old one out - and nobody holds it, or somebody else does. Both
    * readings say the same thing, so the owner's next unlock ends it. Without
-   * this, such a credential stayed valid for seven idle days with no trace.
+   * this, such a credential stayed valid for thirty idle days with no trace.
    *
    * Scoped by `userId` as well as `sessionId` so a caller can only ever stamp
    * its own session. One read answers both questions, and the ordinary case -

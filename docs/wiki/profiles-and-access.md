@@ -290,7 +290,7 @@ built.
 ### Four facts the plan is shaped by
 
 - **Canari never re-reads Authentik after the first sign-in.** `refreshToken`
-  (`apps/core-service/src/auth/auth.controller.ts`) reloads only `admin`, and the session is 7 days
+  (`apps/core-service/src/auth/auth.controller.ts`) reloads only `admin`, and the session is 30 days
   IDLE with no absolute cap (`auth-sessions.service.ts`). An active user never passes through
   `oidc/callback` again, so "at the next sign-in" (D14) would be NEVER for Canari. Hence Canari, the
   editor, writes its OWN row in the same request (WP4), and the migration writes Canari's rows
