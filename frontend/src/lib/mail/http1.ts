@@ -232,10 +232,7 @@ class ResponseReader {
     }
     const end = this.stream.end?.kind;
     if (end !== 'tls_closed') {
-      throw new HttpProtocolError(
-        'ended',
-        `a body framed by the end, which was ${end ?? 'unknown'}`
-      );
+      throw this.endedError(`in a body framed by the end, which was ${end ?? 'unknown'}`);
     }
     return this.queue.take(this.queue.size);
   }

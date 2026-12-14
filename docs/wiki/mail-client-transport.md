@@ -1461,9 +1461,23 @@ recorded and `Http1Connection` read the earlier end (`peer_closed`, not `closed_
 exchange finally failed. The order is now a fact of its own, `PlaintextStream.closeOrdered`, set
 on EVERY `close()`; the reader types the failure `closed_by_us` when the recorded end is ours OR
 the order was given, whatever ended the stream first. A peer or read failure with no order given
-is unchanged: `ended`, one WARN. The recorded `end` stays the real one. The test that watches the
-sockets (`mailWatcher.test.ts`, "stopping and restarting the watch") stops and restarts a run six
-times and asserts that every connection the run and its spare release opened is closed each time.
+is unchanged: `ended`, one WARN. The recorded `end` stays the real one. The same predicate types
+a body framed by the connection end (`untilEnd`), so no read path decides it on its own.
+
+Guarded by `http1.test.ts` (a stop ordered after a peer end: `closed_by_us`, no WARN; a peer end or
+a read failure with no order: `ended`, one WARN; the same for a body framed by the end) and by
+`mailWatcher.test.ts`, "stopping and restarting the watch": six rounds in which the run's
+connection ends from the peer while its first write is stuck, the watch is stopped, the write
+returns; no `MAIL-HTTP` WARN is logged and one connection (the session's own) stays open. Dropping
+`|| this.stream.closeOrdered` from `endedError` fails both.
+
+**Two caveats.** (1) Race order: a peer end still queued when a stop lands is also typed as ours,
+since the order was given first or at the same time; one WARN is lost, accepted. (2) The production
+cause is inferred from the code, not proven from the log: the next Android log should show a
+`[MAIL-SOCKET] ended` or `the server sent its close_notify` line (a `MAIL-TLS`/`MAIL-SOCKET` end) BEFORE
+the `[MAIL-WATCH] stop` line it is paired with. If the end line comes after, or is absent, this fix
+is not the cause of that WARN and the exchange's own write path is the next suspect. The
+`too_many_sockets` refusal (cap of four) is not addressed here.
 
 **The watcher runs only while four facts are true, all of them read** (`watcherShouldRun`):
 

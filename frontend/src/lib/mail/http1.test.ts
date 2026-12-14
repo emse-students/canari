@@ -257,6 +257,25 @@ describe('Http1Connection, a close ordered by this device', () => {
 });
 
 describe('Http1Connection, a stop ordered after the stream already ended', () => {
+  it('a body framed by the end is cut by our stop: closed_by_us, no warning; by a peer: ended', async () => {
+    const warn = vi.spyOn(Log, 'w').mockImplementation(() => {});
+    for (const ordered of [true, false]) {
+      const stream = new FakeStream();
+      stream.onWrite = () => stream.push('HTTP/1.1 200 OK\r\n\r\npartial');
+      const http = new Http1Connection(stream, 'h');
+      const inFlight = http.request({ method: 'GET', path: '/' });
+      const settled = expect(inFlight).rejects.toMatchObject({
+        kind: ordered ? 'closed_by_us' : 'ended',
+      });
+      await Promise.resolve();
+      if (ordered) stream.close();
+      else stream.finish({ kind: 'peer_closed' });
+      await settled;
+    }
+    expect(warn).toHaveBeenCalledTimes(1);
+    warn.mockRestore();
+  });
+
   /** A stream whose write is stuck (the IPC paused off screen) until the test lets it through. */
   function stuckWrite(stream: FakeStream): () => void {
     let release = () => {};
