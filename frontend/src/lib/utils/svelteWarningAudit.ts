@@ -4,11 +4,13 @@
  * Svelte says `derived_inert` when a `$derived` is read after its owning block went out (an outro
  * still running) or was destroyed. The warning carries no component and the in-app log keeps no
  * stack, so the line alone cannot name what reads it (owner logs 1.8.3 and 1.10.0, 8 lines). The
- * warning is emitted synchronously from the read, so the stack at `console.warn` IS the reader:
+ * warning is emitted synchronously from the read, so the stack at `console.warn` IS the reader
+ * (given by the console wrapper that feeds the in-app log, {@link observeConsoleWarnings}):
  * one extra info line carries its first frames (host stripped, file:line:column kept so a source
  * map can name them). The warning itself is never muted. A no-op once installed.
  */
 import { Log } from './Log';
+import { observeConsoleWarnings } from './logTruncate';
 
 /** The warning's own id, in both the dev ("[svelte] derived_inert") and production (a URL) form. */
 const WARNING = /derived_inert/;
@@ -34,23 +36,15 @@ export function readerFrames(stack: string | undefined): string {
 
 let installed = false;
 
-/** Wraps `console.warn`. Idempotent. */
+/** Observes the console's warnings. Idempotent. */
 export function installSvelteWarningAudit(): void {
   if (installed) return;
   installed = true;
-  const warn = console.warn.bind(console);
-  const wrapper = (...args: unknown[]): void => {
-    warn(...args);
+  observeConsoleWarnings(({ args, callerStack }) => {
     if (typeof args[0] !== 'string' || !WARNING.test(args[0])) return;
     // The warning above IS the accusation; this line is its evidence, so it is not a second warning.
-    // V8 (Android WebView) drops this wrapper and everything above it itself; elsewhere the
-    // wrapper's own frame is filtered by content in `readerFrames`.
-    const holder: { stack?: string } = {};
-    if (typeof Error.captureStackTrace === 'function') Error.captureStackTrace(holder, wrapper);
-    else holder.stack = new Error().stack;
-    Log.i('SVELTE', `derived_inert read by ${readerFrames(holder.stack)}`);
-  };
-  console.warn = wrapper;
+    Log.i('SVELTE', `derived_inert read by ${readerFrames(callerStack)}`);
+  });
 }
 
 /** Forgets the install, for a test that starts afresh. */

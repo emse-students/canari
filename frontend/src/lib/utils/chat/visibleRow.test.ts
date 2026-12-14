@@ -1,4 +1,4 @@
-import { lastRowAbove, resolveAnchor, viewportBottom } from './visibleRow';
+import { BoxlessLedger, lastRowAbove, resolveAnchor, viewportBottom } from './visibleRow';
 
 /** Rows 100px tall from y = 0, minus a scroll offset: `top(i) = i * 100 - scroll`. */
 const tops = (scroll: number) => (i: number) => i * 100 - scroll;
@@ -100,5 +100,37 @@ describe('resolving the anchor against the thread now', () => {
   it('has no position for no anchor (a conversation switch resets to null) or an empty thread', () => {
     expect(resolveAnchor(ids, null).index).toBe(-1);
     expect(resolveAnchor([], { id: 'c', index: 2 }).index).toBe(-1);
+  });
+});
+
+describe('BoxlessLedger', () => {
+  it('lets only the first sighting of a row through and counts the rest', () => {
+    const ledger = new BoxlessLedger();
+    expect(ledger.note('a')).toEqual({ first: true, count: 1 });
+    expect(ledger.note('a')).toEqual({ first: false, count: 2 });
+    expect(ledger.note('b')).toEqual({ first: true, count: 1 });
+    expect(ledger.countOf('a')).toBe(2);
+    expect(ledger.countOf('zzz')).toBe(0);
+  });
+
+  it('accuses a row again after the thread changed', () => {
+    const ledger = new BoxlessLedger();
+    ledger.note('a');
+    ledger.reset();
+    expect(ledger.note('a').first).toBe(true);
+  });
+
+  it('turns a burst of probes over one boxless row into ONE log line', () => {
+    const ledger = new BoxlessLedger();
+    const log = vi.fn();
+    const topOf = (i: number) => (i === 2 ? null : i * 100);
+    for (let scroll = 0; scroll < 50; scroll++) {
+      lastRowAbove(5, topOf, 250 + scroll, (row) => {
+        if (ledger.note(`row-${row}`).first) log(row);
+      });
+    }
+    expect(log).toHaveBeenCalledTimes(1);
+    expect(log).toHaveBeenCalledWith(2);
+    expect(ledger.countOf('row-2')).toBeGreaterThan(1);
   });
 });

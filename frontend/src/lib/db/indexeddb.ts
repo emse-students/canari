@@ -1022,6 +1022,31 @@ export class IndexedDbStorage implements IStorage {
     });
   }
 
+  /** See {@link IStorage.clearStaleConversationName}: read, guard and put in ONE readwrite transaction. */
+  async clearStaleConversationName(id: string, staleText: string): Promise<boolean> {
+    return this.transact<boolean>('conversations', 'readwrite', (tx, resolve, reject) => {
+      const store = tx.objectStore('conversations');
+      const read = store.get(id);
+      let cleared = false;
+      read.onsuccess = () => {
+        const held = read.result as ConversationMeta | undefined;
+        if (!held || held.nameAt != null || (held.name ?? '').trim() !== staleText.trim()) {
+          console.debug(
+            `[IDB] clearStaleConversationName ${id.slice(0, 8)}...: guard refused (no row, dated, or another name)`
+          );
+          return;
+        }
+        store.put({ ...held, name: '' });
+        cleared = true;
+        console.debug(`[IDB] clearStaleConversationName ${id.slice(0, 8)}...: cleared`);
+      };
+      read.onerror = () => reject(read.error);
+      tx.oncomplete = () => resolve(cleared);
+      tx.onerror = () => reject(tx.error);
+      tx.onabort = () => reject(tx.error);
+    });
+  }
+
   /**
    * One row as callers see it. Shared by the list read and the single-row read so the two cannot
    * drift - a field parsed in one and passed through raw in the other is the exact shape that made

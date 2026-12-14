@@ -6,7 +6,7 @@ NAME is still a plaintext column today, so the server knows what every group is 
 to Google and Apple ([dm-vs-community-encryption](dm-vs-community-encryption.md#both)). The owner
 ordered the work on 2026-11-14 ([decisions](../decisions/owner-decisions-of-2026-11-14.md)): group
 names (step 6 of his privacy order), then a sealed community state - name, photo, salons, role labels,
-community nicknames (step 7). The parent backlog entry is closed (2026-12-13): slices A to C are built and shipped, slice D and slice E have their own entries.
+community nicknames (step 7). The parent backlog entry is closed (2026-12-13): slices A to C are built and shipped, slice D is DONE (2026-12-14, below) and slice E has one entry per step.
 
 ## Every server-side reader, enumerated (origin/main, 2026-11-17)
 
@@ -721,8 +721,7 @@ the stored name as is and its clients label a Welcome `name ?? senderId`, so a N
 code - in the deploy window, or after a rollback - would make a device overwrite a dated name with a
 sender id. Production has run `1.10.0` since 2026-12-10 and `v1.9.2` onwards already serve `''` for
 every group through `servedConversationName`, so the window is closed and the rollback target is safe.
-Tracked as its own entry, [slice D](../backlog.d/p1-sealed-names-slice-d-null-the-group-names-at-rest.md),
-`1.10.1`. **Numbering:** built as 063, renumbered 064 when main took
+**DONE (2026-12-14): the read-only production measure found `would_null=0` - 85 group names already nulled on production, 293 on dev - so nothing is left to null and the entry is closed.** **Numbering:** built as 063, renumbered 064 when main took
 `063_device_group_membership_skipped_reason.sql`; the baseline
 (`apps/chat-delivery-service/src/baseline/baseline.sql`) replaces 001-063, so 064 is an ordinary
 migration run after it.
@@ -760,9 +759,8 @@ group once this ships; a row that must find a group by name needs a group create
   being served the NULL.
 - **`down` is nothing**: the column stays; the names return only from the dump the deploy takes right
   before a held file. Idempotent: a second run nulls zero rows.
-- **Owed**: the order above; read the `[064]` counts on dev after the approval line, and the
-  key-shaped and `A & B` counts on production before the stable (a non-zero count is a legacy row to
-  inspect, not an error).
+- **Owed**: nothing. The counts were read on 2026-12-14 (read-only): `would_null=0` on production (85
+  already nulled) and on dev (293 already nulled).
 
 Tests: `064_null_the_group_names_at_rest.integration.spec.ts` (against PostgreSQL, run by the
 `test-chat-delivery-integration` job, its `dm_groups` built from the service baseline so a column drift fails it: a group, an empty name, a NULL, a key-shaped group, a DM, a

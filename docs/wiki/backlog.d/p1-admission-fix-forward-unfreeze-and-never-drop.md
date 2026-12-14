@@ -1,4 +1,4 @@
-## P1 - the admission fix-forward, slices 4 and 5: the refusal belongs to the commit gate - read it disarmed, then re-arm it there behind its gate
+## P1 - the admission fix-forward, slice 5 only: re-arm the refusal at the commit gate behind its gate (slice 4, the disarmed reading, is built and read)
 
 target: 1.10.3
 
