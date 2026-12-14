@@ -6819,7 +6819,9 @@ Six recurring lines, read against `main` (the build that wrote the log predates 
   written, with the caller's stack; a warning that reaches the log reaches the audit. A device without
   the runtime's registry now says so (warning under Tauri, debug elsewhere) instead of installing
   nothing. `diagnosticAudits.install.test.ts` runs the real install order and asserts the audit line
-  is in the log. The id age still decides what the callback was (seconds: a stream; milliseconds: a
+  is in the log. That test proves the NEW path, not the field bug: the old audits pass it too when the order
+  is the one it builds, and only the held-reference case fails them (the field cause stays unreproduced).
+  The caller stack is built lazily, only when an observer reads it. The id age still decides what the callback was (seconds: a stream; milliseconds: a
   command answered twice).
 - **Svelte `derived_inert`** (9 W in the 1.10.1 log). Same silence, same mechanism and same fix: the
   `I [SVELTE] derived_inert read by <frames>` line follows the warning through the observer. The fix
@@ -6833,8 +6835,10 @@ Six recurring lines, read against `main` (the build that wrote the log predates 
 - **`[GroupMembers]` bare warn.** A failed roster read used to empty `groupMembers`, `groupMembersWithoutDevice`
   and `groupMembersJoining` for any error, so the list flashed empty on a weak network. Now
   `rosterReadVerdict` (`utils/chat/rosterReadFailure.ts`) classifies by TYPE: no answer keeps the last
-  list (warn, the raw rejection's class), the server's own refusal replaces it (warn, status and code),
-  an unclassified error keeps it and is an error line.
+  list (warn, the raw rejection's class). The list is replaced ONLY by a definite answer about membership:
+  the app's own gateway saying 403, 404 or 410, or the admission wait (`AwaitingAdmissionError`, emptied
+  before too). Every other refusal (401 mid-refresh, 429, 5xx, anything the edge answered) keeps the list
+  and warns with status, code and origin; an unclassified error keeps it as an error line.
 - **`CanariFCM: fetchAvatar: transport failure ... (UnknownHostException) -> initials`** (6 W). One
   request per push, no retry. `UnknownHostException` alone is NOT proof of offline (a wrong baked host,
   a DNS misconfiguration, a private DNS all throw it with a network present): it is info only when the OS

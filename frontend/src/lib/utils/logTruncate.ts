@@ -124,9 +124,10 @@ export interface ConsoleWarning {
   /**
    * The stack of the CALLER of `console.warn`, wrapper frames excluded: V8 drops everything above the
    * wrapper itself, WebKit has no such API so the two frames this module owns are cut by position.
-   * Empty when the engine gave none.
+   * Empty when the engine gave none. Built on first read: an observer that never reads it costs no
+   * stack.
    */
-  callerStack: string;
+  readonly callerStack: string;
 }
 
 const warningObservers: Array<(warning: ConsoleWarning) => void> = [];
@@ -145,14 +146,20 @@ export function observeConsoleWarnings(observer: (warning: ConsoleWarning) => vo
   if (!warningObservers.includes(observer)) warningObservers.push(observer);
 }
 
-/** Frames of the caller, taken while the wrapper is still on the stack. */
+/**
+ * Frames of the caller, taken while the wrapper is still on the stack. V8 only needs the wrapper to
+ * be somewhere above, so this may run LATER (from a getter, inside an observer); WebKit has no such
+ * API and its frames are cut by position, so that path is only valid when called eagerly from
+ * {@link notifyWarningObservers}.
+ */
 function callerStackOf(wrapper: (...args: unknown[]) => void): string {
   const holder: { stack?: string } = {};
-  if (typeof Error.captureStackTrace === 'function') {
-    Error.captureStackTrace(holder, wrapper);
-    return String(holder.stack ?? '');
-  }
-  // WebKit: this function, notifyWarningObservers and the wrapper come first, then the caller.
+  Error.captureStackTrace(holder, wrapper);
+  return String(holder.stack ?? '');
+}
+
+/** WebKit: this function, notifyWarningObservers and the wrapper come first, then the caller. */
+function eagerCallerStackOf(): string {
   return String(new Error().stack ?? '')
     .split('\n')
     .slice(3)
@@ -164,7 +171,17 @@ function notifyWarningObservers(args: unknown[], wrapper: (...args: unknown[]) =
   // An observer logs through the console; a warning it raised itself must not start a second round.
   notifying = true;
   try {
-    const warning: ConsoleWarning = { args, callerStack: callerStackOf(wrapper) };
+    // The stack is built only when an observer READS it: every warning of the app passes here, and
+    // most observers look at the text first and never need the frames (V8; WebKit builds it up front).
+    let stack: string | undefined =
+      typeof Error.captureStackTrace === 'function' ? undefined : eagerCallerStackOf();
+    const warning: ConsoleWarning = {
+      args,
+      get callerStack(): string {
+        stack ??= callerStackOf(wrapper);
+        return stack;
+      },
+    };
     for (const observer of warningObservers) {
       try {
         observer(warning);

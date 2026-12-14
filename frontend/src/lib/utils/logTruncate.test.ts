@@ -245,6 +245,20 @@ describe('observeConsoleWarnings', () => {
     );
   });
 
+  it('builds the caller stack only when an observer reads it, and once', () => {
+    const capture = vi.spyOn(Error, 'captureStackTrace');
+    let seen: import('./logTruncate').ConsoleWarning | undefined;
+    mod.observeConsoleWarnings((w) => (seen = w));
+    mod.installConsoleIdTruncation();
+    capture.mockClear();
+    console.warn('no one reads the frames');
+    expect(capture).not.toHaveBeenCalled();
+    void seen!.callerStack;
+    void seen!.callerStack;
+    expect(capture).toHaveBeenCalledTimes(1);
+    capture.mockRestore();
+  });
+
   it('does not re-enter for a warning an observer raised itself', () => {
     mod.installConsoleIdTruncation();
     const seen = vi.fn(() => console.warn('from the observer'));

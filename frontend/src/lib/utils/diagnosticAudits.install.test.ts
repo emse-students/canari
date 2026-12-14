@@ -1,4 +1,6 @@
 // @vitest-environment happy-dom
+// HONEST SCOPE: this proves the NEW path (audits observe the app log wrapper). It does NOT reproduce the
+// 1.10.1 field silence - the old audits pass most of these cases too; only the held-reference case fails them.
 /**
  * The two diagnostic audits installed the way `hooks.client.ts` installs them: the console wrapper
  * with the in-app log as its sink first, the audits after, and the line read back from the log's own
