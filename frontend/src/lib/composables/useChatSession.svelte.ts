@@ -193,6 +193,48 @@ export function useChatSession() {
     return mlsHolder.ensure();
   }
 
+  /**
+   * Builds the call service over the session's CURRENT client, once per (client, account).
+   *
+   * THE CALL SERVICE FOLLOWS THE SESSION, NOT THE SHELL'S MOUNT: a sign-out then a sign-in as
+   * another account in the same process (no app restart) reached an answer on the PREVIOUS
+   * account's retired service (`CallServiceRetiredError`), because the shell only rebuilt it on a
+   * mount or on a user id appearing off the login routes. It is now also ensured when a login goes
+   * live (`setIsLoggedIn(true)`), so the answer path finds the service of the signed-in account.
+   * A service not yet bound to an account (built before the login) is kept: it may hold a ring.
+   */
+  function ensureCallService(log: (msg: string) => void): void {
+    // KEYED ON THE CLIENT, NOT ON "ONE EXISTS": after a sign-out retired the previous account's
+    // client, a call service built over it would still be sending with that account's device id.
+    const svc = ensureMls();
+    const servedAccount: string | null = callService?.servedAccount() ?? null;
+    const sameAccount = servedAccount === null || !userId || servedAccount === userId;
+    if (callServiceMls === svc && sameAccount) return;
+    if (!sameAccount) {
+      log(
+        `[Call] the call service serves another account than the session's - rebuilt (client unchanged=${callServiceMls === svc})`
+      );
+    }
+    callServiceMls = svc;
+    log(isTauriRuntime() ? 'Initialised in TAURI mode' : 'Initialised in WEB mode (WASM)');
+    // The replaced service (an account switch) ends its call locally and withdraws what it told
+    // the native ring, so neither outlives it, and it sends nothing more (`CallService.retire`).
+    callService?.retire('the session built a new call service over a new client or account');
+    // The session's CURRENT client, read at each use: an answer given at the PIN gate joins on the
+    // client the retried login brings up, never on the one this service was built beside - and
+    // only while the session holds the account it was built for (`CallServiceRetiredError`).
+    callService = new CallService(
+      () => ensureMls(),
+      () => userId || null
+    );
+    callService.callState.subscribe((s: any) => (callState = s));
+    // An answer given on the ring is handed to this service as soon as both it and the service
+    // exist, whichever comes second: the call screen shows at once, and only its keys wait for the
+    // call's own group to be proven current (`pendingCallAccept.ts`, `callGroupCurrent.ts`;
+    // calls.md, "The answer joins on its own group").
+    setPendingCallAcceptHandler((why) => callService?.answerFromSystemSurface(why));
+  }
+
   // ── SessionContext construction ───────────────────────────────────────────
 
   const ctx: SessionContext = {
@@ -233,6 +275,8 @@ export function useChatSession() {
       isLoggedIn = v;
       // The one writer of the flag is the one writer of the awaitable form (`mlsReadiness.ts`).
       setMlsReady(v, v ? mlsHolder.current() : null);
+      // A login that goes live brings the call service of ITS account (see `ensureCallService`).
+      if (v) ensureCallService(appendLog);
       publishDelegationReadiness();
     },
     isWsConnected: () => isWsConnected,
@@ -553,28 +597,7 @@ export function useChatSession() {
     // actions
     /** Initialises the MLS service and CallService; must be called from onMount. */
     initServices(log: (msg: string) => void) {
-      // KEYED ON THE CLIENT, NOT ON "ONE EXISTS": after a sign-out retired the previous account's
-      // client, a call service built over it would still be sending with that account's device id.
-      const svc = ensureMls();
-      if (callServiceMls === svc) return;
-      callServiceMls = svc;
-      log(isTauriRuntime() ? 'Initialised in TAURI mode' : 'Initialised in WEB mode (WASM)');
-      // The replaced service (an account switch) ends its call locally and withdraws what it told
-      // the native ring, so neither outlives it, and it sends nothing more (`CallService.retire`).
-      callService?.retire('the session built a new call service over a new client');
-      // The session's CURRENT client, read at each use: an answer given at the PIN gate joins on the
-      // client the retried login brings up, never on the one this service was built beside - and
-      // only while the session holds the account it was built for (`CallServiceRetiredError`).
-      callService = new CallService(
-        () => ensureMls(),
-        () => userId || null
-      );
-      callService.callState.subscribe((s: any) => (callState = s));
-      // An answer given on the ring is handed to this service as soon as both it and the service
-      // exist, whichever comes second: the call screen shows at once, and only its keys wait for the
-      // call's own group to be proven current (`pendingCallAccept.ts`, `callGroupCurrent.ts`;
-      // calls.md, "The answer joins on its own group").
-      setPendingCallAcceptHandler((why) => callService?.answerFromSystemSurface(why));
+      ensureCallService(log);
     },
     /** Returns the current MLS service instance, creating it lazily if needed. */
     ensureMls,

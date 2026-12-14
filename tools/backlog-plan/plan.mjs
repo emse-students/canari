@@ -51,7 +51,7 @@ import { fileURLToPath } from 'node:url';
  * new one is INSERTED where its version falls (1.8.1 between 1.8.0 and 1.9.0), its opening logged in
  * roadmap.md.
  */
-export const TIERS = ['1.10.3', '1.11.0'];
+export const TIERS = ['1.10.3', '1.10.4', '1.10.5', '1.11.0'];
 
 /** The title prefix that makes an entry a reading - owed a measurement and nothing else. */
 export const READING_PREFIX = 'Reading owed - ';

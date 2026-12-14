@@ -2,6 +2,8 @@
 
 target: 1.10.3
 
+_2026-12-14: the mesh readings of item (1) - 3-way audio, 3-way video and the caps - are read PASS on dev ([readings](../device-verification.md#the-group-call-mesh-readings-of-2026-12-14-on-dev)); what is left here is the SFU part (the list below)._
+
 _2026-12-10: back on `1.10.1`: its 3-way bench reading gates `group_calls_mode` (lead, owner: a takeable reading is done, never deleted)._
 
 _2026-12-10: retargeted from `1.10.1`: that version holds the work in flight and the P1 entries only (owner, 2026-12-10)._
