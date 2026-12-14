@@ -144,6 +144,11 @@ maybe('CanaQuiz live game against PostgreSQL (migration 211)', () => {
     await ds.query('DELETE FROM quiz_games');
     await ds.query('DELETE FROM quizzes');
     await ds.query('DELETE FROM users');
+    // A member is shown under the account's display name (a typed pseudonym counts only when the host
+    // switched pseudonyms on), so the members these specs name carry the name they expect.
+    await ds.query(
+      `INSERT INTO users (id, "displayName") VALUES ('alice', 'Alice'), ('bob', 'Bob'), ('carol', 'Carol'), ('dave', 'Dave')`
+    );
     await ds.query('DELETE FROM canaquiz_characters');
     clock = new FakeClock();
     events = new RecordingEvents();

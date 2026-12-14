@@ -312,6 +312,11 @@ const RUST_AUTH = [
   // therefore cannot have checked. Each handler verifies it through `decode_access_claims`, which
   // also refuses a refresh token.
   'decode_access_claims',
+  // `ws_handler` since CanaQuiz slice 3 - the same check for a socket that may also be a GUEST's:
+  // `decode_socket_claims` verifies a member's access token (via `decode_access_claims`, refresh
+  // refused) or, failing that, a quiz guest token signed with the derived guest key, and refuses
+  // everything else; the handler cannot reach an upgrade without one of the two.
+  'decode_socket_claims',
 ];
 
 /**
