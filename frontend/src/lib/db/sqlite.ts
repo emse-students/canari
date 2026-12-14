@@ -928,6 +928,19 @@ export class SqliteStorage implements IStorage {
     announceConversationStored(conv.id);
   }
 
+  /** See {@link IStorage.clearStaleConversationName}: ONE conditional UPDATE, atomic by itself. */
+  async clearStaleConversationName(id: string, staleText: string): Promise<boolean> {
+    const result = await this.db.execute(
+      "UPDATE conversations SET name = '' WHERE id = $1 AND name_at IS NULL AND TRIM(name) = $2",
+      [id, staleText.trim()]
+    );
+    const cleared = (result?.rowsAffected ?? 0) > 0;
+    console.debug(
+      `[SQLite] clearStaleConversationName ${id.slice(0, 8)}...: ${cleared ? 'cleared' : 'guard refused (no row, dated, or another name)'}`
+    );
+    return cleared;
+  }
+
   /** The one statement that writes a conversation row ({@link saveConversation}). */
   private async writeConversationRow(conv: ConversationMeta): Promise<void> {
     await this.db.execute(
