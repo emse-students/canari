@@ -658,8 +658,11 @@ services:
       # THE LIVE SWITCH (docs/wiki/services/lives.md): every live route answers 404 unless this is
       # exactly `true`. render-env.sh writes `true` on both estates; lives_mode closes them at runtime.
       LIVE_ENABLED: ${LIVE_ENABLED:-false}
-      # CanaQuiz authoring routes: 404 unless exactly `true` (docs/wiki/frontend/modules/canaquiz.md).
-      CANAQUIZ_ENABLED: ${CANAQUIZ_ENABLED:-false}
+      # CanaQuiz routes: 404 unless exactly `true` (docs/wiki/frontend/modules/canaquiz.md). PINNED ON
+      # in dev (2026-12-15) so the game is read here before production: a LITERAL, like `LYDIA_ENV`
+      # above, because the manifest row is `literal:false` for both estates and nothing in .env counts.
+      # Production's compose reads the .env value, false.
+      CANAQUIZ_ENABLED: "true"
       # THE LYDIA RECONCILIATION SWITCH (docs/wiki/lydia-api.md section 7): the sweep asks Lydia
       # nothing unless this is exactly `true`. render-env.sh computes it - `true` on dev, `false` on
       # production until the amount format Lydia signs is measured.
