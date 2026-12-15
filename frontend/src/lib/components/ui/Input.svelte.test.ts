@@ -1,6 +1,6 @@
 // @vitest-environment happy-dom
 /** `Input`'s `leading` / `trailing` slots: the icon lives INSIDE the field's own relative wrapper. */
-import { afterEach, describe, expect, it } from 'vitest';
+import { afterEach, describe, expect, it, vi } from 'vitest';
 import { createRawSnippet, flushSync, mount, unmount } from 'svelte';
 import Input from './Input.svelte';
 
@@ -29,7 +29,8 @@ describe('Input leading / trailing', () => {
     expect(slot.parentElement).toBe(input.parentElement);
     expect(slot.querySelector('[data-icon]')).not.toBeNull();
     expect(slot.classList.contains('pointer-events-none')).toBe(true);
-    expect(input.classList.contains('pl-10')).toBe(true);
+    expect(slot.classList.contains('-translate-x-1/2')).toBe(true);
+    expect(input.classList.contains('pl-11')).toBe(true);
   });
 
   it('draws the trailing control inside the wrapper, tappable, and pads the field', () => {
@@ -45,6 +46,27 @@ describe('Input leading / trailing', () => {
     const t = render({});
     expect(t.querySelector('[data-input-leading]')).toBeNull();
     expect(t.querySelector('[data-input-trailing]')).toBeNull();
-    expect(t.querySelector('input')!.classList.contains('pl-10')).toBe(false);
+    expect(t.querySelector('input')!.classList.contains('pl-11')).toBe(false);
+  });
+
+  it('pads both ends equally', () => {
+    const t = render({ leading: snippet('<i></i>'), trailing: snippet('<i></i>') });
+    const cls = t.querySelector('input')!.classList;
+    expect(cls.contains('pl-11')).toBe(true);
+    expect(cls.contains('pr-11')).toBe(true);
+  });
+
+  it('refuses trailing together with reveal: the slot is not drawn and a warning is logged', () => {
+    const warn = vi.spyOn(console, 'warn').mockImplementation(() => {});
+    const t = render({
+      type: 'password',
+      reveal: 'Show',
+      trailing: snippet('<button data-x></button>'),
+    });
+    expect(t.querySelector('[data-input-trailing]')).toBeNull();
+    expect(t.querySelector('[data-input-reveal]')).not.toBeNull();
+    expect(t.querySelector('input')!.classList.contains('pr-12')).toBe(true);
+    expect(warn).toHaveBeenCalledWith(expect.stringContaining('trailing together with reveal'));
+    warn.mockRestore();
   });
 });

@@ -2,6 +2,7 @@
   /** THE ONE TEXT FIELD: shares its box with `Button` and `Select` (docs/wiki/frontend/controls.md). */
   import type { Snippet } from 'svelte';
   import { Eye, EyeOff } from '@lucide/svelte';
+  import { Log } from '$lib/utils/Log';
   import { CONTROL_LABEL_CLASS, controlClass, type ControlDensity } from './controlClasses';
 
   interface Props {
@@ -90,6 +91,13 @@
   /** Whether a revealable password is shown in clear. */
   let revealed = $state(false);
   const revealable = $derived(type === 'password' && reveal !== undefined);
+  /** The eye and the slot share the right end: the eye wins and the slot is NOT drawn (logged once). */
+  const trailingShown = $derived(!!trailing && !revealable);
+  $effect(() => {
+    if (trailing && revealable) {
+      Log.w('Input', 'trailing together with reveal is refused: the reveal eye owns the right end');
+    }
+  });
   const shownType = $derived(revealable && revealed ? 'text' : type);
   /** A revealed password is plain text to the keyboard: it must not be learned, corrected or capitalised. */
   const noLearning = $derived(
@@ -127,15 +135,15 @@
       aria-errormessage={error ? `${uniqueId}-error` : undefined}
       class="{controlClass(isInvalid, density, quiet)} {revealable
         ? 'pr-12'
-        : trailing
+        : trailingShown
           ? 'pr-11'
-          : ''} {leading ? 'pl-10' : ''}"
+          : ''} {leading ? 'pl-11' : ''}"
       {oninput}
       {onkeydown}
       {...noLearning}
       {...rest}
     />
-    {#if trailing}
+    {#if trailing && trailingShown}
       <span
         class="absolute inset-y-0 right-5.5 flex translate-x-1/2 items-center"
         data-input-trailing

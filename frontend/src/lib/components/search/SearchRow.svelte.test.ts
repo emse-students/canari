@@ -51,6 +51,10 @@ describe('SearchRow', () => {
     // Both ends are CENTRED 5.5 units (22 px) from their edge, whatever the glyph or the button's
     // width (28 px with a mouse, 44 px on touch): `Input` owns the pair.
     expect(glass.classList.contains('left-5.5')).toBe(true);
+    expect(glass.classList.contains('-translate-x-1/2')).toBe(true);
+    const field = t.querySelector('input')!;
+    expect(field.classList.contains('pl-11')).toBe(true);
+    expect(field.classList.contains('pr-11')).toBe(true);
     expect(slot.classList.contains('right-5.5')).toBe(true);
     expect(slot.classList.contains('translate-x-1/2')).toBe(true);
     expect(slot.contains(clear)).toBe(true);

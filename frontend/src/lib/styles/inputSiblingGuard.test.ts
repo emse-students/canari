@@ -10,7 +10,7 @@
  *
  * WHAT IT READS: every `.svelte` file outside `ui/`, as a stream of tags with a parent stack. An
  * `<Input` fails when a SIBLING element (same parent, before or after) wears `absolute` in its own
- * opening tag. `ui/Input.svelte` is excluded: it is where the pair is drawn, on purpose.
+ * opening tag. Only `ui/Input.svelte` is excluded: it is where the pair is drawn, on purpose.
  */
 import { describe, expect, it } from 'vitest';
 import { sourceFiles } from '../../test/sourceTree';
@@ -71,17 +71,50 @@ function tagsOf(source: string): Tag[] {
   return tags;
 }
 
-/** The `<Input` tags of `source` that have an absolutely positioned sibling. */
+/** Whether an opening tag carries `absolute` as a whole class token (not `not-absolute`, `[&_x]:absolute`). */
+function wearsAbsolute(tagText: string): boolean {
+  return /(?:^|[\s"'`{])absolute(?=[\s"'`}>/])/.test(tagText);
+}
+
+/** Whether an opening tag carries `relative` as a whole class token. */
+function wearsRelative(tagText: string): boolean {
+  return /(?:^|[\s"'`{])relative(?=[\s"'`}>/])/.test(tagText);
+}
+
+/**
+ * The `<Input` tags of `source` that have an absolutely positioned element as a sibling of the Input
+ * OR of any ancestor of it, up to (and including the children of) the nearest `relative` container:
+ * the icon beside `<div use:focusInput><Input/></div>` is covered just the same.
+ */
 export function inputsWithAbsoluteSibling(source: string): string[] {
   const tags = tagsOf(withoutComments(source));
   const bad: string[] = [];
   tags.forEach((tag, idx) => {
     if (tag.name !== 'Input' || tag.kind === 'close') return;
-    const sibling = tags.find(
-      (o, k) =>
-        k !== idx && o.kind !== 'close' && o.parent === tag.parent && /\babsolute\b/.test(o.text)
-    );
-    if (sibling) bad.push(sibling.text.replace(/\s+/g, ' ').slice(0, 90));
+    let node = idx;
+    for (;;) {
+      const level = node;
+      const sibling = tags.find(
+        (o, k) =>
+          k !== level &&
+          o.kind !== 'close' &&
+          o.parent === tags[level].parent &&
+          wearsAbsolute(o.text)
+      );
+      if (sibling) {
+        bad.push(sibling.text.replace(/\s+/g, ' ').slice(0, 90));
+        return;
+      }
+      const parent = tags[level].parent;
+      // Climb only through a bare WRAPPER of the Input (its parent has no other element child): that
+      // is the old SearchRow shape. The nearest `relative` container is the positioning context, so
+      // nothing above it matters; and a big container holding an overlay panel elsewhere is not a
+      // wrapper of the field.
+      if (parent < 0 || wearsRelative(tags[parent].text)) return;
+      const children = tags.filter((o) => o.parent === parent && o.kind !== 'close').length;
+      if (children !== 1) return;
+      node = parent;
+    }
   });
   return bad;
 }
@@ -101,10 +134,21 @@ describe('inputsWithAbsoluteSibling', () => {
     expect(inputsWithAbsoluteSibling(src)).toHaveLength(1);
   });
 
+  it('catches the old SearchRow shape: the icon beside a wrapper of the Input', () => {
+    const src = `<div class="relative"><Search class="absolute left-3" /><div use:focusInput><Input /></div></div>`;
+    expect(inputsWithAbsoluteSibling(src)).toHaveLength(1);
+  });
+
+  it('matches the class token only, and stops at the nearest relative container', () => {
+    const src = `<div class="relative"><Search class="not-absolute [&_x]:absolute" /><Input /></div>
+      <div class="absolute"><div class="relative"><div><Input /></div></div></div>`;
+    expect(inputsWithAbsoluteSibling(src)).toEqual([]);
+  });
+
   it('accepts the snippets and an absolute element elsewhere', () => {
     const src = `<div class="relative"><Input>{#snippet leading()}<Search />{/snippet}</Input></div>
       <div><span class="absolute">x</span></div>
-      <div class="a"><span class="absolute"><b /></span><p><Input /></p></div>`;
+      <div class="a"><span class="absolute"><b /></span></div><p><Input /></p>`;
     expect(inputsWithAbsoluteSibling(src)).toEqual([]);
   });
 });
@@ -118,7 +162,7 @@ describe('the whole tree', () => {
 
   it('has no absolute element beside a ui/Input (use its leading / trailing snippets)', () => {
     const offenders = files
-      .filter((f) => !f.path.startsWith('src/lib/components/ui/'))
+      .filter((f) => f.path !== 'src/lib/components/ui/Input.svelte')
       .flatMap((f) => inputsWithAbsoluteSibling(f.text).map((t) => `${f.path}: ${t}`));
     expect(offenders).toEqual([]);
   });

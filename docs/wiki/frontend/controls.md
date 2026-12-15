@@ -85,8 +85,8 @@ padding or a corner on a control: that is the drift this page exists to stop.
   `absolute` sibling** (1.10.3-alpha.5: the share sheet's magnifier vanished, because `Input` wraps its
   `<input>` in its own `relative` div, which paints later than a positioned sibling and covers it).
   The slots live in that wrapper, centre their content 22 px from the left / right end whatever its
-  width, reserve the padding (`pl-10` / `pr-11`), and `leading` takes no tap. Do not pass `trailing`
-  with `reveal`. `inputSiblingGuard.test.ts` fails on any element wearing `absolute` beside a `<Input`;
+  width, reserve the padding (`pl-11` / `pr-11`), and `leading` takes no tap. `trailing` with `reveal` is refused (the
+  slot is not drawn, a warning is logged). `inputSiblingGuard.test.ts` fails on any element wearing `absolute` beside a `<Input`;
   converted in the sweep: `PostShareSheet`, `ConversationPickList`, `directory/+page`, `SearchRow`.
 - **`Select.svelte`** - a labelled `Picker` (the app's own sheet/popover, never the system's
   native select on Android). `Picker variant="field"` is the same box when no label is wanted.
