@@ -1,6 +1,6 @@
 ## P2 - Reading owed - group notification shows the group's picture
 
-target: 1.10.3
+target: 1.11.0
 reading-bucket: E
 reading-when: next-alpha
 reading-fixtures: bench Mi 9T with the alpha installed, a group with a picture, a message sent by another member while the app is closed
