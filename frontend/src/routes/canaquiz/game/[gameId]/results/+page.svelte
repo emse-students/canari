@@ -20,11 +20,19 @@
     title: m.canaquiz_results_title(),
     ranking: m.canaquiz_results_ranking(),
     others: (count) => m.canaquiz_results_others({ count }),
-    hiddenPlayers: (count) => m.canaquiz_results_hidden_players({ count }),
+    hiddenPlayers: (count) =>
+      count === 1
+        ? m.canaquiz_results_hidden_players_one()
+        : m.canaquiz_results_hidden_players({ count }),
     question: (number) => m.canaquiz_results_question({ number }),
-    answered: (count) => m.canaquiz_results_answered({ count }),
-    correct: (count) => m.canaquiz_results_correct({ count }),
-    typedHidden: (count) => m.canaquiz_results_typed_hidden({ count }),
+    answered: (count) =>
+      count === 1 ? m.canaquiz_results_answered_one() : m.canaquiz_results_answered({ count }),
+    correct: (count) =>
+      count === 1 ? m.canaquiz_results_correct_one() : m.canaquiz_results_correct({ count }),
+    typedHidden: (count) =>
+      count === 1
+        ? m.canaquiz_results_typed_hidden_one()
+        : m.canaquiz_results_typed_hidden({ count }),
     points: (points) => m.canaquiz_results_points({ points }),
     hiddenName: m.canaquiz_game_name_hidden(),
   });
