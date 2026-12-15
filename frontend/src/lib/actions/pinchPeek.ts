@@ -116,24 +116,25 @@ function makeCopy(
     img.src = source.currentSrc;
     return { el: img, stopDraw: () => {} };
   }
+  // `source` narrows to a video above, but not inside the closures below: bind it once.
+  const video: HTMLVideoElement = source;
   const canvas = doc.createElement('canvas');
-  canvas.width = source.videoWidth;
-  canvas.height = source.videoHeight;
+  canvas.width = video.videoWidth;
+  canvas.height = video.videoHeight;
   const ctx = canvas.getContext('2d');
   if (!ctx) Log.w('pinchPeek', 'no 2d canvas context - the video copy stays blank');
-  let mode: 'rvfc' | 'raf' =
-    typeof source.requestVideoFrameCallback === 'function' ? 'rvfc' : 'raf';
+  let mode: 'rvfc' | 'raf' = typeof video.requestVideoFrameCallback === 'function' ? 'rvfc' : 'raf';
   let stopped = false;
   let vfcHandle: number | null = null;
   let rafHandle = 0;
   let vfcSeen = false;
   let misses = 0;
-  let lastDrawTime = source.currentTime;
+  let lastDrawTime = video.currentTime;
   let drawFailureLogged = false;
 
   function paint() {
     try {
-      ctx?.drawImage(source, 0, 0, canvas.width, canvas.height);
+      ctx?.drawImage(video, 0, 0, canvas.width, canvas.height);
     } catch (error) {
       // A frame that cannot be drawn leaves the previous one: the copy is cosmetic, the clip plays.
       // Logged ONCE per peek, not per frame.
@@ -142,24 +143,24 @@ function makeCopy(
         Log.d('pinchPeek', `video frame not drawn (further failures not logged): ${String(error)}`);
       }
     }
-    lastDrawTime = source.currentTime;
+    lastDrawTime = video.currentTime;
   }
   function cancelVfc() {
-    if (vfcHandle !== null) source.cancelVideoFrameCallback(vfcHandle);
+    if (vfcHandle !== null) video.cancelVideoFrameCallback(vfcHandle);
     vfcHandle = null;
   }
   function onVfc() {
     if (stopped || mode !== 'rvfc') return;
     vfcSeen = true;
     paint();
-    vfcHandle = source.requestVideoFrameCallback(onVfc);
+    vfcHandle = video.requestVideoFrameCallback(onVfc);
   }
   function onRaf() {
     if (stopped) return;
     if (mode === 'rvfc') {
-      const playing = !source.paused && !source.ended;
+      const playing = !video.paused && !video.ended;
       if (vfcSeen) misses = 0;
-      else if (playing && source.currentTime !== lastDrawTime) misses += 1;
+      else if (playing && video.currentTime !== lastDrawTime) misses += 1;
       vfcSeen = false;
       if (misses >= VFC_MISSES_BEFORE_RAF) {
         Log.d('pinchPeek', 'no video-frame callback while the clip plays - drawing on every frame');
@@ -173,7 +174,7 @@ function makeCopy(
 
   Log.d('pinchPeek', `video copy loop starts (${mode})`);
   paint();
-  if (mode === 'rvfc') vfcHandle = source.requestVideoFrameCallback(onVfc);
+  if (mode === 'rvfc') vfcHandle = video.requestVideoFrameCallback(onVfc);
   rafHandle = requestAnimationFrame(onRaf);
   return {
     el: canvas,
