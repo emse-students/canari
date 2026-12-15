@@ -7,5 +7,6 @@ import type { MinesweeperAchievementsService } from './minesweeper.achievements.
 export const noAchievements = {
   judgeNewWin: async () => [],
   reconcile: async () => [],
+  lockPlayer: async () => undefined,
   view: async () => ({ earned: [], lockedSecrets: 0 }),
 } as unknown as MinesweeperAchievementsService;

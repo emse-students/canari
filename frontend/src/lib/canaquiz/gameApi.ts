@@ -167,12 +167,40 @@ export async function setJoinsOpen(gameId: string, open: boolean): Promise<void>
   );
 }
 
-/** The host removes a player from the lobby (the player sees the "removed" screen). */
+/** The host removes a player from the game (the player sees the "removed" screen). */
 export async function removePlayer(gameId: string, playerId: string): Promise<void> {
   Log.d('CANAQUIZ', `host removes player ${playerId.slice(0, 8)}`);
   await memberJson(
     `games/${encodeURIComponent(gameId)}/players/${encodeURIComponent(playerId)}`,
     { method: 'DELETE' },
     'Removing a player failed'
+  );
+}
+
+/** The host hides (or shows again) a player's pseudonym: hidden, it reaches no other client. */
+export async function setNameHidden(
+  gameId: string,
+  playerId: string,
+  hidden: boolean
+): Promise<void> {
+  Log.d('CANAQUIZ', `host ${hidden ? 'hides' : 'shows'} player ${playerId.slice(0, 8)} name`);
+  await memberJson(
+    `games/${encodeURIComponent(gameId)}/players/${encodeURIComponent(playerId)}/name-hidden`,
+    { method: 'POST', body: JSON.stringify({ hidden }) },
+    'Hiding a name failed'
+  );
+}
+
+/** The host hides one typed spelling of a question: final, it is listed for no one afterwards. */
+export async function hideTypedText(
+  gameId: string,
+  questionIndex: number,
+  text: string
+): Promise<void> {
+  Log.d('CANAQUIZ', `host hides a typed answer of question ${questionIndex}`);
+  await memberJson(
+    `games/${encodeURIComponent(gameId)}/answers/hide-text`,
+    { method: 'POST', body: JSON.stringify({ questionIndex, text }) },
+    'Hiding an answer failed'
   );
 }

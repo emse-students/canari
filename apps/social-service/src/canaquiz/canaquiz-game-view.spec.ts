@@ -40,3 +40,26 @@ describe('the typed list of a reveal', () => {
     expect(buildReveal(0, q, answers)).not.toHaveProperty('typed');
   });
 });
+
+describe('a typed text the host hid', () => {
+  const q = {
+    kind: 'typed_answer',
+    prompt: 'x',
+    config: { accepted: ['Paris'] },
+  } as unknown as GameQuestion;
+  const hidden = { ...typed('Rude', false), textHidden: true };
+
+  it('is listed to no one but still counted as answered', () => {
+    expect(typedSpellings([typed('Paris', true), hidden])).toEqual([
+      { text: 'Paris', count: 1, correct: true },
+    ]);
+    const rev = buildReveal(0, q, [typed('Paris', true), hidden], true);
+    expect(rev.answered).toBe(2);
+    expect(JSON.stringify(rev)).not.toContain('Rude');
+  });
+
+  it('shows the host only how many were hidden, and the room nothing', () => {
+    expect(buildReveal(0, q, [hidden], true).typedHidden).toBe(1);
+    expect(buildReveal(0, q, [hidden], false)).not.toHaveProperty('typedHidden');
+  });
+});

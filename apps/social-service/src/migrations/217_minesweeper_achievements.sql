@@ -1,9 +1,10 @@
--- Migration 216 : Minesweeper achievements (owner, 2026-12-15, charter principle 3).
+-- Migration 217 : Minesweeper achievements (owner, 2026-12-15, charter principle 3).
 --
 -- docs/wiki/frontend/modules/minesweeper.md, "Achievements". One row per (player, achievement, tier) EARNED, never a
 -- row for a loss: the primary key IS the idempotence (a second award inserts nothing). `scoreId` names the verified
--- ranked win that earned it, and deleting that score (a moderator's removal) deletes the row with it; the others are
--- recomputed from the surviving scores by the service. Three nullable counters on `minesweeper_scores` record what the
+-- ranked win that earned it, and deleting that score (a moderator's removal) sets it NULL, never deletes the row: the service then
+-- re-credits the row to another win that still justifies it (keeping its `earnedAt`) or revokes it (it is the only
+-- writer, under the player's advisory lock). The others are recomputed from the surviving scores. Three nullable counters on `minesweeper_scores` record what the
 -- replay saw of a win (guesses survived, flag actions, wasted moves): NULL for a score written before, and a NULL
 -- never earns the achievement that reads it.
 --
@@ -21,7 +22,7 @@ CREATE TABLE IF NOT EXISTS minesweeper_achievements (
   "userId"      varchar(255) NOT NULL,
   achievement   varchar(32)  NOT NULL,
   tier          smallint     NOT NULL DEFAULT 0,
-  "scoreId"     uuid         NULL REFERENCES minesweeper_scores (id) ON DELETE CASCADE,
+  "scoreId"     uuid         NULL REFERENCES minesweeper_scores (id) ON DELETE SET NULL,
   "earnedAt"    timestamptz  NOT NULL DEFAULT now(),
   PRIMARY KEY ("userId", achievement, tier)
 );

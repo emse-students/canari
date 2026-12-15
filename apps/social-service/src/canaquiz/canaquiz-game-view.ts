@@ -31,6 +31,8 @@ export interface RevealAnswer {
   answer: Record<string, unknown>;
   correct: boolean | null;
   points: number;
+  /** The host hid this typed text: it is counted in `answered`, never listed (see {@link typedSpellings}). */
+  textHidden?: boolean;
 }
 
 /** What a reveal shows the whole room: the right answer and how the answers spread. */
@@ -49,6 +51,8 @@ export interface RevealView {
    * was accepted, the most given first. Free text is never sent to the phones.
    */
   typed?: { text: string; count: number; correct: boolean }[];
+  /** Host only, present only when above 0: how many typed answers the host hid (their text is in no list). */
+  typedHidden?: number;
 }
 
 /** Groups typed answers by spelling (trimmed, case kept as typed), most given first, capped. */
@@ -58,6 +62,7 @@ export function typedSpellings(
 ): NonNullable<RevealView['typed']> {
   const by = new Map<string, { text: string; count: number; correct: boolean }>();
   for (const a of answers) {
+    if (a.textHidden) continue;
     const text = typeof a.answer.text === 'string' ? a.answer.text.trim() : '';
     if (!text) continue;
     const row = by.get(text) ?? { text, count: 0, correct: false };
@@ -77,6 +82,7 @@ export function buildReveal(
   answers: RevealAnswer[],
   forHost = false
 ): RevealView {
+  const hiddenCount = q.kind === 'typed_answer' ? answers.filter((a) => a.textHidden).length : 0;
   let counts: number[] = [];
   let correct: RevealView['correct'] = null;
   if (q.kind === 'multiple_choice' || q.kind === 'poll') {
@@ -104,5 +110,6 @@ export function buildReveal(
     answered: answers.length,
     correctCount: answers.filter((a) => a.correct === true).length,
     ...(forHost && q.kind === 'typed_answer' ? { typed: typedSpellings(answers) } : {}),
+    ...(forHost && hiddenCount > 0 ? { typedHidden: hiddenCount } : {}),
   };
 }

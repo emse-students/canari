@@ -27,6 +27,8 @@ interface RevealView {
   correctCount: number;
   /** Host only: the spellings players typed, most frequent first. */
   typed?: Array<{ text: string; count: number; correct: boolean }>;
+  /** Host only: how many typed answers the host hid (their text is in no list). */
+  typedHidden?: number;
 }
 
 export interface RankedPlayer {
@@ -38,6 +40,8 @@ export interface RankedPlayer {
   gain?: number;
   /** Points of the player one rank above, when there is one. */
   gapUp?: number | null;
+  /** The host hid this pseudonym: `name` is empty, draw the "hidden name" label. */
+  nameHidden?: true;
 }
 
 interface NeighbourRef {
@@ -92,7 +96,7 @@ export interface GameState {
   playerCount?: number;
   answeredCount?: number;
   access: { guestsAllowed: boolean; pseudonyms: boolean; joinsClosed: boolean };
-  lobbyPlayers?: Array<{ playerId: string; name: string }>;
+  lobbyPlayers?: Array<{ playerId: string; name: string; nameHidden?: true }>;
   characters: Record<string, unknown>;
   me: GameMe | null;
 }

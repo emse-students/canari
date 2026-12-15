@@ -20,6 +20,24 @@ describe('MinesweeperController submit', () => {
     expect(submit.mock.calls[0][2].moves).toEqual(moves);
   });
 
+  it('names a secret achievement this win earned, in the language of the caller, and no other', async () => {
+    submit.mockResolvedValueOnce({
+      verified: true,
+      achievements: [
+        { id: 'shadow', tier: 0 },
+        { id: 'speed', tier: 1 },
+      ],
+    });
+    const out = (await controller.submit(
+      'user-1',
+      'c-1',
+      { moves: [], claimedDurationMs: 0 } as unknown as SubmitMinesweeperDto,
+      'en-GB,en;q=0.9'
+    )) as { achievements: Array<Record<string, unknown>> };
+    expect(out.achievements[0]).toMatchObject({ id: 'shadow', label: 'Faster than the shadow' });
+    expect(out.achievements[1]).toEqual({ id: 'speed', tier: 1 });
+  });
+
   it('refuses a packed log that does not unpack, without calling the service', () => {
     const dto = { packedMoves: 'AA', claimedDurationMs: 1 } as SubmitMinesweeperDto;
     expect(() => controller.submit('user-1', 'c-1', dto)).toThrow(BadRequestException);

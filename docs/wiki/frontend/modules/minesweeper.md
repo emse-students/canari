@@ -1231,7 +1231,7 @@ Decisions: [public and earned only](../../decisions/2026-12-15/minesweeper-achie
 **Where the judging lives.** `apps/social-service/src/minesweeper/minesweeper.achievements.ts` (pure: ids, thresholds, the
 per-move tally and `derivedAchievements`) and `minesweeper.achievements.service.ts` (storage, `reconcile`, the read).
 The replay of a ranked win already runs `verifySolve` with an `observe` hook on the board BEFORE each move; the
-achievement tally rides on it and the score row keeps three nullable counters (migration 216): `guessCount`,
+achievement tally rides on it and the score row keeps three nullable counters (migration 217): `guessCount`,
 `flagActions`, `wastedMoves`. NULL (a score written before) never earns the achievement that reads it.
 
 **Idempotence comes from durable state.** The table `minesweeper_achievements` has the primary key (player,
@@ -1240,9 +1240,22 @@ achievement, tier). Every achievement but "Premier de la promo" is a pure functi
 surviving win justifies. It runs after a stored win (`judgeNewWin`, never throws: a failure is logged at error and
 heals on the next call, also a retried submit), and inside the transaction of a score removal. `promo_first` is an
 event of its moment (the standing at the win, strictly best of the promo, at least two ranked players) kept by the
-foreign key to its score (`ON DELETE CASCADE`).
+foreign key to its score (`ON DELETE SET NULL`: `reconcile` revokes a `promo_first` row left with no score). It stays an
+event on purpose (accepted: a later unban of a rival, or the removal or restoration of a faster rival score, neither
+grants nor revokes it) and is credited to the player's BEST score of that moment (`verifiedAt` of the judged win, so a
+retry is judged on the standing of the win), never to the newest win.
 
-**Ids and tiers** (names are Paraglide strings of the client): `gamble` 1/2/3 at 1/10/50 guesses; `speed` 1/2/3 under
+**Serialisation.** Every writer of a player's achievements - the award after a win (`judgeNewWin`, ONE transaction) and
+a moderator's removal of a score - takes `pg_advisory_xact_lock(hashtext('minesweeper-ach:' || userId))` first
+(`lockPlayer`), so a reconcile never reads the scores across a removal. A derived row whose credited score is removed
+is re-credited to another winning score, KEEPING its `earnedAt`, or revoked. The removal runs the reconcile in a
+savepoint: a failure there is logged at error and never undoes the removal.
+
+**The text of a secret one is on the server only** ([decision](../../decisions/2026-12-15/minesweeper-achievements-secret-text-lives-on-the-server.md)):
+`minesweeper.achievements.texts.ts` (fr and en), sent as `label` and `criterion` only once earned, in the language of
+`Accept-Language`; the client carries no secret id or text (a test fails otherwise).
+
+**Ids and tiers** (the names of the public ones are Paraglide strings of the client): `gamble` 1/2/3 at 1/10/50 guesses; `speed` 1/2/3 under
 10 min / 5 min / 3 min; `shadow` under 90 s (secret); `pacifist`; `centurion` at 100 wins; `flawless`; `insomniac`
 (secret, witnessed game, 03:00 to 05:00 Paris on the SERVER clock `verifiedAt`, DST included); `promo_first`.
 Reserved, not judged yet: `kamikaze` and `one_cell_left` (secret), `all_sizes`, `model_student`, `lamp_off`: they need
@@ -1250,17 +1263,18 @@ the log of a lost or unranked game, which the server never receives ([the path](
 The thresholds are judgement values chosen with no data access: re-read them against the stored scores.
 
 **API.** `GET minesweeper/achievements` (own) and `GET minesweeper/users/:userId/achievements` (public) return
-`{ earned: [{ id, tier, earnedAt, secret }], lockedSecrets }`: earned only, and for the secret ones not yet earned
+`{ earned: [{ id, tier, earnedAt, secret, label?, criterion? }], lockedSecrets }` (`label` and `criterion` only on an earned secret): earned only, and for the secret ones not yet earned
 only their COUNT (4 in the catalogue, the reserved ones included) - never a name or a criterion. A banned player, or a
 player across the review cohort's boundary from the viewer, returns nothing earned (rows kept: an unban restores).
-The submit answer carries `achievements: [{ id, tier }]`, what THIS win unlocked, for the end-of-game banner.
+The submit answer carries `achievements: [{ id, tier, label?, criterion? }]`, what THIS win unlocked, for the end-of-game banner.
 
 **Moderation and erasure.** A removed score revokes in its transaction; a ban hides; an account's erasure deletes the
 rows (`minesweeper_achievements.userId` in `account-erasure.ts`). Register of processing: C28.
 
 **Tests.** `minesweeper.achievements.spec.ts` (per-achievement judging, thresholds' edges, Paris hours, idempotence,
 revocation, secrets' count, ban), `minesweeper.replay.spec.ts` (counters stored, answer announces),
-`minesweeper.moderation.spec.ts` (reconcile in the removal transaction). The SQL needs a real PostgreSQL and is not
+`minesweeper.moderation.spec.ts` (lock, delete, reconcile in the removal transaction; a failure never fails the removal), the
+serialisation of two writers and the secret texts in `minesweeper.achievements.spec.ts`. The SQL needs a real PostgreSQL and is not
 covered by the suite.
 
 **The screens.** `frontend/src/lib/minesweeper/achievements.ts` names what the server sends (ids and tiers, never a

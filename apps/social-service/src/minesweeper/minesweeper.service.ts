@@ -21,6 +21,7 @@ import { MinesweeperChallenge } from './entities/minesweeper-challenge.entity';
 import { MinesweeperReplay } from './entities/minesweeper-replay.entity';
 import { MinesweeperScore } from './entities/minesweeper-score.entity';
 import { MinesweeperAchievementsService } from './minesweeper.achievements.service';
+import type { AchievementLocale } from './minesweeper.achievements.texts';
 import { createAchievementTally, observeAchievementMove } from './minesweeper.achievements';
 import { packMoves, unpackMoves } from './movePacking';
 import {
@@ -930,13 +931,13 @@ export class MinesweeperService {
   }
 
   /** The caller's own achievements: earned ones, and the count of locked secrets. */
-  ownAchievements(userId: string) {
-    return this.achievements.view(userId);
+  ownAchievements(userId: string, locale?: AchievementLocale) {
+    return this.achievements.view(userId, undefined, locale);
   }
 
   /** A player's achievements as a viewer sees them (hidden for a banned player or across the review cohort). */
-  userAchievements(userId: string, viewerId: string) {
-    return this.achievements.view(userId, viewerId);
+  userAchievements(userId: string, viewerId: string, locale?: AchievementLocale) {
+    return this.achievements.view(userId, viewerId, locale);
   }
 
   async me(userId: string) {
@@ -966,9 +967,18 @@ export class MinesweeperService {
         actorId: adminId,
         target: { kind: 'game_score', id: scoreId, playerId: score.userId },
       });
+      // The player's achievement lock BEFORE the delete: an award reading the scores cannot interleave with it.
+      await this.achievements.lockPlayer(score.userId, m);
       await m.delete(MinesweeperScore, { id: scoreId });
-      // What only this win justified is revoked in the same transaction (the foreign key already took its rows).
-      await this.achievements.reconcile(score.userId, m);
+      // What only this win justified is revoked (or re-credited to another win) in the same transaction. A savepoint
+      // isolates it: a failure here is logged and the next reconcile heals it, but never undoes the removal.
+      try {
+        await m.transaction((sp) => this.achievements.reconcile(score.userId, sp));
+      } catch (err) {
+        this.logger.error(
+          `minesweeper achievements reconcile failed after removal score=${scoreId} user=${score.userId}: ${err instanceof Error ? err.message : String(err)}`
+        );
+      }
     });
     this.logger.warn(
       `minesweeper score removed id=${scoreId} user=${score.userId} ms=${score.durationMs} by=${adminId}`

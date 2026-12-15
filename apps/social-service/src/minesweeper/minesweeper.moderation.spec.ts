@@ -53,6 +53,8 @@ function build(achievements: MinesweeperAchievementsService = noAchievements) {
       if (sql.includes('INSERT INTO moderation_journal')) journaled.push(params);
       return [];
     },
+    // A nested transaction is a savepoint: the same rows.
+    transaction: async (fn: (m: unknown) => unknown) => fn(tx),
   };
   const scores = {
     findOne: async ({ where }: { where: { id?: string; userId?: string } }) =>
@@ -113,18 +115,43 @@ describe('MinesweeperService moderation', () => {
       expect([...scoreRows.keys()]).toEqual(['s2']);
     });
 
-    it('reconciles the achievements of the player INSIDE the removal transaction', async () => {
+    it('locks the player, deletes, then reconciles INSIDE the removal transaction, in that order', async () => {
+      const order: string[] = [];
       const calls: unknown[][] = [];
-      const reconcile = jest.fn(async (...args: unknown[]) => void calls.push(args));
+      const lockPlayer = jest.fn(async () => void order.push('lock'));
+      const reconcile = jest.fn(async (...args: unknown[]) => {
+        order.push('reconcile');
+        calls.push(args);
+      });
       const { service, scoreRows } = build({
+        lockPlayer,
         reconcile,
       } as unknown as MinesweeperAchievementsService);
       scoreRows.set('s1', score('s1', 'alice', 40_000));
+      const del = jest.spyOn(scoreRows, 'delete').mockImplementation(() => {
+        order.push('delete');
+        return true;
+      });
       await service.removeScore('s1', 'admin');
-      expect(reconcile).toHaveBeenCalledTimes(1);
+      del.mockRestore();
+      expect(order).toEqual(['lock', 'delete', 'reconcile']);
       expect(calls[0][0]).toBe('alice');
-      // The second argument is the transaction manager, never the bare repository.
+      // The second argument is a transaction manager, never the bare repository.
       expect(calls[0][1]).toBeDefined();
+    });
+
+    it('a failure of the achievements never fails the removal, and is logged', async () => {
+      const error = jest.spyOn(Logger.prototype, 'error').mockImplementation(() => undefined);
+      const reconcile = jest.fn(async () => {
+        throw new Error('insert or update violates foreign key');
+      });
+      const { service, scoreRows } = build({
+        lockPlayer: async () => undefined,
+        reconcile,
+      } as unknown as MinesweeperAchievementsService);
+      scoreRows.set('s1', score('s1', 'alice', 40_000));
+      await expect(service.removeScore('s1', 'admin')).resolves.toMatchObject({ removed: true });
+      expect(error).toHaveBeenCalledWith(expect.stringContaining('reconcile failed after removal'));
       expect([...scoreRows.keys()]).toEqual([]);
     });
 

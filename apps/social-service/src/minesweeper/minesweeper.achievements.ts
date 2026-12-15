@@ -17,7 +17,7 @@ import { chordEffect } from './cheat';
 import type { MinesweeperBoard, MinesweeperMove } from './engine/game';
 
 /** The stable ids of the achievements. A client names them through Paraglide; a renamed label never moves an id. */
-export const ACHIEVEMENT_IDS = [
+const ACHIEVEMENT_IDS = [
   'gamble',
   'speed',
   'shadow',
@@ -65,16 +65,16 @@ export const GAMBLE_TIERS: readonly number[] = [1, 10, 50];
  * (no database from the sitting), so they come from the floor the anti-cheat sets: a whole game above 3.5 moves a
  * second is refused and the fastest of 448 ranked wins ran at 2.74, a clear of the 18 x 32 board needs a few hundred
  * moves, so about 90 s is the quickest a hand can be and 10 minutes is an unhurried game. TUNABLE, and re-read with
- * the stored scores once a month of them exists. Raising a threshold grants more; lowering one never revokes by
- * itself, because the reconcile pass revokes only what the CURRENT thresholds no longer justify - lowering is a
- * decision to take with that in mind.
+ * the stored scores once a month of them exists. Raising a threshold grants more at the next reconcile; LOWERING one
+ * (a stricter bar) revokes, at the next reconcile, what the surviving wins no longer justify under the new bar: the
+ * rows are a function of the thresholds in force, so change them with that in mind.
  */
 export const SPEED_TIERS_MS: readonly number[] = [600_000, 300_000, 180_000];
 /** "Plus vite que l'ombre": under this, an absurd record (a hand's floor, see {@link SPEED_TIERS_MS}). */
 export const SHADOW_UNDER_MS = 90_000;
 /** "Centurion": this many ranked wins. */
 export const CENTURION_WINS = 100;
-/** "Insomniaque": a win ended on the server clock from this hour (inclusive) to that one (exclusive), Paris. */
+/** "Insomniaque": a win submitted, on the server clock at the time of the submit, from this hour (inclusive) to that one (exclusive), Paris. */
 export const INSOMNIAC_FROM_HOUR = 3;
 export const INSOMNIAC_UNTIL_HOUR = 5;
 /** The zone the hour of "Insomniaque" is read in. */
@@ -87,7 +87,7 @@ export interface WinFacts {
   scoreId: string;
   durationMs: number;
   verifiedAt: Date;
-  /** Whether the server saw the game begin; "Insomniaque" is judged only on a game that ended on its own clock. */
+  /** Whether the server saw the game begin; "Insomniaque" is judged only then, at the time of the submit (`verifiedAt`). */
   witnessed: boolean | null;
   /** Guesses survived (`CheatWatch.guesses`); null for a score written before the columns. */
   guessCount: number | null;
