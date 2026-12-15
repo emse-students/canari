@@ -3,6 +3,8 @@
 pub mod at_rest_key;
 // The page's leave flush held open by an iOS background task (2026-11-02); a no-op elsewhere.
 pub mod background_flush;
+// The in-app log's leave-screen batch handed to this process, which iOS lets finish (2026-12-15).
+pub mod applog_spill;
 #[cfg(any(feature = "bench-observables", test))]
 pub mod bench;
 // The iOS Share Extension's share, carried out of the App Group; the pure halves compile for the

@@ -79,6 +79,7 @@
 import { isAppInForeground, onAppScreenChange } from './appForeground';
 import { isMobileTauriRuntime } from './appVersion';
 import { holdWhileLeaving } from './backgroundFlush';
+import { appendSpill, discardSpill, isSpillAvailable, readSpill } from './appLogSpill';
 import { renderLogPayload } from './Log';
 import { IdbConnection } from '$lib/db/idbConnection';
 import { redactLogLine, type RedactedLine } from './appLogRedact';
@@ -790,6 +791,96 @@ async function reportPreviousSessionEnd(state: Exclude<MarkerState, null>): Prom
   );
 }
 
+/** The highest sequence number already handed to the native process this session. */
+let spilledThroughSeq = 0;
+
+/**
+ * Hands the lines not yet handed over to the native process, synchronously at the call (the invoke
+ * is posted before this returns). The lines STAY pending: the IndexedDB write still runs, and at the
+ * next boot {@link foldSpillIntoRing} stores only what that write did not. Never rejects; `null` when
+ * there is nothing to hand over.
+ */
+function handOffToNative(): Promise<void> | null {
+  if (!isSpillAvailable() || writerEnded()) return null;
+  const from = pendingSeqs.findIndex((n) => n > spilledThroughSeq);
+  if (from < 0) {
+    console.debug('[APPLOG] hand-off: nothing new to hand to the native process');
+    return null;
+  }
+  const record = {
+    session: SESSION,
+    firstSeq: pendingSeqs[from],
+    lastSeq: pendingSeqs[pendingSeqs.length - 1],
+    text: pending.slice(from).join('\n'),
+  };
+  const before = spilledThroughSeq;
+  spilledThroughSeq = record.lastSeq;
+  return appendSpill(record).then(
+    () => undefined,
+    (error: unknown) => {
+      // Not handed: the next leave offers the same lines again. Printed after an await, outside any capture.
+      spilledThroughSeq = before;
+      console.error(
+        `[APPLOG] the leave-screen hand-off to the native process failed: ${String(error)}`
+      );
+    }
+  );
+}
+
+/**
+ * At boot, before anything else is written: folds the native process's spill into the ring. A
+ * record's lines are stored unless the ring already holds them (the IndexedDB write of the same
+ * lines landed after the resume): per session, only the sequence numbers above the highest stored
+ * one are added, so nothing is written twice and the order stays the order of capture. The records
+ * are discarded natively only once stored; a failure leaves them for the next boot. Never throws.
+ */
+async function foldSpillIntoRing(): Promise<void> {
+  if (!isSpillAvailable() || writerEnded()) return;
+  try {
+    const { records, total, bad } = await readSpill();
+    if (total === 0) return;
+    const covered = new Map<string, number>();
+    for (const chunk of await readChunks()) {
+      if (chunk.session === undefined || chunk.lastSeq === undefined) continue;
+      covered.set(chunk.session, Math.max(covered.get(chunk.session) ?? 0, chunk.lastSeq));
+    }
+    let recovered = 0;
+    let stored = 0;
+    for (const record of records) {
+      const have = covered.get(record.session) ?? 0;
+      if (record.lastSeq <= have) continue;
+      let { firstSeq, text } = record;
+      const lines = text.split('\n');
+      if (firstSeq <= have && lines.length === record.lastSeq - firstSeq + 1) {
+        // The overlap is a prefix of a contiguous run: keep the rest.
+        lines.splice(0, have - firstSeq + 1);
+        firstSeq = have + 1;
+        text = lines.join('\n');
+      }
+      const tx = await logDb.transaction(STORE, 'readwrite');
+      await writeChunk(tx, {
+        chars: text.length,
+        text,
+        session: record.session,
+        firstSeq,
+        lastSeq: record.lastSeq,
+        droppedFront: 0,
+      });
+      covered.set(record.session, record.lastSeq);
+      recovered += text.split('\n').length;
+      stored++;
+    }
+    await discardSpill(total);
+    console.info(
+      `[APPLOG] native hand-off folded into the log: ${recovered} lines in ${stored} of ${total} record(s)${bad > 0 ? `, ${bad} unreadable` : ''}`
+    );
+  } catch (error) {
+    // The records stay native and are tried again at the next boot.
+    dropConnection();
+    console.warn(`[APPLOG] the native hand-off could not be folded into the log: ${String(error)}`);
+  }
+}
+
 /**
  * The app leaves the screen: writes the batch, and clears the marker ONLY ONCE THAT WRITE HAS
  * SETTLED. Clearing it first - synchronously, while the write was still on its way - meant a process
@@ -798,9 +889,12 @@ async function reportPreviousSessionEnd(state: Exclude<MarkerState, null>): Prom
  * the marker says `leaving:<when>`, so the next boot says the log may have lost its last lines
  * ({@link reportPreviousSessionEnd}).
  *
- * ON iOS THE WRITE IS HELD BY A NATIVE BACKGROUND TASK ({@link holdWhileLeaving}), so the suspension
- * waits for the commit. A write cut short anyway (the hold expired) also settles it: its lines are kept for the return and that
- * loss is said at the time ({@link flushAppLog}), and a jetsam of a backgrounded app is normal (see
+ * ON iOS THE LINES ARE FIRST HANDED TO THE NATIVE PROCESS ({@link handOffToNative}): the IndexedDB
+ * write is the WebContent process's and freezes with it (iPhone 12, 1.10.3-alpha.7: a background task
+ * around it did not land it), so the page cannot rely on that commit. The write still runs, held by
+ * {@link holdWhileLeaving}; a write cut short anyway also settles it: its lines are kept for the
+ * return and that loss is said at the time ({@link flushAppLog}), and a jetsam of a backgrounded app
+ * is normal (see
  * the module doc). Back on screen before the write settled, the marker stays as the screen edge set it.
  */
 function leaveScreen(keepMarker: boolean): void {
@@ -810,7 +904,13 @@ function leaveScreen(keepMarker: boolean): void {
   // On iOS the write is HELD OPEN by a background task (begun before it, ended when it settles, no
   // timer): iOS suspends the WebView seconds after the screen is left, and a write started without
   // the hold was cut off before it committed (iPhone 12, 2026-12-15: 12 minutes of lines lost).
-  const written = holdWhileLeaving('applog', () => flushAppLog());
+  // The hand-off to the native process is started HERE, synchronously, while the page still runs:
+  // the IndexedDB write below is the WebContent process's and freezes with it, the native append is
+  // the one iOS lets finish (module doc, {@link handOffToNative}).
+  const handedOff = handOffToNative();
+  const written = holdWhileLeaving('applog', () =>
+    handedOff === null ? flushAppLog() : handedOff.then(() => flushAppLog())
+  );
   // Cleared by THIS edge's write only: a return and a second leave meanwhile own the marker now.
   // A hold that throws (it should not: it catches its own work) leaves the marker as `leaving`, which
   // is the truth - the write is not known to have settled - and is said, never an unhandled rejection.
@@ -837,7 +937,13 @@ export function installAppLogFlushTriggers(): void {
   // Read BEFORE this session sets its own marker.
   const keepMarker = isMobileTauriRuntime();
   const previous = keepMarker ? readOnScreenMarker() : null;
-  if (previous) void reportPreviousSessionEnd(previous);
+  // The spill is folded FIRST, through the write chain, so the previous session's report names the
+  // true last line and no write of this session lands before the lines that are older than it.
+  const folded =
+    keepMarker && isSpillAvailable()
+      ? (flushChain = flushChain.then(() => foldSpillIntoRing()))
+      : Promise.resolve();
+  if (previous) void folded.then(() => reportPreviousSessionEnd(previous));
   if (keepMarker) void reportPreviousWriterStall();
   if (keepMarker && isAppInForeground()) writeOnScreenMarker('on-screen');
   onAppScreenChange((onScreen) => {
