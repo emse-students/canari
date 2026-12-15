@@ -135,7 +135,7 @@
         >
       {/if}
     </div>
-  {:else if session?.error}
+  {:else if session?.failed}
     <p class="msg">{m.canaquiz_game_load_failed()}</p>
     <Button onclick={() => session?.refresh('retry')}>{m.canaquiz_game_retry()}</Button>
   {:else}

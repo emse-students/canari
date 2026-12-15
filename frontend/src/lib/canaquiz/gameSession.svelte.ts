@@ -13,7 +13,8 @@ import { ApiRefusalError } from '$lib/utils/apiRefusalError';
  */
 export class GameSession {
   state = $state<GameState | null>(null);
-  error = $state<string | null>(null);
+  /** True while the last read failed; only a flag, the server's sentence is never shown (it is not localised). */
+  failed = $state(false);
   /** Wall-clock ms when `state` arrived, to age the server's `serverNow`. */
   fetchedAt = $state(0);
 
@@ -60,7 +61,7 @@ export class GameSession {
       const next = await this.client.state(this.gameId);
       this.state = next;
       this.fetchedAt = Date.now();
-      this.error = null;
+      this.failed = false;
       // A read that succeeds proves the pass is good again: the reconnect loop may resume.
       this.refused = false;
       this.armDeadline(next);
@@ -69,7 +70,7 @@ export class GameSession {
       if (err instanceof ApiRefusalError && [401, 403, 404].includes(err.status)) {
         this.refused = true;
       }
-      this.error = err instanceof Error ? err.message : String(err);
+      this.failed = true;
     } finally {
       this.inflight = false;
       if (this.again) {

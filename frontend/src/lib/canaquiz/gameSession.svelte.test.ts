@@ -155,13 +155,13 @@ describe('GameSession', () => {
     });
   });
 
-  it('keeps the last state and records the error when a refresh fails', async () => {
+  it('keeps the last state and flags the failure when a refresh fails', async () => {
     const state = vi.fn().mockResolvedValueOnce(base()).mockRejectedValueOnce(new Error('down'));
     const session = new GameSession('g1', { state, answer: vi.fn() });
     await session.open();
     await session.refresh('again');
     expect(session.state).not.toBeNull();
-    expect(session.error).toBe('down');
+    expect(session.failed).toBe(true);
     session.close();
   });
 });
