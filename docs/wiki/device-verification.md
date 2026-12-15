@@ -62,6 +62,26 @@ only" was stale), [NOTIF-15](cross-client-testing-archive.md) (was `pending`), t
 [2026-11-14 decision](decisions/owner-decisions-of-2026-11-14.md) (dated note), and
 [device-readings-2026-10](device-readings-2026-10.md) (a row read `NOT-OBSERVABLE`).
 
+## The reading of 2026-12-15 (`1.10.3-alpha.2`), on dev: D1, a group call answered after an account switch
+
+| Reading | Result |
+| --- | --- |
+| Mi 9T signed out of one test account and into another in the SAME app process (pid unchanged, 12 min old, no restart); the iPhone 12 rings a group audio call in a group of both accounts; the Mi 9T answers | PASS: connected on both sides ("Appel chiffre de bout en bout", timers running), `call_ring_end reason=answered`, no `CallServiceRetiredError` and no "serves another account" line in the phone log |
+| Same switch, a 1:1 audio call | PASS: same result |
+
+The entry (`reading-owed-d1-group-call-answer-after-an-account-switch-mi-9t`) is deleted; the defect is the D1 row of [the mesh readings](#the-group-call-mesh-readings-of-2026-12-14-on-dev).
+
+## The reading of 2026-12-15 (`1.10.3-alpha.2`), Mi 9T: viewers fill the screen without cropping
+
+| Reading | Result |
+| --- | --- |
+| Conversation viewer, a 320x240 photo and a 320x240 4 s video | PASS: each fills the full screen width with exactly two bars (top and bottom), no crop |
+| Double-tap zoom and swipe-down dismiss | PASS: zoom reaches 250 percent, the swipe-down closes the viewer |
+| Swipe between the stack's photo and video | PASS |
+| CanaReels: a square photo post, landscape photo posts, a landscape video clip, a 9:16 video post opened from the feed | PASS: each fills the width, no crop |
+
+The entry (`reading-owed-viewers-fill-the-screen-without-cropping`) is deleted. The design is in [media-frame](frontend/media-frame.md#8-full-screen-viewers-contain-and-upscale-never-crop-owner-2026-12-14-agrandir-partout).
+
 ## The readings of 2026-12-14 (`1.10.3-alpha.1`): install, smoke, fan back cards, the 30-day session, migration 213
 
 | Reading | Result |
@@ -90,7 +110,7 @@ The lead read the group-call mesh on dev (`group_calls_mode = mesh`, relay none)
 | One device per user | PASS |
 | Late join | Not built ([the entry](backlog.d/group-calls-roster-resume-and-ios-ring.md#p2---an-active-group-call-can-be-joined) stays) |
 | Old-app UX | Not read; considered passed by the owner on 2026-12-15 (reading it would downgrade a bench phone, risking its data), entry deleted |
-| D1 | Defect: answering a group call after an account switch in the same process threw `CallServiceRetiredError` (fixed, [reading owed](backlog.d/reading-owed-d1-group-call-answer-after-an-account-switch-mi-9t.md)) |
+| D1 | Defect: answering a group call after an account switch in the same process threw `CallServiceRetiredError` (fixed; read 2026-12-15, see above) |
 | D2 | Defect: a group call that never rang once, unexplained ([watched](backlog.d/group-calls-roster-resume-and-ios-ring.md#watch---a-group-call-that-never-rang-once-d2-unexplained)) |
 
 **Verdict: production group calls stay ON (mesh).** The owner flipped the production switches on 2026-12-14 at 11:32 UTC and the relay was set back to none.

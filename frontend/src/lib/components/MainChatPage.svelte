@@ -98,6 +98,7 @@
   import { stageSharedFiles } from '$lib/mobile/incomingShareDrain';
   import { discardSharedFiles } from '$lib/mobile/sharedInbox';
   import { MediaService } from '$lib/media';
+  import { vetPickedFiles } from '$lib/video/videoDurationLimit';
   import { signOutGeneration } from '$lib/stores/auth';
   import { resolveConversationKey } from '$lib/utils/chat/openConversationFromId';
   import { followPendingChatOpening } from '$lib/utils/chat/followPendingChatOpening.svelte';
@@ -1430,10 +1431,45 @@
     messaging.setDraft(contact, '');
   }
 
-  /** Forwards selected files to the messaging composable for upload. */
+  /**
+   * The picks in flight, chained: each pick's vetting awaits the ceiling and a metadata read, whose
+   * durations differ, so two overlapping picks staged as each finished would land out of order.
+   */
+  let pickChain: Promise<void> = Promise.resolve();
+
+  /**
+   * Forwards selected files to the messaging composable for upload, after the pick-time vetting.
+   *
+   * The context (which conversation the pick was made in) and the session generation are taken AT
+   * THE PICK, before the vetting's awaits: a member who opens another conversation meanwhile still
+   * stages the file where it was picked, and a sign-out meanwhile drops it rather than handing it
+   * to the next account's composer (the same guard as {@link stageShare}).
+   */
   function handleFilesSelected(files: File[]) {
     whenSessionUp(`${files.length} file(s)`, () => {
-      void messaging.handleFilesSelected(files, msgCtx());
+      const ctx = msgCtx();
+      const generation = signOutGeneration();
+      const stillWanted = () => signOutGeneration() === generation;
+      // The same pick-time vetting as the post composers: a video too long is refused here, and a
+      // reduced encode is told once (a file the native picker encoded is not told again).
+      pickChain = pickChain
+        .then(() => vetPickedFiles(files, new MediaService()))
+        .then((kept) => {
+          if (!stillWanted()) {
+            log(
+              `[SEND] ${files.length} picked file(s) dropped: signed out during the pick vetting`
+            );
+            return;
+          }
+          if (kept.length === 0) {
+            log(`[SEND] ${files.length} picked file(s) all refused at pick`);
+            return;
+          }
+          return messaging.handleFilesSelected(kept, ctx, { stillWanted });
+        })
+        .catch((e: unknown) => {
+          log(`[SEND] pick vetting threw, the files were NOT queued: ${String(e)}`);
+        });
     });
   }
 

@@ -156,6 +156,8 @@ export interface PreparedVideo {
   height: number;
   /** Its duration in seconds. */
   durationSeconds: number;
+  /** The plan's `reduced`: the output got a lower resolution than the profile or the source would give. */
+  reduced: boolean;
   /** The source's size and the output's, for the log line and the caller's own. */
   sourceBytes: number;
   outputBytes: number;
@@ -529,6 +531,7 @@ export async function prepareVideoForUpload(
       width: plan.width,
       height: plan.height,
       durationSeconds,
+      reduced: plan.reduced,
       sourceBytes: source.size,
       outputBytes: buffer.byteLength,
       loudness,

@@ -1,5 +1,6 @@
 import { m } from '$lib/paraglide/messages';
 import { looksLikeVideo, type MediaService } from '$lib/media';
+import { preparedAtPick } from './preparedAtPick';
 import { readVideoMetadata } from '$lib/reels/videoDuration';
 import { showToast } from '$lib/stores/toast.svelte';
 import {
@@ -115,6 +116,12 @@ export async function withoutOverLongVideos(
       kept.push(file);
       continue;
     }
+    if (preparedAtPick(file, limits.maxPlaintextBytes)) {
+      // Encoded at pick time by the native picker, which already told the member (once).
+      console.debug(`[VIDEO-LIMIT] ${file.name}: prepared at pick, not planned again`);
+      kept.push(file);
+      continue;
+    }
     const { durationMs, width, height } = await readVideoMetadata(file);
     if (durationMs === null) {
       console.warn(`[VIDEO-LIMIT] ${file.name}: duration unreadable, left to the encoder to judge`);
@@ -137,4 +144,17 @@ export async function withoutOverLongVideos(
   }
   warnLowerQuality(outcomes);
   return kept;
+}
+
+/**
+ * The pick-time vetting EVERY composer runs on what a member picked (posts, post editor, conversation):
+ * a pick with no possible video passes untouched and without an await, anything else goes through
+ * {@link withoutOverLongVideos} (duration refusal, ONE lower-quality toast, nothing planned twice for a
+ * file the native picker already encoded).
+ */
+export async function vetPickedFiles(
+  files: File[],
+  media: Pick<MediaService, 'uploadLimits'>
+): Promise<File[]> {
+  return files.some(mayBeVideo) ? withoutOverLongVideos(files, media) : files;
 }
