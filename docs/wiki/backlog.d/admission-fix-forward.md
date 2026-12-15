@@ -79,6 +79,8 @@ from [the admission rule's fix-forward](../protocols/admission-fix-forward.md) a
 and what is left is READINGS on production, each behind a wait of two weeks of production that cannot
 end before `1.9.0` ships on 2026-12-09. Read-only, by the lead; the queries are on
 [admission-fix-forward](../protocols/admission-fix-forward.md).
+_2026-12-15 (interim production readings by the lead, read-only, ~16:10 UTC, counts only): (a) entrant kinds since 2026-12-06: 0 rows. (c) gate-no-leaf / gate-unread since 2026-12-06: 0 rows. (b) new-person in group conversations since 2026-12-06: 0, read before subtracting the pre-038 list (zero needs no subtraction). The whole `uninvited_entries` table holds 2 rows ever: `unvouched-device` (week of 2026-11-23) and `direct-peer` (week of 2026-12-07); the `direct-peer` row proves the member-side writer works. **Owner decision 2026-12-15: very satisfying, so readings 1 to 3 are CONCLUDED early, at 9 of 14 days; the re-arm (slice 5) is unblocked on that basis** ([decisions](../decisions/2026-12-15/timed-production-readings-may-conclude-early.md))._
+
 
 1. **Slice 1's two statements**, once the stable carrying it has served 14 days.
 2. **The members' count by `kind`** (`new-person`, `returning`, `direct-peer`, `unvouched-device`): one

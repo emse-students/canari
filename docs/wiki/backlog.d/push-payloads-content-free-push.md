@@ -9,6 +9,8 @@ _Consolidated by chantier (owner decision, 14 December 2026): each section below
 
 _2026-12-14: SPLIT (owner): this entry keeps G6, the 7-day measure, read around 2026-12-22; step 2 (the internal pushes) is [its own entry](push-payloads-1-10-4-internal-pushes-and-android-wakes.md#p1---content-free-push-step-2-the-internal-pushes-sendpushtouser-salons-social-forms-the-call-ring), `1.11.1`._
 
+_2026-12-15 (interim reading by the lead, read-only, ~16:10 UTC, counts only; NOT concluded): only 1.5 days have passed since the 2026-12-14 11:32 UTC switch, all wakes are android. `message/visible`: 2026-12-14 227 woken, 224 served (1.32 %); 2026-12-15 so far 147 woken, 138 served (6.1 %, the day is incomplete); cumulative 374 woken, 362 served, so **3.2 % unfetched, above the 1 % threshold**. `message/silent`: 762 woken, 736 served, 4 gone. The 7-day window continues to about 2026-12-21; the rule "above 1 % over the week, the switch goes back to `full`" applies at its end. Trending above the threshold ([decisions](../decisions/2026-12-15/timed-production-readings-may-conclude-early.md))._
+
 _2026-12-09: moved to 1.10.1 (was 1.9.1; 1.10.0 holds in-flight work only)._
 
 Split off on 2026-12-07 (owner: "Les separer", [decisions](../decisions/owner-decisions-of-2026-12-07.md))
