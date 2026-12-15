@@ -45,6 +45,9 @@
     ...rest
   }: Props = $props();
 
+  /** The inner <input>: the cross unmounts itself when it empties the field, so focus goes back here. */
+  let inputEl = $state<HTMLInputElement | null>(null);
+
   /** The field's box, spelt out (Tailwind reads whole class names), applied to the shared `Input` through `[&_input]:`. */
   const INPUT_BOX =
     '[&_input]:bg-text-main/8 [&_input]:text-text-main [&_input]:h-10 [&_input]:min-h-10 [&_input]:w-full ' +
@@ -72,6 +75,7 @@
       data-search-row-clear
       onclick={() => {
         value = '';
+        inputEl?.focus({ preventScroll: true });
         onclear?.();
       }}
     >
@@ -86,6 +90,7 @@
     <Input
       type="search"
       bind:value
+      bind:el={inputEl}
       {placeholder}
       aria-label={placeholder}
       enterkeyhint="search"

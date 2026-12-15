@@ -208,11 +208,25 @@ describe('directory page', () => {
     await submitQuery('alpha');
     const cross = document.querySelector('[data-directory-query-clear]') as HTMLButtonElement;
     expect(cross.className).toContain('text-text-muted');
+    search.mockClear();
     search.mockResolvedValue({ users: [row('u1', 'Zoe')], total: 1 });
     cross.click();
     await settle();
     expect((document.querySelector('input[type="search"]') as HTMLInputElement).value).toBe('');
     expect(names()).toEqual(['Zoe']);
+    // Focus returns to the field (the cross unmounted itself).
+    expect(document.activeElement).toBe(document.querySelector('input[type="search"]'));
+  });
+
+  it('clearing a typed but unsubmitted draft asks the server nothing', async () => {
+    search.mockResolvedValue({ users: [row('u1', 'Zoe')], total: 1 });
+    await render();
+    search.mockClear();
+    await typeQuery('alpha');
+    (document.querySelector('[data-directory-query-clear]') as HTMLButtonElement).click();
+    await settle();
+    expect(search).not.toHaveBeenCalled();
+    expect((document.querySelector('input[type="search"]') as HTMLInputElement).value).toBe('');
   });
 
   it('drops an answer that is not the last one asked for', async () => {

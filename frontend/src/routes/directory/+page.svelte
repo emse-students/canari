@@ -89,6 +89,8 @@
    */
   let filters = $state<DirectoryFilters>(emptyFilters());
   let queryDraft = $state('');
+  /** The search field's <input>: focus returns to it after the cross, which unmounts itself. */
+  let queryEl = $state<HTMLInputElement | null>(null);
   /** The view this reader chose, remembered per account (read once the account is known). */
   let view = $state<DirectoryView>('list');
   /** The person whose contact card is open. */
@@ -294,6 +296,7 @@
   function clearQuery() {
     Log.d('directory', 'query cleared', { hadSubmitted: filters.query !== '' });
     queryDraft = '';
+    queryEl?.focus({ preventScroll: true });
     if (filters.query !== '') void runSearch({ ...filters, query: '' });
   }
 
@@ -355,6 +358,7 @@
         placeholder={m.directory_name_placeholder()}
         invalid={queryIssue}
         bind:value={queryDraft}
+        bind:el={queryEl}
         class="ui-search-own-clear min-w-0 flex-1"
       >
         {#snippet leading()}<Search size={18} aria-hidden="true" />{/snippet}
