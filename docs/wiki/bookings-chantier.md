@@ -1535,3 +1535,9 @@ The space page shows "Responsable : <name>" and a "Contacter" button (`SpaceBann
 ## The spaces list is grouped by owning entity (owner, 2026-12-08)
 
 Front only. `SpaceList.svelte` renders one card per entity (header: `AssociationAvatar` + name), sections sorted by name, spaces sorted by name inside, spaces with no association in a last "Espaces personnels" section. The grouping, sorting and search live in `lib/bookings/groupSpaces.ts` (`groupSpaces.test.ts`; the component keeps its thumbnail tests). The search filters across sections and drops the emptied ones. The line under a space is now only the column count from two (the entity is the header). `GET spaces` carries no logo URL, so the header looks the entity up by id in the cached `listAssociations()` directory and shows its logo (`AssociationAvatar`), initials while it loads or when unknown. A space with an id but no name joins the personal section; search ignores case and accents; section headers are `h3` under the page's `h2`. Not yet seen on a phone.
+
+**The drag reading lives in the block only (2026-12-15).** `SpaceGrid` used to also draw the range as
+a `fixed bottom-6` chip; under an ancestor that makes a containing block it floated over another
+day's column, detached from the block it described (owner screenshot). The visible reading is now
+the selection block's own label; the `role="status"` live region is `sr-only`. Proof:
+`SpaceGrid.drag.svelte.test.ts` (no `.fixed` element, the region matches the block, gone after the gesture).
