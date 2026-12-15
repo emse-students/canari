@@ -26,6 +26,7 @@ import {
   phoneView,
   podiumColumns,
   podiumHeadline,
+  standingText,
   remainingMs,
   ringColor,
   seedFrom,
@@ -266,5 +267,13 @@ describe('joinTarget: the join address is the public web origin, never the page 
       host: 'canari.emse.fr',
       url: 'https://canari.emse.fr/q?code=123456',
     });
+  });
+});
+
+describe('a pseudonym the host hid', () => {
+  it('is spoken as the neutral label, never as a blank', () => {
+    expect(standingText({ kind: 'tied', name: '' })).toContain('canaquiz_game_name_hidden');
+    expect(standingText({ kind: 'tied', name: '' })).not.toContain('"name":""');
+    expect(standingText({ kind: 'tied', name: 'Bo' })).toContain('"name":"Bo"');
   });
 });

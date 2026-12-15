@@ -60,3 +60,20 @@ export class NextDto {
   @IsDefined()
   from: string;
 }
+
+/** Body of `POST /canaquiz/games/:id/players/:playerId/name-hidden`. */
+export class SetNameHiddenDto {
+  /** True hides the pseudonym from every other client; false shows it again. */
+  @IsDefined()
+  hidden: unknown;
+}
+
+/** Body of `POST /canaquiz/games/:id/answers/hide-text`. */
+export class HideTypedTextDto {
+  @IsDefined()
+  questionIndex: unknown;
+
+  /** The exact spelling, as the host's list showed it. */
+  @IsDefined()
+  text: unknown;
+}
