@@ -784,12 +784,11 @@ export class PushController {
     const deviceId = sanitizeQueryValue(deviceIdRaw ?? '', 'deviceId');
     // The PushSecret is proven by the guard: whatever this answers, the push reached the handler.
     this.stampFetched(userId, deviceId, 'wake');
-    this.countDeviceReport(deviceReportRaw, userId, deviceId);
     if (envelopeIdRaw !== undefined) {
       if (messageIdRaw !== undefined) {
         throw new BadRequestException('name messageId or envelopeId, not both');
       }
-      return this.fetchEnvelope(envelopeIdRaw, userId, deviceId);
+      return this.fetchEnvelope(envelopeIdRaw, userId, deviceId, deviceReportRaw);
     }
     const messageId = sanitizeQueryValue(messageIdRaw ?? '', 'messageId');
     if (silentRaw !== 'true' && silentRaw !== 'false') {
@@ -799,6 +798,8 @@ export class PushController {
     if (!QUEUED_ID_RE.test(messageId)) {
       throw new BadRequestException('messageId must be a queued message id');
     }
+    // Counted only once the request is well formed: a 400 reports nothing.
+    this.countDeviceReport(deviceReportRaw, userId, deviceId);
     // The PushSecret of `userId:deviceId` is proven by `PushSecretGuard`, first on this route.
 
     // The device's language decides the presentation's fallback body; its platform, the counter.
@@ -871,12 +872,15 @@ export class PushController {
   private async fetchEnvelope(
     envelopeIdRaw: string,
     userId: string,
-    deviceId: string
+    deviceId: string,
+    deviceReportRaw?: string
   ): Promise<WakeAnswer> {
     const envelopeId = sanitizeQueryValue(envelopeIdRaw, 'envelopeId');
     if (!QUEUED_ID_RE.test(envelopeId)) {
       throw new BadRequestException('envelopeId must be an envelope id');
     }
+    // Counted only once the request is well formed: a 400 reports nothing.
+    this.countDeviceReport(deviceReportRaw, userId, deviceId);
     const found = await serveEnvelope(this.pushTokenRepo.manager, envelopeId, userId, deviceId);
     const short = envelopeId.slice(0, 8);
     if (found.kind === 'foreign') {

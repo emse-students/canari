@@ -2285,14 +2285,25 @@ conversation, no timestamp; the day is the day the report ARRIVES. The counts li
 subtracted, so a wake counted meanwhile stays. **A response lost after the server counted resends the
 same counts: a small over-count, accepted.** A silent wake (a Welcome, a receipt) is not reported.
 
-**How G6 reads the three causes**, over the same 7 days and platform `android`:
+**How G6 reads the three causes** (all of them BOUNDS, over the same 7 days and platform `android`):
 
-1. `woken(message/visible) - received(wake_device)` = pushes the provider never delivered or the OS
-   never ran the handler for: causes 1 and 2. This is a lower bound while reports are in flight (a
-   device reports on its NEXT fetch) and counts only devices that fetched again.
+1. `woken(message/visible) - received(wake_device)` bounds causes 1 and 2 together: a push the
+   provider never delivered (not delivered within the TTL, phone offline) and a push the OS never ran
+   the handler for. The device cannot tell these apart, so they stay lumped. It is a lower bound while
+   reports are in flight (a device reports on its NEXT fetch) and counts only devices that fetched again.
 2. `foreground` = received on purpose and not fetched: NOT a defect, and to be subtracted from the
    `unfetched` the 1 % is judged on (the handler never fetches a wake with the app in front).
 3. `held - recovered` = cause 3 still unresolved; `failed` = a defect, accused at ERROR on the device.
+
+The residual `received - foreground - held - failed - served(wake_fetch)` is a handler that started
+and died before its request was made or answered.
+
+**How a count rides exactly one request.** The device CLAIMS what it owes into an in-flight slot
+under one lock when it builds a request, so a concurrent fetch (a burst, a live wake and a replay)
+carries none of it. A 200 drops the slot; any other end (4xx/5xx, transport) restores the counts. A
+slot left by a dead process is folded back at the next claim. A response lost after the server
+counted still resends: a small over-count. Each token is capped at 1000 per request (the device
+clamps, the server drops a larger claim): a day's visible wakes per device are far below it.
 
 **Where they are written, and what it costs a send.** Each send path fills a `PushDeliveryTally` in
 memory while it sends (`attempted` before the provider call, then `accepted` or `failed` /

@@ -9,7 +9,7 @@ import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
 import org.junit.Test
 
-/** The counts a device reports about its visible wakes: bumped, encoded, and settled only once answered. */
+/** The counts a device reports about its visible wakes: bumped, encoded, claimed per request, and dropped only once answered. */
 class WakeReportTest {
 
     @Test
@@ -27,11 +27,51 @@ class WakeReportTest {
         assertEquals(counts, WakeReport.decode(WakeReport.encode(counts)))
     }
 
+    private val counts = mapOf("received" to 2, "held" to 1)
+    private val owedLedger = WakeReport.Ledger(owed = counts)
+
     @Test
-    fun `an answered request removes exactly what it carried and keeps what was counted meanwhile`() {
-        val sent = mapOf("received" to 2, "held" to 1)
-        val current = mapOf("received" to 3, "held" to 1, "recovered" to 1)
-        assertEquals(mapOf("received" to 1, "recovered" to 1), WakeReport.settle(current, sent))
+    fun `two claims in a row, the second is empty - a count rides one request`() {
+        val first = WakeReport.claim(owedLedger, "a", setOf("a"))
+        assertEquals(counts, first.counts)
+        val second = WakeReport.claim(first.ledger, "b", setOf("a", "b"))
+        assertEquals(emptyMap<String, Int>(), second.counts)
+        assertEquals(setOf("a"), second.ledger.slots.keys)
+    }
+
+    @Test
+    fun `an answered request drops its slot and a count made meanwhile stays owed`() {
+        val first = WakeReport.claim(owedLedger, "a", setOf("a"))
+        val meanwhile = first.ledger.copy(owed = WakeReport.bump(first.ledger.owed, Event.RECEIVED))
+        val done = WakeReport.drop(meanwhile, "a")
+        assertEquals(emptyMap<String, Map<String, Int>>(), done.slots)
+        assertEquals(mapOf("received" to 1), done.owed)
+    }
+
+    @Test
+    fun `a failed request restores its counts to owed`() {
+        val first = WakeReport.claim(owedLedger, "a", setOf("a"))
+        val meanwhile = first.ledger.copy(owed = WakeReport.bump(first.ledger.owed, Event.RECEIVED))
+        val back = WakeReport.restore(meanwhile, "a")
+        assertEquals(mapOf("received" to 3, "held" to 1), back.owed)
+        assertEquals(emptyMap<String, Map<String, Int>>(), back.slots)
+    }
+
+    @Test
+    fun `an orphan slot of a dead process is folded back at the next claim, once`() {
+        val stored = WakeReport.Ledger(owed = mapOf("received" to 1), slots = mapOf("dead" to counts))
+        val next = WakeReport.claim(stored, "b", setOf("b"))
+        assertEquals(mapOf("received" to 3, "held" to 1), next.counts)
+        assertEquals(setOf("b"), next.ledger.slots.keys)
+        val again = WakeReport.claim(next.ledger, "c", setOf("b", "c"))
+        assertEquals(emptyMap<String, Int>(), again.counts)
+    }
+
+    @Test
+    fun `a live slot is not an orphan and the slots survive being stored`() {
+        val stored = WakeReport.Ledger(slots = mapOf("a" to counts))
+        assertEquals(emptyMap<String, Int>(), WakeReport.claim(stored, "b", setOf("a", "b")).counts)
+        assertEquals(stored.slots, WakeReport.decodeSlots(WakeReport.encodeSlots(stored.slots)))
     }
 
     @Test
@@ -42,8 +82,8 @@ class WakeReportTest {
 
     @Test
     fun `a counter is bounded`() {
-        val full = mapOf("received" to 100_000)
-        assertEquals(100_000, WakeReport.bump(full, Event.RECEIVED)["received"])
+        val full = mapOf("received" to 1_000)
+        assertEquals(1_000, WakeReport.bump(full, Event.RECEIVED)["received"])
     }
 
     @Test

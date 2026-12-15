@@ -17,7 +17,7 @@ export const WAKE_DEVICE_OUTCOMES: readonly WakeDeviceOutcome[] = [
 ];
 
 /** A device bounds its counters at this; a larger claim is not a count a device made. */
-const MAX_COUNT = 100_000;
+const MAX_COUNT = 1000;
 
 /** The header's value is a handful of pairs: anything longer is not one. */
 const MAX_LENGTH = 200;
@@ -41,7 +41,7 @@ export function parseWakeDeviceReport(raw: string | string[] | undefined): Parse
   const seen = new Set<string>();
   for (const pair of value.split(',')) {
     const [token, digits, ...rest] = pair.split('=');
-    const n = /^[0-9]{1,6}$/.test(digits ?? '') ? Number(digits) : NaN;
+    const n = /^[0-9]{1,4}$/.test(digits ?? '') ? Number(digits) : NaN;
     const known = (WAKE_DEVICE_OUTCOMES as readonly string[]).includes(token);
     if (rest.length > 0 || !known || seen.has(token) || !(n >= 1 && n <= MAX_COUNT)) {
       out.dropped++;

@@ -7476,14 +7476,37 @@ class CanariFirebaseMessagingService : FirebaseMessagingService() {
         phase: AtomicReference<String>,
         replay: Boolean,
     ): WakeAnswer.Outcome {
+        // THE DEVICE'S COUNTS ARE CLAIMED for this request (moved into an in-flight slot under the
+        // store's lock), so a concurrent fetch sends nothing of them: a count rides ONE request. They
+        // leave the store for good only when the server ANSWERED 200; anything else restores them.
+        val claim = try { WakeReportStore.claim(this) } catch (e: Throwable) {
+            Log.e(TAG, "[PUSH_WAKE] the owed report could not be claimed: ${throwableSite(e)}")
+            null
+        }
+        val answered = AtomicBoolean(false)
+        try {
+            return fetchWakeFrameRequest(queuedMessageId, silent, connection, phase, replay, claim?.header, answered)
+        } finally {
+            if (claim != null) {
+                try { WakeReportStore.finish(this, claim.requestId, answered.get()) } catch (e: Throwable) {
+                    Log.e(TAG, "[PUSH_WAKE] the claimed report could not be settled: ${throwableSite(e)}")
+                }
+            }
+        }
+    }
+
+    /** One request of [fetchWakeFrame]; sets [answered] once the server answered 200, carrying [owed]. */
+    private fun fetchWakeFrameRequest(
+        queuedMessageId: String,
+        silent: Boolean,
+        connection: AtomicReference<HttpURLConnection?>,
+        phase: AtomicReference<String>,
+        replay: Boolean,
+        owed: String?,
+        answered: AtomicBoolean,
+    ): WakeAnswer.Outcome {
         val ctx = MlsContextLoader.loadPushContext(this) ?: return WakeAnswer.fault("no-push-context")
         val secret = retrievePushSecret(this) ?: return WakeAnswer.fault("no-push-secret")
-        // THE DEVICE'S COUNTS ride on this request, and leave the store only once the server ANSWERED it.
-        val owedCounts = try { WakeReportStore.owed(this) } catch (e: Throwable) {
-            Log.e(TAG, "[PUSH_WAKE] the owed report could not be read: ${throwableSite(e)}")
-            emptyMap()
-        }
-        val owed = WakeReport.encode(owedCounts)
         val url = URL(
             "${ctx.baseUrl}/api/mls/push/wake" +
                 "?messageId=${java.net.URLEncoder.encode(queuedMessageId, "UTF-8")}" +
@@ -7520,7 +7543,7 @@ class CanariFirebaseMessagingService : FirebaseMessagingService() {
                 return WakeAnswer.classify(null, null, null)
             }
             if (code != 200) return WakeAnswer.classify(code, null, null)
-            if (owed != null) WakeReportStore.settle(this, owedCounts)
+            answered.set(true)
             phase.set("reading-body")
             val json = try {
                 JSONObject(conn.inputStream.bufferedReader().use { it.readText() })

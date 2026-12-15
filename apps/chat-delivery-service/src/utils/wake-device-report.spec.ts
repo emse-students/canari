@@ -19,6 +19,14 @@ describe('the wake device report', () => {
     expect([...WAKE_DEVICE_OUTCOMES].sort()).toEqual([...contract.tokens].sort());
   });
 
+  it('accepts the cap of 1000 per token and drops anything above it', () => {
+    expect(parseWakeDeviceReport('received=1000')).toEqual({
+      counts: [{ outcome: 'received', n: 1000 }],
+      dropped: 0,
+    });
+    expect(parseWakeDeviceReport('received=1001')).toEqual({ counts: [], dropped: 1 });
+  });
+
   it('parses counts and drops what is not a count', () => {
     expect(parseWakeDeviceReport('held=1,received=3')).toEqual({
       counts: [

@@ -456,6 +456,24 @@ describe('PushController - the wake-up push', () => {
       expect(rows.some((r) => r.includes('bogus'))).toBe(false);
     });
 
+    it('counts nothing for a request refused with a 400, whatever it carries', async () => {
+      registered('android');
+      await expect(
+        controller.fetchWakeFrame(
+          'not-a-queued-id',
+          'user-1',
+          'phone-1',
+          'false',
+          undefined,
+          'received=5'
+        )
+      ).rejects.toBeInstanceOf(BadRequestException);
+      await expect(
+        controller.fetchWakeFrame(Q, 'user-1', 'phone-1', 'maybe', undefined, 'received=5')
+      ).rejects.toBeInstanceOf(BadRequestException);
+      expect((await counted()).some((r) => r.startsWith('wake_device:'))).toBe(false);
+    });
+
     it('counts nothing for a fetch that carries no report', async () => {
       registered('android');
       queuedRepo.findOne.mockResolvedValue(null);

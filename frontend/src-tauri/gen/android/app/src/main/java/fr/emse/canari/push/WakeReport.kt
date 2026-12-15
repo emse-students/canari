@@ -11,7 +11,8 @@ package fr.emse.canari.push
  * `push_delivery_daily` under the kind `wake_device`.
  *
  * DURABLE, NEVER A CLOCK: the counts live in a store until a fetch the server ANSWERED took them
- * ([settle] removes exactly what that request carried, so a wake counted meanwhile is kept). A
+ * ([claim] moves them into an in-flight slot, so a concurrent request carries none; [drop] on a 200,
+ * [restore] otherwise, and an orphan slot of a dead process is folded back at the next claim). A
  * response lost after the server counted resends the same counts: an over-count, said on the wiki.
  *
  * Pure and compiled by the JVM test project too, so nothing here may import Android.
@@ -40,7 +41,7 @@ object WakeReport {
     }
 
     /** The count of every token a store may hold: a counter is bounded, never grows without a report. */
-    private const val MAX_COUNT = 100_000
+    private const val MAX_COUNT = 1_000
 
     /** [counts] with one more [event]. */
     fun bump(counts: Map<String, Int>, event: Event): Map<String, Int> =
@@ -68,9 +69,64 @@ object WakeReport {
         return out
     }
 
-    /** What is left of [current] once a request that carried [sent] was answered. */
-    fun settle(current: Map<String, Int>, sent: Map<String, Int>): Map<String, Int> =
-        current.mapValues { (token, n) -> n - (sent[token] ?: 0) }.filterValues { it > 0 }
+    /**
+     * THE COUNTS AT REST: what is [owed] to the next request, and the in-flight [slots], one per
+     * request that carries counts and has not been answered yet (request id -> counts).
+     */
+    data class Ledger(
+        val owed: Map<String, Int> = emptyMap(),
+        val slots: Map<String, Map<String, Int>> = emptyMap(),
+    )
+
+    /** What a [claim] took for one request: the new ledger and the counts that request carries. */
+    data class Claim(val ledger: Ledger, val counts: Map<String, Int>)
+
+    /** The token-wise sum of [a] and [b], each token bounded by [MAX_COUNT]. */
+    fun merge(a: Map<String, Int>, b: Map<String, Int>): Map<String, Int> {
+        val out = LinkedHashMap<String, Int>(a)
+        for ((token, n) in b) out[token] = minOf((out[token] ?: 0) + n, MAX_COUNT)
+        return out
+    }
+
+    /**
+     * CLAIMS everything owed for request [requestId]: the counts move into its slot, so a concurrent
+     * claim sees nothing and no count rides two requests. A slot whose request is not in [live] is an
+     * ORPHAN (its process died in flight): it is folded back first, never lost, never sent twice.
+     * Nothing owed means no slot and empty counts.
+     */
+    fun claim(ledger: Ledger, requestId: String, live: Set<String>): Claim {
+        val kept = ledger.slots.filterKeys { it in live }
+        val total = ledger.slots.filterKeys { it !in live }.values.fold(ledger.owed) { acc, orphan -> merge(acc, orphan) }
+        val counts = total.filterValues { it > 0 }
+        if (counts.isEmpty()) return Claim(Ledger(emptyMap(), kept), emptyMap())
+        return Claim(Ledger(emptyMap(), kept + (requestId to counts)), counts)
+    }
+
+    /** The server answered [requestId]'s request: its slot is gone, its counts reported. */
+    fun drop(ledger: Ledger, requestId: String): Ledger = ledger.copy(slots = ledger.slots - requestId)
+
+    /** [requestId]'s request got no answer: its counts are owed again. */
+    fun restore(ledger: Ledger, requestId: String): Ledger {
+        val slot = ledger.slots[requestId] ?: return ledger
+        return Ledger(merge(ledger.owed, slot), ledger.slots - requestId)
+    }
+
+    /** The slots as stored: `id@token=n,...;id@...`. Request ids hold neither `@` nor `;`. */
+    fun encodeSlots(slots: Map<String, Map<String, Int>>): String? =
+        slots.entries.mapNotNull { (id, counts) -> encode(counts)?.let { "$id@$it" } }
+            .joinToString(";").takeIf { it.isNotEmpty() }
+
+    /** The slots of a stored [encodeSlots] value; an unreadable entry is dropped. */
+    fun decodeSlots(value: String?): Map<String, Map<String, Int>> {
+        if (value.isNullOrEmpty()) return emptyMap()
+        val out = LinkedHashMap<String, Map<String, Int>>()
+        for (entry in value.split(';')) {
+            val parts = entry.split('@', limit = 2).takeIf { it.size == 2 } ?: continue
+            val counts = decode(parts[1])
+            if (parts[0].isNotEmpty() && counts.isNotEmpty()) out[parts[0]] = counts
+        }
+        return out
+    }
 
     /**
      * Whether a held wake's replay ended with an ANSWER of the server about its row (a frame it then
