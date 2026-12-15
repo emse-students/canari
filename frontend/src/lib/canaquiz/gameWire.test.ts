@@ -9,7 +9,7 @@ vi.mock('$lib/utils/Log', () => ({
 }));
 
 import { apiFetch } from '$lib/utils/apiFetch';
-import { createGame, joinGame, memberClient } from './gameApi';
+import { createGame, guestClient, joinGame, joinGameAsGuest, memberClient } from './gameApi';
 import { parseGameState } from './gameWire';
 
 const WIRE = JSON.parse(
@@ -59,17 +59,63 @@ describe('the live-game wire contract (libs/contracts/canaquiz-game-wire.json)',
     expect(await joinGame('123456')).toEqual(WIRE.joined);
   });
 
-  it.each(['stateHostLobby', 'statePlayerLobby'])(
-    '%s parses into a state the screens read',
-    (name) => {
-      const raw = WIRE[name] as Record<string, unknown>;
-      const s = parseGameState(raw);
-      expect(s.serverNow).toBe(Date.parse(raw.serverNow as string));
-      expect(s.gameId).toBe(raw.gameId);
-      expect(s.status).toBe(raw.status);
-      expect(Object.keys(s).sort()).toEqual(Object.keys(raw).sort());
+  it('the guest join answers what the client reads, token included', async () => {
+    vi.stubGlobal(
+      'fetch',
+      vi.fn(async () => new Response(JSON.stringify(WIRE.guestJoined)))
+    );
+    try {
+      expect(await joinGameAsGuest('123456', 'Zed')).toEqual(WIRE.guestJoined);
+    } finally {
+      vi.unstubAllGlobals();
     }
-  );
+  });
+
+  it('the answer ack is accepted by the member client and the guest client', async () => {
+    vi.mocked(apiFetch).mockResolvedValue(new Response(JSON.stringify(WIRE.answered)));
+    await expect(memberClient.answer('g', 0, { choices: [0] })).resolves.toBeUndefined();
+    vi.stubGlobal(
+      'fetch',
+      vi.fn(async () => new Response(JSON.stringify(WIRE.answered)))
+    );
+    try {
+      await expect(guestClient('tok').answer('g', 0, { choices: [0] })).resolves.toBeUndefined();
+    } finally {
+      vi.unstubAllGlobals();
+    }
+  });
+
+  it.each([
+    'stateHostLobby',
+    'statePlayerLobby',
+    'stateHostQuestion',
+    'statePlayerReveal',
+    'statePlayerRanking',
+  ])('%s parses into a state the screens read', (name) => {
+    const raw = WIRE[name] as Record<string, unknown>;
+    const s = parseGameState(raw);
+    expect(s.serverNow).toBe(Date.parse(raw.serverNow as string));
+    expect(s.gameId).toBe(raw.gameId);
+    expect(s.status).toBe(raw.status);
+    // The one deliberate difference: a null count is absent (see parseGameState).
+    const expected = Object.keys(raw).filter(
+      (k) => k !== 'playerCount' || raw.playerCount !== null
+    );
+    expect(Object.keys(s).sort()).toEqual(expected.sort());
+  });
+
+  it('the phase blocks reach the screens untouched', () => {
+    const q = parseGameState(WIRE.stateHostQuestion);
+    expect(q.question?.choices).toEqual(['a', 'b']);
+    expect(q.answeredCount).toBe(1);
+    expect(q.closesAt! - q.openedAt!).toBe(20000);
+    const r = parseGameState(WIRE.statePlayerReveal);
+    expect(r.reveal?.correct).toEqual([0]);
+    expect(r.me?.result?.gained).toBe(900);
+    const k = parseGameState(WIRE.statePlayerRanking);
+    expect(k.ranking?.top[0].rank).toBe(1);
+    expect(k.ranking?.me?.leadOver?.points).toBe(900);
+  });
 
   it('the state route is read through the member client', async () => {
     vi.mocked(apiFetch).mockResolvedValue(new Response(JSON.stringify(WIRE.stateHostLobby)));

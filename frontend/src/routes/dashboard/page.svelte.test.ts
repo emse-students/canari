@@ -22,6 +22,8 @@ const state = vi.hoisted(() => ({
   adminHangs: false,
   /** The CanaQuiz switch: `true` answers 200, `false` the 404 production gives. */
   canaquiz: false,
+  /** The switch probe itself fails (a 500 or a dead link): not an answer about the switch. */
+  canaquizFails: false,
 }));
 const signOutByChoice = vi.hoisted(() => vi.fn());
 
@@ -55,7 +57,12 @@ vi.mock('$lib/utils/userAvatarCache', () => ({
   resolveUserAvatarDisplay: () => new Promise(() => {}),
   releaseUserAvatarDisplay: () => {},
 }));
-vi.mock('$lib/canaquiz/api', () => ({ isCanaquizAvailable: async () => state.canaquiz }));
+vi.mock('$lib/canaquiz/api', () => ({
+  isCanaquizAvailable: async () => {
+    if (state.canaquizFails) throw new Error('500');
+    return state.canaquiz;
+  },
+}));
 vi.mock('$lib/admin/access', async (importOriginal) => ({
   ...(await importOriginal<typeof import('$lib/admin/access')>()),
   ensureMayOpenAdmin: () =>
@@ -88,6 +95,7 @@ beforeEach(() => {
     reviewerFails: false,
     adminHangs: false,
     canaquiz: false,
+    canaquizFails: false,
   });
   signOutByChoice.mockReset().mockResolvedValue(undefined);
   vi.spyOn(console, 'debug').mockImplementation(() => {});
@@ -120,13 +128,23 @@ const groupHeadings = () =>
   [...document.querySelectorAll('section h2')].map((h) => h.id.replace('group-', ''));
 
 describe('dashboard hub', () => {
-  it('offers CanaQuiz only where the server switch is on (production: nothing)', async () => {
+  it('offers no CanaQuiz where the server switch is off (production: nothing)', async () => {
     await render();
     expect(keys()).not.toContain('canaquiz');
-    document.body.innerHTML = '';
+  });
+
+  it('offers CanaQuiz, pointing at its list, where the server switch is on', async () => {
     state.canaquiz = true;
     await render();
     expect(rows().find(([k]) => k === 'canaquiz')?.[1]).toBe('/canaquiz');
+  });
+
+  it('keeps the CanaQuiz row hidden when the switch probe fails, and the rest of the Menu drawn', async () => {
+    state.canaquiz = true;
+    state.canaquizFails = true;
+    await render();
+    expect(keys()).not.toContain('canaquiz');
+    expect(keys()).toContain('games');
   });
 
   it('shows a member identity, the two tile groups and Compte, and nothing of a manager or of staff', async () => {

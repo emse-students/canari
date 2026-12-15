@@ -1,6 +1,7 @@
 import { readFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { CanaquizClock, CanaquizEvents } from './canaquiz-events';
+import { CanaquizGuestController } from './canaquiz-guest.controller';
 import { CanaquizGameService } from './canaquiz-game.service';
 import { QuizGame } from './entities/quiz-game.entity';
 import { QuizPlayer } from './entities/quiz-player.entity';
@@ -37,6 +38,7 @@ const overTheWire = (value: unknown): unknown => JSON.parse(JSON.stringify(value
 
 const GAME_ID = '11111111-1111-4111-8111-111111111111';
 const PLAYER_ID = '22222222-2222-4222-8222-222222222222';
+const BOB_ID = '33333333-3333-4333-8333-333333333333';
 const NOW = Date.UTC(2026, 11, 15, 10, 0, 0);
 
 class SilentEvents extends CanaquizEvents {
@@ -49,43 +51,93 @@ class FixedClock extends CanaquizClock {
   }
 }
 
-function build() {
+interface Scene {
+  status?: string;
+  currentIndex?: number;
+  guestsAllowed?: boolean;
+  /** Alice scored and Bob did not: the ranking has someone to show and someone not to show. */
+  played?: boolean;
+}
+
+function build(scene: Scene = {}) {
+  const status = scene.status ?? 'lobby';
+  const question = {
+    kind: 'multiple_choice',
+    prompt: 'p',
+    points: 1000,
+    timeLimitSec: 20,
+    config: { multi: false, answers: [{ text: 'a', correct: true }, { text: 'b' }] },
+  };
+  const open = status !== 'lobby';
   const game = {
     id: GAME_ID,
     quizId: 'q',
     hostId: 'host',
     code: '123456',
     mode: 'projector_phones',
-    guestsAllowed: false,
+    guestsAllowed: scene.guestsAllowed === true,
     pseudonyms: false,
     joinsClosed: false,
-    status: 'lobby',
-    currentIndex: -1,
-    questions: [{}, {}, {}],
-    questionOpenedAt: null,
-    questionClosesAt: null,
+    status,
+    currentIndex: scene.currentIndex ?? -1,
+    questions: [question, question, question],
+    questionOpenedAt: open ? new Date(NOW - 2000) : null,
+    questionClosesAt: open ? new Date(NOW + 18000) : null,
   } as unknown as QuizGame;
+  const joinedAt = new Date(NOW);
   const alice = {
     id: PLAYER_ID,
     gameId: GAME_ID,
     userId: 'alice',
     pseudonym: 'Alice',
-    points: 0,
-    streak: 0,
-    joinedAt: new Date(NOW),
+    points: scene.played ? 900 : 0,
+    streak: scene.played ? 1 : 0,
+    joinedAt,
     removedAt: null,
   };
+  const bob = { ...alice, id: BOB_ID, userId: 'bob', pseudonym: 'Bob', points: 0, streak: 0 };
+  const players = scene.played ? [alice, bob] : [alice];
+  const answers = scene.played
+    ? [
+        {
+          playerId: PLAYER_ID,
+          answer: { choices: [0] },
+          correct: true,
+          points: 900,
+          elapsedMs: 2000,
+        },
+      ]
+    : [];
   const repos = new Map<unknown, unknown>([
     [QuizGame, { findOne: async () => game }],
     [
       QuizPlayer,
       {
-        find: async () => [alice],
+        find: async () => players,
         findOne: async ({ where }: { where: { userId?: unknown; id?: string } }) =>
-          where.userId === 'alice' || where.id === PLAYER_ID ? alice : null,
+          players.find((p) => p.userId === where.userId || p.id === where.id) ?? null,
+        count: async () => 0,
+        save: async (x: object) => ({ ...x, id: PLAYER_ID }),
       },
     ],
-    [QuizAnswer, { find: async () => [] }],
+    [
+      QuizAnswer,
+      {
+        find: async () => answers,
+        exists: async () => false,
+        // The insert of an answer: `raw` holds one row when it was stored, none for a duplicate.
+        createQueryBuilder: () => {
+          const insert = {
+            insert: () => insert,
+            values: () => insert,
+            orIgnore: () => insert,
+            returning: () => insert,
+            execute: async () => ({ raw: [{ id: 'a1' }] }),
+          };
+          return insert;
+        },
+      },
+    ],
   ]);
   const manager = { getRepository: (e: unknown) => repos.get(e) };
   const dataSource = {
@@ -112,24 +164,21 @@ function build() {
       defaultTimeLimitSec: 20,
     }),
   };
-  const questionRepo = {
-    find: async () => [
-      { kind: 'true_false', prompt: 'p', points: 1000, timeLimitSec: 20, config: {} },
-    ],
-  };
+  const questionRepo = { find: async () => [question] };
   const gameRepo = { findOne: async () => game };
   const directory = { charactersOf: async () => new Map(), displayNameOf: async () => 'Alice' };
+  const clock = new FixedClock();
   const service = new CanaquizGameService(
     quizRepo as never,
     questionRepo as never,
     gameRepo as never,
     dataSource as never,
     {} as never,
-    new FixedClock(),
+    clock,
     new SilentEvents(),
     directory as never
   );
-  return { service };
+  return { service, clock };
 }
 
 describe('CanaQuiz live-game wire shapes (libs/contracts/canaquiz-game-wire.json)', () => {
@@ -145,15 +194,42 @@ describe('CanaQuiz live-game wire shapes (libs/contracts/canaquiz-game-wire.json
     expect(shapeOf(body)).toEqual(shapeOf(WIRE.joined));
   });
 
-  it("the host's state is the contract's stateHostLobby", async () => {
-    const { service } = build();
-    const body = overTheWire(await service.stateFor(GAME_ID, 'host'));
-    expect(shapeOf(body)).toEqual(shapeOf(WIRE.stateHostLobby));
+  it('the guest join adds the token the controller mints', async () => {
+    const { service, clock } = build({ guestsAllowed: true });
+    const previous = process.env.JWT_SECRET;
+    process.env.JWT_SECRET = 'wire-spec-secret';
+    try {
+      const body = overTheWire(
+        await new CanaquizGuestController(service, clock).join(
+          { headers: { 'x-real-ip': '203.0.113.9' } } as never,
+          { code: '123456', pseudonym: 'Zed' } as never
+        )
+      );
+      expect(shapeOf(body)).toEqual(shapeOf(WIRE.guestJoined));
+    } finally {
+      if (previous === undefined) delete process.env.JWT_SECRET;
+      else process.env.JWT_SECRET = previous;
+    }
   });
 
-  it("a player's state is the contract's statePlayerLobby", async () => {
-    const { service } = build();
-    const body = overTheWire(await service.stateFor(GAME_ID, 'alice'));
-    expect(shapeOf(body)).toEqual(shapeOf(WIRE.statePlayerLobby));
+  it('the answer route acknowledges {accepted, duplicate}', async () => {
+    const { service } = build({ status: 'question', currentIndex: 0 });
+    const body = overTheWire(await service.answer(GAME_ID, 'alice', 0, { choices: [0] }));
+    expect(shapeOf(body)).toEqual(shapeOf(WIRE.answered));
   });
+
+  it.each([
+    ['stateHostLobby', {}, 'host'],
+    ['statePlayerLobby', {}, 'alice'],
+    ['stateHostQuestion', { status: 'question', currentIndex: 0, played: true }, 'host'],
+    ['statePlayerReveal', { status: 'reveal', currentIndex: 0, played: true }, 'alice'],
+    ['statePlayerRanking', { status: 'ranking', currentIndex: 0, played: true }, 'alice'],
+  ] as [string, Scene, string][])(
+    '%s is what the real service answers',
+    async (name, scene, who) => {
+      const { service } = build(scene);
+      const body = overTheWire(await service.stateFor(GAME_ID, who));
+      expect(shapeOf(body)).toEqual(shapeOf(WIRE[name]));
+    }
+  );
 });

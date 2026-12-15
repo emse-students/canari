@@ -35,9 +35,9 @@
       // ONE membership request, memoized: `ensureMayOpenAdmin` awaits the same promise for any
       // reader who is not a platform admin.
       ensureMyAssociations().then((list) => (memberships = list)),
-      // The SAME predicate `/admin` admits on, so no console is offered that would refuse its reader.
       // The server's CanaQuiz switch: a 404 (off, as on production) hides the entry.
       isCanaquizAvailable().then((v) => (canaquizAvailable = v)),
+      // The SAME predicate `/admin` admits on, so no console is offered that would refuse its reader.
       ensureMayOpenAdmin().then((v) => {
         mayOpenAdmin = v;
         // The Administration row's badge is asked afresh here, as the unread count above is.
