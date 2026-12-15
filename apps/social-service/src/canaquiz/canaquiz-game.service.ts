@@ -80,7 +80,7 @@ export interface GameState {
   question: PublicQuestion | null;
   reveal: RevealView | null;
   /** In `ranking` and `finished`: the head for the screen, and the caller's own standing. */
-  ranking: { top: RankedPlayer[]; me: PlayerStanding | null } | null;
+  ranking: { top: (RankedPlayer & { gain?: number })[]; me: PlayerStanding | null } | null;
   /** Lobby, or the host: never a player's, who could read "last" from rank == playerCount. */
   playerCount: number | null;
   /** Host only: how many answered the open question. */
