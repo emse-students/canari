@@ -210,6 +210,8 @@ let offScreen = false;
 let holdingForScreen = false;
 /** An event-driven flush is queued and has not started: another request would only add a write. */
 let eventFlushQueued = false;
+/** The "write cut short" line was said for the current leave: reset when the app is back on screen. */
+let cutShortSaid = false;
 /** Writes that failed on screen since the last one that landed (0 when the writer is healthy). */
 let failedWrites = 0;
 /** Lines captured since the last failed write: a retry is asked for every FLUSH_LINES of them. */
@@ -272,6 +274,10 @@ function push(line: string, seq: number, askFlush = true): void {
  * speed, never the line rate.
  */
 function requestEventFlush(): void {
+  // While a failure streak is open a retry comes from the FLUSH_LINES cadence only ({@link push}):
+  // the logger's own "no longer written" error, and every unrelated ERROR line, would otherwise
+  // force one more write against a store that refuses them (quota), at the rate of the errors.
+  if (persistence === 'failed') return;
   if (writerEnded() || holdingForScreen || eventFlushQueued || pending.length === 0) return;
   eventFlushQueued = true;
   void flushAppLog();
@@ -430,9 +436,13 @@ export function flushAppLog(): Promise<void> {
         const stillOff = offScreen;
         holdingForScreen = stillOff;
         requeue(lines, seqs, arrived, arrivedSeqs);
-        console.info(
-          `[APPLOG] a write was cut short as the app left the screen (${reason}) - ${lines.length} lines kept, ${stillOff ? 'for the return' : 'written again now'}`
-        );
+        // Once per leave: pagehide and the screen change both leave, and each write is cut short.
+        if (!cutShortSaid) {
+          cutShortSaid = true;
+          console.info(
+            `[APPLOG] a write was cut short as the app left the screen (${reason}) - ${lines.length} lines kept, ${stillOff ? 'for the return' : 'written again now'}`
+          );
+        }
         if (!stillOff) void flushAppLog();
         return;
       }
@@ -801,11 +811,17 @@ function leaveScreen(keepMarker: boolean): void {
   // timer): iOS suspends the WebView seconds after the screen is left, and a write started without
   // the hold was cut off before it committed (iPhone 12, 2026-12-15: 12 minutes of lines lost).
   const written = holdWhileLeaving('applog', () => flushAppLog());
-  if (!keepMarker) return;
   // Cleared by THIS edge's write only: a return and a second leave meanwhile own the marker now.
-  void written.then(() => {
-    if (edge === screenEdges) writeOnScreenMarker(null);
-  });
+  // A hold that throws (it should not: it catches its own work) leaves the marker as `leaving`, which
+  // is the truth - the write is not known to have settled - and is said, never an unhandled rejection.
+  void written.then(
+    () => {
+      if (keepMarker && edge === screenEdges) writeOnScreenMarker(null);
+    },
+    (error: unknown) => {
+      console.error(`[APPLOG] the leave-screen write threw: ${String(error)}`);
+    }
+  );
 }
 
 /**
@@ -830,6 +846,7 @@ export function installAppLogFlushTriggers(): void {
       return;
     }
     offScreen = false;
+    cutShortSaid = false;
     screenEdges++;
     if (keepMarker) writeOnScreenMarker('on-screen');
     // Back on screen: what a cut-short write kept is written now.
