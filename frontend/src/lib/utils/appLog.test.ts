@@ -421,7 +421,7 @@ describe('when nothing can be written', () => {
       warn: console.warn,
       debug: console.debug,
     };
-    vi.spyOn(console, 'error').mockImplementation(() => {});
+    const errorOut = vi.spyOn(console, 'error').mockImplementation(() => {});
     vi.spyOn(console, 'info').mockImplementation(() => {});
     vi.spyOn(console, 'log').mockImplementation(() => {});
     const { installConsoleIdTruncation } = await import('./logTruncate');
@@ -431,20 +431,31 @@ describe('when nothing can be written', () => {
         throw new DOMException('quota', 'QuotaExceededError');
       });
       console.error('[A] the first error asks for a write');
-      await nextTask();
-      // One refused attempt. The logger's own "no longer written" line (an ERROR, captured through
-      // the real wrapper) must not have asked for a second one.
+      // The write has settled once the logger's own accusing line (its last step) is out - an event,
+      // never a tick count.
+      await vi.waitFor(() =>
+        expect(errorOut).toHaveBeenCalledWith(
+          expect.anything(),
+          expect.stringContaining('no longer written to disk')
+        )
+      );
       expect(refuse).toHaveBeenCalledTimes(1);
+
+      // Any write that line (or the ERRORs below) asked for is queued AHEAD of the explicit flush,
+      // so the count after it tells: the failed write + this one = 2, and one more per forced write.
+      await appLog.flushAppLog();
+      expect(refuse).toHaveBeenCalledTimes(2);
       refuse.mockClear();
 
       for (let i = 0; i < 5; i++) console.error(`[B] unrelated error ${i}`);
-      await nextTask();
-      expect(refuse).not.toHaveBeenCalled();
-
-      // The cadence still retries: FLUSH_LINES lines since the failure, one more attempt.
-      for (let i = 0; i < appLog.FLUSH_LINES; i++) console.info(`[C] line ${i}`);
-      await nextTask();
+      await appLog.flushAppLog();
       expect(refuse).toHaveBeenCalledTimes(1);
+      refuse.mockClear();
+
+      // The cadence still retries: FLUSH_LINES lines since the failure ask for one attempt.
+      for (let i = 0; i < appLog.FLUSH_LINES; i++) console.info(`[C] line ${i}`);
+      await appLog.flushAppLog();
+      expect(refuse).toHaveBeenCalledTimes(2);
     } finally {
       Object.assign(console, originals);
     }
