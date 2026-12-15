@@ -15,6 +15,9 @@ import { isIosTauriRuntime } from '$lib/utils/appVersion';
  * the only other end is iOS's own expiration, which the shell logs as an ERROR - the read is then
  * still owed (durable, and mirrored for the native drain) and leaves with the next one.
  *
+ * Holds are independent (the shell keys them by id), so the in-app log's leave-screen write
+ * (`appLog.ts`, reason `applog`, 2026-12-15) runs under its own beside the read marks'.
+ *
  * Every other runtime runs `work` as it is: a web tab, a desktop window and an Android app are not
  * suspended seconds after leaving the screen.
  *

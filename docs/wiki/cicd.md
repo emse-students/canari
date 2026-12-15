@@ -3592,6 +3592,8 @@ rate says the design is right; only its reader was wrong._
 
 ### Container images are scanned (2026-10-23)
 
+**The workflows' own images are asserted too (2026-12-15).** Dependabot does not read `.github/workflows/`, so the `image:` of a CI service container and the image of a `docker run` step are pinned by hand and could drift from production. `image-digest-pins.test.mjs` fails on one without a digest, and on one whose repository, tag and digest differ from what `docker-compose.{dev,prod}.yml` pin for the same name and tag; an image only CI starts (coturn) needs just its digest. Moving a pin means moving the compose file and `ci.yml` together.
+
 `bun audit` and `cargo audit` read lockfiles; what an estate RUNS is images, and until 2026-10-23
 nothing read them. `Dependency audit / Container image scan` (`code-analysis.yml`, job
 `image-scan`) runs `.github/scripts/image-scan.sh`: Trivy, pinned by version and SHA-256 in the job's

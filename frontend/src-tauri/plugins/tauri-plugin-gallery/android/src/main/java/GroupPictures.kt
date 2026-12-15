@@ -1,0 +1,88 @@
+package app.tauri.gallery
+
+import android.content.Context
+import android.util.Log
+import org.json.JSONObject
+
+/**
+ * THE PICTURE OF EACH GROUP, as this device's page states it, for the notification path
+ * (2026-12-15). A group message notification's header circle must show the GROUP, and a push
+ * posted with the app closed has no way to ask the WebView which public media object is the
+ * group's image: the page restates it here for EVERY group row it holds (`groupPicturesNative.ts`,
+ * the picture twin of the group-names mirror), independent of the share suggestions (a top-5 list
+ * the member may switch off).
+ *
+ * WHAT IS KEPT: group id -> public media id, the whole set replaced at each statement, so a group
+ * left or whose picture was removed leaves it. An id of a PUBLIC media object, never a location nor
+ * bytes; the picture itself is the app's file cache. Erased at sign-out with the conversation
+ * shortcuts ([ConversationShortcuts.clear]): nothing of an account stays for the next one.
+ */
+object GroupPictures {
+    private const val TAG = "GroupPictures"
+    private const val PREFS = "canari_group_pictures"
+    private const val KEY = "map"
+
+    /** Replaces the whole set with [pictures]. Returns whether it was written (said when not). */
+    @Synchronized
+    fun replace(context: Context, pictures: Map<String, String>): Boolean {
+        val json = JSONObject()
+        for ((group, media) in pictures) if (group.isNotEmpty() && media.isNotEmpty()) json.put(group, media)
+        val ok = context.getSharedPreferences(PREFS, Context.MODE_PRIVATE).edit().putString(KEY, json.toString()).commit()
+        if (!ok) Log.e(TAG, "replace: the group pictures (${json.length()}) were not written")
+        else Log.d(TAG, "replace: ${json.length()} group picture(s) held")
+        return ok
+    }
+
+    /**
+     * The public media id stated for [groupId], or null when none is. THROWS when the store is
+     * unreadable, so the caller says it (`ConversationShortcutIcon.groupPicture`).
+     */
+    fun mediaIdOf(context: Context, groupId: String): String? {
+        val raw = context.getSharedPreferences(PREFS, Context.MODE_PRIVATE).getString(KEY, null) ?: return null
+        return JSONObject(raw).optString(groupId, "").takeIf { it.isNotEmpty() }
+    }
+
+    /** Runs the picture fetches a statement must not wait for - one at a time, in order. */
+    private val fetchThread = java.util.concurrent.Executors.newSingleThreadExecutor()
+
+    /** Media ids queued or being fetched, so a restated set never queues the same picture twice. */
+    private val inFlight = java.util.Collections.synchronizedSet(HashSet<String>())
+
+    /**
+     * Fetches into the file cache each stated picture the cache does not hold, so the NEXT push for
+     * that group finds it (the push path itself never waits on the network). Runs on [fetchThread],
+     * never on the statement's own answer; a failed fetch is the app's to log and the group keeps
+     * its initials until the next statement.
+     */
+    fun prefetch(context: Context, pictures: Map<String, String>) {
+        val icons = ShortcutIcons.requireSource("groupPictures") ?: return
+        val missing = pictures.values.toSet().filter {
+            icons.cached(context, ShortcutIcons.Avatar(ShortcutIcons.AVATAR_MEDIA, it)) is ShortcutIcons.Cached.Miss
+        }.filter { inFlight.add(it) }
+        if (missing.isEmpty()) {
+            Log.d(TAG, "prefetch: nothing new to fetch (cached or already queued)")
+            return
+        }
+        Log.d(TAG, "prefetch: ${missing.size} group picture(s) to fetch")
+        fetchThread.execute {
+            var done = 0
+            for (media in missing) {
+                try {
+                    if (icons.fetch(context, ShortcutIcons.Avatar(ShortcutIcons.AVATAR_MEDIA, media)) != null) done++
+                } catch (e: Exception) {
+                    Log.w(TAG, "prefetch: a group picture was not fetched: ${e.javaClass.simpleName}")
+                } finally {
+                    inFlight.remove(media)
+                }
+            }
+            Log.i(TAG, "prefetch: $done of ${missing.size} group picture(s) cached")
+        }
+    }
+
+    /** Forgets every group picture - at sign-out. */
+    @Synchronized
+    fun clear(context: Context) {
+        val ok = context.getSharedPreferences(PREFS, Context.MODE_PRIVATE).edit().clear().commit()
+        if (!ok) Log.e(TAG, "clear: the group pictures were not erased")
+    }
+}

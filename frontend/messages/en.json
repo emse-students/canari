@@ -2876,6 +2876,7 @@
   "asso_partnership_icon_label": "Icon",
   "asso_partnership_icon_after_create_hint": "The icon and the codes are set once the partnership exists - this form stays open for that.",
   "asso_partnership_created_continue": "Partnership created. Now add its icon and, if it has any, its codes.",
+  "asso_partnership_codes_partial": "Saving stopped part-way. Codes added before the error: {count}. Save the list again: codes already stored are skipped.",
   "asso_deleg_club_title": "Delegate my payments",
   "asso_deleg_club_desc": "Route this association's online payments (forms, shop, paid posts) to a parent association's payout account. Useful when this association has no account of its own.",
   "asso_deleg_select_label": "Parent association",

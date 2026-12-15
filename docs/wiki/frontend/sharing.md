@@ -209,6 +209,27 @@ preselection, never a destination by itself.
   (`CanariFirebaseMessagingService.publishConversationShortcut`) share the dynamic set. NOT
   long-lived: the sheet needs no cached copy, so removing the dynamic shortcut removes it
   everywhere. Capped at `getMaxShortcutCountPerActivity`.
+- **A group's shortcut carries the GROUP's picture, never the sender's (2026-12-15).** On API 30+ the
+  `chat_<group>` shortcut's icon is the notification's header circle. It was published with the
+  sender's face on every post (the last speaker won) and with that sender as its Person. Now
+  `ConversationShortcutIcon.plan` (pure, JVM-tested; the FCM service hands the shortcut nothing but
+  its output) gives a DM the peer's face and Person, and a group its own picture, else the initials
+  of its title, and NO Person. The group's picture is known natively through its own statement,
+  `publish_group_pictures` (`groupPicturesNative.ts`, `GroupPictures.kt`, prefs `canari_group_pictures`):
+  group id to public media id for EVERY group row the page holds, the whole set restated on change,
+  with the lifetime of the sealed group names (`groupNameMirror.ts`) and erased at sign-out by
+  `clear_conversation_shortcuts` (`ConversationShortcuts.clear`). It is NOT part of the share
+  suggestions, so it does not depend on the five most recent conversations nor on the member leaving
+  suggestions on. The push reads the file cache only (`ConversationShortcutIcon.groupPicture`; an
+  unreadable store or cache is logged and draws the placeholder): no network on the post path. The
+  statement also fetches, off its own answer (`GroupPictures.prefetch`, one thread), every stated
+  picture the cache lacks, so the NEXT push finds it; a miss draws the placeholder now. The message line
+  keeps the sender's face (the MessagingStyle Person). iOS is not affected the same way: the NSE
+  intent sets no group image, the sender's `INPerson` image is Apple's own banner avatar for a
+  message, so the page never states group pictures on iOS (Android gate in `publishGroupPictures`;
+  the Swift handler stays only as the registered command's answer and is unreachable). A sign-out
+  erase bumps a generation: a statement queued before it is dropped (logged), and an in-flight one
+  does not mark its set as stated. The prefetch queues a media id once while it is pending.
 - **A salon never publishes a conversation shortcut** (2026-11-01), though its notification takes
   the group shape since then: the cap above is shared, a busy salon posting one per message would
   evict the DMs' shortcuts and these suggestions, and the sheet offers conversations, not salons.

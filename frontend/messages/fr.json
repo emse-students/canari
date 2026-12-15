@@ -2904,6 +2904,7 @@
   "asso_partnership_icon_label": "Icône",
   "asso_partnership_icon_after_create_hint": "L'icône et les codes se choisissent une fois le partenariat créé - le formulaire reste ouvert pour cela.",
   "asso_partnership_created_continue": "Partenariat créé. Ajoutez maintenant son icône et, s'il y a lieu, ses codes.",
+  "asso_partnership_codes_partial": "L'enregistrement s'est arrêté en route. Codes ajoutés avant l'erreur : {count}. Enregistrez de nouveau la liste : les codes déjà présents sont ignorés.",
   "asso_deleg_club_title": "Déléguer mes paiements",
   "asso_deleg_club_desc": "Routez les paiements en ligne de cette association (formulaires, boutique, publications payantes) vers le compte d'encaissement d'une association parente. Utile si cette association n'a pas son propre compte.",
   "asso_deleg_select_label": "Association parente",

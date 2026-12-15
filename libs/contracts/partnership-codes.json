@@ -1,0 +1,4 @@
+{
+  "description": "The most codes one POST of a partnership's bulk add may carry. social-service refuses more with a 400 (apps/social-service/src/associations/dto/partnership.dto.ts, PARTNERSHIP_CODES_MAX) and the client sends a longer paste in chunks of at most this size (frontend/src/lib/associations/partnershipCodes.ts). Each side's spec asserts its constant equals this file.",
+  "maxCodesPerRequest": 500
+}

@@ -194,6 +194,7 @@
     noteSalonCommunities,
   } from '$lib/utils/users/conversationNicknames.svelte';
   import { resolveCallPeers } from '$lib/utils/chat/callPeers';
+  import { heldGroupPictures, publishGroupPictures } from '$lib/sharing/groupPicturesNative';
   import {
     heldGroupNames,
     heldGroupStandings,
@@ -758,6 +759,21 @@
       }
       void mirrorGroupNames(account, names, standings, unnamed);
     });
+  });
+  // A GROUP NOTIFICATION'S HEADER CIRCLE IS THE GROUP'S PICTURE, never the sender's: the push path
+  // cannot ask this WebView for it, so the picture id of EVERY group row is stated natively beside
+  // the names (`groupPicturesNative.ts`), independent of the share suggestions. A TEXT key, so a
+  // message that changes no picture never re-runs the effect.
+  const groupPicturesKey = $derived(
+    globalSession.isLoggedIn && globalSession.userId
+      ? JSON.stringify(heldGroupPictures(globalConvs.conversations))
+      : ''
+  );
+  $effect(() => {
+    const key = groupPicturesKey;
+    if (!key) return;
+    const pictures = JSON.parse(key) as Record<string, string>;
+    untrack(() => void publishGroupPictures(pictures));
   });
   let pinLoading = $state(false);
   /** The PIN typed on the gate, bound to `PinModal` so a refusal can empty it (`refusePinAttempt`). */
