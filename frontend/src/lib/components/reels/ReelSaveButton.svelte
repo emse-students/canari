@@ -9,6 +9,7 @@
    * names a remedy the screen does not offer leaves the member to find it alone.
    */
   import { Download, LoaderCircle, Settings } from '@lucide/svelte';
+  import Button from '$lib/components/ui/Button.svelte';
   import {
     canSaveVideo,
     saveReel,
@@ -22,18 +23,29 @@
 
   /**
    * `rail`: drawn as the reel rail's plain icon (no disc), the settings remedy as an icon too.
+   * `row`: a row of the reel's "..." menu (`ReelMoreMenu`): icon and label on one line, `role="menuitem"`.
+   * `onDone`: told when a press ended with nothing left to offer (anything but a refused gallery
+   * access, whose remedy button must stay on screen), so the menu holding the row can close.
    * `save`: what the press does INSTEAD of `saveReel` - a live replay has no file to read, its save
    * is built segment by segment (`replaySaveFlow`); the button, its states and its remedy are the same.
    */
   let {
     reel,
     rail = false,
+    row = false,
+    onDone,
     save: saveOverride,
   }: {
     reel: SaveableReel;
     rail?: boolean;
+    row?: boolean;
+    onDone?: () => void;
     save?: () => Promise<ReelSaveOutcome | null>;
   } = $props();
+
+  /** One row of the menu: the same box as the post menu's rows (`PostActionsMenu`). */
+  const ROW_CLASS =
+    'flex w-full items-center gap-2.5 rounded-lg px-3 py-2.5 text-left text-sm font-medium text-text-main transition-colors outline-none hover:bg-accent/10 hover:text-accent-text focus-visible:ring-accent-icon focus-visible:ring-2 [&>svg]:shrink-0';
 
   let saving = $state(false);
   let denied = $state(false);
@@ -57,6 +69,7 @@
     } finally {
       saving = false;
     }
+    if (!denied) onDone?.();
   }
 
   async function settings() {
@@ -64,6 +77,7 @@
       await openAppSettings();
       // Back from the settings, the next press asks again.
       denied = false;
+      onDone?.();
     } catch (err) {
       console.error('[reel-save] the settings page did not open', err);
       showToast(m.reels_save_error(), 'error');
@@ -74,6 +88,33 @@
 <!-- Photos on iOS reads no WebM: no save is offered for such a video (`canSaveVideo`). -->
 {#if !canSaveVideo(reel)}
   <!-- nothing -->
+{:else if row && denied}
+  <Button
+    variant="bare"
+    role="menuitem"
+    class={ROW_CLASS}
+    onclick={settings}
+    data-reel-open-settings
+  >
+    <Settings size={16} strokeWidth={2.5} />
+    {m.reels_open_settings()}
+  </Button>
+{:else if row}
+  <Button
+    variant="bare"
+    role="menuitem"
+    class="{ROW_CLASS} disabled:opacity-60"
+    disabled={saving}
+    onclick={save}
+    data-reel-save
+  >
+    {#if saving}
+      <LoaderCircle size={16} strokeWidth={2.5} class="animate-spin" />
+    {:else}
+      <Download size={16} strokeWidth={2.5} />
+    {/if}
+    {m.reels_save()}
+  </Button>
 {:else if denied}
   <button
     type="button"

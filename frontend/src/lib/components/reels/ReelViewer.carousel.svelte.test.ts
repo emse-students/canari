@@ -78,6 +78,20 @@ const nextReel = post('next', 'reel', [ref('video', 'm-next')]);
 
 const mounted: Record<string, unknown>[] = [];
 
+/** Opens the "..." menu of the carousel's slide, if it is shut. */
+async function openMenu() {
+  if (document.querySelector('[data-reel-slide="car"] [data-reel-more-menu]')) return;
+  document
+    .querySelector<HTMLButtonElement>('[data-reel-slide="car"] [data-reel-more-button]')!
+    .click();
+  await settle();
+}
+
+/** Whether the information panel is on show (the slide's own marker). */
+function infoOpen(): boolean {
+  return !!document.querySelector('[data-reel-info-state="open"]');
+}
+
 async function settle() {
   for (let i = 0; i < 6; i++) {
     await Promise.resolve();
@@ -377,36 +391,45 @@ describe('a carousel page in the reel viewer', () => {
   it("the rail's save and information are every media's: a picture has them as a video does", async () => {
     const { key } = await render();
     const tool = (name: string) => document.querySelector(`[data-reel-slide="car"] [${name}]`);
+    expect(tool('data-reel-save'), 'the save is a row of the menu, closed by default').toBeNull();
+    await openMenu();
     expect(tool('data-reel-save'), 'a picture offers its save').not.toBeNull();
     expect(tool('data-reel-info'), 'and its information').not.toBeNull();
     await key('ArrowRight');
+    await openMenu();
     expect(tool('data-reel-save'), 'a video keeps its save').not.toBeNull();
     expect(tool('data-reel-info')).not.toBeNull();
   });
 
   it('the information button opens the lightbox panel for the media on show, and its close ends it', async () => {
     await render();
+    await openMenu();
     const info = document.querySelector<HTMLButtonElement>('[data-reel-info]')!;
-    expect(info.getAttribute('aria-expanded')).toBe('false');
+    expect(info.getAttribute('role')).toBe('menuitem');
+    expect(infoOpen()).toBe(false);
     info.click();
     await settle();
-    expect(info.getAttribute('aria-expanded')).toBe('true');
+    expect(infoOpen()).toBe(true);
+    expect(
+      document.querySelector('[data-reel-more-menu]'),
+      'the menu closed on the row'
+    ).toBeNull();
     const panel = document.querySelector('[data-media-info-panel]');
     expect(panel).not.toBeNull();
     expect(panel!.textContent).toContain('p1.jpg');
     panel!.querySelector<HTMLButtonElement>('button')!.click();
     await settle();
-    // The panel leaves with a transition, so the button's state is what says it is closed.
-    expect(document.querySelector('[data-reel-info]')!.getAttribute('aria-expanded')).toBe('false');
+    // The panel leaves with a transition, so the slide's state is what says it is closed.
+    expect(infoOpen()).toBe(false);
   });
 
   describe('with the information panel open', () => {
     const openPanel = async () => {
+      await openMenu();
       document.querySelector<HTMLButtonElement>('[data-reel-info]')!.click();
       await settle();
     };
-    const isOpen = () =>
-      document.querySelector('[data-reel-info]')!.getAttribute('aria-expanded') === 'true';
+    const isOpen = () => infoOpen();
 
     it('Escape closes ONLY the panel, then the next Escape closes the viewer', async () => {
       const { onClose, key } = await render();
@@ -424,8 +447,8 @@ describe('a carousel page in the reel viewer', () => {
       const before = vi.mocked(pushHistoryOverlay).mock.calls.length;
       await openPanel();
       const pushed = vi.mocked(pushHistoryOverlay).mock.calls.slice(before);
-      expect(pushed).toHaveLength(1);
-      (pushed[0][0] as () => void)();
+      // The menu held an entry that its row closed; the panel's is the newest.
+      (pushed.at(-1)![0] as () => void)();
       await settle();
       expect(isOpen()).toBe(false);
       expect(onClose).not.toHaveBeenCalled();
@@ -456,6 +479,7 @@ describe('a carousel page in the reel viewer', () => {
   it("the rail's save on a picture saves THAT picture of the post", async () => {
     saveReel.mockClear();
     const { key } = await render();
+    await openMenu();
     document.querySelector<HTMLButtonElement>('[data-reel-slide="car"] [data-reel-save]')!.click();
     await settle();
     expect(saveReel).toHaveBeenCalledTimes(1);
@@ -465,6 +489,7 @@ describe('a carousel page in the reel viewer', () => {
     await key('ArrowRight');
     await key('ArrowRight');
     saveReel.mockClear();
+    await openMenu();
     document.querySelector<HTMLButtonElement>('[data-reel-slide="car"] [data-reel-save]')!.click();
     await settle();
     expect((saveReel.mock.calls[0][0] as { mediaIndex: number }).mediaIndex).toBe(2);

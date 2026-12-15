@@ -1,7 +1,8 @@
 <script lang="ts">
   /**
    * THE CANAREELS RAIL, AS INSTAGRAM'S REELS DRAW IT (user, 2026-10-19): a column of three actions
-   * on the right of the page, each an icon over its number - the heart, the comments, the send.
+   * on the right of the page, each an icon over its number - the heart, the comments, the send - and
+   * the "..." under them (owner, 2026-12-14), which holds every other tool (`more`).
    * Observed on the Mi 9T the same day (docs/wiki/frontend/modules/reels.md, "Instagram
    * reference"): the column's centre ~30 dp from the right edge, one action every ~65 dp, the
    * number under its icon, the whole column anchored to the bottom just above the caption's line.
@@ -14,8 +15,6 @@
   import { tick, type Snippet } from 'svelte';
   import { bindHistoryOverlay } from '$lib/utils/bindHistoryOverlay.svelte';
   import { Heart, MessageCircle, Send } from '@lucide/svelte';
-  import { videoSound } from '$lib/stores/videoSound.svelte';
-  import VideoSoundButton from '$lib/components/ui/player/VideoSoundButton.svelte';
   import { longPress } from '$lib/actions/longPress';
   import { getLocale } from '$lib/paraglide/runtime';
   import { m } from '$lib/paraglide/messages';
@@ -54,12 +53,11 @@
     onComments?: () => void;
     onSend?: () => void;
     /**
-     * The reel's own tools, under the send (user, 2026-10-23): the save (`ReelSaveButton`, the
-     * caller's, a picture's included since 2026-11-26), then the information button, then THE SOUND, drawn here when `sound` is set.
+     * The "..." under the send (owner, 2026-12-14): `ReelMoreMenu`, whose rows are the reel's own
+     * tools - the save, the information, the report. The sound is NOT here: it is a small toggle of
+     * its own (`ReelSlide`), so the column keeps the heart, the comments, the share and this.
      */
-    tools?: Snippet;
-    /** Draws the sound button, the app's one answer (`videoSound`), under `tools`. */
-    sound?: boolean;
+    more?: Snippet;
     /**
      * Whether the reaction drawer is open. BINDABLE because the tap-outside layer is the SLIDE's
      * (`ReelSlide`): drawn here it would be `fixed` inside the viewer's transformed track, so it
@@ -76,8 +74,7 @@
     onReact,
     onComments,
     onSend,
-    tools,
-    sound = false,
+    more,
     drawerOpen = $bindable(false),
   }: Props = $props();
 
@@ -291,16 +288,5 @@
     </button>
   {/if}
 
-  {@render tools?.()}
-
-  {#if sound}
-    <!-- The kit's speaker, drawn as a rail glyph: one sound button in the app, not a copy of it. -->
-    <VideoSoundButton
-      muted={videoSound.muted}
-      onToggle={() => videoSound.toggle()}
-      onLevel={(v) => videoSound.setVolume(v)}
-      rail
-      data-reel-rail-sound
-    />
-  {/if}
+  {@render more?.()}
 </div>

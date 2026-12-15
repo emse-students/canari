@@ -19,6 +19,7 @@
     containFrame,
     frameReachesBottom,
     stageStep,
+    type FrameBox,
     type StageState,
   } from '$lib/reels/reelFrame';
   import ReelBackdrop from './ReelBackdrop.svelte';
@@ -37,6 +38,11 @@
      * owes the bottom safe-area inset only there. Written by the frame.
      */
     reachesBottom?: boolean;
+    /**
+     * The frame's box in the stage (`containFrame`): its left offset is the side margin a contained
+     * video leaves, where a landscape layout puts the text and the actions. Written by the frame.
+     */
+    box?: FrameBox;
     /** Which media is on show when the frame holds several (`ReelBackdrop`'s `sourceKey`). */
     sourceKey?: unknown;
   }
@@ -47,6 +53,7 @@
     frameEl = $bindable(null),
     latch = false,
     reachesBottom = $bindable(false),
+    box: boxOut = $bindable({ left: 0, top: 0, width: 0, height: 0, fillsStage: true }),
     sourceKey,
   }: Props = $props();
 
@@ -68,6 +75,7 @@
 
   $effect(() => {
     reachesBottom = frameReachesBottom(stage, box);
+    boxOut = box;
   });
 
   $effect(() => {

@@ -568,6 +568,11 @@ class MainActivity : TauriActivity() {
                 val content = findViewById<View>(android.R.id.content) ?: return@runOnUiThread
                 val ime = ViewCompat.getRootWindowInsets(content)?.getInsets(WindowInsetsCompat.Type.ime())?.bottom ?: 0
                 imeAnnouncements.forgetPage()
+                // A reloaded document holds no status bar request (its holder count starts at 0), so a
+                // bar the previous document hid would stay hidden: show it here, once per document.
+                // The viewer hides it again from its own effect if it is turned.
+                WindowCompat.getInsetsController(window, window.decorView).show(WindowInsetsCompat.Type.statusBars())
+                Log.d("MainActivity", "status bar shown for a new page")
                 announceIme(ime, null, "the page said it is ready")
                 // A new document has none of the inline variables the previous one held.
                 val bars = ViewCompat.getRootWindowInsets(content)?.getInsets(WindowInsetsCompat.Type.systemBars() or WindowInsetsCompat.Type.displayCutout())
@@ -842,6 +847,26 @@ class MainActivity : TauriActivity() {
                 controller.isAppearanceLightStatusBars = light
                 controller.isAppearanceLightNavigationBars = light
                 Log.d("MainActivity", "theme=$theme -> light bar icons=$light")
+            }
+        }
+
+        /**
+         * THE STATUS BAR, HIDDEN OR SHOWN (2026-12-14): the CanaReels viewer draws edge to edge when
+         * the phone is turned. A swipe from the top edge shows the bar again, transiently.
+         */
+        @JavascriptInterface
+        fun setStatusBarHidden(hidden: Boolean) {
+            runOnUiThread {
+                val controller = WindowCompat.getInsetsController(window, window.decorView)
+                if (hidden) {
+                    controller.systemBarsBehavior =
+                        androidx.core.view.WindowInsetsControllerCompat.BEHAVIOR_SHOW_TRANSIENT_BARS_BY_SWIPE
+                    controller.hide(WindowInsetsCompat.Type.statusBars())
+                    Log.d("MainActivity", "status bar hidden")
+                } else {
+                    controller.show(WindowInsetsCompat.Type.statusBars())
+                    Log.d("MainActivity", "status bar shown")
+                }
             }
         }
 
