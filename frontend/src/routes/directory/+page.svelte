@@ -14,13 +14,17 @@
    * paging agree; a letter not loaded yet is reached by loading on until it appears or is passed
    * (`grouping.ts`).
    *
-   * NO TIMER DRIVES A SEARCH: it runs on submit (Enter, the phone's search key), when a filter is
-   * picked, and a response that is not the LAST one asked for is dropped by a sequence number, so
-   * the order the network answers in never decides what is shown.
+   * THE NAME FILTERS WHILE TYPING (owner, 2026-12-15): a search leaves once the typing pauses
+   * (`SERVER_PACE_MS`, `lib/search/pacing.ts`, shared with the conversation filter and the universal
+   * search), so the list follows the typist without one request per letter. Enter (the phone's search
+   * key) and a picked filter still ask AT ONCE and cancel the pause. The pause is only a traffic
+   * debounce: which answer is shown is decided by a ticket (`createLatest`), a response that is not
+   * the LAST one asked for is dropped, so the order the network answers in never decides it. A name
+   * too short for the server clears the list without a request.
    */
   import { resolve } from '$app/paths';
   import { goto } from '$app/navigation';
-  import { onDestroy, onMount, tick } from 'svelte';
+  import { onDestroy, onMount, tick, untrack } from 'svelte';
   import { page } from '$app/state';
   import { LayoutGrid, List, Search, X } from '@lucide/svelte';
   import PageContainer from '$lib/components/layout/PageContainer.svelte';
@@ -33,6 +37,7 @@
   import DirectoryContactCard from '$lib/components/directory/DirectoryContactCard.svelte';
   import DirectoryFilterChip from '$lib/components/directory/DirectoryFilterChip.svelte';
   import { Log } from '$lib/utils/Log';
+  import { createLatest, createPacer } from '$lib/search/pacing';
   import { refusalCode } from '$lib/utils/apiRefusal';
   import { describeRefusalCode } from '$lib/utils/refusalCodes';
   import { searchDirectory, type DirectoryUserRow } from '$lib/profile/api';
@@ -69,6 +74,7 @@
     emptyFilters,
     filterIssues,
     hasCriteria,
+    effectiveName,
     promoOf,
     withoutFilters,
     type DirectoryFilters,
@@ -108,7 +114,8 @@
   let cleared = $state(false);
   let searched = $state(false);
   let suggestions = $state<DirectoryUserRow[]>([]);
-  let seq = 0;
+  const latest = createLatest();
+  const pacer = createPacer();
   /** False once the page is torn down: a letter jump in flight stops there, never scrolling a gone page. */
   let alive = true;
   /** A letter jump that stopped at its page cap: its own line under the list, said not silently dropped. */
@@ -152,6 +159,34 @@
 
   onDestroy(() => {
     alive = false;
+    pacer.cancel();
+  });
+
+  /**
+   * The name field moved: ask once typing pauses. A draft equal to what is already searched (after
+   * a submit, a pick, the cross, or the arrival words) asks nothing. A draft the server would
+   * refuse as too long waits for the reader (the field is flagged invalid); a draft too short for
+   * the server clears the list, through the same `runSearch` (no request leaves, `hasCriteria`).
+   */
+  $effect(() => {
+    const draft = queryDraft;
+    untrack(() => {
+      const wanted = effectiveName(draft);
+      if (!alive || wanted === filters.query) {
+        pacer.cancel();
+        return;
+      }
+      if (queryIssue) {
+        Log.d('directory', 'typed name refused by the limits: no paced search');
+        pacer.cancel();
+        return;
+      }
+      pacer.schedule(() => {
+        // A name too short for the server is `''` here (`effectiveName`): a first letter never earns a 400.
+        Log.d('directory', 'paced search', { chars: wanted.length });
+        void runSearch({ ...filters, query: wanted });
+      });
+    });
   });
 
   onMount(() => {
@@ -171,7 +206,7 @@
     const arrived = page.url.searchParams.get('q')?.trim() ?? '';
     if (arrived) {
       queryDraft = arrived;
-      void runSearch({ ...filters, query: arrived });
+      void runSearch({ ...filters, query: effectiveName(arrived) });
     }
   }
 
@@ -224,8 +259,9 @@
 
   /** Runs `next` as the current search, replacing the results. */
   async function runSearch(next: DirectoryFilters) {
+    pacer.cancel();
     filters = next;
-    const mine = ++seq;
+    const mine = latest.next();
     error = '';
     moreError = '';
     jumpNote = '';
@@ -242,23 +278,23 @@
     cleared = false;
     try {
       const res = await searchDirectory({ ...paramsOf(next), limit: PAGE_SIZE });
-      if (mine !== seq) return;
+      if (!latest.isCurrent(mine)) return;
       results = res.users;
       total = res.total;
     } catch (err) {
-      if (mine !== seq) return;
+      if (!latest.isCurrent(mine)) return;
       Log.d('directory', 'search failed', err);
       error = describeRefusalCode(refusalCode(err)) ?? m.directory_search_error_fallback();
       results = [];
       total = 0;
     } finally {
-      if (mine === seq) loading = false;
+      if (latest.isCurrent(mine)) loading = false;
     }
   }
 
   async function loadMore(limit = PAGE_SIZE) {
     if (loadingMore || loading) return;
-    const mine = seq;
+    const mine = latest.current;
     loadingMore = true;
     moreError = '';
     try {
@@ -267,7 +303,7 @@
         limit,
         offset: results.length,
       });
-      if (mine !== seq) return;
+      if (!latest.isCurrent(mine)) return;
       const known = new Set(results.map((u) => u.id));
       results = [...results, ...res.users.filter((u) => !known.has(u.id))];
       total = res.total;
@@ -282,14 +318,14 @@
   function submit(e: Event) {
     e.preventDefault();
     if (queryIssue) return;
-    void runSearch({ ...filters, query: queryDraft });
+    void runSearch({ ...filters, query: effectiveName(queryDraft) });
   }
 
   /** A filter picked from its chip's menu: an explicit act, so it searches at once with the name as typed. */
   function pick(patch: Partial<DirectoryFilters>) {
     Log.d('directory', 'filter picked', Object.keys(patch));
     if (queryIssue) return;
-    void runSearch({ ...filters, query: queryDraft, ...patch });
+    void runSearch({ ...filters, query: effectiveName(queryDraft), ...patch });
   }
 
   /** The field's own cross (grey like /search's): empties the name, and re-asks if a name was in force. */
@@ -316,7 +352,7 @@
    */
   async function jumpTo(letter: string) {
     Log.d('directory', 'letter jump', { letter, loaded: results.length, total });
-    const mine = seq;
+    const mine = latest.current;
     jumpNote = '';
     let pages = 0;
     while (needsMorePagesFor(letter, groups, total > results.length, ordered)) {
@@ -328,7 +364,7 @@
       const before = results.length;
       pages += 1;
       await loadMore(JUMP_PAGE_SIZE);
-      if (!alive || mine !== seq) {
+      if (!alive || !latest.isCurrent(mine)) {
         Log.d('directory', 'letter jump stopped: the search changed or the page left', { letter });
         return;
       }
@@ -338,7 +374,7 @@
       }
     }
     await tick();
-    if (!alive || mine !== seq) return;
+    if (!alive || !latest.isCurrent(mine)) return;
     document.getElementById(sectionId(letter))?.scrollIntoView({ block: 'start' });
   }
 </script>

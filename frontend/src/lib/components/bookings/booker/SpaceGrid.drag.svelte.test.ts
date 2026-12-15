@@ -134,6 +134,13 @@ describe('SpaceGrid - drag a range', () => {
     pointer('pointerdown', cells[0], 'mouse', 0, 0);
     pointer('pointermove', cells[2], 'mouse', 20, 2);
     expect(document.querySelector('[role="status"]')?.textContent).toMatch(/\d/);
+    // The reading is spoken (sr-only) and drawn in the block: no viewport-fixed chip may exist,
+    // it floated away from its block under a transformed ancestor.
+    expect(document.querySelector('[role="status"]')!.className).toContain('sr-only');
+    expect(document.querySelector('.fixed')).toBeNull();
+    expect(document.querySelector('[data-selection]')!.textContent).toBe(
+      document.querySelector('[role="status"]')!.textContent
+    );
     // ONE accent block for the whole range, not a coloured cell per unit.
     expect(document.querySelectorAll('[data-selection]')).toHaveLength(1);
     expect(document.querySelector('[data-selection]')!.className).toContain('bg-accent');

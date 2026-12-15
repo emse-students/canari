@@ -32,6 +32,17 @@ const MIN_NAME_LENGTH = 2;
 const MAX_QUERY_LENGTH = 200;
 const MIN_PROMO = 1816;
 
+/**
+ * The name a search actually carries for what is typed: the trimmed words when the server would
+ * search them, `''` when they are too short. The ONE answer for the paced search, the comparison
+ * with what is already searched, a submit and a picked chip, so a first letter or a space never
+ * re-runs a search that would carry the same name.
+ */
+export function effectiveName(draft: string): string {
+  const words = draft.trim();
+  return words.length >= MIN_NAME_LENGTH ? words : '';
+}
+
 /** The promo as a number, or `undefined` when the field is empty or not a valid year (integer >= 1816). */
 export function promoOf(filters: DirectoryFilters): number | undefined {
   if (filters.promo === '' || filters.promo == null) return undefined;
