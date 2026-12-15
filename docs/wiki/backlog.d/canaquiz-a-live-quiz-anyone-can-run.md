@@ -1,12 +1,12 @@
 ## CanaQuiz - a live quiz anyone can run, with points and a ranking (owner, 2026-11-19)
 
-target: 1.10.4
+target: 1.11.1
 
 _2026-12-15: dev reading of the first alpha found three defects, fixed: a launch failed on a create response the client parsed as a state (now a shared wire contract), no menu led to `/canaquiz` (now in the Menu, switch-gated), and the quiz card crushed its title on a phone ([module page](../frontend/modules/canaquiz.md#the-game-screens-slice-3-ui))._
 
 _2026-12-15: the game screens of slice 3 built, as the mock-up ([game screens](../frontend/modules/canaquiz.md#the-game-screens-slice-3-ui)); a look on a phone is still owed._
 
-_2026-12-14: slice 3 built (server and gateway first, UI in a second pull request); the rest retargeted to 1.10.4 (owner)._
+_2026-12-14: slice 3 built (server and gateway first, UI in a second pull request); the rest retargeted to 1.11.1 (owner)._
 
 _2026-12-10: retargeted from `1.10.1`: that version holds the work in flight and the P1 entries only (owner, 2026-12-10)._
 

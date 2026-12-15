@@ -1,6 +1,6 @@
 ## P2 - Reading owed - iPhone in-app log: the leave-screen write completes before suspension
 
-target: 1.10.3
+target: 1.11.0
 reading-bucket: E
 reading-when: next-alpha
 reading-fixtures: bench iPhone 12 signed in on dev with the alpha installed
