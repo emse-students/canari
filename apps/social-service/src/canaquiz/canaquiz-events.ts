@@ -20,6 +20,8 @@ export type CanaquizGameEvent =
       /** Per player: what each earned and the streak after this question (scored questions only change it). */
       results: { playerId: string; correct: boolean | null; gained: number; streak: number }[];
     }
+  /** The host hid or showed again a pseudonym or a typed text; every client refetches its own state. */
+  | { type: 'moderation.changed'; gameId: string }
   | { type: 'ranking.published'; gameId: string; index: number; top: RankedPlayer[] }
   | { type: 'game.finished'; gameId: string; podium: RankedPlayer[] };
 
