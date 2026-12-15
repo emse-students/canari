@@ -243,7 +243,9 @@ function createdTables(): Set<string> {
   ];
   const names = new Set<string>();
   for (const file of files) {
-    for (const m of readFileSync(file, 'utf8').matchAll(
+    // Line comments are dropped first: a comment may quote `CREATE TABLE IF NOT EXISTS (...)`.
+    const sql = readFileSync(file, 'utf8').replace(/--[^\n]*/g, '');
+    for (const m of sql.matchAll(
       /CREATE TABLE\s+(?:IF NOT EXISTS\s+)?(?:public\.)?"?([A-Za-z_0-9]+)"?/gi
     )) {
       names.add(m[1]);
@@ -251,6 +253,15 @@ function createdTables(): Set<string> {
   }
   return names;
 }
+
+/**
+ * Tables that exist only through raw SQL (no entity maps them), so the entity scan cannot see their
+ * columns. Each is listed by name with the reason it needs no media citation review; a table that
+ * appears in the SQL without an entity and is not listed here is decided by a human.
+ */
+const RAW_SQL_TABLES_WITHOUT_ENTITY: ReadonlySet<string> = new Set([
+  // none today: every table of the baseline and the migrations is mapped by an entity
+]);
 
 describe('every string-like column of chat-delivery is reviewed for a media citation', () => {
   const scan = scanEntityColumns();
@@ -268,6 +279,14 @@ describe('every string-like column of chat-delivery is reviewed for a media cita
   it('names real tables: every entity table exists in the baseline or a migration', () => {
     const created = createdTables();
     expect(scan.tables.filter((t) => !created.has(t))).toEqual([]);
+  });
+
+  it('has no table created by raw SQL that no entity maps (its columns would escape the review)', () => {
+    const mapped = new Set(scan.tables);
+    const orphanTables = [...createdTables()].filter(
+      (t) => !mapped.has(t) && !RAW_SQL_TABLES_WITHOUT_ENTITY.has(t)
+    );
+    expect(orphanTables).toEqual([]);
   });
 
   it('has no column that is neither a known citation nor reviewed as unable to hold one', () => {

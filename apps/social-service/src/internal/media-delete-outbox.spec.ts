@@ -203,6 +203,26 @@ describe('MediaDeleteOutbox.drain', () => {
     expect(queries.some((q) => q.sql.startsWith('DELETE FROM media_delete_outbox'))).toBe(true);
   });
 
+  it('a settle DELETE that throws after the group was counted deleted does not count it failed too', async () => {
+    const { outbox, db, queries } = harness({ rows: [row(A)] });
+    const normal = db.query.getMockImplementation() as (
+      sql: string,
+      p?: unknown[]
+    ) => Promise<unknown[]>;
+    db.query.mockImplementation(async (sql: string, params?: unknown[]) => {
+      if (sql.startsWith('DELETE FROM media_delete_outbox')) throw new Error('store went away');
+      return normal(sql, params);
+    });
+    const errors = jest
+      .spyOn((outbox as unknown as { logger: { error: (m: string) => void } }).logger, 'error')
+      .mockImplementation(() => undefined);
+    const s = await outbox.drain(true);
+    expect(s.deleted).toBe(1);
+    expect(s.failed).toBe(0);
+    expect(queries.some((q) => q.sql.includes('attempts = attempts + 1'))).toBe(false);
+    expect(errors).toHaveBeenCalledWith(expect.stringContaining('outbox DELETE failed'));
+  });
+
   it('a failed reservation call keeps every row of the chunk with attempts + 1 and deletes nothing', async () => {
     const reserve = jest.fn(() => throwError(() => new Error('media down')));
     const { outbox, http } = harness({ rows: [row(A), row(B)], reserve });

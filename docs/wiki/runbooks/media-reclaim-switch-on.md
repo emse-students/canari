@@ -13,6 +13,20 @@ rows that cite each entry; only `ephemeral` ends in a delete, and only through t
 window counted FROM THE REGISTRATION. A citation missed by the pass is therefore the one way a file is lost, which is
 why the rehearsal below plants every kind of citation.
 
+## Running the commands (read this first)
+
+Nothing here is reachable through nginx and the images carry no `curl`: every call runs INSIDE the service container,
+with Bun, and the secret is read from the container's own environment (`INTERNAL_SECRET`, set in
+`docker-compose.prod.yml` for both services). The ports are 3011 (media-service) and 3014 (social-service). The shape,
+for the media-service, with `<route>` and `<json>` filled in:
+
+```sh
+docker exec <media-service> bun -e "const r=await fetch('http://localhost:3011/api/media/internal/<route>',{method:'POST',headers:{'content-type':'application/json','x-internal-secret':process.env.INTERNAL_SECRET},body:JSON.stringify(<json>)});console.log(await r.text())"
+```
+
+and for the social-service, `http://localhost:3014/api/internal/media/classify-unclassified`. Below, a call is named by its
+route and body; "run it" means this shape. Container names are the ones `docker ps` shows on the host.
+
 ## 1. Rehearse on dev, at least 24 hours ahead
 
 The reconciler ignores an object younger than its grace (twice the upload-session TTL, 24 hours by default), so the
@@ -32,10 +46,9 @@ seed must be planted a day before the reading. On dev (fictional data only), see
 
 Then, in this order, with the switches set on dev:
 
-1. Dry run of the reconciler: `POST /api/media/internal/reclaim-orphans` with `{"apply":false}` (inside the media-service
-   container, with the internal secret, like the classification route in the media-service page). Read `untracked`,
-   `tombstoned`, `deferred`.
-2. Dry run of the pass: `POST /api/internal/media/classify-unclassified` with `{"scope":"all"}`. Read `counts`, `bytes`,
+1. Dry run of the reconciler: media-service route `reclaim-orphans` with body `{"apply":false}` (the shape above). Read
+   `untracked`, `tombstoned`, `deferred`.
+2. Dry run of the pass: social-service route `classify-unclassified` with body `{"scope":"all"}` (no `apply`, so a dry run). Read `counts`, `bytes`,
    `unmeasured`, `ephemeralDueNow`, `ephemeralDueNowBytes`, `ephemeralDueNowUnmeasured`: every row of the table above must
    come out as written. A cited seed that reads `ephemeral` is a blocker: stop, nothing goes to production.
 3. Flip `MEDIA_ORPHAN_RECLAIM_APPLY=1` and `MEDIA_CLASSIFY_APPLY=1` on dev, restart (order in step 3), apply both, and
@@ -57,14 +70,19 @@ Then, in this order, with the switches set on dev:
   RETURNS (`ephemeralIds`) and LOGS (`[MEDIA-CLASS] would classify ephemeral (N): ids`, up to 300, the response holds the
   whole list) every id it would classify `ephemeral`, and `ephemeralDueNowIds` the subset due now. Copy the object of each
   `ephemeralIds` entry into a quarantine location on the storage side that the application does not read, and KEEP each
-  copy until that entry's idle window runs out PLUS 14 days (a never-read entry: its `lastAccessAt` + `idleFileDays`
-  + 14 days). Restoring is a copy back under the same key; the index row is read from the snapshot.
-- **Registered orphans are covered the same way, from the reconciler's dry run**: `POST /api/media/internal/reclaim-orphans`
-  with `{"apply":false}` returns `toRegister` (id, size, age) and logs `[ORPHAN_RECLAIM] would register N untracked
+  copy until that entry's idle window runs out PLUS 14 days. The window is the one STAMPED on the entry at
+  classification (`idleRetentionMs` in its `entry` jsonb, read from the snapshot after the apply), counted from its
+  `lastAccessAt`: never today's `idleFileDays`, which an operator may change later. Restoring is a copy back under the
+  same key (the index row is read from the snapshot).
+- **Registered orphans are covered the same way, from the reconciler's dry run**: the route `reclaim-orphans` with
+  `{"apply":false}` returns `toRegister` (id, size, age) and logs `[ORPHAN_RECLAIM] would register N untracked
   object(s): ids`. These objects have no index entry yet; once registered (and classified `ephemeral`) they are due
   `idleFileDays` (90 by default, 45 on dev) after the REGISTRATION. Copy every `toRegister` object into the same
-  quarantine and keep it until registration + `idleFileDays` + 14 days. An object that is not copied is not registered:
-  leave `MEDIA_ORPHAN_RECLAIM_APPLY` off until it is.
+  quarantine and keep it until its stamped window (as above, from the registration) + 14 days. An object that is not
+  copied is not registered: leave `MEDIA_ORPHAN_RECLAIM_APPLY` off until it is. An orphan that appears AFTER the switch
+  is on is registered by the next hourly sweep and reaches `ephemeral` only through a pass run: the dry run of THAT pass
+  lists it in `ephemeralIds`, so copy from that list (the object is due a whole window after its registration, which
+  leaves the time).
 - The dry runs on production (both), read by a human: the counts must look like garbage (19 orphans, a few hundred
   unclassified entries), never like the whole index. The pass logs one line per table with its duration: record them,
   they are the per-table scan cost that backlog item (e) asks for.
@@ -81,8 +99,10 @@ Then, in this order, with the switches set on dev:
    `restart` does not re-read `.env`, so the container would keep the old value). Wait for the `[RETENTION]` line of the
    media service (its durations are read) before the next step; the classification only writes through a media service
    that is up.
-3. Apply the classification pass (`apply:true`, `scope:"all"`). Read the `[MEDIA-CLASS]` lines: `ephemeral N asked, M changed`.
-   It is idempotent: a second run changes nothing.
+3. Apply the classification pass (body `{"apply":true,"scope":"all"}`). Read the `[MEDIA-CLASS]` lines:
+   `ephemeral N asked, M changed`. It is idempotent: a second run changes nothing. **Then diff its `ephemeralIds` against
+   the dry run's** (the apply reads the index again, so an entry may have come in between): copy every extra into the
+   quarantine AT ONCE, the ones in `ephemeralDueNowIds` first, since those are swept at the next hourly sweep.
 4. Wait for the next hourly sweep and read `[ORPHAN_RECLAIM] applied: untracked N ..., registered N`. `registered` must equal
    `untracked` of the dry run; `deleted` is only for settled tombstones.
 5. Check between steps, each time: the observatory's `unclassifiedCount` falls by what the pass classified, `overdueCount`
@@ -95,18 +115,18 @@ Then, in this order, with the switches set on dev:
 **Unsetting the two values does NOT stop the sweep of entries already classified `ephemeral`**: the class lives in the
 index, the sweep reads the index, and no switch gates the idle sweep. Unsetting them only stops FURTHER classification and
 registration (both go back to a dry run once the services are recreated, step 3.2). What stops a classified entry from
-being swept is reclassifying it. The route is `POST /api/media/internal/retention-class` (media-service container, internal
-secret); `archive` is never idle-swept, so, for the ids of the dry run's `ephemeralIds` and the registered `toRegister` ids
-(or the ids read from the snapshot), in batches of at most 500:
+being swept is reclassifying it. The route is `retention-class` (media-service container); `archive` is never idle-swept,
+so, for the ids of the dry run's `ephemeralIds` and the registered `toRegister` ids (or the ids read from the snapshot),
+in batches of at most 500 (the shape above, with the route `retention-class`):
 
 ```sh
-curl -s -X POST http://localhost:3002/api/media/internal/retention-class \
-  -H "X-Internal-Secret: $INTERNAL_SECRET" -H 'Content-Type: application/json' \
-  -d '{"mediaIds":["<id>","<id>"],"retentionClass":"archive"}'
+docker exec <media-service> bun -e "const r=await fetch('http://localhost:3011/api/media/internal/retention-class',{method:'POST',headers:{'content-type':'application/json','x-internal-secret':process.env.INTERNAL_SECRET},body:JSON.stringify({mediaIds:['<id>','<id>'],retentionClass:'archive'})});console.log(await r.text())"
 ```
 
-The answer is `{"changed": N}`: N must equal the ids sent. It does not return an entry to unclassified (no route does);
-the entry is then simply kept, and re-evaluated by hand. A swept object is restored from the quarantine copy.
+The answer is `{"changed": N}`. N must equal the ids sent. **A lower N means some entries were already swept** (or
+purged, or unknown): find them in the media-service log (`Retention delete <id>: class ephemeral ...` lines) and restore
+each from the quarantine copy (a copy back under the same key, its index row from the snapshot). The call does not
+return an entry to unclassified (no route does): a reclassified entry is simply kept, and re-evaluated by hand.
 
 ## What this does NOT cover
 

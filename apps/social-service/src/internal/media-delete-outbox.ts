@@ -585,6 +585,10 @@ export class MediaDeleteOutbox {
     summary: DrainSummary
   ): Promise<void> {
     const ids = rows.map((r) => r.mediaId.toLowerCase());
+    // True once the answer was read and every row of the group was counted (deleted, kept or
+    // refused): a failure after that point is the settle DELETE, and the rows must not be counted
+    // a second time as failed.
+    let counted = false;
     try {
       const { data } = await firstValueFrom(
         this.http.post<{ deleted?: string[]; refused?: string[]; reservationLost?: string[] }>(
@@ -617,6 +621,7 @@ export class MediaDeleteOutbox {
           );
         }
       }
+      counted = true;
       if (settled.length > 0) {
         await this.db.query(`DELETE FROM media_delete_outbox WHERE "mediaId" = ANY($1::uuid[])`, [
           settled,
@@ -624,6 +629,14 @@ export class MediaDeleteOutbox {
       }
     } catch (err) {
       const message = describeHttpError(err);
+      if (counted) {
+        // The rows were already counted from media-service's answer: the settle DELETE failed, so
+        // they stay queued and the next drain finds them refused (no entry) and drops them.
+        this.logger.error(
+          `[MEDIA_OUTBOX] ${ids.length} row(s) were settled by media-service but the outbox DELETE failed, they stay queued and are not counted failed: ${message}`
+        );
+        return;
+      }
       for (const row of rows) await this.recordFailure(this.db, row, summary, message);
     }
   }
