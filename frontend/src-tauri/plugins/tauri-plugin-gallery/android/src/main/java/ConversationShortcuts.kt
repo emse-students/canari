@@ -32,14 +32,6 @@ object ConversationShortcuts {
     private val record = ShortcutRecord("canari_conversation_shortcuts", TAG)
 
     /**
-     * The picture the page stated for group [groupId] (`ShareTargets`), for a notification that
-     * must draw the GROUP in its header circle. Null when none is known: the caller draws the
-     * group's initials, never the sender's face.
-     */
-    fun groupAvatar(context: Context, groupId: String): ShortcutIcons.Avatar? =
-        ShareTargets.groupAvatar(context, groupId)
-
-    /**
      * The public media id the page stated as group [groupId]'s picture (`GroupPictures`), for a
      * notification that must draw the GROUP in its header circle. Null when none is stated; throws
      * when the store is unreadable (the caller says it and draws the group's initials).
