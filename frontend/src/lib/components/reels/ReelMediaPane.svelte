@@ -237,6 +237,7 @@
       {media}
       galleryMode
       minimalPlayer
+      peek
       {playerSafeBottom}
       {durationMs}
       poster={posterUrl}
