@@ -24,14 +24,15 @@ import { callDelivery } from './delivery.client';
  * This pass NEVER deletes. It only moves an entry onto the class the rules give; `ephemeral` is the
  * one class that can end in a delete, and only through the sweep, after the idle window.
  *
- * "Cited" is read WITHOUT a list of known columns: every text, varchar, uuid and json column of every
- * table (the media-service's own `media_*` tables excluded) is searched for the id. A list of known
+ * "Cited" is read WITHOUT a list of known columns: every column of every table (cast to text, bytea
+ * excepted; the media-service's own named tables excluded, see EXCLUDED_TABLES) is searched for the id. A list of known
  * columns is a denylist in disguise: the column nobody thought of is the one that loses a file. If
  * any table cannot be read, the pass refuses to apply (a missing reference reads as "cited by
  * nothing"), it never classifies on a partial picture.
  *
- * Chat-delivery runs its OWN database, which this service cannot assume to share: its one media
- * column (`groups.imageMediaId`, a group avatar) is asked over the internal route
+ * Chat-delivery shares this database in production (auth_db), but another deployment may not, and
+ * the generic scan would not see its tables there: its one media column (`dm_groups.imageMediaId`,
+ * a group avatar) is asked over the internal route
  * `POST internal/media-references` and counts as a citation (label `group_avatar`). If that call
  * fails the pass refuses, exactly like an unreadable table. core-service, call-service and
  * chat-gateway hold no media-id column (audited 2026-12-08), so nothing else is asked.
@@ -81,12 +82,40 @@ export function decideClass(
   return 'ephemeral';
 }
 
+/**
+ * Tables the reference scan never reads: the media-service's own bookkeeping (it holds every id as
+ * the subject, never as a citation) and the migration ledgers. Named one by one, never by a prefix:
+ * a new `media_*` table of this service would otherwise hide its citations silently. Every other
+ * column of every other table is read (cast to text), whatever its declared type: a media id kept
+ * in an integer-typed or enum-typed or custom-typed column is not a thing, but a column type nobody
+ * listed is exactly the kind of omission this pass must not make.
+ */
+export const EXCLUDED_TABLES = [
+  'media_chunk_upload_parts',
+  'media_delete_outbox',
+  'media_erased_owners',
+  'media_index_entries',
+  'media_index_marks',
+  'media_upload_ledger',
+  'media_upload_sessions',
+  'media_upload_session_parts',
+  'migrations',
+  'schema_migrations',
+];
+
 export type PassSummary = {
   applied: boolean;
   scanned: number;
   counts: Record<Decision, number>;
-  /** Stored bytes per decision (the sized entries only: a re-created entry has no size). */
+  /** Stored bytes per decision (the SIZED entries only: a re-created entry has no recorded size). */
   bytes: Record<Decision, number>;
+  /**
+   * Entries per decision whose size was never recorded. NOT MEASURED IS NOT ZERO: `bytes` is a
+   * floor, and an operator reads it with this count beside it.
+   */
+  unmeasured: Record<Decision, number>;
+  /** `ephemeralDueNow` entries with no recorded size: `ephemeralDueNowBytes` is a floor by that many. */
+  ephemeralDueNowUnmeasured: number;
   /** Bytes of the `ephemeral` entries the sweep takes at its next run. */
   ephemeralDueNowBytes: number;
   /** `ephemeral` entries already idle for the whole window: the sweep takes them at its next run. */
@@ -146,6 +175,13 @@ export class UnclassifiedMediaPass {
       'skip-reel': 0,
       'skip-young': 0,
     };
+    const unmeasured: Record<Decision, number> = {
+      association: 0,
+      archive: 0,
+      ephemeral: 0,
+      'skip-reel': 0,
+      'skip-young': 0,
+    };
     const byClass: Record<MediaRetentionClass, string[]> = {
       association: [],
       archive: [],
@@ -153,15 +189,18 @@ export class UnclassifiedMediaPass {
     };
     let ephemeralDueNow = 0;
     let ephemeralDueNowBytes = 0;
+    let ephemeralDueNowUnmeasured = 0;
     for (const c of candidates) {
       const decision = decideClass(references.get(c.mediaId) ?? new Set(), c.createdAt, now);
       counts[decision] += 1;
-      bytes[decision] += c.size ?? 0;
+      if (c.size == null) unmeasured[decision] += 1;
+      else bytes[decision] += c.size;
       if (decision === 'skip-reel' || decision === 'skip-young') continue;
       byClass[decision].push(c.mediaId);
       if (decision === 'ephemeral' && now - c.lastAccessAt >= idleFileDays * 86_400_000) {
         ephemeralDueNow += 1;
-        ephemeralDueNowBytes += c.size ?? 0;
+        if (c.size == null) ephemeralDueNowUnmeasured += 1;
+        else ephemeralDueNowBytes += c.size;
       }
     }
 
@@ -187,7 +226,9 @@ export class UnclassifiedMediaPass {
       scanned: candidates.length,
       counts,
       bytes,
+      unmeasured,
       ephemeralDueNow,
+      ephemeralDueNowUnmeasured,
       ephemeralDueNowBytes,
       changed,
     };
@@ -269,10 +310,8 @@ export class UnclassifiedMediaPass {
          JOIN information_schema.tables t
            ON t.table_schema = c.table_schema AND t.table_name = c.table_name
         WHERE c.table_schema = 'public' AND t.table_type = 'BASE TABLE'
-          AND c.table_name NOT LIKE 'media\\_%'
-          AND c.table_name NOT IN ('migrations', 'schema_migrations')
-          AND (c.data_type IN ('text', 'character varying', 'uuid', 'json', 'jsonb')
-               OR (c.data_type = 'ARRAY' AND c.udt_name IN ('_text', '_varchar', '_uuid')))`
+          AND c.table_name NOT IN (${EXCLUDED_TABLES.map((t) => `'${t}'`).join(', ')})
+          AND c.data_type <> 'bytea'`
     );
     const byTable = new Map<string, string[]>();
     for (const col of columns) {

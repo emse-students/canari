@@ -140,6 +140,22 @@ compute_allow_origin() {
   fi
 }
 
+# ── Values kept from the host ────────────────────────────────────────────────
+# The previous rendered file (OUT) is the only durable home of a switch the operator flips on the
+# host: the template is regenerated on every deploy, so a key not written back is DROPPED. A value
+# is carried only when it is a single line of safe characters, so it can never smuggle a second key.
+host_value() {
+  local key="$1" line value
+  [ -f "$OUT" ] || return 0
+  line="$(grep -m1 "^${key}=" "$OUT" || true)"
+  value="${line#"${key}="}"
+  if [[ "$value" =~ ^[A-Za-z0-9._:/-]{0,64}$ ]]; then
+    printf '%s' "$value"
+  else
+    printf 'render-env: the host value of %s is not a plain word, dropped\n' "$key" >&2
+  fi
+}
+
 # ── Transforms ───────────────────────────────────────────────────────────────
 # .env is line-based, so a value carrying a newline would truncate the file at that point and every
 # key after it would be lost. Both transforms below exist for exactly that reason.
@@ -308,6 +324,12 @@ while IFS=$'\t' read -r key prod dev source note; do
       exit 2
       ;;
     esac
+    ;;
+  host:*)
+    # A value the OPERATOR sets on the host (a feature switch flipped by hand): the previous
+    # rendered file is read back, so a deploy never drops it. Absent there, the template default
+    # (empty = off) stands. Only a plain KEY=value line is carried; anything else is ignored.
+    value="$(host_value "$key")"
     ;;
   secret:*) value="$(transform_value "$key" "$(secret_value "${source#secret:}")")" ;;
   *)

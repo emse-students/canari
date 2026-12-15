@@ -925,11 +925,12 @@ export class MediaController {
   /**
    * Consumers: chat-delivery (a group picture) and social-service (the citing writers). It is the
    * CITATION CALL of the delete protocol: an owned id's delete reservation is cleared in the same
-   * section ({@link MediaService.ownedPublicBy}); nothing else changes.
+   * section ({@link MediaService.ownedPublicBy}); nothing else changes. `cite: false` is a pure
+   * check and clears nothing.
    */
   @Post('internal/owned-public')
   ownedPublic(
-    @Body() body: { mediaIds?: unknown; ownerId?: unknown },
+    @Body() body: { mediaIds?: unknown; ownerId?: unknown; cite?: unknown },
     @Headers('x-internal-secret') internalSecret: string | undefined
   ): Promise<{ owned: string[]; refused: string[] }> {
     assertInternalSecret(internalSecret);
@@ -937,19 +938,20 @@ export class MediaController {
     if (typeof body?.ownerId !== 'string' || body.ownerId.length === 0) {
       throw new BadRequestException('ownerId must be a non-empty string');
     }
-    return this.mediaService.ownedPublicBy(ids, body.ownerId);
+    return this.mediaService.ownedPublicBy(ids, body.ownerId, body.cite !== false);
   }
 
   // ---------------------------------------------------------------------------
   // POST /media/internal/owned - which of these objects did this member upload (read-only)
   // ---------------------------------------------------------------------------
   /**
-   * Sole consumer: social-service, before a comment or a post stores the ids it cites. Changes
-   * nothing - the rule is {@link MediaService.ownedBy}.
+   * Sole consumer: social-service, before a comment or a post stores the ids it cites. It is a
+   * citation call (clears a delete reservation) unless the body says `cite: false`, a pure check
+   * that changes nothing - the rule is {@link MediaService.ownedBy}.
    */
   @Post('internal/owned')
   owned(
-    @Body() body: { mediaIds?: unknown; ownerId?: unknown },
+    @Body() body: { mediaIds?: unknown; ownerId?: unknown; cite?: unknown },
     @Headers('x-internal-secret') internalSecret: string | undefined
   ): Promise<{ owned: string[]; refused: string[] }> {
     assertInternalSecret(internalSecret);
@@ -957,7 +959,7 @@ export class MediaController {
     if (typeof body?.ownerId !== 'string' || body.ownerId.length === 0) {
       throw new BadRequestException('ownerId must be a non-empty string');
     }
-    return this.mediaService.ownedBy(ids, body.ownerId);
+    return this.mediaService.ownedBy(ids, body.ownerId, body.cite !== false);
   }
 
   // ---------------------------------------------------------------------------

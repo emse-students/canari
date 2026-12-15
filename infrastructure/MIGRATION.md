@@ -353,7 +353,12 @@ Generate strong values: `openssl rand -hex 32` (secrets), `openssl rand -base64 
 (the state of both estates), media-service uses its default, 2 GB
 ([media-service](../docs/wiki/services/media-service.md)). The three compose files forward it.
 
-**Four switches, all unset (off) on both estates until their dry-run report has been read:**
+**Four switches, all unset (off) on both estates until their dry-run report has been read. Their values are
+PERSISTED across deploys (2026-12-15):** each is a `host:` row of `infrastructure/deploy/env-manifest.tsv`
+with an empty key in `.env.example`, so `render-env.sh` keeps the value an operator set in the host's
+`infrastructure/.env` (it must match `[A-Za-z0-9._:/-]{0,64}`, anything else is dropped with a note) instead of
+dropping the key on the next deploy. Switching one on is a host edit followed by a restart of the service, in the
+order of [the runbook](../docs/wiki/runbooks/media-reclaim-switch-on.md).
 `MEDIA_RECLAIM_APPLY` (social-service: lets the daily public-image reclaim QUEUE the unreferenced old
 images for deletion; unset it only counts), `MEDIA_DELETE_OUTBOX_APPLY` (social-service: lets the delete
 queue act; unset it only reports what it would delete), `MEDIA_CLASSIFY_APPLY` (social-service: lets the

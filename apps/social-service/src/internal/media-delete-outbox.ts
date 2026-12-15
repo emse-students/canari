@@ -348,7 +348,19 @@ export class MediaDeleteOutbox {
       return summary;
     }
     for (let i = 0; i < rows.length; i += OUTBOX_CHUNK) {
-      await this.deleteChunk(rows.slice(i, i + OUTBOX_CHUNK), summary);
+      const chunk = rows.slice(i, i + OUTBOX_CHUNK);
+      // ONE CHUNK'S FAILURE ENDS THAT CHUNK, NEVER THE DRAIN (pre-flip checklist (d)): a transaction
+      // or a chat-delivery call that throws used to abort every later chunk and leave the failing
+      // rows with no trace. Each row of the failed chunk keeps its place with the error stored.
+      try {
+        await this.deleteChunk(chunk, summary);
+      } catch (err) {
+        const message = err instanceof Error ? err.message : String(err);
+        this.logger.error(
+          `[MEDIA_OUTBOX] chunk of ${chunk.length} row(s) failed, the rows keep their place with the error stored and the drain goes on: ${message}`
+        );
+        for (const row of chunk) await this.recordFailureSafely(row, summary, message);
+      }
     }
     this.logger.log(`[MEDIA_OUTBOX] drain done: ${JSON.stringify(summary)}`);
     return summary;
@@ -552,6 +564,21 @@ export class MediaDeleteOutbox {
     } catch (err) {
       const message = describeHttpError(err);
       for (const row of rows) await this.recordFailure(this.db, row, summary, message);
+    }
+  }
+
+  /** {@link recordFailure} for a row whose chunk threw: a store that is down too is logged, never rethrown. */
+  private async recordFailureSafely(
+    row: QueuedRow,
+    summary: DrainSummary,
+    message: string
+  ): Promise<void> {
+    try {
+      await this.recordFailure(this.db, row, summary, message);
+    } catch (err) {
+      this.logger.error(
+        `[MEDIA_OUTBOX] ${row.mediaId.toLowerCase()}: the failure could not be stored on the row either: ${err instanceof Error ? err.message : String(err)}`
+      );
     }
   }
 

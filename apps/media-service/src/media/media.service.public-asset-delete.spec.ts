@@ -131,6 +131,17 @@ describe('the delete reservation protocol', () => {
     expect(items[PUBLIC].purgedAt).toBeUndefined();
   });
 
+  it('a PURE CHECK (cite: false) answers owned but keeps the reservation, so the delete still runs', async () => {
+    const { service, deletedBlobs, items } = serviceWith({ [PUBLIC]: { ...live } });
+    await service.reserveAssetDeletes([PUBLIC], TOKEN);
+    const checked = await service.ownedPublicBy([PUBLIC], 'alice', false);
+    expect(checked.owned).toEqual([PUBLIC]);
+    expect(items[PUBLIC].deleteReservation).toBe(TOKEN);
+    const out = await service.removePublicAssets([PUBLIC], { token: TOKEN });
+    expect(out.deleted).toEqual([PUBLIC]);
+    expect(deletedBlobs).toEqual([PUBLIC]);
+  });
+
   it('a citation of someone else is refused and leaves the reservation alone', async () => {
     const { service, items } = serviceWith({ [PUBLIC]: { ...live } });
     await service.reserveAssetDeletes([PUBLIC], TOKEN);

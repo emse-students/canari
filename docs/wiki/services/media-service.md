@@ -2009,11 +2009,11 @@ recorded). **That is an inference from the shape of the entries, not a measureme
   `onlyIfUnclassified`: media-service skips an entry classified since the listing (it logs how many).
 - **Other services' columns** (audited 2026-12-08): core-service, call-service and chat-gateway hold no
   media-id column. chat-delivery holds one, `groups.imageMediaId` (a group avatar), in a database
-  social-service cannot assume to share, so the pass asks it over `POST /api/internal/media-references`
+  that production shares with social-service (auth_db) but another stack may not, so the pass asks it over `POST /api/internal/media-references`
   (internal secret, 500 ids a call); a cited id is `archive`, never `ephemeral`. If that call fails the
   pass refuses, like an unreadable table.
 - **Load**: each table scan runs under `SET LOCAL statement_timeout` (60 s) and logs its duration.
-  Run it off-peak (the scan reads every text column of the database).
+  Run it off-peak (the scan reads every column of every table but `bytea`, cast to text).
 - **Chat attachments** are inside MLS ciphertext, so no row can cite them: they come out `ephemeral`,
   as an upload from a current client already is.
 - **Running it** (nginx routes no `/api/internal`, so inside the social-service container):
@@ -2084,8 +2084,21 @@ referenced object survives and a failed delete is retried.
 - **Classification, measured first**: `POST /api/internal/media/classify-unclassified` with
   `{"scope":"all"}` also lists entries that carry a `size` (the old and ownerless ones) and reports counts
   per inferred class and bytes. Run it with `apply:false`, read it, then apply as a separate step.
+- **A queued delete is only RECORDED until `MEDIA_DELETE_OUTBOX_APPLY=1`**: until then nothing is deleted by the outbox,
+  whatever a caller queued. An ended group's `imageMediaId` is never reclaimed (the group row still cites it).
+- **Not measured is not zero**: an entry with no recorded size is counted in `unmeasured` (and
+  `ephemeralDueNowUnmeasured`), never added as 0 bytes: `bytes` is a floor.
+- **The orphan reconciler registers an ownerless object**: no owner, no class, never public, its idle clock
+  starting at the registration. An account erasure cannot reach it (the owner is unknowable); only the idle
+  sweep releases it once the classification pass has decided `ephemeral`. A pure check of ownership
+  (`internal/owned`, `internal/owned-public` with `cite: false`) answers the same but leaves a delete
+  reservation in place; only a citation clears it.
+- **The switches survive a deploy**: they are `host:` rows of `infrastructure/deploy/env-manifest.tsv`, carried
+  over from the previous rendered `.env` ([MIGRATION](../../../infrastructure/MIGRATION.md)).
+- **Switching them on**: [runbook](../runbooks/media-reclaim-switch-on.md).
 - **Unchanged**: a message deleted for everyone and a conversation left by all keep the 90-day idle rule.
 
 **Readings owed on dev**: one drain with a failed then a recovered delete, the dry-run reports of the
 public-image reclaim and the orphan reconciler (counts must look like garbage, not like the index), then
-the lead flips the two switches.
+the lead flips the switches in the order of the
+[runbook](../runbooks/media-reclaim-switch-on.md).

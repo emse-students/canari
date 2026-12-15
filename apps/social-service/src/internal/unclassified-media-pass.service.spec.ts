@@ -5,6 +5,7 @@ import {
   UnclassifiedMediaPass,
   decideClass,
   type Candidate,
+  EXCLUDED_TABLES,
 } from './unclassified-media-pass.service';
 
 jest.mock('./delivery.client', () => ({ callDelivery: jest.fn() }));
@@ -64,6 +65,7 @@ function harness(cited: Record<string, string[]>, candidates: Candidate[]) {
   const classes: Record<string, string> = {};
   const posts: Array<{ ids: string[]; cls: string }> = [];
   const listParams: Array<Record<string, unknown>> = [];
+  const schemaSql: string[] = [];
   const http = {
     get: (_url: string, config?: { params?: Record<string, unknown> }) => {
       listParams.push(config?.params ?? {});
@@ -98,6 +100,7 @@ function harness(cited: Record<string, string[]>, candidates: Candidate[]) {
       }),
     query: (sql: string): Promise<unknown> => {
       if (sql.includes('information_schema')) {
+        schemaSql.push(sql);
         return Promise.resolve(
           Object.keys(cited).map((t) => ({ table_name: t, column_name: 'c' }))
         );
@@ -114,7 +117,7 @@ function harness(cited: Record<string, string[]>, candidates: Candidate[]) {
     },
   };
   const pass = new UnclassifiedMediaPass(db as never, http as never);
-  return { pass, posts, classes, listParams };
+  return { pass, posts, classes, listParams, schemaSql };
 }
 
 const CANDIDATES: Candidate[] = [
@@ -168,6 +171,37 @@ describe('UnclassifiedMediaPass', () => {
     expect(summary.bytes).toMatchObject({ ephemeral: 700, association: 50 });
     expect(summary.ephemeralDueNowBytes).toBe(700);
     expect(all.posts).toEqual([]);
+  });
+
+  it('reports an entry with no recorded size as UNMEASURED, never as zero bytes', async () => {
+    const mixed: Candidate[] = [
+      { mediaId: ID.orphan, createdAt: OLD, lastAccessAt: OLD, size: 700 },
+      { mediaId: ID.fresh, createdAt: OLD, lastAccessAt: OLD },
+      { mediaId: ID.doc, createdAt: OLD, lastAccessAt: OLD },
+    ];
+    const { pass } = harness(CITED, mixed);
+
+    const summary = await pass.run(false, NOW, 'all');
+
+    expect(summary.bytes.ephemeral).toBe(700);
+    expect(summary.unmeasured).toMatchObject({ ephemeral: 1, association: 1 });
+    expect(summary.ephemeralDueNowBytes).toBe(700);
+    expect(summary.ephemeralDueNowUnmeasured).toBe(1);
+  });
+
+  it('reads every column type of every table but the named media tables (no type allowlist)', async () => {
+    const { pass, schemaSql } = harness(CITED, CANDIDATES);
+
+    await pass.run(false, NOW);
+
+    const sql = schemaSql[0];
+    // A column type nobody listed must not hide a citation: no data_type allowlist, only bytea out.
+    expect(sql).not.toMatch(/data_type\s+IN/);
+    expect(sql).not.toContain('udt_name');
+    expect(sql).toContain(`data_type <> 'bytea'`);
+    for (const table of EXCLUDED_TABLES) expect(sql).toContain(`'${table}'`);
+    // The old prefix rule would also hide a future media_* table of this service.
+    expect(sql).not.toContain('LIKE');
   });
 
   it('is a dry-run by default of its caller: nothing is written', async () => {

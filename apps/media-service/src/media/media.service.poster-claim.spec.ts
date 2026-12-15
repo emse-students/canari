@@ -25,6 +25,7 @@ type Entry = {
   ownerId?: string;
   contentType?: string;
   claimedFor?: string;
+  deleteReservation?: string;
 };
 
 function serviceWith(items: Record<string, Entry>): {
@@ -209,5 +210,17 @@ describe('ownedBy', () => {
     expect(answer.refused).toEqual([id(2), id(3), id(4), id(5), id(6), 'not-a-uuid']);
     expect(persisted()).toBe(0);
     expect(items[id(1)].retentionClass).toBe('archive');
+  });
+
+  it('keeps a delete reservation on a pure check (cite: false) and clears it on a citation', async () => {
+    const items: Record<string, Entry> = {
+      [id(1)]: upload({ deleteReservation: 'tok-1' }),
+      [id(2)]: upload({ deleteReservation: 'tok-2' }),
+    };
+    const { service } = serviceWith(items);
+    expect((await service.ownedBy([id(1)], ALICE, false)).owned).toEqual([id(1)]);
+    expect(items[id(1)].deleteReservation).toBe('tok-1');
+    expect((await service.ownedBy([id(2)], ALICE)).owned).toEqual([id(2)]);
+    expect(items[id(2)].deleteReservation).toBeUndefined();
   });
 });

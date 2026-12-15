@@ -227,6 +227,25 @@ describe('MediaDeleteOutbox.drain', () => {
     expect(references.addAvatarReferences).toHaveBeenCalledWith([A], expect.any(Map));
   });
 
+  it('one chunk that throws is isolated: its rows keep a stored lastError and the next chunk still runs', async () => {
+    const ids = Array.from(
+      { length: OUTBOX_CHUNK + 1 },
+      (_, i) => `00000000-0000-4000-8000-${String(i).padStart(12, '0')}`
+    );
+    const { outbox, http, queries, references } = harness({ rows: ids.map((id) => row(id)) });
+    references.addAvatarReferences.mockRejectedValueOnce(new Error('chat-delivery is down'));
+    const s = await outbox.drain(true);
+    const stored = queries.filter(
+      (q) =>
+        q.sql.includes('"lastError"') && String(q.params?.[1]).includes('chat-delivery is down')
+    );
+    expect(stored).toHaveLength(OUTBOX_CHUNK);
+    expect(s.failed).toBe(OUTBOX_CHUNK);
+    // The second chunk (one row) was still reserved and deleted.
+    expect(http.deletePost).toHaveBeenCalledTimes(1);
+    expect(s.deleted).toBe(1);
+  });
+
   it('re-checks the references inside the lock, after the reservation', async () => {
     const { outbox, http, queries, db } = harness({ rows: [row(A)], cited: [A] });
     const s = await outbox.drain(true);

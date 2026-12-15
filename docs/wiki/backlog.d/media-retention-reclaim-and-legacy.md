@@ -32,21 +32,36 @@ Server: restore after retention purge succeeds; each deliberate-deletion reason 
 
 On dev: purge a test media by retention, reopen it from a device that still has the copy, and read that the original message shows it again; reopen a manually deleted one and read that it stays gone.
 
-### P2 - Media deletes: the pre-flip checklist, all of it before ANY media switch is flipped
+### P2 - Media deletes: the pre-flip checklist, what is left before `MEDIA_DELETE_OUTBOX_APPLY`
 
 
 _2026-12-10: retargeted from `1.10.1`: that version holds the work in flight and the P1 entries only (owner, 2026-12-10)._
 
-From the deep review of #4658. Every item lands BEFORE `MEDIA_DELETE_OUTBOX_APPLY` or any sibling media switch is flipped; the flip itself lands within `1.10.x` ([the dev run](media-retention-reclaim-and-legacy.md#p2---media-reclaim-read-the-dry-runs-on-dev-then-flip-the-four-switches-and-run-the-reclassification)). Until it, vault document deletes go dark (the outbox records, nothing applies).
+_2026-12-15: the owner asked for the 19 orphan objects and the 228 unclassified entries to be dealt with in the next days, so the items that gate the TWO switches that deal with them are done (this entry's first list) and the runbook [Switching on the reconciler and the classification pass](../runbooks/media-reclaim-switch-on.md) is written. The two items left gate ONLY the delete outbox._
 
-- **(a) The unclassified-media pass** (`unclassified-media-pass.service.ts` ~272-275): drop the `data_type` filter, cast every non-bytea column `::text`, and name the excluded media tables explicitly instead of `NOT LIKE 'media\_%'`. Spec: an id found in an unknown column, in a nested jsonb, and in a text array is cited.
-- **(b) chat-delivery**: a generic scan, or a test listing its text columns (`internal.controller.ts` ~1259), so a new column cannot hide a citation.
+From the deep review of #4658. **Which item gates which switch:**
+
+| Switch | Gated by |
+| --- | --- |
+| `MEDIA_ORPHAN_RECLAIM_APPLY` (media-service) | (g) and the chain spec; both DONE |
+| `MEDIA_CLASSIFY_APPLY` (social-service) | (a), (b), the unmeasured-size report; all DONE |
+| `MEDIA_DELETE_OUTBOX_APPLY` and `MEDIA_RECLAIM_APPLY` (which only feeds the outbox) | (a), (b), (d), (f) DONE; **(c) and (e) OPEN** |
+
+Done in the pull request that wrote the runbook (each with a spec proved by a mutation):
+
+- **(a)** the reference scan reads every column of every table whose type is not `bytea`, cast to text; the excluded `media_*` tables are named, not matched by prefix.
+- **(b)** `media-citation-columns.spec.ts` lists every string-like or json column of chat-delivery and fails on a new one until it is reviewed; `dm_groups.imageMediaId` is the only citation.
+- **(d)** a chunk of the drain that throws is isolated, and each of its rows keeps a stored `lastError`.
+- **(f)** `internal/owned` and `internal/owned-public` take `cite: false` for a pure check: the answer is the same, the delete reservation stays.
+- **(g)** PARTIAL, a documented residual: the reconciler cannot know the owner of an object no entry names, so it registers it ownerless, unclassified and private; an account erasure cannot reach it. It is released only by the ordinary idle sweep once a class is decided (the chain spec proves the clock starts at the registration). An erased-owner record lives hours, so no ownership can be recovered after the fact.
+- **(h)** the 205 migration number, the "four switches" wording, "now deleted" (a queued delete is only recorded until `MEDIA_DELETE_OUTBOX_APPLY=1`) and the note that an ended group's `imageMediaId` is never reclaimed.
+- The classification pass reports a size it never recorded as UNMEASURED (`unmeasured`, `ephemeralDueNowUnmeasured`), never as `bytes 0`.
+- The four switches are persisted across deploys: [MIGRATION](../../../infrastructure/MIGRATION.md).
+
+Left, gating only `MEDIA_DELETE_OUTBOX_APPLY`:
+
 - **(c) `groups.controller.ts` ~588-616**: cite, write, re-cite, revert is a designed heal; reserve through media-service BEFORE the write.
-- **(d) `media-delete-outbox.ts` ~350-352**: a per-chunk `try`, and store `lastError` on the failing row.
-- **(e) Per-table scan cost**: measure it on production's first dry run, or scan once per batch.
-- **(f) `ownedBy` clears reservations as a side effect**: add a non-citing variant for pure checks.
-- **(g) The reconciler re-registers an ownerless object**: erasure reach (an erased owner's object must not come back).
-- **(h) Stale docs**: "now deleted" is false until `MEDIA_DELETE_OUTBOX_APPLY=1`; the migration is 205, not 204 (also `account-erasure.coverage.spec.ts:56`); the wiki `media-service.md` ~2095 says "four switches"; add that an ended group's `imageMediaId` is never reclaimed.
+- **(e) Per-table scan cost**: measure it on production's first dry run (the runbook records the per-table timings the pass logs), or scan once per batch.
 
 ### P2 - media reclaim: read the dry-runs on dev, then flip the four switches and run the reclassification
 

@@ -2098,12 +2098,24 @@ export class MediaService implements OnModuleInit, OnModuleDestroy {
    *
    * @returns the ids `ownerId` uploaded and the ids refused.
    */
-  ownedBy(mediaIds: string[], ownerId: string): Promise<{ owned: string[]; refused: string[] }> {
-    return this.meta.section(() => this.ownedByOf(mediaIds, ownerId));
+  ownedBy(
+    mediaIds: string[],
+    ownerId: string,
+    cite = true
+  ): Promise<{ owned: string[]; refused: string[] }> {
+    return this.meta.section(() => this.ownedByOf(mediaIds, ownerId, cite));
   }
 
-  /** The body of {@link ownedBy}, one section. */
-  private ownedByOf(mediaIds: string[], ownerId: string): { owned: string[]; refused: string[] } {
+  /**
+   * The body of {@link ownedBy}, one section. `cite: false` is a PURE CHECK (checklist (f), owner
+   * 2026-12-10): the caller only asks, it is not about to store the id, so a delete reservation a
+   * drain holds on the id is left alone. Only a caller that WILL cite passes `cite: true`.
+   */
+  private ownedByOf(
+    mediaIds: string[],
+    ownerId: string,
+    cite: boolean
+  ): { owned: string[]; refused: string[] } {
     const owned: string[] = [];
     const refused: string[] = [];
     for (const mediaId of new Set(mediaIds)) {
@@ -2119,7 +2131,7 @@ export class MediaService implements OnModuleInit, OnModuleDestroy {
         refused.push(mediaId);
       } else {
         owned.push(mediaId);
-        this.clearReservationInSection(mediaId, entry);
+        if (cite) this.clearReservationInSection(mediaId, entry);
       }
     }
     return { owned, refused };
@@ -2152,9 +2164,10 @@ export class MediaService implements OnModuleInit, OnModuleDestroy {
    */
   ownedPublicBy(
     mediaIds: string[],
-    uploaderId: string
+    uploaderId: string,
+    cite = true
   ): Promise<{ owned: string[]; refused: string[] }> {
-    this.logger.log(`ownedPublicBy: ${mediaIds.length} id(s)`);
+    this.logger.log(`ownedPublicBy: ${mediaIds.length} id(s), ${cite ? 'citation' : 'pure check'}`);
     return this.meta.section(() => {
       const owned: string[] = [];
       const refused: string[] = [];
@@ -2170,7 +2183,7 @@ export class MediaService implements OnModuleInit, OnModuleDestroy {
           refused.push(mediaId);
         } else {
           owned.push(mediaId);
-          this.clearReservationInSection(mediaId, entry);
+          if (cite) this.clearReservationInSection(mediaId, entry);
         }
       }
       return { owned, refused };
