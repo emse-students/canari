@@ -20,6 +20,8 @@ const state = vi.hoisted(() => ({
   reviewerFails: false,
   /** The admin probe never answers (a refresh with no deadline on a dead link). */
   adminHangs: false,
+  /** The CanaQuiz switch: `true` answers 200, `false` the 404 production gives. */
+  canaquiz: false,
 }));
 const signOutByChoice = vi.hoisted(() => vi.fn());
 
@@ -53,6 +55,7 @@ vi.mock('$lib/utils/userAvatarCache', () => ({
   resolveUserAvatarDisplay: () => new Promise(() => {}),
   releaseUserAvatarDisplay: () => {},
 }));
+vi.mock('$lib/canaquiz/api', () => ({ isCanaquizAvailable: async () => state.canaquiz }));
 vi.mock('$lib/admin/access', async (importOriginal) => ({
   ...(await importOriginal<typeof import('$lib/admin/access')>()),
   ensureMayOpenAdmin: () =>
@@ -84,6 +87,7 @@ beforeEach(() => {
     hold: null,
     reviewerFails: false,
     adminHangs: false,
+    canaquiz: false,
   });
   signOutByChoice.mockReset().mockResolvedValue(undefined);
   vi.spyOn(console, 'debug').mockImplementation(() => {});
@@ -116,6 +120,15 @@ const groupHeadings = () =>
   [...document.querySelectorAll('section h2')].map((h) => h.id.replace('group-', ''));
 
 describe('dashboard hub', () => {
+  it('offers CanaQuiz only where the server switch is on (production: nothing)', async () => {
+    await render();
+    expect(keys()).not.toContain('canaquiz');
+    document.body.innerHTML = '';
+    state.canaquiz = true;
+    await render();
+    expect(rows().find(([k]) => k === 'canaquiz')?.[1]).toBe('/canaquiz');
+  });
+
   it('shows a member identity, the two tile groups and Compte, and nothing of a manager or of staff', async () => {
     state.memberships = [asso({ isAdmin: false })];
     await render();

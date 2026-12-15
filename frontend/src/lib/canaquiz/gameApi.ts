@@ -19,6 +19,13 @@ export interface GameOptions {
   pseudonyms: boolean;
 }
 
+/** What `createGame` answers: the game to open, its join code and its mode. */
+export interface CreatedGame {
+  gameId: string;
+  code: string;
+  mode: GameMode;
+}
+
 /** `join` answers the game to open, and for a guest the token that speaks for them. */
 export interface JoinResult {
   gameId: string;
@@ -44,15 +51,16 @@ async function memberJson<T>(
   return res.json();
 }
 
-/** Opens a game of a quiz and returns its first state (the host's, with the join code). */
-export async function createGame(quizId: string, options: GameOptions): Promise<GameState> {
+/**
+ * Opens a game of a quiz. The server answers the three facts of the new game, not a state: the host
+ * screen reads the state itself (`memberClient.state`), so a create response is never parsed as one.
+ */
+export async function createGame(quizId: string, options: GameOptions): Promise<CreatedGame> {
   Log.d('CANAQUIZ', `opening a game of quiz ${quizId.slice(0, 8)} (${options.mode})`);
-  return parseGameState(
-    await memberJson<unknown>(
-      `quizzes/${encodeURIComponent(quizId)}/games`,
-      { method: 'POST', body: JSON.stringify(options) },
-      'Opening a game failed'
-    )
+  return memberJson<CreatedGame>(
+    `quizzes/${encodeURIComponent(quizId)}/games`,
+    { method: 'POST', body: JSON.stringify(options) },
+    'Opening a game failed'
   );
 }
 

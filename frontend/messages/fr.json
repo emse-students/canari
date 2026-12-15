@@ -3931,6 +3931,8 @@
   "nav_forms_desc": "Inscriptions et sondages",
   "nav_games_label": "Jeux",
   "nav_games_desc": "Démineur et classements",
+  "nav_canaquiz_label": "CanaQuiz",
+  "nav_canaquiz_desc": "Des quiz à lancer en direct",
   "games_page_title": "Jeux",
   "games_page_subtitle": "Jouez au Démineur et comparez vos temps.",
   "games_play": "Jouer",
