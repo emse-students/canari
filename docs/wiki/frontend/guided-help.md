@@ -296,11 +296,11 @@ Pinned by `guideNews.test.ts` (version, derivation, the engine rules over made-u
 button gone, replay declared). Owed on hardware: the three hints and the Settings replay read on the
 Mi 9T and the iPhone 12.
 
-## What's new in 1.10.3
+## What's new in 1.11.0
 
-The what's-new (`guides/whatsNew1103.ts`), replacing 1.10.2's. ONE id, `whats-new-1-10-3`, `news: true`, a centred
+The what's-new (`guides/whatsNew1110.ts`), replacing 1.10.2's. ONE id, `whats-new-1-11-0`, `news: true`, a centred
 "Quoi de neuf" summary on `/posts`, two one-line items: a mail can be reacted to with an emoji (RFC 9078, #4861),
-and a session now lasts a month of inactivity instead of a week (#4862). Pinned in `guides/whatsNew1103.test.ts`.
+and a session now lasts a month of inactivity instead of a week (#4862). Pinned in `guides/whatsNew1110.test.ts`.
 1.10.2's id stays on the allowlist for old clients (retirement rule below).
 
 ## What's new in 1.10.2
