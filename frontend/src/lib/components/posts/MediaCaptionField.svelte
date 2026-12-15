@@ -1,4 +1,6 @@
 <script lang="ts">
+  import { fromAction } from 'svelte/attachments';
+  import Input from '$lib/components/ui/Input.svelte';
   import { m } from '$lib/paraglide/messages';
 
   /**
@@ -21,10 +23,9 @@
   }
 </script>
 
-<input
-  type="text"
+<Input
   bind:value
-  use:focusOnMount
+  {@attach fromAction(focusOnMount)}
   maxlength="120"
   placeholder={m.post_composer_caption_placeholder({ position })}
   aria-label={m.post_composer_caption_placeholder({ position })}
@@ -35,5 +36,5 @@
       onDone();
     }
   }}
-  class="text-text-main placeholder:text-text-muted/70 border-cn-border mt-1 w-full rounded-lg border bg-transparent px-3 py-2 text-sm outline-none"
+  class="mt-1 w-full"
 />

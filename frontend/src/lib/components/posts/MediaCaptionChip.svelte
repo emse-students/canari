@@ -1,4 +1,5 @@
 <script lang="ts">
+  import Button from '$lib/components/ui/Button.svelte';
   import { Captions } from '@lucide/svelte';
   import { m } from '$lib/paraglide/messages';
 
@@ -22,8 +23,8 @@
   let { hasCaption, active, onclick }: Props = $props();
 </script>
 
-<button
-  type="button"
+<Button
+  variant="bare"
   {onclick}
   aria-pressed={active}
   aria-label={m.post_composer_caption_toggle()}
@@ -34,4 +35,4 @@
 >
   <Captions size={12} strokeWidth={2.5} />
   {m.post_composer_caption_toggle()}
-</button>
+</Button>

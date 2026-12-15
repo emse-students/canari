@@ -1,4 +1,6 @@
 <script lang="ts">
+  import { fromAction } from 'svelte/attachments';
+  import Button from '$lib/components/ui/Button.svelte';
   /**
    * THE FEED'S ONE ROW (user, 2026-10-16 - two stacked bars read as clutter on the phone): the three
    * tabs, and the CanaReels entry (`ReelsEntryButton`) at its right end.
@@ -249,10 +251,10 @@
         ></span>
       {/if}
       {#each FEED_TABS as tab (tab.feed)}
-        <button
-          type="button"
+        <Button
+          variant="bare"
           data-feed-tab={tab.feed}
-          use:guideAnchor={`posts.tab.${tab.feed}`}
+          {@attach fromAction(guideAnchor, () => `posts.tab.${tab.feed}`)}
           onclick={() => onFeed(tab.feed)}
           aria-pressed={feed === tab.feed}
           class="tap-target focus-visible:ring-accent-icon relative z-1 flex-auto shrink-0 rounded-full px-2.5 text-sm leading-tight whitespace-nowrap transition-colors group-data-compact/tabs:px-2 group-data-compact/tabs:text-xs focus-visible:ring-2 focus-visible:outline-none {feed ===
@@ -263,7 +265,7 @@
             : 'text-text-muted hover:text-text-main font-medium'}"
         >
           {tab.label()}
-        </button>
+        </Button>
       {/each}
     </div>
   </div>

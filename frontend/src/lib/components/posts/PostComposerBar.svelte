@@ -1,4 +1,5 @@
 <script lang="ts">
+  import Button from '$lib/components/ui/Button.svelte';
   import { intlLocale } from '$lib/utils/intlLocale';
   import type { Snippet } from 'svelte';
   import {
@@ -238,8 +239,8 @@
           class="flex w-full flex-wrap items-center gap-2"
         >
           {#if nativeLibrary}
-            <button
-              type="button"
+            <Button
+              variant="bare"
               class="{chipClass} {idleChip} {full ? fullChip : ''}"
               data-post-library
               disabled={full}
@@ -247,7 +248,7 @@
             >
               <Images size={16} strokeWidth={2.25} class="text-emerald-600 dark:text-emerald-400" />
               {m.post_composer_photo_video()}
-            </button>
+            </Button>
           {:else}
             <label class="{chipClass} {idleChip} {full ? fullChip : ''}">
               <Images size={16} strokeWidth={2.25} class="text-emerald-600 dark:text-emerald-400" />
@@ -262,8 +263,8 @@
               />
             </label>
           {/if}
-          <button
-            type="button"
+          <Button
+            variant="bare"
             class="{chipClass} {idleChip} pointer-fine:hidden {full ? fullChip : ''}"
             data-post-camera
             disabled={full}
@@ -274,10 +275,10 @@
           >
             <Camera size={16} strokeWidth={2.25} class="text-sky-600 dark:text-sky-400" />
             {m.post_composer_camera()}
-          </button>
+          </Button>
           {#if onLive}
-            <button
-              type="button"
+            <Button
+              variant="bare"
               class="{chipClass} {idleChip}"
               data-post-live
               onclick={() => {
@@ -287,20 +288,20 @@
             >
               <Radio size={16} strokeWidth={2.25} class="text-red-600 dark:text-red-400" />
               {m.live_composer_chip()}
-            </button>
+            </Button>
           {/if}
-          <button
-            type="button"
+          <Button
+            variant="bare"
             class="{chipClass} {pollActive ? activeChip : idleChip}"
             aria-pressed={pollActive}
             onclick={onTogglePoll}
           >
             <ChartColumn size={16} strokeWidth={2.25} class="text-accent-text" />
             {m.post_poll_section_title()}
-          </button>
+          </Button>
           {#if onToggleForm}
-            <button
-              type="button"
+            <Button
+              variant="bare"
               class="{chipClass} {formActive ? activeChip : idleChip}"
               aria-pressed={formActive}
               onclick={onToggleForm}
@@ -311,7 +312,7 @@
                 class="text-violet-600 dark:text-violet-400"
               />
               {m.post_form_fallback_title()}
-            </button>
+            </Button>
           {/if}
           <label class="{chipClass} {idleChip} {full ? fullChip : ''}">
             <Paperclip size={16} strokeWidth={2.25} class="text-text-muted" />
@@ -340,14 +341,14 @@
             {/snippet}
           </DateTimeField>
           {#if scheduledAt}
-            <button
-              type="button"
+            <Button
+              variant="bare"
               class="ui-icon-button text-text-muted shrink-0 rounded-full hover:text-red-500"
               aria-label={m.post_create_cancel_schedule_label()}
               onclick={() => (scheduledAt = '')}
             >
               <X size={16} strokeWidth={2.5} />
-            </button>
+            </Button>
           {/if}
         </div>
       {/if}
@@ -355,19 +356,19 @@
   {/if}
 
   <div class="flex items-center gap-2">
-    <button
-      type="button"
+    <Button
+      variant="bare"
       class="ui-icon-button shrink-0 rounded-full transition-colors {formatting
         ? 'bg-accent/15 text-accent-text'
         : 'text-text-muted hover:text-text-main hover:bg-black/5 dark:hover:bg-white/10'}"
       aria-pressed={formatting}
       aria-label={m.post_composer_formatting()}
       title={m.post_composer_formatting()}
-      onmousedown={(e) => e.preventDefault()}
+      onmousedown={(e: MouseEvent) => e.preventDefault()}
       onclick={() => (formatting = !formatting)}
     >
       <ALargeSmall size={20} strokeWidth={2.25} />
-    </button>
+    </Button>
     <span
       class="text-2xs min-w-0 flex-1 truncate font-semibold {full
         ? 'text-accent-text'

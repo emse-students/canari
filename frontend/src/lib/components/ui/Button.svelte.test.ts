@@ -44,6 +44,21 @@ describe('Button variant="bare"', () => {
     expect(disabled.disabled).toBe(true);
   });
 
+  it("lets a caller's own disabled dimming and focus ring win over the defaults", () => {
+    const own = render({
+      variant: 'bare',
+      class: 'disabled:opacity-40 focus-visible:ring-2 focus-visible:ring-accent/30',
+    });
+    expect(own.className).toContain('disabled:opacity-40');
+    expect(own.className.split(' ')).not.toContain('disabled:opacity-50');
+    expect(own.className).not.toContain('focus-visible:ring-4');
+    expect(own.className).toContain('focus-visible:ring-accent/30');
+    expect(own.className).not.toContain('ring-accent/50');
+    const plain = render({ variant: 'bare', class: 'flex' });
+    expect(plain.className).toContain('disabled:opacity-50');
+    expect(plain.className).toContain('focus-visible:ring-4');
+  });
+
   it('leaves every boxed variant on the control box', () => {
     expect(render({ variant: 'ghost' }).className).toContain('ui-control');
   });

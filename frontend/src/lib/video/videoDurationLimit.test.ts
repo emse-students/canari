@@ -65,7 +65,7 @@ describe('withoutOverLongVideos', () => {
   it('refuses a video longer than the ceiling allows, telling the limit computed from the ceiling', async () => {
     meta.durationMs = 33 * 60_000;
     expect(await withoutOverLongVideos([video], media(MIB100))).toEqual([]);
-    expect(showToast).toHaveBeenCalledWith(m.video_pick_too_long({ minutes: 31 }));
+    expect(showToast).toHaveBeenCalledWith(m.video_pick_too_long({ minutes: 31 }), 'error');
   });
   it('lets a video within the limit through, whatever its weight', async () => {
     meta.durationMs = 30 * 60_000;
@@ -94,7 +94,7 @@ describe('the lower-quality warning', () => {
   it('warns with the expected resolution when the budget forces the rung below 720p', async () => {
     meta.durationMs = 582_000;
     expect(await withoutOverLongVideos([video], media(MIB50))).toEqual([video]);
-    expect(showToast).toHaveBeenCalledWith(m.video_pick_lower_quality({ resolution: 360 }));
+    expect(showToast).toHaveBeenCalledWith(m.video_pick_lower_quality({ resolution: 360 }), 'info');
   });
   it('stays silent when 720p fits (the same clip at 200 MiB, a short clip)', async () => {
     meta.durationMs = 582_000;
@@ -124,7 +124,7 @@ describe('warnLowerQuality', () => {
       { shortSide: 720, reduced: false },
     ]);
     expect(showToast).toHaveBeenCalledTimes(1);
-    expect(showToast).toHaveBeenCalledWith(m.video_pick_lower_quality({ resolution: 360 }));
+    expect(showToast).toHaveBeenCalledWith(m.video_pick_lower_quality({ resolution: 360 }), 'info');
   });
   it('is silent when nothing was reduced', () => {
     warnLowerQuality([{ shortSide: 720, reduced: false }]);

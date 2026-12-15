@@ -1,4 +1,5 @@
 <script lang="ts">
+  import Button from '$lib/components/ui/Button.svelte';
   import { CircleAlert, CirclePause, CloudOff, LoaderCircle, Trash2, X } from '@lucide/svelte';
   import Banner from '$lib/components/shared/Banner.svelte';
   import { showConfirm } from '$lib/stores/confirm.svelte';
@@ -72,8 +73,8 @@
     </span>
     {#snippet action()}
       {#if WORKING.has(view.phase)}
-        <button
-          type="button"
+        <Button
+          variant="bare"
           onclick={() => void pauseQueuedPost(view.id)}
           aria-label={m.publish_queue_pause()}
           title={m.publish_queue_pause()}
@@ -81,28 +82,28 @@
           data-testid="publish-queue-pause"
         >
           <X size={14} aria-hidden="true" />
-        </button>
+        </Button>
       {:else if view.phase !== 'withdrawing'}
         <span class="flex shrink-0 gap-1">
           <!-- A final refusal would be repeated word for word: Delete alone is offered. -->
           {#if !view.final}
-            <button
-              type="button"
+            <Button
+              variant="bare"
               onclick={() => void retryQueuedPost(view.id)}
               class="banner-action bg-accent text-on-accent hover:bg-accent-hover"
             >
               {view.phase === 'paused' ? m.publish_queue_resume() : m.publish_queue_retry()}
-            </button>
+            </Button>
           {/if}
-          <button
-            type="button"
+          <Button
+            variant="bare"
             onclick={() => void remove(view)}
             aria-label={m.publish_queue_delete()}
             title={m.publish_queue_delete()}
             class="banner-action text-text-muted hover:text-text-main hover:bg-cn-surface"
           >
             <Trash2 size={14} aria-hidden="true" />
-          </button>
+          </Button>
         </span>
       {/if}
     {/snippet}

@@ -1,4 +1,5 @@
 <script lang="ts">
+  import Button from '$lib/components/ui/Button.svelte';
   import PageContainer from '$lib/components/layout/PageContainer.svelte';
   import PageHeader from '$lib/components/layout/PageHeader.svelte';
   import { onMount } from 'svelte';
@@ -96,13 +97,13 @@
   <PageHeader title={m.posts_page_title()} backHref="/posts" {backLabel}>
     {#snippet actions()}
       {#if post && !post.hiddenReadOnly}
-        <button
-          type="button"
+        <Button
+          variant="bare"
           onclick={openShareSheet}
           class="text-text-muted hover:text-text-main hover:bg-cn-border/30 inline-flex items-center gap-1.5 rounded-xl px-3 py-1.5 text-xs font-semibold transition-colors"
         >
           <Share2 size={13} />{m.post_share_label()}
-        </button>
+        </Button>
       {/if}
     {/snippet}
   </PageHeader>

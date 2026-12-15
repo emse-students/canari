@@ -1,4 +1,6 @@
 <script lang="ts">
+  import { fromAction } from 'svelte/attachments';
+  import Button from '$lib/components/ui/Button.svelte';
   import { retryMediaOnReconnect } from '$lib/composables/useMediaReconnectRetry.svelte';
   import { untrack } from 'svelte';
   import { FileText, Download, Image as ImageIcon, LoaderCircle, Mic } from '@lucide/svelte';
@@ -691,13 +693,13 @@
       <!-- ========== IMAGE ========== -->
       <!-- `data-double-tap-defers`: on a post card the viewer opens once the double-tap window has
            passed, since a second tap on the picture likes the post (`doubleTapLike`). -->
-      <button
-        type="button"
+      <Button
+        variant="bare"
         onclick={handleClick}
         class="group/img focus-visible:ring-accent/50 block h-full w-full cursor-zoom-in outline-none focus-visible:z-10 focus-visible:ring-4"
         aria-label={m.post_zoom_image_label()}
         data-double-tap-defers
-        use:pinchPeek={{ enabled: peek }}
+        {@attach fromAction(pinchPeek, () => ({ enabled: peek }))}
       >
         <!-- NO HOVER ZOOM WHEN THE WHOLE PICTURE IS THE POINT: scaling a contained picture past
              its box crops it again, which is the defect this branch exists to end. The grid cell
@@ -724,7 +726,7 @@
             decoding="async"
           />
         {/if}
-      </button>
+      </Button>
     {:else if mediaType === 'video'}
       <!-- ========== VIDEO ========== -->
       <!-- UNDER A SINGLE-ATTACHMENT POST THE BOX IS THE CALLER'S (`letterbox`): `PostContent`
@@ -871,8 +873,8 @@
     </span>
   {/snippet}
   {#snippet download()}
-    <button
-      type="button"
+    <Button
+      variant="bare"
       onclick={(e) => {
         e.stopPropagation();
         activate('download');
@@ -894,7 +896,7 @@
           class="opacity-70 transition-opacity group-hover/att:opacity-100"
         />
       {/if}
-    </button>
+    </Button>
   {/snippet}
 
   <div class="w-full max-w-full" aria-busy={busy} data-file-card data-busy={busy ? '' : undefined}>

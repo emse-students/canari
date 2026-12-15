@@ -1,4 +1,5 @@
 <script lang="ts">
+  import Button from '$lib/components/ui/Button.svelte';
   import PostPolls from '$lib/components/posts/PostPolls.svelte';
   import type { Poll } from '$lib/posts/api';
   import { nextPollSelection, pollDeadlinePassed } from '$lib/posts/pollVote';
@@ -140,12 +141,12 @@
 />
 
 {#if canClose && !isClosed}
-  <button
-    type="button"
+  <Button
+    variant="bare"
     onclick={handleClose}
     disabled={closing}
     class="text-text-muted mt-1.5 text-xs font-semibold underline underline-offset-2 hover:text-red-500 disabled:opacity-50"
   >
     {closing ? m.common_sending_label() : m.channel_poll_close_button()}
-  </button>
+  </Button>
 {/if}

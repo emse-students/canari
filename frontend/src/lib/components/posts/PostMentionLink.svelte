@@ -1,4 +1,5 @@
 <script lang="ts">
+  import Button from '$lib/components/ui/Button.svelte';
   import { resolve } from '$app/paths';
   import { goto } from '$app/navigation';
   import AppLink from '$lib/components/shared/AppLink.svelte';
@@ -53,13 +54,13 @@
 </script>
 
 {#if isMention && mentionUserId}
-  <button
-    type="button"
+  <Button
+    variant="bare"
     onclick={handleMentionClick}
     class="bg-accent/10 text-accent-text hover:bg-accent/20 inline-flex cursor-pointer items-center rounded-full px-1.5 py-0.5 text-[0.88em] leading-none font-semibold transition-colors"
   >
     @{mentionLabel}
-  </button>
+  </Button>
 {:else if isHashtag}
   <!-- THE MENTION CHIP'S OWN TOKEN, and not a fainter cousin of it: a translucent accent text
        measured 2.51:1 on the light post surface, under the 4.5:1 floor and for no reason. `accent-text`

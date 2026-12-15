@@ -71,6 +71,8 @@
      * with `NeedsConnectionNote` where the reason must be visible, not only on hover.
      */
     requiresServer?: boolean;
+    /** Bindable handle on the rendered element, for a caller that anchors a popover or moves focus. */
+    el?: HTMLElement | null;
     [key: string]: unknown;
   }
 
@@ -86,6 +88,7 @@
     icon = false,
     href,
     requiresServer = false,
+    el = $bindable(null),
     ...rest
   }: Props = $props();
 
@@ -108,15 +111,32 @@
   const LINK_CLASSES =
     "relative inline cursor-pointer font-semibold text-accent-text before:absolute before:-inset-x-2 before:-inset-y-4 before:content-[''] hover:underline focus-visible:underline aria-disabled:pointer-events-none aria-disabled:opacity-50 disabled:cursor-not-allowed disabled:opacity-50";
 
-  /** The box-less, look-less variant: a tappable surface, the caller's layout and nothing else. */
-  const BARE_CLASSES =
-    'cursor-pointer outline-none focus-visible:ring-4 focus-visible:ring-inset focus-visible:ring-accent/50 aria-disabled:pointer-events-none aria-disabled:opacity-50 disabled:cursor-not-allowed disabled:opacity-50';
+  /**
+   * The box-less, look-less variant: a tappable surface, the caller's layout and nothing else. Its
+   * focus ring and disabled dimming are DEFAULTS: a class the caller spells for the same thing
+   * (`disabled:opacity-40`, `focus-visible:ring-2`) wins, because Tailwind emits competing utilities
+   * in scale order and the default would otherwise be the later rule (the lesson of controlClasses.ts).
+   */
+  const BARE_BASE =
+    'cursor-pointer outline-none aria-disabled:pointer-events-none aria-disabled:opacity-50 disabled:cursor-not-allowed';
+  const BARE_RING = 'focus-visible:ring-4 focus-visible:ring-inset focus-visible:ring-accent/50';
+  const BARE_DIMMING = 'disabled:opacity-50';
+
+  /** The `bare` class list for a caller class, leaving out each default the caller overrides. */
+  function bareClasses(caller: string): string {
+    const tokens = caller.split(/\s+/);
+    const ownRing = tokens.some((t) => /^(?:focus-visible|focus):ring/.test(t));
+    const ownDimming = tokens.some((t) => t.startsWith('disabled:opacity-'));
+    return [BARE_BASE, ownRing ? '' : BARE_RING, ownDimming ? '' : BARE_DIMMING, caller]
+      .filter(Boolean)
+      .join(' ');
+  }
 
   const classes = $derived(
     variant === 'link'
       ? [LINK_CLASSES, className].filter(Boolean).join(' ')
       : variant === 'bare'
-        ? [BARE_CLASSES, className].filter(Boolean).join(' ')
+        ? bareClasses(className)
         : [
             'ui-control',
             size === 'compact' ? 'ui-control--compact text-sm' : 'text-base',
@@ -151,6 +171,7 @@
 
 {#if href !== undefined}
   <a
+    bind:this={el}
     {href}
     class={classes}
     aria-disabled={inert || undefined}
@@ -163,6 +184,7 @@
   </a>
 {:else}
   <button
+    bind:this={el}
     {type}
     disabled={inert}
     title={blockedTitle}

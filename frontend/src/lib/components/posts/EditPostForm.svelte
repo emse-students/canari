@@ -772,13 +772,13 @@
       >
         <CircleAlert size={18} strokeWidth={2.5} class="mt-0.5 shrink-0" />
         <span class="flex-1 text-sm leading-snug font-semibold">{errorMessage}</span>
-        <button
-          type="button"
+        <Button
+          variant="bare"
           onclick={() => (errorMessage = '')}
           class="shrink-0 text-xs font-bold outline-none hover:underline focus-visible:underline"
         >
           {m.post_create_error_dismiss_label()}
-        </button>
+        </Button>
       </div>
     {/if}
 
@@ -803,13 +803,13 @@
       bind:scheduledAt
     >
       {#snippet action()}
-        <button
-          type="button"
+        <Button
+          variant="bare"
           onclick={cancelEdit}
           class="text-text-muted hover:text-text-main focus-visible:ring-accent/50 shrink-0 rounded-lg px-3 py-2 text-sm font-bold transition-colors outline-none focus-visible:ring-2"
         >
           {m.common_cancel_button()}
-        </button>
+        </Button>
         <Button
           type="button"
           class="shrink-0"

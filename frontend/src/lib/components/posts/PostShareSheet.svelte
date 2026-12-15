@@ -1,4 +1,6 @@
 <script lang="ts">
+  import Input from '$lib/components/ui/Input.svelte';
+  import Button from '$lib/components/ui/Button.svelte';
   /**
    * A POST'S OR A REEL'S SHARE SHEET, AS INSTAGRAM DRAWS IT (user, 2026-10-23, read on the user's
    * phone): a bottom sheet with a grabber, a search field, a three-column grid of the member's
@@ -125,12 +127,12 @@
 
     <div class="relative">
       <Search size={16} class="text-text-muted absolute top-1/2 left-3 -translate-y-1/2" />
-      <input
+      <Input
         type="search"
         bind:value={query}
         placeholder={m.chat_search_discussion_placeholder()}
         aria-label={m.chat_search_discussion_label()}
-        class="border-cn-border text-text-main w-full rounded-xl border bg-(--cn-surface) py-2.5 pr-3 pl-9 text-sm outline-none"
+        class="[&_input]:pl-9"
       />
     </div>
 
@@ -141,8 +143,8 @@
         <ul class="grid grid-cols-3 gap-x-2 gap-y-4">
           {#each candidates as cand (cand.key)}
             <li>
-              <button
-                type="button"
+              <Button
+                variant="bare"
                 onclick={() =>
                   act((id) => {
                     if (sendPostLinkInApp(id, cand.conversation.id)) onSentInApp?.();
@@ -181,7 +183,7 @@
                     <EmojiText text={cand.community} />
                   </span>
                 {/if}
-              </button>
+              </Button>
             </li>
           {/each}
         </ul>
@@ -194,8 +196,8 @@
       aria-label={m.post_share_label()}
     >
       {#if repostedByMe || canRepost}
-        <button
-          type="button"
+        <Button
+          variant="bare"
           class={ACTION}
           data-repost-row
           onclick={() =>
@@ -206,17 +208,17 @@
         >
           <span class={ACTION_DISC}><Repeat2 size={20} strokeWidth={2.25} /></span>
           {repostedByMe ? m.post_repost_undo_label() : m.post_repost_label()}
-        </button>
+        </Button>
       {/if}
-      <button type="button" class={ACTION} onclick={() => act(copyPostLink)}>
+      <Button variant="bare" class={ACTION} onclick={() => act(copyPostLink)}>
         <span class={ACTION_DISC}><Link size={20} strokeWidth={2.25} /></span>
         {m.post_copy_link_label()}
-      </button>
+      </Button>
       {#if nativeShare}
-        <button type="button" class={ACTION} onclick={() => act(sharePostLinkOut)}>
+        <Button variant="bare" class={ACTION} onclick={() => act(sharePostLinkOut)}>
           <span class={ACTION_DISC}><Share2 size={20} strokeWidth={2.25} /></span>
           {m.post_share_system_label()}
-        </button>
+        </Button>
       {/if}
     </div>
   </div>

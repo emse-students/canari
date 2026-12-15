@@ -1,4 +1,5 @@
 <script lang="ts">
+  import Button from '$lib/components/ui/Button.svelte';
   import SvelteMarkdown from '@humanspeak/svelte-markdown';
   import EmojiText from '$lib/components/shared/EmojiText.svelte';
   import Avatar from '$lib/components/shared/Avatar.svelte';
@@ -81,13 +82,13 @@
     data-comments-preview
   >
     {#if commentCount > (readOnly ? 0 : 1)}
-      <button
-        type="button"
+      <Button
+        variant="bare"
         onclick={() => onOpen({ write: false })}
         class="tap-target text-text-muted hover:text-text-main text-2xs mb-1 px-1 py-1 font-bold transition-colors outline-none focus-visible:underline"
       >
         {m.post_show_comments_label({ count: commentCount })}
-      </button>
+      </Button>
     {/if}
 
     {#if latest}
@@ -140,8 +141,8 @@
 
     <!-- The line that opens the sheet with the caret in its box. -->
     {#if !readOnly}
-      <button
-        type="button"
+      <Button
+        variant="bare"
         onclick={() => onOpen({ write: true })}
         class="focus-visible:ring-accent-icon mt-3 flex w-full items-center gap-2.5 text-left outline-none focus-visible:ring-2"
       >
@@ -151,7 +152,7 @@
         >
           {m.post_comment_placeholder()}
         </span>
-      </button>
+      </Button>
     {/if}
   </div>
 {/if}

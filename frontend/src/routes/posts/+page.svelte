@@ -857,8 +857,8 @@
         role="alert"
       >
         <span>{m.posts_card_render_failed()}</span>
-        <button type="button" class="tap-target ml-auto font-bold underline" onclick={reset}
-          >{m.common_retry_button()}</button
+        <Button variant="bare" class="tap-target ml-auto font-bold underline" onclick={reset}
+          >{m.common_retry_button()}</Button
         >
       </div>
     {/snippet}
@@ -1039,8 +1039,8 @@
         class="bg-red-err/10 text-red-err border-red-err/20 mb-6 flex items-center gap-3 rounded-2xl border p-4 text-sm"
       >
         <span>{errorMessage}</span>
-        <button class="ml-auto text-xs font-bold underline" onclick={refreshPosts}
-          >{m.common_retry_button()}</button
+        <Button variant="bare" class="ml-auto text-xs font-bold underline" onclick={refreshPosts}
+          >{m.common_retry_button()}</Button
         >
       </div>
     {/if}
@@ -1052,10 +1052,10 @@
       <div class="text-text-muted mb-4 flex items-center gap-2 text-xs" role="status">
         {#if storedRefreshFailed && !loading}
           <span>{m.posts_stored_not_refreshed()}</span>
-          <button
-            type="button"
+          <Button
+            variant="bare"
             class="tap-target ml-auto font-bold underline"
-            onclick={refreshPosts}>{m.common_retry_button()}</button
+            onclick={refreshPosts}>{m.common_retry_button()}</Button
           >
         {:else}
           <RefreshCw size={14} class="animate-spin opacity-60" />
@@ -1106,8 +1106,10 @@
               <h3 class="text-text-main mb-1 text-lg font-bold">
                 {m.posts_load_error_title()}
               </h3>
-              <button class="text-text-muted mt-1 text-sm underline" onclick={refreshPosts}
-                >{m.common_retry_button()}</button
+              <Button
+                variant="bare"
+                class="text-text-muted mt-1 text-sm underline"
+                onclick={refreshPosts}>{m.common_retry_button()}</Button
               >
             </div>
           {/if}
@@ -1139,10 +1141,10 @@
           {:else if activeFeed === 'foryou'}
             <p class="text-text-muted text-sm">
               {m.posts_empty_foryou()}
-              <button
-                type="button"
+              <Button
+                variant="bare"
                 class="tap-target font-medium underline"
-                onclick={() => navigateFeed('all')}>{m.posts_tab_campus()}</button
+                onclick={() => navigateFeed('all')}>{m.posts_tab_campus()}</Button
               >.
             </p>
           {:else}

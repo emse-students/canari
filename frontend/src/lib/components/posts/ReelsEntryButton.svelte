@@ -1,4 +1,6 @@
 <script lang="ts">
+  import { fromAction } from 'svelte/attachments';
+  import Button from '$lib/components/ui/Button.svelte';
   /**
    * THE CANAREELS ENTRY, AN ICON AT THE RIGHT END OF THE FEED'S TAB ROW (user, 2026-10-16, in the
    * spirit of the old IGTV button). A tap goes STRAIGHT INTO the full-screen reel viewer at the top
@@ -76,11 +78,11 @@
   }
 </script>
 
-<button
-  type="button"
-  bind:this={entry}
+<Button
+  variant="bare"
+  bind:el={entry}
   data-reels-entry
-  use:guideAnchor={'posts.reels'}
+  {@attach fromAction(guideAnchor, () => 'posts.reels')}
   aria-label={m.posts_reels_open()}
   title={m.posts_reels_open()}
   aria-haspopup="dialog"
@@ -91,7 +93,7 @@
     : ''}"
 >
   <Clapperboard size={18} aria-hidden="true" />
-</button>
+</Button>
 
 {#if stream.opened && stream.firstPage}
   <ReelViewer

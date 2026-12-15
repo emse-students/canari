@@ -1,4 +1,6 @@
 <script lang="ts">
+  import Input from '$lib/components/ui/Input.svelte';
+  import Button from '$lib/components/ui/Button.svelte';
   import { Plus, Trash2 } from '@lucide/svelte';
   import {
     newPollOption,
@@ -50,33 +52,33 @@
 
   {#each options as option, index (option.id)}
     <div class="flex items-center gap-2">
-      <input
+      <Input
         bind:value={option.label}
         maxlength="150"
         placeholder={m.poll_option_placeholder({ position: index + 1 })}
-        class="border-cn-border/70 bg-cn-surface text-text-main w-full rounded-xl border px-4 py-2.5 text-sm font-medium shadow-sm transition-all outline-none"
+        class="w-full"
       />
-      <button
-        type="button"
+      <Button
+        variant="bare"
         onclick={() => removeOption(index)}
         disabled={!canRemove}
         class="ui-icon-button text-text-muted hover:text-text-main shrink-0 rounded-xl transition-colors hover:bg-black/5 disabled:opacity-25 dark:hover:bg-white/10"
         aria-label={m.poll_remove_option_aria({ position: index + 1 })}
       >
         <Trash2 size={16} />
-      </button>
+      </Button>
     </div>
   {/each}
 
   {#if options.length < POLL_MAX_OPTIONS}
-    <button
-      type="button"
+    <Button
+      variant="bare"
       onclick={addOption}
       class="text-accent-text hover:bg-accent/10 flex items-center gap-1.5 rounded-xl px-2 py-1.5 text-sm font-bold transition-colors"
     >
       <Plus size={16} strokeWidth={2.5} />
       {m.poll_add_option()}
-    </button>
+    </Button>
   {/if}
 
   {#if issue}

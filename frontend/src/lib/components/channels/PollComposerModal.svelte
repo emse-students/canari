@@ -1,4 +1,6 @@
 <script lang="ts">
+  import Input from '$lib/components/ui/Input.svelte';
+  import Button from '$lib/components/ui/Button.svelte';
   import { Log } from '$lib/utils/Log';
   import { SalonLaneHeldError, SalonTurnAbandonedError } from '$lib/utils/chat/messaging';
   import { X, ChartColumn } from '@lucide/svelte';
@@ -116,14 +118,14 @@
   <div class="border-cn-border flex items-center gap-2 border-b p-4">
     <ChartColumn size={18} strokeWidth={2.5} class="text-accent-icon shrink-0" />
     <h2 class="text-text-main flex-1 text-base font-bold">{m.channel_poll_title()}</h2>
-    <button
-      type="button"
+    <Button
+      variant="bare"
       onclick={close}
       class="ui-icon-button text-text-muted rounded-xl hover:bg-black/5 dark:hover:bg-white/10"
       aria-label={m.common_close_label()}
     >
       <X size={18} />
-    </button>
+    </Button>
   </div>
 
   <div class="min-h-0 flex-1 space-y-4 overflow-y-auto p-4">
@@ -131,12 +133,12 @@
       <label for="poll-question" class="text-text-main mb-1.5 block text-sm font-semibold">
         {m.post_poll_question_label()}
       </label>
-      <input
+      <Input
         id="poll-question"
         bind:value={question}
         maxlength="300"
         placeholder={m.channel_poll_question_placeholder()}
-        class="border-cn-border text-text-main w-full rounded-xl border bg-transparent px-3 py-2 text-sm focus:outline-none"
+        class="w-full"
       />
     </div>
 
@@ -170,20 +172,20 @@
   </div>
 
   <div class="border-cn-border flex justify-end gap-2 border-t p-4">
-    <button
-      type="button"
+    <Button
+      variant="bare"
       onclick={close}
       class="text-text-muted rounded-xl px-4 py-2 text-sm font-semibold hover:bg-black/5 dark:hover:bg-white/10"
     >
       {m.common_cancel_button()}
-    </button>
-    <button
-      type="button"
+    </Button>
+    <Button
+      variant="bare"
       onclick={submit}
       disabled={!canSubmit || submitting}
       class="bg-accent text-on-accent rounded-xl px-5 py-2 text-sm font-bold transition-all hover:brightness-105 active:scale-95 disabled:cursor-not-allowed disabled:opacity-50"
     >
       {submitting ? m.common_sending_label() : m.channel_poll_submit_button()}
-    </button>
+    </Button>
   </div>
 </ModalOverlay>
