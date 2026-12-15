@@ -203,6 +203,11 @@ export const ACCOUNT_ERASURE_COVERAGE: Record<string, ErasureDisposition> = {
   // the pseudonym, the typed answers and the points leave with them); the host of a game becomes
   // `[deleted]` and the game stays until its 30-day sweep.
   'quiz_players.userId': { action: 'delete' },
+  // Migration 215: the character a GUEST drew at join (a member's lives in core-service, erased there).
+  // Seven catalogue indices naming nobody, and it goes with the player row deleted just above.
+  'quiz_players.character': NO_ACCOUNT(
+    'a guest character: seven catalogue indices with no account, deleted with the player row'
+  ),
   'quiz_answers.answer': NO_ACCOUNT(
     'a choice, a value or a typed text of a player, deleted with the player'
   ),

@@ -4,6 +4,8 @@ import type { RankedPlayer } from './canaquiz-ranking';
 /** What the game announces. They reach the gateway as signal frames (`canaquiz-gateway-events.ts`). */
 export type CanaquizGameEvent =
   | { type: 'player.joined'; gameId: string; playerId: string; name: string }
+  /** The host removed a player from the lobby; the removed phone is told too (its row stays). */
+  | { type: 'player.removed'; gameId: string; playerId: string }
   | {
       type: 'question.opened';
       gameId: string;

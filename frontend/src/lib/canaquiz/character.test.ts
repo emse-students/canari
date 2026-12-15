@@ -12,10 +12,12 @@ import {
   CHARACTER_MOODS,
   CHARACTER_SIZES,
   CHARACTER_SLOTS,
+  GAME_SLOTS,
   characterPageState,
   DEFAULT_CHARACTER,
   randomCharacter,
   stepCharacter,
+  stepGameCharacter,
   validateCharacter,
 } from './character';
 import { characterSvg } from './characterArt';
@@ -67,6 +69,28 @@ describe('choosing a character', () => {
     const last = { ...DEFAULT_CHARACTER, hat: CHARACTER_SIZES.hat - 1 };
     expect(stepCharacter(last, 'hat', 1)).toEqual({ ...last, hat: 0 });
     expect(stepCharacter(DEFAULT_CHARACTER, 'hat', -1).hat).toBe(CHARACTER_SIZES.hat - 1);
+  });
+});
+
+describe('the game picker', () => {
+  it('has exactly six rows, none for the outfit colour', () => {
+    expect(GAME_SLOTS.map((slot) => slot.field)).toEqual([
+      'skin',
+      'hair',
+      'hairColor',
+      'hat',
+      'outfit',
+      'accessory',
+    ]);
+  });
+
+  it('draws a new outfit colour when the outfit changes, and only then', () => {
+    const start = { ...DEFAULT_CHARACTER, outfit: 0, outfitColor: 0 };
+    const rng = () => 0.99;
+    const outfit = stepGameCharacter(start, 'outfit', 1, rng);
+    expect(outfit.outfit).toBe(1);
+    expect(outfit.outfitColor).toBe(CHARACTER_SIZES.outfitColor - 1);
+    expect(stepGameCharacter(start, 'hat', 1, rng).outfitColor).toBe(0);
   });
 });
 

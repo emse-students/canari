@@ -156,10 +156,13 @@ const PAGE_TITLES: Record<string, () => string> = {
   '/canaquiz': () => m.canaquiz_title(),
   '/canaquiz/character': () => m.canaquiz_char_title(),
   '/canaquiz/new': () => m.canaquiz_editor_new_title(),
+  '/canaquiz/play': () => m.canaquiz_game_play_title(),
   '/login': () => m.seo_login_title(),
   '/directory': () => m.directory_heading(),
   // The dev-only preview of the mail screens (a 404 in every build).
   '/dev/mail-preview': () => m.mail_title(),
+  // The dev-only preview of the CanaQuiz game screens (a 404 in every build).
+  '/dev/canaquiz': () => m.canaquiz_title(),
   '/documents': () => m.reviewer_docs_title(),
   '/events': () => m.events_heading(),
   '/forms/cancel': () => m.form_cancel_title(),
@@ -173,6 +176,8 @@ const PAGE_TITLES: Record<string, () => string> = {
   '/lists': () => m.list_heading(),
   '/lists/new': () => m.list_new_create_btn(),
   '/profile': () => m.seo_profile_title(),
+  // The short link a CanaQuiz QR code carries: the join screen.
+  '/q': () => m.canaquiz_game_play_title(),
   '/search': () => m.search_label(),
   '/settings': () => m.settings_page_title(),
   '/settings/principes': () => m.settings_principles_label(),

@@ -15,8 +15,8 @@ import { join } from 'path';
 import { Client } from 'pg';
 import { DataSource } from 'typeorm';
 import { CanaquizClock, CanaquizEvents, type CanaquizGameEvent } from './canaquiz-events';
-import { CANAQUIZ_DEFAULT_PSEUDONYM } from './canaquiz-game.constants';
-import { CanaquizDirectory } from './canaquiz-directory';
+import { CANAQUIZ_COUNTDOWN_MS, CANAQUIZ_DEFAULT_PSEUDONYM } from './canaquiz-game.constants';
+import { SqlCanaquizDirectory } from './canaquiz-directory';
 import { CanaquizGameService } from './canaquiz-game.service';
 import { CanaquizService } from './canaquiz.service';
 import { takeLogged } from '../common/testing/integration-log-guard.it-fixture';
@@ -42,26 +42,7 @@ class FakeClock extends CanaquizClock {
   }
 }
 
-/** The account tables are core-service's: the scratch schema gets the two columns the game reads. */
-class FixtureDirectory extends CanaquizDirectory {
-  constructor(private readonly ds: DataSource) {
-    super();
-  }
-  async displayNameOf(userId: string): Promise<string | null> {
-    const rows = await this.ds.query(`SELECT "displayName" FROM users WHERE id = $1`, [userId]);
-    return rows[0]?.displayName ?? null;
-  }
-  async charactersOf(playerIds: readonly string[]): Promise<Map<string, unknown>> {
-    if (playerIds.length === 0) return new Map();
-    const rows = await this.ds.query(
-      `SELECT p."id" AS id, c."spec" AS spec FROM quiz_players p
-         JOIN canaquiz_characters c ON c."userId" = p."userId" WHERE p."id" = ANY($1::uuid[])`,
-      [playerIds]
-    );
-    return new Map(rows.map((r: { id: string; spec: unknown }) => [r.id, r.spec]));
-  }
-}
-
+/** The account tables are core-service's: the scratch schema gets the columns the REAL directory reads. */
 class RecordingEvents extends CanaquizEvents {
   seen: CanaquizGameEvent[] = [];
   publish(event: CanaquizGameEvent): void {
@@ -120,6 +101,7 @@ maybe('CanaQuiz live game against PostgreSQL (migration 211)', () => {
       '208_canaquiz.sql',
       '211_canaquiz_games.sql',
       '214_canaquiz_game_access.sql',
+      '215_canaquiz_player_removed_character.sql',
     ]) {
       const sql = readFileSync(join(__dirname, '..', 'migrations', file), 'utf8');
       await ds.query(sql);
@@ -170,7 +152,7 @@ maybe('CanaQuiz live game against PostgreSQL (migration 211)', () => {
       associations as never,
       clock,
       events,
-      new FixtureDirectory(ds)
+      new SqlCanaquizDirectory(ds)
     );
   });
 
@@ -182,9 +164,26 @@ maybe('CanaQuiz live game against PostgreSQL (migration 211)', () => {
     return { quiz, game, alice, bob };
   }
 
+  /** Lets the 3-2-1 count of a timed question run out, so answers are accepted (a slide has none). */
+  const afterCount = (s: { openedAt: string | null; serverNow: string }) => {
+    if (s.openedAt && Date.parse(s.openedAt) > Date.parse(s.serverNow)) {
+      clock.advance(Date.parse(s.openedAt) - Date.parse(s.serverNow));
+    }
+  };
+
   /** The host's click: "next" from the state the host's screen shows. */
-  const step = async (gameId: string) =>
-    games.next(gameId, 'host', (await games.stateFor(gameId, 'host')).status);
+  const step = async (gameId: string) => {
+    const s = await games.next(gameId, 'host', (await games.stateFor(gameId, 'host')).status);
+    afterCount(s);
+    return s;
+  };
+
+  /** The host starts the game and the first question's count runs out. */
+  const begin = async (gameId: string) => {
+    const s = await games.start(gameId, 'host');
+    afterCount(s);
+    return s;
+  };
 
   const rows = (gameId: string, index: number) =>
     ds.getRepository(QuizAnswer).find({ where: { gameId, questionIndex: index } });
@@ -204,7 +203,7 @@ maybe('CanaQuiz live game against PostgreSQL (migration 211)', () => {
     expect((await games.join('alice', game.code, 'Other')).playerId).toBe(alice.playerId);
 
     // Q0 true/false, 20 s.
-    let s = await games.start(id, 'host');
+    let s = await begin(id);
     expect(s.status).toBe('question');
     expect(s.question).toEqual(expect.objectContaining({ kind: 'true_false', timeLimitSec: 20 }));
     expect(s.question).not.toHaveProperty('correct');
@@ -236,11 +235,19 @@ maybe('CanaQuiz live game against PostgreSQL (migration 211)', () => {
     s = await games.stateFor(id, 'alice');
     expect(s.status).toBe('reveal');
     expect(s.reveal).toMatchObject({ counts: [1, 1], correct: true, answered: 2, correctCount: 1 });
-    expect(s.me?.result).toEqual({ correct: true, gained: 950, streak: 1 });
+    expect(s.me?.result).toEqual({
+      correct: true,
+      gained: 950,
+      streak: 1,
+      answerMs: 2000,
+      choices: null,
+    });
     expect((await games.stateFor(id, 'bob')).me?.result).toEqual({
       correct: false,
       gained: 0,
       streak: 0,
+      answerMs: 5000,
+      choices: null,
     });
     await expect(games.answer(id, 'bob', 0, { value: true })).rejects.toMatchObject({
       status: 409,
@@ -278,11 +285,15 @@ maybe('CanaQuiz live game against PostgreSQL (migration 211)', () => {
       correct: true,
       gained: 2000,
       streak: 2,
+      answerMs: 0,
+      choices: [0],
     });
     expect((await games.stateFor(id, 'bob')).me?.result).toEqual({
       correct: true,
       gained: 1500,
       streak: 1,
+      answerMs: 5000,
+      choices: [0],
     });
     s = await step(id);
     // Two players: the screen lists only the leader, the last player is never listed (charter).
@@ -318,12 +329,21 @@ maybe('CanaQuiz live game against PostgreSQL (migration 211)', () => {
       correct: false,
       gained: 0,
       streak: 0,
+      answerMs: null,
+      choices: null,
     });
     expect((await games.stateFor(id, 'bob')).me?.result).toEqual({
       correct: true,
       gained: 950,
       streak: 2,
+      answerMs: 1000,
+      choices: null,
     });
+    // The host's reveal lists every typed spelling; a player's never carries free text.
+    expect((await games.stateFor(id, 'host')).reveal?.typed).toEqual([
+      { text: 'paris!', count: 1, correct: true },
+    ]);
+    expect((await games.stateFor(id, 'bob')).reveal).not.toHaveProperty('typed');
 
     s = await step(id);
     const bobStanding = (await games.stateFor(id, 'bob')).ranking?.me;
@@ -350,7 +370,7 @@ maybe('CanaQuiz live game against PostgreSQL (migration 211)', () => {
 
   it('refuses a malformed answer without recording it, and an answer from a non-player', async () => {
     const { game } = await newGame();
-    await games.start(game.gameId, 'host');
+    await begin(game.gameId);
     await expect(games.answer(game.gameId, 'alice', 0, { value: 'yes' })).rejects.toMatchObject({
       status: 400,
     });
@@ -365,7 +385,7 @@ maybe('CanaQuiz live game against PostgreSQL (migration 211)', () => {
 
   it('answers a malformed SECOND answer as a duplicate, the first one standing', async () => {
     const { game, alice } = await newGame();
-    await games.start(game.gameId, 'host');
+    await begin(game.gameId);
     await games.answer(game.gameId, 'alice', 0, { value: true });
     const again = await games.answer(game.gameId, 'alice', 0, { value: 'garbage' });
     expect(again).toEqual({ accepted: true, duplicate: true });
@@ -389,7 +409,7 @@ maybe('CanaQuiz live game against PostgreSQL (migration 211)', () => {
     const { game } = await newGame();
     await games.join('carol', game.code, 'Carol');
     expect((await games.stateFor(game.gameId, 'alice')).playerCount).toBe(3); // lobby
-    await games.start(game.gameId, 'host');
+    await begin(game.gameId);
     await games.answer(game.gameId, 'alice', 0, { value: true });
     await games.answer(game.gameId, 'bob', 0, { value: true });
     await step(game.gameId); // reveal
@@ -408,7 +428,7 @@ maybe('CanaQuiz live game against PostgreSQL (migration 211)', () => {
 
   it('lets a late player join a game already running, scoring from the current question', async () => {
     const { game } = await newGame();
-    await games.start(game.gameId, 'host');
+    await begin(game.gameId);
     const late = await games.join('dave', game.code, 'Dave');
     expect(late.gameId).toBe(game.gameId);
     const answered = await games.answer(game.gameId, 'dave', 0, { value: true });
@@ -448,7 +468,7 @@ maybe('CanaQuiz live game against PostgreSQL (migration 211)', () => {
 
   it('bumps the game updatedAt when a lazy timeout closes the question', async () => {
     const { game } = await newGame();
-    await games.start(game.gameId, 'host');
+    await begin(game.gameId);
     const read = async (): Promise<number> =>
       new Date(
         (await ds.query('SELECT "updatedAt" FROM quiz_games WHERE id = $1', [game.gameId]))[0]
@@ -464,7 +484,7 @@ maybe('CanaQuiz live game against PostgreSQL (migration 211)', () => {
 
   it('ends a game early, counting the open scored question first', async () => {
     const { game } = await newGame();
-    await games.start(game.gameId, 'host');
+    await begin(game.gameId);
     await games.answer(game.gameId, 'alice', 0, { value: true });
     const s = await games.end(game.gameId, 'host');
     expect(s.status).toBe('finished');
@@ -484,7 +504,7 @@ maybe('CanaQuiz live game against PostgreSQL (migration 211)', () => {
 
   it('cascades a game away with its players and answers (what the 30-day sweep will rely on)', async () => {
     const { game } = await newGame();
-    await games.start(game.gameId, 'host');
+    await begin(game.gameId);
     await games.answer(game.gameId, 'alice', 0, { value: true });
     await ds.query('DELETE FROM quiz_games WHERE id = $1', [game.gameId]);
     expect(
@@ -499,6 +519,73 @@ maybe('CanaQuiz live game against PostgreSQL (migration 211)', () => {
     const quiz = await authoring.create('host', { title: 'Empty', questions: [] });
     await expect(games.createGame('host', quiz.id)).rejects.toMatchObject({ status: 409 });
   });
+  it('holds a timed question in a 3-2-1 count: the text shows, nobody can answer, the clock starts after', async () => {
+    const { game } = await newGame();
+    const started = await games.start(game.gameId, 'host');
+    expect(Date.parse(started.openedAt as string) - Date.parse(started.serverNow)).toBe(
+      CANAQUIZ_COUNTDOWN_MS
+    );
+    expect(started.question?.kind).toBe('true_false'); // the text is already there for the count
+    await expect(games.answer(game.gameId, 'alice', 0, { value: true })).rejects.toMatchObject({
+      status: 409,
+      response: { code: 'CANAQUIZ_QUESTION_CLOSED' },
+    });
+    expect(await rows(game.gameId, 0)).toHaveLength(0);
+    clock.advance(CANAQUIZ_COUNTDOWN_MS);
+    await expect(games.answer(game.gameId, 'alice', 0, { value: true })).resolves.toMatchObject({
+      duplicate: false,
+    });
+    // The time limit counts from the opening, so the count costs nobody a point.
+    expect((await rows(game.gameId, 0))[0].points).toBe(1000);
+  });
+
+  it('removes a player from the lobby: counted nowhere, told, never back, and only by the host', async () => {
+    const { game, alice } = await newGame();
+    await expect(games.removePlayer(game.gameId, 'alice', alice.playerId)).rejects.toMatchObject({
+      status: 404,
+    });
+    const after = await games.removePlayer(game.gameId, 'host', alice.playerId);
+    expect(after.playerCount).toBe(1);
+    expect(after.lobbyPlayers?.map((p) => p.name)).toEqual(['Bob']);
+    expect(events.seen).toContainEqual({
+      type: 'player.removed',
+      gameId: game.gameId,
+      playerId: alice.playerId,
+    });
+    // The removed phone reads "removed" instead of an error, and cannot come back or answer.
+    expect((await games.stateFor(game.gameId, 'alice')).me?.removed).toBe(true);
+    await expect(games.join('alice', game.code)).rejects.toMatchObject({
+      status: 403,
+      response: { code: 'CANAQUIZ_REMOVED' },
+    });
+    await expect(games.removePlayer(game.gameId, 'host', alice.playerId)).rejects.toMatchObject({
+      status: 404,
+    });
+    await begin(game.gameId);
+    await expect(games.answer(game.gameId, 'alice', 0, { value: true })).rejects.toMatchObject({
+      status: 404,
+    });
+    // A game under way keeps its players: a removal there would move other players' ranks.
+    await expect(games.removePlayer(game.gameId, 'host', alice.playerId)).rejects.toMatchObject({
+      status: 409,
+    });
+    expect((await games.stateFor(game.gameId, 'bob')).me?.removed).toBe(false);
+  });
+
+  it('tells a player how many play, except the one at the bottom', async () => {
+    const { game } = await newGame();
+    await games.join('carol', game.code, 'Carol');
+    await begin(game.gameId);
+    await games.answer(game.gameId, 'alice', 0, { value: true });
+    clock.advance(1000);
+    await games.answer(game.gameId, 'bob', 0, { value: true });
+    await step(game.gameId);
+    await step(game.gameId);
+    expect((await games.stateFor(game.gameId, 'alice')).ranking?.me?.of).toBe(3);
+    expect((await games.stateFor(game.gameId, 'bob')).ranking?.me?.of).toBe(3);
+    expect((await games.stateFor(game.gameId, 'carol')).ranking?.me?.of).toBeNull();
+  });
+
   describe('slice 3: players, access options and the reconnect rule', () => {
     const open = async (options: { guestsAllowed?: boolean; pseudonyms?: boolean } = {}) => {
       const quiz = await authoring.create('host', { title: 'Culture', questions: QUESTIONS });
@@ -563,7 +650,7 @@ maybe('CanaQuiz live game against PostgreSQL (migration 211)', () => {
 
     it('keeps the score of a member who drops and returns, with no second join announced', async () => {
       const { game, alice } = await newGame();
-      await games.start(game.gameId, 'host');
+      await begin(game.gameId);
       clock.advance(1000);
       await games.answer(game.gameId, 'alice', 0, { value: true });
       const joinedBefore = events.seen.filter((e) => e.type === 'player.joined').length;
@@ -579,7 +666,7 @@ maybe('CanaQuiz live game against PostgreSQL (migration 211)', () => {
       const game = await open({ guestsAllowed: true });
       const guest = await games.joinGuest(game.code, 'Zed', '1.2.3.4');
       const who = { guestPlayerId: guest.playerId };
-      await games.start(game.gameId, 'host');
+      await begin(game.gameId);
       clock.advance(2000);
       await games.answer(game.gameId, who, 0, { value: true });
       clock.advance(30_000); // past Q0's 20 s: the question is over
@@ -614,6 +701,45 @@ maybe('CanaQuiz live game against PostgreSQL (migration 211)', () => {
       });
     });
 
+    it('stores the character a guest drew, refuses a bad one, and a member keeps the account one', async () => {
+      const game = await open({ guestsAllowed: true });
+      const drawn = {
+        skin: 1,
+        hair: 2,
+        hairColor: 3,
+        hat: 4,
+        outfit: 5,
+        outfitColor: 0,
+        accessory: 6,
+      };
+      await expect(
+        games.joinGuest(game.code, 'Bad', '1.2.3.4', { ...drawn, hat: 99 })
+      ).rejects.toMatchObject({ status: 400, response: { code: 'CANAQUIZ_CHARACTER_INVALID' } });
+      const g = await games.joinGuest(game.code, 'Zed', '1.2.3.4', drawn);
+      const m = await games.join('m1', game.code);
+      await ds.query(`INSERT INTO canaquiz_characters ("userId", spec) VALUES ('m1', '{"hat":3}')`);
+      const asHost = await games.stateFor(game.gameId, 'host');
+      expect(asHost.characters).toEqual({ [g.playerId]: drawn, [m.playerId]: { hat: 3 } });
+    });
+
+    it('does not count a removed guest toward the guest bound, and cannot bar a re-scan', async () => {
+      const game = await open({ guestsAllowed: true });
+      const admit = jest.spyOn(
+        (games as unknown as { guestBounds: { admit: (...a: unknown[]) => void } }).guestBounds,
+        'admit'
+      );
+      const first = await games.joinGuest(game.code, 'Zed', '1.2.3.4');
+      await games.removePlayer(game.gameId, 'host', first.playerId);
+      // A guest has no identity: the kick ended that session, but a new scan is a new row.
+      const second = await games.joinGuest(game.code, 'Zed', '1.2.3.4');
+      expect(second.playerId).not.toBe(first.playerId);
+      // The count handed to the bound is the guests still in: the removed one is gone from it.
+      expect(admit).toHaveBeenLastCalledWith(expect.anything(), game.gameId, 0);
+      expect(
+        (await games.stateFor(game.gameId, { guestPlayerId: first.playerId })).me?.removed
+      ).toBe(true);
+    });
+
     it('carries the account-bound characters of the players shown, and none for a guest', async () => {
       const game = await open({ guestsAllowed: true });
       const m = await games.join('m1', game.code);
@@ -627,7 +753,7 @@ maybe('CanaQuiz live game against PostgreSQL (migration 211)', () => {
       );
       expect(Object.keys(asHost.characters)).toEqual([m.playerId]);
       const asGuest = await games.stateFor(game.gameId, { guestPlayerId: g.playerId });
-      expect(asGuest.characters).toEqual({});
+      expect(asGuest.characters).toEqual({}); // this guest drew none
       expect(asGuest.lobbyPlayers).toBeUndefined(); // only the host lists the lobby
     });
   });

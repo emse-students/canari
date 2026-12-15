@@ -165,7 +165,9 @@
   --color-pic-glass-lit: #fff3c4;
   --color-pic-flame: #ff8a1f;
   --color-pic-flame-core: #ffe27a;
+}
 
+:root {
   /* ============================ THE CANAQUIZ CHARACTERS ============================
      Fixed colours of the characters drawn in Le Pic's style (`CanaCharacter.svelte`, owner, 2026-12-10):
      the same on every theme, like the `--color-pic-*` ones above. `skin-N`, `hair-N` and `outfit-N` are the
@@ -266,7 +268,9 @@
   --color-cq-wizard: #6b3fd4;
   --color-cq-wizard-shade: #5a32b8;
   --color-cq-yellow-soft: #ffe066;
+}
 
+@theme {
   /* ================================= THE BUBBLES =================================
      The outgoing bubble is the most identity-carrying surface in a chat application, and the
      decision (user, 2026-09-08) is that it is YELLOW. The reference fills it with the product's
@@ -3979,4 +3983,66 @@ input:not(
   ):focus {
   /* Transparent, not none: forced-colors mode still paints it, so keyboard focus stays visible there. */
   outline: 2px solid transparent;
+}
+
+/* CanaQuiz game tokens (owner, 2026-12-15: the game screens match the agreed mock-up exactly).
+   docs/wiki/frontend/modules/canaquiz.md, "The game screens". Only the game components read these. */
+:root {
+  --cq-a: #ff5a5f;
+  --cq-b: #7b5cff;
+  --cq-c: #12b5a5;
+  --cq-d: #f6c232;
+  --cq-ok: #1fbf6b;
+  --cq-bad: #ff5a5f;
+  --cq-blue: #3b82f6;
+  --cq-pink: #ec4899;
+  --cq-confetti-pink: #ff6fae;
+  --cq-on-accent: #151b2c;
+  --cq-white: #fff;
+  --cq-desk: #f6c232;
+  --cq-on-desk: #151b2c;
+  --cq-ink: #151b2c;
+  --cq-glass: rgb(255 255 255 / 0.62);
+  --cq-glass-edge: rgb(255 255 255 / 0.7);
+  --cq-phone-frame: #0b0e18;
+  --cq-shadow: rgb(21 27 44 / 0.22);
+  /* The raised key under an answer tile, and the same key pressed. */
+  --cq-lift: 0 0.3rem 0 var(--cq-shadow);
+  --cq-lift-pressed: 0 0.125rem 0 var(--cq-shadow);
+  --cq-lobby-1: #fff1b8;
+  --cq-lobby-2: #ffc6d6;
+  --cq-question-1: #d9f3ff;
+  --cq-question-2: #efe4ff;
+  --cq-reveal-1: #e3fff1;
+  --cq-reveal-2: #d9f3ff;
+  --cq-rank-1: #ffe1f0;
+  --cq-rank-2: #fff1b8;
+  --cq-podium-1: #fff1b8;
+  --cq-podium-2: #ffd0a8;
+  --cq-party-1: #ffd45d;
+  --cq-party-2: #ff8fab;
+  --cq-gold-1: #ffe27a;
+  --cq-gold-2: #f6b800;
+  --cq-silver-1: #eef1f6;
+  --cq-silver-2: #b8c0d0;
+  --cq-bronze-1: #f3b27a;
+  --cq-bronze-2: #c9763a;
+}
+:root[data-theme='dark'] {
+  --cq-desk: #1e2848;
+  --cq-on-desk: #e4e6eb;
+  --cq-ink: #fff;
+  --cq-glass: rgb(255 255 255 / 0.09);
+  --cq-glass-edge: rgb(255 255 255 / 0.14);
+  --cq-shadow: rgb(0 0 0 / 0.5);
+  --cq-lobby-1: #2b1d6b;
+  --cq-lobby-2: #101a3a;
+  --cq-question-1: #0f2a5c;
+  --cq-question-2: #1a1046;
+  --cq-reveal-1: #0b3a3a;
+  --cq-reveal-2: #0f2a5c;
+  --cq-rank-1: #3b0f4d;
+  --cq-rank-2: #1b1550;
+  --cq-podium-1: #3a2a00;
+  --cq-podium-2: #3b0f4d;
 }

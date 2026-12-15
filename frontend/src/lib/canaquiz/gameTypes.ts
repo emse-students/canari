@@ -1,0 +1,101 @@
+/** The wire shapes of a live CanaQuiz game, as `GET games/:id/state` answers them (slice 3). */
+
+export type GameStatus = 'lobby' | 'question' | 'reveal' | 'ranking' | 'finished';
+export type GameMode = 'projector' | 'projector_phones' | 'phones';
+type QuestionKind = 'multiple_choice' | 'true_false' | 'typed_answer' | 'poll' | 'slide';
+
+/** A question as a player may see it: never the answer key. */
+interface PublicQuestion {
+  kind: QuestionKind;
+  prompt: string;
+  points: number;
+  timeLimitSec: number;
+  multi?: boolean;
+  choices?: string[];
+  body?: string | null;
+}
+
+/** What a question turned out to be, shown at the reveal. */
+interface RevealView {
+  index: number;
+  kind: QuestionKind;
+  scored: boolean;
+  /** Choice indices for a choice question, accepted spellings for a typed one. */
+  correct: number[] | string[] | null;
+  counts: number[] | null;
+  answered: number;
+  correctCount: number;
+  /** Host only: the spellings players typed, most frequent first. */
+  typed?: Array<{ text: string; count: number; correct: boolean }>;
+}
+
+export interface RankedPlayer {
+  playerId: string;
+  name: string;
+  points: number;
+  rank: number;
+  streak: number;
+  gain?: number;
+  /** Points of the player one rank above, when there is one. */
+  gapUp?: number | null;
+}
+
+interface NeighbourRef {
+  playerId: string;
+  name: string;
+  points: number;
+}
+
+export interface PlayerStanding {
+  rank: number;
+  points: number;
+  streak: number;
+  /** The player just ahead, or null for the leader. */
+  gapUp: NeighbourRef | null;
+  /** The player just behind, shown only to the leader. */
+  leadOver: NeighbourRef | null;
+  /** Players in the field, or null when the server keeps it back (nobody is shown last). */
+  of: number | null;
+}
+
+interface GameMe {
+  playerId: string;
+  name: string;
+  answered: boolean;
+  /** The host took this player out of the lobby. */
+  removed: boolean;
+  result: {
+    correct: boolean | null;
+    gained: number;
+    streak: number;
+    /** How long the answer took, in ms. */
+    answerMs: number | null;
+    /** Choices the player picked (a poll shows them back). */
+    choices: number[] | null;
+  } | null;
+}
+
+export interface GameState {
+  gameId: string;
+  status: GameStatus;
+  mode: GameMode;
+  code?: string;
+  isHost: boolean;
+  index: number;
+  questionCount: number;
+  serverNow: number;
+  openedAt: number | null;
+  closesAt: number | null;
+  question: PublicQuestion | null;
+  reveal: RevealView | null;
+  ranking: { top: RankedPlayer[]; me: PlayerStanding | null } | null;
+  playerCount?: number;
+  answeredCount?: number;
+  access: { guestsAllowed: boolean; pseudonyms: boolean; joinsClosed: boolean };
+  lobbyPlayers?: Array<{ playerId: string; name: string }>;
+  characters: Record<string, unknown>;
+  me: GameMe | null;
+}
+
+/** An answer as the server takes it. */
+export type AnswerBody = { choices: number[] } | { value: boolean } | { text: string };

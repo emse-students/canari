@@ -1,0 +1,591 @@
+<script lang="ts">
+  import { onDestroy, onMount } from 'svelte';
+  import { m } from '$lib/paraglide/messages';
+  import { Log } from '$lib/utils/Log';
+  import CanaCharacter from '../CanaCharacter.svelte';
+  import AnswerShape from './AnswerShape.svelte';
+  import Button from '$lib/components/ui/Button.svelte';
+  import Input from '$lib/components/ui/Input.svelte';
+  import Confetti from './Confetti.svelte';
+  import type { CanaquizCharacter } from '$lib/canaquiz/character';
+  import type { AnswerBody, GameState } from '$lib/canaquiz/gameTypes';
+  import {
+    countSecondsLeft,
+    modeLayout,
+    phoneView,
+    podiumHeadline,
+    rankLabel,
+    remainingMs,
+    standingLine,
+    standingText,
+    timeFraction,
+  } from '$lib/canaquiz/gameView';
+
+  /**
+   * THE PLAYER'S PHONE SCREENS, drawn as the owner's mock-up of 2026-12-15: lobby, question (four
+   * coloured shapes), sent, win/lose/poll reveal, ranking with the gap to the one ahead, final.
+   * It draws the game state it is given and sends an answer through `onAnswer`; the clock is the server's.
+   * docs/wiki/frontend/modules/canaquiz.md, "The game screens".
+   */
+  interface Props {
+    game: GameState;
+    character: CanaquizCharacter;
+    /** `Date.now()` when `game` arrived, to age the server's `serverNow`. */
+    fetchedAt: number;
+    onAnswer: (answer: AnswerBody) => Promise<void> | void;
+    /** An answer being sent: the tiles ignore further taps. */
+    busy?: boolean;
+    /** Skip every animation to its end (tests, screenshots, prefers-reduced-motion). */
+    still?: boolean;
+  }
+
+  let { game, character, fetchedAt, onAnswer, busy = false, still = false }: Props = $props();
+
+  let tick = $state(Date.now());
+  let timer: ReturnType<typeof setInterval> | null = null;
+  let reduced = $state(false);
+  let typed = $state('');
+  let shownScore = $state(0);
+  let frame = 0;
+  const calm = $derived(still || reduced);
+
+  onMount(() => {
+    reduced = window.matchMedia('(prefers-reduced-motion: reduce)').matches;
+    timer = setInterval(() => (tick = Date.now()), 200);
+  });
+  onDestroy(() => {
+    if (timer) clearInterval(timer);
+    if (frame) cancelAnimationFrame(frame);
+  });
+
+  const elapsed = $derived(Math.max(0, tick - fetchedAt));
+  const view = $derived(phoneView(game, elapsed));
+  const countLeft = $derived(countSecondsLeft(game, elapsed));
+  const layout = $derived(modeLayout(game.mode));
+  const question = $derived(game.question);
+  const me = $derived(game.me);
+  const standing = $derived(game.ranking?.me ?? null);
+  const left = $derived(game.status === 'question' ? remainingMs(game, elapsed) : 0);
+  const fraction = $derived(timeFraction(left, question?.timeLimitSec ?? 0));
+  const seconds = $derived(Math.ceil(left / 1000));
+  const choices = $derived(question?.choices ?? []);
+  const isTyped = $derived(question?.kind === 'typed_answer');
+  const isTrueFalse = $derived(question?.kind === 'true_false');
+  const tileCount = $derived(isTrueFalse ? 2 : choices.length);
+  const result = $derived(me?.result ?? null);
+  const isPoll = $derived(game.reveal != null && !game.reveal.scored);
+  const surface = $derived(
+    view === 'finished'
+      ? 'party'
+      : view === 'reveal'
+        ? isPoll
+          ? 'party'
+          : result?.correct
+            ? 'win'
+            : 'lose'
+        : ''
+  );
+  const mood = $derived(
+    view === 'sent' || view === 'count'
+      ? 'think'
+      : view === 'reveal'
+        ? isPoll
+          ? 'happy'
+          : result?.correct
+            ? 'joy'
+            : 'worried'
+        : view === 'lobby' || view === 'finished'
+          ? 'joy'
+          : 'happy'
+  );
+  const correctText = $derived.by(() => {
+    const correct = game.reveal?.correct;
+    if (!correct || !question) return '';
+    if (game.reveal?.kind === 'typed_answer') return (correct as string[]).join(', ');
+    if (isTrueFalse)
+      return String(correct[0]) === '0' ? m.canaquiz_tf_true() : m.canaquiz_tf_false();
+    return (correct as number[]).map((i) => choices[i]).join(', ');
+  });
+  /** The text of the choice the player picked, for a poll reveal. */
+  const pollChoice = $derived.by(() => {
+    const picked = result?.choices?.[0];
+    return picked == null ? '' : (choices[picked] ?? '');
+  });
+  const line = $derived(standingText(standingLine(standing)));
+  const headline = $derived(podiumHeadline(standing));
+
+  /** Counts the score up to its true value; the final number is always written, whatever the frames did. */
+  $effect(() => {
+    const target = standing?.points ?? 0;
+    if (view !== 'ranking' && view !== 'finished') return;
+    if (calm) {
+      shownScore = target;
+      return;
+    }
+    const from = Math.max(0, target - (result?.gained ?? 0));
+    const t0 = performance.now();
+    const step = (now: number) => {
+      const k = Math.min(1, (now - t0) / 900);
+      shownScore = Math.round(from + (target - from) * k);
+      if (k < 1) frame = requestAnimationFrame(step);
+      else shownScore = target;
+    };
+    frame = requestAnimationFrame(step);
+    return () => cancelAnimationFrame(frame);
+  });
+
+  function send(answer: AnswerBody): void {
+    if (busy) {
+      Log.d('CANAQUIZ', 'tap ignored, an answer is already being sent');
+      return;
+    }
+    Log.d('CANAQUIZ', 'phone sends an answer');
+    void onAnswer(answer);
+  }
+
+  function submitTyped(): void {
+    const text = typed.trim();
+    if (!text) {
+      Log.d('CANAQUIZ', 'empty typed answer, nothing sent');
+      return;
+    }
+    send({ text });
+  }
+
+  function tap(i: number): void {
+    send(isTrueFalse ? { value: i === 0 } : { choices: [i] });
+  }
+</script>
+
+<div class="scr {surface}" data-view={view} data-surface={surface}>
+  {#if view === 'removed'}
+    <div class="mid">
+      <div class="brand">{m.canaquiz_game_brand_a()}<span>{m.canaquiz_game_brand_b()}</span></div>
+      <p class="hint">{m.canaquiz_game_removed()}</p>
+    </div>
+  {:else if view === 'count'}
+    <div class="mid" data-count={countLeft}>
+      <CanaCharacter {character} mood="think" fill decorative class="ph-who {calm ? '' : 'bob'}" />
+      <p class="hint">
+        {m.canaquiz_game_question_of({ n: game.index + 1, total: game.questionCount })}
+      </p>
+      <h2>{m.canaquiz_game_count_ready()}</h2>
+      {#if layout.phoneShowsText && question}<p class="hint count-q">{question.prompt}</p>{/if}
+    </div>
+  {:else if view === 'lobby'}
+    <div class="mid">
+      <CanaCharacter {character} {mood} fill decorative class="ph-who {calm ? '' : 'bob'}" />
+      <h2>{m.canaquiz_game_lobby_in({ name: me?.name ?? '' })}</h2>
+      <p class="hint">{m.canaquiz_game_lobby_hint()}</p>
+    </div>
+  {:else if view === 'question' && question}
+    <div class="top">
+      <span>{m.canaquiz_game_question_of({ n: game.index + 1, total: game.questionCount })}</span>
+      <b>{m.canaquiz_game_seconds({ s: seconds })}</b>
+    </div>
+    <div class="pbar"><i style="width:{fraction * 100}%"></i></div>
+    {#if layout.phoneShowsText}<h2 class="qt">{question.prompt}</h2>{/if}
+    {#if isTyped}
+      <form
+        class="typed"
+        onsubmit={(e) => {
+          e.preventDefault();
+          submitTyped();
+        }}
+      >
+        <label for="cq-typed">{m.canaquiz_game_typed_label()}</label>
+        <Input
+          id="cq-typed"
+          class="ph-typed"
+          bind:value={typed}
+          maxlength="20"
+          autocomplete="off"
+        />
+        <Button variant="bare" class="ph-btn big" type="submit" disabled={busy}
+          >{m.canaquiz_game_send()}</Button
+        >
+        <small>{m.canaquiz_game_typed_limit()}</small>
+      </form>
+    {:else}
+      <div class="tiles" class:one={tileCount === 2}>
+        {#each { length: tileCount } as _, i (i)}
+          <Button
+            variant="bare"
+            class="ph-tile ph-k{i % 4} {calm ? '' : 'in'}"
+            style="animation-delay:{i * 60}ms"
+            disabled={busy}
+            onclick={() => tap(i)}
+          >
+            <AnswerShape index={i} class="ph-tsh" />
+            {#if layout.phoneShowsText || tileCount === 2}
+              <span class="tx"
+                >{isTrueFalse
+                  ? i === 0
+                    ? m.canaquiz_tf_true()
+                    : m.canaquiz_tf_false()
+                  : choices[i]}</span
+              >
+            {/if}
+          </Button>
+        {/each}
+      </div>
+    {/if}
+  {:else if view === 'sent'}
+    <!-- The timer stays on screen after the answer, like the mock-up: the round is still running. -->
+    <div class="top">
+      <span>{m.canaquiz_game_question_of({ n: game.index + 1, total: game.questionCount })}</span>
+      <b>{m.canaquiz_game_seconds({ s: seconds })}</b>
+    </div>
+    <div class="pbar"><i style="width:{fraction * 100}%"></i></div>
+    <div class="mid">
+      <CanaCharacter {character} mood="think" fill decorative class="ph-who {calm ? '' : 'bob'}" />
+      <h2>{m.canaquiz_game_sent()}</h2>
+      <p class="hint">{m.canaquiz_game_sent_wait()}</p>
+    </div>
+  {:else if view === 'reveal'}
+    <div class="mid">
+      <CanaCharacter {character} {mood} fill decorative class="ph-who {calm ? '' : 'bob'}" />
+      {#if isPoll}
+        <h2>{m.canaquiz_game_poll_thanks()}</h2>
+        <p class="hint">
+          {pollChoice
+            ? m.canaquiz_game_poll_chose({ choice: pollChoice })
+            : m.canaquiz_game_poll_none()}
+        </p>
+      {:else if result?.correct}
+        <h2>{m.canaquiz_game_right()}</h2>
+        <div class="gain {calm ? '' : 'pop'}">+{result.gained}</div>
+        {#if result.streak >= 2}<div class="pill">
+            {m.canaquiz_game_streak_pill({ n: result.streak })}
+          </div>{/if}
+        {#if result.answerMs != null}<p class="hint">
+            {m.canaquiz_game_answered_in({
+              s: (result.answerMs / 1000).toFixed(1).replace('.', ','),
+            })}
+          </p>{/if}
+      {:else}
+        <h2>{me?.answered ? m.canaquiz_game_wrong() : m.canaquiz_game_timeout()}</h2>
+        {#if correctText}<div class="pill">
+            {m.canaquiz_game_right_answer({ answers: correctText })}
+          </div>{/if}
+      {/if}
+    </div>
+  {:else if view === 'slide'}
+    <div class="mid">
+      {#if layout.phoneShowsText && question}
+        <h2>{question.prompt}</h2>
+        {#if question.body}<p class="hint">{question.body}</p>{/if}
+      {:else}
+        <h2>{m.canaquiz_game_watch()}</h2>
+      {/if}
+    </div>
+  {:else if view === 'ranking'}
+    <div class="mid">
+      <CanaCharacter
+        {character}
+        mood={standing && standing.rank <= 3 ? 'joy' : 'happy'}
+        fill
+        decorative
+        class="ph-who {calm ? '' : 'bob'}"
+      />
+      <div class="after">{m.canaquiz_game_after({ n: game.index + 1 })}</div>
+      <div class="score">{shownScore}</div>
+      <div class="after">{m.canaquiz_game_points()}</div>
+      <div class="pill rank">
+        {standing && standing.of != null
+          ? m.canaquiz_game_you_are({ rank: rankLabel(standing.rank), n: standing.of })
+          : m.canaquiz_game_encourage()}
+      </div>
+      {#if line}<p class="hint">{line}</p>{/if}
+      {#if standing && standing.streak >= 2}
+        <div class="pill hot">{m.canaquiz_game_streak_long({ n: standing.streak })}</div>
+      {/if}
+    </div>
+  {:else if view === 'finished'}
+    <div class="mid">
+      <CanaCharacter {character} mood="joy" fill decorative class="ph-who {calm ? '' : 'bob'}" />
+      <h2>
+        {headline === 'win'
+          ? m.canaquiz_game_final_win()
+          : headline === 'podium'
+            ? m.canaquiz_game_final_podium()
+            : m.canaquiz_game_final_thanks()}
+      </h2>
+      <div class="score">{shownScore}</div>
+      <div class="after">
+        {standing && standing.of != null && standing.rank > 3
+          ? m.canaquiz_game_final_points({ rank: rankLabel(standing.rank), n: standing.of })
+          : m.canaquiz_game_points()}
+      </div>
+    </div>
+    {#if !calm && headline !== 'thanks'}<Confetti count={60} seed={game.index + 3} />{/if}
+  {/if}
+</div>
+
+<style>
+  .scr {
+    position: relative;
+    display: flex;
+    flex-direction: column;
+    min-height: 100dvh;
+    width: 100%;
+    max-width: 26rem;
+    margin: 0 auto;
+    padding: 1rem 1.1rem 1.4rem;
+    box-sizing: border-box;
+    overflow: hidden;
+    background: var(--cn-bg);
+    color: var(--text-main);
+    font-family: var(--font-body);
+  }
+  .scr.win {
+    background: var(--cq-ok);
+    color: var(--cq-white);
+  }
+  .scr.lose {
+    background: var(--cq-bad);
+    color: var(--cq-white);
+  }
+  .scr.party {
+    background: linear-gradient(160deg, var(--cq-party-1), var(--cq-party-2));
+    color: var(--cq-ink);
+  }
+  .mid {
+    flex: 1;
+    display: flex;
+    flex-direction: column;
+    align-items: center;
+    justify-content: center;
+    gap: 0.6rem;
+    text-align: center;
+  }
+  .brand {
+    font-family: var(--font-display);
+    font-weight: 700;
+    font-size: 1.9rem;
+    text-align: center;
+  }
+  .brand span {
+    color: var(--cq-b);
+  }
+  .count-q {
+    font-size: 1.1rem;
+    font-weight: 700;
+    opacity: 1;
+  }
+  h2 {
+    font-family: var(--font-display);
+    font-weight: 600;
+    font-size: 1.6rem;
+    line-height: 1.15;
+    margin: 0;
+  }
+  .qt {
+    font-size: 1.3rem;
+    margin: 0.9rem 0 0.4rem;
+  }
+  .hint {
+    margin: 0;
+    font-size: 0.95rem;
+    opacity: 0.85;
+    max-width: 20rem;
+  }
+  :global(.ph-who) {
+    width: 8.5rem;
+    height: 12.4rem;
+  }
+  :global(.ph-who.bob) {
+    animation: cq-phone-bob 2.2s ease-in-out infinite;
+  }
+  @keyframes cq-phone-bob {
+    50% {
+      transform: translateY(-0.5rem);
+    }
+  }
+  .top {
+    display: flex;
+    justify-content: space-between;
+    align-items: baseline;
+    font-weight: 700;
+    font-size: 0.9rem;
+    color: var(--text-muted);
+  }
+  .top b {
+    font-family: var(--font-display);
+    font-size: 1.3rem;
+    color: var(--text-main);
+  }
+  .pbar {
+    height: 0.5rem;
+    border-radius: 999px;
+    background: var(--cn-surface-alt);
+    margin: 0.4rem 0 0.2rem;
+    overflow: hidden;
+  }
+  .pbar i {
+    display: block;
+    height: 100%;
+    border-radius: 999px;
+    background: linear-gradient(90deg, var(--cq-c), var(--cq-d), var(--cq-a));
+    background-size: 26rem 100%;
+    transition: width 0.25s linear;
+  }
+  .tiles {
+    flex: 1;
+    display: grid;
+    grid-template-columns: 1fr 1fr;
+    grid-auto-rows: 1fr;
+    gap: 0.7rem;
+    margin-top: 0.7rem;
+  }
+  .tiles.one {
+    grid-template-columns: 1fr;
+  }
+  :global(.ph-tile) {
+    position: relative;
+    display: flex;
+    flex-direction: column;
+    align-items: center;
+    justify-content: center;
+    gap: 0.5rem;
+    min-height: 7rem;
+    border: 0;
+    border-radius: var(--radius-2xl);
+    color: var(--cq-white);
+    font-family: var(--font-display);
+    font-weight: 600;
+    font-size: 1.05rem;
+    box-shadow: var(--cq-lift);
+    cursor: pointer;
+  }
+  :global(.ph-tile:active:not(:disabled)) {
+    transform: translateY(0.2rem);
+    box-shadow: var(--cq-lift-pressed);
+  }
+  :global(.ph-tile:disabled) {
+    opacity: 0.7;
+    cursor: default;
+  }
+  :global(.ph-tile.in) {
+    animation: cq-tile-in 0.35s both;
+  }
+  @keyframes cq-tile-in {
+    from {
+      opacity: 0;
+      transform: scale(0.85);
+    }
+  }
+  :global(.ph-k0) {
+    background: var(--cq-a);
+  }
+  :global(.ph-k1) {
+    background: var(--cq-b);
+  }
+  :global(.ph-k2) {
+    background: var(--cq-c);
+  }
+  :global(.ph-k3) {
+    background: var(--cq-d);
+    color: var(--cq-on-accent);
+  }
+  :global(.ph-tsh) {
+    width: 2.6rem;
+    height: 2.6rem;
+  }
+  .tx {
+    padding: 0 0.5rem;
+    overflow-wrap: anywhere;
+  }
+  .typed {
+    display: flex;
+    flex-direction: column;
+    gap: 0.6rem;
+    margin-top: 1.4rem;
+  }
+  .typed label {
+    font-weight: 700;
+  }
+  .typed :global(.ph-typed) :global(input) {
+    height: 3.2rem;
+    border-radius: var(--radius-2xl);
+    border: 2px solid var(--cn-border-field);
+    background: var(--cn-surface);
+    color: var(--text-main);
+    font-size: 1.2rem;
+    padding: 0 1rem;
+  }
+  .typed small {
+    color: var(--text-muted);
+  }
+  :global(.ph-btn) {
+    height: 2.5rem;
+    border: 0;
+    border-radius: 999px;
+    padding: 0 1.4rem;
+    background: var(--cn-yellow);
+    color: var(--cq-on-accent);
+    font-family: var(--font-display);
+    font-weight: 600;
+    cursor: pointer;
+  }
+  :global(.ph-btn.big) {
+    height: 3.1rem;
+    font-size: 1.1rem;
+  }
+  .gain {
+    font-family: var(--font-display);
+    font-weight: 700;
+    font-size: 3rem;
+  }
+  .gain.pop {
+    animation: cq-pop 0.5s cubic-bezier(0.2, 1.6, 0.4, 1) both;
+  }
+  @keyframes cq-pop {
+    from {
+      transform: scale(0.3);
+      opacity: 0;
+    }
+  }
+  .pill {
+    display: inline-block;
+    padding: 0.35rem 0.9rem;
+    border-radius: 999px;
+    background: rgb(255 255 255 / 0.22);
+    font-weight: 700;
+    font-size: 0.95rem;
+  }
+  .pill.rank {
+    background: var(--cn-surface);
+    color: var(--text-main);
+    border-radius: var(--radius-2xl);
+    padding: 0.75rem 1.1rem;
+    box-shadow: inset 0 0 0 1px var(--cn-border-field);
+    font-weight: 800;
+    font-size: 1rem;
+  }
+  .pill.hot {
+    background: var(--cq-a);
+    color: var(--cq-white);
+  }
+  .score {
+    font-family: var(--font-display);
+    font-weight: 700;
+    font-size: 4.2rem;
+    line-height: 1;
+  }
+  .after {
+    font-weight: 700;
+    color: var(--text-muted);
+  }
+  .party .after {
+    color: var(--cq-ink);
+    opacity: 0.8;
+  }
+  @media (prefers-reduced-motion: reduce) {
+    :global(.ph-tile.in),
+    .gain.pop,
+    :global(.ph-who.bob) {
+      animation: none;
+    }
+  }
+</style>

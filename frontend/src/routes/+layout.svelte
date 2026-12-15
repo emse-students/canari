@@ -153,7 +153,10 @@
   const inAppBrowser = inAppBrowserGuard();
 
   const isLoginPage = $derived(
-    pathname === '/login' || pathname.startsWith('/legal') || pathname.startsWith('/f/')
+    pathname === '/login' ||
+      pathname.startsWith('/legal') ||
+      pathname.startsWith('/f/') ||
+      pathname === '/q'
   );
 
   /** The session question is open: no page is mounted (it would fetch with no token), `BootGate` speaks. */

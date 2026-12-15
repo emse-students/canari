@@ -1,0 +1,156 @@
+import { Log } from '$lib/utils/Log';
+import { onGameSignal } from './gameSignal';
+import { gatewaySocketUrl } from '$lib/mls-client/frameDelivery';
+import { CANAQUIZ_GAME_FRAME } from './gameSignal';
+import type { GameClient } from './gameApi';
+import type { GameState } from './gameTypes';
+import { ApiRefusalError } from '$lib/utils/apiRefusalError';
+
+/**
+ * One screen's view of a live game. The server owns the clock and the state: this class only asks
+ * for the screen's OWN scoped view (a signal frame says "ask again", it carries nothing), and asks
+ * again at `closesAt` read against `serverNow`, so the client clock never decides a deadline.
+ */
+export class GameSession {
+  state = $state<GameState | null>(null);
+  /** True while the last read failed; only a flag, the server's sentence is never shown (it is not localised). */
+  failed = $state(false);
+  /** Wall-clock ms when `state` arrived, to age the server's `serverNow`. */
+  fetchedAt = $state(0);
+
+  private readonly gameId: string;
+  private readonly client: GameClient;
+  private readonly guestToken: string | null;
+  private stopSignal: (() => void) | null = null;
+  private socket: WebSocket | null = null;
+  private deadline: ReturnType<typeof setTimeout> | null = null;
+  private inflight = false;
+  private again = false;
+  private closed = false;
+  /** Set once the server refused this screen's pass: nothing is worth reconnecting for. */
+  private refused = false;
+
+  constructor(gameId: string, client: GameClient, guestToken: string | null = null) {
+    this.gameId = gameId;
+    this.client = client;
+    this.guestToken = guestToken;
+  }
+
+  /** Starts listening (member frames, or the guest's own receive-only socket) and loads the state. */
+  async open(): Promise<void> {
+    Log.d('CANAQUIZ', `session opens ${this.gameId.slice(0, 8)}`);
+    this.closed = false;
+    this.stopSignal = onGameSignal((signal) => {
+      if (signal.gameId === this.gameId) void this.refresh('frame');
+    });
+    if (this.guestToken) this.openGuestSocket(this.guestToken);
+    await this.refresh('open');
+  }
+
+  /** Fetches the state; a request made while one is flying is folded into ONE more after it. */
+  async refresh(why: string): Promise<void> {
+    if (this.closed) return;
+    if (this.inflight) {
+      this.again = true;
+      Log.d('CANAQUIZ', `refresh (${why}) folded into the one in flight`);
+      return;
+    }
+    this.inflight = true;
+    try {
+      Log.d('CANAQUIZ', `refresh (${why})`);
+      const next = await this.client.state(this.gameId);
+      this.state = next;
+      this.fetchedAt = Date.now();
+      this.failed = false;
+      // A read that succeeds proves the pass is good again: the reconnect loop may resume.
+      this.refused = false;
+      this.armDeadline(next);
+    } catch (err) {
+      Log.w('CANAQUIZ', `refresh (${why}) failed`, err);
+      if (err instanceof ApiRefusalError && [401, 403, 404].includes(err.status)) {
+        this.refused = true;
+      }
+      this.failed = true;
+    } finally {
+      this.inflight = false;
+      if (this.again) {
+        this.again = false;
+        void this.refresh('folded');
+      }
+    }
+  }
+
+  /** The server closes a question at `closesAt`; ask again just after, measured on the server clock. */
+  private armDeadline(state: GameState): void {
+    if (this.deadline) clearTimeout(this.deadline);
+    this.deadline = null;
+    if (state.status !== 'question' || state.closesAt == null) return;
+    const wait = Math.max(0, state.closesAt - state.serverNow) + 250;
+    this.deadline = setTimeout(() => {
+      Log.d('CANAQUIZ', 'the question closed on the server clock, asking again');
+      void this.refresh('deadline');
+    }, wait);
+  }
+
+  /** A guest has no member socket: it opens its own, receive-only, with the guest token. */
+  private openGuestSocket(token: string): void {
+    if (typeof WebSocket === 'undefined' || typeof location === 'undefined') {
+      Log.w('CANAQUIZ', 'no WebSocket here, the guest screen will not hear the game');
+      return;
+    }
+    const base = location.origin.replace(/^http/, 'ws');
+    const { url, redacted } = gatewaySocketUrl(base, `qg-${this.gameId.slice(0, 8)}`, token);
+    Log.i('CANAQUIZ', `guest socket ${redacted}`);
+    const socket = new WebSocket(url);
+    this.socket = socket;
+    // A frame sent before the socket opened is lost: read the state once it is open.
+    socket.onopen = () => void this.refresh('guest socket open');
+    socket.onmessage = (event) => {
+      try {
+        const frame = JSON.parse(String(event.data)) as {
+          type?: string;
+          data?: { gameId?: string };
+        };
+        if (frame.type === CANAQUIZ_GAME_FRAME && frame.data?.gameId === this.gameId) {
+          void this.refresh('guest frame');
+        }
+      } catch (err) {
+        Log.w('CANAQUIZ', 'unreadable frame on the guest socket', err);
+      }
+    };
+    socket.onclose = () => {
+      if (this.closed) return;
+      if (this.isTerminal()) {
+        // The game is over for this screen: a reconnect would only be refused or heard by nobody.
+        Log.i('CANAQUIZ', 'guest socket closed on a terminal state, not reconnecting');
+        return;
+      }
+      Log.w('CANAQUIZ', 'guest socket closed, reconnecting');
+      setTimeout(() => {
+        if (!this.closed && this.guestToken) this.openGuestSocket(this.guestToken);
+      }, 2000);
+    };
+    socket.onerror = () => Log.w('CANAQUIZ', 'guest socket error');
+  }
+
+  /**
+   * Whether this screen can hear nothing more: the game finished, the host removed this player, or
+   * the server refused the pass (401/403/404 on the state read). Decided from the last known state
+   * and a typed status, never from a message.
+   */
+  private isTerminal(): boolean {
+    return this.refused || this.state?.status === 'finished' || this.state?.me?.removed === true;
+  }
+
+  /** Stops everything this session started. */
+  close(): void {
+    Log.d('CANAQUIZ', 'session closes');
+    this.closed = true;
+    this.stopSignal?.();
+    this.stopSignal = null;
+    if (this.deadline) clearTimeout(this.deadline);
+    this.deadline = null;
+    this.socket?.close();
+    this.socket = null;
+  }
+}

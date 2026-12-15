@@ -40,9 +40,10 @@ describe('CanaquizGuestController', () => {
       {
         code: '123456',
         pseudonym: 'Zed',
+        character: { skin: 1 },
       }
     );
-    expect(service.joinGuest).toHaveBeenCalledWith('123456', 'Zed', '1.2.3.4');
+    expect(service.joinGuest).toHaveBeenCalledWith('123456', 'Zed', '1.2.3.4', { skin: 1 });
     await controller.state(`Bearer ${joined.token}`, GAME);
     expect(service.stateFor).toHaveBeenCalledWith(GAME, { guestPlayerId: 'p1' });
     await controller.answer(`Bearer ${joined.token}`, GAME, {

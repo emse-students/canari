@@ -59,3 +59,12 @@ export const CANAQUIZ_MEMBERS_ONLY = 'CANAQUIZ_MEMBERS_ONLY';
 export const CANAQUIZ_PSEUDONYM_REQUIRED = 'CANAQUIZ_PSEUDONYM_REQUIRED';
 export const CANAQUIZ_JOINS_CLOSED = 'CANAQUIZ_JOINS_CLOSED';
 export const CANAQUIZ_GUEST_TOKEN_INVALID = 'CANAQUIZ_GUEST_TOKEN_INVALID';
+
+/** The "get ready" count before a timed question opens for answers; the question text shows meanwhile. */
+export const CANAQUIZ_COUNTDOWN_MS = 3000;
+/** A player the host removed cannot come back into the game, nor answer in it. */
+export const CANAQUIZ_REMOVED = 'CANAQUIZ_REMOVED';
+/** A guest's character was not a valid spec. */
+export const CANAQUIZ_CHARACTER_INVALID = 'CANAQUIZ_CHARACTER_INVALID';
+/** How many distinct typed spellings the host's reveal lists (the most given first). */
+export const CANAQUIZ_TYPED_SPELLINGS_SHOWN = 12;

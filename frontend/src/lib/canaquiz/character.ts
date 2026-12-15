@@ -224,6 +224,28 @@ export const CHARACTER_SLOTS: readonly CharacterSlot[] = [
   { field: 'accessory', label: m.canaquiz_char_slot_acc, names: ACC_NAMES },
 ];
 
+/**
+ * The six rows of the game picker (the mock-up has no outfit-colour row): the outfit colour is
+ * drawn at random whenever the outfit changes, see {@link stepGameCharacter}.
+ */
+export const GAME_SLOTS: readonly CharacterSlot[] = CHARACTER_SLOTS.filter(
+  (slot) => slot.field !== 'outfitColor'
+);
+
+/** Steps one game-picker row; a new outfit comes with a random colour, since no row picks one. */
+export function stepGameCharacter(
+  spec: CanaquizCharacter,
+  field: CharacterField,
+  delta: 1 | -1,
+  rng: () => number = Math.random
+): CanaquizCharacter {
+  const next = stepCharacter(spec, field, delta);
+  if (field !== 'outfit') return next;
+  const size = CHARACTER_SIZES.outfitColor;
+  Log.d('CANAQUIZ', 'game picker: outfit changed, drawing a new outfit colour');
+  return { ...next, outfitColor: Math.min(size - 1, Math.floor(rng() * size)) };
+}
+
 /** What the character page draws: the picker, the "not open" card, or an error with a retry. */
 export type CharacterPageState = 'open' | 'unavailable' | 'failed';
 

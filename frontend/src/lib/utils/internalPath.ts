@@ -139,6 +139,9 @@ export function isSignedOutPath(path: string): boolean {
     path.startsWith('/auth') ||
     path.startsWith('/legal') ||
     path.startsWith('/f/') ||
+    // A guest's phone page for a live CanaQuiz game (`/q`, code in the query).
+    path === '/q' ||
+    path.startsWith('/q?') ||
     // The dev-only previews (`/dev/*`, fake data, a 404 outside `vite dev`): the constant is false in
     // every build, so the branch is not even compiled into one.
     (import.meta.env.DEV && path.startsWith('/dev/'))
