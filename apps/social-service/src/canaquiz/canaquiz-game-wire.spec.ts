@@ -39,6 +39,10 @@ const GAME_ID = '11111111-1111-4111-8111-111111111111';
 const PLAYER_ID = '22222222-2222-4222-8222-222222222222';
 const NOW = Date.UTC(2026, 11, 15, 10, 0, 0);
 
+class SilentEvents extends CanaquizEvents {
+  publish(): void {}
+}
+
 class FixedClock extends CanaquizClock {
   now(): number {
     return NOW;
@@ -122,7 +126,7 @@ function build() {
     dataSource as never,
     {} as never,
     new FixedClock(),
-    new CanaquizEvents(),
+    new SilentEvents(),
     directory as never
   );
   return { service };
