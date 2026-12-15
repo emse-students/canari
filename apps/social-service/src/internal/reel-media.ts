@@ -73,7 +73,7 @@ export async function claimReelMedia(
 }
 
 /**
- * Which of `mediaIds` `ownerId` uploaded (`POST media/internal/owned`, read-only): the proof a
+ * Which of `mediaIds` `ownerId` uploaded (`POST media/internal/owned`, which also clears a delete reservation on an owned id: a citation): the proof a
  * comment or a post needs that the pictures it cites are its writer's own, since ids are not
  * secrets and deleting a citing row releases the blob it names.
  *

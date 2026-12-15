@@ -52,6 +52,8 @@ const MEDIA_META_FILE = path.join(MEDIA_DATA_DIR, 'media_metadata.json');
  * reads neither the ledger nor `pg_locks`.
  */
 const LEDGER = { ledger: true } as const;
+/** Most untracked ids the reconciler names in ONE log line; the whole list is in the response. */
+const ORPHAN_ID_LOG_CAP = 300;
 
 /** The Nest token of the booted {@link MediaIndex} the service reads and writes through. */
 export const MEDIA_INDEX = Symbol('MEDIA_INDEX');
@@ -2073,6 +2075,13 @@ export class MediaService implements OnModuleInit, OnModuleDestroy {
         }
       }
     }
+    if (plan.toRegister.length > 0) {
+      const shown = plan.toRegister.slice(0, ORPHAN_ID_LOG_CAP).map((item) => item.id);
+      const more = plan.toRegister.length - shown.length;
+      this.logger.log(
+        `[ORPHAN_RECLAIM] ${apply ? 'registering' : 'would register'} ${plan.toRegister.length} untracked object(s): ${shown.join(', ')}${more > 0 ? ` ... ${more} more in the response` : ''}`
+      );
+    }
     this.logger.log(
       `[ORPHAN_RECLAIM] ${apply ? 'applied' : 'dry-run'}: untracked ${plan.untracked.count} (${plan.untracked.bytes} bytes), tombstoned ${plan.tombstoned.count} (${plan.tombstoned.bytes} bytes), deferred ${plan.deferred}, registered ${registered}, deleted ${deleted}, failed ${failed}`
     );
@@ -2098,24 +2107,12 @@ export class MediaService implements OnModuleInit, OnModuleDestroy {
    *
    * @returns the ids `ownerId` uploaded and the ids refused.
    */
-  ownedBy(
-    mediaIds: string[],
-    ownerId: string,
-    cite = true
-  ): Promise<{ owned: string[]; refused: string[] }> {
-    return this.meta.section(() => this.ownedByOf(mediaIds, ownerId, cite));
+  ownedBy(mediaIds: string[], ownerId: string): Promise<{ owned: string[]; refused: string[] }> {
+    return this.meta.section(() => this.ownedByOf(mediaIds, ownerId));
   }
 
-  /**
-   * The body of {@link ownedBy}, one section. `cite: false` is a PURE CHECK (checklist (f), owner
-   * 2026-12-10): the caller only asks, it is not about to store the id, so a delete reservation a
-   * drain holds on the id is left alone. Only a caller that WILL cite passes `cite: true`.
-   */
-  private ownedByOf(
-    mediaIds: string[],
-    ownerId: string,
-    cite: boolean
-  ): { owned: string[]; refused: string[] } {
+  /** The body of {@link ownedBy}, one section. */
+  private ownedByOf(mediaIds: string[], ownerId: string): { owned: string[]; refused: string[] } {
     const owned: string[] = [];
     const refused: string[] = [];
     for (const mediaId of new Set(mediaIds)) {
@@ -2131,7 +2128,7 @@ export class MediaService implements OnModuleInit, OnModuleDestroy {
         refused.push(mediaId);
       } else {
         owned.push(mediaId);
-        if (cite) this.clearReservationInSection(mediaId, entry);
+        this.clearReservationInSection(mediaId, entry);
       }
     }
     return { owned, refused };
@@ -2164,10 +2161,9 @@ export class MediaService implements OnModuleInit, OnModuleDestroy {
    */
   ownedPublicBy(
     mediaIds: string[],
-    uploaderId: string,
-    cite = true
+    uploaderId: string
   ): Promise<{ owned: string[]; refused: string[] }> {
-    this.logger.log(`ownedPublicBy: ${mediaIds.length} id(s), ${cite ? 'citation' : 'pure check'}`);
+    this.logger.log(`ownedPublicBy: ${mediaIds.length} id(s)`);
     return this.meta.section(() => {
       const owned: string[] = [];
       const refused: string[] = [];
@@ -2183,7 +2179,7 @@ export class MediaService implements OnModuleInit, OnModuleDestroy {
           refused.push(mediaId);
         } else {
           owned.push(mediaId);
-          if (cite) this.clearReservationInSection(mediaId, entry);
+          this.clearReservationInSection(mediaId, entry);
         }
       }
       return { owned, refused };

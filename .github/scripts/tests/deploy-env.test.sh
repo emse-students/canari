@@ -1005,6 +1005,24 @@ if grep -q '^MEDIA_RECLAIM_APPLY=$' "$sw_out"; then
 else
   fail "a malformed host value was carried into the rendered file"
 fi
+if grep -q '^::warning::the host value of MEDIA_RECLAIM_APPLY ' "$TMP/switch-3.log"; then
+  pass "a dropped host value raises a warning that names the key"
+else
+  fail "a dropped host value was silent"
+fi
+sed -i 's/^MEDIA_CLASSIFY_APPLY=.*/MEDIA_CLASSIFY_APPLY=true/' "$sw_out"
+# shellcheck disable=SC2046
+render prod "$sw_out" $(prod_env) >"$TMP/switch-4.log" 2>&1
+if grep -q '^::warning::MEDIA_CLASSIFY_APPLY is "true"' "$TMP/switch-4.log"; then
+  pass "a switch set to a word other than 1 raises a warning that names the key"
+else
+  fail "a switch set to 'true' was carried without a warning"
+fi
+if ! grep -q '^::warning::MEDIA_ORPHAN_RECLAIM_APPLY' "$TMP/switch-4.log"; then
+  pass "a switch set to exactly 1 raises no warning"
+else
+  fail "a switch set to 1 raised a warning"
+fi
 
 printf '\n'
 if [ "$FAIL" -ne 0 ]; then

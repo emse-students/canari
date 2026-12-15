@@ -150,9 +150,14 @@ host_value() {
   line="$(grep -m1 "^${key}=" "$OUT" || true)"
   value="${line#"${key}="}"
   if [[ "$value" =~ ^[A-Za-z0-9._:/-]{0,64}$ ]]; then
+    # The switches read `=== '1'`: any other non-empty word (true, yes, 2) is carried but leaves
+    # the switch OFF, so the operator who typed it is told, by key, instead of believing it is on.
+    if [ -n "$value" ] && [ "$value" != "1" ]; then
+      printf '::warning::%s is "%s" on the host: a switch is ON only when it is exactly 1, so this one is OFF\n' "$key" "$value" >&2
+    fi
     printf '%s' "$value"
   else
-    printf 'render-env: the host value of %s is not a plain word, dropped\n' "$key" >&2
+    printf '::warning::the host value of %s is not a plain word (a quote or a space?), dropped: the switch is OFF\n' "$key" >&2
   fi
 }
 

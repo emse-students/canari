@@ -45,13 +45,26 @@ Then, in this order, with the switches set on dev:
 
 ## 2. Before anything on production
 
-- A `\copy` snapshot of the media-service index rows concerned (`media_index_entries`: the unclassified ones, the ones
-  the dry run lists), written OUTSIDE the repository, kept until the work is read and a week past it:
-  `\copy (SELECT * FROM media_index_entries WHERE ...) TO 'snapshot.csv' CSV HEADER` from a psql session on the
-  production host.
-- A COPY of every object the dry run lists as due for deletion (`ephemeralDueNow`), into a quarantine location on the
-  storage side that is not read by the application, KEPT 14 DAYS before the first sweep may take them. Restoring is a
-  copy back under the same key plus its index row from the snapshot.
+- **Read the estate's current values first** (the first deploy after this change freezes whatever is there, because the
+  four switches became `host:` rows): `grep ^MEDIA_ infrastructure/.env` on the dev host and on the production host. A
+  value other than empty or `1` is a mistake to fix BEFORE the merge deploys (the render warns, by key, and leaves it off).
+- A `\copy` snapshot of the media-service index rows concerned (`media_index_entries`, the `entry` column is jsonb: the
+  class and `lastAccessAt` are in it), written OUTSIDE the repository, kept until the work is read and a week past it:
+  `\copy (SELECT media_id, entry FROM media_index_entries WHERE entry->>'retentionClass' IS NULL AND ...) TO 'snapshot.csv' CSV HEADER`
+  from a psql session on the production host.
+- **The safety net covers EVERY entry the apply will classify `ephemeral`, not only the ones due now**, because nothing
+  holds the sweep back: an entry classified `ephemeral` is taken the hour its idle window is out. The dry run of the pass
+  RETURNS (`ephemeralIds`) and LOGS (`[MEDIA-CLASS] would classify ephemeral (N): ids`, up to 300, the response holds the
+  whole list) every id it would classify `ephemeral`, and `ephemeralDueNowIds` the subset due now. Copy the object of each
+  `ephemeralIds` entry into a quarantine location on the storage side that the application does not read, and KEEP each
+  copy until that entry's idle window runs out PLUS 14 days (a never-read entry: its `lastAccessAt` + `idleFileDays`
+  + 14 days). Restoring is a copy back under the same key; the index row is read from the snapshot.
+- **Registered orphans are covered the same way, from the reconciler's dry run**: `POST /api/media/internal/reclaim-orphans`
+  with `{"apply":false}` returns `toRegister` (id, size, age) and logs `[ORPHAN_RECLAIM] would register N untracked
+  object(s): ids`. These objects have no index entry yet; once registered (and classified `ephemeral`) they are due
+  `idleFileDays` (90 by default, 45 on dev) after the REGISTRATION. Copy every `toRegister` object into the same
+  quarantine and keep it until registration + `idleFileDays` + 14 days. An object that is not copied is not registered:
+  leave `MEDIA_ORPHAN_RECLAIM_APPLY` off until it is.
 - The dry runs on production (both), read by a human: the counts must look like garbage (19 orphans, a few hundred
   unclassified entries), never like the whole index. The pass logs one line per table with its duration: record them,
   they are the per-table scan cost that backlog item (e) asks for.
@@ -62,9 +75,12 @@ Then, in this order, with the switches set on dev:
 
 1. Set the two values in the production host's `infrastructure/.env` (`MEDIA_CLASSIFY_APPLY=1`, `MEDIA_ORPHAN_RECLAIM_APPLY=1`).
    Deploys now CARRY them over (`host:` rows of `env-manifest.tsv`); a value that does not match
-   `[A-Za-z0-9._:/-]{0,64}` is dropped by the next render, with a note.
-2. Restart SOCIAL-SERVICE first, then MEDIA-SERVICE. Wait for the `[RETENTION]` line of the media service (its durations
-   are read) before the next step; the classification only writes through a media service that is up.
+   `[A-Za-z0-9._:/-]{0,64}` is dropped by the next render, and any value other than empty or `1` raises a `::warning::`
+   naming the key (a switch is ON only when it is exactly `1`).
+2. RECREATE, never `restart`: `docker compose up -d --no-deps social-service`, then the same for `media-service` (a
+   `restart` does not re-read `.env`, so the container would keep the old value). Wait for the `[RETENTION]` line of the
+   media service (its durations are read) before the next step; the classification only writes through a media service
+   that is up.
 3. Apply the classification pass (`apply:true`, `scope:"all"`). Read the `[MEDIA-CLASS]` lines: `ephemeral N asked, M changed`.
    It is idempotent: a second run changes nothing.
 4. Wait for the next hourly sweep and read `[ORPHAN_RECLAIM] applied: untracked N ..., registered N`. `registered` must equal
@@ -76,9 +92,21 @@ Then, in this order, with the switches set on dev:
 
 ## Rollback
 
-Unset the two values and restart: both mechanisms go back to a dry run at once. A registered entry stays unclassified and
-private, which the sweep never takes; a classified entry keeps its class until a reclassification (or the quarantine
-restore for a swept object).
+**Unsetting the two values does NOT stop the sweep of entries already classified `ephemeral`**: the class lives in the
+index, the sweep reads the index, and no switch gates the idle sweep. Unsetting them only stops FURTHER classification and
+registration (both go back to a dry run once the services are recreated, step 3.2). What stops a classified entry from
+being swept is reclassifying it. The route is `POST /api/media/internal/retention-class` (media-service container, internal
+secret); `archive` is never idle-swept, so, for the ids of the dry run's `ephemeralIds` and the registered `toRegister` ids
+(or the ids read from the snapshot), in batches of at most 500:
+
+```sh
+curl -s -X POST http://localhost:3002/api/media/internal/retention-class \
+  -H "X-Internal-Secret: $INTERNAL_SECRET" -H 'Content-Type: application/json' \
+  -d '{"mediaIds":["<id>","<id>"],"retentionClass":"archive"}'
+```
+
+The answer is `{"changed": N}`: N must equal the ids sent. It does not return an entry to unclassified (no route does);
+the entry is then simply kept, and re-evaluated by hand. A swept object is restored from the quarantine copy.
 
 ## What this does NOT cover
 

@@ -6,6 +6,7 @@ import {
   decideClass,
   type Candidate,
   EXCLUDED_TABLES,
+  ID_LOG_CAP,
 } from './unclassified-media-pass.service';
 
 jest.mock('./delivery.client', () => ({ callDelivery: jest.fn() }));
@@ -189,6 +190,50 @@ describe('UnclassifiedMediaPass', () => {
     expect(summary.ephemeralDueNowUnmeasured).toBe(1);
   });
 
+  it('returns and logs the ids it classifies ephemeral, and the subset due now (the quarantine copy is made from them)', async () => {
+    const mixed: Candidate[] = [
+      { mediaId: ID.orphan, createdAt: OLD, lastAccessAt: OLD, size: 700 },
+      { mediaId: ID.fresh, createdAt: OLD, lastAccessAt: YOUNG, size: 5 },
+      { mediaId: ID.doc, createdAt: OLD, lastAccessAt: OLD, size: 50 },
+    ];
+    const { pass } = harness(CITED, mixed);
+    const logged: string[] = [];
+    jest
+      .spyOn((pass as unknown as { logger: { log: (m: string) => void } }).logger, 'log')
+      .mockImplementation((m: string) => void logged.push(m));
+
+    const summary = await pass.run(false, NOW, 'all');
+
+    // The citation-free entries are ephemeral; only the long-idle one is due now; the cited one is neither.
+    expect([...summary.ephemeralIds].sort()).toEqual([ID.orphan, ID.fresh].sort());
+    expect(summary.ephemeralDueNowIds).toEqual([ID.orphan]);
+    expect(
+      logged.some((m) => m.includes('would classify ephemeral (2)') && m.includes(ID.orphan))
+    ).toBe(true);
+    expect(logged.some((m) => m.includes('would classify ephemeral due now (1)'))).toBe(true);
+    // The summary line stays short: counts, not the lists.
+    expect(logged.find((m) => m.includes('pass done'))).not.toContain(ID.orphan);
+  });
+
+  it('bounds the ids of one log line and keeps the whole list in the response', async () => {
+    const many: Candidate[] = Array.from({ length: ID_LOG_CAP + 5 }, (_, i) => ({
+      mediaId: `00000000-0000-4000-8000-${String(i).padStart(12, '0')}`,
+      createdAt: OLD,
+      lastAccessAt: OLD,
+      size: 1,
+    }));
+    const { pass } = harness({}, many);
+    const logged: string[] = [];
+    jest
+      .spyOn((pass as unknown as { logger: { log: (m: string) => void } }).logger, 'log')
+      .mockImplementation((m: string) => void logged.push(m));
+    const summary = await pass.run(false, NOW, 'all');
+    expect(summary.ephemeralIds).toHaveLength(ID_LOG_CAP + 5);
+    expect(logged.find((m) => m.includes('would classify ephemeral ('))).toContain(
+      '... 5 more in the response'
+    );
+  });
+
   it('reads every column type of every table but the named media tables (no type allowlist)', async () => {
     const { pass, schemaSql } = harness(CITED, CANDIDATES);
 
@@ -199,7 +244,20 @@ describe('UnclassifiedMediaPass', () => {
     expect(sql).not.toMatch(/data_type\s+IN/);
     expect(sql).not.toContain('udt_name');
     expect(sql).toContain(`data_type <> 'bytea'`);
-    for (const table of EXCLUDED_TABLES) expect(sql).toContain(`'${table}'`);
+    // The list is PINNED: adding or removing an excluded table is a reviewed decision, it fails here.
+    expect([...EXCLUDED_TABLES].sort()).toEqual([
+      'media_chunk_upload_parts',
+      'media_delete_outbox',
+      'media_erased_owners',
+      'media_index_entries',
+      'media_index_marks',
+      'media_upload_ledger',
+      'media_upload_session_parts',
+      'media_upload_sessions',
+      'migrations',
+      'schema_migrations',
+    ]);
+    expect(sql).toContain(EXCLUDED_TABLES.map((t) => `'${t}'`).join(', '));
     // The old prefix rule would also hide a future media_* table of this service.
     expect(sql).not.toContain('LIKE');
   });

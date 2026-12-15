@@ -72,6 +72,18 @@ function build(): { service: MediaService; deleted: string[]; internals: Interna
 }
 
 describe('reconciler -> classification -> sweep', () => {
+  it('names the ids it would register in an info line, in a dry run too', async () => {
+    const { service, internals } = build();
+    const lines: string[] = [];
+    internals.logger.log = (m: string) => lines.push(m);
+    const result = await service.reclaimOrphans(false);
+    expect(result.toRegister.map((i) => i.id)).toEqual([ORPHAN]);
+    expect(lines.some((l) => l.includes('would register 1 untracked') && l.includes(ORPHAN))).toBe(
+      true
+    );
+    expect(await entryOf(internals).catch(() => undefined)).not.toMatchObject({ size: 1234 });
+  });
+
   it('registers the orphan unclassified, ownerless and private, with the clock started NOW', async () => {
     const { service, internals } = build();
     const now = Date.now();

@@ -1,8 +1,8 @@
 /// <reference types="jest" />
 
-import { readdirSync } from 'node:fs';
+import { readFileSync, readdirSync } from 'node:fs';
 import { join } from 'node:path';
-import { getMetadataArgsStorage } from 'typeorm';
+import { DefaultNamingStrategy, getMetadataArgsStorage } from 'typeorm';
 
 /**
  * The media-id citations of this service, as a CLOSED list. The classification pass (social-service)
@@ -22,44 +22,44 @@ const CITES_A_MEDIA_ID = new Set(['dm_groups.imageMediaId']);
  * design, and is the citing row's business in the social-service tables.
  */
 const CANNOT_HOLD_A_MEDIA_ID = new Set<string>([
-  'DeviceSignatureKey.deviceId',
-  'DeviceSignatureKey.id',
-  'DeviceSignatureKey.signatureKey',
-  'DeviceSignatureKey.userId',
-  'KeyPackage.deviceAppVersion',
-  'KeyPackage.deviceId',
-  'KeyPackage.deviceName',
-  'KeyPackage.deviceOs',
-  'KeyPackage.id',
-  'KeyPackage.keyPackage',
-  'KeyPackage.notificationChannels',
-  'KeyPackage.notificationState',
-  'KeyPackage.pushOutcome',
-  'KeyPackage.userId',
-  'NotificationPreference.disabledCategories',
-  'NotificationPreference.enabledCategories',
-  'NotificationPreference.userId',
-  'OneTimeKeyPackage.deviceId',
-  'OneTimeKeyPackage.id',
-  'OneTimeKeyPackage.keyPackage',
-  'OneTimeKeyPackage.userId',
-  'PinVerifier.id',
-  'PinVerifier.salt',
-  'PinVerifier.userId',
-  'PinVerifier.verifier',
-  'PushToken.deviceId',
-  'PushToken.id',
-  'PushToken.locale',
-  'PushToken.platform',
-  'PushToken.pushSecret',
-  'PushToken.sessionId',
-  'PushToken.token',
-  'PushToken.userId',
-  'PushToken.voipToken',
-  'RevokedDevice.deviceId',
-  'RevokedDevice.id',
-  'RevokedDevice.reason',
-  'RevokedDevice.userId',
+  'device_signature_key.deviceId',
+  'device_signature_key.id',
+  'device_signature_key.signatureKey',
+  'device_signature_key.userId',
+  'key_package.deviceAppVersion',
+  'key_package.deviceId',
+  'key_package.deviceName',
+  'key_package.deviceOs',
+  'key_package.id',
+  'key_package.keyPackage',
+  'key_package.notificationChannels',
+  'key_package.notificationState',
+  'key_package.pushOutcome',
+  'key_package.userId',
+  'notification_preference.disabledCategories',
+  'notification_preference.enabledCategories',
+  'notification_preference.userId',
+  'one_time_key_package.deviceId',
+  'one_time_key_package.id',
+  'one_time_key_package.keyPackage',
+  'one_time_key_package.userId',
+  'pin_verifier.id',
+  'pin_verifier.salt',
+  'pin_verifier.userId',
+  'pin_verifier.verifier',
+  'push_token.deviceId',
+  'push_token.id',
+  'push_token.locale',
+  'push_token.platform',
+  'push_token.pushSecret',
+  'push_token.sessionId',
+  'push_token.token',
+  'push_token.userId',
+  'push_token.voipToken',
+  'revoked_device.deviceId',
+  'revoked_device.id',
+  'revoked_device.reason',
+  'revoked_device.userId',
   'device_routes_owed.deviceId',
   'device_routes_owed.groupIds',
   'device_routes_owed.id',
@@ -144,41 +144,130 @@ const CANNOT_HOLD_A_MEDIA_ID = new Set<string>([
   'uninvited_entries.watchedFrom',
 ]);
 
+/** Column types that can hold text: every one of them is reviewed by name in the lists above. */
 const STRING_LIKE = new Set(['varchar', 'text', 'jsonb', 'json', 'simple-json', 'uuid', 'char']);
 
-function allEntityColumns(): string[] {
+/**
+ * Column types that CANNOT hold a media id (numbers, booleans, instants, enums, bytes). A POSITIVE
+ * allowlist: a type in neither set fails the spec, so a new exotic type (citext, an array, a custom
+ * type) is decided by a human instead of being skipped silently.
+ */
+const NON_STRING = new Set([
+  'int',
+  'int2',
+  'int4',
+  'int8',
+  'integer',
+  'smallint',
+  'bigint',
+  'float',
+  'float4',
+  'float8',
+  'double precision',
+  'real',
+  'numeric',
+  'decimal',
+  'boolean',
+  'bool',
+  'timestamp',
+  'timestamptz',
+  'timestamp with time zone',
+  'timestamp without time zone',
+  'date',
+  'enum',
+  'bytea',
+  'increment',
+]);
+
+/** A TypeScript property type TypeORM maps without an explicit `type` (emitted as design:type). */
+const NON_STRING_DESIGN_TYPES = new Set<unknown>([Number, Boolean, Date]);
+
+type Scan = { stringLike: string[]; unknownType: string[] };
+
+/** The real table name: an explicit `@Entity('name')`, else TypeORM's default naming of the class. */
+function tableNameOf(table: { name?: string; target: unknown }): string {
+  return (
+    table.name ??
+    new DefaultNamingStrategy().tableName((table.target as { name: string }).name, undefined)
+  );
+}
+
+function scanEntityColumns(): Scan & { tables: string[] } {
   const dir = __dirname;
   for (const file of readdirSync(dir)) {
     // Loading every entity registers its metadata, the same set the application's data source uses.
     if (file.endsWith('.entity.ts')) require(join(dir, file));
   }
   const storage = getMetadataArgsStorage();
-  const out: string[] = [];
+  const out: Scan & { tables: string[] } = { stringLike: [], unknownType: [], tables: [] };
+  for (const table of storage.tables) out.tables.push(tableNameOf(table));
   for (const col of storage.columns) {
     const table = storage.tables.find((t) => t.target === col.target);
     if (!table) continue;
-    const type = typeof col.options.type === 'string' ? col.options.type : undefined;
+    const name = `${tableNameOf(table)}.${col.options.name ?? col.propertyName}`;
+    const declared = col.options.type;
     // No explicit type: TypeORM derives it from the declared property type (emitted as design:type).
-    const designType: unknown = Reflect.getMetadata(
-      'design:type',
-      (col.target as { prototype: object }).prototype,
-      col.propertyName
-    );
-    const stringLike = type === undefined ? designType === String : STRING_LIKE.has(type);
-    if (!stringLike) continue;
-    // `@Entity()` with no name: TypeORM's default naming turns the class name into the table.
-    const tableName = table.name ?? (table.target as { name: string }).name;
-    out.push(`${tableName}.${col.options.name ?? col.propertyName}`);
+    const effective: unknown =
+      declared ??
+      (col.options.enum ? 'enum' : undefined) ??
+      Reflect.getMetadata(
+        'design:type',
+        (col.target as { prototype: object }).prototype,
+        col.propertyName
+      );
+    if (effective === String || (typeof effective === 'string' && STRING_LIKE.has(effective))) {
+      out.stringLike.push(name);
+    } else if (
+      NON_STRING_DESIGN_TYPES.has(effective) ||
+      (typeof effective === 'string' && NON_STRING.has(effective))
+    ) {
+      continue;
+    } else {
+      out.unknownType.push(
+        `${name} (${String(typeof effective === 'function' ? (effective as { name: string }).name : effective)})`
+      );
+    }
   }
-  return out.sort();
+  out.stringLike.sort();
+  return out;
+}
+
+/** Every `CREATE TABLE` of the baseline and the migrations: the tables that really exist. */
+function createdTables(): Set<string> {
+  const root = join(__dirname, '..');
+  const files = [
+    join(root, 'baseline', 'baseline.sql'),
+    ...readdirSync(join(root, 'migrations'))
+      .filter((f) => f.endsWith('.sql'))
+      .map((f) => join(root, 'migrations', f)),
+  ];
+  const names = new Set<string>();
+  for (const file of files) {
+    for (const m of readFileSync(file, 'utf8').matchAll(
+      /CREATE TABLE\s+(?:IF NOT EXISTS\s+)?(?:public\.)?"?([A-Za-z_0-9]+)"?/gi
+    )) {
+      names.add(m[1]);
+    }
+  }
+  return names;
 }
 
 describe('every string-like column of chat-delivery is reviewed for a media citation', () => {
-  const columns = allEntityColumns();
+  const scan = scanEntityColumns();
+  const columns = scan.stringLike;
 
   it('finds the entities (a vacuous scan would pass anything)', () => {
     expect(columns.length).toBeGreaterThan(40);
     expect(columns).toContain('dm_groups.imageMediaId');
+  });
+
+  it('knows the type of every column: a type in neither list is decided by a human', () => {
+    expect(scan.unknownType).toEqual([]);
+  });
+
+  it('names real tables: every entity table exists in the baseline or a migration', () => {
+    const created = createdTables();
+    expect(scan.tables.filter((t) => !created.has(t))).toEqual([]);
   });
 
   it('has no column that is neither a known citation nor reviewed as unable to hold one', () => {

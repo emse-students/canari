@@ -50,6 +50,8 @@ import { callDelivery } from './delivery.client';
 export const GRACE_MS = 7 * 24 * 60 * 60 * 1000;
 
 const PAGE = 500;
+/** Ids written to ONE log line: the response carries the whole list, the log a bounded copy. */
+export const ID_LOG_CAP = 300;
 /** One table scan may not hold the database longer than this (a statement timeout, per scan). */
 const SCAN_TIMEOUT_MS = 60_000;
 const UUID_RE = '[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}';
@@ -120,6 +122,14 @@ export type PassSummary = {
   ephemeralDueNowBytes: number;
   /** `ephemeral` entries already idle for the whole window: the sweep takes them at its next run. */
   ephemeralDueNow: number;
+  /**
+   * The ids the pass classifies (dry run) or classified (apply) `ephemeral`: the ONLY class that can
+   * end in a delete, so the operator copies these objects aside BEFORE the apply (runbook). Full list
+   * in the response; the log carries at most {@link ID_LOG_CAP} of them per line.
+   */
+  ephemeralIds: string[];
+  /** The subset of `ephemeralIds` already idle for the whole window: the sweep takes these first. */
+  ephemeralDueNowIds: string[];
   /** Entries the media service did not change when asked (gone or already classified meanwhile). */
   changed: Partial<Record<MediaRetentionClass, number | null>>;
 };
@@ -190,6 +200,7 @@ export class UnclassifiedMediaPass {
     let ephemeralDueNow = 0;
     let ephemeralDueNowBytes = 0;
     let ephemeralDueNowUnmeasured = 0;
+    const ephemeralDueNowIds: string[] = [];
     for (const c of candidates) {
       const decision = decideClass(references.get(c.mediaId) ?? new Set(), c.createdAt, now);
       counts[decision] += 1;
@@ -199,6 +210,7 @@ export class UnclassifiedMediaPass {
       byClass[decision].push(c.mediaId);
       if (decision === 'ephemeral' && now - c.lastAccessAt >= idleFileDays * 86_400_000) {
         ephemeralDueNow += 1;
+        ephemeralDueNowIds.push(c.mediaId);
         if (c.size == null) ephemeralDueNowUnmeasured += 1;
         else ephemeralDueNowBytes += c.size;
       }
@@ -230,10 +242,27 @@ export class UnclassifiedMediaPass {
       ephemeralDueNow,
       ephemeralDueNowUnmeasured,
       ephemeralDueNowBytes,
+      ephemeralIds: byClass.ephemeral,
+      ephemeralDueNowIds,
       changed,
     };
-    this.logger.log(`[MEDIA-CLASS] pass done: ${JSON.stringify(summary)}`);
+    // The ids are EVIDENCE, not noise: an operator copies these objects aside before the apply, and
+    // the dry run response is the only place the list exists. Bounded per line.
+    this.logIds('ephemeral', apply, summary.ephemeralIds);
+    this.logIds('ephemeral due now', apply, summary.ephemeralDueNowIds);
+    this.logger.log(
+      `[MEDIA-CLASS] pass done: ${JSON.stringify({ ...summary, ephemeralIds: summary.ephemeralIds.length, ephemeralDueNowIds: summary.ephemeralDueNowIds.length })}`
+    );
     return summary;
+  }
+
+  /** One bounded info line naming the ids of a decision (`... N more` when the list is longer). */
+  private logIds(what: string, apply: boolean, ids: string[]): void {
+    if (ids.length === 0) return;
+    const shown = ids.slice(0, ID_LOG_CAP);
+    this.logger.log(
+      `[MEDIA-CLASS] ${apply ? 'classified' : 'would classify'} ${what} (${ids.length}): ${shown.join(' ')}${ids.length > shown.length ? ` ... ${ids.length - shown.length} more in the response` : ''}`
+    );
   }
 
   /**

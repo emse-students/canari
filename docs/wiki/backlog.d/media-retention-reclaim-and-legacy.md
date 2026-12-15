@@ -45,14 +45,13 @@ From the deep review of #4658. **Which item gates which switch:**
 | --- | --- |
 | `MEDIA_ORPHAN_RECLAIM_APPLY` (media-service) | (g) and the chain spec; both DONE |
 | `MEDIA_CLASSIFY_APPLY` (social-service) | (a), (b), the unmeasured-size report; all DONE |
-| `MEDIA_DELETE_OUTBOX_APPLY` and `MEDIA_RECLAIM_APPLY` (which only feeds the outbox) | (a), (b), (d), (f) DONE; **(c) and (e) OPEN** |
+| `MEDIA_DELETE_OUTBOX_APPLY` and `MEDIA_RECLAIM_APPLY` (which only feeds the outbox) | (a), (b), (d) DONE; **(c), (e) and (f) OPEN** |
 
 Done in the pull request that wrote the runbook (each with a spec proved by a mutation):
 
 - **(a)** the reference scan reads every column of every table whose type is not `bytea`, cast to text; the excluded `media_*` tables are named, not matched by prefix.
 - **(b)** `media-citation-columns.spec.ts` lists every string-like or json column of chat-delivery and fails on a new one until it is reviewed; `dm_groups.imageMediaId` is the only citation.
 - **(d)** a chunk of the drain that throws is isolated, and each of its rows keeps a stored `lastError`.
-- **(f)** `internal/owned` and `internal/owned-public` take `cite: false` for a pure check: the answer is the same, the delete reservation stays.
 - **(g)** PARTIAL, a documented residual: the reconciler cannot know the owner of an object no entry names, so it registers it ownerless, unclassified and private; an account erasure cannot reach it. It is released only by the ordinary idle sweep once a class is decided (the chain spec proves the clock starts at the registration). An erased-owner record lives hours, so no ownership can be recovered after the fact.
 - **(h)** the 205 migration number, the "four switches" wording, "now deleted" (a queued delete is only recorded until `MEDIA_DELETE_OUTBOX_APPLY=1`) and the note that an ended group's `imageMediaId` is never reclaimed.
 - The classification pass reports a size it never recorded as UNMEASURED (`unmeasured`, `ephemeralDueNowUnmeasured`), never as `bytes 0`.
@@ -61,7 +60,8 @@ Done in the pull request that wrote the runbook (each with a spec proved by a mu
 Left, gating only `MEDIA_DELETE_OUTBOX_APPLY`:
 
 - **(c) `groups.controller.ts` ~588-616**: cite, write, re-cite, revert is a designed heal; reserve through media-service BEFORE the write.
-- **(e) Per-table scan cost**: measure it on production's first dry run (the runbook records the per-table timings the pass logs), or scan once per batch.
+- **(e) Per-table scan cost**: the generic scan casts every non-`bytea` column to text and runs one query per table. It holds no application lock, but on a large or slow table it can run for minutes, and the cast reads every row of the table (a sequential scan, no index helps): both are unmeasured, which is why (e) stays open. Measure on production's first dry run (the runbook records the per-table timings the pass logs), or scan once per batch.
+- **(f) A pure check that keeps the delete reservation**: `internal/owned` and `internal/owned-public` clear a delete reservation on every owned id, so a caller that only ASKS (does not store the id) cancels a drain's delete. A `cite=false` flag was tried and removed: no consumer calls it, and the dangerous direction is the one a caller forgets. What remains open is the honest question of whether any asking-only caller exists; today both routes are only called by writers that store the id, so the reservation clearing is right for them. Close (f) by listing the consumers in a spec, or add a separate read route with its first consumer.
 
 ### P2 - media reclaim: read the dry-runs on dev, then flip the four switches and run the reclassification
 

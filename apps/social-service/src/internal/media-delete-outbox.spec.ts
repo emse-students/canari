@@ -246,6 +246,29 @@ describe('MediaDeleteOutbox.drain', () => {
     expect(s.deleted).toBe(1);
   });
 
+  it('a chunk that rolls back counts only what is durable, and releases the reservations it took', async () => {
+    const reserve = jest.fn(
+      (_u: string, body: { mediaIds: string[]; action: string }, _cfg?: unknown) =>
+        of({
+          data:
+            body.action === 'reserve'
+              ? { gone: [A], reserved: body.mediaIds.filter((id) => id !== A) }
+              : { released: 1 },
+        })
+    );
+    const { outbox, references } = harness({ rows: [row(A), row(B)], reserve });
+    references.addAvatarReferences.mockRejectedValueOnce(new Error('chat-delivery is down'));
+    const s = await outbox.drain(true);
+    // A was "already deleted" inside the rolled-back transaction: that count never happened.
+    expect(s.deleted).toBe(0);
+    // Both rows of the chunk keep their place with a stored error: counted once each.
+    expect(s.failed).toBe(2);
+    // B's reservation was taken and is released after the failure.
+    const releases = reserve.mock.calls.filter((c) => c[1].action === 'release');
+    expect(releases).toHaveLength(1);
+    expect(releases[0][1].mediaIds).toEqual([B]);
+  });
+
   it('re-checks the references inside the lock, after the reservation', async () => {
     const { outbox, http, queries, db } = harness({ rows: [row(A)], cited: [A] });
     const s = await outbox.drain(true);

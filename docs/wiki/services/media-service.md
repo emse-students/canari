@@ -2090,9 +2090,10 @@ referenced object survives and a failed delete is retried.
   `ephemeralDueNowUnmeasured`), never added as 0 bytes: `bytes` is a floor.
 - **The orphan reconciler registers an ownerless object**: no owner, no class, never public, its idle clock
   starting at the registration. An account erasure cannot reach it (the owner is unknowable); only the idle
-  sweep releases it once the classification pass has decided `ephemeral`. A pure check of ownership
-  (`internal/owned`, `internal/owned-public` with `cite: false`) answers the same but leaves a delete
-  reservation in place; only a citation clears it.
+  sweep releases it once the classification pass has decided `ephemeral`. The dry runs return and log the ids
+  they would register or classify `ephemeral` (the safety net of the runbook is built from them).
+  `internal/owned` and `internal/owned-public` always clear a delete reservation (a citation); the
+  backlog entry keeps item (f) open on whether an asking-only caller exists.
 - **The switches survive a deploy**: they are `host:` rows of `infrastructure/deploy/env-manifest.tsv`, carried
   over from the previous rendered `.env` ([MIGRATION](../../../infrastructure/MIGRATION.md)).
 - **Switching them on**: [runbook](../runbooks/media-reclaim-switch-on.md).
