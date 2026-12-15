@@ -45,6 +45,9 @@ object GroupPictures {
     /** Runs the picture fetches a statement must not wait for - one at a time, in order. */
     private val fetchThread = java.util.concurrent.Executors.newSingleThreadExecutor()
 
+    /** Media ids queued or being fetched, so a restated set never queues the same picture twice. */
+    private val inFlight = java.util.Collections.synchronizedSet(HashSet<String>())
+
     /**
      * Fetches into the file cache each stated picture the cache does not hold, so the NEXT push for
      * that group finds it (the push path itself never waits on the network). Runs on [fetchThread],
@@ -55,8 +58,11 @@ object GroupPictures {
         val icons = ShortcutIcons.requireSource("groupPictures") ?: return
         val missing = pictures.values.toSet().filter {
             icons.cached(context, ShortcutIcons.Avatar(ShortcutIcons.AVATAR_MEDIA, it)) is ShortcutIcons.Cached.Miss
+        }.filter { inFlight.add(it) }
+        if (missing.isEmpty()) {
+            Log.d(TAG, "prefetch: nothing new to fetch (cached or already queued)")
+            return
         }
-        if (missing.isEmpty()) return
         Log.d(TAG, "prefetch: ${missing.size} group picture(s) to fetch")
         fetchThread.execute {
             var done = 0
@@ -65,6 +71,8 @@ object GroupPictures {
                     if (icons.fetch(context, ShortcutIcons.Avatar(ShortcutIcons.AVATAR_MEDIA, media)) != null) done++
                 } catch (e: Exception) {
                     Log.w(TAG, "prefetch: a group picture was not fetched: ${e.javaClass.simpleName}")
+                } finally {
+                    inFlight.remove(media)
                 }
             }
             Log.i(TAG, "prefetch: $done of ${missing.size} group picture(s) cached")

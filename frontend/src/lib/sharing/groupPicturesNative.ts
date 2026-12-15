@@ -1,6 +1,6 @@
 import { invoke } from '@tauri-apps/api/core';
 import { galleryCommand } from '$lib/services/galleryCommands';
-import { isMobileTauriRuntime } from '$lib/utils/appVersion';
+import { isAndroidTauriRuntime } from '$lib/utils/appVersion';
 import { Log } from '$lib/utils/Log';
 import type { Conversation } from '$lib/types';
 
@@ -36,22 +36,31 @@ export function heldGroupPictures(
 /** The signature last stated, or null when the native side holds nothing known. */
 let lastStated: string | null = null;
 let chain: Promise<void> = Promise.resolve();
+/** Bumped by every erase: a statement queued before it is stale and must not reach native. */
+let generation = 0;
 
 /**
  * States `pictures` (from {@link heldGroupPictures}) to the native side, once per change. A failed
  * statement is logged and forgotten, so the next change (or the next session) states it again.
+ * Android only: iOS draws no group image in its notifications, so nothing is stated there at all.
  */
 export function publishGroupPictures(pictures: Record<string, string>): Promise<void> {
-  if (!isMobileTauriRuntime()) return Promise.resolve();
+  if (!isAndroidTauriRuntime()) return Promise.resolve();
+  const queuedAt = generation;
   const signature = JSON.stringify(Object.entries(pictures).sort(([a], [b]) => a.localeCompare(b)));
   chain = chain.then(async () => {
+    if (queuedAt !== generation) {
+      Log.d('GroupPictures', 'statement queued before a sign-out erase - dropped, not stated');
+      return;
+    }
     if (signature === lastStated) {
       Log.d('GroupPictures', 'unchanged - nothing stated');
       return;
     }
     try {
       const held = await invoke<number>(galleryCommand('publishGroupPictures'), { pictures });
-      lastStated = signature;
+      // An erase that ran while the call was in flight wins: what native holds is unknown again.
+      if (queuedAt === generation) lastStated = signature;
       Log.d(
         'GroupPictures',
         `stated ${Object.keys(pictures).length} group picture(s), ${held} held`
@@ -69,6 +78,7 @@ export function publishGroupPictures(pictures: Record<string, string>): Promise<
  * set again even if it equals the last one.
  */
 export function forgetStatedGroupPictures(): void {
+  generation++;
   lastStated = null;
   Log.d('GroupPictures', 'statement state reset after the erase');
 }
@@ -76,5 +86,6 @@ export function forgetStatedGroupPictures(): void {
 /** Test seam: a fresh process. */
 export function resetGroupPicturesStateForTests(): void {
   lastStated = null;
+  generation = 0;
   chain = Promise.resolve();
 }

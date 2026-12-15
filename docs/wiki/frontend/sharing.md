@@ -226,7 +226,10 @@ preselection, never a destination by itself.
   picture the cache lacks, so the NEXT push finds it; a miss draws the placeholder now. The message line
   keeps the sender's face (the MessagingStyle Person). iOS is not affected the same way: the NSE
   intent sets no group image, the sender's `INPerson` image is Apple's own banner avatar for a
-  message, and `publishGroupPictures` is answered there and kept nowhere.
+  message, so the page never states group pictures on iOS (Android gate in `publishGroupPictures`;
+  the Swift handler stays only as the registered command's answer and is unreachable). A sign-out
+  erase bumps a generation: a statement queued before it is dropped (logged), and an in-flight one
+  does not mark its set as stated. The prefetch queues a media id once while it is pending.
 - **A salon never publishes a conversation shortcut** (2026-11-01), though its notification takes
   the group shape since then: the cap above is shared, a busy salon posting one per message would
   evict the DMs' shortcuts and these suggestions, and the sheet offers conversations, not salons.

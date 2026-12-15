@@ -9,10 +9,11 @@ const invoke = vi.fn<(cmd: string, args?: unknown) => Promise<unknown>>();
 vi.mock('@tauri-apps/api/core', () => ({
   invoke: (cmd: string, args?: unknown) => invoke(cmd, args),
 }));
+let platform: 'android' | 'ios' | null = 'android';
 vi.mock('$lib/utils/appVersion', () => ({
-  isAndroidTauriRuntime: () => true,
-  isIosTauriRuntime: () => false,
-  isMobileTauriRuntime: () => true,
+  isAndroidTauriRuntime: () => platform === 'android',
+  isIosTauriRuntime: () => platform === 'ios',
+  isMobileTauriRuntime: () => platform !== null,
 }));
 
 const {
@@ -29,6 +30,7 @@ function row(id: string, extra: Partial<Conversation> = {}): Conversation {
 }
 
 beforeEach(() => {
+  platform = 'android';
   invoke.mockReset();
   invoke.mockResolvedValue(1);
   resetGroupPicturesStateForTests();
@@ -79,6 +81,27 @@ describe('publishGroupPictures', () => {
   it('states the same set again after the sign-out erase', async () => {
     await publishGroupPictures({ g1: 'm1' });
     forgetStatedGroupPictures();
+    await publishGroupPictures({ g1: 'm1' });
+    expect(invoke.mock.calls.filter(([c]) => c === STATE)).toHaveLength(2);
+  });
+
+  it('never states anything on iOS, where no group image is drawn', async () => {
+    platform = 'ios';
+    await publishGroupPictures({ g1: 'm1' });
+    expect(invoke).not.toHaveBeenCalled();
+  });
+
+  it('drops a statement queued before the erase', async () => {
+    let release!: () => void;
+    invoke.mockImplementationOnce(() => new Promise((r) => (release = () => r(1))));
+    const first = publishGroupPictures({ g1: 'm1' });
+    const second = publishGroupPictures({ g1: 'm1', g2: 'm2' });
+    await vi.waitFor(() => expect(release).toBeTypeOf('function'));
+    forgetStatedGroupPictures();
+    release();
+    await Promise.all([first, second]);
+    expect(invoke.mock.calls.filter(([c]) => c === STATE)).toHaveLength(1);
+    // The in-flight call finished after the erase, so it must not mark its set as stated.
     await publishGroupPictures({ g1: 'm1' });
     expect(invoke.mock.calls.filter(([c]) => c === STATE)).toHaveLength(2);
   });
