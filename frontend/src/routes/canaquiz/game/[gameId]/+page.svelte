@@ -11,6 +11,8 @@
     memberClient,
     nextGame,
     removePlayer,
+    setNameHidden,
+    hideTypedText,
     setJoinsOpen,
     startGame,
   } from '$lib/canaquiz/gameApi';
@@ -80,6 +82,15 @@
     return command(() => removePlayer(gameId, playerId), m.canaquiz_game_kick_failed());
   }
 
+  function hideName(playerId: string, hidden: boolean): Promise<void> {
+    return command(() => setNameHidden(gameId, playerId, hidden), m.canaquiz_game_hide_failed());
+  }
+
+  function hideText(text: string): Promise<void> {
+    const index = game?.index ?? -1;
+    return command(() => hideTypedText(gameId, index, text), m.canaquiz_game_hide_failed());
+  }
+
   async function stop(): Promise<void> {
     if (!(await showConfirm(m.canaquiz_game_host_stop_confirm(), { danger: true }))) return;
     await command(() => endGame(gameId));
@@ -111,6 +122,8 @@
         {joinHost}
         {qrSvg}
         onRemove={(id) => kick(id)}
+        onHideName={hideName}
+        onHideText={hideText}
       />
     </div>
     <div class="bar">

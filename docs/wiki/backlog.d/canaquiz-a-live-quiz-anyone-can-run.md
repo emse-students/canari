@@ -2,6 +2,8 @@
 
 target: 1.11.1
 
+_2026-12-15: slice 4 first half built (hide a pseudonym or a typed answer, remove mid-game; migration 216; [moderation](../frontend/modules/canaquiz.md#moderation-slice-4-first-half)); dev reading owed for it (NOT a `Reading owed - ` entry: the plan test forces such an entry to the earliest version, 1.11.0, and gate 9 would then refuse the 1.11.0 stable that ships CanaQuiz closed): on dev hide a pseudonym (projector and other phones show the "hidden name" label, the owner still sees their name), hide one typed spelling (gone from every list, host sees only a count, no phone state carries it), remove a player mid-game (ranks close up); still to build: the results view, the summary PDF, the 30-day sweep and the Art. 30 register entry._
+
 _2026-12-15: dev reading of the first alpha found three defects, fixed: a launch failed on a create response the client parsed as a state (now a shared wire contract), no menu led to `/canaquiz` (now in the Menu, switch-gated), and the quiz card crushed its title on a phone ([module page](../frontend/modules/canaquiz.md#the-game-screens-slice-3-ui))._
 
 _2026-12-15: the game screens of slice 3 built, as the mock-up ([game screens](../frontend/modules/canaquiz.md#the-game-screens-slice-3-ui)); a look on a phone is still owed._

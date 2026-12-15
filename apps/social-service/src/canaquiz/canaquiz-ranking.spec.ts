@@ -160,3 +160,23 @@ describe('topOf never lists the last player (but a lone or level field has none)
     expect(topOf(players(9), 3)).toHaveLength(3);
   });
 });
+
+describe('a pseudonym the host hid', () => {
+  const field = [
+    { ...player('a', 300, 1), nameHidden: true },
+    player('b', 200, 2),
+    player('c', 100, 3),
+  ];
+
+  it('is masked in the rank itself, and keeps its place and points', () => {
+    const ranked = rankPlayers(field);
+    expect(ranked[0]).toMatchObject({ playerId: 'a', name: '', nameHidden: true, rank: 1 });
+    expect(ranked[1]).not.toHaveProperty('nameHidden');
+  });
+
+  it('is masked in the neighbours another player is told about', () => {
+    const s = standingOf(rankPlayers(field), 'b');
+    expect(s?.gapUp?.name).toBe('');
+    expect(JSON.stringify(s)).not.toContain('"A"');
+  });
+});

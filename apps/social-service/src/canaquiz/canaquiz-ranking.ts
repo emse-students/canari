@@ -7,6 +7,8 @@ export interface RankablePlayer {
   points: number;
   streak: number;
   joinedAt: Date;
+  /** The host hid this pseudonym: the ranking carries no name for it (see {@link rankPlayers}). */
+  nameHidden?: boolean;
 }
 
 /** Someone a gap is measured to: the player ahead, or the one the leader leads. */
@@ -48,9 +50,15 @@ export interface RankedPlayer {
   name: string;
   points: number;
   streak: number;
+  /** Present (true) only when the host hid the name; `name` is then empty and the client words it. */
+  nameHidden?: true;
 }
 
-/** Most points first; equal points share a rank (1, 1, 3) and keep the order of joining. */
+/**
+ * Most points first; equal points share a rank (1, 1, 3) and keep the order of joining. THE ONE PLACE
+ * a hidden pseudonym is masked: every list, gap and neighbour built from the ranking inherits an empty
+ * name, so no consumer can forget (hidden text never reaches another client, a ranking or a result).
+ */
 export function rankPlayers(players: readonly RankablePlayer[]): RankedPlayer[] {
   const sorted = [...players].sort(
     (a, b) =>
@@ -59,7 +67,14 @@ export function rankPlayers(players: readonly RankablePlayer[]): RankedPlayer[] 
   let rank = 0;
   return sorted.map((p, i) => {
     if (i === 0 || p.points !== sorted[i - 1].points) rank = i + 1;
-    return { rank, playerId: p.id, name: p.name, points: p.points, streak: p.streak };
+    return {
+      rank,
+      playerId: p.id,
+      name: p.nameHidden ? '' : p.name,
+      points: p.points,
+      streak: p.streak,
+      ...(p.nameHidden ? { nameHidden: true as const } : {}),
+    };
   });
 }
 

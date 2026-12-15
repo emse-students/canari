@@ -44,4 +44,8 @@ export class QuizAnswer {
 
   @Column({ type: 'timestamptz' })
   answeredAt: Date;
+
+  /** Set when the host hid this typed text: it reaches no list and no result (the points stay). */
+  @Column({ type: 'timestamptz', nullable: true })
+  textHiddenAt: Date | null;
 }

@@ -40,6 +40,10 @@
     qrSvg?: string;
     /** The host removes a player from the lobby (a tap on their avatar). */
     onRemove?: (playerId: string, name: string) => void;
+    /** The host hides or shows a pseudonym (the eye next to a lobby player). */
+    onHideName?: (playerId: string, hidden: boolean) => void;
+    /** The host hides one typed spelling on the reveal (a tap on it). */
+    onHideText?: (text: string) => void;
     /** Skip every animation to its end (tests, screenshots, prefers-reduced-motion). */
     still?: boolean;
   }
@@ -51,6 +55,8 @@
     joinHost,
     qrSvg = '',
     onRemove,
+    onHideName,
+    onHideText,
     still = false,
   }: Props = $props();
 
@@ -93,6 +99,10 @@
   const fraction = $derived(timeFraction(left, question?.timeLimitSec ?? 0));
   const seconds = $derived(Math.ceil(left / 1000));
   const players = $derived(game.lobbyPlayers ?? []);
+  /** A pseudonym the host hid arrives empty: draw the neutral label instead of a blank. */
+  function nameOf(p: { name: string; nameHidden?: true }): string {
+    return p.nameHidden || !p.name ? m.canaquiz_game_name_hidden() : p.name;
+  }
   const playerCount = $derived(game.playerCount ?? players.length);
 
   // Floating shapes behind the stage: fixed positions from the mock-up's generator, deterministic.
@@ -256,8 +266,19 @@
               character={characterFor(game.characters, p.playerId)}
               mood="happy"
             />
-            <span style="animation-delay:-{(i * 0.37) % 2.4}s">{p.name}</span>
+            <span style="animation-delay:-{(i * 0.37) % 2.4}s">{nameOf(p)}</span>
           </Button>
+          {#if onHideName}
+            <Button
+              variant="bare"
+              class="pv-hide"
+              title={p.nameHidden ? m.canaquiz_game_show_name() : m.canaquiz_game_hide_name()}
+              onclick={() => {
+                Log.d('CANAQUIZ', 'host toggles a pseudonym');
+                onHideName(p.playerId, !p.nameHidden);
+              }}>{p.nameHidden ? m.canaquiz_game_show_name() : m.canaquiz_game_hide_name()}</Button
+            >
+          {/if}
         {/each}
       </div>
       {#if onRemove && players.length > 0}<div class="hint">{m.canaquiz_game_kick_hint()}</div>{/if}
@@ -323,7 +344,15 @@
             <div class="typedl">
               {#each typedList as t, i (t.text)}
                 <span class:good={t.correct} style="animation-delay:{i * 0.08}s"
-                  >{t.text} · {t.count}</span
+                  >{#if onHideText}<Button
+                      variant="bare"
+                      class="pv-text-hide"
+                      title={m.canaquiz_game_hide_text()}
+                      onclick={() => {
+                        Log.d('CANAQUIZ', 'host hides a typed spelling');
+                        onHideText(t.text);
+                      }}>{t.text} · {t.count}</Button
+                    >{:else}{t.text} · {t.count}{/if}</span
                 >
               {/each}
             </div>
@@ -415,7 +444,7 @@
               character={characterFor(game.characters, p.playerId)}
               mood={slot === 0 ? 'joy' : 'happy'}
             />
-            <span>{p.name}</span>
+            <span>{nameOf(p)}</span>
             {#if stage >= 2 && upBy(p) > 0}<span class="up">▲ {upBy(p)}</span>{/if}
             {#if p.streak >= 2}<span class="up">{m.canaquiz_game_row_streak({ n: p.streak })}</span
               >{/if}
@@ -445,7 +474,7 @@
               character={characterFor(game.characters, player.playerId)}
               mood={place === 1 ? 'joy' : 'happy'}
             />
-            <span class="who">{player.name}</span>
+            <span class="who">{nameOf(player)}</span>
             <span class="who sub">{m.canaquiz_game_pts({ n: player.points })}</span>
             <div
               class="blk"
@@ -667,6 +696,10 @@
     font-weight: 700;
     animation: cq-join 0.5s both;
   }
+  .typedl :global(.pv-text-hide) {
+    cursor: pointer;
+    font: inherit;
+  }
   .typedl span.good {
     background: var(--cq-ok);
     color: var(--cq-white);
@@ -734,6 +767,11 @@
     -webkit-background-clip: text;
     background-clip: text;
     color: transparent;
+  }
+  :global(.pv-hide) {
+    font-size: 1.6cqw;
+    opacity: 0.7;
+    cursor: pointer;
   }
   .qr {
     width: 16cqw;
