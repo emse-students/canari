@@ -1,7 +1,7 @@
 import type { HandleClientError } from '@sveltejs/kit/hooks';
 import { match } from '$app/paths';
 import { describeCaughtError } from '$lib/utils/describeCaughtError';
-import { peekChunkFailure } from '$lib/utils/chunkTransport';
+import { matchChunkFailure } from '$lib/utils/chunkTransport';
 
 /**
  * THE ONE PLACE A PAGE CRASH IS REPORTED - a load that throws and a page that throws while it renders.
@@ -32,8 +32,10 @@ import { peekChunkFailure } from '$lib/utils/chunkTransport';
  * and nothing to say where it threw. The frames are code locations, never the member's data.
  *
  * A ROUTE'S CODE THAT FAILED TO LOAD is told from a render crash by the typed record the
- * `vite:preloadError` handler left (`chunkTransport`), never by the error's text: it is reported as
- * such, and the error page retries it once when the failure was transport.
+ * `vite:preloadError` handler left (`chunkTransport`), matched to the reported error by IDENTITY,
+ * never by its text or a clock. It is reported at WARN: its ERROR is owned by `chunkTransport` (a
+ * missing chunk, a second failure) or `staleBuild` (a deploy), and the error page retries a transport
+ * failure once. Identity through Kit: `handleError` receives the very object a load rejected with.
  *
  * Nothing is returned, so SvelteKit's own status and safe message stand.
  */
@@ -44,9 +46,9 @@ export const handleClientError: HandleClientError = async (caught) => {
     console.warn(`[App] navigation error ${status} on ${route}:`, caught.error);
     return;
   }
-  const chunk = peekChunkFailure();
+  const chunk = matchChunkFailure(caught.error);
   if (chunk !== null) {
-    console.error(
+    console.warn(
       `[App] route chunk failed to load on ${route} (${chunk.url ?? 'no url'}, build ${chunk.build}):`,
       describeCaughtError(caught.error)
     );

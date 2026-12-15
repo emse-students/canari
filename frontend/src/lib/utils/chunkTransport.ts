@@ -8,10 +8,16 @@
  * recovered it, so the reader met a crash page for a network blip.
  *
  * CLASSIFIED AT THE THROW. `vite:preloadError` is the typed event Vite dispatches for a failed
- * dynamic import; the handler records the failure here (`recordChunkFailure`) and the crash report
- * (`handleClientError`) and the error page read THE RECORD, never the error text, to tell a failed
- * route-node import from a render crash. The one thing read from the error is the chunk's ADDRESS,
- * as data to probe, never as a classifier (`chunkUrlOf`).
+ * dynamic import; the handler records the failure here (`recordChunkFailure`) WITH THE ERROR OBJECT,
+ * and the crash report (`handleClientError`) matches it by IDENTITY (`matchChunkFailure`: the error
+ * Kit reports IS the recorded one), never by the error text and never by time. A record that matches
+ * nothing (a PDF export's failed import, then an unrelated render crash) is dropped, so it can never
+ * label or retry another page. The one thing read from the error is the chunk's ADDRESS, as data to
+ * probe (`chunkUrlOf`).
+ *
+ * ONE OWNER PER EVENT. Only a `same-build` verdict of `staleBuild` (the server still serves this tab's
+ * build) is ours; any other verdict (a deploy, an unreadable `version.json`) belongs to `staleBuild`
+ * and is never retried here. For a same-build failure this module owns the single ERROR.
  *
  * THE CAUSE IS NAMED, NOT GUESSED. The failing address is fetched once (`probeChunk`, `no-store`). A
  * status is an ANSWER: `200` says the chunk is served (the earlier failure was transport), anything
@@ -36,24 +42,28 @@ export type ChunkProbe =
   | { kind: 'served'; status: number }
   | { kind: 'refused'; status: number }
   | { kind: 'transport' }
-  | { kind: 'unprobed' };
+  | { kind: 'unprobed' }
+  | { kind: 'aborted' }
+  /** `staleBuild` owns this event (not a same-build failure): nothing to do here. */
+  | { kind: 'not-ours' };
 
 /** One failed dynamic import, recorded where it was typed (`vite:preloadError`). */
 export interface ChunkFailure {
+  /** The very error object the failed import rejected with; Kit reports the same object. */
+  error: unknown;
   /** The chunk's address, or `null` when the event carried none to probe. */
   url: string | null;
   /** The build this tab runs. */
   build: string;
-  /** The probe of that address, started at the throw; the error page awaits it. */
+  /** Resolves once `staleBuild` judged the build and, if same-build, the chunk was probed. */
   probe: Promise<ChunkProbe>;
+  /** Aborts the probe (the error page unmounted). */
+  abort: () => void;
+  /** Set when the crash report matched this record to the error it reported. */
+  matched: boolean;
 }
 
 let current: ChunkFailure | null = null;
-
-/** The latest failed dynamic import not yet taken by the error page, or `null`. */
-export function peekChunkFailure(): ChunkFailure | null {
-  return current;
-}
 
 /** Takes the record: the error page handles it exactly once. */
 export function takeChunkFailure(): ChunkFailure | null {
@@ -62,9 +72,32 @@ export function takeChunkFailure(): ChunkFailure | null {
   return taken;
 }
 
+/** The record, or `null` (tests and the error page's read). */
+export function peekChunkFailure(): ChunkFailure | null {
+  return current;
+}
+
 /** Test seam: forgets any record. */
 export function resetChunkFailure(): void {
   current = null;
+}
+
+/**
+ * Matches the error Kit reports to the record BY IDENTITY. A match marks the record for the error
+ * page and returns it; any other error means the record is stale (its import failed somewhere that
+ * never reached a page) and it is dropped, so it cannot label or retry another page.
+ */
+export function matchChunkFailure(reported: unknown): ChunkFailure | null {
+  const rec = current;
+  if (rec === null) return null;
+  if (rec.error === reported) {
+    rec.matched = true;
+    return rec;
+  }
+  console.log('[chunkLoad] dropping a recorded chunk failure that is not the reported error');
+  rec.abort();
+  current = null;
+  return null;
 }
 
 /**
@@ -83,12 +116,15 @@ export function chunkUrlOf(payload: unknown): string | null {
 
 /**
  * Fetches the chunk once. A status is an answer (`served` on 2xx, `refused` otherwise); a throw is
- * transport.
+ * transport, unless the signal aborted it.
  */
-export async function probeChunk(fetchFn: typeof fetch, url: string): Promise<ChunkProbe> {
-  console.log(`[chunkLoad] probing ${url}`);
+export async function probeChunk(
+  fetchFn: typeof fetch,
+  url: string,
+  signal?: AbortSignal
+): Promise<ChunkProbe> {
   try {
-    const res = await fetchFn(url, { cache: 'no-store' });
+    const res = await fetchFn(url, { cache: 'no-store', signal });
     if (res.ok) {
       console.log(`[chunkLoad] ${url} answered ${res.status}: the chunk is served`);
       return { kind: 'served', status: res.status };
@@ -96,22 +132,45 @@ export async function probeChunk(fetchFn: typeof fetch, url: string): Promise<Ch
     console.log(`[chunkLoad] ${url} answered ${res.status}: the chunk is not served`);
     return { kind: 'refused', status: res.status };
   } catch (err) {
+    if (signal?.aborted) {
+      console.log(`[chunkLoad] probe of ${url} aborted`);
+      return { kind: 'aborted' };
+    }
     console.warn(`[chunkLoad] probe of ${url} failed on transport:`, err);
     return { kind: 'transport' };
   }
 }
 
-/** Records a failed dynamic import and starts its probe. Called by the `vite:preloadError` handler. */
+/**
+ * Records a failed dynamic import. `verdict` is `staleBuild`'s decision for the same event: only a
+ * `same-build` one is ours and probed; any other verdict is `not-ours`.
+ */
 export function recordChunkFailure(
   payload: unknown,
   build: string,
-  fetchFn: typeof fetch
+  fetchFn: typeof fetch,
+  verdict: Promise<{ kind: string }>
 ): ChunkFailure {
   const url = chunkUrlOf(payload);
-  console.warn(`[chunkLoad] a route module failed to load on build ${build}: ${url ?? '(no url)'}`);
-  const probe: Promise<ChunkProbe> =
-    url === null ? Promise.resolve({ kind: 'unprobed' }) : probeChunk(fetchFn, url);
-  current = { url, build, probe };
+  const controller = new AbortController();
+  console.warn(`[chunkLoad] a lazy module failed to load on build ${build}: ${url ?? '(no url)'}`);
+  const probe: Promise<ChunkProbe> = verdict.then((v) => {
+    if (v.kind !== 'same-build') {
+      console.log(`[chunkLoad] staleBuild verdict ${v.kind}: not a same-build failure, not ours`);
+      return { kind: 'not-ours' } as ChunkProbe;
+    }
+    return url === null
+      ? ({ kind: 'unprobed' } as ChunkProbe)
+      : probeChunk(fetchFn, url, controller.signal);
+  });
+  current = {
+    error: payload,
+    url,
+    build,
+    probe,
+    abort: () => controller.abort(),
+    matched: false,
+  };
   return current;
 }
 
@@ -119,9 +178,9 @@ export function recordChunkFailure(
 export type ChunkRecovery = 'retry' | 'show';
 
 /**
- * Decides, once the probe answered, whether the error page retries on its own. Pure over its inputs.
- * Retries only when the chunk is served or the probe failed on transport (or had no address to
- * probe), and only if this (build, address) was not already retried - from durable state.
+ * Decides, once the probe answered, whether the error page retries on its own. Retries only when the
+ * chunk is served or the probe failed on transport (or had no address to probe), and only if this
+ * (build, address) was not already retried - from durable state that must be proven to persist.
  */
 export function decideChunkRecovery(
   failure: ChunkFailure,
@@ -134,27 +193,26 @@ export function decideChunkRecovery(
     );
     return 'show';
   }
+  if (probe.kind === 'aborted' || probe.kind === 'not-ours') return 'show';
+  if (storage === null) {
+    console.warn('[chunkLoad] no sessionStorage: no automatic retry (nothing could stop a loop)');
+    return 'show';
+  }
   const key = `${CHUNK_RETRY_KEY_PREFIX}${failure.build}:${failure.url ?? 'unknown'}`;
-  let already = false;
   try {
-    already = (storage?.getItem(key) ?? null) !== null;
+    if (storage.getItem(key) !== null) {
+      console.error(
+        `[chunkLoad] ${failure.url ?? '(no url)'} failed again after its one retry on build ${failure.build}: showing the error page`
+      );
+      return 'show';
+    }
+    storage.setItem(key, '1');
+    if (storage.getItem(key) === null) {
+      console.warn('[chunkLoad] sessionStorage does not persist: no automatic retry');
+      return 'show';
+    }
   } catch (err) {
-    console.warn(
-      '[chunkLoad] sessionStorage unreadable, treating the retry as already taken:',
-      err
-    );
-    return 'show';
-  }
-  if (already) {
-    console.error(
-      `[chunkLoad] ${failure.url ?? '(no url)'} failed again after its one retry on build ${failure.build}: showing the error page`
-    );
-    return 'show';
-  }
-  try {
-    storage?.setItem(key, '1');
-  } catch (err) {
-    console.warn('[chunkLoad] sessionStorage unwritable, no automatic retry (it could loop):', err);
+    console.warn('[chunkLoad] sessionStorage unusable, no automatic retry:', err);
     return 'show';
   }
   console.warn(`[chunkLoad] transport failure on ${failure.url ?? '(no url)'}, retried once`);
@@ -162,16 +220,27 @@ export function decideChunkRecovery(
 }
 
 /**
- * The error page's entry: takes the record (if a failed route import is what this page shows), awaits
- * its probe, and runs `retry` when the recovery is `retry`. Returns what it decided.
+ * The error page's entry: takes the record when the crash report matched it to the page's error,
+ * awaits its probe, and runs `retry` when the recovery is `retry`. `signal` aborts the wait when the
+ * page unmounts. Returns what it decided.
  */
 export async function recoverFromChunkFailure(
   storage: Storage | null,
-  retry: () => void
+  retry: () => void,
+  signal?: AbortSignal
 ): Promise<ChunkRecovery | 'none'> {
-  const failure = takeChunkFailure();
-  if (failure === null) return 'none';
-  const decision = decideChunkRecovery(failure, await failure.probe, storage);
-  if (decision === 'retry') retry();
-  return decision;
+  const failure = current;
+  if (failure === null || !failure.matched) return 'none';
+  current = null;
+  const onAbort = () => failure.abort();
+  signal?.addEventListener('abort', onAbort);
+  try {
+    const probe = await failure.probe;
+    if (signal?.aborted) return 'show';
+    const decision = decideChunkRecovery(failure, probe, storage);
+    if (decision === 'retry') retry();
+    return decision;
+  } finally {
+    signal?.removeEventListener('abort', onAbort);
+  }
 }

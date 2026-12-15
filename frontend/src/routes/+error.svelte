@@ -54,7 +54,10 @@
         return null;
       }
     })();
-    void recoverFromChunkFailure(storage, retry);
+    const controller = new AbortController();
+    void recoverFromChunkFailure(storage, retry, controller.signal);
+    // The probe and the wait end with the page.
+    return () => controller.abort();
   });
 
   function home() {

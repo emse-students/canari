@@ -229,19 +229,19 @@ describe('handleClientError, the one report', () => {
 
 describe('a route chunk that failed to load on the served build', () => {
   const URL_48 = 'https://canari.test/_app/immutable/nodes/48.abc.js';
+  const same = () => Promise.resolve({ kind: 'same-build' });
+  const fetchOf = (status: number) =>
+    vi.fn(async () => new Response('', { status })) as unknown as typeof fetch;
 
-  async function drawWithFailure(fetchFn: typeof fetch) {
+  function quiet() {
     vi.spyOn(console, 'warn').mockImplementation(() => {});
     vi.spyOn(console, 'log').mockImplementation(() => {});
-    vi.spyOn(console, 'error').mockImplementation(() => {});
-    sessionStorage.clear();
-    recordChunkFailure(
-      new TypeError(`Failed to fetch dynamically imported module: ${URL_48}`),
-      'b1',
-      fetchFn
-    );
-    state.page.status = 500;
-    state.page.error = { status: 500, message: 'Internal Error' };
+    return vi.spyOn(console, 'error').mockImplementation(() => {});
+  }
+
+  /** The same seam Kit uses: hand the SAME error object to the hook, then draw the error page. */
+  async function drawFor(reported: unknown) {
+    await kitTransformError(reported);
     const target = document.createElement('div');
     document.body.appendChild(target);
     const app = mount(ErrorPage, { target });
@@ -250,27 +250,32 @@ describe('a route chunk that failed to load on the served build', () => {
     for (let i = 0; i < 4; i++) await flushMacrotask();
   }
 
-  afterEach(() => resetChunkFailure());
+  function failImport(fetchFn: typeof fetch, verdict = same()) {
+    const err = new TypeError(`Failed to fetch dynamically imported module: ${URL_48}`);
+    recordChunkFailure(err, 'b1', fetchFn, verdict);
+    return err;
+  }
 
-  it('is reported as a chunk failure, not a render crash, from the record alone', async () => {
-    const error = vi.spyOn(console, 'error').mockImplementation(() => {});
-    vi.spyOn(console, 'warn').mockImplementation(() => {});
-    vi.spyOn(console, 'log').mockImplementation(() => {});
-    recordChunkFailure(
-      new Error('unrelated words'),
-      'b1',
-      vi.fn(async () => new Response('')) as unknown as typeof fetch
-    );
-    await kitTransformError(new Error('anything'));
-    expect(String(error.mock.calls[0][0])).toContain(
-      'route chunk failed to load on /posts/[postId]'
-    );
+  afterEach(() => {
+    resetChunkFailure();
+    sessionStorage.clear();
+  });
+
+  it('is reported as a chunk failure, by identity, at WARN (not a page crash)', async () => {
+    const error = quiet();
+    const warn = vi.mocked(console.warn);
+    await kitTransformError(failImport(fetchOf(200)));
+    expect(
+      warn.mock.calls.some((c) =>
+        String(c[0]).includes('route chunk failed to load on /posts/[postId]')
+      )
+    ).toBe(true);
+    expect(error).not.toHaveBeenCalled();
   });
 
   it('retries once on its own when the chunk is served (transport), like the button does', async () => {
-    await drawWithFailure(
-      vi.fn(async () => new Response('', { status: 200 })) as unknown as typeof fetch
-    );
+    quiet();
+    await drawFor(failImport(fetchOf(200)));
     expect(nav.goto).toHaveBeenCalledTimes(1);
     expect(nav.goto).toHaveBeenCalledWith('/posts/p-1?tab=comments', {
       replace: true,
@@ -279,31 +284,32 @@ describe('a route chunk that failed to load on the served build', () => {
   });
 
   it('does not retry a 404 chunk', async () => {
-    await drawWithFailure(
-      vi.fn(async () => new Response('', { status: 404 })) as unknown as typeof fetch
-    );
+    quiet();
+    await drawFor(failImport(fetchOf(404)));
     expect(nav.goto).not.toHaveBeenCalled();
   });
 
+  it('does not retry when staleBuild owns the event (a deploy)', async () => {
+    quiet();
+    await drawFor(failImport(fetchOf(200), Promise.resolve({ kind: 'offer-reload' })));
+    expect(nav.goto).not.toHaveBeenCalled();
+  });
+
+  it('a failed import elsewhere (a PDF export) then an unrelated render crash is neither labelled nor retried', async () => {
+    const error = quiet();
+    failImport(fetchOf(200));
+    await drawFor(new Error('page effect threw'));
+    expect(nav.goto).not.toHaveBeenCalled();
+    expect(
+      error.mock.calls.some((c) => String(c[0]).includes('page crash on /posts/[postId]'))
+    ).toBe(true);
+  });
+
   it('retries only once for the same build and chunk', async () => {
-    await drawWithFailure(
-      vi.fn(async () => {
-        throw new TypeError('Failed to fetch');
-      }) as unknown as typeof fetch
-    );
+    quiet();
+    await drawFor(failImport(fetchOf(200)));
     expect(nav.goto).toHaveBeenCalledTimes(1);
-    // The same failure again, storage kept: the error page stays.
-    recordChunkFailure(
-      new TypeError(`x: ${URL_48}`),
-      'b1',
-      vi.fn(async () => new Response('')) as unknown as typeof fetch
-    );
-    const target = document.createElement('div');
-    document.body.appendChild(target);
-    const app = mount(ErrorPage, { target });
-    mounted.push(() => void unmount(app));
-    flushSync();
-    for (let i = 0; i < 4; i++) await flushMacrotask();
+    await drawFor(failImport(fetchOf(200)));
     expect(nav.goto).toHaveBeenCalledTimes(1);
   });
 });

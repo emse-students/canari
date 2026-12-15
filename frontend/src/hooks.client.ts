@@ -125,8 +125,9 @@ if (!isTauriRuntime()) {
     const payload = (event as Event & { payload?: unknown }).payload;
     // Typed at the throw: the record tells the crash report and the error page that a route's code
     // failed to load, and its probe names why (`chunkTransport`).
-    recordChunkFailure(payload, version, (input, init) => window.fetch(input, init));
-    void staleBuildRecovery.onPreloadError(payload);
+    // ONE OWNER PER EVENT: `staleBuild` judges the build, and only a same-build verdict is probed.
+    const verdict = staleBuildRecovery.onPreloadError(payload);
+    recordChunkFailure(payload, version, (input, init) => window.fetch(input, init), verdict);
   });
 }
 

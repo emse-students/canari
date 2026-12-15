@@ -4,16 +4,18 @@ import {
   CHUNK_RETRY_KEY_PREFIX,
   chunkUrlOf,
   decideChunkRecovery,
+  matchChunkFailure,
   peekChunkFailure,
   probeChunk,
   recordChunkFailure,
   recoverFromChunkFailure,
   resetChunkFailure,
-  takeChunkFailure,
   type ChunkFailure,
+  type ChunkProbe,
 } from './chunkTransport';
 
 const URL_48 = 'https://canari.test/_app/immutable/nodes/48.abc.js';
+const same = Promise.resolve({ kind: 'same-build' });
 
 function storage(): Storage & { raw: Map<string, string> } {
   const raw = new Map<string, string>();
@@ -35,8 +37,24 @@ const thrown = () =>
     throw new TypeError('Failed to fetch');
   }) as unknown as typeof fetch;
 
-function failure(probe: ChunkFailure['probe'], url: string | null = URL_48): ChunkFailure {
-  return { url, build: 'b1', probe };
+function failure(url: string | null = URL_48): ChunkFailure {
+  return {
+    error: new Error('e'),
+    url,
+    build: 'b1',
+    probe: Promise.resolve({ kind: 'transport' }),
+    abort: () => {},
+    matched: true,
+  };
+}
+const transport: ChunkProbe = { kind: 'transport' };
+
+function quiet() {
+  vi.spyOn(console, 'log').mockImplementation(() => {});
+  return {
+    warn: vi.spyOn(console, 'warn').mockImplementation(() => {}),
+    error: vi.spyOn(console, 'error').mockImplementation(() => {}),
+  };
 }
 
 afterEach(() => {
@@ -44,15 +62,21 @@ afterEach(() => {
   vi.restoreAllMocks();
 });
 
-describe('classification at the throw', () => {
-  it('a recorded failure is what tells a route-import failure apart, whatever the error says', () => {
-    vi.spyOn(console, 'warn').mockImplementation(() => {});
-    vi.spyOn(console, 'log').mockImplementation(() => {});
+describe('classification at the throw, by identity', () => {
+  it('matches the reported error by identity, never by its text', () => {
+    quiet();
+    const err = new Error('something else entirely');
+    recordChunkFailure(err, 'b1', answer(200), same);
+    expect(matchChunkFailure(new Error('something else entirely'))).toBeNull();
     expect(peekChunkFailure()).toBeNull();
-    // The payload text is irrelevant to the classification: only the typed event records.
-    recordChunkFailure(new Error('something else entirely'), 'b1', answer(200));
-    expect(peekChunkFailure()).toMatchObject({ build: 'b1', url: null });
-    expect(takeChunkFailure()).not.toBeNull();
+    recordChunkFailure(err, 'b1', answer(200), same);
+    expect(matchChunkFailure(err)).toMatchObject({ build: 'b1', matched: true });
+  });
+
+  it('drops a stale record when another error is reported', () => {
+    quiet();
+    recordChunkFailure(new Error('pdf'), 'b1', answer(200), same);
+    expect(matchChunkFailure(new Error('render crash'))).toBeNull();
     expect(peekChunkFailure()).toBeNull();
   });
 
@@ -63,120 +87,146 @@ describe('classification at the throw', () => {
     expect(chunkUrlOf(new Error('no address here'))).toBeNull();
     expect(chunkUrlOf(undefined)).toBeNull();
   });
+});
 
-  it('starts the probe of the recorded address at once', async () => {
-    vi.spyOn(console, 'warn').mockImplementation(() => {});
-    vi.spyOn(console, 'log').mockImplementation(() => {});
+describe('ownership: only a same-build verdict is ours', () => {
+  it('probes on same-build', async () => {
+    quiet();
     const f = answer(200);
-    const rec = recordChunkFailure(new TypeError(`x: ${URL_48}`), 'b1', f);
+    const rec = recordChunkFailure(new TypeError(`x: ${URL_48}`), 'b1', f, same);
     expect(await rec.probe).toEqual({ kind: 'served', status: 200 });
-    expect(f).toHaveBeenCalledWith(URL_48, { cache: 'no-store' });
+    expect(f).toHaveBeenCalledWith(URL_48, expect.objectContaining({ cache: 'no-store' }));
   });
+
+  it.each(['offer-reload', 'already-reloaded', 'unknown'])(
+    'does not probe or retry on %s',
+    async (kind) => {
+      quiet();
+      const f = answer(200);
+      const retry = vi.fn();
+      const rec = recordChunkFailure(
+        new TypeError(`x: ${URL_48}`),
+        'b1',
+        f,
+        Promise.resolve({ kind })
+      );
+      matchChunkFailure(rec.error);
+      expect(await recoverFromChunkFailure(storage(), retry)).toBe('show');
+      expect(f).not.toHaveBeenCalled();
+      expect(retry).not.toHaveBeenCalled();
+    }
+  );
 });
 
 describe('the probe: a status is an answer, a throw is transport', () => {
-  it('200 is served', async () => {
-    vi.spyOn(console, 'log').mockImplementation(() => {});
+  it('200 served, 404 refused, thrown transport, aborted aborted', async () => {
+    quiet();
     expect(await probeChunk(answer(200), URL_48)).toEqual({ kind: 'served', status: 200 });
-  });
-  it('404 is refused, with its status', async () => {
-    vi.spyOn(console, 'log').mockImplementation(() => {});
     expect(await probeChunk(answer(404), URL_48)).toEqual({ kind: 'refused', status: 404 });
-  });
-  it('a thrown fetch is transport', async () => {
-    vi.spyOn(console, 'log').mockImplementation(() => {});
-    vi.spyOn(console, 'warn').mockImplementation(() => {});
     expect(await probeChunk(thrown(), URL_48)).toEqual({ kind: 'transport' });
+    const c = new AbortController();
+    c.abort();
+    expect(await probeChunk(thrown(), URL_48, c.signal)).toEqual({ kind: 'aborted' });
   });
 });
 
 describe('the recovery decision', () => {
-  it('retries a served chunk, WARN naming the address', () => {
-    const warn = vi.spyOn(console, 'warn').mockImplementation(() => {});
+  it('retries a served chunk, WARN naming the address, key written', () => {
+    const { warn } = quiet();
     const s = storage();
-    expect(
-      decideChunkRecovery(
-        failure(Promise.resolve({ kind: 'transport' })),
-        { kind: 'served', status: 200 },
-        s
-      )
-    ).toBe('retry');
+    expect(decideChunkRecovery(failure(), { kind: 'served', status: 200 }, s)).toBe('retry');
     expect(warn).toHaveBeenCalledWith(`[chunkLoad] transport failure on ${URL_48}, retried once`);
     expect(s.raw.has(`${CHUNK_RETRY_KEY_PREFIX}b1:${URL_48}`)).toBe(true);
   });
 
   it('retries when the probe itself failed on transport', () => {
-    vi.spyOn(console, 'warn').mockImplementation(() => {});
-    expect(
-      decideChunkRecovery(
-        failure(Promise.resolve({ kind: 'transport' })),
-        { kind: 'transport' },
-        storage()
-      )
-    ).toBe('retry');
+    quiet();
+    expect(decideChunkRecovery(failure(), transport, storage())).toBe('retry');
   });
 
-  it('never retries a 404: a missing chunk is a defect, logged at ERROR', () => {
-    const error = vi.spyOn(console, 'error').mockImplementation(() => {});
+  it('never retries a 404, ERROR, nothing written', () => {
+    const { error } = quiet();
     const s = storage();
-    expect(
-      decideChunkRecovery(
-        failure(Promise.resolve({ kind: 'transport' })),
-        { kind: 'refused', status: 404 },
-        s
-      )
-    ).toBe('show');
+    expect(decideChunkRecovery(failure(), { kind: 'refused', status: 404 }, s)).toBe('show');
     expect(error).toHaveBeenCalled();
     expect(s.raw.size).toBe(0);
   });
 
-  it('retries once per (build, address): the second failure shows the page at ERROR', () => {
-    vi.spyOn(console, 'warn').mockImplementation(() => {});
-    const error = vi.spyOn(console, 'error').mockImplementation(() => {});
+  it('retries once per (build, address); the second failure is the ERROR', () => {
+    const { error } = quiet();
     const s = storage();
-    const f = failure(Promise.resolve({ kind: 'transport' }));
-    expect(decideChunkRecovery(f, { kind: 'transport' }, s)).toBe('retry');
-    expect(decideChunkRecovery(f, { kind: 'transport' }, s)).toBe('show');
+    const f = failure();
+    expect(decideChunkRecovery(f, transport, s)).toBe('retry');
+    expect(decideChunkRecovery(f, transport, s)).toBe('show');
     expect(error).toHaveBeenCalledTimes(1);
-    // Another build, or another chunk, is a different key and is retried.
-    expect(decideChunkRecovery({ ...f, build: 'b2' }, { kind: 'transport' }, s)).toBe('retry');
-    expect(decideChunkRecovery({ ...f, url: `${URL_48}x` }, { kind: 'transport' }, s)).toBe(
-      'retry'
-    );
+    expect(decideChunkRecovery({ ...f, build: 'b2' }, transport, s)).toBe('retry');
+    expect(decideChunkRecovery({ ...f, url: `${URL_48}x` }, transport, s)).toBe('retry');
   });
 
-  it('shows the page when sessionStorage is denied, since a retry could loop', () => {
-    vi.spyOn(console, 'warn').mockImplementation(() => {});
+  it('does not retry with no storage, WARN', () => {
+    const { warn } = quiet();
+    expect(decideChunkRecovery(failure(), transport, null)).toBe('show');
+    expect(warn).toHaveBeenCalled();
+  });
+
+  it('does not retry when storage throws', () => {
+    quiet();
     const denied = {
       getItem: () => {
         throw new DOMException('denied', 'SecurityError');
       },
     } as unknown as Storage;
-    expect(
-      decideChunkRecovery(
-        failure(Promise.resolve({ kind: 'transport' })),
-        { kind: 'transport' },
-        denied
-      )
-    ).toBe('show');
+    expect(decideChunkRecovery(failure(), transport, denied)).toBe('show');
+  });
+
+  it('does not retry when setItem silently persists nothing', () => {
+    const { warn } = quiet();
+    const silent = { getItem: () => null, setItem: () => {} } as unknown as Storage;
+    expect(decideChunkRecovery(failure(), transport, silent)).toBe('show');
+    expect(warn).toHaveBeenCalledWith(
+      '[chunkLoad] sessionStorage does not persist: no automatic retry'
+    );
   });
 });
 
 describe('recoverFromChunkFailure', () => {
-  it('does nothing without a record (a render crash)', async () => {
+  it('does nothing without a record, or with one the crash report did not match', async () => {
+    quiet();
     const retry = vi.fn();
+    expect(await recoverFromChunkFailure(storage(), retry)).toBe('none');
+    recordChunkFailure(new Error('pdf'), 'b1', thrown(), same);
     expect(await recoverFromChunkFailure(storage(), retry)).toBe('none');
     expect(retry).not.toHaveBeenCalled();
   });
 
-  it('takes the record, awaits the probe and retries once', async () => {
-    vi.spyOn(console, 'warn').mockImplementation(() => {});
-    vi.spyOn(console, 'log').mockImplementation(() => {});
-    recordChunkFailure(new TypeError(`x: ${URL_48}`), 'b1', thrown());
+  it('takes a matched record, awaits the probe and retries once', async () => {
+    quiet();
+    const err = new TypeError(`x: ${URL_48}`);
+    recordChunkFailure(err, 'b1', thrown(), same);
+    matchChunkFailure(err);
     const retry = vi.fn();
-    const s = storage();
-    expect(await recoverFromChunkFailure(s, retry)).toBe('retry');
+    expect(await recoverFromChunkFailure(storage(), retry)).toBe('retry');
     expect(retry).toHaveBeenCalledTimes(1);
     expect(peekChunkFailure()).toBeNull();
+  });
+
+  it('aborts the probe and does not retry when the page unmounts', async () => {
+    quiet();
+    const err = new TypeError(`x: ${URL_48}`);
+    const hang = vi.fn(
+      (_u: string, init: RequestInit) =>
+        new Promise((_r, rej) =>
+          init.signal!.addEventListener('abort', () => rej(new Error('aborted')))
+        )
+    ) as unknown as typeof fetch;
+    recordChunkFailure(err, 'b1', hang, same);
+    matchChunkFailure(err);
+    const c = new AbortController();
+    const retry = vi.fn();
+    const done = recoverFromChunkFailure(storage(), retry, c.signal);
+    await Promise.resolve();
+    c.abort();
+    expect(await done).toBe('show');
+    expect(retry).not.toHaveBeenCalled();
   });
 });
