@@ -544,7 +544,7 @@ maybe('CanaQuiz live game against PostgreSQL (migration 211)', () => {
   });
 
   it('removes a player from the lobby: counted nowhere, told, never back, and only by the host', async () => {
-    const { game, alice } = await newGame();
+    const { game, alice, bob } = await newGame();
     await expect(games.removePlayer(game.gameId, 'alice', alice.playerId)).rejects.toMatchObject({
       status: 404,
     });
@@ -569,11 +569,20 @@ maybe('CanaQuiz live game against PostgreSQL (migration 211)', () => {
     await expect(games.answer(game.gameId, 'alice', 0, { value: true })).rejects.toMatchObject({
       status: 404,
     });
-    // A game under way keeps its players: a removal there would move other players' ranks.
-    await expect(games.removePlayer(game.gameId, 'host', alice.playerId)).rejects.toMatchObject({
+    // The 404 above is the player row, not the state: alice is ALREADY removed, so nothing is left to
+    // remove (the host passed the host check, which is the only thing a 404 on the game means).
+    // Removal is allowed in a game under way (moderation): bob can be removed mid-game, the removed
+    // phone then reads only that it was removed, and a finished game is the only state that refuses (409).
+    const alone = await games.removePlayer(game.gameId, 'host', bob.playerId);
+    expect(alone.playerCount).toBe(0);
+    const gone = await games.stateFor(game.gameId, 'bob');
+    expect(gone.me?.removed).toBe(true);
+    expect(gone.question).toBeNull();
+    expect(gone.ranking).toBeNull();
+    await games.end(game.gameId, 'host');
+    await expect(games.removePlayer(game.gameId, 'host', bob.playerId)).rejects.toMatchObject({
       status: 409,
     });
-    expect((await games.stateFor(game.gameId, 'bob')).me?.removed).toBe(false);
   });
 
   it('tells a player how many play, except the one at the bottom', async () => {
