@@ -5,6 +5,7 @@ import { MediaService } from '$lib/media';
 import { rawQueueCeiling, type PreparedMedia } from '$lib/posts/publishQueue/prepareBeforeQueue';
 import { preparedMediaPlaceholder } from '$lib/reels/reelFirstFrame';
 import { isVideoPrepareError, prepareVideoForUpload } from '$lib/video/prepareVideoForUpload';
+import { warnLowerQuality } from '$lib/video/videoDurationLimit';
 import { rememberPreparedAtPick } from '$lib/video/preparedAtPick';
 import { videoPrepareFailureMessage } from '$lib/video/videoPrepareMessages';
 import { assembleFile, type PickedMediaSource } from '$lib/utils/pickedMediaSource';
@@ -134,12 +135,16 @@ export type PickPrecheck = (probe: PickProbe) => string | null;
  */
 const WHOLE_PICK_MAX_BYTES = 50 * 1024 * 1024;
 
+/** What one pick-time encode planned, for the ONE lower-quality warning of the batch. */
+type PickOutcome = { shortSide: number; reduced: boolean };
+
 /** Encodes a video from its native copy, by ranges, and records the result as prepared. */
 async function prepareFromRanges(
   flow: NativePickFlow,
   source: PickedMediaSource,
   limits: { maxPlaintextBytes: number } | null,
-  durationMs: number | null
+  durationMs: number | null,
+  outcomes: PickOutcome[]
 ): Promise<File> {
   Log.i(
     'NativeAttachPicker',
@@ -162,6 +167,7 @@ async function prepareFromRanges(
       ...(video.loudness ? { loudness: video.loudness } : {}),
     };
     rememberPreparedAtPick(prepared, limits?.maxPlaintextBytes);
+    outcomes.push({ shortSide: Math.min(video.width, video.height), reduced: video.reduced });
     Log.i(
       'NativeAttachPicker',
       `compression end: ${video.sourceBytes} -> ${video.outputBytes} bytes in ${Math.round(performance.now() - started)} ms`
@@ -194,6 +200,8 @@ export async function fileFromNativePick(
     flow: NativePickFlow;
     known?: { name: string; type: string };
     precheck?: PickPrecheck;
+    /** Receives each encode's plan so the caller warns once per batch (see `warnLowerQuality`). */
+    outcomes?: PickOutcome[];
   }
 ): Promise<File> {
   const { flow, known, precheck } = options;
@@ -227,7 +235,7 @@ export async function fileFromNativePick(
       'NativeAttachPicker',
       `a video of ${info.size} bytes over the bound ${bound}: encoded from ranges`
     );
-    return prepareFromRanges(flow, source, limits, info.durationMs);
+    return prepareFromRanges(flow, source, limits, info.durationMs, options.outcomes ?? []);
   }
   return assembleFile(source, name);
 }
@@ -259,6 +267,7 @@ export async function pickNatively(
     // `null` is a server that could not be asked: `rawQueueCeiling` then says so and falls back.
     const limits = await new MediaService().uploadLimits();
     const files: File[] = [];
+    const outcomes: PickOutcome[] = [];
     let unread = 0;
     let tooLarge = 0;
     const failures: string[] = [];
@@ -272,7 +281,9 @@ export async function pickNatively(
         continue;
       }
       try {
-        files.push(await fileFromNativePick(path, limits, { flow, precheck: options.precheck }));
+        files.push(
+          await fileFromNativePick(path, limits, { flow, precheck: options.precheck, outcomes })
+        );
       } catch (error) {
         if (error instanceof PickRefused && error.reason === 'cancelled') {
           Log.i(
@@ -303,6 +314,9 @@ export async function pickNatively(
       }
     }
     Log.i('NativeAttachPicker', `${files.length} of ${paths.length} handed back`);
+    // ONE toast for the batch, worded by the web pick's own function; the staging step skips what
+    // was encoded here (`preparedAtPick`), so a pick is never warned twice.
+    warnLowerQuality(outcomes);
     // THE ESSENTIAL IS NEVER LOST SILENTLY (principle 2): 8 of 11 picks vanished and the screen only
     // showed a count. Whatever could not be handed back is said, with how many.
     if (unread > 0) {

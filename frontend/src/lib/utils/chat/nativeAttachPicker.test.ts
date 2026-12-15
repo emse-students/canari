@@ -102,7 +102,7 @@ describe('pickNatively - a video over the ceiling never crosses whole', () => {
   const path = 'file:///Library/Caches/canari-pick-a/long.mov';
   const SIZE = 1_800_000_000;
 
-  function encoded() {
+  function encoded(reduced = false, width = 3840, height = 2160) {
     const file = new File([new Uint8Array(3)], 'long.mp4', { type: 'video/mp4' });
     prepareVideo.mockImplementation(async (source: { size: number; slice: Function }) => {
       // The encoder reads like a demuxer: the head, then a slice in the middle.
@@ -110,8 +110,9 @@ describe('pickNatively - a video over the ceiling never crosses whole', () => {
       await source.slice(900_000_000, 900_000_000 + 20 * MB).arrayBuffer();
       return {
         file,
-        width: 3840,
-        height: 2160,
+        width,
+        height,
+        reduced,
         durationSeconds: 216,
         sourceBytes: source.size,
         outputBytes: 3,
@@ -135,6 +136,31 @@ describe('pickNatively - a video over the ceiling never crosses whole', () => {
     expect(slices.length).toBeGreaterThan(0);
     expect(Math.max(...slices.map((s) => s.len))).toBeLessThanOrEqual(NATIVE_MAX_RANGE_BYTES);
     expect(invoke).toHaveBeenLastCalledWith('release_picked_file', { path });
+  });
+
+  it('a reduced plan warns ONCE for the whole batch, with the lowest short side', async () => {
+    const other = 'file:///Library/Caches/canari-pick-a/other.mov';
+    dialogOpen.mockResolvedValue([path, other]);
+    fakeNative({ [path]: SIZE, [other]: SIZE });
+    const lower = (await import('$lib/paraglide/messages')).m.video_pick_lower_quality;
+    encoded(true, 1280, 720);
+    await pickNatively('library');
+    const { toastStore, dismissToast } = await import('$lib/stores/toast.svelte');
+    expect(toastStore.toasts.filter((t) => t.message === lower({ resolution: 720 }))).toHaveLength(
+      1
+    );
+    for (const t of toastStore.toasts) dismissToast(t.id);
+  });
+
+  it('an unreduced plan stays silent', async () => {
+    dialogOpen.mockResolvedValue(path);
+    fakeNative({ [path]: SIZE });
+    encoded(false);
+    await pickNatively('library', { single: true });
+    const { toastStore } = await import('$lib/stores/toast.svelte');
+    const lower = (await import('$lib/paraglide/messages')).m.video_pick_lower_quality;
+    expect(toastStore.toasts.some((t) => t.message === lower({ resolution: 2160 }))).toBe(false);
+    expect(toastStore.toasts).toHaveLength(0);
   });
 
   it('remembers the encode so the composer that stages it never encodes it twice', async () => {

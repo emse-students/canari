@@ -62,6 +62,17 @@ only" was stale), [NOTIF-15](cross-client-testing-archive.md) (was `pending`), t
 [2026-11-14 decision](decisions/owner-decisions-of-2026-11-14.md) (dated note), and
 [device-readings-2026-10](device-readings-2026-10.md) (a row read `NOT-OBSERVABLE`).
 
+## The reading of 2026-12-15 (`1.10.3-alpha.2`), Mi 9T: viewers fill the screen without cropping
+
+| Reading | Result |
+| --- | --- |
+| Conversation viewer, a 320x240 photo and a 320x240 4 s video | PASS: each fills the full screen width with exactly two bars (top and bottom), no crop |
+| Double-tap zoom and swipe-down dismiss | PASS: zoom reaches 250 percent, the swipe-down closes the viewer |
+| Swipe between the stack's photo and video | PASS |
+| CanaReels: a square photo post, landscape photo posts, a landscape video clip, a 9:16 video post opened from the feed | PASS: each fills the width, no crop |
+
+The entry (`reading-owed-viewers-fill-the-screen-without-cropping`) is deleted. The design is in [media-frame](frontend/media-frame.md#8-full-screen-viewers-contain-and-upscale-never-crop-owner-2026-12-14-agrandir-partout).
+
 ## The readings of 2026-12-14 (`1.10.3-alpha.1`): install, smoke, fan back cards, the 30-day session, migration 213
 
 | Reading | Result |

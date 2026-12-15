@@ -22,6 +22,7 @@ import {
   warnLowerQuality,
   withoutOverLongVideos,
 } from './videoDurationLimit';
+import { rememberPreparedAtPick } from './preparedAtPick';
 import { budgetedVideoBitrate, AUDIO_BITRATE } from './videoEncodingPlan';
 
 const MIB100 = 100 * 1024 * 1024;
@@ -132,5 +133,22 @@ describe('warnLowerQuality', () => {
     meta.durationMs = 582_000;
     await withoutOverLongVideos([video, video], media(50 * 1024 * 1024));
     expect(showToast).toHaveBeenCalledTimes(1);
+  });
+});
+
+describe('a video the native picker already encoded', () => {
+  it('is not planned again, so the pick never warns a second time', async () => {
+    meta.durationMs = 582_000;
+    const encoded = new File(['x'], 'e.mp4', { type: 'video/mp4' });
+    rememberPreparedAtPick(
+      {
+        file: encoded,
+        dims: { width: 640, height: 360 },
+        durationMs: 582_000,
+      } as Parameters<typeof rememberPreparedAtPick>[0],
+      50 * 1024 * 1024
+    );
+    expect(await withoutOverLongVideos([encoded], media(50 * 1024 * 1024))).toEqual([encoded]);
+    expect(showToast).not.toHaveBeenCalled();
   });
 });

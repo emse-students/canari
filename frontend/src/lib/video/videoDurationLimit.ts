@@ -1,5 +1,6 @@
 import { m } from '$lib/paraglide/messages';
 import { looksLikeVideo, type MediaService } from '$lib/media';
+import { preparedAtPick } from './preparedAtPick';
 import { readVideoMetadata } from '$lib/reels/videoDuration';
 import { showToast } from '$lib/stores/toast.svelte';
 import {
@@ -112,6 +113,12 @@ export async function withoutOverLongVideos(
   const outcomes: { shortSide: number; reduced: boolean }[] = [];
   for (const file of files) {
     if (!candidates.includes(file) || !(await looksLikeVideo(file))) {
+      kept.push(file);
+      continue;
+    }
+    if (preparedAtPick(file, limits.maxPlaintextBytes)) {
+      // Encoded at pick time by the native picker, which already told the member (once).
+      console.debug(`[VIDEO-LIMIT] ${file.name}: prepared at pick, not planned again`);
       kept.push(file);
       continue;
     }

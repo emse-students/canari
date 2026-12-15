@@ -27,6 +27,7 @@ function deps(over: Partial<PrepareQueuedChatReelDeps> = {}) {
     width: 540,
     height: 960,
     durationSeconds: 12,
+    reduced: false,
     sourceBytes: 3,
     outputBytes: 1,
   }));
