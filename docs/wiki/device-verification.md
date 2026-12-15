@@ -110,7 +110,7 @@ The lead read the group-call mesh on dev (`group_calls_mode = mesh`, relay none)
 | One device per user | PASS |
 | Late join | Not built ([the entry](backlog.d/group-calls-roster-resume-and-ios-ring.md#p2---an-active-group-call-can-be-joined) stays) |
 | Old-app UX | Not read; considered passed by the owner on 2026-12-15 (reading it would downgrade a bench phone, risking its data), entry deleted |
-| D1 | Defect: answering a group call after an account switch in the same process threw `CallServiceRetiredError` (fixed; read 2026-12-15, see below) |
+| D1 | Defect: answering a group call after an account switch in the same process threw `CallServiceRetiredError` (fixed; read 2026-12-15, see above) |
 | D2 | Defect: a group call that never rang once, unexplained ([watched](backlog.d/group-calls-roster-resume-and-ios-ring.md#watch---a-group-call-that-never-rang-once-d2-unexplained)) |
 
 **Verdict: production group calls stay ON (mesh).** The owner flipped the production switches on 2026-12-14 at 11:32 UTC and the relay was set back to none.
