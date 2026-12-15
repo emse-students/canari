@@ -10,7 +10,8 @@ vi.mock('$lib/utils/Log', () => ({
 
 import { apiFetch } from '$lib/utils/apiFetch';
 import { ApiRefusalError } from '$lib/utils/apiRefusalError';
-import { createQuiz, isCanaquizAvailable, updateQuiz } from './api';
+import { Log } from '$lib/utils/Log';
+import { createQuiz, isCanaquizAvailable, resetCanaquizAvailability, updateQuiz } from './api';
 import { blankQuestion, changeKind, moveItem } from './draft';
 import * as limits from './limits';
 import { REASON_MESSAGES, saveFailureMessage } from './reasons';
@@ -105,7 +106,11 @@ function refusal(status: number, code: string, reason: string | null): Response 
 }
 
 describe('api', () => {
-  beforeEach(() => vi.mocked(apiFetch).mockReset());
+  beforeEach(() => {
+    vi.mocked(apiFetch).mockReset();
+    resetCanaquizAvailability();
+    vi.mocked(Log.i).mockClear();
+  });
 
   it('a 404 on status is "not available", not an error', async () => {
     vi.mocked(apiFetch).mockResolvedValue(new Response('{}', { status: 404 }));
@@ -115,6 +120,31 @@ describe('api', () => {
   it('a 500 on status throws', async () => {
     vi.mocked(apiFetch).mockResolvedValue(new Response('{}', { status: 500 }));
     await expect(isCanaquizAvailable()).rejects.toBeInstanceOf(ApiRefusalError);
+  });
+
+  it('a settled answer is asked once per session, and logs nothing above debug', async () => {
+    vi.mocked(apiFetch).mockResolvedValue(new Response('{}', { status: 404 }));
+    await isCanaquizAvailable();
+    await isCanaquizAvailable();
+    await isCanaquizAvailable();
+    expect(vi.mocked(apiFetch)).toHaveBeenCalledTimes(1);
+    expect(vi.mocked(Log.i)).not.toHaveBeenCalled();
+  });
+
+  it('an open switch is remembered too', async () => {
+    vi.mocked(apiFetch).mockResolvedValue(new Response('{}', { status: 200 }));
+    await expect(isCanaquizAvailable()).resolves.toBe(true);
+    await expect(isCanaquizAvailable()).resolves.toBe(true);
+    expect(vi.mocked(apiFetch)).toHaveBeenCalledTimes(1);
+  });
+
+  it('a failed probe is NOT remembered as off: the next call asks again', async () => {
+    vi.mocked(apiFetch)
+      .mockResolvedValueOnce(new Response('{}', { status: 500 }))
+      .mockResolvedValueOnce(new Response('{}', { status: 200 }));
+    await expect(isCanaquizAvailable()).rejects.toBeInstanceOf(ApiRefusalError);
+    await expect(isCanaquizAvailable()).resolves.toBe(true);
+    expect(vi.mocked(apiFetch)).toHaveBeenCalledTimes(2);
   });
 
   it('a refused create carries the code and reason the screen words', async () => {

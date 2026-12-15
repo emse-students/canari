@@ -79,7 +79,8 @@
       {#each quizzes as q (q.id)}
         <li>
           <Card>
-            <div class="flex items-center justify-between gap-3">
+            <!-- A phone stacks the actions UNDER the title and meta (side by side they crushed the title to "Quiz ..."); from sm up they sit on the right. -->
+            <div class="flex flex-col gap-3 sm:flex-row sm:items-center sm:justify-between">
               <div class="min-w-0">
                 <p class="truncate font-semibold">{q.title}</p>
                 <p class="text-text-muted text-sm">
@@ -91,7 +92,7 @@
                   {/if}
                 </p>
               </div>
-              <div class="flex gap-2">
+              <div class="flex flex-wrap gap-2">
                 <Button
                   href={`/canaquiz/${q.id}/launch?t=${encodeURIComponent(q.title)}`}
                   size="compact"

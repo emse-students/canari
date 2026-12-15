@@ -3904,6 +3904,8 @@
   "nav_forms_desc": "Registrations and surveys",
   "nav_games_label": "Games",
   "nav_games_desc": "Minesweeper and rankings",
+  "nav_canaquiz_label": "CanaQuiz",
+  "nav_canaquiz_desc": "Quizzes to run live",
   "games_page_title": "Games",
   "games_page_subtitle": "Play Minesweeper and compare your times.",
   "games_play": "Play",

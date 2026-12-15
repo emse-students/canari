@@ -32,6 +32,7 @@ import {
   Settings,
   Shield,
   ShoppingBag,
+  Trophy,
   UserRound,
   Users,
 } from '@lucide/svelte';
@@ -93,6 +94,11 @@ export interface DashboardFacts {
   isReviewer: boolean;
   /** The reader's memberships (`ensureMyAssociations`), `[]` until they arrive. */
   memberships: readonly Association[];
+  /**
+   * `isCanaquizAvailable()`: the server's CanaQuiz switch is on for this estate (a 404 means off, so
+   * production shows nothing). `false` until the probe answers, and when it fails.
+   */
+  canaquizAvailable: boolean;
   /** Every probe above has answered (or failed, logged); until then only the free groups draw. */
   probesSettled: boolean;
   /** A sign-out is in flight; the sign-out row is disabled meanwhile. */
@@ -200,6 +206,17 @@ const ENTRIES: readonly DashboardEntry[] = [
     label: () => m.nav_games_label(),
     summary: () => m.nav_games_desc(),
     icon: Gamepad2,
+  },
+  {
+    // Games and live tools live in Services, beside the Minesweeper. Hidden unless the deploy
+    // switch is on (the entry waits for the probes, so it arrives with the other probed rows).
+    key: 'canaquiz',
+    group: 'services',
+    target: '/canaquiz',
+    label: () => m.nav_canaquiz_label(),
+    summary: () => m.nav_canaquiz_desc(),
+    icon: Trophy,
+    may: (f) => f.probesSettled && f.canaquizAvailable,
   },
   {
     key: 'admin',

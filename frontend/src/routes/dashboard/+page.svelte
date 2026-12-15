@@ -9,6 +9,7 @@
   import { ensureMyAssociations, getReviewerAccess, type Association } from '$lib/associations/api';
   import { adminScopeLabels, ensureMayOpenAdmin } from '$lib/admin/access';
   import { adminQueueCounts, loadAdminQueueCounts } from '$lib/admin/adminQueueCounts.svelte';
+  import { isCanaquizAvailable } from '$lib/canaquiz/api';
   import { dashboardHubGroups } from '$lib/navigation/dashboardSections';
   import { Log } from '$lib/utils/Log';
   import { m } from '$lib/paraglide/messages';
@@ -22,6 +23,7 @@
   let mayOpenAdmin = $state(false);
   let isReviewer = $state(false);
   let memberships = $state<Association[]>([]);
+  let canaquizAvailable = $state(false);
   let probesSettled = $state(false);
   const signOut = createGuardedSignOut('dashboard');
 
@@ -33,6 +35,8 @@
       // ONE membership request, memoized: `ensureMayOpenAdmin` awaits the same promise for any
       // reader who is not a platform admin.
       ensureMyAssociations().then((list) => (memberships = list)),
+      // The server's CanaQuiz switch: a 404 (off, as on production) hides the entry.
+      isCanaquizAvailable().then((v) => (canaquizAvailable = v)),
       // The SAME predicate `/admin` admits on, so no console is offered that would refuse its reader.
       ensureMayOpenAdmin().then((v) => {
         mayOpenAdmin = v;
@@ -43,7 +47,7 @@
       // A failed probe hides only what it gates (its state keeps its `false` / `[]` default).
       for (const [i, r] of results.entries()) {
         if (r.status === 'rejected') {
-          const probe = ['reviewer access', 'memberships', 'admin tier'][i];
+          const probe = ['reviewer access', 'memberships', 'CanaQuiz switch', 'admin tier'][i];
           console.warn(
             `[dashboard] ${probe} probe failed, the rows it gates stay hidden`,
             r.reason
@@ -64,6 +68,7 @@
         adminPending: adminQueueCounts.total,
         adminScope: adminScopeLabels(isGlobalAdmin()),
         isReviewer,
+        canaquizAvailable,
         memberships,
         probesSettled,
         signingOut: signOut.busy,

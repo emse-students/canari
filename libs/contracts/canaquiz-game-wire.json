@@ -1,0 +1,221 @@
+{
+  "description": "The bodies the live-game routes of CanaQuiz answer, as JSON (docs/wiki/frontend/modules/canaquiz.md). social-service's canaquiz-game-wire.spec.ts drives the REAL service and asserts what it returns has exactly these keys and value kinds; frontend/src/lib/canaquiz/gameWire.test.ts feeds the same fixtures through the client (gameApi.ts, gameWire.ts). A field added, removed or retyped on one side fails the other side's test, so the two cannot drift apart the way the create response did (the client parsed it as a state, the server answers three fields). `created` answers POST quizzes/:id/games, `joined` POST games/join and the guest join (which adds `token` in the controller), `state*` GET games/:id/state and every host control (start, next, end, joins, players/:id). `answered` is the answer route's ack (member and guest alike). `stateHostQuestion`, `statePlayerReveal` and `statePlayerRanking` pin the phases the lobby fixtures leave null: the open question (with `answeredCount`), the reveal with the caller's `me.result`, and the ranking with the caller's standing; every non-null block of `parseGameState` is covered by one of them. Instants are ISO strings; values are samples, only the kind of each is asserted.",
+  "created": {
+    "gameId": "11111111-1111-4111-8111-111111111111",
+    "code": "123456",
+    "mode": "projector_phones"
+  },
+  "joined": {
+    "gameId": "11111111-1111-4111-8111-111111111111",
+    "playerId": "22222222-2222-4222-8222-222222222222"
+  },
+  "guestJoined": {
+    "gameId": "11111111-1111-4111-8111-111111111111",
+    "playerId": "22222222-2222-4222-8222-222222222222",
+    "token": "guest-token"
+  },
+  "answered": {
+    "accepted": true,
+    "duplicate": false
+  },
+  "stateHostLobby": {
+    "gameId": "11111111-1111-4111-8111-111111111111",
+    "status": "lobby",
+    "mode": "projector_phones",
+    "code": "123456",
+    "isHost": true,
+    "index": -1,
+    "questionCount": 3,
+    "serverNow": "2026-12-15T10:00:00.000Z",
+    "openedAt": null,
+    "closesAt": null,
+    "question": null,
+    "reveal": null,
+    "ranking": null,
+    "playerCount": 1,
+    "access": {
+      "guestsAllowed": false,
+      "pseudonyms": false,
+      "joinsClosed": false
+    },
+    "lobbyPlayers": [
+      {
+        "playerId": "22222222-2222-4222-8222-222222222222",
+        "name": "Alice"
+      }
+    ],
+    "characters": {},
+    "me": null
+  },
+  "statePlayerLobby": {
+    "gameId": "11111111-1111-4111-8111-111111111111",
+    "status": "lobby",
+    "mode": "projector_phones",
+    "isHost": false,
+    "index": -1,
+    "questionCount": 3,
+    "serverNow": "2026-12-15T10:00:00.000Z",
+    "openedAt": null,
+    "closesAt": null,
+    "question": null,
+    "reveal": null,
+    "ranking": null,
+    "playerCount": 1,
+    "access": {
+      "guestsAllowed": false,
+      "pseudonyms": false,
+      "joinsClosed": false
+    },
+    "characters": {},
+    "me": {
+      "playerId": "22222222-2222-4222-8222-222222222222",
+      "name": "Alice",
+      "answered": false,
+      "removed": false,
+      "result": null
+    }
+  },
+  "stateHostQuestion": {
+    "gameId": "11111111-1111-4111-8111-111111111111",
+    "status": "question",
+    "mode": "projector_phones",
+    "code": "123456",
+    "isHost": true,
+    "index": 0,
+    "questionCount": 3,
+    "serverNow": "2026-12-15T10:00:00.000Z",
+    "openedAt": "2026-12-15T09:59:58.000Z",
+    "closesAt": "2026-12-15T10:00:18.000Z",
+    "question": {
+      "kind": "multiple_choice",
+      "prompt": "p",
+      "points": 1000,
+      "timeLimitSec": 20,
+      "multi": false,
+      "choices": [
+        "a",
+        "b"
+      ]
+    },
+    "reveal": null,
+    "ranking": null,
+    "playerCount": 2,
+    "answeredCount": 1,
+    "access": {
+      "guestsAllowed": false,
+      "pseudonyms": false,
+      "joinsClosed": false
+    },
+    "characters": {},
+    "me": null
+  },
+  "statePlayerReveal": {
+    "gameId": "11111111-1111-4111-8111-111111111111",
+    "status": "reveal",
+    "mode": "projector_phones",
+    "isHost": false,
+    "index": 0,
+    "questionCount": 3,
+    "serverNow": "2026-12-15T10:00:00.000Z",
+    "openedAt": "2026-12-15T09:59:58.000Z",
+    "closesAt": "2026-12-15T10:00:18.000Z",
+    "question": {
+      "kind": "multiple_choice",
+      "prompt": "p",
+      "points": 1000,
+      "timeLimitSec": 20,
+      "multi": false,
+      "choices": [
+        "a",
+        "b"
+      ]
+    },
+    "reveal": {
+      "index": 0,
+      "kind": "multiple_choice",
+      "scored": true,
+      "correct": [
+        0
+      ],
+      "counts": [
+        1,
+        0
+      ],
+      "answered": 1,
+      "correctCount": 1
+    },
+    "ranking": null,
+    "playerCount": null,
+    "access": {
+      "guestsAllowed": false,
+      "pseudonyms": false,
+      "joinsClosed": false
+    },
+    "characters": {},
+    "me": {
+      "playerId": "22222222-2222-4222-8222-222222222222",
+      "name": "Alice",
+      "answered": true,
+      "removed": false,
+      "result": {
+        "correct": true,
+        "gained": 900,
+        "streak": 1,
+        "answerMs": 2000,
+        "choices": [
+          0
+        ]
+      }
+    }
+  },
+  "statePlayerRanking": {
+    "gameId": "11111111-1111-4111-8111-111111111111",
+    "status": "ranking",
+    "mode": "projector_phones",
+    "isHost": false,
+    "index": 0,
+    "questionCount": 3,
+    "serverNow": "2026-12-15T10:00:00.000Z",
+    "openedAt": "2026-12-15T09:59:58.000Z",
+    "closesAt": "2026-12-15T10:00:18.000Z",
+    "question": null,
+    "reveal": null,
+    "ranking": {
+      "top": [
+        {
+          "rank": 1,
+          "playerId": "22222222-2222-4222-8222-222222222222",
+          "name": "Alice",
+          "points": 900,
+          "streak": 1
+        }
+      ],
+      "me": {
+        "rank": 1,
+        "points": 900,
+        "streak": 1,
+        "gapUp": null,
+        "leadOver": {
+          "playerId": "33333333-3333-4333-8333-333333333333",
+          "name": "Bob",
+          "points": 900
+        },
+        "of": 2
+      }
+    },
+    "playerCount": null,
+    "access": {
+      "guestsAllowed": false,
+      "pseudonyms": false,
+      "joinsClosed": false
+    },
+    "characters": {},
+    "me": {
+      "playerId": "22222222-2222-4222-8222-222222222222",
+      "name": "Alice",
+      "answered": true,
+      "removed": false,
+      "result": null
+    }
+  }
+}

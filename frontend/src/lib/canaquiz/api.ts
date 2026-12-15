@@ -38,19 +38,32 @@ function base(): string {
   return origin ? `${origin}/api/canaquiz` : '/api/canaquiz';
 }
 
+/** The settled answer about the switch, kept for the session (a refusal is never stored here). */
+let availability: boolean | null = null;
+
+/** Forgets the memoized switch answer: specs only. */
+export function resetCanaquizAvailability(): void {
+  availability = null;
+}
+
 /**
  * Whether CanaQuiz is open on this estate. A `404` is the answer of the deploy lock (the routes do
  * not exist there), so it is `false` and the screen draws "not available" - never an error. Any other
- * refusal throws: a `500` is not an answer about the switch.
+ * refusal throws: a `500` is not an answer about the switch, so it is NOT memoized and the next
+ * call asks again. A settled answer (open or locked) is asked once per session: the switch cannot
+ * change under a running client, and the Menu asks on every open.
  */
 export async function isCanaquizAvailable(): Promise<boolean> {
+  if (availability !== null) return availability;
   Log.d('CANAQUIZ', 'asking whether CanaQuiz is open on this estate');
   const res = await apiFetch(`${base()}/status`);
   if (res.status === 404) {
-    Log.i('CANAQUIZ', 'not available on this estate (404)');
+    Log.d('CANAQUIZ', 'not available on this estate (404), remembered for this session');
+    availability = false;
     return false;
   }
   if (!res.ok) throw await refusalFromResponse(res, 'CanaQuiz status failed');
+  availability = true;
   return true;
 }
 
