@@ -864,6 +864,16 @@
           gesture = null;
           return;
         }
+        if (pointers >= 2 && gesture && gesture !== 'pending' && gesture !== 'pinch') {
+          // A second finger landed on a drag already taken: the pinch owns the touch (pinch to
+          // peek, owner 2026-12-15), so the drag is given back - the page springs home, no verdict.
+          console.debug(
+            `[reel-viewer] a second finger landed on a ${gesture} - the drag is given back`
+          );
+          list.mediaDragging = false;
+          list.mediaDragX = 0;
+          settle(0, 0);
+        }
         gesture = pointers >= 2 ? 'pinch' : 'pending';
         start = at;
         samples = [start];

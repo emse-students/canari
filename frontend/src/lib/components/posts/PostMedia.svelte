@@ -80,7 +80,8 @@
     /**
      * Two fingers on a PICTURE enlarge it under the fingers and it returns on release (pinch to
      * peek, owner 2026-12-13, `actions/pinchPeek`). Opt-in: the post card's media and the CanaReels
-     * pane say yes; a tiny thumbnail or a comment's picture does not. Videos never peek.
+     * pane say yes; a tiny thumbnail or a comment's picture does not. A video peeks only in `galleryMode`
+     * (the CanaReels pane, owner 2026-12-15); the feed's clip keeps its own gestures.
      */
     peek?: boolean;
     /** When true, renders the image/video filling its container (used inside gallery lightbox). */
@@ -599,21 +600,25 @@
         use:pinchPeek={{ enabled: peek }}
       />
     {:else if mediaType === 'video'}
-      <!-- A streamed `playUrl` reaches the element untouched: `VideoPlayer` never appends to it. -->
-      <VideoPlayer
-        src={playUrl!}
-        disableRemotePlayback={streamManaged}
-        streamed={streamUrl !== null}
-        declaredDurationMs={durationMs}
-        onVideo={attachStream}
-        class="h-full w-full"
-        positionKey={media.mediaId}
-        loudness={media.loudness}
-        variant={minimalPlayer ? 'reel' : 'lightbox'}
-        safeBottom={playerSafeBottom}
-        {poster}
-        {onPlaybackBlocked}
-      />
+      <!-- A streamed `playUrl` reaches the element untouched: `VideoPlayer` never appends to it.
+           The wrapper carries the pinch to peek of a CLIP (owner, 2026-12-15, `actions/pinchPeek`):
+           a canvas copy follows the fingers while the real video goes on playing. -->
+      <div class="h-full w-full" use:pinchPeek={{ enabled: peek }}>
+        <VideoPlayer
+          src={playUrl!}
+          disableRemotePlayback={streamManaged}
+          streamed={streamUrl !== null}
+          declaredDurationMs={durationMs}
+          onVideo={attachStream}
+          class="h-full w-full"
+          positionKey={media.mediaId}
+          loudness={media.loudness}
+          variant={minimalPlayer ? 'reel' : 'lightbox'}
+          safeBottom={playerSafeBottom}
+          {poster}
+          {onPlaybackBlocked}
+        />
+      </div>
     {:else}
       <div class="flex flex-col items-center gap-3 text-white/80">
         <FileText size={48} strokeWidth={1.5} />

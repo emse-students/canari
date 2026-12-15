@@ -12,11 +12,16 @@ import {
 } from '$lib/utils/pinchPeek';
 
 /**
- * PINCH-TO-PEEK ON A PHOTO (owner, 2026-12-13; Instagram's gesture): two fingers on a photo
- * enlarge it under the fingers, it follows them, and on release it animates back. Nothing stays
- * zoomed and no viewer opens. ONE action, used by the feed card and the CanaReels pane through
- * `PostMedia` - the contract and the reasoning are in `docs/wiki/frontend/modules/posts.md`
- * ("Pinch to peek").
+ * PINCH-TO-PEEK ON A PHOTO OR A VIDEO (owner, 2026-12-13 photo, 2026-12-15 video; Instagram's
+ * gesture): two fingers on a photo enlarge it under the fingers, it follows them, and on release it
+ * animates back. Nothing stays zoomed and no viewer opens. ONE action, used by the feed card and the
+ * CanaReels pane through `PostMedia` - the contract and the reasoning are in
+ * `docs/wiki/frontend/modules/posts.md` ("Pinch to peek").
+ *
+ * A VIDEO PEEKS THROUGH A CANVAS COPY, drawn from the real `<video>` at every presented frame
+ * (`requestVideoFrameCallback`, else `requestAnimationFrame`): the real element is only hidden
+ * (`visibility`), never moved or paused, so the clip keeps playing and its sound and progress go on.
+ * The redraw is a render loop, not gesture logic: the gesture is still decided by the pointer count.
  *
  * THE GESTURE IS DECIDED BY THE POINTER COUNT AND THE RELEASE, NEVER BY A CLOCK (`nextPeekPhase`):
  * two touch pointers down on the photo start it, a finger lifting (or a third landing, or a cancel)
@@ -41,17 +46,21 @@ export interface PinchPeekParams {
   /** Off, the node is inert. Default on. */
   enabled?: boolean;
   /**
-   * The picture that is enlarged. Default: the node itself when it is an image, else its first
-   * image that is not decoration (`aria-hidden`), which skips a letterbox's blurred backdrop.
+   * The picture or video that is enlarged. Default: the node itself when it is an image, else its
+   * first video, else its first image, that is not decoration (`aria-hidden`), which skips a
+   * letterbox's blurred backdrop.
    */
-  source?: () => HTMLImageElement | null;
+  source?: () => HTMLImageElement | HTMLVideoElement | null;
 }
 
 /** What the enlarged copy is made of, kept so the release can animate and remove it. */
 interface Peek {
-  img: HTMLImageElement;
+  /** The enlarged copy: an `<img>` for a photo, a `<canvas>` fed by the video for a clip. */
+  img: HTMLImageElement | HTMLCanvasElement;
   scrim: HTMLElement;
-  source: HTMLImageElement;
+  source: HTMLImageElement | HTMLVideoElement;
+  /** Stops the canvas redraw of a video copy (a no-op for a photo). */
+  stopDraw: () => void;
   sourceVisibility: string;
   start: PeekStart;
   /** The last transform applied, the release's starting keyframe. */
@@ -60,6 +69,60 @@ interface Peek {
 }
 
 const IDENTITY_CSS = 'translate(0px, 0px) scale(1)';
+
+/** True when the source has pixels to copy: a loaded picture, a clip with a decoded frame. */
+function isDrawn(source: HTMLImageElement | HTMLVideoElement): boolean {
+  if (source instanceof HTMLVideoElement) return source.videoWidth > 0 && source.readyState >= 2;
+  return !!source.currentSrc;
+}
+
+/**
+ * The copy of a source: an `<img>` of the same file for a photo, a `<canvas>` redrawn from the
+ * video at every presented frame for a clip (the real element keeps playing underneath).
+ */
+function makeCopy(
+  doc: Document,
+  source: HTMLImageElement | HTMLVideoElement
+): { el: HTMLImageElement | HTMLCanvasElement; stopDraw: () => void } {
+  if (!(source instanceof HTMLVideoElement)) {
+    const img = doc.createElement('img');
+    img.alt = '';
+    img.draggable = false;
+    img.src = source.currentSrc;
+    return { el: img, stopDraw: () => {} };
+  }
+  const canvas = doc.createElement('canvas');
+  canvas.width = source.videoWidth;
+  canvas.height = source.videoHeight;
+  const ctx = canvas.getContext('2d');
+  if (!ctx) Log.w('pinchPeek', 'no 2d canvas context - the video copy stays blank');
+  const useVfc = typeof source.requestVideoFrameCallback === 'function';
+  let stopped = false;
+  let handle = 0;
+  const schedule = () => {
+    if (stopped) return;
+    handle = useVfc ? source.requestVideoFrameCallback(draw) : requestAnimationFrame(draw);
+  };
+  function draw() {
+    if (stopped) return;
+    try {
+      ctx?.drawImage(source, 0, 0, canvas.width, canvas.height);
+    } catch (error) {
+      // A frame that cannot be drawn leaves the previous one: the copy is cosmetic, the clip plays.
+      Log.d('pinchPeek', `video frame not drawn: ${String(error)}`);
+    }
+    schedule();
+  }
+  draw();
+  return {
+    el: canvas,
+    stopDraw: () => {
+      stopped = true;
+      if (useVfc) source.cancelVideoFrameCallback(handle);
+      else cancelAnimationFrame(handle);
+    },
+  };
+}
 
 /** Svelte action: wires pinch-to-peek on `node`. */
 export function pinchPeek(node: HTMLElement, initial: PinchPeekParams = {}) {
@@ -83,18 +146,21 @@ export function pinchPeek(node: HTMLElement, initial: PinchPeekParams = {}) {
   };
   applyTouchAction();
 
-  function sourceImage(): HTMLImageElement | null {
+  function sourceMedia(): HTMLImageElement | HTMLVideoElement | null {
     if (params.source) return params.source();
     if (node instanceof HTMLImageElement) return node;
-    return node.querySelector<HTMLImageElement>('img:not([aria-hidden="true"])');
+    return (
+      node.querySelector<HTMLVideoElement>('video:not([aria-hidden="true"])') ??
+      node.querySelector<HTMLImageElement>('img:not([aria-hidden="true"])')
+    );
   }
 
   /** Two fingers are down: the enlarged copy goes up over everything. */
   function begin() {
     const [a, b] = [...pointers.values()];
-    const source = sourceImage();
-    if (!source || !source.currentSrc) {
-      Log.d('pinchPeek', 'two fingers on a photo that is not drawn yet - no peek');
+    const source = sourceMedia();
+    if (!source || !isDrawn(source)) {
+      Log.d('pinchPeek', 'two fingers on a picture or clip that is not drawn yet - no peek');
       phase = 'releasing';
       return;
     }
@@ -119,12 +185,9 @@ export function pinchPeek(node: HTMLElement, initial: PinchPeekParams = {}) {
       background: 'var(--color-cn-scrim)',
       opacity: '0',
     });
-    const img = doc.createElement('img');
+    const { el: img, stopDraw } = makeCopy(doc, source);
     img.setAttribute('data-pinch-peek', '');
     img.setAttribute('aria-hidden', 'true');
-    img.alt = '';
-    img.draggable = false;
-    img.src = source.currentSrc;
     Object.assign(img.style, {
       position: 'fixed',
       left: `${rect.left}px`,
@@ -142,6 +205,7 @@ export function pinchPeek(node: HTMLElement, initial: PinchPeekParams = {}) {
       img,
       scrim,
       source,
+      stopDraw,
       sourceVisibility: source.style.visibility,
       start: peekStart(a, b, rect),
       css: IDENTITY_CSS,
@@ -168,8 +232,9 @@ export function pinchPeek(node: HTMLElement, initial: PinchPeekParams = {}) {
   function removePeek(why: string) {
     if (!peek) return;
     Log.d('pinchPeek', `the copy is removed (${why})`);
-    const { img, scrim, source, sourceVisibility } = peek;
+    const { img, scrim, source, sourceVisibility, stopDraw } = peek;
     peek = null;
+    stopDraw();
     img.getAnimations?.().forEach((a) => a.cancel());
     img.remove();
     scrim.remove();

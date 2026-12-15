@@ -303,3 +303,71 @@ describe('pinchPeek', () => {
     expect(img.style.visibility).toBe('');
   });
 });
+
+describe('pinchPeek on a video (CanaReels, owner 2026-12-15)', () => {
+  let frames: Array<() => void> = [];
+  let video: HTMLVideoElement;
+
+  beforeEach(() => {
+    frames = [];
+    document.body.innerHTML = `<div id="wrap"><video id="clip"></video></div>`;
+    video = document.getElementById('clip') as HTMLVideoElement;
+    Object.defineProperty(video, 'videoWidth', { value: 720, configurable: true });
+    Object.defineProperty(video, 'videoHeight', { value: 1280, configurable: true });
+    Object.defineProperty(video, 'readyState', { value: 4, configurable: true });
+    video.getBoundingClientRect = () =>
+      ({ left: 0, top: 0, width: 360, height: 640, right: 360, bottom: 640 }) as DOMRect;
+    video.requestVideoFrameCallback = ((cb: () => void) => frames.push(cb)) as never;
+    video.cancelVideoFrameCallback = vi.fn() as never;
+    video.pause = vi.fn();
+  });
+
+  function mountVideo() {
+    const node = document.getElementById('wrap') as HTMLElement;
+    const action = pinchPeek(node, { enabled: true });
+    cleanup = () => action.destroy();
+    return node;
+  }
+
+  it('enlarges a canvas copy, hides the clip without pausing it, and restores it on release', () => {
+    const node = mountVideo();
+    pointer(video, 'pointerdown', 1, 100, 300);
+    pointer(video, 'pointerdown', 2, 200, 300);
+    const peek = document.querySelector<HTMLCanvasElement>('canvas[data-pinch-peek]')!;
+    expect(peek).not.toBeNull();
+    expect(peek.width).toBe(720);
+    expect(peek.style.position).toBe('fixed');
+    expect(video.style.visibility).toBe('hidden');
+    expect(video.pause).not.toHaveBeenCalled();
+    // The copy keeps drawing the playing clip: a frame is asked for again after each draw.
+    expect(frames.length).toBe(1);
+    frames.shift()!();
+    expect(frames.length).toBe(1);
+
+    pointer(video, 'pointerup', 1, 100, 300);
+    expect(document.querySelector('[data-pinch-peek]')).toBeNull();
+    expect(video.style.visibility).toBe('');
+    expect(video.cancelVideoFrameCallback).toHaveBeenCalled();
+    expect(video.pause).not.toHaveBeenCalled();
+    expect(node.style.touchAction).toBe('pan-y');
+  });
+
+  it('does not peek a clip with no decoded frame yet', () => {
+    Object.defineProperty(video, 'videoWidth', { value: 0, configurable: true });
+    mountVideo();
+    pointer(video, 'pointerdown', 1, 100, 300);
+    pointer(video, 'pointerdown', 2, 200, 300);
+    expect(document.querySelector('[data-pinch-peek]')).toBeNull();
+    expect(video.style.visibility).toBe('');
+  });
+
+  it('stops redrawing when the clip leaves the page mid-peek', () => {
+    mountVideo();
+    pointer(video, 'pointerdown', 1, 100, 300);
+    pointer(video, 'pointerdown', 2, 200, 300);
+    cleanup!();
+    cleanup = null;
+    expect(document.querySelector('[data-pinch-peek]')).toBeNull();
+    expect(video.cancelVideoFrameCallback).toHaveBeenCalled();
+  });
+});
