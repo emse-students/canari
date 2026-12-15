@@ -139,6 +139,20 @@ describe('GameSession', () => {
       expect(sockets).toHaveLength(1);
       session.close();
     });
+
+    it('reconnects again once a later read succeeds after a refusal', async () => {
+      const state = vi
+        .fn()
+        .mockRejectedValueOnce(new ApiRefusalError(404, null, 'gone'))
+        .mockResolvedValue(base({ status: 'question' }));
+      const session = new GameSession('g1', { state, answer: vi.fn() }, 'tok');
+      await session.open();
+      await session.refresh('again');
+      sockets[0].onclose?.();
+      await vi.advanceTimersByTimeAsync(2100);
+      expect(sockets).toHaveLength(2);
+      session.close();
+    });
   });
 
   it('keeps the last state and records the error when a refresh fails', async () => {

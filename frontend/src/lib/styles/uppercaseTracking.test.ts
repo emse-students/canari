@@ -45,11 +45,11 @@ const cssFiles = () => sourceFiles({ under: src, extensions: ['css'], tests: 'in
 const ALLOWED: Record<string, { count: number; why: string }> = {
   'lib/components/canaquiz/game/JoinFlow.svelte': {
     count: 3,
-    why: 'the game code a player types is a code read letter by letter (K7M2QX), shown in capitals and spaced like the mock-up the owner settled on; the count is its two declarations plus the transform read once more as a class token',
+    why: 'the code field of the join screen: the game code (K7M2QX) is read letter by letter, so the input sets "letter-spacing: 0.1em" and "text-transform: uppercase" as the settled mock-up does. 3 = the letter-spacing, plus the uppercase declaration matched twice (once as the utility-class token, once as the CSS rule); the small variant resets both to none, which does not count',
   },
   'lib/components/canaquiz/game/ProjectorScreen.svelte': {
     count: 1,
-    why: 'the big game code on the projector, the same code spaced as in the settled mock-up',
+    why: 'the rule ".code" of the projector sets "letter-spacing: 0.05em" (no capitals) on the big game code, so its characters read apart from a distance; the guard counts any spacing from 0.05em',
   },
   'lib/components/posts/CreatePostForm.svelte': {
     count: 1,

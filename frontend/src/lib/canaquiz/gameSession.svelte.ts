@@ -61,6 +61,8 @@ export class GameSession {
       this.state = next;
       this.fetchedAt = Date.now();
       this.error = null;
+      // A read that succeeds proves the pass is good again: the reconnect loop may resume.
+      this.refused = false;
       this.armDeadline(next);
     } catch (err) {
       Log.w('CANAQUIZ', `refresh (${why}) failed`, err);
