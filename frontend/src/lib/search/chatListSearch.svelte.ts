@@ -8,6 +8,7 @@
  */
 import type { DiscussionsWiring } from './wiring';
 import { MIN_QUERY_LENGTH, type SearchHit } from './types';
+import { createPacer } from './pacing';
 import { isTransportFailure, transportFailureEvidence } from '$lib/utils/transportFailure';
 
 /** The rows the filter lists at most: a list to scan, not a page to scroll for ever. */
@@ -40,6 +41,8 @@ export class ChatListSearch {
   private peopleInFlight = false;
   private wiring: Promise<DiscussionsWiring> | null = null;
   private generation = 0;
+  /** The pause before the directory is asked: the conversations filter on every keystroke, the members do not. */
+  private readonly peoplePacer = createPacer();
 
   /** `wire` may load the wiring lazily: the sidebar imports it only when words are first typed. */
   constructor(
@@ -72,6 +75,7 @@ export class ChatListSearch {
     console.debug('[CHAT-SEARCH] cleared');
     this.query = '';
     this.generation++;
+    this.peoplePacer.cancel();
     this.hits = [];
     this.dropPeople();
     this.partial = false;
@@ -105,8 +109,15 @@ export class ChatListSearch {
       this.fail(mine, e);
       return;
     }
-    // The people are asked at once, in parallel: the device's rows never wait on the directory.
-    void this.runPeople(ready);
+    // The device's rows never wait on the directory, and the directory is not asked per letter: it
+    // is asked once typing pauses (the last words win, `runPeople` re-reads the field itself).
+    if (ready.people && this.query.trim().length >= MIN_QUERY_LENGTH) {
+      this.peopleLoading = true;
+      this.peoplePacer.schedule(() => void this.runPeople(ready));
+    } else {
+      this.peoplePacer.cancel();
+      void this.runPeople(ready);
+    }
     try {
       const answer = await ready.provider.search({
         query: this.query,

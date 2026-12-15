@@ -52,6 +52,7 @@ vi.mock('$lib/utils/users/displayName', () => ({
 import Page from './+page.svelte';
 import { m } from '$lib/paraglide/messages';
 import { LETTER_TARGET_PX, MAX_JUMP_PAGES } from '$lib/directory/grouping';
+import { SERVER_PACE_MS } from '$lib/search/pacing';
 import { campusLabel } from '$lib/profile/miconnectProfile';
 import { ACCOUNT_KEY } from '$lib/utils/accountLocalKeys';
 import { adoptTransitionAnimations } from '../../test/adoptTransitionAnimations';
@@ -187,17 +188,89 @@ describe('directory page', () => {
     expect(names()).toEqual(['Alice']);
   });
 
-  it('typing alone never searches (no timer, by design); the typed value reaches the search on submit', async () => {
-    search.mockResolvedValue({ users: [row('u1', 'Zoe')], total: 1 });
-    await render();
-    search.mockClear();
-    await typeQuery('alpha');
-    expect(search).not.toHaveBeenCalled();
-    search.mockResolvedValue({ users: [row('u2', 'Alphonse')], total: 1 });
-    document.querySelector('form')!.dispatchEvent(new Event('submit', { cancelable: true }));
-    await settle();
-    expect(search).toHaveBeenLastCalledWith(expect.objectContaining({ q: 'alpha' }));
-    expect(names()).toEqual(['Alphonse']);
+  describe('the name filters while typing (owner, 2026-12-15)', () => {
+    // Only the timers are faked, and only once the page is up: ticks and promises stay real.
+    const fakeTimers = () => vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout'] });
+    afterEach(() => vi.useRealTimers());
+    const pause = async (ms = SERVER_PACE_MS) => {
+      await vi.advanceTimersByTimeAsync(ms);
+      await settle();
+    };
+
+    it('asks nothing while the typing goes on, then ONE search for the last words once it pauses', async () => {
+      search.mockResolvedValue({ users: [row('u1', 'Zoe')], total: 1 });
+      await render();
+      search.mockClear();
+      fakeTimers();
+      await typeQuery('al');
+      await pause(SERVER_PACE_MS - 1);
+      await typeQuery('alp');
+      await pause(SERVER_PACE_MS - 1);
+      await typeQuery('alpha');
+      await pause(SERVER_PACE_MS - 1);
+      expect(search).not.toHaveBeenCalled();
+      search.mockResolvedValue({ users: [row('u2', 'Alphonse')], total: 1 });
+      await pause(1);
+      expect(search).toHaveBeenCalledTimes(1);
+      expect(search).toHaveBeenLastCalledWith(expect.objectContaining({ q: 'alpha' }));
+      expect(names()).toEqual(['Alphonse']);
+    });
+
+    it('Enter asks at once and the pause that was running never asks a second time', async () => {
+      search.mockResolvedValue({ users: [row('u1', 'Zoe')], total: 1 });
+      await render();
+      search.mockClear();
+      fakeTimers();
+      await typeQuery('alpha');
+      document.querySelector('form')!.dispatchEvent(new Event('submit', { cancelable: true }));
+      await settle();
+      expect(search).toHaveBeenCalledTimes(1);
+      await pause(SERVER_PACE_MS * 3);
+      expect(search).toHaveBeenCalledTimes(1);
+    });
+
+    it('a slow answer to an older paced query never replaces the newer one', async () => {
+      search.mockResolvedValue({ users: [], total: 0 });
+      await render();
+      fakeTimers();
+      let releaseFirst!: (v: unknown) => void;
+      search.mockReturnValueOnce(new Promise((r) => (releaseFirst = r)));
+      await typeQuery('first');
+      await pause();
+      search.mockResolvedValueOnce({ users: [row('u3', 'Second')], total: 1 });
+      await typeQuery('second');
+      await pause();
+      releaseFirst({ users: [row('u4', 'First')], total: 1 });
+      await settle();
+      expect(names()).toEqual(['Second']);
+    });
+
+    it('a one-letter name clears the list without asking, and an emptied field clears it too', async () => {
+      search.mockResolvedValue({ users: [row('u1', 'Zoe')], total: 1 });
+      await render();
+      fakeTimers();
+      search.mockResolvedValue({ users: [row('u2', 'Alphonse')], total: 1 });
+      await typeQuery('alpha');
+      await pause();
+      expect(names()).toEqual(['Alphonse']);
+      search.mockClear();
+      await typeQuery('a');
+      await pause();
+      // No other criterion in force: nothing is asked, the name's results go away (the reader's
+      // class comes back as the suggestions).
+      expect(search).not.toHaveBeenCalled();
+      expect(names()).toEqual(['Zoe']);
+    });
+
+    it('an over-long name waits for the reader: no paced request', async () => {
+      search.mockResolvedValue({ users: [], total: 0 });
+      await render();
+      search.mockClear();
+      fakeTimers();
+      await typeQuery('a'.repeat(201));
+      await pause(SERVER_PACE_MS * 3);
+      expect(search).not.toHaveBeenCalled();
+    });
   });
 
   it('draws its own muted clear cross, which empties the name and shows the unfiltered list again', async () => {

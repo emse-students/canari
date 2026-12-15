@@ -1,4 +1,4 @@
-import { afterEach, describe, expect, it, vi } from 'vitest';
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { serializeEnvelope } from '$lib/envelope';
 import type { StoredMessage } from '$lib/db/types';
 import type { HeldConversation } from '$lib/utils/chat/heldConversations';
@@ -7,6 +7,7 @@ import { discussionsProvider } from './providers';
 import { ChatListSearch } from './chatListSearch.svelte';
 import type { DiscussionsWiring } from './wiring';
 import type { SearchHit } from './types';
+import { SERVER_PACE_MS } from './pacing';
 import { TransportFailureError } from '$lib/utils/transportFailure';
 
 /**
@@ -207,6 +208,37 @@ describe('the chat list filter', () => {
   });
 
   describe('the people with no conversation yet', () => {
+    // The directory is asked once typing pauses: every step below ends with a pause, so each step
+    // is one paced request (the burst test below is the one that does not pause between keys).
+    beforeEach(() => vi.useFakeTimers());
+    afterEach(() => vi.useRealTimers());
+    const settle = async () => {
+      await vi.advanceTimersByTimeAsync(SERVER_PACE_MS);
+    };
+
+    it('a burst of keystrokes asks the directory ONCE, for the last words, after the pause', async () => {
+      const { calls, people } = pending();
+      const search = wiringWith(people);
+      for (const w of ['m', 'ma', 'mar', 'mart', 'marti', 'martin']) {
+        search.setQuery(w);
+        await vi.advanceTimersByTimeAsync(SERVER_PACE_MS - 1);
+      }
+      expect(calls).toEqual([]);
+      expect(search.peopleLoading).toBe(true);
+      await vi.advanceTimersByTimeAsync(1);
+      expect(calls.map((c) => c.words)).toEqual(['martin']);
+    });
+
+    it('emptying the field before the pause ends asks nothing', async () => {
+      const { calls, people } = pending();
+      const search = wiringWith(people);
+      search.setQuery('ma');
+      await vi.advanceTimersByTimeAsync(SERVER_PACE_MS - 1);
+      search.setQuery('');
+      await vi.advanceTimersByTimeAsync(SERVER_PACE_MS * 3);
+      expect(calls).toEqual([]);
+    });
+
     const wiringWith = (people: ReturnType<typeof vi.fn>) =>
       new ChatListSearch(async () => ({
         provider: { section: 'discussions', source: 'device', search: async () => ({ hits: [] }) },
