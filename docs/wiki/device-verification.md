@@ -62,6 +62,15 @@ only" was stale), [NOTIF-15](cross-client-testing-archive.md) (was `pending`), t
 [2026-11-14 decision](decisions/owner-decisions-of-2026-11-14.md) (dated note), and
 [device-readings-2026-10](device-readings-2026-10.md) (a row read `NOT-OBSERVABLE`).
 
+## The reading of 2026-12-15 (`1.10.3-alpha.3`, 101000303), iPhone 12: a long video picked in the post composer
+
+| Reading | Result |
+| --- | --- |
+| A 3:42 4K60 HEVC video (335 916 076 bytes, 221 900 ms, recorded on the bench with the screen dark) picked from the library in the post composer, on dev, account alpha, TestFlight build | PASS: "Préparation de la sélection…" showed from 07:48:55 until the path came back at 07:51:13 (system copy about 2 min 18 s, against 2 min 16 s measured on `1.10.2`: `.current` did not shorten it). Lines: `[NativeAttachPicker] pick start: library`, `library: 1 path(s) returned`, `picked video/quicktime: 335916076 bytes, duration 221900 ms`, `a video of 335916076 bytes over the bound 52428800: encoded from ranges`, `compression start`. "Préparation de la vidéo… N %" ran from 0 % (07:51:22) to 99 % (08:04:02); the video attached at 08:04:18 with the WebContent alive (no page reboot) and was published at 08:04:27; the post shows in the feed |
+| The compression-end and upload lines in the in-app log | NOT READ: missing from the pulls. The ring on disk ended at 07:57:56 in three pulls (each decoded to 21485 lines), and the boot after the kill said `the previous session ended while on screen - last written line at 2026-12-15 07:57:56.958`. It was NOT a dead writer: a live read of the Mi 9T ring over CDP (158 rows, newest 08:21:44, quota 127 MB of 10.8 GB) showed it alive, writing one chunk when the system photo picker hid the page. Cause: lines are batched (200 lines, an ERROR, a milestone or leaving the screen write a chunk), and on iOS the leave-screen write was started with nothing holding the process, so the suspension cut it before it committed (each home press before a pull lost its flush). Fixed by holding that write under an iOS background task, [mobile](frontend/mobile.md#the-in-app-log); the reading of the fix is owed. The attach and the post are read from the screen, not from the log |
+
+The entry (`reading-owed-iphone-long-video-pick`) is deleted; the design is [a picked file never crosses into the WebView whole](frontend/mobile.md#a-picked-file-never-crosses-into-the-webview-whole-ios-2026-12-14).
+
 ## The reading of 2026-12-15 (`1.10.3-alpha.2`), on dev: D1, a group call answered after an account switch
 
 | Reading | Result |

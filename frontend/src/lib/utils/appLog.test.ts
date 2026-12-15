@@ -36,6 +36,39 @@ vi.mock('./appVersion', () => ({ isMobileTauriRuntime: () => shell.mobile }));
 const tab = vi.hoisted(() => ({ tag: '' }));
 vi.mock('./tabIdentity', () => ({ tabLogTag: () => tab.tag }));
 
+// The iOS background-task hold around the leave-screen write, recorded in order (the real one is a
+// native task begun and ended through two commands; its own order is tested in backgroundFlush.test).
+// `runs` holds each hold's own promise: a test awaits THAT (the settle event), never a microtask tick.
+// `throwAfterWork` makes the hold itself reject, as a native failure past its own catches would.
+const hold = vi.hoisted(() => ({
+  events: [] as string[],
+  runs: [] as Promise<void>[],
+  throwAfterWork: false,
+}));
+vi.mock('./backgroundFlush', () => ({
+  holdWhileLeaving: (reason: string, work: () => Promise<unknown>): Promise<void> => {
+    hold.events.push(`begin:${reason}`);
+    const run = (async () => {
+      try {
+        await work();
+      } finally {
+        hold.events.push(`end:${reason}`);
+      }
+      if (hold.throwAfterWork) throw new Error('hold broke');
+    })();
+    hold.runs.push(run);
+    return run;
+  },
+}));
+
+/** Settles every hold started so far (the leave-screen writes), whatever their outcome. */
+async function holdsSettled(): Promise<void> {
+  await Promise.allSettled(hold.runs);
+}
+
+/** One macrotask: lets every write queued by an event run, without calling the writer ourselves. */
+const nextTask = (): Promise<void> => new Promise((resolve) => setTimeout(resolve, 0));
+
 const ON_SCREEN_KEY = 'canari_applog_on_screen';
 
 type AppLog = typeof import('./appLog');
@@ -263,6 +296,25 @@ describe('the ring is bounded by SIZE', () => {
     expect(stored[0].text).not.toContain('[RING] 0 ');
   });
 
+  it('a ring AT its bound keeps persisting for the rest of the session, the oldest going out (iPhone 12, 1.10.3-alpha.3)', async () => {
+    const fill = Math.ceil(appLog.MAX_PERSISTED_CHARS / STORED) + 50;
+    await logSpread(fill, (i) => `[FULL] ${i} ${LINE}`);
+    const before = (await records()).reduce((sum, r) => sum + r.chars, 0);
+    expect(before).toBeGreaterThan(appLog.MAX_PERSISTED_CHARS - appLog.FLUSH_CHARS - STORED);
+
+    // The app keeps running on a full ring: three more batches, each one must land.
+    for (let round = 0; round < 3; round++) {
+      appLog.captureConsoleLine('log', [`[AFTER] ${round}`]);
+      await appLog.flushAppLog();
+      const stored = await records();
+      expect(stored.at(-1)?.text).toContain(`[AFTER] ${round}`);
+      expect(stored.reduce((sum, r) => sum + r.chars, 0)).toBeLessThanOrEqual(
+        appLog.MAX_PERSISTED_CHARS
+      );
+    }
+    expect((await records())[0].text).not.toContain('[FULL] 0 ');
+  });
+
   it('WRITES WHAT IT ADDS AND NOTHING MORE: one add per batch, no rewrite, amplification 1.0', async () => {
     const addSpy = vi.spyOn(FakeObjectStore.prototype, 'add');
     const putSpy = vi.spyOn(FakeObjectStore.prototype, 'put');
@@ -306,7 +358,7 @@ describe('when nothing can be written', () => {
     globalThis.indexedDB = new IDBFactory();
   });
 
-  it('a write ON screen that fails stops writing, and the export still carries what was stored', async () => {
+  it('a write ON screen that fails is said once, the export still carries what was stored, and the lines are kept', async () => {
     const error = vi.spyOn(console, 'error').mockImplementation(() => {});
     appLog.captureConsoleLine('log', ['[A] stored earlier']);
     await appLog.flushAppLog();
@@ -319,11 +371,152 @@ describe('when nothing can be written', () => {
     await appLog.flushAppLog();
     transaction.mockRestore();
 
+    // The state reads `failed` until a write lands: read WITHOUT the export's own flush retrying.
+    const realTransaction = FakeDatabase.prototype.transaction;
+    const stalled = vi.spyOn(FakeDatabase.prototype, 'transaction').mockImplementation(function (
+      this: IDBDatabase,
+      ...args: Parameters<IDBDatabase['transaction']>
+    ) {
+      // Only the WRITE is refused: the export reads what is on disk.
+      if (args[1] === 'readwrite') throw new DOMException('quota', 'QuotaExceededError');
+      return realTransaction.apply(this, args);
+    });
     const snapshot = await appLog.readAppLog();
+    stalled.mockRestore();
     expect(snapshot.persistence).toBe('failed');
     // The 1.2.9-alpha.3 export held only the memory tail: the ring on disk must come out too.
     expect(snapshot.text).toMatch(/\[A\] stored earlier[\s\S]*\[A\] refused/);
+    // Said ONCE for the whole streak, though a second write failed.
     expect(error).toHaveBeenCalledTimes(1);
+  });
+
+  it('a failed write on screen does not end the session: the next write lands, in order, and says so (iPhone 12, 1.10.3-alpha.3)', async () => {
+    vi.spyOn(console, 'error').mockImplementation(() => {});
+    const info = vi.spyOn(console, 'info').mockImplementation(() => {});
+    appLog.captureConsoleLine('log', ['[A] stored earlier']);
+    await appLog.flushAppLog();
+    vi.spyOn(FakeDatabase.prototype, 'transaction').mockImplementationOnce(() => {
+      throw new DOMException('Transaction aborted', 'AbortError');
+    });
+    appLog.captureConsoleLine('log', ['[A] refused']);
+    await appLog.flushAppLog();
+    expect((await appLog.readAppLog()).persistence).toBe('ok');
+
+    appLog.captureConsoleLine('log', ['[A] after the failure']);
+    await appLog.flushAppLog();
+    const text = (await records()).map((r) => r.text).join('\n');
+    expect(text).toMatch(/\[A\] stored earlier[\s\S]*\[A\] refused[\s\S]*\[A\] after the failure/);
+    expect(info).toHaveBeenCalledWith(
+      expect.stringMatching(/the in-app log is written to disk again after 1 failed write/)
+    );
+  });
+
+  it('during a failure streak an ERROR line forces no write - the logger itself included - only the cadence retries', async () => {
+    // The REAL capture path: the console wrapper hands every line to the sink, the logger's own
+    // accusing error line included. Nothing here mocks the capture away.
+    const originals = {
+      error: console.error,
+      info: console.info,
+      log: console.log,
+      warn: console.warn,
+      debug: console.debug,
+    };
+    const errorOut = vi.spyOn(console, 'error').mockImplementation(() => {});
+    vi.spyOn(console, 'info').mockImplementation(() => {});
+    vi.spyOn(console, 'log').mockImplementation(() => {});
+    const { installConsoleIdTruncation } = await import('./logTruncate');
+    installConsoleIdTruncation(appLog.captureConsoleLine);
+    try {
+      const refuse = vi.spyOn(FakeDatabase.prototype, 'transaction').mockImplementation(() => {
+        throw new DOMException('quota', 'QuotaExceededError');
+      });
+      console.error('[A] the first error asks for a write');
+      // The write has settled once the logger's own accusing line (its last step) is out - an event,
+      // never a tick count.
+      await vi.waitFor(() =>
+        expect(errorOut).toHaveBeenCalledWith(
+          expect.anything(),
+          expect.stringContaining('no longer written to disk')
+        )
+      );
+      expect(refuse).toHaveBeenCalledTimes(1);
+
+      // Any write that line (or the ERRORs below) asked for is queued AHEAD of the explicit flush,
+      // so the count after it tells: the failed write + this one = 2, and one more per forced write.
+      await appLog.flushAppLog();
+      expect(refuse).toHaveBeenCalledTimes(2);
+      refuse.mockClear();
+
+      for (let i = 0; i < 5; i++) console.error(`[B] unrelated error ${i}`);
+      await appLog.flushAppLog();
+      expect(refuse).toHaveBeenCalledTimes(1);
+      refuse.mockClear();
+
+      // The cadence still retries: FLUSH_LINES lines since the failure ask for one attempt.
+      for (let i = 0; i < appLog.FLUSH_LINES; i++) console.info(`[C] line ${i}`);
+      await appLog.flushAppLog();
+      expect(refuse).toHaveBeenCalledTimes(2);
+    } finally {
+      Object.assign(console, originals);
+    }
+  });
+
+  it('a stopped writer is asked again every FLUSH_LINES lines, not at every line', async () => {
+    vi.spyOn(console, 'error').mockImplementation(() => {});
+    vi.spyOn(console, 'info').mockImplementation(() => {});
+    appLog.captureConsoleLine('log', ['[A] first']);
+    await appLog.flushAppLog();
+    const refuse = vi.spyOn(FakeDatabase.prototype, 'transaction').mockImplementation(() => {
+      throw new DOMException('quota', 'QuotaExceededError');
+    });
+    appLog.captureConsoleLine('log', ['[A] refused']);
+    await appLog.flushAppLog();
+    expect(refuse).toHaveBeenCalledTimes(1);
+
+    for (let i = 0; i < appLog.FLUSH_LINES - 1; i++) appLog.captureConsoleLine('log', [`[B] ${i}`]);
+    await appLog.flushAppLog();
+    // One attempt for the drain above, none for the 199 lines.
+    expect(refuse).toHaveBeenCalledTimes(2);
+    appLog.captureConsoleLine('log', ['[B] the 200th']);
+    await Promise.resolve();
+    await Promise.resolve();
+    refuse.mockRestore();
+    await appLog.flushAppLog();
+    const text = (await records()).map((r) => r.text).join('\n');
+    expect(text).toContain('[B] the 200th');
+    expect(text).toContain('[B] 0');
+  });
+
+  it('a writer stopped when the session ended is reported at the next boot, once, from durable state', async () => {
+    shell.mobile = true;
+    localStorage.clear();
+    vi.spyOn(console, 'error').mockImplementation(() => {});
+    appLog.installAppLogFlushTriggers();
+    appLog.captureConsoleLine('log', ['[A] last line that lands']);
+    await appLog.flushAppLog();
+    vi.spyOn(FakeDatabase.prototype, 'transaction').mockImplementation(() => {
+      throw new DOMException('quota', 'QuotaExceededError');
+    });
+    appLog.captureConsoleLine('log', ['[A] lost']);
+    await appLog.flushAppLog();
+    expect(localStorage.getItem('canari_applog_write_failed')).toMatch(/^\d+$/);
+    appLog.discardAppLog();
+    vi.restoreAllMocks();
+    vi.resetModules();
+    appLog = await import('./appLog');
+
+    const warn = vi.spyOn(console, 'warn').mockImplementation(() => {});
+    appLog.installAppLogFlushTriggers();
+    await vi.waitFor(() =>
+      expect(warn).toHaveBeenCalledWith(
+        expect.stringMatching(
+          /^\[APPLOG\] the previous session's log writer stopped at \d{4}-\d\d-\d\d \d\d:\d\d:\d\d\.\d{3} and never resumed: .*last written one \(\d{4}-/
+        )
+      )
+    );
+    expect(localStorage.getItem('canari_applog_write_failed')).toBeNull();
+    shell.mobile = false;
+    localStorage.clear();
   });
 });
 
@@ -357,6 +550,96 @@ describe('a write the WebView suspension cuts short (iPhone, 1.2.9-alpha.3)', ()
     expect(text).toMatch(/\[A\] before[\s\S]*App in background[\s\S]*\[B\] 199/);
     const snapshot = await appLog.readAppLog();
     expect(snapshot.persistence).toBe('ok');
+  });
+
+  it('the leave-screen write is held open: the hold begins before the write and ends only after it settled (iPhone 12, 2026-12-15)', async () => {
+    hold.events.length = 0;
+    hold.runs.length = 0;
+    appLog.installAppLogFlushTriggers();
+    appLog.captureConsoleLine('log', ['[A] typed just before the home press']);
+    const real = FakeObjectStore.prototype.add;
+    vi.spyOn(FakeObjectStore.prototype, 'add').mockImplementation(function (
+      this: unknown,
+      ...args: unknown[]
+    ) {
+      hold.events.push('write');
+      return (real as (...a: unknown[]) => unknown).apply(this, args) as never;
+    } as never);
+
+    screen.change(false);
+    await holdsSettled();
+    expect(hold.runs).toHaveLength(1);
+    expect(hold.events).toEqual(['begin:applog', 'write', 'end:applog']);
+    expect((await records()).map((r) => r.text).join('\n')).toContain(
+      'typed just before the home press'
+    );
+  });
+
+  it('a refused leave-screen write still ends the hold, and only AFTER the attempt: the lines stay owed', async () => {
+    hold.events.length = 0;
+    hold.runs.length = 0;
+    vi.spyOn(console, 'info').mockImplementation(() => {});
+    const error = vi.spyOn(console, 'error').mockImplementation(() => {});
+    appLog.installAppLogFlushTriggers();
+    const refuse = vi.spyOn(FakeDatabase.prototype, 'transaction').mockImplementation(() => {
+      hold.events.push('attempt');
+      throw new DOMException('quota', 'QuotaExceededError');
+    });
+    appLog.captureConsoleLine('log', ['[A] owed']);
+
+    screen.change(false);
+    await holdsSettled();
+    // The hold ended once the attempt had failed - not before it (an un-awaited write), not never.
+    expect(hold.events).toEqual(['begin:applog', 'attempt', 'end:applog']);
+    // Off screen a refusal is the suspension cutting the write short, not a storage failure: nothing
+    // accuses, and the line is still owed: it lands once the app is back and the store answers.
+    expect(error).not.toHaveBeenCalled();
+    refuse.mockRestore();
+    screen.change(true);
+    await appLog.flushAppLog();
+    expect((await records()).map((r) => r.text).join('\n')).toContain('[A] owed');
+  });
+
+  it('a hold that itself rejects is said at error level, never left as an unhandled rejection', async () => {
+    hold.events.length = 0;
+    hold.runs.length = 0;
+    hold.throwAfterWork = true;
+    const error = vi.spyOn(console, 'error').mockImplementation(() => {});
+    appLog.installAppLogFlushTriggers();
+    appLog.captureConsoleLine('log', ['[A] owed']);
+    try {
+      screen.change(false);
+      await holdsSettled();
+      await nextTask();
+    } finally {
+      hold.throwAfterWork = false;
+    }
+    expect(error).toHaveBeenCalledWith(
+      expect.stringMatching(/\[APPLOG\] the leave-screen write threw: .*hold broke/)
+    );
+  });
+
+  it('pagehide and the screen change both leave: the "cut short" line is said once for that leave', async () => {
+    const info = vi.spyOn(console, 'info').mockImplementation(() => {});
+    vi.spyOn(console, 'error').mockImplementation(() => {});
+    appLog.installAppLogFlushTriggers();
+    vi.spyOn(FakeDatabase.prototype, 'transaction').mockImplementation(() => {
+      throw new DOMException('Transaction aborted', 'AbortError');
+    });
+    appLog.captureConsoleLine('log', ['[A] owed']);
+
+    window.dispatchEvent(new Event('pagehide'));
+    screen.change(false);
+    await holdsSettled();
+    const cutShort = () =>
+      info.mock.calls.filter((c) => String(c[0]).includes('a write was cut short'));
+    expect(cutShort()).toHaveLength(1);
+
+    // Back, then another leave: that is a new leave edge, said again.
+    screen.change(true);
+    screen.change(false);
+    await holdsSettled();
+    expect(cutShort()).toHaveLength(2);
   });
 
   it('an abort delivered on RESUME, after the app is back, is written again at once - no hold', async () => {
