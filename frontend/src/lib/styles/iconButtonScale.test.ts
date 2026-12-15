@@ -95,6 +95,38 @@ const SIZED_BY_A_NEIGHBOUR: Record<string, { count: number; why: string }> = {
   },
   'lib/components/sidebar/Sidebar.svelte': { count: 2, why: 'the 48px community rail tiles' },
   'routes/profile/(me)/+page.svelte': { count: 1, why: 'the camera badge pinned to the avatar' },
+  'lib/components/posts/MediaThumbRemoveButton.svelte': {
+    count: 1,
+    why: 'the cross overlaying a media thumbnail in a composer',
+  },
+  'lib/components/posts/CommentComposer.svelte': {
+    count: 2,
+    why: 'the 16px crosses overlaying the image and GIF previews (widened by `tap-target`)',
+  },
+  'lib/components/chat/ConversationMediaPanel.svelte': {
+    count: 3,
+    why: 'a 28px cross overlaying a media tile, and two padded glyph buttons of the panel header (p-3, a 44px box by padding): the header pair is owed the shared class by the chat drain (docs/wiki/backlog.d/ui-raw-controls-drain-to-zero.md)',
+  },
+  'lib/components/mail/MailCompose.svelte': {
+    count: 1,
+    why: 'a 24px pill chip with an enlarged hit area, as the thread chip beside it',
+  },
+  'lib/components/mail/MailThread.svelte': {
+    count: 1,
+    why: 'a 24px pill chip with an enlarged hit area, as the compose chip',
+  },
+  'lib/components/mail/MailRecipientField.svelte': {
+    count: 1,
+    why: 'the cross inside a recipient chip, sized by the chip',
+  },
+  'lib/components/mail/MailRow.svelte': {
+    count: 1,
+    why: 'the star of a row, sized by the row (p-1); owed the shared class by the mail drain (docs/wiki/backlog.d/ui-raw-controls-drain-to-zero.md)',
+  },
+  'lib/components/settings/MinesweeperModal.svelte': {
+    count: 1,
+    why: 'the hint button, sized to the minesweeper toolbar chip it sits in',
+  },
 };
 
 /** Classes that declare a box in `app.css` under their own name. */
@@ -106,7 +138,7 @@ const BOXED_CLASSES = [
 
 const ALL_FILES = svelteSources(`${src}/lib`, `${src}/routes`);
 
-/** A `<button>` opening tag with the span of its body. */
+/** A `<button>` (or a `<Button variant="bare">`, its drained form) opening tag with the span of its body. */
 interface ButtonTag {
   line: number;
   attrs: string;
@@ -122,10 +154,10 @@ interface ButtonTag {
  */
 function buttonsIn(source: string): ButtonTag[] {
   const found: ButtonTag[] = [];
-  const open = /<button\b/g;
+  const open = /<(?:button|Button)\b/g;
   let m: RegExpExecArray | null;
   while ((m = open.exec(source))) {
-    let i = m.index + 7;
+    let i = m.index + m[0].length;
     let quote: string | null = null;
     let brace = 0;
     for (; i < source.length; i++) {
@@ -139,9 +171,12 @@ function buttonsIn(source: string): ButtonTag[] {
     }
     const attrs = source.slice(m.index, i);
     if (attrs.trimEnd().endsWith('/')) continue;
+    // A boxed `ui/Button` takes its box from `.ui-control` (`icon`); only `bare` has none, so only a
+    // `bare` Button is a hand-sized icon button, exactly as the raw `<button>` it replaced was.
+    if (attrs.startsWith('<Button') && !/\bvariant="bare"/.test(attrs)) continue;
 
     let depth = 1;
-    const tag = /<\/?button\b/g;
+    const tag = /<\/?(?:button|Button)\b/g;
     tag.lastIndex = i + 1;
     let t: RegExpExecArray | null;
     let close = -1;

@@ -244,7 +244,7 @@
           bind:value={editingText}
           maxlength={COMMENT_MAX_LENGTH}
           onkeydown={handleEditKeyDown}
-          class="flex-1"
+          class="flex-1 [&_input]:min-h-0 [&_input]:text-sm [&_input]:font-medium"
         />
         <Button
           variant="bare"

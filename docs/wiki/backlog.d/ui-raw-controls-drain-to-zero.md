@@ -372,3 +372,7 @@ that pull request delete it, and turn `controlsGuard.test.ts` into an absolute g
 the ratchet-writing test and the "ratchet" wording from `controls.md` and `controlsGuard.test.ts`,
 and do the same for every family ratchet that reached zero by then (the back pattern, the empty state,
 the layout, the legal shell). Done when `git ls-files '*Ratchet.json'` lists nothing for the UI.
+
+Owed by the later zones: `iconButtonScale.test.ts` now also scans `<Button variant="bare">`, and its
+`SIZED_BY_A_NEIGHBOUR` list carries the bare Buttons of the chat, mail and settings zones (the padded
+`ConversationMediaPanel` header pair and `MailRow` should take the shared icon class when their zone drains).

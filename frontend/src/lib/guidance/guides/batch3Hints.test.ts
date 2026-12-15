@@ -16,6 +16,7 @@ import { GUIDES } from './index';
 import { associationShopHint } from './associationShopHint';
 import { associationManageHint, associationManageHubHint } from './associationManageHint';
 import { postAsHint } from './postAsHint';
+import { namesAnchor, marksPerTabAnchor } from './anchorMarks.test-helper';
 import { isAssociationManagementHub, isAssociationPage } from './associationRoutes';
 
 vi.mock('$lib/utils/Log', () => ({ Log: { d: () => {}, i: () => {} } }));
@@ -96,9 +97,9 @@ describe.each(CASES)('$guide.id', ({ guide, route, elsewhere, files, anchors }) 
       // The feed tabs mark themselves from one template, `posts.tab.${tab.feed}`.
       const perTab =
         anchor.startsWith('posts.tab.') &&
-        source.includes('fromAction(guideAnchor, () => `posts.tab.${tab.feed}`)') &&
+        marksPerTabAnchor(source) &&
         source.includes(`{ feed: '${anchor.slice('posts.tab.'.length)}'`);
-      expect(source.includes(`'${anchor}'`) || perTab, anchor).toBe(true);
+      expect(namesAnchor(source, anchor) || perTab, anchor).toBe(true);
     }
   });
 });
