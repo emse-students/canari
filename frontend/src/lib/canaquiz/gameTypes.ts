@@ -103,3 +103,21 @@ export interface GameState {
 
 /** An answer as the server takes it. */
 export type AnswerBody = { choices: number[] } | { value: boolean } | { text: string };
+
+/** One question of the host's results: what was asked and how the room answered (hidden text left out). */
+interface QuestionResult {
+  index: number;
+  question: PublicQuestion;
+  reveal: RevealView;
+}
+
+/** `GET games/:id/results`: the finished game as the host reads it and the summary PDF is drawn. */
+export interface GameResults {
+  questions: QuestionResult[];
+  ranking: RankedPlayer[];
+  /** How many players the ranking leaves out (nobody is shown last): a count, never names. */
+  othersCount: number;
+  /** Players the host hid: counted, never named. */
+  hiddenPlayers: number;
+  playerCount: number;
+}

@@ -59,6 +59,12 @@ export class CanaquizGameController {
     return this.games.stateFor(id, userId);
   }
 
+  /** Host only: the results of a finished game. */
+  @Get('games/:id/results')
+  results(@Headers('x-user-id') userId: string, @Param('id') id: string) {
+    return this.games.resultsFor(id, userId);
+  }
+
   @Post('games/:id/start')
   @HttpCode(200)
   start(@Headers('x-user-id') userId: string, @Param('id') id: string) {
