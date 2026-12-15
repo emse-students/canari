@@ -1,6 +1,6 @@
 ## P2 - Reading owed - Android wake report and the offline wake
 
-target: 1.10.3
+target: 1.11.0
 reading-bucket: E
 reading-when: next-alpha
 reading-fixtures: bench Mi 9T with the alpha installed, a test account with a conversation, a second member who can send, a way to read `push_delivery_daily` on dev (read-only)
