@@ -2,7 +2,7 @@ package fr.emse.canari.push
 
 /**
  * WHAT A CONTENT-FREE WAKE-UP PUSH TURNED INTO, as a pure function (owner, 2026-11-02;
- * docs/wiki/backlog.d/push-payloads-carry-nothing-for-google-and-apple.md).
+ * docs/wiki/backlog.d/push-payloads-content-free-push.md).
  *
  * With `push_mode = wake` the server sends this device only `type: wake`, `queuedMessageId` and
  * `silent`; the service fetches `GET /api/mls/push/wake` and runs the answer through the path a full

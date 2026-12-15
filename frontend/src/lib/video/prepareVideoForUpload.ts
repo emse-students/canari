@@ -44,6 +44,7 @@ import {
   type DecodedChunk,
 } from './audioTimeline';
 import { declareMp4Duration } from '$lib/utils/mp4Duration';
+import { customSourceOptions, type PickedMediaSource } from '$lib/utils/pickedMediaSource';
 import { metadataLeftIn, neutraliseTrackUserData, strippedOutputTags } from './mp4Metadata';
 import { reencodedMediaName } from '$lib/utils/reencodedMediaName';
 import { LoudnessMeter, type MediaLoudness } from './loudnessMeter';
@@ -175,12 +176,14 @@ function describeDiscarded(discarded: DiscardedTrack[]): string {
 /**
  * Prepares `source` for upload: reads it, re-encodes it to the one format, and returns the result.
  *
- * @param source A picked `File`, a recorder's `Blob`, a gallery video - any container the engine's
- *               demuxers know (MP4, MOV, WebM, Matroska...).
+ * @param source A picked `File`, a recorder's `Blob`, a gallery video, or a native pick read by
+ *               ranges (`PickedMediaSource`) - any container the engine's demuxers know (MP4, MOV,
+ *               WebM, Matroska...). It is read by RANGES and never whole, so a source of any size
+ *               costs the page the slices the demuxer asks for.
  * @throws {VideoPrepareError} for every way it can fail, each with its {@link VideoPrepareFault}.
  */
 export async function prepareVideoForUpload(
-  source: Blob,
+  source: PickedMediaSource,
   options: PrepareVideoOptions = {}
 ): Promise<PreparedVideo> {
   const {
@@ -205,7 +208,10 @@ export async function prepareVideoForUpload(
 
   // Loaded on demand: the demuxers and muxers are only paid for by a member who picks a video.
   const mb = await import('mediabunny');
-  const input = new mb.Input({ source: new mb.BlobSource(source), formats: mb.ALL_FORMATS });
+  const input = new mb.Input({
+    source: new mb.CustomSource(customSourceOptions(source)),
+    formats: mb.ALL_FORMATS,
+  });
   let conversion: Conversion | null = null;
   const onAbort = () => {
     console.debug('[video-prep] abort requested');
@@ -511,11 +517,9 @@ export async function prepareVideoForUpload(
     console.debug('[video-prep] output read back: no metadata box, no header time');
     const mimeType = await output.getMimeType();
     // Keeps the source's name stem, the extension follows the new type (owner, 2026-12-05).
-    const file = new File(
-      [buffer],
-      reencodedMediaName(source instanceof File ? source.name : '', mimeType),
-      { type: mimeType }
-    );
+    const file = new File([buffer], reencodedMediaName(source.name ?? '', mimeType), {
+      type: mimeType,
+    });
     console.debug(
       `[video-prep] done in ${Math.round(performance.now() - started)} ms: ${source.size} -> ` +
         `${buffer.byteLength} bytes, ${file.type}`

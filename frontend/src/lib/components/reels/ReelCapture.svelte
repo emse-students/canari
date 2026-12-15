@@ -64,7 +64,12 @@
   import type { CameraCapture, FramedStream } from '$lib/reels/framedCapture';
   import { settings } from '$lib/stores/settingsStore.svelte';
   import { readVideoMetadata } from '$lib/reels/videoDuration';
-  import { reelPickRefusal, reelPickRefusalText, reelRuleOf } from '$lib/reels/reelRule';
+  import {
+    reelPickRefusal,
+    reelPickRefusalText,
+    reelPickTooLongRefusal,
+    reelRuleOf,
+  } from '$lib/reels/reelRule';
   import { attachCapturePoster } from '$lib/reels/capturePoster';
   import { getReelLimits, type ReelLimits } from '$lib/posts/api';
   import type { PublishReelDeps } from '$lib/reels/publishReel';
@@ -72,6 +77,7 @@
   import { isIosTauriRuntime } from '$lib/utils/appVersion';
   import { currentAttachRuntime, opensNatively } from '$lib/utils/chat/attachSources';
   import { pickNatively } from '$lib/utils/chat/nativeAttachPicker';
+  import NativePickProgress from '$lib/components/shared/NativePickProgress.svelte';
   import { fileInputAnswersEveryClose } from '$lib/utils/fileInputCancel';
   import {
     abandonHistoryOverlay,
@@ -856,7 +862,24 @@
       return;
     }
     console.debug('[reel-capture] gallery: the native library');
-    pickNatively('library', { single: true })
+    pickNatively('library', {
+      single: true,
+      // Refused BEFORE any encode: a too-long video would otherwise be compressed for minutes first.
+      precheck: ({ durationMs }) => {
+        if (capMs === null) return null;
+        const refusal = reelPickTooLongRefusal(
+          durationMs,
+          limits ? reelRuleOf(limits) : null,
+          capMs,
+          destination === 'chat' ? 'chat' : 'feed'
+        );
+        if (!refusal) return null;
+        console.warn(
+          `[reel-capture] picked ${durationMs ?? '?'} ms: refused before any encode (${refusal.reason}, ${destination})`
+        );
+        return reelPickRefusalText(refusal, destination === 'chat' ? 'chat' : 'feed');
+      },
+    })
       .then(async (files) => {
         console.debug(`[reel-capture] the native library handed ${files.length} file(s)`);
         if (files[0]) await takePickedVideo(files[0]);
@@ -998,6 +1021,7 @@
 <!-- No Back swipe while the editor owns the strokes or a take is being filmed (`swipeBack`): a
      recording ends by its own shutter, never by an edge swipe that would drop it unasked. -->
 <div class="relative h-full w-full" data-swipe-back-off={editorOpen || recording ? '' : undefined}>
+  <div class="absolute inset-x-3 top-3 z-50"><NativePickProgress /></div>
   <CameraScreen
     {session}
     bind:capture={camera}

@@ -1,6 +1,6 @@
 /**
  * What an MLS push tells Google and Apple - the estate's `platform_config.push_mode`, edited at
- * `/admin/platform` (docs/wiki/backlog.d/push-payloads-carry-nothing-for-google-and-apple.md).
+ * `/admin/platform` (docs/wiki/backlog.d/push-payloads-content-free-push.md).
  *
  * `full` sends today's payloads; `wake` sends a device whose binary declared it understands one a
  * content-free wake-up, and the device fetches the rest. `GET /api/version` publishes it as

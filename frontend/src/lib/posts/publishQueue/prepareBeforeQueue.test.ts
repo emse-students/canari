@@ -5,6 +5,7 @@ import {
   preparedShapeOf,
   rawQueueCeiling,
 } from './prepareBeforeQueue';
+import { rememberPreparedAtPick } from '$lib/video/preparedAtPick';
 
 const file = (bytes: number, type = 'video/mp4') =>
   new File(['x'.repeat(bytes)], 'a.mp4', { type });
@@ -70,5 +71,46 @@ describe('prepareOversizedVideos', () => {
     await expect(
       prepareOversizedVideos([file(11)], { ceiling: 10, isVideo, prepare })
     ).rejects.toThrow('boom');
+  });
+});
+
+describe('prepareOversizedVideos - a video the native picker already encoded', () => {
+  it('is handed over as prepared and never encoded a second time', async () => {
+    const out = new File(['abc'], 'v.mp4', { type: 'video/mp4' });
+    rememberPreparedAtPick(
+      { file: out, dims: { width: 1280, height: 720 }, durationMs: 216_000 },
+      1
+    );
+    const prepare = vi.fn();
+    const result = await prepareOversizedVideos([out], {
+      ceiling: 1,
+      isVideo: async () => true,
+      prepare,
+    });
+    expect(prepare).not.toHaveBeenCalled();
+    expect(result).toEqual([
+      {
+        file: out,
+        prepared: {
+          name: 'v.mp4',
+          type: 'video/mp4',
+          size: 3,
+          width: 1280,
+          height: 720,
+          durationMs: 216_000,
+        },
+      },
+    ]);
+  });
+
+  it('under the ceiling a video the picker encoded is still not left raw for the runner to redo', async () => {
+    const out = new File(['abc'], 'v.mp4', { type: 'video/mp4' });
+    rememberPreparedAtPick({ file: out }, 1_000_000);
+    const result = await prepareOversizedVideos([out], {
+      ceiling: 1_000_000,
+      isVideo: async () => true,
+      prepare: vi.fn(),
+    });
+    expect(result[0]?.file).toBe(out);
   });
 });

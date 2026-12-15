@@ -13,7 +13,7 @@ why they stay on campus.
 2. **Backups stay on campus.** No commercial or third-party cloud destination.
 3. **Immich photos are not added to the backup set**: the mirror is enough.
 4. **Backup passwords stay on the servers for now.** Revisited with the archive encryption of
-   [the backup entry](../backlog.d/coherent-campus-backups-one-design-encryption-restore-test-one-report.md).
+   [the backup entry](../backlog.d/backups-retention-and-gdpr.md#p2---coherent-campus-backups-one-design-archive-encryption-a-nightly-restore-test-one-report).
 5. **Le Cercle's offsite copy was fixed the same day**, and `backup-report.sh` covers it (#4404).
 
 ### 6. A web sign-in can be "temporaire": the passing computer ("ordinateur de passage")
@@ -34,7 +34,7 @@ when it is closed. Nothing is lost, and the orphan is no longer created.
   Between a closed browser and the next visit the message bodies are sealed under a key that is not on
   the disk, but the conversation list (names, read state) is stored in clear and stays readable there
   until that visit - said as such on the login page and in [visitor-sign-in](../visitor-sign-in.md),
-  and planned to close in [a passing computer keeps no readable metadata after a close](../backlog.d/p2-a-passing-computer-keeps-no-readable-metadata-after-a-close.md). E2EE is not weakened:
+  and planned to close in [a passing computer keeps no readable metadata after a close](../backlog.d/mls-state-ownership-native-checkpoint-and-resume.md#p2---a-passing-computer-keeps-no-readable-metadata-after-a-close). E2EE is not weakened:
   the passing device is an ordinary MLS member while it lives (no server-side read path, no shared
   key), and it is removed from every tree by the members' existing revocation sweep once it ends.
 - **Principle 2, the essential is never lost**: the account's OTHER devices are untouched and keep

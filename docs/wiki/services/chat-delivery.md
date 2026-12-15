@@ -562,7 +562,7 @@ so the sender keeps the frame and inserts afresh.
 foreground client sends it: a store build reaches phones before production's server deploys, and an
 older server refuses an unknown field (`send_field_refused`). So an orphan the app ADOPTS from the
 native mirror (`adoptOrphanedMirrorEntries`) and resends through the foreground flusher can still be
-queued a second time - [backlog](../backlog.d/p3-the-foreground-send-does-not-name-its-message-id.md).
+queued a second time - [backlog](../backlog.d/mls-commits-settlement-refusals-and-audit.md#p3---the-foreground-send-does-not-name-its-messageid-so-an-adopted-orphan-can-still-be-queued-twice).
 
 ### Who a frame is queued for, and who owns the gateway's routing set
 
@@ -959,7 +959,7 @@ answer, so it held an epoch nobody else had and could not read the group's next 
   trip and holds no lock. By construction the warm refusal rate is 100 %, so it needs no measure;
   the share of pushes reaching a warm process is a field number no log carries. The old-PIN
   recovery installing bytes it read before a cold stage write is the backlog entry
-  `p2-an-old-pin-recovery-installs-bytes-it-read-before-the-pin-check-wit`.
+  `mls-state-ownership-native-checkpoint-and-resume` (its old-pin-recovery section).
 - **What the background cannot settle, the foreground does - and nothing waits.** No answer read, a
   busy state lock, a foreground that started or wrote inside the round trip: the stage stays in
   `mls.bin`, and whoever loads it next holds it. The foreground settles it as it settles its own
@@ -1066,7 +1066,7 @@ answer, so it held an epoch nobody else had and could not read the group's next 
   background's answer, `ACCEPTED AND NOT HELD`; at the next load, `is ABSENT`. The device recovers
   through the usual ladder. The same write loses any background advance, not only this one; it is its
   own work package
-  ([backlog](../backlog.d/p2-wp-checkpoint-cas-one-owner-of-the-mls-state-per-process-handed-over-by-the.md)).
+  ([backlog](../backlog.d/mls-state-ownership-native-checkpoint-and-resume.md#p2---wp-checkpoint-cas-one-owner-of-the-mls-state-per-process-handed-over-by-the-platform-2026-10-27-design-reviewed-four-times-nothing-built)).
   iOS has no background re-add (its branch was unreachable and is deleted).
 
 ### A key-group frame is stored once (migration 034, 2026-10-22)
@@ -2247,7 +2247,7 @@ kept in the database (migration `054`, additive; `utils/push-delivery-records.ts
   second fetch of one frame counts `served` twice. The Android handler sends one request per wake and
   never retries, so that is only a wake the provider delivered twice - rare - and it reads
   `unfetched` LOW by that much. So `woken` minus `wake_fetch` is, per day and
-  platform, the wakes no device acted on - [reading 4](../backlog.d/push-payloads-carry-nothing-for-google-and-apple.md)
+  platform, the wakes no device acted on - [reading 4](../backlog.d/push-payloads-content-free-push.md#p1---push-payloads-carry-nothing-for-google-and-apple-owner-recorded-2026-11-01-decided-and-built-2026-11-02-switch-off-raised-from-p2-on-2026-11-10-by-principle-1-of-the-charter)
   of the production switch, which the `[PUSH_WAKE]` log lines could not answer across a deploy.
 - `push_token."lastPushSentAt"` - the last time a provider ACCEPTED a push for that registration.
 - `push_token."lastPushFetchedAt"` - the last time its native handler fetched what a push pointed at,
@@ -2339,7 +2339,7 @@ SELECT "day", kind, platform,
  ORDER BY "day" DESC, kind, platform;
 ```
 
-The content-free wake, per day and platform - [reading 4](../backlog.d/push-payloads-carry-nothing-for-google-and-apple.md)
+The content-free wake, per day and platform - [reading 4](../backlog.d/push-payloads-content-free-push.md#p1---push-payloads-carry-nothing-for-google-and-apple-owner-recorded-2026-11-01-decided-and-built-2026-11-02-switch-off-raised-from-p2-on-2026-11-10-by-principle-1-of-the-charter)
 (`unfetched` is the wakes no device acted on: a phone offline past the TTL, a fetch that failed on
 the device, or one the OS never ran; its share of the VISIBLE wakes bounds the "could not be loaded"
 notification from above, the design's Q7 threshold of 1 %):
@@ -3914,8 +3914,8 @@ necessary (one line, at the level its cause deserves) or was a repeat of one fac
   (`readMissingRowEvidence`): `session=ended` is ONE INFO line per device and episode (ledger kind
   `push_secret_refused`, released by the device's next `/register`), however often a caller asks again;
   `session=live` (or `unread`) stays a WARN on every call, carrying `build=`. The iOS callers are not shown
-  to stop on the typed 403 ([entry](../backlog.d/p3-native-push-secret-callers-after-a-typed-refusal.md)). `reason=mismatch` is the iOS launch race already filed
-  ([entry](../backlog.d/p3-ios-launch-push-refresh-races-register-and-its-secret.md)), unchanged.
+  to stop on the typed 403 ([entry](../backlog.d/ios-native-push-extension-and-share.md#p3---the-ios-callers-of-a-pushsecret-route-are-not-shown-to-stop-or-drop-the-secret-on-the-typed-403-push_secret_rejected)). `reason=mismatch` is the iOS launch race already filed
+  ([entry](../backlog.d/ios-native-push-extension-and-share.md#p3---on-ios-the-launchs-native-push-refresh-races-register-which-mints-a-new-secret-every-call-13-push_secret-rejected-reasonmismatch-a-day-production-sweep-2026-11-13)), unchanged.
 - **FCM `registration-token-not-registered`.** The purge existed at every send site (message, welcome
   request, social, ring, mail-check; an allowlist of two codes, by id AND token). What was noisy was two
   WARNs for one event (the deletion, then `FCM failed`). It is now ONE INFO line carrying the code; any

@@ -157,6 +157,29 @@ export function reelPickRefusal(
 }
 
 /**
+ * The refusal a pick earns from its LENGTH ALONE, or `null`: what the native picker asks before it
+ * encodes anything (a 3:36 video picked for a 30 second reel was once encoded for minutes and only
+ * then refused). The frame is not known yet, so only the length reasons count - the frame ones are
+ * decided after, on the displayed metadata, by {@link reelPickRefusal}.
+ */
+export function reelPickTooLongRefusal(
+  durationMs: number | null,
+  rule: ReelRule | null,
+  capMs: number,
+  destination: 'feed' | 'chat'
+): ReelPickRefusal | null {
+  const refusal = reelPickRefusal(
+    { durationMs, width: null, height: null },
+    rule,
+    capMs,
+    destination
+  );
+  return refusal && (refusal.reason === 'too-long' || refusal.reason === 'vertical-too-long')
+    ? refusal
+    : null;
+}
+
+/**
  * The toast a refused pick shows. In a CONVERSATION a landscape pick is refused by the chat rule, not
  * by the CanaReel rule (a short landscape video IS a CanaReel since 2026-11-14), so it says that: the
  * feed's sentence would send the member to publish it "as a post" (re-review of #3528).

@@ -8,4 +8,4 @@ resolver (`resolveConversationListPresentation`); a named group keeps its own. P
 on the device from what it already holds. Mechanism:
 [chat](../../frontend/modules/chat.md#an-unnamed-group-no-name-stored-the-members-first-names-drawn).
 
-**Known gap (2026-12-10):** the NATIVE glass pill of the phone header rasterises only the first member's face (`renderedAvatarPng`, `avatarBitmap.ts`); it shows the two-face stack from `1.10.1` ([entry](../../backlog.d/p3-the-native-glass-pill-paints-an-unnamed-group-s-faces.md)).
+**Known gap (2026-12-10):** the NATIVE glass pill of the phone header rasterises only the first member's face (`renderedAvatarPng`, `avatarBitmap.ts`); it shows the two-face stack from `1.10.1` ([entry](../../backlog.d/ios-native-share-theme-glass-and-traces.md#p3---the-native-glass-pill-draws-an-unnamed-groups-faces-not-its-first-face-only)).

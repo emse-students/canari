@@ -372,7 +372,7 @@ this one by more than a tag (its project name, its public domain, and PostgreSQL
 moved to 18 on 2026-10-31 - copying this file there would start it on an EMPTY `database_18`
 volume), and production's copy lacks the `MICONNECT_READER_TOKEN` line and the logging block (measured
 2026-11-13). Deploying the file is the next step once the test stack is on 18:
-[backlog](../backlog.d/miconnect-compose-file-is-not-deployed.md).
+[backlog](../backlog.d/authentik-and-identity-provider-operations.md#p3---the-release-deploys-miconnects-version-not-its-compose-file-the-test-stack-is-on-postgresql-16).
 
 ### The daily report: does the host run what was released, and was MiConnect edited by hand?
 
@@ -401,8 +401,8 @@ read-only reports that run independently, and one write:
 
   | Project | Service | Running | Until | Why |
   | --- | --- | --- | --- | --- |
-  | `miconnect-test` | `postgresql` | `postgres:16-alpine` | 2026-12-31 | the test stack is not on PostgreSQL 18 yet ([backlog](../backlog.d/miconnect-compose-file-is-not-deployed.md)) |
-  | `miconnect-test`, `miconnect` | `gate` | `absent` | 2026-12-31 | the in-app browser gate (#4103) is pinned in `compose.yml` but put in by hand, and only once every sibling site gates itself - the rollout order the owner decided ([hand step](../frontend/leaving-in-app-browsers.md#miconnect-in-production---the-hand-step), [backlog](../backlog.d/p1-meta-in-app-browsers-are-left-not-used.md)) |
+  | `miconnect-test` | `postgresql` | `postgres:16-alpine` | 2026-12-31 | the test stack is not on PostgreSQL 18 yet ([backlog](../backlog.d/authentik-and-identity-provider-operations.md#p3---the-release-deploys-miconnects-version-not-its-compose-file-the-test-stack-is-on-postgresql-16)) |
+  | `miconnect-test`, `miconnect` | `gate` | `absent` | 2026-12-31 | the in-app browser gate (#4103) is pinned in `compose.yml` but put in by hand, and only once every sibling site gates itself - the rollout order the owner decided ([hand step](../frontend/leaving-in-app-browsers.md#miconnect-in-production---the-hand-step), [backlog](../backlog.d/authentik-and-identity-provider-operations.md#p3---the-dev-and-test-miconnect-stacks-run-the-in-app-browser-gate)) |
 - **Blueprints** (`infrastructure/authentik/blueprint-drift.sh`): the `prod-released` tree's
   `apply-blueprints.sh dry-run` against production - one transaction, rolled back, the very call every
   pre-release makes - red on any change. The worker is found by its compose labels (project
@@ -1550,7 +1550,7 @@ viewport and `overflow: hidden` cut the card's left edge. Removed by #1098 and L
 stacked. The #1081 fixes this page called unpasted were already live: the live CSS read back that day
 differed from the file by the #1098 lines only.
 
-**The source list ran past the card, and the divider ran to its edge (2026-12-13).** Read on the public pages (identification, password, the fallback and enrolment refusals, the 404) at 360, 768 and 1280 px, driving headless Chrome over CDP and swapping the page's brand stylesheet for the new one before anything shipped. The identification stage draws its buttons in a `<fieldset class="pf-c-form__group">` inside the stage's own shadow root, where the ancestor-scoped `.pf-c-login .pf-c-form__group` rule never matched: the fieldset kept PatternFly's 3rem side padding on top of the body's, and its default `min-width: min-content` let the longest label size it (457 px in a 302 px column on a phone, 489 px in a 418 px card), so the buttons sat 48 px right of the title and were clipped by the viewport. The footer's divider was edge to edge while header and body kept their own paddings. After: one `--mc-inset` token (3rem, 1.5rem on a phone) for header, body and footer, a bounded fieldset and wrapping button labels; 0 elements outside the card at all three widths on identification, password and fallback. **Rule: a selector that names a Shadow DOM ancestor matches nothing in a stage's own root, so a layout fix is checked against the stage that renders it, not the login stage it was written for.** Still open: the consent, MFA and recovery stages (behind a sign-in) and a screenshot check that guards the layout ([backlog entry](../backlog.d/p2-audit-every-authentik-screen-for-clarity-and-consistency-at-every-size.md)).
+**The source list ran past the card, and the divider ran to its edge (2026-12-13).** Read on the public pages (identification, password, the fallback and enrolment refusals, the 404) at 360, 768 and 1280 px, driving headless Chrome over CDP and swapping the page's brand stylesheet for the new one before anything shipped. The identification stage draws its buttons in a `<fieldset class="pf-c-form__group">` inside the stage's own shadow root, where the ancestor-scoped `.pf-c-login .pf-c-form__group` rule never matched: the fieldset kept PatternFly's 3rem side padding on top of the body's, and its default `min-width: min-content` let the longest label size it (457 px in a 302 px column on a phone, 489 px in a 418 px card), so the buttons sat 48 px right of the title and were clipped by the viewport. The footer's divider was edge to edge while header and body kept their own paddings. After: one `--mc-inset` token (3rem, 1.5rem on a phone) for header, body and footer, a bounded fieldset and wrapping button labels; 0 elements outside the card at all three widths on identification, password and fallback. **Rule: a selector that names a Shadow DOM ancestor matches nothing in a stage's own root, so a layout fix is checked against the stage that renders it, not the login stage it was written for.** Still open: the consent, MFA and recovery stages (behind a sign-in) and a screenshot check that guards the layout ([backlog entry](../backlog.d/authentik-and-identity-provider-operations.md#p2---audit-every-authentik-miconnect-screen-clear-readable-and-consistent-at-every-screen-size-2026-12-13)).
 
 **Applying a CSS change is a release**, since 2026-09-30: edit `70-brand.yaml`; the pre-release
 dry-run prints the change, and the stable release applies it. Then check a flow page on a phone
@@ -1880,7 +1880,7 @@ collection of name and first name, as one required tick, for new AND existing ac
 > by asking each consent stage binding alone (`target_in`), because a binding's own `target` field is not
 > the id the filter takes (it never matched on a real authentik, CI 2026-11-20).
 > Without it, binding migallery, sky and cercle to the flow refused every handoff mint
-> ([sign-in handoff](../backlog.d/sign-in-handoff-to-the-ecosystem-sites-and-migallery-notifications.md)).
+> ([sign-in handoff](../backlog.d/ecosystem-sign-in-handoff-sky-cercle-migallery.md#p2---one-tap-from-canari-signs-the-user-into-its-miconnect-sites-and-migallerys-notifications-go-through-canari-owner-2026-11-07-decided-canaris-half-of-the-handoff-built-2026-11-08-migallerys-flag-on-2026-11-14-le-cercles-and-skys-2026-12-03)).
 > **The set is asserted twice:** `.github/scripts/tests/held-blueprints.test.sh` reads the providers
 > naming the flow out of the blueprint (no Docker); `test-blueprints.sh` runs `test-consent-flow.py`
 > on a built instance (fresh AND upgraded from main), which asserts the exact set (`BOUND`) and that

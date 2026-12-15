@@ -60,11 +60,11 @@ describe('AndroidManifest makes Canari a share target', () => {
 
 /**
  * The copies are made in ONE directory and read through ONE allowlist, written in two languages.
- * On Android `take_picked_file`'s other roots are the EXTERNAL cache and the process temp
+ * On Android the picked-file commands' other roots are the EXTERNAL cache and the process temp
  * directory, not the app cache the copies land in: if the two names drift apart, every shared file
  * is refused by the page with no build failing - which is how this was first written (2026-10-21).
  */
-describe('the shared inbox is the directory take_picked_file allows', () => {
+describe('the shared inbox is the directory the picked-file commands allow', () => {
   const kotlin = readFileSync(
     resolve(
       here,

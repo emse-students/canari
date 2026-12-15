@@ -98,7 +98,7 @@ read after that erasure committed is never written. **Not covered:** a duplicate
 already IN FLIGHT with `?successor=` when the successor's erasure commits moves the rows onto the
 erased id, possibly after that erasure's social pass ran; and a restore replay
 ([below](#a-restore-replays-the-erasures)) re-erases WITHOUT the successor, since the journal export
-carries none - both are in [the open races entry](backlog.d/erasure-owed-cercle-top-ups-open-races.md)
+carries none - both are in [the open races entry](backlog.d/backups-retention-and-gdpr.md#p2---erasure-of-owed-le-cercle-top-ups-four-windows-still-open)
 ([profiles-and-access](profiles-and-access.md#the-alumni-merge-extended-d52-d58-planned-for-183)).
 
 **What would make it wrong is reported.** Every failed attempt is a `warn` naming the service, the

@@ -1783,7 +1783,7 @@ export async function loadExistingConversations(ctx: LoadConversationsContext) {
   ctx.mlsService.notifyConversationRowsSeeded();
   // HOW LONG THE HISTORY TAKES, said where it ends (the census): nothing said it, and the owner's web
   // log `1.8.3` had it only as the gap between two lines - 17 to 112 s after a load
-  // (docs/wiki/backlog.d/the-leading-tab-s-history-replay-takes-17-112-s-after-a-load.md).
+  // (docs/wiki/backlog.d/boot-render-and-load-performance.md).
   const historyWatch = startVisibleStopwatch();
 
   // Phase 2 - decrypt stored messages + replay remote history.

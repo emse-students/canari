@@ -1342,7 +1342,7 @@ What is left:
 
 The user's answers to the open moderation questions. **The ladder, the 90 days, the reported line
 and the reactions are BUILT (2026-10-21, server)**, and so is [the 24 h alarm](#the-24-h-alarm-on-the-live-report-queue-wp-l8b-item-e); the viewer cap is not - its staged lifting is
-[its own entry](../backlog.d/live-viewer-cap-lifted-in-measured-steps.md).
+[its own entry](../backlog.d/lives-replay-chat-cap-and-polling.md#the-live-viewer-cap-24-seats-for-the-whole-host-lifted-in-measured-steps---the-owners-no-visible-ceiling-2026-10-21).
 
 | Question | Decision | What it changes in what exists |
 | --- | --- | --- |
@@ -1550,7 +1550,7 @@ renders a line's text as is, so its viewers read `@[<64 hex>]` where a newer one
 text is sealed, so the server cannot rewrite it; the only lever is `LIVE_MIN_CLIENT_VERSION`
 (`x-canari-client-version`), which would shut those builds out of every live - not taken, an owner's
 call, and the cost lasts as long as such builds still open lives. If live
-replays are ever kept ([backlog](../backlog.d/live-replays-kept-three-days-as-canareels.md)), the
+replays are ever kept ([backlog](../backlog.d/lives-replay-chat-cap-and-polling.md#live-replays---a-finished-live-is-kept-three-days-and-shown-as-a-canareel-owner-2026-11-07-designed-and-decided-2026-11-09-built-on-since-2026-11-19-the-readings-owed)), the
 notification would need to open them. **Privacy.** The declared ids sit next to the sealed line and go
 with it (C2); the register of processing needs no new row. Client:
 [live](../frontend/modules/live.md#mentions-in-the-chat-owner-2026-11-09).

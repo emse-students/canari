@@ -21,6 +21,7 @@
   import { isCoarsePointerDevice } from '$lib/utils/pointerDevice';
   import { currentAttachRuntime, opensNatively } from '$lib/utils/chat/attachSources';
   import { pickNatively } from '$lib/utils/chat/nativeAttachPicker';
+  import NativePickProgress from '$lib/components/shared/NativePickProgress.svelte';
   import { COMMENT_MAX_LENGTH } from '$lib/posts/api';
   import type { PreparedPicture } from '$lib/posts/commentPicture';
   import { ANONYMOUS_POST_IDENTITY } from '$lib/posts/postComposerDraft';
@@ -385,6 +386,7 @@
 </script>
 
 <div class="flex flex-col gap-2">
+  <NativePickProgress />
   {#if replyTo}
     <div
       class="animate-in fade-in slide-in-from-bottom-1 text-2xs border-accent/20 bg-accent/10 text-accent-text ml-10 flex items-center justify-between rounded-xl border px-3 py-1.5 font-bold"

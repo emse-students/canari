@@ -670,7 +670,7 @@ Before, the service was recreated in place and every call being set up in those 
     moves the list (`infrastructure/lib/rolling.sh`), reads the old replica quiet, and only then
     stops it, and the caller re-joins on its 1 s first rung after that - a few seconds per release.
     A GROUP call answered on the new replica inside it reads `others: 0` and ends as answered into
-    an empty room ([the entry](../backlog.d/p3-a-group-call-answered-while-its-caller-is-handed-off-ends-as-empty.md)).
+    an empty room ([the entry](../backlog.d/group-calls-roster-resume-and-ios-ring.md#p3---a-group-call-answered-while-its-handed-off-caller-is-away-ends-as-an-empty-room-found-2026-12-06)).
     A 1:1 callee just waits for its `PeerReady`, and pairs when the caller arrives.
   - Pinned by `p2p::tests` (`a_room_that_never_paired_is_handed_off_whole`, `..._paired_once_is_not_handed_off`,
     `an_away_seat_of_an_unpaired_room_is_named_apart`, `a_seat_that_cannot_be_told_stays_and_its_room_drains_in_place`)

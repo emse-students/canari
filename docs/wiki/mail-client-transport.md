@@ -659,7 +659,7 @@ and an HS256 token signed with that secret.
 
 - **The claim reaches MiConnect at a stable**: until then no account is eligible (above). The readings
   owed after it - a CAS student and a staff account, an older client, an Alumni-created account, and
-  the MiConnect link the sign-in offers after a relay refusal - are [an entry](backlog.d/the-mail-eligibility-readings-once-lot-1-ships.md).
+  the MiConnect link the sign-in offers after a relay refusal - are [an entry](backlog.d/mail-client-for-the-school-mailbox.md#the-mail-eligibility-readings-owed-once-lot-1-and-its-claim-ship-real-miconnect-sign-ins-and-the-activer-le-mail-button-lead-2026-11-28).
 - **Before the relay goes on in production**: the mail readings and the mail P2 fixes. The RENATER
   limits request and the D2 re-measure are dropped ([decisions](decisions/owner-decisions-of-2026-12-05.md));
   the register line went in with the dev flip.
@@ -1091,7 +1091,7 @@ Settings pages, fixed in one pull request:
   Notifications, Security with the change-PIN, Backup, Blocked, About, Storage, the minesweeper
   rows) and the two dashboard summaries beside the Settings tile. The remaining older "vous"
   strings (the profile page's own rows, the chat, the legal pages) are planned in
-  [backlog](backlog.d/p3-the-app-says-tu-everywhere.md) for 1.8.5.
+  [backlog](backlog.d/ui-layout-shell-empty-state-back-pattern-and-copy.md#p3---the-app-says-tu-everywhere) for 1.8.5.
 - **"Notifications de nouveaux mails" is a row of the Notifications list**, drawn by the same
   `Toggle` (`layout="row"`) as every other: no icon tile, no divider, the switch on the right at the
   same geometry (the other rows had a hand-rolled 3rem switch beside `Toggle`'s 2.75rem one; they all
@@ -2570,7 +2570,7 @@ filtering entitlement is what lets an extension deliver nothing). Unlike a silen
 reaches the extension after a force-quit and is not throttled as background work. It needs: the
 cursor and the sealed copy in the App Group container, the Zimbra delta in the extension (Swift or the
 Rust FFI the extension already links), and the subscription column reused as it is. Planned in
-[the backlog entry](backlog.d/ios-new-mail-notifications-through-the-notification-filter.md).
+[the backlog entry](backlog.d/ios-native-push-extension-and-share.md#ios-new-mail-notices-through-the-notification-filter-path-b-once-apple-grants-the-entitlement).
 
 ## Markdown and typeface in the composer (2026-12-10)
 

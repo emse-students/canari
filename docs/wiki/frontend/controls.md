@@ -178,15 +178,15 @@ before 1.10.0** (it shipped without it; now 1.10.2), one pull request per zone, 
 becomes absolute ([decision](../decisions/owner-decisions-of-2026-12-08-ui-homogeneity.md)). The zones,
 with their files and counts:
 
-1. [posts and channels](../backlog.d/p2-controls-drain-1-of-8-posts-and-channels.md)
-2. [associations, institutions, shop](../backlog.d/p2-controls-drain-2-of-8-associations-and-institutions.md)
-3. [chat and sidebar](../backlog.d/p2-controls-drain-3-of-8-chat-and-sidebar.md)
-4. [messages, live, notifications](../backlog.d/p2-controls-drain-4-of-8-messages-live-notifications.md)
-5. [forms and pricing](../backlog.d/p2-controls-drain-5-of-8-forms-and-pricing.md)
-6. [bookings and reels](../backlog.d/p2-controls-drain-6-of-8-bookings-and-reels.md)
-7. [administration, settings, moderation](../backlog.d/p2-controls-drain-7-of-8-admin-settings-moderation.md)
-8. [shared, profile, calendar, auth and the long tail](../backlog.d/p2-controls-drain-8-of-8-shared-profile-calendar-auth-and-tail.md)
-9. [the ratchet reaches zero](../backlog.d/p2-ui-the-raw-controls-ratchet-reaches-zero.md)
+1. [posts and channels](../backlog.d/ui-raw-controls-drain-to-zero.md#p2---controls-drain-18-posts-and-channels-98-raw-controls-34-files)
+2. [associations, institutions, shop](../backlog.d/ui-raw-controls-drain-to-zero.md#p2---controls-drain-28-associations-institutions-shop-92-raw-controls-33-files)
+3. [chat and sidebar](../backlog.d/ui-raw-controls-drain-to-zero.md#p2---controls-drain-38-chat-and-sidebar-98-raw-controls-24-files)
+4. [messages, live, notifications](../backlog.d/ui-raw-controls-drain-to-zero.md#p2---controls-drain-48-messages-live-notifications-83-raw-controls-26-files)
+5. [forms and pricing](../backlog.d/ui-raw-controls-drain-to-zero.md#p2---controls-drain-58-forms-and-pricing-100-raw-controls-19-files)
+6. [bookings and reels](../backlog.d/ui-raw-controls-drain-to-zero.md#p2---controls-drain-68-bookings-and-reels-95-raw-controls-35-files)
+7. [administration, settings, moderation](../backlog.d/ui-raw-controls-drain-to-zero.md#p2---controls-drain-78-administration-settings-moderation-98-raw-controls-30-files)
+8. [shared, profile, calendar, auth and the long tail](../backlog.d/ui-raw-controls-drain-to-zero.md#p2---controls-drain-88-shared-profile-calendar-auth-and-the-long-tail-123-raw-controls-50-files)
+9. [the ratchet reaches zero](../backlog.d/ui-raw-controls-drain-to-zero.md#p2---the-raw-controls-ratchet-reaches-zero-and-its-file-is-deleted-the-guard-becoming-absolute)
 
 Pills (999px) are for chips, filters and badges only, never for a button. The same mechanism (a
 mandatory component, a test, its own ratchet, its own drain entries) now covers the back arrow

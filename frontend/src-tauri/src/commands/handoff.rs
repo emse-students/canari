@@ -226,8 +226,8 @@ pub(crate) struct PendingShare {
 
 /// Drains `pending_share.json`, written by Android's `IncomingShare` when another app shares into
 /// Canari: `{"id","epoch","text","files":[{"path","name","mime","size"}],"refused"}`. Each `path` is
-/// a copy under the app cache, read and deleted by `take_picked_file`, or deleted unread by
-/// `discard_picked_file`. Null when nothing is waiting. The current share epoch rides along, read
+/// a copy under the app cache, read by ranges and released by `release_picked_file`, or deleted unread by
+/// `release_picked_file`. Null when nothing is waiting. The current share epoch rides along, read
 /// AFTER the claim, so a sign-out that came before the drain makes an older manifest stale.
 ///
 /// On iOS the Share Extension writes its manifest into the App Group, which this process alone

@@ -696,7 +696,7 @@ Objective-C was not compiled at all** (written on Windows; the iOS CI job is its
 - **K8b**: the caller's cancel ended the CallKit ring within a second (`ended (reason=2)`), better
   than the named limitation.
 - **The foreground ring** flashed a CallKit banner over the in-app ring
-  ([P3](../../backlog.d/p3-ios-a-foreground-ring-flashes-the-callkit-banner-over-the-in-app-ring.md)).
+  ([P3](../../backlog.d/group-calls-roster-resume-and-ios-ring.md#p3---ios-a-foreground-ring-flashes-the-callkit-banner-over-the-in-app-ring-because-the-server-still-sends-the-voip-push)).
 
 **Operator actions (the owner's):**
 - **Play Console**: Android 14+ grants `USE_FULL_SCREEN_INTENT` by default only to calling and alarm
@@ -1156,10 +1156,10 @@ ring is true, and the handover ends the CallKit call the moment the app is in fr
   "stay signed in" on a hardware-held key, load a manager in the background; that page holds the
   guard, correctly, and the hangup's write is refused (`ok=false (... foreground active ...)`). The
   fix is to send the decline through the loaded manager
-  ([backlog](../../backlog.d/p2-a-callkit-decline-is-still-refused-for-a-user-whose-launch-signs-in.md)).
+  ([backlog](../../backlog.d/group-calls-roster-resume-and-ios-ring.md#p2---a-callkit-decline-is-still-refused-for-a-user-whose-launch-signs-in-by-itself-review-of-2782-2026-10-31)).
   And with the guard released at the PIN gate, an old-PIN recovery's blind install can erase a
   background write made during its PIN check
-  ([backlog](../../backlog.d/p2-an-old-pin-recovery-installs-bytes-it-read-before-the-pin-check-wit.md)).
+  ([backlog](../../backlog.d/mls-state-ownership-native-checkpoint-and-resume.md#p2---an-old-pin-recovery-installs-bytes-it-read-before-the-pin-check-with-no-compare-under-the-lock-review-of-2782-2026-10-31)).
 
 **Owed on the iPhone** (TestFlight with this change, against dev, **the app unlocked by its PIN -
 neither biometrics nor "stay signed in"**, which sign in in the background and are the limitation
@@ -2754,7 +2754,7 @@ Pinned by `callCloudflareLeg.test.ts` (the transform in the creating task, seat 
 its attribution, two participants with the same names, no double pull, a replaced device, the
 unattributed track, the position check - FAILS without it - a refused push or seat, a failed
 connection, leave) and `callCloudflareApi.test.ts`. **What still stands between this and a five-way
-call on dev** is the list in [the backlog entry](../../backlog.d/p2-group-calls-the-work-left-after-the-mesh-client-and-the-sfu-module.md):
+call on dev** is the list in [the backlog entry](../../backlog.d/group-calls-roster-resume-and-ios-ring.md#p2---group-calls-what-is-left-after-the-mesh-client-half-and-the-sfu-leg-module):
 the `CallService` wiring and the announcement, `groupCallVersion` 2, the scheduled probe through the
 proxy, the bench reading.
 
@@ -2792,7 +2792,7 @@ Pinned by `callRelayRoom.test.ts`, `callRoomOccupancy.test.ts` (`restated`), `ca
 `callCloudflareLeg.test.ts` (the roster's seat count) and `CallService.p2p.test.ts` (the SFU and the
 mode refusals, the last FAILING without the `sfu` refusal). **Not in this step**: the announcement,
 the SFU flavour, a camera turned on mid-call and the video-quality ladder on a relay call, and
-every reading ([backlog entry](../../backlog.d/p2-group-calls-the-work-left-after-the-mesh-client-and-the-sfu-module.md)).
+every reading ([backlog entry](../../backlog.d/group-calls-roster-resume-and-ios-ring.md#p2---group-calls-what-is-left-after-the-mesh-client-half-and-the-sfu-leg-module)).
 
 ### The Cloudflare relay (WP-GC3, server half, 2026-11-16)
 
@@ -3077,7 +3077,7 @@ conversation is unchanged. Nothing here is proven on hardware yet: the readings 
   claimed and the ring runs to its timer. **Two last participants hanging up at the same moment
   both still read the other as seated** (count 1) and neither says `roomEmpty`; the rung members
   ring out their window. No client fact can resolve that, only the relay's - named in
-  [the backlog](../../backlog.d/group-call-last-departure-stated-by-the-relay.md).
+  [the backlog](../../backlog.d/group-calls-roster-resume-and-ios-ring.md#p2---a-group-calls-last-departure-is-stated-by-the-relay-to-the-apps-and-the-native-rings).
 - **`others` on every p2p `Joined`, a 1:1 call's included** (a client older than the field ignores
   it; the raw 1:1 wire test lists it). A resume's `Joined` restates it and overwrites
   `statedAtJoin`, which the answer's empty-room check reads once, after the first join. When the last PRESENT participant leaves while an AWAY seat
@@ -3997,7 +3997,7 @@ notification (`useNotifications.notifyIncomingCall`) is now DEFERRED while the p
 posted if the app leaves the screen while the call still rings, dropped when the ring ends; logged
 `[NOTIF] incoming call in <group> rings in-app - no OS notification while the app is on screen`.
 If a banner still shows in the foreground on the next reading, it is not this path - see
-[backlog](../../backlog.d/p3-ios-a-foreground-ring-flashes-the-callkit-banner-over-the-in-app-ring.md).
+[backlog](../../backlog.d/group-calls-roster-resume-and-ios-ring.md#p3---ios-a-foreground-ring-flashes-the-callkit-banner-over-the-in-app-ring-because-the-server-still-sends-the-voip-push).
 
 ### One call screen on every platform (2026-10-23)
 
@@ -4862,7 +4862,7 @@ Ordering: `call_ring_end` must be processed **before** the foreground guard - a 
 
 ## The SFU runs six webrtc majors it has never placed a call on (2026-08-27)
 
-Re-rated P1 -> P3 on 2026-10-01 and kept there when calls were revived (`1.5.0`): production's 1:1 calls are peer to peer through Cloudflare TURN, and the School drops the UDP the SFU needs, so no production call reaches this code; it becomes P1 the day the School opens UDP to it. The open line is in [backlog](../../backlog.d/p3-the-sfu-runs-six-webrtc-majors-it-has-never-placed-a-call-on-2026-0.md).
+Re-rated P1 -> P3 on 2026-10-01 and kept there when calls were revived (`1.5.0`): production's 1:1 calls are peer to peer through Cloudflare TURN, and the School drops the UDP the SFU needs, so no production call reaches this code; it becomes P1 the day the School opens UDP to it. The open line is in [backlog](../../backlog.d/group-calls-roster-resume-and-ios-ring.md#p3---the-sfu-runs-six-webrtc-majors-it-has-never-placed-a-call-on-2026-08-27-re-read-2026-11-11-video-through-the-sfu-is-what-is-left).
 
 `apps/call-service` was brought back to compiling on 2026-08-27 after two Dependabot majors (`webrtc` 0.11 -> 0.17, `axum` 0.7 -> 0.8) had merged through a CI hole (closed: the crate is in the Rust matrix now). Verified: it builds, clippy is clean under `--all-features`, its ten unit tests pass. Not one of those ten runs the ICE stack. **Since 2026-10-09 `apps/call-service/tests/relay_path.rs` does, in CI**: two relay-only peers through an in-process TURN server carry a data-channel message and an SRTP packet ([cicd](../../cicd.md)). It places no call through the SFU and no browser peer - a green gate is not a working system.
 
@@ -5066,7 +5066,7 @@ leaves the device and only `keyFingerprint` reaches a log. 1:1 calls are out of 
 Found while reading the dev reproduction of a re-added member not ringing (1.10.1-alpha.2, three
 browser seats, 30 runs). **The reproduced 8 of 16 were dialled by the PEER, not by the client doing
 the add**, so they are the member-admitted-during-a-call case
-([backlog](../../backlog.d/p2-an-active-group-call-can-be-joined.md)), which
+([backlog](../../backlog.d/group-calls-roster-resume-and-ios-ring.md#p2---an-active-group-call-can-be-joined)), which
 this change does NOT fix. What it closes is a separate, real ordering gap on the ADDING client:
 
 `epochSendBarrier` orders a send against a commit only from the moment the commit holds the MLS

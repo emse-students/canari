@@ -55,7 +55,7 @@ function tokenBucket(token: string): number | null {
  * TOMORROW, so a token older than yesterday (a session that has not refreshed for a day: an app left
  * in the background, a laptop asleep) would only earn a 403 and a face drawn as initials. It is not
  * sent: the request goes unsigned, which phase 1 still answers, until the next refresh adopts a token
- * of today (docs/wiki/backlog.d/p2-avatar-urls-refuse-unsigned-requests.md says what phase 2 owes
+ * of today (docs/wiki/backlog.d/avatars-and-media-credentials.md says what phase 2 owes
  * this case).
  */
 function usableToken(nowMs: number): string | null {

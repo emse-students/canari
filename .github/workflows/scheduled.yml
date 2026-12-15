@@ -1079,7 +1079,7 @@ jobs:
         run: bash .github/scripts/cargo-blocked-update-report.sh
 
   # ═══════════════════════════════════════════════════════════════════════════════════════════════
-  # THE IMAGES PRODUCTION RUNS, SCANNED WEEKLY (docs/wiki/backlog.d/container-auto-update.md)
+  # THE IMAGES PRODUCTION RUNS, SCANNED WEEKLY (docs/wiki/backlog.d/infrastructure-images-pins-and-dated-drift.md)
   #
   # The nightly image scan (`analysis`, `ci.yml`) reads `main`'s files. A digest bump merged on `main`
   # and not yet released makes `main` clean while the estate still runs the vulnerable image, and

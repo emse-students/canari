@@ -26,7 +26,7 @@ jest.mock('firebase-admin/messaging', () => ({
 /**
  * THE CONTENT-FREE WAKE-UP PUSH, asserted on what reaches FCM through the real service: two locks
  * ANDed (the estate's `push_mode` and the token's `wakeVersion`), and a wake frame that names
- * nobody (docs/wiki/backlog.d/push-payloads-carry-nothing-for-google-and-apple.md).
+ * nobody (docs/wiki/backlog.d/push-payloads-content-free-push.md).
  */
 describe('MessagingService - the wake-up push', () => {
   let service: MessagingService;

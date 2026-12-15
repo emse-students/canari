@@ -21,7 +21,7 @@ again ([O-3](#7-the-decisions-owed-by-the-owner)).
 > workstation's path, not the host's: the host serves ~600 Mb/s and more to a close client
 > ([realtime-media-feasibility 4](../../infrastructure/realtime-media-feasibility.md#4-network-capacity)),
 > so arithmetic A below rests on the wrong number until `LIVE_HOST_EGRESS_BPS` is
-> [re-derived](../../backlog.d/live-host-egress-constant-rests-on-the-workstation-path.md).
+> [re-derived](../../backlog.d/lives-replay-chat-cap-and-polling.md#live_host_egress_bps-90-mbs-rests-on-the-workstations-path-not-on-the-host-re-derive-it-and-the-24-seat-cap).
 
 **Convention: a claim not read in this repository's code, measured, or read at a cited URL on
 2026-10-21 is marked _(unverified)_.**
@@ -239,7 +239,7 @@ audience stays bounded by the host's egress** - and that bound is now known to b
 ~90 Mb/s the code assumes (2026-11-17: ~600 Mb/s and more to a close client,
 [realtime-media-feasibility 4](../../infrastructure/realtime-media-feasibility.md#4-network-capacity)),
 so `LIVE_HOST_EGRESS_BPS` and the 24 seats are re-derived first
-([entry](../../backlog.d/live-host-egress-constant-rests-on-the-workstation-path.md)).
+([entry](../../backlog.d/lives-replay-chat-cap-and-polling.md#live_host_egress_bps-90-mbs-rests-on-the-workstations-path-not-on-the-host-re-derive-it-and-the-24-seat-cap)).
 
 | Stage | What changes | Measured on | Measured how | Moves on when |
 | --- | --- | --- | --- | --- |

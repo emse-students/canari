@@ -1,0 +1,1 @@
+### Fixed - a long video is sent in a lower resolution instead of a starved 720p, and the composer says so before sending ([why](docs/wiki/decisions/2026-12-13/a-large-video-is-compressed-before-it-is-queued.md))

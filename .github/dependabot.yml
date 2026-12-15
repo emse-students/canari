@@ -178,7 +178,7 @@ updates:
         update-types: ["patch"]
 
   # The sign-in handoff's verifier, VENDORED byte-identically into each ecosystem site
-  # (docs/wiki/backlog.d/sign-in-handoff-to-the-ecosystem-sites-and-migallery-notifications.md).
+  # (docs/wiki/backlog.d/ecosystem-sign-in-handoff-sky-cercle-migallery.md).
   # Its one dependency, `jose`, is pinned exactly; a bump here moves only Canari's copy of the test
   # bench - each site updates its own `jose` in its own repository. Same lockfile rule as above:
   # `libs/handoff/bun.lock` stays at `lockfileVersion: 1`.

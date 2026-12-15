@@ -165,7 +165,7 @@ the heading "quand la fonction est ouverte", as calls did. Every claim was read 
 
 ## 6. The viewer cap - from 24 to none, in measured steps
 
-> **Planned as [its own entry](../../backlog.d/live-viewer-cap-lifted-in-measured-steps.md)** (2026-11-17), split from the WP-L8 moderation entry, which is closed in code.
+> **Planned as [its own entry](../../backlog.d/lives-replay-chat-cap-and-polling.md#the-live-viewer-cap-24-seats-for-the-whole-host-lifted-in-measured-steps---the-owners-no-visible-ceiling-2026-10-21)** (2026-11-17), split from the WP-L8 moderation entry, which is closed in code.
 
 > **The owner, 2026-10-21: no VISIBLE ceiling.** The bounds with their arithmetic, the five options, the staged path and the decisions O-1..O-7 (O-3 revisits D-4 below) are on [live-scaling](live-scaling.md); S5 there moves from a Cache Rule to an R2 bucket, Cloudflare's terms being read.
 

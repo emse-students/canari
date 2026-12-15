@@ -4,7 +4,7 @@
 > 2026-11-02): nothing a signed-out visitor reads may go further than portail-etu.emse.fr shows. A
 > profile's memberships and past roles need a session since that day.
 
-**Status (2026-11-23): WP0, WPA, WP1, WP2, WP3, WP4 and WP6 (a to e) are in production; WP5 is next, then WP7 to WP9 ([backlog](backlog.d/the-miconnect-profile-reform-wp5-is-next.md)); WP8 is UNBLOCKED, the Alumni SSO having been measured on 2026-11-23.** Every answer below was given by the user on
+**Status (2026-11-23): WP0, WPA, WP1, WP2, WP3, WP4 and WP6 (a to e) are in production; WP5 is next, then WP7 to WP9 ([backlog](backlog.d/miconnect-reform-sync-and-console.md#the-miconnect-profile-reform---wp5-is-next-decided-2026-09-29-re-read-2026-11-11)); WP8 is UNBLOCKED, the Alumni SSO having been measured on 2026-11-23.** Every answer below was given by the user on
 2026-09-29, one question at a time. The technical plan that turns them into work packages is section 4,
 VALIDATED the same day. Sections 1 and 3 describe production as measured BEFORE WP0/WP1: read them as the
 starting point, not as today's state. Anyone can log in to MiConnect with a School CAS account (and soon a Mines Saint-Etienne
@@ -634,7 +634,7 @@ two cannot disagree for long.
   consecutive TRANSPORT or auth failures (network, 401/403/429, 5xx) stop the run (token revoked, MiConnect down); a deterministic answer about one account (not found, an unexpected shape) is counted and skipped, so bad accounts never starve the ones after them.
 - **Idempotent from durable state**: a row that already says what MiConnect says writes nothing; the
   timer only decides how late a change is noticed. The same sync for Sky, MiGallery, Portail-etu and Le
-  Cercle is [its own entry](backlog.d/the-miconnect-sync-in-every-service.md).
+  Cercle is [its own entry](backlog.d/miconnect-reform-sync-and-console.md#the-miconnect-sync-in-every-service).
 
 **4b - the correction request (D10), as built 2026-10-05.**
 
@@ -969,7 +969,7 @@ colle - proven in production on 2026-11-23 with a real alumni account.
 
 **WP8 re-decided - what the Alumni SSO is for (owner, 2026-11-23).** It replaces D28's "a date the
 user sets" with a rule per promo, and adds the cotisant gate. Planned in `1.8.0`
-([backlog](backlog.d/the-alumni-sso-window-link-and-cotisant-gate.md)).
+([backlog](backlog.d/alumni-merge-sso-window-and-notices.md#p2---the-alumni-sso-the-free-window-the-link-due-mid-second-year-the-cotisant-gate-the-merge)).
 
 - **D42 - The free window.** A person whose cursus has entry year P signs in without any alumni
   condition until 31 August of P+5 (promo 2024: until 2029-08-31). The promo is trustworthy enough
@@ -1190,11 +1190,11 @@ attribute keys, once nothing reads them - each removal measured, per
 Decided 2026-11-26 ([decisions](decisions/owner-decisions-of-2026-11-26-alumni.md)); designed the
 same day. **The Canari and MiConnect halves (D54, D55, D57) and the pickers (D56) are BUILT** - see
 "As built" at the end of this section; what they still owe is in
-[Canari](backlog.d/alumni-merge-canari-side-push-subjects-manual-and-sibling-jobs.md). The other
+[Canari](backlog.d/alumni-merge-sso-window-and-notices.md#p2---the-alumni-merge-canari-and-miconnect-sides-deployed-the-pre-183-merge-repaired-and-read). The other
 entries, each `target: 1.8.3`:
-[Sky](backlog.d/alumni-merge-sky-transfers-then-erases-the-duplicate.md),
-[MiGallery](backlog.d/alumni-merge-migallery-transfers-then-erases-the-duplicate.md),
-[Le Cercle](backlog.d/alumni-merge-le-cercle-transfers-then-erases-the-duplicate.md).
+[Sky](backlog.d/alumni-merge-sso-window-and-notices.md#p2---sky-an-alumni-duplicates-account-is-transferred-to-the-real-account-then-erased),
+[MiGallery](backlog.d/alumni-merge-sso-window-and-notices.md#p2---migallery-an-alumni-duplicates-account-is-transferred-to-the-real-account-then-erased),
+[Le Cercle](backlog.d/alumni-merge-sso-window-and-notices.md#p2---le-cercle-an-alumni-duplicates-account-is-transferred-to-the-real-account-then-erased).
 
 **What was measured first (2026-11-26, read-only).** Of the two merges marked that day, one
 completed at the person's Alumni sign-in within minutes, the other waits. The completed duplicate had
@@ -1259,7 +1259,7 @@ duplicate's account by that subject alone, since nothing else tells two rows of 
   Cercle's D53 transfer and its order against that credit, which this side does not prove. If Le
   Cercle PARKED it under the duplicate's id, Canari's next re-send names the target, but Le Cercle
   answers a known payment intent first, so whether the park moves to the target is again Le
-  Cercle's to show. Recorded in [the open races entry](backlog.d/erasure-owed-cercle-top-ups-open-races.md);
+  Cercle's to show. Recorded in [the open races entry](backlog.d/backups-retention-and-gdpr.md#p2---erasure-of-owed-le-cercle-top-ups-four-windows-still-open);
   this pull request does not close it. Also not covered there: a duplicate's erasure call in flight
   when the target's own erasure commits, and a restore replay, which re-erases without the successor.
 - **D53 - How each site transfers** (the allowlist is these tables and nothing else; every other
@@ -1433,7 +1433,7 @@ duplicate's account by that subject alone, since nothing else tells two rows of 
   ROSTER rather than the search, its rows carry no promo or formation, so homonyms read identical (and
   the warning repeats at every keystroke), and a merging duplicate already a member is shown - the
   claim above holds for the search-fed pickers only until
-  [the entry](backlog.d/p3-the-mention-list-from-a-conversation-roster-tells-no-homonyms-apart.md) ships.
+  [the entry](backlog.d/browser-storage-and-frontend-hygiene.md#p3---the-mention-list-fed-from-a-conversations-roster-tells-no-homonyms-apart-and-shows-a-merging-duplicate) ships.
 - **D57 - The merge's Event survives the duplicate** (a defect of `1.8.0`, P2, found 2026-11-26). No
   `custom_alumni_merge` Event exists in production although a merge completed. Cause, read in
   authentik 2026.8.6: the policy journals through `Event.from_http`, which during a flow sets the

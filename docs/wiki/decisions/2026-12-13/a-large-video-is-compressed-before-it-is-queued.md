@@ -31,3 +31,10 @@ A 1 GB or 4 GB file is accepted as long as it is short enough. At pick time, in 
 ## Known limit
 
 Preparing at publish time keeps the composer open during a long transcode; a phone sent to the background may interrupt it (the post then stays in the editor). A reading on the Mi 9T is owed (backlog entry).
+
+## A long video loses resolution, not bitrate (owner, 2026-12-14, "reduce and warn")
+
+A 9 min 42 s clip posted from the web was encoded at 720p with 0.49 Mb/s (the 50 MB budget pushed it to the 400 kb/s floor): blocky in dark and fast scenes. `planVideoEncoding` now walks a ladder (`VIDEO_RESOLUTION_LADDER`: 720, 540, 480, 360) and takes the sharpest rung that keeps 0.054 bits per pixel per frame (`VIDEO_MIN_BITS_PER_PIXEL`, C3's own 720p at 1.5 Mb/s). The same clip gets 360p at 50 MB and 720p at 200 MB. The ceiling is a bound, never a goal: the bitrate is still only ever lowered from C3's 2.5 Mb/s. The frame rate stays 30. At pick, the composer warns (`reducedResolutionFor`, toast `video_pick_lower_quality`) when the expected rung is below the profile's; a trim is the way out and is a backlog entry. Charter: 6 (say it before, not after), 2.
+
+
+The warning is ONE toast per pick, naming the lowest reduced resolution (`warnLowerQuality(outcomes: { shortSide: number; reduced: boolean }[]): void` in `videoDurationLimit.ts`, taking the planned outcome of each video). It is conservative: it budgets ENCODED audio (128 kb/s) because the source's audio is unknown at pick, so it may warn where a copied low-bitrate track would have kept the higher rung, but it never stays silent when the plan reduces. `reduced` is relative to the profile's own size, so chat's flag is relative to 540. The native over-ceiling path (pick-time encode in `nativeAttachPicker.ts`) is wired to `warnLowerQuality` by PR #4867.

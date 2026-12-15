@@ -687,7 +687,7 @@ The notice `lydia_refund_issued` is switched on: its floor (`1.5.3`) is below `m
 
 ### Fixed - the media cache obeys the limit the member chose, and Settings shows used / limit
 
-Every cached copy is evicted oldest-first until the cache fits, including copies the server may no longer hold, and a device already over its limit comes under it at start-up. See [media-service](docs/wiki/services/media-service.md#the-local-copy-follows-the-cap-owner-2026-12-10). A media reopened after the server purged it will be sent back from the device in 1.10.2 ([backlog](docs/wiki/backlog.d/p2-a-media-reopened-after-its-retention-expiry-is-re-uploaded-from-the-device.md)).
+Every cached copy is evicted oldest-first until the cache fits, including copies the server may no longer hold, and a device already over its limit comes under it at start-up. See [media-service](docs/wiki/services/media-service.md#the-local-copy-follows-the-cap-owner-2026-12-10). A media reopened after the server purged it will be sent back from the device in 1.10.2 ([backlog](docs/wiki/backlog.d/media-retention-reclaim-and-legacy.md#p2---a-media-reopened-after-its-retention-expiry-is-re-uploaded-from-the-device)).
 
 ### Docs - the Mi 9T readings of 1.10.1 are taken
 
@@ -1269,7 +1269,7 @@ A `past-epoch-application` frame the server queued inside one of the device's ow
 
 ### Changed - every Dockerfile FROM and compose image is pinned by digest, and a test holds it
 
-The Dockerfile base images, garage and coturn are now `tag@sha256:digest` (same tags, nothing upgraded), and `image-digest-pins.test.mjs` fails on any unpinned line outside an explicit, reasoned exemption ([entry](docs/wiki/backlog.d/container-auto-update.md)).
+The Dockerfile base images, garage and coturn are now `tag@sha256:digest` (same tags, nothing upgraded), and `image-digest-pins.test.mjs` fails on any unpinned line outside an explicit, reasoned exemption ([entry](docs/wiki/backlog.d/infrastructure-images-pins-and-dated-drift.md#the-server-images-keep-themselves-up-to-date-pinned-digests-dependabot-a-server-only-release-and-a-weekly-scan)).
 
 ### Fixed - the push cache is taken when the native side writes it, not every five seconds
 
@@ -1498,7 +1498,7 @@ The reset now clears the revocations and deletes every device row it purges insi
 
 ### Added - a platform setting change is dated and attributed in a durable journal
 
-Each changed field of `platform_config` leaves a row (who, field, from, to, when) in the same transaction as the change, listed on /admin/platform as "Historique des réglages"; the WARN line it replaces as the only audit was lost at every deploy ([admin](docs/wiki/frontend/modules/admin.md#settings-history)). The push backlog entry is corrected too: production is on `full`, not `wake` ([backlog](docs/wiki/backlog.d/push-payloads-carry-nothing-for-google-and-apple.md)).
+Each changed field of `platform_config` leaves a row (who, field, from, to, when) in the same transaction as the change, listed on /admin/platform as "Historique des réglages"; the WARN line it replaces as the only audit was lost at every deploy ([admin](docs/wiki/frontend/modules/admin.md#settings-history)). The push backlog entry is corrected too: production is on `full`, not `wake` ([backlog](docs/wiki/backlog.d/push-payloads-content-free-push.md#p1---push-payloads-carry-nothing-for-google-and-apple-owner-recorded-2026-11-01-decided-and-built-2026-11-02-switch-off-raised-from-p2-on-2026-11-10-by-principle-1-of-the-charter)).
 
 ### Fixed - an edge drag on a post page no longer opens the camera and loses where the post was opened from
 
@@ -1588,7 +1588,7 @@ The formation is picked from the known list, the campus is a two-value toggle ab
 
 ### Added - the container images production runs are scanned every Monday, one issue per finding
 
-The nightly image scan reads `main`, so a fix merged but not yet released looked clean while production still ran the vulnerable image. A weekly job now scans the tree of the `prod-released` tag and opens, refreshes or closes one issue per image and advisory ([how](docs/wiki/cicd.md#the-images-production-runs-are-scanned-weekly-and-each-finding-is-one-issue-2026-12-07)). The server-only release that would ship the fix by itself is still owed ([entry](docs/wiki/backlog.d/container-auto-update.md)).
+The nightly image scan reads `main`, so a fix merged but not yet released looked clean while production still ran the vulnerable image. A weekly job now scans the tree of the `prod-released` tag and opens, refreshes or closes one issue per image and advisory ([how](docs/wiki/cicd.md#the-images-production-runs-are-scanned-weekly-and-each-finding-is-one-issue-2026-12-07)). The server-only release that would ship the fix by itself is still owed ([entry](docs/wiki/backlog.d/infrastructure-images-pins-and-dated-drift.md#the-server-images-keep-themselves-up-to-date-pinned-digests-dependabot-a-server-only-release-and-a-weekly-scan)).
 
 ### Changed - an upload over 8 MiB no longer depends on one replica's disk
 
@@ -1725,7 +1725,7 @@ The deploy's housekeeping ran `image prune -af`, `container prune -f` and `build
 
 ### Added - one tap from Canari signs the user into Sky and Le Cercle
 
-Their `handoff` flags are on, as MiGallery's has been since 2026-11-14: both sites' redemption, its marked sessions and the step-up are live in production ([design note](docs/wiki/backlog.d/sign-in-handoff-to-the-ecosystem-sites-and-migallery-notifications.md#0-where-it-stands-2026-11-08)).
+Their `handoff` flags are on, as MiGallery's has been since 2026-11-14: both sites' redemption, its marked sessions and the step-up are live in production ([design note](docs/wiki/backlog.d/ecosystem-sign-in-handoff-sky-cercle-migallery.md#0-where-it-stands-2026-11-08)).
 
 ### Fixed - a device's last-resort KeyPackage no longer elapses on the server while the device is away, and its pool is topped up while connected
 
@@ -1833,7 +1833,7 @@ call-service joins the overlap services: the new replica starts, the frontend's 
 
 ### Fixed - a page leaving says `disconnect` to the gateway once, not twice
 
-The page's departure and the screen's pause both sent the frame on one socket, and the gateway read the second as a client that stayed, ending the socket with a warning on every such reload; each socket now carries it once ([backlog](docs/wiki/backlog.d/p3-what-the-1-7-0-stable-day-log-read-left-unexplained-or-noisy.md)).
+The page's departure and the screen's pause both sent the frame on one socket, and the gateway read the second as a client that stayed, ending the socket with a warning on every such reload; each socket now carries it once ([backlog](docs/wiki/backlog.d/server-hardening-waf-refusals-and-validators.md#p3---what-the-production-log-read-of-the-170-stable-day-left-unexplained-one-line-remains-2026-11-18)).
 
 ### Changed - the feed's "Suivre" chips draw with the posts, one request fewer per page
 
@@ -2013,7 +2013,7 @@ A request exposed to the app's suspension (in flight across the edge, or started
 
 ### Changed - a new device's restore is no longer paced by one Add per hold of the MLS mutex
 
-The one-device Adds a member device answers a restore with now share holds: up to 16 groups per hold, one checkpoint for every stage, their first requests together, each answer read alone ([backlog entry](docs/wiki/backlog.d/p2-a-new-device-restore-is-paced-by-one-device-adding-it-group-by-group.md), [mls-protocol](docs/wiki/protocols/mls-protocol.md#adds-waiting-for-the-mutex-share-one-hold-2026-11-29)).
+The one-device Adds a member device answers a restore with now share holds: up to 16 groups per hold, one checkpoint for every stage, their first requests together, each answer read alone ([backlog entry](docs/wiki/backlog.d/history-reconciliation-graine-and-restored-history.md#p2---a-new-devices-restore-is-paced-by-one-member-device-adding-it-group-by-group), [mls-protocol](docs/wiki/protocols/mls-protocol.md#adds-waiting-for-the-mutex-share-one-hold-2026-11-29)).
 
 ### Fixed - a return queued before a sign-out no longer runs against the next session
 
@@ -2120,7 +2120,7 @@ A batched Add waits behind a commit of its group that asked for the MLS mutex fi
 
 ### Added - the content-free push switch can be judged across a deploy, and the privacy policy says what it does
 
-`push_delivery_daily` now counts each wake push and each wake fetch, so the week of production readings the switch waits for survives the weekly deploy; `/api/version` publishes `push.mode` and the privacy policy renders its Google paragraph from it. See [the entry](docs/wiki/backlog.d/push-payloads-carry-nothing-for-google-and-apple.md).
+`push_delivery_daily` now counts each wake push and each wake fetch, so the week of production readings the switch waits for survives the weekly deploy; `/api/version` publishes `push.mode` and the privacy policy renders its Google paragraph from it. See [the entry](docs/wiki/backlog.d/push-payloads-content-free-push.md#p1---push-payloads-carry-nothing-for-google-and-apple-owner-recorded-2026-11-01-decided-and-built-2026-11-02-switch-off-raised-from-p2-on-2026-11-10-by-principle-1-of-the-charter).
 
 ### Fixed - the post-deploy wasm check names what it received when it cannot find the wasm
 
@@ -2511,7 +2511,7 @@ MiConnect lets a person into MinoWiki under the same rule as MiGallery and Le Ce
 
 ### Changed - a new device's restore can be measured on both sides
 
-Every accepted commit now logs how long it waited for the MLS mutex and where its hold went (checkpoint, request), every checkpoint names what asked for it, and every profile batch counts the ids asked again - the three lines that decide how to speed up a new device's restore ([the entry](docs/wiki/backlog.d/p2-a-new-device-restore-is-paced-by-one-device-adding-it-group-by-group.md)).
+Every accepted commit now logs how long it waited for the MLS mutex and where its hold went (checkpoint, request), every checkpoint names what asked for it, and every profile batch counts the ids asked again - the three lines that decide how to speed up a new device's restore ([the entry](docs/wiki/backlog.d/history-reconciliation-graine-and-restored-history.md#p2---a-new-devices-restore-is-paced-by-one-member-device-adding-it-group-by-group)).
 
 ### Fixed - a duplicate waiting for its Alumni merge is in no person picker, and homonyms are told apart
 
@@ -3304,7 +3304,7 @@ refused and the member told, rather than queued
 
 ### Fixed - a failed push is one explained WARN, an association with no logo is silent
 
-`PushService` puts the error (and the timeout budget) in its message instead of Nest's context slot, and the "pushes no picture" WARN now fires only for a logo id that is present but refused. The checkout refusal for an unpriced product is logged, and two lines of the 1.7.0 reading stay owned ([entry](docs/wiki/backlog.d/p3-what-the-1-7-0-stable-day-log-read-left-unexplained-or-noisy.md)).
+`PushService` puts the error (and the timeout budget) in its message instead of Nest's context slot, and the "pushes no picture" WARN now fires only for a logo id that is present but refused. The checkout refusal for an unpriced product is logged, and two lines of the 1.7.0 reading stay owned ([entry](docs/wiki/backlog.d/server-hardening-waf-refusals-and-validators.md#p3---what-the-production-log-read-of-the-170-stable-day-left-unexplained-one-line-remains-2026-11-18)).
 
 ### Fixed - a type error in a NestJS service, its specs included, now fails the push
 
@@ -3558,7 +3558,7 @@ A chunk the server never answered used to abandon the whole sweep, so a phone ho
 
 ### Changed - Test rig: TAB-3b no longer blames the product for a cookie jar a hard kill lost
 
-TAB-3b now waits out the cookie commit window before each kill, reads the jar file and the storage after it, and records only a rig casualty as INVALID (blocked on the rig); a signed-out seat with the jar intact stays a FAIL, sharing the KILL rows' helpers ([cookiejar.mjs](tools/cross-client-harness/cookiejar.mjs), [backlog](docs/wiki/backlog.d/p2-an-unclean-kill-of-a-browser-inside-30-s-of-a-rotation-signs-the-user-out.md)).
+TAB-3b now waits out the cookie commit window before each kill, reads the jar file and the storage after it, and records only a rig casualty as INVALID (blocked on the rig); a signed-out seat with the jar intact stays a FAIL, sharing the KILL rows' helpers ([cookiejar.mjs](tools/cross-client-harness/cookiejar.mjs), [backlog](docs/wiki/backlog.d/auth-refresh-sign-out-and-sessions.md#p2---an-unclean-kill-of-a-browser-inside-30-s-of-a-rotation-signs-the-user-out-kill-2-2026-10-25-design-after-the-stable)).
 
 ### Fixed - CI: the image scan no longer fails when its advisory feed forgets a suppressed CVE
 
@@ -3985,7 +3985,7 @@ When a member leaves or is removed, their Tresorier or Vendeur numbers are remov
 
 ### Fixed - a Lydia cashier's number has one spelling, and a cashier who left gets no new role
 
-From the review of the cashier gate's flip: a French number typed with its trunk 0 (`+330...`) is refused by the servers and rewritten by the app, a role change re-checks that the person is still a member, and an unconfirmed cashier is worded "remove it, then add it again". What remains (an add binds the person and not the number, and does not read the number first) is planned for 1.7.1 ([entry](docs/wiki/backlog.d/p2-a-lydia-cashier-add-binds-the-person-not-the-number-and-overwrites-a-number-lydia-knows.md)).
+From the review of the cashier gate's flip: a French number typed with its trunk 0 (`+330...`) is refused by the servers and rewritten by the app, a role change re-checks that the person is still a member, and an unconfirmed cashier is worded "remove it, then add it again". What remains (an add binds the person and not the number, and does not read the number first) is planned for 1.7.1 ([entry](docs/wiki/backlog.d/forms-payments-and-shop.md#p2---a-lydia-cashier-add-binds-the-person-and-not-the-number-and-overwrites-a-number-lydia-already-knows)).
 
 ### Added - a payout manager can add a Lydia Vendeur or Tresorier, and change a role or the Responsable's number
 
@@ -4476,7 +4476,7 @@ naming `cap` and `pushedToday` ([engagement](docs/wiki/engagement.md#the-owners-
 ### Fixed - the chat-gateway reads the client's Close after `disconnect`, so the edge logs no reset
 
 On `disconnect` the gateway now leaves routing at once and ends the socket on the client's Close; dropping it first had the frontend's nginx reset the connection, three times at the edge on 2026-11-13 - not a keepalive race ([chat-gateway](docs/wiki/services/chat-gateway.md#disconnect-ends-the-session-at-once-and-the-socket-on-the-clients-close-2026-11-14)).
-The replica-reload reading closed in production on `v1.6.12` ([cicd](docs/wiki/cicd.md#a-deploy-replaces-nothing-a-member-is-talking-to)); media-service's root-owned volumes measured and the non-root plan written ([backlog](docs/wiki/backlog.d/p3-two-service-images-still-run-as-root.md)).
+The replica-reload reading closed in production on `v1.6.12` ([cicd](docs/wiki/cicd.md#a-deploy-replaces-nothing-a-member-is-talking-to)); media-service's root-owned volumes measured and the non-root plan written ([backlog](docs/wiki/backlog.d/infrastructure-images-pins-and-dated-drift.md#p3---two-service-images-still-run-as-root-the-nginx-frontend-and-media-service-trivy-ds-0002-2026-10-23-narrowed-2026-11-11)).
 
 ### Fixed - the Emojis preference row no longer squeezes its description on a phone
 
@@ -4735,7 +4735,7 @@ The cross-client rig's iOS sign-in (`signInThroughSheet`) now ticks and submits 
 ### Changed - MiGallery opens signed in from Canari
 
 MiGallery's sign-in handoff flag is on: from the next stable, opening MiGallery from Canari signs the
-user straight in ([the entry](docs/wiki/backlog.d/sign-in-handoff-to-the-ecosystem-sites-and-migallery-notifications.md)).
+user straight in ([the entry](docs/wiki/backlog.d/ecosystem-sign-in-handoff-sky-cercle-migallery.md#p2---one-tap-from-canari-signs-the-user-into-its-miconnect-sites-and-migallerys-notifications-go-through-canari-owner-2026-11-07-decided-canaris-half-of-the-handoff-built-2026-11-08-migallerys-flag-on-2026-11-14-le-cercles-and-skys-2026-12-03)).
 
 ### Changed - Minesweeper boards ask for more reasoning (generator 2)
 
@@ -5292,7 +5292,7 @@ Pinning `setup-rust-toolchain` (#3440) moved it to v2, which exports `CARGO_BUIL
 ### Fixed - the connection ring hugs the header's avatar
 
 The ring sits on the avatar itself instead of floating around its tap area, and is thinner
-([slow-link chantier](docs/wiki/backlog.d/slow-link-local-first-chantier.md)).
+([slow-link chantier](docs/wiki/backlog.d/slow-and-weak-links.md#p2---the-slow-link-chantier-no-screen-waits-for-the-network-to-draw-owner-2026-11-10-starts-right-after-1610)).
 
 ### Fixed - A new-device alert no longer outlives its device
 
@@ -5345,7 +5345,7 @@ Both screens draw the same list: "Modifier" and "Reponses" with their words, eve
 
 ### Security - Canari's PostgreSQL moves to upstream's newest 18-alpine build (18.7)
 
-The `postgres:18-alpine` digest moves in the three compose files and CI, a minor release on the same cluster and volume; the identity provider's pin moves by hand in its own window ([databases](docs/wiki/infrastructure/databases.md), [backlog](docs/wiki/backlog.d/the-identity-providers-postgres-pin-moves-by-hand.md)). A pinned image the host does not hold yet is now pulled before any container is replaced, through the registry retry ([cicd](docs/wiki/cicd.md#a-deploy-replaces-nothing-a-member-is-talking-to)).
+The `postgres:18-alpine` digest moves in the three compose files and CI, a minor release on the same cluster and volume; the identity provider's pin moves by hand in its own window ([databases](docs/wiki/infrastructure/databases.md), [backlog](docs/wiki/backlog.d/authentik-and-identity-provider-operations.md#p3---the-identity-providers-postgresql-pin-moves-by-hand-in-its-own-window)). A pinned image the host does not hold yet is now pulled before any container is replaced, through the registry retry ([cicd](docs/wiki/cicd.md#a-deploy-replaces-nothing-a-member-is-talking-to)).
 
 ### Changed - each priced grid has its own "Obligatoire" switch, off by default; no rule spans the order
 
@@ -5771,7 +5771,7 @@ handoff flag stays off
 
 ### Added - the sign-in handoff's verifier and landing logic, the source every site vendors
 
-`libs/handoff/` holds the token verifier and the landing page's logic, tested against every vector (an unreachable key set is its own `keys_unavailable` class, never `invalid`), and `shape.mjs` checks that MiGallery's copies stay byte-identical ([design](docs/wiki/backlog.d/sign-in-handoff-to-the-ecosystem-sites-and-migallery-notifications.md)).
+`libs/handoff/` holds the token verifier and the landing page's logic, tested against every vector (an unreachable key set is its own `keys_unavailable` class, never `invalid`), and `shape.mjs` checks that MiGallery's copies stay byte-identical ([design](docs/wiki/backlog.d/ecosystem-sign-in-handoff-sky-cercle-migallery.md#p2---one-tap-from-canari-signs-the-user-into-its-miconnect-sites-and-migallerys-notifications-go-through-canari-owner-2026-11-07-decided-canaris-half-of-the-handoff-built-2026-11-08-migallerys-flag-on-2026-11-14-le-cercles-and-skys-2026-12-03)).
 
 ### Removed - the shim for history asks with no request id
 
@@ -5817,7 +5817,7 @@ the media too ([chat](docs/wiki/frontend/modules/chat.md#a-media-messages-edit-i
 
 ### Changed - media-service accepts an access token only, with an expiry
 
-A bearer token must carry an expiry and be an access token, the checks chat-gateway makes on a socket ([media-service](docs/wiki/services/media-service.md#what-the-service-asks-of-a-bearer-token-2026-11-12)). Two questions parked ([open-questions](docs/wiki/open-questions.md)) and one triage filed ([silent catches](docs/wiki/backlog.d/p3-silent-promise-catches-in-the-frontend-triage.md)).
+A bearer token must carry an expiry and be an access token, the checks chat-gateway makes on a socket ([media-service](docs/wiki/services/media-service.md#what-the-service-asks-of-a-bearer-token-2026-11-12)). Two questions parked ([open-questions](docs/wiki/open-questions.md)) and one triage filed ([silent catches](docs/wiki/backlog.d/browser-storage-and-frontend-hygiene.md#p3---about-a-hundred-promise-rejections-in-the-frontend-end-in-an-empty-handler-triage-owed-no-fix-yet)).
 
 ### Fixed - the chat's crash line names the error; a mention ended before its search no longer reopens the picker
 
@@ -6462,7 +6462,7 @@ The reel viewer's `<video>` had no size of its own and was drawn at the clip's i
 
 ### Changed - the 1.6.9 store notes and the owner's decisions of 2026-11-09/10
 
-The 1.6.9 whats-new text, the lead's store and release authority, and the live replay, CanaReel and age-rating decisions are recorded ([store-listings](docs/wiki/store-listings.md), [live replays](docs/wiki/backlog.d/live-replays-kept-three-days-as-canareels.md)).
+The 1.6.9 whats-new text, the lead's store and release authority, and the live replay, CanaReel and age-rating decisions are recorded ([store-listings](docs/wiki/store-listings.md), [live replays](docs/wiki/backlog.d/lives-replay-chat-cap-and-polling.md#live-replays---a-finished-live-is-kept-three-days-and-shown-as-a-canareel-owner-2026-11-07-designed-and-decided-2026-11-09-built-on-since-2026-11-19-the-readings-owed)).
 
 ### Added - a post can be answered with an imported image, and a comment's picture is validated on the server
 
@@ -7451,15 +7451,15 @@ The VoIP push now carries the call's media kind and CallKit announces it, so ans
 
 ### Added - the content-free wake-up push, client side
 
-Android, the iOS extension and the iOS app fetch a wake-up push's frame from `GET /api/mls/push/wake` and run it through their existing dispatch; a failed fetch says the message could not be loaded. Android registrations now declare `wake: true`, iOS ones `false` until the iOS notification P1 is closed; nothing changes until the server switch moves ([design](docs/wiki/backlog.d/push-payloads-carry-nothing-for-google-and-apple.md)).
+Android, the iOS extension and the iOS app fetch a wake-up push's frame from `GET /api/mls/push/wake` and run it through their existing dispatch; a failed fetch says the message could not be loaded. Android registrations now declare `wake: true`, iOS ones `false` until the iOS notification P1 is closed; nothing changes until the server switch moves ([design](docs/wiki/backlog.d/push-payloads-content-free-push.md#p1---push-payloads-carry-nothing-for-google-and-apple-owner-recorded-2026-11-01-decided-and-built-2026-11-02-switch-off-raised-from-p2-on-2026-11-10-by-principle-1-of-the-charter)).
 
 ### Fixed - the wake-up push's ordering on Android cannot strand a push or count a Welcome late
 
-A wake ticket whose deadline cannot be scheduled is settled at once, a timeout is one log line, the bound is counted in awake time on one clock, and a release batch counts every Welcome before the lane runs any of its tasks ([design](docs/wiki/backlog.d/push-payloads-carry-nothing-for-google-and-apple.md)).
+A wake ticket whose deadline cannot be scheduled is settled at once, a timeout is one log line, the bound is counted in awake time on one clock, and a release batch counts every Welcome before the lane runs any of its tasks ([design](docs/wiki/backlog.d/push-payloads-content-free-push.md#p1---push-payloads-carry-nothing-for-google-and-apple-owner-recorded-2026-11-01-decided-and-built-2026-11-02-switch-off-raised-from-p2-on-2026-11-10-by-principle-1-of-the-charter)).
 
 ### Added - the content-free wake-up push, server side, behind a switch that is off
 
-`platform_config.push_mode` (`full` by default, editable at `/admin/platform`) and a per-device `wakeCapable` flag decide whether an MLS push carries only a wake-up and an opaque id; the device fetches the rest from `GET /api/mls/push/wake` ([design](docs/wiki/backlog.d/push-payloads-carry-nothing-for-google-and-apple.md)).
+`platform_config.push_mode` (`full` by default, editable at `/admin/platform`) and a per-device `wakeCapable` flag decide whether an MLS push carries only a wake-up and an opaque id; the device fetches the rest from `GET /api/mls/push/wake` ([design](docs/wiki/backlog.d/push-payloads-content-free-push.md#p1---push-payloads-carry-nothing-for-google-and-apple-owner-recorded-2026-11-01-decided-and-built-2026-11-02-switch-off-raised-from-p2-on-2026-11-10-by-principle-1-of-the-charter)).
 
 ### Added - the Dependencies panel, a parent picked at creation, and a BDE that sees who depends on it
 
@@ -11554,7 +11554,7 @@ The report reads the Portail-etu host, where the runner lives; one check cannot 
 
 ### Changed - the lockfile-superseding mechanism for Dependabot is recorded, parked on one decision
 
-Designed and tested on 2026-10-09; arming a bot-opened pull request is the user's call ([backlog](docs/wiki/backlog.d/p2-a-cargo-bump-in-mls-core-leaves-two-committed-lockfiles-dependabot-will.md)).
+Designed and tested on 2026-10-09; arming a bot-opened pull request is the user's call ([backlog](docs/wiki/backlog.d/android-native-and-the-tauri-shell.md#p3---frontend-holds-three-cargo-lockfiles-that-one-mls-core-bump-must-all-move-one-workspace)).
 
 ### Fixed - the native app no longer reads its key groups as epoch 0 and re-joins them all, and a refused seal names its cause
 

@@ -1159,7 +1159,7 @@ Notification Center over an open app was lost. The fix:
   `READ_ELSEWHERE.lock`; never under `OUTBOX_LOCK`, and Rust tells Kotlin only outside its file lock.
   Not done on Android: the read watermark of the answer (as on iOS's page path), and mark-as-read
   from a banner over the open app, which still queues natively (the
-  [backlog entry](../backlog.d/p2-ios-mark-as-read-from-a-banner-over-an-open-app.md) names both
+  [backlog entry](../backlog.d/ios-native-push-extension-and-share.md#p2---ios-mark-as-read-from-a-banner-over-an-open-app-is-refused-and-its-watermark-erased) names both
   platforms' shared cause). Tests: `QuickReplyRouteTest` (the route, the settlements, the sweep's
   selection), `androidQuickReplyHandoff.test.ts` (the route on the guard, the line written, recorded
   and drawn sending before the page is told, the settlement wiring), the Android cases of
@@ -1176,7 +1176,7 @@ Notification Center over an open app was lost. The fix:
   `CanariSendQuickReplyNatively`, from `mls.bin`, which that leave made current - when its
   checkpoint succeeded: a FAILED checkpoint still releases (`runLeave`'s `finally`), over a live
   manager ahead of the file, and a native send then re-issues a generation it spent. Rare (a failed
-  seal or write at the leave), not closed here: [entry](../backlog.d/p2-a-failed-leave-checkpoint-releases-the-guard-over-a-live-manager-ahead.md).
+  seal or write at the leave), not closed here: [entry](../backlog.d/mls-state-ownership-native-checkpoint-and-resume.md#p2---a-leave-whose-checkpoint-failed-still-releases-the-guard-over-a-live-manager-ahead-of-mlsbin).
   "Delivered" is decided on THE REPLY'S OWN ID (`receivedAts[messageId]`, every entry the drain sent,
   a receive time of 0 included - else the durable record `outbox_sent.ndjson`, read under the mirror
   lock by `CanariOutboxSentReceivedAt`, since the reply's journal append is outside that lock and a
@@ -1354,7 +1354,7 @@ Notification Center over an open app was lost. The fix:
   own lines, the outcome codes reaching the listener).
 - **Mark-as-read from the banner over an open app is still native.** Its watermark goes through the
   same outbox mirror, so the same refusal and erasure apply to it. It is OPEN
-  ([backlog](../backlog.d/p2-ios-mark-as-read-from-a-banner-over-an-open-app.md)).
+  ([backlog](../backlog.d/ios-native-push-extension-and-share.md#p2---ios-mark-as-read-from-a-banner-over-an-open-app-is-refused-and-its-watermark-erased)).
 - **A notification response is completed ON THE MAIN THREAD (2026-11-15).** Read on the iPhone 12
   (TestFlight `1.6.12-alpha.2`): "Marquer comme lu" from a KILLED app did all its work - the
   conversation's notification cleared, the badge at 0, the watermark at the sender's instant drained -
@@ -1574,7 +1574,7 @@ restore) would replay the same way. And a declared change means the app must re-
 Compose-less WebView text scaling already does through the system. The defect was the replay, so the
 replay is fixed where it starts.
 
-**Reading owed:** [the reading](../backlog.d/reading-owed-a-recreated-activity-keeps-the-session-and-shows-no-failure.md).
+**Reading owed:** [the reading](../backlog.d/android-native-and-the-tauri-shell.md#p2---a-recreated-android-activity-still-logs-destroyed-webview-calls-session-is-kept).
 
 ### The install-source probe
 
@@ -2313,7 +2313,7 @@ refused pass after one succeeded keeps the native bar** at error level, with its
 is not retried until the next change; only a refusal before any pass hands the bottom to the web
 bar. **A pass that outlives a destroy configures nothing**, and the mount's setup removes a bar the
 plugin already holds, since `onDestroy` removed none while the status was `pending`. The visible 4-then-5 rebuild of every cold start remains - the gate is `off` until the
-live answer - and is its own entry, [mail mode at cold start](../backlog.d/native-tab-bar-mail-mode-at-cold-start.md).
+live answer - and is its own entry, [mail mode at cold start](../backlog.d/ios-native-share-theme-glass-and-traces.md#p3---the-ios-tab-bar-is-built-with-four-tabs-then-five-on-every-cold-start-the-servers-mail-mode-is-not-known-until-apiversion-answers).
 Android has no native bar: `BottomNav` draws `places` in one synchronous `{#each}`, so there is no
 second read to disagree with the first.
 
@@ -3375,7 +3375,7 @@ letter-only), the iOS app
 is a `[PUSH_WAKE]` ERROR and a notification that says the message could not be loaded - never the
 generic text. On Android a fetch that never reached the server is also HELD and replayed once a
 network is back ([below](#a-wake-up-push-the-network-refused-is-held-too-2026-12-03)). Design, failure table and the P1 interlock:
-[push-payloads-carry-nothing](../backlog.d/push-payloads-carry-nothing-for-google-and-apple.md).
+[push-payloads-carry-nothing](../backlog.d/push-payloads-content-free-push.md#p1---push-payloads-carry-nothing-for-google-and-apple-owner-recorded-2026-11-01-decided-and-built-2026-11-02-switch-off-raised-from-p2-on-2026-11-10-by-principle-1-of-the-charter).
 
 MessagingStyle takes two `Person`s and **both** need an icon. The sender's comes from `fetchAvatar(senderId)`; ours comes from `fetchAvatar(loadUserId())` - Android attributes the inline reply to the self `Person` while the reply is in flight, so an iconless self is a blank face on the only message in that thread the user actually wrote. `MlsContextLoader.loadUserId` reads just the `userId` field of `push_context.json`, deliberately not `loadPushContext`, whose expensive half is a Keystore round trip this caller has no use for. iOS shows a single attachment image rather than a thread, so it has no self `Person` and nothing to fix there.
 
@@ -4100,7 +4100,7 @@ identity (below), and the author sees a SYSTEM NOTIFICATION or nothing - never a
 | Force-stopped (`am force-stop`, "Force stop" in Settings) | **nothing until the app is next opened** | none: Android delivers no FCM to a force-stopped app. An OS rule, not a Canari defect |
 | Foreground, ANOTHER screen (feed, another conversation) | notification | the frame trigger (the push is suppressed by `MainActivity.isInForeground`) |
 | Foreground, THAT conversation open | **nothing, by design** | the bubble on screen carries the reaction; both triggers stand down |
-| Reactor OFFLINE when reacting | the reaction is durable, **the push is dropped** | [p3 entry](../backlog.d/p3-a-conversation-created-offline-and-the-reaction-notice-are-not-owed.md) (`notifyReaction` is fire-and-forget) |
+| Reactor OFFLINE when reacting | the reaction is durable, **the push is dropped** | [p3 entry](../backlog.d/owed-writes-and-offline-copies.md#p3---creating-a-conversation-or-adding-a-member-offline-is-told-after-the-tap-and-the-reaction-notice-to-the-author-is-dropped-2026-11-30) (`notifyReaction` is fire-and-forget) |
 
 A reaction by the author on their own message notifies nobody (the server drops it, MUT-13). A removal
 notifies nobody (a second tap on the same emoji toggles it off). On the web and desktop there is no
@@ -5060,7 +5060,7 @@ shared file's name, a path. Only a Swift `Logger` call redacts it (an interpolat
 unless marked `.public`), so the scan exempts it THERE alone, unmarked; `NSLog`, Swift `print` and
 `os_log` write it whole, and there a line says the error's domain and code instead -
 `CanariErrorReason(error)` (`canari_push.h`) in Objective-C, `errorReason(error)` in the NSE. A file
-NAME is content for the same reason: `take_picked_file` says a copy's share id, never its path.
+NAME is content for the same reason: the picked-file commands say a copy's size, never its path.
 
 ### FCM message cache
 
@@ -6724,7 +6724,7 @@ plugin builder too. A source test (`android_never_builds_the_plugin_as_a_logger`
 
 **Still open.** The same typed answer as the Welcome join
 ([above](#the-background-join-says-why-it-failed-owners-log-of-2026-11-27-184)) for the other native
-entry points that answer a bare boolean ([entry](../backlog.d/p2-the-other-native-push-entry-points-answer-a-bare-boolean.md)).
+entry points that answer a bare boolean ([entry](../backlog.d/android-native-and-the-tauri-shell.md#p2---the-other-native-entry-points-of-a-push-still-answer-a-bare-boolean-so-kotlin-cannot-say-why-one-failed)).
 
 Tests: `process_logger::tests` (a record before the sink reaches the fallback; after it, the sink only;
 a second sink is refused; the fallback drops `openmls` and trace as the plugin does, and a module merely
@@ -6891,3 +6891,75 @@ it lands the document paints with the `:root` fallback from `env()`, which is 0 
 that motivated this fix, so the very first paint can have the header at top 0 for the few frames
 before hydration. Publishing from `onPageStarted` was rejected: it runs on the outgoing document, so
 it would be a second source whose value the new document discards.
+
+## A picked file never crosses into the WebView whole (iOS, 2026-12-14)
+
+**The defect, measured on the bench iPhone 12, 1.10.2.** Picking a 3:36 4K60 HEVC video (about 1.8 GB)
+in the post composer lost the page. `PHPickerViewController` returned the ORIGINAL
+(`preferredAssetRepresentationMode` was left at `.automatic`) and copying it took about 2m16s with no
+Canari screen at all; `take_picked_file` then did one whole-file `std::fs::read` and returned the bytes
+in ONE IPC body, `pickNatively` built `new File([bytes])` from them, and the WebContent process died
+under 1.8 GB: the page rebooted. The post-pick compression of #4840 never ran, and every pick log line
+was `debug`, which the in-app ring drops, so the report had nothing.
+
+**The design (owner: *"architecturalement regle, pas de pansements ... toutes les tailles"*).** One path
+for every size, and nothing whole in the page above what the server could take anyway:
+
+- **The copy is a handle** - its path, stateless, re-checked on every call (`commands/picked_files.rs`)
+  against an allowlist of PICKER COPIES ONLY, one predicate (`is_picker_copy`) shared with the sweep: a
+  file whose parent is a `canari-pick-*` directory DIRECTLY under the canonical cache or temporary
+  directory, or a FILE under the share inbox (never a subdirectory). The sweep takes its list of orphan directories when the page starts loading, BEFORE it can pick, and removes only that list in a blocking task (a pick made meanwhile is never in it; a panic of the task is logged). The rest of `Library/Caches` (WebKit caches, the gallery's
+  decrypted staging) is out of reach: it was readable and deletable by the page in the first draft, the
+  review of #4867 closed that. `inspect_picked_file` says its size and, for an MP4 or MOV,
+  its duration (read from the `mvhd` box in Rust, `moov` before or after `mdat`, no decoder), before a
+  byte moves. `read_picked_file_range(path, offset, len)` returns one slice, HARD-capped at
+  `MAX_RANGE_BYTES` (8 MiB): a longer request is REFUSED (`range-too-large`), never clamped, so a
+  caller bug is loud; an offset past the end is `range-out-of-bounds`; the tail is cut like
+  `Blob.slice`. `release_picked_file` deletes the copy and its emptied directories, idempotently (a copy already gone is the typed `not-found`, the normal end of a race, not a warning). The
+  refusals are typed (`{ "kind": ... }`) and classified in the page at the throw
+  (`utils/chat/nativePickedFile.ts`, `PickedFileError`), never by message. `take_picked_file` and
+  `discard_picked_file` no longer exist: nothing can read a pick whole.
+- **A `PickedMediaSource`** (`utils/pickedMediaSource.ts`: `size`, `type`, `name?`, `slice(start, end)`) is
+  the one shape the encoder reads. A web `File` satisfies it as it is; a native copy satisfies it through
+  lazy range reads. `prepareVideoForUpload` takes it and feeds mediabunny a `CustomSource`, so the
+  demuxer asks for the slices it needs. Only the INPUT of the encoder changed; the plan and profiles did not.
+- **What becomes of a pick is decided from its size, known natively** (`pickNatively`,
+  `fileFromNativePick`): a VIDEO over `WHOLE_PICK_MAX_BYTES` (50 MiB, whatever the server ceiling is) is ENCODED FROM RANGES at
+  pick time and the small result is handed back, recorded in `preparedAtPick` with the byte budget it was encoded for (a conversation that allows less encodes it again), so the post composer
+  (`prepareOversizedVideos`) and the chat (`prepareOneChatVideo`) stage it as prepared and never encode
+  it twice; any other type over that bound is refused unread (`chat_media_pick_too_large`); the rest is
+  assembled into a `File` in 4 MiB range reads (the composers' previews, drafts and chat staging all
+  take a `File`, which is why small picks keep one). **THE BOUND IS NOT THE SERVER CEILING** (review of
+  #4867 after #4868): the ceiling is a platform setting, 200 MB by default, and a 190 MB pick assembled
+  whole costs the WebView about 380 MB at the peak, the crash class of the 1.8 GB video. 50 MiB (about
+  100 MB at the peak) is what shipped before the setting; the smaller of the bound and the server
+  ceiling applies.
+- **`preferredAssetRepresentationMode = .current`** (`DialogPlugin.swift`, `CANARI PATCH`): with
+  `.automatic` the system may transcode a movie to a "compatible" representation before it offers it;
+  `.current` never does, so the copy is the library's file as it is. **Set only when the picker is
+  VIDEO-ONLY** (the `.videos` filter): `.current` also hands a photo back as stored (HEIC), which the
+  image consumers refuse (`forms/fileQuestion.ts`). The app's own library menu is MIXED (photos and
+  videos, no filter), so it keeps `.automatic` and a mixed pick may still wait for the system's
+  transcode; a video-only entry point would get the fix. Not verified on the device: the
+  reading below says whether the 2m16s changes. What it must not change is the design above, which does
+  not depend on how long the system takes.
+- **The member sees it.** `NativePickProgress.svelte` (post composer, chat composer, comment composer,
+  CanaReels) shows "Preparation de la selection..." from the tap until the files are ready, then the
+  video's own percentage and cancel (`nativePickState.svelte.ts`: one `NativePickFlow` per pick, so the
+  share drain and the picker never clobber each other; the line shows the most recent live one).
+  A pick a caller can never use (a CanaReel over the longest length) is refused BEFORE any encode
+  through `pickNatively`'s `precheck`, from the length Rust reads. The wording is neutral on purpose:
+  the same picker picks photos.
+- **The cache is swept.** Nothing swept `canari-pick-*` before: a pick whose page died kept its copy
+  forever (1.8 GB each). On iOS, every page load (`Builder::on_page_load`, `PageLoadEvent::Started`)
+  hands a blocking task (never the page-load path itself) that removes the `canari-pick-*` directories directly under the cache - a fresh page holds no handle, so
+  nothing in use can be under them.
+- **Logs are INFO** (into the ring), one line per step and none per slice: pick start, paths returned,
+  native size and duration, compression start and end, and the typed cause of a failure.
+- **Android** picks through a file input (the system grants a `content://` view the page reads in slices
+  already, [chat](modules/chat.md)), so `pickNatively` is iOS only. Its native consumer of the same
+  commands is the share inbox (`stageSharedFiles`, [sharing](sharing.md)), which now reads each copy by
+  ranges too and releases it. The Swift change is verified by compiling in CI only; there is no local
+  Swift build on the Windows bench.
+
+**Reading owed:** the iPhone, a 3+ minute 4K60 video in the post composer (backlog entry "Reading owed - iPhone long video pick").

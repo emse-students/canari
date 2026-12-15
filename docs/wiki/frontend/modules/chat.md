@@ -626,18 +626,20 @@ up for fifteen seconds, anchored to an input that was `display: none`.
 **BUILT (user, 2026-10-11, D-camera): no native camera.** No `<input capture>`, no capture intent, no `queries` entry: the camera column is ONE "Ouvrir la camera" entry opening the in-app CanaReel camera as an OVERLAY (`components/reels/CameraOverlay.svelte` over `ReelCapture` with `destination="chat"`), in the chat and in the new-post composer alike; the library and files entries stay. **In a chat the camera takes PHOTOS ONLY for now**, and the review button is "Ajouter": the photo is STAGED in the composer through `onFilesSelected`, exactly like a library pick, and the member presses send (an ORDINARY image message, no new wire format). The chat camera opens WITHOUT the microphone (`openPhotoCamera`), so a refused or absent one never blocks a photo; a video filmed in a chat is the reel message ([reels-in-chat](reels-in-chat.md), RC-3..RC-5, not built), whose take will be `chat-reel` (30 days). A post take is a post (post class, [posts](posts.md)). **An iOS phone BROWSER still shows the system sheet of WebKit, "Prendre une photo" included**: a web page cannot remove an entry of that sheet for a file input, and Canari draws no menu there.
 
 - **Android has ONE camera entry now** (it had two, photo and video, because wry's capture intents were one or the other). Nothing reaches wry's camera intents any more: `RustWebChromeClient.onShowFileChooser` launches one only for an input carrying `capture`, and none does. The Kotlin itself is NOT edited - it is wry's `generated/` output, rewritten by wry's build script on every Android build, so an edit there is silently undone (PR #1859 review, 2026-10-14); the frontend having no `capture` input is what closes the path, and the manifest test pins the rest.
-- **The iOS app's native picks come back through `take_picked_file`** (`commands/picked_files.rs`): the
+- **The iOS app's native picks are read BY RANGES, never whole** (`commands/picked_files.rs`, [mobile](../mobile.md#a-picked-file-never-crosses-into-the-webview-whole-ios-2026-12-14)): the
   dialog plugin COPIES each pick (PHPicker into `Library/Caches`, the document picker into `tmp/`) and
-  returns where; the command reads the copy, deletes it and returns the bytes. It reads and deletes a
-  path the page names, so it takes an ALLOWLIST - the canonical caches and temporary directories -
-  and compares the CANONICAL path, so neither `..` nor a symlink reaches outside. `nativeAttachPicker.ts`
+  returns where; `inspect_picked_file` says its size, `read_picked_file_range` returns one slice of at most 8 MiB and
+  `release_picked_file` deletes it (`take_picked_file` returned the bytes whole and killed the page on a 1.8 GB video, 2026-12-14). They read and delete a
+  path the page names, so they take an ALLOWLIST of picker copies only (a file directly inside a
+  `canari-pick-*` directory under the canonical cache or temporary directory, or under the share
+  inbox, never the rest of the cache) and compare the CANONICAL path, so neither `..` nor a symlink reaches outside. `nativeAttachPicker.ts`
   names the `File` as the picker did and types it from its extension (the picker gives no MIME type);
   a photo arrives as the library holds it, usually HEIC, which `compressImage` decodes on WebKit.
   **One directory per pick (2026-11-18):** upstream `tauri-plugin-dialog` 2.8.3 (and 2.9.0, onto which the fork was rebased for tauri 2.13 on 2026-12-05) copied every PHPicker item to
   `<caches>/<file name>` after deleting whatever held that name, from several threads at once, so a pick of 11
   gave 3 files and 8 "No such file". The crate is vendored (`src-tauri/patches/tauri-plugin-dialog`, the
   `CANARI PATCH` hunks in `ios/Sources/FilePickerController.swift`): `canari-pick-<uuid>/<name>` per item, a
-  serial queue for the shared state, the order kept, and the items already copied handed over when another fails; `take_picked_file` removes the emptied directory
+  serial queue for the shared state, the order kept, and the items already copied handed over when another fails; `release_picked_file` removes the emptied directory
   (`remove_emptied_pick_dir`), and `pickNatively` warns with how many files were not taken. The Swift is
   verified by compiling only - owed on the iPhone: a pick of 11.
 
@@ -1093,7 +1095,7 @@ the old caption back over the edit - and `persistSent` stored it. Two places fix
   alone - a tombstone does not get its attachment back.
 
 The edit of a message that then never leaves (withdrawn, or failed for good) is not handled yet:
-[backlog](../../backlog.d/p3-an-edit-of-a-queued-message-whose-send-never-happens.md). A salon echo still uploading is not editable at all (`awaitingServerId` withholds every
+[backlog](../../backlog.d/owed-writes-and-offline-copies.md#p3---an-edit-of-a-queued-message-whose-file-is-then-withdrawn-or-fails-for-good-still-goes-out-naming-a-message-nobody-receives). A salon echo still uploading is not editable at all (`awaitingServerId` withholds every
 action addressed by a server id), so the salon has no such window.
 
 **The sender's other devices** receive the edit like any member and apply it by the same rule; the
@@ -2324,7 +2326,7 @@ page blink and come back on the same route, typically right after they unlocked,
 a session expire in ANOTHER tab. A gesture the tab had handed to the old leader is adopted and run
 by the reloaded page (above). The reload goes away only with the browser-wide worker of `1.9.0`,
 where one worker holds the state and no tab needs to reload to lead
-([design](../../backlog.d/a-browser-wide-worker-holds-the-mls-state-instead-of-a-leader-tab.md)).
+([design](../../backlog.d/mls-state-ownership-native-checkpoint-and-resume.md#p2---a-browser-wide-worker-holds-the-mls-state-instead-of-a-leader-tab)).
 `leader-unavailable` remains in the four branches listed
 [above](#a-follower-tabs-commits-are-run-by-the-leader-2026-11-08) (an asker signed out, an asking
 session ended, and two account mismatches); an engine without Web Locks hands nothing over in the
@@ -2355,7 +2357,7 @@ first place (`not-delegable`).
 
 A tab asleep in Firefox or Safari keeps the lead while it lives and is answered for by the
 hand-over. The owner's decision of the same day is to replace the leader tab with one browser-wide
-worker in `1.9.0` ([design](../../backlog.d/a-browser-wide-worker-holds-the-mls-state-instead-of-a-leader-tab.md)).
+worker in `1.9.0` ([design](../../backlog.d/mls-state-ownership-native-checkpoint-and-resume.md#p2---a-browser-wide-worker-holds-the-mls-state-instead-of-a-leader-tab)).
 
 **Pinned by:**
 - `tabLeader.cannotServe.test.ts`, two documents sharing one lock manager
@@ -3137,7 +3139,7 @@ with `fileBytes` empty and nothing between the pick and the upload could tell. A
 empty when its provider states no length or streams nothing, or when its grant has lapsed. The
 share sheet never met this: `IncomingShare.kt` copies the stream into the app's cache at once
 ([sharing](../sharing.md)), and the iOS app's pickers read every pick whole into memory
-(`nativeAttachPicker.ts`, `take_picked_file`).
+(`nativeAttachPicker.ts` before 2026-12-14; by ranges now, [mobile](../mobile.md#a-picked-file-never-crosses-into-the-webview-whole-ios-2026-12-14)).
 
 **The file was a Canari log export** (owner, 2026-11-26: `[APPLOG] exporting 22967 lines`, then the
 in-app pick 11 s later). **Bench reading (Mi 9T, Android 16, 2026-11-26)**, a probe `<input
@@ -9409,7 +9411,7 @@ session the notepad stays on the server, unread but whole. An older build keeps 
 notepad not moved yet; once moved, its read answers `410` (its load error is shown) and nothing it
 saves is accepted - the notes are in "Mes notes" on the moving device. Recorded in
 [legacy-compatibility](../../legacy-compatibility.md). The three emptied columns are dropped by a later
-held migration ([the entry](../../backlog.d/p3-drop-the-notepad-columns-once-every-notepad-moved.md)).
+held migration ([the entry](../../backlog.d/held-migrations-and-dead-schema.md#p3---drop-the-three-notepad-columns-of-users-once-every-notepad-has-moved)).
 
 **The retention line** (item 13). Below the loss notice, always: the photos, files and voice notes of
 "Mes notes" follow the ordinary conversation retention - the server deletes them after 90 days
@@ -9627,7 +9629,7 @@ read on 1.10.1-alpha.2). Held by `threadSearch.test.ts`.
 
 ### An attachments tab item opens its message (2026-12-11)
 
-Owner relay: *"si on clique on doit arriver au message lie, pas directement au lien ou au fichier. Et ca doit se faire meme si le message est vieux."* In `ConversationMediaPanel` the PRIMARY tap of a media tile, a link row or a file row now calls `onOpenMessage(messageId)`. `MainChatPage.openMessageFromPanel` closes the side panel (a phone's overlay, a desktop's third column) and calls the thread's exported `ChatArea.jumpToMessage`. That is NOT a second jump: it is `navigateToMessageEnsureLoaded`, the path a search hit and the in-conversation search take - older history paged in until the message is held, then scrolled and outlined with `chat-message-jump-highlight`. **ONE STORE READ FIRST** (`onMessageStored` -> `isMessageStored` -> `getMessage`): a message the store no longer holds is told at once, with no paging. A stored one is reached by the contiguous paging, which ends by proof (the message is held, or the store is exhausted) with **no page cap** - a 120-page cap wrongly answered "gone" beyond 6000 messages. Its memory cost is the distance to the message; the O(1) window around it needs a newer-than store read and a gap-aware thread ([backlog](../../backlog.d/attachments-jump-window-around-message.md)). **One jump in flight**: a second tap on the same message joins it, a tap on another retires the first at its next page. No timer.
+Owner relay: *"si on clique on doit arriver au message lie, pas directement au lien ou au fichier. Et ca doit se faire meme si le message est vieux."* In `ConversationMediaPanel` the PRIMARY tap of a media tile, a link row or a file row now calls `onOpenMessage(messageId)`. `MainChatPage.openMessageFromPanel` closes the side panel (a phone's overlay, a desktop's third column) and calls the thread's exported `ChatArea.jumpToMessage`. That is NOT a second jump: it is `navigateToMessageEnsureLoaded`, the path a search hit and the in-conversation search take - older history paged in until the message is held, then scrolled and outlined with `chat-message-jump-highlight`. **ONE STORE READ FIRST** (`onMessageStored` -> `isMessageStored` -> `getMessage`): a message the store no longer holds is told at once, with no paging. A stored one is reached by the contiguous paging, which ends by proof (the message is held, or the store is exhausted) with **no page cap** - a 120-page cap wrongly answered "gone" beyond 6000 messages. Its memory cost is the distance to the message; the O(1) window around it needs a newer-than store read and a gap-aware thread ([backlog](../../backlog.d/boot-render-and-load-performance.md#p3---a-jump-to-an-old-message-loads-a-window-around-it-not-the-distance-to-it)). **One jump in flight**: a second tap on the same message joins it, a tap on another retires the first at its next page. No timer.
 
 A message the store does not hold (deleted, never stored here), or one the exhausted history never yielded, gives the toast `chat_attachment_message_gone` and a `Log.w` line; a reader who left the thread meanwhile gets neither. **Opening the file or link directly** is the secondary control of each item: a small expand button on a media tile (the lightbox), an external-link button on a link row, a download button on a file row. Tests: `ConversationMediaPanel.openMessage.svelte.test.ts` (the tap passes the right message id, the secondary controls still act) and `ChatArea.messageJump.svelte.test.ts` (`jumpToMessage` of an old message calls `onLoadOlderMessages` and outlines it; a gone one toasts). **Owed on a phone:** tap an old file, link and photo in a long conversation on Android and iOS and read the landing.
 

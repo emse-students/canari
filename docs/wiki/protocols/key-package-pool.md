@@ -811,7 +811,7 @@ key opens every Welcome built on that row until the device mints a new last-reso
 happens once the package is past half its lifetime (until 2026-12-03, only at its end - below). With the two reads fixed, an empty
 pool means one remaining thing: the device was added faster than it refills. The line still accuses
 that. What is still open is in
-[backlog](../backlog.d/p2-what-the-key-package-claim-fix-left.md).
+[backlog](../backlog.d/mls-key-package-pool-and-device-admission.md#p2---what-the-key-package-claim-fix-left-the-sweep-claims-before-reading-the-tree-and-the-empty-pool-warn-fires-once-per-serve).
 
 **The account list peeks too, and a claim is never shared (2026-11-06, second step).** The list
 takes the same `?peek=1`: every device is judged as the single-device peek judges it, its static

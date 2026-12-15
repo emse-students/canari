@@ -15,7 +15,7 @@ or short video, the time left on reels): **the owner's answers of 2026-11-09 bel
 CanaReel rule was decided apart the same day (every vertical video of 90 s or less is a CanaReel, kept
 one year, existing ones too) and is built on its own branch, not here; a replay keeps its own 3 days.
 
-The owner's request of 2026-11-07 ([backlog entry](backlog.d/live-replays-kept-three-days-as-canareels.md)):
+The owner's request of 2026-11-07 ([backlog entry](backlog.d/lives-replay-chat-cap-and-polling.md#live-replays---a-finished-live-is-kept-three-days-and-shown-as-a-canareel-owner-2026-11-07-designed-and-decided-2026-11-09-built-on-since-2026-11-19-the-readings-owed)):
 a finished live is kept and watchable for **3 days**, then deleted; it appears **as a CanaReel in
 the feeds and the CanaReels tab**, to **the audience that could see the live**; it is downloadable
 **like a reel**; **the chat is not replayed**; a live **cut by moderation or ended by an erasure
@@ -311,7 +311,7 @@ dropped but a constraint and an index re-created in the same file, no row is rew
 | --- | --- | --- |
 | **WP-R1** | the two migrations; `live_replays_mode` read like `lives_mode` (`GET /api/version` `liveReplays.mode`, `/admin/platform`); `keepsReplay` written at the start (on an ended row, since WP-R6, the final verdict written by every end); the `[LIVE]` end line carries the live's duration and stored bytes | built (this page's pull request) |
 | **WP-R2** | the time-bounded trim; the replay creation (idempotent), the chat deleted at it; the purge waiting for the post; a cut or erasure ending the replay; `GET /api/lives/:id/replay`; `withReplays`; the read clause and the worker on `expiresAt`; reposts and republications refused; the removed-viewer term; the total cap and its signal | built, inert while the switch is off ([as built](#wp-r2-as-built)) |
-| **WP-R3** | the live segments on a volume of their own, `live_segments`, outside `backup-objects.sh` (D2); `MIGRATION.md`; **a dev pass before production**; must ship before the switch is flipped | built, shipped from the `v1.6.9` stable on; the switch went on 2026-11-19; **its dev and production readings (1-5 below, and reading 7) are NOT recorded and are owed** ([backlog](backlog.d/live-replays-kept-three-days-as-canareels.md)) |
+| **WP-R3** | the live segments on a volume of their own, `live_segments`, outside `backup-objects.sh` (D2); `MIGRATION.md`; **a dev pass before production**; must ship before the switch is flipped | built, shipped from the `v1.6.9` stable on; the switch went on 2026-11-19; **its dev and production readings (1-5 below, and reading 7) are NOT recorded and are owed** ([backlog](backlog.d/lives-replay-chat-cap-and-polling.md#live-replays---a-finished-live-is-kept-three-days-and-shown-as-a-canareel-owner-2026-11-07-designed-and-decided-2026-11-09-built-on-since-2026-11-19-the-readings-owed)) |
 | **WP-R4** | the replay mode of `livePlayer`, the replay page and feed card (cover, "Rediffusion", duration, time left - D3), the end screen, the pre-live sheet; the first-live rules raised to version 3 moved to WP-R6 ([why](#wp-r4-and-wp-r5-as-built)) | client, built ([as built](#wp-r4-and-wp-r5-as-built)) |
 | **WP-R5** | the segment-by-segment save, a new part on an init change, the size first | client, built ([as built](#wp-r4-and-wp-r5-as-built)) |
 | **WP-R6** | the texts (below) and `LIVE_RULES_VERSION` 3; the switch went `on` on both estates first, by the owner's decision | built ([as built](#wp-r6-as-built-the-texts)); the readings owed |
@@ -437,7 +437,7 @@ filesystem), so section 1's figures are unchanged. A restored host starts with n
 replay (`MIGRATION.md` section 6): the replay posts that come back with the database play nothing
 (every segment fetch 404s) until their `expiresAt` drops them, 3 days at most.
 
-**Owed on dev** (written as owed before any production release; WP-R3 shipped from `v1.6.9` on and the switch went on 2026-11-19 with none of them recorded, so they are owed now, [backlog](backlog.d/live-replays-kept-three-days-as-canareels.md)):
+**Owed on dev** (written as owed before any production release; WP-R3 shipped from `v1.6.9` on and the switch went on 2026-11-19 with none of them recorded, so they are owed now, [backlog](backlog.d/lives-replay-chat-cap-and-polling.md#live-replays---a-finished-live-is-kept-three-days-and-shown-as-a-canareel-owner-2026-11-07-designed-and-decided-2026-11-09-built-on-since-2026-11-19-the-readings-owed)):
 
 1. a live from a phone on dev: its segments under the dev estate's `live_segments` volume and NONE
    under `live/` in Garage (`garage` CLI or an S3 listing), the viewer plays, the poster shows;
@@ -876,7 +876,7 @@ with the whole backlog trimmed, off before publication, off after publication, a
 `live-replay-choice.spec.ts`, `liveBroadcast.svelte.test.ts`, `api.test.ts`.
 
 **Not built, asked the same day**: the chat and the reactions replayed in sync with the video
-([decision 6](decisions/owner-decisions-of-2026-11-20.md), [design and open questions](backlog.d/live-replay-chat-and-reactions-replayed.md)).
+([decision 6](decisions/owner-decisions-of-2026-11-20.md), [design and open questions](backlog.d/lives-replay-chat-cap-and-polling.md#the-chat-and-the-reactions-of-a-live-replayed-in-sync-with-the-video-as-on-twitch-owner-wish-2026-11-20-designed-not-built)).
 Today a live's chat and reaction rows are deleted in the publication transaction, as designed above.
 
 **A cold page load asks for replays too (2026-12-13).** `serverLiveReplaysMode()` answers `off` until `/api/version` has answered, so the first read of a cold full-page load (feed, profile preview, `/profile/<id>/posts`, a post by its link) left without `withReplays` and omitted a person's replay posts until an in-app navigation re-read them. `liveReplaysWanted()` in `posts/api.ts` awaits `awaitVersionFirstAttempt()` when the verdict is not settled (`isVersionVerdictSettled`): the check's FIRST attempt, never its whole retry ladder (about 26 s with `/api/version` unanswered, a captive portal for one). A first attempt that failed leaves the switch `off` and the read goes without replays; the next read, once the check has answered, asks again. On the fact, never a clock; the read's ordering point is issued after the wait. Tests: `api.withReplays.test.ts`, `appVersionCheck.verdictSettled.test.ts`.

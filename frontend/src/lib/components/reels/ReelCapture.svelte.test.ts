@@ -955,7 +955,10 @@ describe('ReelCapture as a composer destination (D-camera, 2026-10-11)', () => {
     await settle();
     await settle();
 
-    expect(pickNatively).toHaveBeenCalledWith('library', { single: true });
+    expect(pickNatively).toHaveBeenCalledWith('library', {
+      single: true,
+      precheck: expect.any(Function),
+    });
     expect(target.querySelector('[data-reel-review]')).not.toBeNull();
   });
 

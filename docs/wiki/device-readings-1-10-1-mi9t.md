@@ -18,7 +18,7 @@ tutorial path, Mes notes, post audio, reel overlay, birthdays, system actor pict
 
 | Entry | Verdict | Evidence |
 | --- | --- | --- |
-| A recreated activity keeps the session | FAIL (log criteria) | Session kept, same pid. 4-5 `Ipc` dropped-message lines and 3-4 `cr_AwContents` destroyed-WebView stacks per recreation. Now a defect, see [the entry](backlog.d/reading-owed-a-recreated-activity-keeps-the-session-and-shows-no-failure.md). |
+| A recreated activity keeps the session | FAIL (log criteria) | Session kept, same pid. 4-5 `Ipc` dropped-message lines and 3-4 `cr_AwContents` destroyed-WebView stacks per recreation. Now a defect, see [the entry](backlog.d/android-native-and-the-tauri-shell.md#p2---a-recreated-android-activity-still-logs-destroyed-webview-calls-session-is-kept). |
 | A pushed message is not announced again at a cold start | PARTIAL, still owed | Replay path: `replay UPGRADED lineWithdrawn=true`, one real-text line left, one `[PUSH_SHOW] outcome=posted`. App opened offline: `takenOverByApp`, notice retired. Steps 6-7 (two pushes, banner count) not run. |
 | New-device alert posted once | SKIPPED | `reading-when: next-alpha`. |
 | The other 49 entries | NOT TAKEN in this session | Time ran out before the rig could cover them; they stay owed, unchanged, for the lead to re-dispatch (groups: push/notification, calls, media, UI-only). |

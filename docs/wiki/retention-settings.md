@@ -264,5 +264,5 @@ service's in-memory rooms) are not retention of user data and are left out.
 setting read there would apply a lowered value to everything already stored, against the owner's
 rule. Each needs its expiry stamped at creation first (a column per table, or an entry field), as the
 four above have. That is the follow-up, planned in
-[backlog.d](backlog.d/retention-durations-not-yet-settings.md); the infrastructure ones (backups,
+[backlog.d](backlog.d/media-retention-reclaim-and-legacy.md#p2---the-retention-durations-a-sweep-applies-are-not-yet-admin-settings); the infrastructure ones (backups,
 TTLs of seconds or hours) are listed there with the reason each may stay a constant.

@@ -84,8 +84,9 @@ use crate::commands::notifications::{
 };
 use crate::commands::nse_outcomes::take_nse_outcomes;
 use crate::commands::outbox_mirror::{read_outbox_mirror, store_outbox_mirror};
-use crate::commands::picked_files::discard_picked_file;
-use crate::commands::picked_files::take_picked_file;
+use crate::commands::picked_files::inspect_picked_file;
+use crate::commands::picked_files::read_picked_file_range;
+use crate::commands::picked_files::release_picked_file;
 use crate::commands::push::{
     ack_fcm_cache, acknowledge_quick_reply, check_push_secret_health, claim_device_notices,
     delete_user_push_files, delete_user_quick_replies, forget_account_graine_seeds,
@@ -1746,6 +1747,19 @@ pub fn run() {
             device_key: Arc::new(Mutex::new(None)),
         })
         .manage(Arc::new(commands::mail_socket::MailSockets::default()))
+        // A PAGE THAT STARTS LOADING HOLDS NO PICK HANDLE, so a `canari-pick-*` copy still in the
+        // cache belongs to a page that died mid-pick (the WebContent process did on a 1.8 GB video,
+        // 2026-12-14) and nothing else will ever release it. Only iOS makes them (PHPicker).
+        .on_page_load(|webview, payload| {
+            #[cfg(target_os = "ios")]
+            if payload.event() == tauri::webview::PageLoadEvent::Started {
+                // The list is taken NOW (before this page can pick) and deleted off the page-load
+                // path: `remove_dir_all` of a multi-GB copy would hold the load.
+                commands::picked_files::start_orphan_sweep(webview.app_handle());
+            }
+            #[cfg(not(target_os = "ios"))]
+            let _ = (webview, payload);
+        })
         .setup(move |app| {
             // FIRST: from here on a line reaches the log file and the WebView as well as logcat
             // (see `process_logger`); before it, logcat only.
@@ -2102,8 +2116,9 @@ pub fn run() {
             forget_account_graine_seeds,
             actualiser_cle_keystore_avec_devicekey,
             flush_webview_cookies,
-            take_picked_file,
-            discard_picked_file,
+            inspect_picked_file,
+            read_picked_file_range,
+            release_picked_file,
             mail_socket_open,
             mail_socket_write,
             mail_socket_close,

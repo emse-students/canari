@@ -77,7 +77,11 @@
   import { useOverlayLayer } from '$lib/utils/overlayLayer.svelte';
   import { bindHistoryOverlay } from '$lib/utils/bindHistoryOverlay.svelte';
   import type { MediaViewerInfo } from '$lib/utils/mediaViewerInfo';
-  import { Info } from '@lucide/svelte';
+  import { Flag, Info } from '@lucide/svelte';
+  import ReelMoreMenu from './ReelMoreMenu.svelte';
+  import VideoSoundButton from '$lib/components/ui/player/VideoSoundButton.svelte';
+  import { videoSound } from '$lib/stores/videoSound.svelte';
+  import { landscapeZones } from './landscapeLayout';
   import ReelMediaPane from './ReelMediaPane.svelte';
   import ReplayPane from './ReplayPane.svelte';
   import { saveReplayFlow } from '$lib/live/replaySaveFlow';
@@ -99,6 +103,9 @@
   import { commentCountOf } from '$lib/posts/commentChange';
   import { clearanceAboveSeekLineRem } from '$lib/components/ui/player/seekLineGeometry';
 
+  /** A row of the "..." menu (the post menu's own row shape). */
+  const MENU_ROW =
+    'flex w-full items-center gap-2.5 rounded-lg px-3 py-2.5 text-left text-sm font-medium text-text-main transition-colors outline-none hover:bg-accent/10 hover:text-accent-text focus-visible:ring-accent-icon focus-visible:ring-2 [&>svg]:shrink-0';
   /** The "Voir plus" toggle's visible line height, in rem (`text-xs`, one line). */
   const CAPTION_TOGGLE_LINE_REM = 1;
 
@@ -331,8 +338,19 @@
    * page). A landscape window (a desktop, a turned phone) keeps them in the frame, which is wide.
    */
   const detachedOverlays = $derived(ratio > 1 && !viewportOrientation.landscape);
+  /** The frame's box as `ReelFrame` measured it: the side margins a contained video leaves. */
+  let frameBox = $state({ left: 0, top: 0, width: 0, height: 0, fillsStage: true });
+  /** Which side margins of a turned video are wide enough for the text and the actions. */
+  const zones = $derived(landscapeZones(frameBox.left));
+  /**
+   * LANDSCAPE (owner, 2026-12-14): the controls leave the picture. The rail is drawn on the slide,
+   * vertically centred, at the right edge (the margin the contained video leaves; over the picture's
+   * edge only when the picture fills the width); the text goes to the left margin when it is wide enough.
+   */
+  const landscapeSplit = $derived(turnedOverVideo);
+  const textInMargin = $derived(landscapeSplit && zones.textInMargin);
   /** Whether what is drawn at the bottom touches the screen bottom, hence owes the inset. */
-  const overlaysReachBottom = $derived(detachedOverlays || frameReachesBottom);
+  const overlaysReachBottom = $derived(!landscapeSplit && (detachedOverlays || frameReachesBottom));
 
   /**
    * The room under the caption and the rail: the bottom safe-area inset when the frame reaches the
@@ -344,6 +362,8 @@
     `padding-bottom: calc(${overlaysReachBottom ? 'var(--safe-area-inset-bottom, 0px) + ' : ''}${clearanceAboveSeekLineRem(CAPTION_TOGGLE_LINE_REM)}rem)`
   );
   /** The rail carries a reel's tools (save, sound) even when it carries no social action. */
+  /** The sound toggle shows on a reel, a replay, and a carousel page whose media on show is a video. */
+  const showSound = $derived(page === 'reel' || page === 'replay' || visibleIsVideo);
   const showRail = $derived(!!rail || page === 'replay' || panes.length > 0);
 
   function setExpanded(next: boolean) {
@@ -396,32 +416,62 @@
      member's own or anybody's; moved from the player's bar 2026-10-23, the sound under it). It
      saves what the viewer holds - the ref with its key that the player itself decrypts - so nothing
      here asks the server who owns the reel. -->
-{#snippet railTools()}
-  {#if page === 'replay'}
-    <ReelSaveButton reel={saveable} rail save={() => saveReplayFlow(post)} />
-  {:else}
-    <ReelSaveButton reel={saveable} rail />
-    <!-- THE INFORMATION BUTTON, UNDER THE SAVE (owner, 2026-11-26: one viewer for every post keeps
-         what the media viewer offered): sender, date, name, size and pixel dimensions of the media
-         on show (`MediaInfoPanel`, the lightbox's own). -->
-    <Button
-      variant="bare"
-      class="ui-icon-button rounded-full text-white"
-      aria-label={m.media_viewer_info()}
-      title={m.media_viewer_info()}
-      aria-expanded={infoShown}
-      onclick={openInfo}
-      data-reel-info
-    >
-      <Info size={26} strokeWidth={2} class="drop-shadow-md" />
-    </Button>
-  {/if}
+{#snippet moreMenu()}
+  <ReelMoreMenu>
+    {#snippet items(close)}
+      {#if page === 'replay'}
+        <ReelSaveButton reel={saveable} row onDone={close} save={() => saveReplayFlow(post)} />
+      {:else}
+        <ReelSaveButton reel={saveable} row onDone={close} />
+        <!-- THE INFORMATION ROW (owner, 2026-11-26: one viewer for every post keeps what the media
+             viewer offered): sender, date, name, size and pixel dimensions of the media on show
+             (`MediaInfoPanel`, the lightbox's own). -->
+        <Button
+          variant="bare"
+          role="menuitem"
+          class={MENU_ROW}
+          onclick={() => {
+            close();
+            openInfo();
+          }}
+          data-reel-info
+        >
+          <Info size={16} strokeWidth={2} aria-hidden="true" />
+          {m.media_viewer_info()}
+        </Button>
+      {/if}
+      {#if post.canReport === true && rail?.onReport}
+        <Button
+          variant="bare"
+          role="menuitem"
+          class={MENU_ROW}
+          onclick={() => {
+            close();
+            rail?.onReport?.();
+          }}
+          data-reel-report
+        >
+          <Flag size={16} strokeWidth={2} aria-hidden="true" />
+          {m.post_report_post_title()}
+        </Button>
+      {/if}
+    {/snippet}
+  </ReelMoreMenu>
 {/snippet}
 
 <!-- THE CAPTION AND THE RAIL, drawn inside the frame (`ReelFrame`) or, over a landscape video in a
      portrait screen, on the slide itself (`detachedOverlays`). One snippet, so the two places
      are never two copies. -->
 {#snippet overlays()}
+  {#if !textInMargin}
+    {@render caption()}
+  {/if}
+  {#if !landscapeSplit}
+    {@render railBlock()}
+  {/if}
+{/snippet}
+
+{#snippet caption()}
   <!-- WHO PUBLISHED IT, AND WHAT THEY WROTE, BOTTOM-LEFT OVER A SCRIM (user, 2026-10-16, as on
        Instagram). Anchored to the bottom, so a longer text or 2x type grows UPWARD, above the
        player's bar. NEVER TALLER THAN THE FRAME: a letterboxed reel's frame can be shorter than
@@ -434,17 +484,22 @@
        caption about one line. -->
   <div
     inert={overlayHidden}
-    class="pointer-events-none absolute inset-x-0 bottom-0 z-20 flex max-h-full flex-col bg-linear-to-t from-black/80 via-black/50 to-transparent text-white {overlayHideClass} {turnedOverVideo
-      ? 'pl-[calc(var(--safe-area-inset-left,0px)+1rem)] ' +
-        (showRail
-          ? 'pr-[calc(var(--safe-area-inset-right,0px)+4rem)]'
-          : 'pr-[calc(var(--safe-area-inset-right,0px)+1rem)]')
-      : showRail
-        ? 'pr-16 pl-4'
-        : 'pr-4 pl-4'} {expanded ? 'pt-4' : turnedOverVideo ? 'pt-6' : 'pt-16'}"
+    class="pointer-events-none absolute bottom-0 z-20 flex max-h-full flex-col text-white {textInMargin
+      ? 'left-0 pr-3 pl-[calc(var(--safe-area-inset-left,0px)+0.75rem)]'
+      : 'inset-x-0 bg-linear-to-t from-black/80 via-black/50 to-transparent'} {overlayHideClass} {textInMargin
+      ? ''
+      : turnedOverVideo
+        ? 'pl-[calc(var(--safe-area-inset-left,0px)+1rem)] ' +
+          (showRail
+            ? 'pr-[calc(var(--safe-area-inset-right,0px)+4rem)]'
+            : 'pr-[calc(var(--safe-area-inset-right,0px)+1rem)]')
+        : showRail
+          ? 'pr-16 pl-4'
+          : 'pr-4 pl-4'} {expanded ? 'pt-4' : turnedOverVideo ? 'pt-6' : 'pt-16'}"
     data-reel-turned={turnedOverVideo ? '' : undefined}
-    style={bottomPad}
+    style={textInMargin ? `${bottomPad};width:${frameBox.left}px` : bottomPad}
     data-reel-caption
+    data-reel-caption-zone={textInMargin ? 'margin' : 'frame'}
     data-reel-caption-inset={overlaysReachBottom ? 'safe-area' : 'none'}
   >
     {#if page === 'carousel' && panes.length > 1}
@@ -583,7 +638,9 @@
       {/if}
     {/if}
   </div>
+{/snippet}
 
+{#snippet railBlock()}
   {#if showRail}
     <!-- THE RAIL, BOTTOM-RIGHT, ON THE CAPTION'S BASELINE (Instagram's, measured on the Mi 9T:
          the column's centre ~30 dp from the edge, anchored to the bottom). Over the caption
@@ -591,10 +648,11 @@
          and of the viewer's swipe (`data-reel-rail`, `NOT_A_GESTURE`). -->
     <div
       inert={overlayHidden}
-      class="pointer-events-none absolute bottom-0 z-30 {overlayHideClass} {turnedOverVideo
-        ? 'right-[calc(var(--safe-area-inset-right,0px)+0.25rem)]'
-        : 'right-1'}"
-      style={bottomPad}
+      class="pointer-events-none absolute z-30 {overlayHideClass} {landscapeSplit
+        ? 'inset-y-0 right-0 flex items-center pr-[calc(var(--safe-area-inset-right,0px)+0.5rem)]'
+        : 'right-1 bottom-0'}"
+      style={landscapeSplit ? undefined : bottomPad}
+      data-reel-rail-zone={landscapeSplit ? 'side' : 'bottom'}
     >
       <ReelActionRail
         {readerReaction}
@@ -604,8 +662,7 @@
         onReact={rail?.onReact}
         onComments={post.canSeeComments === false ? undefined : rail?.onComments}
         onSend={rail?.onSend}
-        tools={railTools}
-        sound={page === 'reel' || page === 'replay' || visibleIsVideo}
+        more={moreMenu}
         bind:drawerOpen={railDrawerOpen}
       />
     </div>
@@ -629,19 +686,30 @@
   }}
   bind:this={slideEl}
   data-reel-overlay={overlayHidden ? 'hidden' : 'shown'}
+  data-reel-info-state={infoShown ? 'open' : 'closed'}
 >
   <DoubleTapHeart bind:this={hearts} />
   <!-- THE SAME FRAME AS THE CAMERA, THE REVIEW AND THE EDITOR: what is published is what was framed,
        in the reel's own shape (a legacy reel was captured to a screen box, a gallery import has its
        own). The caption is INSIDE the frame, above the player's bar, so the two never overlap. -->
-  <ReelFrame {ratio} bind:reachesBottom={frameReachesBottom} sourceKey={visibleIndex}>
+  <ReelFrame
+    {ratio}
+    bind:reachesBottom={frameReachesBottom}
+    bind:box={frameBox}
+    sourceKey={visibleIndex}
+  >
     <!-- THE STRIP: one pane per media, side by side, moved as ONE transform - the visible media at
          rest, the finger's offset on top while a drag holds it. A page of one media is a strip of
          one that never moves. The transition is the viewer's snap; reduced motion makes it instant
          (the global rule in app.css), and nothing waits on its end. -->
     <div class="h-full w-full overflow-hidden" data-reel-page={page}>
       {#if page === 'replay'}
-        <ReplayPane {post} {active} playerSafeBottom={frameReachesBottom} {onReady} />
+        <ReplayPane
+          {post}
+          {active}
+          playerSafeBottom={frameReachesBottom && !landscapeSplit}
+          {onReady}
+        />
       {:else if panes.length > 0}
         <div
           class="flex h-full w-full"
@@ -677,7 +745,7 @@
                 active={role.active}
                 preload={role.preload}
                 show={role.show}
-                playerSafeBottom={frameReachesBottom}
+                playerSafeBottom={frameReachesBottom && !landscapeSplit}
                 durationMs={declaredLengthMs(post, pane.ref, page)}
                 onReady={() => onPaneReady(i)}
                 {onMediaGone}
@@ -695,6 +763,31 @@
     {/if}
   </ReelFrame>
 
+  {#if landscapeSplit}
+    {#if textInMargin}
+      {@render caption()}
+    {/if}
+    {@render railBlock()}
+  {/if}
+  {#if showSound}
+    <!-- THE SOUND, A SMALL DISCREET TOGGLE (owner, 2026-12-14), no longer a row of the column:
+         the app's one speaker (`VideoSoundButton`, quiet) in the top-right corner, inside the safe area. -->
+    <div
+      inert={overlayHidden}
+      class="pointer-events-auto absolute z-30 {overlayHideClass}"
+      style="top: calc(var(--safe-area-inset-top, 0px) + 3.5rem); right: calc(var(--safe-area-inset-right, 0px) + 0.5rem)"
+      data-no-double-tap
+      data-reel-sound
+    >
+      <VideoSoundButton
+        muted={videoSound.muted}
+        onToggle={() => videoSound.toggle()}
+        onLevel={(v) => videoSound.setVolume(v)}
+        quiet
+        data-reel-sound-button
+      />
+    </div>
+  {/if}
   {#if detachedOverlays}
     {@render overlays()}
   {/if}

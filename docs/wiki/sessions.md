@@ -309,7 +309,7 @@ one jar and one lock manager, and its control shows both presenting one cookie w
 
 **The cookie and the `X-Canari-Refresh` header** are two transports of one `jti`; the rule reads the
 `jti`, so both behave alike. **The desktop browser that loses its cookie COMMIT after using the new
-token** ([KILL-2](backlog.d/p2-an-unclean-kill-of-a-browser-inside-30-s-of-a-rotation-signs-the-user-out.md))
+token** ([KILL-2](backlog.d/auth-refresh-sign-out-and-sessions.md#p2---an-unclean-kill-of-a-browser-inside-30-s-of-a-rotation-signs-the-user-out-kill-2-2026-10-25-design-after-the-stable))
 is NOT covered past 60 s: it proved receipt, then reverted on disk - a replay, exactly as under the
 clock. Inside 60 s it is answered, as the clock answered it: the receipt rule is never shorter.
 
@@ -1138,7 +1138,7 @@ URL, as `?t=<avatar token>`, decided owner 2026-11-02.
   UTC day) - every refresh of the day answers the same one - but it differs per viewer and per day,
   so each viewer's first load of each face each day misses the edge and the browser cache. The Mi 9T
   community-open reading with cold avatars is owed BEFORE the phase-1 stable
-  ([backlog](backlog.d/p2-avatar-urls-refuse-unsigned-requests.md#the-cold-avatar-cost---owed-before-the-phase-1-stable)).
+  ([backlog](backlog.d/avatars-and-media-credentials.md#the-cold-avatar-cost---owed-before-the-phase-1-stable)).
 - **Who is exempt: a service, by credential.** chat-delivery's notification face
   (`GET /api/mls/push/avatar/:id`) and social-service's public roster relay ask core on behalf of a
   caller they authenticated themselves, with `x-internal-secret` - the credential every
@@ -1154,7 +1154,7 @@ URL, as `?t=<avatar token>`, decided owner 2026-11-02.
   a request carrying none is still answered, its one `[AVATAR]` line saying `access=unsigned
   via=<nginx|direct> origin=<native|web|none>` - the evidence that separates an old build from a
   builder that bypasses the helper or a service missing its secret. Phase 2 refuses it once that count says the old builds
-  are gone ([backlog](backlog.d/p2-avatar-urls-refuse-unsigned-requests.md)).
+  are gone ([backlog](backlog.d/avatars-and-media-credentials.md#p2---signed-avatar-urls-phase-2-refuse-an-avatar-request-that-carries-no-token-once-the-measurement-says-the-old-builds-are-gone)).
 - **One client builder, and every cache keyed by the PERSON.** `avatarUrl(userId)`
   (`frontend/src/lib/utils/avatarUrl.ts`) is the only place the URL is built; the token is in memory
   only, adopted by `auth.ts` with the access token and dropped at a sign-out or a proven-dead session
@@ -1172,7 +1172,7 @@ URL, as `?t=<avatar token>`, decided owner 2026-11-02.
 **Canari, signed in, opens a sibling site that signs in through MiConnect (MiGallery first, then Sky
 and Le Cercle) already signed in**, instead of the site asking for a MiConnect login the browser has
 long forgotten. Decided by the owner on 2026-11-07; the design, the threats and the per-site work
-are in [the design note](backlog.d/sign-in-handoff-to-the-ecosystem-sites-and-migallery-notifications.md),
+are in [the design note](backlog.d/ecosystem-sign-in-handoff-sky-cercle-migallery.md#p2---one-tap-from-canari-signs-the-user-into-its-miconnect-sites-and-migallerys-notifications-go-through-canari-owner-2026-11-07-decided-canaris-half-of-the-handoff-built-2026-11-08-migallerys-flag-on-2026-11-14-le-cercles-and-skys-2026-12-03),
 which also holds **the contract a site implements**. This section is what Canari does.
 
 - **The mint.** `POST /api/auth/handoff { aud, dest }` -> `{ url, expiresInSeconds }` on
@@ -1248,7 +1248,7 @@ which also holds **the contract a site implements**. This section is what Canari
   since 2026-12-03, Portail-etu's is false** (it signs in through nothing). A flag goes on only when core-service runs MiConnect's access check at mint (F3-bound,
   above - without it a handoff bypasses MiConnect's decisions), the site's provider `sub_mode` was read as `hashed_user_id`, and the site's
   redemption is live with handoff sessions MARKED and stepped up through a MiConnect sign-in before
-  any state-changing action - the answer to login CSRF ([the design note](backlog.d/sign-in-handoff-to-the-ecosystem-sites-and-migallery-notifications.md),
+  any state-changing action - the answer to login CSRF ([the design note](backlog.d/ecosystem-sign-in-handoff-sky-cercle-migallery.md#p2---one-tap-from-canari-signs-the-user-into-its-miconnect-sites-and-migallerys-notifications-go-through-canari-owner-2026-11-07-decided-canaris-half-of-the-handoff-built-2026-11-08-migallerys-flag-on-2026-11-14-le-cercles-and-skys-2026-12-03),
   sections 0 and 3.7).
 - **The fragment.** The token rides after `#`, which no browser sends to a server, so it stays out
   of every access log and `Referer`. The site's landing page removes it at once and redeems it with
@@ -1288,7 +1288,7 @@ which also holds **the contract a site implements**. This section is what Canari
   shared-links tab), runs its Safe Browsing gate, then `openEcosystemSiteLink`, which matches with
   `ecosystemSiteLink` - the exact origin, no query, no fragment, no credentials, the normalised
   path on the allowlist - and otherwise opens the link as before. Why a link someone else wrote may
-  do this, and why it cannot leak the token: [the design note, section 3.7](backlog.d/sign-in-handoff-to-the-ecosystem-sites-and-migallery-notifications.md).
+  do this, and why it cannot leak the token: [the design note, section 3.7](backlog.d/ecosystem-sign-in-handoff-sky-cercle-migallery.md#p2---one-tap-from-canari-signs-the-user-into-its-miconnect-sites-and-migallerys-notifications-go-through-canari-owner-2026-11-07-decided-canaris-half-of-the-handoff-built-2026-11-08-migallerys-flag-on-2026-11-14-le-cercles-and-skys-2026-12-03).
 - **Pinned by** `handoff.service.spec.ts` (the mint, refusals, fail-closed, the audit line, the token
   in no log line), `handoff-redeem.contract.spec.ts` (a reference verifier, the contract's steps in
   order, run over the vectors `libs/contracts/handoff-token.cases.json` and over minted tokens:
