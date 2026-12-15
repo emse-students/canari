@@ -1,5 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import {
+  effectiveName,
   emptyFilters,
   filterIssues,
   hasCriteria,
@@ -70,5 +71,14 @@ describe('withoutFilters and activeFilterCount', () => {
     const cleared = withoutFilters(set);
     expect(cleared).toEqual(f({ query: 'zoe' }));
     expect(activeFilterCount(cleared)).toBe(0);
+  });
+});
+
+describe('effectiveName', () => {
+  it('is the trimmed words when long enough, and empty when too short', () => {
+    expect(effectiveName('  ali ')).toBe('ali');
+    expect(effectiveName('a')).toBe('');
+    expect(effectiveName(' a ')).toBe('');
+    expect(effectiveName('')).toBe('');
   });
 });
