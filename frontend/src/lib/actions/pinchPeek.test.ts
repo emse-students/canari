@@ -337,7 +337,9 @@ describe('pinchPeek on a video (CanaReels, owner 2026-12-15)', () => {
     expect(peek).not.toBeNull();
     expect(peek.width).toBe(720);
     expect(peek.style.position).toBe('fixed');
-    expect(video.style.visibility).toBe('hidden');
+    // Hidden by opacity, never by visibility: a hidden video may stop presenting frames.
+    expect(video.style.opacity).toBe('0');
+    expect(video.style.visibility).toBe('');
     expect(video.pause).not.toHaveBeenCalled();
     // The copy keeps drawing the playing clip: a frame is asked for again after each draw.
     expect(frames.length).toBe(1);
@@ -346,7 +348,7 @@ describe('pinchPeek on a video (CanaReels, owner 2026-12-15)', () => {
 
     pointer(video, 'pointerup', 1, 100, 300);
     expect(document.querySelector('[data-pinch-peek]')).toBeNull();
-    expect(video.style.visibility).toBe('');
+    expect(video.style.opacity).toBe('');
     expect(video.cancelVideoFrameCallback).toHaveBeenCalled();
     expect(video.pause).not.toHaveBeenCalled();
     expect(node.style.touchAction).toBe('pan-y');
@@ -358,7 +360,7 @@ describe('pinchPeek on a video (CanaReels, owner 2026-12-15)', () => {
     pointer(video, 'pointerdown', 1, 100, 300);
     pointer(video, 'pointerdown', 2, 200, 300);
     expect(document.querySelector('[data-pinch-peek]')).toBeNull();
-    expect(video.style.visibility).toBe('');
+    expect(video.style.opacity).toBe('');
   });
 
   it('stops redrawing when the clip leaves the page mid-peek', () => {
@@ -369,5 +371,105 @@ describe('pinchPeek on a video (CanaReels, owner 2026-12-15)', () => {
     cleanup = null;
     expect(document.querySelector('[data-pinch-peek]')).toBeNull();
     expect(video.cancelVideoFrameCallback).toHaveBeenCalled();
+  });
+  it('restores an opacity that was already set inline, exactly', () => {
+    video.style.opacity = '0.9';
+    mountVideo();
+    pointer(video, 'pointerdown', 1, 100, 300);
+    pointer(video, 'pointerdown', 2, 200, 300);
+    expect(video.style.opacity).toBe('0');
+    pointer(video, 'pointerup', 1, 100, 300);
+    expect(video.style.opacity).toBe('0.9');
+  });
+
+  describe('the redraw loop', () => {
+    let rafs: Array<() => void> = [];
+    let draws = 0;
+    beforeEach(() => {
+      rafs = [];
+      draws = 0;
+      vi.stubGlobal('requestAnimationFrame', (cb: () => void) => rafs.push(cb));
+      vi.stubGlobal('cancelAnimationFrame', vi.fn());
+      const ctx = {
+        drawImage: () => {
+          draws += 1;
+        },
+      };
+      HTMLCanvasElement.prototype.getContext = (() => ctx) as never;
+      Object.defineProperty(video, 'paused', { value: false, configurable: true });
+    });
+    afterEach(() => vi.unstubAllGlobals());
+
+    const tick = () => rafs.shift()!();
+
+    it('draws on every rAF tick when the engine has no requestVideoFrameCallback', () => {
+      video.requestVideoFrameCallback = undefined as never;
+      mountVideo();
+      pointer(video, 'pointerdown', 1, 100, 300);
+      pointer(video, 'pointerdown', 2, 200, 300);
+      expect(draws).toBe(1);
+      tick();
+      tick();
+      expect(draws).toBe(3);
+    });
+
+    it('stays on the frame callback while it arrives', () => {
+      mountVideo();
+      pointer(video, 'pointerdown', 1, 100, 300);
+      pointer(video, 'pointerdown', 2, 200, 300);
+      for (let i = 1; i <= 4; i++) {
+        Object.defineProperty(video, 'currentTime', { value: i, configurable: true });
+        frames.shift()!();
+        tick();
+      }
+      // One draw at the start, one per frame callback, none from the rAF ticks.
+      expect(draws).toBe(5);
+    });
+
+    it('falls back to rAF when a playing clip gets no frame callback', () => {
+      mountVideo();
+      pointer(video, 'pointerdown', 1, 100, 300);
+      pointer(video, 'pointerdown', 2, 200, 300);
+      expect(draws).toBe(1);
+      Object.defineProperty(video, 'currentTime', { value: 1, configurable: true });
+      tick();
+      expect(draws).toBe(1);
+      Object.defineProperty(video, 'currentTime', { value: 2, configurable: true });
+      tick();
+      // Two playing ticks, the clock moved, no callback: this peek now draws on every tick.
+      expect(video.cancelVideoFrameCallback).toHaveBeenCalled();
+      expect(draws).toBe(2);
+      tick();
+      expect(draws).toBe(3);
+    });
+
+    it('does not fall back while the clip is paused', () => {
+      Object.defineProperty(video, 'paused', { value: true, configurable: true });
+      mountVideo();
+      pointer(video, 'pointerdown', 1, 100, 300);
+      pointer(video, 'pointerdown', 2, 200, 300);
+      for (let i = 1; i <= 4; i++) {
+        Object.defineProperty(video, 'currentTime', { value: i, configurable: true });
+        tick();
+      }
+      expect(draws).toBe(1);
+    });
+
+    it('logs a draw failure once per peek, not per frame', () => {
+      const debug = vi.spyOn(console, 'debug').mockImplementation(() => {});
+      video.requestVideoFrameCallback = undefined as never;
+      HTMLCanvasElement.prototype.getContext = (() => ({
+        drawImage: () => {
+          throw new Error('tainted');
+        },
+      })) as never;
+      mountVideo();
+      pointer(video, 'pointerdown', 1, 100, 300);
+      pointer(video, 'pointerdown', 2, 200, 300);
+      tick();
+      tick();
+      const failures = debug.mock.calls.filter((c) => c.join(' ').includes('not drawn'));
+      expect(failures.length).toBe(1);
+    });
   });
 });

@@ -860,19 +860,21 @@
 
       /** A press: whether it starts a gesture of ours. */
       function begin(target: EventTarget | null, at: Sample, pointers: number) {
-        if ((target as HTMLElement | null)?.closest?.(NOT_A_GESTURE) || list.settling) {
-          gesture = null;
-          return;
-        }
         if (pointers >= 2 && gesture && gesture !== 'pending' && gesture !== 'pinch') {
           // A second finger landed on a drag already taken: the pinch owns the touch (pinch to
           // peek, owner 2026-12-15), so the drag is given back - the page springs home, no verdict.
+          // BEFORE the early return below: a finger landing on a button or the rail must not leave
+          // the page mid-drag with no gesture to end it.
           console.debug(
             `[reel-viewer] a second finger landed on a ${gesture} - the drag is given back`
           );
           list.mediaDragging = false;
           list.mediaDragX = 0;
           settle(0, 0);
+        }
+        if ((target as HTMLElement | null)?.closest?.(NOT_A_GESTURE) || list.settling) {
+          gesture = null;
+          return;
         }
         gesture = pointers >= 2 ? 'pinch' : 'pending';
         start = at;

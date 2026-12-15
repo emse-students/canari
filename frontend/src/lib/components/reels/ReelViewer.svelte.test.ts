@@ -300,6 +300,29 @@ describe('ReelViewer', () => {
     expect(track.style.transform).toContain('+ 0px');
   });
 
+  it('gives a drag back when the second finger lands on a button or the rail', async () => {
+    const { playing } = await render();
+    const frame = document.querySelector('[data-reel-viewer] .touch-none')!;
+    const button = frame.querySelector('button')!;
+    const touch = (target: Element, type: string, points: number[]) => {
+      const e = new Event(type, { bubbles: true, cancelable: true });
+      const t = points.map((y, i) => ({ clientX: 100 + i * 80, clientY: y }));
+      Object.defineProperty(e, 'touches', { value: type === 'touchend' ? t.slice(1) : t });
+      Object.defineProperty(e, 'changedTouches', { value: t.slice(0, 1) });
+      target.dispatchEvent(e);
+    };
+    touch(frame, 'touchstart', [600]);
+    touch(frame, 'touchmove', [100]);
+    // The second finger lands on a control: not a gesture of ours, yet the page must go home.
+    touch(button, 'touchstart', [100, 100]);
+    touch(frame, 'touchend', [100, 100]);
+    touch(frame, 'touchend', [100]);
+    await settle();
+    expect(playing()).toEqual(['m-b']);
+    const track = document.querySelector<HTMLElement>('[data-reel-viewer] [style*="translate3d"]')!;
+    expect(track.style.transform).toContain('+ 0px');
+  });
+
   it('shows each reel its age, the same relative time as a post header, and no deletion countdown', async () => {
     await render();
     const slide = document.querySelector('[data-reel-slide]')!;

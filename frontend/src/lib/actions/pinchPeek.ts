@@ -20,7 +20,8 @@ import {
  *
  * A VIDEO PEEKS THROUGH A CANVAS COPY, drawn from the real `<video>` at every presented frame
  * (`requestVideoFrameCallback`, else `requestAnimationFrame`): the real element is only hidden
- * (`visibility`), never moved or paused, so the clip keeps playing and its sound and progress go on.
+ * (`opacity: 0`, so it stays rendered and keeps presenting frames, which `visibility: hidden` may not;
+ * a photo uses `visibility`), never moved or paused, so the clip keeps playing and its sound and progress go on.
  * The redraw is a render loop, not gesture logic: the gesture is still decided by the pointer count.
  *
  * THE GESTURE IS DECIDED BY THE POINTER COUNT AND THE RELEASE, NEVER BY A CLOCK (`nextPeekPhase`):
@@ -61,7 +62,8 @@ interface Peek {
   source: HTMLImageElement | HTMLVideoElement;
   /** Stops the canvas redraw of a video copy (a no-op for a photo). */
   stopDraw: () => void;
-  sourceVisibility: string;
+  /** Puts the real element back exactly as the peek found it. */
+  restore: () => void;
   start: PeekStart;
   /** The last transform applied, the release's starting keyframe. */
   css: string;
@@ -77,8 +79,31 @@ function isDrawn(source: HTMLImageElement | HTMLVideoElement): boolean {
 }
 
 /**
+ * Hides the real element under its copy and returns the function that puts back EXACTLY what was
+ * inline before. A clip goes `opacity: 0`, never `visibility: hidden`: an engine may stop
+ * presenting frames of a hidden video, which would freeze the copy while the sound runs.
+ */
+function hideSource(source: HTMLImageElement | HTMLVideoElement): () => void {
+  const prop = source instanceof HTMLVideoElement ? 'opacity' : 'visibility';
+  const previous = source.style[prop];
+  source.style[prop] = prop === 'opacity' ? '0' : 'hidden';
+  return () => {
+    source.style[prop] = previous;
+  };
+}
+
+/** Consecutive rAF ticks of a playing clip with no video-frame callback before rAF takes over. */
+export const VFC_MISSES_BEFORE_RAF = 2;
+
+/**
  * The copy of a source: an `<img>` of the same file for a photo, a `<canvas>` redrawn from the
- * video at every presented frame for a clip (the real element keeps playing underneath).
+ * video for a clip (the real element keeps playing underneath).
+ *
+ * THE REDRAW MODE IS DECIDED PER FRAME, NEVER BY A CLOCK: `rvfc` (a callback per presented frame)
+ * when the engine has `requestVideoFrameCallback`, else `raf`. A rAF tick runs beside it; when a
+ * PLAYING clip's `currentTime` moved since the last draw and no video-frame callback came for
+ * `VFC_MISSES_BEFORE_RAF` ticks in a row, the callback is not coming, and this peek draws on every
+ * rAF tick from then on.
  */
 function makeCopy(
   doc: Document,
@@ -96,30 +121,68 @@ function makeCopy(
   canvas.height = source.videoHeight;
   const ctx = canvas.getContext('2d');
   if (!ctx) Log.w('pinchPeek', 'no 2d canvas context - the video copy stays blank');
-  const useVfc = typeof source.requestVideoFrameCallback === 'function';
+  let mode: 'rvfc' | 'raf' =
+    typeof source.requestVideoFrameCallback === 'function' ? 'rvfc' : 'raf';
   let stopped = false;
-  let handle = 0;
-  const schedule = () => {
-    if (stopped) return;
-    handle = useVfc ? source.requestVideoFrameCallback(draw) : requestAnimationFrame(draw);
-  };
-  function draw() {
-    if (stopped) return;
+  let vfcHandle: number | null = null;
+  let rafHandle = 0;
+  let vfcSeen = false;
+  let misses = 0;
+  let lastDrawTime = source.currentTime;
+  let drawFailureLogged = false;
+
+  function paint() {
     try {
       ctx?.drawImage(source, 0, 0, canvas.width, canvas.height);
     } catch (error) {
       // A frame that cannot be drawn leaves the previous one: the copy is cosmetic, the clip plays.
-      Log.d('pinchPeek', `video frame not drawn: ${String(error)}`);
+      // Logged ONCE per peek, not per frame.
+      if (!drawFailureLogged) {
+        drawFailureLogged = true;
+        Log.d('pinchPeek', `video frame not drawn (further failures not logged): ${String(error)}`);
+      }
     }
-    schedule();
+    lastDrawTime = source.currentTime;
   }
-  draw();
+  function cancelVfc() {
+    if (vfcHandle !== null) source.cancelVideoFrameCallback(vfcHandle);
+    vfcHandle = null;
+  }
+  function onVfc() {
+    if (stopped || mode !== 'rvfc') return;
+    vfcSeen = true;
+    paint();
+    vfcHandle = source.requestVideoFrameCallback(onVfc);
+  }
+  function onRaf() {
+    if (stopped) return;
+    if (mode === 'rvfc') {
+      const playing = !source.paused && !source.ended;
+      if (vfcSeen) misses = 0;
+      else if (playing && source.currentTime !== lastDrawTime) misses += 1;
+      vfcSeen = false;
+      if (misses >= VFC_MISSES_BEFORE_RAF) {
+        Log.d('pinchPeek', 'no video-frame callback while the clip plays - drawing on every frame');
+        cancelVfc();
+        mode = 'raf';
+      }
+    }
+    if (mode === 'raf') paint();
+    rafHandle = requestAnimationFrame(onRaf);
+  }
+
+  Log.d('pinchPeek', `video copy loop starts (${mode})`);
+  paint();
+  if (mode === 'rvfc') vfcHandle = source.requestVideoFrameCallback(onVfc);
+  rafHandle = requestAnimationFrame(onRaf);
   return {
     el: canvas,
     stopDraw: () => {
+      if (stopped) return;
       stopped = true;
-      if (useVfc) source.cancelVideoFrameCallback(handle);
-      else cancelAnimationFrame(handle);
+      Log.d('pinchPeek', `video copy loop stops (${mode})`);
+      cancelVfc();
+      cancelAnimationFrame(rafHandle);
     },
   };
 }
@@ -206,12 +269,11 @@ export function pinchPeek(node: HTMLElement, initial: PinchPeekParams = {}) {
       scrim,
       source,
       stopDraw,
-      sourceVisibility: source.style.visibility,
+      restore: hideSource(source),
       start: peekStart(a, b, rect),
       css: IDENTITY_CSS,
       scale: 1,
     };
-    source.style.visibility = 'hidden';
     disarmClickGuard('a new peek starts');
     Log.d('pinchPeek', 'two fingers on a photo - peeking');
   }
@@ -232,13 +294,13 @@ export function pinchPeek(node: HTMLElement, initial: PinchPeekParams = {}) {
   function removePeek(why: string) {
     if (!peek) return;
     Log.d('pinchPeek', `the copy is removed (${why})`);
-    const { img, scrim, source, sourceVisibility, stopDraw } = peek;
+    const { img, scrim, restore, stopDraw } = peek;
     peek = null;
     stopDraw();
     img.getAnimations?.().forEach((a) => a.cancel());
     img.remove();
     scrim.remove();
-    source.style.visibility = sourceVisibility;
+    restore();
   }
 
   /** A duration of the motion scale, in ms, read from the document (0 when it is not set). */
