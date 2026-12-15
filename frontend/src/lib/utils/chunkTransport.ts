@@ -163,6 +163,8 @@ export function recordChunkFailure(
       ? ({ kind: 'unprobed' } as ChunkProbe)
       : probeChunk(fetchFn, url, controller.signal);
   });
+  // A new failure replaces the record: the previous one's probe must not run on for nothing.
+  current?.abort();
   current = {
     error: payload,
     url,

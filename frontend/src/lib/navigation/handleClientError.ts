@@ -35,7 +35,7 @@ import { matchChunkFailure } from '$lib/utils/chunkTransport';
  * `vite:preloadError` handler left (`chunkTransport`), matched to the reported error by IDENTITY,
  * never by its text or a clock. It is reported at WARN: its ERROR is owned by `chunkTransport` (a
  * missing chunk, a second failure) or `staleBuild` (a deploy), and the error page retries a transport
- * failure once. Identity through Kit: `handleError` receives the very object a load rejected with.
+ * failure once. Identity through Kit (verified on 3.5.2, `client.js` `load_node` -> `load_route` -> `handle_error`): `handleError` receives the very object a load rejected with.
  *
  * Nothing is returned, so SvelteKit's own status and safe message stand.
  */

@@ -89,6 +89,22 @@ describe('classification at the throw, by identity', () => {
   });
 });
 
+describe('a new failure replaces the record', () => {
+  it('aborts the previous record probe', async () => {
+    quiet();
+    const hang = vi.fn(
+      (_u: string, init: RequestInit) =>
+        new Promise((_r, rej) =>
+          init.signal!.addEventListener('abort', () => rej(new Error('aborted')))
+        )
+    ) as unknown as typeof fetch;
+    const first = recordChunkFailure(new TypeError(`x: ${URL_48}`), 'b1', hang, same);
+    await Promise.resolve();
+    recordChunkFailure(new Error('second'), 'b1', answer(200), same);
+    expect(await first.probe).toEqual({ kind: 'aborted' });
+  });
+});
+
 describe('ownership: only a same-build verdict is ours', () => {
   it('probes on same-build', async () => {
     quiet();
