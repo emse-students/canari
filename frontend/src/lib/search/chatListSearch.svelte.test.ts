@@ -229,6 +229,52 @@ describe('the chat list filter', () => {
       expect(calls.map((c) => c.words)).toEqual(['martin']);
     });
 
+    it('clear() during a pending pause leaves peopleLoading false and asks nothing', async () => {
+      const { calls, people } = pending();
+      const search = wiringWith(people);
+      search.setQuery('ma');
+      await vi.advanceTimersByTimeAsync(SERVER_PACE_MS - 1);
+      expect(search.peopleLoading).toBe(true);
+      search.clear();
+      expect(search.peopleLoading).toBe(false);
+      await vi.advanceTimersByTimeAsync(SERVER_PACE_MS * 3);
+      expect(calls).toEqual([]);
+      expect(search.peopleLoading).toBe(false);
+    });
+
+    it('an index re-run for the words already answered neither re-arms the pause nor shows the spinner', async () => {
+      let onChanged = () => {};
+      const calls: string[] = [];
+      const search = new ChatListSearch(async (changed) => {
+        onChanged = changed;
+        return {
+          provider: {
+            section: 'discussions',
+            source: 'device',
+            search: async () => ({ hits: [] }),
+          },
+          people: {
+            section: 'people',
+            source: 'server',
+            search: (async ({ query }: { query: string }) => {
+              calls.push(query);
+              return { hits: [{ key: 'bob', title: 'Bob' }] };
+            }) as never,
+          },
+          close: () => {},
+        };
+      });
+      search.setQuery('bo');
+      await settle();
+      expect(search.people.map((h) => h.key)).toEqual(['bob']);
+      onChanged();
+      await vi.advanceTimersByTimeAsync(0);
+      expect(search.peopleLoading).toBe(false);
+      expect(search.people.map((h) => h.key)).toEqual(['bob']);
+      await vi.advanceTimersByTimeAsync(SERVER_PACE_MS * 3);
+      expect(calls).toEqual(['bo']);
+    });
+
     it('emptying the field before the pause ends asks nothing', async () => {
       const { calls, people } = pending();
       const search = wiringWith(people);

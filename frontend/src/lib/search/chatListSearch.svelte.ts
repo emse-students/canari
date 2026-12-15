@@ -76,6 +76,7 @@ export class ChatListSearch {
     this.query = '';
     this.generation++;
     this.peoplePacer.cancel();
+    this.peopleLoading = false;
     this.hits = [];
     this.dropPeople();
     this.partial = false;
@@ -111,9 +112,15 @@ export class ChatListSearch {
     }
     // The device's rows never wait on the directory, and the directory is not asked per letter: it
     // is asked once typing pauses (the last words win, `runPeople` re-reads the field itself).
-    if (ready.people && this.query.trim().length >= MIN_QUERY_LENGTH) {
-      this.peopleLoading = true;
-      this.peoplePacer.schedule(() => void this.runPeople(ready));
+    if (mine !== this.generation) return;
+    const words = this.query.trim();
+    if (ready.people && words.length >= MIN_QUERY_LENGTH) {
+      // The index read further with the same words: the answer on screen already is theirs, so the
+      // pause is not re-armed and the spinner does not come back.
+      if (words !== this.peopleFor) {
+        this.peopleLoading = true;
+        this.peoplePacer.schedule(() => void this.runPeople(ready));
+      }
     } else {
       this.peoplePacer.cancel();
       void this.runPeople(ready);

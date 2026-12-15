@@ -262,6 +262,33 @@ describe('directory page', () => {
       expect(names()).toEqual(['Zoe']);
     });
 
+    it('with a chip active, a first letter or a space re-runs nothing', async () => {
+      search.mockResolvedValue({ users: [row('u1', 'Zoe')], total: 1 });
+      await render();
+      fakeTimers();
+      await choose('campus', m.profile_campus_gardanne());
+      search.mockClear();
+      await typeQuery('a');
+      await pause(SERVER_PACE_MS * 3);
+      await typeQuery('a ');
+      await pause(SERVER_PACE_MS * 3);
+      expect(search).not.toHaveBeenCalled();
+    });
+
+    it('picking a chip mid-pause asks once, with the typed name, and the pause never asks again', async () => {
+      search.mockResolvedValue({ users: [row('u1', 'Zoe')], total: 1 });
+      await render();
+      fakeTimers();
+      search.mockClear();
+      await typeQuery('alpha');
+      await pause(SERVER_PACE_MS - 1);
+      await choose('campus', m.profile_campus_gardanne());
+      expect(search).toHaveBeenCalledTimes(1);
+      expect(search).toHaveBeenLastCalledWith(expect.objectContaining({ q: 'alpha' }));
+      await pause(SERVER_PACE_MS * 3);
+      expect(search).toHaveBeenCalledTimes(1);
+    });
+
     it('an over-long name waits for the reader: no paced request', async () => {
       search.mockResolvedValue({ users: [], total: 0 });
       await render();

@@ -74,7 +74,7 @@
     emptyFilters,
     filterIssues,
     hasCriteria,
-    MIN_NAME_LENGTH,
+    effectiveName,
     promoOf,
     withoutFilters,
     type DirectoryFilters,
@@ -171,7 +171,8 @@
   $effect(() => {
     const draft = queryDraft;
     untrack(() => {
-      if (!alive || draft === filters.query) {
+      const wanted = effectiveName(draft);
+      if (!alive || wanted === filters.query) {
         pacer.cancel();
         return;
       }
@@ -181,11 +182,9 @@
         return;
       }
       pacer.schedule(() => {
-        // A name the server refuses as too short is not sent: the search runs without a name (it
-        // clears the list when nothing else is picked), so a first letter never earns a 400.
-        const query = draft.trim().length >= MIN_NAME_LENGTH ? draft : '';
-        Log.d('directory', 'paced search', { chars: draft.trim().length, sent: query !== '' });
-        void runSearch({ ...filters, query });
+        // A name too short for the server is `''` here (`effectiveName`): a first letter never earns a 400.
+        Log.d('directory', 'paced search', { chars: wanted.length });
+        void runSearch({ ...filters, query: wanted });
       });
     });
   });
@@ -207,7 +206,7 @@
     const arrived = page.url.searchParams.get('q')?.trim() ?? '';
     if (arrived) {
       queryDraft = arrived;
-      void runSearch({ ...filters, query: arrived });
+      void runSearch({ ...filters, query: effectiveName(arrived) });
     }
   }
 
@@ -319,14 +318,14 @@
   function submit(e: Event) {
     e.preventDefault();
     if (queryIssue) return;
-    void runSearch({ ...filters, query: queryDraft });
+    void runSearch({ ...filters, query: effectiveName(queryDraft) });
   }
 
   /** A filter picked from its chip's menu: an explicit act, so it searches at once with the name as typed. */
   function pick(patch: Partial<DirectoryFilters>) {
     Log.d('directory', 'filter picked', Object.keys(patch));
     if (queryIssue) return;
-    void runSearch({ ...filters, query: queryDraft, ...patch });
+    void runSearch({ ...filters, query: effectiveName(queryDraft), ...patch });
   }
 
   /** The field's own cross (grey like /search's): empties the name, and re-asks if a name was in force. */
