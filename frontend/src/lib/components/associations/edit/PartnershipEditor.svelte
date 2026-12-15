@@ -36,6 +36,7 @@
     type PartnershipClaimMode,
     type PartnershipClaimRow,
   } from '$lib/associations/api';
+  import { PartnershipCodesPartialError } from '$lib/associations/partnershipCodes';
   import { readCardTotalCodes } from '$lib/associations/partialWriteRecovery';
   import Textarea from '$lib/components/ui/Textarea.svelte';
   import MarkdownComposerField from '$lib/components/shared/MarkdownComposerField.svelte';
@@ -181,7 +182,11 @@
       onSaved({ ...card, totalCodes }, false);
     } catch (e) {
       Log.w('partnershipEditor', 'adding codes failed', e);
-      error = m.common_save_error();
+      // The member is told how far it got, in our words: never the server's prose.
+      error =
+        e instanceof PartnershipCodesPartialError
+          ? m.asso_partnership_codes_partial({ count: e.added })
+          : m.common_save_error();
       // Earlier chunks were written: show the stock the server holds, not the one from before.
       const totalCodes = await readCardTotalCodes(asso.id, card.id);
       if (totalCodes !== null) onSaved({ ...card, totalCodes }, false);

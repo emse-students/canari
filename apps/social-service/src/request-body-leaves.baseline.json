@@ -13,7 +13,6 @@
     }
   },
   "unbounded": [
-    "AddPartnershipCodesDto.codes",
     "CreateAssociationCalendarEventDto.reach",
     "CreateFormDto.items",
     "CreateFormDto.paymentMethods",
@@ -21,20 +20,16 @@
     "CreatePostDto.media",
     "CreatePostDto.polls",
     "CreatePostDto.reach",
-    "CreateProductDto.requiredTags",
     "FormItemDto.options",
     "FormItemDto.rows",
     "PollInputDto.options",
-    "ReorderMembersDto.userIds",
     "SaveFormDraftDto.document",
     "UpdateAssociationCalendarEventDto.reach",
     "UpdatePostDto.images",
     "UpdatePostDto.media",
     "UpdatePostDto.polls",
     "UpdatePostDto.reach",
-    "UpdatePosterProjectDto.layout",
-    "UpdateProductDto.requiredTags",
-    "VotePollDto.optionIds"
+    "UpdatePosterProjectDto.layout"
   ],
   "untyped": [
     "AccountBellsController.setLevel",
