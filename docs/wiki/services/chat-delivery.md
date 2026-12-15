@@ -2298,6 +2298,16 @@ same counts: a small over-count, accepted.** A silent wake (a Welcome, a receipt
 The residual `received - foreground - held - failed - served(wake_fetch)` is a handler that started
 and died before its request was made or answered.
 
+**Read on a device, 2026-12-15** (Mi 9T, `1.11.0-alpha.1`, dev): with the app closed and airplane
+mode on, a message sent, then airplane mode off, the wake arrived about 6 s after the network came
+back and the real notification showed once, with no duplicate. A second wake after HOME did the same.
+A message received with the conversation in front came over the socket with no wake. Dev's
+`push_delivery_daily` then held `wake_device / received / message/visible = 2`, one per wake. That
+proves the device-to-server chain. `held` and `recovered` cannot be produced on the bench: in airplane
+mode the provider delivers nothing, so the handler never meets a failed fetch, and no bench tool blocks
+the server alone. Those branches stay pinned by `WakeReportTest` and the held-wake JVM tests, and
+production's own counts are their reading.
+
 **How a count rides exactly one request.** The device CLAIMS what it owes into an in-flight slot
 under one lock when it builds a request, so a concurrent fetch (a burst, a live wake and a replay)
 carries none of it. A 200 drops the slot; any other end (4xx/5xx, transport) restores the counts. A
