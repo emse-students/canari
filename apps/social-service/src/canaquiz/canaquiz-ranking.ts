@@ -26,6 +26,20 @@ export interface PlayerStanding {
   gapUp: GapTo | null;
   /** For a leader only: the lead over the second; null otherwise or when alone. Never a gap DOWN. */
   leadOver: GapTo | null;
+  /**
+   * How many players are in the game ("Tu es 2e sur 8"), or null for a player holding the lowest
+   * points while someone holds more: "n" beside a rank equal to n would designate the last one, which
+   * the charter forbids, so that player is never told n.
+   */
+  of: number | null;
+}
+
+/** The player count a standing may carry: see {@link PlayerStanding.of}. */
+export function fieldSizeFor(ranked: readonly RankedPlayer[], points: number): number | null {
+  if (ranked.length <= 1) return ranked.length;
+  const min = Math.min(...ranked.map((p) => p.points));
+  const max = Math.max(...ranked.map((p) => p.points));
+  return points === min && max > min ? null : ranked.length;
 }
 
 export interface RankedPlayer {
@@ -88,6 +102,7 @@ export function standingOf(
       streak: me.streak,
       gapUp: ahead ? toGap(ahead, ahead.points - me.points) : null,
       leadOver: null,
+      of: fieldSizeFor(ranked, me.points),
     };
   }
   const other = ranked.find((p) => p.playerId !== playerId);
@@ -97,5 +112,6 @@ export function standingOf(
     streak: me.streak,
     gapUp: null,
     leadOver: other ? toGap(other, me.points - other.points) : null,
+    of: fieldSizeFor(ranked, me.points),
   };
 }

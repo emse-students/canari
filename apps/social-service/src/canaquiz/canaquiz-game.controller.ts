@@ -1,4 +1,14 @@
-import { Body, Controller, Get, Headers, HttpCode, Param, Post, UseGuards } from '@nestjs/common';
+import {
+  Body,
+  Controller,
+  Delete,
+  Get,
+  Headers,
+  HttpCode,
+  Param,
+  Post,
+  UseGuards,
+} from '@nestjs/common';
 import { NginxAuthGuard } from '../common/guards/nginx-auth.guard';
 import { RouteParams } from '../common/route-params';
 import { CanaquizEnabledGuard } from './canaquiz-enabled.guard';
@@ -9,7 +19,7 @@ import { AnswerDto, CreateGameDto, JoinGameDto, NextDto, SetJoinsDto } from './d
  * CanaQuiz live game (slice 2). Same lock as authoring: 404 for everyone while `CANAQUIZ_ENABLED` is
  * off. Host routes answer 404 to anyone who does not host the game.
  */
-@RouteParams({ id: 'uuid' })
+@RouteParams({ id: 'uuid', playerId: 'uuid' })
 @Controller('canaquiz')
 @UseGuards(CanaquizEnabledGuard, NginxAuthGuard)
 export class CanaquizGameController {
@@ -58,6 +68,17 @@ export class CanaquizGameController {
   @HttpCode(200)
   joins(@Headers('x-user-id') userId: string, @Param('id') id: string, @Body() dto: SetJoinsDto) {
     return this.games.setJoinsOpen(id, userId, dto.open === true);
+  }
+
+  /** Host: removes a player from the lobby (the removed phone is told, and cannot come back). */
+  @Delete('games/:id/players/:playerId')
+  @HttpCode(200)
+  removePlayer(
+    @Headers('x-user-id') userId: string,
+    @Param('id') id: string,
+    @Param('playerId') playerId: string
+  ) {
+    return this.games.removePlayer(id, userId, playerId);
   }
 
   @Post('games/:id/end')

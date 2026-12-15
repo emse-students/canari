@@ -42,7 +42,12 @@ export class CanaquizGuestController {
   @Post('games/join')
   @HttpCode(200)
   async join(@Req() req: Parameters<typeof clientAddress>[0], @Body() dto: GuestJoinDto) {
-    const joined = await this.games.joinGuest(dto.code, dto.pseudonym, clientAddress(req));
+    const joined = await this.games.joinGuest(
+      dto.code,
+      dto.pseudonym,
+      clientAddress(req),
+      dto.character
+    );
     const token = mintGuestToken(
       { gameId: joined.gameId, playerId: joined.playerId },
       process.env.JWT_SECRET ?? '',

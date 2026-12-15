@@ -47,6 +47,19 @@ describe('CanaQuiz gateway events', () => {
     );
   });
 
+  it('tells a removal to the host and every player, the removed one included (its row stays)', async () => {
+    const { events, redis } = build([
+      { id: 'p1', userId: 'alice' },
+      { id: 'p2', userId: null },
+    ]);
+    await events.fanOut({ type: 'player.removed', gameId: GAME, playerId: 'p1' });
+    expect(redis.publishChannelEvent).toHaveBeenCalledWith(
+      CANAQUIZ_GAME_FRAME,
+      { gameId: GAME, event: 'player.removed' },
+      ['host', 'alice', 'qg:p2']
+    );
+  });
+
   it('tells a join to the host alone: the room never learns who else is in', async () => {
     const { events, redis, ds } = build([{ id: 'p1', userId: 'alice' }]);
     await events.fanOut({ type: 'player.joined', gameId: GAME, playerId: 'p1', name: 'Alice' });

@@ -57,6 +57,7 @@ describe('standingOf: the gap is always toward the player ahead', () => {
       streak: 5,
       gapUp: { playerId: 'hugo', name: 'HUGO', points: 480 },
       leadOver: null,
+      of: null,
     });
     expect(Object.keys(s ?? {})).not.toContain('last');
   });
@@ -70,6 +71,17 @@ describe('standingOf: the gap is always toward the player ahead', () => {
     const tie = rankPlayers([player('a', 500, 1), player('b', 500, 2)]);
     expect(standingOf(tie, 'a')?.leadOver).toEqual({ playerId: 'b', name: 'B', points: 0 });
     expect(standingOf(rankPlayers([player('a', 5)]), 'a')?.leadOver).toBeNull();
+  });
+
+  it('tells a player how many are playing, except the one who holds the lowest points', () => {
+    const r = rankPlayers([player('a', 500, 1), player('b', 300, 2), player('c', 100, 3)]);
+    expect(standingOf(r, 'a')?.of).toBe(3);
+    expect(standingOf(r, 'b')?.of).toBe(3);
+    expect(standingOf(r, 'c')?.of).toBeNull();
+    // Alone, or all level: nobody is last, so everybody may be told.
+    expect(standingOf(rankPlayers([player('a', 5)]), 'a')?.of).toBe(1);
+    const level = rankPlayers([player('a', 0, 1), player('b', 0, 2)]);
+    expect(standingOf(level, 'b')?.of).toBe(2);
   });
 
   it('knows nobody it was not given', () => {

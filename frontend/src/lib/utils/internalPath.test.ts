@@ -5,6 +5,7 @@ vi.mock('$app/paths', () => ({ resolve: (pathname: string) => `/canari/${pathnam
 import {
   appPathFromPathname,
   loginAfterSessionExpiry,
+  isSignedOutPath,
   loginReturningTo,
   safeInternalPath,
 } from './internalPath';
@@ -133,5 +134,14 @@ describe('safeInternalPath', () => {
       const kept = safeInternalPath(value, '/posts');
       expect(new URL(kept, page).origin).toBe('https://canari.test');
     }
+  });
+});
+
+describe('isSignedOutPath: the CanaQuiz guest page', () => {
+  it('lets a signed-out guest open /q, with or without the code, and nothing that merely starts with q', () => {
+    expect(isSignedOutPath('/q')).toBe(true);
+    expect(isSignedOutPath('/q?code=ABCD')).toBe(true);
+    expect(isSignedOutPath('/quiz')).toBe(false);
+    expect(isSignedOutPath('/canaquiz')).toBe(false);
   });
 });

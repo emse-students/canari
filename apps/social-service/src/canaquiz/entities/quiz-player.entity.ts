@@ -37,4 +37,12 @@ export class QuizPlayer {
 
   @Column({ type: 'timestamptz', default: () => 'now()' })
   joinedAt: Date;
+
+  /** Set when the host removed the player from the lobby; the row stays so the phone can say so. */
+  @Column({ type: 'timestamptz', nullable: true })
+  removedAt: Date | null;
+
+  /** A GUEST's character spec (a member's is read from the account), validated at join. */
+  @Column({ type: 'jsonb', nullable: true })
+  character: Record<string, number> | null;
 }

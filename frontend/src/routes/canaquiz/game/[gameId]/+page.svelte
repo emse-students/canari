@@ -1,0 +1,164 @@
+<script lang="ts">
+  import { onDestroy, onMount } from 'svelte';
+  import { page } from '$app/state';
+  import { goto } from '$app/navigation';
+  import { resolve } from '$app/paths';
+  import Button from '$lib/components/ui/Button.svelte';
+  import ProjectorScreen from '$lib/components/canaquiz/game/ProjectorScreen.svelte';
+  import { GameSession } from '$lib/canaquiz/gameSession.svelte';
+  import {
+    endGame,
+    memberClient,
+    nextGame,
+    removePlayer,
+    setJoinsOpen,
+    startGame,
+  } from '$lib/canaquiz/gameApi';
+  import { hostNext } from '$lib/canaquiz/gameView';
+  import { showConfirm } from '$lib/stores/confirm.svelte';
+  import { m } from '$lib/paraglide/messages';
+  import { Log } from '$lib/utils/Log';
+
+  const gameId = $derived(page.params.gameId ?? '');
+  const quizTitle = $derived(page.url.searchParams.get('t') || m.canaquiz_title());
+
+  let session = $state<GameSession | null>(null);
+  let qrSvg = $state('');
+  let failure = $state<string | null>(null);
+  let busy = $state(false);
+
+  const game = $derived(session?.state ?? null);
+  const joinHost = $derived(typeof location === 'undefined' ? '' : location.host);
+  const next = $derived(game ? hostNext(game) : null);
+
+  onMount(async () => {
+    Log.d('CANAQUIZ', 'host screen opened');
+    const s = new GameSession(gameId, memberClient);
+    session = s;
+    await s.open();
+  });
+  onDestroy(() => session?.close());
+
+  $effect(() => {
+    const code = game?.code;
+    if (!code || qrSvg) return;
+    const url = `${location.origin}/q?code=${encodeURIComponent(code)}`;
+    void import('qrcode')
+      .then((qr) => qr.toString(url, { type: 'svg', margin: 0 }))
+      .then((svg) => (qrSvg = svg))
+      .catch((err) =>
+        Log.w('CANAQUIZ', 'join QR could not be drawn, the code is still shown', err)
+      );
+  });
+
+  async function command(
+    run: () => Promise<void>,
+    failureText: string = m.canaquiz_game_host_failed()
+  ): Promise<void> {
+    if (busy) return;
+    busy = true;
+    failure = null;
+    try {
+      await run();
+      await session?.refresh('host command');
+    } catch (err) {
+      Log.w('CANAQUIZ', 'host command refused', err);
+      failure = failureText;
+      await session?.refresh('host command failed');
+    } finally {
+      busy = false;
+    }
+  }
+
+  function advance(): Promise<void> {
+    if (!game || !next) return Promise.resolve();
+    const s = game;
+    return command(() => (s.status === 'lobby' ? startGame(gameId) : nextGame(gameId, next.from)));
+  }
+
+  function kick(playerId: string): Promise<void> {
+    return command(() => removePlayer(gameId, playerId), m.canaquiz_game_kick_failed());
+  }
+
+  async function stop(): Promise<void> {
+    if (!(await showConfirm(m.canaquiz_game_host_stop_confirm(), { danger: true }))) return;
+    await command(() => endGame(gameId));
+    await goto(resolve('/canaquiz'));
+  }
+
+  const label = $derived(
+    next?.label === 'start'
+      ? m.canaquiz_game_host_start()
+      : next?.label === 'reveal'
+        ? m.canaquiz_game_host_reveal()
+        : next?.label === 'ranking'
+          ? m.canaquiz_game_host_ranking()
+          : next?.label === 'finish'
+            ? game?.status === 'ranking'
+              ? m.canaquiz_game_host_finish()
+              : m.canaquiz_game_host_continue()
+            : m.canaquiz_game_host_next()
+  );
+</script>
+
+<div class="host">
+  {#if game && session}
+    <ProjectorScreen
+      {game}
+      {quizTitle}
+      fetchedAt={session.fetchedAt}
+      {joinHost}
+      {qrSvg}
+      onRemove={(id) => kick(id)}
+    />
+    <div class="bar">
+      {#if failure}<span role="alert">{failure}</span>{/if}
+      {#if game.status === 'lobby'}
+        <Button
+          variant="secondary"
+          disabled={busy}
+          onclick={() => command(() => setJoinsOpen(gameId, game.access.joinsClosed))}
+          >{game.access.joinsClosed
+            ? m.canaquiz_game_host_open_joins()
+            : m.canaquiz_game_host_close_joins()}</Button
+        >
+      {/if}
+      {#if game.status !== 'finished'}
+        <Button disabled={busy} onclick={advance}>{label}</Button>
+        <Button variant="secondary" disabled={busy} onclick={stop}
+          >{m.canaquiz_game_host_stop()}</Button
+        >
+      {:else}
+        <Button onclick={() => goto(resolve('/canaquiz'))}>{m.canaquiz_game_host_continue()}</Button
+        >
+      {/if}
+    </div>
+  {:else if session?.error}
+    <p class="msg">{m.canaquiz_game_load_failed()}</p>
+    <Button onclick={() => session?.refresh('retry')}>{m.canaquiz_game_retry()}</Button>
+  {:else}
+    <p class="msg">{m.canaquiz_game_loading()}</p>
+  {/if}
+</div>
+
+<style>
+  .host {
+    min-height: 100dvh;
+    background: var(--cq-desk);
+    color: var(--cq-on-desk);
+    display: flex;
+    flex-direction: column;
+    align-items: center;
+    justify-content: center;
+    gap: 0.8rem;
+    padding: 0.8rem;
+  }
+  .bar {
+    display: flex;
+    gap: 0.6rem;
+    align-items: center;
+  }
+  .msg {
+    font-family: var(--font-display);
+  }
+</style>

@@ -12,7 +12,7 @@ export abstract class CanaquizDirectory {
   abstract displayNameOf(userId: string): Promise<string | null>;
   /**
    * The characters (the stored spec, validated by the client's own `validateCharacter`) of the given
-   * PLAYERS, keyed by player id. A guest and a member with no choice have no entry.
+   * PLAYERS, keyed by player id. A guest has the one it drew at join (stored with the player); a member the account's; neither has no entry.
    */
   abstract charactersOf(playerIds: readonly string[]): Promise<Map<string, unknown>>;
 }
@@ -38,9 +38,9 @@ export class SqlCanaquizDirectory extends CanaquizDirectory {
   async charactersOf(playerIds: readonly string[]): Promise<Map<string, unknown>> {
     if (playerIds.length === 0) return new Map();
     const rows: { id: string; spec: unknown }[] = await this.ds.query(
-      `SELECT p."id" AS id, c."spec" AS spec
-         FROM quiz_players p JOIN canaquiz_characters c ON c."userId" = p."userId"
-        WHERE p."id" = ANY($1::uuid[])`,
+      `SELECT p."id" AS id, COALESCE(c."spec", p."character") AS spec
+         FROM quiz_players p LEFT JOIN canaquiz_characters c ON c."userId" = p."userId"
+        WHERE p."id" = ANY($1::uuid[]) AND COALESCE(c."spec", p."character") IS NOT NULL`,
       [playerIds]
     );
     return new Map(rows.map((r) => [r.id, r.spec]));

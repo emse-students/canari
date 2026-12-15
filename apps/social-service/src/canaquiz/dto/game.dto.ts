@@ -28,6 +28,10 @@ export class GuestJoinDto {
 
   @IsOptional()
   pseudonym?: string;
+
+  /** The character the guest drew (seven catalogue indices); validated by the service. */
+  @IsOptional()
+  character?: unknown;
 }
 
 /** Body of `POST /canaquiz/games/join`. */
