@@ -126,6 +126,17 @@ The game screens are the second pull request of the slice (next section). Decisi
 - **A guest screen stops reconnecting** once its state is terminal (finished, removed) or the server refused its pass (401, 403, 404 on the state read), decided from the last state and the typed status, never a message.
 - **Remaining differences from the mock-up** (the screens were compared one by one, light and dark, with headless-browser captures of the mock-up and of the app): the theme chips and the host harness are a design aid, replaced by the real host bar and the app theme; the leaderboard reorders by translating each row to its new slot (`transform`, one transition), not by removing and re-inserting DOM nodes; the chosen fonts are the self-hosted ones, not the CDN ones; a real phone shows the screen full-bleed, not inside the drawn handset; the projector is letterboxed 16:9 on the desk colour; the join QR is black on white (scan contrast) where the mock-up's is navy; the answer tiles use the 12px card radius token where the mock-up has 14px (the scale has no 14px); the code field uses the field radius token; the characters differ only by the fixtures used for the captures.
 
+## Moderation (slice 4, first half)
+
+Built behind the same switch; the results view, the summary PDF, the 30-day sweep and the Art. 30 register entry are the second half of slice 4 and are NOT built yet.
+
+- **Two gestures, two lifetimes.** A pseudonym is hidden or shown again by the host (`POST games/:id/players/:playerId/name-hidden`, `{hidden}`; column `quiz_players."nameHiddenAt"`, migration 216). A typed spelling is hidden for good, per question and per exact trimmed text (`POST games/:id/answers/hide-text`, `{questionIndex, text}`; column `quiz_answers."textHiddenAt"`): there is no gesture to show it again, because the host never sees it again either. Hiding changes what is DISPLAYED only: points, rank and the answered count stay.
+- **One masking point.** `rankPlayers` (`canaquiz-ranking.ts`) blanks a hidden name (`name: ''`, `nameHidden: true`), so the head, the podium, the neighbours and the gap lines inherit it; the lobby list does the same. The hidden player still sees their own name on their phone (`me.name`). The clients draw a Paraglide "hidden name" label for an empty name; the host's lobby shows the label plus a toggle to unhide.
+- **Hidden typed text** is skipped by `typedSpellings`; the host gets `typedHidden` (a count, only when above 0) and no one gets the text. Both gestures push a `moderation.changed` signal (no index, no content) so every screen refetches its own scoped view.
+- **Removal now works at any point** of an unfinished game (it was lobby-only): a removed player's answers count in no reveal, result or ranking, and ranks close up because the ranking is derived on every read.
+- **Tests**: `canaquiz-hidden-text.spec.ts` plays a real service over in-memory repositories and asserts a hidden pseudonym and a hidden text are in NO state of NO viewer (host, players) in any phase; ranking and view specs hold the masks; the integration spec replays migration 216.
+- **Charter**: kindness ("nobody is shown last" is unchanged: hiding a name never moves a rank) and principle 3 (nothing sold or kept: the text is never shipped, not merely hidden by the client).
+
 ## Settled design choices (reversible)
 
 - MANAGE_FORMS is reused, no new permission flag.
@@ -146,4 +157,4 @@ Owner, 2026-12-10: a player picks a character, drawn in the style of Le Pic (fla
 
 ## Slices
 
-See the plan in the backlog entry. Slices 1 (authoring), 2 (the live game, server) and 3 (players and realtime, server and gateway, then UI) are built; the switch is OFF in production and ON on dev and local (dev's compose pins it `true` since 2026-12-15, so the readings happen there; the frontend needs nothing else, it draws "not open yet" only when the availability probe gets a 404); the integration specs need `SOCIAL_IT_DATABASE_URL`.
+See the plan in the backlog entry. Slices 1 (authoring), 2 (the live game, server) and 3 (players and realtime, server and gateway, then UI) are built, and slice 4's moderation half ([moderation](#moderation-slice-4-first-half)); the switch is OFF in production and ON on dev and local (dev's compose pins it `true` since 2026-12-15, so the readings happen there; the frontend needs nothing else, it draws "not open yet" only when the availability probe gets a 404); the integration specs need `SOCIAL_IT_DATABASE_URL`.

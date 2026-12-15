@@ -1,9 +1,10 @@
 import { Column, Entity, Index, PrimaryColumn } from 'typeorm';
 
 /**
- * One achievement EARNED by one player (migration 216): the primary key (player, id, tier) makes the award
- * idempotent. Nothing is stored for a loss. `scoreId` is the verified ranked win that earned it; the database
- * deletes the row with that score. The service reconciles the others against the surviving scores.
+ * One achievement EARNED by one player (migration 217): the primary key (player, id, tier) makes the award
+ * idempotent. Nothing is stored for a loss. `scoreId` is the verified ranked win that credited it; the database
+ * sets it NULL when that score is removed, and the service (under the player's lock) re-credits the row to another
+ * win that still justifies it, keeping `earnedAt`, or revokes it. Only the service writes the table.
  */
 @Entity('minesweeper_achievements')
 export class MinesweeperAchievement {

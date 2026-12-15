@@ -134,17 +134,22 @@ export function standingLine(me: PlayerStanding | null): StandingLine {
   return { kind: 'behind', name: me.gapUp.name, points: gap, rank: me.rank - 1 };
 }
 
+/** A pseudonym the host hid arrives empty: the neutral label stands in for it. */
+function shownName(name: string): string {
+  return name ? name : m.canaquiz_game_name_hidden();
+}
+
 /** Localised standing sentence; null when there is nothing to say. */
 export function standingText(line: StandingLine): string | null {
   switch (line.kind) {
     case 'leader':
-      return m.canaquiz_game_lead_over({ points: line.points, name: line.name });
+      return m.canaquiz_game_lead_over({ points: line.points, name: shownName(line.name) });
     case 'tied':
-      return m.canaquiz_game_tied_with({ name: line.name });
+      return m.canaquiz_game_tied_with({ name: shownName(line.name) });
     case 'behind':
       return m.canaquiz_game_behind({
         points: line.points,
-        name: line.name,
+        name: shownName(line.name),
         rank: rankLabel(line.rank),
       });
     default:

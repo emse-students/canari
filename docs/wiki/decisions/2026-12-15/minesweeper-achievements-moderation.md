@@ -1,7 +1,7 @@
 # A removed score or a banned player takes the derived achievements with it (owner, 2026-12-15)
 
-1. **A removed score** revokes, in the same transaction, what only that win justified; what another surviving win
-   still justifies stays, credited to it.
+1. **A removed score** revokes, in the same transaction (under the player's advisory lock), what only that win
+   justified; what another surviving win still justifies stays, credited to it with its original `earnedAt`.
 2. **A banned player** shows no achievement (own or public list), as no score: nothing is deleted, an unban
    restores them.
 3. **An erased account** loses its rows (`account-erasure.ts`).

@@ -13,7 +13,15 @@ import { NginxAuthGuard } from '../common/guards/nginx-auth.guard';
 import { RouteParams } from '../common/route-params';
 import { CanaquizEnabledGuard } from './canaquiz-enabled.guard';
 import { CanaquizGameService } from './canaquiz-game.service';
-import { AnswerDto, CreateGameDto, JoinGameDto, NextDto, SetJoinsDto } from './dto/game.dto';
+import {
+  AnswerDto,
+  CreateGameDto,
+  HideTypedTextDto,
+  JoinGameDto,
+  NextDto,
+  SetJoinsDto,
+  SetNameHiddenDto,
+} from './dto/game.dto';
 
 /**
  * CanaQuiz live game (slice 2). Same lock as authoring: 404 for everyone while `CANAQUIZ_ENABLED` is
@@ -70,7 +78,7 @@ export class CanaquizGameController {
     return this.games.setJoinsOpen(id, userId, dto.open === true);
   }
 
-  /** Host: removes a player from the lobby (the removed phone is told, and cannot come back). */
+  /** Host: removes a player from the game (the removed phone is told, and cannot come back). */
   @Delete('games/:id/players/:playerId')
   @HttpCode(200)
   removePlayer(
@@ -79,6 +87,29 @@ export class CanaquizGameController {
     @Param('playerId') playerId: string
   ) {
     return this.games.removePlayer(id, userId, playerId);
+  }
+
+  /** Host: hides (or shows again) a player's pseudonym from every other client and every result. */
+  @Post('games/:id/players/:playerId/name-hidden')
+  @HttpCode(200)
+  nameHidden(
+    @Headers('x-user-id') userId: string,
+    @Param('id') id: string,
+    @Param('playerId') playerId: string,
+    @Body() dto: SetNameHiddenDto
+  ) {
+    return this.games.setNameHidden(id, userId, playerId, dto.hidden === true);
+  }
+
+  /** Host: hides a typed answer's text from every list and every result. */
+  @Post('games/:id/answers/hide-text')
+  @HttpCode(200)
+  hideText(
+    @Headers('x-user-id') userId: string,
+    @Param('id') id: string,
+    @Body() dto: HideTypedTextDto
+  ) {
+    return this.games.hideTypedText(id, userId, dto.questionIndex, dto.text);
   }
 
   @Post('games/:id/end')
