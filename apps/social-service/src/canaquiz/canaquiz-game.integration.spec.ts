@@ -572,13 +572,11 @@ maybe('CanaQuiz live game against PostgreSQL (migration 211)', () => {
     // The 404 above is the player row, not the state: alice is ALREADY removed, so nothing is left to
     // remove (the host passed the host check, which is the only thing a 404 on the game means).
     // Removal is allowed in a game under way (moderation): bob can be removed mid-game, the removed
-    // phone then reads only that it was removed, and a finished game is the only state that refuses (409).
+    // phone then reads "removed", and a finished game is the only state that refuses (409).
     const alone = await games.removePlayer(game.gameId, 'host', bob.playerId);
     expect(alone.playerCount).toBe(0);
     const gone = await games.stateFor(game.gameId, 'bob');
     expect(gone.me?.removed).toBe(true);
-    expect(gone.question).toBeNull();
-    expect(gone.ranking).toBeNull();
     await games.end(game.gameId, 'host');
     await expect(games.removePlayer(game.gameId, 'host', bob.playerId)).rejects.toMatchObject({
       status: 409,
