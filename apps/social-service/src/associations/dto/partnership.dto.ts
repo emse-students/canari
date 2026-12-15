@@ -128,10 +128,13 @@ export class UpdatePartnershipCardDto {
   badgeText?: string | null;
 }
 
-/** DTO for bulk-adding codes to a `code_pool` card. Already-stored codes are silently skipped. */
-/** Most codes one bulk add may carry (one leaf each; the WAF ceiling is 1000 per body). */
+/**
+ * Most codes one bulk add may carry (one leaf each; the WAF ceiling is 1000 per body). Pinned to
+ * `libs/contracts/partnership-codes.json` by `partnership-codes-contract.spec.ts`.
+ */
 export const PARTNERSHIP_CODES_MAX = 500;
 
+/** DTO for bulk-adding codes to a `code_pool` card. Already-stored codes are silently skipped. */
 export class AddPartnershipCodesDto {
   @IsArray()
   @ArrayNotEmpty()
