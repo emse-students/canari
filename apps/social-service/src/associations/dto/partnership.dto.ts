@@ -1,4 +1,5 @@
 import {
+  ArrayMaxSize,
   ArrayNotEmpty,
   IsArray,
   IsBoolean,
@@ -128,9 +129,13 @@ export class UpdatePartnershipCardDto {
 }
 
 /** DTO for bulk-adding codes to a `code_pool` card. Already-stored codes are silently skipped. */
+/** Most codes one bulk add may carry (one leaf each; the WAF ceiling is 1000 per body). */
+export const PARTNERSHIP_CODES_MAX = 500;
+
 export class AddPartnershipCodesDto {
   @IsArray()
   @ArrayNotEmpty()
+  @ArrayMaxSize(PARTNERSHIP_CODES_MAX)
   @IsString({ each: true })
   @MaxLength(200, { each: true })
   codes: string[];
