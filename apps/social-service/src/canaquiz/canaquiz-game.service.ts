@@ -902,8 +902,9 @@ export class CanaquizGameService {
     let result: NonNullable<GameState['me']>['result'] = null;
     let answeredCount: number | undefined;
     let answered = false;
+    let answers: QuizAnswer[] = [];
     if (q && game.status !== 'lobby') {
-      const answers = await m
+      answers = await m
         .getRepository(QuizAnswer)
         .find({ where: { gameId, questionIndex: game.currentIndex } });
       answered = !!player && answers.some((a) => a.playerId === player.id);
@@ -925,7 +926,14 @@ export class CanaquizGameService {
       }
     }
     const showRanking = game.status === 'ranking' || game.status === 'finished';
-    const top = showRanking ? topOf(ranked) : [];
+    // The ranking follows the reveal of the current question: each row carries what that question
+    // earned, which the client draws as "+N" (the totals already include it).
+    const gains = new Map(answers.map((a) => [a.playerId, a.points]));
+    const top = showRanking
+      ? topOf(ranked).map((r) =>
+          game.status === 'ranking' ? { ...r, gain: gains.get(r.playerId) ?? 0 } : r
+        )
+      : [];
     const lobbyPlayers =
       isHost && game.status === 'lobby'
         ? ranked.map((p) => ({ playerId: p.playerId, name: p.name }))

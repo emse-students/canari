@@ -22,7 +22,7 @@
   import { goto } from '$app/navigation';
   import { onDestroy, onMount, tick } from 'svelte';
   import { page } from '$app/state';
-  import { LayoutGrid, List, Search } from '@lucide/svelte';
+  import { LayoutGrid, List, Search, X } from '@lucide/svelte';
   import PageContainer from '$lib/components/layout/PageContainer.svelte';
   import PageHeader from '$lib/components/layout/PageHeader.svelte';
   import Button from '$lib/components/ui/Button.svelte';
@@ -290,6 +290,13 @@
     void runSearch({ ...filters, query: queryDraft, ...patch });
   }
 
+  /** The field's own cross (grey like /search's): empties the name, and re-asks if a name was in force. */
+  function clearQuery() {
+    Log.d('directory', 'query cleared', { hadSubmitted: filters.query !== '' });
+    queryDraft = '';
+    if (filters.query !== '') void runSearch({ ...filters, query: '' });
+  }
+
   function clearAll() {
     Log.d('directory', 'filters cleared');
     void runSearch(withoutFilters(filters));
@@ -348,9 +355,23 @@
         placeholder={m.directory_name_placeholder()}
         invalid={queryIssue}
         bind:value={queryDraft}
-        class="min-w-0 flex-1"
+        class="ui-search-own-clear min-w-0 flex-1"
       >
         {#snippet leading()}<Search size={18} aria-hidden="true" />{/snippet}
+        {#snippet trailing()}
+          {#if queryDraft}
+            <Button
+              variant="bare"
+              icon
+              class="text-text-muted hover:text-text-main rounded-full"
+              aria-label={m.chat_clear_search_label()}
+              data-directory-query-clear
+              onclick={clearQuery}
+            >
+              <X size={16} />
+            </Button>
+          {/if}
+        {/snippet}
       </Input>
       <div class="flex shrink-0 gap-1" role="group" aria-label={m.directory_view_label()}>
         <Button

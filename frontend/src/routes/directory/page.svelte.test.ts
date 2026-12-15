@@ -187,6 +187,34 @@ describe('directory page', () => {
     expect(names()).toEqual(['Alice']);
   });
 
+  it('typing alone never searches (no timer, by design); the typed value reaches the search on submit', async () => {
+    search.mockResolvedValue({ users: [row('u1', 'Zoe')], total: 1 });
+    await render();
+    search.mockClear();
+    await typeQuery('alpha');
+    expect(search).not.toHaveBeenCalled();
+    search.mockResolvedValue({ users: [row('u2', 'Alphonse')], total: 1 });
+    document.querySelector('form')!.dispatchEvent(new Event('submit', { cancelable: true }));
+    await settle();
+    expect(search).toHaveBeenLastCalledWith(expect.objectContaining({ q: 'alpha' }));
+    expect(names()).toEqual(['Alphonse']);
+  });
+
+  it('draws its own muted clear cross, which empties the name and shows the unfiltered list again', async () => {
+    search.mockResolvedValue({ users: [row('u1', 'Zoe')], total: 1 });
+    await render();
+    expect(document.querySelector('[data-directory-query-clear]')).toBeNull();
+    search.mockResolvedValue({ users: [row('u2', 'Alphonse')], total: 1 });
+    await submitQuery('alpha');
+    const cross = document.querySelector('[data-directory-query-clear]') as HTMLButtonElement;
+    expect(cross.className).toContain('text-text-muted');
+    search.mockResolvedValue({ users: [row('u1', 'Zoe')], total: 1 });
+    cross.click();
+    await settle();
+    expect((document.querySelector('input[type="search"]') as HTMLInputElement).value).toBe('');
+    expect(names()).toEqual(['Zoe']);
+  });
+
   it('drops an answer that is not the last one asked for', async () => {
     search.mockResolvedValue({ users: [], total: 0 });
     await render();

@@ -187,7 +187,8 @@
           "playerId": "22222222-2222-4222-8222-222222222222",
           "name": "Alice",
           "points": 900,
-          "streak": 1
+          "streak": 1,
+          "gain": 900
         }
       ],
       "me": {
@@ -238,7 +239,8 @@
           "playerId": "22222222-2222-4222-8222-222222222222",
           "name": "Alice",
           "points": 900,
-          "streak": 1
+          "streak": 1,
+          "gain": 900
         }
       ],
       "me": null
