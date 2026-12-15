@@ -837,7 +837,7 @@ function handOffToNative(): Promise<void> | null {
 async function foldSpillIntoRing(): Promise<void> {
   if (!isSpillAvailable() || writerEnded()) return;
   try {
-    const { records, total, bad } = await readSpill();
+    const { records, raw, total, bad } = await readSpill();
     if (total === 0) return;
     const covered = new Map<string, number>();
     for (const chunk of await readChunks()) {
@@ -870,7 +870,7 @@ async function foldSpillIntoRing(): Promise<void> {
       recovered += text.split('\n').length;
       stored++;
     }
-    await discardSpill(total);
+    await discardSpill(raw);
     console.info(
       `[APPLOG] native hand-off folded into the log: ${recovered} lines in ${stored} of ${total} record(s)${bad > 0 ? `, ${bad} unreadable` : ''}`
     );
@@ -907,10 +907,10 @@ function leaveScreen(keepMarker: boolean): void {
   // The hand-off to the native process is started HERE, synchronously, while the page still runs:
   // the IndexedDB write below is the WebContent process's and freezes with it, the native append is
   // the one iOS lets finish (module doc, {@link handOffToNative}).
-  const handedOff = handOffToNative();
-  const written = holdWhileLeaving('applog', () =>
-    handedOff === null ? flushAppLog() : handedOff.then(() => flushAppLog())
-  );
+  // Both are started together, NOT chained: a hand-off reply that never comes back (a frozen IPC)
+  // must not delay the IndexedDB write. The boot fold deduplicates whichever of the two landed.
+  void handOffToNative();
+  const written = holdWhileLeaving('applog', () => flushAppLog());
   // Cleared by THIS edge's write only: a return and a second leave meanwhile own the marker now.
   // A hold that throws (it should not: it catches its own work) leaves the marker as `leaving`, which
   // is the truth - the write is not known to have settled - and is said, never an unhandled rejection.

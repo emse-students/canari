@@ -98,14 +98,29 @@ fn write_records(path: &Path, records: &[String]) -> Result<(), String> {
     fs::rename(&tmp, path).map_err(|e| e.to_string())
 }
 
-/// Removes the first `count` records (the ones the page has folded into the ring); records appended
-/// since stay. Returns how many were removed.
-pub(crate) fn discard_records(path: &Path, count: usize) -> Result<usize, String> {
+/// Removes exactly the records the page read and stored, matched by their full line (the record is
+/// its own identity: session, sequence range and text). Matching by position would delete unread
+/// records once a bound drop shifted the file between the read and this call; by identity a dropped
+/// record is simply not found and everything else stays. Each given line consumes ONE matching
+/// record, so a record appended twice is discarded as many times as it was read. Returns how many
+/// were removed.
+pub(crate) fn discard_records(path: &Path, read: &[String]) -> Result<usize, String> {
     let mut records = read_records(path)?;
-    let n = count.min(records.len());
-    records.drain(..n);
-    write_records(path, &records)?;
-    Ok(n)
+    let mut removed = 0;
+    for line in read {
+        if let Some(i) = records.iter().position(|r| r == line) {
+            records.remove(i);
+            removed += 1;
+        } else {
+            log::debug!(
+                "[APPLOG_SPILL] a record read earlier is gone (bound drop); nothing to discard"
+            );
+        }
+    }
+    if removed > 0 {
+        write_records(path, &records)?;
+    }
+    Ok(removed)
 }
 
 /// The page is leaving the screen: appends its pending batch (one JSON line) to the spill file.
@@ -140,11 +155,18 @@ pub(crate) fn applog_spill_read(app: tauri::AppHandle) -> Result<Vec<String>, St
     Ok(records)
 }
 
-/// Removes the first `count` records, once the page has stored them.
+/// Removes the records the page read (given back verbatim) once it has stored them.
 #[tauri::command]
-pub(crate) fn applog_spill_discard(app: tauri::AppHandle, count: usize) -> Result<(), String> {
+pub(crate) fn applog_spill_discard(
+    app: tauri::AppHandle,
+    records: Vec<String>,
+) -> Result<(), String> {
     let _g = SPILL_LOCK.lock().unwrap_or_else(|p| p.into_inner());
-    let n = discard_records(&spill_path(&app)?, count).inspect_err(|e| {
+    log::debug!(
+        "[APPLOG_SPILL] discard requested for {} record(s)",
+        records.len()
+    );
+    let n = discard_records(&spill_path(&app)?, &records).inspect_err(|e| {
         log::error!("[APPLOG_SPILL] discard failed: {e}");
     })?;
     log::debug!("[APPLOG_SPILL] discarded {n} record(s)");
@@ -167,11 +189,10 @@ mod tests {
         append_record(&p, "{\"a\":1}").unwrap();
         append_record(&p, "{\"a\":2}").unwrap();
         assert_eq!(read_records(&p).unwrap(), vec!["{\"a\":1}", "{\"a\":2}"]);
+        let read = read_records(&p).unwrap();
         append_record(&p, "{\"a\":3}").unwrap();
-        assert_eq!(discard_records(&p, 2).unwrap(), 1 + 1);
+        assert_eq!(discard_records(&p, &read).unwrap(), 2);
         assert_eq!(read_records(&p).unwrap(), vec!["{\"a\":3}"]);
-        assert_eq!(discard_records(&p, 5).unwrap(), 1);
-        assert!(read_records(&p).unwrap().is_empty());
         let _ = fs::remove_dir_all(p.parent().unwrap());
     }
 
@@ -190,7 +211,7 @@ mod tests {
     #[test]
     fn the_file_is_bounded_and_the_oldest_records_go() {
         let p = scratch("bound");
-        let big = "x".repeat(MAX_SPILL_BYTES / 2 - 10);
+        let big = "x".repeat(MAX_SPILL_BYTES / 2 - 5);
         append_record(&p, &big).unwrap();
         append_record(&p, &big).unwrap();
         let dropped = append_record(&p, "{\"last\":1}").unwrap();
@@ -198,6 +219,35 @@ mod tests {
         let records = read_records(&p).unwrap();
         assert_eq!(records.len(), 2);
         assert_eq!(records[1], "{\"last\":1}");
+        let _ = fs::remove_dir_all(p.parent().unwrap());
+    }
+
+    #[test]
+    fn an_append_between_the_read_and_the_discard_keeps_the_new_records() {
+        let p = scratch("append-between");
+        append_record(&p, "{\"a\":1}").unwrap();
+        let read = read_records(&p).unwrap();
+        append_record(&p, "{\"a\":2}").unwrap();
+        append_record(&p, "{\"a\":3}").unwrap();
+        assert_eq!(discard_records(&p, &read).unwrap(), 1);
+        assert_eq!(read_records(&p).unwrap(), vec!["{\"a\":2}", "{\"a\":3}"]);
+        let _ = fs::remove_dir_all(p.parent().unwrap());
+    }
+
+    #[test]
+    fn a_bound_drop_between_the_read_and_the_discard_never_deletes_unread_records() {
+        let p = scratch("drop-between");
+        let big = "x".repeat(MAX_SPILL_BYTES / 2 - 10);
+        append_record(&p, &format!("{big}1")).unwrap();
+        let read = read_records(&p).unwrap();
+        // Two more big records push the first (the one read) out of the bound.
+        append_record(&p, &format!("{big}2")).unwrap();
+        append_record(&p, &format!("{big}3")).unwrap();
+        let before = read_records(&p).unwrap();
+        assert!(!before.contains(&read[0]));
+        // A count-based discard would now eat an unread record; identity removes nothing.
+        assert_eq!(discard_records(&p, &read).unwrap(), 0);
+        assert_eq!(read_records(&p).unwrap(), before);
         let _ = fs::remove_dir_all(p.parent().unwrap());
     }
 }

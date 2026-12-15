@@ -33,7 +33,12 @@ export function appendSpill(record: SpillRecord): Promise<void> {
 }
 
 /** The records the native process holds, oldest first, parsed; `bad` counts the unreadable ones. */
-export async function readSpill(): Promise<{ records: SpillRecord[]; total: number; bad: number }> {
+export async function readSpill(): Promise<{
+  records: SpillRecord[];
+  raw: string[];
+  total: number;
+  bad: number;
+}> {
   const raw = await invoke<string[]>('applog_spill_read');
   const records: SpillRecord[] = [];
   let bad = 0;
@@ -54,10 +59,14 @@ export async function readSpill(): Promise<{ records: SpillRecord[]; total: numb
     }
     bad++;
   }
-  return { records, total: raw.length, bad };
+  return { records, raw, total: raw.length, bad };
 }
 
-/** Tells the native process the first `count` records are stored in the ring. */
-export function discardSpill(count: number): Promise<void> {
-  return invoke<void>('applog_spill_discard', { count });
+/**
+ * Tells the native process which records are stored in the ring: the lines {@link readSpill} returned,
+ * verbatim. Removal is by identity, never by count, so records appended (or a bound drop) since the
+ * read cannot make it delete unread ones.
+ */
+export function discardSpill(raw: string[]): Promise<void> {
+  return invoke<void>('applog_spill_discard', { records: raw });
 }

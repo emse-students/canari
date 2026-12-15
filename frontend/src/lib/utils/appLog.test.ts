@@ -68,6 +68,7 @@ const spill = vi.hoisted(() => ({
   available: false,
   file: [] as string[],
   failRead: false,
+  hang: false,
   discarded: 0,
 }));
 vi.mock('./appLogSpill', () => ({
@@ -75,16 +76,21 @@ vi.mock('./appLogSpill', () => ({
   appendSpill: (record: unknown): Promise<void> => {
     hold.events.push('spill:append');
     spill.file.push(JSON.stringify(record));
+    // A frozen IPC: the reply never comes back.
+    if (spill.hang) return new Promise<void>(() => {});
     return Promise.resolve();
   },
   readSpill: async () => {
     if (spill.failRead) throw new Error('native read refused');
     const records = spill.file.map((l) => JSON.parse(l));
-    return { records, total: records.length, bad: 0 };
+    return { records, raw: [...spill.file], total: records.length, bad: 0 };
   },
-  discardSpill: (count: number): Promise<void> => {
-    spill.discarded += count;
-    spill.file.splice(0, count);
+  discardSpill: (raw: string[]): Promise<void> => {
+    spill.discarded += raw.length;
+    for (const line of raw) {
+      const i = spill.file.indexOf(line);
+      if (i >= 0) spill.file.splice(i, 1);
+    }
     return Promise.resolve();
   },
 }));
@@ -143,6 +149,7 @@ beforeEach(async () => {
   spill.available = false;
   spill.file = [];
   spill.failRead = false;
+  spill.hang = false;
   spill.discarded = 0;
   hold.events.length = 0;
   hold.runs.length = 0;
@@ -1187,6 +1194,16 @@ describe('the leave-screen hand-off to the native process (iPhone 12, 1.10.3-alp
     expect(record.lastSeq - record.firstSeq).toBe(record.text.split('\n').length - 1);
     expect(record.text.split('\n').map(lineOf)).toEqual(['[API] tab one', '[API] tab two']);
     await holdsSettled();
+  });
+
+  it('never makes the IndexedDB write wait for the hand-off reply (a frozen IPC must not delay it)', async () => {
+    spill.hang = true;
+    appLog.installAppLogFlushTriggers();
+    appLog.captureConsoleLine('log', ['[API] frozen ipc']);
+    screen.change(false);
+    // Chained behind the never-answered hand-off, the hold would never settle and this would time out.
+    await holdsSettled();
+    expect(spill.file).toHaveLength(1);
   });
 
   it('hands over nothing on a runtime without the native side (Android, web, desktop)', async () => {
