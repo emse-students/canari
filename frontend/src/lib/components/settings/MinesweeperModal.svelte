@@ -1,5 +1,6 @@
 <script lang="ts">
   import { onMount, tick, untrack } from 'svelte';
+  import { edgeBackOff } from '$lib/actions/edgeBackOff';
   import { fade, scale as scaleTransition } from 'svelte/transition';
   import { backOut } from 'svelte/easing';
   import Button from '$lib/components/ui/Button.svelte';
@@ -862,6 +863,7 @@
     <!-- The board takes the whole screen; every control floats over it. -->
     <div
       bind:this={vp.viewportEl}
+      use:edgeBackOff
       role="presentation"
       class="bg-cn-bg absolute inset-0 overflow-hidden"
       style="touch-action: none;"
