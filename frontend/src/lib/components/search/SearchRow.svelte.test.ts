@@ -41,6 +41,8 @@ describe('SearchRow', () => {
     expect(input.value).toBe('');
     expect(onclear).toHaveBeenCalledOnce();
     expect(t.querySelector('[data-search-row-clear]')).toBeNull();
+    // The cross unmounted itself: focus must be back on the field, not dropped to body.
+    expect(document.activeElement).toBe(input);
   });
 
   it('insets the clear cross as far from the right end as the magnifier is from the left (owner, 2026-12-09)', () => {

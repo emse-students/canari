@@ -231,6 +231,17 @@ describe('CanaQuiz live-game wire shapes (libs/contracts/canaquiz-game-wire.json
     }
   );
 
+  it('the ranking carries what the question just closed earned, so the host reads +900 and not +0', async () => {
+    const { service } = build({ status: 'ranking', currentIndex: 0, played: true, solo: true });
+    const body = overTheWire(await service.stateFor(GAME_ID, 'host')) as {
+      ranking: { top: { name: string; gain: number }[] };
+    };
+    expect(body.ranking.top.map((r) => [r.name, r.gain])).toEqual([['Alice', 900]]);
+    expect(
+      (WIRE.stateHostRanking as { ranking: { top: { gain: number }[] } }).ranking.top[0].gain
+    ).toBe(900);
+  });
+
   it.each([
     ['stateHostLobby', {}, 'host'],
     ['statePlayerLobby', {}, 'alice'],

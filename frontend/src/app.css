@@ -1787,9 +1787,9 @@ html[data-swipe-nav='prev']::view-transition-new(swipe-nav-in) {
      `input[type=search]` gets a `::-webkit-search-cancel-button` for free, and on the Android
      WebView it renders as a system-blue cross - measured on A1 on 2026-09-14, sitting beside the
      feed's own amber-muted one, two crosses in one 403 px row doing the same thing in two visual
-     languages. It is OPT-IN rather than a global reset because the other two search fields in this
-     app, `/directory` and `/admin/users`, draw no cross of their own: hiding the engine's there
-     would take away the only way they have to clear. On a wrapper (the `Input` component's), it
+     languages. It is OPT-IN rather than a global reset because `/admin/users` draws no cross of
+     its own: hiding the engine's there would take away the only way it has to clear (`/directory`
+     draws its own muted one since 2026-12-15, like `/search`). On a wrapper (the `Input` component's), it
      reaches the field inside. */
   .ui-search-own-clear::-webkit-search-cancel-button,
   .ui-search-own-clear input::-webkit-search-cancel-button {

@@ -257,6 +257,9 @@ maybe('CanaQuiz live game against PostgreSQL (migration 211)', () => {
     await expect(games.next(id, 'host', 'question')).rejects.toMatchObject({ status: 409 });
     s = await games.next(id, 'host', 'reveal');
     expect(s.status).toBe('ranking');
+    // The ranking rows carry what Q0 earned (duplicates did not double it); bob answered wrong: 0.
+    const board = (await games.stateFor(id, 'host')).ranking?.top ?? [];
+    expect(board.map((r) => [r.name, r.gain])).toEqual([['Alice', 950]]);
     const lead = (await games.stateFor(id, 'alice')).ranking?.me;
     expect(lead).toMatchObject({ rank: 1, points: 950, streak: 1, gapUp: null });
     expect(lead?.leadOver).toMatchObject({ name: 'Bob', points: 950 });

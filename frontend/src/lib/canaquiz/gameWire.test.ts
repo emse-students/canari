@@ -117,6 +117,10 @@ describe('the live-game wire contract (libs/contracts/canaquiz-game-wire.json)',
     const k = parseGameState(WIRE.statePlayerRanking);
     expect(k.ranking?.top[0].rank).toBe(1);
     expect(k.ranking?.me?.leadOver?.points).toBe(900);
+    // The host's "+N" beside each row is `gain`: a non-zero one must survive the parse (it read +0).
+    for (const name of ['statePlayerRanking', 'stateHostRanking']) {
+      expect(parseGameState(WIRE[name]).ranking?.top[0].gain).toBe(900);
+    }
     // The host's screens read `ranking.top`: a lone scoring guest must reach them (they were empty).
     for (const name of ['stateHostRanking', 'stateHostPodium']) {
       const h = parseGameState(WIRE[name]);
