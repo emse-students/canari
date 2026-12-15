@@ -35,6 +35,7 @@ use tauri::{
 use crate::state::{AppState, PendingDb};
 
 // Re-export commands for generate_handler!
+use crate::commands::applog_spill::{applog_spill_append, applog_spill_discard, applog_spill_read};
 use crate::commands::at_rest_key::{
     cle_au_repos_lire, cle_au_repos_marquer, cle_au_repos_oublier, cle_au_repos_preparer,
     cle_au_repos_schema, supprimer_cle_appareil,
@@ -2106,6 +2107,9 @@ pub fn run() {
             unclaimed_quick_replies,
             begin_background_flush,
             end_background_flush,
+            applog_spill_append,
+            applog_spill_read,
+            applog_spill_discard,
             delete_user_quick_replies,
             read_and_clear_pending_share,
             advance_share_epoch,

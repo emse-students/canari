@@ -14,12 +14,16 @@
  * The output file and any `--keep` directory must be OUTSIDE the repository (refused otherwise); the
  * temporary copy is deleted at the end unless `--keep` is given.
  *
+ * The native hand-off file (`applog-spill.jsonl`, lines the page handed over when the app left the
+ * screen and the next boot has not folded in yet) is merged in, so a pull taken while the app is
+ * backgrounded still shows them.
+ *
  * LIMITS: the ring is written in batches, so the NEWEST few minutes may not have reached the disk
  * yet (a send loop of 34 messages left 4 of them in the file); lines are stamped in the PHONE's
  * local time. Nothing here sends the log anywhere. Needs `python -m pymobiledevice3` on the PATH.
  */
 import { Database } from 'bun:sqlite';
-import { mkdirSync, writeFileSync, mkdtempSync, rmSync } from 'node:fs';
+import { mkdirSync, writeFileSync, mkdtempSync, rmSync, existsSync, readFileSync } from 'node:fs';
 import { join, resolve, relative, isAbsolute, dirname } from 'node:path';
 import { tmpdir } from 'node:os';
 
@@ -127,6 +131,34 @@ for (const { value } of db.query('select value from Records order by rowid').all
   }
   if (count(best) < 5) { const t = v.toString('latin1'); if (count(t) > count(best)) best = t; }
   for (const l of best.split('\n')) if (/^\d{4}-\d\d-\d\d \d\d:\d\d:\d\d\.\d{3} [LIWE] /.test(l)) lines.push(l);
+}
+
+// The leave-screen hand-off (2026-12-15): lines the page handed to the native process when the app
+// left the screen sit in a plain file until the next boot folds them into the ring. They are the
+// newest lines, so they are what a pull taken while the app is backgrounded must not miss. Records
+// are JSON lines; a line already in the ring (the same text, stamp included) is not added twice.
+const spillLocal = join(dir, 'applog-spill.jsonl');
+run('apps', 'pull', bundle, `Library/Application Support/${bundle}/applog-spill.jsonl`, spillLocal);
+if (existsSync(spillLocal)) {
+  const seen = new Set(lines);
+  let added = 0;
+  for (const rec of readFileSync(spillLocal, 'utf8').split('\n')) {
+    if (!rec) continue;
+    try {
+      for (const l of String(JSON.parse(rec).text).split('\n')) {
+        if (/^\d{4}-\d\d-\d\d \d\d:\d\d:\d\d\.\d{3} [LIWE] /.test(l) && !seen.has(l)) {
+          seen.add(l);
+          lines.push(l);
+          added++;
+        }
+      }
+    } catch {
+      console.error('a spill record is not readable JSON, skipped');
+    }
+  }
+  console.log(`${added} line(s) from the native hand-off file merged in`);
+} else {
+  console.log('no native hand-off file (nothing handed over since the last launch)');
 }
 writeFileSync(out, lines.join('\n') + '\n');
 console.log(`${lines.length} lines -> ${out}`);

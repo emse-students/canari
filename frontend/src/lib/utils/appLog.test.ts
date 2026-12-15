@@ -61,6 +61,40 @@ vi.mock('./backgroundFlush', () => ({
   },
 }));
 
+// The native hand-off (iOS only), an in-memory stand-in for the Rust spill file: records are kept as
+// JSON the way the file keeps them, and every call is noted in `hold.events` so its order against the
+// background-task hold is asserted.
+const spill = vi.hoisted(() => ({
+  available: false,
+  file: [] as string[],
+  failRead: false,
+  hang: false,
+  discarded: 0,
+}));
+vi.mock('./appLogSpill', () => ({
+  isSpillAvailable: () => spill.available,
+  appendSpill: (record: unknown): Promise<void> => {
+    hold.events.push('spill:append');
+    spill.file.push(JSON.stringify(record));
+    // A frozen IPC: the reply never comes back.
+    if (spill.hang) return new Promise<void>(() => {});
+    return Promise.resolve();
+  },
+  readSpill: async () => {
+    if (spill.failRead) throw new Error('native read refused');
+    const records = spill.file.map((l) => JSON.parse(l));
+    return { records, raw: [...spill.file], total: records.length, bad: 0 };
+  },
+  discardSpill: (raw: string[]): Promise<void> => {
+    spill.discarded += raw.length;
+    for (const line of raw) {
+      const i = spill.file.indexOf(line);
+      if (i >= 0) spill.file.splice(i, 1);
+    }
+    return Promise.resolve();
+  },
+}));
+
 /** Settles every hold started so far (the leave-screen writes), whatever their outcome. */
 async function holdsSettled(): Promise<void> {
   await Promise.allSettled(hold.runs);
@@ -112,6 +146,13 @@ async function records(): Promise<Array<{ chars: number; text: string }>> {
 }
 
 beforeEach(async () => {
+  spill.available = false;
+  spill.file = [];
+  spill.failRead = false;
+  spill.hang = false;
+  spill.discarded = 0;
+  hold.events.length = 0;
+  hold.runs.length = 0;
   vi.resetModules();
   globalThis.indexedDB = new IDBFactory();
   appLog = await import('./appLog');
@@ -555,6 +596,7 @@ describe('a write the WebView suspension cuts short (iPhone, 1.2.9-alpha.3)', ()
   it('the leave-screen write is held open: the hold begins before the write and ends only after it settled (iPhone 12, 2026-12-15)', async () => {
     hold.events.length = 0;
     hold.runs.length = 0;
+    hold.runs.length = 0;
     appLog.installAppLogFlushTriggers();
     appLog.captureConsoleLine('log', ['[A] typed just before the home press']);
     const real = FakeObjectStore.prototype.add;
@@ -577,6 +619,7 @@ describe('a write the WebView suspension cuts short (iPhone, 1.2.9-alpha.3)', ()
 
   it('a refused leave-screen write still ends the hold, and only AFTER the attempt: the lines stay owed', async () => {
     hold.events.length = 0;
+    hold.runs.length = 0;
     hold.runs.length = 0;
     vi.spyOn(console, 'info').mockImplementation(() => {});
     const error = vi.spyOn(console, 'error').mockImplementation(() => {});
@@ -602,6 +645,7 @@ describe('a write the WebView suspension cuts short (iPhone, 1.2.9-alpha.3)', ()
 
   it('a hold that itself rejects is said at error level, never left as an unhandled rejection', async () => {
     hold.events.length = 0;
+    hold.runs.length = 0;
     hold.runs.length = 0;
     hold.throwAfterWork = true;
     const error = vi.spyOn(console, 'error').mockImplementation(() => {});
@@ -1122,4 +1166,141 @@ describe('a session of many Home trips loses and doubles no line (provoking test
     expect(snapshot.overlapLines).toBe(0);
     expect(error).not.toHaveBeenCalled();
   }, 60_000);
+});
+
+describe('the leave-screen hand-off to the native process (iPhone 12, 1.10.3-alpha.7)', () => {
+  const lineOf = (text: string): string => text.replace(/^.* [LIWE] /, '');
+
+  beforeEach(() => {
+    localStorage.clear();
+    screen.on = true;
+    spill.available = true;
+  });
+
+  afterEach(() => {
+    shell.mobile = false;
+    localStorage.clear();
+  });
+
+  it('hands the pending lines over SYNCHRONOUSLY at the leave, before the hold begins and before any write', async () => {
+    appLog.installAppLogFlushTriggers();
+    appLog.captureConsoleLine('log', ['[API] tab one']);
+    appLog.captureConsoleLine('log', ['[API] tab two']);
+    screen.change(false);
+    // No await since the leave: the page may be frozen right after this tick.
+    expect(spill.file).toHaveLength(1);
+    expect(hold.events.slice(0, 2)).toEqual(['spill:append', 'begin:applog']);
+    const record = JSON.parse(spill.file[0]);
+    expect(record.lastSeq - record.firstSeq).toBe(record.text.split('\n').length - 1);
+    expect(record.text.split('\n').map(lineOf)).toEqual(['[API] tab one', '[API] tab two']);
+    await holdsSettled();
+  });
+
+  it('never makes the IndexedDB write wait for the hand-off reply (a frozen IPC must not delay it)', async () => {
+    spill.hang = true;
+    appLog.installAppLogFlushTriggers();
+    appLog.captureConsoleLine('log', ['[API] frozen ipc']);
+    screen.change(false);
+    // Chained behind the never-answered hand-off, the hold would never settle and this would time out.
+    await holdsSettled();
+    expect(spill.file).toHaveLength(1);
+  });
+
+  it('hands over nothing on a runtime without the native side (Android, web, desktop)', async () => {
+    spill.available = false;
+    appLog.installAppLogFlushTriggers();
+    appLog.captureConsoleLine('log', ['[API] a']);
+    screen.change(false);
+    await holdsSettled();
+    expect(spill.file).toHaveLength(0);
+  });
+
+  it('never hands the same line twice: the next leave carries only the lines since', async () => {
+    appLog.installAppLogFlushTriggers();
+    appLog.captureConsoleLine('log', ['[API] one']);
+    screen.change(false);
+    await holdsSettled();
+    screen.change(true);
+    screen.change(false);
+    expect(spill.file).toHaveLength(1);
+    await holdsSettled();
+    appLog.captureConsoleLine('log', ['[API] two']);
+    screen.change(false);
+    await holdsSettled();
+    expect(spill.file).toHaveLength(2);
+    const [a, b] = spill.file.map((l) => JSON.parse(l));
+    expect(a.text.split('\n').map(lineOf)).toContain('[API] one');
+    expect(b.text.split('\n').map(lineOf)).not.toContain('[API] one');
+    expect(b.text).toContain('[API] two');
+    expect(b.firstSeq).toBe(a.lastSeq + 1);
+  });
+
+  /** Boots a new process (the module state is thrown away) and installs the triggers. */
+  async function boot(): Promise<void> {
+    appLog.discardAppLog();
+    vi.resetModules();
+    appLog = await import('./appLog');
+    shell.mobile = true;
+    appLog.installAppLogFlushTriggers();
+  }
+
+  const rec = (session: string, first: number, last: number) => ({
+    session,
+    firstSeq: first,
+    lastSeq: last,
+    text: Array.from(
+      { length: last - first + 1 },
+      (_, i) => `2026-12-15 10:00:0${i} L [API] ${session} #${first + i}`
+    ).join('\n'),
+  });
+
+  it('at the next boot the lines the IndexedDB write never stored are folded in, in order, then discarded', async () => {
+    spill.file.push(JSON.stringify(rec('old', 1, 3)));
+    await boot();
+    appLog.captureConsoleLine('log', ['[API] new session']);
+    const { text } = await appLog.readAppLog();
+    const lines = text.split('\n').map(lineOf);
+    expect(lines.slice(0, 3)).toEqual(['[API] old #1', '[API] old #2', '[API] old #3']);
+    expect(lines.indexOf('[API] new session')).toBeGreaterThan(2);
+    expect(spill.file).toHaveLength(0);
+    expect(spill.discarded).toBe(1);
+  });
+
+  it('does not store twice what the IndexedDB write already landed (the resume path)', async () => {
+    // The old session's own write landed lines 1-3 after the resume; the spill holds 1-5.
+    spill.available = false;
+    appLog.installAppLogFlushTriggers();
+    for (const n of [1, 2, 3]) appLog.captureConsoleLine('log', [`[API] a${n}`]);
+    await appLog.flushAppLog();
+    const [{ session }] = (await records()) as unknown as Array<{ session: string }>;
+    spill.available = true;
+    spill.file.push(JSON.stringify(rec(session, 1, 5)));
+    spill.file.push(JSON.stringify(rec(session, 1, 3)));
+    await boot();
+    const { text } = await appLog.readAppLog();
+    const stored = text.split('\n').map(lineOf);
+    expect(stored.filter((l) => l.includes(`${session} #`))).toEqual([
+      `[API] ${session} #4`,
+      `[API] ${session} #5`,
+    ]);
+    expect(stored.filter((l) => /^\[API\] a\d$/.test(l))).toEqual([
+      '[API] a1',
+      '[API] a2',
+      '[API] a3',
+    ]);
+    expect(spill.file).toHaveLength(0);
+  });
+
+  it('keeps the native records when they cannot be read, and says so', async () => {
+    spill.file.push(JSON.stringify(rec('old', 1, 2)));
+    spill.failRead = true;
+    const warn = vi.spyOn(console, 'warn').mockImplementation(() => {});
+    await boot();
+    await vi.waitFor(() =>
+      expect(warn).toHaveBeenCalledWith(
+        expect.stringContaining('the native hand-off could not be folded into the log')
+      )
+    );
+    expect(spill.file).toHaveLength(1);
+  });
 });
