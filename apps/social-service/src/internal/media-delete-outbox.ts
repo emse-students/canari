@@ -203,6 +203,17 @@ export interface DrainSummary {
 /** `MEDIA_DELETE_OUTBOX_APPLY=1`: the drain deletes. Anything else: it only reports. */
 export const outboxApplyOn = (): boolean => process.env.MEDIA_DELETE_OUTBOX_APPLY === '1';
 
+/** What one chunk has done so far, so a failure counts only what is durable and releases what it holds. */
+interface ChunkState {
+  token: string;
+  /** Rows reserved in media-service by the chunk's transaction. */
+  reserved: QueuedRow[];
+  /** True once the chunk's transaction committed (the counters it bumped are then durable). */
+  committed: boolean;
+  /** Rows still owed a delete after the commit (only these take a failure if the delete phase throws). */
+  pending: QueuedRow[];
+}
+
 /** The per-table facts of one scan, for the drain's report line. */
 export function summariseScan(report: ScanReport): DrainSummary['scan'] {
   const slowest = report.tables.reduce<ScanReport['tables'][number] | null>(
@@ -348,7 +359,40 @@ export class MediaDeleteOutbox {
       return summary;
     }
     for (let i = 0; i < rows.length; i += OUTBOX_CHUNK) {
-      await this.deleteChunk(rows.slice(i, i + OUTBOX_CHUNK), summary);
+      const chunk = rows.slice(i, i + OUTBOX_CHUNK);
+      // ONE CHUNK'S FAILURE ENDS THAT CHUNK, NEVER THE DRAIN (pre-flip checklist (d)): a transaction
+      // or a chat-delivery call that throws used to abort every later chunk and leave the failing
+      // rows with no trace. Each row of the failed chunk keeps its place with the error stored.
+      const before = { ...summary };
+      const state: ChunkState = {
+        token: randomUUID(),
+        reserved: [],
+        committed: false,
+        pending: [],
+      };
+      try {
+        await this.deleteChunk(chunk, summary, state);
+      } catch (err) {
+        const message = err instanceof Error ? err.message : String(err);
+        this.logger.error(
+          `[MEDIA_OUTBOX] chunk of ${chunk.length} row(s) failed, the rows keep their place with the error stored and the drain goes on: ${message}`
+        );
+        // COUNT ONLY WHAT IS DURABLE: a transaction that threw rolled back every row it dropped and
+        // every counter it bumped, so those counts are restored before the failures are recorded
+        // (the summary used to count a rolled-back row twice, once as dropped and once as failed).
+        if (!state.committed) {
+          Object.assign(summary, {
+            undecided: before.undecided,
+            deleted: before.deleted,
+            keptCited: before.keptCited,
+            refused: before.refused,
+            failed: before.failed,
+          });
+        }
+        await this.releaseAfterFailure(state);
+        const failedRows = state.committed ? state.pending : chunk;
+        for (const row of failedRows) await this.recordFailureSafely(row, summary, message);
+      }
     }
     this.logger.log(`[MEDIA_OUTBOX] drain done: ${JSON.stringify(summary)}`);
     return summary;
@@ -360,8 +404,12 @@ export class MediaDeleteOutbox {
    * transaction: DELETE with the token, settle each row]. A failure keeps the row (attempts + 1,
    * stored error); a reservation lost to a citation leaves the row for the next drain's scan.
    */
-  private async deleteChunk(chunk: QueuedRow[], summary: DrainSummary): Promise<void> {
-    const token = randomUUID();
+  private async deleteChunk(
+    chunk: QueuedRow[],
+    summary: DrainSummary,
+    state: ChunkState
+  ): Promise<void> {
+    const token = state.token;
     const toDelete: QueuedRow[] = [];
     await this.db.transaction(async (tx) => {
       const sorted = await lockMediaReferences(
@@ -382,6 +430,7 @@ export class MediaDeleteOutbox {
 
       // RESERVE first: from here a citation that holds no lock clears the reservation.
       const reserved = await this.reserve(tx, live, token, summary);
+      state.reserved = reserved;
       if (reserved.length === 0) return;
       const ids = reserved.map((r) => r.mediaId.toLowerCase());
       const report: ScanReport = { tables: [] };
@@ -415,6 +464,8 @@ export class MediaDeleteOutbox {
       }
       await this.release(citedRows, token);
     });
+    state.committed = true;
+    state.pending = toDelete;
     for (const vault of [false, true]) {
       const group = toDelete.filter((r) => r.vault === vault);
       if (group.length > 0) await this.deleteReserved(group, vault, token, summary);
@@ -477,8 +528,28 @@ export class MediaDeleteOutbox {
     return reserved;
   }
 
-  /** Drops this chunk's reservations on ids found cited (best effort: a stale one can never delete). */
-  private async release(rows: QueuedRow[], token: string): Promise<void> {
+  /**
+   * After a chunk whose transaction threw: the reservations it took in media-service are released
+   * (best effort), and any that could not be are LOGGED by id (bounded), so an operator can see which
+   * ids hold a reservation nothing will use. A reservation is harmless (only its token can delete,
+   * and the token dies with the chunk) but never silent.
+   */
+  private async releaseAfterFailure(state: ChunkState): Promise<void> {
+    if (state.committed || state.reserved.length === 0) return;
+    const left = await this.release(state.reserved, state.token);
+    if (left.length > 0) {
+      this.logger.error(
+        `[MEDIA_OUTBOX] ${left.length} reservation(s) left unreleased after a failed chunk (harmless, the token is never reused): ${left.slice(0, 20).join(', ')}${left.length > 20 ? ' ...' : ''}`
+      );
+    }
+  }
+
+  /**
+   * Drops this chunk's reservations on ids found cited (best effort: a stale one can never delete).
+   * Returns the ids whose release failed, for the caller that reports them.
+   */
+  private async release(rows: QueuedRow[], token: string): Promise<string[]> {
+    const left: string[] = [];
     for (const vault of [false, true]) {
       const ids = rows.filter((r) => r.vault === vault).map((r) => r.mediaId.toLowerCase());
       if (ids.length === 0) continue;
@@ -491,11 +562,13 @@ export class MediaDeleteOutbox {
           )
         );
       } catch (err) {
+        left.push(...ids);
         this.logger.warn(
           `[MEDIA_OUTBOX] releasing ${ids.length} reservation(s) failed (harmless, the token is never reused): ${describeHttpError(err)}`
         );
       }
     }
+    return left;
   }
 
   /**
@@ -512,6 +585,10 @@ export class MediaDeleteOutbox {
     summary: DrainSummary
   ): Promise<void> {
     const ids = rows.map((r) => r.mediaId.toLowerCase());
+    // True once the answer was read and every row of the group was counted (deleted, kept or
+    // refused): a failure after that point is the settle DELETE, and the rows must not be counted
+    // a second time as failed.
+    let counted = false;
     try {
       const { data } = await firstValueFrom(
         this.http.post<{ deleted?: string[]; refused?: string[]; reservationLost?: string[] }>(
@@ -544,6 +621,7 @@ export class MediaDeleteOutbox {
           );
         }
       }
+      counted = true;
       if (settled.length > 0) {
         await this.db.query(`DELETE FROM media_delete_outbox WHERE "mediaId" = ANY($1::uuid[])`, [
           settled,
@@ -551,7 +629,30 @@ export class MediaDeleteOutbox {
       }
     } catch (err) {
       const message = describeHttpError(err);
+      if (counted) {
+        // The rows were already counted from media-service's answer: the settle DELETE failed, so
+        // they stay queued and the next drain finds them refused (no entry) and drops them.
+        this.logger.error(
+          `[MEDIA_OUTBOX] ${ids.length} row(s) were settled by media-service but the outbox DELETE failed, they stay queued and are not counted failed: ${message}`
+        );
+        return;
+      }
       for (const row of rows) await this.recordFailure(this.db, row, summary, message);
+    }
+  }
+
+  /** {@link recordFailure} for a row whose chunk threw: a store that is down too is logged, never rethrown. */
+  private async recordFailureSafely(
+    row: QueuedRow,
+    summary: DrainSummary,
+    message: string
+  ): Promise<void> {
+    try {
+      await this.recordFailure(this.db, row, summary, message);
+    } catch (err) {
+      this.logger.error(
+        `[MEDIA_OUTBOX] ${row.mediaId.toLowerCase()}: the failure could not be stored on the row either: ${err instanceof Error ? err.message : String(err)}`
+      );
     }
   }
 
