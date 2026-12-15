@@ -1,6 +1,6 @@
 ## P2 - Avatars: signed URLs and one MiGallery key per purpose
 
-target: 1.10.3
+target: 1.11.0
 
 _Consolidated by chantier (owner decision, 14 December 2026): each section below is a former entry of this area, its substance unchanged. Readings that carry the `Reading owed - ` title stay separate entries._
 
