@@ -109,3 +109,5 @@ re-engagement push, and a player is notified only of a game they joined.
 - by a member and by a guest;
 - in projected mode and in phones-only mode;
 - with the ranking, the hide gesture and the 30-day sweep each read.
+
+Note 2026-12-15: `CANAQUIZ_ENABLED` is pinned `true` in `docker-compose.dev.yml`, so the next pre-release serves the game on dev for the readings above; production stays OFF until they pass.
