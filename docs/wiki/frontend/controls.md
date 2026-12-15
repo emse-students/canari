@@ -81,6 +81,13 @@ padding or a corner on a control: that is the drift this page exists to stop.
   `secondary`.
 - **`Input.svelte`** - THE text field (there is no separate `Field`; a parallel one would be the
   drift again). `density="compact"` for the dense case, `quiet` for a flat line in a hairline-separated form (the mail composer).
+  **An icon or a button INSIDE the field goes through its `leading` / `trailing` snippets, never an
+  `absolute` sibling** (1.10.3-alpha.5: the share sheet's magnifier vanished, because `Input` wraps its
+  `<input>` in its own `relative` div, which paints later than a positioned sibling and covers it).
+  The slots live in that wrapper, centre their content 22 px from the left / right end whatever its
+  width, reserve the padding (`pl-10` / `pr-11`), and `leading` takes no tap. Do not pass `trailing`
+  with `reveal`. `inputSiblingGuard.test.ts` fails on any element wearing `absolute` beside a `<Input`;
+  converted in the sweep: `PostShareSheet`, `ConversationPickList`, `directory/+page`, `SearchRow`.
 - **`Select.svelte`** - a labelled `Picker` (the app's own sheet/popover, never the system's
   native select on Android). `Picker variant="field"` is the same box when no label is wanted.
   `Picker`'s field density now defaults to `default` (it used to default to compact, a 38 px box

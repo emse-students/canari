@@ -340,22 +340,18 @@
 
   <div class="space-y-4">
     <form class="flex items-center gap-2" role="search" onsubmit={submit}>
-      <div class="relative min-w-0 flex-1">
-        <Search
-          size={18}
-          class="text-text-muted pointer-events-none absolute top-1/2 left-3 z-10 -translate-y-1/2"
-        />
-        <Input
-          type="search"
-          enterkeyhint="search"
-          autocomplete="off"
-          aria-label={m.directory_search_aria()}
-          placeholder={m.directory_name_placeholder()}
-          invalid={queryIssue}
-          bind:value={queryDraft}
-          class="[&_input]:pl-10"
-        />
-      </div>
+      <Input
+        type="search"
+        enterkeyhint="search"
+        autocomplete="off"
+        aria-label={m.directory_search_aria()}
+        placeholder={m.directory_name_placeholder()}
+        invalid={queryIssue}
+        bind:value={queryDraft}
+        class="min-w-0 flex-1"
+      >
+        {#snippet leading()}<Search size={18} aria-hidden="true" />{/snippet}
+      </Input>
       <div class="flex shrink-0 gap-1" role="group" aria-label={m.directory_view_label()}>
         <Button
           icon

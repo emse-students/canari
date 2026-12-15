@@ -1,0 +1,50 @@
+// @vitest-environment happy-dom
+/** `Input`'s `leading` / `trailing` slots: the icon lives INSIDE the field's own relative wrapper. */
+import { afterEach, describe, expect, it } from 'vitest';
+import { createRawSnippet, flushSync, mount, unmount } from 'svelte';
+import Input from './Input.svelte';
+
+const mounted: (() => void)[] = [];
+afterEach(() => {
+  while (mounted.length) mounted.pop()!();
+  document.body.innerHTML = '';
+});
+
+const snippet = (html: string) => createRawSnippet(() => ({ render: () => html }));
+
+function render(props: Record<string, unknown>): HTMLElement {
+  const target = document.createElement('div');
+  document.body.appendChild(target);
+  const app = mount(Input, { target, props });
+  mounted.push(() => void unmount(app));
+  flushSync();
+  return target;
+}
+
+describe('Input leading / trailing', () => {
+  it('draws the leading icon inside the input wrapper, inert, and pads the field', () => {
+    const t = render({ leading: snippet('<svg data-icon></svg>') });
+    const input = t.querySelector('input')!;
+    const slot = t.querySelector('[data-input-leading]') as HTMLElement;
+    expect(slot.parentElement).toBe(input.parentElement);
+    expect(slot.querySelector('[data-icon]')).not.toBeNull();
+    expect(slot.classList.contains('pointer-events-none')).toBe(true);
+    expect(input.classList.contains('pl-10')).toBe(true);
+  });
+
+  it('draws the trailing control inside the wrapper, tappable, and pads the field', () => {
+    const t = render({ trailing: snippet('<button data-x></button>') });
+    const input = t.querySelector('input')!;
+    const slot = t.querySelector('[data-input-trailing]') as HTMLElement;
+    expect(slot.parentElement).toBe(input.parentElement);
+    expect(slot.classList.contains('pointer-events-none')).toBe(false);
+    expect(input.classList.contains('pr-11')).toBe(true);
+  });
+
+  it('draws neither slot nor padding when none is given', () => {
+    const t = render({});
+    expect(t.querySelector('[data-input-leading]')).toBeNull();
+    expect(t.querySelector('[data-input-trailing]')).toBeNull();
+    expect(t.querySelector('input')!.classList.contains('pl-10')).toBe(false);
+  });
+});

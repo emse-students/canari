@@ -1,5 +1,6 @@
 <script lang="ts">
   /** THE ONE TEXT FIELD: shares its box with `Button` and `Select` (docs/wiki/frontend/controls.md). */
+  import type { Snippet } from 'svelte';
   import { Eye, EyeOff } from '@lucide/svelte';
   import { CONTROL_LABEL_CLASS, controlClass, type ControlDensity } from './controlClasses';
 
@@ -37,6 +38,19 @@
      * `aria-pressed`, never a changing label. Omit it where the secret must never be shown.
      */
     reveal?: string;
+    /**
+     * An icon drawn INSIDE the field at its left end (a magnifier): the field reserves the room, and
+     * the icon is centred 22 px from the left end, never taking a tap. Pass it here, never as an
+     * absolutely positioned sibling of `Input`: the field's own `relative` wrapper paints later and
+     * would cover it (`inputSiblingGuard.test.ts`).
+     */
+    leading?: Snippet;
+    /**
+     * A control drawn INSIDE the field at its right end (a clear cross), centred 22 px from the
+     * right end whatever its own width, so it mirrors `leading`. It receives taps. A `reveal` eye
+     * on a password field takes the same end: do not pass both.
+     */
+    trailing?: Snippet;
     /** Called on every input event. */
     oninput?: (e: Event & { currentTarget: HTMLInputElement }) => void;
     /** Called on every keydown event. */
@@ -59,6 +73,8 @@
     density = 'default',
     quiet = false,
     reveal,
+    leading,
+    trailing,
     el = $bindable(null),
     class: className = '',
     oninput,
@@ -91,6 +107,14 @@
     </label>
   {/if}
   <div class="relative">
+    {#if leading}
+      <span
+        class="text-text-muted pointer-events-none absolute inset-y-0 left-5.5 flex -translate-x-1/2 items-center"
+        data-input-leading
+      >
+        {@render leading()}
+      </span>
+    {/if}
     <input
       bind:this={el}
       id={uniqueId}
@@ -101,12 +125,24 @@
       {required}
       aria-invalid={isInvalid || undefined}
       aria-errormessage={error ? `${uniqueId}-error` : undefined}
-      class="{controlClass(isInvalid, density, quiet)} {revealable ? 'pr-12' : ''}"
+      class="{controlClass(isInvalid, density, quiet)} {revealable
+        ? 'pr-12'
+        : trailing
+          ? 'pr-11'
+          : ''} {leading ? 'pl-10' : ''}"
       {oninput}
       {onkeydown}
       {...noLearning}
       {...rest}
     />
+    {#if trailing}
+      <span
+        class="absolute inset-y-0 right-5.5 flex translate-x-1/2 items-center"
+        data-input-trailing
+      >
+        {@render trailing()}
+      </span>
+    {/if}
     {#if reveal && revealable}
       <button
         type="button"

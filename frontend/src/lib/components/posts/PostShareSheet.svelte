@@ -125,16 +125,14 @@
   <div class="flex flex-col gap-3">
     <span class="mx-auto h-1 w-10 rounded-full bg-current opacity-25" aria-hidden="true"></span>
 
-    <div class="relative">
-      <Search size={16} class="text-text-muted absolute top-1/2 left-3 -translate-y-1/2" />
-      <Input
-        type="search"
-        bind:value={query}
-        placeholder={m.chat_search_discussion_placeholder()}
-        aria-label={m.chat_search_discussion_label()}
-        class="[&_input]:pl-9"
-      />
-    </div>
+    <Input
+      type="search"
+      bind:value={query}
+      placeholder={m.chat_search_discussion_placeholder()}
+      aria-label={m.chat_search_discussion_label()}
+    >
+      {#snippet leading()}<Search size={16} aria-hidden="true" />{/snippet}
+    </Input>
 
     <div class="-mx-1 max-h-[45dvh] overflow-y-auto px-1" data-share-grid>
       {#if candidates.length === 0}

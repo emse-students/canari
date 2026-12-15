@@ -92,20 +92,15 @@
 </script>
 
 <div class={rootClass}>
-  <div class="relative">
-    <Search
-      size={16}
-      class="text-text-muted pointer-events-none absolute top-1/2 left-3 z-10 -translate-y-1/2"
-    />
-    <Input
-      type="text"
-      bind:value={query}
-      placeholder={searchPlaceholder}
-      aria-label={searchLabel}
-      style="padding-inline-start: 2.25rem"
-      {...searchAttrs}
-    />
-  </div>
+  <Input
+    type="text"
+    bind:value={query}
+    placeholder={searchPlaceholder}
+    aria-label={searchLabel}
+    {...searchAttrs}
+  >
+    {#snippet leading()}<Search size={16} aria-hidden="true" />{/snippet}
+  </Input>
 
   <div class={listClass}>
     {#if lead}
