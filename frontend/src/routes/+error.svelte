@@ -11,12 +11,14 @@
    * home page, never `/login`: the reader is usually signed in, and the root layout's guard is what
    * sends a signed-out one to sign in.
    */
+  import { onMount } from 'svelte';
   import { page } from '$app/state';
   import { goto } from '$app/navigation';
   import { resolve } from '$app/paths';
   import { appPathFromPathname, internalPath } from '$lib/utils/internalPath';
   import { Log } from '$lib/utils/Log';
   import { m } from '$lib/paraglide/messages';
+  import { recoverFromChunkFailure } from '$lib/utils/chunkTransport';
 
   const failed = $derived(page.status >= 500);
   /**
@@ -37,6 +39,23 @@
     Log.d('error-page', `retry on ${page.route.id ?? '?'}`);
     void goto(resolve(internalPath(here)), { replace: true, refreshAll: true });
   }
+
+  /**
+   * A route's code that failed to load on the served build is a transport failure: retried ONCE on its
+   * own, guarded by durable state (`chunkTransport`). The record is typed at the throw, never read
+   * from the error's text.
+   */
+  onMount(() => {
+    if (!failed) return;
+    const storage = (() => {
+      try {
+        return window.sessionStorage;
+      } catch {
+        return null;
+      }
+    })();
+    void recoverFromChunkFailure(storage, retry);
+  });
 
   function home() {
     Log.d('error-page', `home from ${page.route.id ?? '?'} (status ${page.status})`);

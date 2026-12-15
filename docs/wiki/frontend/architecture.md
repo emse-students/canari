@@ -78,6 +78,24 @@ checks `version.json` and falls back to a full page load); the app's own `import
 The listener does not `preventDefault`, so the failing import still rejects and its caller still
 reports it. Pinned by `staleBuild.test.ts`.
 
+#### The same build, and the chunk still fails: a transport failure, retried once (2026-12-15)
+
+Read from a test seat's app log on dev: `/chat` drew the 500 page after `Failed to fetch dynamically
+imported module .../nodes/48.<hash>.js`. The chunk existed and the build was current (`same-build`),
+and Retry recovered it: a stalled or reset request. `src/lib/utils/chunkTransport.ts`:
+
+| Rule | Why |
+|---|---|
+| The `vite:preloadError` handler RECORDS the failure (address, build, a probe promise); `handleClientError` and `+error.svelte` read the record, never the error text | classified at the throw. The address is the one thing read from the message, as data to probe |
+| The address is fetched once, `no-store`: 2xx = served, any other status = refused (a missing chunk, a defect: ERROR, never retried), a thrown fetch = transport | a status is an answer; the next occurrence names its cause |
+| Served or transport: the error page re-runs `goto(..., { replace: true, refreshAll: true })` once | what the button does, without the reader's tap |
+| Guard: `sessionStorage` key `canari:chunk-retry:<build>:<address>` written BEFORE the retry; a denied storage means no auto-retry | durable state, no timer; a second failure shows the page and logs ERROR |
+
+The retry is a signal: it logs `[chunkLoad] transport failure on <url>, retried once` at WARN. Measure
+its rate from the app logs (in-app log export, `[chunkLoad]` lines): retries per session against
+sessions; a rate that climbs names a network or server defect, and `refused` ERROR lines name a real
+missing chunk. Pinned by `chunkTransport.test.ts` and `pageCrash.svelte.test.ts`.
+
 ### The same response declares its stylesheets twice, and only one of the two is useful
 
 `resolve(event, { ... })` in `src/hooks.server.ts` takes a `preload` predicate alongside

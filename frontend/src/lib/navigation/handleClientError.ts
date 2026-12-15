@@ -1,6 +1,7 @@
 import type { HandleClientError } from '@sveltejs/kit/hooks';
 import { match } from '$app/paths';
 import { describeCaughtError } from '$lib/utils/describeCaughtError';
+import { peekChunkFailure } from '$lib/utils/chunkTransport';
 
 /**
  * THE ONE PLACE A PAGE CRASH IS REPORTED - a load that throws and a page that throws while it renders.
@@ -30,6 +31,10 @@ import { describeCaughtError } from '$lib/utils/describeCaughtError';
  * module: the iPhone 12 reading of `1.8.0-alpha.7` had a crash on the first publish after a sign-in
  * and nothing to say where it threw. The frames are code locations, never the member's data.
  *
+ * A ROUTE'S CODE THAT FAILED TO LOAD is told from a render crash by the typed record the
+ * `vite:preloadError` handler left (`chunkTransport`), never by the error's text: it is reported as
+ * such, and the error page retries it once when the failure was transport.
+ *
  * Nothing is returned, so SvelteKit's own status and safe message stand.
  */
 export const handleClientError: HandleClientError = async (caught) => {
@@ -37,6 +42,14 @@ export const handleClientError: HandleClientError = async (caught) => {
   const status = caught.kind === 'unknown' ? 500 : caught.error.status;
   if (status < 500) {
     console.warn(`[App] navigation error ${status} on ${route}:`, caught.error);
+    return;
+  }
+  const chunk = peekChunkFailure();
+  if (chunk !== null) {
+    console.error(
+      `[App] route chunk failed to load on ${route} (${chunk.url ?? 'no url'}, build ${chunk.build}):`,
+      describeCaughtError(caught.error)
+    );
     return;
   }
   console.error(`[App] page crash on ${route}:`, describeCaughtError(caught.error));

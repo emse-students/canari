@@ -29,6 +29,7 @@ import { apiServiceOrigins } from '$lib/utils/apiUrl';
 import { createRoutedFetch } from '$lib/utils/fetchRouting';
 import { conformNativeFetch } from '$lib/utils/transportFailure';
 import { handleClientError } from '$lib/navigation/handleClientError';
+import { recordChunkFailure } from '$lib/utils/chunkTransport';
 
 // Condense long identifiers (UUIDs, hex >= 16) in every console log, before any other logging, so
 // web logs stay as readable as adb ones - and hand every non-debug line to the in-app log, the only
@@ -121,7 +122,11 @@ if (!isTauriRuntime()) {
     reload: () => window.location.reload(),
   });
   window.addEventListener('vite:preloadError', (event) => {
-    void staleBuildRecovery.onPreloadError((event as Event & { payload?: unknown }).payload);
+    const payload = (event as Event & { payload?: unknown }).payload;
+    // Typed at the throw: the record tells the crash report and the error page that a route's code
+    // failed to load, and its probe names why (`chunkTransport`).
+    recordChunkFailure(payload, version, (input, init) => window.fetch(input, init));
+    void staleBuildRecovery.onPreloadError(payload);
   });
 }
 

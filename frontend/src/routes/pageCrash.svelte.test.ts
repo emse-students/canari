@@ -21,6 +21,7 @@ import ErrorPage from './+error.svelte';
 import KitLayoutStub from '../test/stubs/KitLayoutStub.svelte';
 import ThrowingPageStub from '../test/stubs/ThrowingPageStub.svelte';
 import { handleClientError } from '$lib/navigation/handleClientError';
+import { recordChunkFailure, resetChunkFailure } from '$lib/utils/chunkTransport';
 import { m } from '$lib/paraglide/messages';
 import { flushMacrotask } from '../test/flush';
 
@@ -223,5 +224,86 @@ describe('handleClientError, the one report', () => {
       event: event('/calendar', null),
     } as never);
     expect(error.mock.calls[0][0]).toBe('[App] page crash on /calendar:');
+  });
+});
+
+describe('a route chunk that failed to load on the served build', () => {
+  const URL_48 = 'https://canari.test/_app/immutable/nodes/48.abc.js';
+
+  async function drawWithFailure(fetchFn: typeof fetch) {
+    vi.spyOn(console, 'warn').mockImplementation(() => {});
+    vi.spyOn(console, 'log').mockImplementation(() => {});
+    vi.spyOn(console, 'error').mockImplementation(() => {});
+    sessionStorage.clear();
+    recordChunkFailure(
+      new TypeError(`Failed to fetch dynamically imported module: ${URL_48}`),
+      'b1',
+      fetchFn
+    );
+    state.page.status = 500;
+    state.page.error = { status: 500, message: 'Internal Error' };
+    const target = document.createElement('div');
+    document.body.appendChild(target);
+    const app = mount(ErrorPage, { target });
+    mounted.push(() => void unmount(app));
+    flushSync();
+    for (let i = 0; i < 4; i++) await flushMacrotask();
+  }
+
+  afterEach(() => resetChunkFailure());
+
+  it('is reported as a chunk failure, not a render crash, from the record alone', async () => {
+    const error = vi.spyOn(console, 'error').mockImplementation(() => {});
+    vi.spyOn(console, 'warn').mockImplementation(() => {});
+    vi.spyOn(console, 'log').mockImplementation(() => {});
+    recordChunkFailure(
+      new Error('unrelated words'),
+      'b1',
+      vi.fn(async () => new Response('')) as unknown as typeof fetch
+    );
+    await kitTransformError(new Error('anything'));
+    expect(String(error.mock.calls[0][0])).toContain(
+      'route chunk failed to load on /posts/[postId]'
+    );
+  });
+
+  it('retries once on its own when the chunk is served (transport), like the button does', async () => {
+    await drawWithFailure(
+      vi.fn(async () => new Response('', { status: 200 })) as unknown as typeof fetch
+    );
+    expect(nav.goto).toHaveBeenCalledTimes(1);
+    expect(nav.goto).toHaveBeenCalledWith('/posts/p-1?tab=comments', {
+      replace: true,
+      refreshAll: true,
+    });
+  });
+
+  it('does not retry a 404 chunk', async () => {
+    await drawWithFailure(
+      vi.fn(async () => new Response('', { status: 404 })) as unknown as typeof fetch
+    );
+    expect(nav.goto).not.toHaveBeenCalled();
+  });
+
+  it('retries only once for the same build and chunk', async () => {
+    await drawWithFailure(
+      vi.fn(async () => {
+        throw new TypeError('Failed to fetch');
+      }) as unknown as typeof fetch
+    );
+    expect(nav.goto).toHaveBeenCalledTimes(1);
+    // The same failure again, storage kept: the error page stays.
+    recordChunkFailure(
+      new TypeError(`x: ${URL_48}`),
+      'b1',
+      vi.fn(async () => new Response('')) as unknown as typeof fetch
+    );
+    const target = document.createElement('div');
+    document.body.appendChild(target);
+    const app = mount(ErrorPage, { target });
+    mounted.push(() => void unmount(app));
+    flushSync();
+    for (let i = 0; i < 4; i++) await flushMacrotask();
+    expect(nav.goto).toHaveBeenCalledTimes(1);
   });
 });
