@@ -215,8 +215,9 @@
     display: flex;
     flex-direction: column;
     align-items: center;
-    justify-content: center;
-    gap: 0.9rem;
+    justify-content: flex-start;
+    gap: 1rem;
+    padding-top: 1.4rem;
     text-align: center;
   }
   form {
@@ -227,6 +228,8 @@
   }
   label {
     font-weight: 700;
+    font-size: 0.8125rem;
+    text-align: left;
   }
   h2 {
     font-family: var(--font-display);
@@ -236,14 +239,15 @@
   }
   :global(.jf-code) :global(input) {
     height: 3.6rem;
-    border-radius: 14px;
-    border: 2px solid var(--cn-border-field);
+    border-radius: var(--radius-lg);
+    border: 1px solid var(--cn-border-field);
     background: var(--cn-surface);
     color: var(--text-main);
     text-align: center;
-    font-family: var(--font-display);
-    font-size: 1.8rem;
-    letter-spacing: 0.15em;
+    font-family: inherit;
+    font-weight: 800;
+    font-size: 1.625rem;
+    letter-spacing: 0.1em;
     text-transform: uppercase;
   }
   :global(.jf-code.small) :global(input) {
@@ -276,11 +280,11 @@
   }
   .floaters {
     display: flex;
-    gap: 0.8rem;
+    gap: 0.5rem;
   }
   :global(.jf-fl) {
-    width: 2.2rem;
-    height: 2.2rem;
+    width: 1.875rem;
+    height: 1.875rem;
     animation: cq-fl 2s ease-in-out infinite;
   }
   :global(.jf-fl.k0) {

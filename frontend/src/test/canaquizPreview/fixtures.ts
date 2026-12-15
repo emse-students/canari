@@ -1,7 +1,7 @@
 import type { GameState, RankedPlayer } from '$lib/canaquiz/gameTypes';
 
 /** Invented players and games for the dev preview and the screenshots: nothing here is real. */
-const NAMES = ['Renard', 'Pixel', 'Mousse', 'Comete', 'Biscotte'];
+const NAMES = ['Renard', 'Pixel', 'Mousse', 'Comète', 'Biscotte'];
 const top = (gains: boolean): RankedPlayer[] =>
   NAMES.map((name, i) => ({
     playerId: `p${i}`,
@@ -36,10 +36,10 @@ const base: GameState = {
 
 const mcq = {
   kind: 'multiple_choice' as const,
-  prompt: 'Quelle planete est surnommee la planete rouge ?',
+  prompt: "Quelle est la capitale de l'Australie ?",
   points: 1000,
   timeLimitSec: 20,
-  choices: ['Venus', 'Mars', 'Jupiter', 'Saturne'],
+  choices: ['Sydney', 'Canberra', 'Melbourne', 'Perth'],
 };
 
 /** Every screen of the mock-up, by name (`?screen=`). `host` is the projector, the rest are phones. */
@@ -72,10 +72,10 @@ export function fixture(screen: string): GameState {
   };
   const poll = {
     kind: 'poll' as const,
-    prompt: 'Quel est votre moment prefere de la journee ?',
+    prompt: 'Le meilleur endroit pour réviser ?',
     points: 0,
     timeLimitSec: 20,
-    choices: ['Le matin', 'Midi', 'Le soir', 'La nuit'],
+    choices: ['La BU', 'Le foyer', 'Ma chambre', 'Le train'],
   };
   const typedQ = {
     kind: 'typed_answer' as const,

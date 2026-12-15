@@ -103,14 +103,16 @@
 
 <div class="host">
   {#if game && session}
-    <ProjectorScreen
-      {game}
-      {quizTitle}
-      fetchedAt={session.fetchedAt}
-      {joinHost}
-      {qrSvg}
-      onRemove={(id) => kick(id)}
-    />
+    <div class="stage">
+      <ProjectorScreen
+        {game}
+        {quizTitle}
+        fetchedAt={session.fetchedAt}
+        {joinHost}
+        {qrSvg}
+        onRemove={(id) => kick(id)}
+      />
+    </div>
     <div class="bar">
       {#if failure}<span role="alert">{failure}</span>{/if}
       {#if game.status === 'lobby'}
@@ -152,6 +154,10 @@
     justify-content: center;
     gap: 0.8rem;
     padding: 0.8rem;
+  }
+  /* The 16:9 box always fits the viewport (letterboxed): the host bar below it needs ~4.5rem. */
+  .stage {
+    width: min(100%, calc((100dvh - 4.5rem) * 16 / 9));
   }
   .bar {
     display: flex;

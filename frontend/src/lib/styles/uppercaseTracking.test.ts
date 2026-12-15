@@ -43,6 +43,14 @@ const CSS_TOKEN =
 const cssFiles = () => sourceFiles({ under: src, extensions: ['css'], tests: 'include' });
 
 const ALLOWED: Record<string, { count: number; why: string }> = {
+  'lib/components/canaquiz/game/JoinFlow.svelte': {
+    count: 3,
+    why: 'the game code a player types is a code read letter by letter (K7M2QX), shown in capitals and spaced like the mock-up the owner settled on; the count is its two declarations plus the transform read once more as a class token',
+  },
+  'lib/components/canaquiz/game/ProjectorScreen.svelte': {
+    count: 1,
+    why: 'the big game code on the projector, the same code spaced as in the settled mock-up',
+  },
   'lib/components/posts/CreatePostForm.svelte': {
     count: 1,
     why: 'the file-type badge of an attachment ("pdf", "zip") is an abbreviation read as a code, as a file manager shows it',

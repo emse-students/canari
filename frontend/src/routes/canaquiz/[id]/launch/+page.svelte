@@ -6,6 +6,8 @@
   import PageHeader from '$lib/components/layout/PageHeader.svelte';
   import Button from '$lib/components/ui/Button.svelte';
   import Card from '$lib/components/ui/Card.svelte';
+  import SegmentedControl from '$lib/components/ui/SegmentedControl.svelte';
+  import Toggle from '$lib/components/ui/Toggle.svelte';
   import { createGame } from '$lib/canaquiz/gameApi';
   import type { GameMode } from '$lib/canaquiz/gameTypes';
   import { m } from '$lib/paraglide/messages';
@@ -53,29 +55,27 @@
     backLabel={m.canaquiz_back_to_list()}
   />
   <Card>
-    <fieldset class="flex flex-col gap-2">
-      <legend class="mb-2 font-semibold">{m.canaquiz_game_launch_mode()}</legend>
-      {#each modes as opt (opt.id)}
-        <label class="flex items-center gap-2">
-          <input type="radio" name="mode" value={opt.id} bind:group={mode} />
-          {opt.label()}
-        </label>
-      {/each}
-    </fieldset>
-    <label class="mt-4 flex flex-col gap-1">
-      <span class="flex items-center gap-2 font-semibold">
-        <input type="checkbox" bind:checked={guestsAllowed} />
-        {m.canaquiz_game_launch_guests()}
-      </span>
-      <span class="text-text-muted text-sm">{m.canaquiz_game_launch_guests_hint()}</span>
-    </label>
-    <label class="mt-4 flex flex-col gap-1">
-      <span class="flex items-center gap-2 font-semibold">
-        <input type="checkbox" bind:checked={pseudonyms} />
-        {m.canaquiz_game_launch_pseudonyms()}
-      </span>
-      <span class="text-text-muted text-sm">{m.canaquiz_game_launch_pseudonyms_hint()}</span>
-    </label>
+    <p class="mb-2 font-semibold">{m.canaquiz_game_launch_mode()}</p>
+    <SegmentedControl
+      items={modes.map((opt) => ({ key: opt.id, label: opt.label() }))}
+      value={mode}
+      onSelect={(key) => (mode = key)}
+      label={m.canaquiz_game_launch_mode()}
+    />
+    <div class="mt-4">
+      <Toggle
+        bind:checked={guestsAllowed}
+        label={m.canaquiz_game_launch_guests()}
+        hint={m.canaquiz_game_launch_guests_hint()}
+      />
+    </div>
+    <div class="mt-4">
+      <Toggle
+        bind:checked={pseudonyms}
+        label={m.canaquiz_game_launch_pseudonyms()}
+        hint={m.canaquiz_game_launch_pseudonyms_hint()}
+      />
+    </div>
     {#if failure}<p class="text-red-err mt-4" role="alert">{failure}</p>{/if}
     <div class="mt-5">
       <Button onclick={create} disabled={busy}>{m.canaquiz_game_launch_create()}</Button>

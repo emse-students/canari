@@ -425,9 +425,11 @@ export class CanaquizGameService {
     // in the game are read from the database so the per-game bound survives a restart, and a save
     // that fails gives the counted unit back.
     const player = await this.guestBounds.serialized(game.id, async () => {
+      // A removed guest no longer counts toward the bound. A guest has no identity: a kick ends that
+      // player's session (their token reads "removed") but cannot bar a re-scan, which is a new row.
       const guestsInGame = await this.dataSource
         .getRepository(QuizPlayer)
-        .count({ where: { gameId: game.id, userId: IsNull() } });
+        .count({ where: { gameId: game.id, userId: IsNull(), removedAt: IsNull() } });
       this.guestBounds.admit(visitor, game.id, guestsInGame);
       try {
         return await this.dataSource

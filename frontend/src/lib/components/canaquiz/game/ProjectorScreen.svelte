@@ -287,7 +287,7 @@
         <span>{m.canaquiz_game_question_of({ n: game.index + 1, total: game.questionCount })}</span>
       </div>
       <div class="mid">
-        <div class="ring" class:hurry={!rev && isHurry(left)}>
+        <div class="cq-ring" class:hurry={!rev && isHurry(left)}>
           <svg viewBox="0 0 36 36">
             <circle
               cx="18"
@@ -302,7 +302,7 @@
               cy="18"
               r="15.9"
               fill="none"
-              stroke={ringColor(fraction)}
+              stroke={ringColor(rev ? 1 : fraction)}
               stroke-width="3.4"
               stroke-linecap="round"
               pathLength="100"
@@ -676,25 +676,26 @@
     align-items: center;
     gap: 2.4cqw;
   }
-  .ring {
+  /* NOT `.ring`: Tailwind 4 has a `ring` utility (a 1px box-shadow) that drew a frame round the timer. */
+  .cq-ring {
     width: 10cqw;
     height: 10cqw;
     position: relative;
     flex: none;
   }
-  .ring svg {
+  .cq-ring svg {
     width: 100%;
     height: 100%;
     transform: rotate(-90deg);
   }
-  .ring b {
+  .cq-ring b {
     position: absolute;
     inset: 0;
     display: grid;
     place-items: center;
     font-size: 3.6cqw;
   }
-  .ring.hurry {
+  .cq-ring.hurry {
     animation: cq-hurry 0.5s ease-in-out infinite alternate;
   }
   @keyframes cq-hurry {

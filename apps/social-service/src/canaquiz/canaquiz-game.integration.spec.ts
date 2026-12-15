@@ -722,6 +722,24 @@ maybe('CanaQuiz live game against PostgreSQL (migration 211)', () => {
       expect(asHost.characters).toEqual({ [g.playerId]: drawn, [m.playerId]: { hat: 3 } });
     });
 
+    it('does not count a removed guest toward the guest bound, and cannot bar a re-scan', async () => {
+      const game = await open({ guestsAllowed: true });
+      const admit = jest.spyOn(
+        (games as unknown as { guestBounds: { admit: (...a: unknown[]) => void } }).guestBounds,
+        'admit'
+      );
+      const first = await games.joinGuest(game.code, 'Zed', '1.2.3.4');
+      await games.removePlayer(game.gameId, 'host', first.playerId);
+      // A guest has no identity: the kick ended that session, but a new scan is a new row.
+      const second = await games.joinGuest(game.code, 'Zed', '1.2.3.4');
+      expect(second.playerId).not.toBe(first.playerId);
+      // The count handed to the bound is the guests still in: the removed one is gone from it.
+      expect(admit).toHaveBeenLastCalledWith(expect.anything(), game.gameId, 0);
+      expect(
+        (await games.stateFor(game.gameId, { guestPlayerId: first.playerId })).me?.removed
+      ).toBe(true);
+    });
+
     it('carries the account-bound characters of the players shown, and none for a guest', async () => {
       const game = await open({ guestsAllowed: true });
       const m = await games.join('m1', game.code);

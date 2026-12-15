@@ -188,7 +188,17 @@ export const CAMERA_PLACE = { id: 'camera', href: '/camera' } as const satisfies
  * focus trap and history overlay cost frames, and is a page now). The Games page, the tutorial and the
  * rest of `/games` keep the shell.
  */
-const FULL_SCREEN_GAME_PATHS = ['/games/play', '/games/replay'] as const;
+const FULL_SCREEN_GAME_PATHS = [
+  '/games/play',
+  '/games/replay',
+  // CanaQuiz: the projector page, the member's phone and the guest's phone are the whole screen
+  // (the game is immersive, as the agreed mock-up). The launch page keeps the shell.
+  '/canaquiz/game',
+  '/canaquiz/play',
+  '/q',
+  // The dev-only preview of those screens (`/dev/canaquiz`) shows the same thing.
+  '/dev/canaquiz',
+] as const;
 
 /**
  * The search page (owner, 2026-12-08): a dedicated screen with a back arrow, as Instagram's. It draws

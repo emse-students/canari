@@ -4,6 +4,7 @@ import { gatewaySocketUrl } from '$lib/mls-client/frameDelivery';
 import { CANAQUIZ_GAME_FRAME } from './gameSignal';
 import type { GameClient } from './gameApi';
 import type { GameState } from './gameTypes';
+import { ApiRefusalError } from '$lib/utils/apiRefusalError';
 
 /**
  * One screen's view of a live game. The server owns the clock and the state: this class only asks
@@ -25,6 +26,8 @@ export class GameSession {
   private inflight = false;
   private again = false;
   private closed = false;
+  /** Set once the server refused this screen's pass: nothing is worth reconnecting for. */
+  private refused = false;
 
   constructor(gameId: string, client: GameClient, guestToken: string | null = null) {
     this.gameId = gameId;
@@ -61,6 +64,9 @@ export class GameSession {
       this.armDeadline(next);
     } catch (err) {
       Log.w('CANAQUIZ', `refresh (${why}) failed`, err);
+      if (err instanceof ApiRefusalError && [401, 403, 404].includes(err.status)) {
+        this.refused = true;
+      }
       this.error = err instanceof Error ? err.message : String(err);
     } finally {
       this.inflight = false;
@@ -111,12 +117,26 @@ export class GameSession {
     };
     socket.onclose = () => {
       if (this.closed) return;
+      if (this.isTerminal()) {
+        // The game is over for this screen: a reconnect would only be refused or heard by nobody.
+        Log.i('CANAQUIZ', 'guest socket closed on a terminal state, not reconnecting');
+        return;
+      }
       Log.w('CANAQUIZ', 'guest socket closed, reconnecting');
       setTimeout(() => {
         if (!this.closed && this.guestToken) this.openGuestSocket(this.guestToken);
       }, 2000);
     };
     socket.onerror = () => Log.w('CANAQUIZ', 'guest socket error');
+  }
+
+  /**
+   * Whether this screen can hear nothing more: the game finished, the host removed this player, or
+   * the server refused the pass (401/403/404 on the state read). Decided from the last known state
+   * and a typed status, never from a message.
+   */
+  private isTerminal(): boolean {
+    return this.refused || this.state?.status === 'finished' || this.state?.me?.removed === true;
   }
 
   /** Stops everything this session started. */

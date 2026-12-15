@@ -76,6 +76,15 @@ describe('the root layout on a full-screen place', () => {
     expect(isFullScreenPlace('/games/playground')).toBe(false);
   });
 
+  it('knows the CanaQuiz projector and phones as full-screen places, and not the launch page', () => {
+    expect(isFullScreenPlace('/canaquiz/game/abc')).toBe(true);
+    expect(isFullScreenPlace('/canaquiz/play')).toBe(true);
+    expect(isFullScreenPlace('/q')).toBe(true);
+    expect(isFullScreenPlace('/canaquiz/abc/launch')).toBe(false);
+    expect(isFullScreenPlace('/canaquiz')).toBe(false);
+    expect(isFullScreenPlace('/quiz')).toBe(false);
+  });
+
   it.each(['AppSidebar', 'Navbar', 'MobileHeader', 'BottomNav'])(
     '%s is not rendered there, whatever the width',
     (piece) => {

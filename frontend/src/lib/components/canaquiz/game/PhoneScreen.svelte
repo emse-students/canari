@@ -231,6 +231,12 @@
       </div>
     {/if}
   {:else if view === 'sent'}
+    <!-- The timer stays on screen after the answer, like the mock-up: the round is still running. -->
+    <div class="top">
+      <span>{m.canaquiz_game_question_of({ n: game.index + 1, total: game.questionCount })}</span>
+      <b>{m.canaquiz_game_seconds({ s: seconds })}</b>
+    </div>
+    <div class="pbar"><i style="width:{fraction * 100}%"></i></div>
     <div class="mid">
       <CanaCharacter {character} mood="think" fill decorative class="ph-who {calm ? '' : 'bob'}" />
       <h2>{m.canaquiz_game_sent()}</h2>
@@ -275,6 +281,13 @@
     </div>
   {:else if view === 'ranking'}
     <div class="mid">
+      <CanaCharacter
+        {character}
+        mood={standing && standing.rank <= 3 ? 'joy' : 'happy'}
+        fill
+        decorative
+        class="ph-who {calm ? '' : 'bob'}"
+      />
       <div class="after">{m.canaquiz_game_after({ n: game.index + 1 })}</div>
       <div class="score">{shownScore}</div>
       <div class="after">{m.canaquiz_game_points()}</div>
@@ -437,17 +450,17 @@
     gap: 0.5rem;
     min-height: 7rem;
     border: 0;
-    border-radius: 14px;
+    border-radius: var(--radius-2xl);
     color: var(--cq-white);
     font-family: var(--font-display);
     font-weight: 600;
     font-size: 1.05rem;
-    box-shadow: 0 5px 0 rgb(0 0 0 / 0.22);
+    box-shadow: var(--cq-lift);
     cursor: pointer;
   }
   :global(.ph-tile:active:not(:disabled)) {
-    transform: translateY(3px);
-    box-shadow: 0 2px 0 rgb(0 0 0 / 0.22);
+    transform: translateY(0.2rem);
+    box-shadow: var(--cq-lift-pressed);
   }
   :global(.ph-tile:disabled) {
     opacity: 0.7;
@@ -494,7 +507,7 @@
   }
   .typed :global(.ph-typed) :global(input) {
     height: 3.2rem;
-    border-radius: 14px;
+    border-radius: var(--radius-2xl);
     border: 2px solid var(--cn-border-field);
     background: var(--cn-surface);
     color: var(--text-main);
@@ -542,10 +555,13 @@
     font-size: 0.95rem;
   }
   .pill.rank {
-    background: var(--cn-yellow);
-    color: var(--cq-on-accent);
-    font-family: var(--font-display);
-    font-size: 1.15rem;
+    background: var(--cn-surface);
+    color: var(--text-main);
+    border-radius: var(--radius-2xl);
+    padding: 0.75rem 1.1rem;
+    box-shadow: inset 0 0 0 1px var(--cn-border-field);
+    font-weight: 800;
+    font-size: 1rem;
   }
   .pill.hot {
     background: var(--cq-a);

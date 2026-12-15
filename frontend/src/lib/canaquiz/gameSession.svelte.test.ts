@@ -2,6 +2,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
 vi.mock('$lib/utils/Log', () => ({ Log: { d: vi.fn(), i: vi.fn(), w: vi.fn() } }));
 
+import { ApiRefusalError } from '$lib/utils/apiRefusalError';
 import { GameSession } from './gameSession.svelte';
 import { publishGameSignal } from './gameSignal';
 import type { GameClient } from './gameApi';
@@ -81,6 +82,63 @@ describe('GameSession', () => {
     await vi.advanceTimersByTimeAsync(0);
     expect(state).toHaveBeenCalledTimes(2);
     session.close();
+  });
+
+  describe('the guest socket', () => {
+    const sockets: { onclose: (() => void) | null }[] = [];
+    beforeEach(() => {
+      sockets.length = 0;
+      class FakeSocket {
+        onopen = null;
+        onmessage = null;
+        onerror = null;
+        onclose: (() => void) | null = null;
+        constructor() {
+          sockets.push(this);
+        }
+        close() {}
+      }
+      vi.stubGlobal('WebSocket', FakeSocket);
+      vi.stubGlobal('location', { origin: 'http://localhost' });
+    });
+    afterEach(() => vi.unstubAllGlobals());
+
+    it('reconnects after a drop while the game is live', async () => {
+      const state = vi.fn().mockResolvedValue(base({ status: 'question' }));
+      const session = new GameSession('g1', { state, answer: vi.fn() }, 'tok');
+      await session.open();
+      expect(sockets).toHaveLength(1);
+      sockets[0].onclose?.();
+      await vi.advanceTimersByTimeAsync(2100);
+      expect(sockets).toHaveLength(2);
+      session.close();
+    });
+
+    it.each([
+      ['finished', base({ status: 'finished' })],
+      [
+        'removed',
+        base({ me: { playerId: 'p', name: 'Z', answered: false, removed: true, result: null } }),
+      ],
+    ])('does not reconnect once the player is %s', async (_name, last) => {
+      const state = vi.fn().mockResolvedValue(last);
+      const session = new GameSession('g1', { state, answer: vi.fn() }, 'tok');
+      await session.open();
+      sockets[0].onclose?.();
+      await vi.advanceTimersByTimeAsync(10_000);
+      expect(sockets).toHaveLength(1);
+      session.close();
+    });
+
+    it('does not reconnect once the server refused the pass', async () => {
+      const state = vi.fn().mockRejectedValue(new ApiRefusalError(401, null, 'refused'));
+      const session = new GameSession('g1', { state, answer: vi.fn() }, 'tok');
+      await session.open();
+      sockets[0].onclose?.();
+      await vi.advanceTimersByTimeAsync(10_000);
+      expect(sockets).toHaveLength(1);
+      session.close();
+    });
   });
 
   it('keeps the last state and records the error when a refresh fails', async () => {

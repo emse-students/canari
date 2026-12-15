@@ -165,7 +165,9 @@
   --color-pic-glass-lit: #fff3c4;
   --color-pic-flame: #ff8a1f;
   --color-pic-flame-core: #ffe27a;
+}
 
+:root {
   /* ============================ THE CANAQUIZ CHARACTERS ============================
      Fixed colours of the characters drawn in Le Pic's style (`CanaCharacter.svelte`, owner, 2026-12-10):
      the same on every theme, like the `--color-pic-*` ones above. `skin-N`, `hair-N` and `outfit-N` are the
@@ -266,7 +268,9 @@
   --color-cq-wizard: #6b3fd4;
   --color-cq-wizard-shade: #5a32b8;
   --color-cq-yellow-soft: #ffe066;
+}
 
+@theme {
   /* ================================= THE BUBBLES =================================
      The outgoing bubble is the most identity-carrying surface in a chat application, and the
      decision (user, 2026-09-08) is that it is YELLOW. The reference fills it with the product's
@@ -4002,6 +4006,9 @@ input:not(
   --cq-glass-edge: rgb(255 255 255 / 0.7);
   --cq-phone-frame: #0b0e18;
   --cq-shadow: rgb(21 27 44 / 0.22);
+  /* The raised key under an answer tile, and the same key pressed. */
+  --cq-lift: 0 0.3rem 0 var(--cq-shadow);
+  --cq-lift-pressed: 0 0.125rem 0 var(--cq-shadow);
   --cq-lobby-1: #fff1b8;
   --cq-lobby-2: #ffc6d6;
   --cq-question-1: #d9f3ff;
