@@ -209,6 +209,18 @@ preselection, never a destination by itself.
   (`CanariFirebaseMessagingService.publishConversationShortcut`) share the dynamic set. NOT
   long-lived: the sheet needs no cached copy, so removing the dynamic shortcut removes it
   everywhere. Capped at `getMaxShortcutCountPerActivity`.
+- **A group's shortcut carries the GROUP's picture, never the sender's (2026-12-15).** On API 30+ the
+  `chat_<group>` shortcut's icon is the notification's header circle. It was published with the
+  sender's face on every post (the last speaker won) and with that sender as its Person. Now
+  `ConversationShortcutIcon.choose` (pure, JVM-tested) gives a DM the peer's face and a group its own
+  picture, else the initials of its title; a group's shortcut has no Person. The group's picture is
+  known natively because the page's share-target statement (`avatar` kind `media`) is also recorded,
+  conversation id to media id (`ShareTargets`, prefs `canari_share_target_avatars`, replaced at every
+  publish, erased in `clear`), and read through `ConversationShortcuts.groupAvatar`; the push reads the
+  file cache only (no network on the post path). A miss draws the placeholder now and the next
+  share-target publish fetches the picture for the next post. The message line keeps the sender's face
+  (the MessagingStyle Person). iOS is not affected the same way: the NSE intent sets no group image,
+  and the sender's `INPerson` image is Apple's own banner avatar for a message.
 - **A salon never publishes a conversation shortcut** (2026-11-01), though its notification takes
   the group shape since then: the cap above is shared, a busy salon posting one per message would
   evict the DMs' shortcuts and these suggestions, and the sheet offers conversations, not salons.

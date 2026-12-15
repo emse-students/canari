@@ -43,6 +43,7 @@ import java.util.concurrent.atomic.AtomicBoolean
 import fr.emse.canari.call.RingClosed
 import fr.emse.canari.push.AddLockAnswer
 import fr.emse.canari.push.AlertedMessage
+import fr.emse.canari.push.ConversationShortcutIcon
 import fr.emse.canari.sound.SocialSoundKinds
 import fr.emse.canari.push.AwaitedReplies
 import fr.emse.canari.push.NameLesson
@@ -939,6 +940,26 @@ class CanariFirebaseMessagingService : FirebaseMessagingService() {
         }
 
         /**
+         * The group's own picture from the local cache, or null: no network (a post never waits), the
+         * page's statement of the group's image (`ShareTargets`) read through the plugin, and the same
+         * file cache the share sheet fills. A miss is answered by the placeholder now; the next
+         * publish of the share targets fetches it and the next post finds it.
+         */
+        private fun Context.groupPictureFromCache(groupId: String): Bitmap? {
+            val avatar = ConversationShortcuts.groupAvatar(this, groupId)
+            if (avatar == null) {
+                Log.d(TAG, "groupPictureFromCache: no picture stated for this group (groupId=${ConversationRef.of(groupId)})")
+                return null
+            }
+            return try {
+                (shortcutIconSource.cached(this, avatar) as? ShortcutIcons.Cached.Hit)?.picture
+            } catch (e: Exception) {
+                Log.w(TAG, "groupPictureFromCache: the cache could not be read: ${e.javaClass.simpleName}")
+                null
+            }
+        }
+
+        /**
          * Publishes the long-lived sharing shortcut that makes a message notification a
          * CONVERSATION to the platform (API 30+): its icon becomes the header circle and the app's
          * small icon the corner badge, so the notification shows ONE identity. Re-published on every
@@ -949,6 +970,9 @@ class CanariFirebaseMessagingService : FirebaseMessagingService() {
          * this account - and bounds how many are kept (docs/wiki/frontend/sharing.md).
          *
          * @param label the conversation's name: the group title, or the other person for a DM.
+         * @param icon the CONVERSATION's picture ([ConversationShortcutIcon]): the peer's face for a
+         *        DM, the group's own picture or initials for a group - never the sender of a group.
+         * @param person the peer of a DM; null for a group, which has no single person.
          * @return the shortcut id to hand to `setShortcutId`, or null when the platform refused
          *         (logged), in which case the caller keeps the plain large icon.
          */
@@ -957,7 +981,7 @@ class CanariFirebaseMessagingService : FirebaseMessagingService() {
             groupId: String,
             label: String,
             icon: Bitmap,
-            person: Person,
+            person: Person?,
             tapIntent: Intent,
         ): String? {
             val id = "${ConversationShortcuts.ID_PREFIX}$groupId"
@@ -967,7 +991,7 @@ class CanariFirebaseMessagingService : FirebaseMessagingService() {
                     .setLongLived(true)
                     .setIcon(ShortcutIcons.adaptive(icon))
                     .setIntent(tapIntent)
-                    .setPerson(person)
+                    .apply { person?.let { setPerson(it) } }
                     .setCategories(setOf("androidx.core.content.pm.SHORTCUT_CATEGORY_CONVERSATION"))
                     .build()
                 if (ConversationShortcuts.push(context, info)) id else null
@@ -4957,8 +4981,18 @@ class CanariFirebaseMessagingService : FirebaseMessagingService() {
                 // share sheet offers conversations, not salons (`sharing.md`). A salon keeps its large
                 // icon instead - the speaker's face or initials.
                 val conversationShortcutId = if (!isReactionNotif && !groupId.startsWith("channel_") && (isGroup || namesEachSender)) {
+                    val shortcutIcon = ConversationShortcutIcon.choose(
+                        isGroup = isGroup,
+                        sender = largeIcon,
+                        groupPicture = if (isGroup) groupPictureFromCache(groupId) else null,
+                        groupPlaceholder = {
+                            Log.d(TAG, "showMessageNotification: no group picture cached -> initials of the title (groupId=${ConversationRef.of(groupId)})")
+                            generateInitialsBitmap(groupTitle, notificationIconSizePx())
+                        },
+                    )
                     publishConversationShortcut(
-                        this, groupId, if (isGroup) groupTitle else senderName, largeIcon, senderPerson, tapIntent
+                        this, groupId, if (isGroup) groupTitle else senderName, shortcutIcon,
+                        if (isGroup) null else senderPerson, tapIntent
                     )
                 } else null
 

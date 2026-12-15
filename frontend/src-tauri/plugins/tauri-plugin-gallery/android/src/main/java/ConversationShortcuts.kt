@@ -32,6 +32,14 @@ object ConversationShortcuts {
     private val record = ShortcutRecord("canari_conversation_shortcuts", TAG)
 
     /**
+     * The picture the page stated for group [groupId] (`ShareTargets`), for a notification that
+     * must draw the GROUP in its header circle. Null when none is known: the caller draws the
+     * group's initials, never the sender's face.
+     */
+    fun groupAvatar(context: Context, groupId: String): ShortcutIcons.Avatar? =
+        ShareTargets.groupAvatar(context, groupId)
+
+    /**
      * Records [info]'s id, then pushes it; past [CAP], removes the oldest recorded. Returns whether
      * the platform took it. A record that cannot be written stops the push: an unrecorded shortcut
      * is one no sign-out could name.
