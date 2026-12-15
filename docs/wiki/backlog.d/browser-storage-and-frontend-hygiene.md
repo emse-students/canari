@@ -183,6 +183,14 @@ Ask of each handler: **is it the ONLY reader of this rejection?**
   the line is all a loss leaves, so it logs at the level its consequence deserves; and where the
   failure changes what the user should see, it is not best-effort at all.
 
+#### Passes done
+
+- **`utils/chat/actions.ts` (2026-12-15):** of its 7 shapes, 4 were swallowed failures (2 membership
+  cleanups, 2 add-lock releases) plus 1 queue-idle wait, now `.catch(logSwallowed(log, ...))`; 1 was a
+  value that conflated "meta read failed" with "group not found" (`handleWelcomeRequest`), now a failure the entrance reports
+  (`welcomeRequestQueue`); 1 stays (`getGroupUserMembers(...).catch(() => null)`, a value whose branch logs). The other
+  files are untouched. Test: `actions.swallowedRejections.test.ts`.
+
 #### How to take it
 
 By file, largest first (`BaseMlsService.ts`, `utils/chat/actions.ts`, `setupMessageHandler.ts`,
