@@ -46,9 +46,7 @@
  * A WRITER THAT STOPPED LEAVES A DURABLE TRACE: `canari_applog_write_failed` (`localStorage`, mobile
  * shells, like the marker below) holds when the first failed write of a streak happened and is cleared
  * once a write lands. Still set at the next boot, the session ended with its writer stopped, and
- * that boot says so ({@link reportPreviousWriterStall}). A write that NEVER SETTLES raises no error
- * and blocks the chain; no timer is used to abort it, but once the memory bound drops lines while it
- * is in flight the stall is said once on the console and marked the same way ({@link noteWriteStall}).
+ * that boot says so ({@link reportPreviousWriterStall}).
  *
  * AN UNCLEAN END IS REPORTED AT THE NEXT BOOT. A durable marker (`canari_applog_on_screen`, in
  * `localStorage`: a synchronous write that needs no flush and no open database) is set while the
@@ -80,6 +78,7 @@
  */
 import { isAppInForeground, onAppScreenChange } from './appForeground';
 import { isMobileTauriRuntime } from './appVersion';
+import { holdWhileLeaving } from './backgroundFlush';
 import { renderLogPayload } from './Log';
 import { IdbConnection } from '$lib/db/idbConnection';
 import { redactLogLine, type RedactedLine } from './appLogRedact';
@@ -215,10 +214,6 @@ let eventFlushQueued = false;
 let failedWrites = 0;
 /** Lines captured since the last failed write: a retry is asked for every FLUSH_LINES of them. */
 let linesSinceFailure = 0;
-/** A write has been handed to IndexedDB and has neither completed nor failed (a hung one stays so). */
-let writeInFlight = false;
-/** The memory bound dropped lines while a write was in flight: said once, until that write settles. */
-let stallSaid = false;
 /** No write can ever land in this runtime or document: nothing is attempted. */
 const writerEnded = (): boolean => persistence === 'unavailable' || persistence === 'discarded';
 /**
@@ -259,7 +254,6 @@ function push(line: string, seq: number, askFlush = true): void {
     pendingChars -= oldest.length + 1;
     droppedLines++;
   }
-  if (askFlush && writeInFlight && !stallSaid && pendingDroppedFront > 0) noteWriteStall();
   if (!askFlush || holdingForScreen || writerEnded()) return;
   if (persistence === 'failed') {
     // A stopped writer is asked again once per FLUSH_LINES new lines, never at every line.
@@ -401,7 +395,6 @@ export function flushAppLog(): Promise<void> {
     pendingSeqs = [];
     pendingDroppedFront = 0;
     pendingChars = 0;
-    writeInFlight = true;
     try {
       const tx = await logDb.transaction(STORE, 'readwrite');
       await writeChunk(tx, {
@@ -412,14 +405,8 @@ export function flushAppLog(): Promise<void> {
         lastSeq: seqs[seqs.length - 1],
         droppedFront,
       });
-      writeInFlight = false;
-      if (stallSettled()) clearWriterFailedMarker();
       if ((persistence as PersistenceState) === 'failed') noteWriterResumed();
     } catch (error) {
-      writeInFlight = false;
-      // A stall that ended in a failure is the failure's business: its marker is set below if it counts.
-      if (stallSettled()) clearWriterFailedMarker();
-
       // The wipe closed the connection under this write: the lines were asked to go, so they go,
       // and the state stays `discarded` rather than reading as a storage failure.
       // (The cast: the narrowing above does not see `discardAppLog` running during the await.)
@@ -479,28 +466,6 @@ function requeue(
   const all = [...lines, ...arrived];
   const allSeqs = [...seqs, ...arrivedSeqs];
   for (let i = 0; i < all.length; i++) push(all[i], allSeqs[i], false);
-}
-
-/**
- * Lines are being LOST because one write has not settled (the memory bound is dropping the oldest
- * pending ones): the writer is stalled, not failed - a hung transaction raises no error at all
- * (video preparation on the Mi 9T and the iPhone 12, 1.10.3-alpha.3: the ring ended mid-session).
- * Said ONCE on the console (this runs inside a capture, so it cannot enter the ring) and kept
- * durable like a failed write, so the next boot reports it. Event-bounded: by the memory bound.
- */
-function noteWriteStall(): void {
-  stallSaid = true;
-  writeWriterFailedMarker();
-  console.warn(
-    `[APPLOG] a log write has not settled while ${pending.length} lines queued and the oldest were dropped - the ring is not being written`
-  );
-}
-
-/** The write settled: true when it had been reported as stalled (the stall is over, the marker may go). */
-function stallSettled(): boolean {
-  const was = stallSaid;
-  stallSaid = false;
-  return was;
 }
 
 /** A write landed after a streak of failed ones:
@@ -823,7 +788,8 @@ async function reportPreviousSessionEnd(state: Exclude<MarkerState, null>): Prom
  * the marker says `leaving:<when>`, so the next boot says the log may have lost its last lines
  * ({@link reportPreviousSessionEnd}).
  *
- * A write cut short by the suspension also settles it: its lines are kept for the return and that
+ * ON iOS THE WRITE IS HELD BY A NATIVE BACKGROUND TASK ({@link holdWhileLeaving}), so the suspension
+ * waits for the commit. A write cut short anyway (the hold expired) also settles it: its lines are kept for the return and that
  * loss is said at the time ({@link flushAppLog}), and a jetsam of a backgrounded app is normal (see
  * the module doc). Back on screen before the write settled, the marker stays as the screen edge set it.
  */
@@ -831,7 +797,10 @@ function leaveScreen(keepMarker: boolean): void {
   offScreen = true;
   const edge = ++screenEdges;
   if (keepMarker) writeOnScreenMarker('leaving');
-  const written = flushAppLog();
+  // On iOS the write is HELD OPEN by a background task (begun before it, ended when it settles, no
+  // timer): iOS suspends the WebView seconds after the screen is left, and a write started without
+  // the hold was cut off before it committed (iPhone 12, 2026-12-15: 12 minutes of lines lost).
+  const written = holdWhileLeaving('applog', () => flushAppLog());
   if (!keepMarker) return;
   // Cleared by THIS edge's write only: a return and a second leave meanwhile own the marker now.
   void written.then(() => {

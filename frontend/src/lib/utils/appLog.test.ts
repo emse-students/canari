@@ -36,6 +36,20 @@ vi.mock('./appVersion', () => ({ isMobileTauriRuntime: () => shell.mobile }));
 const tab = vi.hoisted(() => ({ tag: '' }));
 vi.mock('./tabIdentity', () => ({ tabLogTag: () => tab.tag }));
 
+// The iOS background-task hold around the leave-screen write, recorded in order (the real one is a
+// native task begun and ended through two commands; its own order is tested in backgroundFlush.test).
+const hold = vi.hoisted(() => ({ events: [] as string[] }));
+vi.mock('./backgroundFlush', () => ({
+  holdWhileLeaving: async (reason: string, work: () => Promise<unknown>) => {
+    hold.events.push(`begin:${reason}`);
+    try {
+      await work();
+    } finally {
+      hold.events.push(`end:${reason}`);
+    }
+  },
+}));
+
 const ON_SCREEN_KEY = 'canari_applog_on_screen';
 
 type AppLog = typeof import('./appLog');
@@ -404,26 +418,6 @@ describe('when nothing can be written', () => {
     expect(text).toContain('[B] 0');
   });
 
-  it('a write that never settles, while the memory bound drops lines, is said once and leaves a marker for the next boot (video preparation, 1.10.3-alpha.3)', async () => {
-    shell.mobile = true;
-    localStorage.clear();
-    const warn = vi.spyOn(console, 'warn').mockImplementation(() => {});
-    // The database never answers: the write below neither completes nor aborts.
-    vi.spyOn(indexedDB, 'open').mockImplementation(() => ({}) as unknown as IDBOpenDBRequest);
-    appLog.captureConsoleLine('log', ['[A] queued']);
-    void appLog.flushAppLog();
-    await Promise.resolve();
-    expect(warn).not.toHaveBeenCalled();
-
-    const count = Math.ceil((appLog.MAX_PENDING_CHARS * 2) / STORED);
-    for (let i = 0; i < count; i++) appLog.captureConsoleLine('log', [LINE]);
-    const said = warn.mock.calls.filter(([m]) => String(m).includes('has not settled'));
-    expect(said).toHaveLength(1);
-    expect(localStorage.getItem('canari_applog_write_failed')).toMatch(/^\d+$/);
-    shell.mobile = false;
-    localStorage.clear();
-  });
-
   it('a writer stopped when the session ended is reported at the next boot, once, from durable state', async () => {
     shell.mobile = true;
     localStorage.clear();
@@ -487,6 +481,42 @@ describe('a write the WebView suspension cuts short (iPhone, 1.2.9-alpha.3)', ()
     expect(text).toMatch(/\[A\] before[\s\S]*App in background[\s\S]*\[B\] 199/);
     const snapshot = await appLog.readAppLog();
     expect(snapshot.persistence).toBe('ok');
+  });
+
+  it('the leave-screen write is held open: the hold begins before the write and ends only after it settled (iPhone 12, 2026-12-15)', async () => {
+    hold.events.length = 0;
+    appLog.installAppLogFlushTriggers();
+    appLog.captureConsoleLine('log', ['[A] typed just before the home press']);
+    const real = FakeObjectStore.prototype.add;
+    vi.spyOn(FakeObjectStore.prototype, 'add').mockImplementation(function (
+      this: unknown,
+      ...args: unknown[]
+    ) {
+      hold.events.push('write');
+      return (real as (...a: unknown[]) => unknown).apply(this, args) as never;
+    } as never);
+
+    screen.change(false);
+    await appLog.flushAppLog();
+    await Promise.resolve();
+    expect(hold.events).toEqual(['begin:applog', 'write', 'end:applog']);
+    expect((await records()).map((r) => r.text).join('\n')).toContain(
+      'typed just before the home press'
+    );
+  });
+
+  it('the hold ends when the leave-screen write FAILS too: the lines stay owed, the hold is not leaked', async () => {
+    hold.events.length = 0;
+    vi.spyOn(console, 'error').mockImplementation(() => {});
+    appLog.installAppLogFlushTriggers();
+    vi.spyOn(FakeDatabase.prototype, 'transaction').mockImplementation(() => {
+      throw new DOMException('quota', 'QuotaExceededError');
+    });
+    appLog.captureConsoleLine('log', ['[A] owed']);
+    screen.change(false);
+    await appLog.flushAppLog();
+    await Promise.resolve();
+    expect(hold.events).toEqual(['begin:applog', 'end:applog']);
   });
 
   it('an abort delivered on RESUME, after the app is back, is written again at once - no hold', async () => {

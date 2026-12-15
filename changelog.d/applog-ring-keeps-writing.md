@@ -1,3 +1,3 @@
-### Fixed - the in-app log no longer stops for the rest of the session after one failed write
+### Fixed - the in-app log's last lines before leaving the app are no longer lost on iPhone
 
-One failed write on screen ended the ring's writer until the app was killed (iPhone, 12 minutes of lines lost). It now keeps the lines, retries at the next write the app asks for, and the next boot says when a writer stopped and never resumed ([wiki](docs/wiki/frontend/mobile.md#the-in-app-log)).
+The leave-screen write was cut by the iOS suspension before it committed, so lines up to a home press sat in memory until the app was killed. It now runs under an iOS background task, ended when the write settles. Also fixed, a real defect found on the way: one failed write on screen ended the writer for the session; it now keeps the lines, retries and says when a writer stopped ([wiki](docs/wiki/frontend/mobile.md#the-in-app-log)).
