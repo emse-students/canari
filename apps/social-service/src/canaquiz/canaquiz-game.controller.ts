@@ -6,6 +6,7 @@ import {
   Headers,
   HttpCode,
   Param,
+  ParseUUIDPipe,
   Post,
   UseGuards,
 } from '@nestjs/common';
@@ -59,6 +60,12 @@ export class CanaquizGameController {
     return this.games.stateFor(id, userId);
   }
 
+  /** Host only: the results of a finished game. */
+  @Get('games/:id/results')
+  results(@Headers('x-user-id') userId: string, @Param('id') id: string) {
+    return this.games.resultsFor(id, userId);
+  }
+
   @Post('games/:id/start')
   @HttpCode(200)
   start(@Headers('x-user-id') userId: string, @Param('id') id: string) {
@@ -84,7 +91,7 @@ export class CanaquizGameController {
   removePlayer(
     @Headers('x-user-id') userId: string,
     @Param('id') id: string,
-    @Param('playerId') playerId: string
+    @Param('playerId', new ParseUUIDPipe()) playerId: string
   ) {
     return this.games.removePlayer(id, userId, playerId);
   }
@@ -95,7 +102,7 @@ export class CanaquizGameController {
   nameHidden(
     @Headers('x-user-id') userId: string,
     @Param('id') id: string,
-    @Param('playerId') playerId: string,
+    @Param('playerId', new ParseUUIDPipe()) playerId: string,
     @Body() dto: SetNameHiddenDto
   ) {
     return this.games.setNameHidden(id, userId, playerId, dto.hidden === true);

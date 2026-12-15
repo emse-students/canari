@@ -5,7 +5,7 @@ export type GameMode = 'projector' | 'projector_phones' | 'phones';
 type QuestionKind = 'multiple_choice' | 'true_false' | 'typed_answer' | 'poll' | 'slide';
 
 /** A question as a player may see it: never the answer key. */
-interface PublicQuestion {
+export interface PublicQuestion {
   kind: QuestionKind;
   prompt: string;
   points: number;
@@ -16,7 +16,7 @@ interface PublicQuestion {
 }
 
 /** What a question turned out to be, shown at the reveal. */
-interface RevealView {
+export interface RevealView {
   index: number;
   kind: QuestionKind;
   scored: boolean;
@@ -103,3 +103,21 @@ export interface GameState {
 
 /** An answer as the server takes it. */
 export type AnswerBody = { choices: number[] } | { value: boolean } | { text: string };
+
+/** One question of the host's results: what was asked and how the room answered (hidden text left out). */
+export interface QuestionResult {
+  index: number;
+  question: PublicQuestion;
+  reveal: RevealView;
+}
+
+/** `GET games/:id/results`: the finished game as the host reads it and the summary PDF is drawn. */
+export interface GameResults {
+  questions: QuestionResult[];
+  ranking: RankedPlayer[];
+  /** Pseudonyms the ranking leaves out (nobody is shown last), alphabetical, no rank, no points. */
+  alsoPlayed: string[];
+  /** Players the host hid: counted, never named. */
+  hiddenPlayers: number;
+  playerCount: number;
+}

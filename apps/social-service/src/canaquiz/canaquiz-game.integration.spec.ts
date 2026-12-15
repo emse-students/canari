@@ -19,6 +19,7 @@ import { CANAQUIZ_COUNTDOWN_MS, CANAQUIZ_DEFAULT_PSEUDONYM } from './canaquiz-ga
 import { SqlCanaquizDirectory } from './canaquiz-directory';
 import { CanaquizGameService } from './canaquiz-game.service';
 import { CanaquizService } from './canaquiz.service';
+import { CanaquizRetentionScheduler } from './canaquiz-retention.scheduler';
 import { takeLogged } from '../common/testing/integration-log-guard.it-fixture';
 import { QuizAnswer } from './entities/quiz-answer.entity';
 import { QuizGame } from './entities/quiz-game.entity';
@@ -517,6 +518,83 @@ maybe('CanaQuiz live game against PostgreSQL (migration 211)', () => {
     expect(
       await ds.query('SELECT 1 FROM quiz_answers WHERE "gameId" = $1', [game.gameId])
     ).toHaveLength(0);
+  });
+
+  it('sweeps games 30 days past their end (or creation when never finished), on the database clock, with their players and answers', async () => {
+    const old = await newGame();
+    await begin(old.game.gameId);
+    await games.answer(old.game.gameId, 'alice', 0, { value: true });
+    await games.end(old.game.gameId, 'host');
+    const fresh = await newGame();
+    const abandoned = await newGame();
+    await ds.query(
+      `UPDATE quiz_games SET "finishedAt" = NOW() - interval '31 days' WHERE id = $1`,
+      [old.game.gameId]
+    );
+    await ds.query(`UPDATE quiz_games SET "createdAt" = NOW() - interval '31 days' WHERE id = $1`, [
+      abandoned.game.gameId,
+    ]);
+    const sweep = new CanaquizRetentionScheduler(ds);
+    expect(await sweep.purgeOnce()).toBe(2);
+    const left = await ds.query('SELECT id FROM quiz_games');
+    expect(left.map((r: { id: string }) => r.id)).toEqual([fresh.game.gameId]);
+    expect(
+      await ds.query('SELECT 1 FROM quiz_players WHERE "gameId" = $1', [old.game.gameId])
+    ).toHaveLength(0);
+    expect(
+      await ds.query('SELECT 1 FROM quiz_answers WHERE "gameId" = $1', [old.game.gameId])
+    ).toHaveLength(0);
+    expect(await sweep.purgeOnce()).toBe(0);
+  });
+
+  it('hides a pseudonym and a typed text from every viewer and from the results', async () => {
+    const { game, alice, bob } = await newGame();
+    const id = game.gameId;
+    await games.setNameHidden(id, 'host', bob.playerId, true);
+    const lobby = await games.stateFor(id, 'host');
+    expect(lobby.lobbyPlayers).toContainEqual({
+      playerId: bob.playerId,
+      name: '',
+      nameHidden: true,
+    });
+    expect(JSON.stringify(await games.stateFor(id, 'alice'))).not.toContain('Bob');
+    await games.setNameHidden(id, 'host', bob.playerId, false);
+    expect((await games.stateFor(id, 'host')).lobbyPlayers).toContainEqual({
+      playerId: bob.playerId,
+      name: 'Bob',
+    });
+    await games.setNameHidden(id, 'host', bob.playerId, true);
+    await begin(id);
+    await games.answer(id, 'alice', 0, { value: true });
+    await games.end(id, 'host');
+    const res = await games.resultsFor(id, 'host');
+    expect(JSON.stringify(res)).not.toContain('Bob');
+    expect(res.hiddenPlayers).toBe(1);
+    await expect(games.resultsFor(id, 'alice')).rejects.toMatchObject({ status: 404 });
+    expect(alice.playerId).toBeTruthy();
+  });
+
+  it('hides a typed text only during the reveal of its question, and hiding twice is a success', async () => {
+    const { game } = await newGame([q('typed_answer', { accepted: ['Paris'] }, 1000, 10)]);
+    const id = game.gameId;
+    await begin(id);
+    await games.answer(id, 'bob', 0, { text: 'rude' });
+    await expect(games.hideTypedText(id, 'host', 0, 'rude')).rejects.toMatchObject({
+      status: 409,
+    });
+    clock.advance(20_000);
+    expect((await games.stateFor(id, 'host')).status).toBe('reveal');
+    await games.hideTypedText(id, 'host', 0, 'rude');
+    await expect(games.hideTypedText(id, 'host', 0, 'rude')).resolves.toBeDefined();
+    await expect(games.hideTypedText(id, 'host', 0, 'never typed')).rejects.toMatchObject({
+      status: 404,
+    });
+  });
+
+  it('refuses the results of a game still running', async () => {
+    const { game } = await newGame();
+    await begin(game.gameId);
+    await expect(games.resultsFor(game.gameId, 'host')).rejects.toMatchObject({ status: 409 });
   });
 
   it('refuses an empty quiz', async () => {

@@ -144,6 +144,11 @@
           >{m.canaquiz_game_host_stop()}</Button
         >
       {:else}
+        <Button
+          variant="secondary"
+          onclick={() => goto(resolve('/canaquiz/game/[gameId]/results', { gameId }))}
+          >{m.canaquiz_results_open()}</Button
+        >
         <Button onclick={() => goto(resolve('/canaquiz'))}>{m.canaquiz_game_host_continue()}</Button
         >
       {/if}

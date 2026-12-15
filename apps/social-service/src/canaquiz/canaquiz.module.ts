@@ -2,6 +2,7 @@ import { Module } from '@nestjs/common';
 import { TypeOrmModule } from '@nestjs/typeorm';
 import { AssociationsModule } from '../associations/associations.module';
 import { CanaquizController } from './canaquiz.controller';
+import { CanaquizRetentionScheduler } from './canaquiz-retention.scheduler';
 import { CanaquizService } from './canaquiz.service';
 import { CanaquizClock, CanaquizEvents, SystemCanaquizClock } from './canaquiz-events';
 import { CanaquizDirectory, SqlCanaquizDirectory } from './canaquiz-directory';
@@ -26,6 +27,7 @@ import { Quiz } from './entities/quiz.entity';
   providers: [
     CanaquizService,
     CanaquizGameService,
+    CanaquizRetentionScheduler,
     CanaquizEnabledGuard,
     { provide: CanaquizClock, useClass: SystemCanaquizClock },
     { provide: CanaquizEvents, useClass: GatewayCanaquizEvents },

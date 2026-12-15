@@ -736,6 +736,16 @@
         </dd>
       </div>
       <div>
+        <dt>Parties CanaQuiz</dt>
+        <dd>
+          Quand vous jouez à un quiz en direct : le pseudonyme que vous avez choisi, votre
+          personnage, vos réponses, vos points et vos temps de réponse, visibles de l'animateur de
+          la partie (qui peut masquer un pseudonyme ou une réponse saisie, ou vous retirer de la
+          partie). Un invité qui rejoint avec un code n'a pas de compte. Les données de la partie
+          sont supprimées 30 jours après sa fin.
+        </dd>
+      </div>
+      <div>
         <dt>Journal de diagnostic envoyé</dt>
         <dd>
           Seulement si vous appuyez sur « Envoyer mon journal à l'équipe » (Paramètres, À propos)
@@ -1065,6 +1075,10 @@
               l'appareil y reste jusqu'à la suppression du compte ou la réinitialisation de
               l'appareil
             </td>
+          </tr>
+          <tr>
+            <td>Parties CanaQuiz (pseudonyme, personnage, réponses, points)</td>
+            <td>30 jours après la fin de la partie, puis supprimées automatiquement</td>
           </tr>
           <tr>
             <td>Journal de diagnostic envoyé à l'équipe</td>

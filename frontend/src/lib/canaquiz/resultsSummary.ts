@@ -1,0 +1,61 @@
+import type { GameResults } from './gameTypes';
+
+/** The localized words the summary needs, handed in by the caller so this module stays pure. */
+export interface SummaryLabels {
+  title: string;
+  ranking: string;
+  alsoPlayed: string;
+  hiddenPlayers: (count: number) => string;
+  question: (number: number) => string;
+  answered: (count: number) => string;
+  correct: (count: number) => string;
+  typedHidden: (count: number) => string;
+  points: (points: number) => string;
+  /** Shown for a player whose pseudonym the host hid (a ranked row with no name). */
+  hiddenName: string;
+}
+
+/** One printed line: `heading` lines are drawn bold, `gap` adds space before it. */
+export interface SummaryLine {
+  text: string;
+  heading?: boolean;
+  gap?: boolean;
+}
+
+/**
+ * The summary as plain lines, the single source the PDF and any on-screen preview draw from.
+ * Everything comes from `GameResults`, which already left hidden text out and never ranks the lowest
+ * group: nothing is added here that could bring either back (typed spellings print only the ones the
+ * server still lists, and the hidden ones only as a count).
+ */
+export function summaryLines(results: GameResults, labels: SummaryLabels): SummaryLine[] {
+  const lines: SummaryLine[] = [{ text: labels.title, heading: true }];
+  results.questions.forEach((q) => {
+    lines.push({
+      text: `${labels.question(q.index + 1)} - ${q.question.prompt}`,
+      heading: true,
+      gap: true,
+    });
+    const r = q.reveal;
+    lines.push({
+      text: [labels.answered(r.answered), r.scored ? labels.correct(r.correctCount) : '']
+        .filter(Boolean)
+        .join(' · '),
+    });
+    if (r.kind === 'typed_answer') {
+      for (const t of r.typed ?? []) lines.push({ text: `${t.text} (${t.count})` });
+      if (r.typedHidden) lines.push({ text: labels.typedHidden(r.typedHidden) });
+    } else if (r.counts && q.question.choices) {
+      q.question.choices.forEach((c, i) => lines.push({ text: `${c}: ${r.counts?.[i] ?? 0}` }));
+    }
+  });
+  lines.push({ text: labels.ranking, heading: true, gap: true });
+  for (const p of results.ranking) {
+    lines.push({ text: `${p.rank}. ${p.name || labels.hiddenName} - ${labels.points(p.points)}` });
+  }
+  if (results.alsoPlayed.length) {
+    lines.push({ text: `${labels.alsoPlayed}: ${results.alsoPlayed.join(', ')}`, gap: true });
+  }
+  if (results.hiddenPlayers) lines.push({ text: labels.hiddenPlayers(results.hiddenPlayers) });
+  return lines;
+}
