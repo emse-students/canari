@@ -1,4 +1,5 @@
 import { MlsDeliveryApi, serverDateOf, type MlsDeliveryFetch } from './mlsDeliveryApi';
+import { NotFromApiError } from '$lib/utils/apiJson';
 import { resetServerClockForTests, serverTimeSeen } from '$lib/utils/chat/serverClock';
 import {
   applyRenameFrame,
@@ -45,8 +46,11 @@ describe('the server clock a group row read carries', () => {
   });
 
   it("is never read from an answer that is not the API's", async () => {
-    const meta = await answering({ 'content-type': 'text/plain', date: DATE }).getGroupMeta('g1');
-    expect(meta?.serverNow).toBeUndefined();
+    // The meta read refuses to answer from a body that is not the API's (it throws, so no row
+    // carries the portal's clock), and the typed status read does not purge on it either.
+    const portal = answering({ 'content-type': 'text/plain', date: DATE });
+    await expect(portal.getGroupMeta('g1')).rejects.toBeInstanceOf(NotFromApiError);
+    expect(await portal.getGroupServerStatus('g1')).toBe('error');
   });
 
   it('the typed status read carries it too, from a request no cache may answer', async () => {

@@ -733,7 +733,14 @@ async function handleWelcome(args: WelcomeArgs): Promise<boolean> {
 
   // The delivery envelope groupId IS the group (no successor chain anymore).
   const terminalId = groupId ?? '';
-  const groupMeta = await mlsService.getGroupMeta(terminalId).catch(() => null);
+  // A failed read THROWS (`getGroupMeta`: null is only "the server says there is no such group"):
+  // it is said here, and the Welcome carries on as for an unreadable row (memory decides below).
+  const groupMeta = await mlsService.getGroupMeta(terminalId).catch((e: unknown) => {
+    log(
+      `[WELCOME] ${terminalId.slice(0, 8)}… group row unreadable (${String(e).slice(0, 80)}) - continuing without it`
+    );
+    return null;
+  });
 
   // Group deleted server-side - do not join a dead group.
   if (groupMeta?.deletedAt) {
@@ -749,8 +756,10 @@ async function handleWelcome(args: WelcomeArgs): Promise<boolean> {
   // carrying seeds. The `dm_groups` row says which kind it is, and it is already in hand.
   //
   // AND WHEN THE ROW CANNOT BE READ, THIS SESSION MAY ALREADY KNOW. A restart re-delivers a key
-  // group's Welcome after the startup walk registered the group; with `getGroupMeta` answering
-  // `null` (network, any non-2xx) the row's test alone sent it down the conversation path below,
+  // group's Welcome after the startup walk registered the group; with the row unreadable
+  // (`getGroupMeta` THROWS on a network failure or any non-2xx, caught above, and answers `null`
+  // only for a group the server says does not exist) the row's test alone sent it down the
+  // conversation path below,
   // which writes a sidebar row for it (`writeRowForHeldGroup`, `onGroupReady`). The row decides
   // when it was read - the server outranks what this session remembers - and memory only when it
   // was not; "row unreadable AND group unknown in memory" is the one case left unclassified here.

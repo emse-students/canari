@@ -150,6 +150,30 @@ export class NotFromApiError extends TransportFailureError {
 }
 
 /**
+ * A 2xx that DID come from the API (its JSON content type, a body that parsed) but whose shape is
+ * none the route documents. Distinct from {@link NotFromApiError}, which says the answerer was not
+ * the API at all: here the API spoke and said something this build cannot read (a newer or older
+ * server), so the log must not blame a portal. Still a transport failure for every caller: nothing
+ * it would have decided may be assumed.
+ */
+export class UnexpectedApiShapeError extends TransportFailureError {
+  constructor(
+    /** What was being asked, for the log (`GET /api/mls/groups/:id`). */
+    readonly where: string,
+    /** The 2xx status it answered with. */
+    readonly status: number,
+    /** What shape was expected, for the log. */
+    readonly expected: string
+  ) {
+    super(
+      null,
+      `${where} answered ${status} with JSON of an unexpected shape (wanted ${expected})`
+    );
+    this.name = 'UnexpectedApiShapeError';
+  }
+}
+
+/**
  * Throws {@link NotFromApiError} unless `res` carries the API's JSON content type. For a 2xx whose
  * BODY the caller does not need: the header alone proves who answered. The unread body is released.
  *
