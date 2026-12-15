@@ -1,6 +1,6 @@
 ## A desktop app for Windows, macOS and Linux, distributed unsigned (owner, 2026-11-27)
 
-target: 1.10.3
+target: 1.11.0
 
 _2026-12-10: retargeted from `1.10.1`: that version holds the work in flight and the P1 entries only (owner, 2026-12-10)._
 

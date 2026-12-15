@@ -1,13 +1,15 @@
 ## P1 - Push payloads: nothing for Google and Apple, and the production week
 
-target: 1.10.3
+target: 1.11.0
 
 _Consolidated by chantier (owner decision, 14 December 2026): each section below is a former entry of this area, its substance unchanged. Readings that carry the `Reading owed - ` title stay separate entries._
 
 ### P1 - content-free push: the 7-day production measure of `wake` (G6)
 
 
-_2026-12-14: SPLIT (owner): this entry keeps G6, the 7-day measure, read around 2026-12-22; step 2 (the internal pushes) is [its own entry](push-payloads-1-10-4-internal-pushes-and-android-wakes.md#p1---content-free-push-step-2-the-internal-pushes-sendpushtouser-salons-social-forms-the-call-ring), `1.10.4`._
+_2026-12-14: SPLIT (owner): this entry keeps G6, the 7-day measure, read around 2026-12-22; step 2 (the internal pushes) is [its own entry](push-payloads-1-10-4-internal-pushes-and-android-wakes.md#p1---content-free-push-step-2-the-internal-pushes-sendpushtouser-salons-social-forms-the-call-ring), `1.11.1`._
+
+_2026-12-15 (interim reading by the lead, read-only, ~16:10 UTC, counts only; NOT concluded): only 1.5 days have passed since the 2026-12-14 11:32 UTC switch, all wakes are android. `message/visible`: 2026-12-14 227 woken, 224 served (1.32 %); 2026-12-15 so far 147 woken, 138 served (6.1 %, the day is incomplete); cumulative 374 woken, 362 served, so **3.2 % unfetched, above the 1 % threshold**. `message/silent`: 762 woken, 736 served, 4 gone. The 7-day window continues to about 2026-12-21; the rule "above 1 % over the week, the switch goes back to `full`" applies at its end. Trending above the threshold ([decisions](../decisions/2026-12-15/timed-production-readings-may-conclude-early.md))._
 
 _2026-12-09: moved to 1.10.1 (was 1.9.1; 1.10.0 holds in-flight work only)._
 
@@ -27,7 +29,7 @@ ships on 2026-12-09 with its P1 work done. One part needs a week of production a
 ### P1 - push payloads carry nothing for Google and Apple (owner, recorded 2026-11-01; decided and built 2026-11-02, switch OFF; raised from P2 on 2026-11-10 by principle 1 of the charter)
 
 
-_2026-12-14: SPLIT (owner replan): WP-W4, WP-W5, WP-W3c and WP-W7 (items 4 to 7 of "What is left") are [W4](push-payloads-1-10-4-internal-pushes-and-android-wakes.md#p1---push-payloads-wp-w4-android-envelope-wakes-wakeversion-2) (`1.10.4`), [W5](push-payloads-1-10-5-ios-wakes-and-wakecapable.md#p1---push-payloads-wp-w5-ios-envelope-wakes-in-the-extension-and-canari_pushmm) and [W3c](push-payloads-1-10-5-ios-wakes-and-wakecapable.md#p1---push-payloads-wp-w3c-the-held-migration-dropping-wakecapable) (`1.10.5`) and [W7](push-payloads-w7-retire-the-full-path.md) (`1.11.0`); what stays here, in `1.10.3`, is the readings and the flips (items 1 and 3)._
+_2026-12-14: SPLIT (owner replan): WP-W4, WP-W5, WP-W3c and WP-W7 (items 4 to 7 of "What is left") are [W4](push-payloads-1-10-4-internal-pushes-and-android-wakes.md#p1---push-payloads-wp-w4-android-envelope-wakes-wakeversion-2) (`1.11.1`), [W5](push-payloads-1-10-5-ios-wakes-and-wakecapable.md#p1---push-payloads-wp-w5-ios-envelope-wakes-in-the-extension-and-canari_pushmm) and [W3c](push-payloads-1-10-5-ios-wakes-and-wakecapable.md#p1---push-payloads-wp-w3c-the-held-migration-dropping-wakecapable) (`1.11.2`) and [W7](push-payloads-w7-retire-the-full-path.md) (`1.12.0`); what stays here, in `1.11.0`, is the readings and the flips (items 1 and 3)._
 
 _2026-12-09: moved to 1.10.1 (was 1.9.1; 1.10.0 holds in-flight work only)._
 

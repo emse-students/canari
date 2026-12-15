@@ -1,6 +1,6 @@
 ## P1 - Push payloads: the iOS envelope wakes and dropping wakeCapable
 
-target: 1.10.5
+target: 1.11.2
 
 _Consolidated by chantier (owner decision, 14 December 2026): each section below is a former entry of this area, its substance unchanged. Readings that carry the `Reading owed - ` title stay separate entries._
 

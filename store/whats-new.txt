@@ -1,10 +1,9 @@
-version: 1.10.2
+version: 1.11.0
 Nouveau :
+- CanaQuiz : un quiz en direct que chacun peut animer
 - Payer avec Lydia sans quitter l'application
 - Mails mis en forme, police au choix
-- Un son par type de notification
 - Un lien montre son adresse et la page qu'il ouvre
-- Les gérants peuvent être prévenus des réservations
 Corrigé :
 - Les longues vidéos sont compressées avant publication
 - Un envoi de plusieurs photos les montre toutes
