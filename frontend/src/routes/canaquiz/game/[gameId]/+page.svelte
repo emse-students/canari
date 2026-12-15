@@ -14,7 +14,7 @@
     setJoinsOpen,
     startGame,
   } from '$lib/canaquiz/gameApi';
-  import { hostNext } from '$lib/canaquiz/gameView';
+  import { hostNext, joinTarget } from '$lib/canaquiz/gameView';
   import { showConfirm } from '$lib/stores/confirm.svelte';
   import { m } from '$lib/paraglide/messages';
   import { Log } from '$lib/utils/Log';
@@ -28,7 +28,7 @@
   let busy = $state(false);
 
   const game = $derived(session?.state ?? null);
-  const joinHost = $derived(typeof location === 'undefined' ? '' : location.host);
+  const joinHost = $derived(game?.code ? joinTarget(game.code).host : '');
   const next = $derived(game ? hostNext(game) : null);
 
   onMount(async () => {
@@ -42,7 +42,7 @@
   $effect(() => {
     const code = game?.code;
     if (!code || qrSvg) return;
-    const url = `${location.origin}/q?code=${encodeURIComponent(code)}`;
+    const url = joinTarget(code).url;
     void import('qrcode')
       .then((qr) => qr.toString(url, { type: 'svg', margin: 0 }))
       .then((svg) => (qrSvg = svg))
