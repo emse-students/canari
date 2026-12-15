@@ -16,6 +16,11 @@
  *   not exist until the build has run;
  * - files that no estate runs.
  *
+ * THE CI WORKFLOWS ARE CHECKED TOO (`image:` of a service container, the image a `docker run` step
+ * starts): Dependabot does not read them, so they are pinned by hand and would drift from what the
+ * estates run. Each must carry a digest, and an image the deployed compose files also name (same
+ * repository and tag) must carry the SAME digest: CI then exercises exactly what production runs.
+ *
  * Usage: bun .github/scripts/tests/image-digest-pins.test.mjs
  */
 import { execFileSync } from 'node:child_process';
@@ -119,6 +124,48 @@ export function coveredByDependabot(file, directories) {
   return directories[eco].includes(dir === '/' ? '/' : dir);
 }
 
+/** Docker run flags whose next token is a value, never the image. */
+const VALUE_FLAGS = new Set(['-p', '-v', '-e', '--name', '--network', '-w', '-u', '--user', '--entrypoint', '--env-file', '--label', '-l', '--add-host', '--mount', '--platform']);
+
+/** Every image reference a workflow's text starts: `image:` lines and the image of each `docker run`. */
+export function workflowImageRefs(text) {
+  const found = [];
+  for (const m of text.matchAll(/^\s*(?:-\s+)?image:\s*["']?([^\s"']+)["']?\s*$/gm)) found.push(m[1]);
+  const joined = text.replace(/\\\r?\n/g, ' ');
+  for (const line of joined.split(/\r?\n/)) {
+    const at = line.indexOf('docker run ');
+    if (at < 0 || /^\s*#/.test(line)) continue;
+    const tokens = line.slice(at + 'docker run '.length).trim().split(/\s+/);
+    for (let i = 0; i < tokens.length; i += 1) {
+      if (VALUE_FLAGS.has(tokens[i])) i += 1;
+      else if (!tokens[i].startsWith('-')) {
+        found.push(tokens[i]);
+        break;
+      }
+    }
+  }
+  return found;
+}
+
+/** `{ nameTag, digest }` of a pinned reference, or null when it carries no digest. */
+export function splitPin(ref) {
+  const m = /^(.+)@(sha256:[0-9a-f]{64})$/.exec(ref);
+  return m ? { nameTag: m[1], digest: m[2] } : null;
+}
+
+/** Problems of the workflow refs against the deployed pins (`Map nameTag -> Set digest`). */
+export function workflowPinProblems(refs, deployed) {
+  const out = [];
+  for (const ref of refs) {
+    const pin = splitPin(ref);
+    if (!pin) out.push(`${ref} lacks @sha256:<digest>`);
+    else if (deployed.has(pin.nameTag) && !(deployed.get(pin.nameTag).size === 1 && deployed.get(pin.nameTag).has(pin.digest))) {
+      out.push(`${ref} differs from the digest the compose files pin for ${pin.nameTag}`);
+    }
+  }
+  return out;
+}
+
 let failures = 0;
 function check(name, ok, detail = '') {
   if (ok) return console.log(`ok   ${name}`);
@@ -144,6 +191,18 @@ check(
 );
 check('every exemption carries a reason', EXEMPT.every((entry) => entry.reason.length > 10));
 
+const D = (c) => `sha256:${c.repeat(64)}`;
+const dep = new Map([['redis:8', new Set([D('a')])]]);
+check('a workflow image without digest is reported', workflowPinProblems(['redis:8'], dep).length === 1);
+check('a workflow digest differing from the deployed one is reported', workflowPinProblems([`redis:8@${D('b')}`], dep).length === 1);
+check('a workflow digest equal to the deployed one passes', workflowPinProblems([`redis:8@${D('a')}`], dep).length === 0);
+check('an image the compose files never name only needs a digest', workflowPinProblems([`x:1@${D('c')}`], dep).length === 0);
+check(
+  'a docker run image is found past flags and values',
+  workflowImageRefs('  docker run -d --name g -p 1:2 \\\n    -e A=b \\\n    img:1 /cmd -x\n').join() === 'img:1',
+);
+check('an image: line is found', workflowImageRefs('    image: pg:18@x\n').join() === 'pg:18@x');
+
 // --- the repository -------------------------------------------------------------------------------
 const tracked = execFileSync('git', ['ls-files'], { cwd: ROOT, encoding: 'utf8' }).split('\n').filter(Boolean);
 const files = trackedImageFiles(tracked);
@@ -168,6 +227,22 @@ for (const path of files) {
   );
 }
 check('the Dependabot parser reads both ecosystems', directories.docker.length > 0 && directories['docker-compose'].length >= 3, JSON.stringify(directories));
+
+const deployed = new Map();
+for (const path of files.filter((f) => /^infrastructure\/docker-compose\.(dev|prod)\.yml$/.test(f))) {
+  for (const { ref } of imageRefsOf(path, readFileSync(join(ROOT, path), 'utf8'))) {
+    const pin = splitPin(ref);
+    if (!pin) continue;
+    if (!deployed.has(pin.nameTag)) deployed.set(pin.nameTag, new Set());
+    deployed.get(pin.nameTag).add(pin.digest);
+  }
+}
+check('the deployed pins are read', deployed.size >= 4, [...deployed.keys()].join('\n'));
+for (const path of tracked.filter((f) => /^\.github\/workflows\/[^/]+\.ya?ml$/.test(f))) {
+  const refs = workflowImageRefs(readFileSync(join(ROOT, path), 'utf8'));
+  const problems = workflowPinProblems(refs, deployed);
+  check(`${path}: every image it starts is pinned like the deployed one`, problems.length === 0, problems.map((p) => `  ${p}`).join('\n'));
+}
 
 if (failures > 0) {
   console.error(`\n${failures} check(s) failed`);
