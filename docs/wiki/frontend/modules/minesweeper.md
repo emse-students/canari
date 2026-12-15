@@ -268,6 +268,22 @@ recorded, the solved panel with the grid locked, the marks kept and the focus an
 moods, no raw colour, the lamp's flame). **Owed:** the phone reading
 ([reading](../../device-readings-1-10-1-emulator-final.md)).
 
+### No edge-swipe Back over the board (user, 2026-12-15)
+
+Swiping in from a screen edge while playing threw the player out of the game. The board is the
+page (`/games/play`), so the only mechanism was **Android's system back gesture** (the page saw
+`touchstart > touchcancel`); no `swipeBack` action runs there and the iOS WKWebView is built with
+`back_forward_navigation_gestures: false`, so iOS never had one. The board viewport carries
+`use:edgeBackOff` (`lib/actions/edgeBackOff.ts`), the ONE declarative opt-out any future game or
+drawing surface reuses: it excludes BOTH edges over the element through the `canariGestures` bridge
+([mobile](../mobile.md#the-right-edge-back-gesture-is-excluded-over-the-message-list-and-only-there-2026-10-14))
+and sets `data-swipe-back-off`, which the app's own `swipeBack` actions already honour. No native
+change. **Cost:** Android honours 200 dp per edge, so the left edge keeps the middle 200 dp and the
+right edge the bottom 200 dp (native's anchors); higher or lower the system swipe still goes Back.
+The hardware and 3-button Back are not gestures and still leave the game.
+**Owed (Mi 9T, next pre-release):** in a game, swipe in from the left edge at mid-height and from the
+right edge near the bottom: no Back; the Back button still leaves; the Games list keeps its Back swipe.
+
 ### The solved state replaces the bubble and never the board (2026-12-01)
 
 Read on `1.8.5-alpha.3` ([readings](../../device-verification.md#the-readings-of-2026-12-01-185-alpha3-build-100800503-the-minesweeper-lessons-bar-legend-and-board-at-large-text)): the solved panel stacked two rows (title, count, then the call to action: about 110 px at text 130%) in place of the 80 px bar, so the board slot lost 30 px or more at the moment of success and fell to 0-12 px on 7 lessons at `360x640` / 130%. The fix is structural, not a smaller panel. **The bubble is already the lesson's one fixed-height box, so the success takes ITS place** (`solvedSummary` snippet: the lesson's short name, the title "Leçon réussie !" / "Motif maîtrisé !" which takes focus, the "n / total" count, in a `flex items-start` row where the title wraps and the other two never shrink; the last step's text, the "why" of the solve, stays UNDER that row and scrolls inside the bubble, and the bubble is NOT a live region while solved so the focused title is the only announcement). The bar height is one token (`barHeight`, `min-h-20`) shared by the playing bar and the solved panel, pinned by a test; **the panel under the legend keeps only the actions and is exactly as tall as the playing bar (`min-h-20`)**. The board's slot therefore has the same height solved or not, by construction. A short screen (`@media (max-height: 44rem)`) takes `--ms-bubble-h: clamp(5rem, 13dvh, 12rem)` and a `gap-1.5` column gap, written `[@media(max-height:44rem)]:gap-1.5` on the section (a floor of 5 rem, and the text still scrolls inside under its fade): that is what lets the 8-row `chain` board (136 px at its 1 rem floor) fit at `360x640` / 130%, where it was cut by 19 px, so the slot no longer scrolls on any goal. The page never scrolls (unchanged). **The query reads the viewport height, which is not what was captured:** the captures are `360x640` and `393x852` only, so a `360x720` phone at text 130% (720 px is above the 44rem = 704 px line, so it keeps the roomier layout and may still be tight) was NOT captured, and `dvh` follows the browser chrome (the small viewport) where the media query follows the layout viewport; a phone between them is a reading owed.
