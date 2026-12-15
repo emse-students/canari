@@ -55,8 +55,6 @@
   }
 </script>
 
-<svelte:head><title>{m.canaquiz_game_play_title()}</title></svelte:head>
-
 {#if game}
   <PhoneScreen {game} {character} fetchedAt={session?.fetchedAt ?? 0} onAnswer={answer} {busy} />
   {#if failure}<p class="fail" role="alert">{failure}</p>{/if}
