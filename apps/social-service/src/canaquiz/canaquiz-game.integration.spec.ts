@@ -655,6 +655,8 @@ maybe('CanaQuiz live game against PostgreSQL (migration 211)', () => {
     expect(alone.playerCount).toBe(0);
     const gone = await games.stateFor(game.gameId, 'bob');
     expect(gone.me?.removed).toBe(true);
+    expect(gone.question).toBeNull();
+    expect(gone.ranking).toBeNull();
     await games.end(game.gameId, 'host');
     await expect(games.removePlayer(game.gameId, 'host', bob.playerId)).rejects.toMatchObject({
       status: 409,
