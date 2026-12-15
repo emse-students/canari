@@ -93,7 +93,7 @@ function hideSource(source: HTMLImageElement | HTMLVideoElement): () => void {
 }
 
 /** Consecutive rAF ticks of a playing clip with no video-frame callback before rAF takes over. */
-export const VFC_MISSES_BEFORE_RAF = 2;
+const VFC_MISSES_BEFORE_RAF = 2;
 
 /**
  * The copy of a source: an `<img>` of the same file for a photo, a `<canvas>` redrawn from the
