@@ -202,6 +202,22 @@ class GalleryPlugin: Plugin {
     }
   }
 
+  class PublishGroupPicturesArgs: Decodable {
+    let pictures: [String: String]
+  }
+
+  /// UNREACHABLE FROM THE APP, kept only so the command the Rust side registers for both platforms
+  /// has an iOS answer. Android keeps each group's picture id for its notification header circle;
+  /// iOS draws no group image there (the extension's intent carries the sender's face and a nil group
+  /// image), so `groupPicturesNative.ts` never states anything on iOS (Android gate) and this
+  /// handler is not called. Removing it would leave the registered command unanswered on iOS.
+  @objc public func publishGroupPictures(_ invoke: Invoke) throws {
+    let args = try invoke.parseArgs(PublishGroupPicturesArgs.self)
+    let held = args.pictures.count
+    GalleryLog.log.notice("[GalleryPlugin] publishGroupPictures: \(held) (not kept on iOS)")
+    invoke.resolve(["held": held])
+  }
+
   /// This app's page in Settings, where a refused camera, microphone or photo access is given back.
   @objc public func openAppSettings(_ invoke: Invoke) {
     GalleryLog.log.notice("[GalleryPlugin] openAppSettings")

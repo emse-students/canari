@@ -618,6 +618,31 @@ pub(crate) async fn clear_conversation_shortcuts<R: Runtime>(
     }
 }
 
+/// Restates, for every group the page knows, the public media id of its picture (group id -> media
+/// id), so a message notification posted with the app closed can draw the GROUP in its header
+/// circle and never the sender (2026-12-15). Independent of the share suggestions: it covers every
+/// group, not the few the share sheet lists. Android keeps it (erased with
+/// `clear_conversation_shortcuts` at sign-out) and answers how many it holds; iOS draws no group
+/// image in its notifications and answers the count without keeping it.
+#[command]
+pub(crate) async fn publish_group_pictures<R: Runtime>(
+    app: AppHandle<R>,
+    pictures: std::collections::HashMap<String, String>,
+) -> crate::Result<u32> {
+    log::debug!("[gallery] publish_group_pictures: {}", pictures.len());
+    #[cfg(mobile)]
+    {
+        app.gallery()
+            .publish_group_pictures(pictures)
+            .map(|o| o.held)
+    }
+    #[cfg(not(mobile))]
+    {
+        let _ = (app, pictures);
+        Err(crate::Error::Unsupported)
+    }
+}
+
 /// The camera permission as the OS holds it, answered without asking the member (Android only; the
 /// WebView cannot tell a refused permission from a busy camera).
 #[command]

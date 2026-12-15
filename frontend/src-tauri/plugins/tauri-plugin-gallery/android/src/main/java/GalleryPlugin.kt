@@ -419,6 +419,34 @@ class GalleryPlugin(private val activity: Activity) : Plugin(activity) {
         }
     }
 
+    @InvokeArg
+    class PublishGroupPicturesArgs {
+        lateinit var pictures: Map<String, String>
+    }
+
+    /**
+     * Restates the public media id of every group's picture (`GroupPictures.replace`), for the
+     * notifications' header circle. Independent of the share suggestions.
+     */
+    @Command
+    fun publishGroupPictures(invoke: Invoke) {
+        val args = invoke.parseArgs(PublishGroupPicturesArgs::class.java)
+        Log.d(TAG, "publishGroupPictures: ${args.pictures.size} picture(s)")
+        shareTargetsThread.execute {
+            try {
+                if (!GroupPictures.replace(activity, args.pictures)) {
+                    invoke.reject("publishGroupPictures: not written")
+                    return@execute
+                }
+                GroupPictures.prefetch(activity, args.pictures)
+                invoke.resolve(JSObject().put("held", args.pictures.size))
+            } catch (e: Exception) {
+                Log.e(TAG, "publishGroupPictures failed", e) // log-safe: message of a system or native call (Exception); this try parses and names no user input
+                invoke.reject("publishGroupPictures failed: ${e.message}")
+            }
+        }
+    }
+
     /** Removes every conversation this app suggested to the share sheet (`ShareTargets.clear`). */
     @Command
     fun clearShareTargets(invoke: Invoke) {

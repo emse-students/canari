@@ -81,7 +81,10 @@ describe('the initials disc, across the three notification implementations', () 
     // The seventh of 2026-11-20 is the LAUNCHER SHORTCUTS' disc (`shortcutIconSource.initials`): a
     // long-press conversation with no cached photo is drawn with the very disc a notification gets,
     // where it used to be an empty white circle (docs/wiki/frontend/sharing.md).
-    expect(kotlin.match(/generateInitialsBitmap\(/g)).toHaveLength(7); // 6 calls + the definition
+    //
+    // The eighth of 2026-12-15 is a GROUP notification's header circle: with no picture stated for
+    // the group it draws the GROUP's initials, never the sender's face (sharing.md, group pictures).
+    expect(kotlin.match(/generateInitialsBitmap\(/g)).toHaveLength(8); // 7 calls + the definition
     expect(swift.match(/attachInitials\(/g)).toHaveLength(5); // 4 calls + the definition
     // The ObjC trunk is the IN-APP path and serves the message AND the salon paths, so it has two
     // call sites, not three - and no social one: a social push in the foreground is a banner the
