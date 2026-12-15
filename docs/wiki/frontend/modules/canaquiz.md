@@ -139,4 +139,4 @@ Owner, 2026-12-10: a player picks a character, drawn in the style of Le Pic (fla
 
 ## Slices
 
-See the plan in the backlog entry. Slices 1 (authoring), 2 (the live game, server) and 3 (players and realtime, server and gateway, then UI) are built and OFF everywhere but local; the integration specs need `SOCIAL_IT_DATABASE_URL`.
+See the plan in the backlog entry. Slices 1 (authoring), 2 (the live game, server) and 3 (players and realtime, server and gateway, then UI) are built; the switch is OFF in production and ON on dev and local (dev's compose pins it `true` since 2026-12-15, so the readings happen there; the frontend needs nothing else, it draws "not open yet" only when the availability probe gets a 404); the integration specs need `SOCIAL_IT_DATABASE_URL`.
