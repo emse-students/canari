@@ -91,6 +91,8 @@ describe('the live-game wire contract (libs/contracts/canaquiz-game-wire.json)',
     'stateHostQuestion',
     'statePlayerReveal',
     'statePlayerRanking',
+    'stateHostRanking',
+    'stateHostPodium',
   ])('%s parses into a state the screens read', (name) => {
     const raw = WIRE[name] as Record<string, unknown>;
     const s = parseGameState(raw);
@@ -115,6 +117,11 @@ describe('the live-game wire contract (libs/contracts/canaquiz-game-wire.json)',
     const k = parseGameState(WIRE.statePlayerRanking);
     expect(k.ranking?.top[0].rank).toBe(1);
     expect(k.ranking?.me?.leadOver?.points).toBe(900);
+    // The host's screens read `ranking.top`: a lone scoring guest must reach them (they were empty).
+    for (const name of ['stateHostRanking', 'stateHostPodium']) {
+      const h = parseGameState(WIRE[name]);
+      expect(h.ranking?.top.map((r) => [r.name, r.points])).toEqual([['Alice', 900]]);
+    }
   });
 
   it('the state route is read through the member client', async () => {

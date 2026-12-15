@@ -1,5 +1,6 @@
 import { Log } from '$lib/utils/Log';
 import { m } from '$lib/paraglide/messages';
+import { publicAppOrigin, publicAppUrl } from '$lib/utils/publicAppUrl';
 import type { GameMode, GameState, PlayerStanding, RankedPlayer } from './gameTypes';
 
 /** The four answer identities of the mock-up: a colour AND a shape, so colour is never the only cue. */
@@ -288,4 +289,21 @@ export function confettiPieces(count: number, rng: () => number): ConfettiPiece[
     color: CONFETTI_COLORS[i % CONFETTI_COLORS.length],
     spin: (rng() - 0.5) * 900,
   }));
+}
+
+/**
+ * Where a guest joins, for the host lobby: the host name shown in "Rejoins sur ..." and the URL the
+ * QR encodes. Both come from the configured PUBLIC web origin, never from `location`: inside the
+ * native app the page origin is the Tauri origin (`tauri.localhost`), which no guest can open.
+ */
+export function joinTarget(code: string): { host: string; url: string } {
+  const origin = publicAppOrigin();
+  let host = origin;
+  try {
+    host = new URL(origin).host;
+  } catch (err) {
+    Log.w('CANAQUIZ', 'public origin is not a URL, the join line shows it as is', err);
+  }
+  Log.d('CANAQUIZ', 'join target resolved');
+  return { host, url: publicAppUrl(`/q?code=${encodeURIComponent(code)}`) };
 }
