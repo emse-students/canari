@@ -5,6 +5,29 @@ export class CreateGameDto {
   /** `projector`, `projector_phones` (default) or `phones`. */
   @IsOptional()
   mode?: string;
+
+  /** Whether visitors with no account may join (default: members only). */
+  @IsOptional()
+  guestsAllowed?: boolean;
+
+  /** Whether a member plays under a typed pseudonym (default: under the display name). */
+  @IsOptional()
+  pseudonyms?: boolean;
+}
+
+/** Body of `POST /canaquiz/games/:id/joins`: the host closes or reopens the lobby to new players. */
+export class SetJoinsDto {
+  @IsDefined()
+  open: unknown;
+}
+
+/** Body of `POST /canaquiz/public/games/join`: a visitor with no account joins by code. */
+export class GuestJoinDto {
+  @IsDefined()
+  code: string;
+
+  @IsOptional()
+  pseudonym?: string;
 }
 
 /** Body of `POST /canaquiz/games/join`. */

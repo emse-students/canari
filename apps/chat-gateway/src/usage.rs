@@ -40,7 +40,7 @@ const KEY_SALT: &[u8] = b"canari-usage";
 const KEY_INFO: &[u8] = b"usage-hll/v1";
 
 /// HKDF-SHA256 (RFC 5869) for an output of one block (32 bytes): extract, then one expand round.
-fn hkdf_sha256_32(salt: &[u8], ikm: &[u8], info: &[u8]) -> [u8; 32] {
+pub(crate) fn hkdf_sha256_32(salt: &[u8], ikm: &[u8], info: &[u8]) -> [u8; 32] {
     let mut extract = HmacSha256::new_from_slice(salt).expect("HMAC takes a key of any length");
     extract.update(ikm);
     let prk = extract.finalize().into_bytes();

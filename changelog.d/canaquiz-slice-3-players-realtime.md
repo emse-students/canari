@@ -1,0 +1,2 @@
+### Added - CanaQuiz players and realtime, server and gateway (slice 3, off by default)
+Guests join a game by code with a signed guest token, the gateway carries a receive-only guest socket and signal frames, the host can close the lobby, guest tokens are signed with a derived key so they can never pass as a member, and guest joins and sockets have abuse bounds. See [CanaQuiz](docs/wiki/frontend/modules/canaquiz.md#players-and-realtime-slice-3-server-and-gateway-built).
