@@ -1942,6 +1942,28 @@ describe('setupMessageHandler (MLS inbound + channel events)', () => {
       );
     });
 
+    it('a FAILED row read (getGroupMeta throws) is logged and routes like an unreadable row', async () => {
+      const deps = baseDeps({ conversations: createTestConversations([]) });
+      const mls = deps.mlsService as any;
+      mls.getGroupMeta = vi.fn().mockRejectedValue(new Error('network down'));
+      mls.isDistributionGroup = vi.fn((g: string) => g === keyGroup);
+      mls.getLocalGroups = vi.fn().mockReturnValue([keyGroup]);
+      mls.isGroupActive = vi.fn().mockResolvedValue(true);
+      mls.noteDistributionGroup = vi.fn();
+      mls.getDeviceId = vi.fn().mockReturnValue('dev-x');
+      setupMessageHandler(deps as any);
+      const onMsg = mls.onMessage.mock.calls[0][0] as (...a: unknown[]) => Promise<boolean>;
+
+      expect(await onMsg('admin', new Uint8Array([1]), keyGroup, true, undefined)).toBe(true);
+
+      expect(deps.conversations.has(keyGroup)).toBe(false);
+      expect((deps.log as ReturnType<typeof vi.fn>).mock.calls.map((c) => String(c[0]))).toEqual(
+        expect.arrayContaining([
+          expect.stringContaining('group row unreadable (Error: network down)'),
+        ])
+      );
+    });
+
     it('a readable conversation row outranks what this session remembers', async () => {
       const deps = baseDeps({ conversations: createTestConversations([]) });
       const mls = deps.mlsService as any;

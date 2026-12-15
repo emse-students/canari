@@ -187,9 +187,18 @@ Ask of each handler: **is it the ONLY reader of this rejection?**
 
 - **`utils/chat/actions.ts` (2026-12-15):** of its 7 shapes, 4 were swallowed failures (2 membership
   cleanups, 2 add-lock releases) plus 1 queue-idle wait, now `.catch(logSwallowed(log, ...))`; 1 was a
-  value that conflated "meta read failed" with "group not found" (`handleWelcomeRequest`), now a failure the entrance reports
-  (`welcomeRequestQueue`); 1 stays (`getGroupUserMembers(...).catch(() => null)`, a value whose branch logs). The other
-  files are untouched. Test: `actions.swallowedRejections.test.ts`.
+  value that conflated "meta read failed" with "group not found" (`handleWelcomeRequest`); 1 stays
+  (`getGroupUserMembers(...).catch(() => null)`, a value whose branch logs). The conflation was in
+  the SOURCE: `MlsDeliveryApi.getGroupMeta` swallowed every failure into `null`, so removing the
+  caller's `.catch` alone changed nothing. It now answers `null` only for the server's `{ found:
+  false }` or a 404 and THROWS otherwise (`ApiRefusalError` for a non-2xx, the fetch layer's
+  `TransportFailureError` for no answer, `NotFromApiError` for a 2xx that is not the API's row). Its
+  consumers: `handleWelcomeRequest` (propagates to the entrance, which reports `FAILED:`),
+  `setupMessageHandler` Welcome (was a silent `.catch(() => null)`, now logs and falls back to
+  memory), `outbox` pre-send and `recovery` re-add (already caught and logged; recovery then asks
+  `getGroupServerStatus`), `BaseMlsService`/`mlsHost` (plain pass-through). Tests:
+  `actions.swallowedRejections.test.ts`, `mlsDeliveryApi.groupStatus.test.ts`,
+  `setupMessageHandler.test.ts`. The other files are untouched.
 
 #### How to take it
 

@@ -733,7 +733,14 @@ async function handleWelcome(args: WelcomeArgs): Promise<boolean> {
 
   // The delivery envelope groupId IS the group (no successor chain anymore).
   const terminalId = groupId ?? '';
-  const groupMeta = await mlsService.getGroupMeta(terminalId).catch(() => null);
+  // A failed read THROWS (`getGroupMeta`: null is only "the server says there is no such group"):
+  // it is said here, and the Welcome carries on as for an unreadable row (memory decides below).
+  const groupMeta = await mlsService.getGroupMeta(terminalId).catch((e: unknown) => {
+    log(
+      `[WELCOME] ${terminalId.slice(0, 8)}… group row unreadable (${String(e).slice(0, 80)}) - continuing without it`
+    );
+    return null;
+  });
 
   // Group deleted server-side - do not join a dead group.
   if (groupMeta?.deletedAt) {

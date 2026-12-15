@@ -42,6 +42,7 @@ import { noteServerTime } from '$lib/utils/chat/serverClock';
 import {
   assertAnsweredByApi,
   isAwaitingAdmissionBody,
+  NotFromApiError,
   readApiJson,
   refusalOrigin,
 } from '$lib/utils/apiJson';
@@ -3582,6 +3583,7 @@ export class MlsDeliveryApi {
     status: number;
     text: string;
     fromApi: boolean;
+    contentType: string | null;
     serverNow: number | undefined;
   }> {
     return this.joinInFlight(`group:${groupId}`, async () => {
@@ -3597,6 +3599,7 @@ export class MlsDeliveryApi {
         text: res.ok ? await res.text() : '',
         // WHO ANSWERED, read from the head (`responseOrigin`): a portal's page is not a group row.
         fromApi: responseOrigin(res) === 'gateway',
+        contentType: res.headers.get('content-type'),
         serverNow: serverDateOf(res),
       };
     });
@@ -3624,7 +3627,7 @@ export class MlsDeliveryApi {
 
   /**
    * Server status of a group, distinguishing a CONFIRMED absence from network uncertainty -
-   * something `getGroupMeta` (which returns `null` for both) cannot do. `GET /api/mls/groups/:id`
+   * something `getGroupMeta` (which throws on the uncertainty) does not say in one value. `GET /api/mls/groups/:id`
    * queries `dm_groups` WITHOUT a membership check and answers `{ found: false }` if the row does
    * not exist, hence:
    *  - `'absent'` : the delivery service's own JSON says the `dm_groups` row does not exist -> group
@@ -3760,24 +3763,52 @@ export class MlsDeliveryApi {
   }
 
   /**
-   * Fetches group metadata - name, `deletedAt`, and the two epochs. Returns `null` on 404 or error.
+   * Fetches group metadata - name, `deletedAt`, and the two epochs.
+   *
+   * `null` MEANS ONE THING: the server ANSWERED that the group does not exist - the handler's
+   * `{ found: false }`, or a 404. Anything that is not an answer THROWS, typed, so a caller never
+   * reads a network failure as "not found" (a welcome request was refused as "group not found" for
+   * a dropped connection): a transport failure rejects as the {@link TransportFailureError} the
+   * fetch layer raised, any other non-2xx as an {@link ApiRefusalError} carrying the status, and a
+   * 2xx that is not the API's group row (a portal's page, an unparseable body, JSON of another
+   * shape) as a {@link NotFromApiError}. Every consumer catches and logs it; only a 401/403 may end
+   * a session, and that is decided by the renewal layer under `this.f`, never here.
+   *
    * Mapped by `groupMetaOfRow`, the one mapping {@link getGroupServerStatus} shares (the epochs read
    * as numbers or not at all - see there).
    */
   async getGroupMeta(groupId: string): Promise<GroupMeta | null> {
-    try {
-      const res = await this.readGroupRow(groupId);
-      if (!res.ok) return null;
-      const g = JSON.parse(res.text);
-      if (!g || typeof g !== 'object') return null;
-      const id = (g as { id?: string; groupId?: string }).groupId ?? (g as { id?: string }).id;
-      if (typeof id !== 'string' || !id) return null;
-      // The one mapping (`groupMetaOfRow`), the server's clock only from the server's own answer:
-      // a portal's `Date` is the portal's.
-      return groupMetaOfRow(g, id, res.fromApi ? res.serverNow : undefined);
-    } catch {
-      return null;
+    const where = 'GET /api/mls/groups/:id';
+    const res = await this.readGroupRow(groupId);
+    if (!res.ok) {
+      if (res.status === 404) return null;
+      throw new ApiRefusalError(res.status, null, `getGroupMeta refused (${res.status})`, {
+        origin: res.fromApi ? 'gateway' : 'edge',
+      });
     }
+    if (!res.fromApi) throw new NotFromApiError(where, res.status, res.contentType);
+    let g: unknown;
+    try {
+      g = JSON.parse(res.text);
+    } catch (e) {
+      throw new NotFromApiError(where, res.status, res.contentType, e);
+    }
+    if (g && typeof g === 'object' && (g as { found?: unknown }).found === false) return null;
+    const id =
+      g && typeof g === 'object'
+        ? ((g as { groupId?: unknown }).groupId ?? (g as { id?: unknown }).id)
+        : undefined;
+    if (typeof id !== 'string' || !id) {
+      throw new NotFromApiError(
+        where,
+        res.status,
+        res.contentType,
+        new Error('JSON that is neither a group nor { found: false }')
+      );
+    }
+    // The one mapping (`groupMetaOfRow`), the server's clock from the API's own answer (`fromApi`
+    // is established above).
+    return groupMetaOfRow(g as object, id, res.serverNow);
   }
 
   /** Returns outstanding Welcome invitations for a device (used by multi-device sync). */

@@ -518,8 +518,9 @@ export async function requestReAdd(
   }
   deps.log(`[READD] ${groupId.slice(0, 8)}... getGroupMeta -> ${meta === null ? 'null' : 'ok'}`);
 
-  // No server metadata: `getGroupMeta` returns null for both absent groups and network errors, so
-  // resolve the ambiguity - `getGroupServerStatus` distinguishes a CONFIRMED ABSENT (no dm_groups
+  // No server metadata: `getGroupMeta` returns null for an absent group and THROWS (logged above) for a
+  // failed read, so both land here as `null`, and
+  // `getGroupServerStatus` resolves the ambiguity - it distinguishes a CONFIRMED ABSENT (no dm_groups
   // row) from a transient network error.
   if (meta === null) {
     deps.log(`[READD] ${groupId.slice(0, 8)}... getGroupServerStatus…`);
