@@ -53,8 +53,12 @@ ceiling is ONE constant, `WAF_BODY_LEAF_LIMIT`, in that file.
 entry with reason "shaped by #4674": that change chunks the poster writes on the client under a body budget guard, and the
 poster DTO is its to shape. `CreateSpaceDto` (up to 1930: 200 availability
 lines plus 50 questions) is baselined as a real debt; the fix is moving the hours onto the availability
-`PUT`. The unbounded and untyped bodies are baselined too and burned down by the backlog entry
+`PUT`. The unbounded and untyped bodies are baselined too and burned down by the backlog entry (2026-12-15: five bounded in social-service, `ReorderMembersDto.userIds` 1000, `AddPartnershipCodesDto.codes` 500, `VotePollDto.optionIds` 50, `requiredTags` 50 on the product create and update bodies; a spec per cap in `array-bounds.dto.spec.ts`)
 [waf-body-ceiling-debts](../backlog.d/server-hardening-waf-refusals-and-validators.md#p2---burn-down-the-request-bodies-the-waf-guard-records-as-debts).
+
+**The partnership codes cap is one number for both sides**: `libs/contracts/partnership-codes.json`. The server
+DTO and the client each keep it as a constant that a spec pins to that file, so a drift fails a test; the client
+sends a longer paste in chunks of at most that size and reports a partial add by its error type.
 
 **When you add a body DTO**: bound every array (`@ArrayMaxSize`), count the leaves of one element, and
 keep the product at or under 1000. A body that must be larger than that is split in the client, or

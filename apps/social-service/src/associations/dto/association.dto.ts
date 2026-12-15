@@ -30,9 +30,15 @@ import {
 import { ALL_PERMISSION_FLAGS } from '../entities/association-member.entity';
 import { ASSOCIATION_IMAGE_URL_MAX_LENGTH } from '../association-image-url';
 
+/** Most members one association roster may hold (same ceiling as `MAX_MEMBERS_PER_ASSO` of the carte). */
+export const REORDER_MEMBERS_MAX = 1000;
+/** Most tags that may gate one product's purchase. */
+export const REQUIRED_TAGS_MAX = 50;
+
 export class ReorderMembersDto {
   /** Ordered list of member user IDs - position in the array becomes the new sortOrder. */
   @IsArray()
+  @ArrayMaxSize(REORDER_MEMBERS_MAX)
   @IsString({ each: true })
   userIds: string[];
 }
@@ -521,6 +527,7 @@ export class CreateProductDto {
 
   /** Arbitrary tag names gating purchase eligibility (buyer must hold ANY). Overrides `membersOnly`. */
   @IsArray()
+  @ArrayMaxSize(REQUIRED_TAGS_MAX)
   @IsString({ each: true })
   @IsOptional()
   requiredTags?: string[];
@@ -648,6 +655,7 @@ export class UpdateProductDto {
 
   /** Arbitrary tag names gating purchase eligibility (buyer must hold ANY). Overrides `membersOnly`. */
   @IsArray()
+  @ArrayMaxSize(REQUIRED_TAGS_MAX)
   @IsString({ each: true })
   @IsOptional()
   requiredTags?: string[] | null;

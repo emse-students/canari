@@ -5,10 +5,12 @@ const sent = vi.hoisted(() => ({
   calls: [] as { url: string; init: RequestInit }[],
   oldServer: false,
   normalise: false,
+  failOnCall: 0,
 }));
 vi.mock('$lib/utils/apiFetch', () => ({
   apiFetch: vi.fn(async (url: string, init: RequestInit) => {
     sent.calls.push({ url, init });
+    if (sent.failOnCall === sent.calls.length) return new Response('{}', { status: 500 });
     const body = JSON.parse(String(init.body)) as {
       entries?: unknown[];
       codes?: unknown[];
@@ -38,6 +40,10 @@ vi.mock('$lib/utils/apiFetch', () => ({
 }));
 
 import {
+  PARTNERSHIP_CODES_MAX_PER_REQUEST,
+  PartnershipCodesPartialError,
+} from '$lib/associations/partnershipCodes';
+import {
   addPartnershipCodes,
   PosterLayoutNotSavedError,
   publishPosterProject,
@@ -57,6 +63,7 @@ describe('poster and partnership bodies stay under the leaf budget', () => {
     sent.calls = [];
     sent.oldServer = false;
     sent.normalise = false;
+    sent.failOnCall = 0;
   });
 
   it('a layout sent as text that the server did not store is a save error', async () => {
@@ -103,6 +110,26 @@ describe('poster and partnership bodies stay under the leaf budget', () => {
     for (let i = 0; i < sent.calls.length; i++) {
       expect(leavesOf(i)).toBeLessThanOrEqual(JSON_BODY_LEAF_BUDGET);
     }
+  });
+
+  it('sends 1200 codes in 3 ordered calls of at most the server cap', async () => {
+    const codes = Array.from({ length: 1200 }, (_, i) => `CODE${i}`);
+    const answer = await addPartnershipCodes('a1', 'c1', codes);
+    expect(answer.added).toBe(1200);
+    const sizes = sent.calls.map((c) => (JSON.parse(String(c.init.body)).codes as string[]).length);
+    expect(sizes).toEqual([500, 500, 200]);
+    expect(Math.max(...sizes)).toBeLessThanOrEqual(PARTNERSHIP_CODES_MAX_PER_REQUEST);
+    const flat = sent.calls.flatMap((c) => JSON.parse(String(c.init.body)).codes as string[]);
+    expect(flat).toEqual(codes);
+  });
+
+  it('a failure on the second call reports the count added so far', async () => {
+    const codes = Array.from({ length: 1200 }, (_, i) => `CODE${i}`);
+    sent.failOnCall = 2;
+    const err = await addPartnershipCodes('a1', 'c1', codes).catch((e) => e);
+    expect(err).toBeInstanceOf(PartnershipCodesPartialError);
+    expect(err.added).toBe(500);
+    expect(sent.calls).toHaveLength(2);
   });
 
   it('sends a carte and a layout over the budget as one text leaf', async () => {
