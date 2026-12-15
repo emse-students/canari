@@ -1,4 +1,5 @@
 <script lang="ts">
+  import Button from '$lib/components/ui/Button.svelte';
   import EmojiText from '$lib/components/shared/EmojiText.svelte';
   import { ChartBar, CircleCheck, Circle, SquareCheck, Square, Users } from '@lucide/svelte';
   import PollVotersSheet from './PollVotersSheet.svelte';
@@ -225,8 +226,8 @@
             {@const showInfo = !poll.anonymous && voterIds.length > 0}
 
             <div class="relative">
-              <button
-                type="button"
+              <Button
+                variant="bare"
                 class="group relative w-full overflow-hidden rounded-2xl border-2 p-4 {showInfo
                   ? 'pr-14'
                   : ''} focus-visible:ring-accent/30 text-left transition-all duration-300 outline-none focus-visible:ring-4 {isSelected
@@ -310,22 +311,23 @@
                     </span>
                   </div>
                 </div>
-              </button>
+              </Button>
               {#if showInfo}
                 <!-- Hover (mouse only) previews the first names; a tap opens the full list. 44px
                    on a phone, and never inside the vote button. -->
-                <button
-                  type="button"
+                <Button
+                  variant="bare"
                   class="text-text-muted hover:text-text-main ui-icon-button focus-visible:ring-accent/30 absolute top-1/2 right-1 -translate-y-1/2 rounded-full outline-none hover:bg-black/5 focus-visible:ring-4 dark:hover:bg-white/10"
                   aria-label={m.post_poll_voters_info_label({ option: option.label })}
                   aria-haspopup="dialog"
                   data-testid="poll-voters-info"
-                  onpointerover={(e) =>
+                  onpointerover={(e: PointerEvent) =>
                     e.pointerType === 'mouse' &&
                     showVoterTooltip(option.id, option.votes, e.currentTarget as HTMLElement)}
-                  onpointerout={(e) => {
+                  onpointerout={(e: PointerEvent) => {
                     // Moving onto the icon inside the button is not leaving it.
-                    if (!e.currentTarget.contains(e.relatedTarget as Node | null)) hideTooltip();
+                    if (!(e.currentTarget as HTMLElement).contains(e.relatedTarget as Node | null))
+                      hideTooltip();
                   }}
                   onclick={() => {
                     hideTooltip();
@@ -333,7 +335,7 @@
                   }}
                 >
                   <Users size={18} strokeWidth={2.25} />
-                </button>
+                </Button>
               {/if}
             </div>
           {/each}
@@ -358,14 +360,14 @@
                 {m.post_poll_selection_full_hint({ count: poll.maxSelections ?? 0 })}
               </span>
             {/if}
-            <button
-              type="button"
+            <Button
+              variant="bare"
               class="text-on-accent bg-accent shadow-accent/20 hover:bg-accent-hover hover:shadow-accent/30 focus-visible:ring-accent/50 rounded-xl px-5 py-2.5 text-sm font-bold shadow-md transition-all outline-none hover:shadow-lg focus-visible:ring-4 active:scale-95 active:shadow-md disabled:cursor-not-allowed disabled:opacity-50 disabled:shadow-none disabled:hover:shadow-md disabled:active:scale-100"
               disabled={selectionIn(poll).length === 0}
               onclick={() => onSubmitVote(poll.id)}
             >
               {m.post_sondage_voter()}
-            </button>
+            </Button>
           {/if}
         </div>
       </div>

@@ -1,4 +1,6 @@
 <script lang="ts">
+  import { fromAction } from 'svelte/attachments';
+  import Button from '$lib/components/ui/Button.svelte';
   import EmojiText from '$lib/components/shared/EmojiText.svelte';
   import ReactorsHost from '$lib/components/shared/ReactorsHost.svelte';
   import { SvelteMap } from 'svelte/reactivity';
@@ -73,15 +75,15 @@
   <div class="flex min-w-0 flex-nowrap items-center gap-1.5 overflow-hidden">
     {#each Object.entries(reactionCounts) as [reactionType, count] (reactionType)}
       {@const reaction = reactionList.find((r) => r.type === reactionType)}
-      <button
-        type="button"
+      <Button
+        variant="bare"
         onclick={() => onReactionClick(reactionType)}
-        use:reactorsTrigger={{
+        {@attach fromAction(reactorsTrigger, () => ({
           open: (anchor, source) => {
             if (showReactors) host?.show(reactionType, anchor, source);
           },
           close: () => host?.hidePreview(),
-        }}
+        }))}
         aria-describedby={host?.describedBy(reactionType)}
         aria-keyshortcuts={showReactors ? 'Shift+Enter' : undefined}
         class="inline-flex shrink-0 items-center gap-1 rounded-full px-2 py-1 transition-all {userReaction ===
@@ -91,7 +93,7 @@
       >
         <span class="text-lg"><EmojiText text={reaction?.emoji ?? '😊'} /></span>
         <span class="text-text-main text-sm font-bold">{count}</span>
-      </button>
+      </Button>
     {/each}
   </div>
 {/if}

@@ -1,4 +1,6 @@
 <script lang="ts">
+  import Input from '$lib/components/ui/Input.svelte';
+  import Button from '$lib/components/ui/Button.svelte';
   /**
    * REPUBLISH OR PROPOSE (D38): pick an association, and the post reaches its audience too.
    *
@@ -160,12 +162,12 @@
     </p>
 
     {#if candidates.length > 6}
-      <input
+      <Input
         type="search"
         bind:value={query}
         aria-label={m.post_republish_search_placeholder()}
         placeholder={m.post_republish_search_placeholder()}
-        class="border-cn-border text-text-main w-full rounded-xl border bg-transparent px-3 py-2 text-sm"
+        class="w-full"
       />
     {/if}
 
@@ -182,8 +184,8 @@
     {:else}
       <div class="max-h-72 space-y-2 overflow-y-auto">
         {#each visible as a (a.id)}
-          <button
-            type="button"
+          <Button
+            variant="bare"
             class="border-cn-border text-text-main hover:border-accent-icon flex w-full items-center gap-3 rounded-xl border px-3 py-2 text-left text-sm transition-colors disabled:opacity-40 {selected ===
             a.id
               ? 'border-accent-icon bg-accent/10'
@@ -200,7 +202,7 @@
               shape="circle"
             />
             <span class="truncate">{a.name}</span>
-          </button>
+          </Button>
         {/each}
       </div>
     {/if}
@@ -210,16 +212,16 @@
     {/if}
 
     <div class="flex justify-end gap-2 pt-1">
-      <button
-        type="button"
+      <Button
+        variant="bare"
         class="text-text-muted rounded-xl px-4 py-2 text-sm font-semibold transition-colors hover:bg-black/5"
         onclick={onClose}
         disabled={submitting}
       >
         {m.common_cancel_button()}
-      </button>
-      <button
-        type="button"
+      </Button>
+      <Button
+        variant="bare"
         class="bg-accent text-on-accent hover:bg-accent-hover rounded-xl px-4 py-2 text-sm font-semibold transition-colors disabled:opacity-40"
         onclick={submit}
         disabled={submitting || !selected}
@@ -229,7 +231,7 @@
           : mode === 'request'
             ? m.post_request_submit()
             : m.post_republish_submit()}
-      </button>
+      </Button>
     </div>
   </div>
 </Modal>

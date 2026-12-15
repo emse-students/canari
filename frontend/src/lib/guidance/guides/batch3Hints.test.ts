@@ -96,7 +96,7 @@ describe.each(CASES)('$guide.id', ({ guide, route, elsewhere, files, anchors }) 
       // The feed tabs mark themselves from one template, `posts.tab.${tab.feed}`.
       const perTab =
         anchor.startsWith('posts.tab.') &&
-        source.includes('use:guideAnchor={`posts.tab.${tab.feed}`}') &&
+        source.includes('fromAction(guideAnchor, () => `posts.tab.${tab.feed}`)') &&
         source.includes(`{ feed: '${anchor.slice('posts.tab.'.length)}'`);
       expect(source.includes(`'${anchor}'`) || perTab, anchor).toBe(true);
     }

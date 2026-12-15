@@ -76,7 +76,7 @@ padding or a corner on a control: that is the drift this page exists to stop.
   attachment card: no `.ui-control`, no colour, a focus ring, the call site giving only its layout -
   so no call site ever cancels the control box with overrides);
   sizes `default` and `compact`; `icon` (a square the height of the row, needs an `aria-label`);
-  `loading` (spinner, inert) and `disabled`; `href` (renders an anchor in the same box). The old
+  `loading` (spinner, inert) and `disabled`; `href` (renders an anchor in the same box). `bind:el` hands back the rendered element (also on `Input`), for a popover anchor or a focus call; a hand-written `use:` action on a control becomes `{@attach fromAction(action, () => params)}`. The old
   `outline` variant (a 2 px black edge, the one in the screenshot) is gone: its three users are
   `secondary`.
 - **`Input.svelte`** - THE text field (there is no separate `Field`; a parallel one would be the
@@ -178,7 +178,7 @@ before 1.10.0** (it shipped without it; now 1.10.2), one pull request per zone, 
 becomes absolute ([decision](../decisions/owner-decisions-of-2026-12-08-ui-homogeneity.md)). The zones,
 with their files and counts:
 
-1. [posts and channels](../backlog.d/ui-raw-controls-drain-to-zero.md#p2---controls-drain-18-posts-and-channels-98-raw-controls-34-files)
+1. [posts and channels](../backlog.d/ui-raw-controls-drain-to-zero.md)
 2. [associations, institutions, shop](../backlog.d/ui-raw-controls-drain-to-zero.md#p2---controls-drain-28-associations-institutions-shop-92-raw-controls-33-files)
 3. [chat and sidebar](../backlog.d/ui-raw-controls-drain-to-zero.md#p2---controls-drain-38-chat-and-sidebar-98-raw-controls-24-files)
 4. [messages, live, notifications](../backlog.d/ui-raw-controls-drain-to-zero.md#p2---controls-drain-48-messages-live-notifications-83-raw-controls-26-files)

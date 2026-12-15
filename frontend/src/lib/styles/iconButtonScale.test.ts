@@ -68,10 +68,6 @@ const SIZED_BY_A_NEIGHBOUR: Record<string, { count: number; why: string }> = {
     count: 2,
     why: 'the cross inside a value chip and the dashed "+" that closes the chip row, drawn at chip height so a group stays one line; the touch hit area is widened by `tap-target` instead',
   },
-  'lib/components/posts/MediaThumbRemoveButton.svelte': {
-    count: 1,
-    why: 'a cross overlaying a 7rem composer thumbnail - a 44px box covered half the photo on the Mi 9T, so the hit area is widened by a ::before instead',
-  },
   'routes/admin/spaces/+page.svelte': {
     count: 1,
     why: 'the BDE star pinned to the corner of a grid cell it designates, on a pointer-only admin grid; a 28px box would cover the cell it belongs to',
@@ -87,10 +83,6 @@ const SIZED_BY_A_NEIGHBOUR: Record<string, { count: number; why: string }> = {
   'lib/components/messages/VoiceMessagePlayer.svelte': {
     count: 2,
     why: 'matched to the height of its own bubble and to the speed pill',
-  },
-  'lib/components/posts/CommentComposer.svelte': {
-    count: 2,
-    why: '16px cross on an attachment chip (the staged media, and the GIF still arriving)',
   },
   'lib/components/shared/PermissionGrid.svelte': { count: 1, why: 'a cell of a grid' },
   'lib/components/reels/ReelCapture.svelte': {

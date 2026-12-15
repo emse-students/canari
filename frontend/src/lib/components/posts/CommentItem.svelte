@@ -28,6 +28,7 @@
   import { tick } from 'svelte';
   import SvelteMarkdown from '@humanspeak/svelte-markdown';
   import Button from '$lib/components/ui/Button.svelte';
+  import Input from '$lib/components/ui/Input.svelte';
   import CommentMedia from './CommentMedia.svelte';
   import CommentLikeButton from './CommentLikeButton.svelte';
   import CommentAuthorAvatar from './CommentAuthorAvatar.svelte';
@@ -237,30 +238,30 @@
       <div
         class="border-accent/40 flex items-center gap-2 rounded-2xl rounded-tl-sm border bg-black/5 px-3.5 py-2.5 dark:bg-white/5"
       >
-        <input
-          type="text"
-          bind:this={editInputEl}
+        <Input
+          quiet
+          bind:el={editInputEl}
           bind:value={editingText}
           maxlength={COMMENT_MAX_LENGTH}
           onkeydown={handleEditKeyDown}
-          class="text-text-main flex-1 bg-transparent text-sm font-medium outline-none"
+          class="flex-1"
         />
-        <button
-          type="button"
+        <Button
+          variant="bare"
           onclick={submitEdit}
           class="ui-icon-button ui-icon-button--sm text-accent-text hover:text-accent-text shrink-0 outline-none"
           aria-label={m.common_validate_button()}
         >
           <Send size={15} strokeWidth={2.5} />
-        </button>
-        <button
-          type="button"
+        </Button>
+        <Button
+          variant="bare"
           onclick={cancelEdit}
           class="ui-icon-button ui-icon-button--sm text-text-muted hover:text-text-main shrink-0 outline-none"
           aria-label={m.common_cancel_button()}
         >
           <X size={15} strokeWidth={2.5} />
-        </button>
+        </Button>
       </div>
     {:else}
       <!-- The comment a notification tap opened the post at carries a ring: the bubble only, so
@@ -326,13 +327,13 @@
             />
           </div>
           {#if clipped || expanded}
-            <button
-              type="button"
+            <Button
+              variant="bare"
               onclick={() => (expanded = !expanded)}
               class="text-primary text-2xs mt-0.5 font-semibold outline-none hover:underline focus-visible:underline"
             >
               {expanded ? m.post_voir_moins() : m.post_voir_plus()}
-            </button>
+            </Button>
           {/if}
         {/if}
         {#if comment.media}
@@ -361,24 +362,24 @@
            screen without changing how it is drawn. -->
         {#if !isPending}
           {#if !readOnly}
-            <button
-              type="button"
+            <Button
+              variant="bare"
               onclick={() => onReply(comment)}
               class="tap-target text-text-muted hover:text-text-main text-2xs font-bold transition-colors outline-none focus-visible:underline"
             >
               {m.post_reply_label()}
-            </button>
+            </Button>
           {/if}
 
           {#if comment.canEdit && !editing && !readOnly}
-            <button
-              type="button"
+            <Button
+              variant="bare"
               onclick={startEdit}
               class="tap-target text-text-muted text-2xs hover:text-accent-text font-bold transition-colors outline-none"
               aria-label={m.common_edit_label()}
             >
               <Pencil size={12} strokeWidth={2.5} />
-            </button>
+            </Button>
           {/if}
           {#if comment.canHide && onHide && !readOnly}
             <Button
@@ -405,25 +406,25 @@
             </Button>
           {/if}
           {#if comment.canDelete}
-            <button
-              type="button"
+            <Button
+              variant="bare"
               onclick={confirmDelete}
               class="tap-target text-text-muted text-2xs font-bold transition-colors outline-none hover:text-red-500"
               aria-label={m.common_delete_button()}
             >
               <Trash2 size={12} strokeWidth={2.5} />
-            </button>
+            </Button>
           {/if}
           {#if !comment.canEdit && onReport && !readOnly}
-            <button
-              type="button"
+            <Button
+              variant="bare"
               onclick={() => onReport?.(comment.id)}
               class="tap-target text-text-muted text-2xs font-bold transition-colors outline-none hover:text-red-400"
               aria-label={m.post_report_comment_label()}
               title={m.post_report_label()}
             >
               <Flag size={11} strokeWidth={2.5} />
-            </button>
+            </Button>
           {/if}
 
           {#if !readOnly}
@@ -441,8 +442,8 @@
 
     {#if replies.length > 0}
       {#if foldable && !mustShowReplies}
-        <button
-          type="button"
+        <Button
+          variant="bare"
           onclick={() => (repliesOpen = !repliesOpen)}
           class="tap-target text-text-muted hover:text-text-main text-2xs mt-1 ml-2 flex items-center gap-1.5 font-bold transition-colors outline-none focus-visible:underline"
           aria-expanded={showReplies}
@@ -454,7 +455,7 @@
             <ChevronDown size={14} strokeWidth={2.5} />
             {m.post_comment_show_replies_label({ count: replies.length })}
           {/if}
-        </button>
+        </Button>
       {/if}
       {#if showReplies}
         <div class="mt-1 ml-1 pl-3">

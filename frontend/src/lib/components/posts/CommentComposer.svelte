@@ -395,14 +395,14 @@
         ><CornerDownRight size={14} />
         {m.post_replying_to_label({ name: replyTo.name })}</span
       >
-      <button
-        type="button"
+      <Button
+        variant="bare"
         onclick={onCancelReply}
         class="ui-icon-button hover:bg-accent/20 rounded-full transition-colors outline-none"
         aria-label={m.post_cancel_reply_label()}
       >
         <X size={14} strokeWidth={2.5} />
-      </button>
+      </Button>
     </div>
   {/if}
 
@@ -436,14 +436,14 @@
               ></div>
             </div>
           {/if}
-          <button
-            type="button"
+          <Button
+            variant="bare"
             onclick={dismissGifLoad}
             class="tap-target absolute top-0.5 right-0.5 flex h-4 w-4 items-center justify-center rounded-full bg-black/60 text-white transition-colors hover:bg-red-500"
             aria-label={m.post_remove_image_label()}
           >
             <X size={10} strokeWidth={3} />
-          </button>
+          </Button>
         </div>
         {#if gifLoad.error}
           <span class="text-2xs text-red-500" role="alert">{gifLoad.error}</span>
@@ -496,14 +496,14 @@
             </div>
           {/if}
           {#if !preparingMedia}
-            <button
-              type="button"
+            <Button
+              variant="bare"
               onclick={clearPendingMedia}
               class="tap-target absolute top-0.5 right-0.5 flex h-4 w-4 items-center justify-center rounded-full bg-black/60 text-white transition-colors hover:bg-red-500"
               aria-label={m.post_remove_image_label()}
             >
               <X size={10} strokeWidth={3} />
-            </button>
+            </Button>
           {/if}
         </div>
         {#if preparingMedia}
@@ -610,8 +610,8 @@
           data-testid="comment-image-input"
           onchange={handleImageInput}
         />
-        <button
-          type="button"
+        <Button
+          variant="bare"
           onclick={openImagePicker}
           disabled={preparingMedia || (gifLoad !== null && !gifLoad.error)}
           title={m.post_comment_add_image_label()}
@@ -620,9 +620,9 @@
           class="ui-icon-button text-text-muted hover:text-accent-text shrink-0 transition-colors disabled:opacity-40"
         >
           <ImagePlus size={18} strokeWidth={2.25} />
-        </button>
-        <button
-          type="button"
+        </Button>
+        <Button
+          variant="bare"
           onclick={() => (showGifPicker = true)}
           disabled={preparingMedia || (gifLoad !== null && !gifLoad.error)}
           title={m.chat_send_gif_label()}
@@ -630,16 +630,16 @@
           class="text-text-muted text-2xs tap-target hover:text-accent-text mr-0.5 flex h-11 shrink-0 items-center px-1.5 font-bold tracking-tight transition-colors disabled:opacity-40 [@media(min-width:768px)_and_(pointer:fine)]:h-9.5"
         >
           GIF
-        </button>
-        <button
-          type="button"
+        </Button>
+        <Button
+          variant="bare"
           onclick={submit}
           disabled={!canSend}
           class="ui-icon-button text-accent-text hover:bg-accent/10 hover:text-accent-text focus-visible:ring-accent-icon ml-1 rounded-full transition-all outline-none focus-visible:ring-2 active:scale-95 disabled:opacity-40 disabled:hover:bg-transparent"
           aria-label={m.post_send_comment_label()}
         >
           <Send size={18} strokeWidth={2.5} class="ml-0.5" />
-        </button>
+        </Button>
       </div>
     </div>
 

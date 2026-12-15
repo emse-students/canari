@@ -918,8 +918,8 @@
               : m.post_create_draft_restored_detail()}</span
           >
         </span>
-        <button
-          type="button"
+        <Button
+          variant="bare"
           onclick={() => {
             // The draft is all of it: the media it brought back go with the text.
             filePreviews.forEach((url) => url && URL.revokeObjectURL(url));
@@ -935,7 +935,7 @@
           class="text-2xs text-accent-text shrink-0 font-bold outline-none hover:underline focus-visible:underline"
         >
           {m.post_create_clear_draft_label()}
-        </button>
+        </Button>
       </div>
     {/if}
 
@@ -1061,13 +1061,13 @@
       >
         <CircleAlert size={18} strokeWidth={2.5} class="mt-0.5 shrink-0" />
         <span class="flex-1 text-sm leading-snug font-semibold">{errorMessage}</span>
-        <button
-          type="button"
+        <Button
+          variant="bare"
           onclick={() => (errorMessage = '')}
           class="shrink-0 text-xs font-bold outline-none hover:underline focus-visible:underline"
         >
           {m.post_create_error_dismiss_label()}
-        </button>
+        </Button>
       </div>
     {/if}
 

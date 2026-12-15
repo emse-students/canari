@@ -7,6 +7,7 @@
   import { longPress } from '$lib/actions/longPress';
   import { clickOutside } from '$lib/actions/clickOutside';
   import { Log } from '$lib/utils/Log';
+  import { fromAction } from 'svelte/attachments';
   import Button from '$lib/components/ui/Button.svelte';
 
   /** Props for the PostActions bar (reaction picker + comment button + the reaction tally). */
@@ -137,15 +138,15 @@
     screen-reader-only button below, so the picker never depends on a gesture.
   -->
   <span class="flex items-center" bind:this={openers}>
-    <button
-      type="button"
-      bind:this={reactButton}
+    <Button
+      variant="bare"
+      bind:el={reactButton}
       onclick={onQuickReact}
       onkeydown={onReactKeydown}
-      use:longPress={{
+      {@attach fromAction(longPress, () => ({
         onHold: () => openPicker('hold'),
         onContextMenu: () => openPicker('contextmenu'),
-      }}
+      }))}
       class="{ACTION} text-text-muted touch-manipulation select-none hover:bg-(--cn-surface)"
       aria-label={userReaction ? reactionTypeToLabel(userReaction) : m.post_react()}
       title={m.post_react_hold_hint()}
@@ -162,7 +163,7 @@
       {:else}
         <FaceSlightlySmiling size={20} />
       {/if}
-    </button>
+    </Button>
     <!--
     THE ASSISTIVE WAY TO THE PICKER IS A REAL TARGET (S17, 2026-11-20). It was a `sr-only` button: 1 pt
     by 1 pt, so the iOS accessibility tree listed it with no usable frame and neither VoiceOver's
@@ -183,8 +184,8 @@
   </span>
 
   {#if onCommentClick}
-    <button
-      type="button"
+    <Button
+      variant="bare"
       onclick={onCommentClick}
       class="{ACTION} text-text-muted hover:bg-(--cn-surface)"
       aria-label={m.post_commenter()}
@@ -194,7 +195,7 @@
       {#if commentCount}
         <span class="text-sm font-medium">{commentCount}</span>
       {/if}
-    </button>
+    </Button>
   {/if}
 
   {#if reactionSummary}
@@ -215,8 +216,8 @@
       }}
     >
       {#each reactionList as reaction (reaction.type)}
-        <button
-          type="button"
+        <Button
+          variant="bare"
           onclick={() => onReactionSelect(reaction.type)}
           class="flex h-11 min-w-0 flex-1 items-center justify-center rounded-full text-2xl leading-none transition-transform hover:scale-110 active:scale-95 sm:w-11 sm:flex-none {userReaction ===
           reaction.type
@@ -228,7 +229,7 @@
         >
           <!-- The name is on the button, so the glyph itself is decoration and must not be read twice. -->
           <span aria-hidden="true"><EmojiText text={reaction.emoji} /></span>
-        </button>
+        </Button>
       {/each}
     </div>
   {/if}

@@ -41,6 +41,8 @@
     oninput?: (e: Event & { currentTarget: HTMLInputElement }) => void;
     /** Called on every keydown event. */
     onkeydown?: (e: KeyboardEvent) => void;
+    /** Bindable handle on the <input> element, for a caller that moves focus or selection. */
+    el?: HTMLInputElement | null;
     [key: string]: any;
   }
 
@@ -57,6 +59,7 @@
     density = 'default',
     quiet = false,
     reveal,
+    el = $bindable(null),
     class: className = '',
     oninput,
     onkeydown,
@@ -89,6 +92,7 @@
   {/if}
   <div class="relative">
     <input
+      bind:this={el}
       id={uniqueId}
       type={shownType}
       {placeholder}

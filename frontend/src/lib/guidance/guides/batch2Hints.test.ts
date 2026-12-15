@@ -70,11 +70,13 @@ describe.each(CASES)('$guide.id', ({ guide, route, files, anchors }) => {
   it('names anchors the sources really mark', () => {
     const source = files.map(src).join('\n');
     for (const anchor of anchors) {
-      const literal = `use:guideAnchor={'${anchor}'}`;
+      const literal = `fromAction(guideAnchor, () => '${anchor}')`;
       const perTab =
         anchor.startsWith('posts.tab.') &&
-        source.includes('use:guideAnchor={`posts.tab.${tab.feed}`}');
-      expect(source.includes(literal) || perTab).toBe(true);
+        source.includes('fromAction(guideAnchor, () => `posts.tab.${tab.feed}`)');
+      expect(
+        source.includes(literal) || source.includes(`use:guideAnchor={'${anchor}'}`) || perTab
+      ).toBe(true);
     }
   });
 });

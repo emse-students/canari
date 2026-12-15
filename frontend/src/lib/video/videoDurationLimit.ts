@@ -70,7 +70,7 @@ export function warnLowerQuality(
   console.info(
     `[VIDEO-LIMIT] ${reduced.length} video(s) reduced, lowest ${lowest}p: member warned`
   );
-  showToast(m.video_pick_lower_quality({ resolution: lowest }));
+  showToast(m.video_pick_lower_quality({ resolution: lowest }), 'info');
 }
 
 /**
@@ -130,7 +130,10 @@ export async function withoutOverLongVideos(
       console.info(
         `[VIDEO-LIMIT] ${file.name} lasts ${Math.round(durationMs / 1000)} s, over ${Math.floor(limitSeconds)} s: refused at pick`
       );
-      showToast(m.video_pick_too_long({ minutes: maxVideoMinutes(limits.maxPlaintextBytes) }));
+      showToast(
+        m.video_pick_too_long({ minutes: maxVideoMinutes(limits.maxPlaintextBytes) }),
+        'error'
+      );
       continue;
     }
     if (durationMs !== null) {

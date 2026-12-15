@@ -1,4 +1,5 @@
 <script lang="ts">
+  import Button from '$lib/components/ui/Button.svelte';
   import PostMedia from './PostMedia.svelte';
   import { isReel, type PostEntity, type PostMediaRef } from '$lib/posts/api';
   import ReplayCard from './ReplayCard.svelte';
@@ -227,13 +228,13 @@
         class={clamped ? 'line-clamp-8' : ''}
       />
       {#if !fullContent && (overflows || expanded)}
-        <button
-          type="button"
+        <Button
+          variant="bare"
           onclick={() => (expanded = !expanded)}
           class="text-accent-text mt-1 text-xs font-bold outline-none hover:underline focus-visible:underline"
         >
           {expanded ? m.post_voir_moins() : m.post_voir_plus()}
-        </button>
+        </Button>
       {/if}
     </div>
   </div>
@@ -291,8 +292,8 @@
                 onOpen={() => openReelViewer(i)}
               />
               {#if overflowCell}
-                <button
-                  type="button"
+                <Button
+                  variant="bare"
                   onclick={() => openReelViewer(i)}
                   class="bg-cn-scrim/60 focus-visible:ring-accent/50 absolute inset-0 flex items-center justify-center text-white outline-none focus-visible:ring-4 focus-visible:ring-inset"
                   aria-label={m.post_gallery_more_label({ count: gallery.overflow })}
@@ -302,7 +303,7 @@
                   <span class="text-3xl font-bold" aria-hidden="true"
                     >{m.post_gallery_more_count({ count: gallery.overflow })}</span
                   >
-                </button>
+                </Button>
               {:else if media.caption}
                 <p
                   class="text-2xs pointer-events-none absolute right-0 bottom-0 left-0 truncate bg-black/50 px-2 py-1 text-white/90"

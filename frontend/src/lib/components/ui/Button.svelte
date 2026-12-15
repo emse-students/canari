@@ -71,6 +71,8 @@
      * with `NeedsConnectionNote` where the reason must be visible, not only on hover.
      */
     requiresServer?: boolean;
+    /** Bindable handle on the rendered element, for a caller that anchors a popover or moves focus. */
+    el?: HTMLElement | null;
     [key: string]: unknown;
   }
 
@@ -86,6 +88,7 @@
     icon = false,
     href,
     requiresServer = false,
+    el = $bindable(null),
     ...rest
   }: Props = $props();
 
@@ -151,6 +154,7 @@
 
 {#if href !== undefined}
   <a
+    bind:this={el}
     {href}
     class={classes}
     aria-disabled={inert || undefined}
@@ -163,6 +167,7 @@
   </a>
 {:else}
   <button
+    bind:this={el}
     {type}
     disabled={inert}
     title={blockedTitle}
