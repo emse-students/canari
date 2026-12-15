@@ -6,6 +6,7 @@ import { refusalFromResponse } from '$lib/utils/apiRefusalError';
 import { LATEST_GENERATOR_VERSION, type GeneratorVersion, type MinesweeperConfig } from './game';
 import { packMoves } from './movePacking';
 import type { ReplaySource, TimedMove } from './replay';
+import type { MinesweeperAchievementsView, UnlockedAchievement } from './achievements';
 
 export interface MinesweeperChallengeResponse {
   challengeId: string;
@@ -35,6 +36,8 @@ export interface MinesweeperSubmitResponse {
   previousRank: number | null;
   /** How many places the player climbed (0 if unchanged / first / worse). */
   ranksGained: number;
+  /** What this win unlocked (server-judged); absent from an older server. Announced on the end screen only. */
+  achievements?: UnlockedAchievement[];
 }
 
 /** Standing used on profile badges and the /me endpoint. */
@@ -281,6 +284,24 @@ export async function fetchMinesweeperMe(): Promise<MinesweeperStanding> {
   if (!res.ok) {
     throw await refusalFromResponse(res, 'Failed to load minesweeper standing');
   }
+  return res.json();
+}
+
+/** The caller's own achievements: earned ones in full, a COUNT of the secret ones still locked. */
+export async function fetchMyMinesweeperAchievements(): Promise<MinesweeperAchievementsView> {
+  const res = await apiFetch(`${minesweeperBase()}/achievements`);
+  if (!res.ok) throw await refusalFromResponse(res, 'Failed to load minesweeper achievements');
+  return res.json();
+}
+
+/** Another player's achievements, as the server lets any member read them (earned only, never a loss). */
+export async function fetchMinesweeperUserAchievements(
+  userId: string
+): Promise<MinesweeperAchievementsView> {
+  const res = await apiFetch(
+    `${minesweeperBase()}/users/${encodeURIComponent(userId)}/achievements`
+  );
+  if (!res.ok) throw await refusalFromResponse(res, 'Failed to load minesweeper achievements');
   return res.json();
 }
 

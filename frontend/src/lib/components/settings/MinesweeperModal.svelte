@@ -55,6 +55,8 @@
   import { playModeIcon, playModeLabel, playModeShortLabel } from '$lib/minesweeper/modeLabels';
   import MinesweeperModeModal from '../games/MinesweeperModeModal.svelte';
   import MinerLamp from '../games/MinerLamp.svelte';
+  import MinesweeperAchievementBanner from '../games/MinesweeperAchievementBanner.svelte';
+  import type { UnlockedAchievement } from '$lib/minesweeper/achievements';
   import { cloneBoard, type TimedMove } from '$lib/minesweeper/replay';
   import {
     createPointerTally,
@@ -309,6 +311,8 @@
   /** Final standing from the last accepted submit (shown on the win overlay). */
   let winRank = $state<number | null>(null);
   let winRanksGained = $state(0);
+  /** What the last accepted submit unlocked (announced on the win overlay only). */
+  let winAchievements = $state<UnlockedAchievement[]>([]);
   /** Server-scored duration when submit succeeds; falls back to local elapsed. */
   let winDurationMs = $state<number | null>(null);
 
@@ -375,6 +379,7 @@
     submitPending = false;
     winRank = null;
     winRanksGained = 0;
+    winAchievements = [];
     winDurationMs = null;
     challengeId = null;
     rankedMode = false;
@@ -518,6 +523,7 @@
       winDurationMs = result.durationMs;
       winRank = result.rank;
       winRanksGained = result.ranksGained;
+      winAchievements = result.achievements ?? [];
       submitError = false;
       submitMessage = m.minesweeper_submit_ok({ time: formatDurationMs(result.durationMs) });
       console.debug('[minesweeper] submit accepted', result);
@@ -571,6 +577,7 @@
     submitPending = true;
     winRank = null;
     winRanksGained = 0;
+    winAchievements = [];
     try {
       const outcome = await deliverPendingSubmit(userId, challengeId);
       if (outcome) applyOutcome(outcome);
@@ -987,6 +994,9 @@
                   </p>
                 {/if}
               {/if}
+            {/if}
+            {#if winAchievements.length > 0}
+              <MinesweeperAchievementBanner unlocked={winAchievements} />
             {/if}
             <button
               type="button"

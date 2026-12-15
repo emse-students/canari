@@ -1262,3 +1262,13 @@ rows (`minesweeper_achievements.userId` in `account-erasure.ts`). Register of pr
 revocation, secrets' count, ban), `minesweeper.replay.spec.ts` (counters stored, answer announces),
 `minesweeper.moderation.spec.ts` (reconcile in the removal transaction). The SQL needs a real PostgreSQL and is not
 covered by the suite.
+
+**The screens.** `frontend/src/lib/minesweeper/achievements.ts` names what the server sends (ids and tiers, never a
+label) and groups it by family in the owner's order (Pour rire, Paliers de temps, Constance et curiosite, Exploits
+rares); a tiered one shows ONE card at its highest tier. `MinesweeperAchievementBanner` is the ONLY announcement: a
+small banner on the win overlay of `MinesweeperModal`, read from the `achievements` of the accepted submit (nothing
+elsewhere: no push, no badge, no counter). `ProfileMinesweeperAchievements` is the profile section (own profile: the
+own route; someone else's: the public one), drawn only once something is earned, with `MinesweeperAchievementCard`
+in the mock-ups' language (raised `--ms-panel` face, 64px rounded icon tile, tier chip). A locked secret is the same
+card with a lock, "Succes secret" and "Continue a jouer pour le decouvrir": the server sends a COUNT, so the client has
+nothing to name. An earned secret is marked "secret". An id this build does not know is skipped and logged.

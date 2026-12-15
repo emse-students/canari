@@ -4,6 +4,7 @@
   import SectionHub from '$lib/components/navigation/SectionHub.svelte';
   import ProfileSummaryLine from '$lib/components/profile/ProfileSummaryLine.svelte';
   import ProfileMinesweeperBadge from '$lib/components/profile/ProfileMinesweeperBadge.svelte';
+  import ProfileMinesweeperAchievements from '$lib/components/profile/ProfileMinesweeperAchievements.svelte';
   import { useMyProfile } from '$lib/profile/myProfileModel.svelte';
   import { profileHubRows } from '$lib/profile/profileSections';
   import ProfileView from '$lib/components/profile/ProfileView.svelte';
@@ -101,6 +102,8 @@
     onChanged={photoChanged}
     onGalleryOpened={() => watchReturnFromGallery(returnedFromGallery)}
   />
+
+  <ProfileMinesweeperAchievements userId={profile.id} self />
 
   <ProfileView
     {profile}
