@@ -90,6 +90,7 @@ import fr.emse.canari.push.HeldStore
 import fr.emse.canari.push.WakeLineShade
 import fr.emse.canari.push.WakeReplayPasses
 import fr.emse.canari.push.DrawnWakes
+import fr.emse.canari.push.WakeReport
 import fr.emse.canari.push.FixedNotifIds
 import fr.emse.canari.push.SocialPushIcon
 import com.google.firebase.messaging.FirebaseMessagingService
@@ -7237,6 +7238,8 @@ class CanariFirebaseMessagingService : FirebaseMessagingService() {
         // The conversation is kept at "mentions": a failure cannot know whether this frame mentions
         // the user, so it must not ring for it (the bit Apple reads as `passive`).
         val mentionsOnly = data["notifLevel"] == "mentions"
+        // Counted before anything can stop it, so every later event is what became of one of these.
+        countWake(silent, WakeReport.Event.RECEIVED)
         if (PushRegistrationEnd.isSignedOut(this)) {
             Log.w(TAG, "[PUSH_WAKE] dropped queued=$queuedMessageId - this device is signed out, no account owns its pushes")
             return
@@ -7244,6 +7247,7 @@ class CanariFirebaseMessagingService : FirebaseMessagingService() {
         // The foreground engine drains the queue over its WebSocket; fetching here would only race it.
         if (MainActivity.isInForeground) {
             Log.d(TAG, "[PUSH_WAKE] app in foreground -> the WebSocket delivers queued=$queuedMessageId, nothing fetched")
+            countWake(silent, WakeReport.Event.FOREGROUND)
             // A wake names no conversation (its payload carries nothing); a silent one announces nothing.
             if (!silent) recordShowOutcome(PushShowOutcome.Outcome.SUPPRESSED_FOREGROUND_WAKE, null, null)
             return
@@ -7429,6 +7433,7 @@ class CanariFirebaseMessagingService : FirebaseMessagingService() {
                         silent -> "nothing drawn, the frame stays queued for the next open"
                         else -> "drawn as not loaded, the frame stays queued for the next open"
                     })
+                countWake(silent, if (outcome.held) WakeReport.Event.HELD else WakeReport.Event.FAILED)
                 if (!outcome.held) {
                     if (!silent) wakeLineShade(mentionsOnly, queuedMessageId).post()
                     return
@@ -7447,6 +7452,20 @@ class CanariFirebaseMessagingService : FirebaseMessagingService() {
     }
 
     /**
+     * Counts one event of a VISIBLE wake for the device's next report ([WakeReport]); a silent wake
+     * (a Welcome, a receipt) is not what G6 measures. Never fatal to the wake path.
+     */
+    private fun countWake(silent: Boolean, event: WakeReport.Event) {
+        if (silent) return
+        val kind = event.token
+        try {
+            WakeReportStore.bump(this, event)
+        } catch (e: Throwable) {
+            Log.e(TAG, "[PUSH_WAKE] the $kind count could not be kept: ${throwableSite(e)}")
+        }
+    }
+
+    /**
      * `GET /api/mls/push/wake` for one queued row, with the device's own ids and PushSecret - the
      * auth `fetch-proto` uses. The decision on what came back is [WakeAnswer.classify]'s.
      */
@@ -7459,6 +7478,12 @@ class CanariFirebaseMessagingService : FirebaseMessagingService() {
     ): WakeAnswer.Outcome {
         val ctx = MlsContextLoader.loadPushContext(this) ?: return WakeAnswer.fault("no-push-context")
         val secret = retrievePushSecret(this) ?: return WakeAnswer.fault("no-push-secret")
+        // THE DEVICE'S COUNTS ride on this request, and leave the store only once the server ANSWERED it.
+        val owedCounts = try { WakeReportStore.owed(this) } catch (e: Throwable) {
+            Log.e(TAG, "[PUSH_WAKE] the owed report could not be read: ${throwableSite(e)}")
+            emptyMap()
+        }
+        val owed = WakeReport.encode(owedCounts)
         val url = URL(
             "${ctx.baseUrl}/api/mls/push/wake" +
                 "?messageId=${java.net.URLEncoder.encode(queuedMessageId, "UTF-8")}" +
@@ -7473,6 +7498,7 @@ class CanariFirebaseMessagingService : FirebaseMessagingService() {
                 requestMethod  = "GET"
                 useCaches      = false
                 setRequestProperty("Authorization", "PushSecret $secret")
+                owed?.let { setRequestProperty(WakeReport.HEADER, it) }
             }.also { connection.set(it) }
         } catch (e: Exception) {
             if (replay) Log.d(TAG, "[PUSH_WAKE] cannot open the connection: ${e.javaClass.simpleName}")
@@ -7494,6 +7520,7 @@ class CanariFirebaseMessagingService : FirebaseMessagingService() {
                 return WakeAnswer.classify(null, null, null)
             }
             if (code != 200) return WakeAnswer.classify(code, null, null)
+            if (owed != null) WakeReportStore.settle(this, owedCounts)
             phase.set("reading-body")
             val json = try {
                 JSONObject(conn.inputStream.bufferedReader().use { it.readText() })
@@ -7873,6 +7900,7 @@ class CanariFirebaseMessagingService : FirebaseMessagingService() {
     ) {
         val queuedMessageId = held.frameKey
         try {
+            if (WakeReport.recovers(replay)) countWake(held.fields["silent"] == "true", WakeReport.Event.RECOVERED)
             val withdrawn = if (HeldFrames.keeps(replay)) false else synchronized(HeldStore.LOCK) {
                 wakeLineShade(mentionsOnly = true).withdrawIf(replay, { HeldFrameWorker.heldNow(this) }, held)
                     .also { HeldFrameWorker.settleWake(this, held) }

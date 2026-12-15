@@ -434,6 +434,35 @@ describe('PushController - the wake-up push', () => {
       expect(await counted()).toEqual(['wake_fetch:android/gone/message/silent=1']);
     });
 
+    it('counts what the device reported on this fetch under wake_device, by the registration platform', async () => {
+      registered('android');
+      queuedRepo.findOne.mockResolvedValue(null);
+      await controller.fetchWakeFrame(
+        Q,
+        'user-1',
+        'phone-1',
+        'false',
+        undefined,
+        'held=2,received=5,bogus=1'
+      );
+      const rows = await counted();
+      expect(rows).toEqual(
+        expect.arrayContaining([
+          'wake_device:android/held/message/visible=2',
+          'wake_device:android/received/message/visible=5',
+          'wake_fetch:android/gone/message/visible=1',
+        ])
+      );
+      expect(rows.some((r) => r.includes('bogus'))).toBe(false);
+    });
+
+    it('counts nothing for a fetch that carries no report', async () => {
+      registered('android');
+      queuedRepo.findOne.mockResolvedValue(null);
+      await controller.fetchWakeFrame(Q, 'user-1', 'phone-1', 'false');
+      expect((await counted()).some((r) => r.startsWith('wake_device:'))).toBe(false);
+    });
+
     it('counts a device with no registration any more as unknown, never drops it', async () => {
       pushTokenRepo.findOne.mockImplementation(async (opts: { select?: object }) =>
         opts?.select ? null : { pushSecret: 'x' }

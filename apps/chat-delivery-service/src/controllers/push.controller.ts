@@ -53,6 +53,7 @@ import { MLS_WAKE_VERSION, parseWakeVersion } from '../utils/push-mode';
 import { parseGroupCallVersion } from '../utils/group-calls-mode';
 import { serveEnvelope, sweepDeviceEnvelopes } from '../utils/push-envelope';
 import { cutDeviceId } from '../utils/log-repeat';
+import { parseWakeDeviceReport, WAKE_DEVICE_REPORT_HEADER } from '../utils/wake-device-report';
 import { REPORT_KINDS, releaseAccusation } from '../utils/report-accusations';
 import { coreUrl, mediaUrl, socialUrl } from '../internal/service-urls';
 import { RouteParams } from '../common/route-params';
@@ -316,6 +317,40 @@ export class PushController {
     const tally = new PushDeliveryTally('wake_fetch');
     tally.wakeFetched(platform ?? 'unknown', outcome, code);
     PUSH_DELIVERY_RECORDER.record(this.pushTokenRepo.manager, tally, 'wake');
+  }
+
+  /**
+   * Counts what the device reported about its visible wakes (header {@link WAKE_DEVICE_REPORT_HEADER},
+   * kind `wake_device`), so an unfetched wake reads as never delivered, received with the app in
+   * front, or received and lost in transit (G6). Counts only. Handed to the writer; never awaited,
+   * never in the way of the answer. A pair that is not a count is dropped and said once.
+   */
+  private countDeviceReport(raw: string | undefined, userId: string, deviceId: string): void {
+    if (raw === undefined) return;
+    const report = parseWakeDeviceReport(raw);
+    if (report.dropped > 0) {
+      this.logger.warn(
+        `[PUSH_WAKE] device=${cutDeviceId(deviceId)} sent a wake report with ${report.dropped} unreadable pair(s) - dropped`
+      );
+    }
+    if (report.counts.length === 0) return;
+    void this.registrationPlatform(userId, deviceId)
+      .then((platform) => {
+        const tally = new PushDeliveryTally('wake_device');
+        for (const { outcome, n } of report.counts) {
+          tally.deviceReported(platform ?? 'unknown', outcome, 'message/visible', n);
+        }
+        PUSH_DELIVERY_RECORDER.record(this.pushTokenRepo.manager, tally, 'wake');
+        this.logger.log(
+          `[PUSH_WAKE] device report device=${cutDeviceId(deviceId)} ` +
+            report.counts.map((c) => `${c.outcome}=${c.n}`).join(' ')
+        );
+      })
+      .catch((e: unknown) => {
+        this.logger.warn(
+          `[PUSH_WAKE] device report NOT counted device=${cutDeviceId(deviceId)}: ${e instanceof Error ? e.message : String(e)}`
+        );
+      });
   }
 
   /** The platform of this device's registration, `undefined` when it has none. */
@@ -742,12 +777,14 @@ export class PushController {
     @Query('userId') userIdRaw: string,
     @Query('deviceId') deviceIdRaw: string,
     @Query('silent') silentRaw?: string,
-    @Query('envelopeId') envelopeIdRaw?: string
+    @Query('envelopeId') envelopeIdRaw?: string,
+    @Headers(WAKE_DEVICE_REPORT_HEADER) deviceReportRaw?: string
   ): Promise<WakeAnswer> {
     const userId = sanitizeQueryValue(userIdRaw ?? '', 'userId');
     const deviceId = sanitizeQueryValue(deviceIdRaw ?? '', 'deviceId');
     // The PushSecret is proven by the guard: whatever this answers, the push reached the handler.
     this.stampFetched(userId, deviceId, 'wake');
+    this.countDeviceReport(deviceReportRaw, userId, deviceId);
     if (envelopeIdRaw !== undefined) {
       if (messageIdRaw !== undefined) {
         throw new BadRequestException('name messageId or envelopeId, not both');

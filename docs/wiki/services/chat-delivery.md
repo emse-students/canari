@@ -2244,9 +2244,11 @@ kept in the database (migration `054`, additive; `utils/push-delivery-records.ts
   request is not counted: a `400`, a PushSecret `403`, and a `429` from `PushSecretThrottlerGuard`
   (the device then draws "could not be loaded"; that wake lands in `unfetched`). **`served_again`
   exists for envelopes only** (their row keeps `servedCount`); an MLS frame keeps no serve count, so a
-  second fetch of one frame counts `served` twice. The Android handler sends one request per wake and
-  never retries, so that is only a wake the provider delivered twice - rare - and it reads
-  `unfetched` LOW by that much. So `woken` minus `wake_fetch` is, per day and
+  second fetch of one frame counts `served` twice. The Android handler's immediate fetch is one request;
+  one that got no answer is HELD and replayed once a network is back (since 2026-12-03,
+  [HeldFrameWorker](../frontend/mobile.md)), and a replay is a second fetch, so a wake whose first
+  attempt was lost and whose replay was served counts `served` ONCE, later; a repeat is otherwise a
+  wake the provider delivered twice - rare - and it reads `unfetched` LOW by that much. So `woken` minus `wake_fetch` is, per day and
   platform, the wakes no device acted on - [reading 4](../backlog.d/push-payloads-content-free-push.md#p1---push-payloads-carry-nothing-for-google-and-apple-owner-recorded-2026-11-01-decided-and-built-2026-11-02-switch-off-raised-from-p2-on-2026-11-10-by-principle-1-of-the-charter)
   of the production switch, which the `[PUSH_WAKE]` log lines could not answer across a deploy.
 - `push_token."lastPushSentAt"` - the last time a provider ACCEPTED a push for that registration.
@@ -2259,6 +2261,38 @@ kept in the database (migration `054`, additive; `utils/push-delivery-records.ts
 - Both dates live on the registration row, so every deletion of it takes them: a session end, a
   revocation, an invalid-token prune, the account's erasure. The registration's upsert names its
   columns, so a re-registration keeps them.
+
+**What the device reports, so `unfetched` has causes (2026-12-15, G6).** `woken` minus `wake_fetch`
+is the sum of three different things the server cannot tell apart, and the production week of
+2026-12-14 read 3.2 % against a 1 % threshold with no 403 and no 429 in the edge log (so no request
+that reached the server was refused). The Android handler therefore keeps COUNTS of the VISIBLE wakes
+it received and reports them in the header `X-Canari-Wake-Report` of its next `GET /mls/push/wake`
+(`received=3,held=1`; the contract is `libs/contracts/wake-device-report.json`, asserted by
+`wake-device-report.spec.ts` and `WakeReportTest`). The server adds them to `push_delivery_daily` under
+the kind `wake_device`, platform of the registration, code `message/visible`, outcome:
+
+| outcome | the device counted |
+| --- | --- |
+| `received` | a visible wake reached its handler (counted first, before any drop) |
+| `foreground` | the app was in front: nothing fetched on purpose, the WebSocket delivers |
+| `held` | the fetch got no answer (transport, 5xx/408/429, or the window closed): held for a replay |
+| `failed` | a failure a network cannot change (a fault, a 4xx, a body naming no frame): not held |
+| `recovered` | a held wake's replay was answered by the server and settled |
+
+No migration: `kind` and `outcome` are free varchar (11 and 9 characters). Counts only: no id, no
+conversation, no timestamp; the day is the day the report ARRIVES. The counts live on the device
+(`WakeReportStore`) until a fetch the server answered 200 took them; the request's own counts are
+subtracted, so a wake counted meanwhile stays. **A response lost after the server counted resends the
+same counts: a small over-count, accepted.** A silent wake (a Welcome, a receipt) is not reported.
+
+**How G6 reads the three causes**, over the same 7 days and platform `android`:
+
+1. `woken(message/visible) - received(wake_device)` = pushes the provider never delivered or the OS
+   never ran the handler for: causes 1 and 2. This is a lower bound while reports are in flight (a
+   device reports on its NEXT fetch) and counts only devices that fetched again.
+2. `foreground` = received on purpose and not fetched: NOT a defect, and to be subtracted from the
+   `unfetched` the 1 % is judged on (the handler never fetches a wake with the app in front).
+3. `held - recovered` = cause 3 still unresolved; `failed` = a defect, accused at ERROR on the device.
 
 **Where they are written, and what it costs a send.** Each send path fills a `PushDeliveryTally` in
 memory while it sends (`attempted` before the provider call, then `accepted` or `failed` /
