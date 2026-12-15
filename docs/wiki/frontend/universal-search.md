@@ -151,6 +151,8 @@ would offer a wrong hit for most short queries. Every typed word must be a subst
 
 ## Pacing, and which answer wins
 
+Since 2026-12-15 the pause and the ticket live in ONE helper, `lib/search/pacing.ts` (`createPacer`, `createLatest`, `SERVER_PACE_MS`), shared with the directory's name field and the conversation filter's member rows ([directory decision](../profiles-and-access.md)); the epochs below are the same idea per section.
+
 Device and list sections answer at every keystroke: there is no request to pace. **Server sections
 wait for a pause of 400 ms in typing** (`SERVER_PACE_MS`); that pause decides only WHEN a request
 leaves, never what is shown. What is shown is decided by an epoch per section: every query bumps it,
