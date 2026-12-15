@@ -67,7 +67,8 @@ describe("a held wake's replay", () => {
   });
 
   it('says each replay once, its fetch failure lines being debug in a replay (SHOULD 3)', () => {
-    const fetch = body(service, 'fetchWakeFrame');
+    // The request itself (the wrapper around it only claims and settles the device's report counts).
+    const fetch = body(service, 'fetchWakeFrameRequest');
     for (const line of ['no response (phase=', 'cannot open the connection', 'unreadable body']) {
       expect(fetch).toMatch(
         new RegExp(
