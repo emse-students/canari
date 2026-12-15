@@ -46,7 +46,13 @@ export type PushDeliveryKind =
    * day's wakes sent and wakes fetched are read side by side, across deploys - the measure the
    * production switch is judged on (docs/wiki/protocols/content-free-push.md, reading 4).
    */
-  | 'wake_fetch';
+  | 'wake_fetch'
+  /**
+   * NOT A SEND PATH EITHER: what an Android device REPORTED about the visible wakes it received
+   * ({@link WakeDeviceOutcome}), counted from the header of its next wake fetch. Beside `woken` and
+   * `wake_fetch` it separates the causes of an unfetched wake (G6).
+   */
+  | 'wake_device';
 
 /**
  * The kinds whose acceptance does NOT stamp `lastPushSentAt`. That column answers "when was this
@@ -72,7 +78,8 @@ export type PushDeliveryOutcome =
    * {@link WakeCode} - so `woken` against kind `wake_fetch` is the share of wakes a device acted on.
    */
   | 'woken'
-  | WakeFetchOutcome;
+  | WakeFetchOutcome
+  | WakeDeviceOutcome;
 
 /**
  * What `GET /mls/push/wake` answered (kind `wake_fetch` only): `served` the content, `served_again`
@@ -81,13 +88,23 @@ export type PushDeliveryOutcome =
  *
  * LIMITS, said rather than hidden: `served_again` exists for ENVELOPES only (their row keeps a
  * `servedCount`). An MLS frame keeps no serve count, so a second fetch of one frame counts `served`
- * twice - the Android handler sends ONE request per wake and never retries, so a repeat is only a
- * wake the provider delivered twice, rare, and it makes `unfetched` read LOW by that much. A request
+ * twice - the Android handler's immediate fetch is ONE request, and one that got no answer is held and
+ * replayed later (a recovered wake counts `served` once, when the replay is answered), so a repeat is
+ * only a wake the provider delivered twice, rare, and it makes `unfetched` read LOW by that much. A request
  * the route refuses before answering is not counted at all: a `400`, a PushSecret `403`, and a
  * `429` from `PushSecretThrottlerGuard` (the device then draws "could not be loaded", which the
  * week's `unfetched` includes).
  */
 export type WakeFetchOutcome = 'served' | 'served_again' | 'gone';
+
+/**
+ * What a device reports about its visible wakes (kind `wake_device`; `libs/contracts/wake-device-report.json`):
+ * `received` reached the handler; of those `foreground` (the app was in front, nothing fetched),
+ * `held` (the fetch got no answer, replayed once a network is back), `failed` (a failure a network
+ * cannot change); `recovered` a held one the server answered later. Counted on the day the report
+ * ARRIVES, so a day's rows are read over a week, as G6 does.
+ */
+export type WakeDeviceOutcome = 'received' | 'foreground' | 'held' | 'failed' | 'recovered';
 
 /**
  * The `code` of a `woken` send and of a `wake_fetch`: which wake it was. An MLS frame says whether
@@ -178,6 +195,15 @@ export class PushDeliveryTally {
     this.bump(platform, outcome, code);
   }
 
+  /**
+   * A device reported `n` wakes of one outcome (a `wake_device` tally). `platform` is its registration's,
+   * `unknown` when it has none any more. A count that is not a positive whole number is not counted.
+   */
+  deviceReported(platform: string, outcome: WakeDeviceOutcome, code: WakeCode, n: number): void {
+    if (!Number.isSafeInteger(n) || n < 1) return;
+    this.bump(platform, outcome, code, n);
+  }
+
   /** Adds every count and accepted device of `other` to this tally (the caller keeps one kind). */
   absorb(other: PushDeliveryTally): void {
     for (const row of other.counts.values()) {
@@ -216,11 +242,11 @@ export class PushDeliveryTally {
     return `${platform}\u0000${outcome}\u0000${code}`;
   }
 
-  private bump(platform: string, outcome: PushDeliveryOutcome, code: string): void {
+  private bump(platform: string, outcome: PushDeliveryOutcome, code: string, n = 1): void {
     const key = PushDeliveryTally.keyOf(platform, outcome, code);
     const row = this.counts.get(key);
-    if (row) row.count++;
-    else this.counts.set(key, { platform, outcome, code, count: 1 });
+    if (row) row.count += n;
+    else this.counts.set(key, { platform, outcome, code, count: n });
   }
 }
 
