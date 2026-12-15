@@ -65,13 +65,6 @@ export interface ChunkFailure {
 
 let current: ChunkFailure | null = null;
 
-/** Takes the record: the error page handles it exactly once. */
-export function takeChunkFailure(): ChunkFailure | null {
-  const taken = current;
-  current = null;
-  return taken;
-}
-
 /** The record, or `null` (tests and the error page's read). */
 export function peekChunkFailure(): ChunkFailure | null {
   return current;
