@@ -3,7 +3,7 @@ import { NginxAuthGuard } from '../common/guards/nginx-auth.guard';
 import { RouteParams } from '../common/route-params';
 import { CanaquizEnabledGuard } from './canaquiz-enabled.guard';
 import { CanaquizGameService } from './canaquiz-game.service';
-import { AnswerDto, CreateGameDto, JoinGameDto, NextDto } from './dto/game.dto';
+import { AnswerDto, CreateGameDto, JoinGameDto, NextDto, SetJoinsDto } from './dto/game.dto';
 
 /**
  * CanaQuiz live game (slice 2). Same lock as authoring: 404 for everyone while `CANAQUIZ_ENABLED` is
@@ -22,7 +22,10 @@ export class CanaquizGameController {
     @Param('id') quizId: string,
     @Body() dto: CreateGameDto
   ) {
-    return this.games.createGame(userId, quizId, dto.mode);
+    return this.games.createGame(userId, quizId, dto.mode, {
+      guestsAllowed: dto.guestsAllowed === true,
+      pseudonyms: dto.pseudonyms === true,
+    });
   }
 
   /** A member joins by the 6-digit code. */
@@ -48,6 +51,13 @@ export class CanaquizGameController {
   @HttpCode(200)
   next(@Headers('x-user-id') userId: string, @Param('id') id: string, @Body() dto: NextDto) {
     return this.games.next(id, userId, dto.from);
+  }
+
+  /** Host: closes or reopens the lobby to NEW players (a player who is in may always come back). */
+  @Post('games/:id/joins')
+  @HttpCode(200)
+  joins(@Headers('x-user-id') userId: string, @Param('id') id: string, @Body() dto: SetJoinsDto) {
+    return this.games.setJoinsOpen(id, userId, dto.open === true);
   }
 
   @Post('games/:id/end')

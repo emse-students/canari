@@ -1,7 +1,7 @@
-import { Injectable, Logger } from '@nestjs/common';
+import { Injectable } from '@nestjs/common';
 import type { RankedPlayer } from './canaquiz-ranking';
 
-/** What the game announces. Slice 3 publishes these through the Redis to gateway fan-out. */
+/** What the game announces. They reach the gateway as signal frames (`canaquiz-gateway-events.ts`). */
 export type CanaquizGameEvent =
   | { type: 'player.joined'; gameId: string; playerId: string; name: string }
   | {
@@ -24,16 +24,6 @@ export type CanaquizGameEvent =
 /** The seam a gateway plugs into: the service calls `publish` AFTER the transition committed. */
 export abstract class CanaquizEvents {
   abstract publish(event: CanaquizGameEvent): void;
-}
-
-/** Slice 2 has no fan-out yet: the events are only logged. */
-@Injectable()
-export class LoggingCanaquizEvents extends CanaquizEvents {
-  private readonly logger = new Logger(LoggingCanaquizEvents.name);
-
-  publish(event: CanaquizGameEvent): void {
-    this.logger.debug(`[CANAQUIZ] event ${event.type} game=${event.gameId.slice(0, 8)}`);
-  }
 }
 
 /** The time source of the game: injected so a spec drives it, and a phone's clock is never read. */

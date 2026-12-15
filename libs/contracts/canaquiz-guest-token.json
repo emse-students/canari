@@ -1,0 +1,11 @@
+{
+  "type": "quiz_guest",
+  "subjectPrefix": "qg:",
+  "keySalt": "canari-quiz-guest",
+  "keyInfo": "quiz-guest/v1",
+  "vector": {
+    "secret": "contract-test-secret",
+    "keyHex": "15c853f589207a570c3d7d6b6d1a6cf331304dac47d2db6d4a95003948bb72b0"
+  },
+  "note": "The guest game token: an HS256 JWT signed with a key DERIVED from JWT_SECRET (HKDF-SHA256, salt = keySalt, info = keyInfo, 32 bytes), never with JWT_SECRET itself, so it cannot verify as any account token and no account token verifies as it. Claim `type` = type, `sub` = subjectPrefix + the player id, `gid` = the game id. social-service mints and reads it; chat-gateway opens a receive-only socket for it. Both sides read this file in their specs, and the vector pins the derivation on both."
+}
