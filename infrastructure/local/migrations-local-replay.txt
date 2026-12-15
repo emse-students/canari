@@ -327,3 +327,4 @@ replay apps/social-service/src/migrations/212_webhook_deliveries_erased_at.sql S
 skip apps/social-service/src/migrations/213_drop_submissions_email.sql ALTER TABLE submissions is not schema-only
 replay apps/social-service/src/migrations/214_canaquiz_game_access.sql SET timeout, ADD COLUMN IF NOT EXISTS
 replay apps/social-service/src/migrations/215_canaquiz_player_removed_character.sql SET timeout, ADD COLUMN IF NOT EXISTS
+replay apps/social-service/src/migrations/216_minesweeper_achievements.sql SET timeout, CREATE TABLE, CREATE INDEX, ADD COLUMN IF NOT EXISTS

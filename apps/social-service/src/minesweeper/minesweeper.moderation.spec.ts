@@ -19,8 +19,10 @@ import { MinesweeperBan } from './entities/minesweeper-ban.entity';
 import type { MinesweeperChallenge } from './entities/minesweeper-challenge.entity';
 import type { MinesweeperReplay } from './entities/minesweeper-replay.entity';
 import type { MinesweeperScore } from './entities/minesweeper-score.entity';
+import { noAchievements } from './minesweeper.achievements.stub';
+import type { MinesweeperAchievementsService } from './minesweeper.achievements.service';
 
-function build() {
+function build(achievements: MinesweeperAchievementsService = noAchievements) {
   const banRows = new Map<string, MinesweeperBan>();
   const scoreRows = new Map<string, MinesweeperScore>();
   const queries: string[] = [];
@@ -76,7 +78,8 @@ function build() {
     challenges as unknown as Repository<MinesweeperChallenge>,
     scores as unknown as Repository<MinesweeperScore>,
     bans as unknown as Repository<MinesweeperBan>,
-    {} as unknown as Repository<MinesweeperReplay>
+    {} as unknown as Repository<MinesweeperReplay>,
+    achievements
   );
   return { service, banRows, scoreRows, queries, challenges, journaled };
 }
@@ -108,6 +111,21 @@ describe('MinesweeperService moderation', () => {
 
       expect(out).toEqual({ removed: true, userId: 'alice', durationMs: 40_000 });
       expect([...scoreRows.keys()]).toEqual(['s2']);
+    });
+
+    it('reconciles the achievements of the player INSIDE the removal transaction', async () => {
+      const calls: unknown[][] = [];
+      const reconcile = jest.fn(async (...args: unknown[]) => void calls.push(args));
+      const { service, scoreRows } = build({
+        reconcile,
+      } as unknown as MinesweeperAchievementsService);
+      scoreRows.set('s1', score('s1', 'alice', 40_000));
+      await service.removeScore('s1', 'admin');
+      expect(reconcile).toHaveBeenCalledTimes(1);
+      expect(calls[0][0]).toBe('alice');
+      // The second argument is the transaction manager, never the bare repository.
+      expect(calls[0][1]).toBeDefined();
+      expect([...scoreRows.keys()]).toEqual([]);
     });
 
     it('is a 404 for a score that is not there, so a stale list cannot claim a removal', async () => {

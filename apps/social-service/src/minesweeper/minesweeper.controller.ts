@@ -110,6 +110,18 @@ export class MinesweeperController {
     return this.minesweeperService.stats(userId);
   }
 
+  /** The caller's earned achievements and the COUNT of locked secrets (never their names). */
+  @Get('achievements')
+  ownAchievements(@Headers('x-user-id') userId: string) {
+    return this.minesweeperService.ownAchievements(userId);
+  }
+
+  /** A player's public achievements: earned only, nothing about losses. */
+  @Get('users/:userId/achievements')
+  userAchievements(@Headers('x-user-id') viewerId: string, @Param('userId') targetUserId: string) {
+    return this.minesweeperService.userAchievements(targetUserId, viewerId);
+  }
+
   /** Caller's personal best + rank, if any. */
   @Get('me')
   me(@Headers('x-user-id') userId: string) {

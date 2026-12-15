@@ -13,12 +13,15 @@ import { randomBytes } from 'crypto';
 import { Repository } from 'typeorm';
 import { clientVersionAtLeast, clientVersionCore } from '../common/client-version';
 import { isUniqueViolation } from '../common/pg-errors';
-import { inReviewCohortSql, isInReviewCohort, sameSideOfReviewCohort } from '../review-cohort';
+import { sameSideOfReviewCohort } from '../review-cohort';
+import { sameSideAsSql } from './minesweeper.cohort-sql';
 import { SubmitMinesweeperDto } from './dto/submit-minesweeper.dto';
 import { MinesweeperBan } from './entities/minesweeper-ban.entity';
 import { MinesweeperChallenge } from './entities/minesweeper-challenge.entity';
 import { MinesweeperReplay } from './entities/minesweeper-replay.entity';
 import { MinesweeperScore } from './entities/minesweeper-score.entity';
+import { MinesweeperAchievementsService } from './minesweeper.achievements.service';
+import { createAchievementTally, observeAchievementMove } from './minesweeper.achievements';
 import { packMoves, unpackMoves } from './movePacking';
 import {
   PROFILE_MIN_MOVES,
@@ -106,17 +109,6 @@ const SUBMITTABLE: ReadonlyArray<string> = ['open', 'played', 'expired'];
 
 /** Ranked Minesweeper: issue seeds, verify solves by replay, store best times. */
 /**
- * A SQL boolean on the player id `column`: the player stands on the same side of the review cohort's
- * boundary as `userId` (`review-cohort.ts`) - so a review account ranks among the cohort only, and a
- * member never sees a review account on the board. `true` with no cohort configured, or no user.
- */
-function sameSideAsSql(userId: string | undefined, column: string): string {
-  const inCohort = inReviewCohortSql(column);
-  if (inCohort === 'false' || userId === undefined) return 'true';
-  return isInReviewCohort(userId) ? inCohort : `NOT ${inCohort}`;
-}
-
-/**
  * The generator a new ranked challenge is issued with, or null when this client cannot be ranked.
  *
  * RANKED IS OPEN ONLY TO A CLIENT THAT CAN MAKE THE LATEST GENERATOR (owner, 2026-11-13). A time is
@@ -142,7 +134,8 @@ export class MinesweeperService {
     @InjectRepository(MinesweeperBan)
     private readonly bans: Repository<MinesweeperBan>,
     @InjectRepository(MinesweeperReplay)
-    private readonly replays: Repository<MinesweeperReplay>
+    private readonly replays: Repository<MinesweeperReplay>,
+    private readonly achievements: MinesweeperAchievementsService
   ) {}
 
   /** Whether a global admin has banned this user from the ranked game. */
@@ -445,6 +438,7 @@ export class MinesweeperService {
 
     const watch = createCheatWatch();
     const tally = createMoveTally();
+    const achievementTally = createAchievementTally();
     const result = verifySolve(
       challenge.seed,
       moves,
@@ -458,6 +452,7 @@ export class MinesweeperService {
       // opened cells included), and every move is tallied for what a hand does besides opening cells.
       (board, move) => {
         tallyMove(tally, board, move);
+        observeAchievementMove(achievementTally, board, move);
         if (move.type === 'reveal') watchReveal(watch, board, move.y * board.width + move.x);
       }
     );
@@ -523,6 +518,9 @@ export class MinesweeperService {
       flagTapShare: flagTapShare(tally),
       pointerType: dto.pointerType ?? null,
       deviceClass: dto.deviceClass ?? null,
+      guessCount: watch.guesses,
+      flagActions: achievementTally.flagActions,
+      wastedMoves: achievementTally.wastedMoves,
     });
     // ONE TRANSACTION: the status and the score land together or not at all, so a failed save leaves
     // the challenge submittable for the retry instead of `submitted` with no score.
@@ -541,6 +539,8 @@ export class MinesweeperService {
       throw err;
     }
     await this.keepReplay(score.id, dto.moves);
+    // Announced on the end-of-game screen only (owner, 2026-12-15); never fails the win.
+    const achievements = await this.achievements.judgeNewWin(userId, score.id);
     this.logger.log(
       `minesweeper score ok user=${userId} id=${challengeId} scored=${durationMs} server=${serverDurationMs} claimed=${dto.claimedDurationMs} gap=${gapMs}ms moves=${moves.length} witnessed=${witnessed} pointer=${dto.pointerType ?? 'none'} device=${dto.deviceClass ?? 'none'}`
     );
@@ -562,6 +562,7 @@ export class MinesweeperService {
       rank,
       previousRank,
       ranksGained,
+      achievements,
     };
   }
 
@@ -615,6 +616,8 @@ export class MinesweeperService {
       rank: await this.rankForDurationMs(best.durationMs),
       previousRank: null,
       ranksGained: 0,
+      // A retry whose answer was lost also heals an award the first call could not make.
+      achievements: await this.achievements.judgeNewWin(userId, score.id),
     };
   }
 
@@ -926,6 +929,16 @@ export class MinesweeperService {
     };
   }
 
+  /** The caller's own achievements: earned ones, and the count of locked secrets. */
+  ownAchievements(userId: string) {
+    return this.achievements.view(userId);
+  }
+
+  /** A player's achievements as a viewer sees them (hidden for a banned player or across the review cohort). */
+  userAchievements(userId: string, viewerId: string) {
+    return this.achievements.view(userId, viewerId);
+  }
+
   async me(userId: string) {
     const standing = await this.userStanding(userId);
     if (!standing) {
@@ -954,6 +967,8 @@ export class MinesweeperService {
         target: { kind: 'game_score', id: scoreId, playerId: score.userId },
       });
       await m.delete(MinesweeperScore, { id: scoreId });
+      // What only this win justified is revoked in the same transaction (the foreign key already took its rows).
+      await this.achievements.reconcile(score.userId, m);
     });
     this.logger.warn(
       `minesweeper score removed id=${scoreId} user=${score.userId} ms=${score.durationMs} by=${adminId}`

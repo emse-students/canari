@@ -21,6 +21,8 @@ import type { MinesweeperReplay } from './entities/minesweeper-replay.entity';
 import { MinesweeperScore } from './entities/minesweeper-score.entity';
 import { QueryFailedError } from 'typeorm';
 import { packMoves } from './movePacking';
+import { noAchievements } from './minesweeper.achievements.stub';
+import type { MinesweeperAchievementsService } from './minesweeper.achievements.service';
 
 const seed = '8601e326fcef5ef936a1c69d6ab6ac41';
 const [x, y] = [9, 16];
@@ -42,7 +44,7 @@ const challengeRow = (): MinesweeperChallenge =>
     generatorVersion: 2,
   }) as MinesweeperChallenge;
 
-function build() {
+function build(achievements: MinesweeperAchievementsService = noAchievements) {
   const savedChallenges: Array<Partial<MinesweeperChallenge>> = [];
   const savedReplays: Array<Partial<MinesweeperReplay>> = [];
   const storedScores = new Map<string, MinesweeperScore>();
@@ -132,7 +134,8 @@ function build() {
     challenges as unknown as Repository<MinesweeperChallenge>,
     scores as unknown as Repository<MinesweeperScore>,
     bans as unknown as Repository<MinesweeperBan>,
-    replays as unknown as Repository<MinesweeperReplay>
+    replays as unknown as Repository<MinesweeperReplay>,
+    achievements
   );
   return {
     service,
@@ -154,6 +157,42 @@ describe('submitting a timed log', () => {
     jest.spyOn(Logger.prototype, 'warn').mockImplementation(() => undefined);
     errorLog = jest.spyOn(Logger.prototype, 'error').mockImplementation(() => undefined);
   });
+
+  it('stores what the replay saw of the win and announces what the award unlocks', async () => {
+    const judgeNewWin = jest.fn(async () => [{ id: 'pacifist', tier: 0 }]);
+    const { service, challenges, storedScores } = build({
+      judgeNewWin,
+    } as unknown as MinesweeperAchievementsService);
+    challenges.findOne.mockResolvedValue(challengeRow());
+    const moves = winningLog();
+    const result = await service.submit('user-1', 'challenge-1', {
+      moves,
+      claimedDurationMs: moves[moves.length - 1].t,
+    });
+    // An honest log: no guess, no flag, no useless tap. The server wrote it, not the client.
+    expect(storedScores.get('score-1')).toMatchObject({
+      guessCount: 0,
+      flagActions: 0,
+      wastedMoves: 0,
+    });
+    expect(judgeNewWin).toHaveBeenCalledWith('user-1', 'score-1');
+    expect(result).toMatchObject({ achievements: [{ id: 'pacifist', tier: 0 }] });
+  }, 60_000);
+
+  it('a rejected log is judged for nothing', async () => {
+    const judgeNewWin = jest.fn(async () => []);
+    const { service, challenges } = build({
+      judgeNewWin,
+    } as unknown as MinesweeperAchievementsService);
+    challenges.findOne.mockResolvedValue(challengeRow());
+    await expect(
+      service.submit('user-1', 'challenge-1', {
+        moves: winningLog().slice(0, 3),
+        claimedDurationMs: 80,
+      })
+    ).rejects.toBeDefined();
+    expect(judgeNewWin).not.toHaveBeenCalled();
+  }, 60_000);
 
   it('stores the log WITH its timestamps next to the score', async () => {
     const { service, challenges, savedReplays } = build();

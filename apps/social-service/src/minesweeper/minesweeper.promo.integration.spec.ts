@@ -24,6 +24,7 @@ import { MinesweeperScore } from './entities/minesweeper-score.entity';
 import { MinesweeperService } from './minesweeper.service';
 import { takeLogged } from '../common/testing/integration-log-guard.it-fixture';
 import { createModerationJournal } from '../common/testing/moderation-journal.it-fixture';
+import { noAchievements } from './minesweeper.achievements.stub';
 
 const URL = process.env.SOCIAL_IT_DATABASE_URL;
 const maybe = URL ? describe : describe.skip;
@@ -116,7 +117,8 @@ maybe('minesweeper per-promo ranking against PostgreSQL', () => {
       ds.getRepository(MinesweeperChallenge),
       ds.getRepository(MinesweeperScore),
       ds.getRepository(MinesweeperBan),
-      ds.getRepository(MinesweeperReplay)
+      ds.getRepository(MinesweeperReplay),
+      noAchievements
     );
   });
 

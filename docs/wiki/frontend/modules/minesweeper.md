@@ -1223,3 +1223,42 @@ plain member a 404. The scrubber both ways and the refit on a stage change are `
 **A failed ranked start is told.** Any failure of the start other than a ban or an update-required sets `minesweeper_start_failed`; it is logged at debug when the transport failed (offline play is expected) and at WARN otherwise.
 
 **Tests.** Client: `pendingSubmits.test.ts`, `spareChallenge.test.ts` (offline start on the spare, one held, older generator dropped), `pendingResend.test.ts` (session, online, foreground), the modal's stats-settings test (a lost answer resent on the next mount, a terminal refusal dropped, the failed start told, a ranked start offline on the spare). Server: `minesweeper.replay.spec.ts` (a late, a superseded and a spare-long-held challenge accepted at the claimed time; an unverifiable one still refused and stored `rejected`; the minimum on the claim; the pace warning; the idempotent answer) and `minesweeper.timings.spec.ts`.
+
+## Achievements (owner, 2026-12-15)
+
+Decisions: [public and earned only](../../decisions/2026-12-15/minesweeper-achievements-are-public-and-earned-only.md), [verified by the server](../../decisions/2026-12-15/minesweeper-achievements-are-verified-by-the-server.md), [announced on the end screen only](../../decisions/2026-12-15/minesweeper-achievements-are-announced-on-the-end-screen-only.md), [secret ones](../../decisions/2026-12-15/minesweeper-achievements-secret-ones.md), [the first batch and its thresholds](../../decisions/2026-12-15/minesweeper-achievements-first-batch.md), [moderation](../../decisions/2026-12-15/minesweeper-achievements-moderation.md). Charter principle 3: nothing here brings a player back.
+
+**Where the judging lives.** `apps/social-service/src/minesweeper/minesweeper.achievements.ts` (pure: ids, thresholds, the
+per-move tally and `derivedAchievements`) and `minesweeper.achievements.service.ts` (storage, `reconcile`, the read).
+The replay of a ranked win already runs `verifySolve` with an `observe` hook on the board BEFORE each move; the
+achievement tally rides on it and the score row keeps three nullable counters (migration 216): `guessCount`,
+`flagActions`, `wastedMoves`. NULL (a score written before) never earns the achievement that reads it.
+
+**Idempotence comes from durable state.** The table `minesweeper_achievements` has the primary key (player,
+achievement, tier). Every achievement but "Premier de la promo" is a pure function of the player's SURVIVING wins, so
+`reconcile` inserts what is missing (`ON CONFLICT DO NOTHING`, the row count says what is NEW) and deletes what no
+surviving win justifies. It runs after a stored win (`judgeNewWin`, never throws: a failure is logged at error and
+heals on the next call, also a retried submit), and inside the transaction of a score removal. `promo_first` is an
+event of its moment (the standing at the win, strictly best of the promo, at least two ranked players) kept by the
+foreign key to its score (`ON DELETE CASCADE`).
+
+**Ids and tiers** (names are Paraglide strings of the client): `gamble` 1/2/3 at 1/10/50 guesses; `speed` 1/2/3 under
+10 min / 5 min / 3 min; `shadow` under 90 s (secret); `pacifist`; `centurion` at 100 wins; `flawless`; `insomniac`
+(secret, witnessed game, 03:00 to 05:00 Paris on the SERVER clock `verifiedAt`, DST included); `promo_first`.
+Reserved, not judged yet: `kamikaze` and `one_cell_left` (secret), `all_sizes`, `model_student`, `lamp_off`: they need
+the log of a lost or unranked game, which the server never receives ([the path](../../backlog.d/minesweeper-achievements-unranked-path.md)).
+The thresholds are judgement values chosen with no data access: re-read them against the stored scores.
+
+**API.** `GET minesweeper/achievements` (own) and `GET minesweeper/users/:userId/achievements` (public) return
+`{ earned: [{ id, tier, earnedAt, secret }], lockedSecrets }`: earned only, and for the secret ones not yet earned
+only their COUNT (4 in the catalogue, the reserved ones included) - never a name or a criterion. A banned player, or a
+player across the review cohort's boundary from the viewer, returns nothing earned (rows kept: an unban restores).
+The submit answer carries `achievements: [{ id, tier }]`, what THIS win unlocked, for the end-of-game banner.
+
+**Moderation and erasure.** A removed score revokes in its transaction; a ban hides; an account's erasure deletes the
+rows (`minesweeper_achievements.userId` in `account-erasure.ts`). Register of processing: C28.
+
+**Tests.** `minesweeper.achievements.spec.ts` (per-achievement judging, thresholds' edges, Paris hours, idempotence,
+revocation, secrets' count, ban), `minesweeper.replay.spec.ts` (counters stored, answer announces),
+`minesweeper.moderation.spec.ts` (reconcile in the removal transaction). The SQL needs a real PostgreSQL and is not
+covered by the suite.

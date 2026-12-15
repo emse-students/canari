@@ -10,6 +10,7 @@ import type { MinesweeperBan } from './entities/minesweeper-ban.entity';
 import type { MinesweeperChallenge } from './entities/minesweeper-challenge.entity';
 import type { MinesweeperReplay } from './entities/minesweeper-replay.entity';
 import type { MinesweeperScore } from './entities/minesweeper-score.entity';
+import { noAchievements } from './minesweeper.achievements.stub';
 
 function capture() {
   const calls: Array<{ sql: string; params?: unknown[] }> = [];
@@ -30,7 +31,8 @@ function capture() {
     { query: async () => [] } as unknown as Repository<MinesweeperChallenge>,
     scores as unknown as Repository<MinesweeperScore>,
     { count: async () => 0 } as unknown as Repository<MinesweeperBan>,
-    {} as unknown as Repository<MinesweeperReplay>
+    {} as unknown as Repository<MinesweeperReplay>,
+    noAchievements
   );
   return { service, calls };
 }

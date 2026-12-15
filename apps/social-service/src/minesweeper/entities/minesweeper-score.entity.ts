@@ -97,4 +97,16 @@ export class MinesweeperScore {
 
   @Column({ type: 'varchar', length: 16, nullable: true })
   deviceClass!: string | null;
+
+  /** Guesses the replay survived (`CheatWatch.guesses`, migration 216). NULL for a score written before. */
+  @Column({ type: 'int', nullable: true })
+  guessCount!: number | null;
+
+  /** Flags set or lifted, plus mines a chord flagged (migration 216). NULL for a score written before. */
+  @Column({ type: 'int', nullable: true })
+  flagActions!: number | null;
+
+  /** Moves that changed nothing useful (migration 216, `minesweeper.achievements.ts`). NULL before. */
+  @Column({ type: 'int', nullable: true })
+  wastedMoves!: number | null;
 }
