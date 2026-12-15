@@ -8570,7 +8570,7 @@
   "canaquiz_results_failed": "Impossible de charger les résultats.",
   "canaquiz_results_back": "Retour",
   "canaquiz_results_ranking": "Classement",
-  "canaquiz_results_also_played": "Ont aussi joué",
+  "canaquiz_results_others": "Autres participants : {count}",
   "canaquiz_results_hidden_players": "{count} joueur(s) masqué(s) non nommé(s).",
   "canaquiz_results_question": "Question {number}",
   "canaquiz_results_answered": "{count} réponse(s)",

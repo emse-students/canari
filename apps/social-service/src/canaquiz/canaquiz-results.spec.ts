@@ -56,14 +56,15 @@ describe('the results of a finished game', () => {
     ]);
   });
 
-  it('never lists the lowest-scoring group with a rank or points: they are "also played", by name', () => {
+  it('never lists the lowest-scoring group with a rank or points: they are only counted, never named', () => {
     expect(results.ranking.map((r) => r.points)).not.toContain(500);
-    expect(results.alsoPlayed).toEqual(['Bo', 'Cy']);
+    expect(results.othersCount).toBe(2);
+    expect(JSON.stringify(results)).not.toMatch(/"Bo"|"Cy"/);
   });
 
   it('lists everyone when the whole field is level', () => {
     const level = buildResults([], [], rankPlayers([p('p1', 'Ana', 100), p('p2', 'Bo', 100)]));
     expect(level.ranking).toHaveLength(2);
-    expect(level.alsoPlayed).toEqual([]);
+    expect(level.othersCount).toBe(0);
   });
 });

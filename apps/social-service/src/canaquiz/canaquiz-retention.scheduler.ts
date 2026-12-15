@@ -1,4 +1,4 @@
-import { Injectable, Logger, type OnApplicationBootstrap } from '@nestjs/common';
+import { Injectable, Logger } from '@nestjs/common';
 import { Cron } from '@nestjs/schedule';
 import { DataSource } from 'typeorm';
 
@@ -23,25 +23,15 @@ export const CANAQUIZ_GAME_RETENTION = '30 days';
  * DETERMINISTIC: the predicate is over durable columns (`finishedAt`, else `createdAt`) judged on the
  * DATABASE's clock, read once per run, so a run after a crash, a skipped day or a second replica
  * deletes exactly the rows past the window at that instant and a repeated run finds nothing.
- * Runs daily and once at boot (the sweep must not depend on the process staying up through 03:30),
- * whatever `CANAQUIZ_ENABLED` says: the retention is a promise to the people who played, independent
+ * Runs daily, whatever `CANAQUIZ_ENABLED` says: the retention is a promise to the people who played, independent
  * of the switch, and with the switch off the tables are empty and the run costs one query.
  */
 @Injectable()
-export class CanaquizRetentionScheduler implements OnApplicationBootstrap {
+export class CanaquizRetentionScheduler {
   private readonly logger = new Logger(CanaquizRetentionScheduler.name);
   private running = false;
 
   constructor(private readonly dataSource: DataSource) {}
-
-  /**
-   * Once at boot. Migrations run AFTER the containers start, so the tables may not exist yet: the
-   * failure is logged and the daily run (or the next boot) retries; it never takes the process down.
-   */
-  async onApplicationBootstrap(): Promise<void> {
-    this.logger.log(`${TAG} boot sweep`);
-    await this.purgeExpired();
-  }
 
   /** Daily at 03:30, off the minutes the other GC jobs use. */
   @Cron('30 3 * * *')

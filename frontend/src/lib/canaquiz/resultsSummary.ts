@@ -4,7 +4,8 @@ import type { GameResults } from './gameTypes';
 export interface SummaryLabels {
   title: string;
   ranking: string;
-  alsoPlayed: string;
+  /** "N other participants": the lowest group is only counted, never named. */
+  others: (count: number) => string;
   hiddenPlayers: (count: number) => string;
   question: (number: number) => string;
   answered: (count: number) => string;
@@ -53,9 +54,7 @@ export function summaryLines(results: GameResults, labels: SummaryLabels): Summa
   for (const p of results.ranking) {
     lines.push({ text: `${p.rank}. ${p.name || labels.hiddenName} - ${labels.points(p.points)}` });
   }
-  if (results.alsoPlayed.length) {
-    lines.push({ text: `${labels.alsoPlayed}: ${results.alsoPlayed.join(', ')}`, gap: true });
-  }
+  if (results.othersCount) lines.push({ text: labels.others(results.othersCount), gap: true });
   if (results.hiddenPlayers) lines.push({ text: labels.hiddenPlayers(results.hiddenPlayers) });
   return lines;
 }

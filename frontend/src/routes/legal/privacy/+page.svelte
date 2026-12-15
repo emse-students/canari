@@ -742,7 +742,8 @@
           personnage, vos réponses, vos points et vos temps de réponse, visibles de l'animateur de
           la partie (qui peut masquer un pseudonyme ou une réponse saisie, ou vous retirer de la
           partie). Un invité qui rejoint avec un code n'a pas de compte. Les données de la partie
-          sont supprimées 30 jours après sa fin.
+          sont supprimées 30 jours après sa fin, ou 30 jours après sa création si la partie n'a
+          jamais été terminée.
         </dd>
       </div>
       <div>
@@ -1078,7 +1079,10 @@
           </tr>
           <tr>
             <td>Parties CanaQuiz (pseudonyme, personnage, réponses, points)</td>
-            <td>30 jours après la fin de la partie, puis supprimées automatiquement</td>
+            <td
+              >30 jours après la fin de la partie (après sa création si elle n'a jamais été
+              terminée), puis supprimées automatiquement</td
+            >
           </tr>
           <tr>
             <td>Journal de diagnostic envoyé à l'équipe</td>

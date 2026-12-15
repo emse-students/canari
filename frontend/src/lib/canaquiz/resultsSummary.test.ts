@@ -5,7 +5,7 @@ import type { GameResults } from './gameTypes';
 const labels: SummaryLabels = {
   title: 'Results',
   ranking: 'Ranking',
-  alsoPlayed: 'Also played',
+  others: (count: number) => `${count} other participants`,
   hiddenPlayers: (n) => `${n} hidden`,
   question: (n) => `Q${n}`,
   answered: (n) => `${n} answered`,
@@ -37,7 +37,7 @@ const results = {
     { playerId: 'a', name: 'Ana', points: 900, rank: 1, streak: 0 },
     { playerId: 'b', name: '', points: 700, rank: 2, streak: 0 },
   ],
-  alsoPlayed: ['Bo', 'Cy'],
+  othersCount: 2,
   hiddenPlayers: 1,
   playerCount: 4,
 } as unknown as GameResults;
@@ -56,8 +56,8 @@ describe('summaryLines', () => {
     expect(text).toContain('2. Hidden name - 700 pts');
   });
 
-  it('lists the players left out of the ranking by name only, never with points', () => {
-    expect(text).toContain('Also played: Bo, Cy');
-    expect(text.join('\n')).not.toMatch(/Bo.*pts/);
+  it('counts the players left out of the ranking, never naming them', () => {
+    expect(text).toContain('2 other participants');
+    expect(text.join('\n')).not.toMatch(/Bo|Cy/);
   });
 });

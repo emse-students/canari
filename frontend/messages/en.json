@@ -8570,7 +8570,7 @@
   "canaquiz_results_failed": "The results could not be loaded.",
   "canaquiz_results_back": "Back",
   "canaquiz_results_ranking": "Ranking",
-  "canaquiz_results_also_played": "Also played",
+  "canaquiz_results_others": "Others who played: {count}",
   "canaquiz_results_hidden_players": "{count} hidden player(s) are not named.",
   "canaquiz_results_question": "Question {number}",
   "canaquiz_results_answered": "{count} answered",

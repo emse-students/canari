@@ -527,17 +527,33 @@ maybe('CanaQuiz live game against PostgreSQL (migration 211)', () => {
     await games.end(old.game.gameId, 'host');
     const fresh = await newGame();
     const abandoned = await newGame();
+    const justUnder = await newGame();
+    await games.end(justUnder.game.gameId, 'host');
+    // The FakeClock stamps rows in 2026-01-01, but the sweep judges on the DATABASE clock: every row
+    // the sweep must see is placed explicitly relative to the database's own NOW().
     await ds.query(
-      `UPDATE quiz_games SET "finishedAt" = NOW() - interval '31 days' WHERE id = $1`,
+      `UPDATE quiz_games SET "createdAt" = NOW() - interval '1 day', "finishedAt" = NOW() - interval '31 days' WHERE id = $1`,
       [old.game.gameId]
     );
-    await ds.query(`UPDATE quiz_games SET "createdAt" = NOW() - interval '31 days' WHERE id = $1`, [
-      abandoned.game.gameId,
-    ]);
+    await ds.query(
+      `UPDATE quiz_games SET "createdAt" = NOW() - interval '31 days', "finishedAt" = NULL WHERE id = $1`,
+      [abandoned.game.gameId]
+    );
+    await ds.query(
+      `UPDATE quiz_games SET "createdAt" = NOW() - interval '40 days', "finishedAt" = NOW() - interval '29 days' WHERE id = $1`,
+      [justUnder.game.gameId]
+    );
+    await ds.query(
+      `UPDATE quiz_games SET "createdAt" = NOW() - interval '1 day', "finishedAt" = NULL WHERE id = $1`,
+      [fresh.game.gameId]
+    );
     const sweep = new CanaquizRetentionScheduler(ds);
     expect(await sweep.purgeOnce()).toBe(2);
     const left = await ds.query('SELECT id FROM quiz_games');
-    expect(left.map((r: { id: string }) => r.id)).toEqual([fresh.game.gameId]);
+    // Kept: under 30 days (fresh, and one finished 29 days ago though created 40 days ago); swept: over.
+    expect(left.map((r: { id: string }) => r.id).sort()).toEqual(
+      [fresh.game.gameId, justUnder.game.gameId].sort()
+    );
     expect(
       await ds.query('SELECT 1 FROM quiz_players WHERE "gameId" = $1', [old.game.gameId])
     ).toHaveLength(0);

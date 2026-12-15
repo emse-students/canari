@@ -802,7 +802,7 @@ export class CanaquizGameService {
 
   /**
    * Host only: the results of a FINISHED game (per-question detail and the ranking), 404 for anyone
-   * else and 400 before the game is over. Built by {@link buildResults}, where hidden text is left out.
+   * else and 409 before the game is over. Built by {@link buildResults}, where hidden text is left out.
    */
   async resultsFor(gameId: string, userId: string): Promise<GameResults> {
     this.logger.debug(

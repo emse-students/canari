@@ -1,8 +1,8 @@
 <script lang="ts">
   import { onMount } from 'svelte';
   import { page } from '$app/state';
-  import { goto } from '$app/navigation';
-  import { resolve } from '$app/paths';
+  import PageContainer from '$lib/components/layout/PageContainer.svelte';
+  import PageHeader from '$lib/components/layout/PageHeader.svelte';
   import Button from '$lib/components/ui/Button.svelte';
   import { getGameResults } from '$lib/canaquiz/gameApi';
   import type { GameResults } from '$lib/canaquiz/gameTypes';
@@ -15,10 +15,11 @@
   let failed = $state(false);
   let pdfFailed = $state(false);
 
-  const labels: SummaryLabels = {
+  // Derived so a language change re-renders the lines (the m.* calls read the locale).
+  const labels: SummaryLabels = $derived({
     title: m.canaquiz_results_title(),
     ranking: m.canaquiz_results_ranking(),
-    alsoPlayed: m.canaquiz_results_also_played(),
+    others: (count) => m.canaquiz_results_others({ count }),
     hiddenPlayers: (count) => m.canaquiz_results_hidden_players({ count }),
     question: (number) => m.canaquiz_results_question({ number }),
     answered: (count) => m.canaquiz_results_answered({ count }),
@@ -26,7 +27,7 @@
     typedHidden: (count) => m.canaquiz_results_typed_hidden({ count }),
     points: (points) => m.canaquiz_results_points({ points }),
     hiddenName: m.canaquiz_game_name_hidden(),
-  };
+  });
 
   onMount(async () => {
     Log.d('CANAQUIZ', 'results screen opened');
@@ -51,48 +52,32 @@
   }
 </script>
 
-<div class="results">
-  <h1>{m.canaquiz_results_title()}</h1>
-  {#if results}
-    {#each summaryLines(results, labels).slice(1) as line, i (i)}
-      <p class:heading={line.heading} class:gap={line.gap}>{line.text}</p>
-    {/each}
-    <div class="bar">
-      <Button onclick={downloadPdf}>{m.canaquiz_results_pdf()}</Button>
-      <Button variant="secondary" onclick={() => goto(resolve('/canaquiz'))}
-        >{m.canaquiz_results_back()}</Button
-      >
-    </div>
-    {#if pdfFailed}<p role="alert">{m.canaquiz_results_pdf_failed()}</p>{/if}
-  {:else if failed}
-    <p role="alert">{m.canaquiz_results_failed()}</p>
-    <Button variant="secondary" onclick={() => goto(resolve('/canaquiz'))}
-      >{m.canaquiz_results_back()}</Button
-    >
-  {:else}
-    <p>{m.canaquiz_results_loading()}</p>
-  {/if}
-</div>
+<PageContainer>
+  <PageHeader
+    title={m.canaquiz_results_title()}
+    backHref="/canaquiz"
+    backLabel={m.canaquiz_results_back()}
+  />
+  <div class="flex flex-col gap-1">
+    {#if results}
+      {#each summaryLines(results, labels).slice(1) as line, i (i)}
+        <p class:heading={line.heading} class:mt-3={line.gap}>{line.text}</p>
+      {/each}
+      <div class="mt-4 flex gap-2">
+        <Button onclick={downloadPdf}>{m.canaquiz_results_pdf()}</Button>
+      </div>
+      {#if pdfFailed}<p role="alert">{m.canaquiz_results_pdf_failed()}</p>{/if}
+    {:else if failed}
+      <p role="alert">{m.canaquiz_results_failed()}</p>
+    {:else}
+      <p>{m.canaquiz_results_loading()}</p>
+    {/if}
+  </div>
+</PageContainer>
 
 <style>
-  .results {
-    max-width: 40rem;
-    margin: 0 auto;
-    padding: 1.2rem;
-    display: flex;
-    flex-direction: column;
-    gap: 0.3rem;
-  }
   .heading {
     font-family: var(--font-display);
     font-weight: 700;
-  }
-  .gap {
-    margin-top: 0.8rem;
-  }
-  .bar {
-    display: flex;
-    gap: 0.6rem;
-    margin-top: 1rem;
   }
 </style>

@@ -75,14 +75,4 @@ describe('CanaquizRetentionScheduler', () => {
     release();
     await first;
   });
-
-  it('runs once at boot and never takes the process down when the tables are not there yet', async () => {
-    const { ds, raw } = fakeSource([2]);
-    const sweep = new CanaquizRetentionScheduler(ds);
-    await sweep.onApplicationBootstrap();
-    expect(raw.query).toHaveBeenCalledTimes(2);
-    raw.query.mockRejectedValue(new Error('no such table'));
-    jest.spyOn(sweep['logger'], 'error').mockImplementation();
-    await expect(sweep.onApplicationBootstrap()).resolves.toBeUndefined();
-  });
 });

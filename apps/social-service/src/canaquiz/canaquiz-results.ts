@@ -24,8 +24,11 @@ export interface GameResults {
    * rank or points ("nobody is shown last", the charter), unless the whole field is level.
    */
   ranking: RankedPlayer[];
-  /** Pseudonyms of the players the ranking leaves out, alphabetical, with no rank and no points. */
-  alsoPlayed: string[];
+  /**
+   * How many players the ranking leaves out (the lowest group): a COUNT, never names, because a
+   * single name there would designate that person as last.
+   */
+  othersCount: number;
   /** How many players the host hid: counted, never named. */
   hiddenPlayers: number;
   playerCount: number;
@@ -47,7 +50,7 @@ export function buildResults(
 ): GameResults {
   const ranking = topOf(ranked, ranked.length);
   const listed = new Set(ranking.map((p) => p.playerId));
-  const rest = ranked.filter((p) => !listed.has(p.playerId));
+  const othersCount = ranked.filter((p) => !listed.has(p.playerId)).length;
   return {
     questions: questions.map((q, index) => ({
       index,
@@ -55,10 +58,7 @@ export function buildResults(
       reveal: buildReveal(index, q, [...(answersByQuestion[index] ?? [])], true),
     })),
     ranking,
-    alsoPlayed: rest
-      .filter((p) => !p.nameHidden)
-      .map((p) => p.name)
-      .sort((a, b) => a.localeCompare(b)),
+    othersCount,
     hiddenPlayers: ranked.filter((p) => p.nameHidden).length,
     playerCount: ranked.length,
   };
