@@ -1,6 +1,6 @@
 ## P2 - Slow and weak links: local-first, uploads, captive portals and streaming
 
-target: 1.10.3
+target: 1.11.0
 
 _Consolidated by chantier (owner decision, 14 December 2026): each section below is a former entry of this area, its substance unchanged. Readings that carry the `Reading owed - ` title stay separate entries._
 
