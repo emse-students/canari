@@ -27,7 +27,12 @@ interface Tag {
 
 /** The opening/closing tags of a template in order, `script` and `style` bodies removed, with each tag's parent. */
 function tagsOf(source: string): Tag[] {
-  const body = source.replace(/<(script|style)\b[\s\S]*?<\/\1>/g, '');
+  // Stripped until stable: one pass can leave a block that a removal itself stitched together.
+  let body = source;
+  for (let previous = ''; previous !== body;) {
+    previous = body;
+    body = body.replace(/<(script|style)\b[\s\S]*?<\/\1\s*>/gi, '');
+  }
   const tags: Tag[] = [];
   const stack: number[] = [];
   let i = 0;
