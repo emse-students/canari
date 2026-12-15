@@ -14,6 +14,7 @@ const COMMANDS: &[&str] = &[
     "publish_share_targets",
     "clear_share_targets",
     "clear_conversation_shortcuts",
+    "publish_group_pictures",
 ];
 
 fn main() {

@@ -64,35 +64,6 @@ internal object ShareTargets {
 
     private val record = ShortcutRecord("canari_share_targets", TAG)
 
-    /**
-     * WHICH PICTURE EACH PUBLISHED GROUP HAS, remembered for the notification path: the page states a
-     * group's image (a public media id) here and nowhere else the native side can read, and a push
-     * posted with the app closed needs it to draw the conversation's header circle with the GROUP's
-     * picture and not the sender's. Conversation id -> media id, replaced at every publish and erased
-     * at sign-out ([clear]) - an id of media only, never a location.
-     */
-    private const val AVATARS_PREFS = "canari_share_target_avatars"
-
-    private fun writeGroupAvatars(context: Context, targets: List<Target>) {
-        val json = org.json.JSONObject()
-        for (t in targets) {
-            val a = t.avatar ?: continue
-            if (a.kind == ShortcutIcons.AVATAR_MEDIA) json.put(t.id.removePrefix(ID_PREFIX), a.id)
-        }
-        val ok = context.getSharedPreferences(AVATARS_PREFS, Context.MODE_PRIVATE).edit().putString("map", json.toString()).commit()
-        if (!ok) Log.e(TAG, "publish: the group pictures (${json.length()}) were not recorded")
-    }
-
-    /** The media picture the page stated for [conversationId], or null (none stated, or unreadable: said). */
-    fun groupAvatar(context: Context, conversationId: String): ShortcutIcons.Avatar? = try {
-        val raw = context.getSharedPreferences(AVATARS_PREFS, Context.MODE_PRIVATE).getString("map", null)
-        val id = raw?.let { org.json.JSONObject(it).optString(conversationId, "") }.orEmpty()
-        if (id.isEmpty()) null else ShortcutIcons.Avatar(ShortcutIcons.AVATAR_MEDIA, id)
-    } catch (e: Exception) {
-        Log.e(TAG, "groupAvatar: the record is unreadable: ${e.javaClass.simpleName}")
-        null
-    }
-
     /** Longest avatar id accepted: a user id or a media id, far below this. */
     private const val MAX_AVATAR_ID_LENGTH = 100
 
@@ -132,7 +103,6 @@ internal object ShareTargets {
             Log.w(TAG, "publish: capped at the platform maximum of $max")
         }
         val keptIds = kept.map { it.id }
-        writeGroupAvatars(context, kept)
         val previous = record.read(context)
         val stale = previous - keptIds.toSet()
         // RECORDED FIRST: a process that dies below must still be able to name what it published.
@@ -182,7 +152,6 @@ internal object ShareTargets {
     fun clear(context: Context): Int {
         // A picture still being fetched for a target of THIS set must not push it back afterwards.
         generations.invalidate()
-        context.getSharedPreferences(AVATARS_PREFS, Context.MODE_PRIVATE).edit().clear().commit()
         val ids = record.read(context)
         if (ids.isEmpty()) {
             Log.d(TAG, "clear: nothing published")

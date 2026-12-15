@@ -202,6 +202,20 @@ class GalleryPlugin: Plugin {
     }
   }
 
+  class PublishGroupPicturesArgs: Decodable {
+    let pictures: [String: String]
+  }
+
+  /// Android keeps each group's picture id for its notification header circle; iOS draws no group
+  /// image there (the extension's intent carries the sender's face and a nil group image), so the
+  /// statement is answered with its count and kept nowhere.
+  @objc public func publishGroupPictures(_ invoke: Invoke) throws {
+    let args = try invoke.parseArgs(PublishGroupPicturesArgs.self)
+    let held = args.pictures.count
+    GalleryLog.log.notice("[GalleryPlugin] publishGroupPictures: \(held) (not kept on iOS)")
+    invoke.resolve(["held": held])
+  }
+
   /// This app's page in Settings, where a refused camera, microphone or photo access is given back.
   @objc public func openAppSettings(_ invoke: Invoke) {
     GalleryLog.log.notice("[GalleryPlugin] openAppSettings")

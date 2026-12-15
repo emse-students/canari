@@ -945,19 +945,16 @@ class CanariFirebaseMessagingService : FirebaseMessagingService() {
          * file cache the share sheet fills. A miss is answered by the placeholder now; the next
          * publish of the share targets fetches it and the next post finds it.
          */
-        private fun Context.groupPictureFromCache(groupId: String): Bitmap? {
-            val avatar = ConversationShortcuts.groupAvatar(this, groupId)
-            if (avatar == null) {
-                Log.d(TAG, "groupPictureFromCache: no picture stated for this group (groupId=${ConversationRef.of(groupId)})")
-                return null
-            }
-            return try {
-                (shortcutIconSource.cached(this, avatar) as? ShortcutIcons.Cached.Hit)?.picture
-            } catch (e: Exception) {
-                Log.w(TAG, "groupPictureFromCache: the cache could not be read: ${e.javaClass.simpleName}")
-                null
-            }
-        }
+        private fun Context.groupPictureFromCache(groupId: String): Bitmap? =
+            ConversationShortcutIcon.groupPicture(
+                statedMediaId = { ConversationShortcuts.groupMediaId(this, groupId) },
+                cached = { mediaId ->
+                    (shortcutIconSource.cached(this, ShortcutIcons.Avatar(ShortcutIcons.AVATAR_MEDIA, mediaId)) as? ShortcutIcons.Cached.Hit)?.picture
+                },
+                onUnreadable = { e ->
+                    Log.w(TAG, "groupPictureFromCache: the stated picture could not be read: ${e.javaClass.simpleName} (groupId=${ConversationRef.of(groupId)})")
+                },
+            )
 
         /**
          * Publishes the long-lived sharing shortcut that makes a message notification a
@@ -4981,18 +4978,18 @@ class CanariFirebaseMessagingService : FirebaseMessagingService() {
                 // share sheet offers conversations, not salons (`sharing.md`). A salon keeps its large
                 // icon instead - the speaker's face or initials.
                 val conversationShortcutId = if (!isReactionNotif && !groupId.startsWith("channel_") && (isGroup || namesEachSender)) {
-                    val shortcutIcon = ConversationShortcutIcon.choose(
+                    val plan = ConversationShortcutIcon.plan(
                         isGroup = isGroup,
                         sender = largeIcon,
-                        groupPicture = if (isGroup) groupPictureFromCache(groupId) else null,
+                        senderPerson = senderPerson,
+                        groupPicture = { groupPictureFromCache(groupId) },
                         groupPlaceholder = {
                             Log.d(TAG, "showMessageNotification: no group picture cached -> initials of the title (groupId=${ConversationRef.of(groupId)})")
                             generateInitialsBitmap(groupTitle, notificationIconSizePx())
                         },
                     )
                     publishConversationShortcut(
-                        this, groupId, if (isGroup) groupTitle else senderName, shortcutIcon,
-                        if (isGroup) null else senderPerson, tapIntent
+                        this, groupId, if (isGroup) groupTitle else senderName, plan.icon, plan.person, tapIntent
                     )
                 } else null
 

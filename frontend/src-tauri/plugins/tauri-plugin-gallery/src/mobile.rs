@@ -66,6 +66,18 @@ struct PublishShareTargetsPayload {
     targets: Vec<ShareTarget>,
 }
 
+#[derive(Serialize)]
+#[serde(rename_all = "camelCase")]
+struct PublishGroupPicturesPayload {
+    pictures: std::collections::HashMap<String, String>,
+}
+
+/// How many group pictures the platform holds after a statement (`publish_group_pictures`).
+#[derive(Serialize, Deserialize)]
+pub struct GroupPicturesHeld {
+    pub held: u32,
+}
+
 /// The OS's answer for the camera permission (`camera_permission`): `granted`, `denied`, `prompt`
 /// or `unknown` (the plugin could not say).
 #[derive(Serialize, Deserialize)]
@@ -150,6 +162,18 @@ impl<R: Runtime> Gallery<R> {
     pub fn clear_conversation_shortcuts(&self) -> crate::Result<ClearOutcome> {
         self.0
             .run_mobile_plugin("clearConversationShortcuts", ())
+            .map_err(Into::into)
+    }
+
+    pub fn publish_group_pictures(
+        &self,
+        pictures: std::collections::HashMap<String, String>,
+    ) -> crate::Result<GroupPicturesHeld> {
+        self.0
+            .run_mobile_plugin(
+                "publishGroupPictures",
+                PublishGroupPicturesPayload { pictures },
+            )
             .map_err(Into::into)
     }
 

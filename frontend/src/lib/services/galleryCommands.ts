@@ -26,6 +26,7 @@ export const GALLERY_COMMAND_NAMES = {
   publishShareTargets: 'publish_share_targets',
   clearShareTargets: 'clear_share_targets',
   clearConversationShortcuts: 'clear_conversation_shortcuts',
+  publishGroupPictures: 'publish_group_pictures',
 } as const;
 
 /** Fully-qualified `invoke()` identifier for a gallery command. */

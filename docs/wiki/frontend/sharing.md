@@ -212,15 +212,21 @@ preselection, never a destination by itself.
 - **A group's shortcut carries the GROUP's picture, never the sender's (2026-12-15).** On API 30+ the
   `chat_<group>` shortcut's icon is the notification's header circle. It was published with the
   sender's face on every post (the last speaker won) and with that sender as its Person. Now
-  `ConversationShortcutIcon.choose` (pure, JVM-tested) gives a DM the peer's face and a group its own
-  picture, else the initials of its title; a group's shortcut has no Person. The group's picture is
-  known natively because the page's share-target statement (`avatar` kind `media`) is also recorded,
-  conversation id to media id (`ShareTargets`, prefs `canari_share_target_avatars`, replaced at every
-  publish, erased in `clear`), and read through `ConversationShortcuts.groupAvatar`; the push reads the
-  file cache only (no network on the post path). A miss draws the placeholder now and the next
-  share-target publish fetches the picture for the next post. The message line keeps the sender's face
-  (the MessagingStyle Person). iOS is not affected the same way: the NSE intent sets no group image,
-  and the sender's `INPerson` image is Apple's own banner avatar for a message.
+  `ConversationShortcutIcon.plan` (pure, JVM-tested; the FCM service hands the shortcut nothing but
+  its output) gives a DM the peer's face and Person, and a group its own picture, else the initials
+  of its title, and NO Person. The group's picture is known natively through its own statement,
+  `publish_group_pictures` (`groupPicturesNative.ts`, `GroupPictures.kt`, prefs `canari_group_pictures`):
+  group id to public media id for EVERY group row the page holds, the whole set restated on change,
+  with the lifetime of the sealed group names (`groupNameMirror.ts`) and erased at sign-out by
+  `clear_conversation_shortcuts` (`ConversationShortcuts.clear`). It is NOT part of the share
+  suggestions, so it does not depend on the five most recent conversations nor on the member leaving
+  suggestions on. The push reads the file cache only (`ConversationShortcutIcon.groupPicture`; an
+  unreadable store or cache is logged and draws the placeholder): no network on the post path. The
+  statement also fetches, off its own answer (`GroupPictures.prefetch`, one thread), every stated
+  picture the cache lacks, so the NEXT push finds it; a miss draws the placeholder now. The message line
+  keeps the sender's face (the MessagingStyle Person). iOS is not affected the same way: the NSE
+  intent sets no group image, the sender's `INPerson` image is Apple's own banner avatar for a
+  message, and `publishGroupPictures` is answered there and kept nowhere.
 - **A salon never publishes a conversation shortcut** (2026-11-01), though its notification takes
   the group shape since then: the cap above is shared, a busy salon posting one per message would
   evict the DMs' shortcuts and these suggestions, and the sheet offers conversations, not salons.
