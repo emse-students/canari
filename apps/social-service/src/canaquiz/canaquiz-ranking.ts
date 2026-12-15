@@ -66,10 +66,13 @@ export function rankPlayers(players: readonly RankablePlayer[]): RankedPlayer[] 
 /**
  * The head of the ranking, for the screen: at most `size` entries (default the top 5), and when the
  * game has `size` players or fewer, one entry fewer than the players, so the LAST player is never
- * listed (charter: nobody is shown last). With 2 players only the leader shows.
+ * listed (charter: nobody is shown last). With 2 players only the leader shows. The exception is a
+ * field with nobody behind the leader (alone, or all level): there is no "last" to hide, and hiding
+ * the only player left the host with an empty ranking and an empty podium.
  */
 export function topOf(ranked: readonly RankedPlayer[], size = CANAQUIZ_TOP_SIZE): RankedPlayer[] {
-  const shown = ranked.length <= size ? Math.max(ranked.length - 1, 0) : size;
+  const level = ranked.length > 0 && ranked.every((p) => p.points === ranked[0].points);
+  const shown = ranked.length <= size && !level ? Math.max(ranked.length - 1, 0) : size;
   return ranked.slice(0, shown);
 }
 

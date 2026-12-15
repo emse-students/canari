@@ -1,4 +1,4 @@
-import { describe, expect, it, vi } from 'vitest';
+import { afterEach, describe, expect, it, vi } from 'vitest';
 
 vi.mock('$lib/utils/Log', () => ({ Log: { d: vi.fn(), i: vi.fn(), w: vi.fn() } }));
 vi.mock('$lib/paraglide/messages', () => ({
@@ -21,6 +21,7 @@ import {
   countSecondsLeft,
   hostNext,
   isHurry,
+  joinTarget,
   modeLayout,
   phoneView,
   podiumColumns,
@@ -236,5 +237,32 @@ describe('seeded randomness', () => {
     const b = confettiPieces(10, seededRng(seedFrom('game-1')));
     expect(a).toEqual(b);
     expect(confettiPieces(10, seededRng(seedFrom('game-2')))).not.toEqual(a);
+  });
+});
+
+describe('joinTarget: the join address is the public web origin, never the page origin', () => {
+  afterEach(() => {
+    vi.unstubAllEnvs();
+    vi.unstubAllGlobals();
+  });
+
+  it('inside the native app (tauri.localhost) the host and the QR url still name the public origin', () => {
+    vi.stubEnv('VITE_FRONTEND_URL', 'https://dev.canari-emse.fr');
+    vi.stubGlobal('window', {
+      location: { origin: 'http://tauri.localhost', host: 'tauri.localhost' },
+    });
+    vi.stubGlobal('location', { origin: 'http://tauri.localhost', host: 'tauri.localhost' });
+    expect(joinTarget('123 456')).toEqual({
+      host: 'dev.canari-emse.fr',
+      url: 'https://dev.canari-emse.fr/q?code=123%20456',
+    });
+  });
+
+  it('with no baked origin the native app falls back to the canonical name, not tauri.localhost', () => {
+    vi.stubEnv('VITE_FRONTEND_URL', '');
+    vi.stubGlobal('window', {
+      location: { origin: 'http://tauri.localhost', host: 'tauri.localhost' },
+    });
+    expect(joinTarget('123456').host).not.toContain('tauri');
   });
 });

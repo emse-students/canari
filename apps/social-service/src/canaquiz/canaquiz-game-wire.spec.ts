@@ -57,6 +57,8 @@ interface Scene {
   guestsAllowed?: boolean;
   /** Alice scored and Bob did not: the ranking has someone to show and someone not to show. */
   played?: boolean;
+  /** Only Alice is in the game (a lone guest the host watches): she is the leader, nobody is last. */
+  solo?: boolean;
 }
 
 function build(scene: Scene = {}) {
@@ -96,7 +98,7 @@ function build(scene: Scene = {}) {
     removedAt: null,
   };
   const bob = { ...alice, id: BOB_ID, userId: 'bob', pseudonym: 'Bob', points: 0, streak: 0 };
-  const players = scene.played ? [alice, bob] : [alice];
+  const players = scene.played && !scene.solo ? [alice, bob] : [alice];
   const answers = scene.played
     ? [
         {
@@ -218,12 +220,25 @@ describe('CanaQuiz live-game wire shapes (libs/contracts/canaquiz-game-wire.json
     expect(shapeOf(body)).toEqual(shapeOf(WIRE.answered));
   });
 
+  it.each(['ranking', 'finished'])(
+    'the host sees the lone guest in the %s state (regression: the list was empty)',
+    async (status) => {
+      const { service } = build({ status, currentIndex: 0, played: true, solo: true });
+      const body = overTheWire(await service.stateFor(GAME_ID, 'host')) as {
+        ranking: { top: { name: string; points: number }[] };
+      };
+      expect(body.ranking.top.map((r) => [r.name, r.points])).toEqual([['Alice', 900]]);
+    }
+  );
+
   it.each([
     ['stateHostLobby', {}, 'host'],
     ['statePlayerLobby', {}, 'alice'],
     ['stateHostQuestion', { status: 'question', currentIndex: 0, played: true }, 'host'],
     ['statePlayerReveal', { status: 'reveal', currentIndex: 0, played: true }, 'alice'],
     ['statePlayerRanking', { status: 'ranking', currentIndex: 0, played: true }, 'alice'],
+    ['stateHostRanking', { status: 'ranking', currentIndex: 0, played: true, solo: true }, 'host'],
+    ['stateHostPodium', { status: 'finished', currentIndex: 2, played: true, solo: true }, 'host'],
   ] as [string, Scene, string][])(
     '%s is what the real service answers',
     async (name, scene, who) => {

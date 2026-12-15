@@ -89,7 +89,7 @@ describe('standingOf: the gap is always toward the player ahead', () => {
   });
 });
 
-describe('topOf never lists the last player', () => {
+describe('topOf never lists the last player (but a lone or level field has none)', () => {
   const players = (n: number) =>
     rankPlayers(
       Array.from({ length: n }, (_, i) => ({
@@ -102,7 +102,7 @@ describe('topOf never lists the last player', () => {
     );
 
   it.each([
-    [1, 0],
+    [1, 1],
     [2, 1],
     [3, 2],
     [5, 4],
@@ -110,6 +110,22 @@ describe('topOf never lists the last player', () => {
     [40, 5],
   ])('with %i players the screen lists %i', (count, listed) => {
     expect(topOf(players(count))).toHaveLength(listed);
+  });
+
+  it('lists a lone player and a fully level field: nobody is behind the leader', () => {
+    const level = (n: number) =>
+      rankPlayers(
+        Array.from({ length: n }, (_, i) => ({
+          id: `p${i}`,
+          name: `P${i}`,
+          points: 0,
+          streak: 0,
+          joinedAt: new Date(i),
+        }))
+      );
+    expect(topOf(level(1), 3)).toHaveLength(1);
+    expect(topOf(level(3))).toHaveLength(3);
+    expect(topOf(level(9), 3)).toHaveLength(3);
   });
 
   it('honours a smaller size (the podium)', () => {
