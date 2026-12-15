@@ -41,7 +41,14 @@ describe('the profile minesweeper achievements', () => {
     api.other.mockResolvedValue({
       earned: [
         { id: 'pacifist', tier: 0, earnedAt: at, secret: false },
-        { id: 'shadow', tier: 0, earnedAt: at, secret: true },
+        {
+          id: 'hidden_one',
+          tier: 0,
+          earnedAt: at,
+          secret: true,
+          label: 'Name from the server',
+          criterion: 'Criterion from the server',
+        },
       ],
       lockedSecrets: 2,
     });
@@ -57,7 +64,8 @@ describe('the profile minesweeper achievements', () => {
     expect(text).toContain(m.minesweeper_ach_family_fun());
     expect(text).toContain(m.minesweeper_ach_secret_tag());
     // A secret not earned yet is never named.
-    expect(text).not.toContain(m.minesweeper_ach_insomniac_name());
+    expect(text).toContain('Name from the server');
+    expect(text).toContain('Criterion from the server');
   });
 
   it('reads the own endpoint on one own profile', async () => {

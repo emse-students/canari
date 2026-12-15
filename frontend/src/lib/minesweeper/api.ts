@@ -1,4 +1,5 @@
 import type { DeviceClass, DominantPointer } from './playContext';
+import { getLocale } from '$lib/paraglide/runtime';
 import { apiFetch } from '$lib/utils/apiFetch';
 import { socialUrl } from '$lib/utils/apiUrl';
 import { withClientVersionHeader } from '$lib/utils/appVersion';
@@ -7,6 +8,11 @@ import { LATEST_GENERATOR_VERSION, type GeneratorVersion, type MinesweeperConfig
 import { packMoves } from './movePacking';
 import type { ReplaySource, TimedMove } from './replay';
 import type { MinesweeperAchievementsView, UnlockedAchievement } from './achievements';
+
+/** The language a secret achievement's text is sent in: it lives on the server only (`achievements.ts`). */
+function languageHeader(): Record<string, string> {
+  return { 'Accept-Language': getLocale() };
+}
 
 export interface MinesweeperChallengeResponse {
   challengeId: string;
@@ -197,6 +203,7 @@ export async function submitMinesweeperChallenge(
   const { domTampered, pointerType, deviceClass } = context;
   const res = await apiFetch(`${minesweeperBase()}/challenges/${challengeId}/submit`, {
     method: 'POST',
+    headers: languageHeader(),
     body: JSON.stringify({
       // Packed (`movePacking.ts`): the JSON log was 20-40 KB and a filter in front of the service refused it.
       packedMoves: packMoves(moves),
@@ -289,7 +296,7 @@ export async function fetchMinesweeperMe(): Promise<MinesweeperStanding> {
 
 /** The caller's own achievements: earned ones in full, a COUNT of the secret ones still locked. */
 export async function fetchMyMinesweeperAchievements(): Promise<MinesweeperAchievementsView> {
-  const res = await apiFetch(`${minesweeperBase()}/achievements`);
+  const res = await apiFetch(`${minesweeperBase()}/achievements`, { headers: languageHeader() });
   if (!res.ok) throw await refusalFromResponse(res, 'Failed to load minesweeper achievements');
   return res.json();
 }
@@ -299,7 +306,8 @@ export async function fetchMinesweeperUserAchievements(
   userId: string
 ): Promise<MinesweeperAchievementsView> {
   const res = await apiFetch(
-    `${minesweeperBase()}/users/${encodeURIComponent(userId)}/achievements`
+    `${minesweeperBase()}/users/${encodeURIComponent(userId)}/achievements`,
+    { headers: languageHeader() }
   );
   if (!res.ok) throw await refusalFromResponse(res, 'Failed to load minesweeper achievements');
   return res.json();

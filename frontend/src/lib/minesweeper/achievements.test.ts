@@ -25,7 +25,7 @@ describe('the achievement catalogue', () => {
 
   it('orders the families as the owner did and leaves an empty family out', () => {
     const groups = groupAchievements([
-      earned('insomniac', 0, true),
+      { ...earned('hidden_one', 0, true), label: 'Name', criterion: 'Criterion' },
       earned('pacifist'),
       earned('speed', 1),
     ]);
@@ -46,7 +46,19 @@ describe('the achievement catalogue', () => {
   });
 
   it('carries the secret flag of an earned secret, and names the tiers', () => {
-    expect(achievementCard(earned('shadow', 0, true))?.secret).toBe(true);
+    const card = achievementCard({
+      ...earned('hidden_one', 0, true),
+      label: 'Name from the server',
+      criterion: 'Criterion from the server',
+    });
+    expect(card).toMatchObject({
+      secret: true,
+      name: 'Name from the server',
+      description: 'Criterion from the server',
+    });
+    // A secret the server did not name (no label) is never invented by the client.
+    vi.spyOn(console, 'warn').mockImplementation(() => {});
+    expect(achievementCard(earned('hidden_one', 0, true))).toBeNull();
     expect(tierLabel(1)).toBe(m.minesweeper_ach_tier_bronze());
     expect(tierLabel(2)).toBe(m.minesweeper_ach_tier_silver());
     expect(tierLabel(3)).toBe(m.minesweeper_ach_tier_gold());

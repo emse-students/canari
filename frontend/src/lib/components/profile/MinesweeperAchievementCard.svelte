@@ -1,5 +1,5 @@
 <script lang="ts">
-  import { Crown, Dices, Flag, Ghost, Lock, Medal, Moon, Sparkles, Timer } from '@lucide/svelte';
+  import { Crown, Dices, Award, Flag, Lock, Medal, Sparkles, Timer } from '@lucide/svelte';
   import { tierLabel, type AchievementCard } from '$lib/minesweeper/achievements';
   import { m } from '$lib/paraglide/messages';
 
@@ -10,7 +10,7 @@
 
   let { card }: Props = $props();
 
-  const ICONS = { Dices, Flag, Timer, Ghost, Medal, Sparkles, Crown, Moon } as const;
+  const ICONS = { Dices, Flag, Timer, Medal, Sparkles, Crown, Award } as const;
   const Icon = $derived(card ? (ICONS[card.icon as keyof typeof ICONS] ?? Medal) : Lock);
   const chip = $derived(card ? tierLabel(card.tier) : null);
 </script>

@@ -3,10 +3,10 @@
  * counts a streak). The SERVER judges and awards them from a verified ranked win; this file only NAMES what it sends
  * (ids and tiers, never a label) and groups it for display.
  *
- * Secret ones (`secret`) are shown as a locked placeholder until earned: the server sends only HOW MANY are locked,
- * so no name or criterion for them lives anywhere a player could read before earning it - the names below are
- * shown only for an achievement the player HAS (the strings sit in the bundle like any other, which is the price of
- * a client that names ids; the criteria are judged server-side either way).
+ * Secret ones (`secret`) are shown as a locked placeholder until earned: the server sends only HOW MANY are locked.
+ * Their id, name and criterion live on the SERVER ONLY and arrive as `label` and `criterion` once earned
+ * ([decision](docs/wiki/decisions/2026-12-15/minesweeper-achievements-secret-text-lives-on-the-server.md)): this
+ * file and the Paraglide messages carry none of them (`achievementsSecretText.test.ts` fails otherwise).
  */
 import { m } from '$lib/paraglide/messages';
 
@@ -17,6 +17,9 @@ export interface EarnedMinesweeperAchievement {
   tier: number;
   earnedAt: string;
   secret: boolean;
+  /** The name and criterion of an EARNED secret achievement, in the language asked for: sent by the server only. */
+  label?: string;
+  criterion?: string;
 }
 
 /** What a client may learn of a player's achievements: the earned ones, and a COUNT of the secret ones still locked. */
@@ -29,6 +32,9 @@ export interface MinesweeperAchievementsView {
 export interface UnlockedAchievement {
   id: string;
   tier: number;
+  /** Set (with `criterion`) only for a secret achievement this win earned. */
+  label?: string;
+  criterion?: string;
 }
 
 /** The four sections of the profile, in the owner's order. */
@@ -40,12 +46,9 @@ export type AchievementIconName =
   | 'Dices'
   | 'Flag'
   | 'Timer'
-  | 'Zap'
-  | 'Ghost'
   | 'Medal'
   | 'Sparkles'
   | 'Crown'
-  | 'Moon'
   | 'Award';
 
 interface AchievementEntry {
@@ -59,6 +62,10 @@ interface AchievementEntry {
 /** Cumulative guesses and win-time minutes behind each tier: the wording only, the server holds the real limits. */
 const GAMBLE_COUNT = [0, 1, 10, 50];
 const SPEED_MINUTES = [0, 10, 5, 3];
+
+/** Where an earned secret achievement is drawn: it has no entry here, only what the server sent. */
+const SECRET_FAMILY: AchievementFamily = 'rare';
+const SECRET_ICON: AchievementIconName = 'Award';
 
 const CATALOGUE: Record<string, AchievementEntry> = {
   gamble: {
@@ -81,12 +88,6 @@ const CATALOGUE: Record<string, AchievementEntry> = {
     describe: (tier) =>
       m.minesweeper_ach_speed_desc({ minutes: String(SPEED_MINUTES[tier] ?? SPEED_MINUTES[1]) }),
   },
-  shadow: {
-    family: 'time',
-    icon: 'Ghost',
-    name: () => m.minesweeper_ach_shadow_name(),
-    describe: () => m.minesweeper_ach_shadow_desc(),
-  },
   centurion: {
     family: 'steady',
     icon: 'Medal',
@@ -104,12 +105,6 @@ const CATALOGUE: Record<string, AchievementEntry> = {
     icon: 'Crown',
     name: () => m.minesweeper_ach_promo_first_name(),
     describe: () => m.minesweeper_ach_promo_first_desc(),
-  },
-  insomniac: {
-    family: 'rare',
-    icon: 'Moon',
-    name: () => m.minesweeper_ach_insomniac_name(),
-    describe: () => m.minesweeper_ach_insomniac_desc(),
   },
 };
 
@@ -134,6 +129,18 @@ export function achievementCard(
   item: EarnedMinesweeperAchievement | UnlockedAchievement
 ): AchievementCard | null {
   if (!isKnownAchievement(item.id)) {
+    // A secret achievement is unknown to the client by design: the server names it once earned.
+    if (item.label) {
+      return {
+        id: item.id,
+        tier: item.tier,
+        family: SECRET_FAMILY,
+        icon: SECRET_ICON,
+        name: item.label,
+        description: item.criterion ?? '',
+        secret: true,
+      };
+    }
     console.warn('[minesweeper] unknown achievement id skipped', item.id);
     return null;
   }
