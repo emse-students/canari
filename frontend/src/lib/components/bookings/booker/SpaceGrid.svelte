@@ -402,15 +402,11 @@
   bind:this={scroller}
   onscroll={() => scroller && (scrollTop = scroller.scrollTop)}
 >
+  <!-- The reading is spoken here and DRAWN only inside the selection block (same coordinate space as
+       the block, so it can never float elsewhere): no fixed-position chip, whose containing block is
+       the viewport only when no ancestor transforms or contains it. -->
   {#if selected && selectedReading}
-    <p
-      role="status"
-      class="{blockMode
-        ? 'bg-red-err text-cn-surface'
-        : 'bg-accent text-on-accent'} pointer-events-none fixed bottom-6 left-1/2 z-50 -translate-x-1/2 rounded-full px-4 py-2 text-sm font-bold tabular-nums shadow-lg"
-    >
-      {selectedReading}
-    </p>
+    <p role="status" class="sr-only">{selectedReading}</p>
   {/if}
   <div role="group" aria-label={m.bookings_grid_caption({ space: space.name })}>
     <div
