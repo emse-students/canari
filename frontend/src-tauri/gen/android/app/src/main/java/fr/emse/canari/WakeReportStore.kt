@@ -41,6 +41,13 @@ object WakeReportStore {
             .putString(KEY_SLOTS, WakeReport.encodeSlots(ledger.slots))
             .commit()
 
+    /** A count the bound cut is said, per token: it is a wake the report no longer carries. */
+    private fun warnDropped(where: String, dropped: Map<String, Int>) {
+        for ((kind, count) in dropped) {
+            Log.w(TAG, "$where: the bound cut $count of the $kind count - those wakes are not reported")
+        }
+    }
+
     /** Counts one [event] for the next report. A store that cannot be written is said, never fatal. */
     fun bump(context: Context, event: WakeReport.Event) {
         synchronized(LOCK) {
@@ -58,6 +65,7 @@ object WakeReportStore {
     fun claim(context: Context): Claimed? = synchronized(LOCK) {
         val id = UUID.randomUUID().toString()
         val taken = WakeReport.claim(load(context), id, LIVE)
+        warnDropped("claim", taken.dropped)
         if (taken.counts.isEmpty()) return@synchronized null
         if (!save(context, taken.ledger)) {
             Log.e(TAG, "claim: the in-flight slot could not be written - the counts stay owed, this request carries none")
@@ -74,7 +82,13 @@ object WakeReportStore {
         synchronized(LOCK) {
             LIVE.remove(requestId)
             val ledger = load(context)
-            val next = if (answered) WakeReport.drop(ledger, requestId) else WakeReport.restore(ledger, requestId)
+            val next = if (answered) {
+                WakeReport.drop(ledger, requestId)
+            } else {
+                val restored = WakeReport.restore(ledger, requestId)
+                warnDropped("finish", restored.dropped)
+                restored.ledger
+            }
             if (!save(context, next)) {
                 Log.e(TAG, "finish: the report could not be written - an orphan slot is folded back at the next claim")
             } else {

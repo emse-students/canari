@@ -52,7 +52,7 @@ class WakeReportTest {
     fun `a failed request restores its counts to owed`() {
         val first = WakeReport.claim(owedLedger, "a", setOf("a"))
         val meanwhile = first.ledger.copy(owed = WakeReport.bump(first.ledger.owed, Event.RECEIVED))
-        val back = WakeReport.restore(meanwhile, "a")
+        val back = WakeReport.restore(meanwhile, "a").ledger
         assertEquals(mapOf("received" to 3, "held" to 1), back.owed)
         assertEquals(emptyMap<String, Map<String, Int>>(), back.slots)
     }
@@ -65,6 +65,17 @@ class WakeReportTest {
         assertEquals(setOf("b"), next.ledger.slots.keys)
         val again = WakeReport.claim(next.ledger, "c", setOf("b", "c"))
         assertEquals(emptyMap<String, Int>(), again.counts)
+    }
+
+    @Test
+    fun `a count past the bound is returned as dropped, never cut silently`() {
+        val merged = WakeReport.merge(mapOf("received" to 990), mapOf("received" to 25, "held" to 3))
+        assertEquals(mapOf("received" to 1_000, "held" to 3), merged.counts)
+        assertEquals(mapOf("received" to 15), merged.dropped)
+        val stored = WakeReport.Ledger(owed = mapOf("received" to 999), slots = mapOf("dead" to mapOf("received" to 5)))
+        assertEquals(mapOf("received" to 4), WakeReport.claim(stored, "b", setOf("b")).dropped)
+        val slotted = WakeReport.Ledger(owed = mapOf("held" to 1_000), slots = mapOf("a" to mapOf("held" to 2)))
+        assertEquals(mapOf("held" to 2), WakeReport.restore(slotted, "a").dropped)
     }
 
     @Test

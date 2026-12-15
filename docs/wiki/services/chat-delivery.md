@@ -2302,7 +2302,10 @@ and died before its request was made or answered.
 under one lock when it builds a request, so a concurrent fetch (a burst, a live wake and a replay)
 carries none of it. A 200 drops the slot; any other end (4xx/5xx, transport) restores the counts. A
 slot left by a dead process is folded back at the next claim. A response lost after the server
-counted still resends: a small over-count. Each token is capped at 1000 per request (the device
+counted still resends: a small over-count. So does a death in the tiny window of `finish()` between
+the in-memory `LIVE.remove` and the save: an ANSWERED slot is then folded back as an orphan and sent
+once more, the accepted over-count. A count the cap cuts when folding is logged at WARN (token and
+count), never silent. Each token is capped at 1000 per request (the device
 clamps, the server drops a larger claim): a day's visible wakes per device are far below it.
 
 **Where they are written, and what it costs a send.** Each send path fills a `PushDeliveryTally` in

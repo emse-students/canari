@@ -78,14 +78,28 @@ object WakeReport {
         val slots: Map<String, Map<String, Int>> = emptyMap(),
     )
 
-    /** What a [claim] took for one request: the new ledger and the counts that request carries. */
-    data class Claim(val ledger: Ledger, val counts: Map<String, Int>)
+    /** The result of a [merge]: the bounded [counts] and what the bound cut ([dropped], token -> count). */
+    data class Merged(val counts: Map<String, Int>, val dropped: Map<String, Int>)
 
-    /** The token-wise sum of [a] and [b], each token bounded by [MAX_COUNT]. */
-    fun merge(a: Map<String, Int>, b: Map<String, Int>): Map<String, Int> {
+    /** What a [claim] took for one request: the new ledger, its counts, and what the bound cut folding orphans. */
+    data class Claim(val ledger: Ledger, val counts: Map<String, Int>, val dropped: Map<String, Int> = emptyMap())
+
+    /** What a [restore] did: the new ledger and what the bound cut. */
+    data class Restored(val ledger: Ledger, val dropped: Map<String, Int> = emptyMap())
+
+    /**
+     * The token-wise sum of [a] and [b], each token bounded by [MAX_COUNT]. A count past the bound is
+     * not lost silently: it is returned in [Merged.dropped] for the caller to log.
+     */
+    fun merge(a: Map<String, Int>, b: Map<String, Int>): Merged {
         val out = LinkedHashMap<String, Int>(a)
-        for ((token, n) in b) out[token] = minOf((out[token] ?: 0) + n, MAX_COUNT)
-        return out
+        val dropped = LinkedHashMap<String, Int>()
+        for ((token, n) in b) {
+            val sum = (out[token] ?: 0) + n
+            out[token] = minOf(sum, MAX_COUNT)
+            if (sum > MAX_COUNT) dropped[token] = (dropped[token] ?: 0) + (sum - MAX_COUNT)
+        }
+        return Merged(out, dropped)
     }
 
     /**
@@ -96,19 +110,26 @@ object WakeReport {
      */
     fun claim(ledger: Ledger, requestId: String, live: Set<String>): Claim {
         val kept = ledger.slots.filterKeys { it in live }
-        val total = ledger.slots.filterKeys { it !in live }.values.fold(ledger.owed) { acc, orphan -> merge(acc, orphan) }
+        var total = ledger.owed
+        val dropped = LinkedHashMap<String, Int>()
+        for (orphan in ledger.slots.filterKeys { it !in live }.values) {
+            val merged = merge(total, orphan)
+            total = merged.counts
+            merged.dropped.forEach { (t, n) -> dropped[t] = (dropped[t] ?: 0) + n }
+        }
         val counts = total.filterValues { it > 0 }
-        if (counts.isEmpty()) return Claim(Ledger(emptyMap(), kept), emptyMap())
-        return Claim(Ledger(emptyMap(), kept + (requestId to counts)), counts)
+        if (counts.isEmpty()) return Claim(Ledger(emptyMap(), kept), emptyMap(), dropped)
+        return Claim(Ledger(emptyMap(), kept + (requestId to counts)), counts, dropped)
     }
 
     /** The server answered [requestId]'s request: its slot is gone, its counts reported. */
     fun drop(ledger: Ledger, requestId: String): Ledger = ledger.copy(slots = ledger.slots - requestId)
 
     /** [requestId]'s request got no answer: its counts are owed again. */
-    fun restore(ledger: Ledger, requestId: String): Ledger {
-        val slot = ledger.slots[requestId] ?: return ledger
-        return Ledger(merge(ledger.owed, slot), ledger.slots - requestId)
+    fun restore(ledger: Ledger, requestId: String): Restored {
+        val slot = ledger.slots[requestId] ?: return Restored(ledger)
+        val merged = merge(ledger.owed, slot)
+        return Restored(Ledger(merged.counts, ledger.slots - requestId), merged.dropped)
     }
 
     /** The slots as stored: `id@token=n,...;id@...`. Request ids hold neither `@` nor `;`. */
