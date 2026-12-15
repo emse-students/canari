@@ -128,6 +128,33 @@ describe('topOf never lists the last player (but a lone or level field has none)
     expect(topOf(level(9), 3)).toHaveLength(3);
   });
 
+  it.each([
+    [[10, 0, 0], ['p0']],
+    [
+      [10, 5, 0, 0],
+      ['p0', 'p1'],
+    ],
+    [
+      [10, 10, 0],
+      ['p0', 'p1'],
+    ],
+    [
+      [10, 10, 0, 0, 0, 0, 0, 0],
+      ['p0', 'p1'],
+    ],
+  ])('never lists anyone tied for the lowest score: %j', (points, listed) => {
+    const ranked = rankPlayers(
+      points.map((pts, i) => ({
+        id: `p${i}`,
+        name: `P${i}`,
+        points: pts,
+        streak: 0,
+        joinedAt: new Date(i),
+      }))
+    );
+    expect(topOf(ranked).map((p) => p.playerId)).toEqual(listed);
+  });
+
   it('honours a smaller size (the podium)', () => {
     expect(topOf(players(3), 3)).toHaveLength(2);
     expect(topOf(players(9), 3)).toHaveLength(3);

@@ -251,7 +251,6 @@ describe('joinTarget: the join address is the public web origin, never the page 
     vi.stubGlobal('window', {
       location: { origin: 'http://tauri.localhost', host: 'tauri.localhost' },
     });
-    vi.stubGlobal('location', { origin: 'http://tauri.localhost', host: 'tauri.localhost' });
     expect(joinTarget('123 456')).toEqual({
       host: 'dev.canari-emse.fr',
       url: 'https://dev.canari-emse.fr/q?code=123%20456',
@@ -263,6 +262,9 @@ describe('joinTarget: the join address is the public web origin, never the page 
     vi.stubGlobal('window', {
       location: { origin: 'http://tauri.localhost', host: 'tauri.localhost' },
     });
-    expect(joinTarget('123456').host).not.toContain('tauri');
+    expect(joinTarget('123456')).toEqual({
+      host: 'canari.emse.fr',
+      url: 'https://canari.emse.fr/q?code=123456',
+    });
   });
 });
