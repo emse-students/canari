@@ -43,6 +43,7 @@ import {
   assertAnsweredByApi,
   isAwaitingAdmissionBody,
   NotFromApiError,
+  UnexpectedApiShapeError,
   readApiJson,
   refusalOrigin,
 } from '$lib/utils/apiJson';
@@ -3766,13 +3767,16 @@ export class MlsDeliveryApi {
    * Fetches group metadata - name, `deletedAt`, and the two epochs.
    *
    * `null` MEANS ONE THING: the server ANSWERED that the group does not exist - the handler's
-   * `{ found: false }`, or a 404. Anything that is not an answer THROWS, typed, so a caller never
-   * reads a network failure as "not found" (a welcome request was refused as "group not found" for
-   * a dropped connection): a transport failure rejects as the {@link TransportFailureError} the
-   * fetch layer raised, any other non-2xx as an {@link ApiRefusalError} carrying the status, and a
-   * 2xx that is not the API's group row (a portal's page, an unparseable body, JSON of another
-   * shape) as a {@link NotFromApiError}. Every consumer catches and logs it; only a 401/403 may end
-   * a session, and that is decided by the renewal layer under `this.f`, never here.
+   * `{ found: false }` on a 200, and nothing else. The handler never sends a 404 (see
+   * {@link getGroupServerStatus}), so a 404 is an edge, a portal or a misrouted deploy: doubt, not
+   * absence, and it throws like any other non-2xx. Anything that is not an answer THROWS, typed, so
+   * a caller never reads a network failure as "not found" (a welcome request was refused as "group
+   * not found" for a dropped connection): a transport failure rejects as the
+   * {@link TransportFailureError} the fetch layer raised, any non-2xx as an {@link ApiRefusalError}
+   * carrying the status, a 2xx that is not the API's (a portal's page, an unparseable body) as a
+   * {@link NotFromApiError}, and API JSON of an unknown shape as an {@link UnexpectedApiShapeError}.
+   * Every consumer catches and logs it; only a 401/403 may end a session, and that is decided by
+   * the renewal layer under `this.f`, never here.
    *
    * Mapped by `groupMetaOfRow`, the one mapping {@link getGroupServerStatus} shares (the epochs read
    * as numbers or not at all - see there).
@@ -3781,7 +3785,6 @@ export class MlsDeliveryApi {
     const where = 'GET /api/mls/groups/:id';
     const res = await this.readGroupRow(groupId);
     if (!res.ok) {
-      if (res.status === 404) return null;
       throw new ApiRefusalError(res.status, null, `getGroupMeta refused (${res.status})`, {
         origin: res.fromApi ? 'gateway' : 'edge',
       });
@@ -3799,12 +3802,7 @@ export class MlsDeliveryApi {
         ? ((g as { groupId?: unknown }).groupId ?? (g as { id?: unknown }).id)
         : undefined;
     if (typeof id !== 'string' || !id) {
-      throw new NotFromApiError(
-        where,
-        res.status,
-        res.contentType,
-        new Error('JSON that is neither a group nor { found: false }')
-      );
+      throw new UnexpectedApiShapeError(where, res.status, 'a group row or { found: false }');
     }
     // The one mapping (`groupMetaOfRow`), the server's clock from the API's own answer (`fromApi`
     // is established above).

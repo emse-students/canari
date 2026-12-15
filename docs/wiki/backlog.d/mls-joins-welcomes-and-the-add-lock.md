@@ -446,7 +446,8 @@ Three paths are left, none built:
 
 - **A key-group Welcome whose row is unreadable AND whose group this session does not name.**
   `handleWelcome` (`setupMessageHandler.ts`) classifies from `getGroupMeta` when it answers, and from
-  `isDistributionGroup` when it does not (`null` = network failure or any non-2xx). With neither -
+  `isDistributionGroup` when it does not (a throw on a network failure or any non-2xx is logged and
+  read as no row; `null` only means the server said the group does not exist). With neither -
   typically a first Welcome before any community load - it takes the CONVERSATION path:
   `processWelcome`, a placeholder row, `upsertConversation`, and the drain announces it. Discovery
   purges that row at the next boot, but until then a seed carrier sits in the sidebar store. A

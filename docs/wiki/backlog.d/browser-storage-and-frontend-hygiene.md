@@ -191,8 +191,8 @@ Ask of each handler: **is it the ONLY reader of this rejection?**
   (`getGroupUserMembers(...).catch(() => null)`, a value whose branch logs). The conflation was in
   the SOURCE: `MlsDeliveryApi.getGroupMeta` swallowed every failure into `null`, so removing the
   caller's `.catch` alone changed nothing. It now answers `null` only for the server's `{ found:
-  false }` or a 404 and THROWS otherwise (`ApiRefusalError` for a non-2xx, the fetch layer's
-  `TransportFailureError` for no answer, `NotFromApiError` for a 2xx that is not the API's row). Its
+  false }` (a 404 is doubt: the handler never sends one) and THROWS otherwise (`ApiRefusalError` for a non-2xx, the fetch layer's
+  `TransportFailureError` for no answer, `NotFromApiError` for a 2xx that is not the API's, `UnexpectedApiShapeError` for API JSON of an unknown shape). Its
   consumers: `handleWelcomeRequest` (propagates to the entrance, which reports `FAILED:`),
   `setupMessageHandler` Welcome (was a silent `.catch(() => null)`, now logs and falls back to
   memory), `outbox` pre-send and `recovery` re-add (already caught and logged; recovery then asks

@@ -1,5 +1,6 @@
 import { ApiRefusalError } from '$lib/utils/apiRefusalError';
-import { NotFromApiError } from '$lib/utils/apiJson';
+import { NotFromApiError, UnexpectedApiShapeError } from '$lib/utils/apiJson';
+import { TransportFailureError, isTransportFailure } from '$lib/utils/transportFailure';
 import { MlsDeliveryApi, NotAGroupMemberError, type MlsDeliveryFetch } from './mlsDeliveryApi';
 
 /**
@@ -442,9 +443,13 @@ describe('getGroupMeta: null is an answer, a failure throws', () => {
     expect(await api.getGroupMeta('g1')).toBeNull();
   });
 
-  it('a 404 -> null', async () => {
+  // The handler never sends a 404 (a missing row is `{ found: false }`), so a 404 is an edge, a
+  // portal or a misrouted deploy: doubt, never "the group does not exist".
+  it('a 404 throws an ApiRefusalError, it is not "not found"', async () => {
     const api = makeApi(async () => response('Not Found', { status: 404 }));
-    expect(await api.getGroupMeta('g1')).toBeNull();
+    const error = await api.getGroupMeta('g1').catch((e: unknown) => e);
+    expect(error).toBeInstanceOf(ApiRefusalError);
+    expect((error as ApiRefusalError).status).toBe(404);
   });
 
   it('a 500 throws an ApiRefusalError carrying the status', async () => {
@@ -454,11 +459,14 @@ describe('getGroupMeta: null is an answer, a failure throws', () => {
     expect((error as ApiRefusalError).status).toBe(500);
   });
 
-  it('a network failure throws (it is not "not found")', async () => {
+  it('a network failure rejects with the typed transport failure the fetch layer raised', async () => {
+    const raised = new TransportFailureError(new TypeError('Failed to fetch'));
     const api = makeApi(async () => {
-      throw new TypeError('Failed to fetch');
+      throw raised;
     });
-    await expect(api.getGroupMeta('g1')).rejects.toThrow();
+    const error = await api.getGroupMeta('g1').catch((e: unknown) => e);
+    expect(error).toBe(raised);
+    expect(isTransportFailure(error)).toBe(true);
   });
 
   it("a portal's 200 text/html throws a NotFromApiError", async () => {
@@ -468,12 +476,18 @@ describe('getGroupMeta: null is an answer, a failure throws', () => {
     await expect(api.getGroupMeta('g1')).rejects.toBeInstanceOf(NotFromApiError);
   });
 
-  it('an unparseable JSON body, and JSON that is no group, throw a NotFromApiError', async () => {
+  it('an unparseable JSON body throws a NotFromApiError', async () => {
     await expect(
       makeApi(async () => response('{"half', { status: 200 })).getGroupMeta('g1')
     ).rejects.toBeInstanceOf(NotFromApiError);
-    await expect(
-      makeApi(async () => response('{}', { status: 200 })).getGroupMeta('g1')
-    ).rejects.toBeInstanceOf(NotFromApiError);
+  });
+
+  it('API JSON that is no group throws an UnexpectedApiShapeError, not a NotFromApiError', async () => {
+    const error = await makeApi(async () => response('{}', { status: 200 }))
+      .getGroupMeta('g1')
+      .catch((e: unknown) => e);
+    expect(error).toBeInstanceOf(UnexpectedApiShapeError);
+    expect(error).not.toBeInstanceOf(NotFromApiError);
+    expect(isTransportFailure(error)).toBe(true);
   });
 });

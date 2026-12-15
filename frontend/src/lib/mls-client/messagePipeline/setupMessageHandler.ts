@@ -756,8 +756,10 @@ async function handleWelcome(args: WelcomeArgs): Promise<boolean> {
   // carrying seeds. The `dm_groups` row says which kind it is, and it is already in hand.
   //
   // AND WHEN THE ROW CANNOT BE READ, THIS SESSION MAY ALREADY KNOW. A restart re-delivers a key
-  // group's Welcome after the startup walk registered the group; with `getGroupMeta` answering
-  // `null` (network, any non-2xx) the row's test alone sent it down the conversation path below,
+  // group's Welcome after the startup walk registered the group; with the row unreadable
+  // (`getGroupMeta` THROWS on a network failure or any non-2xx, caught above, and answers `null`
+  // only for a group the server says does not exist) the row's test alone sent it down the
+  // conversation path below,
   // which writes a sidebar row for it (`writeRowForHeldGroup`, `onGroupReady`). The row decides
   // when it was read - the server outranks what this session remembers - and memory only when it
   // was not; "row unreadable AND group unknown in memory" is the one case left unclassified here.
