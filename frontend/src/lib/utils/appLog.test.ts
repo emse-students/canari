@@ -263,6 +263,25 @@ describe('the ring is bounded by SIZE', () => {
     expect(stored[0].text).not.toContain('[RING] 0 ');
   });
 
+  it('a ring AT its bound keeps persisting for the rest of the session, the oldest going out (iPhone 12, 1.10.3-alpha.3)', async () => {
+    const fill = Math.ceil(appLog.MAX_PERSISTED_CHARS / STORED) + 50;
+    await logSpread(fill, (i) => `[FULL] ${i} ${LINE}`);
+    const before = (await records()).reduce((sum, r) => sum + r.chars, 0);
+    expect(before).toBeGreaterThan(appLog.MAX_PERSISTED_CHARS - appLog.FLUSH_CHARS - STORED);
+
+    // The app keeps running on a full ring: three more batches, each one must land.
+    for (let round = 0; round < 3; round++) {
+      appLog.captureConsoleLine('log', [`[AFTER] ${round}`]);
+      await appLog.flushAppLog();
+      const stored = await records();
+      expect(stored.at(-1)?.text).toContain(`[AFTER] ${round}`);
+      expect(stored.reduce((sum, r) => sum + r.chars, 0)).toBeLessThanOrEqual(
+        appLog.MAX_PERSISTED_CHARS
+      );
+    }
+    expect((await records())[0].text).not.toContain('[FULL] 0 ');
+  });
+
   it('WRITES WHAT IT ADDS AND NOTHING MORE: one add per batch, no rewrite, amplification 1.0', async () => {
     const addSpy = vi.spyOn(FakeObjectStore.prototype, 'add');
     const putSpy = vi.spyOn(FakeObjectStore.prototype, 'put');
@@ -306,7 +325,7 @@ describe('when nothing can be written', () => {
     globalThis.indexedDB = new IDBFactory();
   });
 
-  it('a write ON screen that fails stops writing, and the export still carries what was stored', async () => {
+  it('a write ON screen that fails is said once, the export still carries what was stored, and the lines are kept', async () => {
     const error = vi.spyOn(console, 'error').mockImplementation(() => {});
     appLog.captureConsoleLine('log', ['[A] stored earlier']);
     await appLog.flushAppLog();
@@ -319,11 +338,122 @@ describe('when nothing can be written', () => {
     await appLog.flushAppLog();
     transaction.mockRestore();
 
+    // The state reads `failed` until a write lands: read WITHOUT the export's own flush retrying.
+    const realTransaction = FakeDatabase.prototype.transaction;
+    const stalled = vi.spyOn(FakeDatabase.prototype, 'transaction').mockImplementation(function (
+      this: IDBDatabase,
+      ...args: Parameters<IDBDatabase['transaction']>
+    ) {
+      // Only the WRITE is refused: the export reads what is on disk.
+      if (args[1] === 'readwrite') throw new DOMException('quota', 'QuotaExceededError');
+      return realTransaction.apply(this, args);
+    });
     const snapshot = await appLog.readAppLog();
+    stalled.mockRestore();
     expect(snapshot.persistence).toBe('failed');
     // The 1.2.9-alpha.3 export held only the memory tail: the ring on disk must come out too.
     expect(snapshot.text).toMatch(/\[A\] stored earlier[\s\S]*\[A\] refused/);
+    // Said ONCE for the whole streak, though a second write failed.
     expect(error).toHaveBeenCalledTimes(1);
+  });
+
+  it('a failed write on screen does not end the session: the next write lands, in order, and says so (iPhone 12, 1.10.3-alpha.3)', async () => {
+    vi.spyOn(console, 'error').mockImplementation(() => {});
+    const info = vi.spyOn(console, 'info').mockImplementation(() => {});
+    appLog.captureConsoleLine('log', ['[A] stored earlier']);
+    await appLog.flushAppLog();
+    vi.spyOn(FakeDatabase.prototype, 'transaction').mockImplementationOnce(() => {
+      throw new DOMException('Transaction aborted', 'AbortError');
+    });
+    appLog.captureConsoleLine('log', ['[A] refused']);
+    await appLog.flushAppLog();
+    expect((await appLog.readAppLog()).persistence).toBe('ok');
+
+    appLog.captureConsoleLine('log', ['[A] after the failure']);
+    await appLog.flushAppLog();
+    const text = (await records()).map((r) => r.text).join('\n');
+    expect(text).toMatch(/\[A\] stored earlier[\s\S]*\[A\] refused[\s\S]*\[A\] after the failure/);
+    expect(info).toHaveBeenCalledWith(
+      expect.stringMatching(/the in-app log is written to disk again after 1 failed write/)
+    );
+  });
+
+  it('a stopped writer is asked again every FLUSH_LINES lines, not at every line', async () => {
+    vi.spyOn(console, 'error').mockImplementation(() => {});
+    vi.spyOn(console, 'info').mockImplementation(() => {});
+    appLog.captureConsoleLine('log', ['[A] first']);
+    await appLog.flushAppLog();
+    const refuse = vi.spyOn(FakeDatabase.prototype, 'transaction').mockImplementation(() => {
+      throw new DOMException('quota', 'QuotaExceededError');
+    });
+    appLog.captureConsoleLine('log', ['[A] refused']);
+    await appLog.flushAppLog();
+    expect(refuse).toHaveBeenCalledTimes(1);
+
+    for (let i = 0; i < appLog.FLUSH_LINES - 1; i++) appLog.captureConsoleLine('log', [`[B] ${i}`]);
+    await appLog.flushAppLog();
+    // One attempt for the drain above, none for the 199 lines.
+    expect(refuse).toHaveBeenCalledTimes(2);
+    appLog.captureConsoleLine('log', ['[B] the 200th']);
+    await Promise.resolve();
+    await Promise.resolve();
+    refuse.mockRestore();
+    await appLog.flushAppLog();
+    const text = (await records()).map((r) => r.text).join('\n');
+    expect(text).toContain('[B] the 200th');
+    expect(text).toContain('[B] 0');
+  });
+
+  it('a write that never settles, while the memory bound drops lines, is said once and leaves a marker for the next boot (video preparation, 1.10.3-alpha.3)', async () => {
+    shell.mobile = true;
+    localStorage.clear();
+    const warn = vi.spyOn(console, 'warn').mockImplementation(() => {});
+    // The database never answers: the write below neither completes nor aborts.
+    vi.spyOn(indexedDB, 'open').mockImplementation(() => ({}) as unknown as IDBOpenDBRequest);
+    appLog.captureConsoleLine('log', ['[A] queued']);
+    void appLog.flushAppLog();
+    await Promise.resolve();
+    expect(warn).not.toHaveBeenCalled();
+
+    const count = Math.ceil((appLog.MAX_PENDING_CHARS * 2) / STORED);
+    for (let i = 0; i < count; i++) appLog.captureConsoleLine('log', [LINE]);
+    const said = warn.mock.calls.filter(([m]) => String(m).includes('has not settled'));
+    expect(said).toHaveLength(1);
+    expect(localStorage.getItem('canari_applog_write_failed')).toMatch(/^\d+$/);
+    shell.mobile = false;
+    localStorage.clear();
+  });
+
+  it('a writer stopped when the session ended is reported at the next boot, once, from durable state', async () => {
+    shell.mobile = true;
+    localStorage.clear();
+    vi.spyOn(console, 'error').mockImplementation(() => {});
+    appLog.installAppLogFlushTriggers();
+    appLog.captureConsoleLine('log', ['[A] last line that lands']);
+    await appLog.flushAppLog();
+    vi.spyOn(FakeDatabase.prototype, 'transaction').mockImplementation(() => {
+      throw new DOMException('quota', 'QuotaExceededError');
+    });
+    appLog.captureConsoleLine('log', ['[A] lost']);
+    await appLog.flushAppLog();
+    expect(localStorage.getItem('canari_applog_write_failed')).toMatch(/^\d+$/);
+    appLog.discardAppLog();
+    vi.restoreAllMocks();
+    vi.resetModules();
+    appLog = await import('./appLog');
+
+    const warn = vi.spyOn(console, 'warn').mockImplementation(() => {});
+    appLog.installAppLogFlushTriggers();
+    await vi.waitFor(() =>
+      expect(warn).toHaveBeenCalledWith(
+        expect.stringMatching(
+          /^\[APPLOG\] the previous session's log writer stopped at \d{4}-\d\d-\d\d \d\d:\d\d:\d\d\.\d{3} and never resumed: .*last written one \(\d{4}-/
+        )
+      )
+    );
+    expect(localStorage.getItem('canari_applog_write_failed')).toBeNull();
+    shell.mobile = false;
+    localStorage.clear();
   });
 });
 
