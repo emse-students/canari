@@ -21,6 +21,7 @@ import ErrorPage from './+error.svelte';
 import KitLayoutStub from '../test/stubs/KitLayoutStub.svelte';
 import ThrowingPageStub from '../test/stubs/ThrowingPageStub.svelte';
 import { handleClientError } from '$lib/navigation/handleClientError';
+import { recordChunkFailure, resetChunkFailure } from '$lib/utils/chunkTransport';
 import { m } from '$lib/paraglide/messages';
 import { flushMacrotask } from '../test/flush';
 
@@ -223,5 +224,92 @@ describe('handleClientError, the one report', () => {
       event: event('/calendar', null),
     } as never);
     expect(error.mock.calls[0][0]).toBe('[App] page crash on /calendar:');
+  });
+});
+
+describe('a route chunk that failed to load on the served build', () => {
+  const URL_48 = 'https://canari.test/_app/immutable/nodes/48.abc.js';
+  const same = () => Promise.resolve({ kind: 'same-build' });
+  const fetchOf = (status: number) =>
+    vi.fn(async () => new Response('', { status })) as unknown as typeof fetch;
+
+  function quiet() {
+    vi.spyOn(console, 'warn').mockImplementation(() => {});
+    vi.spyOn(console, 'log').mockImplementation(() => {});
+    return vi.spyOn(console, 'error').mockImplementation(() => {});
+  }
+
+  /** The same seam Kit uses: hand the SAME error object to the hook, then draw the error page. */
+  async function drawFor(reported: unknown) {
+    await kitTransformError(reported);
+    const target = document.createElement('div');
+    document.body.appendChild(target);
+    const app = mount(ErrorPage, { target });
+    mounted.push(() => void unmount(app));
+    flushSync();
+    for (let i = 0; i < 4; i++) await flushMacrotask();
+  }
+
+  function failImport(fetchFn: typeof fetch, verdict = same()) {
+    const err = new TypeError(`Failed to fetch dynamically imported module: ${URL_48}`);
+    recordChunkFailure(err, 'b1', fetchFn, verdict);
+    return err;
+  }
+
+  afterEach(() => {
+    resetChunkFailure();
+    sessionStorage.clear();
+  });
+
+  it('is reported as a chunk failure, by identity, at WARN (not a page crash)', async () => {
+    const error = quiet();
+    const warn = vi.mocked(console.warn);
+    await kitTransformError(failImport(fetchOf(200)));
+    expect(
+      warn.mock.calls.some((c) =>
+        String(c[0]).includes('route chunk failed to load on /posts/[postId]')
+      )
+    ).toBe(true);
+    expect(error).not.toHaveBeenCalled();
+  });
+
+  it('retries once on its own when the chunk is served (transport), like the button does', async () => {
+    quiet();
+    await drawFor(failImport(fetchOf(200)));
+    expect(nav.goto).toHaveBeenCalledTimes(1);
+    expect(nav.goto).toHaveBeenCalledWith('/posts/p-1?tab=comments', {
+      replace: true,
+      refreshAll: true,
+    });
+  });
+
+  it('does not retry a 404 chunk', async () => {
+    quiet();
+    await drawFor(failImport(fetchOf(404)));
+    expect(nav.goto).not.toHaveBeenCalled();
+  });
+
+  it('does not retry when staleBuild owns the event (a deploy)', async () => {
+    quiet();
+    await drawFor(failImport(fetchOf(200), Promise.resolve({ kind: 'offer-reload' })));
+    expect(nav.goto).not.toHaveBeenCalled();
+  });
+
+  it('a failed import elsewhere (a PDF export) then an unrelated render crash is neither labelled nor retried', async () => {
+    const error = quiet();
+    failImport(fetchOf(200));
+    await drawFor(new Error('page effect threw'));
+    expect(nav.goto).not.toHaveBeenCalled();
+    expect(
+      error.mock.calls.some((c) => String(c[0]).includes('page crash on /posts/[postId]'))
+    ).toBe(true);
+  });
+
+  it('retries only once for the same build and chunk', async () => {
+    quiet();
+    await drawFor(failImport(fetchOf(200)));
+    expect(nav.goto).toHaveBeenCalledTimes(1);
+    await drawFor(failImport(fetchOf(200)));
+    expect(nav.goto).toHaveBeenCalledTimes(1);
   });
 });

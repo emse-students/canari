@@ -78,6 +78,26 @@ checks `version.json` and falls back to a full page load); the app's own `import
 The listener does not `preventDefault`, so the failing import still rejects and its caller still
 reports it. Pinned by `staleBuild.test.ts`.
 
+#### The same build, and the chunk still fails: a transport failure, retried once (2026-12-15)
+
+Read from a test seat's app log on dev: `/chat` drew the 500 page after `Failed to fetch dynamically
+imported module .../nodes/48.<hash>.js`. The chunk existed and the build was current (`same-build`),
+and Retry recovered it: a stalled or reset request. `src/lib/utils/chunkTransport.ts`:
+
+| Rule | Why |
+|---|---|
+| The `vite:preloadError` handler RECORDS the failure (error object, address, build, a probe promise); `handleClientError` matches the reported error to it by IDENTITY (`caught.error === record.error`), `+error.svelte` acts only on a matched record, and an unmatched record is dropped | classified at the throw, never by text or a clock: a failed import elsewhere (a PDF export) followed by a render crash is neither labelled nor retried. The address is the one thing read from the message, as data to probe. Verified on SvelteKit 3.5.2: `client.js` `load_node`, then `load_route`, then `handle_error` passes `caught.error` unwrapped for anything but an `HttpError`, so the identity holds; the test pins it through the same seam |
+| ONE OWNER PER EVENT: only a `same-build` verdict of `staleBuild` is probed and retried; every other verdict stays `staleBuild`'s | no double handling of a deploy. `staleBuild`'s same-build line is WARN; the ERROR is `chunkTransport`'s (refused chunk, second failure); the crash report of a matched failure is WARN |
+| The address is fetched once, `no-store`: 2xx = served, any other status = refused (a missing chunk, a defect: ERROR, never retried), a thrown fetch = transport | a status is an answer; the next occurrence names its cause |
+| The retry WAITS for the probe (aborted by an `AbortSignal` when the error page unmounts) | retrying while it is pending would retry a 404 chunk; the probe is one bounded fetch. Safari and Firefox may cache a failed module import, so a retry can fail again instantly: the guard bounds it to one |
+| Served or transport: the error page re-runs `goto(..., { replace: true, refreshAll: true })` once | what the button does, without the reader's tap |
+| Guard: `sessionStorage` key `canari:chunk-retry:<build>:<address>` written BEFORE the retry and read back; a null, throwing or non-persisting storage means no auto-retry (WARN) | durable state, no timer; a second failure shows the page and logs ERROR |
+
+The retry is a signal: it logs `[chunkLoad] transport failure on <url>, retried once` at WARN. Measure
+its rate from the app logs (in-app log export, `[chunkLoad]` lines): retries per session against
+sessions; a rate that climbs names a network or server defect, and `refused` ERROR lines name a real
+missing chunk. Pinned by `chunkTransport.test.ts` and `pageCrash.svelte.test.ts`.
+
 ### The same response declares its stylesheets twice, and only one of the two is useful
 
 `resolve(event, { ... })` in `src/hooks.server.ts` takes a `preload` predicate alongside

@@ -1,0 +1,5 @@
+{
+  "description": "What an Android device tells chat-delivery-service about the VISIBLE content-free wakes it received, so G6 can tell a wake never delivered from one received and not fetched. Counts only, carried in the request header below on the device's next GET /mls/push/wake as comma-separated token=count pairs (for example received=3,held=1), and added by the server to push_delivery_daily under the kind wake_device, outcome = token, code message/visible. Each side's spec asserts its header and tokens equal these.",
+  "header": "X-Canari-Wake-Report",
+  "tokens": ["failed", "foreground", "held", "received", "recovered"]
+}
