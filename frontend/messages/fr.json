@@ -458,6 +458,7 @@
   "video_prepare_failed": "La préparation de la vidéo a échoué. Réessayez.",
   "video_prepare_metadata": "Cette vidéo ne peut pas être envoyée sans les informations qu'elle contient (lieu, appareil, date).",
   "video_prepare_interrupted": "La préparation de la vidéo s'est arrêtée quand l'app a quitté l'écran. Réessayez.",
+  "native_pick_waiting": "Préparation de la sélection…",
   "chat_channel_members_title": "Membres du canal",
   "chat_admins_count_label": "Administrateurs - {admins}",
   "chat_members_count_label": "Membres - {regulars}",

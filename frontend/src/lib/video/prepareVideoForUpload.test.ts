@@ -62,12 +62,18 @@ const state: {
   decodes: [number, number | undefined][];
   /** Every window the LOUDNESS was measured over, beside the conversion. */
   loudnessDecodes: [number, number | undefined][];
+  /** The options the engine's input source was built with (what the demuxer reads through). */
+  sourceOptions: {
+    getSize: () => number;
+    read: (s: number, e: number) => Promise<Uint8Array>;
+  } | null;
 } = {
   script: { video: true, audio: true, duration: 20, width: 1080, height: 1920, fps: 60 },
   init: null,
   cancelled: false,
   decodes: [],
   loudnessDecodes: [],
+  sourceOptions: null,
 };
 
 // The muxer here is a stand-in writing zeros: the duration patch reads real bytes in its own test
@@ -121,7 +127,11 @@ vi.mock('mediabunny', () => {
   }
   return {
     ALL_FORMATS: [],
-    BlobSource: class {},
+    CustomSource: class {
+      constructor(options: NonNullable<typeof state.sourceOptions>) {
+        state.sourceOptions = options;
+      }
+    },
     BufferTarget: class {},
     Mp4OutputFormat: class {
       constructor(readonly options: unknown) {}
@@ -260,6 +270,28 @@ describe('trimToVideo', () => {
 });
 
 describe('prepareVideoForUpload', () => {
+  it('reads its source by RANGES through whatever slices it, never whole (a native pick of any size)', async () => {
+    // A source declaring 1.8 GB that has no bytes at all: any read of it whole would throw.
+    const requested: [number, number][] = [];
+    const huge = {
+      size: 1_800_000_000,
+      type: 'video/quicktime',
+      name: 'long.mov',
+      slice(start: number, end: number) {
+        requested.push([start, end]);
+        return { arrayBuffer: async () => new ArrayBuffer(end - start) };
+      },
+    };
+    const prepared = await prepareVideoForUpload(huge);
+
+    expect(state.sourceOptions?.getSize()).toBe(1_800_000_000);
+    const bytes = await state.sourceOptions?.read(1_000_000, 1_000_016);
+    expect(bytes?.byteLength).toBe(16);
+    expect(requested).toEqual([[1_000_000, 1_000_016]]);
+    expect(prepared.sourceBytes).toBe(1_800_000_000);
+    expect(prepared.file.name).toBe('long.mp4');
+  });
+
   it('asks the encoder for the plan and returns a codec-naming fragmented MP4', async () => {
     const seen: number[] = [];
     state.script.progress = [0, 0.5, 1];

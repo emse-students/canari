@@ -107,3 +107,9 @@ the banner down, and a Welcome re-admission that does not.
 banners; a warm open and a COLD start (process killed, relaunched) kept both. Reading one conversation on another seat of the same
 account took only its banner down (the other stayed). A group text raised a banner; the group deleted by its creator while the app
 was in front took that banner down, the unread DM's banner staying. The two narrow cases this entry names are unchanged.
+
+### Watch - a chat list row showed a stale preview while newer messages existed (Mi 9T, 2026-12-14)
+
+Not open work until it recurs (owner, 2026-12-15: an isolated observation that was never reproduced is watched inside its chantier, not listed apart).
+
+Seen once during the readings of `1.10.3-alpha.1` ([readings](../device-verification.md)): on the Mi 9T a conversation row showed an old preview ("Canal E2E établi.") while newer messages were in the conversation. An observation, not yet a defect: not reproduced and no cause known. What the next occurrence needs: the row's conversation id, whether the preview refreshed on opening the conversation or after a restart, and the app log around the newer messages' arrival (the preview update path of the list).

@@ -249,3 +249,11 @@ _2026-12-13: F6 (the polite side's pending offer) is built: rolled back on the r
 Mechanism: [calls](../frontend/modules/calls.md#what-the-131-alpha2-bench-reading-found-2026-10-19-and-the-fix). Delete this entry with F7's fix; F7 is bounded (one unit of three, refunded on audio), so it may also be closed as accepted.
 
 _2026-11-29, owner's 1.8.3 Android log:_ the POLITE callee's mirror case - ICE `disconnected` then `failed`, "asking the initiator to restart (1/3)", then "a restart request is already awaiting its offer" for 66 s with in_kbps=0, because the initiator had itself lost its signalling (`keepalive-lost`); the call ended when the peer left, 76 s after the media died. Inside the documented ~90 s bound, so evidence of the cost, not a new defect. **Corrected 2026-11-30 from the server's side of the same call:** the initiator lost its WHOLE network - HTTP, the chat socket, the call socket and the media together, about 95 s - and came back 12.5 s after the 60 s seat grace, so its resume was refused `no such room`; the case is the network loss outlasting the seat, not a signalling loss alone.
+
+### Watch - a group call that never rang once (D2, unexplained)
+
+Not open work until it recurs (owner, 2026-12-15: an isolated observation that was never reproduced is watched inside its chantier, not listed apart).
+
+**What is known.** One occurrence during the 2026-12-14 dev mesh readings ([readings](../device-verification.md#the-group-call-mesh-readings-of-2026-12-14-on-dev)): a group call was placed and one callee never rang. Otherwise unexplained: no cause found, not reproduced.
+
+**What the next occurrence needs, so that it can be explained and not guessed at:** the server's ring and push log lines for that call id (the `call_ring` and `[PUSH_SEND]` lines of chat-delivery and the call service's ring, by call id), and the callee's app log around the same time (the `[Call]` lines: whether the ring frame arrived, and what the handler decided). Note the call id and the time at the moment it happens.

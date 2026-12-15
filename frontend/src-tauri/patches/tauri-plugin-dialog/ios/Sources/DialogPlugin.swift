@@ -98,6 +98,15 @@ class DialogPlugin: Plugin {
         DispatchQueue.main.async {
           var configuration = PHPickerConfiguration(photoLibrary: PHPhotoLibrary.shared())
           configuration.selectionLimit = (args.multiple ?? false) ? 0 : 1
+          // CANARI PATCH: hand back the asset AS IT IS STORED. `.automatic` (the default) lets the
+          // system choose a representation for the requested type, and for a movie that can mean a
+          // transcode to a "compatible" one before the file is even offered - minutes with no Canari
+          // UI (a 3:36 4K60 HEVC video took 2m16s, 2026-12-14). `.current` never transcodes: the
+          // file the copy below makes is the library's own, and Canari's encoder (WebCodecs, in the
+          // page) is the one place that decides what is uploaded. The page reads the copy by RANGES
+          // (`commands/picked_files.rs`), so its size no longer matters to the WebView.
+          // ONLY for a VIDEO-only picker: `.current` also hands a photo back as stored (HEIC), and
+          // the image consumers (comments, `forms/fileQuestion.ts`) refuse HEIC; a photo keeps `.automatic`.
 
           // If the filters include image or video, use the appropriate filter.
           // If both are true, don't define a filter, which means we will display all media.
@@ -105,6 +114,7 @@ class DialogPlugin: Plugin {
             configuration.filter = .images
           } else if args.pickerMode == .video || (filtersIncludeVideo && !filtersIncludeImage) {
             configuration.filter = .videos
+            configuration.preferredAssetRepresentationMode = .current
           }
 
           let picker = PHPickerViewController(configuration: configuration)

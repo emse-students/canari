@@ -20,6 +20,7 @@
   import { Log } from '$lib/utils/Log';
   import { currentAttachRuntime, opensNatively } from '$lib/utils/chat/attachSources';
   import { pickNatively } from '$lib/utils/chat/nativeAttachPicker';
+  import NativePickProgress from '$lib/components/shared/NativePickProgress.svelte';
   import { showToast } from '$lib/stores/toast.svelte';
   import { m } from '$lib/paraglide/messages';
   import { POST_ATTACHMENTS_MAX, attachmentsFull } from '$lib/posts/attachmentCap';
@@ -210,6 +211,7 @@
 {/if}
 
 <div class="flex flex-col gap-2">
+  <NativePickProgress />
   <!--
     THE SWAP IS A SAME-SIZE CONTENT CHANGE. The chips wrap onto two rows on an Android phone and three
     on an iPhone 12 (measured, 2026-11-06: the text area jumped 148 pt taller under a selection the

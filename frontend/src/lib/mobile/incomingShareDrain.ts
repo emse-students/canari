@@ -8,13 +8,17 @@
  * DISK until the member has picked a destination and that conversation is displayed: the drain runs
  * at mount, before the PIN, and reading a share's files there would hold them in the WebView for as
  * long as the member takes to unlock and choose. Only `stageSharedFiles` reads them, ONE AT A TIME,
- * each through `take_picked_file`, which also deletes the copy - and a copy the composer would refuse
- * is deleted unread. See `docs/wiki/frontend/sharing.md`.
+ * each read BY RANGES (`fileFromNativePick`: never whole into the WebView, a video over the upload
+ * ceiling encoded from its slices) and then released - and a copy the composer would refuse is
+ * released unread. See `docs/wiki/frontend/sharing.md`.
  */
 import { invoke } from '@tauri-apps/api/core';
 import { Log } from '$lib/utils/Log';
 import { appendLog } from '$lib/utils/sessionLog';
 import { refusedBeforePreparation } from '$lib/media';
+import { fileFromNativePick, pickFailureKind } from '$lib/utils/chat/nativeAttachPicker';
+import { releasePickedFile } from '$lib/utils/chat/nativePickedFile';
+import { nativePick } from '$lib/utils/chat/nativePickState.svelte';
 import { discardSharedFiles, parseSharedManifest } from '$lib/mobile/sharedInbox';
 import { incomingShare, type SharedFileEntry } from '$lib/stores/incomingShare.svelte';
 
@@ -84,8 +88,8 @@ export interface SharedStagingResult {
 }
 
 /**
- * Stages a share's files in the composer of `destination` ONE AT A TIME: each copy is read (and deleted) by
- * `take_picked_file`, handed to `stage`, and only then is the next one read - so the WebView holds
+ * Stages a share's files in the composer of `destination` ONE AT A TIME: each copy is read by
+ * ranges (`fileFromNativePick`) and released (`release_picked_file`), handed to `stage`, and only then is the next one read - so the WebView holds
  * one shared file's raw bytes at a time, not the whole share. A copy the composer would refuse
  * (`refusedBeforePreparation`, against the server's `limits`) is deleted UNREAD rather than read
  * whole and refused afterwards. Nothing here throws: a copy that cannot be read is counted in `lost`.
@@ -125,13 +129,19 @@ export async function stageSharedFiles(
       continue;
     }
     let file: File;
+    const flow = nativePick.begin();
     try {
-      const bytes = await invoke<ArrayBuffer>('take_picked_file', { path: entry.path });
-      file = new File([bytes], entry.name, { type: entry.mime, lastModified: Date.now() });
+      file = await fileFromNativePick(entry.path, limits, {
+        flow,
+        known: { name: entry.name, type: entry.mime },
+      });
     } catch (error) {
       result.lost++;
-      console.error(`[SHARE] a shared file could not be read: ${String(error)}`);
+      console.error(`[SHARE] a shared file could not be read: ${pickFailureKind(error)}`, error);
       continue;
+    } finally {
+      flow.end();
+      await releasePickedFile(entry.path);
     }
     try {
       await stage(file, destination);

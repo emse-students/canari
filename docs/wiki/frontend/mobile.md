@@ -5060,7 +5060,7 @@ shared file's name, a path. Only a Swift `Logger` call redacts it (an interpolat
 unless marked `.public`), so the scan exempts it THERE alone, unmarked; `NSLog`, Swift `print` and
 `os_log` write it whole, and there a line says the error's domain and code instead -
 `CanariErrorReason(error)` (`canari_push.h`) in Objective-C, `errorReason(error)` in the NSE. A file
-NAME is content for the same reason: `take_picked_file` says a copy's share id, never its path.
+NAME is content for the same reason: the picked-file commands say a copy's size, never its path.
 
 ### FCM message cache
 
@@ -6891,3 +6891,75 @@ it lands the document paints with the `:root` fallback from `env()`, which is 0 
 that motivated this fix, so the very first paint can have the header at top 0 for the few frames
 before hydration. Publishing from `onPageStarted` was rejected: it runs on the outgoing document, so
 it would be a second source whose value the new document discards.
+
+## A picked file never crosses into the WebView whole (iOS, 2026-12-14)
+
+**The defect, measured on the bench iPhone 12, 1.10.2.** Picking a 3:36 4K60 HEVC video (about 1.8 GB)
+in the post composer lost the page. `PHPickerViewController` returned the ORIGINAL
+(`preferredAssetRepresentationMode` was left at `.automatic`) and copying it took about 2m16s with no
+Canari screen at all; `take_picked_file` then did one whole-file `std::fs::read` and returned the bytes
+in ONE IPC body, `pickNatively` built `new File([bytes])` from them, and the WebContent process died
+under 1.8 GB: the page rebooted. The post-pick compression of #4840 never ran, and every pick log line
+was `debug`, which the in-app ring drops, so the report had nothing.
+
+**The design (owner: *"architecturalement regle, pas de pansements ... toutes les tailles"*).** One path
+for every size, and nothing whole in the page above what the server could take anyway:
+
+- **The copy is a handle** - its path, stateless, re-checked on every call (`commands/picked_files.rs`)
+  against an allowlist of PICKER COPIES ONLY, one predicate (`is_picker_copy`) shared with the sweep: a
+  file whose parent is a `canari-pick-*` directory DIRECTLY under the canonical cache or temporary
+  directory, or a FILE under the share inbox (never a subdirectory). The sweep takes its list of orphan directories when the page starts loading, BEFORE it can pick, and removes only that list in a blocking task (a pick made meanwhile is never in it; a panic of the task is logged). The rest of `Library/Caches` (WebKit caches, the gallery's
+  decrypted staging) is out of reach: it was readable and deletable by the page in the first draft, the
+  review of #4867 closed that. `inspect_picked_file` says its size and, for an MP4 or MOV,
+  its duration (read from the `mvhd` box in Rust, `moov` before or after `mdat`, no decoder), before a
+  byte moves. `read_picked_file_range(path, offset, len)` returns one slice, HARD-capped at
+  `MAX_RANGE_BYTES` (8 MiB): a longer request is REFUSED (`range-too-large`), never clamped, so a
+  caller bug is loud; an offset past the end is `range-out-of-bounds`; the tail is cut like
+  `Blob.slice`. `release_picked_file` deletes the copy and its emptied directories, idempotently (a copy already gone is the typed `not-found`, the normal end of a race, not a warning). The
+  refusals are typed (`{ "kind": ... }`) and classified in the page at the throw
+  (`utils/chat/nativePickedFile.ts`, `PickedFileError`), never by message. `take_picked_file` and
+  `discard_picked_file` no longer exist: nothing can read a pick whole.
+- **A `PickedMediaSource`** (`utils/pickedMediaSource.ts`: `size`, `type`, `name?`, `slice(start, end)`) is
+  the one shape the encoder reads. A web `File` satisfies it as it is; a native copy satisfies it through
+  lazy range reads. `prepareVideoForUpload` takes it and feeds mediabunny a `CustomSource`, so the
+  demuxer asks for the slices it needs. Only the INPUT of the encoder changed; the plan and profiles did not.
+- **What becomes of a pick is decided from its size, known natively** (`pickNatively`,
+  `fileFromNativePick`): a VIDEO over `WHOLE_PICK_MAX_BYTES` (50 MiB, whatever the server ceiling is) is ENCODED FROM RANGES at
+  pick time and the small result is handed back, recorded in `preparedAtPick` with the byte budget it was encoded for (a conversation that allows less encodes it again), so the post composer
+  (`prepareOversizedVideos`) and the chat (`prepareOneChatVideo`) stage it as prepared and never encode
+  it twice; any other type over that bound is refused unread (`chat_media_pick_too_large`); the rest is
+  assembled into a `File` in 4 MiB range reads (the composers' previews, drafts and chat staging all
+  take a `File`, which is why small picks keep one). **THE BOUND IS NOT THE SERVER CEILING** (review of
+  #4867 after #4868): the ceiling is a platform setting, 200 MB by default, and a 190 MB pick assembled
+  whole costs the WebView about 380 MB at the peak, the crash class of the 1.8 GB video. 50 MiB (about
+  100 MB at the peak) is what shipped before the setting; the smaller of the bound and the server
+  ceiling applies.
+- **`preferredAssetRepresentationMode = .current`** (`DialogPlugin.swift`, `CANARI PATCH`): with
+  `.automatic` the system may transcode a movie to a "compatible" representation before it offers it;
+  `.current` never does, so the copy is the library's file as it is. **Set only when the picker is
+  VIDEO-ONLY** (the `.videos` filter): `.current` also hands a photo back as stored (HEIC), which the
+  image consumers refuse (`forms/fileQuestion.ts`). The app's own library menu is MIXED (photos and
+  videos, no filter), so it keeps `.automatic` and a mixed pick may still wait for the system's
+  transcode; a video-only entry point would get the fix. Not verified on the device: the
+  reading below says whether the 2m16s changes. What it must not change is the design above, which does
+  not depend on how long the system takes.
+- **The member sees it.** `NativePickProgress.svelte` (post composer, chat composer, comment composer,
+  CanaReels) shows "Preparation de la selection..." from the tap until the files are ready, then the
+  video's own percentage and cancel (`nativePickState.svelte.ts`: one `NativePickFlow` per pick, so the
+  share drain and the picker never clobber each other; the line shows the most recent live one).
+  A pick a caller can never use (a CanaReel over the longest length) is refused BEFORE any encode
+  through `pickNatively`'s `precheck`, from the length Rust reads. The wording is neutral on purpose:
+  the same picker picks photos.
+- **The cache is swept.** Nothing swept `canari-pick-*` before: a pick whose page died kept its copy
+  forever (1.8 GB each). On iOS, every page load (`Builder::on_page_load`, `PageLoadEvent::Started`)
+  hands a blocking task (never the page-load path itself) that removes the `canari-pick-*` directories directly under the cache - a fresh page holds no handle, so
+  nothing in use can be under them.
+- **Logs are INFO** (into the ring), one line per step and none per slice: pick start, paths returned,
+  native size and duration, compression start and end, and the typed cause of a failure.
+- **Android** picks through a file input (the system grants a `content://` view the page reads in slices
+  already, [chat](modules/chat.md)), so `pickNatively` is iOS only. Its native consumer of the same
+  commands is the share inbox (`stageSharedFiles`, [sharing](sharing.md)), which now reads each copy by
+  ranges too and releases it. The Swift change is verified by compiling in CI only; there is no local
+  Swift build on the Windows bench.
+
+**Reading owed:** the iPhone, a 3+ minute 4K60 video in the post composer (backlog entry "Reading owed - iPhone long video pick").

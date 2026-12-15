@@ -147,3 +147,7 @@ The two left are in that test's `ROOT_ALLOWED`, each blocked by something a `USE
 
 Done when both images carry a non-root `USER` and leave `ROOT_ALLOWED`; the test fails until the
 entry is deleted.
+
+### Watch - two dev chunk URLs answered 522 at the Cloudflare edge for a while (2026-12-14)
+
+Not open work until it recurs (owner, 2026-12-15: an isolated observation is watched inside its chantier). On `dev.canari-emse.fr`, the exact URLs of two `/_app/immutable/chunks/*.js` files answered 522 after about 20 s through the edge, in every encoding and after a purge, while the same URL with a query string answered 200 at once and the origin container served the file. Production was not affected. A few hours later both answered 200 from the edge cache, with no change on our side; the cause is unknown. What the next occurrence needs: the `cf-ray` of a failing request, whether a query-string variant answers, and the origin's access log for that path at the same minute (did the request reach the origin at all).

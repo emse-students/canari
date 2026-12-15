@@ -75,7 +75,7 @@ only" was stale), [NOTIF-15](cross-client-testing-archive.md) (was `pending`), t
 | Migration 213 on dev | PASS: `submissions.email` is gone |
 | Mail: Gmail-like composer, thread width, reactions, recipient faces, undo pill fade | CONSIDERED PASSED by the owner's decision of 2026-12-14: the test accounts have no school mailbox, so no sitting can read them |
 
-**Observation, not a defect:** on the Mi 9T a chat list row showed a stale preview ("Canal E2E établi.") while newer messages existed ([entry](backlog.d/p3-a-chat-list-row-showed-a-stale-preview-while-newer-messages-existed.md)).
+**Observation, not a defect:** on the Mi 9T a chat list row showed a stale preview ("Canal E2E établi.") while newer messages existed ([watched](backlog.d/conversations-dm-pairs-unread-sync-and-banners.md#watch---a-chat-list-row-showed-a-stale-preview-while-newer-messages-existed-mi-9t-2026-12-14)).
 
 ## The group-call mesh readings of 2026-12-14 on dev
 
@@ -89,13 +89,13 @@ The lead read the group-call mesh on dev (`group_calls_mode = mesh`, relay none)
 | Empty-room ring (a, b, c first half) | PASS; second half of (c), read 2026-12-14 on dev 1.10.3-alpha.1: PASS. A caller first, a participant last, and the killed Mi 9T rang its full 60 s window. |
 | One device per user | PASS |
 | Late join | Not built ([the entry](backlog.d/group-calls-roster-resume-and-ios-ring.md#p2---an-active-group-call-can-be-joined) stays) |
-| Old-app UX | Not verified ([a reading entry](backlog.d/reading-owed-group-call-ring-on-an-old-app.md)) |
+| Old-app UX | Not read; considered passed by the owner on 2026-12-15 (reading it would downgrade a bench phone, risking its data), entry deleted |
 | D1 | Defect: answering a group call after an account switch in the same process threw `CallServiceRetiredError` (fixed, [reading owed](backlog.d/reading-owed-d1-group-call-answer-after-an-account-switch-mi-9t.md)) |
-| D2 | Defect: a group call that never rang once, unexplained ([entry](backlog.d/p2-a-group-call-that-never-rang-once-d2-unexplained.md)) |
+| D2 | Defect: a group call that never rang once, unexplained ([watched](backlog.d/group-calls-roster-resume-and-ios-ring.md#watch---a-group-call-that-never-rang-once-d2-unexplained)) |
 
 **Verdict: production group calls stay ON (mesh).** The owner flipped the production switches on 2026-12-14 at 11:32 UTC and the relay was set back to none.
 
-Entries closed by this: the one-device-per-user reading (deleted); the empty-room reading was narrowed to its unread second half (kept); the 3-way and caps readings are recorded on [the work-left entry](backlog.d/group-calls-roster-resume-and-ios-ring.md#p2---group-calls-what-is-left-after-the-mesh-client-half-and-the-sfu-leg-module), which keeps the SFU part.
+Entries closed by this: the one-device-per-user reading (deleted); the empty-room reading is closed (second half read PASS, 2026-12-14; entry deleted); the old-app UX reading is closed (owner, 2026-12-15: considered passed, entry deleted); the 3-way and caps readings are recorded on [the work-left entry](backlog.d/group-calls-roster-resume-and-ios-ring.md#p2---group-calls-what-is-left-after-the-mesh-client-half-and-the-sfu-leg-module), which keeps the SFU part.
 
 ## The smoke of 2026-12-14 (`1.10.2-alpha.7`), the build the `1.10.2` stable shipped
 
