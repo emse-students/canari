@@ -162,7 +162,8 @@ export function createStaleBuildRecovery(deps: StaleBuildDeps): StaleBuildRecove
         );
         return verdict;
       case 'same-build':
-        console.error(
+        // WARN: the one ERROR for this event is `chunkTransport`'s (a refused chunk, or a second failure).
+        console.warn(
           `[staleBuild] a lazy module failed to load on build ${deps.runningVersion}, which is still the served build - not a deploy, no reload offered:`,
           error
         );
