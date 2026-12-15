@@ -1,6 +1,10 @@
 import { loadAdminQueueCounts } from '$lib/admin/adminQueueCounts.svelte';
 import { apiFetch } from '$lib/utils/apiFetch';
 import { chunkForLeafBudget, fitsLeafBudget } from '$lib/utils/jsonLeafBudget';
+import {
+  chunkPartnershipCodes,
+  PartnershipCodesPartialError,
+} from '$lib/associations/partnershipCodes';
 import { Log } from '$lib/utils/Log';
 import { getToken } from '$lib/stores/auth';
 import { coreUrl, mediaUrl, socialUrl } from '$lib/utils/apiUrl';
@@ -3771,17 +3775,24 @@ export async function addPartnershipCodes(
   cardId: string,
   codes: string[]
 ): Promise<{ added: number; totalCodes: number }> {
-  // A pasted stock can hold thousands of codes, one leaf each: sent in chunks under the edge WAF's
-  // 1000-leaf wall (`jsonLeafBudget.ts`). `added` is summed, `totalCodes` is the last answer's.
+  // A pasted stock can hold thousands of codes: sent in chunks of at most the server's cap
+  // (`PARTNERSHIP_CODES_MAX_PER_REQUEST`, 500, itself under the edge WAF's 1000-leaf wall), in order,
+  // each awaited. `added` is summed, `totalCodes` is the last answer's.
   let added = 0;
   let totalCodes = 0;
-  for (const part of chunkForLeafBudget(codes, 1)) {
-    const answer = await request<{ added: number; totalCodes: number }>(
-      `/api/associations/${encodeURIComponent(associationId)}/partnerships/${encodeURIComponent(cardId)}/codes`,
-      { method: 'POST', body: JSON.stringify({ codes: part }) }
-    );
-    added += answer.added;
-    totalCodes = answer.totalCodes;
+  for (const part of chunkPartnershipCodes(codes)) {
+    try {
+      const answer = await request<{ added: number; totalCodes: number }>(
+        `/api/associations/${encodeURIComponent(associationId)}/partnerships/${encodeURIComponent(cardId)}/codes`,
+        { method: 'POST', body: JSON.stringify({ codes: part }) }
+      );
+      added += answer.added;
+      totalCodes = answer.totalCodes;
+    } catch (e) {
+      Log.w('associations', `partnership codes: a chunk failed after ${added} added`, e);
+      if (added === 0) throw e;
+      throw new PartnershipCodesPartialError(added, e);
+    }
   }
   return { added, totalCodes };
 }
