@@ -145,3 +145,16 @@ export async function withoutOverLongVideos(
   warnLowerQuality(outcomes);
   return kept;
 }
+
+/**
+ * The pick-time vetting EVERY composer runs on what a member picked (posts, post editor, conversation):
+ * a pick with no possible video passes untouched and without an await, anything else goes through
+ * {@link withoutOverLongVideos} (duration refusal, ONE lower-quality toast, nothing planned twice for a
+ * file the native picker already encoded).
+ */
+export async function vetPickedFiles(
+  files: File[],
+  media: Pick<MediaService, 'uploadLimits'>
+): Promise<File[]> {
+  return files.some(mayBeVideo) ? withoutOverLongVideos(files, media) : files;
+}

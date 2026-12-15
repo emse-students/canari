@@ -19,6 +19,7 @@ vi.mock('$lib/stores/toast.svelte', () => ({ showToast }));
 import {
   maxVideoMinutes,
   maxVideoSeconds,
+  vetPickedFiles,
   warnLowerQuality,
   withoutOverLongVideos,
 } from './videoDurationLimit';
@@ -150,5 +151,24 @@ describe('a video the native picker already encoded', () => {
     );
     expect(await withoutOverLongVideos([encoded], media(50 * 1024 * 1024))).toEqual([encoded]);
     expect(showToast).not.toHaveBeenCalled();
+  });
+});
+
+describe('vetPickedFiles (the conversation composer pick)', () => {
+  it('passes a photo through untouched, never reading the ceiling', async () => {
+    const photo = new File(['x'], 'p.jpg', { type: 'image/jpeg' });
+    const uploadLimits = vi.fn();
+    expect(await vetPickedFiles([photo], { uploadLimits })).toEqual([photo]);
+    expect(uploadLimits).not.toHaveBeenCalled();
+  });
+  it('refuses an over-long video and says why', async () => {
+    meta.durationMs = 60 * 60 * 1000;
+    expect(await vetPickedFiles([video], media(MIB100))).toEqual([]);
+    expect(showToast).toHaveBeenCalledTimes(1);
+  });
+  it('warns ONCE for a long video that will be reduced', async () => {
+    meta.durationMs = 582_000;
+    expect(await vetPickedFiles([video], media(50 * 1024 * 1024))).toEqual([video]);
+    expect(showToast).toHaveBeenCalledTimes(1);
   });
 });

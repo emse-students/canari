@@ -98,6 +98,7 @@
   import { stageSharedFiles } from '$lib/mobile/incomingShareDrain';
   import { discardSharedFiles } from '$lib/mobile/sharedInbox';
   import { MediaService } from '$lib/media';
+  import { vetPickedFiles } from '$lib/video/videoDurationLimit';
   import { signOutGeneration } from '$lib/stores/auth';
   import { resolveConversationKey } from '$lib/utils/chat/openConversationFromId';
   import { followPendingChatOpening } from '$lib/utils/chat/followPendingChatOpening.svelte';
@@ -1433,7 +1434,19 @@
   /** Forwards selected files to the messaging composable for upload. */
   function handleFilesSelected(files: File[]) {
     whenSessionUp(`${files.length} file(s)`, () => {
-      void messaging.handleFilesSelected(files, msgCtx());
+      // The same pick-time vetting as the post composers: a video too long is refused here, and a
+      // reduced encode is told once (a file the native picker encoded is not told again).
+      void vetPickedFiles(files, new MediaService())
+        .then((kept) => {
+          if (kept.length === 0) {
+            log(`[SEND] ${files.length} picked file(s) all refused at pick`);
+            return;
+          }
+          return messaging.handleFilesSelected(kept, msgCtx());
+        })
+        .catch((e: unknown) => {
+          log(`[SEND] pick vetting threw, the files were NOT queued: ${String(e)}`);
+        });
     });
   }
 
