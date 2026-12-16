@@ -1,4 +1,5 @@
 <script lang="ts">
+  import Button from '$lib/components/ui/Button.svelte';
   import { Ban, Copy, Scissors, ShieldAlert } from '@lucide/svelte';
   import { m } from '$lib/paraglide/messages';
   import { copyId } from '$lib/utils/copyId';
@@ -156,8 +157,8 @@
     </div>
   {/if}
   <div class="flex flex-wrap items-center gap-2 pt-1">
-    <button
-      type="button"
+    <Button
+      variant="bare"
       onclick={() => void copyId(liveId)}
       class="text-text-muted/50 hover:text-text-muted text-2xs flex items-center gap-1 font-mono transition-colors"
       title={m.admin_copy_id_label()}
@@ -165,31 +166,33 @@
     >
       {liveId}
       <Copy size={10} />
-    </button>
+    </Button>
     {#if withdrawable}
-      <button
-        type="button"
+      <Button
+        variant="secondary"
+        size="compact"
         onclick={() => (withdrawOpen = true)}
-        class="border-cn-border text-text-muted flex items-center gap-1.5 rounded-lg border px-3 py-1.5 text-xs font-semibold transition-colors hover:border-red-400 hover:text-red-600"
+        class="hover:text-red-solid"
         data-moderation-live-withdraw
       >
         <Ban size={13} />
         {m.moderation_live_withdraw_button()}
-      </button>
+      </Button>
     {/if}
     {#if liftable && live.broadcasterId}
       <LiftWithdrawalButton userId={live.broadcasterId} name={broadcasterName} {onLifted} />
     {/if}
     {#if cuttable}
-      <button
-        type="button"
+      <Button
+        variant="secondary"
+        size="compact"
         onclick={() => (dialogOpen = true)}
-        class="border-cn-border text-text-muted ml-auto flex items-center gap-1.5 rounded-lg border px-3 py-1.5 text-xs font-semibold transition-colors hover:border-red-400 hover:text-red-600"
+        class="hover:text-red-solid ml-auto"
         data-moderation-live-cut
       >
         <Scissors size={13} />
         {m.moderation_live_cut_button()}
-      </button>
+      </Button>
     {/if}
   </div>
 </div>

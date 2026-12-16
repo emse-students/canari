@@ -185,6 +185,26 @@ export function holdMicrophone(holder: string): (why: string) => void {
   };
 }
 
+/**
+ * Whether the microphone is in use RIGHT NOW, read from the app's own durable facts (never a timer or
+ * a failure): a call is ringing or running (`callSoundPhase`), or a capture holds the microphone
+ * ({@link holdMicrophone}, which every voice note, reel recording, live and call goes through). Gives
+ * the reason, for the log. Used by the download path: the save picker is another activity, and Android
+ * ends an app holding a one-time microphone grant when it leaves the foreground.
+ *
+ * KNOWN LIMIT: a video-only camera stream is not held (no audio constraint), so it is not seen here.
+ */
+export function mediaCaptureInUse(): { active: boolean; reason: string } {
+  armAudioSession();
+  if (facts.callPhase === 'calling' || facts.callPhase === 'incall') {
+    return { active: true, reason: `call phase ${facts.callPhase}` };
+  }
+  if (facts.microphoneHeld) {
+    return { active: true, reason: `microphone held by ${[...microphoneHolds].join(', ')}` };
+  }
+  return { active: false, reason: 'no call and no microphone capture' };
+}
+
 /** What each watched audio track does when it stops or ends, called at most once. */
 const trackEnds = new WeakMap<object, () => void>();
 let stopWatchInstalled = false;
