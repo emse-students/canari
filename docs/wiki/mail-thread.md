@@ -33,6 +33,15 @@ state; the order is by date, stable. Input order does not matter, so a copy kept
 older build (newest first) draws right. Replying to the last message when it is the account's own
 works as before (`replyMessage` already handles an own message).
 
+**A sent answer shows in the open thread (1.11.1).** The outbox tells `send_answered` (with the id of
+the message answered, `origin`) each time the SERVER answers a send: a direct send, a drain, and a send
+held back for the undo window, which is told only when it really leaves, never while "Annuler" can
+still take it back. `MailThread` follows it: when `origin` is a message of the thread it reads the
+conversation again (`answersThread`, one `GetConvRequest`), draws what the server returns (no
+optimistic copy, so no duplicate; `threadMessages` still dedupes by `Message-ID`), opens the new
+messages and keeps the copy. No timer, no polling. The Inbox row is not touched: an own message does
+not bump it (C).
+
 ## C - an own message does not bump the Inbox
 
 A search `inid:"2"` returns a conversation because of ITS messages in the Inbox (so a thread is in the

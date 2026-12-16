@@ -788,7 +788,27 @@ describe('the undo window of a send (a not-before time on the durable entry)', (
     await box.drain();
     expect(server.delivered).toHaveLength(1);
     expect(mailOutboxKeys(USER)).toEqual([]);
+    // Silent for the reader (no toast), yet the thread is told, once, at the real send.
+    expect(events).toEqual([{ kind: 'send_answered', origin: null }]);
+  });
+
+  it('a reply tells its thread only when the send really leaves, never inside the undo window', async () => {
+    const server = fakeServer();
+    const { c, now } = clock();
+    const { box } = outbox(server, { now });
+    const events: OutboxEvent[] = [];
+    box.onEvent((e) => events.push(e));
+    const reply: OutgoingMessage = {
+      ...message('Re: Gala'),
+      origin: { kind: 'reply', messageId: '77', messageIdHeader: '<a@b>' },
+    };
+    await box.send(reply, { undoWindowMs: 5000 });
+    c.t += 4999;
+    await box.drain();
     expect(events).toEqual([]);
+    c.t += 1;
+    await box.drain();
+    expect(events).toEqual([{ kind: 'send_answered', origin: '77' }]);
   });
 
   it('a KILL during the window still sends it exactly once at the next run, never doubled', async () => {

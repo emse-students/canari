@@ -49,7 +49,14 @@ function message(id: string, to: number, cc = 0): MailMessage {
 async function render(messages: MailMessage[], selfAddresses: string[] = ['me@etu.emse.fr']) {
   const conversation: MailConversation = { id: 'c1', subject: 'Gala', messages };
   let acted: ((op: string, ids: string[]) => void) | undefined;
+  let outboxHandler: ((event: { kind: string; origin?: string | null }) => void) | undefined;
   const client = {
+    outbox: {
+      onEvent: vi.fn((handler: (event: { kind: string; origin?: string | null }) => void) => {
+        outboxHandler = handler;
+        return () => {};
+      }),
+    },
     store: {
       offline: false,
       keptThread: vi.fn(async () => null),
@@ -87,7 +94,16 @@ async function render(messages: MailMessage[], selfAddresses: string[] = ['me@et
     expect(target.querySelector('[data-mail-message-actions]')).not.toBeNull()
   );
   flushSync();
-  return { target, onCompose, acted: (op: string, ids: string[]) => acted?.(op, ids) };
+  return {
+    target,
+    onCompose,
+    client,
+    setServer: (next: MailMessage[]) => {
+      conversation.messages = next;
+    },
+    sendAnswered: (origin: string | null) => outboxHandler?.({ kind: 'send_answered', origin }),
+    acted: (op: string, ids: string[]) => acted?.(op, ids),
+  };
 }
 
 const labels = (root: Element) =>
@@ -248,5 +264,26 @@ describe('MailThread one grid for folded and open messages', () => {
       expect(row!.className).toContain('py-3');
       expect(row!.className).not.toMatch(/bg-cn-surface|rounded|\bpx-/);
     }
+  });
+});
+
+describe('MailThread after a send is accepted', () => {
+  it('reads the conversation again for an answer to one of its messages, and draws the reply', async () => {
+    const { target, client, setServer, sendAnswered } = await render([message('1', 2)]);
+    expect(client.api.conversation).toHaveBeenCalledTimes(1);
+    setServer([message('1', 2), message('2', 3)]);
+    sendAnswered('1');
+    await vi.waitFor(() => expect(client.api.conversation).toHaveBeenCalledTimes(2));
+    await vi.waitFor(() => expect(client.store.keepThread).toHaveBeenCalledTimes(2));
+    flushSync();
+    expect(target.querySelectorAll('[data-mail-message-actions]').length).toBeGreaterThan(0);
+  });
+
+  it('does not read again for a send answering another thread, or a new mail', async () => {
+    const { client, sendAnswered } = await render([message('1', 2)]);
+    sendAnswered('999');
+    sendAnswered(null);
+    flushSync();
+    expect(client.api.conversation).toHaveBeenCalledTimes(1);
   });
 });
