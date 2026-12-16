@@ -58,6 +58,7 @@ describe('standingOf: the gap is always toward the player ahead', () => {
       gapUp: { playerId: 'hugo', name: 'HUGO', points: 480 },
       leadOver: null,
       of: null,
+      onPodium: false,
     });
     expect(Object.keys(s ?? {})).not.toContain('last');
   });
@@ -82,6 +83,29 @@ describe('standingOf: the gap is always toward the player ahead', () => {
     expect(standingOf(rankPlayers([player('a', 5)]), 'a')?.of).toBe(1);
     const level = rankPlayers([player('a', 0, 1), player('b', 0, 2)]);
     expect(standingOf(level, 'b')?.of).toBe(2);
+  });
+
+  it('says onPodium by the rule that draws the podium: the lowest score is never on it', () => {
+    // 3 players [1915, 934, 0]: the podium shows two, so the 0-point player is NOT on it.
+    const three = rankPlayers([player('a', 1915, 1), player('b', 934, 2), player('c', 0, 3)]);
+    expect(topOf(three, 3).map((p) => p.playerId)).toEqual(['a', 'b']);
+    expect(['a', 'b', 'c'].map((id) => standingOf(three, id)?.onPodium)).toEqual([
+      true,
+      true,
+      false,
+    ]);
+    // Everyone level: no last, everyone stands on the podium (up to three places).
+    const level = rankPlayers([player('a', 5, 1), player('b', 5, 2)]);
+    expect(standingOf(level, 'b')?.onPodium).toBe(true);
+    // Fourth of five is off the three places even though not last.
+    const five = rankPlayers([100, 90, 80, 70, 10].map((pts, i) => player(`p${i}`, pts, i)));
+    expect([0, 1, 2, 3, 4].map((i) => standingOf(five, `p${i}`)?.onPodium)).toEqual([
+      true,
+      true,
+      true,
+      false,
+      false,
+    ]);
   });
 
   it('knows nobody it was not given', () => {

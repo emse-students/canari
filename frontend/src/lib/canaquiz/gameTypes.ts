@@ -47,6 +47,7 @@ export interface RankedPlayer {
 interface NeighbourRef {
   playerId: string;
   name: string;
+  /** The GAP between the two players (>= 0), as the server sends it - never the neighbour's total. */
   points: number;
 }
 
@@ -60,6 +61,8 @@ export interface PlayerStanding {
   leadOver: NeighbourRef | null;
   /** Players in the field, or null when the server keeps it back (nobody is shown last). */
   of: number | null;
+  /** On the podium the projector draws (the server's own rule): the only source of "podium". */
+  onPodium: boolean;
 }
 
 interface GameMe {
