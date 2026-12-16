@@ -1,0 +1,3 @@
+### Changed - other people can now contribute: a label arms your own pull request, a maintainer approves it, the hooks take seconds
+
+A pull request from anyone but the owner's account and Dependabot is armed by its author's `ready-to-merge` label and needs a maintainer's approval of its current commit (a required status, `Maintainer approval`); the commit hook formats the staged files only and the push runs seconds-long checks, merges nothing and needs no private denylist. New: a French `CONTRIBUTING.md`, pull request template, three issue forms, a short code of conduct. See [cicd](docs/wiki/cicd.md#who-arms-a-pull-request-the-maintainer-and-dependabot-by-themselves-everyone-else-by-label-2026-12-16).

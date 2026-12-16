@@ -1,41 +1,33 @@
 #!/usr/bin/env bash
-# THE LOCAL HALF OF CI: what runs at COMMIT, what runs at PUSH, and what stays in CI ONLY.
+# THE LOCAL HALF OF CI: a commit that formats, a push that checks in seconds, and CI for the rest.
 #
-# THE OWNER'S DECISION (2026-11-15): *"tout ce qui est verifie a la PR devrait etre verifie au
-# commit, la fusion de PR devrait etre une formalite"*. Three tiers follow from it:
-#   commit   fast checks scoped to the STAGED files - doc links, the plan, the private-data guard,
-#            the native-log guard, the controls ratchet, the touched module's own unit tests.
-#   push     what the pushed files touch (owner, 2026-11-16): the jobs `ci-scopes.sh` - CI's own
-#            filters - plans for the diff since the last verified commit, after merging the latest
-#            origin/main into a feature branch so the run tests what CI tests. The full suites are
-#            CI's.
-#   ci-only  what a Windows workstation cannot run: listed in JOB_TIERS below with the reason.
+# THE OWNER'S DECISION (2026-12-16, revising the 2026-11-15 and 2026-11-16 ones): *"Le minimum, la
+# CI fait le reste"*, and *"Nos machines ne sont meme pas obligees de garder les controles complets
+# si c'est inutile"*. ONE behaviour for everyone, a maintainer or a first-time contributor, and no
+# switch to a heavier one:
+#   commit   format and lint the STAGED files only, on two threads (a few seconds, never every
+#            core); a missing Rust toolchain matters only to a commit that stages Rust.
+#   push     the checks of the pushed range's paths (doc links, the plan, the private-data guard,
+#            the ratchet, the lockfile and Tauri guards, the services' typecheck, lint of the
+#            changed frontend files) and the whole-tree scans that take seconds. It merges nothing
+#            and needs no private denylist, no Rust, no shellcheck: a missing tool is said and left
+#            to CI. Every complete suite is GitHub's, on every pull request, and `CI passed` is
+#            what merges.
+#   ci-only  everything else: listed in JOB_TIERS below with the reason. The inventory, with the CI
+#            job that covers each check, is docs/wiki/cicd.md ("Checks at commit, at push, and in
+#            CI only").
 # Every command a check runs is `checks.sh`'s or a Make target's - this file decides WHEN, never
-# HOW. The inventory, with measured durations, is docs/wiki/cicd.md
-# ("Checks at commit, at push, and in CI only").
-#
-# THE PUSH HAS TWO WEIGHTS (owner, 2026-12-16, revising the 2026-11-15 and 2026-11-16 decisions):
-#   light  the branch has an open DRAFT pull request, or none yet: the checks that take seconds -
-#          the path rules, whole-tree scans, ratchet, lockfile and Tauri guards, the services'
-#          typecheck, the linter and the formatter. The WASM, svelte-check and the vitest run the
-#          range reaches (the checks that wait for a machine slot) are left to the next tier.
-#   full   the pull request is READY (or the state cannot be read: a doubt is never read as light),
-#          a release branch or a tag: everything the push tier ever ran.
-# A draft therefore costs seconds per push, and the full tier is owed ONCE, before the pull request
-# is marked ready: `local-ci.sh ready` runs it and then marks it, `ready-check` asks whether it
-# has passed on exactly this commit. GitHub CI runs every job on every pull request either way.
+# HOW. `local-ci.sh all` (`make run-ci`) runs the complete local plan BY HAND, for whoever wants it
+# before a risky change; no hook calls it.
 #
 # Usage:
-#   local-ci.sh commit             called by .husky/pre-commit, after the fixers
+#   local-ci.sh commit             called by .husky/pre-commit
 #   local-ci.sh push <remote>      called by .husky/pre-push, the pushed refs on stdin
-#   local-ci.sh all                every local check, whatever changed (`make run-ci`)
-#   local-ci.sh push-plan <base>   print the push plan for <base>..HEAD, run nothing (the self-test)
-#   local-ci.sh tier               print "light" or "full": what a push of this branch runs (below)
-#   local-ci.sh ready [<pr>]       run the FULL plan on HEAD, then mark the pull request ready
-#   local-ci.sh ready-check        exit 0 only when the full plan passed on exactly HEAD
+#   local-ci.sh all                every local check, whatever changed (`make run-ci`), by hand
+#   local-ci.sh push-plan <base> [light|full]   print the push plan for <base>..HEAD, run nothing (the self-test)
 #   local-ci.sh tiers              print JOB_TIERS (read by local-ci.test.sh)
-# LOCAL_CI_DRY_RUN=1 makes the COMMIT tier print `PLAN <check>: <command>` instead of running it. The
-# push tier refuses it: a dry push that passed would send unchecked commits, and it writes no stamp.
+# LOCAL_CI_DRY_RUN=1 makes a run print `PLAN <check>: <command>` instead of running it. The push
+# refuses it: a dry push that passed would send unchecked commits, and it writes no stamp.
 set -euo pipefail
 
 ROOT="$(git rev-parse --show-toplevel)"
@@ -73,8 +65,8 @@ boot-nest-apps                     ci-only   boots each service on PostgreSQL, R
 test-social-integration            ci-only   integration specs on PostgreSQL and Redis
 test-chat-delivery-integration     ci-only   integration specs on PostgreSQL
 test-typescript-backend            split     tsc --noEmit (typecheck, specs included) per service at push; lint, build and the jest suites in CI only
-test-frontend                      split     frontend-prepare and frontend-lint at push; dead-code and frontend-build in CI only
-test-frontend-shards               split     checks.sh frontend-test-related at push: the tests the range reaches; the whole suite in CI only
+test-frontend                      split     frontend-lint-changed (the files of the range) at push; the whole-tree lint, svelte-check, vitest, dead-code and frontend-build in CI only
+test-frontend-shards               ci-only   the whole vitest suite in shards (no local run: the push no longer reaches vitest)
 test-android                       ci-only   android-unit-tests.sh: a Gradle run
 compile-android-app                ci-only   needs the Android SDK and NDK
 compile-ios-app                    ci-only   needs macOS and Xcode
@@ -95,13 +87,6 @@ mkdir -p "$STATE_DIR"
 # The commit a push run verified, per worktree. It answers ONE question - "did every local check
 # pass on exactly this commit" - and a commit is immutable, so it cannot go stale.
 STAMP="$STATE_DIR/verified-head"
-# The merge commit THIS hook made, verified, and asked to be pushed again. It answers a different
-# question from the stamp - "is this the push I asked for" - so it is its own file: a stamped
-# commit that fell behind main is merged again, the commit this hook asked for is sent as it is.
-RESEND="$STATE_DIR/resend-head"
-# The commit a LIGHT push verified. Weaker than the stamp, so it is its own file: only the stamp
-# (every check of the full tier passed) may answer `ready-check`.
-LIGHT_STAMP="$STATE_DIR/verified-light-head"
 ZERO=0000000000000000000000000000000000000000
 
 say() { printf '%s\n' "$*"; }
@@ -373,7 +358,7 @@ push_plan() {
   if [ -n "$base" ]; then
     range="$(git diff --name-only --diff-filter=ACMRD "$base" HEAD)"
     moved="$(git diff --name-only --diff-filter=DR "$base" HEAD)"
-    commit_rules "$(git diff --name-only --diff-filter=ACMR "$base" HEAD)" "$range" "$moved" push
+    push_path_rules "$(git diff --name-only --diff-filter=ACMR "$base" HEAD)" "$range" "$moved"
   fi
   # The whole-tree scans of `make test-ci-scripts`, seconds each, whatever the range touched.
   local t=.github/scripts/tests
@@ -391,9 +376,10 @@ push_plan() {
   echo "tauri-parity|bash .github/scripts/checks.sh tauri-parity"
   [ "$(scope harness)" = "true" ] && echo "CI only: test-harness" >&2
   if [ "$(scope frontend)" = "true" ] && [ "$PUSH_WEIGHT" = light ]; then
-    echo "frontend-lint-fast|bash .github/scripts/checks.sh frontend-lint-fast"
-    echo "FULL TIER (owed before the pull request is ready): frontend-generated, svelte-check, frontend-test" >&2
-    echo "CI only: dead-code, frontend-build" >&2
+    # The push lints the files of the range only, on two threads: the whole-tree lint is 60-88 s on
+    # every core, and CI's test-frontend job runs it on every pull request.
+    echo "frontend-lint-changed|bash .github/scripts/checks.sh frontend-lint-changed ${base:-origin/main}"
+    echo "CI only: the whole-tree lint, svelte-check, vitest, dead-code, frontend-build (test-frontend)" >&2
   elif [ "$(scope frontend)" = "true" ]; then
     echo "frontend-generated|bash .github/scripts/local-ci.sh generated"
     echo "frontend-lint|bash .github/scripts/checks.sh frontend-lint"
@@ -439,75 +425,24 @@ require_tools() {
   [ -z "$missing" ] || refuse "missing on this machine:$missing. CI has them; install them (docs/wiki/development.md) - a check that cannot run here is not a check that passed."
   # Said before a run of minutes, not three minutes into it: docs-private-guard refuses an unset one.
   if [ -z "${DOCS_PRIVATE_DENYLIST_FILE:-}" ]; then
-    refuse "DOCS_PRIVATE_DENYLIST_FILE is not set. Point it at the out-of-repo denylist, or set it to 'none' to declare this machine has none (CI does) - docs/wiki/cicd.md#checks-at-commit-at-push-and-in-ci-only"
+    say "local-ci: DOCS_PRIVATE_DENYLIST_FILE is not set: the named-infrastructure half of the private-data scan DID NOT RUN here (the pattern half did). CI runs the pattern half on every pull request; set the variable to the out-of-repo list if you hold one."
   fi
-}
-
-# ── The weight of a push: light for a draft, full for a ready pull request ─────────────────────────
-# The state of the branch's pull request: draft | ready | none | unknown. LOCAL_CI_PR_STATE names it
-# without asking GitHub, but ONLY under LOCAL_CI_SELFTEST=1 (the self-test): an ambient variable in a
-# developer's shell must never turn the full tier into a light one. `unknown` is a gh that is
-# missing, unauthenticated or unreachable, or a branch that cannot be named (a detached HEAD): it
-# is said, and read as FULL below. With several open pull requests on one head, ANY ready one makes
-# it ready.
-pr_state() { # <branch>
-  if [ -n "${LOCAL_CI_PR_STATE:-}" ] && [ "${LOCAL_CI_SELFTEST:-}" = "1" ]; then
-    printf '%s\n' "$LOCAL_CI_PR_STATE"
-    return 0
-  fi
-  if [ -z "${1:-}" ] || [ "$1" = "HEAD" ]; then
-    say "local-ci: no branch name (a detached HEAD), so the state of the pull request is unknown" >&2
-    echo unknown
-    return 0
-  fi
-  local out
-  if ! command -v gh >/dev/null 2>&1; then
-    say "local-ci: gh is not installed, so the state of the pull request is unknown" >&2
-    echo unknown
-    return 0
-  fi
-  if ! out="$(gh pr list --head "$1" --state open --json isDraft --jq 'if length == 0 then "none" elif any(.[]; .isDraft | not) then "false" else "true" end' 2>"$STATE_DIR/pr-state.log")"; then
-    say "local-ci: gh could not read the pull request of $1 (the end of $STATE_DIR/pr-state.log: $(tail -n 1 "$STATE_DIR/pr-state.log"))" >&2
-    echo unknown
-    return 0
-  fi
-  case "$out" in
-    none) echo none ;;
-    true) echo draft ;;
-    false) echo ready ;;
-    *)
-      say "local-ci: gh answered '$out' for the pull request of $1, which is not an answer" >&2
-      echo unknown
-      ;;
-  esac
-}
-
-# light | full for a pull request state. ONLY a draft or no pull request at all is light: a ready
-# pull request, and any state this cannot name, owes everything, because the light tier must never
-# be what stands between an unreadable state and the full run.
-weight_for_state() { # <state>
-  case "$1" in
-    draft | none) echo light ;;
-    *) echo full ;;
-  esac
-}
-
-# Did every check THIS weight owes pass on <commit>? A full stamp covers a light push (it ran a superset).
-stamp_covers() { # <commit>
-  [ "$(cat "$STAMP" 2>/dev/null)" = "$1" ] && return 0
-  [ "$PUSH_WEIGHT" = light ] && [ "$(cat "$LIGHT_STAMP" 2>/dev/null)" = "$1" ]
 }
 
 # ── push ─────────────────────────────────────────────────────────────────────────────────────────
-# WHERE A PUSH GOES DECIDES WHETHER MAIN IS MERGED INTO IT. A feature branch becomes a pull request
-# into main, so main is merged first and the run tests what CI will. A release branch or a tag is
-# not headed for main - merging main into a release fix would ship main's unreleased work with it -
-# so it is checked as it is, against its own base. main itself takes changes through a pull request
-# only (ruleset 22152902), so a push to it is refused here, by name, before minutes of checks.
+# ONE PUSH, FOR EVERYONE, AND IT TAKES SECONDS (owner, 2026-12-16: "Nos machines ne sont meme pas
+# obligees de garder les controles complets si c'est inutile"). The hook runs the checks of the
+# range's paths and the whole-tree scans that cost seconds; every complete suite is GitHub's, on every
+# pull request, and `CI passed` is what merges.
+# IT MERGES NOTHING, since 2026-12-16. It used to merge origin/main into the branch so the run tested
+# what CI tests, which cost a history rewrite and a refused-once push for a result CI re-derives on
+# its own (GitHub tests the pull request MERGED onto main, and shows a conflict on the page). The
+# range is the branch's own commits since it left main; what the merged tree breaks is CI's.
+# A push to main is refused by name (ruleset 22152902 takes pull requests only), before any check.
 mode_push() {
-  local head lref lsha rref rsha commit pushing=0 passthrough=0 ref_base="" push_branches=()
+  local head lref lsha rref rsha commit pushing=0 passthrough=0 ref_base=""
   if [ "${LOCAL_CI_DRY_RUN:-}" = "1" ]; then
-    refuse "LOCAL_CI_DRY_RUN=1 is the commit tier's switch; a push it let through would send commits nothing checked. Unset it and push again (the self-test reads the plan with local-ci.sh push-plan)."
+    refuse "LOCAL_CI_DRY_RUN=1 would let a push through that nothing checked. Unset it and push again."
   fi
   assert_hooks_path
   head="$(git rev-parse HEAD)"
@@ -516,18 +451,16 @@ mode_push() {
     [ "$lsha" = "$ZERO" ] && continue # a deletion carries no code
     case "$rref" in
       refs/heads/main)
-        refuse "this push goes to main ($rref). main takes changes through a pull request only: push a branch and open one (gh pr create)."
+        refuse "this push goes to main ($rref). main takes changes through a pull request only: push a branch and open one (gh pr create --draft)."
         ;;
       refs/heads/release/* | refs/tags/*) passthrough=1 ;;
-      refs/heads/*) push_branches+=("${rref#refs/heads/}") ;;
-      *) passthrough=1 ;;
     esac
     # A tag names a tag object; what the checks can vouch for is the commit under it.
     commit="$(git rev-parse -q --verify "$lsha^{commit}" 2>/dev/null || echo "$lsha")"
     if [ "$commit" != "$head" ]; then
       refuse "this push sends $lref ($commit), which is not the checked-out commit ($head). The local checks run on the working tree, so they can only vouch for HEAD: check out $lref and push from there."
     fi
-    # The base a passthrough ref is checked against: what the remote already has under that name.
+    # The base a release ref is checked against: what the remote already has under that name.
     if [ -z "$ref_base" ] && [ "${rsha:-$ZERO}" != "$ZERO" ] && git rev-parse -q --verify "$rsha^{commit}" >/dev/null 2>&1; then
       ref_base="$(git rev-parse "$rsha^{commit}")"
     fi
@@ -541,103 +474,45 @@ mode_push() {
   if ! git diff --quiet || ! git diff --cached --quiet; then
     refuse "the working tree has uncommitted changes, and the checks would read them instead of the commit being pushed. Commit or stash them, then push."
   fi
-
-  if [ "$passthrough" -eq 1 ]; then
-    PUSH_WEIGHT=full
-    push_passthrough "$head" "$ref_base"
-    return
-  fi
-
-  # `LOCAL_CI_FULL=1` forces the full tier, whatever the pull request is.
-  local pr_now="forced by LOCAL_CI_FULL=1"
-  if [ "${LOCAL_CI_FULL:-}" = "1" ]; then
-    PUSH_WEIGHT=full
-  else
-    # EVERY pushed branch is asked about and the strongest wins: one ready or unknown pull request
-    # in `git push origin a b` or `--all` makes the whole push full, whatever the order.
-    local b st
-    pr_now=""
-    PUSH_WEIGHT=light
-    for b in "${push_branches[@]}"; do
-      st="$(pr_state "$b")"
-      if [ "$(weight_for_state "$st")" = full ]; then
-        PUSH_WEIGHT=full
-        pr_now="$st"
-        break
-      fi
-      pr_now="$st"
-    done
-    [ -n "$pr_now" ] || pr_now="$(pr_state "")"
-    pr_now="pull request: $pr_now"
-  fi
-  say "[push] weight: $PUSH_WEIGHT ($pr_now; LOCAL_CI_FULL=1 forces full)"
-
-  # THE PUSH THIS HOOK ASKED FOR IS SENT BEFORE ANY FETCH. Its merge of origin/main passed every
-  # check, and CI tests the pull request merged onto the current main anyway; fetching again would
-  # merge whatever main took during the run, and a branch whose plan outlasts main's merge rate
-  # would never be sent (measured 2026-11-15: three runs in a row, main moved during each).
-  if [ "$(cat "$RESEND" 2>/dev/null)" = "$head" ] && stamp_covers "$head"; then
-    say "[push] ${head:0:12} already passed every local check here, merged by the last run - sending it; CI merges the current main"
+  if [ "$(cat "$STAMP" 2>/dev/null)" = "$head" ]; then
+    say "[push] ${head:0:12} already passed every local check here - sending it"
     return 0
   fi
 
-  say "[push] fetching origin/main"
-  git fetch --quiet origin main
-  local base merged=0
-  base="$(git rev-parse origin/main)"
-  if ! git merge-base --is-ancestor "$base" HEAD; then
-    say "[push] merging origin/main (${base:0:12}) into $(git rev-parse --abbrev-ref HEAD), so this run tests what CI will"
-    if ! git merge --no-edit origin/main >"$STATE_DIR/merge.log" 2>&1; then
-      local conflicted
-      conflicted="$(git diff --name-only --diff-filter=U)"
-      if git rev-parse -q --verify MERGE_HEAD >/dev/null; then git merge --abort; fi
-      [ -n "$conflicted" ] && refuse "origin/main conflicts with this branch in:
-$(printf '%s\n' "$conflicted" | sed 's/^/    /')
-The merge was aborted and the branch is as it was. Merge by hand (git merge origin/main), resolve,
-commit, and push again."
-      sed 's/^/    /' "$STATE_DIR/merge.log"
-      refuse "git merge origin/main failed without a conflict (output above); the branch is as it was."
-    fi
-    merged=1
-    head="$(git rev-parse HEAD)"
-    # Said again under a failing check: the branch is no longer what was committed.
-    MERGED_NOTE="HEAD now includes a merge of origin/main (${base:0:12}), as ${head:0:12}."
+  local base="$ref_base"
+  if [ -z "$base" ]; then
+    say "[push] fetching origin/main, to find where this branch leaves it (nothing is merged)"
+    git fetch --quiet origin main || say "[push] the fetch failed: using the origin/main this checkout already has"
+    base="$(git merge-base HEAD origin/main)" || refuse "no common ancestor with origin/main: fetch it (git fetch origin main) and push again."
   fi
-
-  if [ "$merged" -eq 0 ] && stamp_covers "$head"; then
-    say "[push] ${head:0:12} already passed every local check, on top of the current origin/main"
-    return 0
-  fi
-
-  # What changed since a verified commit is what is checked: new commits, main's merges, any
-  # resolution (stamp_base).
+  say "[push] checked as it is, against ${base:0:12}, nothing is merged"
   verify_range "$head" "$(stamp_base "$base" "$head")"
-
-  if [ "$merged" -eq 1 ]; then
-    printf '%s\n' "$head" >"$RESEND"
-    refuse "origin/main was merged into this branch as ${head:0:12} and every local check passed on it - but git had already chosen the commit to send before this hook ran, so this push would not carry the merge. Run the same git push again: it finds this commit verified and sends it at once."
-  fi
   say "[push] every local check passed on ${head:0:12}"
 }
 
 # The base the plan starts from: <base>, or the verified commit (the stamp) when HEAD contains it -
 # its tree passed every check its range owed, so the tree difference from it is exactly what came
-# in since. Without it, a branch whose plan outlasts main's merge rate never converges (measured
-# 2026-11-15: an hour-long plan, main moved twice meanwhile).
+# in since.
 stamp_base() { # <base> <head>
   local stamped
-  local candidate
-  # A light run may start from either stamp (the full one ran a superset); a full run only from its own.
-  for candidate in "$STAMP" "$LIGHT_STAMP"; do
-    [ "$candidate" = "$LIGHT_STAMP" ] && [ "${PUSH_WEIGHT:-full}" != light ] && continue
-    stamped="$(cat "$candidate" 2>/dev/null || true)"
-    if [ -n "$stamped" ] && [ "$stamped" != "$2" ] && git merge-base --is-ancestor "$stamped" "$2" 2>/dev/null; then
-      say "[push] ${stamped:0:12} was verified; checking only what has come in since" >&2
-      echo "$stamped"
-      return 0
-    fi
-  done
+  stamped="$(cat "$STAMP" 2>/dev/null || true)"
+  if [ -n "$stamped" ] && [ "$stamped" != "$2" ] && git merge-base --is-ancestor "$stamped" "$2" 2>/dev/null; then
+    say "[push] ${stamped:0:12} was verified; checking only what has come in since" >&2
+    echo "$stamped"
+    return 0
+  fi
   echo "$1"
+}
+
+# A check whose tool this machine lacks is SAID and left to CI, never a refusal: a contributor who
+# changed a shell script need not install shellcheck to push (CI's lint-ci-scripts runs it).
+skip_unrunnable() { # <plan>
+  if ! command -v shellcheck >/dev/null 2>&1 && grep -q '|bash .github/scripts/local-ci.sh shellcheck' <<<"$1"; then
+    echo "local-ci: shellcheck is not installed, so it was skipped here; CI's test-ci-scripts job runs it" >&2
+    printf '%s\n' "$1" | grep -v '|bash .github/scripts/local-ci.sh shellcheck' || true
+  else
+    printf '%s\n' "$1"
+  fi
 }
 
 # Runs the push plan for <base>..HEAD and, when every check passed, stamps <head>. The ONLY writer
@@ -645,33 +520,12 @@ stamp_base() { # <base> <head>
 verify_range() { # <head> <base>
   TIER=push
   local plan
+  PUSH_WEIGHT=light
   plan="$(push_plan "$2")"
+  plan="$(skip_unrunnable "$plan")"
   require_tools "$plan"
   run_plan "$plan"
-  # Each weight writes the stamp it earned: a light pass must never answer `ready-check`.
-  if [ "${PUSH_WEIGHT:-full}" = light ]; then
-    printf '%s\n' "$1" >"$LIGHT_STAMP"
-  else
-    printf '%s\n' "$1" >"$STAMP"
-  fi
-}
-
-# A release branch, a tag, or any ref that is not a feature branch: no merge. Its base is what the
-# remote already holds under that name, or, for a new one, where it leaves origin/main.
-push_passthrough() { # <head> <ref-base or empty>
-  local head="$1" base="$2"
-  if [ "$(cat "$STAMP" 2>/dev/null)" = "$head" ]; then
-    say "[push] ${head:0:12} already passed every local check here - sending it, unmerged"
-    return 0
-  fi
-  if [ -z "$base" ]; then
-    say "[push] fetching origin/main, to find where this ref leaves it (nothing is merged)"
-    git fetch --quiet origin main
-    base="$(git merge-base HEAD origin/main)"
-  fi
-  say "[push] not a feature branch: checked as it is, against ${base:0:12}, with no merge of main"
-  verify_range "$head" "$(stamp_base "$base" "$head")"
-  say "[push] every local check passed on ${head:0:12}"
+  printf '%s\n' "$1" >"$STAMP"
 }
 
 # The plan a push of HEAD would run for <base>..HEAD, printed, nothing run and nothing written.
@@ -685,47 +539,6 @@ mode_push_plan() { # <base> [light|full]
   done < <(push_plan "$(git rev-parse "$base")")
 }
 
-# ── ready: the full tier, owed once, before a draft pull request is marked ready ───────────────────
-# A draft's pushes ran the light tier. This is where the rest is paid: the FULL plan on HEAD, against
-# the last full stamp or the merge base with origin/main. It merges nothing (the commit it verifies
-# must be the one the pull request carries), so it refuses a HEAD GitHub has not got.
-mode_ready() { # [<pr number or branch>]
-  assert_hooks_path
-  if ! git diff --quiet || ! git diff --cached --quiet; then
-    refuse "the working tree has uncommitted changes, and the checks would read them instead of the commit."
-  fi
-  local head target remote_head
-  head="$(git rev-parse HEAD)"
-  target="${1:-$(git rev-parse --abbrev-ref HEAD)}"
-  command -v gh >/dev/null 2>&1 || refuse "ready needs gh to mark the pull request ready"
-  remote_head="$(gh pr view "$target" --json headRefOid --jq .headRefOid)" || refuse "gh could not read pull request $target"
-  [ "$remote_head" = "$head" ] ||
-    refuse "pull request $target is at ${remote_head:0:12} on GitHub but this checkout is at ${head:0:12}: check out the pull request's head (and push, or pull) so the full plan verifies the commit that will be marked ready."
-  PUSH_WEIGHT=full
-  if [ "$(cat "$STAMP" 2>/dev/null)" = "$head" ]; then
-    say "[ready] ${head:0:12} already passed the full tier here"
-  else
-    say "[ready] fetching origin/main, to find where this branch leaves it (nothing is merged)"
-    git fetch --quiet origin main
-    verify_range "$head" "$(stamp_base "$(git merge-base HEAD origin/main)" "$head")"
-  fi
-  say "[ready] the full tier passed on ${head:0:12}; marking pull request $target ready"
-  gh pr ready "$target"
-}
-
-# Exit 0 only when the FULL tier passed on exactly HEAD. What the lead asks before `gh pr ready` when
-# it does not use `ready` itself; a light stamp never answers it.
-mode_ready_check() {
-  local head
-  head="$(git rev-parse HEAD)"
-  if [ "$(cat "$STAMP" 2>/dev/null)" = "$head" ]; then
-    say "ready-check: the full tier passed on ${head:0:12}"
-    return 0
-  fi
-  say "ready-check: the full tier has NOT passed on ${head:0:12} (last full: $(cut -c1-12 "$STAMP" 2>/dev/null || echo never); last light: $(cut -c1-12 "$LIGHT_STAMP" 2>/dev/null || echo never)). Run: bash .github/scripts/local-ci.sh ready"
-  return 1
-}
-
 # ── all (make run-ci) ────────────────────────────────────────────────────────────────────────────
 mode_all() {
   TIER=all
@@ -735,69 +548,12 @@ mode_all() {
   run_plan "$plan"
 }
 
-# ── commit ───────────────────────────────────────────────────────────────────────────────────────
-# Fast checks over what this commit stages, each named and timed. They read the WORKING TREE, as
-# the fixers before them do; the push tier refuses a dirty tree, so it is exact where this is fast.
-
-# The frontend artefacts a vitest run needs. Each is generated when it is missing or when this
-# commit stages its source, and the line says so; the WASM takes minutes, so it is refused instead.
-commit_artefacts() {
-  local staged="$1"
-  if [ ! -d frontend/.svelte-kit ] || grep -qE '^frontend/(src/routes/|svelte\.config)' <<<"$staged"; then
-    echo "generating: SvelteKit sync (missing, or this commit stages routes)"
-    (cd frontend && bun run sync)
-  fi
-  if [ ! -d frontend/.paraglide-test ] || [ ! -d frontend/src/lib/paraglide ] || grep -qE '^frontend/(messages/|project\.inlang/)' <<<"$staged"; then
-    echo "generating: Paraglide messages (missing, or this commit stages messages)"
-    (cd frontend && bun run paraglide:compile && bun run paraglide:compile:test)
-  fi
-  if [ ! -s frontend/src/lib/proto/canari.js ] || grep -qE '^libs/proto/' <<<"$staged"; then
-    echo "generating: protobuf bindings (missing, or this commit stages libs/proto)"
-    (cd frontend && bun run proto:gen)
-  fi
-  if [ ! -s "$WASM_DIR/mls_wasm_bg.wasm" ]; then
-    echo "the MLS WASM is missing, and a test importing it would fail on a module error that names nothing."
-    echo "Build it once: cd frontend && bun run wasm:build   (about 2 minutes; the push rebuilds it when its sources change)"
-    return 1
-  fi
-}
-
-# The unit tests of the touched modules: a staged test file, and the tests named after a staged
-# source (`x.ts` -> `x.test.ts`, `x.*.test.ts`; `x.svelte.ts` and `x.svelte` likewise). Prints
-# paths relative to the package root given as $1.
-module_tests() {
-  local pkg="$1" suffix="$2" staged="$3" f dir base t
-  while IFS= read -r f; do
-    [ -n "$f" ] || continue
-    case "$f" in
-      "$pkg"/*.test.ts | "$pkg"/*.spec.ts)
-        [ -f "$f" ] && echo "${f#"$pkg"/}"
-        continue
-        ;;
-    esac
-    dir="$(dirname "$f")"
-    base="$(basename "$f")"
-    base="${base%.ts}"
-    base="${base%.js}"
-    base="${base%.svelte}"
-    for t in "$dir/$base.$suffix.ts" "$dir/$base".*."$suffix.ts"; do
-      [ -f "$t" ] && echo "${t#"$pkg"/}"
-    done
-  done <<<"$staged"
-  return 0
-}
-
-# The path-scoped rules: a check is planned when a path this commit stages (or deletes, for the
-# rules reading `$all_changed`) matches its pattern. Each test named here is one the push tier runs
-# anyway inside `make test-ci-scripts`; at commit it runs alone, in a fraction of a second to a few
-# seconds (measured in docs/wiki/cicd.md). Whole-tree scans that take longer - control characters,
-# NUL bytes, line endings - are the push's.
-# THE PATH RULES, shared by both tiers: at commit over what is staged, at push over the whole pushed
-# range (merge base to HEAD) - the range CI's `changes` job reads, so a push re-proves what each of
-# its commits was checked for. <moved> lists the deleted or renamed paths; <tier> is commit or push
-# (the plan page is rewritten in the checkout at commit, its targets only verified at push).
-commit_rules() {
-  local staged="$1" all_changed="$2" moved="$3" tier="$4" t=.github/scripts/tests
+# THE PATH RULES: a check is planned when a path of the pushed range (merge base to HEAD - the range
+# CI's `changes` job reads) matches its pattern. Each test named here is one CI's test-ci-scripts job
+# runs on every pull request; here it runs alone, in a fraction of a second to a few seconds.
+# <moved> lists the deleted or renamed paths.
+push_path_rules() {
+  local staged="$1" all_changed="$2" moved="$3" t=.github/scripts/tests
   rule() {
     local regex="$1" input="$2" name="$3"
     shift 3
@@ -809,11 +565,8 @@ commit_rules() {
     echo "wiki-links|bun $t/wiki-links.test.mjs"
   fi
   rule '\.md$' "$all_changed" docs-merge-artefacts bun "$t/docs-merge-artefacts.test.mjs"
-  local backlog_check="bash .github/scripts/local-ci.sh plan"
-  [ "$tier" = commit ] || backlog_check="bun $t/backlog-plan.test.mjs"
-  # shellcheck disable=SC2086 # the command is words by construction
   rule '^(docs/wiki/backlog\.d/|docs/wiki/backlog\.md$|tools/backlog-plan/)' "$all_changed" \
-    backlog-plan $backlog_check
+    backlog-plan bun "$t/backlog-plan.test.mjs"
   rule '^docs/wiki/backlog' "$all_changed" backlog-fragments bun "$t/backlog-fragments.test.mjs"
   rule '^docs/wiki/decisions/' "$all_changed" decisions-one-file-each bun "$t/decisions-one-file-each.test.mjs"
   rule '^docs/wiki/backlog' "$all_changed" backlog-closed bun "$t/backlog-closed.test.mjs"
@@ -832,80 +585,7 @@ commit_rules() {
   return 0
 }
 
-mode_commit() {
-  local staged all_changed plan merging=0
-  assert_hooks_path
-  staged="$(staged_paths ACMR)"
-  all_changed="$(staged_paths ACMRD)"
-  [ -n "$all_changed" ] || return 0
-  if git rev-parse -q --verify MERGE_HEAD >/dev/null; then merging=1; fi
-  plan="$(commit_rules "$staged" "$all_changed" "$(staged_paths DR)" commit)"$'\n'
-
-  # The vitest files: the guards a native or a markup change answers to, and the touched modules'.
-  local vitest=""
-  if grep -qE '^frontend/src-tauri/.*\.(kt|swift|m|mm|h|rs)$' <<<"$staged"; then
-    vitest+="src/lib/mobile/nativeLogContent.test.ts"$'\n'
-  fi
-  if grep -qE '^frontend/src/.*\.svelte$|^frontend/src/lib/styles/rawControlsRatchet\.json$' <<<"$staged"; then
-    vitest+="src/lib/styles/controlsGuard.test.ts"$'\n'
-  fi
-  local fe_sources svc svc_sources specs
-  fe_sources="$(grep -E '^frontend/src/.*\.(ts|js|svelte)$' <<<"$staged" || true)"
-  if [ -n "$fe_sources" ]; then
-    if [ "$merging" -eq 1 ]; then
-      echo "local-ci: concluding a merge - the module tests of its $(grep -c . <<<"$fe_sources") frontend file(s) are the push's to run, through vitest related over the merged range"
-    else
-      vitest+="$(module_tests frontend test "$fe_sources")"$'\n'
-    fi
-  fi
-  vitest="$(printf '%s' "$vitest" | grep . | sort -u | tr '\n' ' ' || true)"
-  if [ -n "${vitest// /}" ]; then
-    plan+="frontend-artefacts|bash .github/scripts/local-ci.sh artefacts"$'\n'
-    plan+="vitest (touched modules)|bash .github/scripts/local-ci.sh vitest $vitest"$'\n'
-  fi
-  if [ "$merging" -eq 0 ]; then
-    for svc in apps/core-service apps/social-service apps/media-service apps/chat-delivery-service; do
-      svc_sources="$(grep -E "^$svc/src/.*\.ts$" <<<"$staged" || true)"
-      [ -n "$svc_sources" ] || continue
-      specs="$(module_tests "$svc" spec "$svc_sources" | grep -v '\.integration\.spec\.ts$' | sort -u | tr '\n' ' ' || true)"
-      if [ -n "${specs// /}" ]; then
-        plan+="jest $svc (touched modules)|bash .github/scripts/local-ci.sh jest $svc $specs"$'\n'
-      fi
-    done
-  fi
-
-  plan="$(printf '%s' "$plan" | grep . || true)"
-  [ -n "$plan" ] || return 0
-  TIER=commit
-  run_plan "$plan"
-}
-
 # ── helpers the plans call back into (so one plan line is one command) ──────────────────────────
-# The plan page is generated where it is read and never committed (docs/wiki/cicd.md, "The plan page
-# is generated where it is read"): the commit rewrites this checkout's copy so it says what the
-# entries now say, stages nothing, and checks the targets. The page's own line is discarded - a
-# line every commit would print is noise.
-mode_plan() {
-  bun tools/backlog-plan/plan.mjs >/dev/null
-  bun .github/scripts/tests/backlog-plan.test.mjs
-}
-
-mode_artefacts() {
-  commit_artefacts "$(staged_paths ACMR)"
-}
-
-mode_vitest() {
-  (cd frontend && bunx vitest run "$@")
-}
-
-# One jest run over the named specs; `--` hands them to jest as path patterns, exactly as
-# `node --run test` would run them in CI, on node for the reason checks.sh gives.
-mode_jest() {
-  local svc="$1"
-  shift
-  (cd "$svc" && node --run test -- "$@")
-}
-
 # The self-tests that read the CI DEFINITION (ci.yml, the scripts it calls, the Makefile) - each
 # under a second or two, and the ones a change to that definition breaks: an output `run_all`
 # forgets, a job `ci-passed` does not need, an unpinned action, a job with no local tier.
@@ -924,6 +604,53 @@ mode_ci_definition() {
   # local-ci.test.sh (40 s of scratch repositories) is the push's, inside `make test-ci-scripts`.
 }
 
+# THE COMMIT (owner, 2026-12-16): format and lint what this commit STAGES, nothing else. The old
+# hook walked every file of a package on every core (a commit that touched one line cost a minute
+# and a loaded machine); this takes the file list, two threads, and re-stages only the staged files
+# it rewrote. CI's test-frontend and test-typescript-backend jobs run the whole-tree lint and
+# format check on every pull request, and test-ci-scripts the path rules the push re-runs.
+mode_commit() {
+  assert_hooks_path
+  local staged fe svelte svc files rs crate
+  staged="$(staged_paths ACMR)"
+  [ -n "$staged" ] || return 0
+  say "local-ci: formatting and linting the staged files only"
+  fe="$(grep -E '^frontend/.*\.(ts|js|mjs|svelte|css|json)$' <<<"$staged" | grep -vE '^frontend/(src-tauri|mls-|mail-tls)' | sed 's#^frontend/##' || true)"
+  if [ -n "$fe" ]; then
+    [ -d frontend/node_modules ] || refuse "frontend has no node_modules in this checkout: (cd frontend && bun install --frozen-lockfile)"
+    # shellcheck disable=SC2086 # one path per word: the repository's paths carry no spaces
+    (cd frontend && bunx oxlint -c .oxlintrc.json --fix --threads=2 $(grep -E '\.(ts|js|mjs|svelte)$' <<<"$fe" || true) &&
+      bunx oxfmt -c ../oxfmt.json --threads=2 --write $fe) || refuse "formatting or linting the staged frontend files failed (output above)."
+    svelte="$(grep -E '\.svelte$' <<<"$fe" || true)"
+    if [ -n "$svelte" ]; then
+      # shellcheck disable=SC2086
+      (cd frontend && sh ../scripts/run-oxvelte.sh lint --config oxvelte.config.json --fix $svelte) || refuse "oxvelte failed on the staged Svelte files (output above)."
+    fi
+  fi
+  for svc in apps/core-service apps/social-service apps/media-service apps/chat-delivery-service; do
+    files="$(grep -E "^$svc/src/.*\.ts$" <<<"$staged" | sed "s#^$svc/##" || true)"
+    [ -n "$files" ] || continue
+    [ -d "$svc/node_modules" ] || refuse "$svc has no node_modules in this checkout: (cd $svc && bun install --frozen-lockfile)"
+    # shellcheck disable=SC2086
+    (cd "$svc" && bunx oxlint -c ../../.oxlintrc.nest.json --fix --threads=2 $files && bunx oxfmt -c ../../oxfmt.json --threads=2 --write $files) || refuse "formatting or linting the staged $svc files failed (output above)."
+  done
+  for crate in apps/chat-gateway apps/call-service frontend/mls-core frontend/mls-wasm frontend/src-tauri; do
+    rs="$(grep -E "^$crate/.*\.rs$" <<<"$staged" || true)"
+    [ -n "$rs" ] || continue
+    if ! command -v cargo >/dev/null 2>&1; then
+      say "local-ci: $crate has staged Rust and cargo is not installed: not formatted here. CI's test-rust job checks cargo fmt."
+      continue
+    fi
+    (cd "$crate" && cargo fmt) || refuse "$crate: cargo fmt failed (output above)."
+  done
+  # Re-stage what the fixers rewrote, but only paths this commit already staged.
+  local p
+  while IFS= read -r p; do
+    [ -n "$p" ] && [ -e "$p" ] && ! git diff --quiet -- "$p" && commit_git add -- "$p"
+  done <<<"$staged"
+  return 0
+}
+
 # The duplicate allowlists: a copy of a function across files is declared, or it is new.
 mode_duplicates() {
   bun .github/scripts/tests/declared-duplicates.test.mjs
@@ -936,18 +663,10 @@ case "$mode" in
   commit) mode_commit ;;
   push) mode_push ;;
   push-plan) mode_push_plan "$@" ;;
-  tier) weight_for_state "$(pr_state "$(git rev-parse --abbrev-ref HEAD)")" ;;
-  ready) mode_ready "$@" ;;
-  ready-check) mode_ready_check ;;
   all) mode_all ;;
   tiers) printf '%s' "$JOB_TIERS" ;;
   generated) frontend_generated ;;
   wasm-dirty) wasm_inputs_dirty ;;
-  pr-state) pr_state "${1:-}" ;;
-  plan) mode_plan ;;
-  artefacts) mode_artefacts ;;
-  vitest) mode_vitest "$@" ;;
-  jest) mode_jest "$@" ;;
   ci-definition) mode_ci_definition ;;
   duplicates) mode_duplicates ;;
   # The named scripts (staged at commit, in the range at push) that are in the set CI lints,
@@ -963,7 +682,7 @@ case "$mode" in
     make lint-ci-scripts FILES="$*"
     ;;
   *)
-    echo "usage: local-ci.sh commit | push <remote> | push-plan <base> [light|full] | tier | ready [<pr>] | ready-check | all | tiers" >&2
+    echo "usage: local-ci.sh commit | push <remote> | push-plan <base> [light|full] | all | tiers" >&2
     exit 2
     ;;
 esac

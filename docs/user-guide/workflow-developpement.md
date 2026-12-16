@@ -63,25 +63,16 @@ Avant chaque commit :
 cd frontend && bun run check && bun run lint && bun run format
 ```
 
-Le hook de pre-commit balaye tout le frontend (2-3 min) et re-stage le resultat. Ne jamais le
-contourner : si un hook echoue, la cause se corrige. Pour la chaine complete en local :
-`make run-ci`. Pour les tests : `make test`.
-
-**Depuis le 15 novembre 2026, ce que la pull request verifie est verifie avant elle** (decision du
-proprietaire : *"tout ce qui est verifie a la PR devrait etre verifie au commit, la fusion de PR
-devrait etre une formalite"*). Trois niveaux :
-
-| Quand | Ce qui tourne | Combien de temps |
-|---|---|---|
-| **au commit** | les verifications rapides des fichiers indexes seulement : liens du wiki, plan regenere, garde des donnees privees, cliquets et listes autorisees, tests unitaires du module touche | quelques secondes de plus |
-| **au push** | le hook fusionne d'abord le dernier `origin/main` dans une branche de travail (jamais dans une branche `release/*` ni un tag ; un push sur `main` est refuse), puis lance ce que la CI lancerait pour les fichiers modifies (memes filtres) ; les suites completes restent a la CI | quelques secondes pour de la doc, jusqu'a une heure pour un changement qui touche tout ; en arriere-plan |
-| **en CI seulement** | ce qu'un poste Windows ne peut pas faire : compilation iOS, specs d'integration PostgreSQL, appels de bout en bout, scans d'images | la seule chose propre a la PR |
-
-Deux choses a savoir. **Si le push a fusionne `origin/main`, il refuse une fois** (git avait deja
-choisi le commit a envoyer) : relancer le meme `git push`, il passe aussitot. **Une variable doit
-etre posee sur chaque poste** : `DOCS_PRIVATE_DENYLIST_FILE`, le chemin de la liste des noms prives
-(hors du depot), ou `none` si le poste n'en a pas - sinon le hook refuse. Le detail et les mesures :
-[cicd](../wiki/cicd.md#checks-at-commit-at-push-and-in-ci-only).
+**Les hooks sont legers, pour tout le monde** (proprietaire, 2026-12-16 : *"Le minimum, la CI fait le
+reste"*). Au **commit**, le hook formate et lint les seuls fichiers indexes (quelques secondes, deux
+fils d'execution, jamais tous les coeurs). Au **push**, il lance les controles qui prennent des
+secondes (liens du wiki, plan, garde des donnees privees, cliquets, lockfiles, typecheck des services
+touches, lint des fichiers frontend modifies) et **ne fusionne rien** : la CI teste la pull request
+fusionnee sur `main`. Aucune variable d'environnement n'est obligatoire : sans
+`DOCS_PRIVATE_DENYLIST_FILE`, le hook dit que la moitie "noms prives" du scan n'a pas tourne, et
+c'est tout. Tout le reste est a la CI, qui decide. La chaine complete est une commande, jamais un
+hook : `make run-ci` (`local-ci.sh all`). Ne jamais contourner un hook : si l'un echoue, la cause se
+corrige. Le detail et ce qui couvre quoi : [cicd](../wiki/cicd.md#checks-at-commit-at-push-and-in-ci-only).
 
 ---
 
@@ -91,11 +82,13 @@ etre posee sur chaque poste** : `DOCS_PRIVATE_DENYLIST_FILE`, le chemin de la li
 git switch -c fix/description-courte
 # ... travail, commits ...
 git push -u origin HEAD
-gh pr create
-# c'est tout. Elle se merge toute seule quand "CI passed" est vert.
+gh pr create --draft
+gh pr ready
+# Le compte du proprietaire et Dependabot : c'est tout, ils se mergent seuls quand "CI passed" est vert.
+# Tout autre auteur : il pose lui-meme le label `ready-to-merge` (voir plus bas).
 ```
 
-**Le geste humain, c'est OUVRIR la pull request - pas la fusionner.** Ce qui se passe ensuite, dans
+**Le geste humain, c'est OUVRIR la pull request - pas la fusionner** (pour une contribution d'un autre auteur : poser le label `ready-to-merge`, voir plus bas). Ce qui se passe ensuite, dans
 l'ordre :
 
 | # | quand | ce qui se passe |
@@ -123,10 +116,20 @@ refusees** sur des commits qui avaient pourtant ete testes.
 **Si tu repousses sur la branche**, tout recommence : l'auto-merge se re-arme (deja arme = succes,
 pas une erreur) et la CI retourne sur le nouveau commit de fusion.
 
-**Trois cas ou l'auto-merge ne s'arme pas**, volontairement : un brouillon (*draft*), une pull
-request de Dependabot (elle a son propre plafond, qui existe parce que `postgres 15 -> 18` est passe
-sur une suite entierement verte et a coupe la production 33 minutes), et une contribution
-exterieure.
+**Quand l'auto-merge ne s'arme pas**, volontairement : un brouillon (*draft*) ; une
+contribution d'un *fork* (un mainteneur la fusionne) ; une pull request qui touche aux fichiers du
+proprietaire (migrations approuvees, workflow d'armement, garde de release) ; et, **depuis le
+2026-12-16, toute pull request dont l'auteur n'est ni le compte du proprietaire ni Dependabot, tant
+qu'elle n'a pas le label `ready-to-merge`.** Ce label est **le geste de son auteur** : il le pose quand
+il est satisfait du resultat. **Il faut aussi l'approbation d'un mainteneur** (role `admin` ou `maintain`,
+pas l'auteur) **sur le dernier commit** - le statut `Maintainer approval`, que la regle de la branche
+exige aussi contre le bouton de fusion - puis GitHub fusionne tout seul quand `CI passed` est vert. Le retirer annule l'armement. **Le label vaut pour la branche, pas pour un
+commit** : une poussee apres le label reste armee, donc on le retire avant de retoucher et on le remet
+apres. Seul un label pose par un compte avec droits d'ecriture compte (un compte "triage" ne peut rien
+armer). Le resume du run dit "attend le label" quand c'est la raison. La table complete :
+[cicd](../wiki/cicd.md#who-arms-a-pull-request-the-maintainer-and-dependabot-by-themselves-everyone-else-by-label-2026-12-16).
+Une pull request de Dependabot a son propre plafond, qui existe parce que `postgres 15 -> 18` est
+passe sur une suite entierement verte et a coupe la production 33 minutes.
 
 **Aucune approbation n'est requise.** C'est delibere et c'est ta propre regle : *"Je prefere blinder
 de test et faire les choses automatiquement qu'avoir une revue humaine qui n'arrive jamais."* Une
