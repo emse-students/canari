@@ -8,7 +8,10 @@
   import { LogOut } from '@lucide/svelte';
   import { createGuardedSignOut } from '$lib/stores/guardedSignOut.svelte';
   import { m } from '$lib/paraglide/messages';
-  import { declareMinesweeperAchievement } from '$lib/minesweeper/api';
+  import {
+    declareMinesweeperAchievement,
+    fetchMyMinesweeperAchievements,
+  } from '$lib/minesweeper/api';
 
   /** Consecutive taps needed on the page header to unlock the easter egg. */
   const EASTER_EGG_TAPS = 5;
@@ -44,10 +47,29 @@
     tapCount += 1;
     if (tapCount >= EASTER_EGG_TAPS) {
       tapCount = 0;
-      // The old way in is a fact only this phone sees: declared, best effort, before leaving.
-      void declareMinesweeperAchievement('legacy_entry');
+      void declareLegacyEntry();
       void goto(resolve('/games/play'));
     }
+  }
+
+  /**
+   * The old way in is a fact only this phone sees: declared once, best effort, never blocking the way in. Not posted
+   * when the account already holds it (one read; a failed read declares anyway, the server being idempotent).
+   */
+  async function declareLegacyEntry(): Promise<void> {
+    try {
+      const view = await fetchMyMinesweeperAchievements();
+      if (view.earned.some((e) => e.id === 'og')) {
+        console.debug('[settings] legacy entry already held: not declared');
+        return;
+      }
+    } catch (err) {
+      console.warn(
+        '[settings] could not read the held achievements, declaring the legacy entry anyway',
+        err
+      );
+    }
+    await declareMinesweeperAchievement('legacy_entry');
   }
 </script>
 

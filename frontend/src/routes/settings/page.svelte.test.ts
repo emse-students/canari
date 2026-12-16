@@ -8,8 +8,12 @@ const signOutByChoice = vi.hoisted(() => vi.fn());
 vi.mock('$lib/stores/auth', () => ({ signOutByChoice }));
 const goto = vi.hoisted(() => vi.fn());
 const declare = vi.hoisted(() => vi.fn());
+const held = vi.hoisted(() => vi.fn());
 vi.mock('$app/navigation', () => ({ goto }));
-vi.mock('$lib/minesweeper/api', () => ({ declareMinesweeperAchievement: declare }));
+vi.mock('$lib/minesweeper/api', () => ({
+  declareMinesweeperAchievement: declare,
+  fetchMyMinesweeperAchievements: held,
+}));
 vi.mock('$app/paths', () => ({ resolve: (p: string) => p }));
 
 const { default: Page } = await import('./+page.svelte');
@@ -24,6 +28,7 @@ afterEach(() => {
   signOutByChoice.mockReset();
   goto.mockReset();
   declare.mockReset();
+  held.mockReset();
 });
 
 describe('the settings hub sign-out row', () => {
@@ -55,11 +60,38 @@ describe('the legacy entry (five taps on the page header)', () => {
     return host.querySelector('[role="presentation"]') as HTMLElement;
   }
 
-  it('declares legacy_entry once, then opens the game, on the fifth quick tap', () => {
+  const settle = async () => {
+    for (let i = 0; i < 4; i++) await Promise.resolve();
+  };
+
+  it('declares legacy_entry once, then opens the game, on the fifth quick tap', async () => {
+    held.mockResolvedValue({ earned: [], lockedSecrets: 0, total: 35 });
     const header = mountHub();
     for (let i = 0; i < 5; i++) header.click();
+    await settle();
     expect(declare.mock.calls).toEqual([['legacy_entry']]);
     expect(goto).toHaveBeenCalledWith('/games/play');
+  });
+
+  it('does not post legacy_entry when the account already holds it, and still opens the game', async () => {
+    held.mockResolvedValue({
+      earned: [{ id: 'og', tier: 0, earnedAt: 'x', secret: false }],
+      lockedSecrets: 0,
+      total: 35,
+    });
+    const header = mountHub();
+    for (let i = 0; i < 5; i++) header.click();
+    await settle();
+    expect(declare).not.toHaveBeenCalled();
+    expect(goto).toHaveBeenCalledWith('/games/play');
+  });
+
+  it('declares anyway when the held list cannot be read (the server is idempotent)', async () => {
+    held.mockRejectedValue(new Error('offline'));
+    const header = mountHub();
+    for (let i = 0; i < 5; i++) header.click();
+    await settle();
+    expect(declare.mock.calls).toEqual([['legacy_entry']]);
   });
 
   it('declares nothing on four taps', () => {

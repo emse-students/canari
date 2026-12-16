@@ -335,10 +335,29 @@ export async function declareMinesweeperAchievement(
   return unlocked;
 }
 
-/** True for an answer that ends the debt: a 2xx, or a 4xx that is a verdict (a retry would be refused the same). */
-function declareSettled(status: number): boolean {
+/** The typed code the server puts on a refusal that a later retry can lift: the first-dig ping has not landed yet. */
+export const DECLARE_NOT_STARTED_CODE = 'challenge_not_started';
+
+/**
+ * True for an answer that ends the debt: a 2xx, or a 4xx that is a verdict (a retry would be refused the same). A
+ * refusal carrying the typed `challenge_not_started` code is NOT a verdict: the declaration can overtake the fire-and-
+ * forget ping that tells the server the game began. Classified by the code the server throws, never by its message.
+ */
+function declareSettled(status: number, code: string | null): boolean {
   if (status >= 200 && status < 300) return true;
+  if (code === DECLARE_NOT_STARTED_CODE) return false;
   return status >= 400 && status < 500 && status !== 401 && status !== 408 && status !== 429;
+}
+
+/** The typed `code` of a refusal's JSON body, null when there is none or it cannot be read (logged by the caller's line). */
+async function refusalCode(res: Response): Promise<string | null> {
+  try {
+    const body = (await res.clone().json()) as { code?: unknown };
+    return typeof body.code === 'string' ? body.code : null;
+  } catch {
+    console.debug('[minesweeper] a declaration refusal carried no readable code');
+    return null;
+  }
 }
 
 let resending = false;
@@ -377,10 +396,11 @@ async function postDeclare(
       body: JSON.stringify({ event, challengeId }),
     });
     if (!res.ok) {
-      const settled = declareSettled(res.status);
+      const code = await refusalCode(res);
+      const settled = declareSettled(res.status, code);
       Log.w(
         'minesweeper',
-        `declare achievement refused event=${event} status=${res.status} settled=${settled}`
+        `declare achievement refused event=${event} status=${res.status} code=${code ?? '-'} settled=${settled}`
       );
       return { settled, unlocked: [] };
     }

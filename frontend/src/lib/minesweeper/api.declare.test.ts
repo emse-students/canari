@@ -68,6 +68,27 @@ describe('declareMinesweeperAchievement', () => {
     expect(apiFetch).not.toHaveBeenCalled();
   });
 
+  it('keeps a declaration owed on the typed not-started refusal (the first-dig ping may be late), and drops any other 409', async () => {
+    apiFetch.mockResolvedValue(
+      new Response(
+        JSON.stringify({ code: 'challenge_not_started', message: 'Challenge was never started' }),
+        {
+          status: 409,
+        }
+      )
+    );
+    await declareMinesweeperAchievement('loss_note', 'c5');
+    expect(loadOwedDeclares()).toEqual([{ event: 'loss_note', challengeId: 'c5' }]);
+    // The ping has landed: the next open's resend is answered and the debt ends.
+    apiFetch.mockResolvedValue(new Response(JSON.stringify({ achievements: [] }), { status: 200 }));
+    await resendOwedDeclares();
+    expect(loadOwedDeclares()).toEqual([]);
+    // A 409 with no such code is a verdict like any 4xx.
+    apiFetch.mockResolvedValue(new Response('{}', { status: 409 }));
+    await declareMinesweeperAchievement('loss_note', 'c6');
+    expect(loadOwedDeclares()).toEqual([]);
+  });
+
   it('keeps the challenge of a loss cause owed, and drops a declaration the server refused for good', async () => {
     apiFetch.mockRejectedValue(new Error('offline'));
     await declareMinesweeperAchievement('loss_note', 'c9');

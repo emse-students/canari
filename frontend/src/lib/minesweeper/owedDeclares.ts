@@ -1,4 +1,14 @@
+import { currentUserId } from '$lib/stores/userState.svelte';
 import { OWED_DECLARES_KEY } from './settings';
+
+/**
+ * The storage key of the CURRENT account's debts: a declaration is the account's own fact (its tutorial, its old way
+ * in), so it must never be sent as another account after a re-login on the same device. No signed-in account has its
+ * own bucket, which nothing sends (a declaration needs a session).
+ */
+export function owedDeclaresKey(): string {
+  return `${OWED_DECLARES_KEY}.${currentUserId() ?? 'anonymous'}`;
+}
 
 /**
  * THE DECLARATIONS THE SERVER HAS NOT ANSWERED YET (owner review, 2026-12-16). An event only this phone saw (the
@@ -27,7 +37,7 @@ export function loadOwedDeclares(): OwedDeclare[] {
   if (typeof localStorage === 'undefined') return [];
   let raw: unknown;
   try {
-    const text = localStorage.getItem(OWED_DECLARES_KEY);
+    const text = localStorage.getItem(owedDeclaresKey());
     if (text === null) return [];
     raw = JSON.parse(text);
   } catch (err) {
@@ -58,8 +68,8 @@ export function loadOwedDeclares(): OwedDeclare[] {
 function saveOwedDeclares(list: readonly OwedDeclare[]): void {
   if (typeof localStorage === 'undefined') return;
   try {
-    if (list.length === 0) localStorage.removeItem(OWED_DECLARES_KEY);
-    else localStorage.setItem(OWED_DECLARES_KEY, JSON.stringify(list));
+    if (list.length === 0) localStorage.removeItem(owedDeclaresKey());
+    else localStorage.setItem(owedDeclaresKey(), JSON.stringify(list));
   } catch (err) {
     console.warn('[minesweeper] could not store the owed declarations', err);
   }

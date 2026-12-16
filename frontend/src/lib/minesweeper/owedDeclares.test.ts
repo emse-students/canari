@@ -4,8 +4,14 @@
  * read like the tutorial progress, and bounded.
  */
 import { beforeEach, describe, expect, it, vi } from 'vitest';
-import { MAX_OWED_DECLARES, loadOwedDeclares, oweDeclare, settleDeclare } from './owedDeclares';
-import { OWED_DECLARES_KEY } from './settings';
+import {
+  MAX_OWED_DECLARES,
+  loadOwedDeclares,
+  oweDeclare,
+  owedDeclaresKey,
+  settleDeclare,
+} from './owedDeclares';
+import { setCurrentUserId } from '$lib/stores/userState.svelte';
 
 beforeEach(() => {
   localStorage.clear();
@@ -14,6 +20,17 @@ beforeEach(() => {
 });
 
 describe('owed declarations', () => {
+  it('keeps each account its own debts: one account owed event is never read, or sent, as another', () => {
+    setCurrentUserId('alice');
+    oweDeclare({ event: 'legacy_entry' });
+    expect(loadOwedDeclares()).toEqual([{ event: 'legacy_entry', challengeId: undefined }]);
+    setCurrentUserId('bob');
+    expect(loadOwedDeclares()).toEqual([]);
+    setCurrentUserId('alice');
+    expect(loadOwedDeclares()).toHaveLength(1);
+    setCurrentUserId(null);
+  });
+
   it('keeps one entry per event and challenge, and clears it when settled', () => {
     oweDeclare({ event: 'tutorial_done' });
     oweDeclare({ event: 'tutorial_done' });
@@ -22,16 +39,16 @@ describe('owed declarations', () => {
     settleDeclare({ event: 'tutorial_done' });
     expect(loadOwedDeclares()).toEqual([{ event: 'loss_note', challengeId: 'c1' }]);
     settleDeclare({ event: 'loss_note', challengeId: 'c1' });
-    expect(localStorage.getItem(OWED_DECLARES_KEY)).toBeNull();
+    expect(localStorage.getItem(owedDeclaresKey())).toBeNull();
   });
 
   it('reads a stored value that is not what we wrote as none, and says so', () => {
     const warn = vi.mocked(console.warn);
-    localStorage.setItem(OWED_DECLARES_KEY, '{not json');
+    localStorage.setItem(owedDeclaresKey(), '{not json');
     expect(loadOwedDeclares()).toEqual([]);
-    localStorage.setItem(OWED_DECLARES_KEY, '{"a":1}');
+    localStorage.setItem(owedDeclaresKey(), '{"a":1}');
     expect(loadOwedDeclares()).toEqual([]);
-    localStorage.setItem(OWED_DECLARES_KEY, '[{"event":3},{"event":"og"}]');
+    localStorage.setItem(owedDeclaresKey(), '[{"event":3},{"event":"og"}]');
     expect(loadOwedDeclares()).toEqual([{ event: 'og', challengeId: undefined }]);
     expect(warn).toHaveBeenCalledTimes(3);
   });

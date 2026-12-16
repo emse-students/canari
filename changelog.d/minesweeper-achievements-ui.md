@@ -5,3 +5,5 @@ The Minesweeper profile (`/games/player/<id>`) lists all the achievements, earne
 A fact the phone declares while offline (training done, old way in, a loss cause) is kept and sent again at the next open or ranked result, never lost ([minesweeper](docs/wiki/frontend/modules/minesweeper.md#achievements-owner-2026-12-15)).
 
 The Stats tab also shows your rank inside your promo, the hundredth tap on one cell counts from the very first tap, and a secret unlocked by a declaration sent again at open is announced by a toast.
+
+A declaration that overtakes the game-start ping is kept owed (typed 409), the owed list is per account, and the old way in is not declared twice.

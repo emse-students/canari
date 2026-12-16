@@ -1298,6 +1298,10 @@ chart whose record bar is gold; and the strip of earned achievements ("7 sur 36"
 `bestRank` (each personal-best-setting win ranked against the others' bests at that moment; banned players excluded; later
 removals not replayed). All three are SQL (`/* stats:first */`, `/* stats:bestrank */`, `/* stats:promorank */`) that the unit suite's fake does not run; `minesweeper.achievements.integration.spec.ts` (REAL PostgreSQL, gated on `SOCIAL_IT_DATABASE_URL`, run by CI) runs them, with migration 217 and the three `/* ach:* */` rank queries, `declare` and the revocation on a removed score.
 
+**Declaration ordering and ownership.** A declaration that reaches the server before the first-dig ping set `playedAt` is answered with a typed 409 (`code: challenge_not_started`), which the client keeps owed (`declareSettled` in `api.ts`, by the code, never the message); every other 4xx is a verdict. The owed list is stored per account (`owedDeclaresKey`), so one account's debt is never sent as another's after a re-login. The settings page posts `legacy_entry` only when the account does not already hold `og`.
+
+**Known and accepted** (reviewed 2026-12-16): one started challenge can declare several loss causes, each earning its badge (badge-only, no ranking effect); `reconcileIn` can flip a loss to a win when challenges overlap in time (a streak of losses judged from overlapping games may change at a later reconcile; accepted); the stats' `promoRankOf` now runs inside the `Promise.all` with the other reads and reads the player's own best in SQL.
+
 **Every tap counts for `cell_clicks_100`, the one that starts the game included**: the count is made before the challenge exists and the declaration waits for the tap that reaches it. A secret unlocked by the resend at open (the owed declarations) is announced by one info toast (`minesweeper_ach_toast_one/many`), as the end screen's banner does after a submit.
 
 **What only the phone sees is declared as an EVENT, never as an achievement id.** `declareMinesweeperAchievement(event, challengeId?)`
