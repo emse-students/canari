@@ -1237,6 +1237,39 @@ describe('MailCompose autosave of a draft with attachments', () => {
     ]);
   });
 
+  it('removing the forwarded attachments AFTER an autosave drops them from the next save', async () => {
+    vi.useFakeTimers();
+    const c = render(
+      {
+        ...emptyMessage(),
+        to: [{ address: 'bob@etu.emse.fr', name: 'Bob' }],
+        subject: 'Fwd: PO',
+        forwardedParts: [{ messageId: 'm1', part: '2' }],
+      },
+      undefined,
+      false,
+      { kind: 'forward' }
+    );
+    let n = 0;
+    c.api.saveDraft.mockImplementation(async () => `d-${++n}`);
+    c.api.message.mockResolvedValue(stored('f.pdf'));
+    type(c.target, 'one');
+    await vi.advanceTimersByTimeAsync(IDLE);
+    expect(c.api.saveDraft.mock.calls[0][0].forwardedParts).toEqual([
+      { messageId: 'm1', part: '2' },
+    ]);
+    // Without this the saved part would be kept by mp: the reader removed it and it came back.
+    c.target
+      .querySelector<HTMLButtonElement>(
+        'button[aria-label="Retirer les pièces jointes transférées"], button[aria-label="Remove the forwarded attachments"]'
+      )!
+      .click();
+    flushSync();
+    await vi.advanceTimersByTimeAsync(IDLE);
+    expect(c.api.saveDraft).toHaveBeenCalledTimes(2);
+    expect(c.api.saveDraft.mock.calls[1][0].forwardedParts).toEqual([]);
+  });
+
   it('no autosave loop when nothing changed, even though Zimbra renumbers the parts', async () => {
     vi.useFakeTimers();
     const c = await open();

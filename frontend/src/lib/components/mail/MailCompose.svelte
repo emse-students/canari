@@ -505,18 +505,26 @@
    */
   // Opening the draft IS a trustworthy read of it: its parts and chips seed the record.
   // svelte-ignore state_referenced_locally
-  let saved: { draftId: string; partIds: string[]; chipIds: string[] } | null =
+  let saved: {
+    draftId: string;
+    partIds: string[];
+    chipIds: string[];
+    forwarded: number;
+  } | null =
     initial.draftId && keptFiles.length
       ? {
           draftId: initial.draftId,
           partIds: keptFiles.map((r) => r.part),
           chipIds: keptChips.map((c) => c.uploadId),
+          forwarded: initial.forwardedParts.length,
         }
       : null;
   /** The chips the message now being saved carries (what {@link saved} becomes if its read-back works). */
   let carriedChips: string[] = [];
   /** How many parts that message holds (files plus forwarded parts): a read-back must show as many. */
   let carriedParts = 0;
+  /** How many forwarded references that message was built from: removing one makes {@link saved} stale. */
+  let carriedForwarded = 0;
   /** The reopened draft's files by chip id: their bytes are downloaded only when a rebuild needs them. */
   const keptRefs = new SvelteMap<string, AttachmentRef>();
   // svelte-ignore state_referenced_locally
@@ -551,6 +559,8 @@
     const reuse =
       known !== null &&
       known.draftId === draft.draftId &&
+      // A forwarded attachment removed since the save is still a part of the saved draft: rebuild.
+      known.forwarded === message.forwardedParts.length &&
       known.chipIds.every((id) => chips.some((c) => c.uploadId === id));
     const toSend = reuse ? chips.filter((c) => !known.chipIds.includes(c.uploadId)) : chips;
     if (reuse) {
@@ -560,7 +570,9 @@
       );
     } else {
       const reason =
-        known === null ? 'no verified read-back of the last save' : 'a file was removed';
+        known === null
+          ? 'no verified read-back of the last save'
+          : 'a file or a forwarded attachment was removed';
       Log.i('MAIL-UI', `sending all ${chips.length} file(s) again (${reason})`);
     }
     try {
@@ -615,6 +627,7 @@
       : message.forwardedParts;
     carriedChips = reuse ? [...known.chipIds, ...sentIds] : sentIds;
     carriedParts = forwardedParts.length + sentIds.length;
+    carriedForwarded = message.forwardedParts.length;
     return { ...message, attachments: ready, forwardedParts };
   }
 
@@ -644,7 +657,12 @@
         );
         return;
       }
-      saved = { draftId, partIds: stored.attachments.map((a) => a.part), chipIds: carriedChips };
+      saved = {
+        draftId,
+        partIds: stored.attachments.map((a) => a.part),
+        chipIds: carriedChips,
+        forwarded: carriedForwarded,
+      };
     } catch (err) {
       Log.w(
         'MAIL-UI',
@@ -687,6 +705,7 @@
       draft.text,
       draft.font,
       draft.attachments.map((a) => a.uploadId).join(),
+      draft.forwardedParts.length,
       quote,
       unreachable,
     ];
