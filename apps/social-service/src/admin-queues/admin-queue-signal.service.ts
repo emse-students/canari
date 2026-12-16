@@ -3,7 +3,7 @@ import { InjectDataSource } from '@nestjs/typeorm';
 import { DataSource } from 'typeorm';
 import { RedisService } from '../common/redis/redis.service';
 import { bdeModeratesCommentSql, reportInBdeScopeSql } from '../spaces/bde-moderation';
-import { holdsBdeAgendaRightOverSql } from '../spaces/bde';
+import { eventHasManagerSql, holdsBdeAgendaRightOverSql } from '../spaces/bde';
 import {
   communityModeratesNicknameReportSql,
   nicknameReportMemberSql,
@@ -83,7 +83,8 @@ const RECIPIENTS_SQL: Record<AdminQueueChange['queue'], string> = {
   // The badge counts what `/admin/moderation` lists, which a community's moderators do not open:
   // they are told of a nickname by its notice, never pinged to recount a queue they have no count in.
   moderation: `SELECT uid FROM (${REPORT_REGULATORS_SQL}) aqs_reg WHERE role <> 'community'`,
-  agenda: `SELECT id AS uid FROM users WHERE admin = true
+  // A global admin only when no event manager holds the event (owner, 2026-12-16).
+  agenda: `SELECT id AS uid FROM users WHERE admin = true AND NOT ${eventHasManagerSql('$1::uuid')}
     UNION SELECT aqs_c.uid FROM ${STAFF_SQL}
     WHERE ${holdsBdeAgendaRightOverSql('aqs_c.uid', '$1::uuid')}`,
 };

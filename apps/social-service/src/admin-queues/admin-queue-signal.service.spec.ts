@@ -31,6 +31,16 @@ describe('AdminQueueSignal', () => {
     expect(publishChannelEvent).toHaveBeenCalledWith(ADMIN_QUEUES_CHANGED_EVENT, {}, ['a', 'b']);
   });
 
+  it('names the platform admins of an agenda change only when no manager holds the event (owner, 2026-12-16)', async () => {
+    const { signal, query } = make([{ uid: 'a' }]);
+    await signal.changed({ queue: 'agenda', associationId: 'asso' });
+    const sql = query.mock.calls[0][0] as string;
+    expect(sql).toContain('admin = true AND NOT EXISTS (SELECT 1 FROM association_members mgr_m');
+    // The profile queues stay the admins' alone, unscoped.
+    await signal.changed({ queue: 'profile-corrections' });
+    expect(query.mock.calls[1][0]).not.toContain('mgr_m');
+  });
+
   it('asks nothing for no report, and sends nothing to nobody', async () => {
     const none = make([{ uid: 'a' }]);
     await none.signal.changed({ queue: 'moderation', reportIds: [] });

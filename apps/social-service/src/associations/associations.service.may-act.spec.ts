@@ -6,7 +6,7 @@ import {
   HOLDS_BDE_AGENDA_RIGHT_OVER_SQL,
   HOLDS_BDE_FLAG_OVER_SQL,
   PLATFORM_ADMINS_SQL,
-  TARGETS_AN_UNGOVERNED_SPACE_SQL,
+  EVENT_HAS_MANAGER_SQL,
 } from '../spaces/bde';
 import {
   AssociationPermissionFlag,
@@ -386,16 +386,16 @@ describe('AssociationsService scoped event governance', () => {
   function makeGovernanceService(opts: {
     holds?: boolean;
     holders?: string[];
-    /** Whether the proposing association targets a space no BDE governs. */
-    ungoverned?: boolean;
+    /** Whether an active event manager holds the proposing association's events. */
+    managed?: boolean;
     admins?: string[];
   }) {
     const query = jest.fn((sql: string) =>
       Promise.resolve(
         sql === HOLDS_BDE_AGENDA_RIGHT_OVER_SQL
           ? [{ holds: opts.holds ?? false }]
-          : sql === TARGETS_AN_UNGOVERNED_SPACE_SQL
-            ? [{ ungoverned: opts.ungoverned ?? false }]
+          : sql === EVENT_HAS_MANAGER_SQL
+            ? [{ managed: opts.managed ?? true }]
             : sql === PLATFORM_ADMINS_SQL
               ? (opts.admins ?? []).map((userId) => ({ userId }))
               : (opts.holders ?? []).map((userId) => ({ userId }))
@@ -456,7 +456,11 @@ describe('AssociationsService scoped event governance', () => {
   });
 
   it('tells exactly the VALIDATE_EVENTS holders of the BDE(s) governing the proposing association', async () => {
-    const { service, query, notifications } = makeGovernanceService({ holders: ['se1', 'ga1'] });
+    const { service, query, notifications } = makeGovernanceService({
+      holders: ['se1', 'ga1'],
+      managed: true,
+      admins: ['admin1'],
+    });
     const notify = (
       service as unknown as {
         notifyEventValidatorsOfProposal: (a: string, actor: string, t: string) => Promise<void>;
@@ -467,14 +471,15 @@ describe('AssociationsService scoped event governance', () => {
     expect(notifications.createNotifications).toHaveBeenCalledWith(
       expect.objectContaining({ recipientIds: ['se1', 'ga1'], type: 'event_proposed' })
     );
-    // Every targeted space has a BDE: the platform admins are not asked about.
+    // A manager holds the event: the platform admins are not told, nor even asked about.
     expect(query).not.toHaveBeenCalledWith(PLATFORM_ADMINS_SQL);
+    expect(notifications.createNotifications).toHaveBeenCalledTimes(1);
   });
 
-  it('tells the platform admins too when a targeted space has no BDE (an institution, say)', async () => {
+  it('tells the platform admins too when NO event manager holds the event (owner, 2026-12-16)', async () => {
     const { service, notifications } = makeGovernanceService({
       holders: ['se1'],
-      ungoverned: true,
+      managed: false,
       admins: ['admin1', 'se1'],
     });
     const notify = (
@@ -493,7 +498,7 @@ describe('AssociationsService scoped event governance', () => {
 
   it('warns only when nobody at all could be told', async () => {
     const warn = jest.spyOn(Logger.prototype, 'warn').mockImplementation(() => undefined);
-    const { service, notifications } = makeGovernanceService({ ungoverned: true, admins: [] });
+    const { service, notifications } = makeGovernanceService({ managed: false, admins: [] });
     notifications.createNotifications.mockResolvedValueOnce(0);
     const notify = (
       service as unknown as {
@@ -507,7 +512,7 @@ describe('AssociationsService scoped event governance', () => {
 
   it("never rejects the proposers' notice: a failure is logged at WARN with the association and its stack", async () => {
     const warn = jest.spyOn(Logger.prototype, 'warn').mockImplementation(() => undefined);
-    const { service } = makeGovernanceService({ ungoverned: false, admins: [] });
+    const { service } = makeGovernanceService({ managed: true, admins: [] });
     Object.assign((service as unknown as { memberRepo: object }).memberRepo, {
       find: jest.fn(() => Promise.reject(new Error('db down'))),
     });

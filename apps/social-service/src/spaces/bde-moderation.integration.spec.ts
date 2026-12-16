@@ -355,6 +355,7 @@ maybe('BDE moderation scope against PostgreSQL', () => {
       ['seStudent', 'saint-etienne', [{ formation: 'ICM', promo: 2027 }]],
       ['gaStudent', 'gardanne', [{ formation: 'ISMIN', promo: 2027 }]],
       ['staff', 'saint-etienne', []], // a campus and no cursus: no space
+      ['seVal', 'saint-etienne', []], // an event validator: its account exists, so it IS a manager
       ['seMod', 'saint-etienne', [{ formation: 'ICM', promo: 2026 }]],
       ['gaMod', 'gardanne', [{ formation: 'ICM', promo: 2026 }]],
       ['pdisStudent', 'saint-etienne', [{ formation: 'PDIS', promo: 2027 }]],
@@ -717,7 +718,8 @@ maybe('BDE moderation scope against PostgreSQL', () => {
       expect(await queues.pendingCounts('anyone', true)).toEqual({
         'profile-corrections': 1,
         moderation: 8,
-        agenda: 3,
+        // clubSe's event has a manager (seVal): not the admin's work (owner, 2026-12-16).
+        agenda: 2,
         'alumni-duplicates': 5,
       });
 
@@ -930,7 +932,12 @@ maybe('BDE moderation scope against PostgreSQL', () => {
       ).toEqual(expect.arrayContaining(['gaMod']));
       // clubSe's agenda: its BDE's validator, never a moderator of the other BDE or a student.
       const agenda = await told({ queue: 'agenda', associationId: A.clubSe });
-      expect(agenda).toEqual(expect.arrayContaining(['platform', 'seVal']));
+      expect(agenda).toContain('seVal');
+      // ...and not the platform admin, since that event has a manager (owner, 2026-12-16).
+      expect(agenda).not.toContain('platform');
+      // clubGa and clubNone have none (bdeGa holds no VALIDATE_EVENTS): the admin is told.
+      expect(await told({ queue: 'agenda', associationId: A.clubGa })).toEqual(['platform']);
+      expect(await told({ queue: 'agenda', associationId: A.clubNone })).toEqual(['platform']);
       for (const other of ['gaMod', 'seMod', 'seStudent']) expect(agenda).not.toContain(other);
       // The corrections are the platform admins' alone.
       expect(await told({ queue: 'profile-corrections' })).toEqual(['platform']);

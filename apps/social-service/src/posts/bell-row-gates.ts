@@ -1,5 +1,5 @@
 import { AssociationPermissionFlag } from '../associations/entities/association-member.entity';
-import { holdsBdeAgendaRightOverSql } from '../spaces/bde';
+import { eventHasManagerSql, holdsBdeAgendaRightOverSql } from '../spaces/bde';
 import { communityModeratesNicknameReportSql } from '../channels/community-nicknames';
 import { associationVisibleToViewerSql, eventVisibleToViewerSql } from '../spaces/reader-spaces';
 import { staleOpenAskedSql } from '../forms/stale-open-forms';
@@ -102,13 +102,15 @@ const roleInTarget =
 /**
  * A row told to who may VALIDATE the events of the association its `postId` names
  * (`notifyEventValidatorsOfProposal`): the BDE agenda right over it (`holdsBdeAgendaRightOverSql`,
- * the predicate the recipients were read with), or a platform administrator (told when a targeted
- * space has no BDE, and who validates any event). The administrator is read as a scalar on the
- * primary key, for the reason `holdsFlagSql` gives.
+ * the predicate the recipients were read with), or a platform administrator while NO event manager
+ * holds it (`eventHasManagerSql`, owner 2026-12-16: where a manager exists the event is theirs, so
+ * the administrator's row clears). The administrator is read as a scalar on the primary key, for
+ * the reason `holdsFlagSql` gives.
  */
 function eventValidatorSql({ reader, target }: BellRowRefs): string {
   return `(${holdsBdeAgendaRightOverSql(reader, target)}
-    OR COALESCE((SELECT bool_or(bell_admin.admin) FROM users bell_admin WHERE bell_admin.id = ${reader}), false))`;
+    OR (COALESCE((SELECT bool_or(bell_admin.admin) FROM users bell_admin WHERE bell_admin.id = ${reader}), false)
+      AND NOT ${eventHasManagerSql(target)}))`;
 }
 
 /**
