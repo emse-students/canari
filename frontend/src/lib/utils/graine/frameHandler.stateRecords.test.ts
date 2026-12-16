@@ -459,6 +459,52 @@ describe('a state record under a community set to joined', () => {
     expect(opened).toEqual(body);
   });
 
+  it('a state session held for a salon the listing then did NOT name is answered MISSING, not in silence', async () => {
+    // Stored while the listing had not answered; the listing then answered without that salon, so
+    // this device may no longer carry it. Silence would leave the asker waiting; "missing" lets it
+    // elect the next member. MUTATION: dropping the state branch of `gatherNamedSessions` sends
+    // nothing at all.
+    const channelId = stateText({ kind: 'salon', channelId: UNLISTED_SALON });
+    const wireSeed = await v2SeedFor(channelId, 's-stale', 4);
+    const held: StoredGraineSession = {
+      workspaceId: WS,
+      channelId,
+      sessionId: 's-stale',
+      senderId: 'carol',
+      seedB64: toBase64(SEED),
+      firstIndex: 4,
+      createdAt: 1,
+      v2: {
+        minterDeviceId: 'dev-c',
+        signingPublicKeyB64: toBase64(SESSION_PK),
+        endorsementB64: toBase64(wireSeed.endorsement),
+      },
+    };
+    const sendMessage = wire(memoryStorage([held]).storage, 'alice');
+
+    await handle({
+      scope: workspaceScope(WS),
+      workspaceId: WS,
+      groupId: 'g-1',
+      sender: 'newcomer',
+      senderDeviceId: 'newcomer-web',
+      plaintext: encodeAppMessage(
+        mkGraineRequest({
+          workspaceId: WS,
+          kind: canari.GraineRequestKind.GRAINE_REQUEST_KIND_SESSIONS,
+          sessionIds: ['s-stale'],
+          answererUserId: 'alice',
+          requestId: 'r-10',
+        })
+      ),
+    });
+
+    expect(sendMessage).toHaveBeenCalledTimes(1);
+    const bundle = decodeAppMessage(sendMessage.mock.calls[0][1])?.graineBundle;
+    expect(bundle?.seeds ?? []).toHaveLength(0);
+    expect(bundle?.missingSessionIds).toEqual(['s-stale']);
+  });
+
   it('a history ask is never answered with a state session, and a store of state sessions only answers "I hold nothing"', async () => {
     const channelId = stateText({ kind: 'community', workspaceId: WS });
     const wireSeed = await v2SeedFor(channelId, 's-record', 1);

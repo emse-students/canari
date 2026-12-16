@@ -2,7 +2,8 @@ import { ForbiddenException, Injectable, Logger } from '@nestjs/common';
 import { InjectRepository } from '@nestjs/typeorm';
 import { In, Repository } from 'typeorm';
 import { NOT_A_COMMUNITY_MEMBER, communityRefusal } from './community-refusals';
-import { channelIsReadableBy } from './channel.service';
+import { channelIsListedFor, rolesGrantManageWorkspace } from './channel.service';
+import { ChannelRole } from './entities/channel-role.entity';
 import { Channel } from './entities/channel.entity';
 import { ChannelMember } from './entities/channel-member.entity';
 import { SealedStateRecord, type SealedStateKind } from './entities/sealed-state-record.entity';
@@ -29,8 +30,9 @@ export interface SealedStateRecordView {
  *
  * Each record is served under EXACTLY the rule of the plaintext it mirrors: a community's and its
  * roles' to the community's members (as `listWorkspacesForUser` serves the name), a salon's to
- * whoever {@link channelIsReadableBy} lets read the salon - the same pure function the salon list
- * and the audience use, so the two cannot answer differently. Only `current` rows are ever served;
+ * whoever the salon LIST shows it to ({@link channelIsListedFor}: a reader, or a community manager,
+ * who keeps seeing a private salon they have not joined) - the same pure function the salon list
+ * uses, so the two cannot answer differently. Only `current` rows are ever served;
  * a `pending` write is not readable until its seed is confirmed distributed.
  */
 @Injectable()
@@ -40,7 +42,8 @@ export class SealedStateService {
   constructor(
     @InjectRepository(SealedStateRecord) private readonly records: Repository<SealedStateRecord>,
     @InjectRepository(ChannelMember) private readonly members: Repository<ChannelMember>,
-    @InjectRepository(Channel) private readonly channels: Repository<Channel>
+    @InjectRepository(Channel) private readonly channels: Repository<Channel>,
+    @InjectRepository(ChannelRole) private readonly roles: Repository<ChannelRole>
   ) {}
 
   /**
@@ -93,21 +96,34 @@ export class SealedStateService {
     return live;
   }
 
-  /** Salon records are kept only for salons the caller may read; the others are always readable. */
+  /**
+   * Salon records are kept only for salons LISTED to the caller (a reader, or a manager of the
+   * community: {@link channelIsListedFor}); the others are always readable.
+   */
   private async readableOnly(
     rows: SealedStateRecord[],
     userId: string
   ): Promise<SealedStateRecord[]> {
-    const salonIds = [
-      ...new Set(rows.filter((r) => r.kind === 'salon' && r.channelId).map((r) => r.channelId!)),
-    ];
+    const salonRows = rows.filter((r) => r.kind === 'salon' && r.channelId);
+    const salonIds = [...new Set(salonRows.map((r) => r.channelId!))];
     const salons = salonIds.length ? await this.channels.find({ where: { id: In(salonIds) } }) : [];
     const byId = new Map(salons.map((c) => [c.id, c]));
+    // Whether the caller manages each community involved, by the one rule the salon list uses.
+    const workspaceIds = [...new Set(salonRows.map((r) => r.workspaceId))];
+    const manages = new Set<string>();
+    if (workspaceIds.length) {
+      const mine = await this.members.find({ where: { userId, workspaceId: In(workspaceIds) } });
+      const roles = await this.roles.find({ where: { workspaceId: In(workspaceIds) } });
+      for (const m of mine) {
+        const ofWorkspace = roles.filter((r) => r.workspaceId === m.workspaceId);
+        if (rolesGrantManageWorkspace(m.roleIds, ofWorkspace)) manages.add(m.workspaceId);
+      }
+    }
     return rows.filter((row) => {
       if (row.kind !== 'salon') return true;
       const salon = row.channelId ? byId.get(row.channelId) : undefined;
       // A record whose salon is gone is served to nobody (and swept with the salon).
-      return salon !== undefined && channelIsReadableBy(salon, userId);
+      return salon !== undefined && channelIsListedFor(salon, userId, manages.has(row.workspaceId));
     });
   }
 }

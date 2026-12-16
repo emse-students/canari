@@ -16,7 +16,7 @@ What is decided:
 2. **EVERY salon record, private salons included, is sealed with seeds distributed on the COMMUNITY key
    group**, never on a private salon's own group. A `state1:salon:<cid>` seed is accepted only on the
    community group of that salon's community.
-3. **Who is SERVED a salon record stays the server's current listing rule** (`channelIsReadableBy`),
+3. **Who is SERVED a salon record stays the server's current listing rule** (`channelIsListedFor`: a reader of the salon, OR a manager of the community, so an unjoined administrator keeps its name; corrected after review, the first draft said readability alone),
    not widened. For members, hiding a private salon's name therefore rests on that rule and not on
    cryptography: the same as today, no regression.
 4. **A device that is not listed a salon drops its record's seed** without storing it, at debug level,

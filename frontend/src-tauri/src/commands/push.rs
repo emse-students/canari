@@ -981,7 +981,7 @@ pub(crate) fn store_graine_seeds_json(
     }
     if left_to_the_app > 0 {
         log::info!(
-            "[GRAINE_PUSH] {left_to_the_app} relayed seed(s) for salon(s) this device has never read - not mirrored, left to the app"
+            "[GRAINE_PUSH] {left_to_the_app} seed(s) not mirrored, left to the app (relayed for salon(s) this device has never read, or a sealed state record)"
         );
     }
     log::debug!("[GRAINE_PUSH] stored {stored}/{} seed(s)", seeds.len());

@@ -362,7 +362,10 @@ async function flushRepairs(): Promise<void> {
       // whatever arrived while the request was in flight would become a second request.
       let targets: RepairTargets;
       try {
-        targets = await resolveRepairTargets(channelId);
+        targets = await resolveRepairTargets(
+          channelId,
+          [...(outstanding.get(channelId)?.values() ?? [])].map((m) => m.senderId)
+        );
       } catch (e) {
         outstanding.delete(channelId);
         console.warn(
@@ -586,7 +589,10 @@ interface RepairTargets {
 }
 
 /** Resolves the community, the group carrying the salon's seeds, and the roster to ask. */
-async function resolveRepairTargets(channelId: string): Promise<RepairTargets> {
+async function resolveRepairTargets(
+  channelId: string,
+  minters: readonly string[] = []
+): Promise<RepairTargets> {
   const { mlsService } = requireGraineRuntime('cannot ask for a missing seed');
   const scope = scopeForChannel(channelId);
   if (!scope) throw new Error(`channel ${channelId} belongs to no loaded community`);
@@ -599,7 +605,7 @@ async function resolveRepairTargets(channelId: string): Promise<RepairTargets> {
   // it travels on the salon's group, which they are not in.
   const label = `channel ${channelId.slice(0, 8)}`;
   const { roster, online, devices } = electionRoster(
-    await listRepairRoster(channelId, scope, label),
+    await listRepairRoster(channelId, scope, label, minters),
     label
   );
   const answering = await answeringDevicesOn(groupId, devices, label);
@@ -617,13 +623,27 @@ async function resolveRepairTargets(channelId: string): Promise<RepairTargets> {
  * The members to elect an answerer among, with presence.
  *
  * A sealed state record rides the COMMUNITY's group whatever its salon (owner, 2026-12-16), so
- * its group's scope no longer names its roster: a PRIVATE salon's record is held by the salon's
- * readers, so they are asked (a device the salon is not listed for drops the seed and answers
- * 'missing', so the walk reaches the next member, then exhaustion - never a stall); a public
- * salon's, a community's and the roles' record by the whole community. The state text itself is
- * never sent to the roster route, which takes a channel id.
+ * its group's scope no longer names its roster. A PRIVATE salon's record is held by devices the
+ * salon is listed for: the salon's readers, and the community's managers who never joined. So:
+ * - an asker that READS the salon (it holds the salon's own key group, a fact it already has, never
+ *   learned from a 403) elects among the salon's roster, plus any minter of the wanted sessions who
+ *   is still a member of the community (an administrator who wrote the name is not in the roster);
+ * - any other asker (an unjoined administrator: the roster route would refuse it) elects among the
+ *   community's roster;
+ * - a public salon's, a community's and the roles' record: the community's roster.
+ * A device the salon is not listed for drops the seed and answers `missing_session_ids`
+ * ({@link seedOutsideScope}): the walk then moves to the next member and ends at exhaustion. It
+ * ends - but a record held ONLY by such devices has no holder to find, which is not a stall and is
+ * not an error, only a name asked again at the next start.
+ *
+ * The state text itself is never sent to the roster route, which takes a channel id.
  */
-async function listRepairRoster(channelId: string, scope: DistributionScope, label: string) {
+async function listRepairRoster(
+  channelId: string,
+  scope: DistributionScope,
+  label: string,
+  minters: readonly string[]
+): Promise<ChannelMemberDto[]> {
   const state = stateScopeOf(channelId);
   if (!state) {
     return channels().listMembers(channelId, scope.kind === 'channel' ? 'channel' : 'workspace', {
@@ -633,10 +653,26 @@ async function listRepairRoster(channelId: string, scope: DistributionScope, lab
   if (state.kind === 'salon') {
     const own = registeredScopeOfSalon(state.channelId);
     if (own?.kind === 'channel') {
+      const { mlsService } = requireGraineRuntime('cannot elect for a private salon record');
+      if (mlsService.distributionGroupFor(own)) {
+        console.debug(
+          `[GRAINE] electing for a private salon's state record: ${label}, the salon's roster`
+        );
+        const rows = await channels().listMembers(state.channelId, 'channel', { presence: true });
+        const known = new Set(rows.map((r) => String(r.userId).toLowerCase()));
+        const outside = minters.filter((m) => !known.has(m));
+        if (outside.length === 0) return rows;
+        const community = await channels().listWorkspaceMembers(scope.workspaceId, {
+          presence: true,
+        });
+        return [
+          ...rows,
+          ...community.filter((r) => outside.includes(String(r.userId).toLowerCase())),
+        ];
+      }
       console.debug(
-        `[GRAINE] electing for a private salon's state record: ${label}, the salon's roster`
+        `[GRAINE] ${label}: this device does not read the private salon, electing among the community`
       );
-      return channels().listMembers(state.channelId, 'channel', { presence: true });
     }
   }
   return channels().listWorkspaceMembers(scope.workspaceId, { presence: true });
@@ -1395,7 +1431,11 @@ async function askCommunityHistory(
   // it addressed offline members; it elects among the online ones now. Asking the whole bundle again
   // here at every start, of one member, for seeds this device mostly holds, would buy nothing that
   // path does not already deliver session by session.
-  const held = await storage.getGraineSessionsForWorkspace(workspaceId, deviceKey());
+  // A STATE record's session is current state, not the past: one of them held must not stop a
+  // newcomer from ever asking for the history (sealed-names, E1a review).
+  const held = (await storage.getGraineSessionsForWorkspace(workspaceId, deviceKey())).filter(
+    (s) => !isStateChannelId(s.channelId)
+  );
   // A WIDENING (above) IS ONE EXCEPTION. AN ANSWER THAT ARRIVED IN PART IS THE OTHER (section 4.4): its first page is what made
   // `held` non-empty, so without this a page lost after it is never asked for as a whole - only
   // session by session, as rows under it fail to open and stay hidden until each repair lands. Asked

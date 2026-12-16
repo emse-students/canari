@@ -99,6 +99,7 @@ let whenGroupDrained: ReturnType<typeof vi.fn>;
 let storedSeeds: Set<string>;
 /** What the fake store answers for the community - empty means "this device has no history". */
 let heldSessions: StoredGraineSession[];
+let readsPrivateSalon = true;
 /**
  * Which of OUR devices the group holds a row for, as the server would answer it.
  *
@@ -156,7 +157,9 @@ beforeEach(() => {
     userId: 'alice',
     mlsService: {
       sendMessage,
-      distributionGroupFor: () => 'dist-group',
+      // A private salon's own group is held only by its readers (a test sets `readsPrivateSalon`).
+      distributionGroupFor: (scope: { kind: string }) =>
+        scope.kind === 'channel' && !readsPrivateSalon ? null : 'dist-group',
       // The drain has settled and the group is current: a request waits on this, and none here is
       // about a group catching up.
       whenDistributionEpochSettled: async () => {},
@@ -530,6 +533,7 @@ describe('a missing seed and this device own backlog', () => {
     // the reserved text to the roster route, fails one of the two assertions.
     const salon = '9a8b7c6d-5e4f-4a3b-8c2d-1e0f9a8b7c6d';
     registerChannelWorkspace(salon, 'ws-1', true);
+    readsPrivateSalon = true;
     listMembers.mockResolvedValue([{ userId: 'bob', online: true }]);
 
     noteMissingSeed(`state1:salon:${salon}`, 'sess-private-state', 'bob', SENT_AT);
@@ -538,6 +542,45 @@ describe('a missing seed and this device own backlog', () => {
     expect(listMembers).toHaveBeenCalledWith(salon, 'channel', { presence: true });
     expect(listWorkspaceMembers).not.toHaveBeenCalled();
     expect(sendMessage).toHaveBeenCalledTimes(1);
+  });
+
+  it('an asker that does NOT read the private salon elects among the community, never calling the salon roster (it would 403)', async () => {
+    // An unjoined administrator is listed the salon by the server's rule but is not in its roster.
+    // Decided from what the client holds (no salon group), not from a refusal. MUTATION: electing
+    // among the salon's roster calls `listMembers`, which fails here.
+    const salon = '9a8b7c6d-5e4f-4a3b-8c2d-1e0f9a8b7c6d';
+    registerChannelWorkspace(salon, 'ws-1', true);
+    readsPrivateSalon = false;
+    listMembers.mockRejectedValue(new Error('403'));
+    listWorkspaceMembers.mockResolvedValue([{ userId: 'bob', online: true }]);
+
+    noteMissingSeed(`state1:salon:${salon}`, 'sess-admin-state', 'bob', SENT_AT);
+    await settle();
+
+    expect(listMembers).not.toHaveBeenCalled();
+    expect(sendMessage).toHaveBeenCalledTimes(1);
+    readsPrivateSalon = true;
+  });
+
+  it("a private salon's roster is completed with the minter still in the community", async () => {
+    // The administrator who wrote the name is not a member of the salon: the salon's roster alone
+    // would never name them. MUTATION: dropping the minter leaves `carol` unasked and nothing sent.
+    const salon = '9a8b7c6d-5e4f-4a3b-8c2d-1e0f9a8b7c6d';
+    registerChannelWorkspace(salon, 'ws-1', true);
+    readsPrivateSalon = true;
+    listMembers.mockResolvedValue([{ userId: 'alice', online: true }]);
+    listWorkspaceMembers.mockResolvedValue([
+      { userId: 'alice', online: true },
+      { userId: 'carol', online: true },
+    ]);
+
+    noteMissingSeed(`state1:salon:${salon}`, 'sess-minter-state', 'Carol', SENT_AT);
+    await settle();
+
+    expect(sendMessage).toHaveBeenCalledTimes(1);
+    expect(decodeAppMessage(sendMessage.mock.calls[0][1])?.graineRequest?.answererUserId).toBe(
+      'carol'
+    );
   });
 
   it('a send that fails leaves the session askable again', async () => {
@@ -725,6 +768,24 @@ describe('requestCommunityHistory (WP-34)', () => {
     // Derived from the store, not from a "done" flag: it survives a reload, and a device that has
     // history has nothing to catch up on.
     expect(sendMessage).not.toHaveBeenCalled();
+  });
+
+  it('a store holding ONLY a state record session still asks for the history', async () => {
+    // A state record is current state, not the past: holding one must not stop a newcomer from
+    // asking (sealed-names E1a review). MUTATION: counting state sessions in `held` sends nothing.
+    heldSessions = [
+      {
+        sessionId: 's-state',
+        channelId: 'state1:community:0b9f6a53-1c2d-4e7f-8a90-123456789abc',
+      } as never,
+    ];
+
+    await requestCommunityHistory('ws-1');
+
+    expect(sendMessage).toHaveBeenCalledTimes(1);
+    expect(decodeAppMessage(sendMessage.mock.calls[0][1])?.graineRequest?.kind).toBe(
+      canari.GraineRequestKind.GRAINE_REQUEST_KIND_HISTORY
+    );
   });
 
   it("asks our own other device when we are the community's only member", async () => {
@@ -1529,6 +1590,37 @@ describe('noteSeedUnavailable', () => {
     await settle();
     expect(sendMessage).toHaveBeenCalledTimes(2);
     expect(answererOf(sendMessage.mock.calls[1])).toBe('carol');
+  });
+
+  it("a private salon's state record: two decliners, then exhaustion - the walk ENDS, said once", async () => {
+    // Devices the salon is not listed for drop the seed and answer missing: the walk over the
+    // salon's roster ends on a proof that nobody reachable holds it. Nothing stalls, nothing loops.
+    const salon = '9a8b7c6d-5e4f-4a3b-8c2d-1e0f9a8b7c6d';
+    registerChannelWorkspace(salon, 'ws-1', true);
+    readsPrivateSalon = true;
+    listMembers.mockResolvedValue([
+      { userId: 'alice', online: true },
+      { userId: 'bob', online: true },
+      { userId: 'carol', online: true },
+    ]);
+    const warn = vi.spyOn(console, 'warn').mockImplementation(() => undefined);
+    const record = `state1:salon:${salon}`;
+
+    noteMissingSeed(record, 'sess-st', 'dave', SENT_AT);
+    await settle();
+    noteSeedUnavailable('sess-st', 'bob', requestIdOf(sendMessage.mock.calls.at(-1)!), 'web-bob');
+    await settle();
+    noteSeedUnavailable(
+      'sess-st',
+      'carol',
+      requestIdOf(sendMessage.mock.calls.at(-1)!),
+      'web-carol'
+    );
+    await settle();
+
+    expect(sendMessage).toHaveBeenCalledTimes(2);
+    expect(warn.mock.calls.flat().join(' ')).toContain('no reachable holder');
+    warn.mockRestore();
   });
 
   it('stops on the roster being exhausted, and says so', async () => {

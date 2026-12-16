@@ -498,6 +498,13 @@ function withinFrameScope(
       kept.push(session);
       continue;
     }
+    if (outside === 'not-for-us') {
+      // Expected, not news: a private salon's record this viewer is not listed. Debug, never info.
+      console.debug(
+        `[GRAINE] not carrying state session ${session.sessionId} for ${frame.sender}: its salon is not listed for this viewer`
+      );
+      continue;
+    }
     withheld.push(`${session.sessionId}:${outside}`);
     if (outside === 'other-salon-group' || outside === 'private-salon') otherRoster++;
     else notListed++;
@@ -960,6 +967,21 @@ async function gatherNamedSessions(
       missing.push(sessionId);
       continue;
     }
+    // A STATE record's session this key group may not carry (stored before the listing answered, for
+    // a salon the listing then did not name to this device) is "missing" - unlike an ordinary seed
+    // withheld for its roster, whose silence is honest because every member filters alike. Who HOLDS
+    // a private salon's record differs per device (listed or not), so silence would leave the asker
+    // waiting on an answer that never comes, and "missing" lets it elect the next member.
+    if (
+      isStateChannelId(session.channelId) &&
+      seedOutsideScope(session.channelId, frame.scope) !== null
+    ) {
+      console.debug(
+        `[GRAINE] state session ${sessionId} is held but not carried for ${frame.sender} on ${scopeLabel(frame.scope)}: answering it missing`
+      );
+      missing.push(sessionId);
+      continue;
+    }
     found.push(session);
   }
 
@@ -1325,6 +1347,10 @@ function seedsWeMayFloor(
     if (outside === null) (isStateChannelId(seed.channelId) ? exempt : listed).push(seed);
     else if (outside === 'other-salon-group' || outside === 'private-salon') {
       otherRoster.push(seed.sessionId);
+    } else if (outside === 'not-for-us') {
+      console.debug(
+        `[GRAINE] dropping state seed ${seed.sessionId} from ${frame.sender}: its salon is not listed for this viewer`
+      );
     } else notListed++;
   }
   if (notListed > 0) {

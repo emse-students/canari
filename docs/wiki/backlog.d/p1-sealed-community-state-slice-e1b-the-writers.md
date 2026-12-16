@@ -13,4 +13,6 @@ The write path of the sealed community state ([the design](../protocols/sealed-n
 - **The re-seal trigger is account erasure** (the author's endorsement can no longer be verified by a new member): a present permission holder re-seals, same content and origin. A departed device is covered by the server-published keys.
 - **An old client's rename over an authored record**: a mirrored record never replaces an authored one by REFUSAL (it would bring the OLD name back at E3); the old client's plaintext write bumps the kind's revision, the record's `based_on_plain_rev` falls behind, and the plaintext stays the readers' authority while it is newer. How the divergence is settled (the mirrored heal, labelled `mirrored`, sequential, from the leader tab only) is its own step between [E2](p1-sealed-community-state-e2-the-readers-move-to-the-device.md) and E3, and E4 stays blocked on a measured proof that each record is current and was opened by a device other than its writer.
 
+- **The public privacy policy changes in the PULL REQUEST THAT WRITES THE FIRST RECORD** (its "Communautés et salons" row says the server knows the names; the register row C4 already declares `sealed_state_records`, and says it is empty until then): the register and the policy move together.
+
 Principle 1 of [Nos principes](../../principes.md) is why it stays P1.

@@ -4,6 +4,8 @@ import { SealedStateService } from './sealed-state.service';
 import type { SealedStateRecord } from './entities/sealed-state-record.entity';
 import type { Channel } from './entities/channel.entity';
 import type { ChannelMember } from './entities/channel-member.entity';
+import type { ChannelRole } from './entities/channel-role.entity';
+import { CHANNEL_PERMISSIONS } from './permissions';
 
 /**
  * WHAT A MEMBER IS SERVED OF THE SEALED STATE (sealed-names, slice E1a).
@@ -65,13 +67,31 @@ function makeService(isMember = true) {
   };
   const members = {
     findOne: jest.fn(() => Promise.resolve(isMember ? { workspaceId: WS } : null)),
-    find: jest.fn(() => Promise.resolve([{ workspaceId: WS }])),
+    // 'boss' holds the manager role of the community; everyone else holds none.
+    find: jest.fn((opts?: { where?: { userId?: string } }) =>
+      Promise.resolve([
+        {
+          workspaceId: WS,
+          userId: opts?.where?.userId,
+          roleIds: opts?.where?.userId === 'boss' ? ['admin'] : [],
+        },
+      ])
+    ),
+  };
+  const roles = {
+    find: jest.fn(() =>
+      Promise.resolve([
+        { id: 'admin', workspaceId: WS, permissions: [CHANNEL_PERMISSIONS.MANAGE_WORKSPACE] },
+        { id: 'plain', workspaceId: WS, permissions: [] },
+      ])
+    ),
   };
   const channels = { find: jest.fn(() => Promise.resolve(SALONS)) };
   const service = new SealedStateService(
     records as unknown as Repository<SealedStateRecord>,
     members as unknown as Repository<ChannelMember>,
-    channels as unknown as Repository<Channel>
+    channels as unknown as Repository<Channel>,
+    roles as unknown as Repository<ChannelRole>
   );
   return { service, records, members };
 }
@@ -100,6 +120,17 @@ describe('SealedStateService', () => {
     // MUTATION: dropping the readability filter serves 'priv' to the outsider too.
     const outsider = await service.listForUser(WS, 'someone');
     expect(outsider.map((r) => r.id)).not.toContain('priv');
+  });
+
+  it("serves a private salon's record to an UNJOINED community manager, as the salon list shows them its name", async () => {
+    const { service } = makeService();
+
+    // MUTATION: serving by readability alone (dropping the manager clause) loses the name the owner
+    // refused to lose (2026-12-16).
+    const boss = await service.listForUser(WS, 'boss');
+    expect(boss.map((r) => r.id)).toContain('priv');
+    const live = await service.liveStateSessions('boss', ['s-priv']);
+    expect(live).toEqual(['s-priv']);
   });
 
   it('refuses a caller who is not a member of the community', async () => {
