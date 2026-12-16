@@ -1,3 +1,4 @@
+import { swallowed } from '$lib/utils/swallowed';
 import {
   authenticate,
   type AuthOptions,
@@ -101,7 +102,9 @@ export class BiometricService {
 
       localStorage.setItem(CONFIG_FLAG_KEY, 'true');
       if (isTauri()) {
-        await invoke('set_native_flag', { key: NATIVE_FLAG_KEY, value: true }).catch(() => {});
+        await invoke('set_native_flag', { key: NATIVE_FLAG_KEY, value: true }).catch(
+          swallowed('BIOMETRIC', 'writing the native biometric flag')
+        );
       }
       return { enrolled: true };
     } catch (e) {
@@ -218,7 +221,9 @@ export class BiometricService {
       // the device wipe runs this step LAST - after `clear_app_data` - so writing here re-creates
       // the `native_flags.json` the wipe had just deleted, and the criterion that reads the disk
       // then needs an exception for it.
-      await invoke('remove_native_flag', { key: NATIVE_FLAG_KEY }).catch(() => {});
+      await invoke('remove_native_flag', { key: NATIVE_FLAG_KEY }).catch(
+        swallowed('BIOMETRIC', 'removing the native biometric flag')
+      );
     }
   }
 

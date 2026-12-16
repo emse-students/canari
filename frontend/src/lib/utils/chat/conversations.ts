@@ -3,6 +3,7 @@
  * persistence. These are pure functions that accept state by reference so they
  * work with Svelte 5's $state without requiring a specific composable wrapper.
  */
+import { swallowed } from '$lib/utils/swallowed';
 import { clearConversationControlRefusals } from './controlRefusals.svelte';
 import { SvelteMap } from 'svelte/reactivity';
 import { m } from '$lib/paraglide/messages';
@@ -549,7 +550,7 @@ export async function retireConversation(params: {
   // Told BEFORE the save is awaited, and after the row says `removed`: a group call re-reads this
   // row to learn it was removed (`conversationRetiredEvents.ts`).
   announceConversationRetired(groupId, appendLog);
-  await saveConversation?.(key).catch(() => {});
+  await saveConversation?.(key).catch(swallowed('CONVERSATIONS', 'saving a removed row'));
   return true;
 }
 
@@ -598,7 +599,7 @@ export async function markAwaitingReAdmission(params: {
   if (!convo || convo.lifecycle !== 'active') return false;
   // A row that was active was admitted: it is never read as a never-admitted ask again.
   conversations.set(key, { ...convo, lifecycle: 'pending', awaitingAdmission: false });
-  await saveConversation?.(key).catch(() => {});
+  await saveConversation?.(key).catch(swallowed('CONVERSATIONS', 'saving a pending row'));
   return true;
 }
 
@@ -647,7 +648,7 @@ export async function purgeConversation(params: {
   // map delete (the removal is visible at once, which the writes' ordering relies on), before the wait.
   await announceGroupRemoved(groupId || key);
   await conversationRowWritesSettled(key);
-  await deleteStored?.(key).catch(() => {});
+  await deleteStored?.(key).catch(swallowed('CONVERSATIONS', 'deleting a stored row'));
   return removed;
 }
 
