@@ -15,6 +15,7 @@ import { adoptTransitionAnimations } from '../../../test/adoptTransitionAnimatio
 const startChallenge = vi.hoisted(() => vi.fn());
 
 vi.mock('$lib/minesweeper/api', () => ({
+  resendOwedDeclares: vi.fn().mockResolvedValue([]),
   startMinesweeperChallenge: startChallenge,
   submitMinesweeperChallenge: vi.fn(),
   reportMinesweeperChallengeStarted: vi.fn().mockResolvedValue(undefined),

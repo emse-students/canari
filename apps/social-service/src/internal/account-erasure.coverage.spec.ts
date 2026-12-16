@@ -113,6 +113,8 @@ const RAW_TABLES = [
   // settings and media references (an id and its key) - no account; they go with their space.
   'calendar_month_projects',
   'calendar_month_publications',
+  // migration 218: the link of a month's sheet to its spaces - three ids and a month, no account.
+  'calendar_month_project_spaces',
 ];
 
 const SRC = join(__dirname, '..');

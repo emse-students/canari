@@ -2,6 +2,8 @@
 
 target: 1.11.1
 
+_2026-12-16: the switch opens in production in 1.11.1, after two steps: the reconnection defect is fixed (PR 4944, shipped) and a full game is read on dev with the bench devices; the lead then flips it and tells the owner ([decision](../decisions/2026-12-16/owner-answers-of-the-afternoon.md))._
+
 _2026-12-15: slice 4 first half built (hide a pseudonym or a typed answer, remove mid-game; migration 216; [moderation](../frontend/modules/canaquiz.md#moderation-slice-4-first-half)); its dev readings are recorded in [canaquiz](../frontend/modules/canaquiz.md#the-dev-readings-2026-12-16); slice 4 second half built (results view and endpoint, client summary PDF, 30-day sweep, Art. 30 row C41 and the privacy policy; [results](../frontend/modules/canaquiz.md#results-and-the-30-day-sweep-slice-4-second-half)); the sweep is read by its specs only. Still open: the slice-4 items on guest sockets._
 
 _2026-12-15: dev reading of the first alpha found three defects, fixed: a launch failed on a create response the client parsed as a state (now a shared wire contract), no menu led to `/canaquiz` (now in the Menu, switch-gated), and the quiz card crushed its title on a phone ([module page](../frontend/modules/canaquiz.md#the-game-screens-slice-3-ui))._

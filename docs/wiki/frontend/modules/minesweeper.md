@@ -1279,3 +1279,35 @@ was refused).
 **Tests.** `minesweeper.achievements.spec.ts` (every kind, the thresholds' edges, Paris hours and days, losses and streaks, the loss
 span, idempotence, revocation, declarations, events, the secrets' count, ban, the lock), `movePacking.spec.ts`. The SQL needs a real
 PostgreSQL and is not covered by the suite.
+
+**The screens.** `achievements.ts` is the 27 PUBLIC achievements' catalogue (name, condition, tier chips; Paraglide) and the
+list builder: every public one is drawn, earned in colour and the others greyed with their condition, by family in the owner's
+order (Debut, Chrono, Doigte, Podium, Endurance, Defaite, Ultime), then a "Secret" section holding the earned secret ones and a
+generic placeholder per locked one (the server sends a COUNT). The 8 secret ones (id, name, art) live on the server only:
+they arrive as `label` and `art` once earned, and `achievementsSecretText.test.ts` fails if an id, a name or a picture
+reaches the messages, the catalogue or `achievementArt.ts`, or if a colour token of the server art is missing from `app.css`.
+`MinesweeperAchievementBadge` is the ONE art component (a medal gradient from the family's `--color-ach-fam-*` tokens, the
+flat-polygon art by id from `achievementArt.ts` or the server's SVG). `MinesweeperAchievementCard`: image, name, condition,
+tier chips; a tap shows the date; an earned secret one shows image and name only. The full list lives on the MINESWEEPER profile,
+`/games/player/[id]` (`ProfileMinesweeperAchievements`, own route for one's own id, the public one otherwise); the main
+profile only shows the small "N succes" counter (`ProfileMinesweeperAchievementCount`) linking to it. `MinesweeperAchievementBanner`
+is the ONLY announcement: the end-of-game banner, fed by the submit's `achievements` and by what the phone declared.
+
+**The Stats tab** (`MinesweeperStats`) leads with the personal record and what it gained since the first ranked win
+(`firstMs - bestMs`), then the rank now with the best rank ever, the rank inside the player's promo (a tile shown only with a promo and a win: `promo`, `promoRank`, SQL `/* stats:promorank */`), wins, played with the win rate, losses; the last 20 wins as a
+chart whose record bar is gold; and the strip of earned achievements ("7 sur 36"). It carries no average and no median (owner,
+2026-12-16: they hid the progress; the server stopped computing them). `stats()` returns `firstMs` (oldest verified win) and
+`bestRank` (each personal-best-setting win ranked against the others' bests at that moment; banned players excluded; later
+removals not replayed). All three are SQL (`/* stats:first */`, `/* stats:bestrank */`, `/* stats:promorank */`) that the unit suite's fake does not run; `minesweeper.achievements.integration.spec.ts` (REAL PostgreSQL, gated on `SOCIAL_IT_DATABASE_URL`, run by CI) runs them, with migration 217 and the three `/* ach:* */` rank queries, `declare` and the revocation on a removed score.
+
+**Declaration ordering and ownership.** A declaration that reaches the server before the first-dig ping set `playedAt` is answered with a typed 409 (`code: challenge_not_started`), which the client keeps owed (`declareSettled` in `api.ts`, by the code, never the message); every other 4xx is a verdict. The owed list is stored per account (`owedDeclaresKey`), so one account's debt is never sent as another's after a re-login. With no signed-in account there is no bucket: `oweDeclare` logs a warning and drops the declaration (an `.anonymous` bucket was never resent, so it would be owed for ever). **A game that never starts settles by its own date:** the owed entry carries `until` (the challenge's `expiresAt`, a fact the phone holds), and the expected `challenge_not_started` refusal is logged at debug, never warned; once `until` has passed the game can no longer start and the debt is settled. No counter: the date is the proof of termination. The settings page posts `legacy_entry` only when the account does not already hold `og`.
+
+**Known and accepted** (reviewed 2026-12-16): one started challenge can declare several loss causes, each earning its badge (badge-only, no ranking effect); `reconcileIn` can flip a loss to a win when challenges overlap in time (a streak of losses judged from overlapping games may change at a later reconcile; accepted); the stats' `promoRankOf` now runs inside the `Promise.all` with the other reads and reads the player's own best in SQL.
+
+**Every tap counts for `cell_clicks_100`, the one that starts the game included**: the count is made before the challenge exists and the declaration waits for the tap that reaches it. A secret unlocked by the resend at open (the owed declarations) is announced by one info toast (`minesweeper_ach_toast_one/many`), as the end screen's banner does after a submit.
+
+**What only the phone sees is declared as an EVENT, never as an achievement id.** `declareMinesweeperAchievement(event, challengeId?)`
+posts `tutorial_done` (the whole training solved), `legacy_entry` (five taps on the Settings header), and, in a ranked game,
+`cell_clicks_100`, `mine_on_second_move`, `one_safe_cell_loss`, `loss_note` (decided by `achievementEvents.ts`). The server maps
+event to achievement (`DECLARE_EVENTS`), so the client bundle names no secret id. It is best effort: it never throws, and
+logs a refusal. A declaration is DURABLE: written to `canari.minesweeper.owed-declares` (`owedDeclares.ts`, validated on read, at most 8, the oldest dropped and logged) BEFORE it is sent, cleared only when the server answers (a 2xx, or a 4xx verdict other than 401, 408 and 429), and sent again at the next natural moment - the minesweeper opens, or a ranked result is delivered - with no timer. The server short-circuits an id already held, so a re-send costs one read. Loss causes keep their challenge id in the same entry.
