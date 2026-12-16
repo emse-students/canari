@@ -29,7 +29,7 @@ export function frameOf(event: CanaquizGameEvent): CanaquizFrame {
  * OWN state (`GET .../state`), which the service scopes to the caller, so one player can never be
  * handed another's result by this path (the scoping slice 2 owed to `question.revealed`), and a lost
  * frame is healed by the next read. Recipients are the host and every player of the game; a join
- * concerns the host alone (the lobby a player draws is theirs, not the room's).
+ * and an answer received concern the host alone (the lobby a player draws is theirs, not the room's).
  *
  * The publish runs after the transition committed and never undoes it: a failure is logged here.
  */
@@ -65,7 +65,7 @@ export class GatewayCanaquizEvents extends CanaquizEvents {
       return;
     }
     const subjects = new Set<string>([games[0].hostId]);
-    if (event.type !== 'player.joined') {
+    if (event.type !== 'player.joined' && event.type !== 'answer.received') {
       const players: { id: string; userId: string | null }[] = await this.ds.query(
         `SELECT id, "userId" FROM quiz_players WHERE "gameId" = $1`,
         [event.gameId]

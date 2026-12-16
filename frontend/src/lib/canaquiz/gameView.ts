@@ -121,7 +121,8 @@ export function standingLine(me: PlayerStanding | null): StandingLine {
   }
   if (me.rank === 1 || !me.gapUp) {
     if (me.leadOver) {
-      const lead = me.points - me.leadOver.points;
+      // `points` IS the lead (server contract): never subtract it from our own total again.
+      const lead = me.leadOver.points;
       Log.d('CANAQUIZ', 'standing: leading');
       return lead === 0
         ? { kind: 'tied', name: me.leadOver.name }
@@ -129,7 +130,7 @@ export function standingLine(me: PlayerStanding | null): StandingLine {
     }
     return { kind: 'none' };
   }
-  const gap = me.gapUp.points - me.points;
+  const gap = me.gapUp.points;
   if (gap <= 0) return { kind: 'tied', name: me.gapUp.name };
   return { kind: 'behind', name: me.gapUp.name, points: gap, rank: me.rank - 1 };
 }
@@ -181,11 +182,15 @@ export function podiumHeight(place: 1 | 2 | 3): number {
   return place === 1 ? 16 : place === 2 ? 11 : 7.5;
 }
 
-/** Which of the phone's final headlines a player gets. */
+/**
+ * Which of the phone's final headlines a player gets. "Podium" comes from the server's `onPodium`
+ * (the rule that draws the projector's podium: the lowest score and everyone tied with it are never
+ * on it), not from the rank: [1915, 934, 0] has two places, and the third player is thanked.
+ */
 export function podiumHeadline(me: PlayerStanding | null): 'win' | 'podium' | 'thanks' {
   if (!me) return 'thanks';
   if (me.rank === 1) return 'win';
-  return me.rank <= 3 ? 'podium' : 'thanks';
+  return me.onPodium ? 'podium' : 'thanks';
 }
 
 /** Which phone screen a state calls for; one function so screens and tests agree. */

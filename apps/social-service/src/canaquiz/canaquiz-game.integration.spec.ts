@@ -399,6 +399,18 @@ maybe('CanaQuiz live game against PostgreSQL (migration 211)', () => {
     expect(stored[0]).toMatchObject({ playerId: alice.playerId, correct: true });
   });
 
+  it('tells the host once per STORED answer (a duplicate or a refusal says nothing)', async () => {
+    const { game } = await newGame();
+    await begin(game.gameId);
+    const count = () => events.seen.filter((e) => e.type === 'answer.received').length;
+    const before = count();
+    await games.answer(game.gameId, 'alice', 0, { value: true });
+    expect(count()).toBe(before + 1);
+    await games.answer(game.gameId, 'alice', 0, { value: false });
+    await expect(games.answer(game.gameId, 'alice', 0, { value: 'x' })).resolves.toBeDefined();
+    expect(count()).toBe(before + 1);
+  });
+
   it('joins the LIVE game when a finished one holds the same code', async () => {
     const { game: first } = await newGame();
     await games.end(first.gameId, 'host');
@@ -677,6 +689,29 @@ maybe('CanaQuiz live game against PostgreSQL (migration 211)', () => {
     await expect(games.removePlayer(game.gameId, 'host', bob.playerId)).rejects.toMatchObject({
       status: 409,
     });
+  });
+
+  it('mid-game: the host lists the roster, removes a player, ranks close up, the removed phone reads only "removed"', async () => {
+    const { game, alice } = await newGame();
+    await games.join('carol', game.code, 'Carol');
+    await begin(game.gameId);
+    await games.answer(game.gameId, 'alice', 0, { value: true });
+    clock.advance(1000);
+    await games.answer(game.gameId, 'bob', 0, { value: true });
+    // The roster outlives the lobby for the host, and for the host only.
+    const mid = await games.stateFor(game.gameId, 'host');
+    expect(mid.lobbyPlayers?.map((p) => p.name).sort()).toEqual(['Alice', 'Bob', 'Carol']);
+    expect((await games.stateFor(game.gameId, 'bob')).lobbyPlayers).toBeUndefined();
+    await step(game.gameId);
+    await step(game.gameId);
+    expect((await games.stateFor(game.gameId, 'bob')).ranking?.me?.rank).toBe(2);
+    const after = await games.removePlayer(game.gameId, 'host', alice.playerId);
+    expect(after.lobbyPlayers?.map((p) => p.name).sort()).toEqual(['Bob', 'Carol']);
+    // Alice's phone: removed, no question, no ranking. Bob's rank closed up to the lead.
+    const gone = await games.stateFor(game.gameId, 'alice');
+    expect(gone.me?.removed).toBe(true);
+    expect(gone.ranking).toBeNull();
+    expect((await games.stateFor(game.gameId, 'bob')).ranking?.me?.rank).toBe(1);
   });
 
   it('tells a player how many play, except the one at the bottom', async () => {

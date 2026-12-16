@@ -1,5 +1,6 @@
 import { Log } from '$lib/utils/Log';
 import { onGameSignal } from './gameSignal';
+import { onGatewayOpen } from '$lib/mls-client/gatewayLink';
 import { gatewaySocketUrl } from '$lib/mls-client/frameDelivery';
 import { CANAQUIZ_GAME_FRAME } from './gameSignal';
 import type { GameClient } from './gameApi';
@@ -22,6 +23,7 @@ export class GameSession {
   private readonly client: GameClient;
   private readonly guestToken: string | null;
   private stopSignal: (() => void) | null = null;
+  private stopLink: (() => void) | null = null;
   private socket: WebSocket | null = null;
   private deadline: ReturnType<typeof setTimeout> | null = null;
   private inflight = false;
@@ -44,6 +46,11 @@ export class GameSession {
       if (signal.gameId === this.gameId) void this.refresh('frame');
     });
     if (this.guestToken) this.openGuestSocket(this.guestToken);
+    else {
+      // A member hears the game on the app's own gateway socket: frames sent while it was down or not
+      // yet open (the PIN gate) are never replayed, so every open of that link reads the state again.
+      this.stopLink = onGatewayOpen(() => void this.refresh('member socket open'));
+    }
     await this.refresh('open');
   }
 
@@ -148,6 +155,8 @@ export class GameSession {
     this.closed = true;
     this.stopSignal?.();
     this.stopSignal = null;
+    this.stopLink?.();
+    this.stopLink = null;
     if (this.deadline) clearTimeout(this.deadline);
     this.deadline = null;
     this.socket?.close();

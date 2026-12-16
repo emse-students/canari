@@ -57,9 +57,10 @@ export function fixture(screen: string): GameState {
     rank: 3,
     points: 2800,
     streak: 2,
-    gapUp: { playerId: 'p1', name: 'Pixel', points: 3500 },
+    gapUp: { playerId: 'p1', name: 'Pixel', points: 700 },
     leadOver: null,
     of: 12,
+    onPodium: true,
   };
   const reveal = {
     index: 1,

@@ -5,6 +5,7 @@ vi.mock('$lib/utils/Log', () => ({ Log: { d: vi.fn(), i: vi.fn(), w: vi.fn() } }
 import { ApiRefusalError } from '$lib/utils/apiRefusalError';
 import { GameSession } from './gameSession.svelte';
 import { publishGameSignal } from './gameSignal';
+import { publishGatewayOpen } from '$lib/mls-client/gatewayLink';
 import type { GameClient } from './gameApi';
 import type { GameState } from './gameTypes';
 
@@ -81,6 +82,34 @@ describe('GameSession', () => {
     publishGameSignal({ gameId: 'g1', event: 'next' });
     await vi.advanceTimersByTimeAsync(0);
     expect(state).toHaveBeenCalledTimes(2);
+    session.close();
+  });
+
+  it('a member refetches when the gateway socket opens (a frame sent before it was open is lost)', async () => {
+    const state = vi
+      .fn()
+      .mockResolvedValueOnce(base({ status: 'lobby' }))
+      .mockResolvedValue(base({ status: 'question' }));
+    const session = new GameSession('g1', { state, answer: vi.fn() });
+    await session.open();
+    expect(session.state?.status).toBe('lobby');
+    publishGatewayOpen();
+    await vi.advanceTimersByTimeAsync(0);
+    expect(state).toHaveBeenCalledTimes(2);
+    expect(session.state?.status).toBe('question');
+    session.close();
+    publishGatewayOpen();
+    await vi.advanceTimersByTimeAsync(0);
+    expect(state).toHaveBeenCalledTimes(2);
+  });
+
+  it('a guest has its own socket and ignores the member link', async () => {
+    const state = vi.fn().mockResolvedValue(base());
+    const session = new GameSession('g1', { state, answer: vi.fn() }, 'tok');
+    await session.open();
+    publishGatewayOpen();
+    await vi.advanceTimersByTimeAsync(0);
+    expect(state).toHaveBeenCalledTimes(1);
     session.close();
   });
 

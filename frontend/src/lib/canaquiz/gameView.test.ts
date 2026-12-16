@@ -125,9 +125,11 @@ describe('ranking', () => {
       rank: 4,
       points: 700,
       streak: 0,
-      gapUp: { playerId: 'a', name: 'Ana', points: 900 },
+      // The server sends the GAP (200), not Ana's total: 700 + 200 = 900.
+      gapUp: { playerId: 'a', name: 'Ana', points: 200 },
       leadOver: null,
       of: 12,
+      onPodium: false,
     };
     expect(standingLine(me)).toEqual({ kind: 'behind', name: 'Ana', points: 200, rank: 3 });
     expect(JSON.stringify(standingLine(me))).not.toMatch(/last|dernier/i);
@@ -139,16 +141,15 @@ describe('ranking', () => {
       points: 900,
       streak: 0,
       gapUp: null,
-      leadOver: { playerId: 'b', name: 'Bo', points: 800 },
+      leadOver: { playerId: 'b', name: 'Bo', points: 100 },
       of: 12,
+      onPodium: true,
     };
     expect(standingLine(lead)).toEqual({ kind: 'leader', name: 'Bo', points: 100 });
-    expect(standingLine({ ...lead, leadOver: { playerId: 'b', name: 'Bo', points: 900 } })).toEqual(
-      {
-        kind: 'tied',
-        name: 'Bo',
-      }
-    );
+    expect(standingLine({ ...lead, leadOver: { playerId: 'b', name: 'Bo', points: 0 } })).toEqual({
+      kind: 'tied',
+      name: 'Bo',
+    });
     expect(standingLine(null)).toEqual({ kind: 'none' });
   });
 
@@ -159,18 +160,21 @@ describe('ranking', () => {
     expect(podiumColumns([player(1, 5)]).map((c) => c.place)).toEqual([1]);
   });
 
-  it('picks the final headline from the rank', () => {
-    const at = (rank: number): PlayerStanding => ({
+  it('picks the final headline from the server onPodium, not the rank', () => {
+    const at = (rank: number, onPodium: boolean): PlayerStanding => ({
       rank,
       points: 1,
       streak: 0,
       gapUp: null,
       leadOver: null,
       of: 12,
+      onPodium,
     });
-    expect(podiumHeadline(at(1))).toBe('win');
-    expect(podiumHeadline(at(3))).toBe('podium');
-    expect(podiumHeadline(at(4))).toBe('thanks');
+    expect(podiumHeadline(at(1, true))).toBe('win');
+    expect(podiumHeadline(at(3, true))).toBe('podium');
+    expect(podiumHeadline(at(4, false))).toBe('thanks');
+    // [1915, 934, 0]: rank 3 but the podium shows two places: thanked, not told "podium".
+    expect(podiumHeadline(at(3, false))).toBe('thanks');
     expect(podiumHeadline(null)).toBe('thanks');
   });
 });
@@ -223,6 +227,14 @@ describe('which screen a state calls for', () => {
     const out = state({ status: 'question', question, me: { ...me, removed: true } });
     expect(phoneView(out)).toBe('removed');
   });
+
+  it.each(['question', 'reveal', 'ranking', 'finished'] as const)(
+    'a player removed mid-game (%s) sees only the removed screen',
+    (status) => {
+      const removed = { ...me, removed: true };
+      expect(phoneView(state({ status, question, me: removed }))).toBe('removed');
+    }
+  );
 
   it('carries the state the host saw as `from`, so a stale tap is refused by the server', () => {
     expect(hostNext(state({ status: 'reveal' })).from).toBe('reveal');

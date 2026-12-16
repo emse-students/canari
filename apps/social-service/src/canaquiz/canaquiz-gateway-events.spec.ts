@@ -71,6 +71,17 @@ describe('CanaQuiz gateway events', () => {
     expect(ds.query).toHaveBeenCalledTimes(1); // the players are not even read
   });
 
+  it('tells a received answer to the host alone, with no name and no answer in the frame', async () => {
+    const { events, redis, ds } = build([{ id: 'p1', userId: 'alice' }]);
+    await events.fanOut({ type: 'answer.received', gameId: GAME });
+    expect(redis.publishChannelEvent).toHaveBeenCalledWith(
+      CANAQUIZ_GAME_FRAME,
+      { gameId: GAME, event: 'answer.received' },
+      ['host']
+    );
+    expect(ds.query).toHaveBeenCalledTimes(1);
+  });
+
   it('sends nothing for a game that is gone, and logs a failed publish instead of throwing', async () => {
     const gone = build(null);
     await gone.events.fanOut({ type: 'game.finished', gameId: GAME, podium: [] });
