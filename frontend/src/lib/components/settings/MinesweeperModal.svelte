@@ -1,6 +1,7 @@
 <script lang="ts">
   import { onMount, tick, untrack } from 'svelte';
   import { edgeBackOff } from '$lib/actions/edgeBackOff';
+  import { followBackLink } from '$lib/navigation/backToOrigin';
   import { fade, scale as scaleTransition } from 'svelte/transition';
   import { backOut } from 'svelte/easing';
   import Button from '$lib/components/ui/Button.svelte';
@@ -225,8 +226,7 @@
       showSettings = false;
       return;
     }
-    console.debug('[minesweeper] Escape follows the Back link');
-    document.querySelector<HTMLAnchorElement>('[data-back-link]')?.click();
+    followBackLink();
   }
 
   /** "Jouer" in the mode modal: the ranked game, or an unranked one at a level. The grid is the same. */
