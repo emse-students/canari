@@ -50,6 +50,7 @@
     composeSent,
     joinQuote,
     emptyMessage,
+    rebasedParts,
     quoteForDisplay,
     splitQuote,
   } from '$lib/mail/mailCompose';
@@ -83,6 +84,7 @@
   import {
     localDraftOf,
     mailDraftSlot,
+    RESUMED_KIND,
     type MailDraftStore,
     type MailLocalDraft,
   } from '$lib/mail/mailLocalDraft';
@@ -159,7 +161,9 @@
   const accountId = currentMailClient()?.userId ?? null;
   let draft = $state<OutgoingMessage>({
     ...base,
-    font: accountId ? readMailFont(accountId) : 'default',
+    // svelte-ignore state_referenced_locally
+    // A resumed draft keeps the typeface it was written in (`draftMessage`), whatever the account picked since.
+    font: initial.font ?? (accountId ? readMailFont(accountId) : 'default'),
   });
   /** The quoted original (text, `> ` lines), shown below the field and joined to it on send. */
   let quote = $state(initialSplit.quote);
@@ -313,7 +317,9 @@
     void (async () => {
       if (keepable) {
         const kept = await drafts!.load(localSlot);
-        if (kept && !composeDirty(draft, base)) {
+        // A resumed draft opens already holding the server's text: the kept copy is NEWER (it is cleared
+        // once the server saves), so it wins there too.
+        if (kept && (kind === RESUMED_KIND || !composeDirty(draft, base))) {
           Log.d('MAIL-UI', 'composer restored from the copy kept on this device');
           const split = bodyWithoutQuote(kept.text, quote);
           Log.d('MAIL-UI', `kept copy restored, quote ${split.quote ? 'kept' : 'dropped'}`);
@@ -452,7 +458,10 @@
     closing = true;
     Log.d('MAIL-UI', 'composer closed with content - saved as a draft');
     try {
-      draft.draftId = await api.saveDraft(outgoing());
+      const saved = await api.saveDraft(outgoing());
+      // A save REPLACES the draft under a new id: its parts, held by reference, follow it.
+      draft.forwardedParts = rebasedParts(draft.forwardedParts, draft.draftId, saved);
+      draft.draftId = saved;
       settleLocalCopy('saved as a draft');
       showToast(m.mail_draft_saved(), 'info');
     } catch (err) {

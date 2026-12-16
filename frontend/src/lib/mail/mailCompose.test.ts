@@ -414,3 +414,65 @@ describe('composeSent: the html half exists only when something asks for it', ()
     });
   });
 });
+
+describe('a draft reopened in the composer', () => {
+  async function draft(overrides: Partial<MailMessage> = {}): Promise<MailMessage> {
+    return { ...original(), id: '77', folderId: '6', ...overrides };
+  }
+
+  it('carries the recipients, the subject, the text and the draft itself', async () => {
+    const { draftMessage } = await import('./mailCompose');
+    const opened = draftMessage(
+      await draft({
+        bcc: [{ address: 'hidden@etu.emse.fr', name: null }],
+        text: 'Bonjour',
+        subject: 'PO10342356',
+      })
+    );
+    expect(opened).toMatchObject({
+      to: [{ address: ME }, { address: 'bob@etu.emse.fr' }],
+      bcc: [{ address: 'hidden@etu.emse.fr' }],
+      subject: 'PO10342356',
+      text: 'Bonjour',
+      draftId: '77',
+      origin: null,
+      html: null,
+    });
+  });
+
+  it('holds the parts the server already has by reference, never uploads', async () => {
+    const { draftMessage } = await import('./mailCompose');
+    const opened = draftMessage(await draft());
+    expect(opened.attachments).toEqual([]);
+    expect(opened.forwardedParts).toEqual([{ messageId: '40', part: '2' }]);
+  });
+
+  it('reads an html-only draft as text and recovers the font and what it answers', async () => {
+    const { draftMessage } = await import('./mailCompose');
+    const opened = draftMessage(
+      await draft({
+        text: null,
+        html: '<div style="font-family:Georgia, \'Times New Roman\', serif"><div>Salut<br>toi</div></div>',
+        inReplyTo: '<orig@x>',
+        draftOrigin: { kind: 'reply', messageId: '12' },
+      })
+    );
+    expect(opened.text).toBe('Salut\ntoi');
+    expect(opened.font).toBe('serif');
+    expect(opened.origin).toEqual({ kind: 'reply', messageId: '12', messageIdHeader: '<orig@x>' });
+  });
+
+  it('a new id after a save moves the parts held by reference to it, and only those', async () => {
+    const { rebasedParts } = await import('./mailCompose');
+    const parts = [
+      { messageId: '77', part: '2' },
+      { messageId: '40', part: '3' },
+    ];
+    expect(rebasedParts(parts, '77', '78')).toEqual([
+      { messageId: '78', part: '2' },
+      { messageId: '40', part: '3' },
+    ]);
+    expect(rebasedParts(parts, null, '78')).toBe(parts);
+    expect(rebasedParts(parts, '78', '78')).toBe(parts);
+  });
+});

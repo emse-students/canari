@@ -4,6 +4,7 @@ import { accountLocalStorageKeysIn } from '$lib/utils/accountLocalKeys';
 import { clearLocalDrafts } from '$lib/utils/localDraftErase';
 import { eraseMailLocalData } from './mailLocalData';
 import {
+  adoptKeptCopy,
   eraseMailLocalDrafts,
   mailDraftSlot,
   mailDraftStoreFor,
@@ -145,5 +146,38 @@ describe('the mail kept on the device', () => {
     clearLocalDrafts();
     await again;
     expect(localStorage.length).toBe(0);
+  });
+});
+
+describe('one composition, one draft', () => {
+  const RESUMED = { origin: null, draftId: 'd-9' };
+
+  it('a resumed draft has a slot of its own, named by the draft', () => {
+    expect(mailDraftSlot('draft', RESUMED)).toBe('draft:d-9');
+  });
+
+  it('moves the kept copy of the SAME draft to the resumed slot and forgets the old one', async () => {
+    const s = storeFor(KEY_A);
+    await s.save('new:new', { ...DRAFT, draftId: 'd-9', text: 'newer than the server' });
+    expect(await adoptKeptCopy(s, RESUMED)).toBe(true);
+    expect((await s.load('draft:d-9'))?.text).toBe('newer than the server');
+    expect(await s.load('new:new')).toBeNull();
+  });
+
+  it('never touches the kept copy of another composition', async () => {
+    const s = storeFor(KEY_A);
+    await s.save('new:new', { ...DRAFT, draftId: null });
+    await s.save('reply:12', { ...DRAFT, draftId: 'other' });
+    expect(await adoptKeptCopy(s, RESUMED)).toBe(false);
+    expect(await s.load('new:new')).not.toBeNull();
+    expect(await s.load('draft:d-9')).toBeNull();
+  });
+
+  it('leaves the old copy where it is when the new slot cannot be written', async () => {
+    const s = storeFor(KEY_A);
+    await s.save('new:new', { ...DRAFT, draftId: 'd-9' });
+    const refusing = { ...s, save: async () => false };
+    expect(await adoptKeptCopy(refusing, RESUMED)).toBe(false);
+    expect(await s.load('new:new')).not.toBeNull();
   });
 });

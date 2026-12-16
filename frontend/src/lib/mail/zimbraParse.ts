@@ -230,6 +230,7 @@ function conversationOf(c: Json): ConversationSummary | null {
     messageCount: num(c.n),
     unreadCount: num(c.u),
     senders: addresses(c.e, 'f'),
+    recipients: addresses(c.e, 't'),
     flags: parseFlags(c.f),
   };
 }
@@ -349,6 +350,14 @@ function requestedHeader(m: Json, name: string): string | null {
   return found ? str(found._content) : null;
 }
 
+/** What a draft answers: Zimbra's `origid` and `rt` (`r` reply, `w` forward); `null` for any other mail. */
+function draftOriginOf(m: Json): MailMessage['draftOrigin'] {
+  const messageId = str(m.origid);
+  const rt = str(m.rt);
+  if (!messageId || (rt !== 'r' && rt !== 'w')) return null;
+  return { kind: rt === 'r' ? 'reply' : 'forward', messageId };
+}
+
 /** One `m` element of `GetMsg` / `GetConv`, whole. */
 function messageOf(m: Json): MailMessage {
   const summary = messageSummaryOf(m);
@@ -356,6 +365,8 @@ function messageOf(m: Json): MailMessage {
   return {
     ...summary,
     cc: addresses(m.e, 'c'),
+    bcc: addresses(m.e, 'b'),
+    draftOrigin: draftOriginOf(m),
     replyTo: addresses(m.e, 'r'),
     messageIdHeader: str(m.mid),
     inReplyTo: requestedHeader(m, 'In-Reply-To'),

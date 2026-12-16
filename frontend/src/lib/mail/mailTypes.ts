@@ -54,6 +54,11 @@ export interface ConversationSummary {
   unreadCount: number;
   /** The senders, OLDEST first, as Zimbra lists them (`rowParticipants` reverses them for the row). */
   senders: MailAddress[];
+  /**
+   * The To: recipients Zimbra lists for the conversation (`e` of type `t`): what a Drafts row names
+   * instead of a sender. Absent on a copy kept before this field existed.
+   */
+  recipients?: MailAddress[];
   flags: ItemFlags;
 }
 
@@ -94,6 +99,10 @@ export interface AttachmentRef {
 /** A whole message, as the reader shows it. */
 export interface MailMessage extends MessageSummary {
   cc: MailAddress[];
+  /** The Bcc: recipients, which only the sender's own copy (a draft, a sent mail) carries. */
+  bcc?: MailAddress[];
+  /** What a DRAFT answers (`origid` and `rt` of `GetMsg`): the original's id and how it is answered. */
+  draftOrigin?: { kind: 'reply' | 'forward'; messageId: string } | null;
   replyTo: MailAddress[];
   /** The `Message-ID` header, which a reply names in `In-Reply-To`. */
   messageIdHeader: string | null;
