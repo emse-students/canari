@@ -20,7 +20,19 @@ const STAMP_G = new RegExp(STAMP.source, 'g');
  * reading tool, never the stored log. The spill path applies the same cut on purpose, so a ring
  * line and its spill copy stay equal and are never merged twice.
  */
-const JUNK = /[\u0000-\u0008\u1000-\u1fff\u2e80-\ud7ff\ue000-\ufffd]/;
+/** Code-unit ranges, inclusive, that log text never holds (a char-code test, not a regex: lint forbids control characters in one). */
+const JUNK_RANGES = [
+  [0x0000, 0x0008],
+  [0x1000, 0x1fff],
+  [0x2e80, 0xd7ff],
+  [0xe000, 0xfffd],
+];
+const isJunk = (c) => JUNK_RANGES.some(([lo, hi]) => c >= lo && c <= hi);
+/** The index of the first junk code unit in `s`, or -1. */
+function firstJunk(s) {
+  for (let i = 0; i < s.length; i++) if (isJunk(s.charCodeAt(i))) return i;
+  return -1;
+}
 
 const count = (s) => (s.match(STAMP_G) ?? []).length;
 
@@ -29,8 +41,8 @@ export function cleanLine(raw) {
   const m = STAMP.exec(raw);
   if (!m) return null;
   const line = raw.slice(m.index);
-  const junk = JUNK.exec(line);
-  return junk ? line.slice(0, junk.index) : line;
+  const junk = firstJunk(line);
+  return junk >= 0 ? line.slice(0, junk) : line;
 }
 
 /** The log lines of one Records value (raw bytes), in stored order. */
