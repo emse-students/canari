@@ -23,6 +23,68 @@ object WakeAnswer {
     /** The `type` a wake push carries, and that no fetched frame may carry back. */
     const val WAKE_TYPE = "wake"
 
+    /**
+     * WHAT A WAKE NAMES, and so which request answers it (content-free push WP-W4, `wakeVersion` 2).
+     * A wake carries exactly one opaque id: a queued MLS row ([Source.QUEUED], `queuedMessageId`,
+     * answered `frame`) or an envelope the server stored for a `sendPushToUser` push or a
+     * welcome-request wake ([Source.ENVELOPE], `envelopeId`, answered `push`). The two never mix: a
+     * fetch names one id parameter and the server refuses both at once.
+     *
+     * @param status the body `status` that carries the data map for this kind of id
+     */
+    enum class Source(val status: String, val idParam: String, val logKey: String) {
+        QUEUED("frame", "messageId", "queued"),
+        ENVELOPE("push", "envelopeId", "envelope"),
+    }
+
+    /** One wake's identity: what it names ([source]) and the opaque [id]. */
+    data class Ref(val source: Source, val id: String) {
+        /** `queued=<id>` or `envelope=<id>`: the one spelling every wake log line uses. */
+        val tag: String get() = "${source.logKey}=$id"
+    }
+
+    /**
+     * The wake's identity from its data map, or null when it names none or both (a server defect the
+     * caller accuses). An empty value is absent.
+     */
+    fun refOf(data: Map<String, String>): Ref? {
+        val queued = data["queuedMessageId"].orEmpty()
+        val envelope = data["envelopeId"].orEmpty()
+        return when {
+            queued.isNotEmpty() && envelope.isEmpty() -> Ref(Source.QUEUED, queued)
+            envelope.isNotEmpty() && queued.isEmpty() -> Ref(Source.ENVELOPE, envelope)
+            else -> null
+        }
+    }
+
+    /**
+     * The `type`s an envelope may carry back: every kind `sendPushToUser` sends, plus the welcome
+     * request. Each is routed by `CanariFirebaseMessagingService.routePush`; a type outside the list
+     * would fall through that chain into the MLS decrypt ladder, so it is refused here instead.
+     * `pushWakeCompiled.test.ts` asserts every entry has a branch in `routePush`.
+     */
+    val ENVELOPE_TYPES: Set<String> =
+        setOf("social", "form_reminder", "channel", "channel_read", "welcome_request_pending")
+
+    /**
+     * Whether an envelope fetched for the account that owned the wake at [arrival] may still be
+     * dispatched for the account signed in [now]. A wake names no account, so a switch in between
+     * would admit a requester against the other account's state or draw its post on that phone;
+     * an account that could not be read at arrival binds the wake to nobody.
+     */
+    fun sameAccount(arrival: String?, now: String?): Boolean = arrival != null && arrival == now
+
+    /**
+     * The query of `GET /api/mls/push/wake` for [ref]. A queued row also carries the `silent` bit the
+     * wake carried (the server decides the answer's shape from it); an envelope's silence is stored
+     * with it, so the envelope request names the id alone.
+     */
+    fun query(ref: Ref, userId: String, deviceId: String, silent: Boolean): String {
+        fun enc(v: String) = java.net.URLEncoder.encode(v, "UTF-8")
+        val base = "${ref.source.idParam}=${enc(ref.id)}&userId=${enc(userId)}&deviceId=${enc(deviceId)}"
+        return if (ref.source == Source.QUEUED) "$base&silent=$silent" else base
+    }
+
     /** What one wake fetch became. */
     sealed class Outcome {
         /** The full push's data map, ready for the dispatcher. */
@@ -98,19 +160,22 @@ object WakeAnswer {
      * @param httpStatus The response status, or null when no response arrived (a transport error).
      * @param status The body's `status` field, null when absent or unreadable.
      * @param fields The body's `fields` object as strings, null when absent.
+     * @param source What the wake named: decides which `status` carries the data map and, for an
+     *   envelope, which `type`s may come back ([ENVELOPE_TYPES]).
      */
-    fun classify(httpStatus: Int?, status: String?, fields: Map<String, String>?): Outcome {
+    fun classify(httpStatus: Int?, status: String?, fields: Map<String, String>?, source: Source = Source.QUEUED): Outcome {
         if (httpStatus == null) return Outcome.Failed("transport", Cause.SILENCE)
         if (httpStatus != 200) {
             return Outcome.Failed("http-$httpStatus", if (answersNothing(httpStatus)) Cause.SILENCE else Cause.VERDICT)
         }
         return when (status) {
             "gone" -> Outcome.Gone
-            "frame" -> when {
-                fields == null -> Outcome.Failed("frame-without-fields")
-                fields["type"].isNullOrEmpty() -> Outcome.Failed("frame-without-type")
+            source.status -> when {
+                fields == null -> Outcome.Failed("${source.status}-without-fields")
+                fields["type"].isNullOrEmpty() -> Outcome.Failed("${source.status}-without-type")
                 // A frame that is itself a wake would loop the dispatcher back into a fetch.
-                fields["type"] == WAKE_TYPE -> Outcome.Failed("frame-is-a-wake")
+                fields["type"] == WAKE_TYPE -> Outcome.Failed("${source.status}-is-a-wake")
+                source == Source.ENVELOPE && fields["type"] !in ENVELOPE_TYPES -> Outcome.Failed("push-unknown-type")
                 else -> Outcome.Frame(fields)
             }
             else -> Outcome.Failed("unknown-status")

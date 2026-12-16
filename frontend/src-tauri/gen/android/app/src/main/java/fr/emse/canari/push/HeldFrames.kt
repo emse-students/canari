@@ -121,7 +121,7 @@ object HeldFrames {
      */
     fun wake(fields: Map<String, String>, lineId: Long?, userId: String?): HeldFrame = HeldFrame(
         groupId = WAKE_QUEUE,
-        frameKey = fields["queuedMessageId"].orEmpty(),
+        frameKey = WakeAnswer.refOf(fields)?.id.orEmpty(),
         placeholderStamps = lineId?.let { setOf(it) } ?: emptySet(),
         fields = if (userId.isNullOrEmpty()) fields else fields + (HELD_FOR_KEY to userId),
     )
@@ -160,7 +160,16 @@ object HeldFrames {
 
         /** The frame is decrypted on the MLS lane, in the replay's mode - it never posts a generic line. */
         data class Decrypt(val fields: Map<String, String>) : WakeStep()
+
+        /**
+         * A held ENVELOPE wake's push ([WakeAnswer.Source.ENVELOPE]): dispatched as the full push it
+         * stands for, in its replay turn - no MLS decrypt of its own, the dispatcher routes it.
+         */
+        data class Dispatch(val fields: Map<String, String>) : WakeStep()
     }
+
+    /** Whether a held wake names an envelope (`envelopeId`) rather than a queued MLS row. */
+    fun isEnvelopeWake(frame: HeldFrame): Boolean = WakeAnswer.refOf(frame.fields)?.source == WakeAnswer.Source.ENVELOPE
 
     /**
      * The step after a held wake's fetch, decided where every fact is known: what the server
@@ -169,7 +178,7 @@ object HeldFrames {
      * the wake was pushed for. A frame is decrypted only when it is the MLS row a wake stands for
      * ([WAKE_FRAME_TYPE]): a cleartext type replayed late - a call ring - must not run at all.
      */
-    fun afterWakeFetch(outcome: WakeAnswer.Outcome, foreground: Boolean): WakeStep = when {
+    fun afterWakeFetch(outcome: WakeAnswer.Outcome, foreground: Boolean, envelope: Boolean = false): WakeStep = when {
         outcome is WakeAnswer.Outcome.Failed -> WakeStep.Done(
             when (outcome.cause) {
                 WakeAnswer.Cause.SILENCE -> Replay.STILL_UNREACHABLE
@@ -180,6 +189,8 @@ object HeldFrames {
         )
         outcome is WakeAnswer.Outcome.Gone -> WakeStep.Done(Replay.DRAINED)
         foreground -> WakeStep.Done(Replay.FOREGROUND)
+        // An envelope's frame was already checked against the envelope types by the classification.
+        envelope -> WakeStep.Dispatch((outcome as WakeAnswer.Outcome.Frame).fields)
         (outcome as WakeAnswer.Outcome.Frame).fields["type"] != WAKE_FRAME_TYPE -> WakeStep.Done(Replay.NOT_READABLE)
         else -> WakeStep.Decrypt(outcome.fields)
     }

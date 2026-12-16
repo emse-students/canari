@@ -643,10 +643,12 @@ export async function startPushService(
         // single sentence it still composes, shown when the iOS extension cannot run.
         locale: getLocale(),
         ...voipRegistrationField(platform, CALLS_NATIVE_RING_COMPILED, voipToken),
-        // Whether this binary takes a content-free wake-up push ON THIS PLATFORM (iOS declares
-        // false until its P1 is closed - see `PUSH_WAKE_DECLARED`); the server writes
-        // `push_token.wakeCapable` from it on every registration (false if absent).
-        wake: PUSH_WAKE_DECLARED[platform],
+        // Which content-free wake-up push this binary takes ON THIS PLATFORM (iOS declares 0 until
+        // its P1 is closed - see `PUSH_WAKE_DECLARED`): `wakeVersion` (2 = an MLS frame and an
+        // envelope), and `wake` beside it for a server that predates versions (it reads true as 1).
+        // The server writes `push_token.wakeVersion` / `wakeCapable` from them on every registration.
+        wake: PUSH_WAKE_DECLARED[platform] > 0,
+        wakeVersion: PUSH_WAKE_DECLARED[platform],
         // The group-call protocol this build carries (WP-GC2): the server rings a device for a
         // group call only when it declared one, so a build before group calls is never rung for one.
         groupCallVersion: GROUP_CALL_VERSION,

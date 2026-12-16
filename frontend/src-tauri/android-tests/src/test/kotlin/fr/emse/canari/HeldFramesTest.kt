@@ -385,4 +385,46 @@ class HeldFramesTest {
             assertFalse(it.name, HeldFrames.stopsRun(it))
         }
     }
+
+    // ---- WP-W4: a held ENVELOPE wake ----
+
+    private val envelopeWake = mapOf("type" to "wake", "envelopeId" to "e1", "silent" to "true")
+    private val envelopeFrame = WakeAnswer.Outcome.Frame(mapOf("type" to "welcome_request_pending", "groupId" to "g1"))
+
+    @Test
+    fun `a held envelope wake is keyed by its envelope id and replayed as an envelope`() {
+        val held = HeldFrames.wake(envelopeWake, lineId = null, userId = "u1")
+        assertEquals("e1", held.frameKey)
+        assertTrue(HeldFrames.isWake(held))
+        assertTrue(HeldFrames.isEnvelopeWake(held))
+        assertFalse(HeldFrames.isEnvelopeWake(HeldFrames.wake(wakeFields(), 1L, "u1")))
+        // The same envelope pushed twice is one entry, as a queued row is.
+        assertEquals(1, HeldFrames.hold(HeldFrames.hold(emptyList(), held), held).size)
+    }
+
+    @Test
+    fun `an envelope's replay dispatches its push, and the other outcomes end as a queued wake's do`() {
+        assertEquals(
+            HeldFrames.WakeStep.Dispatch(envelopeFrame.fields),
+            HeldFrames.afterWakeFetch(envelopeFrame, foreground = false, envelope = true),
+        )
+        // The same answer for a queued row is a verdict: a welcome request is not an MLS frame.
+        assertEquals(
+            HeldFrames.WakeStep.Done(Replay.NOT_READABLE),
+            HeldFrames.afterWakeFetch(envelopeFrame, foreground = false),
+        )
+        // In front it stays held for the hand-back, as a frame does.
+        assertEquals(
+            HeldFrames.WakeStep.Done(Replay.FOREGROUND),
+            HeldFrames.afterWakeFetch(envelopeFrame, foreground = true, envelope = true),
+        )
+        assertEquals(
+            HeldFrames.WakeStep.Done(Replay.DRAINED),
+            HeldFrames.afterWakeFetch(WakeAnswer.Outcome.Gone, foreground = false, envelope = true),
+        )
+        assertEquals(
+            HeldFrames.WakeStep.Done(Replay.STILL_UNREACHABLE),
+            HeldFrames.afterWakeFetch(WakeAnswer.classify(null, null, null, WakeAnswer.Source.ENVELOPE), foreground = false, envelope = true),
+        )
+    }
 }

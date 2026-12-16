@@ -22,8 +22,8 @@ const NSE = 'gen/apple/canari_NSE/NotificationService.swift';
 const IOS_APP = 'gen/apple/Sources/canari/canari_push.mm';
 
 describe('the wake-up push the registration promises', () => {
-  it('is declared on Android, and NOT on iOS until its notification P1 is closed (owner, 2026-11-02)', () => {
-    expect(PUSH_WAKE_DECLARED).toEqual({ android: true, ios: false });
+  it('is declared at version 2 on Android, and NOT on iOS until its notification P1 is closed (owner, 2026-11-02)', () => {
+    expect(PUSH_WAKE_DECLARED).toEqual({ android: 2, ios: 0 });
   });
 
   it('the Android service branches on it before anything else and fetches the wake route', () => {
@@ -49,9 +49,7 @@ describe('the wake-up push the registration promises', () => {
     // The round trip is on the fetch pool; the lane only ever sees the released, ordered action.
     expect(wake).toContain('WAKE_FETCH_POOL.execute');
     expect(wake).toContain('val ticket = WAKE_ORDER.arrive(');
-    expect(wake).toContain(
-      'fetchWakeFrameWithinDeadline(queuedMessageId, silent, remainingMs, replay)'
-    );
+    expect(wake).toContain('fetchWakeFrameWithinDeadline(ref, silent, remainingMs, replay)');
     // The ticket is settled on every path, the unschedulable fetch included.
     expect(wake).toMatch(/finally \{\s*settle\(outcome\)/);
     expect(wake).toMatch(/catch \(e: RejectedExecutionException\) \{[\s\S]*settle\(/);
@@ -106,6 +104,61 @@ describe('the wake-up push the registration promises', () => {
     expect(body).toMatch(
       /var wl: PowerManager\.WakeLock\? = null\s*try \{\s*\/\/[\s\S]*?wl\.acquire\(timeoutMs\)\s*\} catch/
     );
+  });
+
+  it('version 2: the Android wake handles `envelopeId`, fetches it and dispatches the answer (WP-W4)', () => {
+    const service = read(ANDROID);
+    const answer = read(ANDROID_ANSWER);
+    const wake = service.slice(
+      service.indexOf('private fun onWakePush('),
+      service.indexOf('private fun arriveWake(')
+    );
+    // The identity comes from the one pure reader, which refuses a wake naming no id or both.
+    expect(wake).toContain('WakeAnswer.refOf(data)');
+    // An envelope wake is fetched in front too (the fetched type decides: a post acts in front).
+    expect(wake).toContain('if (MainActivity.isInForeground && !envelope)');
+    // The visible-wake device counts (G6) are bumped for queued rows only.
+    expect(wake).toContain('if (!envelope) countWake(silent, WakeReport.Event.RECEIVED)');
+    // The request names the id parameter of its source; the answer is classified under it.
+    expect(answer).toContain('QUEUED("frame", "messageId", "queued")');
+    expect(answer).toContain('ENVELOPE("push", "envelopeId", "envelope")');
+    expect(service).toContain('WakeAnswer.query(ref, ctx.userId, ctx.deviceId, silent)');
+    expect(service).toContain('fields, ref.source)');
+    // The fetched envelope goes through the same dispatcher a full push takes, never a second handler.
+    const fetched = service.slice(
+      service.indexOf('private fun onWakeFetched('),
+      service.indexOf('private fun countWake(')
+    );
+    expect(fetched).toMatch(
+      /if \(envelope\) \{[\s\S]*?dispatchPush\(outcome\.fields\)\s*return\s*\}/
+    );
+    // The account that owned the wake at arrival is the one asked at dispatch.
+    expect(fetched).toContain(
+      'WakeAnswer.sameAccount(arrivedFor, MlsContextLoader.loadUserId(this))'
+    );
+    // A failed envelope is never counted into the device report either.
+    expect(fetched).toContain('if (!envelope) countWake(silent, if (outcome.held)');
+    // A held envelope is replayed through the same dispatcher, in its turn.
+    expect(service).toMatch(
+      /is HeldFrames\.WakeStep\.Dispatch -> \{[\s\S]*?dispatchPush\(step\.fields\)/
+    );
+  });
+
+  it('every type an envelope may carry has a branch in the Android router (WP-W4)', () => {
+    const service = read(ANDROID);
+    const answer = read(ANDROID_ANSWER);
+    const list = /ENVELOPE_TYPES: Set<String> =\s*setOf\(([^)]*)\)/.exec(answer)?.[1] ?? '';
+    const types = [...list.matchAll(/"([a-z_]+)"/g)].map((m) => m[1]);
+    expect(types.sort()).toEqual(
+      ['channel', 'channel_read', 'form_reminder', 'social', 'welcome_request_pending'].sort()
+    );
+    const start = service.indexOf('private fun routePush(');
+    const router = service.slice(start, start + 30000);
+    for (const type of types) {
+      expect(router, `routePush has no branch for the envelope type ${type}`).toContain(
+        `msgType == "${type}"`
+      );
+    }
   });
 
   it('the iOS extension dispatches it, and re-enters the same switch with what it fetched', () => {

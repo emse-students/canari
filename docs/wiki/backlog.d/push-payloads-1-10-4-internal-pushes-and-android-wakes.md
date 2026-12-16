@@ -11,8 +11,10 @@ _2026-12-14: split per step from [slice E1](p1-sealed-community-state-slice-e.md
 
 **Step 2, the internal pushes** (`sendPushToUser`: salons, social, forms, the call ring): the SERVER half
   is BUILT (WP-W3, 2026-11-07: migration 046 `push_envelope`, `sendPushToUser` stores and wakes,
-  `GET /mls/push/wake?envelopeId=`), inert until a client declares `wakeVersion` 2. What remains is the
-  client declaration (WP-W4 on Android, then iOS) and the readings that follow it
+  `GET /mls/push/wake?envelopeId=`), inert until a client declares `wakeVersion` 2, and **the Android
+  client declaration is BUILT too (WP-W4, 2026-12-16, below)**. What remains is the iOS declaration
+  (WP-W5, [its entry](push-payloads-1-10-5-ios-wakes-and-wakecapable.md)), the Mi 9T reading below, and the
+  readings that follow
   ([the parent's list](push-payloads-content-free-push.md#what-is-left-in-order-with-an-honest-size-re-measured-against-main-on-2026-11-17)).
 
 
@@ -23,4 +25,16 @@ It starts once [G6](push-payloads-content-free-push.md#p1---content-free-push-th
 
 _2026-12-14: split from [the push payloads entry](push-payloads-content-free-push.md#p1---push-payloads-carry-nothing-for-google-and-apple-owner-recorded-2026-11-01-decided-and-built-2026-11-02-switch-off-raised-from-p2-on-2026-11-10-by-principle-1-of-the-charter) (owner replan): its steps W4, W5, W3c and W7 move out of `1.10.3`. Design: [content-free-push](../protocols/content-free-push.md)._
 
-3 to 5 days, then a Mi 9T sitting. **Owed by WP-W4 before any version-2 token exists with the switch on, or a woken member's phone admits no one** (WP-W3b's envelope reaches only that path): `onWakePush` handles `envelopeId`, fetches the envelope and routes the `push` answer into `dispatchPush`; the `welcome_request_pending` branch (`processWelcomeRequestBackground`, a full background admission) runs from that wake path in its `WakeOrder` turn, pinned in `WakeAnswerTest`; `PUSH_WAKE_DECLARED.android = 2`. WP-W3b's Mi 9T reading (a new device's admission still wakes a closed member's phone) is read with this sitting, the first build that declares version 2.
+**BUILT 2026-12-16 (draft PR), switch untouched, nothing server-side changed; only the Mi 9T sitting below is owed.** What was owed before any version-2 token exists with the switch on, and where it stands: `onWakePush` handles `envelopeId`, fetches the envelope and routes the `push` answer into `dispatchPush` (done, every type of `WakeAnswer.ENVELOPE_TYPES`); the `welcome_request_pending` branch (`processWelcomeRequestBackground`, a full background admission) runs from that wake path in its `WakeOrder` turn (pinned in `WakeAnswerTest`); `PUSH_WAKE_DECLARED.android = 2` (the registration sends `wakeVersion: 2` and `wake: true`). A held envelope is replayed, the account is bound at arrival, and the device report counts nothing for an envelope, so what `push_wake_daily` counts is unchanged ([as built](../protocols/content-free-push.md#wp-w4-as-built-2026-12-16)).
+
+**Reading owed with this entry (the Mi 9T on dev, the lead's; WP-W3b's reading rides it).** Needs a build carrying WP-W4 installed over the current one (data kept), `push_mode = wake` on dev FOR THE SITTING and put back after, the app opened once so it registers. Logs: `adb logcat -s CanariFCM`.
+
+1. **Row.** On the dev database `SELECT platform, "wakeVersion", "wakeCapable" FROM push_token WHERE platform = 'android'`: the Mi 9T reads `2`, `t` (server: `[PUSH_REGISTER] ... wake=2`).
+2. **Admission (WP-W3b's reading).** The Mi 9T's account is a member of a group conversation; kill the app. From a second device, sign a member in as a NEW device (so a welcome request is pending). **Expect** on the server `[WELCOME_REQ] FCM welcome_request_pending ... mode=wake envelope=<8>` and `[PUSH_WAKE] served envelope=<8> ... kind=welcome_request_pending`; on the phone `[PUSH_WAKE] envelope wake envelope=<8>`, `fetched envelope=<8> type=welcome_request_pending ... dispatched as the full push`, then `welcome_request_pending -> groupId=... full background processing` and the admission settling; **the new device joins the conversation and decrypts**.
+3. **Content from the envelope**, app killed, one of each: a salon text in a community the account belongs to, a comment on one of its posts, a reaction to one of its chat messages. **Expect** each banner with its content as today, `[SOCIAL_PUSH] sent ... mode=wake` on the server, `[PUSH_WAKE] fetched envelope=<8> type=channel|social ... dispatched as the full push` on the phone, no `type=wake` push carrying text, and the blind-banner `not-inlined` reason reading zero for the salon.
+4. **In front.** Comment on a post of the account with the app OPEN: the banner shows (a post acts in front); a salon text with the app open on another screen: no banner (the guard drops it, the WebSocket delivers).
+5. **Held replay.** App killed, airplane mode on, comment on a post of the account, airplane mode off after the "could not be loaded" line appears. **Expect** `replay UPGRADED envelope=<8>` in a pass line and the line replaced by the real banner (or `DRAINED` if the app opened first).
+6. **A DM still wakes** (version 1 behaviour unchanged): a 1:1 text, app killed: banner with text, `[PUSH_SEND] ... mode=wake`, `[PUSH_WAKE] served queued=`.
+7. **The measure.** `push_wake_daily` still carries the `message/visible` and `message/silent` rows as before; the envelope rows sit under `envelope`.
+
+Not read until then, so the stable that ships this build owes the sitting first (it is part of this entry, which a stable's gate 9 does not see: the lead keeps the sitting before cutting).

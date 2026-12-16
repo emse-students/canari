@@ -431,7 +431,7 @@ puts the readings before WP-W4 and before any lasting flip.
    group and the requester ([why](../protocols/content-free-push.md#2-the-target)).
 3. **WP-W1, then WP-W2** - the flips, Android; WP-W2 then needs reading 4 over **a week** of
    production and reading 5 (register + privacy policy) in the same change.
-4. **WP-W4** - Android envelope wakes, `wakeVersion: 2` (3 to 5 days, then a Mi 9T sitting). **Owed by
+4. **WP-W4** - **BUILT 2026-12-16** (Mi 9T sitting owed, in [its entry](push-payloads-1-10-4-internal-pushes-and-android-wakes.md#p1---push-payloads-wp-w4-android-envelope-wakes-wakeversion-2)): Android envelope wakes, `wakeVersion: 2` (3 to 5 days, then a Mi 9T sitting). **Owed by
    WP-W4 before any version-2 token exists with the switch on, or a woken member's phone admits no
    one** (WP-W3b's envelope reaches only that path): `onWakePush` handles `envelopeId`, fetches the
    envelope and routes the `push` answer into `dispatchPush`; the `welcome_request_pending` branch
