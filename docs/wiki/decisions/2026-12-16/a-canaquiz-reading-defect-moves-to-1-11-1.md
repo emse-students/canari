@@ -6,5 +6,7 @@ headline, mid-game removal, member resync, host counter); the fix and the readin
 are recorded in [canaquiz](../../frontend/modules/canaquiz.md#the-dev-readings-2026-12-16). Charter principle 6 (kindness, nobody is shown
 last) governs the podium headline fix ([principes](../../../principes.md)).
 
-`plan.mjs` allows a reading only on the earliest tier, so that entry stays a reading at `1.11.0`
-until the lead takes it on the next alpha or rules otherwise.
+`plan.mjs` allows a reading only on the earliest tier, so the reading stayed at `1.11.0` and was
+taken again on `1.11.0-alpha.4`: four of its five steps passed, the fifth (a member's network lost
+and restored) found one more defect, which this decision moves to `1.11.1` as a defect entry whose
+own reading is owed when it is fixed; the reading entry was closed with that result recorded.

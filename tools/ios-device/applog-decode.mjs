@@ -13,7 +13,13 @@
 
 const STAMP = /\d{4}-\d\d-\d\d \d\d:\d\d:\d\d\.\d{3} [LIWE] /;
 const STAMP_G = new RegExp(STAMP.source, 'g');
-/** The first character that cannot be log text: the next field's key bytes read as 16-bit units. */
+/**
+ * The first character that cannot be log text: the next field's key bytes read as 16-bit units.
+ * ACCEPTED LOSS: a log line that really holds CJK, Kana, Hangul or fullwidth text is cut at that
+ * character too; the app's lines are English with French user text, and this is a workstation
+ * reading tool, never the stored log. The spill path applies the same cut on purpose, so a ring
+ * line and its spill copy stay equal and are never merged twice.
+ */
 const JUNK = /[\u0000-\u0008\u1000-\u1fff\u2e80-\ud7ff\ue000-\ufffd]/;
 
 const count = (s) => (s.match(STAMP_G) ?? []).length;
