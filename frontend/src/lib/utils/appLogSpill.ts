@@ -20,6 +20,11 @@ export interface SpillRecord {
   firstSeq: number;
   lastSeq: number;
   text: string;
+  /**
+   * The sequence number of each line, present ONLY when the run has holes (a memory-bound drop inside
+   * a re-queued batch): the fold then trims by number, exactly. Absent = contiguous.
+   */
+  seqs?: number[];
 }
 
 /** True where the hand-off exists (the iOS shell). */
@@ -51,6 +56,8 @@ export async function readSpill(): Promise<{
         Number.isInteger(r.firstSeq) &&
         Number.isInteger(r.lastSeq)
       ) {
+        // `seqs` is trusted only as a list of integers: anything else is ignored (contiguous fallback).
+        if (!Array.isArray(r.seqs) || !r.seqs.every(Number.isInteger)) delete r.seqs;
         records.push(r as SpillRecord);
         continue;
       }

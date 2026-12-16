@@ -79,7 +79,13 @@
 import { isAppInForeground, onAppScreenChange } from './appForeground';
 import { isMobileTauriRuntime } from './appVersion';
 import { holdWhileLeaving } from './backgroundFlush';
-import { appendSpill, discardSpill, isSpillAvailable, readSpill } from './appLogSpill';
+import {
+  appendSpill,
+  discardSpill,
+  isSpillAvailable,
+  readSpill,
+  type SpillRecord,
+} from './appLogSpill';
 import { renderLogPayload } from './Log';
 import { IdbConnection } from '$lib/db/idbConnection';
 import { redactLogLine, type RedactedLine } from './appLogRedact';
@@ -246,7 +252,7 @@ function stamp(now: Date): string {
 }
 
 /** Appends one finished line to the batch, keeping the batch inside its memory bound. */
-function push(line: string, seq: number, askFlush = true): void {
+function push(line: string, seq: number, askFlush = true, handOff = true): void {
   pending.push(line);
   pendingSeqs.push(seq);
   pendingChars += line.length + 1;
@@ -262,7 +268,7 @@ function push(line: string, seq: number, askFlush = true): void {
   // some of it after an await, so an edge-only hand-off saved the lines before the leave and lost
   // the leave's own (iPhone 12, 1.11.0-alpha.3). No timer, no listener order: the line is handed
   // over by the call that captured it.
-  if (offScreen && !handOffFailed) handOffToNative();
+  if (handOff && offScreen && !handOffFailed) handOffToNative();
   if (!askFlush || holdingForScreen || writerEnded()) return;
   if (persistence === 'failed') {
     // A stopped writer is asked again once per FLUSH_LINES new lines, never at every line.
@@ -482,7 +488,10 @@ function requeue(
 ): void {
   const all = [...lines, ...arrived];
   const allSeqs = [...seqs, ...arrivedSeqs];
-  for (let i = 0; i < all.length; i++) push(all[i], allSeqs[i], false);
+  // No per-line hand-off here: the lines are re-queued in one go and handed over ONCE below (a
+  // per-line call would post one invoke per not-yet-handed line and debug-log "nothing new" per line).
+  for (let i = 0; i < all.length; i++) push(all[i], allSeqs[i], false, false);
+  if (offScreen && !handOffFailed) handOffToNative();
 }
 
 /** A write landed after a streak of failed ones:
@@ -814,12 +823,15 @@ function handOffToNative(): Promise<void> | null {
     console.debug('[APPLOG] hand-off: nothing new to hand to the native process');
     return null;
   }
-  const record = {
+  const seqs = pendingSeqs.slice(from);
+  const record: SpillRecord = {
     session: SESSION,
-    firstSeq: pendingSeqs[from],
-    lastSeq: pendingSeqs[pendingSeqs.length - 1],
+    firstSeq: seqs[0],
+    lastSeq: seqs[seqs.length - 1],
     text: pending.slice(from).join('\n'),
   };
+  // A run with holes carries its numbers, so the fold's trim is exact (see foldSpillIntoRing).
+  if (seqs.length !== record.lastSeq - record.firstSeq + 1) record.seqs = seqs;
   spilledThroughSeq = record.lastSeq;
   const stretch = screenEdges;
   return appendSpill(record).then(
@@ -872,12 +884,14 @@ async function foldSpillIntoRing(): Promise<void> {
     let stored = 0;
     // Per session in sequence order, sessions in file order: a failed record re-offered later in the
     // file (A fails, B lands, C carries A..B+1) would otherwise be trimmed by B's coverage and lose A.
-    const sessionOrder = [...new Set(records.map((r) => r.session))];
+    const sessionRank = new Map<string, number>();
+    for (const r of records)
+      if (!sessionRank.has(r.session)) sessionRank.set(r.session, sessionRank.size);
     const ordered = records
       .map((record, index) => ({ record, index }))
       .sort(
         (a, b) =>
-          sessionOrder.indexOf(a.record.session) - sessionOrder.indexOf(b.record.session) ||
+          (sessionRank.get(a.record.session) ?? 0) - (sessionRank.get(b.record.session) ?? 0) ||
           a.record.firstSeq - b.record.firstSeq ||
           b.record.lastSeq - a.record.lastSeq ||
           a.index - b.index
@@ -888,7 +902,20 @@ async function foldSpillIntoRing(): Promise<void> {
       if (record.lastSeq <= have) continue;
       let { firstSeq, text } = record;
       const lines = text.split('\n');
-      if (firstSeq <= have && lines.length === record.lastSeq - firstSeq + 1) {
+      const seqs = record.seqs;
+      if (firstSeq <= have && seqs !== undefined && seqs.length === lines.length) {
+        // A run with holes: keep exactly the lines whose number is not yet stored.
+        const keep = seqs.map((n, i) => (n > have ? i : -1)).filter((i) => i >= 0);
+        if (keep.length === 0) {
+          // lastSeq says the record holds something new, its own numbers say it does not: corrupt.
+          console.warn(
+            `[APPLOG] a native hand-off record is inconsistent (numbers ${seqs[0]}..${seqs[seqs.length - 1]}, claimed ${record.firstSeq}..${record.lastSeq}, stored through ${have}) - skipped`
+          );
+          continue;
+        }
+        firstSeq = seqs[keep[0]];
+        text = keep.map((i) => lines[i]).join('\n');
+      } else if (firstSeq <= have && lines.length === record.lastSeq - firstSeq + 1) {
         // The overlap is a prefix of a contiguous run: keep the rest.
         lines.splice(0, have - firstSeq + 1);
         firstSeq = have + 1;

@@ -1208,6 +1208,8 @@ describe('the leave-screen hand-off to the native process (iPhone 12, 1.10.3-alp
     expect(hold.events.slice(0, 2)).toEqual(['spill:append', 'begin:applog']);
     const record = JSON.parse(spill.file[0]);
     expect(record.lastSeq - record.firstSeq).toBe(record.text.split('\n').length - 1);
+    // A contiguous run carries no per-line numbers.
+    expect(record).not.toHaveProperty('seqs');
     expect(record.text.split('\n').map(lineOf)).toEqual(['[API] tab one', '[API] tab two']);
     await holdsSettled();
   });
@@ -1366,6 +1368,115 @@ describe('the leave-screen hand-off to the native process (iPhone 12, 1.10.3-alp
       { length: last - first + 1 },
       (_, i) => `2026-12-15 10:00:0${i} L [API] ${session} #${first + i}`
     ).join('\n'),
+  });
+
+  it('a run with a hole (a memory-bound drop inside a re-queued batch) is handed over with its exact line numbers', async () => {
+    vi.spyOn(console, 'error').mockImplementation(() => {});
+    vi.spyOn(console, 'info').mockImplementation(() => {});
+    spill.available = false;
+    appLog.installAppLogFlushTriggers();
+    appLog.captureConsoleLine('log', ['[API] taken one']);
+    appLog.captureConsoleLine('log', ['[API] taken two']);
+    // The leave write takes the batch, then is cut short LATER (WebKit delivers the abort on resume).
+    let abort: (e: unknown) => void = () => {};
+    let reached: () => void = () => {};
+    const inFlight = new Promise<void>((resolve) => {
+      reached = resolve;
+    });
+    let first = true;
+    vi.spyOn(FakeDatabase.prototype, 'transaction').mockImplementation((() => {
+      if (first) {
+        first = false;
+        reached();
+        return new Promise((_resolve, reject) => {
+          abort = reject;
+        });
+      }
+      throw new DOMException('Transaction aborted', 'AbortError');
+    }) as never);
+    screen.change(false);
+    await inFlight; // the write has opened its transaction and is waiting on it
+    // While it is in flight, more than the memory bound arrives: its own front is dropped.
+    const big = 'x'.repeat(380);
+    for (let i = 0; i < Math.ceil(appLog.MAX_PENDING_CHARS / 380) + 50; i++) {
+      appLog.captureConsoleLine('log', [`[B] ${i} ${big}`]);
+    }
+    abort(new DOMException('Transaction aborted', 'AbortError'));
+    await holdsSettled();
+    await appLog.flushAppLog();
+    // The re-queued batch now holds [taken one, taken two, ...arrived tail]: a hole between them.
+    spill.available = true;
+    appLog.captureConsoleLine('log', ['[LIFECYCLE] after the requeue']);
+    expect(spill.file).toHaveLength(1);
+    const record = JSON.parse(spill.file[0]);
+    const lines = record.text.split('\n');
+    expect(record.seqs).toHaveLength(lines.length);
+    expect(record.seqs[0]).toBe(record.firstSeq);
+    expect(record.seqs[record.seqs.length - 1]).toBe(record.lastSeq);
+    expect(record.lastSeq - record.firstSeq + 1).toBeGreaterThan(lines.length);
+    expect(lineOf(lines[0])).toBe('[API] taken one');
+    expect(lineOf(lines[lines.length - 1])).toBe('[LIFECYCLE] after the requeue');
+    // Numbers strictly increase, and the hole sits right after the taken lines.
+    expect(record.seqs[2] - record.seqs[1]).toBeGreaterThan(1);
+  });
+
+  it('a record with holes is trimmed by line number at the fold: no line stored twice, none lost', async () => {
+    const holed = { ...rec('old', 2, 6), seqs: [2, 3, 5, 6] };
+    holed.text = [2, 3, 5, 6].map((n) => `2026-12-15 10:00:00 L [API] old #${n}`).join('\n');
+    spill.file.push(JSON.stringify(rec('old', 1, 3)), JSON.stringify(holed));
+    await boot();
+    const { text } = await appLog.readAppLog();
+    for (const n of [1, 2, 3, 5, 6]) {
+      expect(text.match(new RegExp(`old #${n}$`, 'gm')) ?? []).toHaveLength(1);
+    }
+    expect(text).not.toContain('old #4');
+  });
+
+  it('an inconsistent record (its numbers all stored, its claimed range not) is skipped and said, never written empty', async () => {
+    const warn = vi.spyOn(console, 'warn').mockImplementation(() => {});
+    const bad = { ...rec('old', 2, 9), seqs: [2, 3] };
+    bad.text = [2, 3].map((n) => `2026-12-15 10:00:00 L [API] old #${n}`).join('\n');
+    spill.file.push(JSON.stringify(rec('old', 1, 3)), JSON.stringify(bad));
+    await boot();
+    const { text } = await appLog.readAppLog();
+    expect(text.match(/old #2$/gm) ?? []).toHaveLength(1);
+    expect(warn.mock.calls.some((c) => String(c[0]).includes('record is inconsistent'))).toBe(true);
+  });
+
+  it('a cut-short write off screen re-queues N lines with at most ONE hand-off and no per-line debug', async () => {
+    vi.spyOn(console, 'error').mockImplementation(() => {});
+    vi.spyOn(console, 'info').mockImplementation(() => {});
+    const debug = vi.spyOn(console, 'debug').mockImplementation(() => {});
+    spill.available = false;
+    appLog.installAppLogFlushTriggers();
+    for (let i = 0; i < 20; i++) appLog.captureConsoleLine('log', [`[API] line ${i}`]);
+    let abort: (e: unknown) => void = () => {};
+    let reached: () => void = () => {};
+    const inFlight = new Promise<void>((resolve) => {
+      reached = resolve;
+    });
+    let first = true;
+    vi.spyOn(FakeDatabase.prototype, 'transaction').mockImplementation((() => {
+      if (first) {
+        first = false;
+        reached();
+        return new Promise((_resolve, reject) => {
+          abort = reject;
+        });
+      }
+      throw new DOMException('Transaction aborted', 'AbortError');
+    }) as never);
+    screen.change(false);
+    await inFlight;
+    spill.available = true;
+    debug.mockClear();
+    spill.invokes = 0;
+    abort(new DOMException('Transaction aborted', 'AbortError'));
+    await holdsSettled();
+    await appLog.flushAppLog();
+    expect(spill.invokes).toBeLessThanOrEqual(1);
+    const perLine = debug.mock.calls.filter((c) => String(c[0]).includes('nothing new'));
+    expect(perLine.length).toBeLessThanOrEqual(1);
   });
 
   it('a failed record re-offered after a later success loses no line at the fold (A fails, B lands, C carries 5..7)', async () => {
