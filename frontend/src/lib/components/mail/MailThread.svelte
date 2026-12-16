@@ -16,6 +16,7 @@
     ChevronDown,
     Download,
     Ellipsis,
+    FileText,
     Forward,
     LoaderCircle,
     Reply,
@@ -37,6 +38,8 @@
   import { mailErrorRetryable, mailErrorText } from '$lib/mail/mailErrorText';
   import {
     attachmentFileName,
+    attachmentViewKind,
+    type AttachmentViewKind,
     displayNameOf,
     foldRecipients,
     isSelf,
@@ -52,10 +55,16 @@
     threadLayout,
     threadMessages,
   } from '$lib/mail/mailThread';
-  import type { MailConversation, MailMessage, OutgoingMessage } from '$lib/mail/mailTypes';
+  import type {
+    AttachmentRef,
+    MailConversation,
+    MailMessage,
+    OutgoingMessage,
+  } from '$lib/mail/mailTypes';
   import type { MailUiAction } from '$lib/mail/mailView';
   import { formatFileSize } from '$lib/utils/fileSize';
-  import { saveBlobAs } from '$lib/utils/fileDownload';
+  import { downloadDecryptedFile } from '$lib/utils/fileDownload';
+  import MailAttachmentViewer from './MailAttachmentViewer.svelte';
   import { showToast } from '$lib/stores/toast.svelte';
   import { Log } from '$lib/utils/Log';
 
@@ -309,20 +318,61 @@
       : m.mail_to_line({ names: folded.shown.join(', ') });
   }
 
-  async function download(message: MailMessage, index: number) {
-    const attachment = message.attachments[index];
-    Log.d('MAIL-UI', 'attachment download');
+  /** Fetches an attachment's bytes as a typed blob; a failure is reported and logged, never thrown. */
+  async function fetchAttachment(attachment: AttachmentRef): Promise<Blob | null> {
     try {
       const bytes = await client.api.download(attachment);
-      await saveBlobAs(
-        new Blob([bytes as Uint8Array<ArrayBuffer>], { type: attachment.contentType }),
-        attachmentFileName(attachment.filename)
-      );
+      return new Blob([bytes as Uint8Array<ArrayBuffer>], { type: attachment.contentType });
     } catch (err) {
       const kind = classifyMailFailure(err).kind;
-      Log.w('MAIL-UI', `attachment download failed (${kind})`);
+      Log.w('MAIL-UI', `attachment fetch failed (${kind})`);
       showToast(mailErrorText(kind));
+      return null;
     }
+  }
+
+  /**
+   * Saves one attachment through the one reporting path every download uses
+   * (`downloadDecryptedFile`: where the picker offers it, a toast with the outcome, an error toast).
+   */
+  async function download(message: MailMessage, index: number) {
+    const attachment = message.attachments[index];
+    Log.i('MAIL-UI', 'attachment save started');
+    const blob = await fetchAttachment(attachment);
+    if (!blob) return;
+    await downloadDecryptedFile(blob, attachmentFileName(attachment.filename));
+  }
+
+  /** The attachment open in the in-app viewer, its object URL owned (and revoked) here. */
+  let viewing = $state<{ url: string; fileName: string; kind: AttachmentViewKind } | null>(null);
+
+  $effect(() => () => {
+    if (viewing) URL.revokeObjectURL(viewing.url);
+  });
+
+  function closeViewer() {
+    if (viewing) URL.revokeObjectURL(viewing.url);
+    viewing = null;
+  }
+
+  /** Opens an attachment in the viewer the app already has for its type, without saving it. */
+  async function openAttachment(message: MailMessage, index: number) {
+    const attachment = message.attachments[index];
+    const kind = attachmentViewKind(attachment.contentType, attachment.filename);
+    if (!kind) {
+      Log.i('MAIL-UI', 'attachment has no viewer, saving instead');
+      await download(message, index);
+      return;
+    }
+    Log.i('MAIL-UI', `attachment open started (${kind})`);
+    const blob = await fetchAttachment(attachment);
+    if (!blob) return;
+    closeViewer();
+    viewing = {
+      url: URL.createObjectURL(blob),
+      fileName: attachmentFileName(attachment.filename),
+      kind,
+    };
   }
 </script>
 
@@ -564,18 +614,30 @@
                   <ul class="flex flex-wrap gap-2">
                     {#each message.attachments as attachment, index (attachment.part)}
                       {#if !isInlineImagePart(attachment)}
-                        <li>
+                        {@const openable =
+                          attachmentViewKind(attachment.contentType, attachment.filename) !== null}
+                        <li class="flex items-stretch gap-1">
                           <Button
                             variant="bare"
                             class="border-cn-border flex items-center gap-3 rounded-lg border py-2 pr-3 pl-2 text-left"
-                            onclick={() => void download(message, index)}
-                            aria-label={m.mail_attachment_download({ name: attachment.filename })}
+                            onclick={() =>
+                              void (openable
+                                ? openAttachment(message, index)
+                                : download(message, index))}
+                            aria-label={openable
+                              ? m.mail_attachment_open({ name: attachment.filename })
+                              : m.mail_attachment_download({ name: attachment.filename })}
+                            data-mail-attachment={openable ? 'open' : 'save'}
                           >
                             <span
                               class="bg-cn-surface-alt text-text-main flex h-9 w-9 items-center justify-center rounded-lg"
                               aria-hidden="true"
                             >
-                              <Download size={18} />
+                              {#if openable}
+                                <FileText size={18} />
+                              {:else}
+                                <Download size={18} />
+                              {/if}
                             </span>
                             <span class="flex min-w-0 flex-col">
                               <span class="text-text-main text-fade max-w-48 text-sm font-bold"
@@ -586,6 +648,17 @@
                               >
                             </span>
                           </Button>
+                          {#if openable}
+                            <Button
+                              variant="bare"
+                              class="border-cn-border text-text-main flex items-center rounded-lg border px-2"
+                              onclick={() => void download(message, index)}
+                              aria-label={m.mail_attachment_download({ name: attachment.filename })}
+                              data-mail-attachment="save"
+                            >
+                              <Download size={18} />
+                            </Button>
+                          {/if}
                         </li>
                       {/if}
                     {/each}
@@ -599,3 +672,12 @@
     {/if}
   </div>
 </div>
+
+{#if viewing}
+  <MailAttachmentViewer
+    url={viewing.url}
+    fileName={viewing.fileName}
+    kind={viewing.kind}
+    onClose={closeViewer}
+  />
+{/if}

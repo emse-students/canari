@@ -2647,7 +2647,9 @@ revoked`). The save dialog (`ACTION_CREATE_DOCUMENT`, through `plugin-dialog`) i
 opening it counts as leaving: the grid viewer's Download died a minute after the dialog opened (Mi 9T,
 2026-11-30).
 
-**Decision (owner, 2026-12-13): no dialog on Android, the file goes to Downloads through MediaStore.**
+**SUPERSEDED (owner, 2026-12-16): the member is asked where to save, Android included** (`writeThroughSaveDialog` opens the picker first; the cost below is accepted knowingly, and `saveIntoDownloads` runs only when the picker itself cannot open, logged at error level). A mail attachment tap that "did nothing" was this silent write with no toast (it bypassed `downloadDecryptedFile`). What follows is the 2026-12-13 mechanism, still the fallback.
+
+**Decision (owner, 2026-12-13, superseded): no dialog on Android, the file goes to Downloads through MediaStore.**
 The first build (detect the one-time grant and explain it) was withdrawn the same day: the flag word
 is read with `PackageManager.getPermissionFlags`, a hidden system API that needs
 `GRANT_RUNTIME_PERMISSIONS` / `REVOKE_RUNTIME_PERMISSIONS` / `GET_RUNTIME_PERMISSIONS`, so an ordinary

@@ -8122,6 +8122,7 @@
   "mail_reaction_label_self_generic": "You reacted",
   "mail_reaction_label_generic": "{names} reacted",
   "mail_attachment_download": "Download {name}",
+  "mail_attachment_open": "Open {name}",
   "mail_reply": "Reply",
   "mail_reply_all": "Reply all",
   "mail_attachment_unnamed": "attachment",

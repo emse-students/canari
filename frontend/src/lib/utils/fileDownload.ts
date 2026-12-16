@@ -15,11 +15,12 @@
  * and `dialog:allow-save` must both be in `capabilities/default.json`, or this rejects on the
  * device with `fs.write_file not allowed` while building and shipping perfectly.
  *
- * ANDROID FIRST TRIES NO DIALOG AT ALL: the file goes into the shared Downloads collection through
- * `MediaStore.Downloads` ({@link saveIntoDownloads}, Android 10+, no picker, no permission). The
- * save dialog is another activity, and Android ends the process of an app that holds a microphone
- * or camera grant "only this time" the moment it leaves the foreground (Mi 9T, 2026-12-13). Below
- * Android 10 the device says `unsupported` and the dialog below is kept.
+ * THE MEMBER CHOOSES THE LOCATION wherever the platform offers a picker (owner, 2026-12-16), Android
+ * included. `MediaStore.Downloads` ({@link saveIntoDownloads}, Android 10+, no picker, no permission)
+ * is kept only for the case where the picker cannot open at all. COST, DECIDED KNOWINGLY: the picker is
+ * another activity, and Android ends the process of an app that holds a microphone or camera grant
+ * "only this time" the moment it leaves the foreground (Mi 9T, 2026-12-13) - the reason the
+ * 2026-12-13 build wrote to Downloads silently. Nothing can read that grant, so it is accepted.
  *
  * Where the dialog is used on Android the destination is a `content://` document, and it is NOT written through
  * `plugin-fs`: that write left the Downloads provider recording a size of 0 (see
@@ -150,7 +151,7 @@ type SaveOutcome = { saved: false } | { saved: true; downloadsName?: string };
 /**
  * Android 10+: writes the bytes into the shared Downloads collection under their own name, with no
  * dialog. Returns the name MediaStore kept (a second file of the same name becomes `name (1).ext`),
- * or `null` when the device has no such collection (Android 9), which sends the caller to the dialog.
+ * or `null` when the device has no such collection (Android 9), where the caller rethrows the picker's failure.
  */
 async function saveIntoDownloads(
   bytes: Uint8Array,
@@ -171,7 +172,7 @@ async function saveIntoDownloads(
     await stageBlob(session, new Blob([bytes as BlobPart]));
     const outcome = await saveStagedDownload(session, fileName, mime);
     if (outcome.status === 'unsupported') {
-      console.debug('[download] no Downloads collection on this Android, using the save dialog');
+      console.debug('[download] no Downloads collection on this Android either');
       return null;
     }
     console.debug(`[download] saved into Downloads, ${bytes.byteLength} bytes`);
@@ -185,32 +186,51 @@ async function saveIntoDownloads(
   }
 }
 
-/** The Tauri path: Downloads on Android 10+, else pick a destination and write the bytes there. */
+/**
+ * The Tauri path: ASK the member where the file goes (the platform's own save picker: SAF
+ * `ACTION_CREATE_DOCUMENT` on Android, the document picker on iOS, the OS save panel on desktop -
+ * `plugin-dialog`'s `save`, owner 2026-12-16), then write the bytes there.
+ *
+ * Android 10+ keeps `MediaStore.Downloads` ({@link saveIntoDownloads}) as the one place a file may
+ * land WITHOUT a picker, and only when the picker itself cannot open (the activity is missing or
+ * refuses): that is a signal and is logged at error level, never a normal route. A cancelled picker
+ * is a cancelled download, never a reason to write to Downloads.
+ */
 async function writeThroughSaveDialog(
   bytes: Uint8Array,
   fileName: string,
   mime = 'application/octet-stream'
 ): Promise<SaveOutcome> {
-  if (isAndroidTauriRuntime()) {
-    const downloadsName = await saveIntoDownloads(bytes, fileName, mime);
-    if (downloadsName !== null) return { saved: true, downloadsName };
-  }
   const { save } = await import('@tauri-apps/plugin-dialog');
   const filters = saveDialogFilters(fileName);
-  console.debug(`[download] save dialog for "${fileName}", filters=${JSON.stringify(filters)}`);
-  const target = await save({ defaultPath: fileName, filters });
+  console.info(`[download] asking where to save "${fileName}", ${bytes.byteLength} bytes`);
+  let target: string | null;
+  try {
+    target = await save({ defaultPath: fileName, filters });
+  } catch (err) {
+    console.error('[download] the save picker could not open', err);
+    if (isAndroidTauriRuntime()) {
+      const downloadsName = await saveIntoDownloads(bytes, fileName, mime);
+      if (downloadsName !== null) {
+        console.error('[download] saved into Downloads because the picker could not open');
+        return { saved: true, downloadsName };
+      }
+    }
+    throw err;
+  }
   if (!target) {
-    console.debug('[download] save dialog cancelled');
+    console.info('[download] save picker cancelled, nothing written');
     return { saved: false };
   }
 
   if (isProviderDocument(target)) {
     await writeIntoDocument(bytes, target);
+    console.info(`[download] wrote ${bytes.byteLength} bytes into the picked document`);
     return { saved: true };
   }
   const { writeFile } = await import('@tauri-apps/plugin-fs');
   await writeFile(target, bytes);
-  console.debug(`[download] wrote ${bytes.byteLength} bytes to ${target}`);
+  console.info(`[download] wrote ${bytes.byteLength} bytes to the picked location`);
   return { saved: true };
 }
 
@@ -297,6 +317,7 @@ export async function downloadDecryptedFile(
   fileName: string,
   options: { photo?: boolean } = {}
 ): Promise<void> {
+  console.info(`[download] start "${fileName}" photo=${options.photo === true}`);
   try {
     let name = fileName;
     let bytes: string | Blob = source;
@@ -308,6 +329,7 @@ export async function downloadDecryptedFile(
       typeof bytes === 'string'
         ? await saveObjectUrlOutcome(bytes, name)
         : await saveBlobOutcome(bytes, name);
+    console.info(`[download] outcome saved=${outcome.saved}`);
     if (outcome.saved && isTauriRuntime()) {
       // Downloads is a place the member cannot see being written: say where, and under what name.
       showToast(

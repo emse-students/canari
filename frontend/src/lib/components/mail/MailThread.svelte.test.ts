@@ -10,6 +10,12 @@ vi.mock('./MailSenderAvatar.svelte', async () => ({
   default: (await import('../reels/AvatarStub.test-helper.svelte')).default,
 }));
 
+const downloadDecryptedFile = vi.hoisted(() => vi.fn(async () => {}));
+vi.mock('$lib/utils/fileDownload', () => ({ downloadDecryptedFile }));
+vi.mock('./MailAttachmentViewer.svelte', async () => ({
+  default: (await import('../reels/AvatarStub.test-helper.svelte')).default,
+}));
+
 import MailThread from './MailThread.svelte';
 
 const mounted: (() => void)[] = [];
@@ -61,7 +67,10 @@ async function render(messages: MailMessage[], selfAddresses: string[] = ['me@et
       }),
     },
     session: { generation: 1, restartConnection: vi.fn() },
-    api: { conversation: vi.fn(async () => conversation) },
+    api: {
+      conversation: vi.fn(async () => conversation),
+      download: vi.fn(async () => new Uint8Array([1, 2, 3])),
+    },
     warmUp: vi.fn(),
   };
   const onCompose = vi.fn();
@@ -87,7 +96,7 @@ async function render(messages: MailMessage[], selfAddresses: string[] = ['me@et
     expect(target.querySelector('[data-mail-message-actions]')).not.toBeNull()
   );
   flushSync();
-  return { target, onCompose, acted: (op: string, ids: string[]) => acted?.(op, ids) };
+  return { target, client, onCompose, acted: (op: string, ids: string[]) => acted?.(op, ids) };
 }
 
 const labels = (root: Element) =>
@@ -248,5 +257,52 @@ describe('MailThread one grid for folded and open messages', () => {
       expect(row!.className).toContain('py-3');
       expect(row!.className).not.toMatch(/bg-cn-surface|rounded|\bpx-/);
     }
+  });
+});
+
+describe('MailThread attachments', () => {
+  const withAttachments = () => {
+    const msg = message('1', 0);
+    msg.attachments = [
+      { messageId: '1', part: '2', filename: 'plan.pdf', contentType: 'application/pdf', size: 10 },
+      {
+        messageId: '1',
+        part: '3',
+        filename: 'data.xlsx',
+        contentType: 'application/vnd.ms-excel',
+        size: 10,
+      },
+    ] as MailMessage['attachments'];
+    return msg;
+  };
+
+  it('saves through the one reporting download path, under the sanitised name', async () => {
+    downloadDecryptedFile.mockClear();
+    const { target } = await render([withAttachments()]);
+    const save = target.querySelector<HTMLButtonElement>(
+      'li:nth-child(2) [data-mail-attachment="save"]'
+    )!;
+    expect(save).not.toBeNull();
+    save.click();
+    await vi.waitFor(() => expect(downloadDecryptedFile).toHaveBeenCalledOnce());
+    const [blob, name] = downloadDecryptedFile.mock.calls[0] as unknown as [Blob, string];
+    expect(blob).toBeInstanceOf(Blob);
+    expect(name).toBe('data.xlsx');
+  });
+
+  it('offers Open beside Save for a type with a viewer, and Open alone saves nothing', async () => {
+    downloadDecryptedFile.mockClear();
+    const { target, client } = await render([withAttachments()]);
+    const first = target.querySelector('li');
+    expect(first!.querySelector('[data-mail-attachment="open"]')).not.toBeNull();
+    expect(first!.querySelector('[data-mail-attachment="save"]')).not.toBeNull();
+    expect(target.querySelector('li:nth-child(2) [data-mail-attachment="open"]')).toBeNull();
+    vi.stubGlobal(
+      'URL',
+      Object.assign(URL, { createObjectURL: () => 'blob:x', revokeObjectURL: () => {} })
+    );
+    first!.querySelector<HTMLButtonElement>('[data-mail-attachment="open"]')!.click();
+    await vi.waitFor(() => expect(client.api.download).toHaveBeenCalledOnce());
+    expect(downloadDecryptedFile).not.toHaveBeenCalled();
   });
 });

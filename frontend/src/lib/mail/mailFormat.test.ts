@@ -3,6 +3,7 @@ import type { MailAddress } from './mailTypes';
 import { m } from '$lib/paraglide/messages';
 import {
   attachmentFileName,
+  attachmentViewKind,
   displayNameOf,
   isSelf,
   MAIL_LIST_FILTERS,
@@ -154,5 +155,26 @@ describe('foldRecipients', () => {
     expect(foldRecipients(['a', 'b', 'c'])).toEqual({ shown: ['a', 'b', 'c'], others: 0 });
     expect(foldRecipients(['a', 'b', 'c', 'd', 'e'])).toEqual({ shown: ['a', 'b'], others: 3 });
     expect(foldRecipients([])).toEqual({ shown: [], others: 0 });
+  });
+});
+
+describe('attachmentViewKind', () => {
+  it('opens the types the app has a viewer for, by declared type', () => {
+    expect(attachmentViewKind('application/pdf', 'a')).toBe('pdf');
+    expect(attachmentViewKind('image/png', 'a')).toBe('image');
+    expect(attachmentViewKind('video/mp4; x=y', 'a')).toBe('video');
+    expect(attachmentViewKind('audio/mpeg', 'a')).toBe('audio');
+  });
+
+  it('falls back to the extension only for a missing or generic type', () => {
+    expect(attachmentViewKind('application/octet-stream', 'Rapport.PDF')).toBe('pdf');
+    expect(attachmentViewKind('', 'a.mp3')).toBe('audio');
+    expect(attachmentViewKind('application/zip', 'a.pdf')).toBeNull();
+  });
+
+  it('keeps everything else, SVG included, save-only', () => {
+    expect(attachmentViewKind('image/svg+xml', 'a.svg')).toBeNull();
+    expect(attachmentViewKind('application/octet-stream', 'a.docx')).toBeNull();
+    expect(attachmentViewKind('application/octet-stream', 'noext')).toBeNull();
   });
 });

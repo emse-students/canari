@@ -225,7 +225,7 @@ describe('fileExtension / saveDialogFilters', () => {
   });
 });
 
-describe('saveObjectUrlAs on Android: Downloads first, no dialog', () => {
+describe('saveObjectUrlAs on Android: the picker first, Downloads only when it cannot open', () => {
   beforeEach(() => {
     save.mockReset();
     writeFile.mockReset();
@@ -238,30 +238,46 @@ describe('saveObjectUrlAs on Android: Downloads first, no dialog', () => {
     android = false;
   });
 
-  it('writes into Downloads under its own name and never opens the save dialog', async () => {
-    // The save dialog is another activity: under a one-time microphone or camera grant Android
-    // ends the process while it is open.
+  it('asks where to save and writes there, never touching Downloads (owner 2026-12-16)', async () => {
     android = true;
     pretendTauri(new Uint8Array([1, 2, 3]));
-    saveStagedDownload.mockResolvedValue({ status: 'saved', name: 'IMG 1.jpg' });
+    save.mockResolvedValue('/x/IMG 1.jpg');
 
     await expect(saveObjectUrlAs('blob:x', 'IMG 1.jpg')).resolves.toBe(true);
 
-    expect(stageBlob).toHaveBeenCalledOnce();
-    expect(saveStagedDownload).toHaveBeenCalledWith(
-      expect.any(String),
-      'IMG 1.jpg',
-      'application/octet-stream'
-    );
-    expect(save).not.toHaveBeenCalled();
+    expect(save).toHaveBeenCalledOnce();
+    expect(writeFile).toHaveBeenCalledOnce();
+    expect(stageBlob).not.toHaveBeenCalled();
+    expect(saveStagedDownload).not.toHaveBeenCalled();
+  });
+
+  it('a cancelled picker is a cancelled download: nothing lands in Downloads', async () => {
+    android = true;
+    pretendTauri(new Uint8Array([1]));
+    save.mockResolvedValue(null);
+
+    await expect(saveObjectUrlAs('blob:x', 'a.jpg')).resolves.toBe(false);
+
+    expect(saveStagedDownload).not.toHaveBeenCalled();
     expect(writeFile).not.toHaveBeenCalled();
   });
 
-  it('hands the native side a bare type: a blob typed with parameters is not refused', async () => {
-    // The native check takes `type/subtype` only; `text/csv;charset=utf-8` (the exports) used to
-    // fail the whole download there.
+  it('hands the picker the extension filter for a blob typed with parameters', async () => {
     android = true;
     pretendTauri(new Uint8Array([1, 2]));
+    save.mockResolvedValue('/x/achats.csv');
+
+    await expect(
+      saveBlobAs(new Blob(['a;b'], { type: 'text/csv;charset=utf-8' }), 'achats.csv')
+    ).resolves.toBe(true);
+
+    expect(save).toHaveBeenCalledWith(expect.objectContaining({ defaultPath: 'achats.csv' }));
+  });
+
+  it('writes into Downloads when the picker cannot open at all, with a bare type', async () => {
+    android = true;
+    pretendTauri(new Uint8Array([1, 2]));
+    save.mockRejectedValue(new Error('no activity'));
     saveStagedDownload.mockResolvedValue({ status: 'saved', name: 'achats.csv' });
 
     await expect(
@@ -271,21 +287,19 @@ describe('saveObjectUrlAs on Android: Downloads first, no dialog', () => {
     expect(saveStagedDownload).toHaveBeenCalledWith(expect.any(String), 'achats.csv', 'text/csv');
   });
 
-  it('keeps the save dialog where the device has no Downloads collection (Android 9)', async () => {
+  it('rethrows the picker failure where the device has no Downloads collection (Android 9)', async () => {
     android = true;
     pretendTauri(new Uint8Array([1]));
+    save.mockRejectedValue(new Error('no activity'));
     saveStagedDownload.mockResolvedValue({ status: 'unsupported' });
-    save.mockResolvedValue('/x/a.jpg');
 
-    await expect(saveObjectUrlAs('blob:x', 'a.jpg')).resolves.toBe(true);
-
-    expect(save).toHaveBeenCalledOnce();
-    expect(writeFile).toHaveBeenCalledOnce();
+    await expect(saveObjectUrlAs('blob:x', 'a.jpg')).rejects.toThrow('no activity');
   });
 
-  it('is a failure, with the staged copy discarded, when Downloads refuses', async () => {
+  it('is a failure, with the staged copy discarded, when the picker is down and Downloads refuses', async () => {
     android = true;
     pretendTauri(new Uint8Array([1]));
+    save.mockRejectedValue(new Error('no activity'));
     saveStagedDownload.mockRejectedValue(new Error('refused'));
     invoke.mockResolvedValue(undefined);
 
@@ -294,7 +308,6 @@ describe('saveObjectUrlAs on Android: Downloads first, no dialog', () => {
     expect(invoke).toHaveBeenCalledWith('plugin:gallery|discard_video', {
       session: expect.any(String),
     });
-    expect(save).not.toHaveBeenCalled();
   });
 
   it('never touches Downloads off Android (iOS, desktop keep their dialog)', async () => {
