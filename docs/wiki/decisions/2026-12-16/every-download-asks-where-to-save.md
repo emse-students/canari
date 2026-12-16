@@ -29,3 +29,34 @@ decides where a file lands) and 7 (simplicity: one helper, one rule).
    audio file; other types keep only Save ([mail-client-transport](../../mail-client-transport.md)).
 6. **Owed**: the Mi 9T reading of both branches and of Open
    ([backlog](../../backlog.d/reading-owed-download-picker-and-mail-attachment-open.md)).
+
+## Follow-up, same day: a save whose picker outlives the process still completes (Mi 9T reading)
+
+Read on 1.11.1-alpha.1 (Mi 9T): the microphone granted "only this time", no call running. A quick save
+through the picker works; the picker left open about 65 s gets the app KILLED by Android ("one-time
+permission revoked"), and pressing Save then created a 0-byte file, restarted the app on the feed and
+said nothing. `mediaCaptureInUse()` cannot see a one-time grant (no public API asks), and the process
+can die behind the picker for other reasons, so the SAVE must survive its own process. Charter
+principle 2 (the essential is never lost): never a silent empty file.
+
+1. **Android no longer uses `plugin-dialog` `save`** (its result callback lives only in memory,
+   `WryActivity.kt` listener, lost with the process). The picker is launched by the gallery plugin
+   through a FIXED-KEY `ActivityResultRegistry` launcher registered in every `MainActivity.onCreate`
+   (`SaveDocumentBridge`); the registry saves its keys in the saved instance state, so a recreated
+   activity receives the result.
+2. **The pending save is on disk before the picker opens**: the bytes are moved into
+   `cache/pending_save/` (app-private, outside the `gallery-` sweep) with `pending.txt` (name, mime).
+   Every ending removes them: saved, cancelled, failed or abandoned. A failed or short copy DELETES
+   the half-made document. A leftover found on a fresh start (no saved state, so no result can ever
+   come) is "abandoned" deterministically, with no clock; its empty document is removed too.
+3. **The outcome is told, never silent**: native records `outcome.txt`; the page reads it once at
+   startup (`takeSaveOutcome`) and on the `canari-save-outcome` event, then toasts
+   "saved after restart" or "interrupted, nothing was saved" (Paraglide fr and en).
+4. **Android 9 (no MediaStore Downloads) during a call**: the toast "Le fichier sera enregistre a la
+   fin de l'appel" and the picker opens when the capture ends (event, `whenMediaCaptureIdle`).
+5. **A camera-only capture counts** as capture in use (`holdCamera`): the camera hold never touches the
+   iOS audio session category.
+6. **`open_download` only opens a row this app put in MediaStore Downloads** (shape check in Rust and
+   in Kotlin plus the owner package); anything else answers a typed `refused`.
+7. **Owed**: the picker left open past 90 s with a one-time grant
+   ([backlog](../../backlog.d/reading-owed-download-picker-and-mail-attachment-open.md)).

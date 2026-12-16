@@ -81,6 +81,13 @@ const facts: AudioSessionFacts = {
 };
 /** The captures holding the microphone, by a unique id (`<holder>#<n>`). */
 const microphoneHolds = new Set<string>();
+/**
+ * The video-only captures holding the camera, by the same ids. NOT part of `facts`: the camera has
+ * no say in the audio session category, it only counts for {@link mediaCaptureInUse}.
+ */
+const cameraHolds = new Set<string>();
+/** Callers waiting for the capture to end ({@link whenMediaCaptureIdle}), woken by {@link notifyIdle}. */
+const idleWaiters = new Set<() => void>();
 let holdCount = 0;
 let applied: AudioSessionType | null = null;
 let armed = false;
@@ -154,6 +161,7 @@ export function armAudioSession(): void {
   unsubscribeCall = callSoundPhase.subscribe((phase) => {
     facts.callPhase = phase;
     apply(`call phase ${phase}`);
+    notifyIdle();
   });
 }
 
@@ -182,17 +190,17 @@ export function holdMicrophone(holder: string): (why: string) => void {
     facts.microphoneHeld = microphoneHolds.size > 0;
     Log.i('AUDIO', `microphone released by ${id} (${why}), ${microphoneHolds.size} still held`);
     apply(`microphone released by ${id}`);
+    notifyIdle();
   };
 }
 
 /**
  * Whether the microphone is in use RIGHT NOW, read from the app's own durable facts (never a timer or
  * a failure): a call is ringing or running (`callSoundPhase`), or a capture holds the microphone
- * ({@link holdMicrophone}, which every voice note, reel recording, live and call goes through). Gives
- * the reason, for the log. Used by the download path: the save picker is another activity, and Android
- * ends an app holding a one-time microphone grant when it leaves the foreground.
- *
- * KNOWN LIMIT: a video-only camera stream is not held (no audio constraint), so it is not seen here.
+ * ({@link holdMicrophone}, which every voice note, reel recording, live and call goes through), or a
+ * video-only capture holds the camera ({@link holdCamera}: a one-time CAMERA grant is revoked the same
+ * way as a microphone one). Gives the reason, for the log. Used by the download path: the save picker
+ * is another activity, and Android ends an app holding a one-time grant when it leaves the foreground.
  */
 export function mediaCaptureInUse(): { active: boolean; reason: string } {
   armAudioSession();
@@ -202,7 +210,54 @@ export function mediaCaptureInUse(): { active: boolean; reason: string } {
   if (facts.microphoneHeld) {
     return { active: true, reason: `microphone held by ${[...microphoneHolds].join(', ')}` };
   }
-  return { active: false, reason: 'no call and no microphone capture' };
+  if (cameraHolds.size > 0) {
+    return { active: true, reason: `camera held by ${[...cameraHolds].join(', ')}` };
+  }
+  return { active: false, reason: 'no call and no microphone or camera capture' };
+}
+
+/**
+ * Holds the camera for `holder` (a capture with video and no audio): it counts as a capture in use
+ * until the returned release, idempotent. Unlike {@link holdMicrophone} it does not touch the audio
+ * session category.
+ */
+function holdCamera(holder: string): (why: string) => void {
+  armAudioSession();
+  const id = `${holder}#${++holdCount}`;
+  cameraHolds.add(id);
+  Log.i('AUDIO', `camera held by ${id}`);
+  return (why) => {
+    if (!cameraHolds.delete(id)) return;
+    Log.i('AUDIO', `camera released by ${id} (${why}), ${cameraHolds.size} still held`);
+    notifyIdle();
+  };
+}
+
+/** Wakes every waiter once nothing is in use any more; one that is still waiting stays registered. */
+function notifyIdle(): void {
+  if (idleWaiters.size === 0 || mediaCaptureInUse().active) return;
+  const waiting = [...idleWaiters];
+  idleWaiters.clear();
+  Log.i('AUDIO', `no capture in use any more, ${waiting.length} waiter(s) woken`);
+  for (const wake of waiting) {
+    try {
+      wake();
+    } catch (e) {
+      console.error('[AUDIO] a capture-idle waiter threw', e);
+    }
+  }
+}
+
+/**
+ * Resolves when no call and no capture is in use: at once when none is now, otherwise on the EVENT
+ * that ends the last one (a call phase leaving ringing or running, the last hold released), never on
+ * a clock. Used to defer a save that must not open the picker while a one-time grant is live.
+ */
+export function whenMediaCaptureIdle(): Promise<void> {
+  if (!mediaCaptureInUse().active) return Promise.resolve();
+  return new Promise((resolve) => {
+    idleWaiters.add(resolve);
+  });
 }
 
 /** What each watched audio track does when it stops or ends, called at most once. */
@@ -241,14 +296,18 @@ function watchTrackEnd(track: MediaStreamTrack, onEnd: () => void): void {
 /**
  * THE ONE WAY THE APP OPENS A MICROPHONE: `devices.getUserMedia(constraints)`, with the microphone
  * held for `holder` from before the ask until every audio track of the capture has stopped. A
- * capture without audio is passed through untouched. A refused capture releases at once.
+ * capture with video and no audio holds the camera instead ({@link holdCamera}) until its video
+ * tracks have stopped; one with neither is passed through. A refused capture releases at once.
  */
 export async function captureUserMedia(
   devices: MediaDevices,
   constraints: MediaStreamConstraints,
   holder: string
 ): Promise<MediaStream> {
-  if (!constraints.audio) return devices.getUserMedia(constraints);
+  if (!constraints.audio) {
+    if (!constraints.video) return devices.getUserMedia(constraints);
+    return captureCamera(devices, constraints, holder);
+  }
   installStopWatch();
   const release = holdMicrophone(holder);
   let stream: MediaStream;
@@ -273,8 +332,40 @@ export async function captureUserMedia(
   return stream;
 }
 
+/** The video-only half of {@link captureUserMedia}: the camera is held across the ask and the stream. */
+async function captureCamera(
+  devices: MediaDevices,
+  constraints: MediaStreamConstraints,
+  holder: string
+): Promise<MediaStream> {
+  installStopWatch();
+  const release = holdCamera(holder);
+  let stream: MediaStream;
+  try {
+    stream = await devices.getUserMedia(constraints);
+  } catch (e) {
+    release('the capture was refused');
+    throw e;
+  }
+  const video = stream.getTracks().filter((t) => t.kind === 'video');
+  if (video.length === 0) {
+    release('the capture holds no video track');
+    return stream;
+  }
+  let live = video.length;
+  for (const track of video) {
+    watchTrackEnd(track, () => {
+      live -= 1;
+      if (live === 0) release('its video tracks stopped');
+    });
+  }
+  return stream;
+}
+
 /** Test seam: forgets everything, as a fresh page load would. */
 export function resetAudioSessionForTest(): void {
+  cameraHolds.clear();
+  idleWaiters.clear();
   facts.callPhase = 'none';
   facts.microphoneHeld = false;
   facts.audibleMediaPlaying = false;

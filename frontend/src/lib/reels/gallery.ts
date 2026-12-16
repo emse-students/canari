@@ -21,8 +21,11 @@ import { galleryCommand } from '$lib/services/galleryCommands';
 
 export type GallerySaveOutcome = 'saved' | 'denied';
 
-/** Why the platform could not do it: not a phone build, or the save itself failed. */
-export type GalleryFault = 'unavailable' | 'failed';
+/**
+ * Why the platform could not do it: not a phone build, the save itself failed, or the native side
+ * REFUSED the request (an address it does not own): an answer, never a failure to retry.
+ */
+export type GalleryFault = 'unavailable' | 'failed' | 'refused';
 
 export class GalleryError extends Error {
   constructor(
@@ -183,11 +186,95 @@ export async function saveStagedDownload(
  */
 export async function openDownload(uri: string): Promise<void> {
   console.info('[gallery] opening a download');
+  let answer: { status: string };
   try {
-    await invoke(galleryCommand('openDownload'), { uri });
+    answer = await invoke<{ status: string }>(galleryCommand('openDownload'), { uri });
   } catch (err) {
     console.error('[gallery] the download did not open', err);
     throw new GalleryError('failed', 'gallery: the download did not open', { cause: err });
+  }
+  if (answer.status === 'refused') {
+    // Native only opens a row this app put in Downloads; anything else is a typed refusal.
+    console.warn(
+      "[gallery] the native side refused to open that address (not this app's Downloads row)"
+    );
+    throw new GalleryError('refused', 'gallery: not a download this app saved');
+  }
+  if (answer.status !== 'opened') {
+    console.error(`[gallery] open_download answered an unknown status: ${answer.status}`);
+    throw new GalleryError('failed', `gallery: unknown open status ${answer.status}`);
+  }
+}
+
+/** What the Android save picker came to: the member cancelled, or the bytes are in the chosen document. */
+export type DocumentSaveOutcome =
+  | { status: 'cancelled' }
+  | { status: 'saved'; name: string; written: number; recorded?: number; onDisk?: number };
+
+/**
+ * Android: opens the save picker for the staged file of `session` and copies it into the document
+ * the member picks. The native side keeps a private pending copy until the picker answers, so the
+ * save completes even if the OS kills the app behind the picker (the result then reaches the
+ * recreated activity, and {@link takeSaveOutcome} tells the page afterwards). The staged copy is
+ * removed by the command on every path. Rejects with a `failed` {@link GalleryError} when the copy
+ * did not happen (the native side has then already deleted the empty document).
+ */
+export async function saveStagedDocumentAs(
+  session: string,
+  name: string,
+  mime: string
+): Promise<DocumentSaveOutcome> {
+  console.info(`[gallery] asking where to save a staged file, session ${session}`);
+  let answer: {
+    status: string;
+    name?: string;
+    written?: number;
+    recorded?: number;
+    onDisk?: number;
+  };
+  try {
+    answer = await invoke(galleryCommand('saveStagedDocumentAs'), { session, name, mime });
+  } catch (err) {
+    console.error('[gallery] the document was not saved', err);
+    throw new GalleryError('failed', 'gallery: the document was not saved', { cause: err });
+  }
+  if (answer.status === 'cancelled') {
+    console.info('[gallery] the save picker was cancelled');
+    return { status: 'cancelled' };
+  }
+  if (answer.status === 'saved' && answer.name !== undefined && answer.written !== undefined) {
+    return {
+      status: 'saved',
+      name: answer.name,
+      written: answer.written,
+      recorded: answer.recorded,
+      onDisk: answer.onDisk,
+    };
+  }
+  console.error(`[gallery] the save picker answered an unknown status: ${answer.status}`);
+  throw new GalleryError('failed', `gallery: unknown save status ${answer.status}`);
+}
+
+/**
+ * What became of a save whose page was gone when the picker answered (the process was killed behind
+ * it): `saved`, `failed` (the copy failed and the empty document was removed), `abandoned` (the
+ * picker never answered a process that was restarted: nothing was written, nothing kept) or
+ * `none`. Taken once: asking again answers `none`.
+ */
+export type PendingSaveOutcome = {
+  status: 'saved' | 'failed' | 'abandoned' | 'none';
+  name?: string;
+};
+
+export async function takeSaveOutcome(): Promise<PendingSaveOutcome> {
+  console.debug('[gallery] asking what became of a save the restart hid');
+  try {
+    const answer = await invoke<PendingSaveOutcome>(galleryCommand('takeSaveOutcome'));
+    if (answer.status !== 'none') console.info(`[gallery] a hidden save came to: ${answer.status}`);
+    return answer;
+  } catch (err) {
+    console.error('[gallery] the outcome of a hidden save could not be read', err);
+    throw new GalleryError('failed', 'gallery: the save outcome was not read', { cause: err });
   }
 }
 

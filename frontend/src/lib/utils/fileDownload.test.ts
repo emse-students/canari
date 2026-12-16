@@ -1,10 +1,9 @@
 // @vitest-environment happy-dom
-import { holdMicrophone, resetAudioSessionForTest } from './audioSession';
+import { holdMicrophone, resetAudioSessionForTest, captureUserMedia } from './audioSession';
 import { reportCallSoundPhase, resetCallSoundGateForTest } from './callSoundGate';
 import {
   downloadDecryptedFile,
   fileExtension,
-  isProviderDocument,
   saveBlobAs,
   saveDialogFilters,
   saveObjectUrlAs,
@@ -14,6 +13,7 @@ const save = vi.fn();
 const writeFile = vi.fn();
 const invoke = vi.fn();
 const stageBlob = vi.fn();
+const saveStagedDocumentAs = vi.fn();
 
 vi.mock('@tauri-apps/plugin-dialog', () => ({ save: (...args: unknown[]) => save(...args) }));
 vi.mock('@tauri-apps/plugin-fs', () => ({
@@ -34,6 +34,7 @@ vi.mock('./appVersion', async (importOriginal) => ({
 vi.mock('$lib/reels/gallery', () => ({
   stageBlob: (...args: unknown[]) => stageBlob(...args),
   saveStagedDownload: (...args: unknown[]) => saveStagedDownload(...args),
+  saveStagedDocumentAs: (...args: unknown[]) => saveStagedDocumentAs(...args),
   openDownload: (...args: unknown[]) => openDownload(...args),
 }));
 
@@ -49,6 +50,8 @@ function pretendTauri(bytes: Uint8Array) {
 
 describe('saveObjectUrlAs', () => {
   beforeEach(() => {
+    android = false;
+    saveStagedDocumentAs.mockReset();
     save.mockReset();
     writeFile.mockReset();
     invoke.mockReset();
@@ -93,29 +96,45 @@ describe('saveObjectUrlAs', () => {
     expect(invoke).not.toHaveBeenCalled();
   });
 
-  it("writes an Android document through the provider's own stream, never plugin-fs", async () => {
-    // The reported defect: plugin-fs detaches the descriptor, the Downloads provider records a
-    // size of 0, and the file is refused when shared from there.
+  it("saves on Android through the native picker (the provider's own stream), never plugin-dialog or plugin-fs", async () => {
+    // The reported defects: plugin-fs detaches the descriptor (the Downloads provider records 0), and
+    // plugin-dialog's result lives in memory only, so a process killed behind the picker left an
+    // EMPTY file and no word. The native save owns the picker, the pending copy and the result.
+    android = true;
     pretendTauri(new Uint8Array([1, 2, 3, 4]));
-    const uri = 'content://com.android.providers.downloads.documents/document/msf%3A121';
-    save.mockResolvedValue(uri);
-    invoke.mockResolvedValue({ written: 4, recorded: 4 });
+    saveStagedDocumentAs.mockResolvedValue({
+      status: 'saved',
+      name: 'canari-log.txt',
+      written: 4,
+      recorded: 4,
+    });
 
     await expect(saveObjectUrlAs('blob:x', 'canari-log.txt')).resolves.toBe(true);
 
+    expect(save).not.toHaveBeenCalled();
     expect(writeFile).not.toHaveBeenCalled();
     expect(stageBlob).toHaveBeenCalledOnce();
     const [session, staged] = stageBlob.mock.calls[0] as [string, Blob];
     expect(staged.size).toBe(4);
-    expect(invoke).toHaveBeenCalledWith('plugin:gallery|write_staged_document', { session, uri });
+    expect(saveStagedDocumentAs).toHaveBeenCalledWith(
+      session,
+      'canari-log.txt',
+      'application/octet-stream'
+    );
   });
 
   it('says it with an ERROR when the provider records fewer bytes than were written', async () => {
     // A document recorded short reads back short - or empty - when it is picked again, in
     // Canari's own composer too (P1 of 1.8.1: a log export picked in-app read 0 bytes).
+    android = true;
     pretendTauri(new Uint8Array([1, 2, 3, 4]));
-    save.mockResolvedValue('content://com.android.providers.downloads.documents/document/msf%3A9');
-    invoke.mockResolvedValue({ written: 4, recorded: 0, onDisk: 0 });
+    saveStagedDocumentAs.mockResolvedValue({
+      status: 'saved',
+      name: 'a.txt',
+      written: 4,
+      recorded: 0,
+      onDisk: 0,
+    });
     const errorSpy = vi.spyOn(console, 'error').mockImplementation(() => {});
 
     await expect(saveObjectUrlAs('blob:x', 'canari-log.txt')).resolves.toBe(true);
@@ -128,9 +147,15 @@ describe('saveObjectUrlAs', () => {
 
   it('is a warning, not an error, when the file is whole and only the provider record lags', async () => {
     // Mi 9T, 2026-12-08: 2122183 bytes written, the column asked right after the close still 0.
+    android = true;
     pretendTauri(new Uint8Array([1, 2, 3, 4]));
-    save.mockResolvedValue('content://com.android.providers.downloads.documents/document/msf%3A9');
-    invoke.mockResolvedValue({ written: 4, recorded: 0, onDisk: 4 });
+    saveStagedDocumentAs.mockResolvedValue({
+      status: 'saved',
+      name: 'a.txt',
+      written: 4,
+      recorded: 0,
+      onDisk: 4,
+    });
     const errorSpy = vi.spyOn(console, 'error').mockImplementation(() => {});
     const warnSpy = vi.spyOn(console, 'warn').mockImplementation(() => {});
 
@@ -143,9 +168,9 @@ describe('saveObjectUrlAs', () => {
   });
 
   it('says so when the provider states no size for the document', async () => {
+    android = true;
     pretendTauri(new Uint8Array([1, 2]));
-    save.mockResolvedValue('content://com.android.providers.downloads.documents/document/msf%3A9');
-    invoke.mockResolvedValue({ written: 2 });
+    saveStagedDocumentAs.mockResolvedValue({ status: 'saved', name: 'a.txt', written: 2 });
     const warnSpy = vi.spyOn(console, 'warn').mockImplementation(() => {});
 
     await expect(saveObjectUrlAs('blob:x', 'canari-log.txt')).resolves.toBe(true);
@@ -155,8 +180,8 @@ describe('saveObjectUrlAs', () => {
   });
 
   it('discards the staged copy and rejects when staging fails', async () => {
+    android = true;
     pretendTauri(new Uint8Array([1]));
-    save.mockResolvedValue('content://com.android.externalstorage.documents/document/x');
     stageBlob.mockRejectedValue(new Error('disk full'));
     invoke.mockResolvedValue(undefined);
 
@@ -165,20 +190,16 @@ describe('saveObjectUrlAs', () => {
     expect(invoke).toHaveBeenCalledWith('plugin:gallery|discard_video', {
       session: expect.any(String),
     });
-    expect(invoke).not.toHaveBeenCalledWith(
-      'plugin:gallery|write_staged_document',
-      expect.anything()
-    );
+    expect(saveStagedDocumentAs).not.toHaveBeenCalled();
   });
 
-  it('discards the staged copy and rejects when the document write is refused', async () => {
-    // A rejection before the command runs (IPC, permission) leaves the staged copy behind.
+  it('discards the staged copy and rejects when the native save is refused', async () => {
+    // A rejection before the command runs (IPC, permission) leaves the staged copy behind; one
+    // after it (a failed copy, the empty document deleted natively) is never a silent success.
+    android = true;
     pretendTauri(new Uint8Array([1]));
-    save.mockResolvedValue('content://com.android.externalstorage.documents/document/x');
-    invoke.mockImplementation(async (cmd: string) => {
-      if (cmd === 'plugin:gallery|write_staged_document') throw new Error('not allowed');
-      return undefined;
-    });
+    saveStagedDocumentAs.mockRejectedValue(new Error('not allowed'));
+    invoke.mockResolvedValue(undefined);
 
     await expect(saveObjectUrlAs('blob:x', 'a.txt')).rejects.toThrow('not allowed');
 
@@ -193,15 +214,6 @@ describe('saveObjectUrlAs', () => {
 
     await expect(saveObjectUrlAs('blob:x', 'rapport.pdf')).resolves.toBe(false);
     expect(writeFile).not.toHaveBeenCalled();
-  });
-});
-
-describe('isProviderDocument', () => {
-  it('tells an Android document from a path', () => {
-    expect(isProviderDocument('content://com.android.providers.downloads.documents/x')).toBe(true);
-    expect(isProviderDocument('/var/mobile/Containers/Data/a.txt')).toBe(false);
-    expect(isProviderDocument('/home/a/Downloads/a.txt')).toBe(false);
-    expect(isProviderDocument('file:///tmp/a.txt')).toBe(false);
   });
 });
 
@@ -236,6 +248,8 @@ describe('fileExtension / saveDialogFilters', () => {
 
 describe('saveObjectUrlAs on Android: the picker, except while the microphone is in use', () => {
   beforeEach(() => {
+    saveStagedDocumentAs.mockReset();
+    showToast.mockReset();
     save.mockReset();
     writeFile.mockReset();
     invoke.mockReset();
@@ -254,19 +268,24 @@ describe('saveObjectUrlAs on Android: the picker, except while the microphone is
   it('asks where to save and writes there when nothing holds the microphone', async () => {
     android = true;
     pretendTauri(new Uint8Array([1, 2, 3]));
-    save.mockResolvedValue('/x/IMG 1.jpg');
+    saveStagedDocumentAs.mockResolvedValue({
+      status: 'saved',
+      name: 'IMG 1.jpg',
+      written: 3,
+      recorded: 3,
+    });
 
     await expect(saveObjectUrlAs('blob:x', 'IMG 1.jpg')).resolves.toBe(true);
 
-    expect(save).toHaveBeenCalledOnce();
-    expect(writeFile).toHaveBeenCalledOnce();
+    expect(saveStagedDocumentAs).toHaveBeenCalledOnce();
+    expect(save).not.toHaveBeenCalled();
     expect(saveStagedDownload).not.toHaveBeenCalled();
   });
 
   it('a cancelled picker is a cancelled download: nothing lands in Downloads', async () => {
     android = true;
     pretendTauri(new Uint8Array([1]));
-    save.mockResolvedValue(null);
+    saveStagedDocumentAs.mockResolvedValue({ status: 'cancelled' });
 
     await expect(saveObjectUrlAs('blob:x', 'a.jpg')).resolves.toBe(false);
 
@@ -277,23 +296,29 @@ describe('saveObjectUrlAs on Android: the picker, except while the microphone is
   it('a picker that fails to open is an error, never a switch to Downloads', async () => {
     android = true;
     pretendTauri(new Uint8Array([1]));
-    save.mockRejectedValue(new Error('no activity'));
+    saveStagedDocumentAs.mockRejectedValue(new Error('no activity'));
+    invoke.mockResolvedValue(undefined);
 
     await expect(saveObjectUrlAs('blob:x', 'a.jpg')).rejects.toThrow('no activity');
 
     expect(saveStagedDownload).not.toHaveBeenCalled();
   });
 
-  it('hands the picker the extension filter for a blob typed with parameters', async () => {
+  it('hands the picker the bare type of a blob typed with parameters', async () => {
     android = true;
     pretendTauri(new Uint8Array([1, 2]));
-    save.mockResolvedValue('/x/achats.csv');
+    saveStagedDocumentAs.mockResolvedValue({
+      status: 'saved',
+      name: 'achats.csv',
+      written: 3,
+      recorded: 3,
+    });
 
     await expect(
       saveBlobAs(new Blob(['a;b'], { type: 'text/csv;charset=utf-8' }), 'achats.csv')
     ).resolves.toBe(true);
 
-    expect(save).toHaveBeenCalledWith(expect.objectContaining({ defaultPath: 'achats.csv' }));
+    expect(saveStagedDocumentAs).toHaveBeenCalledWith(expect.any(String), 'achats.csv', 'text/csv');
   });
 
   it('writes into Downloads, no picker, while a recording holds the microphone', async () => {
@@ -306,7 +331,7 @@ describe('saveObjectUrlAs on Android: the picker, except while the microphone is
       saveBlobAs(new Blob(['a;b'], { type: 'text/csv;charset=utf-8' }), 'achats.csv')
     ).resolves.toBe(true);
 
-    expect(save).not.toHaveBeenCalled();
+    expect(saveStagedDocumentAs).not.toHaveBeenCalled();
     expect(saveStagedDownload).toHaveBeenCalledWith(expect.any(String), 'achats.csv', 'text/csv');
     release('test done');
   });
@@ -326,25 +351,101 @@ describe('saveObjectUrlAs on Android: the picker, except while the microphone is
   it('is back to the picker once the recording is released', async () => {
     android = true;
     pretendTauri(new Uint8Array([1]));
-    save.mockResolvedValue('/x/a.jpg');
+    saveStagedDocumentAs.mockResolvedValue({
+      status: 'saved',
+      name: 'a.jpg',
+      written: 1,
+      recorded: 1,
+    });
     holdMicrophone('voice-note')('stopped');
 
     await saveObjectUrlAs('blob:x', 'a.jpg');
 
-    expect(save).toHaveBeenCalledOnce();
+    expect(saveStagedDocumentAs).toHaveBeenCalledOnce();
     expect(saveStagedDownload).not.toHaveBeenCalled();
   });
 
-  it('uses the picker while capturing where Downloads does not exist (Android 9)', async () => {
+  it('says the file waits for the call to end where Downloads does not exist (Android 9), then opens the picker on the call end', async () => {
     android = true;
     pretendTauri(new Uint8Array([1]));
     saveStagedDownload.mockResolvedValue({ status: 'unsupported' });
-    save.mockResolvedValue('/x/a.jpg');
+    saveStagedDocumentAs.mockResolvedValue({
+      status: 'saved',
+      name: 'a.jpg',
+      written: 1,
+      recorded: 1,
+    });
     reportCallSoundPhase('svc', 'calling');
 
-    await expect(saveObjectUrlAs('blob:x', 'a.jpg')).resolves.toBe(true);
+    await expect(saveObjectUrlAs('blob:x', 'a.jpg')).resolves.toBe(false);
 
-    expect(save).toHaveBeenCalledOnce();
+    // Told at once, and NO picker while the call runs.
+    expect(showToast).toHaveBeenCalledWith(
+      "Le fichier sera enregistr\u00e9 \u00e0 la fin de l'appel.",
+      'info'
+    );
+    expect(saveStagedDocumentAs).not.toHaveBeenCalled();
+    expect(save).not.toHaveBeenCalled();
+
+    // The call's END (an event, not a clock) opens the picker and the save reports itself.
+    reportCallSoundPhase('svc', 'ended');
+    await vi.waitFor(() => expect(saveStagedDocumentAs).toHaveBeenCalledOnce());
+    await vi.waitFor(() => expect(showToast).toHaveBeenCalledTimes(2));
+    expect(showToast.mock.calls[1][1]).toBe('info');
+  });
+
+  it('keeps waiting while another capture still holds the microphone after the call ended (Android 9)', async () => {
+    android = true;
+    pretendTauri(new Uint8Array([1]));
+    saveStagedDownload.mockResolvedValue({ status: 'unsupported' });
+    saveStagedDocumentAs.mockResolvedValue({
+      status: 'saved',
+      name: 'a.jpg',
+      written: 1,
+      recorded: 1,
+    });
+    reportCallSoundPhase('svc', 'incall');
+    const release = holdMicrophone('voice-note');
+
+    await saveObjectUrlAs('blob:x', 'a.jpg');
+    reportCallSoundPhase('svc', 'ended');
+    await Promise.resolve();
+    await Promise.resolve();
+    expect(saveStagedDocumentAs).not.toHaveBeenCalled();
+
+    release('done');
+    await vi.waitFor(() => expect(saveStagedDocumentAs).toHaveBeenCalledOnce());
+  });
+
+  it('reports a deferred save that fails, never silently', async () => {
+    android = true;
+    pretendTauri(new Uint8Array([1]));
+    saveStagedDownload.mockResolvedValue({ status: 'unsupported' });
+    saveStagedDocumentAs.mockRejectedValue(new Error('copy failed'));
+    invoke.mockResolvedValue(undefined);
+    reportCallSoundPhase('svc', 'incall');
+
+    await saveObjectUrlAs('blob:x', 'a.jpg');
+    reportCallSoundPhase('svc', 'ended');
+
+    await vi.waitFor(() => expect(showToast).toHaveBeenCalledTimes(2));
+    expect(showToast.mock.calls[1][1]).toBe('error');
+  });
+
+  it('a camera-only capture also keeps the picker away (Downloads, no picker)', async () => {
+    android = true;
+    pretendTauri(new Uint8Array([1]));
+    saveStagedDownload.mockResolvedValue({ status: 'saved', name: 'a.jpg' });
+    const track = Object.assign(new EventTarget(), { kind: 'video', stop() {} });
+    const devices = {
+      getUserMedia: vi.fn(async () => ({ getTracks: () => [track], getAudioTracks: () => [] })),
+    } as unknown as MediaDevices;
+    await captureUserMedia(devices, { video: true }, 'camera-only');
+
+    await saveObjectUrlAs('blob:x', 'a.jpg');
+
+    expect(saveStagedDocumentAs).not.toHaveBeenCalled();
+    expect(saveStagedDownload).toHaveBeenCalledOnce();
   });
 
   it('is a failure, with the staged copy discarded, when Downloads refuses during a call', async () => {
@@ -371,12 +472,14 @@ describe('saveObjectUrlAs on Android: the picker, except while the microphone is
     await saveObjectUrlAs('blob:x', 'a.jpg');
 
     expect(saveStagedDownload).not.toHaveBeenCalled();
+    expect(saveStagedDocumentAs).not.toHaveBeenCalled();
     expect(save).toHaveBeenCalledOnce();
   });
 });
 
 describe('downloadDecryptedFile: the Downloads notice carries an Open action', () => {
   beforeEach(() => {
+    saveStagedDocumentAs.mockReset();
     save.mockReset();
     invoke.mockReset();
     stageBlob.mockReset();
@@ -423,10 +526,31 @@ describe('downloadDecryptedFile: the Downloads notice carries an Open action', (
     expect(showToast.mock.calls[1][1]).toBe('error');
   });
 
+  it('says the native refusal is not "no app can open it"', async () => {
+    android = true;
+    pretendTauri(new Uint8Array([1]));
+    saveStagedDownload.mockResolvedValue({ status: 'saved', name: 'a.bin', uri: 'content://d/1' });
+    openDownload.mockRejectedValue(Object.assign(new Error('refused'), { fault: 'refused' }));
+    reportCallSoundPhase('svc', 'incall');
+
+    await downloadDecryptedFile('blob:x', 'a.bin');
+    (showToast.mock.calls[0][2] as { action: { run: () => void } }).action.run();
+
+    await vi.waitFor(() => expect(showToast).toHaveBeenCalledTimes(2));
+    expect(showToast.mock.calls[1][0]).toBe(
+      'Ce fichier ne peut pas \u00eatre ouvert depuis Canari.'
+    );
+  });
+
   it('offers no Open after a picked save (no row to open)', async () => {
     android = true;
     pretendTauri(new Uint8Array([1]));
-    save.mockResolvedValue('/x/a.jpg');
+    saveStagedDocumentAs.mockResolvedValue({
+      status: 'saved',
+      name: 'a.jpg',
+      written: 1,
+      recorded: 1,
+    });
 
     await downloadDecryptedFile('blob:x', 'a.jpg');
 

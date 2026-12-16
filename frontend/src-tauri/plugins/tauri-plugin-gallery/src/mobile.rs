@@ -1,6 +1,6 @@
 use serde::{de::DeserializeOwned, Deserialize, Serialize};
 
-use crate::commands::{DocumentWritten, DownloadSaved, PublishAnswer, ShareTarget};
+use crate::commands::{DocumentSaved, DownloadSaved, OpenDownloadAnswer, PublishAnswer, ShareTarget};
 use tauri::{
     plugin::{PluginApi, PluginHandle},
     AppHandle, Runtime,
@@ -43,13 +43,6 @@ struct ShareTextPayload {
 struct ShareFilePayload {
     path: String,
     mime: String,
-}
-
-#[derive(Serialize)]
-#[serde(rename_all = "camelCase")]
-struct WriteDocumentPayload {
-    path: String,
-    uri: String,
 }
 
 #[derive(Serialize)]
@@ -129,11 +122,25 @@ impl<R: Runtime> Gallery<R> {
             .map_err(Into::into)
     }
 
-    /// Android only: copies the file at `path` into the document `uri` through the provider's own
-    /// stream (`write_staged_document`).
-    pub fn write_document(&self, path: String, uri: String) -> crate::Result<DocumentWritten> {
+    /// Android only: opens the save picker for the file at `path` and copies it into the document
+    /// the member picks, surviving the process (`save_staged_document_as`). ASYNC: the picker may
+    /// stay open for minutes, and a blocking call would hold a runtime thread the whole time.
+    pub async fn save_document_as(
+        &self,
+        path: String,
+        name: String,
+        mime: String,
+    ) -> crate::Result<DocumentSaved> {
         self.0
-            .run_mobile_plugin("writeDocument", WriteDocumentPayload { path, uri })
+            .run_mobile_plugin_async("saveDocumentAs", SaveDownloadPayload { path, name, mime })
+            .await
+            .map_err(Into::into)
+    }
+
+    /// Android only: what became of a save whose page was gone (`take_save_outcome`), taken once.
+    pub fn take_save_outcome(&self) -> crate::Result<DocumentSaved> {
+        self.0
+            .run_mobile_plugin("takeSaveOutcome", ())
             .map_err(Into::into)
     }
 
@@ -151,7 +158,7 @@ impl<R: Runtime> Gallery<R> {
     }
 
     /// Android only: views the Downloads row `uri` with the app that handles its type (`open_download`).
-    pub fn open_download(&self, uri: String) -> crate::Result<()> {
+    pub fn open_download(&self, uri: String) -> crate::Result<OpenDownloadAnswer> {
         self.0
             .run_mobile_plugin("openDownload", OpenDownloadPayload { uri })
             .map_err(Into::into)

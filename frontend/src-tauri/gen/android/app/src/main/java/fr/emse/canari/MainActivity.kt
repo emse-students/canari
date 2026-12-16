@@ -20,6 +20,7 @@ import android.webkit.JavascriptInterface
 import android.webkit.WebView
 import androidx.activity.SystemBarStyle
 import androidx.activity.enableEdgeToEdge
+import app.tauri.gallery.SaveDocumentBridge
 import androidx.core.splashscreen.SplashScreen.Companion.installSplashScreen
 import androidx.core.view.ViewCompat
 import androidx.core.view.WindowCompat
@@ -192,6 +193,13 @@ class MainActivity : TauriActivity() {
         IncomingShare.sweepOrphansOnce(this)
         // The file chooser's copies an earlier process left (PickedFiles), for the same reason.
         PickedFiles.sweepOnce(this)
+        // THE SAVE PICKER OUTLIVES THE PROCESS: its launcher is registered under a fixed key on EVERY
+        // create, so a recreated activity receives the result of a picker opened before Android ended
+        // the app (a one-time microphone grant), and finishes the copy. A fresh start (no saved state)
+        // abandons what the dead task left. The page takes what it must tell the member (SaveDocumentBridge).
+        SaveDocumentBridge.register(this, freshStart = savedInstanceState == null) {
+            tellPage("canari-save-outcome")
+        }
         if (savedInstanceState == null && !fromHistory && IncomingShare.isShare(intent)) {
             IncomingShare.capture(this, intent) { runOnUiThread { pushIncomingShare() } }
         }
@@ -1243,6 +1251,7 @@ class MainActivity : TauriActivity() {
      */
     override fun onDestroy() {
         super.onDestroy()
+        SaveDocumentBridge.unregister(this)
         if (CallRingPlayer.screenHold === ringScreenHold) CallRingPlayer.screenHold = null
         val webView = liveWebView ?: run {
             Log.d("MainActivity", "onDestroy: no WebView was ever created, nothing to destroy")
