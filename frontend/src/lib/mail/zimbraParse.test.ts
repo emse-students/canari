@@ -347,6 +347,46 @@ describe('messages', () => {
     expect(message.attachments).toEqual([]);
   });
 
+  it('GetMsg: X-MS-Reactions and List-Id are read when the read asked for them', () => {
+    const plain = parseMessage({
+      GetMsgResponse: {
+        m: [
+          {
+            id: '5',
+            f: '2',
+            mid: '<p@example.com>',
+            header: [
+              { n: 'X-MS-Reactions', _content: 'disallow' },
+              { n: 'List-Id', _content: '<list.example.com>' },
+              { n: 'References', _content: '<a@x> <b@x>' },
+              { n: 'Precedence', _content: 'bulk' },
+              { n: 'List-Unsubscribe', _content: '<mailto:u@example.com>' },
+              { n: 'List-Post', _content: '<mailto:l@example.com>' },
+              { n: 'Auto-Submitted', _content: 'auto-generated' },
+            ],
+            mp: [{ part: '1', ct: 'text/plain', body: true, content: 'x' }],
+          },
+        ],
+      },
+    });
+    expect(plain.reactionsPolicy).toBe('disallow');
+    expect(plain.listId).toBe('<list.example.com>');
+    expect(plain.references).toBe('<a@x> <b@x>');
+    expect(plain.precedence).toBe('bulk');
+    expect(plain.listUnsubscribe).toBe('<mailto:u@example.com>');
+    expect(plain.listPost).toBe('<mailto:l@example.com>');
+    expect(plain.autoSubmitted).toBe('auto-generated');
+    const none = parseMessage({
+      GetMsgResponse: {
+        m: [{ id: '6', f: '2', mp: [{ part: '1', ct: 'text/plain', content: 'x' }] }],
+      },
+    });
+    expect(none.reactionsPolicy).toBeNull();
+    expect(none.listId).toBeNull();
+    expect(none.precedence).toBeNull();
+    expect(none.autoSubmitted).toBeNull();
+  });
+
   it('GetMsg: a reaction part that is not the first of the outermost multipart is not placed', () => {
     const second = {
       id: '44',

@@ -370,6 +370,13 @@ function messageOf(m: Json): MailMessage {
     replyTo: addresses(m.e, 'r'),
     messageIdHeader: str(m.mid),
     inReplyTo: requestedHeader(m, 'In-Reply-To'),
+    reactionsPolicy: requestedHeader(m, 'X-MS-Reactions'),
+    listId: requestedHeader(m, 'List-Id'),
+    references: requestedHeader(m, 'References'),
+    precedence: requestedHeader(m, 'Precedence'),
+    listUnsubscribe: requestedHeader(m, 'List-Unsubscribe'),
+    listPost: requestedHeader(m, 'List-Post'),
+    autoSubmitted: requestedHeader(m, 'Auto-Submitted'),
     ...readParts(summary.id, list(m.mp)),
   };
 }

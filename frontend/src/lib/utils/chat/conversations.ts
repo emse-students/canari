@@ -45,6 +45,8 @@ import { countingReadPoint, derivedUnreadCount } from './readState';
 import { isNoticeRow, messageTime } from './messageOrder';
 import { isChannelConversationId } from './channelCrypto';
 import { isRawId } from './rawId';
+import { HistoryReplayMeter } from './historyReplayMeter';
+import { primeIdentities } from '$lib/utils/users/primeIdentities';
 import { classifyExitFailure, logBestEffortGroupDeleteFailure } from './pendingGroupExits';
 import { PENDING_MUTATION_LIMITS } from './pendingMutations';
 import { settlePendingFor } from './pendingMutationStore';
@@ -1066,6 +1068,37 @@ export function resolveConversationListPresentation(
   };
 }
 
+/**
+ * The account ids the conversation list will draw a face and a name for: the peer of every direct
+ * row and the reader's own (the Notes row). Taken through {@link resolveConversationListPresentation},
+ * the function the sidebar draws its tiles with, so the two cannot name different people.
+ *
+ * BEST EFFORT, NOT A PROMISE: a direct row with no `directPeerId` yet (a legacy row awaiting the DM
+ * repair below) is derived from its name when that is enough, and otherwise still asks for itself
+ * once the repair has named its peer. Whoever is missed here costs the request it would have cost.
+ */
+export function directPeerIdsOf(rows: Iterable<Conversation>, userId: string): string[] {
+  const ids = new Set<string>();
+  for (const convo of rows) {
+    // A group's presentation reads its member tree for a label: not worth it for a row that names
+    // nobody here.
+    if (convo.conversationType === 'group' || isChannelConversationId(convo.id)) continue;
+    const { conversationType, contactId } = resolveConversationListPresentation(
+      {
+        id: convo.id,
+        name: convo.name,
+        contactName: convo.contactName,
+        conversationType: convo.conversationType,
+        directPeerId: convo.directPeerId,
+        nameAt: convo.nameAt ?? null,
+      },
+      userId
+    );
+    if (conversationType === 'direct' || conversationType === 'self') ids.add(contactId);
+  }
+  return [...ids];
+}
+
 // ---------- De-duplication ----------
 
 /**
@@ -1782,10 +1815,16 @@ export async function loadExistingConversations(ctx: LoadConversationsContext) {
   // replay waits for this pull at its barrier (see `notifyConversationRowsSeeded`).
   ctx.log(`[RESTORE] ${ctx.conversations.size} conversation row(s) seeded - history follows`);
   ctx.mlsService.notifyConversationRowsSeeded();
+  // ONE ASK FOR EVERY PERSON THE LIST NAMES, now that the whole list exists: the tiles would each
+  // ask for their own peer as they mount, and did so in ten separate turns (ten `users/batch`, ten
+  // `avatar-presence`, owner's console 2026-11-09). Synchronous with the seeding above, so the
+  // coalescers see one turn.
+  primeIdentities(directPeerIdsOf(ctx.conversations.values(), ctx.userId), 'restore');
   // HOW LONG THE HISTORY TAKES, said where it ends (the census): nothing said it, and the owner's web
   // log `1.8.3` had it only as the gap between two lines - 17 to 112 s after a load
   // (docs/wiki/backlog.d/boot-render-and-load-performance.md).
   const historyWatch = startVisibleStopwatch();
+  const replayMeter = new HistoryReplayMeter();
 
   // Phase 2 - decrypt stored messages + replay remote history.
   // Serialised (not parallel) because replayConversationHistory calls the shared
@@ -1828,7 +1867,9 @@ export async function loadExistingConversations(ctx: LoadConversationsContext) {
         isTransportFailure(e) && !isSuspendedFailure(e) && connectivity.isOffline;
       let serverGroupIndex = null;
       try {
-        const groups = await ctx.mlsService.getUserGroups(ctx.userId);
+        const groups = await replayMeter.time('groups', () =>
+          ctx.mlsService.getUserGroups(ctx.userId)
+        );
         serverGroupIndex = buildUserGroupSyncIndex(groups);
       } catch (e) {
         // A link known down is said once, by the `[CATCHUP]` line below, with what it stops.
@@ -1870,11 +1911,14 @@ export async function loadExistingConversations(ctx: LoadConversationsContext) {
       const primedMetas = replayMetas.filter(walks);
       if (unreachable === null && primedMetas.length > 0 && ctx.mlsService.fetchHistoryBatch) {
         try {
-          batchFirstPages = await ctx.mlsService.fetchHistoryBatch(
-            primedMetas.map((meta) => ({
-              groupId: meta.id,
-              afterStreamId: readHistoryStreamCursor(ctx.userId, meta.id),
-            }))
+          const fetchBatch = ctx.mlsService.fetchHistoryBatch.bind(ctx.mlsService);
+          batchFirstPages = await replayMeter.time('batch', () =>
+            fetchBatch(
+              primedMetas.map((meta) => ({
+                groupId: meta.id,
+                afterStreamId: readHistoryStreamCursor(ctx.userId, meta.id),
+              }))
+            )
           );
           // Naming the request count, not "1 request": the list is chunked at
           // HISTORY_BATCH_MAX_GROUPS, and a gap between asked and primed is a refused chunk.
@@ -1944,6 +1988,23 @@ export async function loadExistingConversations(ctx: LoadConversationsContext) {
         }
       };
 
+      /** One conversation's newest stored page, decrypted and mapped - timed as the `stored` phase. */
+      const readStoredPage = (id: string) =>
+        replayMeter.time(
+          'stored',
+          async () =>
+            retroactivelyResolveHexIds(
+              mapStoredMessagesToChatMessages(
+                await ctx.storage.getMessagesPage(id, ctx.deviceKeyB64, INITIAL_MESSAGES_PAGE),
+                ctx.userId
+              ),
+              ctx.storage,
+              id,
+              ctx.deviceKeyB64
+            ),
+          id
+        );
+
       for (const meta of mergedConvMetas) {
         // A SALON'S STORED PAGE IS KEPT (F4 of community-open-budget): it is the copy its next open
         // draws before the server page, which replaces it (`loadChannelHistory`). It used to be
@@ -1961,6 +2022,10 @@ export async function loadExistingConversations(ctx: LoadConversationsContext) {
           // A meta absent from the list is not owed to anyone's reconnect by a slice(-1).
           skipArchiveReplays(from >= 0 ? replayMetas.slice(from) : [], unreachable);
         }
+        replayMeter.noteKind(
+          meta.id,
+          ctx.conversations.get(meta.id)?.conversationType === 'direct' ? 'direct' : 'group'
+        );
         try {
           const existingConvo = ctx.conversations.get(meta.id);
           if (existingConvo && !isChannelConversationId(meta.id) && serverGroupIndex) {
@@ -1977,12 +2042,17 @@ export async function loadExistingConversations(ctx: LoadConversationsContext) {
                 !currentPeer ||
                 currentPeer === self;
               if (needsRepair) {
-                const peer = await resolveDirectPeerId(
-                  ctx.mlsService,
-                  meta.id,
-                  row.name ?? meta.name,
-                  ctx.userId,
-                  ctx.log
+                const peer = await replayMeter.time(
+                  'repair',
+                  () =>
+                    resolveDirectPeerId(
+                      ctx.mlsService,
+                      meta.id,
+                      row.name ?? meta.name,
+                      ctx.userId,
+                      ctx.log
+                    ),
+                  meta.id
                 );
                 // RE-READ AFTER THE AWAIT: a live delivery may have written this row while the roster
                 // was being asked, and spreading the copy read before it would erase that message.
@@ -2013,17 +2083,7 @@ export async function loadExistingConversations(ctx: LoadConversationsContext) {
             }
           }
 
-          const storedMessages = await ctx.storage.getMessagesPage(
-            meta.id,
-            ctx.deviceKeyB64,
-            INITIAL_MESSAGES_PAGE
-          );
-          const msgs = await retroactivelyResolveHexIds(
-            mapStoredMessagesToChatMessages(storedMessages, ctx.userId),
-            ctx.storage,
-            meta.id,
-            ctx.deviceKeyB64
-          );
+          const msgs = await readStoredPage(meta.id);
           const existing = ctx.conversations.get(meta.id);
           if (existing && msgs.length > 0) {
             // MERGED, NEVER ASSIGNED (`mergeMessagePage`): the rows are seeded before this read, so a
@@ -2051,39 +2111,38 @@ export async function loadExistingConversations(ctx: LoadConversationsContext) {
           const commit =
             !heldKnown || isRemovedRow(meta)
               ? undefined
-              : await replayConversationHistory({
-                  mlsService: ctx.mlsService,
-                  id: meta.id,
-                  contactName: meta.id,
-                  userId: ctx.userId,
-                  deviceKey: () => ctx.deviceKeyB64,
-                  storage: ctx.storage,
-                  getConversation: (name) => ctx.conversations.get(name),
-                  setConversation: (name, next) => ctx.conversations.set(name, next),
-                  saveConversation: async (name) => {
-                    const convo = ctx.conversations.get(name);
-                    if (convo)
-                      await ctx.storage.saveConversation(
-                        toConversationMeta(name, convo, ctx.userId)
-                      );
-                  },
-                  messageReactions: ctx.messageReactions,
-                  log: ctx.log,
-                  primedFirstPage: batchFirstPages.get(meta.id),
-                });
+              : await replayMeter.time(
+                  'replay',
+                  () =>
+                    replayConversationHistory({
+                      onWalkPhase: (phase, ms) => replayMeter.addWalkPhase(phase, ms),
+                      mlsService: ctx.mlsService,
+                      id: meta.id,
+                      contactName: meta.id,
+                      userId: ctx.userId,
+                      deviceKey: () => ctx.deviceKeyB64,
+                      storage: ctx.storage,
+                      getConversation: (name) => ctx.conversations.get(name),
+                      setConversation: (name, next) => ctx.conversations.set(name, next),
+                      saveConversation: async (name) => {
+                        const convo = ctx.conversations.get(name);
+                        if (convo)
+                          await ctx.storage.saveConversation(
+                            toConversationMeta(name, convo, ctx.userId)
+                          );
+                      },
+                      messageReactions: ctx.messageReactions,
+                      log: ctx.log,
+                      primedFirstPage: batchFirstPages.get(meta.id),
+                    }),
+                  meta.id
+                );
+          // A COMMIT EXISTS ONLY WHEN THE WALK FETCHED A NON-EMPTY PAGE (`fetchedAnyPage`): its
+          // absence on a walked row is "nothing new", the share the replay's cost is judged against.
+          if (walks(meta)) replayMeter.noteWalked(commit !== undefined);
           if (commit) pendingCommits.push(commit);
           // Reload from DB after network sync so display reflects new messages
-          const refreshed = await ctx.storage.getMessagesPage(
-            meta.id,
-            ctx.deviceKeyB64,
-            INITIAL_MESSAGES_PAGE
-          );
-          const refreshedMsgs = await retroactivelyResolveHexIds(
-            mapStoredMessagesToChatMessages(refreshed, ctx.userId),
-            ctx.storage,
-            meta.id,
-            ctx.deviceKeyB64
-          );
+          const refreshedMsgs = await readStoredPage(meta.id);
           const current = ctx.conversations.get(meta.id);
           if (current) {
             // DERIVED FROM THE READ POINT, NEVER FROM "ARRIVED DURING THIS REPLAY" (2026-11-11). That
@@ -2114,6 +2173,7 @@ export async function loadExistingConversations(ctx: LoadConversationsContext) {
             }
           }
         } catch (e) {
+          replayMeter.noteFailed();
           ctx.log(`[WARN] Conversation load failed ${meta.id}: ${String(e)}`);
           // The rows already held still say what is unread: a failed replay must not leave the
           // badge at the 0 every row starts at - that is the defect this count replaces.
@@ -2147,6 +2207,9 @@ export async function loadExistingConversations(ctx: LoadConversationsContext) {
           `${published.size} conversation(s) took ${Math.round(historyWatch.visibleMs())} ms on screen` +
           `, ${Math.round(historyWatch.hiddenMs())} ms hidden`
       );
+      // WHERE THAT TIME WENT, in a line of its own so the census keeps its shape (the entry
+      // `boot-render-and-load-performance` waits on this reading).
+      ctx.log(replayMeter.summary());
       // Nothing to commit is said as `undefined`, so the helper owes no checkpoint for it.
       return pendingCommits.length > 0 ? pendingCommits : undefined;
     },
