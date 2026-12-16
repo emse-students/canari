@@ -772,6 +772,8 @@
   "common_download_saved": "Fichier enregistré.",
   "common_download_saved_to_downloads": "Enregistré dans Téléchargements : {name}.",
   "common_download_failed": "Le téléchargement a échoué.",
+  "common_download_open": "Ouvrir",
+  "common_download_open_failed": "Aucune application ne peut ouvrir ce fichier.",
   "qr_button": "QR code",
   "qr_modal_title": "Partager par QR code",
   "qr_download_button": "Télécharger le QR code",

@@ -1,5 +1,8 @@
 // @vitest-environment happy-dom
+import { holdMicrophone, resetAudioSessionForTest } from './audioSession';
+import { reportCallSoundPhase, resetCallSoundGateForTest } from './callSoundGate';
 import {
+  downloadDecryptedFile,
   fileExtension,
   isProviderDocument,
   saveBlobAs,
@@ -18,6 +21,11 @@ vi.mock('@tauri-apps/plugin-fs', () => ({
 }));
 vi.mock('@tauri-apps/api/core', () => ({ invoke: (...args: unknown[]) => invoke(...args) }));
 const saveStagedDownload = vi.fn();
+const openDownload = vi.fn();
+const showToast = vi.fn();
+vi.mock('$lib/stores/toast.svelte', () => ({
+  showToast: (...args: unknown[]) => showToast(...args),
+}));
 let android = false;
 vi.mock('./appVersion', async (importOriginal) => ({
   ...(await importOriginal<typeof import('./appVersion')>()),
@@ -26,6 +34,7 @@ vi.mock('./appVersion', async (importOriginal) => ({
 vi.mock('$lib/reels/gallery', () => ({
   stageBlob: (...args: unknown[]) => stageBlob(...args),
   saveStagedDownload: (...args: unknown[]) => saveStagedDownload(...args),
+  openDownload: (...args: unknown[]) => openDownload(...args),
 }));
 
 type TauriWindow = Window & { __TAURI_INTERNALS__?: unknown };
@@ -225,20 +234,24 @@ describe('fileExtension / saveDialogFilters', () => {
   });
 });
 
-describe('saveObjectUrlAs on Android: the picker first, Downloads only when it cannot open', () => {
+describe('saveObjectUrlAs on Android: the picker, except while the microphone is in use', () => {
   beforeEach(() => {
     save.mockReset();
     writeFile.mockReset();
     invoke.mockReset();
     stageBlob.mockReset();
     saveStagedDownload.mockReset();
+    resetAudioSessionForTest();
+    resetCallSoundGateForTest();
     delete (window as TauriWindow).__TAURI_INTERNALS__;
   });
   afterEach(() => {
     android = false;
+    resetAudioSessionForTest();
+    resetCallSoundGateForTest();
   });
 
-  it('asks where to save and writes there, never touching Downloads (owner 2026-12-16)', async () => {
+  it('asks where to save and writes there when nothing holds the microphone', async () => {
     android = true;
     pretendTauri(new Uint8Array([1, 2, 3]));
     save.mockResolvedValue('/x/IMG 1.jpg');
@@ -247,7 +260,6 @@ describe('saveObjectUrlAs on Android: the picker first, Downloads only when it c
 
     expect(save).toHaveBeenCalledOnce();
     expect(writeFile).toHaveBeenCalledOnce();
-    expect(stageBlob).not.toHaveBeenCalled();
     expect(saveStagedDownload).not.toHaveBeenCalled();
   });
 
@@ -262,6 +274,16 @@ describe('saveObjectUrlAs on Android: the picker first, Downloads only when it c
     expect(writeFile).not.toHaveBeenCalled();
   });
 
+  it('a picker that fails to open is an error, never a switch to Downloads', async () => {
+    android = true;
+    pretendTauri(new Uint8Array([1]));
+    save.mockRejectedValue(new Error('no activity'));
+
+    await expect(saveObjectUrlAs('blob:x', 'a.jpg')).rejects.toThrow('no activity');
+
+    expect(saveStagedDownload).not.toHaveBeenCalled();
+  });
+
   it('hands the picker the extension filter for a blob typed with parameters', async () => {
     android = true;
     pretendTauri(new Uint8Array([1, 2]));
@@ -274,50 +296,140 @@ describe('saveObjectUrlAs on Android: the picker first, Downloads only when it c
     expect(save).toHaveBeenCalledWith(expect.objectContaining({ defaultPath: 'achats.csv' }));
   });
 
-  it('writes into Downloads when the picker cannot open at all, with a bare type', async () => {
+  it('writes into Downloads, no picker, while a recording holds the microphone', async () => {
     android = true;
     pretendTauri(new Uint8Array([1, 2]));
-    save.mockRejectedValue(new Error('no activity'));
     saveStagedDownload.mockResolvedValue({ status: 'saved', name: 'achats.csv' });
+    const release = holdMicrophone('voice-note');
 
     await expect(
       saveBlobAs(new Blob(['a;b'], { type: 'text/csv;charset=utf-8' }), 'achats.csv')
     ).resolves.toBe(true);
 
+    expect(save).not.toHaveBeenCalled();
     expect(saveStagedDownload).toHaveBeenCalledWith(expect.any(String), 'achats.csv', 'text/csv');
+    release('test done');
   });
 
-  it('rethrows the picker failure where the device has no Downloads collection (Android 9)', async () => {
+  it('writes into Downloads, no picker, during a call', async () => {
     android = true;
     pretendTauri(new Uint8Array([1]));
-    save.mockRejectedValue(new Error('no activity'));
+    saveStagedDownload.mockResolvedValue({ status: 'saved', name: 'a.jpg' });
+    reportCallSoundPhase('svc', 'incall');
+
+    await expect(saveObjectUrlAs('blob:x', 'a.jpg')).resolves.toBe(true);
+
+    expect(save).not.toHaveBeenCalled();
+    expect(saveStagedDownload).toHaveBeenCalledOnce();
+  });
+
+  it('is back to the picker once the recording is released', async () => {
+    android = true;
+    pretendTauri(new Uint8Array([1]));
+    save.mockResolvedValue('/x/a.jpg');
+    holdMicrophone('voice-note')('stopped');
+
+    await saveObjectUrlAs('blob:x', 'a.jpg');
+
+    expect(save).toHaveBeenCalledOnce();
+    expect(saveStagedDownload).not.toHaveBeenCalled();
+  });
+
+  it('uses the picker while capturing where Downloads does not exist (Android 9)', async () => {
+    android = true;
+    pretendTauri(new Uint8Array([1]));
     saveStagedDownload.mockResolvedValue({ status: 'unsupported' });
+    save.mockResolvedValue('/x/a.jpg');
+    reportCallSoundPhase('svc', 'calling');
 
-    await expect(saveObjectUrlAs('blob:x', 'a.jpg')).rejects.toThrow('no activity');
+    await expect(saveObjectUrlAs('blob:x', 'a.jpg')).resolves.toBe(true);
+
+    expect(save).toHaveBeenCalledOnce();
   });
 
-  it('is a failure, with the staged copy discarded, when the picker is down and Downloads refuses', async () => {
+  it('is a failure, with the staged copy discarded, when Downloads refuses during a call', async () => {
     android = true;
     pretendTauri(new Uint8Array([1]));
-    save.mockRejectedValue(new Error('no activity'));
     saveStagedDownload.mockRejectedValue(new Error('refused'));
     invoke.mockResolvedValue(undefined);
+    reportCallSoundPhase('svc', 'incall');
 
     await expect(saveObjectUrlAs('blob:x', 'a.jpg')).rejects.toThrow('refused');
 
+    expect(save).not.toHaveBeenCalled();
     expect(invoke).toHaveBeenCalledWith('plugin:gallery|discard_video', {
       session: expect.any(String),
     });
   });
 
-  it('never touches Downloads off Android (iOS, desktop keep their dialog)', async () => {
+  it('never touches Downloads off Android, even during a call (iOS, desktop keep their dialog)', async () => {
     android = false;
     pretendTauri(new Uint8Array([1]));
     save.mockResolvedValue('/x/a.jpg');
+    reportCallSoundPhase('svc', 'incall');
 
     await saveObjectUrlAs('blob:x', 'a.jpg');
 
     expect(saveStagedDownload).not.toHaveBeenCalled();
     expect(save).toHaveBeenCalledOnce();
+  });
+});
+
+describe('downloadDecryptedFile: the Downloads notice carries an Open action', () => {
+  beforeEach(() => {
+    save.mockReset();
+    invoke.mockReset();
+    stageBlob.mockReset();
+    saveStagedDownload.mockReset();
+    openDownload.mockReset();
+    showToast.mockReset();
+    resetAudioSessionForTest();
+    resetCallSoundGateForTest();
+    delete (window as TauriWindow).__TAURI_INTERNALS__;
+  });
+  afterEach(() => {
+    android = false;
+    resetCallSoundGateForTest();
+  });
+
+  it('offers Open on the row Downloads published, and runs it on a tap', async () => {
+    android = true;
+    pretendTauri(new Uint8Array([1]));
+    saveStagedDownload.mockResolvedValue({
+      status: 'saved',
+      name: 'rapport.pdf',
+      uri: 'content://downloads/7',
+    });
+    reportCallSoundPhase('svc', 'incall');
+
+    await downloadDecryptedFile('blob:x', 'rapport.pdf');
+
+    const options = showToast.mock.calls[0][2] as { action: { run: () => void } };
+    options.action.run();
+    await vi.waitFor(() => expect(openDownload).toHaveBeenCalledWith('content://downloads/7'));
+  });
+
+  it('says so when no app can open the file', async () => {
+    android = true;
+    pretendTauri(new Uint8Array([1]));
+    saveStagedDownload.mockResolvedValue({ status: 'saved', name: 'a.bin', uri: 'content://d/1' });
+    openDownload.mockRejectedValue(new Error('no handler'));
+    reportCallSoundPhase('svc', 'incall');
+
+    await downloadDecryptedFile('blob:x', 'a.bin');
+    (showToast.mock.calls[0][2] as { action: { run: () => void } }).action.run();
+
+    await vi.waitFor(() => expect(showToast).toHaveBeenCalledTimes(2));
+    expect(showToast.mock.calls[1][1]).toBe('error');
+  });
+
+  it('offers no Open after a picked save (no row to open)', async () => {
+    android = true;
+    pretendTauri(new Uint8Array([1]));
+    save.mockResolvedValue('/x/a.jpg');
+
+    await downloadDecryptedFile('blob:x', 'a.jpg');
+
+    expect(showToast.mock.calls[0][2]).toEqual({});
   });
 });

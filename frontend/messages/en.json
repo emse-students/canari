@@ -735,6 +735,8 @@
   "common_download_saved": "File saved.",
   "common_download_saved_to_downloads": "Saved to Downloads as {name}.",
   "common_download_failed": "The download failed.",
+  "common_download_open": "Open",
+  "common_download_open_failed": "No app can open this file.",
   "qr_button": "QR code",
   "qr_modal_title": "Share by QR code",
   "qr_download_button": "Download the QR code",
