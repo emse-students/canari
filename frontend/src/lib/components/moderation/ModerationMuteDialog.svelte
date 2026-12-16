@@ -1,4 +1,5 @@
 <script lang="ts">
+  import Button from '$lib/components/ui/Button.svelte';
   import Modal from '$lib/components/shared/Modal.svelte';
   import { m } from '$lib/paraglide/messages';
 
@@ -67,15 +68,15 @@
 
     <div class="flex flex-wrap gap-2">
       {#each presets as preset (preset.label)}
-        <button
-          type="button"
+        <Button
+          variant="bare"
           class="border-cn-border text-text-muted hover:text-text-main text-2xs hover:border-accent-icon rounded-lg border px-2.5 py-1.5 transition-colors"
           onclick={() => applyPreset(preset.text)}
           disabled={loading}
           title={preset.text}
         >
           {preset.label}
-        </button>
+        </Button>
       {/each}
     </div>
 
@@ -93,22 +94,12 @@
     </label>
 
     <div class="flex justify-end gap-2 pt-1">
-      <button
-        type="button"
-        class="text-text-muted rounded-xl px-4 py-2 text-sm font-semibold transition-colors hover:bg-black/5"
-        onclick={onClose}
-        disabled={loading}
-      >
+      <Button variant="ghost" onclick={onClose} disabled={loading}>
         {m.common_cancel_button()}
-      </button>
-      <button
-        type="button"
-        class="rounded-xl bg-red-600 px-4 py-2 text-sm font-semibold text-white transition-colors hover:bg-red-700 disabled:opacity-40"
-        onclick={submit}
-        disabled={loading || !reason.trim()}
-      >
+      </Button>
+      <Button variant="danger" onclick={submit} disabled={loading || !reason.trim()}>
         {loading ? m.moderation_mute_in_progress() : m.moderation_mute_confirm_button()}
-      </button>
+      </Button>
     </div>
   </div>
 </Modal>

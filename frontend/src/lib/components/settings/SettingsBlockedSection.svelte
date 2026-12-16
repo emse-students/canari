@@ -1,4 +1,5 @@
 <script lang="ts">
+  import Button from '$lib/components/ui/Button.svelte';
   import { onMount } from 'svelte';
   import { LoaderCircle } from '@lucide/svelte';
   import Avatar from '$lib/components/shared/Avatar.svelte';
@@ -91,14 +92,14 @@
           <span class="text-text-main min-w-0 flex-1 truncate text-sm font-semibold">
             {person.displayName ?? person.userId}
           </span>
-          <button
-            type="button"
+          <Button
+            variant="bare"
             onclick={() => handleUnblock(person.userId)}
             disabled={pendingId === person.userId}
             class={PERSON_ROW_BUTTON}
           >
             {m.settings_blocked_unblock_button()}
-          </button>
+          </Button>
         </li>
       {/each}
     </ul>
