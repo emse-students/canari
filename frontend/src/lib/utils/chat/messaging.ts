@@ -1,3 +1,4 @@
+import { swallowed } from '$lib/utils/swallowed';
 import type { IMlsService } from '$lib/mlsService';
 import type { ChatMessage, Conversation } from '$lib/types';
 import type { OutboxEntry } from '$lib/db';
@@ -1427,7 +1428,7 @@ export async function addReaction(
       messageId,
       actorName: currentUserDisplayName ?? userId,
       at,
-    }).catch(() => {});
+    }).catch(swallowed('REACTION', 'notifying a reaction'));
   }
   return true;
 }

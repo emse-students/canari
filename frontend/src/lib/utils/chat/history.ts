@@ -1,3 +1,4 @@
+import { swallowed } from '$lib/utils/swallowed';
 import type { HistoryPage } from '$lib/mls-client/historyTypes';
 import { fromBase64 } from '$lib/utils/hex';
 import type { IStorage, StoredMessage } from '$lib/db';
@@ -1662,7 +1663,9 @@ export async function replayConversationHistory(params: {
      */
     pendingPrimedPage ??= await mlsService.fetchHistory(id, fetchCursor, undefined, undefined);
     walkHead = pendingPrimedPage.head;
-    await mlsService.waitForMessageQueueIdle('archive replay', null).catch(() => {});
+    await mlsService
+      .waitForMessageQueueIdle('archive replay', null)
+      .catch(swallowed('HISTORY', 'waiting for the delivery queue before the archive replay'));
 
     while (true) {
       let page: HistoryPage;

@@ -1,3 +1,4 @@
+import { swallowed } from '$lib/utils/swallowed';
 import type { SvelteMap } from 'svelte/reactivity';
 import { bumpOutboxQueueVersion } from './outboxActivity.svelte';
 import { DELIVERY, type FrameDelivery } from '$lib/mls-client/frameDelivery';
@@ -3307,7 +3308,9 @@ export function createOutbox(deps: OutboxDeps): OutboxController {
     // a stale entry cannot storm the delivery service.
     if (isChannelConversationId(entry.conversationId)) {
       log(`[OUTBOX] ${entry.id.slice(0, 8)}… channel entry - dropped (channels do not use MLS)`);
-      await storage?.deleteOutboxEntry(entry.id).catch(() => {});
+      await storage
+        ?.deleteOutboxEntry(entry.id)
+        .catch(swallowed('OUTBOX', 'deleting a leaked channel entry'));
       return 'error';
     }
 

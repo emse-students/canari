@@ -1,3 +1,4 @@
+import { swallowed } from '$lib/utils/swallowed';
 import type {
   ExternalJoinOutcome,
   GroupMeta,
@@ -1087,7 +1088,9 @@ export async function requestReAdd(
     const entry = findByGroupId(deps.conversations, groupId);
     if (entry && entry[1].lifecycle !== 'active') {
       deps.conversations.set(entry[0], { ...entry[1], lifecycle: 'active' });
-      await deps.saveConversation(entry[0]).catch(() => {});
+      await deps
+        .saveConversation(entry[0])
+        .catch(swallowed('RECOVERY', 'saving the reactivated row'));
       // The row is usable from here, exactly as the Welcome path's is: what waited on it - a lost
       // invitation of this member's (`owedInvitations.ts`), frames left behind - is woken by the one
       // event that announces it.

@@ -1,3 +1,4 @@
+import { swallowed } from '$lib/utils/swallowed';
 import { communityHasUnread } from '$lib/utils/unreadTotal';
 import { releaseAppLockHold } from '$lib/stores/callAnswerUnlock.svelte';
 import { SvelteMap, SvelteSet } from 'svelte/reactivity';
@@ -2403,7 +2404,9 @@ export function useChannelWorkspaces() {
       removeChannelFromWorkspaces(channelConversationId);
       ctx.invalidateChannelHistoryCache?.(channelConversationId);
       ctx.conversations.delete(channelConversationId);
-      await ctx.deleteConversation?.(channelConversationId).catch(() => {});
+      await ctx
+        .deleteConversation?.(channelConversationId)
+        .catch(swallowed('CHANNELS', 'deleting a left channel from the local store'));
       if (selectedChannelConversationId === channelConversationId) {
         selectedChannelConversationId = '';
       }
@@ -2438,7 +2441,11 @@ export function useChannelWorkspaces() {
       for (const ch of workspace.channels) {
         ctx.invalidateChannelHistoryCache?.(ch.id);
         ctx.conversations.delete(ch.id);
-        await ctx.deleteConversation?.(ch.id).catch(() => {});
+        await ctx
+          .deleteConversation?.(ch.id)
+          .catch(
+            swallowed('CHANNELS', 'deleting a channel of a left workspace from the local store')
+          );
       }
     }
     channelWorkspaces = channelWorkspaces.filter((ws) => ws.workspaceDbId !== workspaceDbId);
@@ -2775,7 +2782,7 @@ export function useChannelWorkspaces() {
       messageId,
       actorName: getName(userId),
       at,
-    }).catch(() => {});
+    }).catch(swallowed('CHANNELS', 'notifying a reaction'));
   }
 
   /** Applies a `channel.message.deleted` broadcast (the author or a moderator removed a message). */
@@ -2852,7 +2859,9 @@ export function useChannelWorkspaces() {
       removeChannelFromWorkspaces(channelConversationId);
       ctx.invalidateChannelHistoryCache?.(channelConversationId);
       ctx.conversations.delete(channelConversationId);
-      await ctx.deleteConversation?.(channelConversationId).catch(() => {});
+      await ctx
+        .deleteConversation?.(channelConversationId)
+        .catch(swallowed('CHANNELS', 'deleting a deleted channel from the local store'));
       if (selectedChannelConversationId === channelConversationId) {
         selectedChannelConversationId = '';
       }
