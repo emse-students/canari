@@ -32,10 +32,9 @@ for df in "$repo_root"/infrastructure/local/Dockerfile.*; do
   elif grep -qxF "$built" <<< "$list"; then ok "$built is built and scanned (its shipped stage upgrades packages)"
   else ko "$last, the runtime base of ${df##*/}, is not scanned, and neither is the image it builds"; fi
 done
-echo "the patched adminer is scanned as BUILT, never as the upstream base it upgrades:"
-adminer_base="$(awk 'toupper($1) == "FROM" { ref = $2 } END { print ref }' "$repo_root/infrastructure/local/Dockerfile.adminer")"
-if grep -qxF "dockerfile:infrastructure/local/Dockerfile.adminer" <<< "$list"; then ok "Dockerfile.adminer is a build target"; else ko "Dockerfile.adminer is not built for the scan"; fi
-if grep -qxF "$adminer_base" <<< "$list"; then ko "$adminer_base, the base the patch upgrades, is scanned instead of the image production runs"; else ok "the upstream adminer base is not a target"; fi
+echo "adminer is upstream's image again, scanned by its compose reference and never built here:"
+if grep -qxF "dockerfile:infrastructure/local/Dockerfile.adminer" <<< "$list"; then ko "adminer is a build target again"; else ok "adminer is not a build target"; fi
+if grep -qE '^adminer:[0-9][^ ]*@sha256:' <<< "$list"; then ok "the production compose's adminer pin is a target"; else ko "the production compose's adminer pin is not scanned"; fi
 echo "every image the scan BUILDS is built uncached by the release, so a cached upgrade layer cannot be older than what was scanned:"
 # The expression must be a plain OR of `matrix.name == '<name>'` terms: a name merely appearing in it
 # (`... && false`) proves nothing. And the matrix name is not assumed to be the Dockerfile suffix:
