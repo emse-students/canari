@@ -76,11 +76,11 @@
     MailFont,
     OutgoingMessage,
     UploadedAttachment,
+    AttachmentRef,
   } from '$lib/mail/mailTypes';
   import { formatFileSize } from '$lib/utils/fileSize';
   import { showToast } from '$lib/stores/toast.svelte';
   import { Log } from '$lib/utils/Log';
-  import { proveDraftParts, type CarriedPart } from '$lib/mail/mailDraftParts';
   import { onDestroy, onMount, tick } from 'svelte';
   import { SvelteMap, SvelteSet } from 'svelte/reactivity';
   import { DraftAutosave, type DraftAutosaveState } from '$lib/mail/mailDraftAutosave';
@@ -95,7 +95,7 @@
   } from '$lib/mail/mailLocalDraft';
 
   interface Props {
-    api: Pick<MailApi, 'saveDraft' | 'upload' | 'directory' | 'message'>;
+    api: Pick<MailApi, 'saveDraft' | 'upload' | 'directory' | 'message' | 'download'>;
     /**
      * Sends the message through the outbox (`MailOutbox.send`): `sent`, `queued` while owed, or
      * `uncertain` (held by the outbox, which shows it); a refusal throws and keeps the composer open.
@@ -120,6 +120,11 @@
      * records it, and a copy based on another date is older than the server's draft and is not restored.
      */
     basedDate?: number | null;
+    /**
+     * The files of the draft being reopened (`kind` `draft`): each is downloaded once when the composer
+     * opens and becomes a chip with its bytes, so every file can be removed and sent again.
+     */
+    keptFiles?: AttachmentRef[];
     /** The server holds the message now (sent, owed by the outbox, or saved as a draft). */
     onSettled?: () => void;
     /** The account's address, the From of what is sent. It is NOT shown while it is the only one. */
@@ -152,6 +157,7 @@
     kind = 'new',
     keep = false,
     basedDate = null,
+    keptFiles = [],
     from,
     senders = [],
     onFromChange,
@@ -167,7 +173,23 @@
   const initialSplit = splitQuote(initial);
   /** What the composer opened with, as the reader sees it: the quote is not in the field. */
   // svelte-ignore state_referenced_locally
-  const base: OutgoingMessage = { ...initial, text: initialSplit.body };
+  /**
+   * The files of a reopened draft, as chips from the very read that opened it: no download. Their bytes
+   * are fetched only when a rebuild needs them ({@link soundOutgoing}); until then the saved parts are kept.
+   */
+  // svelte-ignore state_referenced_locally
+  const keptChips: UploadedAttachment[] = keptFiles.map((ref) => ({
+    uploadId: `kept:${ref.part}`,
+    filename: ref.filename,
+    contentType: ref.contentType,
+    size: ref.size,
+  }));
+  // svelte-ignore state_referenced_locally
+  const base: OutgoingMessage = {
+    ...initial,
+    text: initialSplit.body,
+    attachments: [...initial.attachments, ...keptChips],
+  };
   /** The mailbox's account: where the typeface choice is kept (none while no client is open). */
   const accountId = currentMailClient()?.userId ?? null;
   let draft = $state<OutgoingMessage>({
@@ -448,223 +470,128 @@
     else forgetLocalCopy();
   });
 
-  // --- What the server draft already holds of the attachments ---
-  /** A part of the saved draft; `source` is the upload it is PROVEN to be (null: not one the reader can remove). */
-  type HeldPart = { part: string; filename: string; source: string | null };
+  // --- The attachments of the server draft: no part is ever tied to a chip ---
   /**
-   * The parts of the draft the server holds, once a save carried attachments: from then on the message
-   * names them by the stable {@link OWN_DRAFT} marker (a re-save keeps them, it never re-sends their
-   * uploads) and `savedUploads` marks the chips they stand for. `null` before any such save, and again
-   * whenever the mapping is not proven ({@link unverified}).
-   */
-  let held: HeldPart[] | null = null;
-  const savedUploads = new SvelteSet<string>();
-  /** Uploads whose part cannot be told from another of the same name: removing one is unprovable. */
-  const ambiguousUploads = new SvelteSet<string>();
-  /** What the last save was asked to hold, kept so the mapping can be proven again by a later read-back. */
-  let carried: CarriedPart[] = [];
-  /** The carried list of the save now in flight (taken when it starts, before anything can change). */
-  let carriedByTheSave: CarriedPart[] = [];
-  /**
-   * True while the parts of the server draft are NOT proven (read-back failed, a name did not match, a file
-   * of an ambiguous name was removed). Part ids are renumbered by every save and no id is ours per part, so
-   * nothing is guessed: no save, no close and no send until a read-back proves the mapping again.
-   */
-  let unverified = false;
-  /** Why the last {@link soundOutgoing} returned null, as the toast says it. */
-  let refusal = m.mail_attachments_unverified();
-  /** A rebuilt message was just built: the save that carries it is sound by construction. */
-  let rebuilt = false;
-  /** The save now in flight carries a rebuilt message (taken from {@link rebuilt} when it starts). */
-  let savingRebuilt = false;
-  /** The last landed save carried a rebuilt message: its parts are exactly the chips, whatever their names. */
-  let carriedConstructed = false;
-  /**
-   * The draft's parts are held as ONE unmapped set: every part the read-back lists is kept by `mp`, and
-   * `unmappedSaved` lists the chips they stand for. No part is tied to a chip, so a save that changes no
-   * chip keeps them all, and an added file is just a new upload id; removing a chip needs a rebuild
-   * ({@link forceRebuild}). An upload id is NEVER sent twice: the server consumes it.
-   */
-  let unmapped = false;
-  let unmappedSaved: string[] = [];
-  /** A chip was removed while {@link unmapped}: only a rebuild can say what the draft holds now. */
-  let forceRebuild = false;
-  /**
-   * The bytes of every file attached in THIS session, by upload id, released with the composer. They are the
-   * one source an unverified draft can be rebuilt from: part ids of the server draft are not stable, the
-   * files the reader chose are.
+   * The bytes of EVERY chip, by upload id, released with the composer: a file attached here, or a file of a
+   * reopened draft downloaded once when it opened. A save never needs to know which part of the server
+   * draft is which chip: it keeps ALL the parts, or it sends every chip again from these bytes.
    */
   const sources = new SvelteMap<string, FileToUpload>();
-  /** The id a chip was first uploaded under: stable across a re-upload, so a rebuild changes no fingerprint. */
-  const origins = new SvelteMap<string, string>();
+  /** Upload ids already named in a message: the server consumes one, so it is never named twice. */
+  const spent = new SvelteSet<string>();
+  /**
+   * What the server draft holds, written ONLY from a successful read-back of the save that carried exactly
+   * `chipIds`; anything else (a failed read-back, a save in flight, a failed save) sets it null, and the
+   * next save then sends every chip again.
+   */
+  // Opening the draft IS a trustworthy read of it: its parts and chips seed the record.
+  // svelte-ignore state_referenced_locally
+  let saved: { draftId: string; partIds: string[]; chipIds: string[] } | null =
+    initial.draftId && keptFiles.length
+      ? {
+          draftId: initial.draftId,
+          partIds: keptFiles.map((r) => r.part),
+          chipIds: keptChips.map((c) => c.uploadId),
+        }
+      : null;
+  /** The chips the message now being saved carries (what {@link saved} becomes if its read-back works). */
+  let carriedChips: string[] = [];
+  /** The reopened draft's files by chip id: their bytes are downloaded only when a rebuild needs them. */
+  const keptRefs = new SvelteMap<string, AttachmentRef>();
+  // svelte-ignore state_referenced_locally
+  keptFiles.forEach((ref, i) => {
+    keptRefs.set(keptChips[i].uploadId, ref);
+    // Spent from the start: a file of the server draft is only ever sent again from its bytes.
+    spent.add(keptChips[i].uploadId);
+  });
   onDestroy(() => {
     sources.clear();
-    origins.clear();
+    spent.clear();
   });
 
-  /** The attachments of the message as the server must receive them now (see {@link held}). */
-  function carriedByTheDraft(snapshot: Pick<OutgoingMessage, 'attachments'>) {
-    if (!held) return {};
-    return {
-      attachments: snapshot.attachments.filter((a) => !savedUploads.has(a.uploadId)),
-      forwardedParts: held.map((h) => ({ messageId: OWN_DRAFT, part: h.part })),
-    };
-  }
-
-  /** What a message about to be saved asks the server to hold, as the composer knows it. */
-  function carriedOf(message: OutgoingMessage): CarriedPart[] {
-    return [
-      ...message.attachments.map((a) => ({ name: a.filename, source: a.uploadId })),
-      ...message.forwardedParts.map((p) => {
-        const known = p.messageId === OWN_DRAFT ? held?.find((h) => h.part === p.part) : undefined;
-        return { name: known?.filename ?? null, source: known?.source ?? null };
-      }),
-    ];
-  }
-
-  /** Drops every belief about the server draft's parts; the next proof decides again. */
-  function markUnverified(reason: string) {
-    Log.w(
-      'MAIL-UI',
-      `the draft's attachments are unverified (${reason}) - nothing is saved or sent until read back`
-    );
-    unverified = true;
-    held = null;
-    savedUploads.clear();
-    ambiguousUploads.clear();
-  }
-
   /**
-   * Reads the saved draft back and proves which part is which chip (`proveDraftParts`: names and counts
-   * only, never a guess). A part whose upload the reader removed since is dropped. A read-back that fails,
-   * or does not prove, leaves the draft SAVED but its attachments {@link unverified}.
+   * The message to save or send now, or null when its files could not be sent. ONE rule, no mapping:
+   * - the chips are those the last read-back saw, and none was removed: every part of the saved draft is
+   *   kept by `mp` (the part ids of that read-back), and only the files added since travel as upload ids;
+   * - otherwise (a removal, no trustworthy read-back, the first save of a reopened draft) every chip is
+   *   sent again as an upload id, no `mp` part at all.
+   * An upload id is used once: a chip whose id was already named in a message is uploaded afresh from
+   * its bytes. Nothing is committed to the composer: a failed upload leaves everything as it was.
    */
-  async function proveSavedParts(): Promise<void> {
-    if (!carried.length) {
-      Log.d('MAIL-UI', 'the saved draft holds no attachment');
-      unverified = false;
-      if (held) held = [];
-      return;
-    }
-    Log.d('MAIL-UI', 'reading the saved draft back for its attachment parts');
-    let stored: Awaited<ReturnType<typeof api.message>>;
-    try {
-      stored = await api.message(draft.draftId!);
-    } catch (err) {
-      markUnverified(`read-back failed: ${classifyMailFailure(err).kind}`);
-      return;
-    }
-    const present = new Set(draft.attachments.map((a) => a.uploadId));
-    const proof = unmapped
-      ? null
-      : proveDraftParts(carried, stored.attachments, (id) => present.has(id));
-    if (proof === null || (!proof.ok && carriedConstructed)) {
-      // Either already unmapped, or a message built from upload ids only whose names Zimbra changed:
-      // every part of the read-back is the draft's, kept by `mp`; which chip is which is not claimed.
-      const known = proof === null ? unmappedSaved : [];
-      const sent = carried.filter((c) => c.source !== null).map((c) => c.source!);
-      unmappedSaved = [...new Set([...known, ...sent])].filter((id) => present.has(id));
-      unmapped = true;
-      unverified = false;
-      held = stored.attachments.map((p) => ({ part: p.part, filename: p.filename, source: null }));
-      savedUploads.clear();
-      ambiguousUploads.clear();
-      for (const id of unmappedSaved) {
-        savedUploads.add(id);
-        ambiguousUploads.add(id);
-      }
-      Log.i(
+  async function soundOutgoing(message: OutgoingMessage): Promise<OutgoingMessage | null> {
+    const chips = message.attachments;
+    const known = saved;
+    const reuse =
+      known !== null &&
+      known.draftId === draft.draftId &&
+      known.chipIds.every((id) => chips.some((c) => c.uploadId === id));
+    const toSend = reuse ? chips.filter((c) => !known.chipIds.includes(c.uploadId)) : chips;
+    if (reuse) {
+      Log.d(
         'MAIL-UI',
-        `holding the ${held.length} part(s) of the saved draft as an unmapped set (${unmappedSaved.length} file(s))`
+        `keeping the ${known.partIds.length} saved part(s), ${toSend.length} new file(s)`
       );
-      return;
+    } else {
+      const reason =
+        known === null ? 'no verified read-back of the last save' : 'a file was removed';
+      Log.i('MAIL-UI', `sending all ${chips.length} file(s) again (${reason})`);
     }
-    if (!proof.ok) {
-      markUnverified(proof.reason);
-      return;
-    }
-    unverified = false;
-    held = proof.proven.parts.filter((p) => p.source === null || present.has(p.source));
-    savedUploads.clear();
-    for (const c of carried)
-      if (c.source !== null && present.has(c.source)) savedUploads.add(c.source);
-    ambiguousUploads.clear();
-    for (const id of proof.proven.ambiguous) ambiguousUploads.add(id);
-  }
-
-  /** After a save: it now carries `carriedByTheSave`; proves the mapping of the draft it became. */
-  async function holdSavedParts(): Promise<void> {
-    carried = carriedByTheSave;
-    carriedConstructed = savingRebuilt;
-    savingRebuilt = false;
-    await proveSavedParts();
-  }
-
-  /**
-   * The message to save or send now, with attachments that are SOUND, or null when they cannot be made so.
-   * Unproven attachments are first read back again; if that does not prove them either, the draft's
-   * attachments are REBUILT from their sources: every file of this session is uploaded afresh and the
-   * message carries upload ids only, no part id, so nothing depends on how Zimbra numbered a part. Only a
-   * part kept from a draft opened earlier (`OWN_DRAFT`, no source here) cannot be rebuilt: that is the
-   * one case refused. A re-upload that fails throws, as any upload does.
-   */
-  async function soundOutgoing(): Promise<OutgoingMessage | null> {
-    refusal = m.mail_attachments_unverified();
-    rebuilt = false;
-    if (unverified && !forceRebuild) {
-      Log.d('MAIL-UI', 'the attachments are unverified: reading the draft back again');
-      await proveSavedParts();
-    }
-    if (!unverified) return outgoing();
-    if (draft.forwardedParts.some((p) => p.messageId === OWN_DRAFT)) {
-      Log.w('MAIL-UI', 'unverified attachments of an opened draft cannot be rebuilt: refused');
-      return null;
-    }
-    const chips = [...draft.attachments];
-    const missing = chips.filter((a) => !sources.has(a.uploadId));
-    if (missing.length) {
-      Log.w('MAIL-UI', `${missing.length} attachment(s) have no source of this session: refused`);
-      refusal = m.mail_attachments_unverified();
-      return null;
-    }
-    Log.i(
-      'MAIL-UI',
-      `rebuilding ${chips.length} attachment(s) from their sources (the saved draft's parts are unproven)`
-    );
-    // Every fresh copy first, then ONE synchronous commit: a failure on the second file leaves the first
-    // one's source and chip exactly as they were.
-    const fresh = new SvelteMap<string, UploadedAttachment>();
+    const ready: UploadedAttachment[] = [];
     try {
-      for (const chip of chips)
-        fresh.set(chip.uploadId, await api.upload(sources.get(chip.uploadId)!));
+      for (const chip of toSend) {
+        if (!spent.has(chip.uploadId)) {
+          ready.push(chip);
+          continue;
+        }
+        const source = sources.get(chip.uploadId) ?? (await fetchKept(chip.uploadId));
+        if (!source) throw new Error('no bytes kept for a file already sent');
+        ready.push(await api.upload(source));
+      }
     } catch (err) {
       Log.w(
         'MAIL-UI',
-        `the rebuild failed after ${fresh.size} of ${chips.length} upload(s), nothing committed (${classifyMailFailure(err).kind})`
+        `the files could not be sent again, nothing committed (${classifyMailFailure(err).kind})`
       );
-      refusal = m.mail_attachments_rebuild_failed();
       return null;
     }
-    // A per-id swap over the CURRENT list: a chip removed meanwhile stays removed, one added meanwhile stays.
-    draft.attachments = draft.attachments.flatMap((chip) => {
-      const swapped = fresh.get(chip.uploadId);
-      if (!swapped) return [chip];
-      const source = sources.get(chip.uploadId);
-      const origin = origins.get(chip.uploadId) ?? chip.uploadId;
-      sources.delete(chip.uploadId);
-      origins.delete(chip.uploadId);
-      if (source) sources.set(swapped.uploadId, source);
-      origins.set(swapped.uploadId, origin);
-      return [swapped];
-    });
-    held = null;
-    unmapped = false;
-    unmappedSaved = [];
-    forceRebuild = false;
-    rebuilt = true;
-    savedUploads.clear();
-    ambiguousUploads.clear();
-    return outgoing();
+    for (const chip of toSend) spent.add(chip.uploadId);
+    carriedChips = chips.map((c) => c.uploadId);
+    return {
+      ...message,
+      attachments: ready,
+      forwardedParts: reuse
+        ? known.partIds.map((part) => ({ messageId: OWN_DRAFT, part }))
+        : message.forwardedParts,
+    };
+  }
+
+  /** The bytes of a file of the reopened draft, downloaded now because a rebuild needs them (kept after). */
+  async function fetchKept(uploadId: string): Promise<FileToUpload | null> {
+    const ref = keptRefs.get(uploadId);
+    if (!ref) return null;
+    Log.d('MAIL-UI', 'downloading a file of the reopened draft: a rebuild needs it');
+    const bytes = await api.download({ messageId: ref.messageId, part: ref.part });
+    const source = { filename: ref.filename, contentType: ref.contentType, bytes };
+    sources.set(uploadId, source);
+    return source;
+  }
+
+  /** After a save: reads the draft back and records its parts, or records that it could not (a rebuild). */
+  async function readBackSaved(): Promise<void> {
+    saved = null;
+    const draftId = draft.draftId;
+    if (!draftId) return;
+    try {
+      const stored = await api.message(draftId);
+      saved = { draftId, partIds: stored.attachments.map((a) => a.part), chipIds: carriedChips };
+      // The saved draft's parts now cover any part named by the marker.
+      draft.forwardedParts = draft.forwardedParts.filter((p) => p.messageId !== OWN_DRAFT);
+    } catch (err) {
+      Log.w(
+        'MAIL-UI',
+        `the saved draft could not be read back (${classifyMailFailure(err).kind}): the next save sends every file again`
+      );
+    }
   }
 
   // --- The server copy, saved after a pause in typing (`mailDraftAutosave.ts`, owner 2026-12-16) ---
@@ -673,17 +600,16 @@
   const autosave = new DraftAutosave({
     snapshot: () => (dirty && !sending && !closing ? outgoing() : null),
     save: (message) => {
-      carriedByTheSave = carriedOf(message);
-      savingRebuilt = rebuilt;
-      rebuilt = false;
+      // Until its read-back lands, the server draft is not known: a failed save leaves it unknown too.
+      saved = null;
       return api.saveDraft(message);
     },
-    prepare: (message) => (unverified ? soundOutgoing() : Promise.resolve(message)),
+    prepare: (message) => soundOutgoing(message),
     attachedKey: () =>
-      `${draft.attachments.map((a) => origins.get(a.uploadId) ?? a.uploadId).join()}|${draft.forwardedParts.map((p) => p.messageId).join()}`,
+      `${draft.attachments.map((a) => a.uploadId).join()}|${draft.forwardedParts.map((p) => p.messageId).join()}`,
     onSaved: async (id) => {
       await adoptSavedId(id);
-      await holdSavedParts();
+      await readBackSaved();
     },
     onState: (state) => (autosaveState = state),
     reachable: () => !unreachable && navigator.onLine !== false,
@@ -727,7 +653,6 @@
         };
         const uploaded: UploadedAttachment = await api.upload(source);
         sources.set(uploaded.uploadId, source);
-        origins.set(uploaded.uploadId, uploaded.uploadId);
         draft.attachments = [...draft.attachments, uploaded];
       } catch (err) {
         const kind = classifyMailFailure(err).kind;
@@ -745,27 +670,7 @@
       return;
     }
     sources.delete(uploadId);
-    origins.delete(uploadId);
-    if (unmapped && unmappedSaved.includes(uploadId)) {
-      forceRebuild = true;
-      markUnverified('a removed file is in a draft whose parts are not mapped to files');
-    } else if (ambiguousUploads.has(uploadId)) {
-      markUnverified('a removed file shares its name with another');
-    } else if (savedUploads.delete(uploadId) && held) {
-      const at = held.findIndex((h) => h.source === uploadId);
-      if (at >= 0) held.splice(at, 1);
-    }
     draft.attachments = draft.attachments.filter((a) => a.uploadId !== uploadId);
-  }
-
-  /** Drops a part kept from the draft that was opened: the way out of an unverified one. */
-  function removeKeptPart(part: string) {
-    if (sending || closing) return;
-    Log.i('MAIL-UI', `the reader removed the kept part ${part} of the opened draft`);
-    draft.forwardedParts = draft.forwardedParts.filter(
-      (p) => !(p.messageId === OWN_DRAFT && p.part === part)
-    );
-    if (held) held = held.filter((h) => !(h.source === null && h.part === part));
   }
 
   /**
@@ -777,7 +682,6 @@
     const kindOfQuote = initial.origin?.kind === 'forward' ? 'forward' : 'reply';
     return {
       ...snapshot,
-      ...carriedByTheDraft(snapshot),
       ...composeSent(snapshot.text, quote, kindOfQuote, font),
     };
   }
@@ -800,10 +704,10 @@
     autosave.cancel();
     await autosave.whenIdle();
     try {
-      const message = unverified ? await soundOutgoing() : outgoing();
+      const message = await soundOutgoing(outgoing());
       if (!message) {
-        Log.w('MAIL-UI', 'send refused: the attachments of the opened draft are not verified');
-        showToast(refusal);
+        Log.w('MAIL-UI', 'send refused: the files could not be sent again');
+        showToast(m.mail_attachments_rebuild_failed());
         return;
       }
       const outcome = await sendMessage(message);
@@ -847,10 +751,10 @@
       if (autosave.isSaved(built)) {
         Log.d('MAIL-UI', 'the autosave already holds this content');
       } else {
-        const message = unverified ? await soundOutgoing() : built;
+        const message = await soundOutgoing(built);
         if (!message) {
-          Log.w('MAIL-UI', 'close refused: the attachments of the opened draft are not verified');
-          showToast(refusal);
+          Log.w('MAIL-UI', 'close refused: the files could not be sent again');
+          showToast(m.mail_attachments_rebuild_failed());
           closing = false;
           return;
         }
@@ -1141,30 +1045,9 @@
               <span class="text-xs">{m.mail_compose_uploading()}</span>
             </li>
           {/each}
-          {#each draft.forwardedParts.filter((p) => p.messageId === OWN_DRAFT) as kept (kept.part)}
-            <li
-              class="border-cn-border flex items-center gap-2 rounded-lg border py-1.5 pr-1 pl-3 text-sm"
-              data-mail-kept-part
-            >
-              <span class="text-text-main text-fade max-w-48 font-bold"
-                >{m.mail_compose_kept_part({ part: kept.part })}</span
-              >
-              <Button
-                variant="ghost"
-                size="compact"
-                icon
-                aria-label={m.mail_compose_remove_kept_part({ part: kept.part })}
-                onclick={() => removeKeptPart(kept.part)}
-              >
-                <X size={16} />
-              </Button>
-            </li>
-          {/each}
-          {#if draft.forwardedParts.some((p) => p.messageId !== OWN_DRAFT)}
+          {#if draft.forwardedParts.length}
             <li class="text-text-muted px-1 py-1.5 text-sm">
-              {m.mail_compose_forwarded_parts({
-                count: draft.forwardedParts.filter((p) => p.messageId !== OWN_DRAFT).length,
-              })}
+              {m.mail_compose_forwarded_parts({ count: draft.forwardedParts.length })}
             </li>
           {/if}
         </ul>

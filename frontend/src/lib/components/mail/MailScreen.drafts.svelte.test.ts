@@ -34,6 +34,13 @@ const USER = 'user-drafts';
 
 async function setup(folder: '2' | '6', olderDraft = false) {
   const zimbra = new FakeZimbra((r) => {
+    // The reopened draft's file is downloaded once, and a save sends it again as a fresh upload.
+    if (r.path.startsWith('/service/home/')) return { body: 'PDF' };
+    if (r.path.startsWith('/service/upload')) {
+      return {
+        body: `200,'null',[{"aid":"up-1","ct":"application/pdf","filename":"a.pdf","s":3}]`,
+      };
+    }
     const name = r.soap!.name;
     if (name === 'AuthRequest')
       return zimbraBody({ AuthResponse: { authToken: [{ _content: 't' }] } });
@@ -205,7 +212,7 @@ describe('the Drafts folder', () => {
     expect(navigated).not.toHaveBeenCalled();
   });
 
-  it('closing it after an edit REPLACES the draft: the save carries the draft id and its parts', async () => {
+  it('closing it after an edit REPLACES the draft: the save carries the draft id and keeps its parts, with no download', async () => {
     const { client, zimbra } = await setup('6');
     draw(client, () => {});
     await press('-9');
@@ -217,9 +224,12 @@ describe('the Drafts folder', () => {
     (document.querySelector('div[data-mail-compose] header button') as HTMLElement).click();
     await vi.waitFor(() => expect(zimbra.soapNames).toContain('SaveDraftRequest'));
     const save = zimbra.requests.find((r) => r.soap?.name === 'SaveDraftRequest')!.soap!
-      .element as { m: { id: string; attach: { mp: { mid: string; part: string }[] } } };
+      .element as {
+      m: { id: string; attach: { aid?: string; mp?: { mid: string; part: string }[] } };
+    };
     expect(save.m.id).toBe('77');
     expect(save.m.attach.mp).toEqual([{ mid: '77', part: '2' }]);
+    expect(zimbra.requests.some((r) => r.path.startsWith('/service/home/'))).toBe(false);
   });
 
   it('an untouched draft closes without saving a second one', async () => {
