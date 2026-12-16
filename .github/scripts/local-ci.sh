@@ -256,14 +256,19 @@ WASM_KEY_FILE="$WASM_DIR/.canari-source-key"
 # content change anywhere under them moves it - their Cargo.lock files are inside), the toolchain
 # pin, the toolchain and wasm-pack versions actually installed, the build recipe itself (the text
 # of check_mls_wasm_build in checks.sh, so a changed flag changes the key), and the platform.
+# THE ONE LIST of what the WASM build reads from this repository: the key hashes each entry's
+# committed tree and the dirty check looks at the same entries, so they cannot drift. `.cargo/config.toml`
+# is deliberately NOT here: it holds network settings only and no rustflags (the flags are in the
+# recipe, hashed below), so it cannot change the output.
+WASM_PATHS=(frontend/mls-wasm frontend/mls-core frontend/mail-tls rust-toolchain.toml)
+
 wasm_inputs() {
-  local recipe
+  local recipe path
   recipe="$(sed -n '/^check_mls_wasm_build() {/,/^}/p' .github/scripts/checks.sh | git hash-object --stdin)"
+  for path in "${WASM_PATHS[@]}"; do
+    printf '%s\n' "$path=$(git rev-parse "HEAD:$path")"
+  done
   printf '%s\n' \
-    "mls-wasm=$(git rev-parse HEAD:frontend/mls-wasm)" \
-    "mls-core=$(git rev-parse HEAD:frontend/mls-core)" \
-    "mail-tls=$(git rev-parse HEAD:frontend/mail-tls)" \
-    "rust-toolchain=$(git rev-parse HEAD:rust-toolchain.toml)" \
     "rustc=$(rustc --version 2>/dev/null || echo none)" \
     "wasm-pack=$(wasm-pack --version 2>/dev/null || echo none)" \
     "wasm-bindgen=$(wasm_tool_version wasm-bindgen)" \
@@ -291,7 +296,7 @@ wasm_tool_version() { # <tool>
 
 # True when a crate the WASM build reads (or the toolchain pin) differs from what the key hashes.
 wasm_inputs_dirty() {
-  [ -n "$(git status --porcelain -- frontend/mls-wasm frontend/mls-core frontend/mail-tls rust-toolchain.toml 2>/dev/null)" ]
+  [ -n "$(git status --porcelain -- "${WASM_PATHS[@]}" 2>/dev/null)" ]
 }
 
 # The key, or a refusal: a failing lookup inside `mapfile` would be swallowed and leave `name=`.
@@ -500,7 +505,7 @@ stamp_covers() { # <commit>
 # so it is checked as it is, against its own base. main itself takes changes through a pull request
 # only (ruleset 22152902), so a push to it is refused here, by name, before minutes of checks.
 mode_push() {
-  local head lref lsha rref rsha commit pushing=0 passthrough=0 ref_base="" push_branch=""
+  local head lref lsha rref rsha commit pushing=0 passthrough=0 ref_base="" push_branches=()
   if [ "${LOCAL_CI_DRY_RUN:-}" = "1" ]; then
     refuse "LOCAL_CI_DRY_RUN=1 is the commit tier's switch; a push it let through would send commits nothing checked. Unset it and push again (the self-test reads the plan with local-ci.sh push-plan)."
   fi
@@ -514,7 +519,7 @@ mode_push() {
         refuse "this push goes to main ($rref). main takes changes through a pull request only: push a branch and open one (gh pr create)."
         ;;
       refs/heads/release/* | refs/tags/*) passthrough=1 ;;
-      refs/heads/*) push_branch="${rref#refs/heads/}" ;;
+      refs/heads/*) push_branches+=("${rref#refs/heads/}") ;;
       *) passthrough=1 ;;
     esac
     # A tag names a tag object; what the checks can vouch for is the commit under it.
@@ -548,8 +553,21 @@ mode_push() {
   if [ "${LOCAL_CI_FULL:-}" = "1" ]; then
     PUSH_WEIGHT=full
   else
-    pr_now="$(pr_state "$push_branch")"
-    PUSH_WEIGHT="$(weight_for_state "$pr_now")"
+    # EVERY pushed branch is asked about and the strongest wins: one ready or unknown pull request
+    # in `git push origin a b` or `--all` makes the whole push full, whatever the order.
+    local b st
+    pr_now=""
+    PUSH_WEIGHT=light
+    for b in "${push_branches[@]}"; do
+      st="$(pr_state "$b")"
+      if [ "$(weight_for_state "$st")" = full ]; then
+        PUSH_WEIGHT=full
+        pr_now="$st"
+        break
+      fi
+      pr_now="$st"
+    done
+    [ -n "$pr_now" ] || pr_now="$(pr_state "")"
     pr_now="pull request: $pr_now"
   fi
   say "[push] weight: $PUSH_WEIGHT ($pr_now; LOCAL_CI_FULL=1 forces full)"

@@ -604,6 +604,14 @@ out=$(cd "$p" && printf 'refs/heads/rrefflow %s refs/heads/other %s\n' "$rsha_he
   no_override env DOCS_PRIVATE_DENYLIST_FILE=none bash .github/scripts/local-ci.sh push origin 2>&1) || true
 check "and a push to another name, with no pull request, stays light" "other was not light: $out" \
   has "[push] weight: light (pull request: none" "$out"
+for order in "other feature/x" "feature/x other"; do
+  lines=""
+  for br in $order; do lines+="refs/heads/rrefflow $rsha_head refs/heads/$br $ZERO"$'\n'; done
+  out=$(cd "$p" && printf '%s' "$lines" |
+    no_override env DOCS_PRIVATE_DENYLIST_FILE=none bash .github/scripts/local-ci.sh push origin 2>&1) || true
+  check "a multi-ref push ($order) is full when any branch is ready" "the last ref decided ($order): $out" \
+    has "[push] weight: full (pull request: ready" "$out"
+done
 git -C "$p" switch -q main
 check "a detached HEAD (no branch name) is unknown, so full" "detached HEAD was not unknown" \
   test "$(cd "$p" && no_override bash .github/scripts/local-ci.sh pr-state HEAD)" = unknown
