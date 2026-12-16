@@ -5,6 +5,7 @@
   import { resolve } from '$app/paths';
   import Button from '$lib/components/ui/Button.svelte';
   import ProjectorScreen from '$lib/components/canaquiz/game/ProjectorScreen.svelte';
+  import HostRoster from '$lib/components/canaquiz/game/HostRoster.svelte';
   import { GameSession } from '$lib/canaquiz/gameSession.svelte';
   import {
     endGame,
@@ -82,6 +83,13 @@
     return command(() => removePlayer(gameId, playerId), m.canaquiz_game_kick_failed());
   }
 
+  /** Mid-game removal (the lobby taps the avatar instead): a confirm first, the server refuses only a finished game. */
+  async function kickAsked(playerId: string, name: string): Promise<void> {
+    Log.d('CANAQUIZ', 'host confirms a mid-game removal');
+    if (!(await showConfirm(m.canaquiz_game_kick_confirm({ name }), { danger: true }))) return;
+    await kick(playerId);
+  }
+
   function hideName(playerId: string, hidden: boolean): Promise<void> {
     return command(() => setNameHidden(gameId, playerId, hidden), m.canaquiz_game_hide_failed());
   }
@@ -126,6 +134,9 @@
         onHideText={hideText}
       />
     </div>
+    {#if game.status !== 'lobby' && game.status !== 'finished'}
+      <HostRoster players={game.lobbyPlayers ?? []} disabled={busy} onRemove={kickAsked} />
+    {/if}
     <div class="bar">
       {#if failure}<span role="alert">{failure}</span>{/if}
       {#if game.status === 'lobby'}

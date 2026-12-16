@@ -24,6 +24,8 @@ export const CANAQUIZ_DEFAULT_PSEUDONYM = 'Player';
 export const CANAQUIZ_MAX_TYPED_INPUT_LENGTH = 100;
 /** How many players the screen's ranking shows. */
 export const CANAQUIZ_TOP_SIZE = 5;
+/** How many places the podium has (the finished screen); `topOf` may shorten it, never lengthen it. */
+export const CANAQUIZ_PODIUM_SIZE = 3;
 /** A game nobody touched for this long is closed so its join code is free again. */
 export const CANAQUIZ_STALE_GAME_MS = 12 * 60 * 60 * 1000;
 

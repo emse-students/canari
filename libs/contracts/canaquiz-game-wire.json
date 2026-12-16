@@ -106,6 +106,12 @@
       "pseudonyms": false,
       "joinsClosed": false
     },
+    "lobbyPlayers": [
+      {
+        "playerId": "22222222-2222-4222-8222-222222222222",
+        "name": "Alice"
+      }
+    ],
     "characters": {},
     "me": null
   },
@@ -199,9 +205,10 @@
         "leadOver": {
           "playerId": "33333333-3333-4333-8333-333333333333",
           "name": "Bob",
-          "points": 900
+          "points": 650
         },
-        "of": 2
+        "of": 2,
+        "onPodium": true
       }
     },
     "playerCount": null,
@@ -251,6 +258,12 @@
       "pseudonyms": false,
       "joinsClosed": false
     },
+    "lobbyPlayers": [
+      {
+        "playerId": "22222222-2222-4222-8222-222222222222",
+        "name": "Alice"
+      }
+    ],
     "characters": {},
     "me": null
   },

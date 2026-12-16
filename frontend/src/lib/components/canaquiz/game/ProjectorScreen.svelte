@@ -336,7 +336,11 @@
           <b>{rev ? 0 : seconds}</b>
         </div>
         <div class="pq">{question?.prompt ?? ''}</div>
-        <div class="cnt"><b>{answered}</b>{m.canaquiz_game_answers_count()}</div>
+        <div class="cnt">
+          <b>{answered}</b>{answered > 1
+            ? m.canaquiz_game_answers_count()
+            : m.canaquiz_game_answers_count_one()}
+        </div>
       </div>
       {#if question?.kind === 'typed_answer'}
         {#if rev}

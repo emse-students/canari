@@ -342,6 +342,7 @@ import {
   markAddLock,
 } from '$lib/mls-client/addLockMarkers';
 import { ACCOUNT_KEY } from '$lib/utils/accountLocalKeys';
+import { publishGatewayOpen } from '$lib/mls-client/gatewayLink';
 
 /** How a catch-up that holds the MLS mutex names itself to the scheduler - see `catchUpMutexHolder`. */
 const CATCH_UP_MUTEX_HOLDER = 'catch-up of';
@@ -3189,6 +3190,7 @@ export abstract class BaseMlsService implements IMlsService {
   protected noteSocketOpened(): void {
     this.mailboxEmptiedByAPull = false;
     this.linkGeneration += 1;
+    publishGatewayOpen();
   }
 
   /**
