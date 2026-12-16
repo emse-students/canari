@@ -38,4 +38,26 @@ else
 fi
 # Nothing was moved in the dry mode.
 if ls "$dir"/*.disabled >/dev/null 2>&1; then echo "  FAIL  the dry mode moved a file"; fail=1; else echo "  ok    the dry mode moves nothing"; fi
+
+# A SELF-HOSTED RUNNER (RUNNER_ENVIRONMENT=self-hosted) is not an Ubuntu image: apt sources are left
+# alone, present packages are accepted, a missing one that sudo cannot install FAILS BY NAME.
+bin="$dir/bin"; mkdir -p "$bin"
+cat > "$bin/dpkg" <<'FAKE'
+#!/bin/sh
+case "$2" in present-*) exit 0;; *) exit 1;; esac
+FAKE
+printf '#!/bin/sh\nexit 1\n' > "$bin/sudo"
+chmod +x "$bin/dpkg" "$bin/sudo"
+if PATH="$bin:$PATH" RUNNER_ENVIRONMENT=self-hosted APT_SOURCES_DIR="$dir" bash "$here/apt-install.sh" present-a present-b >/dev/null 2>&1; then
+  echo "  ok    self-hosted: packages already installed pass"
+else
+  echo "  FAIL  self-hosted: installed packages were refused"; fail=1
+fi
+out="$(PATH="$bin:$PATH" RUNNER_ENVIRONMENT=self-hosted APT_SOURCES_DIR="$dir" bash "$here/apt-install.sh" present-a absent-b 2>&1)" && rc=0 || rc=$?
+if [ "$rc" -ne 0 ] && grep -q 'absent-b' <<<"$out"; then
+  echo "  ok    self-hosted: a missing package that sudo cannot install fails and is named"
+else
+  echo "  FAIL  self-hosted: missing package was not refused by name (rc=$rc)"; fail=1
+fi
+if ls "$dir"/*.disabled >/dev/null 2>&1; then echo "  FAIL  self-hosted: a source was set aside"; fail=1; else echo "  ok    self-hosted: no apt source is touched"; fi
 exit $fail
