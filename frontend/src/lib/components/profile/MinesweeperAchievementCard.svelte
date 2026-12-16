@@ -53,7 +53,12 @@
                 class:text-white={chip.earned}
                 class:bg-cn-surface={!chip.earned}
                 class:text-text-muted={!chip.earned}
-                data-earned={chip.earned}>{chip.text}</span
+                data-earned={chip.earned}
+                >{chip.text}<span class="sr-only"
+                  >{chip.earned
+                    ? m.minesweeper_ach_chip_earned()
+                    : m.minesweeper_ach_chip_locked()}</span
+                ></span
               >
             {/each}
           </span>

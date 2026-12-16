@@ -31,6 +31,16 @@ describe('the achievement card', () => {
     expect(dateLine()?.textContent).toContain(m.minesweeper_ach_earned_on({ date: '' }).trim());
   });
 
+  it('says each tier chip state in words, not by colour alone', () => {
+    render({ card: publicCard('kachow', { tier: 2, earnedAt: '2026-12-15T10:00:00.000Z' }) });
+    const chips = [...document.querySelectorAll('[data-earned]')];
+    expect(chips.map((c) => c.querySelector('.sr-only')?.textContent)).toEqual([
+      m.minesweeper_ach_chip_earned(),
+      m.minesweeper_ach_chip_earned(),
+      m.minesweeper_ach_chip_locked(),
+    ]);
+  });
+
   it('says a locked one is not earned yet when tapped', () => {
     render({ card: publicCard('film') });
     expect(

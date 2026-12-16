@@ -47,7 +47,7 @@ describe('the profile achievement counter', () => {
       total: 36,
     });
     await render();
-    expect(link()?.textContent?.trim()).toBe(m.minesweeper_ach_count_badge({ count: '2' }));
+    expect(link()?.textContent?.trim()).toBe(m.minesweeper_ach_count_badge({ count: 2 }));
     expect(link()?.getAttribute('href')).toContain('/games/player/u1');
   });
 

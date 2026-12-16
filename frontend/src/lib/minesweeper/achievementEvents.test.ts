@@ -47,6 +47,6 @@ describe('the events the phone owes', () => {
   });
 
   it('owes a trapped game the trap and nothing else', () => {
-    expect(lossEvents({ trapped: true, reveals: 2, safeLeftBeforeDig: 1 })).toEqual(['cheat_trap']);
+    expect(lossEvents({ trapped: true, reveals: 2, safeLeftBeforeDig: 1 })).toEqual(['loss_note']);
   });
 });

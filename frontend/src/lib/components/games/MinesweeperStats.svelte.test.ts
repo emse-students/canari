@@ -16,6 +16,7 @@ vi.mock('$lib/minesweeper/api', () => ({
   formatDurationMs: (ms: number) => `${ms}ms`,
 }));
 
+import { setCurrentUserId } from '$lib/stores/userState.svelte';
 import MinesweeperStats from './MinesweeperStats.svelte';
 
 const STATS = {
@@ -121,6 +122,27 @@ describe('MinesweeperStats', () => {
     await settle();
     expect(document.querySelector('[data-testid="games-stats-achievements"]')).toBeNull();
     expect(document.querySelector('[data-testid="games-stats"]')).not.toBeNull();
+  });
+
+  it('names each strip badge, links the strip to the own profile, and draws no broken link without a user id', async () => {
+    api.achievements.mockResolvedValue({
+      earned: [{ id: 'first_step', tier: null, earnedAt: '2026-12-01T10:00:00Z', secret: false }],
+      total: 36,
+    });
+    setCurrentUserId('alice');
+    component = mount(MinesweeperStats, { target: document.body });
+    await settle();
+    const strip = document.querySelector('[data-testid="games-stats-achievements"]')!;
+    expect(strip.querySelector('a')?.getAttribute('href')).toContain('/games/player/alice');
+    expect(strip.querySelector('li[aria-label]')?.getAttribute('aria-label')).toBeTruthy();
+    unmount(component);
+    document.body.innerHTML = '';
+    setCurrentUserId(null);
+    component = mount(MinesweeperStats, { target: document.body });
+    await settle();
+    expect(
+      document.querySelector('[data-testid="games-stats-achievements"]')?.querySelector('a')
+    ).toBeNull();
   });
 
   it('shows dashes for a player with no win and says there is nothing yet', async () => {

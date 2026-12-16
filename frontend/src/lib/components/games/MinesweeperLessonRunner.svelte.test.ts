@@ -9,12 +9,15 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { flushSync, mount, tick, unmount } from 'svelte';
 import { LESSONS } from '$lib/minesweeper/tutorial/lessons';
 import { PATTERNS } from '$lib/minesweeper/tutorial/patterns';
-import { locateLesson } from '$lib/minesweeper/tutorial/path';
+import { ALL_LESSON_IDS, locateLesson } from '$lib/minesweeper/tutorial/path';
 import { TUTORIAL_PROGRESS_KEY, loadTutorialProgress } from '$lib/minesweeper/tutorial/progress';
 import { FLAG_PRIMARY_STORAGE_KEY } from '$lib/minesweeper/controls';
 import MinesweeperLessonRunner from './MinesweeperLessonRunner.svelte';
 import source from './MinesweeperLessonRunner.svelte?raw';
 import miniGridSource from './MinesweeperMiniGrid.svelte?raw';
+
+const declare = vi.hoisted(() => vi.fn());
+vi.mock('$lib/minesweeper/api', () => ({ declareMinesweeperAchievement: declare }));
 
 let app: ReturnType<typeof mount> | null = null;
 
@@ -27,6 +30,7 @@ function open(id: string) {
 }
 
 beforeEach(() => {
+  declare.mockReset().mockResolvedValue([]);
   localStorage.clear();
   // The gestures were chosen already: the first-time choice has its own test.
   localStorage.setItem(FLAG_PRIMARY_STORAGE_KEY, '0');
@@ -411,5 +415,40 @@ describe('the solved summary row at a large text size', () => {
     expect(row).toContain('min-w-40');
     expect(row).toContain('title={lesson.title()}');
     expect(row).toContain('ms-auto shrink-0');
+  });
+});
+
+describe('the training declaration', () => {
+  const solveFlagLesson = async () => {
+    const place = locateLesson(LESSONS.at(-1)!.id)!;
+    open(place.lesson.id);
+    const width = place.lesson.rows[0].length;
+    for (const [x, y] of place.lesson.goal.reveal) await press(cell(y * width + x));
+    for (const [x, y] of place.lesson.goal.flag) await flag(cell(y * width + x));
+  };
+  const allBut = (id: string) => ({
+    done: [...ALL_LESSON_IDS].filter((l) => l !== id),
+    lampUsed: false,
+  });
+
+  it('declares the training once, on the solve that completes it', async () => {
+    const last = LESSONS.at(-1)!.id;
+    localStorage.setItem(TUTORIAL_PROGRESS_KEY, JSON.stringify(allBut(last)));
+    await solveFlagLesson();
+    expect(declare.mock.calls).toEqual([['tutorial_done']]);
+  });
+
+  it('declares nothing when a lesson is replayed after the training was complete', async () => {
+    localStorage.setItem(
+      TUTORIAL_PROGRESS_KEY,
+      JSON.stringify({ done: [...ALL_LESSON_IDS], lampUsed: false })
+    );
+    await solveFlagLesson();
+    expect(declare).not.toHaveBeenCalled();
+  });
+
+  it('declares nothing while the training is incomplete', async () => {
+    await solveFlagLesson();
+    expect(declare).not.toHaveBeenCalled();
   });
 });

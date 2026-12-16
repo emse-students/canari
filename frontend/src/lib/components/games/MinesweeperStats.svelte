@@ -140,21 +140,30 @@
 
   {#if earnedCards !== null}
     <section class="mt-4" data-testid="games-stats-achievements">
-      <a
-        href={resolve('/games/player/[id]', { id: currentUserId() ?? '' })}
-        class="text-text-muted text-2xs mb-1.5 flex items-baseline justify-between font-bold"
-      >
+      {#snippet stripHead()}
         <span>{m.minesweeper_ach_strip_title()}</span>
         <span
           >{m.minesweeper_ach_strip_of({
-            earned: String(earnedCards.length),
+            earned: String(earnedCards?.length ?? 0),
             total: String(earnedTotal),
           })}</span
         >
-      </a>
+      {/snippet}
+      {#if currentUserId()}
+        <a
+          href={resolve('/games/player/[id]', { id: currentUserId() ?? '' })}
+          class="text-text-muted text-2xs mb-1.5 flex items-baseline justify-between font-bold"
+        >
+          {@render stripHead()}
+        </a>
+      {:else}
+        <p class="text-text-muted text-2xs mb-1.5 flex items-baseline justify-between font-bold">
+          {@render stripHead()}
+        </p>
+      {/if}
       <ul class="flex flex-wrap gap-2">
         {#each earnedCards as card (card.id)}
-          <li title={card.name}>
+          <li title={card.name} aria-label={card.name}>
             <MinesweeperAchievementBadge
               id={card.id}
               colour={card.colour}

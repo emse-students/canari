@@ -14,6 +14,7 @@ import {
   ValidateIf,
   ValidateNested,
 } from 'class-validator';
+import { ACCEPTED_WIN_MS } from '../minesweeper.achievements';
 
 /** The pointer that made a game's trusted presses (`playContext.ts` of the frontend). */
 export const POINTER_TYPES = ['mouse', 'touch', 'pen', 'mixed'] as const;
@@ -50,7 +51,7 @@ export class MinesweeperMoveDto {
    */
   @IsInt()
   @Min(0)
-  @Max(21_600_000)
+  @Max(ACCEPTED_WIN_MS)
   t!: number;
 }
 
@@ -81,7 +82,7 @@ export class SubmitMinesweeperDto {
   @Transform(({ value }) => Math.round(Number(value)))
   @IsInt()
   @Min(0)
-  @Max(21_600_000)
+  @Max(ACCEPTED_WIN_MS)
   claimedDurationMs!: number;
 
   /**

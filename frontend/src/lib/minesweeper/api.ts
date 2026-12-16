@@ -311,7 +311,7 @@ export type AchievementEvent =
   | 'cell_clicks_100'
   | 'mine_on_second_move'
   | 'one_safe_cell_loss'
-  | 'cheat_trap';
+  | 'loss_note';
 
 /**
  * Reports an `AchievementEvent` (with the ranked challenge it happened in, when it belongs to a game). BEST EFFORT:

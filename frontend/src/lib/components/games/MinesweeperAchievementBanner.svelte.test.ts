@@ -43,7 +43,10 @@ describe('the minesweeper achievement banner', () => {
   it('announces an earned secret one by its name, with no condition line', () => {
     render([{ id: 'hidden_one', tier: 0, label: 'Name from the server', art: '<svg></svg>' }]);
     expect(banner()?.textContent).toContain('Name from the server');
-    expect(banner()?.querySelectorAll('li span')).toHaveLength(0);
+    expect(banner()?.querySelectorAll('li span span')).toHaveLength(0);
+    expect(
+      banner()?.querySelector('[data-testid="minesweeper-achievement-badge"] svg')
+    ).not.toBeNull();
   });
 
   it('ignores an id this build does not know', () => {

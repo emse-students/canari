@@ -11,9 +11,11 @@ import {
   Query,
   UseGuards,
 } from '@nestjs/common';
+import { Throttle } from '@nestjs/throttler';
 import { CLIENT_VERSION_HEADER, clientVersionOf } from '../common/client-version';
 import { GlobalAdminGuard } from '../common/guards/global-admin.guard';
 import { NginxAuthGuard } from '../common/guards/nginx-auth.guard';
+import { UserResourceThrottlerGuard } from '../common/guards/user-resource-throttler.guard';
 import { BanMinesweeperUserDto } from './dto/ban-minesweeper-user.dto';
 import { DeclareAchievementDto } from './dto/declare-achievement.dto';
 import { StartMinesweeperDto } from './dto/start-minesweeper.dto';
@@ -23,6 +25,9 @@ import { DECLARE_EVENTS } from './minesweeper.achievements';
 import { describeUnlocked, localeOf } from './minesweeper.achievements.texts';
 import { MinesweeperService } from './minesweeper.service';
 import { RouteParams } from '../common/route-params';
+
+/** The events one player may declare a minute: a game sends a handful, a loop is refused. */
+const DECLARE_PER_MINUTE = 30;
 
 /** Ranked Minesweeper API - challenges, verified submits, leaderboard. */
 @RouteParams({ id: 'uuid', scoreId: 'uuid', userId: 'opaque' })
@@ -122,16 +127,24 @@ export class MinesweeperController {
   }
 
   /**
-   * The phone declares an achievement the server cannot see (only a won game reaches it): the id must be declarable
-   * and the ranked challenge, when one is needed, the caller's and started. Returns the keys newly earned.
+   * The phone declares an event the server cannot see (only a won game reaches it): the event must be declarable and
+   * the ranked challenge, when one is needed, the caller's and started. Returns what was newly earned, a secret one
+   * with its name and art in the caller's language, like a submit. Bounded per user: a stuck loop cannot drive it.
    */
   @Post('achievements/declare')
-  declareAchievement(@Headers('x-user-id') userId: string, @Body() dto: DeclareAchievementDto) {
-    return this.minesweeperService.declareAchievement(
+  @UseGuards(UserResourceThrottlerGuard)
+  @Throttle({ default: { limit: DECLARE_PER_MINUTE, ttl: 60_000 } })
+  async declareAchievement(
+    @Headers('x-user-id') userId: string,
+    @Body() dto: DeclareAchievementDto,
+    @Headers('accept-language') acceptLanguage?: string
+  ) {
+    const out = await this.minesweeperService.declareAchievement(
       userId,
       DECLARE_EVENTS[dto.event],
       dto.challengeId
     );
+    return { achievements: describeUnlocked(out.achievements, localeOf(acceptLanguage)) };
   }
 
   /** The caller's earned achievements and the COUNT of locked secrets (never their names). */

@@ -49,6 +49,6 @@
     title={m.minesweeper_ach_count_badge_title()}
     data-testid="minesweeper-achievement-count"
   >
-    {m.minesweeper_ach_count_badge({ count: String(count) })}
+    {m.minesweeper_ach_count_badge({ count })}
   </a>
 {/if}

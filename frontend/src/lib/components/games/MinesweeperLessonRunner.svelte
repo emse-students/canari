@@ -119,9 +119,11 @@
 
   /** The mini-grid says the goal is met: recorded once, then the solved screen. */
   function solved() {
+    const wasComplete = trainingComplete(progress);
     progress = markLessonDone(lesson.id);
-    // The whole training solved is a fact only this phone knows: declared (best effort, idempotent on the server).
-    if (trainingComplete(progress)) {
+    // The whole training solved is a fact only this phone knows: declared ONCE, on the solve that completes it
+    // (replaying a lesson afterwards declares nothing); best effort, idempotent on the server.
+    if (!wasComplete && trainingComplete(progress)) {
       console.debug('[minesweeper] training complete, declaring it');
       void declareMinesweeperAchievement('tutorial_done');
     }

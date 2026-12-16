@@ -21,7 +21,7 @@ export interface AchievementText {
 }
 
 /** The name of every secret achievement, in both languages. */
-export const SECRET_TEXTS: Record<string, Record<AchievementLocale, { label: string }>> = {
+const SECRET_TEXTS: Record<string, Record<AchievementLocale, { label: string }>> = {
   ban: {
     fr: { label: 'Enjoy ton ban' },
     en: { label: 'Enjoy your ban' },

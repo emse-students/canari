@@ -8597,7 +8597,18 @@
   "minesweeper_ach_chip_guess_many": "{n} moves",
   "minesweeper_ach_earned_on": "Earned on {date}",
   "minesweeper_ach_not_earned": "Not earned yet",
-  "minesweeper_ach_count_badge": "{count} achievements",
+  "minesweeper_ach_chip_earned": " (earned)",
+  "minesweeper_ach_chip_locked": " (not earned)",
+  "minesweeper_ach_count_badge": [
+    {
+      "declarations": ["input count", "local countPlural = count: plural"],
+      "selectors": ["countPlural"],
+      "match": {
+        "countPlural=one": "{count} achievement",
+        "countPlural=other": "{count} achievements"
+      }
+    }
+  ],
   "minesweeper_ach_count_badge_title": "See the minesweeper achievements",
   "minesweeper_ach_strip_title": "My achievements",
   "minesweeper_ach_strip_of": "{earned} of {total}",

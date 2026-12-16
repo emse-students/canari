@@ -8597,7 +8597,18 @@
   "minesweeper_ach_chip_guess_many": "{n} coups",
   "minesweeper_ach_earned_on": "Obtenu le {date}",
   "minesweeper_ach_not_earned": "Pas encore obtenu",
-  "minesweeper_ach_count_badge": "{count} succès",
+  "minesweeper_ach_chip_earned": " (obtenu)",
+  "minesweeper_ach_chip_locked": " (non obtenu)",
+  "minesweeper_ach_count_badge": [
+    {
+      "declarations": ["input count", "local countPlural = count: plural"],
+      "selectors": ["countPlural"],
+      "match": {
+        "countPlural=one": "{count} succès",
+        "countPlural=other": "{count} succès"
+      }
+    }
+  ],
   "minesweeper_ach_count_badge_title": "Voir les succès du démineur",
   "minesweeper_ach_strip_title": "Mes succès",
   "minesweeper_ach_strip_of": "{earned} sur {total}",

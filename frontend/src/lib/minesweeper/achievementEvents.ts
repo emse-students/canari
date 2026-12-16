@@ -40,7 +40,7 @@ export interface LossReading {
 export function lossEvents(reading: LossReading): AchievementEvent[] {
   if (reading.trapped) {
     Log.d('minesweeper', 'loss events: trapped game owes the trap only');
-    return ['cheat_trap'];
+    return ['loss_note'];
   }
   const events: AchievementEvent[] = [];
   if (reading.reveals === 2) events.push('mine_on_second_move');

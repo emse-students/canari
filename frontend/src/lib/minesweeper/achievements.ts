@@ -230,7 +230,7 @@ export function publicCard(
   item?: { tier: number; earnedAt: string | null }
 ): AchievementCard | null {
   if (!isKnownAchievement(id)) {
-    console.warn('[minesweeper] unknown achievement id skipped', id);
+    console.warn('[minesweeper] unknown achievement skipped');
     return null;
   }
   const entry = CATALOGUE[id];

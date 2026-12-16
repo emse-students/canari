@@ -5,6 +5,7 @@
     highestTiers,
     type UnlockedAchievement,
   } from '$lib/minesweeper/achievements';
+  import MinesweeperAchievementBadge from '$lib/components/profile/MinesweeperAchievementBadge.svelte';
   import { m } from '$lib/paraglide/messages';
 
   interface Props {
@@ -38,11 +39,14 @@
     </p>
     <ul class="flex flex-col gap-0.5">
       {#each cards as card (card.id)}
-        <li class="text-sm font-bold">
-          {card.name}
-          {#if card.description}
-            <span class="text-text-muted text-xs font-medium">{card.description}</span>
-          {/if}
+        <li class="flex items-center gap-2 text-sm font-bold" data-achievement={card.id}>
+          <MinesweeperAchievementBadge id={card.id} colour={card.colour} art={card.art} size={28} />
+          <span>
+            {card.name}
+            {#if card.description}
+              <span class="text-text-muted text-xs font-medium">{card.description}</span>
+            {/if}
+          </span>
         </li>
       {/each}
     </ul>

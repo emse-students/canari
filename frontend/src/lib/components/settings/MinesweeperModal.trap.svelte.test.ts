@@ -101,7 +101,28 @@ describe('MinesweeperModal - the trap', () => {
     expect(lost()).toBe(true);
     expect(springTrap).toHaveBeenCalled();
     // A trapped game owes the trap, with its challenge, and no other loss event.
-    expect(declare.mock.calls).toEqual([['cheat_trap', 'c1']]);
+    expect(declare.mock.calls).toEqual([['loss_note', 'c1']]);
+  });
+
+  it('announces what the declaration unlocked: the banner shows the server label and art of an earned secret', async () => {
+    declare.mockResolvedValue([
+      {
+        id: 'secret_x',
+        tier: 0,
+        label: 'Server label',
+        art: '<svg data-testid="server-art"></svg>',
+      },
+    ]);
+    await openAndDig(false);
+    for (const i of safeCells(20)) {
+      dig(i);
+      flushSync();
+    }
+    await flushMacrotask();
+    flushSync();
+    const banner = document.querySelector('[data-testid="minesweeper-achievement-banner"]');
+    expect(banner?.textContent).toContain('Server label');
+    expect(banner?.querySelector('[data-testid="server-art"]')).not.toBeNull();
   });
 
   it('wins nothing and loses nothing at a human pace: the same safe cells, 150 ms apart', async () => {

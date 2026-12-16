@@ -18,6 +18,7 @@ import { MinesweeperChallenge } from './entities/minesweeper-challenge.entity';
 import { MinesweeperScore } from './entities/minesweeper-score.entity';
 import { honestWin } from './honest-play.it-fixture';
 import {
+  ACCEPTED_WIN_MS,
   CATALOGUE,
   DECLARABLE_IDS,
   DECLARE_EVENTS,
@@ -303,6 +304,16 @@ describe('the judge', () => {
       expect(keys([winAt], run.slice(1))).not.toContain('phoenix:0');
     });
 
+    it('a game is judged lost only once a later game began or the accepted win length has passed', () => {
+      const started = new Date(NOW.getTime() - 2 * HOUR - 10 * MIN);
+      const prior = losses(9, OLD, 10 * MIN);
+      // Running for 2 h 10: a win can still arrive (it is accepted up to 6 h), so no tenth loss yet.
+      expect(keys([], [...prior, loss(started)])).not.toContain('cheer:0');
+      // Past the accepted window, with no later game: lost.
+      const old = new Date(NOW.getTime() - ACCEPTED_WIN_MS - MIN);
+      expect(keys([], [...prior, loss(old)])).toContain('cheer:0');
+    });
+
     it('a game still being played is not a loss yet; one another game followed is', () => {
       const recent = [loss(new Date(NOW.getTime() - 30 * MIN))];
       expect(keys([], [...losses(9, OLD, 10 * MIN), ...recent])).not.toContain('cheer:0');
@@ -437,8 +448,14 @@ function build(
           return [...challengeRows.values()].filter((c) => c.userId === where.userId);
         return [...rows.values()].filter((r) => r.userId === where.userId);
       },
-      findOne: async (_entity: unknown, { where }: { where: { id: string } }) =>
-        challengeRows.get(where.id) ?? null,
+      findOne: async (
+        entity: unknown,
+        { where }: { where: { id?: string; challengeId?: string } }
+      ) => {
+        if (entity === MinesweeperScore)
+          return [...scoreRows.values()].find((s) => s.challengeId === where.challengeId) ?? null;
+        return challengeRows.get(where.id as string) ?? null;
+      },
       query: async (sql: string, params: unknown[] = []) => {
         queries.push(sql);
         if (sql.includes('pg_advisory_xact_lock')) {
@@ -514,8 +531,12 @@ function build(
   };
   const repo = {
     manager,
-    find: async ({ where }: { where: { userId: string } }) =>
-      [...rows.values()].filter((r) => r.userId === where.userId),
+    find: async ({ where }: { where: { userId: string; achievement?: string } }) =>
+      [...rows.values()].filter(
+        (r) =>
+          r.userId === where.userId &&
+          (where.achievement === undefined || r.achievement === where.achievement)
+      ),
   };
   const service = new MinesweeperAchievementsService(
     repo as unknown as Repository<MinesweeperAchievement>
@@ -736,9 +757,89 @@ describe('the rank events', () => {
   });
 });
 
+describe('the rank events of a win that is not the best', () => {
+  it('grants "Top Gun" and "Il ne peut en rester qu\'un" only on the win that is the player\'s best then', async () => {
+    const { service, addScore, rows } = build({
+      overall: { players: 3, ahead: 0, not_behind: 1, best_score_id: 's1' },
+      promo: { players: 3, ahead: 0, not_behind: 0, best_score_id: 's1' },
+    });
+    addScore(2);
+    // The standing says the best is s1: s2 is a slower win of the same player.
+    await service.judgeNewWin('u1', 's2');
+    expect(rows.has('u1|topgun|0')).toBe(false);
+    expect(rows.has('u1|highlander|0')).toBe(false);
+  });
+});
+
+describe('the accepted win length', () => {
+  it('is six hours, the value the submit DTO and the move packing bound', () => {
+    expect(ACCEPTED_WIN_MS).toBe(21_600_000);
+    expect(DECLARE_EVENTS.loss_note).toBe('trap');
+  });
+
+  it('a game running at 2 h 10 with a declare in between, then won at 5 h, is never a loss and nothing is revoked', async () => {
+    const start = new Date('2026-12-01T10:00:00Z');
+    const { service, addChallenge, scoreRows, challengeRows, rows, queries } = build();
+    // Nine finished losses: a tenth would earn "Tu peux le faire" (the run of ten).
+    for (let i = 0; i < 9; i++) {
+      addChallenge(`l${i}`, { playedAt: new Date(start.getTime() - (10 - i) * 20 * MIN) });
+    }
+    addChallenge('run', { playedAt: start, status: 'played' });
+    jest.useFakeTimers({ now: new Date(start.getTime() + 2 * HOUR + 10 * MIN) });
+    try {
+      // The declare reconciles: the game is 2 h 10 old and undecided, never the tenth loss.
+      await service.declare('u1', 'chief', 'run');
+      expect(rows.has('u1|cheer|0')).toBe(false);
+      jest.setSystemTime(new Date(start.getTime() + 5 * HOUR));
+      scoreRows.set('sw', {
+        id: 'sw',
+        challengeId: 'run',
+        userId: 'u1',
+        durationMs: 5 * HOUR,
+        verifiedAt: new Date(start.getTime() + 5 * HOUR),
+        witnessed: true,
+        guessCount: 0,
+        flagActions: 3,
+        wastedMoves: 2,
+        wrongFlags: 0,
+        allMinesFlagged: false,
+      } as MinesweeperScore);
+      (challengeRows.get('run') as MinesweeperChallenge).status = 'submitted';
+      await service.judgeNewWin('u1', 'sw');
+    } finally {
+      jest.useRealTimers();
+    }
+    expect(rows.has('u1|cheer|0')).toBe(false);
+    expect(rows.has('u1|chief|0')).toBe(true);
+    expect(queries.some((q) => q.includes('DELETE FROM minesweeper_achievements'))).toBe(false);
+  });
+});
+
 describe('the declarations of the phone', () => {
   it('names every declarable achievement by exactly one event, and nothing else', () => {
     expect(Object.values(DECLARE_EVENTS).sort()).toEqual([...DECLARABLE_IDS].sort());
+  });
+
+  it('answers at once for an id already held: no read of the challenge, no lock', async () => {
+    const { service, addChallenge, queries } = build();
+    addChallenge('c9');
+    await service.declare('u1', 'chief', 'c9');
+    const before = queries.length;
+    expect(await service.declare('u1', 'chief', 'ghost')).toEqual([]);
+    expect(queries.length).toBe(before);
+  });
+
+  it('refuses a loss cause on a challenge that was submitted, rejected or won, but not "chief"', async () => {
+    const { service, addChallenge, addScore } = build();
+    addChallenge('sub', { status: 'submitted' });
+    addChallenge('rej', { status: 'rejected' });
+    addScore(5);
+    for (const c of ['sub', 'rej', 'c5']) {
+      for (const id of ['tchao', 'lounes', 'trap']) {
+        await expect(service.declare('u1', id, c)).rejects.toBeInstanceOf(BadRequestException);
+      }
+    }
+    expect(ids(await service.declare('u1', 'chief', 'sub'))).toContain('chief:0');
   });
 
   it('earns a declared achievement for a started challenge of the caller, and is idempotent', async () => {
