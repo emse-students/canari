@@ -27,7 +27,7 @@ import {
   BDE_AGENDA_RIGHT_HOLDERS_OVER_SQL,
   HOLDS_BDE_AGENDA_RIGHT_OVER_SQL,
   HOLDS_BDE_FLAG_OVER_SQL,
-  TARGETS_AN_UNGOVERNED_SPACE_SQL,
+  EVENT_HAS_MANAGER_SQL,
   holdsBdeAgendaRightOverSql,
   isBdeAssociationSql,
 } from './bde';
@@ -164,6 +164,7 @@ maybe('BDE governance against PostgreSQL (migrations 071 and 072 included)', () 
       CREATE TABLE association_members (id serial PRIMARY KEY, "associationId" uuid NOT NULL,
         "userId" varchar(255) NOT NULL, permissions integer NOT NULL DEFAULT 0);
       CREATE TABLE association_calendar_events (id serial PRIMARY KEY, "associationId" uuid NOT NULL);
+      CREATE TABLE users (id varchar(255) PRIMARY KEY, admin boolean NOT NULL DEFAULT false);
     `);
     for (const [key, id] of Object.entries(A)) {
       await client.query(
@@ -194,6 +195,9 @@ maybe('BDE governance against PostgreSQL (migrations 071 and 072 included)', () 
       `UPDATE spaces SET "bdeAssociationId" = $1 WHERE campus = 'gardanne' AND formation IN ('ISMIN', 'ICM')`,
       [A.bdeGa]
     );
+    for (const userId of USERS) {
+      await client.query(`INSERT INTO users (id) VALUES ($1)`, [userId]);
+    }
     for (const m of MEMBERS) {
       await client.query(
         `INSERT INTO association_members ("associationId", "userId", permissions) VALUES ($1, $2, $3)`,
@@ -433,16 +437,44 @@ maybe('BDE governance against PostgreSQL (migrations 071 and 072 included)', () 
     expect(rows[0].holds).toBe(false);
   });
 
-  it('names the associations whose proposals the platform admins are told of too', async () => {
-    const ungoverned: AssoKey[] = [];
+  it('names the associations whose events NO manager holds: the platform admins are told of those only', async () => {
+    const unmanaged: AssoKey[] = [];
     for (const asso of Object.keys(A) as AssoKey[]) {
-      const { rows } = await client.query(TARGETS_AN_UNGOVERNED_SPACE_SQL, [A[asso]]);
-      if (rows[0].ungoverned === true) ungoverned.push(asso);
+      const { rows } = await client.query(EVENT_HAS_MANAGER_SQL, [A[asso]]);
+      if (rows[0].managed !== true) unmanaged.push(asso);
+      // The managed fact is the validators list, once an account must be an active one.
+      expect({ asso, managed: rows[0].managed }).toEqual({
+        asso,
+        managed: VALIDATORS[asso].length > 0,
+      });
     }
-    // No rule (clubNone), a space with no BDE (FISA x saint-etienne, and the rest of gardanne for
-    // the whole-campus clubGa), or everyone (clubAll). An institution targeting only governed spaces
-    // is told to its BDEs alone.
-    expect(ungoverned.sort()).toEqual(['clubAll', 'clubFisaSe', 'clubGa', 'clubNone']);
+    // No rule (clubNone) and a space with no BDE (FISA x saint-etienne). The whole-campus clubGa and
+    // everyone's clubAll reach a governed space with a validator: they ARE managed (owner,
+    // 2026-12-16; the ungoverned slice of their audience no longer tells the admins).
+    expect(unmanaged.sort()).toEqual(['clubFisaSe', 'clubNone']);
+  });
+
+  it('a holder whose account is gone is no manager (owner, 2026-12-16)', async () => {
+    await client.query('BEGIN');
+    try {
+      await client.query(
+        `DELETE FROM association_members WHERE "associationId" = $1 AND "userId" IN ('seVal', 'bothVal')`,
+        [A.bdeSe]
+      );
+      await client.query(
+        `INSERT INTO association_members ("associationId", "userId", permissions) VALUES ($1, 'ghostVal', $2)`,
+        [A.bdeSe, VALIDATE_EVENTS]
+      );
+      const holders = await client.query(BDE_AGENDA_RIGHT_HOLDERS_OVER_SQL, [A.clubSe]);
+      expect(holders.rows.map((r) => r.userId)).not.toContain('ghostVal');
+      expect((await client.query(EVENT_HAS_MANAGER_SQL, [A.clubSe])).rows[0].managed).toBe(false);
+      await client.query(`INSERT INTO users (id) VALUES ('ghostVal')`);
+      const after = await client.query(BDE_AGENDA_RIGHT_HOLDERS_OVER_SQL, [A.clubSe]);
+      expect(after.rows.map((r) => r.userId)).toContain('ghostVal');
+      expect((await client.query(EVENT_HAS_MANAGER_SQL, [A.clubSe])).rows[0].managed).toBe(true);
+    } finally {
+      await client.query('ROLLBACK');
+    }
   });
 
   it('filters a list of events by their association, as the pending queue splices it', async () => {

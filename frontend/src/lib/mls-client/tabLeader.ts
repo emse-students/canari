@@ -21,6 +21,7 @@ import { leadHoldsInFlight, onLeadHoldsReleased } from './leadHolds';
 import { TAB_ID } from '../utils/tabIdentity';
 import { onPageDeparture } from '../utils/pageUnload';
 import { isTauriRuntime } from '../utils/tauriRuntime';
+import { inPageDocument } from '../utils/pageScope';
 
 /**
  * WHAT THIS TAB KNOWS ABOUT LEADERSHIP - three states, because there have always been three.
@@ -260,7 +261,7 @@ function forgetHold(hold: (() => void) | null): void {
  */
 function holdLeaderLockUntilUnload(onHold: (letGo: () => void) => void): Promise<void> {
   return new Promise<void>((release) => {
-    if (typeof window === 'undefined') {
+    if (!inPageDocument()) {
       release();
       return;
     }
@@ -331,7 +332,7 @@ let lifecycleWatched = false;
  * is no event to act on, and a clock would be a guess about a live document.
  */
 function watchPageLifecycle(log: (msg: string) => void): void {
-  if (lifecycleWatched || typeof window === 'undefined' || typeof document === 'undefined') return;
+  if (lifecycleWatched || !inPageDocument()) return;
   lifecycleWatched = true;
   const suspend = (cause: string) => {
     if (leadership === 'leader' && releaseLeaderLock) {

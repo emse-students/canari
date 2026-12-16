@@ -182,6 +182,18 @@ describe('AdminQueuesService', () => {
       expect(sql).toContain('"agenda_unseen"');
     });
 
+    it("counts a global admin only the events no manager holds, a manager's own always (owner, 2026-12-16)", async () => {
+      const { service, query } = make({ row: { agenda: 1 } });
+      await service.queueStatus('adm', true);
+      const sql = query.mock.calls[0][0] as string;
+      // Admin AND NOT managed, OR the caller's own right: the page lists all, the badge only this.
+      expect(sql).toMatch(
+        /\(\$2::boolean AND NOT EXISTS \(SELECT 1 FROM association_members mgr_m/
+      );
+      expect(sql).toContain('JOIN users mgr_u ON mgr_u.id = mgr_m."userId"');
+      expect(sql).toContain(`) OR EXISTS (SELECT 1 FROM association_members bde_member`);
+    });
+
     it('has no unseen for the queues that are not read on a page, and none for a member', async () => {
       const { service } = make({ row: { 'profile-corrections': 2, 'alumni-duplicates': 1 } });
       const admin = await service.queueStatus('adm', true);

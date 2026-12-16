@@ -6,6 +6,8 @@ import { CANAQUIZ_GAME_FRAME } from './gameSignal';
 import type { GameClient } from './gameApi';
 import type { GameState } from './gameTypes';
 import { ApiRefusalError } from '$lib/utils/apiRefusalError';
+import { connectivity } from '$lib/stores/connectivity.svelte';
+import { isTransportFailure } from '$lib/utils/transportFailure';
 
 /**
  * One screen's view of a live game. The server owns the clock and the state: this class only asks
@@ -24,6 +26,9 @@ export class GameSession {
   private readonly guestToken: string | null;
   private stopSignal: (() => void) | null = null;
   private stopLink: (() => void) | null = null;
+  private stopReconnect: (() => void) | null = null;
+  /** Durable fact: the last read died on the transport (no answer at all), so the view may be stale. */
+  private readFailedOnTransport = false;
   private socket: WebSocket | null = null;
   private deadline: ReturnType<typeof setTimeout> | null = null;
   private inflight = false;
@@ -45,6 +50,9 @@ export class GameSession {
     this.stopSignal = onGameSignal((signal) => {
       if (signal.gameId === this.gameId) void this.refresh('frame');
     });
+    // A read that died on the transport is owed again the moment the server answers: no clock, the
+    // connectivity layer's proof of reachability is the trigger, and `refresh` keeps one read in flight.
+    this.stopReconnect = connectivity.onReconnect(() => this.onReachableAgain());
     if (this.guestToken) this.openGuestSocket(this.guestToken);
     else {
       // A member hears the game on the app's own gateway socket: frames sent while it was down or not
@@ -69,6 +77,7 @@ export class GameSession {
       this.state = next;
       this.fetchedAt = Date.now();
       this.failed = false;
+      this.readFailedOnTransport = false;
       // A read that succeeds proves the pass is good again: the reconnect loop may resume.
       this.refused = false;
       this.armDeadline(next);
@@ -84,6 +93,8 @@ export class GameSession {
         this.refused = true;
       }
       this.failed = true;
+      // A status code is an answer (retrying it changes nothing); only silence is owed a re-read.
+      this.readFailedOnTransport = isTransportFailure(err);
     } finally {
       this.inflight = false;
       if (this.again) {
@@ -91,6 +102,20 @@ export class GameSession {
         void this.refresh('folded');
       }
     }
+  }
+
+  /** Reachability returned: re-read once if the last read got no answer; an answered failure is left alone. */
+  private onReachableAgain(): void {
+    if (this.closed) return;
+    if (!this.readFailedOnTransport) {
+      Log.d(
+        'CANAQUIZ',
+        'server reachable again, last read was not a transport failure: nothing to redo'
+      );
+      return;
+    }
+    Log.i('CANAQUIZ', 'server reachable again after a transport failure, reading the state again');
+    void this.refresh('reachable again');
   }
 
   /** The server closes a question at `closesAt`; ask again just after, measured on the server clock. */
@@ -163,6 +188,8 @@ export class GameSession {
     this.stopSignal = null;
     this.stopLink?.();
     this.stopLink = null;
+    this.stopReconnect?.();
+    this.stopReconnect = null;
     if (this.deadline) clearTimeout(this.deadline);
     this.deadline = null;
     this.socket?.close();

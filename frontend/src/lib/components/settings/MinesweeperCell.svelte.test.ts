@@ -27,7 +27,9 @@ describe('MinesweeperCell transition', () => {
   it('carries no Tailwind transition utility, no hover or pressed state and no per-cell filter', () => {
     const markup = source.slice(0, source.indexOf('<style>'));
     expect(markup).not.toMatch(/\btransition(-[a-z]+)?\b/);
-    // The hint's glow is the one filter, and it belongs to the lit cell only (`.ms-hint`), never to every hidden one.
+    // No filter anywhere: a lit cell is a static ring (the hint's drop-shadow glow was removed, 2026-12-16).
+    expect(css).not.toMatch(/\bfilter\s*:/);
+    expect(css).not.toContain('ms-hint');
     const hidden = css.slice(css.indexOf('.ms-hidden {'));
     expect(hidden.slice(0, hidden.indexOf('}'))).not.toContain('filter');
     expect(css).not.toContain('.ms-hidden:hover');
@@ -165,6 +167,16 @@ describe('MinesweeperCell highlight', () => {
     expect(marked.className).toContain('ring-accent');
     expect(marked.className).not.toContain('ms-hint');
     expect(marked.getAttribute('aria-label')).toBeNull();
+  });
+
+  it('draws the hint and a wrong flag as a static ring: no glow class, no animation', () => {
+    const hint = cellWith({ highlight: 'hint' });
+    expect(hint.className).toContain('ring-accent');
+    expect(hint.className).not.toContain('ms-hint');
+    document.body.innerHTML = '';
+    const wrong = cellWith({ highlight: 'wrong' });
+    expect(wrong.className).toContain('ring-red-err');
+    expect(wrong.className).not.toContain('ms-hint');
   });
 
   it('names a lit number and a misplaced flag for a screen reader', () => {

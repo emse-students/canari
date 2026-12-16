@@ -11,15 +11,23 @@ import {
   Query,
   UseGuards,
 } from '@nestjs/common';
+import { Throttle } from '@nestjs/throttler';
 import { CLIENT_VERSION_HEADER, clientVersionOf } from '../common/client-version';
 import { GlobalAdminGuard } from '../common/guards/global-admin.guard';
 import { NginxAuthGuard } from '../common/guards/nginx-auth.guard';
+import { UserResourceThrottlerGuard } from '../common/guards/user-resource-throttler.guard';
 import { BanMinesweeperUserDto } from './dto/ban-minesweeper-user.dto';
+import { DeclareAchievementDto } from './dto/declare-achievement.dto';
 import { StartMinesweeperDto } from './dto/start-minesweeper.dto';
 import { SubmitMinesweeperDto } from './dto/submit-minesweeper.dto';
 import { unpackMoves } from './movePacking';
+import { DECLARE_EVENTS } from './minesweeper.achievements';
+import { describeUnlocked, localeOf } from './minesweeper.achievements.texts';
 import { MinesweeperService } from './minesweeper.service';
 import { RouteParams } from '../common/route-params';
+
+/** The events one player may declare a minute: a game sends a handful, a loop is refused. */
+const DECLARE_PER_MINUTE = 30;
 
 /** Ranked Minesweeper API - challenges, verified submits, leaderboard. */
 @RouteParams({ id: 'uuid', scoreId: 'uuid', userId: 'opaque' })
@@ -55,7 +63,8 @@ export class MinesweeperController {
   submit(
     @Headers('x-user-id') userId: string,
     @Param('id') challengeId: string,
-    @Body() dto: SubmitMinesweeperDto
+    @Body() dto: SubmitMinesweeperDto,
+    @Headers('accept-language') acceptLanguage?: string
   ) {
     if (dto.packedMoves !== undefined) {
       const moves = unpackMoves(dto.packedMoves);
@@ -66,7 +75,14 @@ export class MinesweeperController {
       // production keeps: it falls silent once no build sends the `moves` array any more.
       this.logger.log(`[LEGACY] submit carries the moves array (${dto.moves?.length ?? 0})`);
     }
-    return this.minesweeperService.submit(userId, challengeId, dto);
+    // A secret achievement this win just EARNED carries its name and criterion, in the caller's language: that text
+    // lives on the server only (`minesweeper.achievements.texts.ts`).
+    const locale = localeOf(acceptLanguage);
+    return Promise.resolve(this.minesweeperService.submit(userId, challengeId, dto)).then((out) => {
+      const unlocked = (out as { achievements?: unknown } | null | undefined)?.achievements;
+      if (!Array.isArray(unlocked)) return out;
+      return { ...out, achievements: describeUnlocked(unlocked, locale) };
+    });
   }
 
   /** Best verified time per user, sorted ascending; `offset` pages down it, `total` ends it. */
@@ -108,6 +124,54 @@ export class MinesweeperController {
   @Get('stats')
   stats(@Headers('x-user-id') userId: string) {
     return this.minesweeperService.stats(userId);
+  }
+
+  /**
+   * The phone declares an event the server cannot see (only a won game reaches it): the event must be declarable and
+   * the ranked challenge, when one is needed, the caller's and started. Returns what was newly earned, a secret one
+   * with its name and art in the caller's language, like a submit. Bounded per user: a stuck loop cannot drive it.
+   */
+  @Post('achievements/declare')
+  @UseGuards(UserResourceThrottlerGuard)
+  @Throttle({ default: { limit: DECLARE_PER_MINUTE, ttl: 60_000 } })
+  async declareAchievement(
+    @Headers('x-user-id') userId: string,
+    @Body() dto: DeclareAchievementDto,
+    @Headers('accept-language') acceptLanguage?: string
+  ) {
+    const out = await this.minesweeperService.declareAchievement(
+      userId,
+      DECLARE_EVENTS[dto.event],
+      dto.challengeId
+    );
+    return { achievements: describeUnlocked(out.achievements, localeOf(acceptLanguage)) };
+  }
+
+  /** The caller's earned achievements and the COUNT of locked secrets (never their names). */
+  @Get('achievements')
+  ownAchievements(
+    @Headers('x-user-id') userId: string,
+    @Headers('accept-language') acceptLanguage?: string
+  ) {
+    return this.minesweeperService.ownAchievements(userId, localeOf(acceptLanguage));
+  }
+
+  /**
+   * A player's public achievements: earned only, nothing about losses. Like the caller's own list, this route is
+   * open to every signed-in account on purpose (it matches `users/:userId`, the profile read it sits beside): what it
+   * hides is decided by the service (a banned player, the other side of the review cohort), not by a gate here.
+   */
+  @Get('users/:userId/achievements')
+  userAchievements(
+    @Headers('x-user-id') viewerId: string,
+    @Param('userId') targetUserId: string,
+    @Headers('accept-language') acceptLanguage?: string
+  ) {
+    return this.minesweeperService.userAchievements(
+      targetUserId,
+      viewerId,
+      localeOf(acceptLanguage)
+    );
   }
 
   /** Caller's personal best + rank, if any. */

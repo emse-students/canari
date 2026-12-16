@@ -36,6 +36,7 @@
  * @see docs/wiki/frontend/offline-and-weak-network.md ("A request the page cancelled by leaving is not a transport failure")
  */
 
+import { inPageDocument } from '$lib/utils/pageScope';
 import { Log } from '$lib/utils/Log';
 
 /** Where this document stands: not leaving, maybe leaving (`beforeunload`), or left (`pagehide`). */
@@ -123,7 +124,7 @@ function stayed(proof: string, how: 'stayed' | 'restored'): void {
 }
 
 function watch(): void {
-  if (watched || typeof window === 'undefined') return;
+  if (watched || !inPageDocument()) return;
   watched = true;
   window.addEventListener('beforeunload', () => {
     if (state !== 'here') return;
