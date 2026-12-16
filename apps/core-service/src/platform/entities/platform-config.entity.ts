@@ -171,7 +171,18 @@ export class PlatformConfig {
   /** See {@link retentionReelDays}: a file sent in a conversation, from its last download. */
   @Column({ name: 'retention_idle_file_days', type: 'int', default: 90 })
   retentionIdleFileDays!: number;
+
+  /**
+   * The largest file an upload may carry, in MB, measured on the ciphertext (migration 049; owner,
+   * 2026-12-14). A CEILING, not a target. Read per request by media-service through social-service's
+   * relay, and published to clients by `GET /api/media/limits`.
+   */
+  @Column({ name: 'media_max_mb', type: 'int', default: 200 })
+  mediaMaxMb!: number;
 }
+
+/** The bounds of {@link PlatformConfig.mediaMaxMb} and its default - the column's CHECK and DEFAULT. */
+export const MEDIA_MAX_MB = { min: 10, max: 1000, default: 200 } as const;
 
 /**
  * Which calls an estate lets start. `off` refuses every call request; `audio` refuses a ring that
@@ -200,7 +211,7 @@ export const LIVES_MODES: readonly LivesMode[] = ['off', 'on'];
  * What an MLS push carries. `full` is today's payload (conversation and sender ids, the names on a
  * visible frame, the inline ciphertext); `wake` sends a device that declared it understands one only
  * `type`, `queuedMessageId` and `silent`, and the device fetches the rest from this estate
- * (docs/wiki/backlog.d/push-payloads-carry-nothing-for-google-and-apple.md). Read by
+ * (docs/wiki/backlog.d/push-payloads-content-free-push.md). Read by
  * chat-delivery-service on every MLS push with a capable destination
  * (`apps/chat-delivery-service/src/utils/push-mode.ts`, the same two values, held together by the
  * column's CHECK constraint). Not published to clients: the push itself says which shape it is.

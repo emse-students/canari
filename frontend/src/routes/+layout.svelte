@@ -31,6 +31,7 @@
   import NativeTabBar, { nativeTabBar } from '$lib/components/navigation/NativeTabBar.svelte';
   import { screenCover } from '$lib/actions/coversScreen.svelte';
   import { isAndroidTauriRuntime, isIosTauriRuntime } from '$lib/utils/appVersion';
+  import { watchPendingSaveOutcome } from '$lib/utils/pendingSaveOutcome';
   import {
     askCallChannelDndIfOwed,
     DND_REGRANT_TOAST_MS,
@@ -153,7 +154,10 @@
   const inAppBrowser = inAppBrowserGuard();
 
   const isLoginPage = $derived(
-    pathname === '/login' || pathname.startsWith('/legal') || pathname.startsWith('/f/')
+    pathname === '/login' ||
+      pathname.startsWith('/legal') ||
+      pathname.startsWith('/f/') ||
+      pathname === '/q'
   );
 
   /** The session question is open: no page is mounted (it would fetch with no token), `BootGate` speaks. */
@@ -251,6 +255,8 @@
     // A GIF committed by the soft keyboard goes to the focused composer, or the member is told it
     // cannot go there: one owner for the whole app (utils/keyboardMedia.ts).
     const disposeKeyboardMedia = installKeyboardMediaDispatcher();
+    // What became of a save the OS killed the app behind (the picker outlived the process), told once.
+    const disposePendingSaveOutcome = watchPendingSaveOutcome();
     // A page that has just loaded holds no call: an ongoing-call service still up is the orphan of
     // the page before it (a reload mid-call). Once per page load (WP-C-BG-A).
     if (isAndroidTauriRuntime()) {
@@ -324,6 +330,7 @@
       cancelRestore(); // a restore left running would keep its document key listener
       disposePressedClickGuard();
       disposeKeyboardMedia();
+      disposePendingSaveOutcome();
       stopOwedDmMarkDrain();
       stopDeletedAccountGuards();
       disposeDynamicType();
@@ -950,7 +957,7 @@
        unconditionally and non-passively, which is what cost every scroll in the app its compositor. -->
   <div
     bind:this={appShell}
-    class="app-shell flex h-(--app-viewport-height,100dvh) w-screen flex-col overflow-hidden pt-(--safe-area-inset-top) pr-[env(safe-area-inset-right)] pl-[env(safe-area-inset-left)]"
+    class="app-shell flex h-(--app-viewport-height,100dvh) w-screen flex-col overflow-hidden pt-(--safe-area-inset-top) pr-(--safe-area-inset-right) pl-(--safe-area-inset-left)"
   >
     <!-- ONE COLUMN FOR THE WINDOW-SCALE BANNERS. Both of these used to place themselves - `fixed top-0`
          at 120 and `fixed top-safe-area` at 50 - so when both were up the maintenance notice simply

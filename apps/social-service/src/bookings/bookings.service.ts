@@ -1209,6 +1209,7 @@ export class BookingsService {
       });
       // After the commit, best-effort (`BookingNotificationsService`): the people added are told.
       await this.notices.added(booked.id, actor.userId);
+      await this.notices.requested(booked.id, actor.userId);
       return booked;
     } catch (err) {
       if (isExclusionViolation(err)) {

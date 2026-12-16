@@ -173,6 +173,9 @@ jobs:
       - uses: actions/checkout@v7
 
       - name: Read the artefacts and judge them
+        # A repository VARIABLE, not a secret: a directory on the offsite host. Empty = skipped.
+        env:
+          HYPERVISOR_MIRROR_DIR: ${{ vars.HYPERVISOR_MIRROR_DIR }}
         run: bash infrastructure/backup/backup-report.sh
 
   # ═══════════════════════════════════════════════════════════════════════════════════════════════
@@ -736,15 +739,14 @@ jobs:
             frontend
             frontend-ssr
             media-service
-            adminer
           )
           KEEP=30
 
           for service in "${SERVICES[@]}"; do
             package="canari%2F${service}"
             echo "=== ${service} ==="
-            # A NAME NO RELEASE HAS PUSHED YET (`adminer`, added 2026-11-13, exists from the first
-            # release that builds it) is a package that does not exist. The package's own route
+            # A NAME NO RELEASE HAS PUSHED YET (a service added to the list is a package that does
+            # not exist until the first release that builds it). The package's own route
             # answers that with its status: 404 is "not published", 200 goes on, and anything else
             # stops the job. (The org listing is no witness: it answered `[]` to a token that reads
             # every one of these packages, measured 2026-11-13.)
@@ -1076,7 +1078,7 @@ jobs:
         run: bash .github/scripts/cargo-blocked-update-report.sh
 
   # ═══════════════════════════════════════════════════════════════════════════════════════════════
-  # THE IMAGES PRODUCTION RUNS, SCANNED WEEKLY (docs/wiki/backlog.d/container-auto-update.md)
+  # THE IMAGES PRODUCTION RUNS, SCANNED WEEKLY (docs/wiki/backlog.d/infrastructure-images-pins-and-dated-drift.md)
   #
   # The nightly image scan (`analysis`, `ci.yml`) reads `main`'s files. A digest bump merged on `main`
   # and not yet released makes `main` clean while the estate still runs the vulnerable image, and

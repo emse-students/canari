@@ -1,0 +1,7 @@
+## P1 - sealed community state, slice E2: the readers move to the device
+
+target: 1.11.1
+
+_2026-12-14: split per step from [slice E1](p1-sealed-community-state-slice-e.md) (owner, E2 follows E1 by a stable)._
+
+Every reader of the social-service table on [the sealed-names page](../protocols/sealed-names.md#the-remaining-steps-in-order---the-slicing-2026-12-01) moves to the device: lists, socket events carry ids only, push titles are composed on the device, the delete confirmation is compared on the device, and `by-slug` becomes by-id. Safe alone: the plaintext columns are still written by E1. Principle 1 of [Nos principes](../../principes.md) is why it stays P1. Size, with E1: 2 to 4 weeks of the slice.

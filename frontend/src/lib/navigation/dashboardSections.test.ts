@@ -24,6 +24,7 @@ function groups(memberships: Association[], over: Partial<DashboardFacts> = {}) 
     adminScope: { title: () => 'Admin' },
     isReviewer: false,
     memberships,
+    canaquizAvailable: false,
     probesSettled: true,
     ...over,
   } as unknown as DashboardFacts;
@@ -114,6 +115,18 @@ describe('the Menu grid (owner, 2026-12-09)', () => {
       'directory',
     ]);
     expect(tiles[1].rows.map((r) => r.key)).toEqual(['shop', 'forms', 'bookings', 'games']);
+  });
+
+  it('shows CanaQuiz in Services, beside Games, only when the server switch is on and probed', () => {
+    const services = (over: Partial<DashboardFacts>) =>
+      groups([], over)
+        .find((g) => g.key === 'services')!
+        .rows.map((r) => r.key);
+    expect(services({ canaquizAvailable: false })).not.toContain('canaquiz');
+    expect(services({ canaquizAvailable: true, probesSettled: false })).not.toContain('canaquiz');
+    const on = groups([], { canaquizAvailable: true }).find((g) => g.key === 'services')!;
+    expect(on.rows.map((r) => r.key)).toEqual(['shop', 'forms', 'bookings', 'games', 'canaquiz']);
+    expect(on.rows.at(-1)?.href).toBe('/canaquiz');
   });
 
   it('keeps identity, managed, admin, review and account as rows, and Notifications is gone', () => {

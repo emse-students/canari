@@ -1,5 +1,5 @@
 import { AssociationPermissionFlag } from '../associations/entities/association-member.entity';
-import { holdsBdeAgendaRightOverSql } from '../spaces/bde';
+import { eventHasManagerSql, holdsBdeAgendaRightOverSql } from '../spaces/bde';
 import { communityModeratesNicknameReportSql } from '../channels/community-nicknames';
 import { associationVisibleToViewerSql, eventVisibleToViewerSql } from '../spaces/reader-spaces';
 import { staleOpenAskedSql } from '../forms/stale-open-forms';
@@ -102,13 +102,15 @@ const roleInTarget =
 /**
  * A row told to who may VALIDATE the events of the association its `postId` names
  * (`notifyEventValidatorsOfProposal`): the BDE agenda right over it (`holdsBdeAgendaRightOverSql`,
- * the predicate the recipients were read with), or a platform administrator (told when a targeted
- * space has no BDE, and who validates any event). The administrator is read as a scalar on the
- * primary key, for the reason `holdsFlagSql` gives.
+ * the predicate the recipients were read with), or a platform administrator while NO event manager
+ * holds it (`eventHasManagerSql`, owner 2026-12-16: where a manager exists the event is theirs, so
+ * the administrator's row clears). The administrator is read as a scalar on the primary key, for
+ * the reason `holdsFlagSql` gives.
  */
 function eventValidatorSql({ reader, target }: BellRowRefs): string {
   return `(${holdsBdeAgendaRightOverSql(reader, target)}
-    OR COALESCE((SELECT bool_or(bell_admin.admin) FROM users bell_admin WHERE bell_admin.id = ${reader}), false))`;
+    OR (COALESCE((SELECT bool_or(bell_admin.admin) FROM users bell_admin WHERE bell_admin.id = ${reader}), false)
+      AND NOT ${eventHasManagerSql(target)}))`;
 }
 
 /**
@@ -212,6 +214,15 @@ export const BELL_ROW_GATE: Readonly<Record<NotificationType, BellRowGate>> = {
         AND bell_space.discoverability = 'listed'
         AND (bell_space.audience IS NULL OR bell_space.audience = 'null'::jsonb)
         AND ${associationVisibleToViewerSql('bell_space."associationId"', reader)})`,
+  // A new booking, told to the manager of its space who opted in (2026-12-13): shown while the
+  // booking exists and its reader still manages the space - a personal space's owner, or the
+  // `MANAGE_BOOKINGS` holder of its association (the tier `bookingManagers` chose them from).
+  booking_new: ({ reader, target }) => `EXISTS (SELECT 1 FROM bookings bell_bk
+      JOIN booking_resources bell_res ON bell_res.id = bell_bk."resourceId"
+      JOIN booking_spaces bell_sp ON bell_sp.id = bell_res."spaceId"
+      WHERE bell_bk.id = ${target}
+        AND (CASE WHEN bell_sp."associationId" IS NULL THEN bell_sp."ownerId" = ${reader}
+             ELSE ${holdsFlagSql('bell_sp."associationId"', reader, AssociationPermissionFlag.MANAGE_BOOKINGS)} END))`,
   // A paid answer over capacity, told to the form's owner and its `MANAGE_FORMS` holders.
   form_paid_over_capacity: ({ reader, target }) => `EXISTS (SELECT 1 FROM forms bell_form
       WHERE bell_form.id = ${target} AND (bell_form."ownerId" = ${reader}
@@ -239,6 +250,7 @@ export const BELL_ROW_GATE: Readonly<Record<NotificationType, BellRowGate>> = {
   // The reader's own profile, follow, payment, cashier enrolment and live.
   profile_correction_applied: 'reader',
   profile_correction_refused: 'reader',
+  alumni_merge_done: 'reader',
   follow_request: 'reader',
   follow_accepted: 'reader',
   lydia_refund_issued: 'reader',

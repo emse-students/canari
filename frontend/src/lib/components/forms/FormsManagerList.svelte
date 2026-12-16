@@ -198,7 +198,7 @@
     try {
       Log.d('FormsManagerList', `duplicating form ${form.id.slice(0, 8)}`);
       const copy = await duplicateForm(form.id, duplicateTitle(form.title), crypto.randomUUID());
-      showToast(m.form_duplicate_toast());
+      showToast(m.form_duplicate_toast(), 'info');
       await goto(resolve(internalPath(`/forms/${copy.id}/edit`)));
     } catch (e) {
       console.error(`[FORMS] duplicating form ${form.id.slice(0, 8)} failed:`, e);
@@ -257,11 +257,11 @@
       // The answer carries the server's own verdict (`windowState`): the row never re-judges the
       // stored end against this device's clock.
       setForms(forms.map((f) => (f.id === form.id ? { ...f, closedAt, windowState } : f)));
-      showToast(closing ? m.form_list_closed_toast() : m.form_list_reopened_toast());
+      showToast(closing ? m.form_list_closed_toast() : m.form_list_reopened_toast(), 'info');
     } catch (e) {
-      console.error(
-        `[FORMS] ${closing ? 'closing' : 'reopening'} form ${form.id.slice(0, 8)} failed:`,
-        e
+      Log.w(
+        'FormsManagerList',
+        `${closing ? 'closing' : 'reopening'} form ${form.id.slice(0, 8)} failed (code=${refusalCode(e) ?? 'none'}): ${e}`
       );
       showToast(
         formCodeMessage(refusalCode(e)) ??
@@ -284,7 +284,7 @@
       Log.d('FormsManagerList', `keeping form ${form.id.slice(0, 8)} open`);
       await keepFormOpen(form.id);
       setForms(forms.map((f) => (f.id === form.id ? { ...f, staleOpenAsk: false } : f)));
-      showToast(m.form_stale_open_kept_toast());
+      showToast(m.form_stale_open_kept_toast(), 'info');
     } catch (e) {
       console.error(`[FORMS] keeping form ${form.id.slice(0, 8)} open failed:`, e);
       showToast(formCodeMessage(refusalCode(e)) ?? m.form_stale_open_error());
@@ -307,7 +307,7 @@
           f.id === form.id ? { ...f, closedAt, windowState, staleOpenAsk: false } : f
         )
       );
-      showToast(m.form_stale_open_dated_toast());
+      showToast(m.form_stale_open_dated_toast(), 'info');
     } catch (e) {
       console.error(`[FORMS] dating the close of form ${form.id.slice(0, 8)} failed:`, e);
       // The server says the form is not open any more (closed or unpublished elsewhere): the question
@@ -479,7 +479,10 @@
   }
 
   function openView(form: Form) {
-    openFormView(formViewHref(form, !!form.hasUnpublishedChanges));
+    openFormView(
+      formViewHref(form, !!form.hasUnpublishedChanges),
+      `${page.url.pathname}${page.url.search}`
+    );
   }
 
   async function exportForm(form: Form, format: SubmissionsExportFormat) {

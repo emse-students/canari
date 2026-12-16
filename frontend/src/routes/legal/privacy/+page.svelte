@@ -569,16 +569,21 @@
           retrait, d'un ajout et, avant le créneau, par un rappel ; Canari enregistre pour cela le
           délai de rappel que chacun choisit, et l'heure à laquelle ce rappel est parti. Le message
           qu'un organisateur joint à une annulation n'est pas conservé avec la réservation : il ne
-          figure que dans la notification. Sur un espace accessible par son seul lien, la
-          notification sur l'écran verrouillé ne nomme ni l'espace ni l'organisateur. Dans
-          l'application, la notification nomme le lieu (l'espace et la ressource, qui peut porter le
-          nom d'une personne ; rien sur un espace accessible par son seul lien) et le début du
-          créneau. Ces notifications, message, lieu et début du créneau compris, sont supprimées au
-          bout de 90 jours, comme toute notification dans l'application, y compris lorsque l'espace
-          a été supprimé entre-temps. Quand vous demandez un lien d'abonnement à l'agenda, Canari
-          enregistre votre identifiant et l'agenda choisi (campus, formation ou association) jusqu'à
-          ce que vous révoquiez vos liens, que l'association soit supprimée ou que votre compte le
-          soit ; quiconque détient ce lien voit ce que vous voyez de cet agenda, et rien de plus.
+          figure que dans la notification. Les organisateurs d'un espace qui l'ont activé dans leurs
+          réglages (désactivé par défaut) sont aussi prévenus d'une nouvelle réservation : la
+          notification nomme la personne qui l'a faite, le lieu et le créneau, y compris sur l'écran
+          verrouillé de l'organisateur. Désactiver ce réglage n'arrête que les nouvelles
+          notifications : celles déjà reçues restent dans l'application jusqu'à leur suppression au
+          bout de 90 jours. Sur un espace accessible par son seul lien, la notification sur l'écran
+          verrouillé ne nomme ni l'espace ni l'organisateur. Dans l'application, la notification
+          nomme le lieu (l'espace et la ressource, qui peut porter le nom d'une personne ; rien sur
+          un espace accessible par son seul lien) et le début du créneau. Ces notifications,
+          message, lieu et début du créneau compris, sont supprimées au bout de 90 jours, comme
+          toute notification dans l'application, y compris lorsque l'espace a été supprimé
+          entre-temps. Quand vous demandez un lien d'abonnement à l'agenda, Canari enregistre votre
+          identifiant et l'agenda choisi (campus, formation ou association) jusqu'à ce que vous
+          révoquiez vos liens, que l'association soit supprimée ou que votre compte le soit ;
+          quiconque détient ce lien voit ce que vous voyez de cet agenda, et rien de plus.
         </dd>
       </div>
       <div>
@@ -728,6 +733,17 @@
           rappeler qu'une seule fois, 30 jours plus tard, si vous n'avez toujours pas de photo. Une
           copie est gardée sur l'appareil jusqu'à la suppression du compte ou la réinitialisation de
           l'appareil.
+        </dd>
+      </div>
+      <div>
+        <dt>Parties CanaQuiz</dt>
+        <dd>
+          Quand vous jouez à un quiz en direct : le pseudonyme que vous avez choisi, votre
+          personnage, vos réponses, vos points et vos temps de réponse, visibles de l'animateur de
+          la partie (qui peut masquer un pseudonyme ou une réponse saisie, ou vous retirer de la
+          partie). Un invité qui rejoint avec un code n'a pas de compte. Les données de la partie
+          sont supprimées 30 jours après sa fin, ou 30 jours après sa création si la partie n'a
+          jamais été terminée.
         </dd>
       </div>
       <div>
@@ -1062,6 +1078,13 @@
             </td>
           </tr>
           <tr>
+            <td>Parties CanaQuiz (pseudonyme, personnage, réponses, points)</td>
+            <td
+              >30 jours après la fin de la partie (après sa création si elle n'a jamais été
+              terminée), puis supprimées automatiquement</td
+            >
+          </tr>
+          <tr>
             <td>Journal de diagnostic envoyé à l'équipe</td>
             <td
               >30 jours après l'envoi, puis supprimé automatiquement ; supprimé aussi à la
@@ -1070,7 +1093,7 @@
           </tr>
           <tr>
             <td>Sessions de connexion, et leur clé de restauration sur Android</td>
-            <td>7 jours sans utilisation ; la clé disparaît avec sa session</td>
+            <td>30 jours sans utilisation ; la clé disparaît avec sa session</td>
           </tr>
           <tr>
             <td>Présence en ligne</td>
@@ -1411,7 +1434,7 @@
           <tr>
             <td>Cookie <code>canari_refresh</code> (inaccessible au code de la page)</td>
             <td>Garder votre session ouverte</td>
-            <td>7 jours</td>
+            <td>30 jours</td>
           </tr>
           <tr>
             <td>Cookie <code>canari_ws_token</code></td>
@@ -1585,7 +1608,7 @@
           nouveau téléphone restauré depuis cette sauvegarde reprend la session sans nouvelle
           connexion, et l'ancien téléphone en est alors déconnecté. Canari ne conserve que la partie
           publique de cette clé, rattachée à la session ; elle disparaît avec la session
-          (déconnexion, 7 jours sans utilisation, suppression du compte). Canari n'envoie rien à
+          (déconnexion, 30 jours sans utilisation, suppression du compte). Canari n'envoie rien à
           Google : la clé est créée et sauvegardée par le téléphone lui-même.
         </dd>
       </div>

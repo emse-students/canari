@@ -40,8 +40,9 @@
  * X-Internal-Secret so only social-service (which owns association-admin authz) can
  * remove blobs - a logged-in client cannot delete another association's public assets.
  *
- * Size limit: configurable via MEDIA_MAX_SIZE_MB (default 100 MB, capped at 100 by policy), and
- * published by GET /media/limits so a client never has to carry a build-time copy of it.
+ * Size limit: the platform setting `media_max_mb` (migration 049, `/admin/platform`), read per request
+ * through social-service's relay (`media-limit.ts`) and published by GET /media/limits so a client
+ * never has to carry a build-time copy of it. There is no env var and no code constant.
  * The service never inspects the ciphertext content.
  */
 import {
@@ -58,6 +59,7 @@ import {
   Headers,
   Query,
   UseInterceptors,
+  UseGuards,
   UploadedFile,
   NotFoundException,
   GoneException,
@@ -102,21 +104,12 @@ import { assertInternalSecret } from './internal-secret.util';
 import { datingAccessToken, readAccessToken, type AccessCredential } from './access-token';
 import { assertMintableUserId } from './user-id';
 import { fetchLivesMode } from './lives-mode';
+import { fetchMediaMaxBytes } from './media-limit';
+import { SINGLE_REQUEST_MAX_BYTES, SingleRequestBodyGuard } from './single-request-limit';
 import { handedRetention, mediaRetention, type MediaRetentionDays } from './retention-settings';
 import { requireUploadedFile, uploadedFileBuffer, uploadedFileMime } from './uploaded-file';
 import { RouteParams } from '../common/route-params';
 
-const POLICY_MAX_MEDIA_MB = 100;
-const CONFIGURED_MAX_MB = parseInt(process.env.MEDIA_MAX_SIZE_MB ?? '100', 10);
-const MAX_BYTES =
-  Math.min(
-    Number.isFinite(CONFIGURED_MAX_MB) && CONFIGURED_MAX_MB > 0
-      ? CONFIGURED_MAX_MB
-      : POLICY_MAX_MEDIA_MB,
-    POLICY_MAX_MEDIA_MB
-  ) *
-  1024 *
-  1024;
 const CHUNK_MAX_BYTES = 50 * 1024 * 1024;
 
 /** Public branding images (association logos); JWT required for upload only. */
@@ -206,6 +199,14 @@ export class MediaController {
     }
   }
 
+  /**
+   * The upload ceiling in force right now, in bytes (the platform setting, read through the relay -
+   * `media-limit.ts`). A 503 when it cannot be read: an upload is never bounded by a guess.
+   */
+  private maxBytes(): Promise<number> {
+    return fetchMediaMaxBytes(this.logger);
+  }
+
   // ---------------------------------------------------------------------------
   // Auth helper - reads the account of an ACCESS token (`subjectOfAccessToken`: the signature, an
   // expiry that is there and ahead, the type, the subject - the checks chat-gateway makes)
@@ -288,6 +289,9 @@ export class MediaController {
   /**
    * The upload ceiling, as ONE fact the client asks for rather than one it is built with.
    *
+   * Since 2026-12-14 the number is the platform setting `media_max_mb`, read per request; the
+   * `MEDIA_MAX_SIZE_MB` env variable named in the history below no longer exists.
+   *
    * ## What was wrong with a build-time number
    *
    * The client refused a file over `VITE_MEDIA_MAX_SIZE_MB`, a Vite variable inlined at BUILD time.
@@ -313,17 +317,21 @@ export class MediaController {
    *   AES-GCM tag, the IV travelling beside the blob rather than inside it.
    */
   @Get('limits')
-  limits(): { maxBytes: number } {
-    return { maxBytes: MAX_BYTES };
+  async limits(): Promise<{ maxBytes: number }> {
+    return { maxBytes: await this.maxBytes() };
   }
 
   // ---------------------------------------------------------------------------
   // POST /media/upload
   // ---------------------------------------------------------------------------
   @Post('upload')
+  // A single request is bounded by what the client sends in one (<= 8 MiB) and the host delivers
+  // (10 MiB), NOT by the platform ceiling: large files take upload sessions. The guard refuses a
+  // declared Content-Length over it before multer buffers.
+  @UseGuards(SingleRequestBodyGuard)
   @UseInterceptors(
     FileInterceptor('file', {
-      limits: { fileSize: MAX_BYTES },
+      limits: { fileSize: SINGLE_REQUEST_MAX_BYTES },
       // Store entirely in memory - we pass raw bytes to Garage
       storage: undefined,
     })
@@ -334,16 +342,21 @@ export class MediaController {
     @Req() req: Request
   ): Promise<{ mediaId: string }> {
     const { sub: ownerId, issuedAt } = this.verifyCredential(req);
+    const maxBytes = await this.maxBytes();
 
     let upload: ReturnType<typeof requireUploadedFile>;
     try {
       upload = requireUploadedFile(file);
     } catch {
-      // NAMES THE CONFIGURED CEILING, NOT THE POLICY ONE. This said `POLICY_MAX_MEDIA_MB` - 100 -
-      // on a service that has always run at 50, so the one line a caller reads when an upload is
-      // refused announced a limit twice the real one.
+      // NAMES THE CEILING IN FORCE: the one line a caller reads when an upload is refused.
       throw new PayloadTooLargeException(
-        `No file provided or file exceeds size limit (${MAX_BYTES} bytes max)`
+        `No file provided or file exceeds size limit (${maxBytes} bytes max)`
+      );
+    }
+    if (upload.size > maxBytes) {
+      this.logger.warn(`Upload refused for ${ownerId}: ${upload.size} bytes over ${maxBytes}`);
+      throw new PayloadTooLargeException(
+        `No file provided or file exceeds size limit (${maxBytes} bytes max)`
       );
     }
 
@@ -443,7 +456,7 @@ export class MediaController {
       ownerId,
       retentionClass,
       totalBytes,
-      MAX_BYTES,
+      await this.maxBytes(),
       issuedAt
     );
     // The service logs the opening (one line); the controller adds none.
@@ -456,7 +469,7 @@ export class MediaController {
   @Post('upload/chunk/:id')
   @UseInterceptors(
     FileInterceptor('chunk', {
-      limits: { fileSize: CHUNK_MAX_BYTES }, // Max 50 MB per chunk
+      limits: { fileSize: CHUNK_MAX_BYTES }, // one LEGACY chunk, never the file: the file's ceiling is the platform setting
       storage: undefined,
     })
   )
@@ -467,7 +480,7 @@ export class MediaController {
   ): Promise<{ ok: boolean }> {
     const ownerId = this.verifyToken(req);
     const buffer = uploadedFileBuffer(file);
-    await this.uploadSessions.chunkAppend(ownerId, id, buffer, MAX_BYTES);
+    await this.uploadSessions.chunkAppend(ownerId, id, buffer, await this.maxBytes());
     return { ok: true };
   }
 
@@ -499,7 +512,7 @@ export class MediaController {
     const mediaId = await this.uploadSessions.chunkComplete(
       ownerId,
       id,
-      MAX_BYTES,
+      await this.maxBytes(),
       retentionClass,
       issuedAt
     );
@@ -537,7 +550,7 @@ export class MediaController {
         header: body?.header,
         encoding: body?.encoding,
       },
-      MAX_BYTES,
+      await this.maxBytes(),
       issuedAt
     );
   }
@@ -931,8 +944,8 @@ export class MediaController {
   // POST /media/internal/owned - which of these objects did this member upload (read-only)
   // ---------------------------------------------------------------------------
   /**
-   * Sole consumer: social-service, before a comment or a post stores the ids it cites. Changes
-   * nothing - the rule is {@link MediaService.ownedBy}.
+   * Sole consumer: social-service, before a comment or a post stores the ids it cites. It is a
+   * citation call (clears a delete reservation) - the rule is {@link MediaService.ownedBy}.
    */
   @Post('internal/owned')
   owned(
@@ -1571,6 +1584,17 @@ export class MediaController {
     // server's read of the whole object before it knows the answer (and the status, the length and
     // the range), and no object is held in memory per reader.
     res.flushHeaders();
+    // The reader may have hung up while the store was being opened: `pipeline` onto a destroyed
+    // response THROWS (`Cannot pipe to a closed or destroyed stream`) before its callback can name
+    // it, and Nest's catch-all then printed an ERROR with a stack and no media id. A client going
+    // away is expected: say what happened at the level it deserves, release the store read, return.
+    if (res.destroyed || res.writableEnded) {
+      this.logger.debug(
+        `media ${id.slice(0, 8)}: the reader closed before the body started - the store read is stopped`
+      );
+      result.stream.destroy();
+      return;
+    }
     // `pipeline`, not `pipe`, for the reason of the live segments above: when the reader hangs up
     // it destroys BOTH ends, so the store's read (a socket to the object store) is released instead
     // of being left open until the whole object has been pulled for nobody.

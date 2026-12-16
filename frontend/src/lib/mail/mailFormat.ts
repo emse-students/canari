@@ -135,6 +135,30 @@ export function rowFaces(senders: readonly MailAddress[], self: readonly string[
   return (others.length ? others : people).slice(0, MAX_ROW_FACES);
 }
 
+/**
+ * A DRAFT ROW'S NAMES (the Drafts folder): who the draft is addressed to, never a sender - the account
+ * is the author of every draft, so "Expéditeur inconnu" said nothing. "À : <names>" with the rules of
+ * {@link sendersLine} (one person in full, several by first name, three at most and "+N"); "Sans
+ * destinataire" while nobody is addressed yet.
+ */
+export function recipientsLine(recipients: readonly MailAddress[]): string {
+  if (!recipients.length) return m.mail_draft_no_recipient();
+  const alone = recipients.length === 1;
+  const names = recipients
+    .slice(0, MAX_ROW_NAMES)
+    .map((p) => (alone ? displayNameOf(p) : mailFirstName(p)))
+    .join(', ');
+  const rest = recipients.length - MAX_ROW_NAMES;
+  return m.mail_draft_to({
+    names: rest > 0 ? `${names} ${m.mail_senders_more({ count: rest })}` : names,
+  });
+}
+
+/** The faces of a draft row: the first recipients, at most {@link MAX_ROW_FACES}. */
+export function recipientFaces(recipients: readonly MailAddress[]): MailAddress[] {
+  return recipients.slice(0, MAX_ROW_FACES);
+}
+
 /** The quick filters of a list (the pills above it): each one a Zimbra search term. */
 export type MailListFilter = 'all' | 'unread' | 'flagged' | 'attachment';
 
@@ -214,4 +238,51 @@ export function foldRecipients(
 ): { shown: string[]; others: number } {
   if (names.length <= shown + 1) return { shown: [...names], others: 0 };
   return { shown: names.slice(0, shown), others: names.length - shown };
+}
+
+/** What the in-app viewers can show of an attachment without saving it. */
+export type AttachmentViewKind = 'pdf' | 'image' | 'video' | 'audio';
+
+const VIEW_EXTENSIONS: Record<string, AttachmentViewKind> = {
+  pdf: 'pdf',
+  jpg: 'image',
+  jpeg: 'image',
+  png: 'image',
+  gif: 'image',
+  webp: 'image',
+  avif: 'image',
+  bmp: 'image',
+  mp4: 'video',
+  m4v: 'video',
+  webm: 'video',
+  mov: 'video',
+  mp3: 'audio',
+  m4a: 'audio',
+  aac: 'audio',
+  ogg: 'audio',
+  oga: 'audio',
+  opus: 'audio',
+  wav: 'audio',
+  flac: 'audio',
+};
+
+/**
+ * Which in-app viewer opens an attachment, or `null` when it can only be saved. The declared type
+ * wins; a missing or generic one (`application/octet-stream`, what many mailers write) falls back to
+ * the name's extension. SVG is never opened: it is a document that can carry script, and the one
+ * safe place for it is the member's own viewer after saving.
+ */
+export function attachmentViewKind(
+  contentType: string,
+  filename: string
+): AttachmentViewKind | null {
+  const type = contentType.split(';')[0].trim().toLowerCase();
+  if (type === 'application/pdf') return 'pdf';
+  if (type.startsWith('image/')) return type === 'image/svg+xml' ? null : 'image';
+  if (type.startsWith('video/')) return 'video';
+  if (type.startsWith('audio/')) return 'audio';
+  if (type && type !== 'application/octet-stream') return null;
+  const dot = filename.lastIndexOf('.');
+  if (dot < 0) return null;
+  return VIEW_EXTENSIONS[filename.slice(dot + 1).toLowerCase()] ?? null;
 }

@@ -9,6 +9,7 @@
  * DOM preview was correct).
  */
 
+import { swallowed } from '$lib/utils/swallowed';
 import { Log } from './Log';
 
 /** Options for {@link rasterizeElementToCanvas}. */
@@ -89,7 +90,9 @@ export async function rasterizeElementToCanvas(
 
   // Force-load the exact families used by the export so the real fonts are available before capture.
   if (fonts.length > 0) {
-    await Promise.all(fonts.map((f) => document.fonts.load(f))).catch(() => {});
+    await Promise.all(fonts.map((f) => document.fonts.load(f))).catch(
+      swallowed('PDF', 'loading the export fonts')
+    );
   }
   await document.fonts.ready;
 

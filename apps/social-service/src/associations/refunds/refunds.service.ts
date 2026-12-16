@@ -223,6 +223,51 @@ export class RefundsService implements OnApplicationBootstrap {
       where: { associationId, status: In(LISTED_PURCHASE_STATUSES) },
       order: { paidAt: 'DESC' },
     });
+    const targets = await this.targetsOf(manager, records);
+    return this.describeRecords(manager, associationId, records, targets, businesses);
+  }
+
+  /**
+   * The refund standing of the payments a DELEGATED child's purchases list that `parentId`'s
+   * Business TOOK - what the receiver's delegation section draws its "Refund" buttons from. Scoped by
+   * the very fact `refund` checks (the account that took the money, never the delegation's current
+   * state): a former receiver still sees what it holds, a new one sees nothing of what it never took,
+   * and a payment the child's OWN Business took is not listed here at all.
+   */
+  async describeDelegated(
+    parentId: string,
+    childId: string
+  ): Promise<{ standings: RefundStanding[]; refunds: RefundView[] }> {
+    const manager = this.refundRepo.manager;
+    this.logger.debug(
+      `[LYDIA-REFUND] delegated payments of ${childId.slice(0, 8)} for ${parentId.slice(0, 8)}`
+    );
+    await this.sweepAbandoned();
+    const businesses = await this.businessesOf(manager, parentId);
+    const all = await manager.find(PurchaseRecord, {
+      where: { associationId: childId, status: In(LISTED_PURCHASE_STATUSES) },
+      order: { paidAt: 'DESC' },
+    });
+    const allTargets = await this.targetsOf(manager, all);
+    const records = all.filter((r) => {
+      const target = allTargets.get(r.id);
+      return Boolean(target?.ok && businesses.includes(target.vendorToken));
+    });
+    this.logger.debug(
+      `[LYDIA-REFUND] ${records.length} of ${all.length} payment(s) of ${childId.slice(0, 8)} ` +
+        `were taken by ${parentId.slice(0, 8)}'s Business`
+    );
+    return this.describeRecords(manager, parentId, records, allTargets, businesses);
+  }
+
+  /** The standings and refunds of `records`, read with `businesses` as the refunder's own. */
+  private async describeRecords(
+    manager: EntityManager,
+    associationId: string,
+    records: PurchaseRecord[],
+    targets: Map<string, Target>,
+    businesses: string[]
+  ): Promise<{ standings: RefundStanding[]; refunds: RefundView[] }> {
     const ids = records.map((r) => r.id);
     const refunds = ids.length
       ? await manager.find(LydiaRefund, {
@@ -230,7 +275,6 @@ export class RefundsService implements OnApplicationBootstrap {
           order: { requestedAt: 'DESC' },
         })
       : [];
-    const targets = await this.targetsOf(manager, records);
     const standings: RefundStanding[] = [];
     for (const record of records) {
       const target = targets.get(record.id) as Target;
@@ -978,7 +1022,7 @@ export class RefundsService implements OnApplicationBootstrap {
           out.set(record.id, { ok: false, reason: 'untraceable' });
           continue;
         }
-        // The ONE test the top-up dispatch itself uses (`ProductsService.dispatchTopUp`): the
+        // The ONE test the top-up dispatch itself uses (`ProductsService.enqueueTopUpDelivery`): the
         // product's type. A product deleted since is `unidentified` - never guessed to be or not be
         // a top-up.
         const withdrawal: RefundWithdrawal =

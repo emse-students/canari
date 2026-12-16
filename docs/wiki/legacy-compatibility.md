@@ -557,25 +557,6 @@ historical account has nothing left to refund (its rows deleted by an admin, pay
 one pull request: a held migration dropping the table, the module and its callers back to the
 association's columns, the code, the panel, the wording, the strip and this entry.
 
-### Removal once upstream adminer ships `libpq >= 18.7-r0` - the adminer image this repository builds (owner, 2026-11-13)
-
-**Site:** `infrastructure/local/Dockerfile.adminer`, its two lines in `.github/workflows/build.yml`
-(`SERVICE_DOCKERFILE`, `ALL_SERVICES`), its line in `scheduled.yml`'s GHCR prune list, and production's
-`adminer` service (`image: ghcr.io/.../canari/adminer:${TAG}`, `build:`, `canari.deploy.replace: exclusive`).
-**What it humours:** upstream's newest image, `adminer:6.3.0` (`sha256:3a07decd...`, 2026-11-06), carries
-Alpine's `libpq 18.6-r0` and its 38 HIGH PostgreSQL advisories, fixed in Alpine 3.24's `18.7-r0`; the
-image scan failed every pull request from 2026-11-13. The owner chose a patched image over an allowlist
-and over removing the console: that same digest, `apk upgrade --no-cache libpq` (the `libpq` half left on 2026-11-27, the base carries it; only `libxml2` is moved now), back to `USER adminer`.
-The scan builds it and reads the result ([cicd](cicd.md#container-images-are-scanned-2026-10-23)).
-**The cost while it stands:** a tenth image built per release, and adminer replaced by every release (a
-gap on a console only a global admin opens) where a pinned image moved only with its digest.
-**Removal condition:** Dependabot moves the `FROM` (the `docker` ecosystem reads `infrastructure/local`)
-to an upstream build whose `libxml2` is `>= 2.13.9-r5` (the one package the `RUN` moves) - read in the scan of that pull
-request, or with `trivy image adminer:<tag>`. Then, in one pull request: production's service back to `image:
-adminer:<tag>@sha256:<digest>` with `canari.deploy.replace: pinned` and no `build:`; delete the
-Dockerfile, its `build.yml` and `scheduled.yml` lines, the image checks of `adminer-route.test.mjs`, and
-this entry. The scan then reads the upstream reference again (`image-scan-targets.sh`).
-
 ### Removal with WP6, once `[PROFILE_CURSUS_BEHIND]` is silent for 7 days - the legacy pair as a cursus view (D32, 2026-11-14)
 
 **Site:** `cursusViewsOf` (`apps/core-service/src/users/miconnect-profile.ts`), served as
@@ -872,7 +853,7 @@ floor refuses them. The column still holds what older builds wrote, until slice 
   edit an older build made in between is moved by the next run, as a second message.
 - **The fact is asked first (2026-12-10).** `readNotepadForMove` calls `GET /users/me/notepad-held` (always `200`, `{ held }`) before `me/notes`, so a new device holding no notepad never asks for the `410` the browser would print as a console error. The `410` stays for the race where another device moves the notepad between the two calls. The held-check goes with the routes below.
 - **Removal condition.** No row holding a notepad (the count in
-  [the entry](backlog.d/p3-drop-the-notepad-columns-once-every-notepad-moved.md)) AND `minClientVersion`
+  [the entry](backlog.d/held-migrations-and-dead-schema.md#p3---drop-the-three-notepad-columns-of-users-once-every-notepad-has-moved)) AND `minClientVersion`
   past `1.8.2`: the three routes, `POST /users/me/notes/moved`, `users/notepad.ts`, the client's
   `notepadMigration.ts`, `GET /users/me/notepad-held` and the three columns go together (a held migration).
 
@@ -932,7 +913,7 @@ the field.
 **The cost while it stands:** none beyond the route.
 **Removal condition:** `minClientVersion` covers the first release carrying 147 on BOTH stores. Then
 delete the controller, its `anonymous-surface` and `auth-request-coverage` lines, and this entry -
-together with the drop of the table ([backlog](backlog.d/drop-the-global-association-categories.md)).
+together with the drop of the table ([backlog](backlog.d/held-migrations-and-dead-schema.md#p3---drop-association_categories-and-associationscategoryid-left-in-the-schema-by-migration-147)).
 
 ### No date yet - the full roster pass for a server without key-group versions (2026-11-22)
 
@@ -1045,6 +1026,8 @@ earlier reaches the floor clients as a wrong sentence and a dead link, which no 
    the `PushContentKey` union) disagree.
 **Removal condition:** none; this is a floor requirement, not a shim.
 
+**`alumni_merge_done` (2026-12-11)**: the notice an alumnus gets when an admin's "Rattacher" completes, a bell row only (no push key), floor `1.10.1` (`ALUMNI_MERGE_DONE_MIN_CLIENT_VERSION`) ([decision](decisions/2026-12-11/the-merged-alumnus-is-told-by-an-in-app-notice-only.md)).
+
 **`form_stale_open` (owner, 2026-11-21)**: the question put to a form left open, a bell row only (no push key,
 no native table), floor `1.8.0` (`FORM_STALE_OPEN_MIN_CLIENT_VERSION`): a build below it is never served the
 row, so it draws nothing unknown ([forms](frontend/modules/forms.md#the-question-put-to-a-form-left-open-owner-2026-11-21-migration-180)).
@@ -1109,7 +1092,7 @@ The unknown-type row above is a SIGNAL that this rule failed, never the path.
   without a header, which nothing allows. Birthdays shipped in `1.6.9`, so the population - a reader
   who switched them off on a `1.6.9` device and then saves from a `1.6.8` one - is near zero, and it
   ends with the update. Every category from `suggestions` on is covered, by the header.
-**SWITCHED ON at the `1.7.0` floor (2026-11-20, owner decision of 2026-11-18): `form_paid_over_capacity`, `lydia_payments_active`, `lydia_payments_paused` and `lydia_cashier_added`.** `FORM_ORGANISER_ALERT_ENABLED` (#2228, `v1.4.0`), `LYDIA_PAYMENTS_NOTIFICATIONS_ENABLED` (lot 2, `v1.5.3`) and `LYDIA_CASHIER_NOTIFICATIONS_ENABLED` (lot 3, `v1.6.0`) are `true`; each flip condition below is met, since every one of those builds is below the floor, and each constant stays as the kill switch (nothing to remove). The three owe a phone reading on the next alpha. The paragraphs that follow keep the rule each was held under. Still OFF: `LYDIA_REFUND_NOTIFICATIONS_ENABLED`.
+**SWITCHED ON at the `1.7.0` floor (2026-11-20, owner decision of 2026-11-18): `form_paid_over_capacity`, `lydia_payments_active`, `lydia_payments_paused` and `lydia_cashier_added`.** `FORM_ORGANISER_ALERT_ENABLED` (#2228, `v1.4.0`), `LYDIA_PAYMENTS_NOTIFICATIONS_ENABLED` (lot 2, `v1.5.3`) and `LYDIA_CASHIER_NOTIFICATIONS_ENABLED` (lot 3, `v1.6.0`) are `true`; each flip condition below is met, since every one of those builds is below the floor, and each constant stays as the kill switch (nothing to remove). The three owe a phone reading on the next alpha. The paragraphs that follow keep the rule each was held under. `LYDIA_REFUND_NOTIFICATIONS_ENABLED` followed on 2026-12-12 (below).
 
 **Built 2026-10-22, ON since the 1.7.0 floor (2026-11-20): `form_paid_over_capacity`**, the organiser alert for a
 payment that landed on a full form ([forms](frontend/modules/forms.md#the-organiser-is-told-when-a-payment-lands-over-capacity-d3-built-2026-10-22-switched-off)).
@@ -1191,14 +1174,16 @@ on any up-to-date client). `LYDIA_RESPONSABLE_NUMBER_CHANGE_FORBIDDEN` is a 403,
 "not allowed to manage the payout account". Nothing to remove: these are wordings, and the floor
 rule above (`minClientVersion` at or above lot 3) retires them.
 
-**Built and waiting on its floor (2026-10-31): `lydia_refund_issued`**, the notice telling a payer that an
-association refunded one of their payments (Lydia enrolment lot 4). It ships behind
-`LYDIA_REFUND_NOTIFICATIONS_ENABLED = false` (`apps/social-service/src/associations/refunds/lydia-refund-notifier.service.ts`);
-while it is off nothing is written, Lydia's own e-mail to the payer (`notify_payer`) tells them and the
-refund's row is the record. **Flip condition:** `minClientVersion` at or above the first release carrying
-Lydia enrolment lot 4 (PR to be numbered), on BOTH estates, once Play and the App Store serve it - then a
-one-line pull request sets the constant to `true` and changes the spec that pins it. A client older than
-that release draws it as the neutral unknown-type row. Done in the same pull request: the push key and
+**SWITCHED ON (2026-12-12, owner): `lydia_refund_issued`**, the notice telling a payer that an
+association refunded one of their payments (Lydia enrolment lot 4). It shipped behind
+`LYDIA_REFUND_NOTIFICATIONS_ENABLED = false` (`apps/social-service/src/associations/refunds/lydia-refund-notifier.service.ts`)
+and is now `true`; the constant stays as the kill switch (while off nothing is written, Lydia's own
+e-mail to the payer (`notify_payer`) tells them and the refund's row is the record). **Flip condition,
+met and checked from facts on 2026-12-12:** lot 4 (PR #2797) first shipped in `1.5.3`; `minClientVersion`
+read from `GET /api/version` was `1.9.2` on production and `1.8.6` on dev, both above `1.5.3`, so
+a client older than lot 4 cannot connect (the floor is the stores' served set: a stable ships only once
+both stores took it). A client older than that release would have drawn it as the neutral
+unknown-type row. Done in the same pull request: the push key and
 French legacy sentence, the `forms` push category, the native tables (Android, the iOS app and its
 notification extension), the client row, `KNOWN_NOTIFICATION_TYPES`, and the destination (the payer's
 `/account/purchases`, where the payment reads `Remboursé`). The type name is shared through the same
@@ -1501,7 +1486,7 @@ Add), the conversation base is served without the asking device's seat (a join r
 ([the gate](protocols/mls-availability-no-holder.md#the-gate-d1-waits-for-d2-and-d3-on-every-member-client)).
 **Removal condition, two parts, in order:** (1) the self-join and a member's Add of the same device
 made exclusive on the server - today a `pending` row withdrawn from Redis is still served by
-`getPendingInvitations` ([backlog](backlog.d/p2-the-further-device-self-join-and-a-members-add-are-not-exclusive.md));
+`getPendingInvitations` ([backlog](backlog.d/mls-joins-welcomes-and-the-add-lock.md#p2---before-d1-opens-a-further-devices-self-join-and-a-members-add-of-it-are-not-exclusive-on-the-server));
 (2) a CLIENT FLOOR - `minClientVersion` at least the first release carrying D2/D3 (`1.6.7` at the
 earliest; read it from `gh release list` and the merge commit). Then the constant flips to `true` in its own one-line pull request, and once a later floor is
 reached the constant and its two reads go.
@@ -1656,7 +1641,7 @@ challenges, and its sign-in fails against the older server until it reads `/api/
 **Removal condition:** `minClientVersion` at or above the first stable carrying the client half, on
 both estates with both stores serving it, AND the warning silent on production for a week. Then the
 branch becomes a 400, which is what makes PKCE REQUIRED rather than offered. It also needs the
-redirect hardening in [backlog](backlog.d/p2-the-mobile-sign-in-returns-through-a-custom-scheme-pkce-binds-the-code-not.md)
+redirect hardening in [backlog](backlog.d/auth-refresh-sign-out-and-sessions.md#p2---the-mobile-sign-in-returns-through-a-custom-scheme-pkce-binds-the-code-not-the-app-2026-10-23)
 to close what PKCE alone does not.
 
 ### No date yet - the exclusions route answered without `withheld`, by a server older than 2026-10-22
@@ -2317,3 +2302,9 @@ The unpaged admin list was replaced by the keyset page `GET /api/users/admin/peo
 
 `updatePosterProject` and `publishPosterProject` (`associations/api.ts`) send the plain `layout` / `carte` object when the body fits the edge WAF's leaf budget, and `layoutText` / a carte string only above it ([json-body-leaf-budget](frontend/json-body-leaf-budget.md)). The object-first order exists because a stable reaches the stores before production deploys: an older social service ignores `layoutText` (the save is lost silently) and answers 400 to a carte text. **Removal:** when the social service that reads `layoutText` and the carte text has been in production for a full stable cycle and the store floor is at or above the first build carrying the client change ([the floor rule](#the-floor-rule-raised-when-both-stores-serve-the-latest-update-owner-2026-10-24)), the object-first branch and `fitsLeafBudget` may go and the client may always send text. Until then both shapes stay.
 
+
+## Packed request bodies when over the leaf budget (removal condition)
+
+`packWhenOverBudget` (`frontend/src/lib/utils/jsonLeafBudget.ts`) sends a JSON body as the one-leaf envelope `{ "packedJson": "<body text>" }` only when the body exceeds the edge WAF's leaf budget; `unpackJsonBody` in social-service and chat-delivery unwraps it ([json-body-leaf-budget](frontend/json-body-leaf-budget.md#the-packed-envelope)). The plain body is kept whenever it fits, because a stable reaches the stores before production deploys and a server without the middleware answers 400 to the envelope (such a body was refused by the edge with a 403 before, so no body that worked stops working). - **What.** The dual shape of `packWhenOverBudget`: a build before the one carrying it sends an over-budget body plain, which the edge refuses with a 403 as before; a build carrying it packs above the budget. The envelope itself, its allowlist (`packed-routes.ts`) and its caps stay: they are the mechanism, not a shim.
+- **Removal condition.** `minClientVersion` on both estates passes the stable carrying `packWhenOverBudget`, and no sooner than 2027-02-01. Then delete the "a server without the middleware answers 400" caveat from this section and the wiki page, and fold the four `over` reasons of the `request-body-leaves.baseline.json` files that name the envelope into plain "carried by the envelope" wording.
+- **Measured by.** The `[PACKED] ... refused` warn lines (a refusal means a client packed a body the server does not accept) stay at zero in the social-service and chat-delivery logs for 30 days.

@@ -10,7 +10,6 @@ import {
   type RecoveryCodeOrigin,
 } from '$lib/crypto/deviceRecoveryCode';
 import { fromHex, saveMlsState, hasMlsState, exportMlsStateAsHex } from '$lib/utils/hex';
-import { refusesCommitsHere } from '$lib/mls-client/stateAuthority';
 import type { IStorage } from '$lib/db';
 import type { IMlsService } from '$lib/mlsService';
 import type { OneDeviceAddResult } from '$lib/mls-client/IMlsService';
@@ -93,6 +92,7 @@ import {
 } from '$lib/mls-client/refusedDevices';
 import { isNeverAdmitted, syncAdmissionFlags } from './admissionState';
 import { createChangeLatch } from '$lib/utils/changeLatch';
+import { mlsGestureHost } from '$lib/mls-client/mlsGestureHost';
 
 /** The `[DISCOVERY] UI group ... kept` verdicts already said, by group - see `createChangeLatch`. */
 export const uiKeptLatch = createChangeLatch();
@@ -759,7 +759,11 @@ export async function processPendingInvitations(params: {
         if (active === false) {
           log(`[PENDING] Group ${groupId} deleted or absent from server - cleaning up invitations`);
           for (const inv of invitations) {
-            mlsService.deleteDeviceMembership(inv.userId, inv.deviceId, groupId).catch(() => {});
+            mlsService
+              .deleteDeviceMembership(inv.userId, inv.deviceId, groupId)
+              .catch(
+                logSwallowed(log, `[PENDING] deleteDeviceMembership ${inv.deviceId} in ${groupId}`)
+              );
           }
         } else {
           // Group present on server but absent from local WASM -> the recovery seam, which decides
@@ -967,7 +971,11 @@ export async function processPendingInvitations(params: {
             );
             // Final for this id (`revoked`, `unregistered`): the rest of the sweep knows it.
             if (!refusalIsTemporary(answer.reason)) cannotBeAdded.set(deviceKey, answer.reason);
-            mlsService.deleteDeviceMembership(inv.userId, inv.deviceId, groupId).catch(() => {});
+            mlsService
+              .deleteDeviceMembership(inv.userId, inv.deviceId, groupId)
+              .catch(
+                logSwallowed(log, `[PENDING] deleteDeviceMembership ${inv.deviceId} in ${groupId}`)
+              );
             continue;
           }
 
@@ -1174,7 +1182,13 @@ export async function processPendingInvitations(params: {
         }
       }
     } finally {
-      if (lockHeld) await mlsService.releaseAddLock(groupId).catch(() => {});
+      if (lockHeld) {
+        await mlsService
+          .releaseAddLock(groupId)
+          .catch(
+            logSwallowed(log, `[ADD_LOCK] release for ${groupId} failed (it expires on its own)`)
+          );
+      }
     }
   }
 
@@ -1208,6 +1222,14 @@ function retirePendingInvitation(
         `[PENDING] Retiring the invitation of ${inv.deviceId} to ${groupId} failed - the next sweep answers it again: ${String(e).slice(0, 100)}`
       )
     );
+}
+
+/**
+ * The handler of a best-effort call whose rejection nobody else reads: it logs what was lost, so a
+ * swallowed failure leaves a line instead of nothing (CLAUDE.md, "every swallowed branch logs").
+ */
+export function logSwallowed(log: (msg: string) => void, what: string): (e: unknown) => void {
+  return (e) => log(`${what}: ${String(e).slice(0, 120)}`);
 }
 
 /**
@@ -1784,7 +1806,7 @@ export async function importUserBackup(params: {
       // is refused at its next write and reloads onto it.
       const outcome = await saveMlsState(userId, fromHex(backup.mlsState), {
         isEnded: () => false,
-        holdsNoLead: refusesCommitsHere,
+        holdsNoLead: () => !mlsGestureHost().runsHere(),
       });
       log(
         outcome === 'written'
@@ -1907,7 +1929,9 @@ export async function handleWelcomeRequest(params: {
   }
 
   const terminalId = requestedGroupId;
-  const terminalMeta = await mlsService.getGroupMeta(requestedGroupId).catch(() => null);
+  // A failed read is NOT "not found": it propagates to the entrance, which reports it as a
+  // FAILED line (`welcomeRequestQueue`) - the requester re-asks every 60 s.
+  const terminalMeta = await mlsService.getGroupMeta(requestedGroupId);
 
   // Group not found on server.
   if (!terminalMeta) {
@@ -2273,7 +2297,13 @@ export async function handleWelcomeRequest(params: {
       log(`[WELCOME_REQ] Error for ${requesterDeviceId}: ${errStr.slice(0, 100)}`);
     }
   } finally {
-    if (lockHeld) await mlsService.releaseAddLock(groupId).catch(() => {});
+    if (lockHeld) {
+      await mlsService
+        .releaseAddLock(groupId)
+        .catch(
+          logSwallowed(log, `[ADD_LOCK] release for ${groupId} failed (it expires on its own)`)
+        );
+    }
     welcomeRequestInProgress.delete(groupId);
   }
 }
@@ -2373,7 +2403,9 @@ export async function handleHistoryRequest(params: {
   // Answer from a settled store, not from one still being written - see the note above.
   // `null`: this leg is already deferred past the drain by `answerAfterMailboxDrained` and owns no
   // catch-up session, so a session open on this group belongs to somebody else and will close.
-  await mlsService.waitForMessageQueueIdle('history request answer', null).catch(() => {});
+  await mlsService
+    .waitForMessageQueueIdle('history request answer', null)
+    .catch(logSwallowed(log, '[HISTORY_REQ] queue-idle wait failed - answering anyway'));
 
   let probe = await awaitProbe(groupId, requesterIdentity, probeWaitMs, electedAt);
   if (!probe) {

@@ -111,7 +111,7 @@ export const LIVE_ENABLED = true;
 
 /**
  * Whether THIS build declares, per platform, that it takes a content-free wake-up push (owner,
- * 2026-11-02; docs/wiki/backlog.d/push-payloads-carry-nothing-for-google-and-apple.md). Sent as
+ * 2026-11-02; docs/wiki/backlog.d/push-payloads-content-free-push.md). Sent as
  * `wake` in every push registration, and the server writes `push_token.wakeCapable` from it - the
  * second lock beside the estate's `push_mode`, so a platform declared `false` keeps the full push
  * whatever the switch says.

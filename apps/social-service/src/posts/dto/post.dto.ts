@@ -560,12 +560,16 @@ export class ListCommentsQueryDto {
   order?: CommentOrder;
 }
 
+/** Most options one vote may tick (a poll never offers more). */
+export const VOTE_OPTIONS_MAX = 50;
+
 export class VotePollDto {
   @IsString()
   @IsOptional()
   userId?: string;
 
   @IsArray()
+  @ArrayMaxSize(VOTE_OPTIONS_MAX)
   @IsString({ each: true })
   @IsNotEmpty({ each: true })
   optionIds: string[];

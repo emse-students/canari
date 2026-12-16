@@ -95,7 +95,7 @@ hardware; `owed` = not done. A blocker closes only when its last column is true.
 | B8 | **Background, Android (WP-C-BG-A)** | **built** (#2162, in `1.3.1-alpha.5`); the declaration is in `src/main/AndroidManifest.xml` since the flip PR (2026-10-22); Play FGS declaration FILLED by the owner 2026-10-21; **twelve readings owed** on the Mi 9T ([below](#wp-c-bg-a---the-android-ongoing-call-service-2026-10-20)) | the readings |
 | B9 | **Background, iPhone (WP-C-BG-I)**: the `audio` mode, in the committed plist since the flip PR (2026-10-22) | **built** (#2164, in `1.3.1-alpha.5`); the failure was read before the fix; **after-fix reading owed** (CALL-L1 row 12); the app-wide side effect ACCEPTED (Q4) | row 12 `PASS` |
 | B10 | **The hardware readings of the audio path**: CALL-L1 rows 0-12 on the current build; the Tier B audio cells (K1, K9, K12 on Mi 9T / iPhone / desktop; K6 both phones) of [the matrix](calls-revival-plan.md#7-the-test-matrix) | **partly read**: audio clean both ways and both transforms fed on `1.3.1-alpha.4` (#2161); forced TURN relay over UDP, TCP and TLS 443 clean on all three engines (#2165, readings PR open on 2026-10-21); row 8 `PASS` on alpha.2. **Owed**: row 0, rows 9-12 on the build carrying their fixes, cellular and campus Wi-Fi (no SIM on the bench), CALL-WS-V6's fix (#2167) on an IPv6-broken Wi-Fi | the board rows `PASS`, never `PASS-DIRTY` |
-| B11 | **Two P2 defects met on the bench**: CALL-PAIR-STALL and CALL-LATE-RING ([backlog](../../backlog.d/p2-a-call-that-never-paired-and-a-ring-for-a-call-already-hung-up-2026-10-20.md)) | **owed**: the dev `call-service` log of that minute and the iPhone's exported log, before any cause is named | diagnosis, then a fix or a refutation |
+| B11 | **Two P2 defects met on the bench**: CALL-PAIR-STALL and CALL-LATE-RING ([backlog](../../device-readings-1-10-1-mi9t-final.md)) | **owed**: the dev `call-service` log of that minute and the iPhone's exported log, before any cause is named | diagnosis, then a fix or a refutation |
 | B12 | **A kill that is not two store releases** (WP-C13, `platform_config.calls_mode` = `off/testers/on`, enforced at `initiate`/`ring`/`room-token`) | **decided yes (Q2), a HARD PRE-FLIP BLOCKER; being built** (another agent) | merged and its `off` read refusing a ring, before the first alpha with the flip |
 | B13 | **The production server preflight** (read-only, below) | **checklist written** (P1-P10, each with its command, 2026-10-21); **owed**: running it after #2180 deploys production, P7 and P8 (c) in the review window | every line of the preflight read |
 | B15 | **An unanswered call was written as a call with a duration** (CALL-WEB-4..7, `1.4.1-alpha.6`, 2026-10-26): cancelled, declined, unreachable and busy calls all read "lasted less than a minute". Two writers disagreed about the same call (`recordCallMissed` and `recordCallEnded`) | **built (draft PR, 2026-10-27)**: ONE writer, `recordCallEnded(ctx, groupId, callId, outcome?, starterId?)` in `utils/chat/callSystemMessages.ts`; `recordCallMissed` is deleted. The outcome is TYPED (`CallEndReason`: `cancelled` / `declined` / `not-answered` / `busy`, absent = answered), sent on the hangup as proto `CallMsg.end_reason`, stored in the row as `callEvent.outcome`, never read from text. See [the call record](#the-call-record-one-writer-a-typed-reason-2026-10-27) | read on the web rows (CALL-WEB-4..7), then the blocker closes |
@@ -158,6 +158,8 @@ B15 and B16, built together because the busy answer is one of the reasons.
   `callEvent.outcome` / `starterId` instead is a P3 in the [backlog](../../backlog.md).
 - Tests: `callSystemMessages.outcome.test.ts` (writer, sides, races, signal path),
   `codec.call.test.ts`, and the busy / reason describes of `CallService.p2p.test.ts`.
+
+**A call row is drawn from its typed outcome (2026-12-13).** `MessageBubble` words a row that carries `callEvent.outcome` through `callRecordDisplayText` (`envelope.ts`) in the ACTIVE locale, so a language switch re-words it; a missed call names its starter through the same display-name resolver as a notice. The text baked at write time stays the fallback for an answered call (its duration is not stored), a row written before `outcome` existed, and a missed call whose starter's name is not known yet. Tests: `MessageBubble.callOutcome.svelte.test.ts`.
 
 ### The order
 
@@ -690,11 +692,11 @@ Objective-C was not compiled at all** (written on Windows; the iOS CI job is its
 - **K8**: full-screen CallKit on the lock screen. Slide to answer, then "More > Open in Canari", then
   the PIN, joined. The bench phone has no device passcode, so no Face ID step showed. An answer
   opened 42 s late lost the call (fixed 2026-12-05: the answer reaches the server at the tap,
-  [its reading](../../backlog.d/reading-a-call-is-answered-without-the-app-lock.md)).
+  its reading).
 - **K8b**: the caller's cancel ended the CallKit ring within a second (`ended (reason=2)`), better
   than the named limitation.
 - **The foreground ring** flashed a CallKit banner over the in-app ring
-  ([P3](../../backlog.d/p3-ios-a-foreground-ring-flashes-the-callkit-banner-over-the-in-app-ring.md)).
+  ([P3](../../backlog.d/group-calls-roster-resume-and-ios-ring.md#p3---ios-a-foreground-ring-flashes-the-callkit-banner-over-the-in-app-ring-because-the-server-still-sends-the-voip-push)).
 
 **Operator actions (the owner's):**
 - **Play Console**: Android 14+ grants `USE_FULL_SCREEN_INTENT` by default only to calling and alarm
@@ -909,6 +911,16 @@ either. So:
   `CallServiceRetiredError`, so a hangup or a key derivation of account A's call never leaves as
   account B. `initServices` RETIRES the replaced service (`CallService.retire`): its call ends
   locally - no notice, no record, no presence - and its held hangup notices are dropped.
+  **THE SERVICE IS ENSURED WHEN A LOGIN GOES LIVE, NOT ONLY ON THE SHELL'S MOUNT** (defect D1, found by
+  the group-call readings of 2026-12-14): a sign-out then a sign-in as ANOTHER account in the same
+  process left the session holding account A's service - the shell rebuilds it on a mount, or on a
+  user id appearing off the login routes, and a login run from `/login` does neither - so answering
+  a call threw `CallServiceRetiredError` ("the session holds another account"). `ensureCallService`
+  (`useChatSession`) is keyed on the (client, account) pair and runs from `initServices` AND from
+  `setIsLoggedIn(true)`; a service not yet bound to an account (built before the login) is kept, since it
+  may hold a ring. The native-answer handler reads the session's CURRENT service when it acts, so
+  nothing captures the old one. 1:1 and group calls share this path, hence one fix
+  (`callServiceAccountSwitch.test.ts`).
 - **The native ring is the leader's.** Only the leader tab drains the native answer file
   (`drainNativePendingCallAccept`; an undecided election is waited for): a follower leaves it for the
   leader, which reads it on its next drain, on the native event, or when it takes the lead
@@ -964,7 +976,7 @@ kept hangup notices; no ghost ring; the stuck failure after the commit log, no f
 PIN-gate answer joining on the retried login's client; a follower dropping its answer and ending the
 ring; a service retired mid-call, or under another account, sending nothing as it; a session end
 with no toast; the screen timed per shape). **Owed:** the reading in
-[backlog](../../backlog.d/p2-an-answer-on-the-call-ring-waits-for-every-conversation-before-the-screen-and-the-join.md).
+backlog (entry deleted 2026-12-12).
 
 ### The pull the wait asks ends at its listing (1.8.6, 2026-12-03)
 
@@ -1144,10 +1156,10 @@ ring is true, and the handover ends the CallKit call the moment the app is in fr
   "stay signed in" on a hardware-held key, load a manager in the background; that page holds the
   guard, correctly, and the hangup's write is refused (`ok=false (... foreground active ...)`). The
   fix is to send the decline through the loaded manager
-  ([backlog](../../backlog.d/p2-a-callkit-decline-is-still-refused-for-a-user-whose-launch-signs-in.md)).
+  ([backlog](../../backlog.d/group-calls-roster-resume-and-ios-ring.md#p2---a-callkit-decline-is-still-refused-for-a-user-whose-launch-signs-in-by-itself-review-of-2782-2026-10-31)).
   And with the guard released at the PIN gate, an old-PIN recovery's blind install can erase a
   background write made during its PIN check
-  ([backlog](../../backlog.d/p2-an-old-pin-recovery-installs-bytes-it-read-before-the-pin-check-wit.md)).
+  ([backlog](../../backlog.d/mls-state-ownership-native-checkpoint-and-resume.md#p2---an-old-pin-recovery-installs-bytes-it-read-before-the-pin-check-with-no-compare-under-the-lock-review-of-2782-2026-10-31)).
 
 **Owed on the iPhone** (TestFlight with this change, against dev, **the app unlocked by its PIN -
 neither biometrics nor "stay signed in"**, which sign in in the background and are the limitation
@@ -1403,7 +1415,7 @@ started and the person holding the phone may answer.
 
 | | What it does | What a person holding the phone gains | Cost |
 |---|---|---|---|
-| **A. Status quo** | the answer waits for the app lock | nothing new | the friction the owner reports; and the answer can be lost past the ring's deadline ([backlog](../../backlog.d/reading-a-call-is-answered-without-the-app-lock.md)) |
+| **A. Status quo** | the answer waits for the app lock | nothing new | the friction the owner reports; and the answer can be lost past the ring's deadline (backlog) |
 | **B. Call-only session after the phone's unlock** (recommended) | an answer drained from the native ring (`pending_call_accept.json`, written ONLY by the ring's private intent, never by a link) opens the session with the unattended key read (`unattendedKeyRead`, the path "Rester connecté" and the 12 h window take) and joins, while `PinModal` STAYS UP: the call is the top bar above the keypad; the feed and every conversation stay behind it until the PIN or the fingerprint; the call's end leaves the keypad, never the app | someone who already passed the PHONE's lock (its owner, or someone handed the phone unlocked) can answer a Canari call ringing at that moment and talk to the caller. Not the messages: they stay behind the keypad. A stolen LOCKED phone gains nothing: the phone's lock comes first, unchanged | the decrypted session sits in memory behind the keypad during the call, as it does today whenever the app re-locks over a live session; a defect in the gate (the WhatsApp class above) would show messages - so the gate is tested as a SECURITY boundary: back, a tap on the bar, the call's end, a deep link, a notification tap all land on the keypad |
 | **B'. Answer from the phone's lock screen** | B, plus joining with the phone still locked: iOS keeps CallKit's audio with the page joining unseen; Android shows the call over the keyguard (`showWhenLocked`) | anyone holding a LOCKED phone can answer a ringing Canari call, as with an ordinary phone call | much larger native work (a background join on iOS, a lock-screen activity on Android) and a wider trade-off |
 | **C. A narrower key for calls** | the call key reaches the phone in a form a narrower key opens (a per-device call key the caller seals to, or the exporter secret cached under its own unattended key) | same as B | REJECTED: no narrower key protects anything, since the key it would narrow is already unattended-readable by decision; the exporter secret must be read at the group's current epoch at join time ([its own group](#the-answer-joins-on-its-own-group-184-2026-11-28)), so a cached one is stale after any commit; a caller-sealed call key is a new protocol every earlier client ignores. It would only shield against code already running in the page, which B's gate does not claim to stop either |
@@ -1420,7 +1432,7 @@ the fingerprint, only the call connects - and it changes no key's reach. It is t
 behaviour without the further step of B' onto the phone's lock screen, which is a separate and wider trade-off. It
 needs the owner's yes because it changes what the app lock means: today "nothing of Canari without
 the lock", after it "nothing of Canari without the lock, except answering the call that is ringing".
-The late-answer fix ([its reading](../../backlog.d/reading-a-call-is-answered-without-the-app-lock.md))
+The late-answer fix (its reading)
 (the answer reaches the server at the tap) is independent and useful under every option.
 
 **The owner's answer (2026-12-05, [decision 12](../../decisions/owner-decisions-of-2026-12-05.md)):**
@@ -1511,7 +1523,7 @@ a fingerprint proven (`BiometricService.provePresence`, which then records the p
 biometric unlock does); a refusal keeps the hold and reaches the keypad. A sign-out releases it, and
 so does the session's end (`endSessionImpl`), whichever path ended it.
 
-**The late answer** (seen on the iPhone 12 on 2026-11-15: an answer on the locked CallKit screen, the app opened 42 s later, the caller had filed it missed; [its reading](../../backlog.d/reading-a-call-is-answered-without-the-app-lock.md)):
+**The late answer** (seen on the iPhone 12 on 2026-11-15: an answer on the locked CallKit screen, the app opened 42 s later, the caller had filed it missed; its reading):
 the answer now reaches the server AT THE TAP. Android's `CallRingAnswer.takeAnswer` and iOS's
 `performAnswerCallAction` post `POST /api/mls/push/call-answered` (PushSecret, off the main thread)
 once the pending accept is written, for the user the PushSecret PROVED (the guard's user, never the
@@ -1534,7 +1546,7 @@ the call bar under the keypad), `pendingCallAccept.nativeEvent.test.ts` (the dra
 caller's hold and its end), `incomingCallScreen.test.ts` (the two native posts).
 
 **Readings owed** (Mi 9T and iPhone 12, switch `on` on dev,
-[backlog](../../backlog.d/reading-a-call-is-answered-without-the-app-lock.md)): a killed app past the
+backlog): a killed app past the
 12 h window, Answer, the call joins with the keypad up; a hang-up, Back, a tap on the bar and a
 notification tap each land on the keypad; the feed never paints before the unlock; an answer on the
 locked iPhone opened 40 s later still joins.
@@ -1854,7 +1866,7 @@ and no ICE restart. A transport failure is not an answer, so it no longer ends a
 |---|---|---|
 | this device's signalling socket drops after `Joined` | `onSignallingLost`: re-open on the shared ladder CAPPED at 4 s (`cappedReconnectDelayMs` in `utils/reconnectBackoff.ts`: 1, 2, 4, 4, 4... s), `Join` with the seat's `resume_token`; each attempt has ONE deadline for open AND `Joined` (`CALL_SIGNALLING_RESUME_TIMEOUT_MS`, 5 s - a resource bound: a socket stuck CONNECTING on a black-holed network costs one attempt, not the ladder) | the seat stays ABSENT for `CALL_P2P_SEAT_GRACE_SEC` (60 s) from when the server HOLDS the socket dead - a write error, or two keepalive pings unanswered (`keepalive-lost`, at most 30 s); the partner gets `PeerAway` |
 | resume joined | `signalling resumed on attempt N`; the next `Joined` brings a fresh token | the seat is taken back IN PLACE (same roles); both get `PeerReady { resumed: true }` |
-| `PeerReady { resumed: true }` | keep the peer connection; `restartIfMediaDidNotSurvive` reads EVIDENCE: either state machine down, no inbound audio packet since the break (`getStats`), or - on the initiator - an offer still pending (its answer died with a socket). Any of them -> the initiator sends an explicit restart offer, the polite side a request | - |
+| `PeerReady { resumed: true }` | keep the peer connection; `restartIfMediaDidNotSurvive` reads EVIDENCE: either state machine down, no inbound audio packet since the break (`getStats`), or - on the initiator - an offer still pending (its answer died with a socket; the polite side rolls its own pending offer back, whatever the evidence). Any of them -> the initiator sends an explicit restart offer, the polite side a request | - |
 | ICE `disconnected` (first restart of a loss), or ICE OR `connectionState` `failed`, after it had connected, signalling up | initiator: `createOffer({ iceRestart: true })`, sent at once, after rolling back any pending offer; the POLITE side sends `IceRestartRequest` (it cannot offer), on its OWN 3-per-loss budget, and the initiator restarts even if its own path looks connected. ONE offer (or request) per pairing is in flight: its answer comes over a live relay, or the pair breaks and a new pairing starts | relays `IceRestartRequest` verbatim |
 | `PeerAway` | the call goes on, `reconnecting = true`; a new pairing (an offer sent before is never waited on again); ICE restart deferred until `PeerReady { resumed }` | - |
 | **ends the call** | `PeerLeft`; a resume `Refused` (`call-over`: seat expired or partner hung up); the MLS `call_hangup`; **15 resume attempts** (`CALL_SIGNALLING_RESUME_ATTEMPTS`, the last starting at +55 s) or **3 ICE restarts or restart requests** since the path last connected (`CALL_ICE_RESTART_ATTEMPTS`) spent | Close frame = hangup -> `PeerLeft` at once; grace spent -> `PeerLeft` |
@@ -1927,8 +1939,7 @@ summary) is dropped - SILENTLY when it is still that call's ended summary (an or
 delivers both the MLS hangup and `PeerLeft`: expected), logged once per call
 (`... dropped - the call is now ...`) when it met a different call or none - and `failCall`
 on a call already over does nothing - so a late `PeerLeft` or restart can never end the next call
-or print a second "terminal failure". Two edges are recorded, not built (F6, F7 in
-[backlog](../../backlog.md)). The resume ladder has no jitter: two clients that lost the same
+or print a second "terminal failure". F6 (the POLITE side's own pending offer, lost with the dead socket) is built: `restartIfMediaDidNotSurvive` rolls it back (`rollbackPoliteOffer`) on the resume, so it no longer heals by colliding with the initiator's next offer. F7 (a resume straddling an ICE `failed` charges two restart units) is recorded, bounded, not built (backlog). The resume ladder has no jitter: two clients that lost the same
 network at the same moment retry in step (P3 in [backlog](../../backlog.md)).
 
 **A BEHAVIOUR CHANGE: A SUSPENDED APP NOW LEAVES THE CALL.** The keepalive's Pong comes from a
@@ -1994,7 +2005,7 @@ is a gate that was missing, and this section is what closes them.
 
 **What is still owed.** The cause of a party that gathers nothing after a LONG ring is not read: a
 1:1 call rung 30-55 s on the bench phones, each side's `cands_out=` read, is the
-[backlog entry](../../backlog.d/call-long-ring-candidates-reading.md).
+backlog entry.
 
 ## The user's decisions of 2026-10-18
 
@@ -2504,7 +2515,7 @@ holds one receive key per other participant.
   outside the conversation, never "this exact member" (the SFrame-over-MLS designs share this).
 - **The epoch.** Each participant derives at its own moment, so an epoch move between two joins
   gives them different keys - the 1:1 call's known class, wider in a group because more members can
-  commit. The worker's `undecryptable` report now names the participant whose frames never opened.
+  commit; a live group call now rolls its keys on every epoch move ([rollover](#the-call-key-follows-the-groups-epoch-2026-12-10)). The worker's `undecryptable` report now names the participant whose frames never opened.
 
 - **Key commands apply in the order posted.** The worker's handler awaits (digests, imports), so
   it runs every command on one promise chain: a `setGroupKeys` followed at once by an
@@ -2517,7 +2528,7 @@ holds one receive key per other participant.
   apart. A user holds ONE seat: the second device's join REPLACES the first - call-service already
   evicts a sibling device in p2p mode, and the group client treats the replaced device as left.
   ([open-questions](../../open-questions.md#a-group-call-holds-one-device-per-user-decided-2026-11-13-reversible),
-  [backlog](../../backlog.d/group-calls-one-device-per-user.md).)
+  read PASS on dev, [2026-12-14](../../device-verification.md#the-group-call-mesh-readings-of-2026-12-14-on-dev).)
 
 Pinned by `utils/callKeys.test.ts` (four participants agree on every sender key, the contexts and
 label on the wire, the lowercasing, a late participant, the 1:1 keys never coincide with a group
@@ -2743,7 +2754,7 @@ Pinned by `callCloudflareLeg.test.ts` (the transform in the creating task, seat 
 its attribution, two participants with the same names, no double pull, a replaced device, the
 unattributed track, the position check - FAILS without it - a refused push or seat, a failed
 connection, leave) and `callCloudflareApi.test.ts`. **What still stands between this and a five-way
-call on dev** is the list in [the backlog entry](../../backlog.d/p2-group-calls-the-work-left-after-the-mesh-client-and-the-sfu-module.md):
+call on dev** is the list in [the backlog entry](../../backlog.d/group-calls-roster-resume-and-ios-ring.md#p2---group-calls-what-is-left-after-the-mesh-client-half-and-the-sfu-leg-module):
 the `CallService` wiring and the announcement, `groupCallVersion` 2, the scheduled probe through the
 proxy, the bench reading.
 
@@ -2781,7 +2792,7 @@ Pinned by `callRelayRoom.test.ts`, `callRoomOccupancy.test.ts` (`restated`), `ca
 `callCloudflareLeg.test.ts` (the roster's seat count) and `CallService.p2p.test.ts` (the SFU and the
 mode refusals, the last FAILING without the `sfu` refusal). **Not in this step**: the announcement,
 the SFU flavour, a camera turned on mid-call and the video-quality ladder on a relay call, and
-every reading ([backlog entry](../../backlog.d/p2-group-calls-the-work-left-after-the-mesh-client-and-the-sfu-module.md)).
+every reading ([backlog entry](../../backlog.d/group-calls-roster-resume-and-ios-ring.md#p2---group-calls-what-is-left-after-the-mesh-client-half-and-the-sfu-leg-module)).
 
 ### The Cloudflare relay (WP-GC3, server half, 2026-11-16)
 
@@ -3005,7 +3016,7 @@ conversation is unchanged. Nothing here is proven on hardware yet: the readings 
   the kind from the invite (`incomingKind`) until the token says it - sent as `call`, the decline
   reached the caller as a 1:1 hangup and ended the whole call. The decline tests send their decline
   through a real ringing device and route the sent frame as the message pipeline does. Owed before
-  `groupMode` flips: [an empty-room answer and a ring after an outcome-less end](../../backlog.d/group-call-empty-room-answer-and-outcome-less-ring.md),
+  `groupMode` flips: [an empty-room answer and a ring after an outcome-less end](../../device-verification.md#the-group-call-mesh-readings-of-2026-12-14-on-dev) (read PASS 2026-12-14),
   built as [WP-GC6](#an-empty-room-is-a-fact-wp-gc6-2026-11-16).
 - **A replaced device's stream is unpublished at once**: a second `PeerReady` naming the same
   participant (the relay's `peer` is a user id, see [one device per user](#a-participants-second-device-replaces-the-first-the-client-half-wp-gc8-2026-12-02)) rebuilds the leg and takes the old stream off `remoteStreams` there, not when the new
@@ -3028,7 +3039,7 @@ conversation is unchanged. Nothing here is proven on hardware yet: the readings 
 
 **Built, behind `group_calls_mode`.** Two holes of the mesh, both invisible while the switch is
 `off`, closed by facts the relay states - no timer
-([backlog](../../backlog.d/group-call-empty-room-answer-and-outcome-less-ring.md)).
+([read PASS on dev, 2026-12-14](../../device-verification.md#the-group-call-mesh-readings-of-2026-12-14-on-dev)).
 
 - **The room as the relay says it** (`services/callRoomOccupancy.ts`, `CallRoomOccupancy`).
   call-service's p2p `Joined` now carries `others`: the seats OTHER users hold at that join, an
@@ -3066,7 +3077,7 @@ conversation is unchanged. Nothing here is proven on hardware yet: the readings 
   claimed and the ring runs to its timer. **Two last participants hanging up at the same moment
   both still read the other as seated** (count 1) and neither says `roomEmpty`; the rung members
   ring out their window. No client fact can resolve that, only the relay's - named in
-  [the backlog](../../backlog.d/group-call-last-departure-stated-by-the-relay.md).
+  [the backlog](../../backlog.d/group-calls-roster-resume-and-ios-ring.md#p2---a-group-calls-last-departure-is-stated-by-the-relay-to-the-apps-and-the-native-rings).
 - **`others` on every p2p `Joined`, a 1:1 call's included** (a client older than the field ignores
   it; the raw 1:1 wire test lists it). A resume's `Joined` restates it and overwrites
   `statedAtJoin`, which the answer's empty-room check reads once, after the first join. When the last PRESENT participant leaves while an AWAY seat
@@ -3133,15 +3144,7 @@ decided in ONE place - after dropping a call this device already holds. Answerin
 call's group to be current (`acceptCall`'s `awaitCallGroup`), which is what lets a pending member
 answer before its Welcome is processed.
 
-**What it does NOT fix: the media key.** A group call's keys are exported from the MLS group
-(`mls-webrtc-media-group-v1`, context `<callId>|<user>`) ONCE, at the epoch the device holds when it
-sets the call up, and are never re-derived on an epoch change. A member whose leaf starts at epoch
-E+1 cannot derive epoch-E secrets (forward secrecy), so when the caller dialled at epoch E, C rings
-and joins but derives DIFFERENT keys: its media is undecryptable by the others and theirs by it (the
-worker reports it through `onUndecryptable`). Nothing here weakens encryption, and no key travels in
-the frame. The remedy is a key epoch rollover for a live call (every participant re-derives at E+1 on
-the add commit, receivers hold the previous and current keys, a sender switches after it has processed
-the commit): crypto-adjacent, owed in its own entry (`backlog.d/p2-a-group-call-keeps-its-media-key-across-an-add.md`).
+**The media key** followed the group's epoch from the rollover that came after this section: [the call key follows the group's epoch](#the-call-key-follows-the-groups-epoch-2026-12-10).
 
 **Also owed.** Only a RINGING call is told (the window is open, the ring not ended). An ACTIVE call
 past its window is not: the server does not know who is in a room (call-service holds the seats), and
@@ -3994,7 +3997,7 @@ notification (`useNotifications.notifyIncomingCall`) is now DEFERRED while the p
 posted if the app leaves the screen while the call still rings, dropped when the ring ends; logged
 `[NOTIF] incoming call in <group> rings in-app - no OS notification while the app is on screen`.
 If a banner still shows in the foreground on the next reading, it is not this path - see
-[backlog](../../backlog.d/p3-ios-a-foreground-ring-flashes-the-callkit-banner-over-the-in-app-ring.md).
+[backlog](../../backlog.d/group-calls-roster-resume-and-ios-ring.md#p3---ios-a-foreground-ring-flashes-the-callkit-banner-over-the-in-app-ring-because-the-server-still-sends-the-voip-push).
 
 ### One call screen on every platform (2026-10-23)
 
@@ -4859,7 +4862,7 @@ Ordering: `call_ring_end` must be processed **before** the foreground guard - a 
 
 ## The SFU runs six webrtc majors it has never placed a call on (2026-08-27)
 
-Re-rated P1 -> P3 on 2026-10-01 and kept there when calls were revived (`1.5.0`): production's 1:1 calls are peer to peer through Cloudflare TURN, and the School drops the UDP the SFU needs, so no production call reaches this code; it becomes P1 the day the School opens UDP to it. The open line is in [backlog](../../backlog.d/p3-the-sfu-runs-six-webrtc-majors-it-has-never-placed-a-call-on-2026-0.md).
+Re-rated P1 -> P3 on 2026-10-01 and kept there when calls were revived (`1.5.0`): production's 1:1 calls are peer to peer through Cloudflare TURN, and the School drops the UDP the SFU needs, so no production call reaches this code; it becomes P1 the day the School opens UDP to it. The open line is in [backlog](../../backlog.d/group-calls-roster-resume-and-ios-ring.md#p3---the-sfu-runs-six-webrtc-majors-it-has-never-placed-a-call-on-2026-08-27-re-read-2026-11-11-video-through-the-sfu-is-what-is-left).
 
 `apps/call-service` was brought back to compiling on 2026-08-27 after two Dependabot majors (`webrtc` 0.11 -> 0.17, `axum` 0.7 -> 0.8) had merged through a CI hole (closed: the crate is in the Rust matrix now). Verified: it builds, clippy is clean under `--all-features`, its ten unit tests pass. Not one of those ten runs the ICE stack. **Since 2026-10-09 `apps/call-service/tests/relay_path.rs` does, in CI**: two relay-only peers through an in-process TURN server carry a data-channel message and an SRTP packet ([cicd](../../cicd.md)). It places no call through the SFU and no browser peer - a green gate is not a working system.
 
@@ -4909,12 +4912,161 @@ retiring it against a crate this service has to be rewritten onto first, and sho
 the port and the call belong in the same piece of work. (The refusal itself left the ceiling on 2026-10-09, retired by `relay_path.rs`; the by-hand call stays owed.) The refusal text in
 `.github/scripts/lib/ceiling.sh` now says both.
 
+### The call key follows the group's epoch (2026-12-10)
+
+Group call keys are the MLS exporter at ONE epoch (`mls-webrtc-media-group-v1`, context
+`<callId>|<user>`). Derived once at setup, they left two holes: a member admitted at E+1 cannot derive
+the epoch-E keys (it joined and heard nothing), and a member REMOVED during the call kept the very key
+the call went on sealing under (a forward-secrecy gap). Now every participant derives again at each
+epoch move, with the same label and context, entirely in the WASM/MLS layer (`exportSecret`); no key
+leaves the device and only `keyFingerprint` reaches a log. 1:1 calls are out of scope: they keep the
+`v2` label and per-direction keys, and carry no key id.
+
+- **The key id is in the frame.** `callKeyId(epoch)` is the low 16 bits of the epoch, written in the
+  FIRST TWO BYTES OF THE 12-BYTE IV (`utils/callFrameAad.ts`, `writeKeyId`/`readKeyId`), leaving 80
+  random bits. The IV is authenticated by AES-GCM, so a flipped id opens nothing; the frame length
+  and layout are unchanged. A receiver picks the generation by the id and NEVER by trial decryption.
+- **The trigger** (`utils/callKeyRollover.ts`, started by `CallService.startKeyEpochWatch`) ARMS
+  `whenGroupFrameApplied`, THEN runs the roll's ONE-EXPORT probe on EVERY wake (never a read of
+  `getEpoch`, a JS cache that can lag native state on Tauri: gating on it missed a removal the native
+  group had already processed, and the member went on sealing under the key the removed one holds).
+  The export's own epoch decides, and it rolls when that differs from the held one: exactly one
+  rollover per epoch moved, none for a plain message (which costs one export). Derivation
+  (`deriveGroupCallKeysAt`, `deriveSenderKeyAt`) reads the epoch before and after its exports and
+  derives again only if a commit was observed between, so the keys of one set are of one epoch.
+  **The epoch is PROVED, not inferred** (2026-12-10, review of #4741): `exportSecretAtEpoch` returns
+  `{secret, epoch}` from ONE group state (one WASM call, one Tauri command under one manager lock),
+  the key id derives from THAT epoch, and a set is retried only when its exports OBSERVABLY disagree.
+  The roster is read before and after the derivation (`deriveGroupCallKeysForRoster`) and the set is
+  derived again if it changed.
+- **A failed roll never leaves sealing under a stale key.** The watch keeps looping; a failed roll is
+  reported (`onRollFailed`), `CallService.holdSending` posts `holdSend` (the worker drops its send
+  key and every outgoing frame, receive keys kept), logs at ERROR, toasts once and rejects the legs
+  waiting on `rollWaits`. The next wake retries, and a roll that lands resumes sending. A roll and
+  its answer carry a `rollId`, so a `keyError` of another command is never read as this roll's.
+  **Whether the group moved is decided by the EXPORT's epoch, never `getEpoch`, in BOTH directions** (a
+  JS cache on Tauri that can lag or read empty: a cache that lags never HIDES a move the export
+  proves, and one that disagrees never forces a roll the export denies): ONE export (this device's own key, not one per member) proves the
+  epoch first, and keys at the epoch the worker already holds mean nothing is derived further or
+  posted (no roll, no hold). Said once per distinct `getEpoch` reading, and at WARN only for a real
+  defect (no entry, i.e. 0, or a reading ABOVE the proven epoch); a reading below the held epoch is
+  an ordinary refresh in flight, debug only. Never a memo of the cache's answer, which could hide a
+  real move. Unless sending is withdrawn: then that same-epoch
+  set IS the roll that restores it, and the worker reinstalls ONLY the send key (same id: no
+  receive key touched, no `previous` faked, no peer reported as never switched). `holdSend` keeps the
+  send DIGEST, and a same-id restore carrying another key is refused (`keyError`, ERROR in the page). A worker re-keyed while held gets `holdSend` queued right behind
+  `setGroupKeys`, before any frame can be sealed.
+  **A hold is retried by the next wake** (the loop calls the roll on every wake, and the roll restores
+  a withdrawn send key even at the held epoch): a probe that failed during a lagging-cache wake
+  would otherwise leave sending held for the rest of the call. One attempt per wake, so a refusal
+  that repeats (a digest refusal) never spins, and is said at ERROR ONCE per distinct cause (like the
+  toast), with the count of later refusals said when a roll lands or the call ends.
+  A quiet group has no further event to retry on, so after a failed roll nothing re-arms until
+  the group's next frame, drain or catch-up: it FAILS CLOSED (muted, with the toast), never open.
+  A tap-to-retry on the toast is not built (the toast carries no action).
+- **Wake sources** (`whenGroupMayHaveMoved`): a frame applied, a drain (skipped when already
+  drained) and a catch-up pass, the same things `callGroupCurrent.ts` races.
+- **The switch is one worker command**, `rollGroupKeys {keyId, send, receive[]}`, applied in post
+  order: the sender seals under the new key from that command on (its key and id are read together
+  before the first await, so a frame never mixes generations). The whole set is imported before any is
+  applied, all or nothing; a roll to the key id already current is refused with `keyError`.
+- **The overlap ends by an event.** Per sender the worker holds the current key and at most one
+  previous. The FIRST frame of that sender opening under its current key retires the previous key
+  (`previousKeyRetired`); a straggler under the retired id is counted (`lateRetired`) and dropped. A peer that never switched
+  (a second roll while its previous key was still held) is logged `peerNeverSwitched` and its
+  abandoned id is counted apart (`neverSwitched`), never as a late straggler.
+  No timer. What it would mean if wrong: a sender that never switches keeps being heard under the
+  previous key and nothing is lost; one whose first new frame is lost merely keeps the previous key
+  a frame longer. An unknown id is refused loudly (`unknownKeyId`, ids only, WARN); a peer whose
+  frames only ever carry unknown ids (never a known one) surfaces as `undecryptable` after the usual
+  threshold instead of being skipped forever.
+- **A proven move withdraws the send key BEFORE the derivation.** As soon as the probe proves the
+  group moved, the page posts `holdSend` (and raises `sendHeld`), then derives the N+1 set: no frame
+  is sealed under the old key while the derivation runs. The `rollGroupKeys` command installs the new
+  send key and so releases the hold; an early return leaves `sendHeld` raised, so the next wake's
+  same-epoch roll restores sending. This hold is no failure: no ERROR, no toast (those are for a
+  failed roll, `sendHeldReported`).
+- **The EPOCH is the discriminator, and the probe decides on it alone - an ASSUMPTION, [open](../../open-questions.md#is-the-mls-epoch-a-complete-discriminator-for-a-calls-media-key).**
+  The probe's export names its own epoch; the keys roll when it differs from the held one (or
+  sending is withdrawn). A same-epoch-different-secret state was never shown reachable: an external
+  rejoin or a re-add Welcome is a NEW commit, so a new epoch and a new key id, and the 16-bit key id
+  only wraps after 65 536 epochs inside one call. What is NOT proven: a device that merged a commit
+  the server never stored could rejoin at the same epoch NUMBER with another secret. Comparing secret
+  bytes and replacing in place under the same id was tried and REVERTED, for a reason that holds
+  either way: it defeats the worker's stale-receive-key guard. An `ensureReceiveKey` exported under
+  the old secret that lands after the replace is accepted under the SAME id, overwrites the peer's
+  current key, and nothing ever rolls again (the peer is silent until the next epoch). Under
+  distinct ids that late key is the typed `staleKeyId` instead.
+- **A failed export is typed at the throw, from a fact, and a removal is read from the
+  conversation row first.** The page asks (`whyLeftGroup`, never the error message), in this order:
+  (1) the conversation row is retired as removed (the chat notifier's `isConversationRemoved`),
+  WHATEVER the MLS state: a row retired on a server refusal or an outbound refusal (`recordEviction`
+  misses), by discovery's `markRemoved` or by a self-leave is the removal even while the group state
+  is still held and active (a later Welcome is a new join, a later call: this one has ended);
+  (2) `isGroupActive` false (the Remove commit applied, the state still held); (3) a throwing read
+  (an unheld group) with the row NOT retired is a repair in flight (fork recovery, a re-admission
+  awaiting its Welcome): `CallKeyExportError`, sending withdrawn, rejoined by the next group event.
+  No removal path drops the state first as a rule, and not every one writes the row, so two wakes are
+  kept, each covering what the other cannot (both start at `setupGroupEncryption`, BEFORE the first
+  roll, and stop at cleanup):
+  - `conversationRetiredEvents.ts` (`retireConversation` announces): a retired row is KEPT, so the
+    wake covers it and no follower hears of it. Only a WAKE: the call re-reads the row and never
+    trusts the announcement.
+  - the group follower `removed` (`groupFollowers.ts`): the purge paths (a `groupDeleted` from a
+    sibling device, `purgeLocalConversationRecord`, `purgeOrphanGroup`, a dismissed discovery
+    entry, the end of a self-leave) DELETE the row and write no `removed`, so there is no durable
+    fact a late reader could consult; the subscription taken at the setup start is what covers the
+    setup window. This one is decisive by itself (the conversation was deleted from this device).
+  A missing row alone stays non-decisive (a distribution group, a cold start before rows load). A
+  row retired BEFORE the setup began, with the state held, wakes nothing (the listener hears only
+  what happens after it subscribed), so the setup reads the row once when the watch starts; a
+  retirement DURING the setup does wake the listener. A removal ends the call locally (`leaveRemovedCall`: ERROR, toast
+  `call_group_membership_lost`, no hangup notice, no call record written into the conversation the
+  device left; nothing for a call already showing its ended summary). The toast says "removed from
+  this conversation", slightly off for a self-leave. Anything else is `CallKeyExportError`: sending
+  stays withdrawn (fail-closed) and the ERROR line names what clears it, `clearedBy` = the next
+  group event, never a clock. A repair drop is rejoined: the rejoin's external join
+  (`noteGroupCommitSettled`) or Welcome frame wakes the watch, which restores sending. The session
+  ending ends the watch, and the call with it.
+- **A stale receive key is typed, not a failure.** `addReceiveKey` for a key id other than the call's
+  current one (derived for a generation a rollover has replaced or is replacing) is answered with the
+  typed `staleKeyId` (never a prose `keyError`): the leg joins `rollWaits`, derives again after the
+  roll, and the stale key is never stored (the page records a late key in `keys.receive` only once
+  the worker answered `peerKeyReady`). `addReceiveKey` also works during a send hold: receiving
+  needs no send key, only a keyed call.
+- **The one remaining window** is commit-delivery skew: a sender that already processed the commit
+  seals under key E+1 before a receiver has, and the receiver refuses those frames as an unknown id
+  until its own rollover installs the key (the same event that wakes it). It is bounded by the commit's
+  delivery, not by a clock, and nothing is retried.
+- **A member admitted at E+1** is keyed at E+1 on its first derivation (after its Welcome) and gets
+  the same key as the others (`callKeys.test.ts`). A late participant keyed across a rollover waits on
+  the next rollover (`rollWaits`) instead of installing a key of the wrong generation
+  (a key id other than the send key's is answered `staleKeyId` and routed to the roll waiters).
+- **Forward secrecy.** A removed member is absent from the new set: the worker drops its keys at the
+  roll, and no new frame is sealed under a key it holds.
+- **Compatibility: v1.10.0 and alpha.2 builds are REFUSED, not shimmed.** They seal with a random
+  12-byte IV and one fixed key, so they cannot share a call with this wire. The client's
+  `GROUP_CALL_VERSION` is now 2 (mesh with epoch-keyed media) and the server's
+  `GROUP_CALL_MESH_VERSION` is 2: a version-1 build is refused a room token and is never rung
+  (`GROUP_CALL_CLIENT_TOO_OLD`). The SFU version moved from 2 to 3 to keep the scale ordered
+  (0 none, 2 mesh, 3 SFU; 1 retired). Group calls stay OFF in production (`group_calls_mode`).
+- **Deploy order gate for `group_calls_mode`.** The mesh opens ONLY after the server carrying mesh
+  version 2 is deployed on that estate. A version-2 client meeting the OLD server (the stores ship
+  before production's server deploys) is read there as SFU version 2: with the mode on `mesh` and
+  `call_relay` set it would be signed a relay token and the client fails loudly with
+  `RoomTokenModeUnsupportedError`. Before flipping, count what the fleet declares:
+  `SELECT "groupCallVersion", count(*) FROM push_token GROUP BY 1;` (0 none, 2 mesh, 3 SFU; a `1`
+  is a retired build and is refused). Production has group calls off today.
+- **Pinned by** `encryption.worker.test.ts` (roll switches the sender id, old and new ids open, unknown
+  id refused, retire on first current frame, removed peer dropped, flipped id refused, rollover
+  refusals), `callKeyRollover.test.ts` (exactly one roll per epoch move) and `callKeys.test.ts`.
+
 ### A call is not sealed behind its own membership commit (2026-12-10)
 
 Found while reading the dev reproduction of a re-added member not ringing (1.10.1-alpha.2, three
 browser seats, 30 runs). **The reproduced 8 of 16 were dialled by the PEER, not by the client doing
 the add**, so they are the member-admitted-during-a-call case
-([backlog](../../backlog.d/p2-a-member-admitted-during-a-group-call-never-learns-of-it.md)), which
+([backlog](../../backlog.d/group-calls-roster-resume-and-ios-ring.md#p2---an-active-group-call-can-be-joined)), which
 this change does NOT fix. What it closes is a separate, real ordering gap on the ADDING client:
 
 `epochSendBarrier` orders a send against a commit only from the moment the commit holds the MLS

@@ -529,38 +529,38 @@
       {/key}
 
       <div class="mt-4 flex items-center gap-2">
-        <button
-          type="button"
+        <Button
+          variant="bare"
           class="text-text-muted hover:text-text-main hover:bg-text-main/10 rounded-lg px-3 py-2 text-sm font-semibold transition-colors"
           onclick={() => guideEngine.end('skipped')}
           data-guide-skip
         >
           {m.guide_skip()}
-        </button>
+        </Button>
         <span class="flex-1"></span>
         {#if view.position > 1}
-          <button
-            type="button"
+          <Button
+            variant="bare"
             class="border-cn-border text-text-main hover:bg-text-main/10 rounded-lg border px-3 py-2 text-sm font-semibold transition-colors"
             onclick={() => guideEngine.previous()}
             data-guide-previous
           >
             {m.guide_previous()}
-          </button>
+          </Button>
         {/if}
         {#if view.step.action}
           <Button onclick={() => guideEngine.act()} data-guide-action>
             {view.step.action.label()}
           </Button>
         {:else}
-          <button
-            type="button"
+          <Button
+            variant="bare"
             class="bg-accent text-on-accent hover:bg-accent-hover rounded-lg px-4 py-2 text-sm font-bold transition-colors"
             onclick={() => guideEngine.next()}
             data-guide-next
           >
             {last ? m.guide_done() : m.guide_next()}
-          </button>
+          </Button>
         {/if}
       </div>
     </div>

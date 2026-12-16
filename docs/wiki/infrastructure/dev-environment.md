@@ -346,6 +346,8 @@ which are re-created by the INSERTs below.
 
 Undo for each WRITTEN row: delete that `association_members` row (the role and account are above).
 
+**Seats (2026-12-12).** Five distinct fictional accounts (Alpha the platform admin, Beta, Gamma, Delta, Zeta) are claimed by the seats W1 to W9 through the `clients` entries of the harness accounts file ([how a seat is claimed](../../../tools/cross-client-harness/README.md#claiming-a-seat-reading-the-dev-database-writing-a-reversible-dev-fixture)); W6 and W9 had no claim until then, which is why ADM-11 and ADM-12 could not run. **Gamma is BDE staff** ("Secretaire BDE": a moderator of its members' comments), so a reading that needs a publisher who is NOT a moderator uses Zeta. A reading that needs five distinct reporters inserts four `content_reports` rows with fictional reporter ids and files the fifth through a seat; undo: delete the rows by `contentId`.
+
 ## 4. The version gap, and the one kind of evidence that lifts a ceiling
 
 Dev is the environment where a major version is allowed to run ahead of production, and

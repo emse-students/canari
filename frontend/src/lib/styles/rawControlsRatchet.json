@@ -45,7 +45,7 @@
     "input": 0
   },
   "src/lib/components/associations/edit/EditAchatsTab.svelte": {
-    "button": 4,
+    "button": 2,
     "select": 0,
     "input": 1
   },
@@ -284,16 +284,6 @@
     "select": 0,
     "input": 0
   },
-  "src/lib/components/channels/ChannelPoll.svelte": {
-    "button": 1,
-    "select": 0,
-    "input": 0
-  },
-  "src/lib/components/channels/PollComposerModal.svelte": {
-    "button": 3,
-    "select": 0,
-    "input": 1
-  },
   "src/lib/components/chat/CallOverlay.svelte": {
     "button": 6,
     "select": 0,
@@ -449,11 +439,6 @@
     "select": 0,
     "input": 0
   },
-  "src/lib/components/guidance/GuideOverlay.svelte": {
-    "button": 3,
-    "select": 0,
-    "input": 0
-  },
   "src/lib/components/layout/BootGate.svelte": {
     "button": 1,
     "select": 0,
@@ -461,11 +446,6 @@
   },
   "src/lib/components/layout/CallBanner.svelte": {
     "button": 6,
-    "select": 0,
-    "input": 0
-  },
-  "src/lib/components/legal/LegalDocument.svelte": {
-    "button": 1,
     "select": 0,
     "input": 0
   },
@@ -569,41 +549,6 @@
     "select": 0,
     "input": 0
   },
-  "src/lib/components/moderation/ModerationChatLineBlock.svelte": {
-    "button": 1,
-    "select": 0,
-    "input": 0
-  },
-  "src/lib/components/moderation/ModerationLiveBlock.svelte": {
-    "button": 3,
-    "select": 0,
-    "input": 0
-  },
-  "src/lib/components/moderation/ModerationLiveCutDialog.svelte": {
-    "button": 1,
-    "select": 0,
-    "input": 0
-  },
-  "src/lib/components/moderation/ModerationLiveWithdrawDialog.svelte": {
-    "button": 3,
-    "select": 0,
-    "input": 0
-  },
-  "src/lib/components/moderation/ModerationMuteDialog.svelte": {
-    "button": 3,
-    "select": 0,
-    "input": 0
-  },
-  "src/lib/components/moderation/ModerationPostPreviewModal.svelte": {
-    "button": 1,
-    "select": 0,
-    "input": 0
-  },
-  "src/lib/components/moderation/ReportReasonDialog.svelte": {
-    "button": 3,
-    "select": 0,
-    "input": 0
-  },
   "src/lib/components/navigation/EcosystemLauncher.svelte": {
     "button": 1,
     "select": 0,
@@ -638,151 +583,6 @@
     "button": 1,
     "select": 0,
     "input": 0
-  },
-  "src/lib/components/posts/CommentComposer.svelte": {
-    "button": 6,
-    "select": 0,
-    "input": 0
-  },
-  "src/lib/components/posts/CommentItem.svelte": {
-    "button": 8,
-    "select": 0,
-    "input": 1
-  },
-  "src/lib/components/posts/CommentLikeButton.svelte": {
-    "button": 1,
-    "select": 0,
-    "input": 0
-  },
-  "src/lib/components/posts/CommentsPreview.svelte": {
-    "button": 2,
-    "select": 0,
-    "input": 0
-  },
-  "src/lib/components/posts/CreatePostForm.svelte": {
-    "button": 2,
-    "select": 0,
-    "input": 0
-  },
-  "src/lib/components/posts/EditPostForm.svelte": {
-    "button": 2,
-    "select": 0,
-    "input": 0
-  },
-  "src/lib/components/posts/FeedTabRow.svelte": {
-    "button": 1,
-    "select": 0,
-    "input": 0
-  },
-  "src/lib/components/posts/FormSection.svelte": {
-    "button": 1,
-    "select": 0,
-    "input": 0
-  },
-  "src/lib/components/posts/MediaCaptionChip.svelte": {
-    "button": 1,
-    "select": 0,
-    "input": 0
-  },
-  "src/lib/components/posts/MediaCaptionField.svelte": {
-    "button": 0,
-    "select": 0,
-    "input": 1
-  },
-  "src/lib/components/posts/MediaThumbRemoveButton.svelte": {
-    "button": 1,
-    "select": 0,
-    "input": 0
-  },
-  "src/lib/components/posts/PollOptionsEditor.svelte": {
-    "button": 2,
-    "select": 0,
-    "input": 1
-  },
-  "src/lib/components/posts/PollSection.svelte": {
-    "button": 1,
-    "select": 0,
-    "input": 0
-  },
-  "src/lib/components/posts/PollVotersSheet.svelte": {
-    "button": 1,
-    "select": 0,
-    "input": 0
-  },
-  "src/lib/components/posts/PostActions.svelte": {
-    "button": 3,
-    "select": 0,
-    "input": 0
-  },
-  "src/lib/components/posts/PostActionsMenu.svelte": {
-    "button": 15,
-    "select": 0,
-    "input": 0
-  },
-  "src/lib/components/posts/PostComments.svelte": {
-    "button": 2,
-    "select": 0,
-    "input": 0
-  },
-  "src/lib/components/posts/PostComposerBar.svelte": {
-    "button": 7,
-    "select": 0,
-    "input": 0
-  },
-  "src/lib/components/posts/PostContent.svelte": {
-    "button": 2,
-    "select": 0,
-    "input": 0
-  },
-  "src/lib/components/posts/PostMedia.svelte": {
-    "button": 2,
-    "select": 0,
-    "input": 0
-  },
-  "src/lib/components/posts/PostMediaOpenStub.test-helper.svelte": {
-    "button": 1,
-    "select": 0,
-    "input": 0
-  },
-  "src/lib/components/posts/PostMentionLink.svelte": {
-    "button": 1,
-    "select": 0,
-    "input": 0
-  },
-  "src/lib/components/posts/PostPolls.svelte": {
-    "button": 3,
-    "select": 0,
-    "input": 0
-  },
-  "src/lib/components/posts/PostRepostersSheet.svelte": {
-    "button": 2,
-    "select": 0,
-    "input": 0
-  },
-  "src/lib/components/posts/PostShareSheet.svelte": {
-    "button": 4,
-    "select": 0,
-    "input": 1
-  },
-  "src/lib/components/posts/PublishQueueBanner.svelte": {
-    "button": 3,
-    "select": 0,
-    "input": 0
-  },
-  "src/lib/components/posts/ReactionsDisplay.svelte": {
-    "button": 1,
-    "select": 0,
-    "input": 0
-  },
-  "src/lib/components/posts/ReelsEntryButton.svelte": {
-    "button": 1,
-    "select": 0,
-    "input": 0
-  },
-  "src/lib/components/posts/RepublishDialog.svelte": {
-    "button": 3,
-    "select": 0,
-    "input": 1
   },
   "src/lib/components/pricing/CriterionEditor.svelte": {
     "button": 6,
@@ -909,45 +709,15 @@
     "select": 0,
     "input": 0
   },
-  "src/lib/components/settings/RepostConsentSetting.svelte": {
-    "button": 1,
-    "select": 0,
-    "input": 0
-  },
-  "src/lib/components/settings/SettingsAboutSection.svelte": {
-    "button": 2,
-    "select": 0,
-    "input": 0
-  },
   "src/lib/components/settings/SettingsBackupSection.svelte": {
-    "button": 2,
+    "button": 0,
     "select": 0,
     "input": 1
-  },
-  "src/lib/components/settings/SettingsBlockedSection.svelte": {
-    "button": 1,
-    "select": 0,
-    "input": 0
   },
   "src/lib/components/settings/SettingsDangerZone.svelte": {
-    "button": 3,
+    "button": 0,
     "select": 0,
     "input": 1
-  },
-  "src/lib/components/settings/SettingsPreferencesSection.svelte": {
-    "button": 7,
-    "select": 0,
-    "input": 0
-  },
-  "src/lib/components/settings/SettingsSecuritySection.svelte": {
-    "button": 5,
-    "select": 0,
-    "input": 0
-  },
-  "src/lib/components/settings/SettingsStorageSection.svelte": {
-    "button": 1,
-    "select": 0,
-    "input": 0
   },
   "src/lib/components/shared/CardIconEditor.svelte": {
     "button": 2,
@@ -1020,21 +790,6 @@
     "input": 1
   },
   "src/lib/components/shared/VideoPreparationProgress.svelte": {
-    "button": 1,
-    "select": 0,
-    "input": 0
-  },
-  "src/lib/components/shop/AmountPicker.svelte": {
-    "button": 3,
-    "select": 0,
-    "input": 0
-  },
-  "src/lib/components/shop/PartnershipCardList.svelte": {
-    "button": 2,
-    "select": 0,
-    "input": 0
-  },
-  "src/lib/components/shop/ProductPurchaseButton.svelte": {
     "button": 1,
     "select": 0,
     "input": 0
@@ -1216,16 +971,6 @@
   },
   "src/routes/notifications/requests/+page.svelte": {
     "button": 2,
-    "select": 0,
-    "input": 0
-  },
-  "src/routes/posts/+page.svelte": {
-    "button": 5,
-    "select": 0,
-    "input": 0
-  },
-  "src/routes/posts/[postId]/+page.svelte": {
-    "button": 1,
     "select": 0,
     "input": 0
   },

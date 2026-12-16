@@ -577,12 +577,18 @@ export async function fetchServerAppVersionOnce(
   }
 }
 
-/** Retries `/api/version` with per-attempt timeout (mobile cold start / slow networks). */
+/**
+ * Retries `/api/version` with per-attempt timeout (mobile cold start / slow networks).
+ * `onFirstAttempt` is told when the FIRST rung settled, answer or not, so a reader that must not sit
+ * through the whole ladder (a feed read) can stop waiting on the fact, not on a clock.
+ */
 export async function fetchServerAppVersionReliable(
-  fetchFn: typeof fetch = fetch
+  fetchFn: typeof fetch = fetch,
+  onFirstAttempt?: () => void
 ): Promise<ServerVersionInfo | null> {
   for (let attempt = 0; attempt < VERSION_FETCH_RETRIES; attempt++) {
     const info = await fetchServerAppVersionOnce(fetchFn);
+    if (attempt === 0) onFirstAttempt?.();
     if (info) return info;
     if (attempt < VERSION_FETCH_RETRIES - 1) {
       await new Promise((resolve) => setTimeout(resolve, VERSION_RETRY_DELAY_MS));

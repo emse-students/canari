@@ -29,7 +29,7 @@ const sweep = sweepDeviceEnvelopes as jest.MockedFunction<typeof sweepDeviceEnve
 
 /**
  * The two server halves a wake-up push needs from this controller
- * (docs/wiki/backlog.d/push-payloads-carry-nothing-for-google-and-apple.md):
+ * (docs/wiki/backlog.d/push-payloads-content-free-push.md):
  *
  * - `POST /mls/push/register` records whether the binary understands a wake, on EVERY registration;
  * - `GET /mls/push/wake` hands the woken device the map the full push would have carried, behind
@@ -179,7 +179,7 @@ describe('PushController - the wake-up push', () => {
 
     it('stores the group-call version a binary declares, capped at the SFU leg version, 0 when it says nothing (WP-GC2)', async () => {
       const warn = jest.spyOn(Logger.prototype, 'warn').mockImplementation(() => {});
-      await controller.registerPushToken({ ...body, groupCallVersion: 1 }, 'user-1', SID);
+      await controller.registerPushToken({ ...body, groupCallVersion: 2 }, 'user-1', SID);
       await controller.registerPushToken({ ...body, groupCallVersion: 9 }, 'user-1', SID);
       await controller.registerPushToken(body, 'user-1', SID);
       await controller.registerPushToken(
@@ -188,7 +188,7 @@ describe('PushController - the wake-up push', () => {
         SID
       );
       expect(pushTokenRepo.upsert.mock.calls.map(([row]) => row.groupCallVersion)).toEqual([
-        1, 2, 0, 0,
+        2, 3, 0, 0,
       ]);
       expect(warn).toHaveBeenCalledWith(expect.stringContaining('unreadable groupCallVersion'));
     });
@@ -432,6 +432,53 @@ describe('PushController - the wake-up push', () => {
       queuedRepo.findOne.mockResolvedValue(null);
       await controller.fetchWakeFrame(Q, 'user-1', 'phone-1', 'true');
       expect(await counted()).toEqual(['wake_fetch:android/gone/message/silent=1']);
+    });
+
+    it('counts what the device reported on this fetch under wake_device, by the registration platform', async () => {
+      registered('android');
+      queuedRepo.findOne.mockResolvedValue(null);
+      await controller.fetchWakeFrame(
+        Q,
+        'user-1',
+        'phone-1',
+        'false',
+        undefined,
+        'held=2,received=5,bogus=1'
+      );
+      const rows = await counted();
+      expect(rows).toEqual(
+        expect.arrayContaining([
+          'wake_device:android/held/message/visible=2',
+          'wake_device:android/received/message/visible=5',
+          'wake_fetch:android/gone/message/visible=1',
+        ])
+      );
+      expect(rows.some((r) => r.includes('bogus'))).toBe(false);
+    });
+
+    it('counts nothing for a request refused with a 400, whatever it carries', async () => {
+      registered('android');
+      await expect(
+        controller.fetchWakeFrame(
+          'not-a-queued-id',
+          'user-1',
+          'phone-1',
+          'false',
+          undefined,
+          'received=5'
+        )
+      ).rejects.toBeInstanceOf(BadRequestException);
+      await expect(
+        controller.fetchWakeFrame(Q, 'user-1', 'phone-1', 'maybe', undefined, 'received=5')
+      ).rejects.toBeInstanceOf(BadRequestException);
+      expect((await counted()).some((r) => r.startsWith('wake_device:'))).toBe(false);
+    });
+
+    it('counts nothing for a fetch that carries no report', async () => {
+      registered('android');
+      queuedRepo.findOne.mockResolvedValue(null);
+      await controller.fetchWakeFrame(Q, 'user-1', 'phone-1', 'false');
+      expect((await counted()).some((r) => r.startsWith('wake_device:'))).toBe(false);
     });
 
     it('counts a device with no registration any more as unknown, never drops it', async () => {

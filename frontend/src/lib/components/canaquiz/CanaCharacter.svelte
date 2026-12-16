@@ -14,6 +14,8 @@
     mood?: CharacterMood;
     /** Width in px; the height follows the drawing's 156:228 ratio. */
     size?: number;
+    /** Sized by the caller's CSS class instead of `size` (the game screens scale in cqw and rem). */
+    fill?: boolean;
     /** A decorative character is hidden from screen readers; one that stands for a player is named. */
     decorative?: boolean;
     class?: string;
@@ -23,6 +25,7 @@
     character,
     mood = 'happy',
     size = 160,
+    fill = false,
     decorative = true,
     class: className = '',
   }: Props = $props();
@@ -32,7 +35,7 @@
 
 <span
   class="cq-char inline-block shrink-0 {className}"
-  style="width: {size}px; height: {Math.round((size * 228) / 156)}px"
+  style={fill ? undefined : `width: ${size}px; height: ${Math.round((size * 228) / 156)}px`}
   data-mood={mood}
   aria-hidden={decorative ? 'true' : undefined}
   role={decorative ? undefined : 'img'}

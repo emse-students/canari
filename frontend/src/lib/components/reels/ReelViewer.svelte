@@ -87,6 +87,10 @@
   } from '$lib/utils/viewerGestures';
   import { bindHistoryOverlay } from '$lib/utils/bindHistoryOverlay.svelte';
   import { showToast } from '$lib/stores/toast.svelte';
+  import ReportReasonDialog from '$lib/components/moderation/ReportReasonDialog.svelte';
+  import { reportPost } from '$lib/posts/reportComment';
+  import type { ReportReason } from '$lib/moderation/reasons';
+  import { holdStatusBarHidden } from '$lib/mobile/nativeStatusBar';
   import { claimTouchMove } from '$lib/utils/touchClaim';
   import {
     DOUBLE_TAP_REACTION,
@@ -292,6 +296,16 @@
     return () => el.removeEventListener('loadedmetadata', onMeta, true);
   });
   const showRotate = $derived(landscapeVideoShown && orientationCanBeForced());
+  /**
+   * A TURNED PHONE (owner, 2026-12-14): the viewer draws edge to edge - the status bar and the order
+   * tabs are gone, the controls sit in the side margins. Native only (`orientationCanBeForced`): a
+   * wide desktop window keeps its tabs.
+   */
+  const landscapePhone = $derived(viewportOrientation.landscape && orientationCanBeForced());
+  $effect(() => {
+    if (!landscapePhone) return;
+    return holdStatusBarHidden('reel-viewer-landscape');
+  });
   $effect(() => {
     if (!landscapeVideoShown) return;
     const held = requestOrientation('auto', 'reel-landscape-video');
@@ -589,6 +603,27 @@
     list.reels = list.reels.map((r) => (r.id === next.id ? next : r));
   }
 
+  /** The post whose report dialog is open (the "..." menu's report row), or null. */
+  let reporting = $state<PostEntity | null>(null);
+  let reportSubmitting = $state(false);
+
+  async function submitReport(reason: ReportReason) {
+    const target = reporting;
+    if (!target || reportSubmitting) return;
+    reportSubmitting = true;
+    console.debug(`[reel-viewer] report submitted on ${target.id}`);
+    try {
+      const outcome = await reportPost(target, reason);
+      showToast(outcome.message, outcome.ok ? 'info' : 'error');
+    } catch (e) {
+      console.error('[reel-viewer] the report failed unexpectedly', e);
+      showToast(m.post_unable_to_report(), 'error');
+    } finally {
+      reportSubmitting = false;
+      reporting = null;
+    }
+  }
+
   /** The rail's actions for one page, or none outside a signed-in reader's posts. */
   function railFor(post: PostEntity): ReelRailActions | undefined {
     const me = likerId;
@@ -603,6 +638,10 @@
         list.commentsFor = post.id;
       },
       onSend: () => openShareSheet(post.id),
+      onReport: () => {
+        console.debug(`[reel-viewer] report dialog opened on ${post.id}`);
+        reporting = post;
+      },
     };
   }
 
@@ -821,6 +860,18 @@
 
       /** A press: whether it starts a gesture of ours. */
       function begin(target: EventTarget | null, at: Sample, pointers: number) {
+        if (pointers >= 2 && gesture && gesture !== 'pending' && gesture !== 'pinch') {
+          // A second finger landed on a drag already taken: the pinch owns the touch (pinch to
+          // peek, owner 2026-12-15), so the drag is given back - the page springs home, no verdict.
+          // BEFORE the early return below: a finger landing on a button or the rail must not leave
+          // the page mid-drag with no gesture to end it.
+          console.debug(
+            `[reel-viewer] a second finger landed on a ${gesture} - the drag is given back`
+          );
+          list.mediaDragging = false;
+          list.mediaDragX = 0;
+          settle(0, 0);
+        }
         if ((target as HTMLElement | null)?.closest?.(NOT_A_GESTURE) || list.settling) {
           gesture = null;
           return;
@@ -1170,7 +1221,7 @@
         >
           <X size={26} strokeWidth={2.5} class="drop-shadow-md" />
         </button>
-        {#if orderChoice}
+        {#if orderChoice && !landscapePhone}
           <!-- "Pour toi" / "Récents" (owner, 2026-11-10; restyled 2026-11-11 as TikTok and Instagram
              draw it): bare white tabs on the video, the selected one brighter and underlined, a
              text shadow keeping both readable on a bright reel. The empty box after it balances the X. -->
@@ -1237,6 +1288,17 @@
             list.commentsFor = null;
             list.commentsLeaving = false;
           }}
+        />
+      {/if}
+
+      {#if reporting}
+        <ReportReasonDialog
+          open
+          title={m.post_report_post_title()}
+          targetPreview={reporting.markdown}
+          submitting={reportSubmitting}
+          onSubmit={submitReport}
+          onClose={() => (reporting = null)}
         />
       {/if}
 

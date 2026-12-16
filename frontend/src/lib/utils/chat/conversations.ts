@@ -3,11 +3,14 @@
  * persistence. These are pure functions that accept state by reference so they
  * work with Svelte 5's $state without requiring a specific composable wrapper.
  */
+import { swallowed } from '$lib/utils/swallowed';
 import { clearConversationControlRefusals } from './controlRefusals.svelte';
 import { SvelteMap } from 'svelte/reactivity';
 import { m } from '$lib/paraglide/messages';
 import { startVisibleStopwatch } from '$lib/utils/visibleClock';
 import { confirmEnding, recordRekey } from './endedConversations';
+import { announceConversationRetired } from './conversationRetiredEvents';
+import { appendLog } from '$lib/utils/sessionLog';
 import { recordConversationMove } from './conversationMoves';
 import { ACCOUNT_KEY } from '$lib/utils/accountLocalKeys';
 import type { IStorage, ConversationMeta } from '$lib/db';
@@ -42,6 +45,8 @@ import { countingReadPoint, derivedUnreadCount } from './readState';
 import { isNoticeRow, messageTime } from './messageOrder';
 import { isChannelConversationId } from './channelCrypto';
 import { isRawId } from './rawId';
+import { HistoryReplayMeter } from './historyReplayMeter';
+import { primeIdentities } from '$lib/utils/users/primeIdentities';
 import { classifyExitFailure, logBestEffortGroupDeleteFailure } from './pendingGroupExits';
 import { PENDING_MUTATION_LIMITS } from './pendingMutations';
 import { settlePendingFor } from './pendingMutationStore';
@@ -367,12 +372,30 @@ export function findConversationKeyByGroupId(
 }
 
 /**
+ * Whether the row of `groupId` is retired as removed (`lifecycle: 'removed'`). A missing row is
+ * NOT a yes: the row of a distribution group, or one a cold start has not loaded yet, is absent
+ * without this device having left anything. What a live call reads to know it was removed.
+ */
+export function isGroupRowRemoved(
+  conversations: Map<string, Conversation>,
+  groupId: string
+): boolean {
+  const key = findConversationKeyByGroupId(conversations, groupId);
+  return key !== undefined && conversations.get(key)?.lifecycle === 'removed';
+}
+
+/**
  * Erases a stale member name from a group's stored row (`isStaleMemberName`): the name an older
  * build wrote there before sealed names, which every cold start has since recognised, ignored and
- * reported again. The row is repaired ONCE, and only when it still holds exactly that undated name -
+ * reported again. The row is repaired ONCE, and only while it still holds exactly that undated name -
  * a name the members gave since (dated), or one written meanwhile, is never touched.
  *
- * @returns whether the row was changed
+ * The name is detected on the STORED meta as often as on the live row (held lists, a stub the page
+ * has not hydrated), so the erase reaches the store itself: erasing the in-memory row alone left the
+ * stored copy untouched whenever the two had parted, and the line came back at every page load
+ * (8 times in 4 days on one phone, 1.10.1).
+ *
+ * @returns whether anything was changed, live row or stored row
  */
 export async function eraseStaleStoredName(params: {
   conversations: Map<string, Conversation>;
@@ -380,28 +403,56 @@ export async function eraseStaleStoredName(params: {
   /** The stale text that was recognised. */
   name: string;
   saveConversation?: (key: string) => Promise<void>;
+  /** The store, to repair a stored row the live map does not carry or no longer mirrors. */
+  storage?: Pick<IStorage, 'getConversation' | 'clearStaleConversationName'>;
 }): Promise<boolean> {
-  const { conversations, groupId, name, saveConversation } = params;
+  const { conversations, groupId, name, saveConversation, storage } = params;
+  const tag = `[GROUP_LABEL] ${groupId.slice(0, 8)}...`;
+  const stale = name.trim();
   const key = findConversationKeyByGroupId(conversations, groupId);
   const convo = key === undefined ? undefined : conversations.get(key);
-  if (key === undefined || !convo) {
+
+  if (key !== undefined && convo && convo.nameAt == null && convo.name.trim() === stale) {
+    conversations.set(key, { ...convo, name: '' });
+    console.debug(`${tag} stale stored name erased`);
+    await saveConversation?.(key).catch((err: unknown) =>
+      console.warn(`${tag} the erased name was not saved: ${String(err)}`)
+    );
+    return true;
+  }
+
+  // The live row has nothing to erase (no row, a dated name, or a name it already replaced): the
+  // stored copy may still hold the stale text, and it is what the next page load reads.
+  if (!storage) {
     console.debug(
-      `[GROUP_LABEL] ${groupId.slice(0, 8)}... no stored row to erase a stale name from`
+      `${tag} no undated stale name left to erase (row: ${convo ? 'live' : 'none'}, no store)`
     );
     return false;
   }
-  if (convo.nameAt != null || convo.name.trim() !== name.trim()) {
-    console.debug(
-      `[GROUP_LABEL] ${groupId.slice(0, 8)}... the row no longer holds that undated name - left as it is`
-    );
+  try {
+    if (key !== undefined && convo && saveConversation) {
+      // The live row is the truth: when the store still holds the stale text, persisting the live
+      // row carries its newer name over it. The read only decides whether that save is needed.
+      const stored = await storage.getConversation(groupId);
+      if (!stored || stored.nameAt != null || (stored.name ?? '').trim() !== stale) {
+        console.debug(`${tag} no undated stale name left to erase (live row kept)`);
+        return false;
+      }
+      await saveConversation(key);
+    } else {
+      // No live row to carry: the store checks and clears in ONE atomic step, so a rename landing
+      // meanwhile survives (a read here followed by a write would revert it).
+      if (!(await storage.clearStaleConversationName(groupId, stale))) {
+        console.debug(`${tag} no undated stale name left to erase (row: none)`);
+        return false;
+      }
+    }
+  } catch (err) {
+    console.warn(`${tag} the stale stored name was not erased: ${String(err)}`);
     return false;
   }
-  conversations.set(key, { ...convo, name: '' });
-  console.debug(`[GROUP_LABEL] ${groupId.slice(0, 8)}... stale stored name erased`);
-  await saveConversation?.(key).catch((err: unknown) =>
-    console.warn(
-      `[GROUP_LABEL] ${groupId.slice(0, 8)}... the erased name was not saved: ${String(err)}`
-    )
+  console.debug(
+    `${tag} stale stored name erased from the store (live row: ${convo ? 'kept' : 'none'})`
   );
   return true;
 }
@@ -498,7 +549,10 @@ export async function retireConversation(params: {
   conversations.set(key, { ...convo, ...patch, lifecycle: 'removed' });
   forgetGroupReconciliation(groupId);
   clearConversationControlRefusals(groupId);
-  await saveConversation?.(key).catch(() => {});
+  // Told BEFORE the save is awaited, and after the row says `removed`: a group call re-reads this
+  // row to learn it was removed (`conversationRetiredEvents.ts`).
+  announceConversationRetired(groupId, appendLog);
+  await saveConversation?.(key).catch(swallowed('CONVERSATIONS', 'saving a removed row'));
   return true;
 }
 
@@ -547,7 +601,7 @@ export async function markAwaitingReAdmission(params: {
   if (!convo || convo.lifecycle !== 'active') return false;
   // A row that was active was admitted: it is never read as a never-admitted ask again.
   conversations.set(key, { ...convo, lifecycle: 'pending', awaitingAdmission: false });
-  await saveConversation?.(key).catch(() => {});
+  await saveConversation?.(key).catch(swallowed('CONVERSATIONS', 'saving a pending row'));
   return true;
 }
 
@@ -596,7 +650,7 @@ export async function purgeConversation(params: {
   // map delete (the removal is visible at once, which the writes' ordering relies on), before the wait.
   await announceGroupRemoved(groupId || key);
   await conversationRowWritesSettled(key);
-  await deleteStored?.(key).catch(() => {});
+  await deleteStored?.(key).catch(swallowed('CONVERSATIONS', 'deleting a stored row'));
   return removed;
 }
 
@@ -1012,6 +1066,37 @@ export function resolveConversationListPresentation(
     // reactively and draws the icon while there are none.
     unnamedGroup: !isChannelConversationId(input.id),
   };
+}
+
+/**
+ * The account ids the conversation list will draw a face and a name for: the peer of every direct
+ * row and the reader's own (the Notes row). Taken through {@link resolveConversationListPresentation},
+ * the function the sidebar draws its tiles with, so the two cannot name different people.
+ *
+ * BEST EFFORT, NOT A PROMISE: a direct row with no `directPeerId` yet (a legacy row awaiting the DM
+ * repair below) is derived from its name when that is enough, and otherwise still asks for itself
+ * once the repair has named its peer. Whoever is missed here costs the request it would have cost.
+ */
+export function directPeerIdsOf(rows: Iterable<Conversation>, userId: string): string[] {
+  const ids = new Set<string>();
+  for (const convo of rows) {
+    // A group's presentation reads its member tree for a label: not worth it for a row that names
+    // nobody here.
+    if (convo.conversationType === 'group' || isChannelConversationId(convo.id)) continue;
+    const { conversationType, contactId } = resolveConversationListPresentation(
+      {
+        id: convo.id,
+        name: convo.name,
+        contactName: convo.contactName,
+        conversationType: convo.conversationType,
+        directPeerId: convo.directPeerId,
+        nameAt: convo.nameAt ?? null,
+      },
+      userId
+    );
+    if (conversationType === 'direct' || conversationType === 'self') ids.add(contactId);
+  }
+  return [...ids];
 }
 
 // ---------- De-duplication ----------
@@ -1562,22 +1647,24 @@ function bootUnreadCount(
     'messages' | 'readWatermarks' | 'serverReadWatermarks' | 'localReadSeed' | 'lifecycle'
   >,
   userId: string
-): { count: number; source: ReturnType<typeof countingReadPoint>['source']; inactive?: true } {
+): {
+  count: number;
+  /** How many messages the row held when it was counted (said by the census, once per row). */
+  held: number;
+  source: ReturnType<typeof countingReadPoint>['source'];
+  inactive?: true;
+} {
   if (convo.lifecycle !== 'active') {
     // NO LINE PER ROW: it was said twice per removed conversation on every boot (stored page, then
     // replay). The decision is counted into the ONE census line (`inactive`) by its caller.
-    return { count: 0, source: 'none', inactive: true };
+    return { count: 0, held: convo.messages.length, source: 'none', inactive: true };
   }
   const userNorm = userId.toLowerCase();
   const point = countingReadPoint(convo, userNorm);
   const count = derivedUnreadCount(convo, userNorm);
-  // Per row at DEBUG only: the boot says ONE census line (`loadExistingConversations`).
-  if (count > 0) {
-    console.debug(
-      `[RESTORE] ${id.slice(0, 8)} unread ${count} of ${convo.messages.length} held, read point: ${point.source}`
-    );
-  }
-  return { count, source: point.source };
+  // NO LINE HERE: this runs twice per row (stored page, then replay), so a line here was said twice.
+  // The per-row debug line is said ONCE, by the census loop, over the count the badge keeps.
+  return { count, held: convo.messages.length, source: point.source };
 }
 
 /**
@@ -1728,10 +1815,16 @@ export async function loadExistingConversations(ctx: LoadConversationsContext) {
   // replay waits for this pull at its barrier (see `notifyConversationRowsSeeded`).
   ctx.log(`[RESTORE] ${ctx.conversations.size} conversation row(s) seeded - history follows`);
   ctx.mlsService.notifyConversationRowsSeeded();
+  // ONE ASK FOR EVERY PERSON THE LIST NAMES, now that the whole list exists: the tiles would each
+  // ask for their own peer as they mount, and did so in ten separate turns (ten `users/batch`, ten
+  // `avatar-presence`, owner's console 2026-11-09). Synchronous with the seeding above, so the
+  // coalescers see one turn.
+  primeIdentities(directPeerIdsOf(ctx.conversations.values(), ctx.userId), 'restore');
   // HOW LONG THE HISTORY TAKES, said where it ends (the census): nothing said it, and the owner's web
   // log `1.8.3` had it only as the gap between two lines - 17 to 112 s after a load
-  // (docs/wiki/backlog.d/the-leading-tab-s-history-replay-takes-17-112-s-after-a-load.md).
+  // (docs/wiki/backlog.d/boot-render-and-load-performance.md).
   const historyWatch = startVisibleStopwatch();
+  const replayMeter = new HistoryReplayMeter();
 
   // Phase 2 - decrypt stored messages + replay remote history.
   // Serialised (not parallel) because replayConversationHistory calls the shared
@@ -1774,7 +1867,9 @@ export async function loadExistingConversations(ctx: LoadConversationsContext) {
         isTransportFailure(e) && !isSuspendedFailure(e) && connectivity.isOffline;
       let serverGroupIndex = null;
       try {
-        const groups = await ctx.mlsService.getUserGroups(ctx.userId);
+        const groups = await replayMeter.time('groups', () =>
+          ctx.mlsService.getUserGroups(ctx.userId)
+        );
         serverGroupIndex = buildUserGroupSyncIndex(groups);
       } catch (e) {
         // A link known down is said once, by the `[CATCHUP]` line below, with what it stops.
@@ -1816,11 +1911,14 @@ export async function loadExistingConversations(ctx: LoadConversationsContext) {
       const primedMetas = replayMetas.filter(walks);
       if (unreachable === null && primedMetas.length > 0 && ctx.mlsService.fetchHistoryBatch) {
         try {
-          batchFirstPages = await ctx.mlsService.fetchHistoryBatch(
-            primedMetas.map((meta) => ({
-              groupId: meta.id,
-              afterStreamId: readHistoryStreamCursor(ctx.userId, meta.id),
-            }))
+          const fetchBatch = ctx.mlsService.fetchHistoryBatch.bind(ctx.mlsService);
+          batchFirstPages = await replayMeter.time('batch', () =>
+            fetchBatch(
+              primedMetas.map((meta) => ({
+                groupId: meta.id,
+                afterStreamId: readHistoryStreamCursor(ctx.userId, meta.id),
+              }))
+            )
           );
           // Naming the request count, not "1 request": the list is chunked at
           // HISTORY_BATCH_MAX_GROUPS, and a gap between asked and primed is a refused chunk.
@@ -1890,6 +1988,23 @@ export async function loadExistingConversations(ctx: LoadConversationsContext) {
         }
       };
 
+      /** One conversation's newest stored page, decrypted and mapped - timed as the `stored` phase. */
+      const readStoredPage = (id: string) =>
+        replayMeter.time(
+          'stored',
+          async () =>
+            retroactivelyResolveHexIds(
+              mapStoredMessagesToChatMessages(
+                await ctx.storage.getMessagesPage(id, ctx.deviceKeyB64, INITIAL_MESSAGES_PAGE),
+                ctx.userId
+              ),
+              ctx.storage,
+              id,
+              ctx.deviceKeyB64
+            ),
+          id
+        );
+
       for (const meta of mergedConvMetas) {
         // A SALON'S STORED PAGE IS KEPT (F4 of community-open-budget): it is the copy its next open
         // draws before the server page, which replaces it (`loadChannelHistory`). It used to be
@@ -1907,6 +2022,10 @@ export async function loadExistingConversations(ctx: LoadConversationsContext) {
           // A meta absent from the list is not owed to anyone's reconnect by a slice(-1).
           skipArchiveReplays(from >= 0 ? replayMetas.slice(from) : [], unreachable);
         }
+        replayMeter.noteKind(
+          meta.id,
+          ctx.conversations.get(meta.id)?.conversationType === 'direct' ? 'direct' : 'group'
+        );
         try {
           const existingConvo = ctx.conversations.get(meta.id);
           if (existingConvo && !isChannelConversationId(meta.id) && serverGroupIndex) {
@@ -1923,12 +2042,17 @@ export async function loadExistingConversations(ctx: LoadConversationsContext) {
                 !currentPeer ||
                 currentPeer === self;
               if (needsRepair) {
-                const peer = await resolveDirectPeerId(
-                  ctx.mlsService,
-                  meta.id,
-                  row.name ?? meta.name,
-                  ctx.userId,
-                  ctx.log
+                const peer = await replayMeter.time(
+                  'repair',
+                  () =>
+                    resolveDirectPeerId(
+                      ctx.mlsService,
+                      meta.id,
+                      row.name ?? meta.name,
+                      ctx.userId,
+                      ctx.log
+                    ),
+                  meta.id
                 );
                 // RE-READ AFTER THE AWAIT: a live delivery may have written this row while the roster
                 // was being asked, and spreading the copy read before it would erase that message.
@@ -1959,17 +2083,7 @@ export async function loadExistingConversations(ctx: LoadConversationsContext) {
             }
           }
 
-          const storedMessages = await ctx.storage.getMessagesPage(
-            meta.id,
-            ctx.deviceKeyB64,
-            INITIAL_MESSAGES_PAGE
-          );
-          const msgs = await retroactivelyResolveHexIds(
-            mapStoredMessagesToChatMessages(storedMessages, ctx.userId),
-            ctx.storage,
-            meta.id,
-            ctx.deviceKeyB64
-          );
+          const msgs = await readStoredPage(meta.id);
           const existing = ctx.conversations.get(meta.id);
           if (existing && msgs.length > 0) {
             // MERGED, NEVER ASSIGNED (`mergeMessagePage`): the rows are seeded before this read, so a
@@ -1997,39 +2111,38 @@ export async function loadExistingConversations(ctx: LoadConversationsContext) {
           const commit =
             !heldKnown || isRemovedRow(meta)
               ? undefined
-              : await replayConversationHistory({
-                  mlsService: ctx.mlsService,
-                  id: meta.id,
-                  contactName: meta.id,
-                  userId: ctx.userId,
-                  deviceKey: () => ctx.deviceKeyB64,
-                  storage: ctx.storage,
-                  getConversation: (name) => ctx.conversations.get(name),
-                  setConversation: (name, next) => ctx.conversations.set(name, next),
-                  saveConversation: async (name) => {
-                    const convo = ctx.conversations.get(name);
-                    if (convo)
-                      await ctx.storage.saveConversation(
-                        toConversationMeta(name, convo, ctx.userId)
-                      );
-                  },
-                  messageReactions: ctx.messageReactions,
-                  log: ctx.log,
-                  primedFirstPage: batchFirstPages.get(meta.id),
-                });
+              : await replayMeter.time(
+                  'replay',
+                  () =>
+                    replayConversationHistory({
+                      onWalkPhase: (phase, ms) => replayMeter.addWalkPhase(phase, ms),
+                      mlsService: ctx.mlsService,
+                      id: meta.id,
+                      contactName: meta.id,
+                      userId: ctx.userId,
+                      deviceKey: () => ctx.deviceKeyB64,
+                      storage: ctx.storage,
+                      getConversation: (name) => ctx.conversations.get(name),
+                      setConversation: (name, next) => ctx.conversations.set(name, next),
+                      saveConversation: async (name) => {
+                        const convo = ctx.conversations.get(name);
+                        if (convo)
+                          await ctx.storage.saveConversation(
+                            toConversationMeta(name, convo, ctx.userId)
+                          );
+                      },
+                      messageReactions: ctx.messageReactions,
+                      log: ctx.log,
+                      primedFirstPage: batchFirstPages.get(meta.id),
+                    }),
+                  meta.id
+                );
+          // A COMMIT EXISTS ONLY WHEN THE WALK FETCHED A NON-EMPTY PAGE (`fetchedAnyPage`): its
+          // absence on a walked row is "nothing new", the share the replay's cost is judged against.
+          if (walks(meta)) replayMeter.noteWalked(commit !== undefined);
           if (commit) pendingCommits.push(commit);
           // Reload from DB after network sync so display reflects new messages
-          const refreshed = await ctx.storage.getMessagesPage(
-            meta.id,
-            ctx.deviceKeyB64,
-            INITIAL_MESSAGES_PAGE
-          );
-          const refreshedMsgs = await retroactivelyResolveHexIds(
-            mapStoredMessagesToChatMessages(refreshed, ctx.userId),
-            ctx.storage,
-            meta.id,
-            ctx.deviceKeyB64
-          );
+          const refreshedMsgs = await readStoredPage(meta.id);
           const current = ctx.conversations.get(meta.id);
           if (current) {
             // DERIVED FROM THE READ POINT, NEVER FROM "ARRIVED DURING THIS REPLAY" (2026-11-11). That
@@ -2060,6 +2173,7 @@ export async function loadExistingConversations(ctx: LoadConversationsContext) {
             }
           }
         } catch (e) {
+          replayMeter.noteFailed();
           ctx.log(`[WARN] Conversation load failed ${meta.id}: ${String(e)}`);
           // The rows already held still say what is unread: a failed replay must not leave the
           // badge at the 0 every row starts at - that is the defect this count replaces.
@@ -2070,8 +2184,14 @@ export async function loadExistingConversations(ctx: LoadConversationsContext) {
       // WHICH rows carry a badge, by the short id every other line uses: a census saying "1 with a
       // badge" could not be matched to a conversation, so a stuck badge could not be traced.
       const badged: string[] = [];
-      for (const [id, { count, source, inactive }] of published.entries()) {
-        if (count > 0) badged.push(id.slice(0, 8));
+      for (const [id, { count, held, source, inactive }] of published.entries()) {
+        if (count > 0) {
+          badged.push(id.slice(0, 8));
+          // Per row at DEBUG, once per boot: the count the badge keeps (the replay's, else the page's).
+          console.debug(
+            `[RESTORE] ${id.slice(0, 8)} unread ${count} of ${held} held, read point: ${source}`
+          );
+        }
         if (inactive) census.inactive += 1;
         if (source === 'seed') census.seeded += 1;
         if (count > 0) {
@@ -2087,6 +2207,9 @@ export async function loadExistingConversations(ctx: LoadConversationsContext) {
           `${published.size} conversation(s) took ${Math.round(historyWatch.visibleMs())} ms on screen` +
           `, ${Math.round(historyWatch.hiddenMs())} ms hidden`
       );
+      // WHERE THAT TIME WENT, in a line of its own so the census keeps its shape (the entry
+      // `boot-render-and-load-performance` waits on this reading).
+      ctx.log(replayMeter.summary());
       // Nothing to commit is said as `undefined`, so the helper owes no checkpoint for it.
       return pendingCommits.length > 0 ? pendingCommits : undefined;
     },

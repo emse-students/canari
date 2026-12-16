@@ -165,7 +165,101 @@
   --color-pic-glass-lit: #fff3c4;
   --color-pic-flame: #ff8a1f;
   --color-pic-flame-core: #ffe27a;
+}
 
+:root {
+  /* ============================ THE MINESWEEPER ACHIEVEMENTS ============================
+     Fixed colours of the badges drawn in Le Pic's style (`MinesweeperAchievementBadge.svelte`, owner, 2026-12-16): the
+     same on every theme. `fam-<family>-a/-b` are the two stops of a family's medal and `-sw` its swatch; `secret-*`
+     colour a locked secret; the hex-named ones are the art's own colours (`--color-pic-*` is reused where it
+     exists). Read as `var(--color-ach-<name>)`, never as a hex. docs/wiki/frontend/modules/minesweeper.md. */
+  --color-ach-fam-debut-a: #ffe27a;
+  --color-ach-fam-debut-b: #ffc21a;
+  --color-ach-fam-debut-sw: #ffc21a;
+  --color-ach-fam-chrono-a: #8fd3ff;
+  --color-ach-fam-chrono-b: #3d9bff;
+  --color-ach-fam-chrono-sw: #3d9bff;
+  --color-ach-fam-doigte-a: #9ef0b8;
+  --color-ach-fam-doigte-b: #2fc174;
+  --color-ach-fam-doigte-sw: #2fc174;
+  --color-ach-fam-podium-a: #d6c2ff;
+  --color-ach-fam-podium-b: #8b5cf6;
+  --color-ach-fam-podium-sw: #8b5cf6;
+  --color-ach-fam-farfelu-a: #ffc2e1;
+  --color-ach-fam-farfelu-b: #ff5fa8;
+  --color-ach-fam-farfelu-sw: #ff5fa8;
+  --color-ach-fam-defaite-a: #ffc7a8;
+  --color-ach-fam-defaite-b: #ff7a45;
+  --color-ach-fam-defaite-sw: #ff7a45;
+  --color-ach-fam-endurance-a: #ffe0a3;
+  --color-ach-fam-endurance-b: #ff9f1c;
+  --color-ach-fam-endurance-sw: #e0890a;
+  --color-ach-fam-ultime-a: #fff3b0;
+  --color-ach-fam-ultime-b: #ff9f1c;
+  --color-ach-fam-ultime-sw: #ff9f1c;
+  --color-ach-1b1a2e: #1b1a2e;
+  --color-ach-d9dbe6: #d9dbe6;
+  --color-ach-c3c6d6: #c3c6d6;
+  --color-ach-9aa0b8: #9aa0b8;
+  --color-ach-e6ecf5: #e6ecf5;
+  --color-ach-ffd23f: #ffd23f;
+  --color-ach-c98a00: #c98a00;
+  --color-ach-b27a4a: #b27a4a;
+  --color-ach-8f5e35: #8f5e35;
+  --color-ach-6b4426: #6b4426;
+  --color-ach-3a2b20: #3a2b20;
+  --color-ach-2b2a3a: #2b2a3a;
+  --color-ach-232232: #232232;
+  --color-ach-5b5a70: #5b5a70;
+  --color-ach-ff5fa8: #ff5fa8;
+  --color-ach-fff3b0: #fff3b0;
+  --color-ach-3d9bff: #3d9bff;
+  --color-ach-1d1c28: #1d1c28;
+  --color-ach-e8e6f0: #e8e6f0;
+  --color-ach-e2408c: #e2408c;
+  --color-ach-23222f: #23222f;
+  --color-ach-2f2e3e: #2f2e3e;
+  --color-ach-7cff9e: #7cff9e;
+  --color-ach-e9ffee: #e9ffee;
+  --color-ach-9aa3ae: #9aa3ae;
+  --color-ach-77808b: #77808b;
+  --color-ach-c9a46a: #c9a46a;
+  --color-ach-ff7a45: #ff7a45;
+  --color-ach-eceaf4: #eceaf4;
+  --color-ach-2fc174: #2fc174;
+  --color-ach-4e2f19: #4e2f19;
+  --color-ach-e6e4f0: #e6e4f0;
+  --color-ach-bfe6ff: #bfe6ff;
+  --color-ach-8b5cf6: #8b5cf6;
+  --color-ach-ffb547: #ffb547;
+  --color-ach-ff3b3b: #ff3b3b;
+  --color-ach-4e5560: #4e5560;
+  --color-ach-c2c9d2: #c2c9d2;
+  --color-ach-8fd3ff: #8fd3ff;
+  --color-ach-e6b000: #e6b000;
+  --color-ach-e8612d: #e8612d;
+  --color-ach-e8d9b8: #e8d9b8;
+  --color-ach-fff7e0: #fff7e0;
+  --color-ach-efe2c0: #efe2c0;
+  --color-ach-ff9f1c: #ff9f1c;
+  --color-ach-a8844c: #a8844c;
+  --color-ach-e6e8ef: #e6e8ef;
+  --color-ach-ff9fc8: #ff9fc8;
+  --color-ach-ff6fae: #ff6fae;
+  --color-ach-c2367a: #c2367a;
+  --color-ach-7a4e00: #7a4e00;
+  --color-ach-6f44d6: #6f44d6;
+  --color-ach-secret-a: #e4dcfa;
+  --color-ach-secret-b: #b7a6ec;
+  --color-ach-secret-ink: #4b3a8c;
+  --color-ach-secret-bg: #f1eef8;
+  --color-ach-secret-line: #c9beeb;
+  --color-ach-tier-bronze: #c47a3d;
+  --color-ach-tier-silver: #9aa3ae;
+  --color-ach-tier-gold: #f2b705;
+}
+
+:root {
   /* ============================ THE CANAQUIZ CHARACTERS ============================
      Fixed colours of the characters drawn in Le Pic's style (`CanaCharacter.svelte`, owner, 2026-12-10):
      the same on every theme, like the `--color-pic-*` ones above. `skin-N`, `hair-N` and `outfit-N` are the
@@ -266,7 +360,9 @@
   --color-cq-wizard: #6b3fd4;
   --color-cq-wizard-shade: #5a32b8;
   --color-cq-yellow-soft: #ffe066;
+}
 
+@theme {
   /* ================================= THE BUBBLES =================================
      The outgoing bubble is the most identity-carrying surface in a chat application, and the
      decision (user, 2026-09-08) is that it is YELLOW. The reference fills it with the product's
@@ -559,10 +655,16 @@
    * back to when the pin is released, which the leaf channel writes on a riding piece before the root
    * itself is released (`keyboardViewport.svelte.ts`, `keyboardLeafValues`). */
   --safe-area-inset-bottom-unpinned: env(safe-area-inset-bottom, 0px);
-  /* THE TOP PEER, for the same reason: on iOS WebKit reports env() as 0 here and the native side
-   * publishes the real status-bar height (canari_ios.mm), so every top consumer reads THIS. On
-   * Android and in a browser env() answers for itself. */
+  /* THE TOP PEER AND THE TWO SIDES, for the same reason: ONE SOURCE PER PLATFORM, and this block is
+   * the only place env(safe-area-inset-*) is read. A browser keeps these defaults (env() is right
+   * there). iOS WebKit reports env() as 0, so canari_ios.mm publishes all four inline on <html>;
+   * Android's WebView reports 0 on an edge-to-edge window on older System WebView builds
+   * (measured: Chrome 124, Android 15), so MainActivity publishes the window's own system-bar and
+   * cutout insets inline (`--safe-area-inset-top/-left/-right` and `-bottom-unpinned`, in CSS px).
+   * Every consumer reads the variable, never env() (`safeAreaSingleSource.test.ts`). */
   --safe-area-inset-top: env(safe-area-inset-top, 0px);
+  --safe-area-inset-left: env(safe-area-inset-left, 0px);
+  --safe-area-inset-right: env(safe-area-inset-right, 0px);
   /* NEUTRAL, DELIBERATELY. Every surface and text colour here used to be tinted navy, and the
      decision (user, 2026-09-08, choosing "straight Messenger neutrals" over a navy-tinted middle)
      is that the chrome carries NO hue at all and the yellow carries the whole identity on its own.
@@ -1777,9 +1879,9 @@ html[data-swipe-nav='prev']::view-transition-new(swipe-nav-in) {
      `input[type=search]` gets a `::-webkit-search-cancel-button` for free, and on the Android
      WebView it renders as a system-blue cross - measured on A1 on 2026-09-14, sitting beside the
      feed's own amber-muted one, two crosses in one 403 px row doing the same thing in two visual
-     languages. It is OPT-IN rather than a global reset because the other two search fields in this
-     app, `/directory` and `/admin/users`, draw no cross of their own: hiding the engine's there
-     would take away the only way they have to clear. On a wrapper (the `Input` component's), it
+     languages. It is OPT-IN rather than a global reset because `/admin/users` draws no cross of
+     its own: hiding the engine's there would take away the only way it has to clear (`/directory`
+     draws its own muted one since 2026-12-15, like `/search`). On a wrapper (the `Input` component's), it
      reaches the field inside. */
   .ui-search-own-clear::-webkit-search-cancel-button,
   .ui-search-own-clear input::-webkit-search-cancel-button {
@@ -2674,8 +2776,8 @@ html.keyboard-open .page-scroll-wrap:has(.app-layout) {
   left: 0;
   height: var(--app-viewport-height, 100dvh);
   padding-top: max(1rem, var(--safe-area-inset-top, 0px));
-  padding-right: max(1rem, env(safe-area-inset-right, 0px));
-  padding-left: max(1rem, env(safe-area-inset-left, 0px));
+  padding-right: max(1rem, var(--safe-area-inset-right, 0px));
+  padding-left: max(1rem, var(--safe-area-inset-left, 0px));
   /* The backdrop keeps the whole window; its content keeps clear of what the keyboard covers of it
      (the Android app, where `--app-viewport-height` stays the full height). */
   padding-bottom: calc(
@@ -3973,4 +4075,66 @@ input:not(
   ):focus {
   /* Transparent, not none: forced-colors mode still paints it, so keyboard focus stays visible there. */
   outline: 2px solid transparent;
+}
+
+/* CanaQuiz game tokens (owner, 2026-12-15: the game screens match the agreed mock-up exactly).
+   docs/wiki/frontend/modules/canaquiz.md, "The game screens". Only the game components read these. */
+:root {
+  --cq-a: #ff5a5f;
+  --cq-b: #7b5cff;
+  --cq-c: #12b5a5;
+  --cq-d: #f6c232;
+  --cq-ok: #1fbf6b;
+  --cq-bad: #ff5a5f;
+  --cq-blue: #3b82f6;
+  --cq-pink: #ec4899;
+  --cq-confetti-pink: #ff6fae;
+  --cq-on-accent: #151b2c;
+  --cq-white: #fff;
+  --cq-desk: #f6c232;
+  --cq-on-desk: #151b2c;
+  --cq-ink: #151b2c;
+  --cq-glass: rgb(255 255 255 / 0.62);
+  --cq-glass-edge: rgb(255 255 255 / 0.7);
+  --cq-phone-frame: #0b0e18;
+  --cq-shadow: rgb(21 27 44 / 0.22);
+  /* The raised key under an answer tile, and the same key pressed. */
+  --cq-lift: 0 0.3rem 0 var(--cq-shadow);
+  --cq-lift-pressed: 0 0.125rem 0 var(--cq-shadow);
+  --cq-lobby-1: #fff1b8;
+  --cq-lobby-2: #ffc6d6;
+  --cq-question-1: #d9f3ff;
+  --cq-question-2: #efe4ff;
+  --cq-reveal-1: #e3fff1;
+  --cq-reveal-2: #d9f3ff;
+  --cq-rank-1: #ffe1f0;
+  --cq-rank-2: #fff1b8;
+  --cq-podium-1: #fff1b8;
+  --cq-podium-2: #ffd0a8;
+  --cq-party-1: #ffd45d;
+  --cq-party-2: #ff8fab;
+  --cq-gold-1: #ffe27a;
+  --cq-gold-2: #f6b800;
+  --cq-silver-1: #eef1f6;
+  --cq-silver-2: #b8c0d0;
+  --cq-bronze-1: #f3b27a;
+  --cq-bronze-2: #c9763a;
+}
+:root[data-theme='dark'] {
+  --cq-desk: #1e2848;
+  --cq-on-desk: #e4e6eb;
+  --cq-ink: #fff;
+  --cq-glass: rgb(255 255 255 / 0.09);
+  --cq-glass-edge: rgb(255 255 255 / 0.14);
+  --cq-shadow: rgb(0 0 0 / 0.5);
+  --cq-lobby-1: #2b1d6b;
+  --cq-lobby-2: #101a3a;
+  --cq-question-1: #0f2a5c;
+  --cq-question-2: #1a1046;
+  --cq-reveal-1: #0b3a3a;
+  --cq-reveal-2: #0f2a5c;
+  --cq-rank-1: #3b0f4d;
+  --cq-rank-2: #1b1550;
+  --cq-podium-1: #3a2a00;
+  --cq-podium-2: #3b0f4d;
 }

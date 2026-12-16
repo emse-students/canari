@@ -1123,7 +1123,7 @@ written. Listing it undated opens nothing a false date does not. What holds agai
 the **Android native owner alert**: the background engine raises it from the commit it merged, and
 only the devices it preclaimed as old at this phone's registration (`preclaimOldOwnDevices`) are
 kept quiet, so a device enrolled after that is announced whatever the server says. The hardening
-for the other platforms is on the [backlog](../backlog.d/p3-the-device-notices-trust-the-server-s-word-on-a-key-s-age.md).
+for the other platforms is on the [backlog](../backlog.d/mls-key-package-pool-and-device-admission.md#p3---the-device-notices-trust-the-servers-word-on-a-keys-age-review-of-2791-2026-10-31).
 
 Chosen over a per-contact baseline of pins, which cannot tell a contact's old laptop a heal brings
 into a DM from a new one; the window trades a late line for no false one (the user: notices must not
@@ -2250,7 +2250,7 @@ commit is never lent to another COMMIT, so holds queue: W is that queue, C the w
 checkpoint before the first request (it grows with the number of groups the device holds), R the
 gate's round trip - both SHARED by a batch, so each member's line carries the whole of each. It is
 the line that measures a new device's restore on the answering side
-([the entry](../backlog.d/p2-a-new-device-restore-is-paced-by-one-device-adding-it-group-by-group.md),
+([the entry](../backlog.d/history-reconciliation-graine-and-restored-history.md#p2---a-new-devices-restore-is-paced-by-one-member-device-adding-it-group-by-group),
 [the batch](#adds-waiting-for-the-mutex-share-one-hold-2026-11-29)).
 
 **The server's commit lock lives 5 s; the client waits 30 s - so a resubmission can overlap its own
@@ -2395,7 +2395,7 @@ one, never reported as a server refusal.
 (`handleWelcomeRequest` -> `addMember` / `replaceMember`), and each Add held the global MLS mutex
 alone: stage, a checkpoint of the WHOLE state, the round trip to the gate, the merge. Measured on
 2026-11-24 (153 groups): ~2 Welcomes a second, 75 s of Adds in a row, and the restore's history
-waited behind them ([the entry](../backlog.d/p2-a-new-device-restore-is-paced-by-one-device-adding-it-group-by-group.md)).
+waited behind them ([the entry](../backlog.d/history-reconciliation-graine-and-restored-history.md#p2---a-new-devices-restore-is-paced-by-one-member-device-adding-it-group-by-group)).
 Nothing in MLS serialised those Adds: each group has its own epoch, its own gate and its own add
 lock. Only this device's mutex did.
 
@@ -2540,7 +2540,7 @@ to arm the live publish and the push. It used to publish it unconditionally, so 
 while the first request was still publishing - or after it had - published the same row a second
 time. Seen on prod `1.7.3`, 2026-11-24: a new web device received one Welcome row live twice, 160 ms
 apart, and logged `THE SERVER PUBLISHED THE SAME ROW TWICE`; the server log of that day was gone
-before it was read, so the trigger is established from the code (a reading is owed, [backlog](../backlog.d/p2-a-repeated-send-republishes-the-rows-its-first-copy-is-still-delivering.md)). The store's lock ends with the store's
+before it was read, so the trigger is established from the code (closed 2026-12-11 by the `DELIVERY_ALREADY_RAN` tests in `messaging.welcome-membership.spec.ts`). The store's lock ends with the store's
 transaction, before the publish, and the row could not say whether its delivery had run, was
 running or had died. It says so now: `queued_message."deliveryRan"` (migration 058), claimed by the
 transaction that publishes (`claimQueuedDelivery`, `utils/queued-delivery-claim.ts`;
@@ -2607,7 +2607,7 @@ leaves the base to a holder's repair, which is the one way that base could itsel
 social-service, and chat-delivery's base route refuses a key group by construction, so a check
 reading there failed every key-group removal before comparing anything. Reading it through the scope
 transport means **`diverged` now reaches key groups too**, which widens the forked-holder P2 in
-[backlog](../backlog.d/p2-a-forked-holder-s-republished-base-can-send-honest-members-to-rung-2-review.md).
+[backlog](../backlog.d/mls-joins-welcomes-and-the-add-lock.md#p2---a-forked-holders-republished-base-can-send-honest-members-to-rung-2-review-of-2269-2026-10-24-not-built).
 **A conversation that never published a base** has nothing to compare against: its departed-member
 removal is staged as before the check (logged), because refusing would keep the departed member's
 leaves forever - nothing publishes a base on a sweep's behalf; a key group's base is published with
@@ -2812,7 +2812,7 @@ guarantees at the one step that can do harm.
 re-fetched. That re-fetch pulls every row the server still holds for the group, including a frame
 live delivery read a moment earlier and has not acknowledged yet - a second read the client gives
 itself, which is a defect of its own, open in
-[backlog](../backlog.d/p3-a-re-fetch-after-a-late-welcome-re-reads-frames-the-live-socket-already.md).
+[backlog](../backlog.d/mls-joins-welcomes-and-the-add-lock.md#p3---a-re-fetch-after-a-late-welcome-re-reads-frames-the-live-socket-already-delivered-dup-2-2026-10-25).
 What is fixed is what that second read was CALLED. MLS refuses it with `SecretReuseError`, which it
 can only reach after opening the frame's sender data under this device's copy of the epoch - so the
 frame is neither from a fork nor damaged. `messaging.rs` classifies it from the error's TYPE
@@ -2829,7 +2829,7 @@ whose adder holds no lock and has queued no Welcome leaves a seat with `admitted
 OpenMLS removes that leaf in the same commit - one leaf for the key, the routine rejoin of an active
 device (`tests/external_join.rs`, `an_admitted_joiner_joining_externally_leaves_exactly_one_leaf_for_its_key`).
 Whether any adder path reaches that state, and what its late Welcome then meets, is a verification
-in [backlog](../backlog.d/p3-verify-an-add-accepted-but-unannounced-lets-the-joiner-rejoin-over-its-own.md).
+in [backlog](../backlog.d/mls-joins-welcomes-and-the-add-lock.md#p3---an-accepted-but-unannounced-add-audit-the-adder-paths-then-one-rig-row).
 
 ### An Add enrols its people with the accepted commit (2026-10-25)
 
@@ -2868,7 +2868,7 @@ group too (the `admitClaims` loop of `MessagingService`), and the key-group Add
 (`graine/distributionGroup.ts`) rebuilds without the named people the way `addDevicesRebuildingOnRace`
 does - it reads no `admit_refused` today, so the server half alone would stall every grant that
 races a kick. The `no_key_package` drop keeps its own reasoning (below) in both kinds of group.
-([backlog](../backlog.d/p3-key-groups-still-accept-a-commit-with-a-refused-admit-dropped-adm-3-review.md)) **Every candidate is decided before anything
+([backlog](../backlog.d/mls-commits-settlement-refusals-and-audit.md#p3---key-groups-still-accept-a-commit-with-a-refused-admit-dropped-adm-3-review-2026-10-26)) **Every candidate is decided before anything
 is written**: a single refusal enrols nobody and logs no `ENROLLED` / `ADMITTED_UNDATED` line for the
 rolled-back advance. The client rebuilds the Add WITHOUT the named people (`addDevicesRebuildingOnRace`, below):
 
@@ -3424,7 +3424,7 @@ FAILED `initialiser_mls` of B left them in place. The guarantee now:
   device's exit) logs at DEBUG.
 - **Open: the slot has no session generation** - a command of a destroyed client landing after the
   next `initialiser_mls` acts on the new manager, fenced only on the TypeScript side today
-  ([backlog](../backlog.d/p2-wp-checkpoint-cas-one-owner-of-the-mls-state-per-process-handed-over-by-the.md)).
+  ([backlog](../backlog.d/mls-state-ownership-native-checkpoint-and-resume.md#p2---wp-checkpoint-cas-one-owner-of-the-mls-state-per-process-handed-over-by-the-platform-2026-10-27-design-reviewed-four-times-nothing-built)).
 
 The browser has no process-wide manager: the WASM client is a field of each `WebMlsService` instance,
 which the holder drops with its account, and the WASM module itself holds no manager or key.
@@ -3496,7 +3496,7 @@ has the before/after table).
   restart the browser and sign in again; meanwhile use the app or another browser, which are other
   devices and leave this one's state intact; ask support before any reset, which would erase it. The
   persistent case - what, if anything, the product offers after N starts - is an owed item
-  ([backlog](../backlog.d/p2-the-web-checkpoint-is-82-wasm-chacha20-seal-the-hardened-reader-mer.md), item 5).
+  ([backlog](../backlog.d/mls-state-ownership-native-checkpoint-and-resume.md#p2---the-web-checkpoint-is-82--wasm-chacha20-seal---the-hardened-reader-merged-2074-the-writer-off-2026-10-12), item 5).
 - **The seal runs on the calling thread, not the encrypt worker**: WebCrypto already runs the cipher
   off the JavaScript thread; what remains on it is the input copy, measured as the main thread's
   longest stall.
@@ -3521,7 +3521,7 @@ the release carrying the hardened reader ships with `MLS_STATE_SEAL_V2_WRITER_EN
 **the flip is its own later pull request, owed once BOTH floors are at or past the release tag that
 carries this reader**: production's `minClientVersion`, AND the lowest tag a web rollback is still
 allowed to reach. A tag, never a date ([durable-rules](../durable-rules.md)). Owed in
-[backlog](../backlog.d/p2-the-web-checkpoint-is-82-wasm-chacha20-seal-the-hardened-reader-mer.md).
+[backlog](../backlog.d/mls-state-ownership-native-checkpoint-and-resume.md#p2---the-web-checkpoint-is-82--wasm-chacha20-seal---the-hardened-reader-merged-2074-the-writer-off-2026-10-12).
 
 **Every reader, enumerated on `main` (2026-10-18), for the flip to rely on:** the web load
 (`loadAndInitWasm` -> `openMlsStateBlobV2`) is the ONE entry of the init, the PIN-recovery open

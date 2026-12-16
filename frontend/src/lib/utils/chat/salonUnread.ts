@@ -25,6 +25,11 @@ import { SvelteSet } from 'svelte/reactivity';
 import type { Conversation } from '$lib/types';
 import { salonMarksDeliveredCount } from '$lib/utils/chat/salonReadMarkQueue';
 import { Log } from '$lib/utils/Log';
+import {
+  noteTailLiveChange,
+  noteTailStreamState,
+  resetTailLedger,
+} from '$lib/utils/chat/salonTailLedger.svelte';
 import { wasSalonRowRemoved } from '$lib/utils/chat/salonRemovals';
 import { notificationPreferences } from '$lib/stores/notificationPreferences.svelte';
 import { everyoneMentionOf, mentionsUser } from '$lib/notifications/conversationLevel';
@@ -136,6 +141,7 @@ export function resetSalonUnread(): void {
   replaceMentionsOnly([]);
   lastAppliedAsOf = 0;
   editedLastIds.clear();
+  resetTailLedger();
 }
 
 /** True when the member muted this salon (`channel_<uuid>` or the raw id): its arrivals raise no badge. */
@@ -294,6 +300,7 @@ export function noteSalonStreamState(up: boolean): void {
   if (up !== streamUp)
     Log.d('UNREAD', `live stream ${up ? 'up' : 'down'} - last-message proofs follow it`);
   streamUp = up;
+  noteTailStreamState(up);
 }
 
 /**
@@ -319,6 +326,8 @@ export function withdrawSalonLastMessageProof<C extends { serverLastMessageId?: 
   why: 'removed' | 'edited'
 ): boolean {
   if (why === 'edited' && messageId) editedLastIds.add(messageId);
+  // The fetched line of the same salon (salonTailLedger) follows the same events.
+  noteTailLiveChange(key, messageId);
   const convo = conversations.get(key);
   if (
     !convo ||
@@ -351,6 +360,7 @@ export function withdrawAllSalonLastMessageProofs<C extends { serverLastMessageI
     n++;
   }
   if (n > 0) Log.d('UNREAD', `live stream lost: ${n} salon last-message proof(s) withdrawn`);
+  noteTailStreamState(false);
   return n;
 }
 

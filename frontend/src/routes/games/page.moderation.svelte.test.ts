@@ -163,6 +163,19 @@ describe('Games page - moderation', () => {
     expect(api.leaderboard).toHaveBeenCalled();
   });
 
+  it('reads the own record again after a removal: a removed time does not stay on the card', async () => {
+    api.me.mockResolvedValue({ personalBestMs: 41000, rank: 1 });
+    await openLeaderboard();
+    const best = () => document.querySelector('[data-testid="games-best"]')!.textContent;
+    expect(best()).toContain('41000ms');
+    // The removal took the reader's own record: the server now answers nothing for them.
+    api.me.mockResolvedValue({ personalBestMs: null, rank: null });
+    button('Retirer ce score')[0].click();
+    await settle();
+    expect(api.remove).toHaveBeenCalledExactlyOnceWith('s1');
+    expect(best()).not.toContain('41000ms');
+  });
+
   it('gives a global admin, and nobody else, a link to the rhythm profile of each game', async () => {
     await openLeaderboard();
     const links = [

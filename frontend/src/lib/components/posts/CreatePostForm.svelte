@@ -25,7 +25,14 @@
   import { landingFeedFor } from '$lib/posts/landingFeed';
   import { publishFailureMessage, type PublishStage } from '$lib/posts/publishFailure';
   import { enqueuePost } from '$lib/posts/publishQueue/publishQueue.svelte';
-  import { isQuotaError } from '$lib/db/outboxBlob';
+  import { enqueueFailureMessage } from '$lib/posts/publishQueue/enqueueFailure';
+  import { prepareFilesBeforeQueue } from '$lib/posts/publishQueue/prepareComposerFiles';
+  import { MediaService } from '$lib/media';
+  import { mayBeVideo, withoutOverLongVideos } from '$lib/video/videoDurationLimit';
+  import { isVideoPrepareError } from '$lib/video/prepareVideoForUpload';
+  import { videoPrepareFailureMessage } from '$lib/video/videoPrepareMessages';
+  import { VideoPreparationState } from '$lib/video/videoPreparationState.svelte';
+  import VideoPreparationProgress from '$lib/components/shared/VideoPreparationProgress.svelte';
   import { currentUserId } from '$lib/stores/userState.svelte';
   import { hasContent, localPublishBlocker } from '$lib/posts/composerReadiness';
   import {
@@ -156,6 +163,8 @@
   // back when it closes, or every close would leak one URL per held media.
   onDestroy(() => {
     filePreviews.forEach((url) => url && URL.revokeObjectURL(url));
+    // A video still being prepared before the queue stops with the composer that asked for it.
+    if (videoPreparation.fraction !== null) videoPreparation.cancel();
   });
 
   // --- Optional sections ---
@@ -377,7 +386,9 @@
   // --- UI state ---
   let publishing = $state(false);
   let errorMessage = $state('');
-  /** A picked video being re-encoded on the device during publish (decision C3). */
+  /** The progress and the cancel of an oversized video prepared BEFORE it is queued. */
+  const videoPreparation = new VideoPreparationState();
+  const mediaService = new MediaService();
   // --- Draft auto-save (full composer state; media are held in memory only) ---
   let draftRestored = $state(restoredMedia.length > 0);
   /** The restored draft brought media back (`holdPostComposerMedia`): the banner says so. */
@@ -575,8 +586,18 @@
    * indistinguishable from a picked one, which is what was asked (user, 2026-09-18: *"Que glisser
    * deposer ajoute le media au post (comme si on cliquait sur Medias -> Envoi du fichier)"*).
    */
-  function addFiles(incoming: File[]) {
+  async function addFiles(picked: File[]) {
+    if (picked.length === 0) return;
+    // A video too long for the ceiling is refused here, from its metadata (videoDurationLimit.ts).
+    const incoming = !picked.some(mayBeVideo)
+      ? picked
+      : await withoutOverLongVideos(picked, mediaService);
     if (incoming.length === 0) return;
+    if (publishing) {
+      // The media are SNAPSHOT before a long preparation: a pick now would not be in the post.
+      Log.d('POST_COMPOSER', 'media pick ignored: the post is being published');
+      return;
+    }
     // At most ten attachments a post: as many as fit are taken, the rest are said out loud.
     const admitted = admitAttachments(selectedFiles.length, incoming);
     const notice = attachmentCapNotice(admitted);
@@ -595,6 +616,10 @@
 
   /** Remove a single media file from the selection by index. */
   function removeFile(i: number) {
+    if (publishing) {
+      Log.d('POST_COMPOSER', 'media removal ignored: the post is being published');
+      return;
+    }
     if (filePreviews[i]) URL.revokeObjectURL(filePreviews[i]);
     selectedFiles = selectedFiles.filter((_, idx) => idx !== i);
     filePreviews = filePreviews.filter((_, idx) => idx !== i);
@@ -713,6 +738,16 @@
         scheduled: !!scheduledAt,
       });
 
+      // THE MEDIA ARE SNAPSHOT HERE: a preparation can take minutes, and the post is built from
+      // what the member sent, never from what the composer holds when it ends. (Picking and
+      // removing are also refused while publishing - addFiles, removeFile.)
+      const files = [...selectedFiles];
+      const captions = [...mediaCaptions];
+      // A video over the upload ceiling is prepared HERE, before the queue: the queue keeps raw
+      // files whole on the device, which a file of that size cannot afford (prepareBeforeQueue.ts).
+      stage = 'mediaPrepare';
+      const early = await prepareFilesBeforeQueue(files, mediaService, videoPreparation);
+
       stage = 'mediaUpload';
       // The post's id is minted HERE: the server stores the post under it, so a resend of a create
       // whose answer was lost is the same post (`post-client-id.ts` in social-service).
@@ -722,13 +757,19 @@
           id: crypto.randomUUID(),
           queuedAt: Date.now(),
           payload,
-          media: selectedFiles.map((f, i) => {
-            const caption = mediaCaptions[i]?.trim();
-            return { name: f.name, type: f.type, size: f.size, ...(caption ? { caption } : {}) };
+          media: files.map((f, i) => {
+            const caption = captions[i]?.trim();
+            return {
+              name: f.name,
+              type: f.type,
+              size: f.size,
+              ...(caption ? { caption } : {}),
+              ...(early[i] ? { prepared: early[i].prepared } : {}),
+            };
           }),
           landing,
         },
-        selectedFiles
+        files.map((f, i) => early[i]?.file ?? f)
       );
 
       // Reset all state once the post is safely queued
@@ -760,15 +801,20 @@
       onPostCreated(landing);
     } catch (err) {
       // ACCUSED IN THE CONSOLE, EXPLAINED ON SCREEN: the one failure a reader reports.
-      console.error(`[POST_COMPOSER] publish failed at ${stage}`, err);
-      errorMessage =
-        stage === 'mediaUpload'
-          ? isQuotaError(err)
-            ? m.publish_queue_enqueue_storage_full()
-            : m.publish_queue_enqueue_error()
-          : publishFailureMessage(err, m.post_create_publish_error(), {
-              associationName: chosenAssociation?.name,
-            });
+      if (stage === 'mediaPrepare' && isVideoPrepareError(err) && err.fault === 'aborted') {
+        // The member cancelled the preparation: not a failure, the composer simply stays as it was.
+        Log.d('POST_COMPOSER', 'video preparation cancelled by the member');
+      } else {
+        console.error(`[POST_COMPOSER] publish failed at ${stage}`, err);
+        errorMessage =
+          stage === 'mediaUpload'
+            ? enqueueFailureMessage(err)
+            : stage === 'mediaPrepare' && isVideoPrepareError(err)
+              ? (videoPrepareFailureMessage(err) ?? m.post_create_publish_error())
+              : publishFailureMessage(err, m.post_create_publish_error(), {
+                  associationName: chosenAssociation?.name,
+                });
+      }
     } finally {
       publishing = false;
     }
@@ -789,7 +835,11 @@
   class="relative flex min-h-0 flex-1 flex-col"
   role="group"
   aria-label={m.post_create_message_placeholder()}
-  use:composerDropZone={{ onFiles: addFiles, onActiveChange: (v) => (dropActive = v) }}
+  use:composerDropZone={{
+    onFiles: addFiles,
+    onActiveChange: (v) => (dropActive = v),
+    webImages: true,
+  }}
   use:keyboardMediaTarget={{
     surface: 'post',
     accept: (file) => {
@@ -872,8 +922,8 @@
               : m.post_create_draft_restored_detail()}</span
           >
         </span>
-        <button
-          type="button"
+        <Button
+          variant="bare"
           onclick={() => {
             // The draft is all of it: the media it brought back go with the text.
             filePreviews.forEach((url) => url && URL.revokeObjectURL(url));
@@ -889,7 +939,7 @@
           class="text-2xs text-accent-text shrink-0 font-bold outline-none hover:underline focus-visible:underline"
         >
           {m.post_create_clear_draft_label()}
-        </button>
+        </Button>
       </div>
     {/if}
 
@@ -934,11 +984,13 @@
                     : m.post_create_media_preview_alt()}
                 />
               {/if}
-              <MediaThumbRemoveButton
-                label={m.post_create_remove_image_label()}
-                title={m.common_delete_button()}
-                onclick={() => removeFile(i)}
-              />
+              {#if !publishing}
+                <MediaThumbRemoveButton
+                  label={m.post_create_remove_image_label()}
+                  title={m.common_delete_button()}
+                  onclick={() => removeFile(i)}
+                />
+              {/if}
               <MediaCaptionChip
                 hasCaption={!!mediaCaptions[i]?.trim()}
                 active={captionIndex === i}
@@ -1013,19 +1065,26 @@
       >
         <CircleAlert size={18} strokeWidth={2.5} class="mt-0.5 shrink-0" />
         <span class="flex-1 text-sm leading-snug font-semibold">{errorMessage}</span>
-        <button
-          type="button"
+        <Button
+          variant="bare"
           onclick={() => (errorMessage = '')}
           class="shrink-0 text-xs font-bold outline-none hover:underline focus-visible:underline"
         >
           {m.post_create_error_dismiss_label()}
-        </button>
+        </Button>
       </div>
+    {/if}
+
+    {#if videoPreparation.fraction !== null}
+      <VideoPreparationProgress
+        fraction={videoPreparation.fraction}
+        oncancel={() => videoPreparation.cancel()}
+      />
     {/if}
 
     <PostComposerBar
       onFiles={addFiles}
-      attachmentCount={selectedFiles.length}
+      attachmentCount={publishing ? POST_ATTACHMENTS_MAX : selectedFiles.length}
       onFormat={(type) => editorField?.format(type)}
       pollActive={includePoll}
       onTogglePoll={() => (includePoll = !includePoll)}

@@ -16,7 +16,7 @@ service as of a **cut**, in one file, GENERATED. Its header is what the runner r
 -- canari:seeded <table>                                         (reference data it carries)
 ```
 
-The files it replaces stay on disk in this release (see [the deletion](../backlog.d/delete-the-migrations-a-baseline-replaces.md)).
+The files it replaces stay on disk in this release (see [the deletion](../backlog.d/held-migrations-and-dead-schema.md#p3---delete-the-migration-files-each-baseline-replaces-once-production-and-dev-are-proven-past-them)).
 The cut is the latest STABLE tag (`v1.9.2`), so a production database, which has applied exactly that file
 set, is "past" the baseline. Newer files (core `046`, social `204`, `205` and `206`) are ordinary migrations on top.
 
@@ -118,7 +118,7 @@ would be a guess. Principle 2 (the essential is never lost) says stop and name t
 **Deviation from the brief:** the comparison runs on PGlite (PG 19 wasm) inside a bun test, not against the
 CI Postgres 18 service, because the CI runners have no `pg_dump` 18. **Limitation:** "current entities +
 chain" is proven equal to the baseline, not to production; no production access was used. The deletion
-step carries that proof ([entry](../backlog.d/delete-the-migrations-a-baseline-replaces.md)).
+step carries that proof ([entry](../backlog.d/held-migrations-and-dead-schema.md#p3---delete-the-migration-files-each-baseline-replaces-once-production-and-dev-are-proven-past-them)).
 
 ## Regenerating
 
@@ -177,11 +177,11 @@ is evidence for a reader, not a verdict.
 
 Tables and columns added by migrations whose name appears in no service source (specs excluded; indexes
 are not scanned, the planner reads them). Evidence per object and the removal, as ONE reviewed migration,
-are in [the entry](../backlog.d/drop-the-dead-objects-the-baseline-reveals.md); **nothing is dropped in this
+are in [the entry](../backlog.d/held-migrations-and-dead-schema.md#p3---drop-the-objects-the-final-schema-carries-that-no-code-reads-or-writes); **nothing is dropped in this
 change.**
 
 - `association_categories` and `associations."categoryId"`: only migrations `021` and `147` and specs name
-  them; already tracked in [drop the global association categories](../backlog.d/drop-the-global-association-categories.md).
+  them; already tracked in [drop the global association categories](../backlog.d/held-migrations-and-dead-schema.md#p3---drop-association_categories-and-associationscategoryid-left-in-the-schema-by-migration-147).
 - `association_logo_url_rewrites` (4 columns): written once by migration `106` as an audit copy; one spec
   reads it, no service does.
 - `lydia_enrolled_businesses."enrolledAt"`: filled by its `DEFAULT now()`, never read (the table itself is

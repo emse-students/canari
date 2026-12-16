@@ -402,7 +402,7 @@ in the app container. If it is gone, the app path copies too, exactly as the ext
 initials disc is unaffected either way - it writes to `NSTemporaryDirectory()` on both.
 
 
-MiGallery application: none - its notifications go through Canari, see [the sign-in handoff and gallery notifications note](backlog.d/sign-in-handoff-to-the-ecosystem-sites-and-migallery-notifications.md).
+MiGallery application: none - its notifications go through Canari, see [the sign-in handoff and gallery notifications note](backlog.d/ecosystem-sign-in-handoff-sky-cercle-migallery.md#p2---one-tap-from-canari-signs-the-user-into-its-miconnect-sites-and-migallerys-notifications-go-through-canari-owner-2026-11-07-decided-canaris-half-of-the-handoff-built-2026-11-08-migallerys-flag-on-2026-11-14-le-cercles-and-skys-2026-12-03).
 
 ---
 
@@ -561,8 +561,7 @@ holder rather than merely re-asking the same agreeing peers - is the part still 
 
 **Raised 2026-08-27** (876 rows for one account, put there by the campaign). Nothing reads it in bulk, so it is no incident, but it is an unbounded table nobody has decided about. A row may only go once no device of that user can still hold the group: the group's own purge (`cleanupSoftDeletedGroups`) is the natural moment, and whether it should take the dismissals with it is the decision.
 
-**DECIDED (owner, 2026-12-06): the rows go with the group's purge** (`cleanupSoftDeletedGroups`). Backlog:
-[the dismissals leave with the group's purge](backlog.d/p3-user-dismissed-group-rows-leave-with-the-groups-purge.md).
+**DECIDED (owner, 2026-12-06): the rows go with the group's purge** (`cleanupSoftDeletedGroups`), BUILT (the purge deletes them, asserted in `app.controller.group-reaper.spec.ts`).
 
 ### Is a Remove meant to be durable against a later re-add?
 
@@ -616,7 +615,7 @@ the group client treats the replaced device as gone. The alternative - keys per 
 (`<callId>|<userId>|<deviceId>`) - changes the derivation and every receiver's key map, and buys a
 case (one person, two devices, one call) nobody asked for. Recorded in
 [calls](frontend/modules/calls.md#one-key-per-sender-wp-gc1-2026-11-13); the check that it holds end
-to end is [a backlog entry](backlog.d/group-calls-one-device-per-user.md). Reopen only if two devices
+to end is [a reading, PASS on dev 2026-12-14](device-verification.md#the-group-call-mesh-readings-of-2026-12-14-on-dev). Reopen only if two devices
 of one user in one group call becomes a wanted case.
 
 ## Whether the three legal documents should be localized at all - DECIDED (owner, 2026-12-06)
@@ -646,7 +645,7 @@ failure mode this entry exists to prevent.
 **DECIDED (owner, 2026-12-06): French only, and the French text alone governs.** In English the app shows a
 short note saying so; a non-contractual summary is possible later. The bodies stay out of Paraglide, and the
 note is a Paraglide string. Backlog:
-[the English note on the legal pages](backlog.d/p3-the-english-note-says-the-legal-texts-are-french-only.md).
+the English note on the legal pages (shipped in 1.10.2).
 
 ## DECIDED 2026-11-14 by the owner ("Oui, par campus") - an institution's Personnel public reaches every staff account of its campuses
 
@@ -655,12 +654,12 @@ of an institution also opens to every staff account (a campus, no cursus) whose 
 of a ticked space the institution's rules reach - a door of its own, `institutionReachStaffCampusDoorSql`,
 in `postVisibleToUserSql`, with a term in the feed gate. Reversible. Built: [as built](profiles-and-access.md#an-institutions-reach-per-post-as-built-owner-2026-11-10).
 
-**Decided for the agenda too (owner, 2026-11-19, [decisions](decisions/owner-decisions-of-2026-11-19.md)):** an institution's calendar event with the public "Personnel" or "Tous" opens to every staff account whose campus is the campus of a TICKED space - the same door as posts, so an event for Saint-Etienne only reaches Saint-Etienne's staff only; entry [institution-events-reach-staff-by-campus](backlog.d/institution-events-reach-staff-by-campus.md). **What it replaced - the agenda.** The owner's answer is for POSTS. An institution's
+**Decided for the agenda too (owner, 2026-11-19, [decisions](decisions/owner-decisions-of-2026-11-19.md)):** an institution's calendar event with the public "Personnel" or "Tous" opens to every staff account whose campus is the campus of a TICKED space - the same door as posts, so an event for Saint-Etienne only reaches Saint-Etienne's staff only; BUILT 2026-12-13 ([as built](profiles-and-access.md#an-institutions-reach-per-calendar-event-as-built-owner-2026-11-13)). **What it replaced - the agenda.** The owner's answer is for POSTS. An institution's
 calendar event with "Personnel" still reaches only the staff who already have a door
 (`eventVisibleToUserSql` unchanged), although the question below said one answer would settle both:
 whether the same door opens on events waits for the owner.
 
-**Decided 2026-11-19 for the institution as a whole too** (*"Oui, par campus"*, [decisions](decisions/owner-decisions-of-2026-11-19.md)): the shop, the partnerships, the directory and an institution's lives open to the staff of the campuses its rules reach - [entry](backlog.d/institution-reaches-staff-by-campus-beyond-posts.md). **What it was:** The door is per ITEM: it needs a chosen
+**Decided 2026-11-19 for the institution as a whole too** (*"Oui, par campus"*, [decisions](decisions/owner-decisions-of-2026-11-19.md)): the shop, the partnerships, the directory and an institution's lives open to the staff of the campuses its rules reach - [entry](backlog.d/social-spaces-audience-and-communities.md#an-institution-reaches-the-staff-of-its-campuses-beyond-posts-shop-partnerships-directory-lives-owner-2026-11-19). **What it was:** The door is per ITEM: it needs a chosen
 public. The association-level readers that the audiences audit of 2026-11-14 found with the same
 dead zone for staff - the shop (`ProductsService`, `associationVisibleToViewerSql`), the partnerships
 (`PartnershipsService`, a claim answering 404), the association directory, an institution's lives,
@@ -757,7 +756,7 @@ under (b), so it is the owner's to choose; nothing is built.
 90-day idle server rule stays. The re-upload before eviction of 2026-12-06 is NOT built: no sole copy stays
 outside the cap, every cached copy is evictable, LRU, and the settings row shows used / cap. The server's
 retention is the product rule; the device cache is a cache (charter principle 2 weighed and accepted by the
-owner), and a media reopened after the server purged it is re-uploaded from the device (1.10.2, [entry](backlog.d/p2-a-media-reopened-after-its-retention-expiry-is-re-uploaded-from-the-device.md)). The decision: [media-cache-follows-the-cap](decisions/2026-12-10/media-cache-follows-the-cap.md);
+owner), and a media reopened after the server purged it is re-uploaded from the device (1.10.2, [entry](backlog.d/media-retention-reclaim-and-legacy.md#p2---a-media-reopened-after-its-retention-expiry-is-re-uploaded-from-the-device)). The decision: [media-cache-follows-the-cap](decisions/2026-12-10/media-cache-follows-the-cap.md);
 the research of 2026-12-06 (others' retention, the law, production measurements) stands in
 [media-retention](decisions/media-retention-2026-12-06.md).
 
@@ -775,7 +774,7 @@ under it. What the other tab did with those stores is not known here.
 everywhere else, and the window needs a re-seal interrupted AND a concurrent move. (b) Do not reload
 on a retry: keep the session on its held key and hand the move to whichever tab finishes. That needs
 the tabs to agree on who holds what, a new cross-tab mechanism. (c) Fold this into the durable fix of
-[the killed re-seal](backlog.d/p2-a-re-seal-killed-half-way-leaves-stores-under-a-key-nothing-derives.md):
+[the killed re-seal](backlog.d/mls-state-ownership-native-checkpoint-and-resume.md#p2---a-re-seal-killed-half-way-leaves-stores-under-a-key-nothing-derives-2026-12-02):
 once the old key is persisted wrapped under the new key, the reload loses nothing. (c) is the
 recommended path; nothing is built here.
 
@@ -788,7 +787,7 @@ formation admin would turn `SPACE_FORMATIONS` / `SPACE_CAMPUSES` and the CHECK c
 schema change: one space per campus with a BDE each (today's model), or one shared space. The first keeps the
 model and costs rows; the second changes who validates and who is in an audience. The owner rated the whole admin
 *"peu utile mais on sait jamais"*; nothing is built, and the schema change is a held migration.
-Backlog: [the campus and formation admin](backlog.d/p3-the-campus-and-formation-admin.md).
+ABANDONED by the owner on 2026-12-13: campus and formations stay code-managed ([closures](decisions/2026-12-13/backlog-closures-of-2026-12-13.md)).
 
 **DECIDED (owner, 2026-12-06): one space per campus, with a BDE each - today's model, no schema change for it.**
 The admin, when built, adds rows to the lists; it does not change what a space is.
@@ -805,7 +804,7 @@ own moderation leave a trace its co-moderators read?
 
 **DECIDED (owner, 2026-12-06): YES, a journal per community that its co-moderators read** (decision 13 of
 [moderation-authority](moderation-authority.md#the-journal-and-the-notice)). Backlog:
-[a community's own moderation is journaled](backlog.d/p2-a-communitys-own-moderation-is-journaled-for-its-co-moderators.md).
+[a community's own moderation is journaled](backlog.d/social-spaces-audience-and-communities.md#p2---a-communitys-own-moderation-leaves-no-trace-its-co-moderators-can-read).
 
 ## May a call be answered without the app lock? (RESOLVED 2026-12-05, principle 1)
 
@@ -838,3 +837,17 @@ by it. **What would settle it**: the server's own answers in the first days afte
 devices' logs and the bench iPhone), or the school's IT department naming its limits. Until then:
 how many subscribers behind one address, and how many sign-ins per account per day, does the school's
 server tolerate before it throttles or locks?
+
+### Is the MLS epoch a complete discriminator for a call's media key?
+
+*Raised 2026-12-12, in the review of [calls](frontend/modules/calls.md) "the call key follows the group epoch".*
+A group call's media key is the exporter secret at ONE epoch and its id is the epoch's low 16 bits;
+the key watch rolls the keys when the export's epoch differs from the held one, and decides on
+nothing else. That is complete if two secrets never share an epoch number for one group on the
+devices of a call. It is an ASSUMPTION for one case: a device that merged a commit the server never
+stored, then rejoined at the same epoch NUMBER with another secret, would keep the old key id and
+the watch would not roll. Comparing bytes and replacing in place under the same id was tried and
+reverted (it defeats the worker's stale-receive-key guard), so a fix would have to give the rejoin a
+new key id, not replace under the old one. **To answer**: can the delivery service ever accept a
+second commit at an epoch it already holds, or a device keep an unstored one across a rejoin? If
+not, delete this entry; if so, it becomes a backlog entry.

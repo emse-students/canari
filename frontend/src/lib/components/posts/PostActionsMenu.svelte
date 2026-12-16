@@ -1,4 +1,5 @@
 <script lang="ts">
+  import Button from '$lib/components/ui/Button.svelte';
   import {
     Pin,
     PinOff,
@@ -262,9 +263,9 @@
     positioned against the button (see the effect above), not anchored to this wrapper.
   -->
   <div class="flex shrink-0 items-center pt-3 pr-3" use:clickOutside={() => (open = false)}>
-    <button
-      bind:this={buttonEl}
-      type="button"
+    <Button
+      variant="bare"
+      bind:el={buttonEl}
       onclick={() => (open = !open)}
       aria-expanded={open}
       aria-haspopup="menu"
@@ -275,7 +276,7 @@
       title={m.post_more_actions_label()}
     >
       <Ellipsis size={18} strokeWidth={2.5} />
-    </button>
+    </Button>
 
     {#if open}
       <!-- Portalled so the card's own hover transform cannot trap it - see the effect above. -->
@@ -291,19 +292,19 @@
           if (e.key === 'Escape') open = false;
         }}
       >
-        <button
-          type="button"
+        <Button
+          variant="bare"
           role="menuitem"
           onclick={() => pick(openShareSheet)}
           class="{ROW} text-text-main hover:bg-accent/10 hover:text-accent-text"
         >
           <Share2 size={16} strokeWidth={2.5} />
           {m.post_share_label()}
-        </button>
+        </Button>
 
         {#if repostedByMe || canRepost}
-          <button
-            type="button"
+          <Button
+            variant="bare"
             role="menuitem"
             data-repost-row
             onclick={() =>
@@ -316,72 +317,72 @@
           >
             <Repeat2 size={16} strokeWidth={2.5} />
             {repostedByMe ? m.post_repost_undo_label() : m.post_repost_label()}
-          </button>
+          </Button>
         {/if}
 
         {#if canRepublish}
-          <button
-            type="button"
+          <Button
+            variant="bare"
             role="menuitem"
             onclick={() => pick(onRepublish)}
             class="{ROW} text-text-main hover:bg-accent/10 hover:text-accent-text"
           >
             <Repeat2 size={16} strokeWidth={2.5} />
             {m.post_republish_action()}
-          </button>
+          </Button>
         {/if}
 
         {#if canProposeRepublication}
-          <button
-            type="button"
+          <Button
+            variant="bare"
             role="menuitem"
             onclick={() => pick(onProposeRepublication)}
             class="{ROW} text-text-main hover:bg-accent/10 hover:text-accent-text"
           >
             <Send size={16} strokeWidth={2.5} />
             {m.post_propose_republication_action()}
-          </button>
+          </Button>
         {/if}
 
         {#if canRequestRepublication}
-          <button
-            type="button"
+          <Button
+            variant="bare"
             role="menuitem"
             onclick={() => pick(onRequestRepublication)}
             class="{ROW} text-text-main hover:bg-accent/10 hover:text-accent-text"
           >
             <Megaphone size={16} strokeWidth={2.5} />
             {ownPost ? m.post_republish_own_action() : m.post_request_republication_action()}
-          </button>
+          </Button>
         {/if}
 
         {#each pendingRequests as pending (pending.proposalId)}
-          <button
-            type="button"
+          <Button
+            variant="bare"
             role="menuitem"
             onclick={() => pick(() => onWithdrawRequest(pending.proposalId))}
             class="{ROW} text-text-main hover:bg-accent/10 hover:text-accent-text"
           >
             <X size={16} strokeWidth={2.5} />
             <span class="text-fade">{m.post_request_withdraw_action({ name: pending.name })}</span>
-          </button>
+          </Button>
         {/each}
 
         {#each unrepublishAs as republisher (republisher.id)}
-          <button
-            type="button"
+          <Button
+            variant="bare"
             role="menuitem"
             onclick={() => pick(() => onUnrepublish(republisher.id))}
             class="{ROW} text-text-main hover:bg-accent/10 hover:text-accent-text"
           >
             <Undo2 size={16} strokeWidth={2.5} />
             <span class="text-fade">{m.post_unrepublish_action({ name: republisher.name })}</span>
-          </button>
+          </Button>
         {/each}
 
         {#if repostsAllowed !== undefined}
-          <button
-            type="button"
+          <Button
+            variant="bare"
             role="menuitem"
             data-repost-consent
             onclick={() => pick(() => onSetRepostConsent(!repostsAllowed))}
@@ -394,12 +395,12 @@
               <Repeat2 size={16} strokeWidth={2.5} />
               {m.post_repost_consent_allow()}
             {/if}
-          </button>
+          </Button>
         {/if}
 
         {#if reposterCount > 0}
-          <button
-            type="button"
+          <Button
+            variant="bare"
             role="menuitem"
             data-post-reposters-open
             onclick={() => pick(onShowReposters)}
@@ -407,15 +408,15 @@
           >
             <Users size={16} strokeWidth={2.5} />
             {m.post_reposters_menu({ count: reposterCount })}
-          </button>
+          </Button>
         {/if}
 
         {#if canPin}
           <!-- WP-PIN: one entry per space the reader governs and the post is seen in; with one,
                it pins there directly. A "pending" pin is kept but not shown (3 already are). -->
           {#each pinSpaces as space (space.spaceId)}
-            <button
-              type="button"
+            <Button
+              variant="bare"
               role="menuitem"
               data-post-pin-space={space.spaceId}
               onclick={() => pick(() => onTogglePin(space))}
@@ -435,56 +436,56 @@
                   ? m.post_pin_action_label()
                   : m.post_pin_in_space({ space: spaceName(space) })}
               {/if}
-            </button>
+            </Button>
           {/each}
         {/if}
 
         {#if canUnmaskAnonymous}
-          <button
-            type="button"
+          <Button
+            variant="bare"
             role="menuitem"
             onclick={() => pick(onUnmaskAnonymous)}
             class="{ROW} text-text-main hover:bg-accent/10 hover:text-accent-text"
           >
             <VenetianMask size={16} strokeWidth={2.5} />
             {m.post_action_unmask_anonymous()}
-          </button>
+          </Button>
         {/if}
 
         {#if canEdit}
-          <button
-            type="button"
+          <Button
+            variant="bare"
             role="menuitem"
             onclick={() => pick(onStartEdit)}
             class="{ROW} text-text-main hover:bg-accent/10 hover:text-accent-text"
           >
             <Pencil size={16} strokeWidth={2.5} />
             {m.post_edit_post_label()}
-          </button>
+          </Button>
         {/if}
 
         {#if canManage}
-          <button
-            type="button"
+          <Button
+            variant="bare"
             role="menuitem"
             onclick={() => pick(onDelete)}
             class="{ROW} text-red-500 hover:bg-red-500/10"
           >
             <Trash2 size={16} strokeWidth={2.5} />
             {m.post_delete_post_label()}
-          </button>
+          </Button>
         {/if}
 
         {#if canReport}
-          <button
-            type="button"
+          <Button
+            variant="bare"
             role="menuitem"
             onclick={() => pick(onReport)}
             class="{ROW} text-red-500 hover:bg-red-500/10"
           >
             <Flag size={16} strokeWidth={2.5} />
             {m.post_report_post_title()}
-          </button>
+          </Button>
         {/if}
       </div>
     {/if}

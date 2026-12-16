@@ -43,6 +43,14 @@ const CSS_TOKEN =
 const cssFiles = () => sourceFiles({ under: src, extensions: ['css'], tests: 'include' });
 
 const ALLOWED: Record<string, { count: number; why: string }> = {
+  'lib/components/canaquiz/game/JoinFlow.svelte': {
+    count: 3,
+    why: 'the code field of the join screen: the game code (K7M2QX) is read letter by letter, so the input sets "letter-spacing: 0.1em" and "text-transform: uppercase" as the settled mock-up does. 3 = the letter-spacing, plus the uppercase declaration matched twice (once as the utility-class token, once as the CSS rule); the small variant resets both to none, which does not count',
+  },
+  'lib/components/canaquiz/game/ProjectorScreen.svelte': {
+    count: 1,
+    why: 'the rule ".code" of the projector sets "letter-spacing: 0.05em" (no capitals) on the big game code, so its characters read apart from a distance; the guard counts any spacing from 0.05em',
+  },
   'lib/components/posts/CreatePostForm.svelte': {
     count: 1,
     why: 'the file-type badge of an attachment ("pdf", "zip") is an abbreviation read as a code, as a file manager shows it',

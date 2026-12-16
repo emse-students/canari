@@ -657,7 +657,7 @@ Two findings the sweep produced that the eye could not:
 
 | left alone | why |
 | --- | --- |
-| `legal/cgu`, `legal/privacy`, `legal/child-safety` | public legal documents, not app pages |
+| `legal/cgu`, `legal/privacy`, `legal/child-safety` | public legal documents drawn by `LegalDocument` through `PageHeader` (the app's one heading and back arrow); outside French a note says the French text alone governs (`legal_french_only_note`; MiConnect's page is localized and opts out) |
 | `c/join/[token]`, `g/join/[token]` | invite landing cards, outside the shell |
 | `forms/[id]` | the public form view, whose coloured hero IS its heading |
 | `profile`, `profile/[id]` | on the shared COLUMN, but with no `PageHeader`: a profile's title is the person, drawn inside the identity card, and a name above it would say it twice |
@@ -3531,7 +3531,7 @@ No key fingerprint or technical id on a normal screen: the waiting device's own 
 - `banner-notice` (`#f59e0b`) is the one fixed strong warning strip and stays: it is a warning colour with ink text, not an accent.
 - Dead tokens found by the sweep: `cn-accent` (text, border, bg) never existed in the theme, so those classes painted nothing; they now map to the accent tokens.
 
-**The active place is an ink glyph on a yellow pill** (board variant B). The accent alone is 1.66:1 on the bar and `accent-icon` as a bare glyph only 3.37:1 on white, 3.06 on the page grey, so the cue is the pill plus the ink glyph (10.35:1). Web bottom nav: the icon box is a 56 x 32 px `rounded-full` span, `bg-accent text-on-accent` when active (the hit area stays the whole column, the pill is paint; `motion-safe:` transition). Feed tabs: the sliding pill is the solid `bg-accent` and the selected label `text-on-accent`. **Feed tab widths come from the labels (`flex-auto`) but a tab may shrink to any width (`min-w-0`, `[overflow-wrap:anywhere] break-words hyphens-auto`, as the Thème control's segment), so no tab overflows at any font scale** (`font_scale` 2.0, 1.8.1-alpha.2: the `min-w-min` floor made the row scroll and the centred middle tab hid "Organisations" under the start fade as "rganisations"; equal thirds would hyphenate "Organisa-tions" while "Campus" has room, which `flex-auto` avoids; a row still crowded at its longest words drops ONE text step by measurement (`data-compact`, re-decided on every tab or row resize, never by viewport width), and only then scrolls, the selected tab revealed whole with the fade's width kept clear before its first letter; no scroll-snap, which would re-snap the programmatic reveal; it never breaks a word). **An OPAQUE indicator under a label states the order: the scroller `isolate`, the indicator `z-0`, every label `z-1`, and the indicator moves by a 2D `translateX`, never `translate3d`** (iPhone 12, `1.6.9-alpha.4`: the yellow pill was drawn OVER its own label, and only there, because the iPhone's larger text overflows the row, turning on the `scrollFades` mask; iOS WebKit then painted the permanently composited `translate3d` pill over the later, uncomposited labels. The same overpaint existed under the old 20 % tint and only tinted the labels, which is why the accent change surfaced it. Not reproduced in desktop WebKit, which does not composite overflow scrolling the iOS way; guarded by `FeedTabRow.svelte.test.ts`, the iPhone reading owed). **Native tab bar (iOS Liquid Glass / Android system bar): the selected pill is drawn by the system and is not ours to colour, so only the selected glyph bitmap is ours, `accent-icon` (`TAB_ICON_CLASSES.selected`); the ink-on-yellow pill exists on the web bars only.**
+**The active place is an ink glyph on a yellow pill** (board variant B). The accent alone is 1.66:1 on the bar and `accent-icon` as a bare glyph only 3.37:1 on white, 3.06 on the page grey, so the cue is the pill plus the ink glyph (10.35:1). Web bottom nav: the icon box is a 56 x 32 px `rounded-full` span, `bg-accent text-on-accent` when active (the hit area stays the whole column, the pill is paint; `motion-safe:` transition). Feed tabs: the sliding pill is the solid `bg-accent` and the selected label `text-on-accent`. **Feed tab widths come from the labels (`flex-auto`) and a tab never shrinks nor breaks a word (`shrink-0 whitespace-nowrap`; Android emulator at 130 % text, 2026-12-12: "Organisa-tions", "Cam-pus" - this reverses the 1.8.1-alpha.2 rule that wrapped labels inside a word): when the row is crowded it drops ONE text step by measurement (`data-compact`, re-decided on every tab or row resize, never by viewport width), and then scrolls sideways under the `scrollFades` mask, the selected tab revealed whole with the fade width kept clear before its first letter; no scroll-snap, which would re-snap the programmatic reveal. **An OPAQUE indicator under a label states the order: the scroller `isolate`, the indicator `z-0`, every label `z-1`, and the indicator moves by a 2D `translateX`, never `translate3d`** (iPhone 12, `1.6.9-alpha.4`: the yellow pill was drawn OVER its own label, and only there, because the iPhone's larger text overflows the row, turning on the `scrollFades` mask; iOS WebKit then painted the permanently composited `translate3d` pill over the later, uncomposited labels. The same overpaint existed under the old 20 % tint and only tinted the labels, which is why the accent change surfaced it. Not reproduced in desktop WebKit, which does not composite overflow scrolling the iOS way; guarded by `FeedTabRow.svelte.test.ts`, the iPhone reading owed). **Native tab bar (iOS Liquid Glass / Android system bar): the selected pill is drawn by the system and is not ours to colour, so only the selected glyph bitmap is ours, `accent-icon` (`TAB_ICON_CLASSES.selected`); the ink-on-yellow pill exists on the web bars only.**
 
 **Emoji on yellow.** Noto's face is `#fde030` to `#f4a223` with no outline, 1.0 to 1.3:1 against the fill, so a face dissolves on `bg-accent`. Chrome therefore never puts an emoji on the SOLID fill: a selected reaction is the 20 % tint (`bg-accent/20`), and an emoji-only message is already drawn naked, without its bubble. A text message with an emoji inside the own (yellow) bubble is unchanged and still has the problem; it is the bubble colour, a content decision outside this sweep.
 
@@ -3590,6 +3590,38 @@ accent text on a solid accent pill, yellow on yellow again (about 1.13:1). Pinne
 `MessageMentionChip.svelte.test.ts` (own has no accent text class, incoming keeps it, neither has a
 `bg-accent` class) and `MessageInlineText.svelte.test.ts` (the flag is forwarded).
 
+## 15. The back arrow and the desktop grid (owner, 2026-12-08)
+
+Decided after the owner reviewed every screen on web, Android and iOS
+([decision](../decisions/owner-decisions-of-2026-12-08-ui-homogeneity.md)).
+
+### Back: one arrow, no text, the title beside it
+
+- **A single arrow at the top left, no text, the page title beside it, everywhere** (web phone, web
+  desktop, Android, iOS). Lucide `ArrowLeft` at 20px, in a ghost icon `Button` (40px, the row height,
+  [controls](controls.md)), with an accessible label from Paraglide (`common_back`, or `common_back_to`
+  naming the parent). The system back gesture or button does the same thing. On native the navigation
+  bar is OPAQUE, not a floating pill.
+- **ONE component draws the arrow: `layout/BackArrow.svelte`**, placed by `layout/PageHeader.svelte` (and by the search page, whose header is a field, not a title) (`backHref` is the explicit parent route the
+  page passes). The arrow is a link carrying `data-back-link`: `navigation/backToOrigin.ts` makes it a
+  history step only when the app itself navigated here from another section, and leaves it as the
+  explicit parent link on a cold open, a shared link or a reload. Deterministic, never a guess.
+- **Refused, by `lib/styles/backPatternGuard.test.ts`**: a "Retour aux ..." or "Retour" text link, a
+  breadcrumb, a hand-drawn left arrow beside a back label, a `data-back-link` written by hand. Today's
+  offenders are listed in `backPatternRatchet.json`, which only shrinks
+  ([the rest of the stock](../backlog.d/ui-layout-shell-empty-state-back-pattern-and-copy.md#p2---one-back-pattern-migrate-the-remaining-hand-made-backs)).
+
+### The desktop grid
+
+- **Navigation on the left and ONE centred content column of limited width**, Facebook-style, with ONE
+  width rule per page type (`layout/pageWidth.ts`, drawn by `PageContainer`):
+  `reading` 680px for prose pages (the feed, a post, settings, a profile), `tool` for forms and
+  editors, `grid` for tables, the calendar and card grids.
+- **A list and its detail side by side** where the page has both (directory, settings, forms, shop): a
+  master-detail shell over `PageContainer`, [entry](../backlog.d/ui-layout-shell-empty-state-back-pattern-and-copy.md#p2---one-desktop-grid-navigation-on-the-left-a-centred-column-of-limited-width).
+- **The button corner stays 8px** (owner, 2026-12-08, confirming 2026-11-07): `rounded-lg`, the
+  `--radius-lg` step. 999px is for chips, filters and badges only.
+
 ## 30. One-line text fades, it is never cut with an ellipsis
 
 Owner, 2026-12-10 ([decision](../decisions/2026-12-10/one-line-text-fades-never-an-ellipsis.md)). A
@@ -3630,3 +3662,26 @@ When a rounded element sits inside a rounded container at the container's edge, 
 - **Segmented controls & theme/language pickers** (`SegmentedControl.svelte`, `SettingsPreferencesSection.svelte`): outer track `rounded-2xl` (12 px) with `p-1` (4 px) and inner tabs `rounded-lg` (8 px).
 - **Popovers** (`FloatingSurface.svelte` + `MenuList.svelte`): popover `rounded-2xl` (12 px) with `p-1` (4 px) and menu items `rounded-lg` (8 px).
 - **Desktop navigation rail & discussions mini-panel** (`AppSidebar.svelte`, `app.css` `.app-nav-rail`, `ConversationsMiniPanel.svelte`, `ConversationTile.svelte`, `EditPostForm.svelte` media tray): outer surface `1rem` (16 px) with `8 px` padding (`p-2` / `px-2`) and inner items/buttons `rounded-lg` (8 px).
+
+## The mail composer follows Gmail Android's compose screen (owner, 2026-12-14)
+
+Gmail is the design reference for the mail composer. What we copy: an icon-only top bar (close,
+attach, send in the accent colour); the rows "De", "A", "Cc", "Cci" and "Objet" all `min-h-12`
+(3rem, 48px) with a small muted label on the left, the value after it and ONE divider colour
+(`border-cn-border`); a chevron at the right end of the "A" row that reveals Cc and Cci (no row of
+its own); the recipient input shares the chips' line (chips are capped at `max-w-32`, the input at
+least `min-w-20`) so a row holding one chip keeps the standard height. The format bar is ONE compact
+row of icon buttons, the typeface being an icon (`Type`) that opens a menu. It stays always visible:
+showing it only while the body is focused would blur the textarea on every tap. The font hint
+("most mail clients do not load web fonts") is removed entirely, the owner wants a plain choice of
+font and nothing else (`mail_compose_font_hint` deleted).
+
+## Mail thread view (owner, 2026-12-14)
+
+Reference: **Gmail Android's conversation view**. Every message of a thread, folded or open, sits on
+ONE grid: the same outer inset (the reader's `px-4`), the same 40 px avatar at the same x, then the
+name column. Messages are separated by thin `divide-y` dividers, never a card on one and a bare row
+on the next. The open message's body and its "..." quote pill start at the INSET (under the avatar; in `theme` mode the text itself is at the inset, while the forced-light HTML panel has its EDGE there and its text 12 px further in, `mailHtml.ts` body `padding:12px`),
+not under the name. `MailThread.svelte` draws the avatar from one `AVATAR_CLASS`; `mailPanelGutters.test.ts`
+holds the contract. Before: the folded row was a card inset by `px-3` with a 32 px avatar, the open one
+a bare 40 px row.

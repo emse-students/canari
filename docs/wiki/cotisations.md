@@ -187,7 +187,7 @@ sibling XOR and the base tier (`variantKey: null`) are untouched.
   then sees its row. Everything that may call another service (payment routing) runs BEFORE the
   lock. `tier-key-derivation.integration.spec.ts` holds it against a real PostgreSQL, and fails
   with the lock removed. A unique index would be a migration, proposed in
-  [backlog](backlog.d/p3-post-stable-proposal-for-the-user-a-partial-unique-index-on-tier-keys-2026.md).
+  [backlog](backlog.d/held-migrations-and-dead-schema.md#p3---post-stable-proposal-for-the-user-a-partial-unique-index-on-tier-keys-2026-10-26).
 - **The key fits the tag.** A tag is `varchar(100)`, and the dated form
   `cotisant:<slug>-<key>-YYYY-YYYY` is the longest, so `variantKeyCap(slug)` is 100 minus that
   form's fixed part minus room for a `-999` suffix, at most 60. A slug that leaves no room is
@@ -403,7 +403,7 @@ public page view.
 DATA with no stored ordinal and no migration: `variantLevel` is null in production and only ever
 sorted the shop. `tierRelation` compares the target's PRODUCT price (`amountCents`, never what the
 holder paid) with the held tier's, through ONE function, `rankPriceCents` (`tier-pricing.ts`): an
-unpriced BASE tier (no amount, no grid) ranks LOWEST, as 0 - a rise to any priced tier, never a rise
+unpriced BASE tier (no amount, no grid) ranks LOWEST, as 0 (decided by the owner, 2026-12-13, [decisions](decisions/2026-12-13/owner-answers-of-2026-12-13-evening.md): so a holder of it is offered the preferential price a sibling links to it, "5 EUR for holders of Cotisation") - a rise to any priced tier, never a rise
 over one (a holder of a priced tier asking for it gets `TIER_NOT_A_RISE`); a named unpriced tier or a
 grid stays unrankable. No amount charged changes. A buyer holding several tier tags is ranked against ONE of them,
 picked deterministically by `pickHeldTier`: an unrankable one first, else the dearest, ties broken
@@ -1187,9 +1187,11 @@ its association is visible to, and stays payable by anyone holding the associati
 ([profiles-and-access](profiles-and-access.md#the-shop-the-partnerships-and-the-bookings-follow-the-campus-owner-2026-10-31)) -
 so the cotisant box, not the campus, is what reserves it.
 
-When a `balance_topup` product (created at `/admin/cercle`, global admin only) is purchased via
-Stripe, `ProductsService.dispatchCercleWebhook` (`products.service.ts`) POSTs the recharge to the
-product's `webhookUrl`:
+When a `balance_topup` product (created at `/admin/cercle`, global admin only) is purchased online,
+the settlement writes a `pending` `webhook_deliveries` row in its own transaction (the OUTBOX,
+`enqueueTopUpDelivery`, [payments](frontend/modules/payments.md)); right after the commit and in the
+five-minute sweep, `ProductsService.deliverQueued` (`products.service.ts`), under a per-delivery
+claim, POSTs the recharge to the product's `webhookUrl`:
 
 - **Signature**: `X-Canari-Signature: sha256=<hex hmac>` - HMAC-SHA256 of the raw JSON body, keyed
   by the product's own `webhookSecret` (set per-product, not a shared env secret). The `sha256=`

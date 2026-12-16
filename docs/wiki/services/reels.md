@@ -21,7 +21,7 @@ under the 50 MB ciphertext cap) and the server stores the bytes.
 | Widest reel | `width / height` <= 0.8, i.e. 4:5 (owner, 2026-11-09; served as `maxAspectRatio`, absent from an older server) | `REEL_MAX_ASPECT_RATIO`, same file | same route |
 | Kept for | **365 days by default** (owner, 2026-11-09; was 30, C6) - **an admin setting since 2026-11-14**, read at each publication and stamped into `expiresAt`, so a change applies to new reels only ([retention-settings](../retention-settings.md)) | `platform_config.retention_reel_days` (core migration 025); `REEL_RETENTION_DAYS` is the year migration 158 used | same route, and every row's `expiresAt` |
 | "About to expire" window | 7 days | `REEL_EXPIRY_WARNING_DAYS`, same file | same route, and `my-reels` |
-| Blob ceiling | 50 MB of ciphertext | media-service `MEDIA_MAX_SIZE_MB` | `GET /api/media/limits` (unchanged) |
+| Blob ceiling | the platform setting, 200 MB by default (50 MB when reels shipped) | platform setting `media_max_mb` (was 50 MB) | `GET /api/media/limits` (unchanged) |
 
 **A client carries no copy of these.** An installed APK keeps whatever it was built with
 ([media-service](media-service.md#retention-a-90-day-idle-sweep-on-chat-media-and-nothing-else-deletes-them)
@@ -377,7 +377,7 @@ read - the same reasoning as the media sweep's own `overdueCount`.
 
 `158_reels_live_one_year.sql` re-dates every LIVE reel to `"createdAt" + 365 days`, the stamp the
 create path writes under the new rule. Its `WHERE` is an allowlist: `kind = 'reel'` (never a post,
-**never a live replay** - `kind = 'replay'` keeps its own three days, [live replays](../backlog.d/live-replays-kept-three-days-as-canareels.md)),
+**never a live replay** - `kind = 'replay'` keeps its own three days, [live replays](../backlog.d/lives-replay-chat-cap-and-polling.md#live-replays---a-finished-live-is-kept-three-days-and-shown-as-a-canareel-owner-2026-11-07-designed-and-decided-2026-11-09-built-on-since-2026-11-19-the-readings-owed)),
 `"expiresAt" > now()` (a reel already past its month is dead to every read and may have lost its blob
 to a `failed` purge, so it is left to the worker rather than brought back), and an expiry earlier than
 the year (it only moves FORWARD, so a re-run changes nothing). Data only, row locks on the live reels,

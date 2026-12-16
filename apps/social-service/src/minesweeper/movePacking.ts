@@ -22,7 +22,7 @@ export interface PackedMove {
 export const MAX_PACKED_MOVES = 20_000;
 
 /** Latest time a move may carry, as the DTO bounds it. */
-const MAX_T_MS = 7_200_000;
+const MAX_T_MS = 21_600_000;
 
 /** Packs the log; the inverse of {@link unpackMoves}. Coordinates must be integers in 0..63. */
 export function packMoves(moves: ReadonlyArray<PackedMove>): string {

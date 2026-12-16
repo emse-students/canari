@@ -1,4 +1,6 @@
 import { MailError } from './mailErrors';
+import { Log } from '$lib/utils/Log';
+import { OWN_DRAFT } from './mailTypes';
 import type { MailActionOp, MailAddress, OutgoingMessage } from './mailTypes';
 
 /**
@@ -160,9 +162,27 @@ export function shownCheckRequest(ids: readonly number[]): Body {
   };
 }
 
+/**
+ * The headers a read asks Zimbra to return beside the message: `In-Reply-To` names the message a
+ * reaction reacts to; `X-MS-Reactions` and `List-Id` decide whether a reaction may be SENT to a message
+ * (docs/wiki/mail-reactions.md). Zimbra does not return them by default.
+ */
+const REQUESTED_HEADERS = [
+  { n: 'In-Reply-To' },
+  { n: 'References' },
+  { n: 'X-MS-Reactions' },
+  { n: 'List-Id' },
+  { n: 'Precedence' },
+  { n: 'List-Unsubscribe' },
+  { n: 'List-Post' },
+  { n: 'Auto-Submitted' },
+];
+
 /** `GetConvRequest`: every message of a conversation, with its HTML body (defanged). */
 export function getConvRequest(id: string): Body {
-  return { GetConvRequest: { _jsns: MAIL, c: { id, fetch: 'all', html: 1 } } };
+  return {
+    GetConvRequest: { _jsns: MAIL, c: { id, fetch: 'all', html: 1, header: REQUESTED_HEADERS } },
+  };
 }
 
 /** `GetConvRequest` without bodies: only the conversation's messages and the folder each is in. */
@@ -172,7 +192,7 @@ export function getConvMessagesRequest(id: string): Body {
 
 /** `GetMsgRequest`: one message, with its HTML body (defanged by Zimbra). */
 export function getMsgRequest(id: string): Body {
-  return { GetMsgRequest: { _jsns: MAIL, m: { id, html: 1 } } };
+  return { GetMsgRequest: { _jsns: MAIL, m: { id, html: 1, header: REQUESTED_HEADERS } } };
 }
 
 /** Zimbra's `op` for each action. */
@@ -247,6 +267,20 @@ function addressElement(type: 't' | 'c' | 'b', address: MailAddress): Record<str
     : { t: type, a: address.address };
 }
 
+/**
+ * The parts a message carries by reference, with the draft's own named by its CURRENT id
+ * ({@link OWN_DRAFT}). A part of the draft with no draft id to name cannot be fetched: it is dropped,
+ * and said, never sent with a wrong id.
+ */
+export function ownDraftParts(message: OutgoingMessage): OutgoingMessage['forwardedParts'] {
+  return message.forwardedParts.flatMap((p) => {
+    if (p.messageId !== OWN_DRAFT) return [p];
+    if (message.draftId) return [{ ...p, messageId: message.draftId }];
+    Log.w('MAIL-REQ', 'a part of the draft itself has no draft id to name - dropped');
+    return [];
+  });
+}
+
 /** The `m` element shared by `SendMsg` and `SaveDraft`. */
 function messageElement(message: OutgoingMessage): Record<string, unknown> {
   const m: Record<string, unknown> = {
@@ -273,9 +307,8 @@ function messageElement(message: OutgoingMessage): Record<string, unknown> {
     if (message.attachments.length) {
       attach.aid = message.attachments.map((a) => a.uploadId).join(',');
     }
-    if (message.forwardedParts.length) {
-      attach.mp = message.forwardedParts.map((p) => ({ mid: p.messageId, part: p.part }));
-    }
+    const held = ownDraftParts(message);
+    if (held.length) attach.mp = held.map((p) => ({ mid: p.messageId, part: p.part }));
     m.attach = attach;
   }
   if (message.origin) {
@@ -290,6 +323,20 @@ function messageElement(message: OutgoingMessage): Record<string, unknown> {
 export function sendMsgRequest(message: OutgoingMessage): Body {
   const m = messageElement(message);
   if (message.draftId) m.did = message.draftId;
+  return { SendMsgRequest: { _jsns: MAIL, suid: message.suid, m } };
+}
+
+/**
+ * `SendMsgRequest` of a message uploaded whole (`aid`: its RFC 822 text, put through the upload
+ * servlet), the one way to send a part with `Content-Disposition: reaction`: the SOAP `mp` element
+ * carries `ct` and `content` only (zm-mailbox ParseMimeMessage), so a reaction is raw MIME.
+ */
+export function sendRawMsgRequest(message: OutgoingMessage, uploadId: string): Body {
+  const m: Record<string, unknown> = { aid: uploadId };
+  if (message.origin) {
+    m.origid = message.origin.messageId;
+    m.rt = 'r';
+  }
   return { SendMsgRequest: { _jsns: MAIL, suid: message.suid, m } };
 }
 

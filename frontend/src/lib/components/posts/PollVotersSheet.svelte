@@ -1,4 +1,5 @@
 <script lang="ts">
+  import Button from '$lib/components/ui/Button.svelte';
   import Modal from '$lib/components/shared/Modal.svelte';
   import EmojiText from '$lib/components/shared/EmojiText.svelte';
   import { resolvePollVoters, type PollVoter } from '$lib/posts/pollVoters';
@@ -43,8 +44,8 @@
       class="no-scrollbar -mx-2 mb-3 flex gap-2 overflow-x-auto px-2 pb-1"
     >
       {#each options as opt (opt.id)}
-        <button
-          type="button"
+        <Button
+          variant="bare"
           id="poll-voters-tab-{opt.id}"
           aria-pressed={opt.id === active.id}
           class="min-h-11 max-w-[11rem] shrink-0 truncate rounded-full border px-3 text-xs font-semibold transition-colors {opt.id ===
@@ -54,7 +55,7 @@
           onclick={() => (activeId = opt.id)}
         >
           {opt.label} ({opt.voterIds.length})
-        </button>
+        </Button>
       {/each}
     </div>
   {/if}

@@ -1,4 +1,4 @@
-import { beforeEach, describe, expect, it, vi } from 'vitest';
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
 /**
  * `hasStoredSession` on a Tauri runtime with no saved user asks the server once - the recovery of a
@@ -66,6 +66,12 @@ beforeEach(() => {
   fetchMock.mockReset();
   vi.stubGlobal('fetch', fetchMock);
   vi.spyOn(console, 'warn').mockImplementation(() => {});
+});
+
+afterEach(() => {
+  // The stubbed fetch and the console spy must not outlive the case that installed them.
+  vi.unstubAllGlobals();
+  vi.restoreAllMocks();
 });
 
 describe('recoverSessionWithoutSavedUser - the root load asks the same question', () => {

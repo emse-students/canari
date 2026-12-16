@@ -230,6 +230,14 @@ fn valid_name(name: &str) -> bool {
     !name.is_empty() && name.len() <= 200 && !name.contains(['/', '\\']) && !name.contains("..")
 }
 
+/// A name handed to the Downloads writer. Rust never builds a path from it (the staged copy is
+/// addressed by session), and Kotlin's `DownloadFile.safeName` reduces it to a last path segment,
+/// drops reserved characters and leading dots, and caps its length, so a user's `v1..2.pdf` or a long
+/// accented name must pass here: only what Kotlin cannot repair is refused - empty, NUL, absurdly long.
+fn valid_download_name(name: &str) -> bool {
+    !name.trim().is_empty() && !name.contains('\0') && name.len() <= 1024
+}
+
 /// A plain `type/subtype`, as the receiving app is told: nothing that could carry parameters or
 /// anything else into the intent.
 fn valid_mime(mime: &str) -> bool {
@@ -364,10 +372,24 @@ pub(crate) async fn share_staged<R: Runtime>(
     }
 }
 
-/// What `write_staged_document` answers: the bytes written into the document, its stream closed.
+/// What `save_staged_document_as` and `take_save_outcome` answer.
+///
+/// `status` is `saved` (the member picked a place and the bytes are in it, `written` of them),
+/// `cancelled` (the picker was dismissed, the staged copy is gone), `failed` (the copy failed; a
+/// document proven new and empty was removed), `overwrite_lost` (the member picked a document that
+/// held data and the overwrite failed half-way: the old content is gone) or `busy` (another save is
+/// still pending: refused, never replaced) for the first; and `saved`, `failed`, `overwrite_lost`,
+/// `abandoned` or `none` for the second, which tells what the member must still be told. A failure
+/// to even start is a command error. `id` is the save's id (the staging session) when known.
 #[derive(serde::Serialize, serde::Deserialize)]
-pub struct DocumentWritten {
-    pub written: u64,
+pub struct DocumentSaved {
+    pub status: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub name: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub id: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub written: Option<u64>,
     /// The size the document's provider states once the stream is closed (`OpenableColumns.SIZE`);
     /// absent when it states none. A picker's `File` takes its length from it, so a value short of
     /// `written` is a document that reads back short when it is picked again.
@@ -380,63 +402,197 @@ pub struct DocumentWritten {
     pub on_disk: Option<u64>,
 }
 
-/// A destination the Android save dialog handed back: a `content://` document URI, nothing else.
-/// A plain path would bypass the document's provider exactly as the write this command replaces did.
-fn valid_document_uri(uri: &str) -> bool {
-    uri.len() <= 2048
-        && uri
-            .strip_prefix("content://")
-            .is_some_and(|rest| !rest.is_empty())
-        && !uri.chars().any(char::is_control)
-}
-
-/// Writes the session's staged file into the document the Android save dialog created, then
-/// removes the staged copy.
+/// Opens the Android save picker for the session's staged file and copies the bytes into the
+/// document the member picks, THROUGH THE PROCESS BEING KILLED.
 ///
-/// WHY NOT `plugin-fs`'s `writeFile`: on Android it opens the document, DETACHES the descriptor
-/// from its `ParcelFileDescriptor` (`detachFd()`) and lets Rust write and close the raw fd. A
-/// detach tells the provider's close listener "closed" at once, BEFORE a single byte is written,
-/// so a provider that records the size on close records 0 and keeps it: the Downloads provider
-/// then lists the file as "0 octet(s)" while the disk holds every byte, and an app the file is
-/// shared to from there reads that size and refuses the file or sees 0 bytes. Here the stream is
-/// the provider's own, opened and CLOSED through the content resolver after the copy, so its
-/// listener fires once the bytes are in. Measured on the Mi 9T, 2026-11-04
-/// (`docs/wiki/frontend/mobile.md`).
+/// WHY NOT `plugin-dialog`'s `save` plus a write: Tauri keeps the picker's result callback in
+/// memory only, so a process the OS killed while the picker was open (a one-time microphone grant
+/// expiring kills it about a minute after the grant) never gets the result, and the picker had
+/// already created the document EMPTY. Here the staged file is moved to a private pending
+/// directory first (outside `sweep_staged`'s reach), the launcher is owned by the activity (which
+/// the registry re-delivers the result to once it is recreated) and the copy is finished from the
+/// pending record. The outcome of a save nobody was waiting for is read back with
+/// `take_save_outcome`.
+///
+/// WHY THE PROVIDER'S OWN STREAM: `plugin-fs`'s `writeFile` detaches the descriptor, which tells
+/// the provider "closed" BEFORE a byte is written, so the Downloads provider recorded 0 bytes.
+/// Measured on the Mi 9T, 2026-11-04 (`docs/wiki/frontend/mobile.md`).
 #[command]
-pub(crate) async fn write_staged_document<R: Runtime>(
+pub(crate) async fn save_staged_document_as<R: Runtime>(
     app: AppHandle<R>,
     session: String,
-    uri: String,
-) -> crate::Result<DocumentWritten> {
+    name: String,
+    mime: Option<String>,
+) -> crate::Result<DocumentSaved> {
     let staged = staged_path(&app, &session)?;
-    if !valid_document_uri(&uri) {
-        log::error!("[gallery] write_staged_document {session}: not a content:// document");
+    log::info!("[gallery] save_staged_document_as {session}");
+    if !valid_download_name(&name) {
+        log::error!("[gallery] save_staged_document_as {session}: refused a name that is not a last segment");
         remove_staged(&staged);
-        return Err(crate::Error::BadUri);
+        return Err(crate::Error::BadName);
     }
-    let size = std::fs::metadata(&staged).map(|m| m.len()).unwrap_or(0);
-    // Not the URI: it ends with the file's name.
-    log::debug!("[gallery] write_staged_document {session}: {size} bytes staged");
+    let mime = mime.unwrap_or_else(|| "application/octet-stream".to_owned());
+    if !valid_mime(&mime) {
+        log::error!("[gallery] save_staged_document_as {session}: refused a malformed mime type");
+        remove_staged(&staged);
+        return Err(crate::Error::BadMime);
+    }
     #[cfg(target_os = "android")]
     let outcome = app
         .gallery()
-        .write_document(staged.to_string_lossy().into_owned(), uri);
+        .save_document_as(session.clone(), staged.to_string_lossy().into_owned(), name, mime)
+        .await;
     #[cfg(not(target_os = "android"))]
-    let outcome: crate::Result<DocumentWritten> = {
-        let _ = uri;
+    let outcome: crate::Result<DocumentSaved> = {
+        let _ = (name, mime);
         Err(crate::Error::AndroidOnly)
     };
     match &outcome {
         // One fact, one accusing line: a recorded size short of the bytes written (or none) is
         // said once, by the page (`fileDownload.ts`), which is the layer that knows the member's save.
-        Ok(w) => log::debug!(
-            "[gallery] write_staged_document {session}: {} bytes written",
-            w.written
-        ),
-        Err(e) => log::error!("[gallery] write_staged_document {session} failed: {e}"),
+        Ok(a) => log::debug!("[gallery] save_staged_document_as {session}: {}", a.status),
+        Err(e) => log::error!("[gallery] save_staged_document_as {session} failed: {e}"),
+    }
+    // The native side moved the file into its pending directory; what is left is a failure's
+    // staged copy (the launch never happened), which must not outlive the call.
+    remove_staged(&staged);
+    outcome
+}
+
+/// What the member must still be told about a save (`status`: `saved`, `failed`, `overwrite_lost`,
+/// `abandoned` or `none`), taken ONCE: at start (what a dead page missed) or by a live page
+/// acknowledging its own save with `id`, which takes that save's outcome and no other. Whoever takes
+/// it first says it. Android only.
+#[command]
+pub(crate) async fn take_save_outcome<R: Runtime>(
+    app: AppHandle<R>,
+    id: Option<String>,
+) -> crate::Result<DocumentSaved> {
+    log::info!("[gallery] take_save_outcome, acknowledging a live save: {}", id.is_some());
+    #[cfg(target_os = "android")]
+    {
+        let outcome = app.gallery().take_save_outcome(id);
+        match &outcome {
+            Ok(a) => log::debug!("[gallery] take_save_outcome: {}", a.status),
+            Err(e) => log::error!("[gallery] take_save_outcome failed: {e}"),
+        }
+        outcome
+    }
+    #[cfg(not(target_os = "android"))]
+    {
+        let _ = (app, id);
+        Err(crate::Error::AndroidOnly)
+    }
+}
+
+/// What `save_staged_download` answers. `status` is `saved` (the file is in the shared Downloads
+/// collection under `name`, the one MediaStore kept) or `unsupported` (Android 9 and below have no
+/// `MediaStore.Downloads`: the page keeps the save dialog there).
+#[derive(serde::Serialize, serde::Deserialize)]
+pub struct DownloadSaved {
+    pub status: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub name: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub written: Option<u64>,
+    /// The `content://` row MediaStore published, handed back to `open_download` for the Open action.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub uri: Option<String>,
+}
+
+/// Saves the session's staged file into the shared Downloads collection (`MediaStore.Downloads`)
+/// with no picker, then removes the staged copy on every path.
+///
+/// WHY: the save dialog is another activity, and Android ends the process of an app holding a
+/// microphone or camera grant "only this time" when it leaves the foreground. This path never leaves
+/// the app (`docs/wiki/frontend/mobile.md`).
+#[command]
+pub(crate) async fn save_staged_download<R: Runtime>(
+    app: AppHandle<R>,
+    session: String,
+    name: String,
+    mime: String,
+) -> crate::Result<DownloadSaved> {
+    let staged = staged_path(&app, &session)?;
+    if !valid_download_name(&name) {
+        log::error!("[gallery] save_staged_download {session}: refused name");
+        remove_staged(&staged);
+        return Err(crate::Error::BadName);
+    }
+    if !valid_mime(&mime) {
+        log::error!("[gallery] save_staged_download {session}: refused type");
+        remove_staged(&staged);
+        return Err(crate::Error::BadMime);
+    }
+    let size = std::fs::metadata(&staged).map(|m| m.len()).unwrap_or(0);
+    log::debug!("[gallery] save_staged_download {session}: {size} bytes staged, {mime}");
+    #[cfg(target_os = "android")]
+    let outcome = app
+        .gallery()
+        .save_download(staged.to_string_lossy().into_owned(), name, mime);
+    #[cfg(not(target_os = "android"))]
+    let outcome: crate::Result<DownloadSaved> = {
+        let _ = (name, mime);
+        Err(crate::Error::AndroidOnly)
+    };
+    match &outcome {
+        Ok(a) => log::debug!("[gallery] save_staged_download {session}: {}", a.status),
+        Err(e) => log::error!("[gallery] save_staged_download {session} failed: {e}"),
     }
     remove_staged(&staged);
     outcome
+}
+
+/// What `open_download` answers: `opened`, or `refused` (the address is not a MediaStore Downloads
+/// row, or the row is not this app's). A refusal is an answer, typed, never an error string.
+#[derive(serde::Serialize, serde::Deserialize)]
+pub struct OpenDownloadAnswer {
+    pub status: String,
+}
+
+/// Whether `uri` has the shape of a MediaStore Downloads row (`content://media/<volume>/downloads/<id>`),
+/// the only address `open_download` ever hands to another app. Mirrors `DownloadRow.kt`, which
+/// repeats the check where the intent is built and then also asks MediaStore who owns the row.
+fn valid_downloads_row(uri: &str) -> bool {
+    uri.len() <= 256
+        && ["content://media/external_primary/downloads/", "content://media/external/downloads/"]
+            .iter()
+            .any(|prefix| {
+                uri.strip_prefix(prefix)
+                    .is_some_and(|id| !id.is_empty() && id.bytes().all(|b| b.is_ascii_digit()))
+            })
+}
+
+/// Opens a file the app saved into Downloads (`uri` is the `content://` row `save_staged_download`
+/// answered) with whichever installed app handles its type, read access granted for that one row.
+/// Only a row this app put there is opened: anything else answers `refused`. Android only; the page
+/// offers it as the Open action of the "saved into Downloads" notice.
+#[command]
+pub(crate) async fn open_download<R: Runtime>(
+    app: AppHandle<R>,
+    uri: String,
+) -> crate::Result<OpenDownloadAnswer> {
+    log::info!("[gallery] open_download");
+    if !valid_downloads_row(&uri) {
+        log::warn!("[gallery] open_download: refused an address that is not a Downloads row");
+        return Ok(OpenDownloadAnswer {
+            status: "refused".to_owned(),
+        });
+    }
+    #[cfg(target_os = "android")]
+    {
+        let outcome = app.gallery().open_download(uri);
+        match &outcome {
+            Ok(a) => log::debug!("[gallery] open_download: {}", a.status),
+            Err(e) => log::error!("[gallery] open_download failed: {e}"),
+        }
+        outcome
+    }
+    #[cfg(not(target_os = "android"))]
+    {
+        let _ = (app, uri);
+        Err(crate::Error::AndroidOnly)
+    }
 }
 
 fn remove_staged(path: &std::path::Path) {
@@ -551,6 +707,31 @@ pub(crate) async fn clear_conversation_shortcuts<R: Runtime>(
     #[cfg(not(mobile))]
     {
         let _ = app;
+        Err(crate::Error::Unsupported)
+    }
+}
+
+/// Restates, for every group the page knows, the public media id of its picture (group id -> media
+/// id), so a message notification posted with the app closed can draw the GROUP in its header
+/// circle and never the sender (2026-12-15). Independent of the share suggestions: it covers every
+/// group, not the few the share sheet lists. Android keeps it (erased with
+/// `clear_conversation_shortcuts` at sign-out) and answers how many it holds; iOS draws no group
+/// image in its notifications and answers the count without keeping it.
+#[command]
+pub(crate) async fn publish_group_pictures<R: Runtime>(
+    app: AppHandle<R>,
+    pictures: std::collections::HashMap<String, String>,
+) -> crate::Result<u32> {
+    log::debug!("[gallery] publish_group_pictures: {}", pictures.len());
+    #[cfg(mobile)]
+    {
+        app.gallery()
+            .publish_group_pictures(pictures)
+            .map(|o| o.held)
+    }
+    #[cfg(not(mobile))]
+    {
+        let _ = (app, pictures);
         Err(crate::Error::Unsupported)
     }
 }
@@ -679,16 +860,32 @@ mod tests {
     }
 
     #[test]
+    fn a_save_answer_names_the_save_it_is_for_and_the_typed_refusals() {
+        // The page matches an outcome to its own save by `id`; `busy` and `overwrite_lost` are typed
+        // statuses, never error prose the page would have to read.
+        for status in ["busy", "overwrite_lost", "failed"] {
+            let raw = format!(r#"{{"status":"{status}","id":"s-1","name":"a.txt"}}"#);
+            let answer: super::DocumentSaved = serde_json::from_str(&raw).unwrap();
+            assert_eq!(answer.status, status);
+            assert_eq!(answer.id.as_deref(), Some("s-1"));
+            let sent = serde_json::to_value(&answer).unwrap();
+            assert_eq!(sent["id"], "s-1");
+        }
+        let none: super::DocumentSaved = serde_json::from_str(r#"{"status":"none"}"#).unwrap();
+        assert!(serde_json::to_value(&none).unwrap().get("id").is_none());
+    }
+
+    #[test]
     fn a_document_write_carries_the_size_its_provider_records_when_it_states_one() {
         // The Kotlin side puts `recorded` only when the provider answers `OpenableColumns.SIZE`.
-        let stated: super::DocumentWritten =
-            serde_json::from_str(r#"{"written":4,"recorded":0}"#).unwrap();
-        assert_eq!((stated.written, stated.recorded), (4, Some(0)));
-        let silent: super::DocumentWritten = serde_json::from_str(r#"{"written":4}"#).unwrap();
+        let stated: super::DocumentSaved =
+            serde_json::from_str(r#"{"status":"saved","written":4,"recorded":0}"#).unwrap();
+        assert_eq!((stated.written, stated.recorded), (Some(4), Some(0)));
+        let silent: super::DocumentSaved = serde_json::from_str(r#"{"status":"saved","written":4}"#).unwrap();
         assert_eq!(silent.recorded, None);
         assert_eq!(silent.on_disk, None);
-        let held: super::DocumentWritten =
-            serde_json::from_str(r#"{"written":4,"recorded":0,"onDisk":4}"#).unwrap();
+        let held: super::DocumentSaved =
+            serde_json::from_str(r#"{"status":"saved","written":4,"recorded":0,"onDisk":4}"#).unwrap();
         assert_eq!(held.on_disk, Some(4));
         assert_eq!(serde_json::to_value(&held).unwrap()["onDisk"], 4);
         // And the page gets no `recorded` key for a provider that states none.
@@ -699,7 +896,7 @@ mod tests {
     }
 
     use super::{
-        renamed_to_extension_of, valid_document_uri, valid_mime, valid_name, valid_session,
+        renamed_to_extension_of, valid_download_name, valid_downloads_row, valid_mime, valid_name, valid_session,
     };
 
     #[test]
@@ -720,6 +917,18 @@ mod tests {
         assert!(!valid_name("a/b.png"));
         assert!(!valid_name("a\\b.png"));
         assert!(!valid_name(&"a".repeat(201)));
+    }
+
+    #[test]
+    fn a_download_name_is_refused_only_for_what_kotlin_cannot_repair() {
+        // A user's own file names: the save dialog accepted them, so the Downloads path must too.
+        assert!(valid_download_name("v1..2.pdf"));
+        assert!(valid_download_name("photo..jpg"));
+        assert!(valid_download_name(&"\u{e9}".repeat(150))); // 300 bytes, over valid_name's 200
+        assert!(!valid_download_name(""));
+        assert!(!valid_download_name("   "));
+        assert!(!valid_download_name("a\0b.png"));
+        assert!(!valid_download_name(&"a".repeat(1025)));
     }
 
     #[test]
@@ -755,19 +964,16 @@ mod tests {
     }
 
     #[test]
-    fn a_document_is_a_content_uri_never_a_path() {
-        assert!(valid_document_uri(
-            "content://com.android.providers.downloads.documents/document/msf%3A121"
-        ));
-        assert!(!valid_document_uri("content://"));
-        assert!(!valid_document_uri("/sdcard/Download/canari-log.txt"));
-        assert!(!valid_document_uri(
-            "file:///sdcard/Download/canari-log.txt"
-        ));
-        assert!(!valid_document_uri("content://a/b\ninjected"));
-        assert!(!valid_document_uri(&format!(
-            "content://{}",
-            "a".repeat(2048)
-        )));
+    fn only_a_downloads_row_address_is_opened() {
+        assert!(valid_downloads_row("content://media/external_primary/downloads/1234"));
+        assert!(valid_downloads_row("content://media/external/downloads/7"));
+        // A document, a picture row, a file path and a hostile string are all refused.
+        assert!(!valid_downloads_row("content://media/external_primary/images/media/1234"));
+        assert!(!valid_downloads_row("content://com.android.providers.downloads.documents/document/msf%3A121"));
+        assert!(!valid_downloads_row("content://media/external_primary/downloads/"));
+        assert!(!valid_downloads_row("content://media/external_primary/downloads/12a"));
+        assert!(!valid_downloads_row("content://media/external_primary/downloads/1\n2"));
+        assert!(!valid_downloads_row("file:///sdcard/Download/a.pdf"));
+        assert!(!valid_downloads_row(""));
     }
 }

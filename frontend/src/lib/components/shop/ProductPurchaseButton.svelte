@@ -1,6 +1,6 @@
 <script lang="ts">
   import { playAppSound } from '$lib/utils/appSound';
-  import { navigateExternal } from '$lib/utils/openExternal';
+  import { navigateToPayerPage } from '$lib/utils/paymentPage';
   import { onMount } from 'svelte';
   import { refusalStatus } from '$lib/utils/apiRefusal';
   import { Log } from '$lib/utils/Log';
@@ -116,7 +116,7 @@
   async function reopenCheckout(): Promise<void> {
     const url = pending?.checkoutUrl;
     if (!url) return;
-    await navigateExternal(url).catch((err: unknown) =>
+    await navigateToPayerPage(url).catch((err: unknown) =>
       console.error('[ProductPurchase] reopening the payer page failed:', err)
     );
   }
@@ -168,7 +168,7 @@
           }),
         };
       }
-      await navigateExternal(res.checkoutUrl);
+      await navigateToPayerPage(res.checkoutUrl);
     } catch (err) {
       // A provider refusal (Lydia: blocked venue, bad phone...) is an answer about THIS purchase and
       // carries a readable reason; every other failure keeps the generic line.
@@ -179,12 +179,7 @@
   }
 </script>
 
-<button
-  type="button"
-  onclick={handlePurchase}
-  disabled={isDisabled}
-  class="bg-accent text-on-accent hover:bg-accent-hover inline-flex items-center justify-center gap-1.5 rounded-xl px-4 py-2.5 text-sm font-bold transition-opacity disabled:cursor-not-allowed disabled:opacity-50 {className}"
->
+<Button onclick={handlePurchase} disabled={isDisabled} class={className}>
   {#if checkingOut}
     <span
       class="inline-block h-4 w-4 animate-spin rounded-full border-2 border-current border-t-transparent"
@@ -192,7 +187,7 @@
   {:else}
     {buttonLabel}
   {/if}
-</button>
+</Button>
 
 {#if askingPayerEmail}
   <PayerEmailPrompt

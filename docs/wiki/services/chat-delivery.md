@@ -300,7 +300,9 @@ built: it would break the second principle, the essential is never lost
 from the same predicate, so the next reading shows whether the browser share moves. What would lift the
 decision is a measured regrowth rate per week and a way for a browser to say it is a visitor (a
 sign-in the person marks as temporary), which is a design question for the owner, parked in
-[the backlog entry](../backlog.d/p2-orphan-devices-refill-the-queue-watched-daily-cleaned-by-hand.md).
+[the closure decision](../decisions/2026-12-13/backlog-closures-of-2026-12-13.md).
+
+**Measured regrowth, kept from the closed backlog entry (owner closed it as decided, 2026-12-13: no reaper).** Read-only on production: the fourth pass (2026-11-01) left none; 13 days later 84 had appeared, about six devices a day, 79 of them web (35 iOS browsers, 12 Android browsers, 32 desktops) on 66 accounts. On 2026-12-03: 233 orphans (27,409 rows, 152 accounts), 216 browsers, 198 of them on an account live elsewhere, 76 lived under an hour. First production line of `[ORPHAN_DEVICES]` (2026-11-13): `devices=86 rows=8122 insideGcWindow=86`. The line has no threshold on purpose: a threshold of 43 was dropped in review (tied to a looser predicate, no regrowth rate to derive it from) and a daily WARN above one would be a line people learn to skip. The 90-day GC and the hand pass stay the only collectors.
 
 **The query shape.** `queued_message` is grouped first, in its own CTE, and each other table is tested
 against the grouped rows with `WHERE NOT EXISTS`, which PostgreSQL plans as hash anti-joins: one scan
@@ -560,7 +562,7 @@ so the sender keeps the frame and inserts afresh.
 foreground client sends it: a store build reaches phones before production's server deploys, and an
 older server refuses an unknown field (`send_field_refused`). So an orphan the app ADOPTS from the
 native mirror (`adoptOrphanedMirrorEntries`) and resends through the foreground flusher can still be
-queued a second time - [backlog](../backlog.d/p3-the-foreground-send-does-not-name-its-message-id.md).
+queued a second time - [backlog](../backlog.d/mls-commits-settlement-refusals-and-audit.md#p3---the-foreground-send-does-not-name-its-messageid-so-an-adopted-orphan-can-still-be-queued-twice).
 
 ### Who a frame is queued for, and who owns the gateway's routing set
 
@@ -957,7 +959,7 @@ answer, so it held an epoch nobody else had and could not read the group's next 
   trip and holds no lock. By construction the warm refusal rate is 100 %, so it needs no measure;
   the share of pushes reaching a warm process is a field number no log carries. The old-PIN
   recovery installing bytes it read before a cold stage write is the backlog entry
-  `p2-an-old-pin-recovery-installs-bytes-it-read-before-the-pin-check-wit`.
+  `mls-state-ownership-native-checkpoint-and-resume` (its old-pin-recovery section).
 - **What the background cannot settle, the foreground does - and nothing waits.** No answer read, a
   busy state lock, a foreground that started or wrote inside the round trip: the stage stays in
   `mls.bin`, and whoever loads it next holds it. The foreground settles it as it settles its own
@@ -1064,7 +1066,7 @@ answer, so it held an epoch nobody else had and could not read the group's next 
   background's answer, `ACCEPTED AND NOT HELD`; at the next load, `is ABSENT`. The device recovers
   through the usual ladder. The same write loses any background advance, not only this one; it is its
   own work package
-  ([backlog](../backlog.d/p2-wp-checkpoint-cas-one-owner-of-the-mls-state-per-process-handed-over-by-the.md)).
+  ([backlog](../backlog.d/mls-state-ownership-native-checkpoint-and-resume.md#p2---wp-checkpoint-cas-one-owner-of-the-mls-state-per-process-handed-over-by-the-platform-2026-10-27-design-reviewed-four-times-nothing-built)).
   iOS has no background re-add (its branch was unreachable and is deleted).
 
 ### A key-group frame is stored once (migration 034, 2026-10-22)
@@ -2242,10 +2244,12 @@ kept in the database (migration `054`, additive; `utils/push-delivery-records.ts
   request is not counted: a `400`, a PushSecret `403`, and a `429` from `PushSecretThrottlerGuard`
   (the device then draws "could not be loaded"; that wake lands in `unfetched`). **`served_again`
   exists for envelopes only** (their row keeps `servedCount`); an MLS frame keeps no serve count, so a
-  second fetch of one frame counts `served` twice. The Android handler sends one request per wake and
-  never retries, so that is only a wake the provider delivered twice - rare - and it reads
-  `unfetched` LOW by that much. So `woken` minus `wake_fetch` is, per day and
-  platform, the wakes no device acted on - [reading 4](../backlog.d/push-payloads-carry-nothing-for-google-and-apple.md)
+  second fetch of one frame counts `served` twice. The Android handler's immediate fetch is one request;
+  one that got no answer is HELD and replayed once a network is back (since 2026-12-03,
+  [HeldFrameWorker](../frontend/mobile.md)), and a replay is a second fetch, so a wake whose first
+  attempt was lost and whose replay was served counts `served` ONCE, later; a repeat is otherwise a
+  wake the provider delivered twice - rare - and it reads `unfetched` LOW by that much. So `woken` minus `wake_fetch` is, per day and
+  platform, the wakes no device acted on - [reading 4](../backlog.d/push-payloads-content-free-push.md#p1---push-payloads-carry-nothing-for-google-and-apple-owner-recorded-2026-11-01-decided-and-built-2026-11-02-switch-off-raised-from-p2-on-2026-11-10-by-principle-1-of-the-charter)
   of the production switch, which the `[PUSH_WAKE]` log lines could not answer across a deploy.
 - `push_token."lastPushSentAt"` - the last time a provider ACCEPTED a push for that registration.
 - `push_token."lastPushFetchedAt"` - the last time its native handler fetched what a push pointed at,
@@ -2257,6 +2261,101 @@ kept in the database (migration `054`, additive; `utils/push-delivery-records.ts
 - Both dates live on the registration row, so every deletion of it takes them: a session end, a
   revocation, an invalid-token prune, the account's erasure. The registration's upsert names its
   columns, so a re-registration keeps them.
+
+**What the device reports, so `unfetched` has causes (2026-12-15, G6).** `woken` minus `wake_fetch`
+is the sum of three different things the server cannot tell apart, and the production week of
+2026-12-14 read 3.2 % against a 1 % threshold with no 403 and no 429 in the edge log (so no request
+that reached the server was refused). The Android handler therefore keeps COUNTS of the VISIBLE wakes
+it received and reports them in the header `X-Canari-Wake-Report` of its next `GET /mls/push/wake`
+(`received=3,held=1`; the contract is `libs/contracts/wake-device-report.json`, asserted by
+`wake-device-report.spec.ts` and `WakeReportTest`). The server adds them to `push_delivery_daily` under
+the kind `wake_device`, platform of the registration, code `message/visible`, outcome:
+
+| outcome | the device counted |
+| --- | --- |
+| `received` | a visible wake reached its handler (counted first, before any drop) |
+| `foreground` | the app was in front: nothing fetched on purpose, the WebSocket delivers |
+| `held` | the fetch got no answer (transport, 5xx/408/429, or the window closed): held for a replay |
+| `failed` | a failure a network cannot change (a fault, a 4xx, a body naming no frame): not held |
+| `recovered` | a held wake's replay was answered by the server and settled |
+
+No migration: `kind` and `outcome` are free varchar (11 and 9 characters). Counts only: no id, no
+conversation, no timestamp; the day is the day the report ARRIVES. The counts live on the device
+(`WakeReportStore`) until a fetch the server answered 200 took them; the request's own counts are
+subtracted, so a wake counted meanwhile stays. **A response lost after the server counted resends the
+same counts: a small over-count, accepted.** A silent wake (a Welcome, a receipt) is not reported.
+
+**How G6 reads the three causes** (all of them BOUNDS, over the same 7 days and platform `android`):
+
+1. `woken(message/visible) - received(wake_device)` bounds causes 1 and 2 together: a push the
+   provider never delivered (not delivered within the TTL, phone offline) and a push the OS never ran
+   the handler for. The device cannot tell these apart, so they stay lumped. It is a lower bound while
+   reports are in flight (a device reports on its NEXT fetch) and counts only devices that fetched again.
+2. `foreground` = received on purpose and not fetched: NOT a defect, and to be subtracted from the
+   `unfetched` the 1 % is judged on (the handler never fetches a wake with the app in front).
+3. `held - recovered` = cause 3 still unresolved; `failed` = a defect, accused at ERROR on the device.
+
+The residual `received - foreground - held - failed - served(wake_fetch)` is a handler that started
+and died before its request was made or answered.
+
+**Read on a device, 2026-12-15** (Mi 9T, `1.11.0-alpha.1`, dev): with the app closed and airplane
+mode on, a message sent, then airplane mode off, the wake arrived about 6 s after the network came
+back and the real notification showed once, with no duplicate. A second wake after HOME did the same.
+A message received with the conversation in front came over the socket with no wake. Dev's
+`push_delivery_daily` then held `wake_device / received / message/visible = 2`, one per wake. That
+proves the device-to-server chain. `held` and `recovered` cannot be produced on the bench: in airplane
+mode the provider delivers nothing, so the handler never meets a failed fetch, and no bench tool blocks
+the server alone. Those branches stay pinned by `WakeReportTest` and the held-wake JVM tests, and
+production's own counts are their reading.
+
+**Who does not fetch: the wake counters by app version band and notification state (2026-12-16, G6,
+migration `065`).** The owner asked whether the ~2.7 % of Android wakes never fetched are old devices.
+`push_delivery_daily` cannot say, and an envelope is deleted once served, so nothing per message
+survives. `push_wake_daily` repeats the `woken` sends and the `wake_fetch` answers (and only those)
+with two more keys: `app_version` (major.minor of `key_package."deviceAppVersion"`, `unknown` when
+none or unreadable) and `notification_state` (`key_package."notificationState"`, `unknown` when
+none). A second table and not two more primary-key columns, so a release without it still upserts
+`push_delivery_daily` during a deploy or a rollback; the old table is unchanged. Both sides resolve
+the dimensions THE SAME WAY, at flush, from the same device's `key_package` row (one `LEFT JOIN`, no
+lookup on the send path; the tally keeps the device per count and the writer joins), so `woken` and
+`served`/`gone` of one device always land under identical keys. A fetch by a device with no
+`key_package` row counts `unknown/unknown`. Aggregate only: no account, no device, no content, a few
+dozen rows a day; the version is a band and the state one of five words. Counted from the day the
+migration is deployed (nothing before it is attributable). A failed write logs a WARN that names it.
+The platform stays in the key, so the query below filters `android`.
+
+```sql
+-- Unfetched rate of visible wakes per app version band and notification state, last 7 days (UTC).
+-- unfetched = woken - (served + gone): a gone wake reached the server, so it counts as answered.
+SELECT app_version, notification_state,
+       SUM(count) FILTER (WHERE outcome = 'woken')                       AS woken,
+       SUM(count) FILTER (WHERE outcome IN ('served', 'gone'))          AS answered,
+       SUM(count) FILTER (WHERE outcome = 'woken')
+         - SUM(count) FILTER (WHERE outcome IN ('served', 'gone'))      AS unfetched,
+       ROUND(100.0 * (SUM(count) FILTER (WHERE outcome = 'woken')
+         - SUM(count) FILTER (WHERE outcome IN ('served', 'gone')))
+         / NULLIF(SUM(count) FILTER (WHERE outcome = 'woken'), 0), 2)   AS unfetched_pct
+  FROM push_wake_daily
+ WHERE platform IN ('android') AND code = 'message/visible'
+   AND day >= (now() AT TIME ZONE 'UTC')::date - 6
+ GROUP BY 1, 2
+ ORDER BY woken DESC;
+```
+
+Read it with its limits: a device reports its version and state at `register-device`, so a device
+that updated since reads its older band until it next registers; `unknown` fetch rows with no `woken`
+twin are wakes whose device deleted its `key_package`; a per-band sample under about 30 wakes is
+noise, and the sum over all bands still equals the `push_delivery_daily` figures (check it once).
+
+**How a count rides exactly one request.** The device CLAIMS what it owes into an in-flight slot
+under one lock when it builds a request, so a concurrent fetch (a burst, a live wake and a replay)
+carries none of it. A 200 drops the slot; any other end (4xx/5xx, transport) restores the counts. A
+slot left by a dead process is folded back at the next claim. A response lost after the server
+counted still resends: a small over-count. So does a death in the tiny window of `finish()` between
+the in-memory `LIVE.remove` and the save: an ANSWERED slot is then folded back as an orphan and sent
+once more, the accepted over-count. A count the cap cuts when folding is logged at WARN (token and
+count), never silent. Each token is capped at 1000 per request (the device
+clamps, the server drops a larger claim): a day's visible wakes per device are far below it.
 
 **Where they are written, and what it costs a send.** Each send path fills a `PushDeliveryTally` in
 memory while it sends (`attempted` before the provider call, then `accepted` or `failed` /
@@ -2337,7 +2436,7 @@ SELECT "day", kind, platform,
  ORDER BY "day" DESC, kind, platform;
 ```
 
-The content-free wake, per day and platform - [reading 4](../backlog.d/push-payloads-carry-nothing-for-google-and-apple.md)
+The content-free wake, per day and platform - [reading 4](../backlog.d/push-payloads-content-free-push.md#p1---push-payloads-carry-nothing-for-google-and-apple-owner-recorded-2026-11-01-decided-and-built-2026-11-02-switch-off-raised-from-p2-on-2026-11-10-by-principle-1-of-the-charter)
 (`unfetched` is the wakes no device acted on: a phone offline past the TTL, a fetch that failed on
 the device, or one the OS never ran; its share of the VISIBLE wakes bounds the "could not be loaded"
 notification from above, the design's Q7 threshold of 1 %):
@@ -3481,8 +3580,8 @@ answers "not an address" and skips the literal check entirely. `unbracketHost` s
 | POST | `/api/calls/initiate` | Verify membership, bind the room ID to the group and its caller (Redis `call:room:<id>`, TTL = 60 s ring window + 4 h), return a room token + room ID + `ringTimeoutMs` for the in-repo `call-service`. The answer window is NOT open yet: `/api/calls/ring` opens it. 403 `USER_BLOCKED` when a block stands between the caller and the other member - no room is bound ([calls](../frontend/modules/calls.md#the-switches-agree-and-a-silent-frame-stays-unread)) |
 | GET | `/api/calls/room-token` | Get room token for recipient: 403 for a room bound to another group, 403 `USER_BLOCKED` for a block set while it rang, 410 for an unknown/expired room or after the ring window ([calls lot 1](../frontend/modules/calls.md#lot-1-2026-10-17---11-audio-peer-to-peer-dev-builds-only)) |
 | GET | `/api/calls/ice-servers` | Get ICE server configuration. STUN only, typed `turn: { status: 'unavailable', code }`, once the month's egress METERED by Cloudflare (GraphQL analytics, account-wide, `TurnUsageMeter`) reaches `CLOUDFLARE_TURN_MONTHLY_BUDGET_GB` (`TURN_BUDGET_REACHED`), or when that meter is unconfigured or unreadable (`TURN_METER_UNAVAILABLE`, error log, failure cached 30 s; every readable day re-asked and stored in `turn:metered:days:<YYYY-MM>` for the days past retention, meter readings single-flight (credentials never shared), 5 s timeouts, an hourly `[TURN-METER]` report while calls are open) - no TURN credential without a budget, and no refused call that needs no relay ([calls](../frontend/modules/calls.md#the-servers-kill-switch-and-the-metered-turn-budget-b12-b7-2026-10-21)) |
-| POST | `/api/calls/presence` | Report device presence in call (`call:user_active:<user>`, a 2 h lease, cleared by the same device) |
-| GET | `/api/calls/sibling-status` | Check sibling device call status: a presence is believed only while the call it names still has its room binding (`call:room:<id>`); otherwise it is stale, answered "not active" and its key deleted. **The binding is itself a lease (ring window + 4 h), and the seats live in call-service memory, so a killed app inside that life still reads as in a call for up to the presence lease** - proving it over needs a heartbeat or a room-occupancy read, [parked](../backlog.d/call-presence-needs-a-liveness-proof.md) |
+| POST | `/api/calls/presence` | Report device presence in call (`call:user_active:<user>`): one claim at call start recording its device id, one clear at call end (a retired service ATTEMPTS it with the device it claimed with: after an account switch it leaves with the new session's credentials and clears the new account's key, not the old one's, and after a sign-out it gets a 401; both are bounded by the gateway proof below, the old account's socket having left). The claim carries only a BACKSTOP lease of 4 h (`USER_CALL_PRESENCE_BACKSTOP_SEC` = the longest call, so it never cuts a live call; it only bounds a device that stays online and never cleared) |
+| GET | `/api/calls/sibling-status` | Check sibling device call status; its ONLY consumer is the sibling toast (`warnIfSiblingDeviceInCall`). A claim is believed only while (1) its CLAIMANT device's gateway presence key `user:online:<user>:<device>` exists - chat-gateway deletes it when the device's last session leaves and detects a dead socket within about 75 s, so a killed app is disbelieved deterministically with no clock of ours - and (2) the call it names still has its room binding (`call:room:<id>`). Otherwise the answer is "not active"; a claim whose device is offline is KEPT (a chat socket gap or a background call must not lose the warning once the device is back; the 4 h backstop bounds the key), and one whose room binding is gone is deleted. NOT used: call-service's seat disposition (`apps/call-service/src/main.rs`, the seat leaves with the room socket): it is also a proof of life (the seat leaves with the room socket, after the 60 s p2p seat grace on a network failure, `DEFAULT_P2P_SEAT_GRACE`, `apps/call-service/src/main.rs:237`; a Close frame frees it at once), but it lives in another process's memory, a claim made before the room is joined has no seat yet, and the gateway key is already a Redis read this service owns |
 | POST | `/api/calls/ring` | Open the room's 60 s answer window (`call:room:<id>:answer_by`, one `SET NX` expiring with the binding; once, from its caller only; 403 otherwise, 410 for an unknown or expired room), then fan out an incoming-call ring to all group members (WP-XP-5) |
 | POST | `/api/calls/ring-end` | Stop the ring everywhere (reason: answered/cancelled/ended) |
 | POST, PUT, GET | `/api/calls/sfu/session`, `/tracks`, `/renegotiate`, `/tracks/close`, `/roster`, `/leave` | The Cloudflare Realtime proxy of a group call whose room says `mode: cloudflare` (`call_relay = cloudflare`): a seat per user claimed with the room token, the sessions/tracks API driven with the app secret this service alone holds, every pull checked against the room's seats; 503/502 `GROUP_CALL_RELAY_UNAVAILABLE`, 409 `GROUP_CALL_ROOM_FULL` ([calls](../frontend/modules/calls.md#the-cloudflare-relay-wp-gc3-server-half-2026-11-16)) |
@@ -3912,8 +4011,8 @@ necessary (one line, at the level its cause deserves) or was a repeat of one fac
   (`readMissingRowEvidence`): `session=ended` is ONE INFO line per device and episode (ledger kind
   `push_secret_refused`, released by the device's next `/register`), however often a caller asks again;
   `session=live` (or `unread`) stays a WARN on every call, carrying `build=`. The iOS callers are not shown
-  to stop on the typed 403 ([entry](../backlog.d/p3-native-push-secret-callers-after-a-typed-refusal.md)). `reason=mismatch` is the iOS launch race already filed
-  ([entry](../backlog.d/p3-ios-launch-push-refresh-races-register-and-its-secret.md)), unchanged.
+  to stop on the typed 403 ([entry](../backlog.d/ios-native-push-extension-and-share.md#p3---the-ios-callers-of-a-pushsecret-route-are-not-shown-to-stop-or-drop-the-secret-on-the-typed-403-push_secret_rejected)). `reason=mismatch` is the iOS launch race already filed
+  ([entry](../backlog.d/ios-native-push-extension-and-share.md#p3---on-ios-the-launchs-native-push-refresh-races-register-which-mints-a-new-secret-every-call-13-push_secret-rejected-reasonmismatch-a-day-production-sweep-2026-11-13)), unchanged.
 - **FCM `registration-token-not-registered`.** The purge existed at every send site (message, welcome
   request, social, ring, mail-check; an allowlist of two codes, by id AND token). What was noisy was two
   WARNs for one event (the deletion, then `FCM failed`). It is now ONE INFO line carrying the code; any

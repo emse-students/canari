@@ -1,6 +1,10 @@
 import { loadAdminQueueCounts } from '$lib/admin/adminQueueCounts.svelte';
 import { apiFetch } from '$lib/utils/apiFetch';
 import { chunkForLeafBudget, fitsLeafBudget } from '$lib/utils/jsonLeafBudget';
+import {
+  chunkPartnershipCodes,
+  PartnershipCodesPartialError,
+} from '$lib/associations/partnershipCodes';
 import { Log } from '$lib/utils/Log';
 import { getToken } from '$lib/stores/auth';
 import { coreUrl, mediaUrl, socialUrl } from '$lib/utils/apiUrl';
@@ -2579,6 +2583,20 @@ export async function listAssociationRefunds(
 }
 
 /**
+ * The refund standings and refunds of a DELEGATED child's payments that `associationId` (the
+ * receiver) took, so its delegation section can refund them. A 403 means the member lacks
+ * MANAGE_PAYOUT_ACCOUNT on the receiver: the refund controls stay hidden.
+ */
+export async function listChildRefunds(
+  associationId: string,
+  childId: string
+): Promise<{ standings: RefundStanding[]; refunds: AssociationRefund[] }> {
+  return request(
+    `/api/associations/${encodeURIComponent(associationId)}/payment-delegation/children/${encodeURIComponent(childId)}/refunds`
+  );
+}
+
+/**
  * Refunds a payment through Lydia. Answers the refund - read its `state`: a resent request answers
  * the first one whatever came of it, and a refund Lydia confirmed but Canari failed to save is
  * `unrecorded`. Throws a {@link SocialApiError} otherwise - a 504 `LYDIA_REFUND_UNCONFIRMED` when
@@ -3522,14 +3540,61 @@ export async function updatePosterProject(
   // within the edge WAF's leaf budget, which every server reads; only a layout too big to be sent
   // that way (it was refused with a 403 before) travels as TEXT. Removal: legacy-compatibility.md.
   const { layout, ...rest } = payload;
-  const body =
-    layout === undefined || fitsLeafBudget({ ...rest, layout })
-      ? payload
-      : { ...rest, layoutText: JSON.stringify(layout) };
-  return request<PosterProject>(`/api/associations/poster/${encodeURIComponent(id)}`, {
+  const asText = layout !== undefined && !fitsLeafBudget({ ...rest, layout });
+  const body = asText ? { ...rest, layoutText: JSON.stringify(layout) } : payload;
+  const saved = await request<PosterProject>(`/api/associations/poster/${encodeURIComponent(id)}`, {
     method: 'PATCH',
     body: JSON.stringify(body),
   });
+  // A server that predates `layoutText` answers 200 and keeps the OLD layout: the answer must echo
+  // what was sent, or the save failed and the editor must say so.
+  if (asText && !echoesLayout(saved.layout, layout)) {
+    Log.w('associations.poster', 'the server answered without the layout sent as text', {
+      projectId: id,
+    });
+    throw new PosterLayoutNotSavedError(id);
+  }
+  return saved;
+}
+
+/** The poster layout sent as text came back unchanged: the server did not read `layoutText`. */
+export class PosterLayoutNotSavedError extends Error {
+  constructor(readonly projectId: string) {
+    super(`the server did not store the layout of poster ${projectId}`);
+    this.name = 'PosterLayoutNotSavedError';
+  }
+}
+
+/** Key-order independent JSON text: the store reorders object keys, so plain `stringify` would differ. */
+function canonicalJson(value: unknown): string {
+  if (Array.isArray(value)) return `[${value.map(canonicalJson).join(',')}]`;
+  if (value !== null && typeof value === 'object') {
+    const o = value as Record<string, unknown>;
+    return `{${Object.keys(o)
+      .sort()
+      .map((k) => `${JSON.stringify(k)}:${canonicalJson(o[k])}`)
+      .join(',')}}`;
+  }
+  return JSON.stringify(value) ?? 'null';
+}
+
+/**
+ * Whether the answer's layout is the one sent. The server legitimately drops bureau members who are
+ * no longer current (inside `bubbles`), so the bubbles are compared by count only and every other
+ * top-level key exactly.
+ */
+function echoesLayout(
+  answered: Record<string, unknown> | null | undefined,
+  sent: Record<string, unknown> | undefined
+): boolean {
+  if (!answered || !sent) return false;
+  const { bubbles: answeredBubbles, ...answeredRest } = answered;
+  const { bubbles: sentBubbles, ...sentRest } = sent;
+  const count = (b: unknown) => (Array.isArray(b) ? b.length : 0);
+  return (
+    count(answeredBubbles) === count(sentBubbles) &&
+    canonicalJson(answeredRest) === canonicalJson(sentRest)
+  );
 }
 
 /** Permanently deletes a project. Admins / BDE super-admins only. */
@@ -3710,17 +3775,24 @@ export async function addPartnershipCodes(
   cardId: string,
   codes: string[]
 ): Promise<{ added: number; totalCodes: number }> {
-  // A pasted stock can hold thousands of codes, one leaf each: sent in chunks under the edge WAF's
-  // 1000-leaf wall (`jsonLeafBudget.ts`). `added` is summed, `totalCodes` is the last answer's.
+  // A pasted stock can hold thousands of codes: sent in chunks of at most the server's cap
+  // (`PARTNERSHIP_CODES_MAX_PER_REQUEST`, 500, itself under the edge WAF's 1000-leaf wall), in order,
+  // each awaited. `added` is summed, `totalCodes` is the last answer's.
   let added = 0;
   let totalCodes = 0;
-  for (const part of chunkForLeafBudget(codes, 1)) {
-    const answer = await request<{ added: number; totalCodes: number }>(
-      `/api/associations/${encodeURIComponent(associationId)}/partnerships/${encodeURIComponent(cardId)}/codes`,
-      { method: 'POST', body: JSON.stringify({ codes: part }) }
-    );
-    added += answer.added;
-    totalCodes = answer.totalCodes;
+  for (const part of chunkPartnershipCodes(codes)) {
+    try {
+      const answer = await request<{ added: number; totalCodes: number }>(
+        `/api/associations/${encodeURIComponent(associationId)}/partnerships/${encodeURIComponent(cardId)}/codes`,
+        { method: 'POST', body: JSON.stringify({ codes: part }) }
+      );
+      added += answer.added;
+      totalCodes = answer.totalCodes;
+    } catch (e) {
+      Log.w('associations', `partnership codes: a chunk failed after ${added} added`, e);
+      if (added === 0) throw e;
+      throw new PartnershipCodesPartialError(added, e);
+    }
   }
   return { added, totalCodes };
 }
@@ -4032,15 +4104,33 @@ export interface MonthProject<S = Record<string, unknown>> {
   settings: S;
   photo: SheetMediaRef | null;
   updatedAt: string;
+  /** Every space the sheet covers (sorted ids). */
+  spaceIds: string[];
 }
 
-/** One month of one space, as the editor draws it. */
+/** One month of one or several spaces, as the editor draws it. */
 export interface MonthEditorState<S = Record<string, unknown>> {
-  space: MonthSpace;
+  spaces: MonthSpace[];
   month: string;
   project: MonthProject<S> | null;
+  /**
+   * The other saved sheets of the month a save of these spaces would replace: the spaces each
+   * covers, and whether it is live (its publication goes with it).
+   */
+  absorbed: Array<{
+    spaces: Array<{ formation: string; campus: string }>;
+    published: boolean;
+    publishedAt: string | null;
+  }>;
+  /** Spaces of the touched sheets the caller does not manage: a save keeps them, none can be removed. */
+  sharedSpaces: MonthSpace[];
   /** The latest earlier saved month, for a month never saved. */
-  prefill: { month: string; settings: S; photo: SheetMediaRef | null } | null;
+  prefill: {
+    month: string;
+    settings: S;
+    photo: SheetMediaRef | null;
+    spaceIds: string[];
+  } | null;
   publication: MonthPublication | null;
 }
 
@@ -4054,6 +4144,8 @@ export interface MonthListItem {
 export interface PublishedMonthSheet {
   id: string;
   month: string;
+  /** Every space the one sheet is attached to. */
+  spaces: { formation: string; campus: string }[];
   formation: string;
   campus: string;
   publishedAt: string;
@@ -4074,43 +4166,45 @@ export async function listMonthSpaces(): Promise<MonthSpace[]> {
   return request<MonthSpace[]>(`${MONTHS}/editor/spaces`);
 }
 
-/** Every saved month of `spaceId`, newest first. */
-export async function listSavedMonths(spaceId: string): Promise<MonthListItem[]> {
-  return request<MonthListItem[]>(`${MONTHS}/editor/months?spaceId=${encodeURIComponent(spaceId)}`);
+/** Every saved month of the spaces `spaceIds`, newest first. */
+export async function listSavedMonths(spaceIds: string[]): Promise<MonthListItem[]> {
+  return request<MonthListItem[]>(
+    `${MONTHS}/editor/months?spaceIds=${encodeURIComponent(spaceIds.join(','))}`
+  );
 }
 
-/** One month of one space: its project, its pre-fill and its publication. */
+/** One month of the spaces `spaceIds`: its project, its pre-fill and its publication. */
 export async function getMonthEditorState<S>(
-  spaceId: string,
+  spaceIds: string[],
   month: string
 ): Promise<MonthEditorState<S>> {
   return request<MonthEditorState<S>>(
-    `${MONTHS}/editor?spaceId=${encodeURIComponent(spaceId)}&month=${encodeURIComponent(month)}`
+    `${MONTHS}/editor?spaceIds=${encodeURIComponent(spaceIds.join(','))}&month=${encodeURIComponent(month)}`
   );
 }
 
 /**
- * The events a month's sheet of `spaceId` draws, in `[from, to]`: the SPACE's own feed - what a
- * student of it is shown - the same for every editor, never the editor's own agenda.
+ * The events a month's sheet of `spaceIds` draws, in `[from, to]`: the UNION of each space's own
+ * feed - what a student of it is shown - the same for every editor, never the editor's own agenda.
  */
 export async function listMonthSheetEvents(
-  spaceId: string,
+  spaceIds: string[],
   window: { from: string; to: string }
 ): Promise<AssociationCalendarFeedEvent[]> {
-  const q = new URLSearchParams({ spaceId, from: window.from, to: window.to });
+  const q = new URLSearchParams({ spaceIds: spaceIds.join(','), from: window.from, to: window.to });
   return request<AssociationCalendarFeedEvent[]>(`${MONTHS}/editor/events?${q.toString()}`);
 }
 
-/** Saves a month: its settings and its photo, as `photoSource` names it. */
+/** Saves a month for exactly `spaceIds`: its settings and its photo, as `photoSource` names it. */
 export async function saveMonthProject<S>(
-  spaceId: string,
+  spaceIds: string[],
   month: string,
   settings: S,
   photoSource: MonthPhotoSource
 ): Promise<MonthEditorState<S>> {
   return request<MonthEditorState<S>>(`${MONTHS}/editor`, {
     method: 'PUT',
-    body: JSON.stringify({ spaceId, month, settings, photoSource }),
+    body: JSON.stringify({ spaceIds, month, settings, photoSource }),
   });
 }
 
@@ -4119,25 +4213,25 @@ export async function saveMonthProject<S>(
  * that swaps both references at once, so a reader gets the old pair or the new one.
  */
 export async function publishMonth<S>(
-  spaceId: string,
+  spaceIds: string[],
   month: string,
   files: { pdf: SheetMediaRef; png: SheetMediaRef },
   fingerprints: { settingsFingerprint: string; eventsFingerprint: string }
 ): Promise<MonthEditorState<S>> {
   return request<MonthEditorState<S>>(`${MONTHS}/editor/publish`, {
     method: 'POST',
-    body: JSON.stringify({ spaceId, month, ...files, ...fingerprints }),
+    body: JSON.stringify({ spaceIds, month, ...files, ...fingerprints }),
   });
 }
 
 /** Takes a month's sheet offline; the saved month stays. */
 export async function unpublishMonth<S>(
-  spaceId: string,
+  spaceIds: string[],
   month: string
 ): Promise<MonthEditorState<S>> {
   return request<MonthEditorState<S>>(`${MONTHS}/editor/unpublish`, {
     method: 'POST',
-    body: JSON.stringify({ spaceId, month }),
+    body: JSON.stringify({ spaceIds, month }),
   });
 }
 

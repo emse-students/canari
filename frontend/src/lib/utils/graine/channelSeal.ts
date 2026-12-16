@@ -34,7 +34,6 @@ import { reserveOutboundSlot } from './sessionManager';
 import { endorseNewSession } from './endorseSession';
 import { mirrorGraineSeed } from './graineMirror';
 import { fromBase64 } from '$lib/utils/hex';
-import { refusesCommitsHere } from '$lib/mls-client/stateAuthority';
 import { FollowerTabSendError } from '$lib/mls-client/commitSubmission';
 import {
   openHandedOver,
@@ -43,11 +42,11 @@ import {
 } from '$lib/mls-client/frameFromAnyTab';
 import { SalonNotLoadableError, whenSalonSendable } from './salonSendGate';
 import {
-  delegateCommitToLeader,
   type DelegatedCommitExecutors,
   type DelegationRefusal,
 } from '$lib/utils/chat/tabCommitDelegation';
 import { postSealedChannelMessage, type SalonPost } from '$lib/utils/chat/channelPost';
+import { mlsGestureHost } from '$lib/mls-client/mlsGestureHost';
 
 /**
  * Sealing and opening ONE channel message under a Graine session.
@@ -244,12 +243,12 @@ export async function sealChannelMessage(
   // A LEADER EXECUTOR NEVER DELEGATES: it runs a follower's request, and handing that request on to
   // whoever leads now would make one gesture two requests. Where a follower hands over, the executor
   // is told the lead left - by type - and answers its follower (`salonSealExecutors`).
-  if (options.asExecutor && refusesCommitsHere()) throw new SealRunLeadLostError(channel);
+  if (options.asExecutor && !mlsGestureHost().runsHere()) throw new SealRunLeadLostError(channel);
   // A FOLLOWER TAB SEALS NOTHING ITSELF (2026-11-11): reserving an index writes the shared Graine
   // store, a rotation mints and DISTRIBUTES a seed with an MLS frame from its forked copy, and the
   // frame bumps the shared send ledger. The leader seals on its own session and hands the sealed
   // message back; this tab posts it as it would its own.
-  if (refusesCommitsHere()) {
+  if (!mlsGestureHost().runsHere()) {
     // Promoted in place, its reload owed: this tab may not seal and nobody else would - refused, typed.
     if (promotionReloadOwed(`the seal of a message for channel ${channel.slice(0, 8)}`)) {
       throw new GraineSealUnavailableError(
@@ -296,7 +295,7 @@ export async function sealChannelMessage(
         // ONLY THE LEADER WRITES THE SHARED SESSION STORE, and that is read at the write itself: a
         // reservation begun while leading and resumed after the lead left must not roll back a count
         // the new leader has advanced since (two messages at one index).
-        mayWrite: () => !refusesCommitsHere(),
+        mayWrite: () => mlsGestureHost().runsHere(),
       },
       { workspaceId, channelId: channel, senderId: userId }
     );
@@ -701,7 +700,7 @@ async function sealOnLeaderTab(
   payload: Uint8Array,
   postIfAdopted: SalonPost | undefined
 ): Promise<SealedChannelMessage> {
-  const answer = await delegateCommitToLeader({
+  const answer = await mlsGestureHost().handOver({
     kind: 'seal-salon-message',
     channelId: channel,
     payload: await sealForHandover(payload),
@@ -791,7 +790,7 @@ export const salonSealExecutors: Pick<DelegatedCommitExecutors, 'seal-salon-mess
     };
     try {
       const sealed = await sealChannelMessage(op.channelId, payload, { asExecutor: true });
-      if (refusesCommitsHere()) return leadLeft();
+      if (!mlsGestureHost().runsHere()) return leadLeft();
       if (run?.adopted && op.postIfAdopted) {
         // THE PAGE THAT ASKED WAS RELOADED (`tabCommitDelegation.onAdoption`): nobody is left to post
         // what is sealed, and no queue of that page sends it again - so the leader posts it, with

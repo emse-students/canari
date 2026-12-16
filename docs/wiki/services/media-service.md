@@ -100,7 +100,7 @@ equally by the bodies in transfer, 50 ms head, three clips of 30, 20 and 12 MB a
 the first six rows on screen): the old gate shows the photos on screen after 1.60 s and everything
 after 16.95 s; the scheduler after 0.90 s and 17.05 s; with the big clips waiting for a tap, 0.70 s and
 1.65 s. The model has no real link, no server buffering and no HTTP/2: it shows the direction and the
-bounds, and the reading on a phone is owed ([backlog](../backlog.d/reading-owed-media-load-priority-on-a-phone.md)).
+bounds, and the reading on a phone is owed ([backlog](../device-readings-1-10-1-mi9t-final.md)).
 
 **What the others do (benchmark, 2026-12-06).**
 
@@ -179,7 +179,7 @@ server's retention clock the object is in use), so the order is exact to the day
 
 ### The local copy follows the cap (owner, 2026-12-10)
 
-**Planned half (1.10.2):** a media reopened from the cache after the server purged it by retention (HTTP 410, tombstone `retention_expired` or `reel_expired`, never a deliberate deletion) is re-uploaded under the same id, which restores principle 2 for what is read again. [Entry](../backlog.d/p2-a-media-reopened-after-its-retention-expiry-is-re-uploaded-from-the-device.md).
+**Planned half (1.10.2):** a media reopened from the cache after the server purged it by retention (HTTP 410, tombstone `retention_expired` or `reel_expired`, never a deliberate deletion) is re-uploaded under the same id, which restores principle 2 for what is read again. [Entry](../backlog.d/media-retention-reclaim-and-legacy.md#p2---a-media-reopened-after-its-retention-expiry-is-re-uploaded-from-the-device).
 
 [The decision](../decisions/2026-12-10/media-cache-follows-the-cap.md) replaces the sole-copy rule
 (items 8 and 9 of 2026-11-22, points 2 and 3 of [media-retention](../decisions/media-retention-2026-12-06.md)).
@@ -290,6 +290,8 @@ mechanism gives here is the other half: `route-params.coverage.spec.ts` fails on
 parameter nobody declared, and whoever adds a parameter that IS a database key writes `uuid`.
 
 ## The upload ceiling is ONE number, and the box publishes it (2026-09-24)
+
+**Since 2026-12-14 the number is the platform setting `media_max_mb`** (default 200 MB, bounds 10 to 1000, edited at `/admin/platform`, journaled), read at every request through social-service's `/api/internal/media-limit` relay (`media-limit.ts`; `503` when the relay is down, no default, no cache). The environment variable below is deleted ([decision](../decisions/2026-12-14/the-upload-ceiling-is-a-platform-setting.md)). Large files go through upload sessions, which enforce it per request; the single-shot `POST /media/upload` is bounded by a small multer cap (`SINGLE_REQUEST_MAX_BYTES`, 10 MiB, refused on Content-Length before buffering) and by nginx, not by this number. The history that follows is why the client asks.
 
 `GET /api/media/limits` answers `{ "maxBytes": <number> }` and takes no token. It exists because the
 client used to carry its OWN copy of the ceiling.
@@ -795,7 +797,7 @@ routes in `media.controller.ts` (NO `FileInterceptor`: a spec reads the route me
 - **`init`** declares `totalBytes`, `partBytes` (1 KiB to **8 MiB**, else `400`/`413`; at most 4096 parts) and
   the 20 public `segmented-v1` header bytes as 40 hex digits. Keyless check: magic, version, and
   `20 + plaintext + segments x 16 == totalBytes`. Then, in this order and each a typed answer: `413` over the
-  ceiling (`MEDIA_MAX_SIZE_MB`, 50 on both estates), `429` past **4 open sessions per member** or the staging
+  ceiling (the platform setting `media_max_mb`, 200 MB by default), `429` past **4 open sessions per member** or the staging
   budget (2 GiB declared), `429` past the daily `chat-reel` budget - **reserved ONCE here** with
   `reserveChatReelBudget`, the same machinery as the single POST. A sparse staging file of exactly
   `totalBytes` is created. The part size travels in `init`; the server assumes none.
@@ -991,6 +993,10 @@ client's gate slot used to be held for that whole server read.
 - Still buffered, deliberately: `download` (the internal form-file route, plaintext capped at
   `FORM_FILE_MAX_BYTES`) and `downloadPublic` (a 512 px avatar the controller sets headers on and
   sniffs); both are small and are not the owner's report.
+### A download whose reader already left (2026-12-12)
+
+`pipeline` onto a destroyed response throws synchronously, before its callback, so Nest's catch-all printed an ERROR with a stack and no media id (2 in 60 h of production). `download()` now tests `res.destroyed` / `res.writableEnded` after the head and before `pipeline`: one DEBUG line with the first 8 characters of the id (the same level as a reader closing mid-body, the same expected event: a WARN would make a normal client close look like a server fault), the store read destroyed, no throw. Spec: `media.controller.download-stream.spec.ts`, mutation = remove the guard. Re-read after release: 0 `ExceptionsHandler` lines over a week.
+
 - Tests: `media.controller.download-stream.spec.ts` (a real HTTP server and the real handler with a
   controllable store stream: head before the end, `206` + `Content-Range`, `HEAD`, hang-up releases the
   store stream - each with a mutation), `media.service.range.spec.ts` (the same cases through
@@ -1216,7 +1222,7 @@ by a refusal - with no staging-removal WARN allowed).
 
 ## Moving the state to Postgres (owner, 2026-12-05)
 
-**The decision.** The release gap of this service ([backlog](../backlog.d/p2-media-service-and-call-service-have-a-gap-on-each-release.md))
+**The decision.** The release gap of this service ([backlog](../device-readings-1-10-1-web-final.md))
 is closed ARCHITECTURALLY: what the service holds in its process or on its own volumes moves into
 Postgres, so that the old and the new container can serve at the same time during a deploy, and the
 service becomes `canari.deploy.replace: overlap` like every other one ([cicd](../cicd.md#a-deploy-replaces-nothing-a-member-is-talking-to)).
@@ -1750,7 +1756,7 @@ Proven by `upload-session.service.spec.ts` ("the legacy chunk routes": two repli
 a chunk whose record failed, the memo, the 409, expiry by sweep and by the lazy check, abort, owners, the cap,
 the budgets, the erasure) and `media-index.integration.spec.ts` (migration 004 twice; two pools appending
 at once). Not proven here: Garage itself, and a deploy across an upload (the
-[reading](../backlog.d/reading-owed-an-upload-over-8-mib-on-dev-crosses-a-release.md)).
+[reading](../device-readings-1-10-1-web-last.md)).
 
 ### Slice 4: the live segments in their own object store (built 2026-12-07)
 
@@ -1930,7 +1936,6 @@ through the variable.
 | `GARAGE_ACCESS_KEY_ID`                  | yes      | The key Garage provisions on first boot - the only S3 identity in the stack                                                                                                                                  |
 | `GARAGE_SECRET_ACCESS_KEY`              | yes      | Its secret                                                                                                                                                                                                   |
 | `GARAGE_BUCKET`                         | yes      | Bucket name for media blobs (default `canari-media`), **also used for public assets**                                                                                                                        |
-| `MEDIA_MAX_SIZE_MB`                     | no       | Max upload size in MB, measured on the CIPHERTEXT (default 100, capped at 100). **Both estates run `50`.** Published by `GET /api/media/limits` and the only copy of the number                              |
 | `MEDIA_CHAT_REEL_RETENTION_MS`          | no       | The `chat-reel` age window (default 30 days); a bench shortens it to cross it in seconds                                                                                                                     |
 | `MEDIA_PENDING_REEL_TTL_MS`             | no       | How long an unclaimed `reel-pending` upload lives (default 24 h). Milliseconds; under 1 h (3600000) the service REFUSES TO START, and the effective value is logged at boot                                  |
 | `MEDIA_CHAT_REEL_DAILY_BYTES`           | no       | Per-member `chat-reel` upload budget per rolling 24 h (default 500 MB)                                                                                                                                       |
@@ -2004,11 +2009,11 @@ recorded). **That is an inference from the shape of the entries, not a measureme
   `onlyIfUnclassified`: media-service skips an entry classified since the listing (it logs how many).
 - **Other services' columns** (audited 2026-12-08): core-service, call-service and chat-gateway hold no
   media-id column. chat-delivery holds one, `groups.imageMediaId` (a group avatar), in a database
-  social-service cannot assume to share, so the pass asks it over `POST /api/internal/media-references`
+  that production shares with social-service (auth_db) but another stack may not, so the pass asks it over `POST /api/internal/media-references`
   (internal secret, 500 ids a call); a cited id is `archive`, never `ephemeral`. If that call fails the
   pass refuses, like an unreadable table.
 - **Load**: each table scan runs under `SET LOCAL statement_timeout` (60 s) and logs its duration.
-  Run it off-peak (the scan reads every text column of the database).
+  Run it off-peak (the scan reads every column of every table but `bytea`, cast to text).
 - **Chat attachments** are inside MLS ciphertext, so no row can cite them: they come out `ephemeral`,
   as an upload from a current client already is.
 - **Running it** (nginx routes no `/api/internal`, so inside the social-service container):
@@ -2079,8 +2084,22 @@ referenced object survives and a failed delete is retried.
 - **Classification, measured first**: `POST /api/internal/media/classify-unclassified` with
   `{"scope":"all"}` also lists entries that carry a `size` (the old and ownerless ones) and reports counts
   per inferred class and bytes. Run it with `apply:false`, read it, then apply as a separate step.
+- **A queued delete is only RECORDED until `MEDIA_DELETE_OUTBOX_APPLY=1`**: until then nothing is deleted by the outbox,
+  whatever a caller queued. An ended group's `imageMediaId` is never reclaimed (the group row still cites it).
+- **Not measured is not zero**: an entry with no recorded size is counted in `unmeasured` (and
+  `ephemeralDueNowUnmeasured`), never added as 0 bytes: `bytes` is a floor.
+- **The orphan reconciler registers an ownerless object**: no owner, no class, never public, its idle clock
+  starting at the registration. An account erasure cannot reach it (the owner is unknowable); only the idle
+  sweep releases it once the classification pass has decided `ephemeral`. The dry runs return and log the ids
+  they would register or classify `ephemeral` (the safety net of the runbook is built from them).
+  `internal/owned` and `internal/owned-public` always clear a delete reservation (a citation); the
+  backlog entry keeps item (f) open on whether an asking-only caller exists.
+- **The switches survive a deploy**: they are `host:` rows of `infrastructure/deploy/env-manifest.tsv`, carried
+  over from the previous rendered `.env` ([MIGRATION](../../../infrastructure/MIGRATION.md)).
+- **Switching them on**: [runbook](../runbooks/media-reclaim-switch-on.md).
 - **Unchanged**: a message deleted for everyone and a conversation left by all keep the 90-day idle rule.
 
 **Readings owed on dev**: one drain with a failed then a recovered delete, the dry-run reports of the
 public-image reclaim and the orphan reconciler (counts must look like garbage, not like the index), then
-the lead flips the two switches.
+the lead flips the switches in the order of the
+[runbook](../runbooks/media-reclaim-switch-on.md).

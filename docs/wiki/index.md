@@ -53,6 +53,7 @@
 - [Account erasure](account-erasure.md) - `DELETE /users/me` as a durable, retried, journalled queue; every service's delete set asserted against its schema; what is NOT covered
 - [Moderation authority](moderation-authority.md) - the ONE grid of who may do what to whom: every role, every content kind, the owner's target of 2026-11-15 and the gaps with their work packages
 - [Reporting and blocking](moderation-and-blocking.md) - the one report store, and what a block does and does not close
+- [Mail reactions](mail-reactions.md) - RFC 9078 and Outlook fallback reactions folded into chips under their target; what the client receives, the sending design (2026-12-14)
 - [The mail client](mail-client.md) - the school mailbox (RENATER Partage) inside Canari: TLS in the client, a blind relay for the web, the twelve decisions and the measurements (2026-11-27)
 - [Read receipt privacy](read-receipt-privacy.md) - every path that can move a salon's "Lu par", its evidence, and the closed chantier (2026-10-14)
 - [Sending the in-app log to the team](app-log-submission.md) - the confirmed "Envoyer mon journal a l'equipe" gesture, the admin-only read, the 5-a-day count, the 30-day sweep (2026-12-09)
@@ -141,6 +142,7 @@
 - [Databases](infrastructure/databases.md) - PostgreSQL, Redis, Garage
 - [The migration baselines](infrastructure/migration-baseline.md) - one generated schema file per service, frozen at a stable tag: how a fresh database is built, what a deploy does with it, how it is proven equal to the chain
 - [Backup system](infrastructure/backup.md) - Daily cron, offsite rsync
+- [Every backup and who holds its copy](infrastructure/every-backup-and-who-holds-its-copy.md) - One row per data set: machine, copy, schedule, retention, what reports it; the accepted Immich risk
 - [Host OS updates](infrastructure/host-updates.md) - the four boxes' security updates, the `#clear` without which the policy is decorative, the 30-second `502` this scope does NOT incur, and the daily run that fails on a finding
 - [Dev environment](infrastructure/dev-environment.md) - `dev.canari-emse.fr`: what keeps it apart from production, the full copy and its three strips, the declared version gap, and the one kind of evidence that lifts a merge ceiling
 - [Store listings](store-listings.md) - what Play and the App Store show: current texts and what is stale, screenshot sizes, the fictional-demo-data pipeline and its privacy checklist
@@ -179,6 +181,7 @@
 - [Durable rules](durable-rules.md) - the constraints, grouped by area, each linked to the page carrying its reasoning
 - [Build warnings](build-warnings.md) - the build prints ZERO warnings: the dynamic-import policy, the Tauri core import style, the chunk-size limit and why lines print twice
 - [Plan](plan.md) - every open backlog entry under the version it is planned for, GENERATED in every checkout from each entry's `target:` line and never committed (generated: `bun tools/backlog-plan/plan.mjs`); the readings owed are its checklist
+- [Switching on the media reconciler and classification pass](runbooks/media-reclaim-switch-on.md) - the seeded dev rehearsal, the production snapshot and quarantine, the switch order and the checks between steps
 - [Roadmap](roadmap.md) - how the plan is ordered, the dated commitments, and the log of every replanning and milestone
 - [Backlog](backlog.md) - the rules every entry follows, and the table of what only the user can do
 - [backlog.d](backlog.d/README.md) - the backlog itself: one file per entry, each with its `target:` version

@@ -103,7 +103,7 @@ database, legacy cotisations - configure or inspect, nothing waits there):
 | --- | --- | --- | --- |
 | `profile-corrections` | `profile_correction_requests.status = 'pending'` (an `applying` claim is in an admin's hands) | a global admin only | - |
 | `moderation` | `content_reports.status = 'pending'` (not reviewed, not dismissed) | a global admin (all) or a content moderator (`isContentModerator`) | `reportInBdeScopeSql` - what the queue page lists for that moderator |
-| `agenda` | `association_calendar_events.status = 'pending'` | a global admin (all) or an event validator (`isUserBdeAdmin`) | `holdsBdeAgendaRightOverSql` - each event's own `canValidate` |
+| `agenda` | `association_calendar_events.status = 'pending'` | a global admin ONLY for an event no active manager holds (`eventHasManagerSql`, owner 2026-12-16, [decision](../../decisions/2026-12-16/global-admin-agenda-badge-only-without-a-manager.md); the page lists all), or an event validator (`isUserBdeAdmin`) | `holdsBdeAgendaRightOverSql` - each event's own `canValidate` |
 | `alumni-duplicates` | core's `alumni_duplicate_flags` row not `resolvedAt`, with NO live `alumni_merges` row that is MARKED or completed (`alumniDuplicatePendingSql`: a merge only requested - the editor write interrupted - removes nothing; a cancelled mark brings it back) | a global admin only | - |
 
 The predicates are one fragment each (`apps/social-service/src/admin-queues/admin-queue-sql.ts`),
@@ -677,7 +677,7 @@ reopen is the link-back ask's); the web keeps it, its socket is not paused.
 
 The owner asked for `/admin/storage`, `/admin/usage` and `/admin/status` to become one observatory of
 global statistics and charts. **Slice 1 is `/admin/storage`**; the other two are in
-[the backlog entry](../../backlog.d/the-admin-observatory-usage-and-status-pages.md).
+[the backlog entry](../../backlog.d/admin-people-and-observatory.md#p2---the-admin-observatory-adminusage-and-adminstatus-get-the-same-rebuild-as-adminstorage).
 
 **Charter principle 3** (*ton attention n'est pas a vendre*) decides the shape: the admin observes
 the SYSTEM, never an individual. Everything on screen is an aggregate; a per-account figure is a

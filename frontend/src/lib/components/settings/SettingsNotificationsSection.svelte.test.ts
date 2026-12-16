@@ -17,7 +17,7 @@ vi.mock('$lib/follows/bell', () => ({
 
 import SettingsNotificationsSection from './SettingsNotificationsSection.svelte';
 import { notificationPreferences } from '$lib/stores/notificationPreferences.svelte';
-import { NOTIFICATION_CATEGORIES } from '$lib/notifications/categories';
+import { NOTIFICATION_CATEGORIES, PUSH_ONLY_CATEGORIES } from '$lib/notifications/categories';
 import { m } from '$lib/paraglide/messages';
 
 let component: ReturnType<typeof mount> | null = null;
@@ -60,12 +60,13 @@ async function render() {
 }
 
 describe('SettingsNotificationsSection', () => {
-  it('draws one switch per category, all on by default', async () => {
+  it('draws one switch per category, all on by default (bar the push-only ones)', async () => {
     await render();
+    const drawn = NOTIFICATION_CATEGORIES.filter((c) => !PUSH_ONLY_CATEGORIES.includes(c));
     expect(document.querySelectorAll('[data-category] input[type="checkbox"]')).toHaveLength(
-      NOTIFICATION_CATEGORIES.length
+      drawn.length
     );
-    for (const c of NOTIFICATION_CATEGORIES) {
+    for (const c of drawn) {
       expect(switchOf(c).checked).toBe(true);
     }
   });
@@ -123,6 +124,19 @@ describe('SettingsNotificationsSection', () => {
         '[data-category-push="suggestions"] input[type="checkbox"]'
       )!.checked
     ).toBe(false);
+  });
+
+  it('draws New bookings as ONE push switch, off by default, and turning it on writes only the opt-in', async () => {
+    await render();
+    const push = document.querySelector<HTMLInputElement>(
+      '[data-category-push="booking_managers"] input[type="checkbox"]'
+    )!;
+    expect(push.checked).toBe(false);
+    // No separate in-app switch: the bell row follows the same single choice.
+    expect(switchOf('booking_managers')).toBeNull();
+    push.click();
+    await settle();
+    expect(api.saveDisabledCategories).toHaveBeenLastCalledWith([], [], ['booking_managers']);
   });
 
   it('puts the switch back and says so when the write fails', async () => {

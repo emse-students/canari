@@ -269,6 +269,21 @@ predates migration 120 and is not read with another Business's key - it is said 
 `forms/form-order-ref.integration.spec.ts` issues on A, revokes (and, separately, moves to B), then
 records A's callback and refuses B's.
 
+**The refund button is on the receiver's own screen.** An approved child's rows in the delegation
+section (`EditDelegationTab`, expanded) draw the same refund cell as the purchases list
+(`PurchaseRefundCell`, shared with `EditAchatsTab`: state, "Rembourser", the check and the dialogs). The
+standings come from `GET /associations/:id/payment-delegation/children/:childId/refunds`
+(`RefundsService.describeDelegated`, `:id` the RECEIVER): `MANAGE_PAYOUT_ACCOUNT` of the receiver, like
+every refund route (a 403 hides the controls, never the rows), and only the child's payments whose
+vendor token is one the receiver holds now - the same fact `refund` checks, so a new receiver reads
+nothing and a payment the child's own Business took has no button. The refund itself is the existing
+`POST /associations/:receiver/purchases/:id/refunds`; no permission was widened. Proven in
+`refunds.service.spec.ts` (took-by scope, new receiver empty), `refunds.controller.spec.ts` (the right is
+asked of the receiver first), `refunds.integration.spec.ts` (after a revoke) and
+`EditDelegationTab.svelte.test.ts` (drawn, hidden on 403, hidden without a standing).
+A FORMER receiver (delegation revoked) no longer lists the child in this section, so it reaches the
+payments it still holds only through the API; showing them there is not done.
+
 ### Routing decision point
 
 `resolvePaymentTarget(asso, parent)` in
@@ -987,7 +1002,7 @@ characters, fails its render naming the secret rather than starting a service th
 
 ### The cashiers (enrolment lot 3)
 
-The owner's decisions of 2026-10-30 ([backlog](../../backlog.d/the-lydia-enrolment-and-cashier-chantier-decided-by-the-user-on-2026-1.md)):
+The owner's decisions of 2026-10-30 ([lydia-api](../../lydia-api.md)):
 Canari keeps its own list of the people Lydia lists as cashiers of an association's Business
 (`lydia_cashiers`, migrations 118 and 119), managed by `MANAGE_PAYOUT_ACCOUNT` holders; a cashier is a
 MEMBER of the association, and the manager types their number (E.164). Lydia's SMS stays on.
@@ -1102,7 +1117,7 @@ row the act took) - `assertNoCashierOwed`, under the association's lock; core pa
 the admin's screen. A role change re-checks membership (`LYDIA_CASHIER_NOT_A_MEMBER`).
 
 **What the gate does not cover yet** (owed in 1.7.1:
-[entry](../../backlog.d/p2-a-lydia-cashier-add-binds-the-person-not-the-number-and-overwrites-a-number-lydia-knows.md)): the member check
+[entry](../../backlog.d/forms-payments-and-shop.md#p2---a-lydia-cashier-add-binds-the-person-and-not-the-number-and-overwrites-a-number-lydia-already-knows)): the member check
 binds the person, not the number typed, while the cashier notice is off; an add does not read the
 number first, so a number Lydia lists outside Canari has its rights replaced - blocked on telling a
 never-added number from an unreadable answer (measured on dev 2026-11-18: `getpermission` answers
@@ -1315,7 +1330,7 @@ is live (`LYDIA_CASHIERS_LIVE`, above). An erasure of the Responsable removes th
 (`revokeBeforeErasure`), but their CURRENT number stays live at Lydia - the Business needs a manager, and
 no other Responsable number exists to remove it with: Lydia keeps listing it with every right, under no
 row, until a platform admin enrols a new Responsable and removes it in the Lydia Pro app. That is the
-p2 entry's items 4 and 6 ([p2](../../backlog.d/p2-a-lydia-cashier-add-binds-the-person-not-the-number-and-overwrites-a-number-lydia-knows.md)),
+p2 entry's items 4 and 6 ([p2](../../backlog.d/forms-payments-and-shop.md#p2---a-lydia-cashier-add-binds-the-person-and-not-the-number-and-overwrites-a-number-lydia-already-knows)),
 and the hand-over does not change it.
 
 **The screen** (`LydiaCashiersSection.svelte`): "Transférer le rôle" on the Responsable's row
@@ -1379,7 +1394,7 @@ afterwards. The `confirm` callback reached Canari's route and verified with the 
 same day, two Businesses were created through the onboarding in production; neither is validated yet.
 
 **What that run found, and where each stands** (the work package is in
-[backlog](../../backlog.d/the-lydia-enrolment-and-cashier-chantier-decided-by-the-user-on-2026-1.md)):
+[lydia-api](../../lydia-api.md)):
 
 - The card said "En attente" and offered a console link that answered 404: since lot 2 it is a step
   screen, and the link is gone.
@@ -1487,7 +1502,20 @@ callback and the return, or two return reads) finds `paid` under the lock and re
 lock removed the same test wrote three. Product, buyer and amount are the ROW's, never the callback's
 or the return query's. A `paid` answer over a CLOSED row is still recorded (the money was taken) and
 logged at ERROR: the buyer may have paid a later attempt too, so for a non-repeatable product it is
-very probably a second charge for a human to refund. The Cercle top-up is dispatched after the commit.
+very probably a second charge for a human to refund. **A top-up's Cercle credit is an OUTBOX row** (decided 2026-12-13): the `pending` `webhook_deliveries`
+row is written INSIDE the settlement's transaction (`enqueueTopUpDelivery`; the completion of an id-less
+record writes it in its own), so the payment and the duty to credit commit together. The send happens
+right after the commit (`deliverQueued`) and again, for any row still `pending`, in the five-minute sweep.
+A process killed between the two leaves the row, never a paid top-up nobody knows is owed. Who is sending
+is told by a CLAIM, never a clock: a session-level PostgreSQL advisory lock on the delivery, held for the
+whole send on a connection of its own, which the database releases when the process dies. A sender takes
+it with `pg_try_advisory_lock`, re-reads the row UNDER it and sends only while it is still `pending`, so
+the live send and the sweep never both send. The daily `[CERCLE_UNQUEUED]` line counts paid online top-ups
+with NO delivery row (the old recovery query), the proof the invariant holds. A top-up product with NO
+webhook configured is EXCLUDED from that count (decided 2026-12-13): nothing is ever queued for it, so
+counting it would raise the daily warning forever, which is noise; the settlement already logs that
+product once per sale. A claim whose lock query throws, or whose unlock answers false, has its
+connection destroyed rather than pooled, so no session carries a lock the pool cannot see.
 
 **The payment id** recorded (`purchase_records.stripePaymentIntentId`, the tag's `paymentIntentId`,
 the top-up's) is the numeric `request_id`, which `request/state` never answers. A lost request/do
@@ -1531,8 +1559,8 @@ confirm callback of a PAID boutique request end to end, the 81-character order_r
 here:** a request/do that reaches Lydia after core's 60 s bound (Lydia's own processing, not
 Canari's wait) may still create a request after the 3-minute window; if that attempt was meanwhile
 read `not-found` and closed, a payment for it is still recorded by its callback (paid over a closed
-row, at ERROR). A crash between a top-up's commit and its Cercle dispatch loses the dispatch with no
-line ([backlog](../../backlog.d/p2-a-crash-between-a-top-up-s-purchase-commit-and-its-cercle-dispatch-loses-the.md)).
+row, at ERROR). What a confirmed callback answered `open` leaves is still open
+([backlog](../../backlog.d/forms-payments-and-shop.md#p2---a-confirmed-lydia-callback-answered-open-leaves-a-top-up-unrecorded-or-id-less-left-from-2218-2026-10-21)).
 Concurrent attempts of DIFFERENT buyers can still oversell `maxPurchasesTotal`, as before this lot.
 
 ## A form answer sends one order_ref per request (2026-10-27)
@@ -1684,9 +1712,9 @@ reason, Lydia's answer and when, what it withdrew, and who checked an unconfirme
 ([register](../../compliance/register-of-processing.md)); the managers' ids are anonymised at their
 erasure.
 
-**The payer's notice** (`lydia_refund_issued`) ships behind `LYDIA_REFUND_NOTIFICATIONS_ENABLED =
-false` ([legacy-compatibility](../../legacy-compatibility.md)); Lydia's own e-mail to the payer
-(`notify_payer`, on by default) tells them meanwhile.
+**The payer's notice** (`lydia_refund_issued`) is sent since 2026-12-12 (`LYDIA_REFUND_NOTIFICATIONS_ENABLED =
+true`, kept as the kill switch; the floor check is in [legacy-compatibility](../../legacy-compatibility.md)); Lydia's own
+e-mail to the payer (`notify_payer`, on by default) tells them as well.
 
 **The statement** (`GET /associations/:id/statement`) is Canari's own records only: every payment
 listed and every confirmed refund (a negative amount), with the totals, as DATA. A refund sits on the

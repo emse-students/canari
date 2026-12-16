@@ -34,7 +34,19 @@
  * while suspended), so on iOS the leave-screen flush loses that race (read on the iPhone 12,
  * 1.2.9-alpha.3). Off screen is KNOWN here, from the same signal that asked for the flush: such a
  * failure keeps its lines, drops the connection, and writes them when the app is back on screen.
- * Only a failure ON screen stops persistence.
+ * A failure ON screen does NOT end persistence either (1.10.3-alpha.3, iPhone 12: the ring stopped at
+ * 07:57:56 and nothing reached disk for the 12 minutes until the app was killed, because the first
+ * failed write on screen ended the writer for the rest of the session and its own accusing line sat
+ * in the memory batch it could never write). The state reads `failed` in the export, the lines are
+ * KEPT (re-queued, under the memory bound), the failure is said ONCE, and the next write the app asks
+ * for anyway (a batch of {@link FLUSH_LINES} new lines, an ERROR, a milestone, leaving the screen,
+ * an export) tries again: the first one that lands returns the state to `ok` and says so. No timer,
+ * no loop. Only a runtime with no IndexedDB, or a wipe, ends it for good.
+ *
+ * A WRITER THAT STOPPED LEAVES A DURABLE TRACE: `canari_applog_write_failed` (`localStorage`, mobile
+ * shells, like the marker below) holds when the first failed write of a streak happened and is cleared
+ * once a write lands. Still set at the next boot, the session ended with its writer stopped, and
+ * that boot says so ({@link reportPreviousWriterStall}).
  *
  * AN UNCLEAN END IS REPORTED AT THE NEXT BOOT. A durable marker (`canari_applog_on_screen`, in
  * `localStorage`: a synchronous write that needs no flush and no open database) is set while the
@@ -66,6 +78,14 @@
  */
 import { isAppInForeground, onAppScreenChange } from './appForeground';
 import { isMobileTauriRuntime } from './appVersion';
+import { holdWhileLeaving } from './backgroundFlush';
+import {
+  appendSpill,
+  discardSpill,
+  isSpillAvailable,
+  readSpill,
+  type SpillRecord,
+} from './appLogSpill';
 import { renderLogPayload } from './Log';
 import { IdbConnection } from '$lib/db/idbConnection';
 import { redactLogLine, type RedactedLine } from './appLogRedact';
@@ -98,6 +118,8 @@ const STORE = 'chunks';
 const BY_CHARS = 'byChars';
 /** The durable "the app is on screen" marker. Present = set; see the module doc. */
 const ON_SCREEN_KEY = 'canari_applog_on_screen';
+/** Set while a write that failed on screen has not been followed by one that landed: `<epoch ms>`. */
+const WRITE_FAILED_KEY = 'canari_applog_write_failed';
 
 const LEVEL_LETTER: Record<CapturedLevel, string> = { log: 'L', info: 'I', warn: 'W', error: 'E' };
 
@@ -195,6 +217,14 @@ let offScreen = false;
 let holdingForScreen = false;
 /** An event-driven flush is queued and has not started: another request would only add a write. */
 let eventFlushQueued = false;
+/** The "write cut short" line was said for the current leave: reset when the app is back on screen. */
+let cutShortSaid = false;
+/** Writes that failed on screen since the last one that landed (0 when the writer is healthy). */
+let failedWrites = 0;
+/** Lines captured since the last failed write: a retry is asked for every FLUSH_LINES of them. */
+let linesSinceFailure = 0;
+/** No write can ever land in this runtime or document: nothing is attempted. */
+const writerEnded = (): boolean => persistence === 'unavailable' || persistence === 'discarded';
 /**
  * Counts the screen edges (each leave, each return), so a leave-screen write that settles after a
  * later edge does not clear the marker that edge set ({@link leaveScreen}).
@@ -222,7 +252,7 @@ function stamp(now: Date): string {
 }
 
 /** Appends one finished line to the batch, keeping the batch inside its memory bound. */
-function push(line: string, seq: number): void {
+function push(line: string, seq: number, askFlush = true, handOff = true): void {
   pending.push(line);
   pendingSeqs.push(seq);
   pendingChars += line.length + 1;
@@ -233,13 +263,21 @@ function push(line: string, seq: number): void {
     pendingChars -= oldest.length + 1;
     droppedLines++;
   }
-  if (
-    persistence === 'ok' &&
-    !holdingForScreen &&
-    (pendingChars >= FLUSH_CHARS || pending.length >= FLUSH_LINES)
-  ) {
+  // Off screen, every line is handed over AS IT IS CAPTURED, before any write can take it from the
+  // batch: the leave sequence (LIFECYCLE, MLS hand-off, share targets) logs AFTER the screen edge,
+  // some of it after an await, so an edge-only hand-off saved the lines before the leave and lost
+  // the leave's own (iPhone 12, 1.11.0-alpha.3). No timer, no listener order: the line is handed
+  // over by the call that captured it.
+  if (handOff && offScreen && !handOffFailed) handOffToNative();
+  if (!askFlush || holdingForScreen || writerEnded()) return;
+  if (persistence === 'failed') {
+    // A stopped writer is asked again once per FLUSH_LINES new lines, never at every line.
+    if (++linesSinceFailure < FLUSH_LINES) return;
+    linesSinceFailure = 0;
     void flushAppLog();
+    return;
   }
+  if (pendingChars >= FLUSH_CHARS || pending.length >= FLUSH_LINES) void flushAppLog();
 }
 
 /**
@@ -249,7 +287,11 @@ function push(line: string, seq: number): void {
  * speed, never the line rate.
  */
 function requestEventFlush(): void {
-  if (persistence !== 'ok' || holdingForScreen || eventFlushQueued || pending.length === 0) return;
+  // While a failure streak is open a retry comes from the FLUSH_LINES cadence only ({@link push}):
+  // the logger's own "no longer written" error, and every unrelated ERROR line, would otherwise
+  // force one more write against a store that refuses them (quota), at the rate of the errors.
+  if (persistence === 'failed') return;
+  if (writerEnded() || holdingForScreen || eventFlushQueued || pending.length === 0) return;
   eventFlushQueued = true;
   void flushAppLog();
 }
@@ -362,7 +404,7 @@ function dropConnection(): void {
 export function flushAppLog(): Promise<void> {
   flushChain = flushChain.then(async () => {
     eventFlushQueued = false;
-    if (persistence !== 'ok' || pending.length === 0) return;
+    if (writerEnded() || pending.length === 0) return;
     const lines = pending;
     const seqs = pendingSeqs;
     const droppedFront = pendingDroppedFront;
@@ -382,6 +424,7 @@ export function flushAppLog(): Promise<void> {
         lastSeq: seqs[seqs.length - 1],
         droppedFront,
       });
+      if ((persistence as PersistenceState) === 'failed') noteWriterResumed();
     } catch (error) {
       // The wipe closed the connection under this write: the lines were asked to go, so they go,
       // and the state stays `discarded` rather than reading as a storage failure.
@@ -406,20 +449,31 @@ export function flushAppLog(): Promise<void> {
         const stillOff = offScreen;
         holdingForScreen = stillOff;
         requeue(lines, seqs, arrived, arrivedSeqs);
-        console.info(
-          `[APPLOG] a write was cut short as the app left the screen (${reason}) - ${lines.length} lines kept, ${stillOff ? 'for the return' : 'written again now'}`
-        );
+        // Once per leave: pagehide and the screen change both leave, and each write is cut short.
+        if (!cutShortSaid) {
+          cutShortSaid = true;
+          console.info(
+            `[APPLOG] a write was cut short as the app left the screen (${reason}) - ${lines.length} lines kept, ${stillOff ? 'for the return' : 'written again now'}`
+          );
+        }
         if (!stillOff) void flushAppLog();
         return;
       }
-      // Stop FIRST, so re-queuing below cannot ask for another flush.
+      // Marked FIRST; the re-queue below asks for no flush (a retry is the next trigger's business).
+      const firstOfStreak = persistence !== 'failed';
       persistence = typeof indexedDB === 'undefined' ? 'unavailable' : 'failed';
       persistenceError = reason;
+      failedWrites++;
       requeue(lines, seqs, arrived, arrivedSeqs);
-      // Once, outside any capture (this runs after an await), so it enters the log like any line.
-      console.error(
-        `[APPLOG] the in-app log is no longer written to disk (${persistence}): ${persistenceError}`
-      );
+      linesSinceFailure = 0;
+      if (persistence === 'failed' && firstOfStreak) writeWriterFailedMarker();
+      // Once per streak, outside any capture (this runs after an await), so it enters the log like
+      // any line - and reaches disk with the batch once a write lands again.
+      if (firstOfStreak) {
+        console.error(
+          `[APPLOG] the in-app log is no longer written to disk (${persistence}): ${persistenceError}${persistence === 'failed' ? ' - the next write tries again' : ''}`
+        );
+      }
     }
   });
   return flushChain;
@@ -434,7 +488,46 @@ function requeue(
 ): void {
   const all = [...lines, ...arrived];
   const allSeqs = [...seqs, ...arrivedSeqs];
-  for (let i = 0; i < all.length; i++) push(all[i], allSeqs[i]);
+  // No per-line hand-off here: the lines are re-queued in one go and handed over ONCE below (a
+  // per-line call would post one invoke per not-yet-handed line and debug-log "nothing new" per line).
+  for (let i = 0; i < all.length; i++) push(all[i], allSeqs[i], false, false);
+  if (offScreen && !handOffFailed) handOffToNative();
+}
+
+/** A write landed after a streak of failed ones:
+ the state is `ok` again, said once, marker cleared. */
+function noteWriterResumed(): void {
+  const failed = failedWrites;
+  persistence = 'ok';
+  persistenceError = '';
+  failedWrites = 0;
+  linesSinceFailure = 0;
+  clearWriterFailedMarker();
+  console.info(
+    `[APPLOG] the in-app log is written to disk again after ${failed} failed write(s); ${droppedLines} lines dropped from memory this session`
+  );
+}
+
+/** Sets the writer-stopped marker to now; a streak keeps its FIRST time. Never throws. */
+function writeWriterFailedMarker(): void {
+  if (!isMobileTauriRuntime()) return;
+  try {
+    if (localStorage.getItem(WRITE_FAILED_KEY) === null) {
+      localStorage.setItem(WRITE_FAILED_KEY, String(Date.now()));
+    }
+  } catch (error) {
+    sayMarkerFailure(error);
+  }
+}
+
+/** Clears the writer-stopped marker. Never throws. */
+function clearWriterFailedMarker(): void {
+  if (!isMobileTauriRuntime()) return;
+  try {
+    localStorage.removeItem(WRITE_FAILED_KEY);
+  } catch (error) {
+    sayMarkerFailure(error);
+  }
 }
 
 /** Everything in the log, oldest first, and what is known about its gaps. */
@@ -664,6 +757,30 @@ async function lastWrittenStamp(): Promise<string> {
 }
 
 /**
+ * At boot, once: the previous session's writer stopped (a write failed on screen) and no write
+ * landed after it, so every line from that time on is NOT in the ring. Says when it stopped and
+ * the last line that did reach disk; clears the marker so it is said once.
+ */
+async function reportPreviousWriterStall(): Promise<void> {
+  let since: number | null = null;
+  try {
+    const value = localStorage.getItem(WRITE_FAILED_KEY);
+    if (value === null) return;
+    const parsed = Number(value);
+    since = Number.isFinite(parsed) && parsed > 0 ? parsed : null;
+    localStorage.removeItem(WRITE_FAILED_KEY);
+  } catch (error) {
+    sayMarkerFailure(error);
+    return;
+  }
+  const last = await lastWrittenStamp();
+  const at = since === null ? 'unknown' : stamp(new Date(since));
+  console.warn(
+    `[APPLOG] the previous session's log writer stopped at ${at} and never resumed: its lines after the last written one (${last}) are not in this log`
+  );
+}
+
+/**
  * At boot, once: a marker still set means the previous session ended on screen, or that its last
  * leave-screen write never settled (see the module doc). One line, written with the next batch.
  *
@@ -689,6 +806,145 @@ async function reportPreviousSessionEnd(state: Exclude<MarkerState, null>): Prom
   );
 }
 
+/** The highest sequence number already handed to the native process this session. */
+let spilledThroughSeq = 0;
+
+/**
+ * Hands the lines not yet handed over to the native process, synchronously at the call (the invoke
+ * is posted before this returns). The lines STAY pending: the IndexedDB write still runs, and at the
+ * next boot {@link foldSpillIntoRing} stores only what that write did not. Never rejects; `null` when
+ * there is nothing to hand over.
+ */
+function handOffToNative(): Promise<void> | null {
+  if (!isSpillAvailable() || writerEnded()) return null;
+  // No re-entry guard: a line captured while this runs is dropped by captureConsoleLine itself.
+  const from = pendingSeqs.findIndex((n) => n > spilledThroughSeq);
+  if (from < 0) {
+    console.debug('[APPLOG] hand-off: nothing new to hand to the native process');
+    return null;
+  }
+  const seqs = pendingSeqs.slice(from);
+  const record: SpillRecord = {
+    session: SESSION,
+    firstSeq: seqs[0],
+    lastSeq: seqs[seqs.length - 1],
+    text: pending.slice(from).join('\n'),
+  };
+  // A run with holes carries its numbers, so the fold's trim is exact (see foldSpillIntoRing).
+  if (seqs.length !== record.lastSeq - record.firstSeq + 1) record.seqs = seqs;
+  spilledThroughSeq = record.lastSeq;
+  const stretch = screenEdges;
+  return appendSpill(record).then(
+    () => undefined,
+    (error: unknown) => {
+      // Not handed: rewind to just before THIS record, never above a lower rewind another failed
+      // record made meanwhile (overlapping invokes), so its lines are offered again at the next edge.
+      spilledThroughSeq = Math.min(spilledThroughSeq, record.firstSeq - 1);
+      // Said ONCE per off-screen stretch, and it ends the per-line hand-off until the next screen
+      // edge: this line is itself captured (after an await), and re-offering it would post a bigger
+      // record to a native side that just refused, looping at IPC speed.
+      if (stretch !== screenEdges) {
+        // A failure from an OLDER stretch must not mute (or speak for) the current one: not captured
+        // (debug), its lines are re-offered by the rewind above.
+        console.debug(
+          `[APPLOG] a hand-off of an earlier off-screen stretch failed after the screen changed: ${String(error)}`
+        );
+        return;
+      }
+      if (handOffFailed) return;
+      handOffFailed = true;
+      console.error(
+        `[APPLOG] the leave-screen hand-off to the native process failed (no per-line hand-off until the next screen edge): ${String(error)}`
+      );
+    }
+  );
+}
+
+/** A hand-off failed in this off-screen stretch: the per-line hand-off stops until the next edge. */
+let handOffFailed = false;
+
+/**
+ * At boot, before anything else is written: folds the native process's spill into the ring. A
+ * record's lines are stored unless the ring already holds them (the IndexedDB write of the same
+ * lines landed after the resume): per session, only the sequence numbers above the highest stored
+ * one are added, so nothing is written twice and the order stays the order of capture. The records
+ * are discarded natively only once stored; a failure leaves them for the next boot. Never throws.
+ */
+async function foldSpillIntoRing(): Promise<void> {
+  if (!isSpillAvailable() || writerEnded()) return;
+  try {
+    const { records, raw, total, bad } = await readSpill();
+    if (total === 0) return;
+    const covered = new Map<string, number>();
+    for (const chunk of await readChunks()) {
+      if (chunk.session === undefined || chunk.lastSeq === undefined) continue;
+      covered.set(chunk.session, Math.max(covered.get(chunk.session) ?? 0, chunk.lastSeq));
+    }
+    let recovered = 0;
+    let stored = 0;
+    // Per session in sequence order, sessions in file order: a failed record re-offered later in the
+    // file (A fails, B lands, C carries A..B+1) would otherwise be trimmed by B's coverage and lose A.
+    const sessionRank = new Map<string, number>();
+    for (const r of records)
+      if (!sessionRank.has(r.session)) sessionRank.set(r.session, sessionRank.size);
+    const ordered = records
+      .map((record, index) => ({ record, index }))
+      .sort(
+        (a, b) =>
+          (sessionRank.get(a.record.session) ?? 0) - (sessionRank.get(b.record.session) ?? 0) ||
+          a.record.firstSeq - b.record.firstSeq ||
+          b.record.lastSeq - a.record.lastSeq ||
+          a.index - b.index
+      )
+      .map((x) => x.record);
+    for (const record of ordered) {
+      const have = covered.get(record.session) ?? 0;
+      if (record.lastSeq <= have) continue;
+      let { firstSeq, text } = record;
+      const lines = text.split('\n');
+      const seqs = record.seqs;
+      if (firstSeq <= have && seqs !== undefined && seqs.length === lines.length) {
+        // A run with holes: keep exactly the lines whose number is not yet stored.
+        const keep = seqs.map((n, i) => (n > have ? i : -1)).filter((i) => i >= 0);
+        if (keep.length === 0) {
+          // lastSeq says the record holds something new, its own numbers say it does not: corrupt.
+          console.warn(
+            `[APPLOG] a native hand-off record is inconsistent (numbers ${seqs[0]}..${seqs[seqs.length - 1]}, claimed ${record.firstSeq}..${record.lastSeq}, stored through ${have}) - skipped`
+          );
+          continue;
+        }
+        firstSeq = seqs[keep[0]];
+        text = keep.map((i) => lines[i]).join('\n');
+      } else if (firstSeq <= have && lines.length === record.lastSeq - firstSeq + 1) {
+        // The overlap is a prefix of a contiguous run: keep the rest.
+        lines.splice(0, have - firstSeq + 1);
+        firstSeq = have + 1;
+        text = lines.join('\n');
+      }
+      const tx = await logDb.transaction(STORE, 'readwrite');
+      await writeChunk(tx, {
+        chars: text.length,
+        text,
+        session: record.session,
+        firstSeq,
+        lastSeq: record.lastSeq,
+        droppedFront: 0,
+      });
+      covered.set(record.session, record.lastSeq);
+      recovered += text.split('\n').length;
+      stored++;
+    }
+    await discardSpill(raw);
+    console.info(
+      `[APPLOG] native hand-off folded into the log: ${recovered} lines in ${stored} of ${total} record(s)${bad > 0 ? `, ${bad} unreadable` : ''}`
+    );
+  } catch (error) {
+    // The records stay native and are tried again at the next boot.
+    dropConnection();
+    console.warn(`[APPLOG] the native hand-off could not be folded into the log: ${String(error)}`);
+  }
+}
+
 /**
  * The app leaves the screen: writes the batch, and clears the marker ONLY ONCE THAT WRITE HAS
  * SETTLED. Clearing it first - synchronously, while the write was still on its way - meant a process
@@ -697,20 +953,40 @@ async function reportPreviousSessionEnd(state: Exclude<MarkerState, null>): Prom
  * the marker says `leaving:<when>`, so the next boot says the log may have lost its last lines
  * ({@link reportPreviousSessionEnd}).
  *
- * A write cut short by the suspension also settles it: its lines are kept for the return and that
- * loss is said at the time ({@link flushAppLog}), and a jetsam of a backgrounded app is normal (see
+ * ON iOS THE LINES ARE FIRST HANDED TO THE NATIVE PROCESS ({@link handOffToNative}): the IndexedDB
+ * write is the WebContent process's and freezes with it (iPhone 12, 1.10.3-alpha.7: a background task
+ * around it did not land it), so the page cannot rely on that commit. The write still runs, held by
+ * {@link holdWhileLeaving}; a write cut short anyway also settles it: its lines are kept for the
+ * return and that loss is said at the time ({@link flushAppLog}), and a jetsam of a backgrounded app
+ * is normal (see
  * the module doc). Back on screen before the write settled, the marker stays as the screen edge set it.
  */
 function leaveScreen(keepMarker: boolean): void {
   offScreen = true;
+  handOffFailed = false;
   const edge = ++screenEdges;
   if (keepMarker) writeOnScreenMarker('leaving');
-  const written = flushAppLog();
-  if (!keepMarker) return;
+  // On iOS the write is HELD OPEN by a background task (begun before it, ended when it settles, no
+  // timer): iOS suspends the WebView seconds after the screen is left, and a write started without
+  // the hold was cut off before it committed (iPhone 12, 2026-12-15: 12 minutes of lines lost).
+  // The hand-off to the native process is started HERE, synchronously, while the page still runs:
+  // the IndexedDB write below is the WebContent process's and freezes with it, the native append is
+  // the one iOS lets finish (module doc, {@link handOffToNative}).
+  // Both are started together, NOT chained: a hand-off reply that never comes back (a frozen IPC)
+  // must not delay the IndexedDB write. The boot fold deduplicates whichever of the two landed.
+  void handOffToNative();
+  const written = holdWhileLeaving('applog', () => flushAppLog());
   // Cleared by THIS edge's write only: a return and a second leave meanwhile own the marker now.
-  void written.then(() => {
-    if (edge === screenEdges) writeOnScreenMarker(null);
-  });
+  // A hold that throws (it should not: it catches its own work) leaves the marker as `leaving`, which
+  // is the truth - the write is not known to have settled - and is said, never an unhandled rejection.
+  void written.then(
+    () => {
+      if (keepMarker && edge === screenEdges) writeOnScreenMarker(null);
+    },
+    (error: unknown) => {
+      console.error(`[APPLOG] the leave-screen write threw: ${String(error)}`);
+    }
+  );
 }
 
 /**
@@ -726,7 +1002,14 @@ export function installAppLogFlushTriggers(): void {
   // Read BEFORE this session sets its own marker.
   const keepMarker = isMobileTauriRuntime();
   const previous = keepMarker ? readOnScreenMarker() : null;
-  if (previous) void reportPreviousSessionEnd(previous);
+  // The spill is folded FIRST, through the write chain, so the previous session's report names the
+  // true last line and no write of this session lands before the lines that are older than it.
+  const folded =
+    keepMarker && isSpillAvailable()
+      ? (flushChain = flushChain.then(() => foldSpillIntoRing()))
+      : Promise.resolve();
+  if (previous) void folded.then(() => reportPreviousSessionEnd(previous));
+  if (keepMarker) void reportPreviousWriterStall();
   if (keepMarker && isAppInForeground()) writeOnScreenMarker('on-screen');
   onAppScreenChange((onScreen) => {
     if (!onScreen) {
@@ -734,6 +1017,8 @@ export function installAppLogFlushTriggers(): void {
       return;
     }
     offScreen = false;
+    handOffFailed = false;
+    cutShortSaid = false;
     screenEdges++;
     if (keepMarker) writeOnScreenMarker('on-screen');
     // Back on screen: what a cut-short write kept is written now.

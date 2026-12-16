@@ -1,6 +1,7 @@
 import { randomInt } from 'node:crypto';
 import {
   ConflictException,
+  ForbiddenException,
   HttpException,
   HttpStatus,
   Injectable,
@@ -17,26 +18,38 @@ import {
   CANAQUIZ_BAD_STATE,
   CANAQUIZ_CODE_ATTEMPTS,
   CANAQUIZ_CODE_LENGTH,
+  CANAQUIZ_CHARACTER_INVALID,
   CANAQUIZ_CODE_UNKNOWN,
+  CANAQUIZ_COUNTDOWN_MS,
   CANAQUIZ_DEFAULT_GAME_MODE,
   CANAQUIZ_DEFAULT_PSEUDONYM,
   CANAQUIZ_EMPTY_QUIZ,
   CANAQUIZ_GAME_MODES,
+  CANAQUIZ_GUEST_JOIN_FAILURES_MAX,
+  CANAQUIZ_JOINS_CLOSED,
   CANAQUIZ_JOIN_FAILURES_MAX,
   CANAQUIZ_JOIN_FAILURES_WINDOW_MS,
   CANAQUIZ_JOIN_LIMITED,
   CANAQUIZ_MAX_PSEUDONYM_LENGTH,
+  CANAQUIZ_MEMBERS_ONLY,
   CANAQUIZ_NOT_A_PLAYER,
+  CANAQUIZ_PODIUM_SIZE,
+  CANAQUIZ_PSEUDONYM_REQUIRED,
   CANAQUIZ_QUESTION_CLOSED,
+  CANAQUIZ_REMOVED,
   CANAQUIZ_STALE_GAME_MS,
   type CanaquizGameMode,
 } from './canaquiz-game.constants';
 import {
   buildReveal,
+  type RevealAnswer,
   publicQuestion,
   type PublicQuestion,
   type RevealView,
 } from './canaquiz-game-view';
+import { validateCharacter } from './canaquiz-character';
+import { GuestJoinBounds } from './canaquiz-guest-bounds';
+import { CanaquizDirectory } from './canaquiz-directory';
 import { CanaquizClock, CanaquizEvents, type CanaquizGameEvent } from './canaquiz-events';
 import {
   rankPlayers,
@@ -45,6 +58,7 @@ import {
   type PlayerStanding,
   type RankedPlayer,
 } from './canaquiz-ranking';
+import { buildResults, type GameResults } from './canaquiz-results';
 import { isScoredKind, judgeAnswer, scoreAnswer } from './canaquiz-scoring';
 import { type GameQuestion, QuizGame } from './entities/quiz-game.entity';
 import { QuizAnswer } from './entities/quiz-answer.entity';
@@ -69,17 +83,88 @@ export interface GameState {
   question: PublicQuestion | null;
   reveal: RevealView | null;
   /** In `ranking` and `finished`: the head for the screen, and the caller's own standing. */
-  ranking: { top: RankedPlayer[]; me: PlayerStanding | null } | null;
+  ranking: { top: (RankedPlayer & { gain?: number })[]; me: PlayerStanding | null } | null;
   /** Lobby, or the host: never a player's, who could read "last" from rank == playerCount. */
   playerCount: number | null;
   /** Host only: how many answered the open question. */
   answeredCount?: number;
+  /** What the host chose at launch; `joinsClosed` also tells a player why a friend cannot join. */
+  access: { guestsAllowed: boolean; pseudonyms: boolean; joinsClosed: boolean };
+  /**
+   * Host only, until the game is finished: who is in (names only: the lobby greets them, and the host
+   * removes one mid-game from the same list). Hidden pseudonyms arrive masked like everywhere.
+   */
+  lobbyPlayers?: { playerId: string; name: string; nameHidden?: true }[];
+  /**
+   * The stored character spec of each MEMBER shown in this payload (the top, the caller, the lobby),
+   * keyed by player id; a guest or a member with no choice has none and the client draws a default
+   * from the player id. Read by the client's own validator, like every stored spec.
+   */
+  characters: Record<string, unknown>;
   me: {
     playerId: string;
+    name: string;
     answered: boolean;
-    /** After a reveal: the caller's own result of the question. */
-    result: { correct: boolean | null; gained: number; streak: number } | null;
+    /** True once the host removed the caller: the phone draws the "removed" screen and nothing else. */
+    removed: boolean;
+    /**
+     * After a reveal: the caller's own result of the question. `answerMs` is the server-measured time
+     * from the question's opening to the answer (null when none), `choices` the option indexes the
+     * caller picked on a choice or poll question (null otherwise).
+     */
+    result: {
+      correct: boolean | null;
+      gained: number;
+      streak: number;
+      answerMs: number | null;
+      choices: number[] | null;
+    } | null;
   } | null;
+}
+
+/**
+ * Who is calling: a member (their account id) or a guest (the player id their token names). A guest
+ * is never a host and is found by player id, not by account.
+ */
+export type GameActor = string | { guestPlayerId: string };
+
+/** A short label for the logs, never the whole id. */
+function actorLabel(who: GameActor): string {
+  return typeof who === 'string'
+    ? `user=${who.slice(0, 8)}`
+    : `guest=${who.guestPlayerId.slice(0, 8)}`;
+}
+
+/** The player row an actor is in a game, or null. */
+function playerOf(m: EntityManager, gameId: string, who: GameActor): Promise<QuizPlayer | null> {
+  return m.getRepository(QuizPlayer).findOne({
+    where:
+      typeof who === 'string'
+        ? { gameId, userId: who }
+        : { gameId, id: who.guestPlayerId, userId: IsNull() },
+  });
+}
+
+/** The ranking of a game's players: a removed player is in none, a hidden pseudonym is masked. */
+function rankedFrom(players: readonly QuizPlayer[]): RankedPlayer[] {
+  return rankPlayers(
+    players
+      .filter((p) => !p.removedAt)
+      .map((p) => ({
+        id: p.id,
+        name: p.pseudonym,
+        points: p.points,
+        streak: p.streak,
+        joinedAt: p.joinedAt,
+        nameHidden: !!p.nameHiddenAt,
+      }))
+  );
+}
+
+/** What the host chose at launch. */
+export interface GameOptions {
+  guestsAllowed?: boolean;
+  pseudonyms?: boolean;
 }
 
 /** The typed refusal of an out-of-order transition or answer. */
@@ -101,6 +186,8 @@ export class CanaquizGameService {
   private readonly logger = new Logger(CanaquizGameService.name);
   /** Failed join times per member, for the sliding-window brake (see checkJoinAllowance). */
   private readonly failedJoins = new Map<string, number[]>();
+  /** Abuse bounds on successful guest joins (see GuestJoinBounds). */
+  private readonly guestBounds: GuestJoinBounds;
 
   constructor(
     @InjectRepository(Quiz) private readonly quizRepo: Repository<Quiz>,
@@ -109,8 +196,11 @@ export class CanaquizGameService {
     private readonly dataSource: DataSource,
     private readonly associations: AssociationsService,
     private readonly clock: CanaquizClock,
-    private readonly events: CanaquizEvents
-  ) {}
+    private readonly events: CanaquizEvents,
+    private readonly directory: CanaquizDirectory
+  ) {
+    this.guestBounds = new GuestJoinBounds(() => this.clock.now());
+  }
 
   private readonly mayActFor: MayAct = (userId, associationId, flag, opts) =>
     this.associations.mayAct(userId, associationId, flag, opts);
@@ -151,7 +241,8 @@ export class CanaquizGameService {
   async createGame(
     userId: string,
     quizId: string,
-    mode?: string
+    mode?: string,
+    options: GameOptions = {}
   ): Promise<{
     gameId: string;
     code: string;
@@ -198,6 +289,8 @@ export class CanaquizGameService {
               hostId: userId,
               code,
               mode: (mode as CanaquizGameMode | undefined) ?? CANAQUIZ_DEFAULT_GAME_MODE,
+              guestsAllowed: options.guestsAllowed === true,
+              pseudonyms: options.pseudonyms === true,
               status: 'lobby',
               currentIndex: -1,
               questions,
@@ -222,19 +315,53 @@ export class CanaquizGameService {
     throw refusal(CANAQUIZ_BAD_STATE, 'No join code is free right now.');
   }
 
-  /** A member joins by code (rejoining returns the same player: points and streak kept). */
+  /** The live game a code opens, or null: a finished game never shadows a live one sharing its code. */
+  private liveGameOf(code: string): Promise<QuizGame | null> {
+    return this.gameRepo.findOne({ where: { code: String(code ?? ''), status: Not('finished') } });
+  }
+
+  /** The name a player is shown under: the typed pseudonym, capped; empty when none was typed. */
+  private typedPseudonym(pseudonym: unknown): string {
+    return (typeof pseudonym === 'string' ? pseudonym.trim() : '').slice(
+      0,
+      CANAQUIZ_MAX_PSEUDONYM_LENGTH
+    );
+  }
+
+  /**
+   * What a member joining by `code` must be asked, answered BEFORE the join so the screen never asks for what the
+   * game ignores: whether the host switched pseudonyms on (off, the player is shown under their display name and a
+   * typed pseudonym is dropped by {@link join}). Same brake and same typed refusal as {@link join}: a wrong code is a
+   * failed guess like any other, so this route is no oracle for codes.
+   */
+  async accessOf(userId: string, code: string): Promise<{ pseudonyms: boolean }> {
+    this.logger.debug(`[CANAQUIZ] join access asked by user=${userId.slice(0, 8)}`);
+    this.checkJoinAllowance(userId, CANAQUIZ_JOIN_FAILURES_MAX);
+    const game = await this.liveGameOf(code);
+    if (!game) {
+      this.logger.log(`[CANAQUIZ] join access refused: no live game for that code`);
+      this.recordFailedJoin(userId);
+      throw new NotFoundException({
+        code: CANAQUIZ_CODE_UNKNOWN,
+        message: 'No game has this code.',
+      });
+    }
+    return { pseudonyms: game.pseudonyms };
+  }
+
+  /**
+   * A member joins by code (rejoining returns the same player: points and streak kept, which is the
+   * reconnect rule for a member). The name is the member's pseudonym when the host switched pseudonyms
+   * on and one was typed, else their display name. A lobby the host closed refuses a NEW player only.
+   */
   async join(
     userId: string,
     code: string,
     pseudonym?: string
   ): Promise<{ gameId: string; playerId: string }> {
     this.logger.debug(`[CANAQUIZ] join by user=${userId.slice(0, 8)}`);
-    this.checkJoinAllowance(userId);
-    // A finished game may still hold the same code as a live one (the code is unique among live games
-    // only): only a live game can be joined, so a finished one never shadows it.
-    const game = await this.gameRepo.findOne({
-      where: { code: String(code ?? ''), status: Not('finished') },
-    });
+    this.checkJoinAllowance(userId, CANAQUIZ_JOIN_FAILURES_MAX);
+    const game = await this.liveGameOf(code);
     if (!game) {
       this.logger.log(`[CANAQUIZ] join refused: no live game for that code`);
       this.recordFailedJoin(userId);
@@ -243,12 +370,25 @@ export class CanaquizGameService {
         message: 'No game has this code.',
       });
     }
-    const name =
-      (typeof pseudonym === 'string' ? pseudonym.trim() : '').slice(
-        0,
-        CANAQUIZ_MAX_PSEUDONYM_LENGTH
-      ) || CANAQUIZ_DEFAULT_PSEUDONYM;
     const repo = this.dataSource.getRepository(QuizPlayer);
+    const existing = await repo.findOne({ where: { gameId: game.id, userId } });
+    if (existing?.removedAt) {
+      this.logger.log(
+        `[CANAQUIZ] join refused: user=${userId.slice(0, 8)} was removed from game ${game.id.slice(0, 8)}`
+      );
+      throw new ForbiddenException({
+        code: CANAQUIZ_REMOVED,
+        message: 'The host removed you from this game.',
+      });
+    }
+    if (existing) {
+      this.logger.debug(`[CANAQUIZ] player rejoined game ${game.id.slice(0, 8)}, same player kept`);
+      return { gameId: game.id, playerId: existing.id };
+    }
+    this.assertJoinsOpen(game, `user=${userId.slice(0, 8)}`);
+    const typed = game.pseudonyms ? this.typedPseudonym(pseudonym) : '';
+    const name =
+      typed || (await this.directory.displayNameOf(userId)) || CANAQUIZ_DEFAULT_PSEUDONYM;
     const inserted = await repo
       .createQueryBuilder()
       .insert()
@@ -257,33 +397,160 @@ export class CanaquizGameService {
       .returning('id')
       .execute();
     const fresh = (inserted.raw as { id: string }[])[0];
-    const player = fresh
-      ? { id: fresh.id }
-      : await repo.findOneOrFail({ where: { gameId: game.id, userId } });
-    if (fresh) {
-      this.logger.log(
-        `[CANAQUIZ] player ${player.id.slice(0, 8)} joined game ${game.id.slice(0, 8)}`
-      );
-      this.publish([{ type: 'player.joined', gameId: game.id, playerId: player.id, name }]);
-    } else {
-      this.logger.debug(`[CANAQUIZ] player rejoined game ${game.id.slice(0, 8)}, same player kept`);
+    if (!fresh) {
+      // Two joins of the same member raced and the other won: the player is the one it made.
+      this.logger.debug(`[CANAQUIZ] concurrent join of one member in game ${game.id.slice(0, 8)}`);
+      const won = await repo.findOneOrFail({ where: { gameId: game.id, userId } });
+      return { gameId: game.id, playerId: won.id };
     }
-    return { gameId: game.id, playerId: player.id };
+    this.logger.log(`[CANAQUIZ] player ${fresh.id.slice(0, 8)} joined game ${game.id.slice(0, 8)}`);
+    this.publish([{ type: 'player.joined', gameId: game.id, playerId: fresh.id, name }]);
+    return { gameId: game.id, playerId: fresh.id };
   }
 
   /**
-   * Per-member brake on guessing a 6-digit code: CANAQUIZ_JOIN_FAILURES_MAX failed joins inside the
-   * window and the next attempt is a typed 429 until the oldest failure leaves it. Held in this
-   * process (a sliding window on the injected clock); slice 3 owes the guest equivalent (per IP or
-   * guest token) and a host-controlled lobby close.
+   * A visitor with no account joins a game the host opened to guests. The pseudonym is REQUIRED (a
+   * guest has no other name), and a guest is a new player each time: the token the caller then mints
+   * for the returned player is the visitor's identity for the rest of the game, and the way back in
+   * after a drop. Guessing codes is braked per visitor network (a class shares one address, hence a
+   * higher bound than a member's).
    */
-  private checkJoinAllowance(userId: string): void {
+  async joinGuest(
+    code: string,
+    pseudonym: unknown,
+    visitor: string,
+    character?: unknown
+  ): Promise<{ gameId: string; playerId: string }> {
+    this.logger.debug(`[CANAQUIZ] guest join from ${visitor}`);
+    const key = `visitor:${visitor}`;
+    this.checkJoinAllowance(key, CANAQUIZ_GUEST_JOIN_FAILURES_MAX);
+    const game = await this.liveGameOf(code);
+    if (!game) {
+      this.logger.log(`[CANAQUIZ] guest join refused: no live game for that code`);
+      this.recordFailedJoin(key);
+      throw new NotFoundException({
+        code: CANAQUIZ_CODE_UNKNOWN,
+        message: 'No game has this code.',
+      });
+    }
+    if (!game.guestsAllowed) {
+      this.logger.log(`[CANAQUIZ] guest join refused: game ${game.id.slice(0, 8)} is for members`);
+      throw new ForbiddenException({
+        code: CANAQUIZ_MEMBERS_ONLY,
+        message: 'This game is for members.',
+      });
+    }
+    const name = this.typedPseudonym(pseudonym);
+    if (!name) {
+      this.logger.log(`[CANAQUIZ] guest join refused: no pseudonym`);
+      throw new BadRequestException({
+        code: CANAQUIZ_PSEUDONYM_REQUIRED,
+        message: 'A guest chooses a pseudonym.',
+      });
+    }
+    let drawn: Record<string, number> | null = null;
+    if (character !== undefined && character !== null) {
+      const verdict = validateCharacter(character);
+      if ('refusal' in verdict) {
+        this.logger.log(
+          `[CANAQUIZ] guest join refused: character ${verdict.refusal.reason} on ${String(verdict.refusal.field)}`
+        );
+        throw new BadRequestException({
+          code: CANAQUIZ_CHARACTER_INVALID,
+          message: 'This character is not valid.',
+        });
+      }
+      drawn = verdict.character;
+    }
+    this.assertJoinsOpen(game, 'a guest');
+    // ABUSE BOUNDS, never a visible player ceiling (owner, 2026-12-14). Count, admit and save run
+    // ALONE per game (concurrent joins cannot all read one count and overshoot), the guests already
+    // in the game are read from the database so the per-game bound survives a restart, and a save
+    // that fails gives the counted unit back.
+    const player = await this.guestBounds.serialized(game.id, async () => {
+      // A removed guest no longer counts toward the bound. A guest has no identity: a kick ends that
+      // player's session (their token reads "removed") but cannot bar a re-scan, which is a new row.
+      const guestsInGame = await this.dataSource
+        .getRepository(QuizPlayer)
+        .count({ where: { gameId: game.id, userId: IsNull(), removedAt: IsNull() } });
+      this.guestBounds.admit(visitor, game.id, guestsInGame);
+      try {
+        return await this.dataSource
+          .getRepository(QuizPlayer)
+          .save({ gameId: game.id, userId: null, pseudonym: name, character: drawn });
+      } catch (e) {
+        this.logger.warn(`[CANAQUIZ] guest join save failed, allowance given back: ${String(e)}`);
+        this.guestBounds.release(visitor, game.id);
+        throw e;
+      }
+    });
+    this.logger.log(`[CANAQUIZ] guest ${player.id.slice(0, 8)} joined game ${game.id.slice(0, 8)}`);
+    this.publish([{ type: 'player.joined', gameId: game.id, playerId: player.id, name }]);
+    return { gameId: game.id, playerId: player.id };
+  }
+
+  /** A closed lobby refuses a new player with a typed 409. */
+  private assertJoinsOpen(game: QuizGame, who: string): void {
+    if (!game.joinsClosed) return;
+    this.logger.log(
+      `[CANAQUIZ] join refused: ${who}, game ${game.id.slice(0, 8)} closed its lobby`
+    );
+    throw refusal(CANAQUIZ_JOINS_CLOSED, 'The host closed this game to new players.');
+  }
+
+  /** Host: opens or closes the lobby to NEW players (a player already in may still rejoin). */
+  async setJoinsOpen(gameId: string, userId: string, open: boolean): Promise<GameState> {
+    return this.transition(gameId, userId, 'joins', async (_m, game) => {
+      game.joinsClosed = !open;
+      this.logger.log(
+        `[CANAQUIZ] game ${game.id.slice(0, 8)} ${open ? 'opens' : 'closes'} its lobby`
+      );
+    });
+  }
+
+  /**
+   * Host: removes a player from the game, in the lobby or under way (slice 4: moderation must reach a
+   * player whose pseudonym or answers offend mid-game; the ranking is derived from state on every read,
+   * so the others' ranks simply close up). Only a FINISHED game refuses. The row stays, marked, so the
+   * removed phone reads "removed" instead of an error; the player counts and ranks nowhere, their
+   * answers count in no reveal or result, and they cannot rejoin or answer.
+   */
+  async removePlayer(gameId: string, userId: string, playerId: string): Promise<GameState> {
+    return this.transition(gameId, userId, 'remove', async (m, game, events) => {
+      if (game.status === 'finished') throw this.badState(game, 'remove a player from');
+      const res = await m.query(
+        `UPDATE quiz_players SET "removedAt" = $3
+           WHERE "gameId" = $1 AND "id" = $2 AND "removedAt" IS NULL`,
+        [game.id, playerId, this.now()]
+      );
+      const n = Array.isArray(res) ? (res[1] as number) : 0;
+      if (!n) {
+        this.logger.log(
+          `[CANAQUIZ] remove refused: no such player ${playerId.slice(0, 8)} in game ${game.id.slice(0, 8)}`
+        );
+        throw new NotFoundException('Player not found');
+      }
+      this.logger.log(
+        `[CANAQUIZ] player ${playerId.slice(0, 8)} removed from game ${game.id.slice(0, 8)}`
+      );
+      events.push({ type: 'player.removed', gameId: game.id, playerId });
+    });
+  }
+
+  /**
+   * Per-key brake on guessing a 6-digit code: `max` failed joins inside the window and the next attempt
+   * is a typed 429 until the oldest failure leaves it. The key is a member's id or a visitor's
+   * network. Held in this process (a sliding window on the injected clock).
+   */
+  private checkJoinAllowance(userId: string, max: number): void {
     const cutoff = this.clock.now() - CANAQUIZ_JOIN_FAILURES_WINDOW_MS;
     const recent = (this.failedJoins.get(userId) ?? []).filter((at) => at > cutoff);
     if (recent.length === 0) this.failedJoins.delete(userId);
     else this.failedJoins.set(userId, recent);
-    if (recent.length >= CANAQUIZ_JOIN_FAILURES_MAX) {
-      this.logger.warn(`[CANAQUIZ] join limited: user=${userId.slice(0, 8)} guessed too often`);
+    if (recent.length >= max) {
+      this.logger.warn(
+        `[CANAQUIZ] join limited: ${userId.startsWith('visitor:') ? userId : `user=${userId.slice(0, 8)}`} guessed too often`
+      );
       throw new HttpException(
         { code: CANAQUIZ_JOIN_LIMITED, message: 'Too many wrong codes, wait a moment.' },
         HttpStatus.TOO_MANY_REQUESTS
@@ -292,8 +559,8 @@ export class CanaquizGameService {
   }
 
   /**
-   * Records one failed guess and sweeps EVERY member's stale entries on the way, so the map holds
-   * only members who failed inside the window: its size is bounded by the failures of one window,
+   * Records one failed guess and sweeps EVERY key's stale entries on the way, so the map holds
+   * only keys that failed inside the window: its size is bounded by the failures of one window,
    * never by the members who once guessed and never came back.
    */
   private recordFailedJoin(userId: string): void {
@@ -358,29 +625,121 @@ export class CanaquizGameService {
   }
 
   /**
+   * Host: hides (or shows again) a player's PSEUDONYM. A hidden name reaches no other client, no
+   * ranking, no podium and no result: it is masked in ONE place, `rankPlayers`, which every list is
+   * built from. The player still sees their own name, keeps playing and keeps their points. Allowed in
+   * any state of a game; a player who is not in this game is a 404.
+   */
+  async setNameHidden(
+    gameId: string,
+    userId: string,
+    playerId: string,
+    hidden: boolean
+  ): Promise<GameState> {
+    return this.transition(gameId, userId, 'name-hidden', async (m, game, events) => {
+      const res = await m.query(
+        `UPDATE quiz_players SET "nameHiddenAt" = $3
+           WHERE "gameId" = $1 AND "id" = $2`,
+        [game.id, playerId, hidden ? this.now() : null]
+      );
+      const n = Array.isArray(res) ? (res[1] as number) : 0;
+      if (!n) {
+        this.logger.log(
+          `[CANAQUIZ] hide-name refused: no such player ${playerId.slice(0, 8)} in game ${game.id.slice(0, 8)}`
+        );
+        throw new NotFoundException('Player not found');
+      }
+      this.logger.log(
+        `[CANAQUIZ] pseudonym of player ${playerId.slice(0, 8)} ${hidden ? 'hidden' : 'shown again'} in game ${game.id.slice(0, 8)}`
+      );
+      events.push({ type: 'moderation.changed', gameId: game.id });
+    });
+  }
+
+  /**
+   * Host: hides a typed answer's TEXT, for every player who typed that exact spelling on that
+   * question. The text then reaches no list (the host's own spellings included) and no result; the
+   * points it earned stay (hiding is about what is shown, never about what was scored). A spelling
+   * nobody typed is a 404.
+   */
+  async hideTypedText(
+    gameId: string,
+    userId: string,
+    questionIndex: unknown,
+    text: unknown
+  ): Promise<GameState> {
+    return this.transition(gameId, userId, 'hide-text', async (m, game, events) => {
+      const spelling = typeof text === 'string' ? text.trim() : '';
+      if (!Number.isInteger(questionIndex) || !spelling) {
+        this.logger.log(`[CANAQUIZ] hide-text refused: malformed request`);
+        throw new BadRequestException({
+          code: CANAQUIZ_ANSWER_INVALID,
+          message: 'A question and a text are required.',
+        });
+      }
+      if (game.status !== 'reveal' || game.currentIndex !== questionIndex) {
+        this.logger.log(
+          `[CANAQUIZ] hide-text refused: game ${game.id.slice(0, 8)} is ${game.status} on question ${game.currentIndex}, not the reveal of ${String(questionIndex)}`
+        );
+        throw new ConflictException({
+          code: CANAQUIZ_BAD_STATE,
+          message: 'A typed text is hidden during the reveal of its question.',
+        });
+      }
+      const res = await m.query(
+        `UPDATE quiz_answers SET "textHiddenAt" = $4
+           WHERE "gameId" = $1 AND "questionIndex" = $2 AND btrim("answer"->>'text') = $3
+             AND "textHiddenAt" IS NULL`,
+        [game.id, questionIndex, spelling, this.now()]
+      );
+      const n = Array.isArray(res) ? (res[1] as number) : 0;
+      if (!n) {
+        const already = await m.query(
+          `SELECT 1 FROM quiz_answers
+             WHERE "gameId" = $1 AND "questionIndex" = $2 AND btrim("answer"->>'text') = $3
+               AND "textHiddenAt" IS NOT NULL LIMIT 1`,
+          [game.id, questionIndex, spelling]
+        );
+        if (Array.isArray(already) && already.length > 0) {
+          this.logger.log(
+            `[CANAQUIZ] hide-text: already hidden on question ${String(questionIndex)} of game ${game.id.slice(0, 8)}, nothing to do`
+          );
+          return;
+        }
+        this.logger.log(
+          `[CANAQUIZ] hide-text refused: nobody typed that on question ${String(questionIndex)} of game ${game.id.slice(0, 8)}`
+        );
+        throw new NotFoundException('Answer not found');
+      }
+      this.logger.log(
+        `[CANAQUIZ] ${n} typed answer(s) hidden on question ${String(questionIndex)} of game ${game.id.slice(0, 8)}`
+      );
+      events.push({ type: 'moderation.changed', gameId: game.id });
+    });
+  }
+
+  /**
    * A player answers the open question. IDEMPOTENT by (game, question, player): a second answer to the
    * same question changes nothing and returns the first's points. The server measures the time; after
    * the limit the question is closed and the answer refused (the player gets 0 for it).
    */
   async answer(
     gameId: string,
-    userId: string,
+    who: GameActor,
     questionIndex: unknown,
     raw: unknown
   ): Promise<{ accepted: true; duplicate: boolean }> {
-    this.logger.debug(`[CANAQUIZ] answer game=${gameId.slice(0, 8)} by user=${userId.slice(0, 8)}`);
+    this.logger.debug(`[CANAQUIZ] answer game=${gameId.slice(0, 8)} by ${actorLabel(who)}`);
     await this.settle(gameId);
-    return this.dataSource.transaction(async (m) => {
+    const outcome = await this.dataSource.transaction(async (m) => {
       const game = await m.getRepository(QuizGame).findOne({
         where: { id: gameId },
         lock: { mode: 'pessimistic_read' },
       });
-      const player = game
-        ? await m.getRepository(QuizPlayer).findOne({ where: { gameId, userId } })
-        : null;
-      if (!game || !player) {
+      const player = game ? await playerOf(m, gameId, who) : null;
+      if (!game || !player || player.removedAt) {
         this.logger.log(
-          `[CANAQUIZ] answer refused: user=${userId.slice(0, 8)} is no player of ${gameId.slice(0, 8)}`
+          `[CANAQUIZ] answer refused: ${actorLabel(who)} is no player of ${gameId.slice(0, 8)}`
         );
         throw new NotFoundException({
           code: CANAQUIZ_NOT_A_PLAYER,
@@ -396,6 +755,7 @@ export class CanaquizGameService {
         questionIndex === game.currentIndex &&
         game.questionOpenedAt !== null &&
         game.questionClosesAt !== null &&
+        now.getTime() >= game.questionOpenedAt.getTime() && // not during the 3-2-1 count
         now.getTime() <= game.questionClosesAt.getTime();
       if (!open) {
         this.logger.log(
@@ -453,16 +813,56 @@ export class CanaquizGameService {
       }
       return { accepted: true as const, duplicate };
     });
+    // After the commit, like every event: the host's counter moves on a stored answer only.
+    if (!outcome.duplicate) this.publish([{ type: 'answer.received', gameId }]);
+    return outcome;
   }
 
   /**
    * The state a caller sees: the host, or a player. Anyone else gets 404. Closes the open question
    * first when its time is over, so every reader sees the same transition whoever asks first.
    */
-  async stateFor(gameId: string, userId: string): Promise<GameState> {
-    this.logger.debug(`[CANAQUIZ] state game=${gameId.slice(0, 8)} for user=${userId.slice(0, 8)}`);
+  async stateFor(gameId: string, who: GameActor): Promise<GameState> {
+    this.logger.debug(`[CANAQUIZ] state game=${gameId.slice(0, 8)} for ${actorLabel(who)}`);
     await this.settle(gameId);
-    return this.buildState(this.dataSource.manager, gameId, userId);
+    return this.buildState(this.dataSource.manager, gameId, who);
+  }
+
+  /**
+   * Host only: the results of a FINISHED game (per-question detail and the ranking), 404 for anyone
+   * else and 409 before the game is over. Built by {@link buildResults}, where hidden text is left out.
+   */
+  async resultsFor(gameId: string, userId: string): Promise<GameResults> {
+    this.logger.debug(
+      `[CANAQUIZ] results game=${gameId.slice(0, 8)} by user=${userId.slice(0, 8)}`
+    );
+    const m = this.dataSource.manager;
+    const game = await m.getRepository(QuizGame).findOne({ where: { id: gameId } });
+    if (!game || game.hostId !== userId) {
+      this.logger.log(
+        `[CANAQUIZ] results refused: user=${userId.slice(0, 8)} does not host ${gameId.slice(0, 8)}, answered 404`
+      );
+      throw new NotFoundException('Game not found');
+    }
+    if (game.status !== 'finished') {
+      this.logger.log(`[CANAQUIZ] results refused: game ${gameId.slice(0, 8)} is ${game.status}`);
+      throw this.badState(game, 'read the results of');
+    }
+    const players = await m.getRepository(QuizPlayer).find({ where: { gameId } });
+    const present = new Set(players.filter((p) => !p.removedAt).map((p) => p.id));
+    const rows = await m.getRepository(QuizAnswer).find({ where: { gameId } });
+    const byQuestion: RevealAnswer[][] = game.questions.map(() => []);
+    for (const a of rows) {
+      if (!present.has(a.playerId) || !byQuestion[a.questionIndex]) continue;
+      byQuestion[a.questionIndex].push({
+        playerId: a.playerId,
+        answer: a.answer,
+        correct: a.correct,
+        points: a.points,
+        textHidden: !!a.textHiddenAt,
+      });
+    }
+    return buildResults(game.questions, byQuestion, rankedFrom(players));
   }
 
   /**
@@ -536,19 +936,23 @@ export class CanaquizGameService {
   private openQuestion(game: QuizGame, index: number, events: CanaquizGameEvent[]): void {
     const q = game.questions[index];
     const now = this.now();
+    const timed = q.kind !== 'slide' && !!q.timeLimitSec;
+    // A timed question opens for answers after the 3-2-1 count: `openedAt` is that future instant, the
+    // clients derive the count from `serverNow < openedAt`, and scoring and the limit both measure
+    // from it, so no player pays for the count. A slide has no timer and no count.
+    const openedAt = timed ? new Date(now.getTime() + CANAQUIZ_COUNTDOWN_MS) : now;
     game.status = 'question';
     game.currentIndex = index;
-    game.questionOpenedAt = now;
-    game.questionClosesAt =
-      q.kind === 'slide' || !q.timeLimitSec
-        ? null
-        : new Date(now.getTime() + q.timeLimitSec * 1000);
+    game.questionOpenedAt = openedAt;
+    game.questionClosesAt = timed
+      ? new Date(openedAt.getTime() + (q.timeLimitSec as number) * 1000)
+      : null;
     this.logger.log(`[CANAQUIZ] game ${game.id.slice(0, 8)} opens question ${index} (${q.kind})`);
     events.push({
       type: 'question.opened',
       gameId: game.id,
       index,
-      openedAt: now,
+      openedAt,
       closesAt: game.questionClosesAt,
     });
   }
@@ -588,10 +992,13 @@ export class CanaquizGameService {
       );
     }
     game.status = 'reveal';
-    const [answers, players] = await Promise.all([
+    const [allAnswers, everyone] = await Promise.all([
       m.getRepository(QuizAnswer).find({ where: { gameId: game.id, questionIndex: index } }),
       m.getRepository(QuizPlayer).find({ where: { gameId: game.id } }),
     ]);
+    const players = everyone.filter((p) => !p.removedAt);
+    const present = new Set(players.map((p) => p.id));
+    const answers = allAnswers.filter((a) => present.has(a.playerId));
     const byPlayer = new Map(answers.map((a) => [a.playerId, a]));
     this.logger.log(
       `[CANAQUIZ] game ${game.id.slice(0, 8)} reveals question ${index} (${answers.length} answers, ${players.length} players)`
@@ -642,58 +1049,129 @@ export class CanaquizGameService {
     game.finishedAt = this.now();
     game.questionClosesAt = null;
     this.logger.log(`[CANAQUIZ] game ${game.id.slice(0, 8)} finished`);
-    events.push({ type: 'game.finished', gameId: game.id, podium: topOf(ranked ?? [], 3) });
+    events.push({
+      type: 'game.finished',
+      gameId: game.id,
+      podium: topOf(ranked ?? [], CANAQUIZ_PODIUM_SIZE),
+    });
   }
 
   private async rankedOf(m: EntityManager, gameId: string): Promise<RankedPlayer[]> {
-    const players = await m.getRepository(QuizPlayer).find({ where: { gameId } });
-    return rankPlayers(
-      players.map((p) => ({
-        id: p.id,
-        name: p.pseudonym,
-        points: p.points,
-        streak: p.streak,
-        joinedAt: p.joinedAt,
-      }))
-    );
+    return rankedFrom(await m.getRepository(QuizPlayer).find({ where: { gameId } }));
   }
 
-  private async buildState(m: EntityManager, gameId: string, userId: string): Promise<GameState> {
+  private async buildState(m: EntityManager, gameId: string, who: GameActor): Promise<GameState> {
     const game = await m.getRepository(QuizGame).findOne({ where: { id: gameId } });
-    const player = await m.getRepository(QuizPlayer).findOne({ where: { gameId, userId } });
-    const isHost = game?.hostId === userId;
+    const player = await playerOf(m, gameId, who);
+    const isHost = typeof who === 'string' && game?.hostId === who;
     if (!game || (!isHost && !player)) {
       this.logger.log(
-        `[CANAQUIZ] state refused: user=${userId.slice(0, 8)} is neither host nor player, answered 404`
+        `[CANAQUIZ] state refused: ${actorLabel(who)} is neither host nor player, answered 404`
       );
       throw new NotFoundException('Game not found');
     }
     const q = game.currentIndex >= 0 ? game.questions[game.currentIndex] : undefined;
     const showQuestion = q && (game.status === 'question' || game.status === 'reveal');
-    const ranked = await this.rankedOf(m, gameId);
+    if (!isHost && player?.removedAt) {
+      // A removed phone learns it was removed and nothing else: no question, reveal or ranking.
+      this.logger.log(
+        `[CANAQUIZ] state: ${actorLabel(who)} was removed from game ${gameId.slice(0, 8)}, minimal state`
+      );
+      return {
+        gameId,
+        status: game.status,
+        mode: game.mode,
+        isHost: false,
+        index: -1,
+        questionCount: game.questions.length,
+        serverNow: this.now().toISOString(),
+        openedAt: null,
+        closesAt: null,
+        question: null,
+        reveal: null,
+        ranking: null,
+        playerCount: null,
+        access: {
+          guestsAllowed: game.guestsAllowed,
+          pseudonyms: game.pseudonyms,
+          joinsClosed: game.joinsClosed,
+        },
+        characters: {},
+        me: {
+          playerId: player.id,
+          name: player.pseudonym,
+          answered: false,
+          removed: true,
+          result: null,
+        },
+      };
+    }
+    const everyone = await m.getRepository(QuizPlayer).find({ where: { gameId } });
+    const ranked = rankedFrom(everyone);
+    const present = new Set(everyone.filter((p) => !p.removedAt).map((p) => p.id));
     let reveal: RevealView | null = null;
     let result: NonNullable<GameState['me']>['result'] = null;
     let answeredCount: number | undefined;
     let answered = false;
+    let answers: QuizAnswer[] = [];
     if (q && game.status !== 'lobby') {
-      const answers = await m
-        .getRepository(QuizAnswer)
-        .find({ where: { gameId, questionIndex: game.currentIndex } });
+      answers = (
+        await m
+          .getRepository(QuizAnswer)
+          .find({ where: { gameId, questionIndex: game.currentIndex } })
+      ).filter((a) => present.has(a.playerId));
       answered = !!player && answers.some((a) => a.playerId === player.id);
       if (isHost && game.status === 'question') answeredCount = answers.length;
       if (game.status === 'reveal') {
-        reveal = buildReveal(game.currentIndex, q, answers);
+        reveal = buildReveal(
+          game.currentIndex,
+          q,
+          answers.map((a) => ({
+            playerId: a.playerId,
+            answer: a.answer,
+            correct: a.correct,
+            points: a.points,
+            textHidden: !!a.textHiddenAt,
+          })),
+          isHost
+        );
         const mine = answers.find((a) => a.playerId === player?.id);
         if (player) {
           result = {
             correct: mine?.correct ?? (isScoredKind(q.kind) ? false : null),
             gained: mine?.points ?? 0,
             streak: player.streak,
+            answerMs: mine ? mine.elapsedMs : null,
+            choices: Array.isArray(mine?.answer?.choices)
+              ? (mine.answer.choices as number[])
+              : null,
           };
         }
       }
     }
     const showRanking = game.status === 'ranking' || game.status === 'finished';
+    // The ranking follows the reveal of the current question: each row carries what that question
+    // earned, which the client draws as "+N" (the totals already include it).
+    const gains = new Map(answers.map((a) => [a.playerId, a.points]));
+    const top = showRanking
+      ? topOf(ranked).map((r) =>
+          game.status === 'ranking' ? { ...r, gain: gains.get(r.playerId) ?? 0 } : r
+        )
+      : [];
+    const lobbyPlayers =
+      isHost && game.status !== 'finished'
+        ? ranked.map((p) => ({
+            playerId: p.playerId,
+            name: p.name,
+            ...(p.nameHidden ? { nameHidden: true as const } : {}),
+          }))
+        : undefined;
+    const shown = new Set<string>([
+      ...top.map((p) => p.playerId),
+      ...(lobbyPlayers ?? []).map((p) => p.playerId),
+      ...(player ? [player.id] : []),
+    ]);
+    const characters = Object.fromEntries(await this.directory.charactersOf([...shown]));
     return {
       gameId,
       status: game.status,
@@ -707,12 +1185,25 @@ export class CanaquizGameService {
       closesAt: game.questionClosesAt?.toISOString() ?? null,
       question: showQuestion ? publicQuestion(q) : null,
       reveal,
-      ranking: showRanking
-        ? { top: topOf(ranked), me: player ? standingOf(ranked, player.id) : null }
-        : null,
+      ranking: showRanking ? { top, me: player ? standingOf(ranked, player.id) : null } : null,
       playerCount: isHost || game.status === 'lobby' ? ranked.length : null,
       ...(answeredCount === undefined ? {} : { answeredCount }),
-      me: player ? { playerId: player.id, answered, result } : null,
+      access: {
+        guestsAllowed: game.guestsAllowed,
+        pseudonyms: game.pseudonyms,
+        joinsClosed: game.joinsClosed,
+      },
+      ...(lobbyPlayers ? { lobbyPlayers } : {}),
+      characters,
+      me: player
+        ? {
+            playerId: player.id,
+            name: player.pseudonym,
+            answered,
+            removed: player.removedAt !== null,
+            result,
+          }
+        : null,
     };
   }
 }

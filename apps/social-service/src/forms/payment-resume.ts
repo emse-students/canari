@@ -14,7 +14,8 @@ import { PENDING_HOLD_CUTOFF_SQL } from './seat-hold';
 
 /**
  * The `code` of the 409 a resume gets while the answer's payment is IN PROGRESS: a `pending` row
- * still within its hold, or one a concurrent resume has just reopened. Durable state, never a clock
+ * still within its hold that names NO request (one being issued - a request it names is an open one,
+ * which a retry settles), or one a concurrent resume has just reopened. Durable state, never a clock
  * guess: the row is `pending` and the second click is refused, so one answer never waits on two
  * requests. The client words it through Paraglide (`form_payment_resume_in_progress`).
  */
@@ -85,7 +86,12 @@ export const RESUMABLE_CANCEL_ORIGINS: readonly PaymentCancelOrigin[] = [
 /** What of a row the rule reads. */
 export type ResumableRow = Pick<
   Submission,
-  'paymentStatus' | 'paymentMethod' | 'totalPaid' | 'paymentCancelOrigin'
+  | 'paymentStatus'
+  | 'paymentMethod'
+  | 'totalPaid'
+  | 'paymentCancelOrigin'
+  | 'paymentRequestId'
+  | 'stripeSessionId'
 >;
 
 /**
@@ -114,6 +120,13 @@ export function oldRequestSettleable(
   return formHasAssociation && !!row.lydiaVendorToken;
 }
 
+/** Whether the row names a request issued at the provider (an open one while it is `pending`). */
+export function namesRequest(
+  row: Pick<Submission, 'paymentRequestId' | 'stripeSessionId'>
+): boolean {
+  return !!row.paymentRequestId || !!row.stripeSessionId;
+}
+
 /**
  * Why this row cannot be resumed, judged on the row alone, or null when it may be. Resumable: an
  * online, charged answer that is `payment_due` (promoted from the waiting list, never paid yet),
@@ -139,7 +152,13 @@ export function resumeRowRefusal(
   // naming no request - none was ever issued. Its FIRST payment goes through here; the move to
   // `pending` under the lock is what refuses a second click (`PAYMENT_IN_PROGRESS`).
   if (row.paymentStatus === 'payment_due') return null;
-  if (row.paymentStatus === 'pending' && holdLive) return PAYMENT_IN_PROGRESS;
+  // A pending row within its hold is the payment in progress ONLY while its request is being
+  // issued (it names none): a row that NAMES its request is an OPEN request the payer walked away
+  // from (tab closed, back button - Lydia sends no callback), and the retry settles that request
+  // at Lydia first (`settleOpenRequest`: cancelled, or found paid). Durable state, never a clock.
+  if (row.paymentStatus === 'pending' && holdLive && !namesRequest(row)) {
+    return PAYMENT_IN_PROGRESS;
+  }
   if (!settleable) return PAYMENT_NOT_RESUMABLE;
   if (row.paymentStatus === 'pending') return null;
   // Only the expiry job writes `expired`: its origin needs no record.

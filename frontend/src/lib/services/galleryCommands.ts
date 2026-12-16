@@ -21,10 +21,14 @@ export const GALLERY_COMMAND_NAMES = {
   shareText: 'share_text',
   shareStaged: 'share_staged',
   discardSharedOut: 'discard_shared_out',
-  writeStagedDocument: 'write_staged_document',
+  saveStagedDocumentAs: 'save_staged_document_as',
+  takeSaveOutcome: 'take_save_outcome',
+  saveStagedDownload: 'save_staged_download',
+  openDownload: 'open_download',
   publishShareTargets: 'publish_share_targets',
   clearShareTargets: 'clear_share_targets',
   clearConversationShortcuts: 'clear_conversation_shortcuts',
+  publishGroupPictures: 'publish_group_pictures',
 } as const;
 
 /** Fully-qualified `invoke()` identifier for a gallery command. */

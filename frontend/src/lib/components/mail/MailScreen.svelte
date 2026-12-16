@@ -58,11 +58,13 @@
   import MailThread from './MailThread.svelte';
   import { m } from '$lib/paraglide/messages';
   import type { MailClient } from '$lib/mail/mailClient.svelte';
-  import { emptyMessage, forwardMessage, replyMessage } from '$lib/mail/mailCompose';
+  import { draftMessage, emptyMessage, forwardMessage, replyMessage } from '$lib/mail/mailCompose';
+  import { adoptKeptCopy, RESUMED_KIND } from '$lib/mail/mailLocalDraft';
   import { retakenMessage, UNDO_SEND_MS, type OutboxEvent } from '$lib/mail/mailOutbox.svelte';
   import { createUndoSendPill } from '$lib/mail/undoSendPill';
   import { classifyMailFailure, type MailErrorKind } from '$lib/mail/mailErrors';
-  import { mailErrorText } from '$lib/mail/mailErrorText';
+  import { mailErrorText, mailSendQueuedText } from '$lib/mail/mailErrorText';
+  import { reactionMessage } from '$lib/mail/mailReactionSend';
   import { mailListQuery, type MailListFilter } from '$lib/mail/mailFormat';
   import { markMailScreenOpen } from '$lib/mail/mailScreenOpen.svelte';
   import { reaskUnmatchedMailSenders } from '$lib/mail/mailSenderFaces.svelte';
@@ -517,7 +519,8 @@
           conversationId,
           action === 'next' ? 1 : -1
         );
-        if (!target || target === conversationId) return;
+        // A draft has no thread to show: the arrows do not walk the Drafts folder.
+        if (!target || target === conversationId || inDrafts) return;
         event.preventDefault();
         onNavigate(target);
         return;
@@ -859,8 +862,59 @@
   /** An entry of a row's menu, or the star of a row: `open`, or the shared `apply`. */
   function rowAction(key: MailRowMenuKey, id: string) {
     Log.d('MAIL-UI', `row action ${key}`);
-    if (key === 'open') onNavigate(id);
+    if (key === 'open') void openRow(id);
     else void apply(key, [id]);
+  }
+
+  /** The Drafts folder is listed: a row is a draft to resume, not a conversation to read. */
+  const inDrafts = $derived(currentFolder?.role === 'drafts');
+  /** A draft is being read from the server: a second press waits, it does not open a second composer. */
+  let resuming = false;
+
+  /** A press on a row: the conversation opens, or, in the Drafts folder, the draft reopens in the composer. */
+  async function openRow(id: string) {
+    if (!inDrafts) {
+      onNavigate(id);
+      return;
+    }
+    if (resuming) {
+      Log.d('MAIL-UI', 'a draft is already being reopened');
+      return;
+    }
+    resuming = true;
+    Log.d('MAIL-UI', 'reopening a draft in the composer');
+    try {
+      const listed = store.currentFolderId;
+      const held = (await client.api.conversation(id)).messages
+        .filter((x) => x.folderId === listed)
+        .sort((a, b) => b.date - a.date);
+      // A conversation can hold several drafts: the NEWEST is the one resumed, never the first listed.
+      const draft = held[0];
+      if (held.length > 1) {
+        Log.w('MAIL-UI', `the conversation holds ${held.length} drafts - the newest is reopened`);
+      }
+      if (!draft) {
+        Log.w('MAIL-UI', 'the conversation listed in Drafts holds no draft - not reopened');
+        showToast(m.mail_draft_resume_failed());
+        return;
+      }
+      const initial = draftMessage(draft);
+      if (composeMailbox) await adoptKeptCopy(client.draftStore(composeMailbox), initial);
+      compose = {
+        initial,
+        title: m.mail_draft_label(),
+        kind: RESUMED_KIND,
+        keep: true,
+        basedDate: draft.date,
+        keptFiles: draft.attachments,
+      };
+    } catch (err) {
+      const kind = classifyMailFailure(err).kind;
+      Log.w('MAIL-UI', `a draft could not be reopened (${kind})`);
+      showToast(mailErrorText(kind));
+    } finally {
+      resuming = false;
+    }
   }
 
   function openCompose(kind: 'new' | 'reply' | 'reply_all' | 'forward', original?: MailMessage) {
@@ -886,6 +940,39 @@
   function openComposeWith(initial: OutgoingMessage) {
     Log.d('MAIL-UI', 'compose from a mailto link');
     compose = { initial, title: m.mail_compose_new() };
+  }
+
+  /**
+   * An emoji reaction to `original`: sent to its sender only, through the outbox and the same undo
+   * window as a mail ("Envoye · Annuler" cancels it, nothing is kept).
+   */
+  async function react(original: MailMessage, emoji: string) {
+    Log.d('MAIL-UI', 'a reaction is sent');
+    const mine = account;
+    if (!mine) {
+      Log.w('MAIL-UI', 'ERROR: a reaction without a signed-in account - not sent');
+      return;
+    }
+    const outgoing = reactionMessage(original, emoji, {
+      self: mine,
+      fallback: (name, e) => m.mail_reaction_fallback({ name, emoji: e }),
+      now: Date.now(),
+      uid: crypto.randomUUID(),
+    });
+    // Not offered (reactionMessage said why in the log): the button is hidden for it, so this is a race.
+    if (!outgoing) return;
+    try {
+      const outcome = await client.outbox.send(outgoing, { undoWindowMs: UNDO_SEND_MS });
+      if (outcome.kind === 'undoable') undoPill.announce(outcome.slot);
+      else if (outcome.kind === 'sent') showToast(m.mail_sent(), 'info');
+      else if (outcome.kind === 'queued') showToast(mailSendQueuedText(outcome.cause), 'info');
+      else if (outcome.kind === 'duplicate')
+        Log.d('MAIL-UI', 'the same reaction is already on its way');
+      else showToast(m.mail_outbox_uncertain_toast());
+    } catch (err) {
+      Log.w('MAIL-UI', `ERROR: a reaction was refused: ${classifyMailFailure(err).kind}`);
+      showToast(mailErrorText(classifyMailFailure(err).kind));
+    }
   }
 
   async function signIn(mailbox: string, password: string, remember: boolean) {
@@ -1121,7 +1208,7 @@
     emptyFolder={emptyAction}
     canArchive={!inArchive}
     onRowAction={rowAction}
-    onOpen={(id) => onNavigate(id)}
+    onOpen={(id) => void openRow(id)}
     onSwipe={swiped}
     onRefresh={refresh}
     onActivate={activate}
@@ -1142,6 +1229,7 @@
     onMore={(ids, flagged) => (sheet = { kind: 'more', ids, flagged })}
     onCompose={(kind, message) => openCompose(kind, message)}
     onComposeMessage={openComposeWith}
+    onReact={(message, emoji) => void react(message, emoji)}
   />
 {/snippet}
 
@@ -1247,25 +1335,31 @@
 >
   {#if compose}
     {@const retakenSlot = compose.retakenSlot}
-    <MailCompose
-      bind:this={composer}
-      api={client.api}
-      unreachable={store.offline}
-      send={(message) => client.outbox.send(message, { undoWindowMs: UNDO_SEND_MS })}
-      drafts={composeMailbox ? client.draftStore(composeMailbox) : null}
-      kind={compose.kind}
-      keep={retakenSlot !== undefined || compose.keep === true}
-      onSettled={retakenSlot ? () => client.outbox.discard(retakenSlot) : undefined}
-      initial={compose.initial}
-      from={composeMailbox}
-      title={compose.title}
-      onClose={() => (compose = null)}
-      onSent={(outcome) => {
-        compose = null;
-        if (outcome.kind === 'undoable') undoPill.announce(outcome.slot);
-        void refresh();
-      }}
-    />
+    <!-- Keyed on the request: a NEW compose (a retake, an undo, a mailto) while one is open remounts the
+         composer, which reads its `initial` once - else it keeps the old draft and its uploads in flight. -->
+    {#key compose}
+      <MailCompose
+        bind:this={composer}
+        api={client.api}
+        unreachable={store.offline}
+        send={(message) => client.outbox.send(message, { undoWindowMs: UNDO_SEND_MS })}
+        drafts={composeMailbox ? client.draftStore(composeMailbox) : null}
+        kind={compose.kind}
+        keep={retakenSlot !== undefined || compose.keep === true}
+        basedDate={compose.basedDate ?? null}
+        keptFiles={compose.keptFiles ?? []}
+        onSettled={retakenSlot ? () => client.outbox.discard(retakenSlot) : undefined}
+        initial={compose.initial}
+        from={composeMailbox}
+        title={compose.title}
+        onClose={() => (compose = null)}
+        onSent={(outcome) => {
+          compose = null;
+          if (outcome.kind === 'undoable') undoPill.announce(outcome.slot);
+          void refresh();
+        }}
+      />
+    {/key}
   {/if}
 </ModalOverlay>
 

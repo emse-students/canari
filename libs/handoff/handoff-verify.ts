@@ -1,6 +1,6 @@
 /**
  * THE HANDOFF VERIFIER - steps 1 to 3 of the redemption contract every MiConnect site implements
- * (Canari's docs/wiki/backlog.d/sign-in-handoff-to-the-ecosystem-sites-and-migallery-notifications.md,
+ * (Canari's docs/wiki/backlog.d/ecosystem-sign-in-handoff-sky-cercle-migallery.md,
  * section 8, "The contract MiGallery implements").
  *
  * VENDORED BYTE-IDENTICALLY. The source is Canari's `libs/handoff/handoff-verify.ts`; each site

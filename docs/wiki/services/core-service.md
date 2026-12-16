@@ -19,7 +19,7 @@ The core-service is the authentication and user management hub. It:
 - **Access token**: JWT HS256, 1-hour TTL, stateless, stored in memory only (never localStorage). It
   carries `sid`, the session it was minted for - a label, not an authorisation: a push registration
   is bound to it ([sessions](../sessions.md#a-session-that-ends-takes-its-devices-push-registration-with-it-2026-10-22)).
-- **Refresh token**: HttpOnly cookie, 7-day idle TTL, **backed by a row in `auth_sessions`** and
+- **Refresh token**: HttpOnly cookie, 30-day idle TTL, **backed by a row in `auth_sessions`** and
   rotated on each use.
 - **WebSocket auth**: cookie `canari_ws_token` carrying the access token.
 - **Nginx verification**: `GET /api/auth/verify` injects `X-User-Id`, `X-Logged-In`, `X-Global-Admin` and `X-Session-Id` on success.
@@ -95,7 +95,7 @@ after the release. **Safe to delete after 2026-08-12.**
 
 Both are signed with the same key, so a refresh token verifies anywhere an access token is checked.
 Two explicit `type === 'refresh'` guards stop it being spent as one: in `/api/auth/verify` (which
-would otherwise hand a 7-day credential the reach of a 1-hour one) and in the session-management
+would otherwise hand a 30-day credential the reach of a 1-hour one) and in the session-management
 routes.
 
 Those routes authenticate their caller from the Bearer token **in the controller**, not through
@@ -280,7 +280,7 @@ Docker network only.
   A `403` is never cached, so recovery was immediate. **Transition:** while `MIGALLERY_AVATAR_API_KEY` is unset
   the service uses the legacy shared key and says so at WARN once at boot; never narrow a key before the
   service holding it reads its own variable ([legacy-compatibility](../legacy-compatibility.md#the-shared-migallery-key-2026-12-06),
-  order of operations in `infrastructure/MIGRATION.md`; [backlog](../backlog.d/p2-canari-uses-one-migallery-key-per-purpose.md)).
+  order of operations in `infrastructure/MIGRATION.md`; [backlog](../backlog.d/avatars-and-media-credentials.md#p2---canari-uses-one-migallery-key-per-purpose)).
 - **The budget is 4 000 ms**, the number Le Cercle justified for the same endpoint. The four proxies
   of this one URL state the same budget rather than each inventing one.
 - **An absence is the common case, not the edge one** (the campaign's two accounts measure 40/40

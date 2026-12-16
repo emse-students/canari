@@ -17,7 +17,7 @@ import { assertInternalSecret } from '../internal/internal-secret.util';
  * - `signed` - a viewer whose `?t=` token verifies and whose session is live.
  * - `unsigned` - no token at all. PHASE 1: accepted, and logged by the caller as `[AVATAR] ...
  *   access=unsigned via=... origin=...`, so the population of builds that do not send one yet is
- *   measured before phase 2 refuses it (docs/wiki/backlog.d/p2-avatar-urls-refuse-unsigned-requests.md).
+ *   measured before phase 2 refuses it (docs/wiki/backlog.d/avatars-and-media-credentials.md).
  * - `refused` - a credential WAS presented and is wrong: a bad internal secret, or a token that is
  *   malformed, not signed by this server (`bad-signature`), signed for a day it no longer honours
  *   (`stale`), or names a session that has ended.

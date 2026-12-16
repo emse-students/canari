@@ -1,22 +1,51 @@
 // @vitest-environment happy-dom
 import { countJsonLeaves, JSON_BODY_LEAF_BUDGET } from '$lib/utils/jsonLeafBudget';
 
-const sent = vi.hoisted(() => ({ calls: [] as { url: string; init: RequestInit }[] }));
+const sent = vi.hoisted(() => ({
+  calls: [] as { url: string; init: RequestInit }[],
+  oldServer: false,
+  normalise: false,
+  failOnCall: 0,
+}));
 vi.mock('$lib/utils/apiFetch', () => ({
   apiFetch: vi.fn(async (url: string, init: RequestInit) => {
     sent.calls.push({ url, init });
-    const body = JSON.parse(String(init.body)) as { entries?: unknown[]; codes?: unknown[] };
-    const payload = body.entries
-      ? body.entries
-      : body.codes
-        ? { added: body.codes.length, totalCodes: 7000 }
-        : {};
+    if (sent.failOnCall === sent.calls.length) return new Response('{}', { status: 500 });
+    const body = JSON.parse(String(init.body)) as {
+      entries?: unknown[];
+      codes?: unknown[];
+      layoutText?: string;
+    };
+    // An old server ignores `layoutText` and answers with the layout it already had.
+    // The real server (poster.service keepCurrentBureaus) cuts non-member picks inside the bubbles
+    // and the jsonb column reorders keys; every other top-level key is stored as sent.
+    const normalised = (text: string) => {
+      const l = JSON.parse(text) as { bubbles?: Record<string, unknown>[] };
+      const { bubbles, ...rest } = l;
+      return { bubbles: (bubbles ?? []).map((b) => ({ ...b, selectedBureau: [] })), ...rest };
+    };
+    const payload = sent.oldServer
+      ? { layout: { old: true } }
+      : sent.normalise && body.layoutText
+        ? { layout: normalised(body.layoutText) }
+        : body.layoutText
+          ? { layout: JSON.parse(body.layoutText) }
+          : body.entries
+            ? body.entries
+            : body.codes
+              ? { added: body.codes.length, totalCodes: 7000 }
+              : {};
     return new Response(JSON.stringify(payload), { status: 200 });
   }),
 }));
 
 import {
+  PARTNERSHIP_CODES_MAX_PER_REQUEST,
+  PartnershipCodesPartialError,
+} from '$lib/associations/partnershipCodes';
+import {
   addPartnershipCodes,
+  PosterLayoutNotSavedError,
   publishPosterProject,
   setPosterEntries,
   updatePosterProject,
@@ -32,6 +61,31 @@ const leavesOf = (i: number) => countJsonLeaves(JSON.parse(String(sent.calls[i].
 describe('poster and partnership bodies stay under the leaf budget', () => {
   beforeEach(() => {
     sent.calls = [];
+    sent.oldServer = false;
+    sent.normalise = false;
+    sent.failOnCall = 0;
+  });
+
+  it('a layout sent as text that the server did not store is a save error', async () => {
+    const big = { nodes: Array.from({ length: 3000 }, (_, i) => ({ id: i, x: i, y: i })) };
+    sent.oldServer = true;
+    await expect(updatePosterProject('p1', { name: 'n', layout: big } as never)).rejects.toThrow(
+      PosterLayoutNotSavedError
+    );
+  });
+
+  it('a layout the server normalised (bureau picks cut, keys reordered) is still a saved layout', async () => {
+    const bubbles = Array.from({ length: 800 }, (_, i) => ({
+      assoId: `a${i}`,
+      x: i,
+      selectedBureau: ['u1', 'u2'],
+    }));
+    sent.normalise = true;
+    const saved = await updatePosterProject('p1', {
+      name: 'n',
+      layout: { theme: 'dark', bubbles },
+    } as never);
+    expect(saved.layout?.bubbles).toHaveLength(800);
   });
 
   it('splits 500 poster entries into several PUTs and returns every saved row', async () => {
@@ -56,6 +110,26 @@ describe('poster and partnership bodies stay under the leaf budget', () => {
     for (let i = 0; i < sent.calls.length; i++) {
       expect(leavesOf(i)).toBeLessThanOrEqual(JSON_BODY_LEAF_BUDGET);
     }
+  });
+
+  it('sends 1200 codes in 3 ordered calls of at most the server cap', async () => {
+    const codes = Array.from({ length: 1200 }, (_, i) => `CODE${i}`);
+    const answer = await addPartnershipCodes('a1', 'c1', codes);
+    expect(answer.added).toBe(1200);
+    const sizes = sent.calls.map((c) => (JSON.parse(String(c.init.body)).codes as string[]).length);
+    expect(sizes).toEqual([500, 500, 200]);
+    expect(Math.max(...sizes)).toBeLessThanOrEqual(PARTNERSHIP_CODES_MAX_PER_REQUEST);
+    const flat = sent.calls.flatMap((c) => JSON.parse(String(c.init.body)).codes as string[]);
+    expect(flat).toEqual(codes);
+  });
+
+  it('a failure on the second call reports the count added so far', async () => {
+    const codes = Array.from({ length: 1200 }, (_, i) => `CODE${i}`);
+    sent.failOnCall = 2;
+    const err = await addPartnershipCodes('a1', 'c1', codes).catch((e) => e);
+    expect(err).toBeInstanceOf(PartnershipCodesPartialError);
+    expect(err.added).toBe(500);
+    expect(sent.calls).toHaveLength(2);
   });
 
   it('sends a carte and a layout over the budget as one text leaf', async () => {

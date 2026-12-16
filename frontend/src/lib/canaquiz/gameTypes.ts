@@ -1,0 +1,126 @@
+/** The wire shapes of a live CanaQuiz game, as `GET games/:id/state` answers them (slice 3). */
+
+export type GameStatus = 'lobby' | 'question' | 'reveal' | 'ranking' | 'finished';
+export type GameMode = 'projector' | 'projector_phones' | 'phones';
+type QuestionKind = 'multiple_choice' | 'true_false' | 'typed_answer' | 'poll' | 'slide';
+
+/** A question as a player may see it: never the answer key. */
+interface PublicQuestion {
+  kind: QuestionKind;
+  prompt: string;
+  points: number;
+  timeLimitSec: number;
+  multi?: boolean;
+  choices?: string[];
+  body?: string | null;
+}
+
+/** What a question turned out to be, shown at the reveal. */
+interface RevealView {
+  index: number;
+  kind: QuestionKind;
+  scored: boolean;
+  /** Choice indices for a choice question, accepted spellings for a typed one. */
+  correct: number[] | string[] | null;
+  counts: number[] | null;
+  answered: number;
+  correctCount: number;
+  /** Host only: the spellings players typed, most frequent first. */
+  typed?: Array<{ text: string; count: number; correct: boolean }>;
+  /** Host only: how many typed answers the host hid (their text is in no list). */
+  typedHidden?: number;
+}
+
+export interface RankedPlayer {
+  playerId: string;
+  name: string;
+  points: number;
+  rank: number;
+  streak: number;
+  gain?: number;
+  /** Points of the player one rank above, when there is one. */
+  gapUp?: number | null;
+  /** The host hid this pseudonym: `name` is empty, draw the "hidden name" label. */
+  nameHidden?: true;
+}
+
+interface NeighbourRef {
+  playerId: string;
+  name: string;
+  /** The GAP between the two players (>= 0), as the server sends it - never the neighbour's total. */
+  points: number;
+}
+
+export interface PlayerStanding {
+  rank: number;
+  points: number;
+  streak: number;
+  /** The player just ahead, or null for the leader. */
+  gapUp: NeighbourRef | null;
+  /** The player just behind, shown only to the leader. */
+  leadOver: NeighbourRef | null;
+  /** Players in the field, or null when the server keeps it back (nobody is shown last). */
+  of: number | null;
+  /** On the podium the projector draws (the server's own rule): the only source of "podium". */
+  onPodium: boolean;
+}
+
+interface GameMe {
+  playerId: string;
+  name: string;
+  answered: boolean;
+  /** The host took this player out of the lobby. */
+  removed: boolean;
+  result: {
+    correct: boolean | null;
+    gained: number;
+    streak: number;
+    /** How long the answer took, in ms. */
+    answerMs: number | null;
+    /** Choices the player picked (a poll shows them back). */
+    choices: number[] | null;
+  } | null;
+}
+
+export interface GameState {
+  gameId: string;
+  status: GameStatus;
+  mode: GameMode;
+  code?: string;
+  isHost: boolean;
+  index: number;
+  questionCount: number;
+  serverNow: number;
+  openedAt: number | null;
+  closesAt: number | null;
+  question: PublicQuestion | null;
+  reveal: RevealView | null;
+  ranking: { top: RankedPlayer[]; me: PlayerStanding | null } | null;
+  playerCount?: number;
+  answeredCount?: number;
+  access: { guestsAllowed: boolean; pseudonyms: boolean; joinsClosed: boolean };
+  lobbyPlayers?: Array<{ playerId: string; name: string; nameHidden?: true }>;
+  characters: Record<string, unknown>;
+  me: GameMe | null;
+}
+
+/** An answer as the server takes it. */
+export type AnswerBody = { choices: number[] } | { value: boolean } | { text: string };
+
+/** One question of the host's results: what was asked and how the room answered (hidden text left out). */
+interface QuestionResult {
+  index: number;
+  question: PublicQuestion;
+  reveal: RevealView;
+}
+
+/** `GET games/:id/results`: the finished game as the host reads it and the summary PDF is drawn. */
+export interface GameResults {
+  questions: QuestionResult[];
+  ranking: RankedPlayer[];
+  /** How many players the ranking leaves out (nobody is shown last): a count, never names. */
+  othersCount: number;
+  /** Players the host hid: counted, never named. */
+  hiddenPlayers: number;
+  playerCount: number;
+}

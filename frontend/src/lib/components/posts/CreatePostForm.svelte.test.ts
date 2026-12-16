@@ -10,6 +10,7 @@ import { flushSync, mount, tick, unmount } from 'svelte';
 import CreatePostForm from './CreatePostForm.svelte';
 import { adoptTransitionAnimations } from '../../../test/adoptTransitionAnimations';
 import { m } from '$lib/paraglide/messages';
+import { MediaService } from '$lib/media';
 import { setCurrentUserId } from '$lib/stores/userState.svelte';
 import {
   ANONYMOUS_POST_IDENTITY,
@@ -79,6 +80,7 @@ beforeEach(() => {
   localStorage.setItem('canari_saved_user', 'user-a');
   setCurrentUserId('user-a');
   enqueuePost.mockClear();
+  vi.spyOn(MediaService.prototype, 'uploadLimits').mockResolvedValue(null);
   vi.spyOn(console, 'log').mockImplementation(() => {});
   vi.stubGlobal(
     'URL',
@@ -111,17 +113,18 @@ async function open() {
   return { target, app, onPostCreated };
 }
 
-function pick(target: HTMLElement, file: File) {
+async function pick(target: HTMLElement, file: File) {
   const input = target.querySelector<HTMLInputElement>('input[accept="image/*,video/*"]')!;
   Object.defineProperty(input, 'files', { value: [file], configurable: true });
   input.dispatchEvent(new Event('change', { bubbles: true }));
   flushSync();
+  for (let i = 0; i < 4; i++) await tick();
 }
 
 describe('CreatePostForm - closing keeps the media', () => {
   it('a video attached, the composer closed and reopened: the video is still there, and the banner says so', async () => {
     const first = await open();
-    pick(first.target, new File(['take'], 'canari-video-1.webm', { type: 'video/webm' }));
+    await pick(first.target, new File(['take'], 'canari-video-1.webm', { type: 'video/webm' }));
     expect(first.target.querySelectorAll('[role="listitem"]')).toHaveLength(1);
 
     // Back closes the composer: the modal unmounts it.
@@ -134,7 +137,7 @@ describe('CreatePostForm - closing keeps the media', () => {
 
   it('"Effacer" on the restored draft lets the media go with the text', async () => {
     const first = await open();
-    pick(first.target, new File(['take'], 'canari-video-1.webm', { type: 'video/webm' }));
+    await pick(first.target, new File(['take'], 'canari-video-1.webm', { type: 'video/webm' }));
     unmount(mounted.pop()!);
 
     const second = await open();
@@ -152,7 +155,7 @@ describe('CreatePostForm - closing keeps the media', () => {
 
   it('a close gives back the previews it made: the held FILE stays, its object URL does not', async () => {
     const first = await open();
-    pick(first.target, new File(['take'], 'canari-video-1.webm', { type: 'video/webm' }));
+    await pick(first.target, new File(['take'], 'canari-video-1.webm', { type: 'video/webm' }));
     expect(revoked).toEqual([]);
     unmount(mounted.pop()!);
     expect(revoked).toEqual(['blob:pick']);
@@ -161,7 +164,7 @@ describe('CreatePostForm - closing keeps the media', () => {
 
   it('a sign-out drops the held media from memory', async () => {
     const first = await open();
-    pick(first.target, new File(['take'], 'canari-video-1.webm', { type: 'video/webm' }));
+    await pick(first.target, new File(['take'], 'canari-video-1.webm', { type: 'video/webm' }));
     unmount(mounted.pop()!);
     forgetPostComposerMedia();
     expect(heldPostComposerMedia()).toEqual([]);
@@ -171,7 +174,7 @@ describe('CreatePostForm - closing keeps the media', () => {
 
   it('another account never opens the first one media', async () => {
     const first = await open();
-    pick(first.target, new File(['take'], 'canari-video-1.webm', { type: 'video/webm' }));
+    await pick(first.target, new File(['take'], 'canari-video-1.webm', { type: 'video/webm' }));
     unmount(mounted.pop()!);
 
     localStorage.setItem('canari_saved_user', 'user-b');
@@ -263,7 +266,7 @@ describe('CreatePostForm - a video filmed with its camera is a CanaReel (one cam
     // The camera stub is up; close it by publishing after a photo was picked first.
     unmount(mounted.pop()!);
     const second = await open();
-    pick(second.target, new File(['x'], 'IMG_1.png', { type: 'image/png' }));
+    await pick(second.target, new File(['x'], 'IMG_1.png', { type: 'image/png' }));
     second.target.querySelector<HTMLButtonElement>('button[data-post-camera]')!.click();
     flushSync();
     document.querySelector<HTMLButtonElement>('[data-camera-overlay-stub-publish]')!.click();
@@ -284,7 +287,7 @@ describe('CreatePostForm - a picked vertical short video is said to be a CanaRee
   it('a vertical video of 90 s or less: the notice names the rule and the lifetime', async () => {
     pickedVideo.metadata = { durationMs: 30_000, width: 1080, height: 1920 };
     const { target } = await open();
-    pick(target, new File(['take'], 'clip.mp4', { type: 'video/mp4' }));
+    await pick(target, new File(['take'], 'clip.mp4', { type: 'video/mp4' }));
     await settle();
     expect(notice(target)).toBe(
       m.reels_publish_from_composer_notice({
@@ -302,7 +305,7 @@ describe('CreatePostForm - a picked vertical short video is said to be a CanaRee
     ]) {
       pickedVideo.metadata = metadata;
       const { target } = await open();
-      pick(target, new File(['take'], 'clip.mp4', { type: 'video/mp4' }));
+      await pick(target, new File(['take'], 'clip.mp4', { type: 'video/mp4' }));
       await settle();
       expect(notice(target)).toBeNull();
       unmount(mounted.pop()!);
@@ -334,7 +337,7 @@ describe('CreatePostForm - a published post takes its media with it', () => {
     // The parent unmounts the composer the moment it is told the post is created, before any
     // effect of the composer flushes again.
     first.onPostCreated.mockImplementation(() => unmount(mounted.pop()!));
-    pick(first.target, new File(['photo'], 'p.jpg', { type: 'image/jpeg' }));
+    await pick(first.target, new File(['photo'], 'p.jpg', { type: 'image/jpeg' }));
     const publish = [...first.target.querySelectorAll<HTMLButtonElement>('button')].find(
       (b) => b.textContent?.trim() === m.post_create_publish_button_label()
     )!;

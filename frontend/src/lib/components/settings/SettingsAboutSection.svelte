@@ -133,9 +133,8 @@
           {updateTargetInstruction(target.kind)}
         {/if}
       </p>
-      <button
-        type="button"
-        class="border-cn-border text-text-main hover:bg-cn-bg inline-flex items-center gap-2 rounded-lg border px-4 py-2 text-sm font-bold transition-colors disabled:opacity-60"
+      <Button
+        variant="secondary"
         disabled={updating || target === null}
         onclick={() => void handleUpdate()}
       >
@@ -145,7 +144,7 @@
           : target
             ? updateTargetButtonLabel(target.kind)
             : m.common_loading_label()}
-      </button>
+      </Button>
     {:else}
       <p class="text-text-muted text-sm">{m.settings_about_up_to_date()}</p>
     {/if}
@@ -165,15 +164,10 @@
     <div class="border-cn-border space-y-2 border-t pt-4">
       <p class="text-text-main text-sm font-bold">{m.settings_about_log_label()}</p>
       <p class="text-text-muted text-xs leading-relaxed">{m.settings_about_log_desc()}</p>
-      <button
-        type="button"
-        class="border-cn-border text-text-main hover:bg-cn-bg inline-flex items-center gap-2 rounded-lg border px-4 py-2 text-sm font-bold transition-colors disabled:opacity-60"
-        disabled={exportingLog}
-        onclick={() => void handleExportLog()}
-      >
+      <Button variant="secondary" disabled={exportingLog} onclick={() => void handleExportLog()}>
         <FileText size={16} />
         {exportingLog ? m.settings_about_log_busy() : m.settings_about_log_button()}
-      </button>
+      </Button>
       <Button
         variant="secondary"
         disabled={sendingLog}

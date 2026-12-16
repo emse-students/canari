@@ -1,5 +1,6 @@
 // @vitest-environment happy-dom
 import { Log } from './Log';
+import { forgetConsoleWrapperForTest, installConsoleIdTruncation } from './logTruncate';
 import { forgetTauriCallbackAuditForTest, installTauriCallbackAudit } from './tauriCallbackAudit';
 
 const WARNING = (id: number) =>
@@ -12,12 +13,15 @@ describe('installTauriCallbackAudit', () => {
 
   beforeEach(() => {
     forgetTauriCallbackAuditForTest();
+    forgetConsoleWrapperForTest();
     clock = 1000;
     logged = [];
     vi.spyOn(Log, 'i').mockImplementation((_tag: string, message?: unknown) => {
       logged.push(String(message));
     });
     console.warn = vi.fn();
+    // The audit reads the warning on the console wrapper the app installs, so the tests use that one.
+    installConsoleIdTruncation();
     (window as unknown as { __TAURI_INTERNALS__: unknown }).__TAURI_INTERNALS__ = {
       callbacks: new Map<number, unknown>(),
     };
@@ -84,10 +88,21 @@ describe('installTauriCallbackAudit', () => {
     vi.unstubAllGlobals();
   });
 
-  it('is a no-op without the runtime registry', () => {
+  it('is a quiet no-op outside Tauri, and says so at debug level only', () => {
     delete (window as unknown as { __TAURI_INTERNALS__?: unknown }).__TAURI_INTERNALS__;
-    const before = console.warn;
+    const debug = vi.spyOn(Log, 'd').mockImplementation(() => {});
+    const warnLog = vi.spyOn(Log, 'w').mockImplementation(() => {});
     installTauriCallbackAudit(() => clock);
-    expect(console.warn).toBe(before);
+    console.warn(WARNING(7));
+    expect(logged).toHaveLength(0);
+    expect(debug).toHaveBeenCalledTimes(1);
+    expect(warnLog).not.toHaveBeenCalled();
+  });
+
+  it('accuses the runtime when it runs under Tauri but exposes no callback registry', () => {
+    (window as unknown as { __TAURI_INTERNALS__: unknown }).__TAURI_INTERNALS__ = {};
+    const warnLog = vi.spyOn(Log, 'w').mockImplementation(() => {});
+    installTauriCallbackAudit(() => clock);
+    expect(warnLog).toHaveBeenCalledWith('TAURI', expect.stringContaining('no callback registry'));
   });
 });

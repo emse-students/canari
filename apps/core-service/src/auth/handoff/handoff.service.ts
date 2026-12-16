@@ -92,7 +92,7 @@ export function handoffIssuer(frontendUrl: string | undefined): string | null {
 
 /**
  * MINTS THE ONE-TIME SIGN-IN HANDOFF (docs/wiki/sessions.md, "The sign-in handoff";
- * the design: docs/wiki/backlog.d/sign-in-handoff-to-the-ecosystem-sites-and-migallery-notifications.md).
+ * the design: docs/wiki/backlog.d/ecosystem-sign-in-handoff-sky-cercle-migallery.md).
  *
  * Canari, signed in, opens a sibling site that signs in through MiConnect: this service writes a
  * 60-second ES256 token naming the caller (`sub`), the site (`aud`) and the page (`dest`), and the

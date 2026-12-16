@@ -1,4 +1,5 @@
 <script lang="ts">
+  import Button from '$lib/components/ui/Button.svelte';
   import { X, ChartColumn } from '@lucide/svelte';
   import Input from '$lib/components/ui/Input.svelte';
   import PollOptionsEditor from './PollOptionsEditor.svelte';
@@ -106,14 +107,14 @@
       <ChartColumn size={16} strokeWidth={2.5} class="text-accent-icon shrink-0" />
       {m.post_poll_section_title()}
     </p>
-    <button
-      type="button"
+    <Button
+      variant="bare"
       onclick={onRemove}
       class="ui-icon-button text-text-muted hover:bg-cn-surface hover:text-text-main rounded-full transition-colors"
       title={m.post_poll_remove_label()}
     >
       <X size={16} />
-    </button>
+    </Button>
   </div>
 
   <div class="space-y-4">

@@ -1,8 +1,10 @@
 import { SvelteMap } from 'svelte/reactivity';
+import { connectivity } from '$lib/stores/connectivity.svelte';
 import { apiFetch } from '$lib/utils/apiFetch';
 import { deliveryUrl } from '$lib/utils/apiUrl';
 import { Log } from '$lib/utils/Log';
 import { registerPerReaderCache } from '$lib/utils/sharedCache';
+import { isTransportFailure } from '$lib/utils/transportFailure';
 import { mailClassOf, normalizeMailAddress } from './eligibility';
 
 /**
@@ -72,6 +74,16 @@ let readerRefused = false;
 const failuresSaid = new Set<string>();
 
 registerPerReaderCache(forgetMailGravatarFaces);
+// Connectivity PROVEN again is the event that offers the faces left unasked offline.
+connectivity.onReconnect(() => offerThrottled());
+
+/**
+ * The epoch an offline-deferred or throttled face waits on, read by the drawing effect ITSELF: a
+ * `$derived` that stays `undefined` never wakes its effect, so the retry is an explicit dependency.
+ */
+export function gravatarRetryEpoch(): number {
+  return retryEpoch;
+}
 
 /** Whether `address` may ever be asked about: an address outside the school domains (D14). */
 function isAskable(address: string | null | undefined): address is string {
@@ -113,6 +125,12 @@ export function wantGravatar(address: string | null | undefined, stillWanted: ()
   if (faces.has(key) || pending.has(key)) return;
   if (!stillWanted()) {
     Log.d('MAIL-FACE', 'a Gravatar was not asked: the switch is off');
+    return;
+  }
+  if (connectivity.isOffline) {
+    // Known offline: DEFERRED, not failed. Nothing is held; the reconnect offers it again.
+    Log.d('MAIL-FACE', 'a Gravatar was not asked: offline, offered again on reconnect');
+    throttled.add(key);
     return;
   }
   pending.add(key);
@@ -184,6 +202,14 @@ async function askOnce({ key, stillWanted }: Ask): Promise<void> {
   } catch (err) {
     if (sentIn !== generation) {
       Log.d('MAIL-FACE', 'a Gravatar request was aborted: switched off or forgotten');
+      return;
+    }
+    if (isTransportFailure(err)) {
+      // No transport: no answer about this sender, and no failure of the relay. Nothing is held;
+      // the face is offered again when connectivity is proven.
+      Log.d('MAIL-FACE', 'a Gravatar was not answered: no transport, offered again on reconnect');
+      pending.delete(key);
+      throttled.add(key);
       return;
     }
     sayFailure(err instanceof Error ? err.name : 'error');

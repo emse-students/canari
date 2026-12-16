@@ -135,7 +135,7 @@ export class AccountErasureService implements OnModuleInit, OnModuleDestroy {
    * (`account_erasure_successor`): the target erased first, no successor is written; after, it is
    * cleared from every job not yet sent. NOT covered: a social call already in flight with the
    * successor when the target's erasure commits, and a restore replay, which carries none
-   * (docs/wiki/backlog.d/erasure-strands-owed-cercle-top-ups.md).
+   * (docs/wiki/backlog.d/backups-retention-and-gdpr.md).
    */
   async requestErasure(subjectId: string, successor?: ErasureSuccessor): Promise<void> {
     const who = subjectId.slice(0, 8);

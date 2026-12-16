@@ -470,7 +470,7 @@ matches it - without one, a second save became `X.mp3 (1)` and lost its type. Tw
   root lists it as **"0 octet(s)"** - as it still lists three logs saved there on 15, 16 and 19
   October; the same log saved into the "Mi 9T > Download" root (external storage provider, which
   learns the size from the file system) lists 2,15 Mo. A file shared from the Downloads view
-  carries that provider's size to the receiver. `isProviderDocument(target)` now sends a
+  carries that provider's size to the receiver. (Superseded 2026-12-16: the save is now `save_staged_document_as`, see the decision of that day.) It sent a
   `content://` destination to `write_staged_document` (gallery plugin): the bytes are staged in the
   app cache like a shared file, and Kotlin copies them through `contentResolver.openOutputStream`,
   closed AFTER the copy, so the listener fires once the bytes are in. iOS and desktop return a path
@@ -531,8 +531,9 @@ every plugin with a JS command surface, and an exemption there is how that test 
 | Write on events that matter | A process or WebContent kill loses the unwritten batch, exactly the lines that explain it (an iPhone call died in setup and its export had NO line from four minutes before the death until the cold relaunch). So the batch is ALSO written on every ERROR line (a WARN rides along in the next batch) and at `flushAppLogAtMilestone(reason)`, called by `CallService` at call start, accept, the first offer sent (the negotiationneeded path) or received, the first connection and the end (once per call, after `cleanup`'s own lines; each writes a `[APPLOG] milestone: <reason>` line, so a log that stops is read against the last milestone). Bounded by events, never by line volume: L, I and W lines never ask for a write, requests coalesce (one write in flight, at most one queued, which takes everything pending). The ring is bounded by size AND by record count (512), so many small writes cannot grow the (key, size) walk each write does. Still no timer. |
 | Unclean end | A `localStorage` marker (`canari_applog_on_screen`) is set while the app is on screen (`1`), set to `leaving:<epoch ms>` at the leave-screen edge (`onAppScreenChange` false, `pagehide`), and cleared only once THAT edge's leave-screen write has settled - landed, or cut short by the suspension and kept for the return (said at the time). It used to be cleared synchronously at the edge, so a process killed while the write was on its way lost the session's last lines AND the report of their loss (owner's Android log, 2026-11-25: a session's last minutes vanished with no line at the next boot). A marker still set at boot, on the mobile shells only, the ones with the `canari:foreground` contract (two browser tabs share `localStorage`, and a desktop quit may fire neither `visibilitychange` nor `pagehide`), logs ONE line. `1` is a W, `the previous session ended while on screen (killed or crashed) - last written line at <stamp>`: nothing normal ends a session in front. `leaving:` is an I, `the previous session's leave-screen write never settled (killed while leaving, or suspended and reclaimed in background) - left the screen at <stamp>, last written line at <stamp>`, on every platform: WebKit settles a write it suspended only on RESUME, so a backgrounded iOS app jetsammed mid-write leaves exactly the marker a kill leaves (and Android's cached-app freezer can do the same). The marker cannot tell a fault from a normal reclaim, and a normal reclaim must never be reported as a fault, so the line accuses nothing - it marks where the log may have lost its last lines. A jetsam after the write settled finds the marker cleared and is never reported. **Owed a phone reading** (WebKit commits `localStorage` asynchronously): background, wait, kill, relaunch, confirm no false report - [readings](../device-verification.md#the-readings-of-2026-11-23-180-alpha3-iphone-12-the-resume-from-settings-the-pushes-name-and-logo-the-banners-the-share-logos-the-ios-27-launch). |
 | Bound | After each write, the oldest records are deleted until the total is under **2 MiB** (UTF-16 code units; a redacted line is ASCII). Rotation is by SIZE. The newest record is never evicted. |
-| Failure | No IndexedDB, or a failed write ON screen: persistence stops for the process, said ONCE at `error` (`[APPLOG] the in-app log is no longer written to disk`), lines stay in a 256 KiB memory tail (oldest dropped and counted), and the export header names the state. **The export still reads the ring already on disk** - it read the memory tail alone, 19 KB against 191 KB stored (iPhone 12, 1.2.9-alpha.3). Not a second storage path. |
+| Failure | No IndexedDB (stops for the process) or a failed write ON screen. **A failed write on screen no longer ends the writer** (a real defect found while investigating the 2026-12-15 loss, NOT its cause: one failure ended persistence for the session, and its own accusing line sat in the batch it could never write): the state reads `failed`, the failure is said ONCE per streak at `error` (`[APPLOG] the in-app log is no longer written to disk`), the lines stay queued in a 256 KiB memory tail (oldest dropped and counted), and the next write the app asks for anyway (every 200 new lines, an ERROR, a milestone, leaving the screen, an export) tries again; the first to land returns the state to `ok` and logs `written to disk again after N failed write(s)`. A `localStorage` marker (`canari_applog_write_failed`, mobile shells) holds the time of the first failed write until one lands: still set at the next boot, that boot warns `the previous session's log writer stopped at <stamp> and never resumed`, with the last line that reached disk. **The 2026-12-15 loss was the cadence, plus iOS** (iPhone 12 and Mi 9T, `1.10.3-alpha.3`): the writer was alive (Mi 9T read over CDP: quota 127 MB of 10.8 GB, 158 rows, newest 08:21:44, one more chunk at 08:31 when the photo picker hid the page), lines are written per batch (200 lines, an ERROR, a milestone, leaving the screen), and the iPhone's leave-screen write was cut by the suspension before it committed (boot line `the previous session ended while on screen - last written line at 07:57:56`; each home press before a pull lost its flush). **The background task did NOT fix it (read 2026-12-15, `1.10.3-alpha.7`, bench iPhone 12):** with lines pending, the file ended 40-60 s before the home press and stayed there for 70 s; the lines landed only at the next launch. The ring is IndexedDB, written by the WebContent process, which iOS suspends independently of the app process's `holdWhileLeaving` task. The fix is the native hand-off in the next row. The export header names the state. **The export still reads the ring already on disk** - it read the memory tail alone, 19 KB against 191 KB stored (iPhone 12, 1.2.9-alpha.3). Not a second storage path. |
 | Write cut short off screen | WebKit aborts the IndexedDB transaction in flight when it suspends a backgrounded WebView, so on iOS the leave-screen flush lost that race (`log write failed` 69 ms after `[LIFECYCLE] App in background`, alpha.2 and alpha.3). A write that fails while the app is OFF screen (known from the same `onAppScreenChange` that asked for it) is not a storage failure: its lines go back in front, the connection is dropped, the batch thresholds stop asking until the app is back, and the return writes them. WebKit delivers that abort on RESUME, so the app may already be on screen when it arrives: the hold then applies only while the app is still off screen, and otherwise the lines are written again at once. One `info` line says so. `appLog.test.ts` pins it. |
+| Native hand-off on leave (iOS only) | At the leave (screen change or `pagehide`), `handOffToNative` posts the pending lines NOT YET handed over (sequence numbers above `spilledThroughSeq`) to the native process, synchronously before the hold begins and before any IndexedDB write: `applog_spill_append` (`commands/applog_spill.rs`) appends one JSON record `{session, firstSeq, lastSeq, text}` to `applog-spill.jsonl` under the app data directory (bounded at 1 MiB, oldest records dropped and said). The lines also stay pending, so the IndexedDB write still runs on resume. At the NEXT boot `foldSpillIntoRing` runs first on the write chain: per session it stores only the sequence numbers above the highest stored one (so nothing is written twice and a resumed write is not doubled), discards the native records only once stored, and says `[APPLOG] native hand-off folded into the log`; a failure leaves the file for the next boot. `tools/ios-device/applog.mjs` merges the file into its pull, so a pull taken while backgrounded sees the lines. Android and the web never call it. **Read on the bench iPhone 12, `1.11.0-alpha.4`, 2026-12-16 (the lead): PASS.** The spill pulled WITHOUT relaunching, 10 s after the home press, held the leave's own lines as single-line records stamped at the press (`[WS] Paused`, `[LIFECYCLE] App in background`, `[MLS] state handed off`, `[ShareTargets] published (left the app)`); after a terminate and a cold relaunch the boot said `[APPLOG] native hand-off folded into the log: 1 lines in 1 of 7 record(s)` and each of the 77 spilled lines was in the ring exactly as often as in the spill, with no gap or overlap warning. A first count reported two lines missing: the workstation reader (`applog.mjs`) dropped a chunk's first line and kept junk after its last, fixed in `tools/ios-device/applog-decode.mjs` and confirmed by pulling the same phone again. **Off screen, EVERY line is handed over by the `push` that captured it** (alpha.3 reading, bench iPhone 12: an edge-only hand-off saved the lines before the leave and lost the leave's own - LIFECYCLE, WS paused, MLS hand-off, share targets - because the session's leave sequence logs after the edge listener, partly after an await). It runs before any write can take the line from the batch, needs no timer and no listener order, and the sequence-number dedup keeps each hand-off to the lines not yet handed over. **Volume is bounded by the platform, not by a timer**: iOS suspends the WebView seconds after the screen is left, so only a few dozen lines follow an edge (about 100 bytes of JSON overhead each, far from the 1 MiB spill bound). **A refused hand-off is said ONCE per off-screen stretch and stops the per-line hand-off until the next screen edge**: its own error line is captured after an await, and re-offering it would loop against a native side that keeps refusing; the failed record rewinds the handed-over mark to just before its own first line (never above another failed record's rewind), so the next edge offers those lines again. A failure is tied to its stretch (the screen-edge counter at launch): one landing after the screen changed rewinds and is printed at debug, never muting or speaking for the current stretch. **A run with holes (a memory-bound drop inside a re-queued batch) carries `seqs`, one number per line**, and the fold trims it by number, exactly (without it a count that differs from the span skipped the trim and stored the overlap twice); a contiguous record has no `seqs`. **The boot fold orders a session's records by sequence number** (a failed record re-offered later in the file would otherwise be trimmed by a later success's coverage and lose its first lines). **The IndexedDB write is started together with the hand-off, never chained behind its reply** (a frozen IPC must not delay it); the boot fold deduplicates whichever landed. **The fold discards by identity, not by count**: the page gives back the exact lines it read and the native side removes only those, so an append or a bound drop between the read and the discard cannot delete unread records. **PASS of the reading requires the spill file, pulled WITHOUT relaunching, to contain the `[LIFECYCLE]` line stamped at the home press.** |
 | Wipe | `wipeDeviceToFactory` calls `discardAppLog()` (empties, closes, stops writing for the process) before the `CanariDB*` prefix delete removes the database; `onversionchange` closes the connection too, so the delete cannot block. A sign-out does NOT clear it: "I was logged out" is exactly the report it must survive. The cost, accepted rather than missed: the next account to sign in on that device can export the previous one's REDACTED lines (8-character id prefixes, times, error kinds). |
 | Export | Settings > About > **Save the log**: user-initiated only, through `downloadDecryptedFile` - the browser download on the web, the native save dialog in the app (Android's document picker, written through the provider's own stream, for the reason given in the download rules above - iOS's Files picker, the desktop save panel). The file is `canari-log-<version>-<date>-<time>.txt`, `text/plain;charset=utf-8`. A header gives version, platform class (`android-app`, never the model), export time and UTC offset, line / redacted / dropped counts and the storage state. |
 
@@ -679,8 +680,7 @@ not read (no storage, a discarded log, a failed read). A non-zero `G` is also ON
 gap, keyed durably by the record's key (`canari_applog_gaps_said`), so an export never repeats it. A
 seam that loses lines with `D` at 0 is a defect of the writer, and the next iPhone pull now says which it was.
 
-Tests (`appLog.test.ts`): the pure seam rule, the high-water mark (1-10, 5-7, 11-12 is no hole), the front-drop subtraction, a record removed from the middle reported once and not again, a re-queued failed write, a memory drop, ring eviction, two sessions interleaved, and `null` when not read. Reading owed:
-[reading entry](../backlog.d/reading-owed-the-in-app-log-reports-a-lost-line-at-a-record-seam.md).
+Tests (`appLog.test.ts`): the pure seam rule, the high-water mark (1-10, 5-7, 11-12 is no hole), the front-drop subtraction, a record removed from the middle reported once and not again, a re-queued failed write, a memory drop, ring eviction, two sessions interleaved, and `null` when not read. Closed 2026-12-11 (a many-trips soak test, mutation-proved).
 
 ### The push service's lines in the in-app log (2026-11-04)
 
@@ -935,6 +935,19 @@ only because it publishes a target and lets a mounted effect route it. The route
 before `routerReady`, which the root layout resolves in its first `afterNavigate`: the same wait the
 iOS tap drain makes, for every branch. Test: `appLinkRouter.test.ts`.
 
+**OUR OWN SCHEME IS PARSED FROM THE STRING, NEVER BY THE ENGINE** (`parseOwnLink`,
+`$lib/mobile/ownSchemeLink.ts`, 2026-12-12). Sign-in on the Android 15 emulator was refused although
+the callback reached the app: the log read `Parsed URL protocol: fr.emse.canari: host:` (empty) and
+the link went to the unknown-host branch. Measured through the devtools forward: the emulator
+image's System WebView is Chromium 124, where `new URL('fr.emse.canari://callback/x?code=1')` gives
+host `""` and pathname `//callback/x` (a non-special scheme's host is not parsed); the bench phone's
+newer WebView parses an opaque host, so the same code worked there. The earlier `normalizeAppLink`
+(three slashes to two) could not help, the string was already the two-slash form. Now every consumer
+(the host tables in `appLinkRouter`, `appRouteForDeepLink`, `proposalQueueAssociationId`,
+`chatTargetOfLink`, `bannerRouteKey`, `describeDeepLink`) reads one `{name, pathname, search}` split
+from the string, for any run of slashes; only http(s) links go through `new URL`. Test:
+`appLinkRouter.test.ts` stubs `URL` as that engine, and fails if the router reads the host from it.
+
 The diagnosis is cheap when a cold start misbehaves, because each hop logs separately: the OS prints
 `START ... act=android.intent.action.VIEW dat=fr.emse.canari://chat/...`, the WebView prints
 `[hooks] Deep-link listener registered`, the handoff prints `[hooks] Processing URL`, and the product
@@ -1147,7 +1160,7 @@ Notification Center over an open app was lost. The fix:
   `READ_ELSEWHERE.lock`; never under `OUTBOX_LOCK`, and Rust tells Kotlin only outside its file lock.
   Not done on Android: the read watermark of the answer (as on iOS's page path), and mark-as-read
   from a banner over the open app, which still queues natively (the
-  [backlog entry](../backlog.d/p2-ios-mark-as-read-from-a-banner-over-an-open-app.md) names both
+  [backlog entry](../backlog.d/ios-native-push-extension-and-share.md#p2---ios-mark-as-read-from-a-banner-over-an-open-app-is-refused-and-its-watermark-erased) names both
   platforms' shared cause). Tests: `QuickReplyRouteTest` (the route, the settlements, the sweep's
   selection), `androidQuickReplyHandoff.test.ts` (the route on the guard, the line written, recorded
   and drawn sending before the page is told, the settlement wiring), the Android cases of
@@ -1164,7 +1177,7 @@ Notification Center over an open app was lost. The fix:
   `CanariSendQuickReplyNatively`, from `mls.bin`, which that leave made current - when its
   checkpoint succeeded: a FAILED checkpoint still releases (`runLeave`'s `finally`), over a live
   manager ahead of the file, and a native send then re-issues a generation it spent. Rare (a failed
-  seal or write at the leave), not closed here: [entry](../backlog.d/p2-a-failed-leave-checkpoint-releases-the-guard-over-a-live-manager-ahead.md).
+  seal or write at the leave), not closed here: [entry](../backlog.d/mls-state-ownership-native-checkpoint-and-resume.md#p2---a-leave-whose-checkpoint-failed-still-releases-the-guard-over-a-live-manager-ahead-of-mlsbin).
   "Delivered" is decided on THE REPLY'S OWN ID (`receivedAts[messageId]`, every entry the drain sent,
   a receive time of 0 included - else the durable record `outbox_sent.ndjson`, read under the mirror
   lock by `CanariOutboxSentReceivedAt`, since the reply's journal append is outside that lock and a
@@ -1181,7 +1194,7 @@ Notification Center over an open app was lost. The fix:
   10 s heartbeat refreshes (`FOREGROUND_GRACE_MS`, 30 s). A leave releases it at once
   (`pause_mls_foreground`); a leave that never ran it - its hold rejected across the MLS port, or the page was frozen
   first - leaves it to lapse 30 s after the last heartbeat, and a reply in that span is routed to the
-  page ([the port hold](../backlog.d/hand-off-hold-failure-stops-the-ratchet.md)). **A reply that
+  page ([the port hold](mls-shared-worker.md)). **A reply that
   arrives DURING the leave, after the hand-off and before the release**, sees the guard held and goes
   to the page, whose MLS operations are parked by then: its send waits for the return, the page
   answers `pending`, and the line leaves with the next native drain once the release has run.
@@ -1342,7 +1355,7 @@ Notification Center over an open app was lost. The fix:
   own lines, the outcome codes reaching the listener).
 - **Mark-as-read from the banner over an open app is still native.** Its watermark goes through the
   same outbox mirror, so the same refusal and erasure apply to it. It is OPEN
-  ([backlog](../backlog.d/p2-ios-mark-as-read-from-a-banner-over-an-open-app.md)).
+  ([backlog](../backlog.d/ios-native-push-extension-and-share.md#p2---ios-mark-as-read-from-a-banner-over-an-open-app-is-refused-and-its-watermark-erased)).
 - **A notification response is completed ON THE MAIN THREAD (2026-11-15).** Read on the iPhone 12
   (TestFlight `1.6.12-alpha.2`): "Marquer comme lu" from a KILLED app did all its work - the
   conversation's notification cleared, the badge at 0, the watermark at the sender's instant drained -
@@ -1462,6 +1475,7 @@ destination column is what the app opens, the coverage column is what a test or 
 | `event_proposed` | FCM + APNs | `associationId`, `action` | `/admin/agenda` | same | routes (iOS read on hardware 2026-10-05) |
 | `event_validated/rejected/updated/deleted/pending` | FCM + APNs | same | `/calendar` | same | routes |
 | `profile_correction_applied/refused` | none (`skipPush`) | `requestId` | in-app row only, `/profile` | `notificationTarget.test` | no push by design |
+| `alumni_merge_done` | none (`skipPush`) | merge id | in-app row only, `/profile`; floor `1.10.1` | `notificationTarget.test` | no push by design ([decision](../decisions/2026-12-11/the-merged-alumnus-is-told-by-an-in-app-notice-only.md)) |
 | `live_cut`, `live_suspended`, `live_withdrawn` (WP-L8b, 2026-10-21) | FCM + APNs | `target: 'notifications'` (wins over `postId`, the live's or the member's id) | `/notifications`, where the inert row says it | `push-target.spec`, `deepLinkRoutes.test`, `deepLinkHostsDeclared.test` | never run on a phone; never muted by a category ([lives](../services/lives.md#the-three-pushes-a-broadcaster-gets-wp-l8b)) |
 
 A push whose target is `notifications`, tapped while `/notifications` is ALREADY the open page, is a `goto` to the same route: the page does not remount, so its `onMount` read never runs. The page re-reads on `afterNavigate` when the navigation lands on the route it left (`isReentryOfSameRoute`), once, and a fresh mount from another route is not a re-entry (fixed 2026-11-18; [entry, closed by the S5 readings](../device-verification.md#the-phone-readings-of-2026-11-18-s5-170-alpha12-the-alpha12-fixes-on-both-phones)).
@@ -1561,7 +1575,7 @@ restore) would replay the same way. And a declared change means the app must re-
 Compose-less WebView text scaling already does through the system. The defect was the replay, so the
 replay is fixed where it starts.
 
-**Reading owed:** [the reading](../backlog.d/reading-owed-a-recreated-activity-keeps-the-session-and-shows-no-failure.md).
+**Reading owed:** [the reading](../backlog.d/android-native-and-the-tauri-shell.md#p2---a-recreated-android-activity-still-logs-destroyed-webview-calls-session-is-kept).
 
 ### The install-source probe
 
@@ -1825,7 +1839,7 @@ donate the leaving account's sender again. So:
   the sign-out's group delete and `deleteAll` both answered success from the APP process, the app's
   five share suggestions left the sheet, and two senders the extension had donated stayed:
   `INInteraction.delete` reaches what the CALLING bundle donated, and the extension is another
-  bundle ([the entry](../backlog.d/p2-the-share-sheet-still-offers-the-previous-account-s-sender-after-a-sign-out.md)).
+  bundle (the entry (entry deleted 2026-12-12)).
   So the extension keeps a ledger in the App Group store:
   - `message_donations_owner` names the account whose senders its group holds, written BEFORE
     every donation (`recordDonationsOwner`). A run donates nothing (no communication style, a
@@ -1905,7 +1919,7 @@ setting off still removes the share sheet's own suggestions.
 `CanariShowMessageNotification`) stays plain; the extension draws the push banners.
 **Compiled by CI only; owed on the iPhone 12** - Focus with Canari allowed lets a message through,
 Focus without it holds it back, the avatar shows, groups (and their mentions) show their name, a signed-out phone donates nothing
-([backlog](../backlog.d/ios-communication-notifications.md)).
+(backlog).
 
 ### The extension's copy of the state follows every write (2026-11-05)
 
@@ -2300,7 +2314,7 @@ refused pass after one succeeded keeps the native bar** at error level, with its
 is not retried until the next change; only a refusal before any pass hands the bottom to the web
 bar. **A pass that outlives a destroy configures nothing**, and the mount's setup removes a bar the
 plugin already holds, since `onDestroy` removed none while the status was `pending`. The visible 4-then-5 rebuild of every cold start remains - the gate is `off` until the
-live answer - and is its own entry, [mail mode at cold start](../backlog.d/native-tab-bar-mail-mode-at-cold-start.md).
+live answer - and is its own entry, [mail mode at cold start](../backlog.d/ios-native-share-theme-glass-and-traces.md#p3---the-ios-tab-bar-is-built-with-four-tabs-then-five-on-every-cold-start-the-servers-mail-mode-is-not-known-until-apiversion-answers).
 Android has no native bar: `BottomNav` draws `places` in one synchronous `{#each}`, so there is no
 second read to disagree with the first.
 
@@ -2624,6 +2638,49 @@ Diagnose from `docker logs canari-local-nginx-1` (the plugin's user agent is
 `tauri-plugin-http`, the WebView's is the iPhone's) and `idevicesyslog`.
 
 ## Android specifics
+
+### A one-time microphone or camera grant ends the process at the save dialog (2026-12-13)
+
+A microphone or camera permission granted "only this time" is revoked by the system when the app
+leaves the foreground, and Android ends the process with it (`am_kill ... one-time permission
+revoked`). The save dialog (`ACTION_CREATE_DOCUMENT`, through `plugin-dialog`) is another activity, so
+opening it counts as leaving: the grid viewer's Download died a minute after the dialog opened (Mi 9T,
+2026-11-30).
+
+**NARROWED (owner, 2026-12-16, [decision](../decisions/2026-12-16/every-download-asks-where-to-save.md)): the member is asked where to save, Android included, EXCEPT while the microphone is in use.** `writeThroughSaveDialog` asks `mediaCaptureInUse()` (`utils/audioSession.ts`: a call phase of calling or incall, or a held microphone - the app's own durable state, never a timer or a failure) and logs the branch with its reason. Capturing: the mechanism below, and the "saved into Downloads" notice carries an Open action (`open_download`, `GalleryPlugin.openDownload`: ACTION_VIEW on the MediaStore row with a read grant). Not capturing, and on iOS and desktop always: the picker. A picker that cannot open is an error, never a switch. A mail attachment tap that "did nothing" was this silent write with no toast (it bypassed `downloadDecryptedFile`). Known limit: a video-only camera stream holds no microphone and is not seen.
+
+**Decision (owner, 2026-12-13, narrowed to the microphone-in-use case): no dialog on Android, the file goes to Downloads through MediaStore.**
+The first build (detect the one-time grant and explain it) was withdrawn the same day: the flag word
+is read with `PackageManager.getPermissionFlags`, a hidden system API that needs
+`GRANT_RUNTIME_PERMISSIONS` / `REVOKE_RUNTIME_PERMISSIONS` / `GET_RUNTIME_PERMISSIONS`, so an ordinary
+app could never read `FLAG_PERMISSION_ONE_TIME` and the guard would always have answered "unreadable".
+Nothing of that detection remains.
+
+**The only call site** is `writeThroughSaveDialog` in `utils/fileDownload.ts`, which every UI download
+(`downloadDecryptedFile`, `saveObjectUrlAs`, `saveBlobAs`) goes through. On Android it first calls
+`saveIntoDownloads`:
+
+1. The bytes are staged (`stageBlob`, like a reel) and the gallery plugin's `save_staged_download`
+   command (Rust, then `GalleryPlugin.saveDownload`) inserts a row in `MediaStore.Downloads`
+   (`RELATIVE_PATH = Download`, `IS_PENDING = 1`), copies the staged file into it, then flips
+   `IS_PENDING = 0`. No permission and no picker: nothing leaves the app, so the one-time grant is
+   never revoked.
+2. The file keeps the media's own name (`DownloadFile.safeName`: last path segment, reserved and control
+   characters replaced, capped at 120 characters keeping the extension) and the type is decided by the
+   extension first, the caller's hint second (`DownloadFile.mimeFor`); both are pure and pinned by
+   `DownloadFileTest`. A name already taken is suffixed by MediaStore itself (`name (1).ext`); the
+   page shows the name MediaStore kept (`common_download_saved_to_downloads`).
+3. A failure deletes the half-written row and rejects (typed `GalleryError`, logged at entry, decision
+   and error); the page discards the staged copy and surfaces the failure.
+4. `minSdk` is 28 and `MediaStore.Downloads` starts at API 29: on Android 9 the command answers
+   `{status: "unsupported"}` (a native fact, not a learned failure) and the page keeps the system save
+   dialog. **There, and only there, a one-time grant can still end the process at the dialog**; this is
+   accepted.
+
+Desktop, iOS and the web are unchanged (the dialog or the browser download). The attach pickers
+(`nativeAttachPicker.ts`, `plugin-dialog`'s `open`) leave the app the same way and are not touched
+here. Read on the Mi 9T on 2026-12-13 (`1.10.2-alpha.3`): PASS
+([reading](../device-verification.md#the-readings-of-2026-12-13-1102-alpha3-a-download-lands-in-downloads-with-no-save-dialog)).
 
 ### The process exists before the first unlock, and nothing in it may assume otherwise (WP-DIRECTBOOT-1)
 
@@ -3321,7 +3378,7 @@ letter-only), the iOS app
 is a `[PUSH_WAKE]` ERROR and a notification that says the message could not be loaded - never the
 generic text. On Android a fetch that never reached the server is also HELD and replayed once a
 network is back ([below](#a-wake-up-push-the-network-refused-is-held-too-2026-12-03)). Design, failure table and the P1 interlock:
-[push-payloads-carry-nothing](../backlog.d/push-payloads-carry-nothing-for-google-and-apple.md).
+[push-payloads-carry-nothing](../backlog.d/push-payloads-content-free-push.md#p1---push-payloads-carry-nothing-for-google-and-apple-owner-recorded-2026-11-01-decided-and-built-2026-11-02-switch-off-raised-from-p2-on-2026-11-10-by-principle-1-of-the-charter).
 
 MessagingStyle takes two `Person`s and **both** need an icon. The sender's comes from `fetchAvatar(senderId)`; ours comes from `fetchAvatar(loadUserId())` - Android attributes the inline reply to the self `Person` while the reply is in flight, so an iconless self is a blank face on the only message in that thread the user actually wrote. `MlsContextLoader.loadUserId` reads just the `userId` field of `push_context.json`, deliberately not `loadPushContext`, whose expensive half is a Keystore round trip this caller has no use for. iOS shows a single attachment image rather than a thread, so it has no self `Person` and nothing to fix there.
 
@@ -3520,7 +3577,7 @@ pushed with the app in the background, then the app brought back - one line each
 `0 added, 2 upgraded`. That was a WARM resume, whose path already injected first; the owner's case is
 a page started anew (whether its native process survived is not in the log), and the reading owed
 is one:
-[the entry](../backlog.d/reading-owed-a-pushed-message-is-not-announced-again-at-a-cold-start-on-the-mi-9t.md).
+[the entry](../device-readings-1-10-1-mi9t-final.md).
 Tests: `AlertedMessageTest`, `SupersededLinesTest`, `ReadElsewhereMarksTest` (JVM),
 `announced_wire_tests` (Rust), `dismissedNotificationReplay.test.ts`, `startupOrder.test.ts`,
 `nativeNotification.test.ts`.
@@ -4046,7 +4103,7 @@ identity (below), and the author sees a SYSTEM NOTIFICATION or nothing - never a
 | Force-stopped (`am force-stop`, "Force stop" in Settings) | **nothing until the app is next opened** | none: Android delivers no FCM to a force-stopped app. An OS rule, not a Canari defect |
 | Foreground, ANOTHER screen (feed, another conversation) | notification | the frame trigger (the push is suppressed by `MainActivity.isInForeground`) |
 | Foreground, THAT conversation open | **nothing, by design** | the bubble on screen carries the reaction; both triggers stand down |
-| Reactor OFFLINE when reacting | the reaction is durable, **the push is dropped** | [p3 entry](../backlog.d/p3-a-conversation-created-offline-and-the-reaction-notice-are-not-owed.md) (`notifyReaction` is fire-and-forget) |
+| Reactor OFFLINE when reacting | the reaction is durable, **the push is dropped** | [p3 entry](../backlog.d/owed-writes-and-offline-copies.md#p3---creating-a-conversation-or-adding-a-member-offline-is-told-after-the-tap-and-the-reaction-notice-to-the-author-is-dropped-2026-11-30) (`notifyReaction` is fire-and-forget) |
 
 A reaction by the author on their own message notifies nobody (the server drops it, MUT-13). A removal
 notifies nobody (a second tap on the same emoji toggles it off). On the web and desktop there is no
@@ -4096,6 +4153,8 @@ entry, no heads-up, no vibration - by design), and `MainActivity.onResume` clear
 notifications.
 
 #### The frame trigger of a reaction (2026-11-17)
+
+**Matches the owner's rule of 2026-12-12 (checked against the code, [decision](../decisions/2026-12-12/the-owner-answers-of-2026-12-12.md)):** a LIVE reaction to my message raises a banner when I am elsewhere in the app, and nothing when I am already looking at that conversation, where the reaction shows under the message (Messenger's behaviour). `reactionTriggerRefusal` refuses on `arrivalSeen` (the conversation open, or its row in a list on screen, the message path's own predicate), and the foreground drops of the push (`MainActivity.isInForeground`, iOS `willPresent`) are covered by the frame trigger. One nuance, the same rule as a message: a conversation whose row is visible in a list on screen also counts as seen. A catch-up never announces.
 
 A reaction now has the second trigger a message has. Every applied reaction frame - the MLS path
 (`setupMessageHandler` -> `applyReactionFrame`, which returns what it changed and whose message it
@@ -4318,6 +4377,8 @@ Both Android and the iOS NSE run the same ladder when an encrypted MLS message p
 
    The iOS NSE cannot enqueue work from the extension, so it shows the fallback directly.
 
+   **A first-seen group while the app is suspended gets the generic line, and that is the decided text** (2026-12-13, [NOTIF-2](../cross-client-campaign.md)): a group's name is sealed in its MLS state, which the NSE does not hold for a group it has never joined, so no name can be known at that point; opening the app joins the group and the real line replaces the generic one.
+
 **Every answer of this ladder may carry `ownDeviceAdded`** - the keys of the "a new device was added to your account" alerts the commits it merged in memory produced. Both platforms claim them in a shared marker ledger and raise one local notification for the keys they claimed (`announceOwnDevicesAdded` in Kotlin and in the NSE); see [mls-protocol](../protocols/mls-protocol.md#new-device-notices-decided-by-the-user-2026-10-22-refined-the-same-day).
 
 This order matters because a silent commit push advances the epoch but cannot persist state while the app is closed; the next message push therefore looks like an epoch gap on a group that is already joined. Running catch-up first for local groups avoids the old ~9.6 s retry loop.
@@ -4429,7 +4490,7 @@ Tests (JVM, `frontend/src-tauri/android-tests`): `ServerFetchTest`, `HeldFramesT
 `SupersededLinesTest` (including the insertion place), `PlaceholderRepliesTest` (including own lines
 skipped), and the ladder cases in `PushDecryptLadderTest` (an unreachable catch-up, a yielding one and
 a locality the lock kept from being read are handed on, never left refused). Owed on the Mi 9T:
-[the reading](../backlog.d/reading-owed-a-push-the-network-refused-is-replayed-on-the-mi-9t.md).
+[the reading](../device-readings-1-10-1-mi9t-final.md).
 
 ##### A wake-up push the network refused is held too (2026-12-03)
 
@@ -4562,8 +4623,17 @@ when the user opened the conversation.
   `HeldFrameWorker.settleWakesRead` settles every held wake whose `frameKey` is among the announced
   row ids, so `handBack` and `takenOverByApp` no longer keep a frame the app has read. Rows the page
   reads without drawing a banner are still settled by the replay's `gone` answer, as before.
-  **Not closed:** a held wake's own replay that draws the real message may still alert (the notice's
-  set is not read there). **iOS** has the same hole (the NSE's refused fetch alerts, the page's
+  **A held wake's own replay is covered too (Android):** `handleMlsFrame` hands the replayed row's
+  queue id to `showMessageNotification(queuedId = ...)`, which puts it in the drawn identity, so
+  `coveredByNotice` marks it and the draw is a silent re-draw (`RepostAlert.Mode.SILENT`: no existing
+  post to update, so `setSilent`); the row is forgotten after the post. Same durable set, no clock.
+  `handleMlsFrame` serves EVERY push, so `queuedId` is set for every drawn frame; that is harmless
+  because the wake set only holds rows a notice alerted for. **Assumption: queue row ids are globally
+  unique** (the set is device-wide, not keyed by account): checked, `QueuedMessage.id` is
+  `@PrimaryGeneratedColumn('uuid')` (`queued-message.entity.ts`), one table for every recipient.
+  `androidWakeReplayWiring.test.ts` pins the two wiring edits at source level.
+  `AlertedMessageTest` (a replay naming only its drawn row) fails without the drawn row in
+  `noticedIds`/the identity. **Not closed on iOS:** the same hole (the NSE's refused fetch alerts, the page's
   claim is keyed conv:sender:at, which the wake does not know) and it is not a symmetric edit: left
   unchanged, the page already sends the field and the Swift ledger ignores it.
 - **Ended by durable state, never a clock.** The server's row: `gone` ends it; a frame read without
@@ -4993,7 +5063,7 @@ shared file's name, a path. Only a Swift `Logger` call redacts it (an interpolat
 unless marked `.public`), so the scan exempts it THERE alone, unmarked; `NSLog`, Swift `print` and
 `os_log` write it whole, and there a line says the error's domain and code instead -
 `CanariErrorReason(error)` (`canari_push.h`) in Objective-C, `errorReason(error)` in the NSE. A file
-NAME is content for the same reason: `take_picked_file` says a copy's share id, never its path.
+NAME is content for the same reason: the picked-file commands say a copy's size, never its path.
 
 ### FCM message cache
 
@@ -5040,7 +5110,7 @@ push's cache is injected, and a take (a directory check since 1.8.4-alpha.8) eve
 day for the entries a foreground app almost never receives: Android's foreground guard skips MLS
 pushes while the activity is in front, so an entry written with the page alive is one whose decrypt
 straddled the return, or a reply sent natively at the PIN gate. Guard: `fcmCacheSignal.test.ts`.
-The Mi 9T reading owed is in [the backlog entry](../backlog.d/p2-the-fcm-cache-take-is-driven-by-a-five-second-timer.md).
+The Mi 9T reading was closed by a provoking test (2026-12-12): the refusal line, the take owed to the drain's end and the absence of the timer are asserted in `fcmCacheSignal.test.ts`.
 
 ### The kind of conversation is its own field, because a name could never carry it (2026-09-21)
 
@@ -5134,6 +5204,10 @@ included. Whether the rows already stuck are worth recovering is the user's deci
 **The cache also carries OUTGOING messages, not only received ones.** A notification quick reply is built and delivered entirely natively (`writeSentMessageToCache` on Android, `CanariWriteSentMessageToCache` on iOS), so it never becomes a TypeScript outbox entry - and `reconcileOutboxSent` only *deletes* entries. Without an entry here, a reply the peers received would leave no trace whatsoever on the device that sent it, which from the app is indistinguishable from a reply that was never sent. The entry carries OUR user id as `senderId`, which is all the injection path needs: `mapStoredMessagesToChatMessages` derives `isOwn` from it, so the row renders as our own message and raises no phantom unread. It is written only once the drain reports the reply delivered - an undelivered reply must not appear as sent.
 
 An undelivered quick reply is kept in `outbox_pending.ndjson` only, and `store_outbox_mirror` **rewrites** that file from the TypeScript queue - which has never heard of an entry the native side appended. That used to erase it on the next foreground outbox mutation. `adoptOrphanedMirrorEntries` closes it: see [Outbox mirror](#outbox-mirror) below. The notification is still left up as the immediate retry affordance, since adoption only happens at the next login.
+
+### A quick reply the server refuses for good is told not sent (2026-12-14)
+
+The native drain classifies each `POST /api/mls/push/send` answer where its status is known (`CanariClassifyQueuedSendStatus`, iOS) with the SAME table as Android (`QueuedSendAnswer`, `OutboxRetry.isFinalRefusal`): 200 and 201 accepted; no answer, 408, 425, 429 and every 5xx transient; 401 and a 403 typed `push_secret_rejected` the credential (the drain stops, entries stay sendable, the app must register again); a 403 typed `sender_not_active` with status `pending` transient (a re-add is in flight); any other 4xx, a plain 403 included, a permanent refusal of THIS frame. A refused entry is marked `unsendable` with `unsendableCause` `refused` and parked: later drains skip it, it does not count as owed (no endless outbox retry), and the page adopts it as a failed row with its Retry when the app opens (`outboxMirror.ts`, `NativeRefusal`) - the one owner of the failed row. A quick reply whose own entry was refused posts the not-sent notice at once and no pending-sync notice. A drain with no reply of its own (BGTask, push, read watermark, welcome) that refuses an entry while the app is not in the foreground raises the pending-sync notice once, as Android's `OutboxRetry.tells` does for any entry refused for good; the quick reply's own entry is excluded from that nudge (`ownReplyId`) because it says its own outcome. **No second not-sent notice is possible:** the notice has the fixed id 9997 (a repeat replaces, never stacks), and a reply sent by the native route has NO quick-reply hold (holds exist only for a reply handed to the page, `CanariHandQuickReplyToPage`), so the page adopting the parked line through the outbox mirror cannot release a `Failed` outcome against it; pinned by source. The 403 body is read by its typed fields only, never its prose. Pinned by source in `iosQueuedSendRefusal.test.ts` (a mutation of the table or of the notice branch fails it).
 
 ### Background execution
 
@@ -5404,7 +5478,7 @@ Tests: `SweepFailureLedgerTest` (runs that did not fail raise nothing, three rea
 notice on the third, a success resets the streak, a late request raises no second notice) and the
 two `cleanup_pending_db` tests in `background.rs` (no table is a success; exhausted and expired rows
 are pruned, the rest kept). The phone reading is
-[owed](../backlog.d/reading-owed-the-sync-notice-is-not-raised-by-a-deferral.md).
+[owed](../device-readings-1-10-1-mi9t-final.md).
 
 ### Outbox mirror
 
@@ -5502,6 +5576,8 @@ uninstall and therefore that phone's identity and history.
 The fix is `tauri-plugin-customtabs` (`frontend/src-tauri/plugins/tauri-plugin-customtabs/`), a mobile plugin (one command, `open_custom_tab`) that opens the URL via `androidx.browser.customtabs.CustomTabsIntent` on Android. A Custom Tab shares the **launching app's own task**, which is what lets the OS close it automatically the instant that task's activity resumes - confirmed live via `adb shell dumpsys activity activities`: the tab's `ActivityRecord` shared the app's task id right after `startOidcLogin()`, and was gone from that task's history entirely the moment the deep link returned. `auth.ts` now branches on `isMobileTauriRuntime()` for both platforms - iOS no longer keeps the plain `openUrl` launch.
 
 **iOS side (built, not yet run on a device or simulator - this repo has never done that for any iOS build, see the device-verification ladder in CLAUDE.md).** `ios/Sources/CustomTabsPlugin.swift` presents the same URL in an `ASWebAuthenticationSession` instead, following `patches/tauri-plugin-keystore`'s `ios/` structure exactly (`Package.swift`, `Sources/`, `@_cdecl("init_plugin_customtabs")`). The one thing that is NOT a straight mirror of Android and needs checking first on hardware: `ASWebAuthenticationSession` intercepts its `callbackURLScheme` redirect itself, bypassing the app's normal URL-opening delegate entirely - so it would never reach `tauri-plugin-deep-link`'s `onOpenUrl` listener the way Android's intent-filter callback does. The plugin works around this by re-opening the callback URL via `UIApplication.shared.open(_:)`: since `fr.emse.canari://` is this app's own registered scheme, that call is expected to route straight back into the same app-delegate path the Android deep link already uses, keeping `hooks.client.ts` and everything downstream of it (the `/auth/callback` exchange) unchanged and shared between platforms. **VERIFIED ON HARDWARE 2026-08-27** (iPhone, iOS 18.7, against production): the `ASWebAuthenticationSession` presented, the redirect was intercepted, the self-reinvocation routed back into the app, and `/auth/callback` ran - the login failed one step later, in a server's CORS allowlist, which is a different defect entirely ([below](#the-ios-login-that-died-in-a-cors-allowlist)). Nothing in this plugin needed changing.
+
+**A Custom Tab is pinned to a provider (2026-12-13).** `CustomTabsIntent.launchUrl` alone hands the intent to the OS default browser, and a default without a Custom Tabs service (LineageOS Jelly on the Mi 9T) opened sign-in, sign-out and the Lydia payer page in the external browser although Chrome was installed. The plugin now lists the packages answering `android.support.customtabs.action.CustomTabsService` and calls `intent.setPackage` with `chooseCustomTabsProvider` (`java/pure/CustomTabsProviderChoice.kt`, JVM-tested): the default browser if it is a provider, else Chrome (stable, then channels), else the first listed. A provider that also resolves an https VIEW is PREFERRED, but never required: on the Mi 9T (`1.10.2-alpha.2`) Chrome listed its service while no https VIEW resolved to it, so a hard filter emptied the list and the tab opened in Jelly; with an empty intersection the choice is made among all the providers in the same order, and the log names the rule (`custom tab pinned to <pkg> (<rule>)`); the system chooser (package `android`) counts as no default browser. The plugin manifest carries the `<queries>` entries Android 11+ needs (the Custom Tabs service action and https VIEW + BROWSABLE, pinned by `customTabsPluginManifest.test.ts`), which is a package-visibility change: every https handler installed becomes visible to the app. With no provider the external browser still opens, logged at ERROR level (it is the degradation itself) with the default package; an `ActivityNotFoundException` on the pinned launch is logged at error level too, then rejected. The URL gates are unchanged.
 
 **The command answers how the browser ENDED, typed (2026-11-04).** `open_custom_tab` resolves with `{ outcome }` - `completed` (iOS: the session caught the callback and re-dispatched it), `cancelled` (iOS: the user closed the sheet, or answered "Annuler" on the consent alert), `handedOff` (Android: the tab is an activity the OS owns, whose end IS the app's foreground edge) - and REJECTS on a failure (`start()` refused, any session error other than `canceledLogin`). `CustomTabOutcome` in the plugin's `src/models.rs` is the one definition; Rust deserialises the native answer into it, `parseCustomTabOutcome` (`customTabsCommands.ts`) types it for the page, and the Rust command awaits it with `run_mobile_plugin_async` so a sheet held open for minutes pins no runtime worker. **Why:** the iOS plugin used to resolve on PRESENTATION and drop a cancellation; an in-app sheet raises no visibility, focus or foreground edge, so `LoginPage.svelte` kept its button on "Redirection..." until the app was killed (iPhone 12, `1.6.3-alpha.7`). The page now releases the form on `cancelled` (`settleLoginStart`, pinned by `LoginPage.cancelledSheet.svelte.test.ts`) and keeps it busy on every other outcome. A second `openCustomTab` while a sheet is up answers the earlier invoke `cancelled` and cancels its session, so each invoke settles exactly once. The sign-out's end-session does NOT await the outcome: the app goes to `/login` behind the sheet, as before, and the outcome is only logged. Owed on the iPhone: check SC in [device-verification](../device-verification.md).
 
@@ -6481,7 +6557,7 @@ Owner's report: a community message notified on one device and read on another l
 
 **iOS (same day).** The salon banner keeps `createdAt` in `userInfo` (the APNs payload spreads the push data at its root, and the extension keeps it; the wake path merges the fetched frame into it). If no delivered banner of the thread carries one, the removal falls back to the whole thread and logs it. `canari_push.mm` `channel_read` passes `readAt` to `CanariCancelConversationNotificationUpTo`: a delivered banner of the salon thread is removed only when its `createdAt` (ms, in `userInfo`) is at or below the read; a later or unstamped one is kept; no `readAt` removes the thread as before. The refusal half (a later delivery at or below the mark) cannot exist on iOS yet: an extension cannot withhold an alert push without Apple's filtering entitlement ([N1](../protocols/content-free-push.md)). Written without a compiler: `compile-ios-app` in CI is the gate.
 
-**Fix, at the source of the race and not with a timer.** The read instant travels with the signal: the client sends `{ at }` (the newest message read, a salon row's server `createdAt`) to `/read`, the server puts it on the push as `readAt` (only a positive integer, clamped to its own clock plus a minute with a WARN, so a far-future value cannot silence a salon; "mark all as read" sends none and keeps clearing the whole salon), and `ChannelReadFrame.readOf` turns it into a `ReadElsewhereMarks.Read` on the stamped clock. The service then calls `cancelConversationNotification(..., read)`, the same record-then-weigh path a socket read takes: the mark is recorded, so a post at or below it is refused, and a banner holding a newer line keeps it (a read of a middle message). A frame with no `readAt` (an older web client) is the old plain withdrawal. DMs and groups are unchanged (their read already carries a mark). Pinned by `ChannelReadFrameTest` (JVM), `channel.service.spec.ts` (`readAt` only when a positive integer), `ChannelService.readMark.test.ts` (the body) and `useMessaging.latePost.svelte.test.ts` (the arrival signal carries the instant); each fails without its line. The reading is owed on the Mi 9T: [backlog](../backlog.d/reading-owed-community-notice-goes-when-read-elsewhere.md).
+**Fix, at the source of the race and not with a timer.** The read instant travels with the signal: the client sends `{ at }` (the newest message read, a salon row's server `createdAt`) to `/read`, the server puts it on the push as `readAt` (only a positive integer, clamped to its own clock plus a minute with a WARN, so a far-future value cannot silence a salon; "mark all as read" sends none and keeps clearing the whole salon), and `ChannelReadFrame.readOf` turns it into a `ReadElsewhereMarks.Read` on the stamped clock. The service then calls `cancelConversationNotification(..., read)`, the same record-then-weigh path a socket read takes: the mark is recorded, so a post at or below it is refused, and a banner holding a newer line keeps it (a read of a middle message). A frame with no `readAt` (an older web client) is the old plain withdrawal. DMs and groups are unchanged (their read already carries a mark). Pinned by `ChannelReadFrameTest` (JVM), `channel.service.spec.ts` (`readAt` only when a positive integer), `ChannelService.readMark.test.ts` (the body) and `useMessaging.latePost.svelte.test.ts` (the arrival signal carries the instant); each fails without its line. The reading is owed on the Mi 9T: backlog.
 
 ## The group summary never alerts (measured on a Pixel 6a, 2026-10-09)
 
@@ -6651,7 +6727,7 @@ plugin builder too. A source test (`android_never_builds_the_plugin_as_a_logger`
 
 **Still open.** The same typed answer as the Welcome join
 ([above](#the-background-join-says-why-it-failed-owners-log-of-2026-11-27-184)) for the other native
-entry points that answer a bare boolean ([entry](../backlog.d/p2-the-other-native-push-entry-points-answer-a-bare-boolean.md)).
+entry points that answer a bare boolean ([entry](../backlog.d/android-native-and-the-tauri-shell.md#p2---the-other-native-entry-points-of-a-push-still-answer-a-bare-boolean-so-kotlin-cannot-say-why-one-failed)).
 
 Tests: `process_logger::tests` (a record before the sink reaches the fallback; after it, the sink only;
 a second sink is refused; the fallback drops `openmls` and trace as the plugin does, and a module merely
@@ -6704,7 +6780,7 @@ Each line was either explained and made one honest line, or fixed where it start
   opaque under it still warns.
 - **`[download] the provider took N bytes but records 0`** (E). The Downloads provider records the
   size from a close listener on its own thread, so asked right after the close the column can still
-  be the 0 it was created with. `write_staged_document` now also answers `onDisk` (a read
+  be the 0 it was created with. `write_staged_document` (since replaced by `save_staged_document_as`, which answers the same fields) also answered `onDisk` (a read
   descriptor's own size). Whole file and lagging record: one warning; short file: the error.
   What stays unmeasured: whether the column always catches up. The save dialog is the owner's hand.
 - **`[TAURI] Couldn't find callback id`** (20, a different id each time, one page, no reload,
@@ -6715,6 +6791,7 @@ Each line was either explained and made one honest line, or fixed where it start
   and when the runtime warns it adds ONE info line (the runtime's own warning is the accusation) naming the id's age and the frames that registered
   it: seconds old means a stream (channel) whose callback was dropped, milliseconds means a native
   command answered twice. The next log decides the owner; muting the line would hide it.
+  (1.10.1: the audit line never reached the log; see the 1.10.0 section below, which holds the mechanism now.)
 
 ## The lines of the 1.10.0 log (owner's Mi 9T, 2026-12-10)
 
@@ -6724,16 +6801,47 @@ Six recurring lines, read against `main` (the build that wrote the log predates 
   `[MAIL-WATCH] stop`). Already fixed by #4691 (`closed_by_us` typed at the throw, section above); the 1.10.0 build was cut before it.
   The one real case (`[MAIL-SOCKET] ended {"kind":"failed"}`, then the same error, then `[MAIL-UI] the thread did not open (transport)`)
   is reported properly: `MailThread.load` keeps the failure, draws the retry button and warns once with the kind.
-- **`last-visible measure: row N (...) is drawn but has no msg- element`** (107 W). The hidden members
-  of a multi-media stack (#4670) are rows of `messageRows` but only the lead is drawn, so they have no
-  element by design. `stackLeadOfMembers` and `boxElementId` (`utils/chat/mediaBatchGrouping.ts`) send
-  the measure to the lead's element; a row with no element at all still warns. No `NaN` source exists in
-  that line (the index is an integer and the id is sliced), so none was changed.
-- **`[TAURI] Couldn't find callback id N`** (30 W). NOT established: the log predates the audit line of
-  #4691 (id age and registering frames), so the next log decides. Nothing was changed.
-- **Svelte `derived_inert`** (8 W). The warning has no component; `svelteWarningAudit.ts` adds one info
-  line with the reading frames (the warning is synchronous with the read). The fix follows the next log;
-  the entry stays in `backlog.d/the-1-5-1-pixel-log-...`.
+- **`last-visible measure: row N (...) is drawn but has no msg- element`** (107 W). **THE 1.10.1 LOG
+  (260 W, five rows, Android) SHOWED THIS NOTE WAS WRONG: it was closed as fixed and was not.** The
+  stack members of #4670 are mapped to their lead (`stackLeadOfMembers`, `boxElementId` in
+  `utils/chat/mediaBatchGrouping.ts`), and a window cut by an edge is already widened to whole sends
+  (`sliceAlignedToBatchRuns`); a sweep of every window over a thread of sends finds no member
+  without its lead, and `MessageBubble` gives every row, system or not, one `msg-` element. So the
+  cause is NOT established: the remaining candidate is a measure that runs before the DOM holds the
+  rows its derived window already names. What the 1.10.1 build did wrong was LOG EVERY PROBE: the same
+  row stays boxless through hundreds of scroll measures. Now one line per row per thread
+  (`BoxlessLedger`, `utils/chat/visibleRow.ts`), carrying what tells the causes apart: the row's role
+  (stack member or plain row), the count drawn and the count of `msg-` elements in the DOM. The next
+  log decides; the search itself was never steered by a boxless row.
+- **`[TAURI] Couldn't find callback id N`** (73 + 33 W in the 1.10.1 logs). The audit line of #4691
+  NEVER appeared beside them, in either log, while other info lines did. The audit used to wrap
+  `console.warn` a second time, after the app's own wrapper (`logTruncate.ts`); the exact reason it
+  stayed silent in the release build was not reproduced (every order tried, in happy-dom and in a
+  minified build, worked). So the audits no longer wrap anything: they register an observer on the ONE
+  wrapper that feeds the in-app log (`observeConsoleWarnings`), called synchronously after the line is
+  written, with the caller's stack; a warning that reaches the log reaches the audit. A device without
+  the runtime's registry now says so (warning under Tauri, debug elsewhere) instead of installing
+  nothing. `diagnosticAudits.install.test.ts` runs the real install order and asserts the audit line
+  is in the log. That test proves the NEW path, not the field bug: the old audits pass it too when the order
+  is the one it builds, and only the held-reference case fails them (the field cause stays unreproduced).
+  The caller stack is built lazily, only when an observer reads it. The id age still decides what the callback was (seconds: a stream; milliseconds: a
+  command answered twice).
+- **Svelte `derived_inert`** (9 W in the 1.10.1 log). Same silence, same mechanism and same fix: the
+  `I [SVELTE] derived_inert read by <frames>` line follows the warning through the observer. The fix
+  of the read itself follows the next log; the entry stays in `backlog.d/the-1-5-1-pixel-log-...`.
+- **`[POSTS] attached form <id> is not readable by this reader - not drawn`** (12 W, iOS, 1.10.1).
+  The server ANSWERED (the form is not readable by this viewer), so it is an answer, said once per form
+  id per session (`warnedUnreadableForms`, `posts/attachedForms.svelte.ts`), not once per card draw.
+  NOT changed server-side: `post.forms` lists forms by the author's attachment, and whether THIS viewer
+  may read one is a decision of the forms service, so omitting it in the post read would copy that
+  decision into the social service (a second place to disagree). The client keeps asking, once.
+- **`[GroupMembers]` bare warn.** A failed roster read used to empty `groupMembers`, `groupMembersWithoutDevice`
+  and `groupMembersJoining` for any error, so the list flashed empty on a weak network. Now
+  `rosterReadVerdict` (`utils/chat/rosterReadFailure.ts`) classifies by TYPE: no answer keeps the last
+  list (warn, the raw rejection's class). The list is replaced ONLY by a definite answer about membership:
+  the app's own gateway saying 403, 404 or 410, or the admission wait (`AwaitingAdmissionError`, emptied
+  before too). Every other refusal (401 mid-refresh, 429, 5xx, anything the edge answered) keeps the list
+  and warns with status, code and origin; an unclassified error keeps it as an error line.
 - **`CanariFCM: fetchAvatar: transport failure ... (UnknownHostException) -> initials`** (6 W). One
   request per push, no retry. `UnknownHostException` alone is NOT proof of offline (a wrong baked host,
   a DNS misconfiguration, a private DNS all throw it with a network present): it is info only when the OS
@@ -6745,3 +6853,116 @@ Six recurring lines, read against `main` (the build that wrote the log predates 
 - **`POST /api/users/mail-senders` had no outcome line.** core-service now logs one `[MAIL_SENDER]` line per
   call (asked DISTINCT addresses, matched, unmatched; never an address, digest or id) and the client's `[MAIL-FACE]` line adds the
   unmatched count (`users.mail-senders.spec.ts`, `mailSenderFaces.svelte.test.ts`).
+
+## The Android safe area comes from the window, not the WebView (2026-12-12)
+
+**Measured** on an Android 15 emulator (System WebView Chrome/124.0.6367.219, dev-debug build, CDP):
+`env(safe-area-inset-top)` and `-bottom` both computed to `0px` on an edge-to-edge window, and
+`header[data-guide-chrome]` had `top: 0` - the header was drawn under the status bar at every font
+scale. The HyperOS reading above (`safe-area-inset-bottom` 0 with the keyboard closed) is the same
+class: whether `env()` is non-zero depends on the WebView build, not on the window.
+
+**One source per platform.** `app.css`'s `:root` defines `--safe-area-inset-top/-left/-right` and
+`--safe-area-inset-bottom-unpinned` from `env()` (a browser keeps them; iOS publishes all four inline,
+`canari_ios.mm`). On Android `MainActivity.publishSafeArea` writes the same four inline on `<html>`
+from `WindowInsetsCompat` `systemBars() | displayCutout()`, divided by the density
+(`keyboard/SafeAreaInsets.kt`), from the existing insets listener (on change only) and again at
+`ImeBridge.pageReady` (a new document has none of the inline values). The bottom goes under the
+`-unpinned` name because the keyboard store owns `--safe-area-inset-bottom` (it pins it to 0 under an
+overlay keyboard and restores the unpinned value, see [keyboard-and-send-motion](keyboard-and-send-motion.md));
+the listener still passes the insets on untouched, so the keyboard mechanism is unchanged. No
+"env() is 0" heuristic anywhere: a platform reads its one source. Left and right were read from raw
+`env()` in five places (root layout, `CallOverlay`, `ReelSlide`, `sideSafeArea.ts`, one `app.css` rule);
+they now read the variable. `safeAreaSingleSource.test.ts` fails on any `env(safe-area-inset-*)` outside
+`app.css`'s four definitions; `SafeAreaInsetsTest.kt` and `androidWindowLayout.test.ts` pin the native
+contract.
+
+**Read on the Android 15 emulator (WebView 124, the pull request's build, signed in), 2026-12-12:**
+`--safe-area-inset-top` 24px (the status bar, 63 px / 2.625), `header[data-guide-chrome]` top 24 (below
+the bar); the bottom nav's content ends at 891 = 915 - 24 (the surface runs under the gesture bar by
+design); keyboard open, `--safe-area-inset-bottom` 0px and the composer flush on the keyboard top
+(578 CSS px), closed again 24px; left and right 0 in portrait. Landscape was NOT taken: the activity is
+portrait by design and turns landscape only on a full-screen video, the live viewer and the
+broadcaster ([screen-orientation](screen-orientation.md)). The Mi 9T and landscape are one counted
+reading, `Reading owed - Mi 9T: the natively published Android insets` (target `1.10.1`, the earliest version, as the rule for readings requires).
+
+**The window before the first publish (known, brief).** The insets listener can run before the
+WebView exists, and a published value reaches only the document that holds it, so nothing can be
+published before the page: `publishSafeArea` skips those passes (one DEBUG line says so, once) and
+the page's ready signal (`ImeBridge.pageReady`, `forget = true`) is the defined first publish. Until
+it lands the document paints with the `:root` fallback from `env()`, which is 0 on the old WebViews
+that motivated this fix, so the very first paint can have the header at top 0 for the few frames
+before hydration. Publishing from `onPageStarted` was rejected: it runs on the outgoing document, so
+it would be a second source whose value the new document discards.
+
+## A picked file never crosses into the WebView whole (iOS, 2026-12-14)
+
+**The defect, measured on the bench iPhone 12, 1.10.2.** Picking a 3:36 4K60 HEVC video (about 1.8 GB)
+in the post composer lost the page. `PHPickerViewController` returned the ORIGINAL
+(`preferredAssetRepresentationMode` was left at `.automatic`) and copying it took about 2m16s with no
+Canari screen at all; `take_picked_file` then did one whole-file `std::fs::read` and returned the bytes
+in ONE IPC body, `pickNatively` built `new File([bytes])` from them, and the WebContent process died
+under 1.8 GB: the page rebooted. The post-pick compression of #4840 never ran, and every pick log line
+was `debug`, which the in-app ring drops, so the report had nothing.
+
+**The design (owner: *"architecturalement regle, pas de pansements ... toutes les tailles"*).** One path
+for every size, and nothing whole in the page above what the server could take anyway:
+
+- **The copy is a handle** - its path, stateless, re-checked on every call (`commands/picked_files.rs`)
+  against an allowlist of PICKER COPIES ONLY, one predicate (`is_picker_copy`) shared with the sweep: a
+  file whose parent is a `canari-pick-*` directory DIRECTLY under the canonical cache or temporary
+  directory, or a FILE under the share inbox (never a subdirectory). The sweep takes its list of orphan directories when the page starts loading, BEFORE it can pick, and removes only that list in a blocking task (a pick made meanwhile is never in it; a panic of the task is logged). The rest of `Library/Caches` (WebKit caches, the gallery's
+  decrypted staging) is out of reach: it was readable and deletable by the page in the first draft, the
+  review of #4867 closed that. `inspect_picked_file` says its size and, for an MP4 or MOV,
+  its duration (read from the `mvhd` box in Rust, `moov` before or after `mdat`, no decoder), before a
+  byte moves. `read_picked_file_range(path, offset, len)` returns one slice, HARD-capped at
+  `MAX_RANGE_BYTES` (8 MiB): a longer request is REFUSED (`range-too-large`), never clamped, so a
+  caller bug is loud; an offset past the end is `range-out-of-bounds`; the tail is cut like
+  `Blob.slice`. `release_picked_file` deletes the copy and its emptied directories, idempotently (a copy already gone is the typed `not-found`, the normal end of a race, not a warning). The
+  refusals are typed (`{ "kind": ... }`) and classified in the page at the throw
+  (`utils/chat/nativePickedFile.ts`, `PickedFileError`), never by message. `take_picked_file` and
+  `discard_picked_file` no longer exist: nothing can read a pick whole.
+- **A `PickedMediaSource`** (`utils/pickedMediaSource.ts`: `size`, `type`, `name?`, `slice(start, end)`) is
+  the one shape the encoder reads. A web `File` satisfies it as it is; a native copy satisfies it through
+  lazy range reads. `prepareVideoForUpload` takes it and feeds mediabunny a `CustomSource`, so the
+  demuxer asks for the slices it needs. Only the INPUT of the encoder changed; the plan and profiles did not.
+- **What becomes of a pick is decided from its size, known natively** (`pickNatively`,
+  `fileFromNativePick`): a VIDEO over `WHOLE_PICK_MAX_BYTES` (50 MiB, whatever the server ceiling is) is ENCODED FROM RANGES at
+  pick time and the small result is handed back, recorded in `preparedAtPick` with the byte budget it was encoded for (a conversation that allows less encodes it again), so the post composer
+  (`prepareOversizedVideos`) and the chat (`prepareOneChatVideo`) stage it as prepared and never encode
+  it twice; any other type over that bound is refused unread (`chat_media_pick_too_large`); the rest is
+  assembled into a `File` in 4 MiB range reads (the composers' previews, drafts and chat staging all
+  take a `File`, which is why small picks keep one). **THE BOUND IS NOT THE SERVER CEILING** (review of
+  #4867 after #4868): the ceiling is a platform setting, 200 MB by default, and a 190 MB pick assembled
+  whole costs the WebView about 380 MB at the peak, the crash class of the 1.8 GB video. 50 MiB (about
+  100 MB at the peak) is what shipped before the setting; the smaller of the bound and the server
+  ceiling applies.
+- **`preferredAssetRepresentationMode = .current`** (`DialogPlugin.swift`, `CANARI PATCH`): with
+  `.automatic` the system may transcode a movie to a "compatible" representation before it offers it;
+  `.current` never does, so the copy is the library's file as it is. **Set only when the picker is
+  VIDEO-ONLY** (the `.videos` filter): `.current` also hands a photo back as stored (HEIC), which the
+  image consumers refuse (`forms/fileQuestion.ts`). The app's own library menu is MIXED (photos and
+  videos, no filter), so it keeps `.automatic` and a mixed pick may still wait for the system's
+  transcode; a video-only entry point would get the fix. Not verified on the device: the
+  reading below says whether the 2m16s changes. What it must not change is the design above, which does
+  not depend on how long the system takes.
+- **The member sees it.** `NativePickProgress.svelte` (post composer, chat composer, comment composer,
+  CanaReels) shows "Preparation de la selection..." from the tap until the files are ready, then the
+  video's own percentage and cancel (`nativePickState.svelte.ts`: one `NativePickFlow` per pick, so the
+  share drain and the picker never clobber each other; the line shows the most recent live one).
+  A pick a caller can never use (a CanaReel over the longest length) is refused BEFORE any encode
+  through `pickNatively`'s `precheck`, from the length Rust reads. The wording is neutral on purpose:
+  the same picker picks photos.
+- **The cache is swept.** Nothing swept `canari-pick-*` before: a pick whose page died kept its copy
+  forever (1.8 GB each). On iOS, every page load (`Builder::on_page_load`, `PageLoadEvent::Started`)
+  hands a blocking task (never the page-load path itself) that removes the `canari-pick-*` directories directly under the cache - a fresh page holds no handle, so
+  nothing in use can be under them.
+- **Logs are INFO** (into the ring), one line per step and none per slice: pick start, paths returned,
+  native size and duration, compression start and end, and the typed cause of a failure.
+- **Android** picks through a file input (the system grants a `content://` view the page reads in slices
+  already, [chat](modules/chat.md)), so `pickNatively` is iOS only. Its native consumer of the same
+  commands is the share inbox (`stageSharedFiles`, [sharing](sharing.md)), which now reads each copy by
+  ranges too and releases it. The Swift change is verified by compiling in CI only; there is no local
+  Swift build on the Windows bench.
+
+**Read on `1.10.3-alpha.3` (iPhone 12, 2026-12-15): PASS.** A 3:42 4K60 HEVC video (335 916 076 bytes) was picked, attached after the compression and published with the WebContent alive. The system copy took about 2 min 18 s, against 2 min 16 s on `1.10.2`: `.current` did not shorten it. The compression-end and upload lines are missing from the pulled ring (the leave-screen write was cut by the iOS suspension, held open since, [the in-app log](#the-in-app-log)); [readings](../device-verification.md#the-reading-of-2026-12-15-1103-alpha3-101000303-iphone-12-a-long-video-picked-in-the-post-composer).

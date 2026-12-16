@@ -111,7 +111,7 @@ services:
     # drifting. The automatic refusal in `.github/scripts/lib/ceiling.sh` stays: what made this safe
     # was a procedure and a window, never a green suite. Moving this line is a deliberate migration
     # with its own written rollback, never a dependency bump.
-    image: postgres:18-alpine@sha256:1018733457011bf88d81db98cf43aac6d5150afc18787dbe204771fedf80ff95
+    image: postgres:18-alpine@sha256:5a7b763f3942d5a6fb42d1d966db8b86de69dfb6ebe7a95670231bc110622a9d
     # Postgres logs every checkpoint by default (several lines an hour, 2026-11-13) and a checkpoint is
     # routine, not an event: `log_checkpoints=off`. Changing a datastore's command recreates it at the
     # next ordinary deploy (docs/wiki/infrastructure/logging.md).
@@ -463,7 +463,6 @@ services:
       GARAGE_ACCESS_KEY_ID: ${GARAGE_ACCESS_KEY_ID:?GARAGE_ACCESS_KEY_ID is required - set via CD secrets or .env}
       GARAGE_SECRET_ACCESS_KEY: ${GARAGE_SECRET_ACCESS_KEY:?GARAGE_SECRET_ACCESS_KEY is required - set via CD secrets or .env}
       GARAGE_BUCKET: ${GARAGE_BUCKET:-canari-media-dev}
-      MEDIA_MAX_SIZE_MB: "${MEDIA_MAX_SIZE_MB:-50}"
       # The live switch's relay (lives-mode.ts), through the mesh: the code's default names
       # social-service directly, around its rotation.
       SOCIAL_SERVICE_URL: http://mesh:3014
@@ -659,8 +658,11 @@ services:
       # THE LIVE SWITCH (docs/wiki/services/lives.md): every live route answers 404 unless this is
       # exactly `true`. render-env.sh writes `true` on both estates; lives_mode closes them at runtime.
       LIVE_ENABLED: ${LIVE_ENABLED:-false}
-      # CanaQuiz authoring routes: 404 unless exactly `true` (docs/wiki/frontend/modules/canaquiz.md).
-      CANAQUIZ_ENABLED: ${CANAQUIZ_ENABLED:-false}
+      # CanaQuiz routes: 404 unless exactly `true` (docs/wiki/frontend/modules/canaquiz.md). PINNED ON
+      # in dev (2026-12-15) so the game is read here before production: a LITERAL, like `LYDIA_ENV`
+      # above, because the manifest row is `literal:false` for both estates and nothing in .env counts.
+      # Production's compose reads the .env value, false.
+      CANAQUIZ_ENABLED: "true"
       # THE LYDIA RECONCILIATION SWITCH (docs/wiki/lydia-api.md section 7): the sweep asks Lydia
       # nothing unless this is exactly `true`. render-env.sh computes it - `true` on dev, `false` on
       # production until the amount format Lydia signs is measured.

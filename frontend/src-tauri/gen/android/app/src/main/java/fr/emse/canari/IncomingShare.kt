@@ -28,7 +28,7 @@ import java.util.UUID
  * WHY THE BYTES ARE COPIED HERE, AT ONCE. A shared `content://` URI is readable only while the
  * grant the sender gave this activity lasts, and the page reads much later (after the PIN). Each
  * stream is copied, streamed and never held whole in memory, into `cache/shared_inbox/<share id>/`,
- * a directory `take_picked_file` is allowed to read and delete, under the ceilings of `ShareRules`.
+ * a directory the picked-file commands (`read_picked_file_range`, `release_picked_file`) are allowed to read and delete, under the ceilings of `ShareRules`.
  * The copies STAY ON DISK until the member has picked a destination and the page stages them:
  * nothing is read into the WebView before that. The copy runs off the UI thread: a shared video
  * would otherwise freeze the launch.
@@ -285,7 +285,7 @@ object IncomingShare {
      * one, so a copy the waiting manifest does not name belongs to a share that died with the last
      * process (drained but never staged, cancelled before its copies were deleted). While the
      * process lives, each copy is deleted by whoever ends its share - the page reading it
-     * (`take_picked_file`), the page dropping it (`discard_picked_file`), or the capture that
+     * (`release_picked_file` after its ranged reads), the page dropping it (the same command), or the capture that
      * replaces an undrained one.
      */
     @Synchronized

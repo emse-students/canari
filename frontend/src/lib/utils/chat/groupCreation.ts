@@ -1,3 +1,4 @@
+import { swallowed } from '$lib/utils/swallowed';
 import type { DelegationRefusal } from '$lib/utils/chat/tabCommitDelegation';
 import type { IMlsService } from '$lib/mlsService';
 import type { IStorage } from '$lib/db';
@@ -10,6 +11,7 @@ import {
 } from '$lib/utils/chat/groupActions';
 import {
   claimNameStatementSend,
+  memberAddedNameField,
   ownNameStatementOutcome,
   releaseNameStatementSend,
   withDatedGroupName,
@@ -548,7 +550,10 @@ async function createOwnedGroup(
         log(`Error syncing own devices: ${e}`);
         console.error('[GROUP] Sync own devices failed:', e);
       } finally {
-        if (lockAcquired) await mlsService.releaseAddLock(groupId).catch(() => {});
+        if (lockAcquired)
+          await mlsService
+            .releaseAddLock(groupId)
+            .catch(swallowed('ADD_LOCK', 'releasing the add lock (it expires on its own)'));
       }
     } else {
       // No other devices: still save state after createGroup.
@@ -1173,7 +1178,9 @@ async function attemptBulkAddition(
         `[SYNC] Members added: ${targetUsers.join(', ')} (${announcedUsers.size}/${targetUsers.length} delivered)`
       );
     } finally {
-      await mlsService.releaseAddLock(conversation.id).catch(() => {});
+      await mlsService
+        .releaseAddLock(conversation.id)
+        .catch(swallowed('ADD_LOCK', 'releasing the add lock (it expires on its own)'));
     }
 
     // NOT ADMITTED IS NOT ADDED: refused by the gate (no leaf given), or departed since the merge.
@@ -1193,7 +1200,15 @@ async function attemptBulkAddition(
           mlsService,
           conversation.id,
           'memberAdded',
-          { newUsers: [...announcedUsers] },
+          // The group's name rides along, as a provisional RELAY (never a statement): a newcomer admitted while its app is closed reads it
+          // from THIS frame (it is in the epoch the Welcome opens), as nothing else reaches it.
+          {
+            newUsers: [...announcedUsers],
+            // The row AS IT IS NOW: a frame read while this add waited for the lock may have dated it.
+            ...memberAddedNameField(
+              [...deps.conversations.values()].find((c) => c.id === conversation.id) ?? conversation
+            ),
+          },
           { contactName: conversation.id, actor: userId, addMessageToChat: deps.addMessageToChat }
         );
         await persistMlsStateAfterMutation(mlsService, userId, deviceKeyB64, log);
@@ -1640,7 +1655,10 @@ async function performDirectAdd(
     // Save MLS state after the merged commit (crash-safety).
     await persistMlsStateAfterMutation(mlsService, userId, deviceKeyB64, log);
   } finally {
-    if (lockAcquired) await mlsService.releaseAddLock(groupId).catch(() => {});
+    if (lockAcquired)
+      await mlsService
+        .releaseAddLock(groupId)
+        .catch(swallowed('ADD_LOCK', 'releasing the add lock (it expires on its own)'));
   }
 }
 

@@ -148,10 +148,10 @@ rotate, made by whoever actually received the answer.
   current token ends the previous token's acceptance for every holder - a thief's own use included,
   which therefore kills the copy of the previous token the thief kept as well as the owner's.
 - **The durable-state bound.** However long nobody uses the current token, the previous one is
-  answerable at most until the session's `expiresAt` - 7 days idle (`SESSION_TTL_SECONDS`). A reissue
+  answerable at most until the session's `expiresAt` - 30 days idle (`SESSION_TTL_SECONDS`). A reissue
   WRITES NOTHING, so it does not push `expiresAt` forward: only a rotation does. A stolen previous
   token is therefore never worth more than the idle session it belongs to, and an idle session dies
-  on its own clock as before.
+  on its own clock as before. The window was raised from 7 to 30 days on 2026-12-14: a stolen idle refresh token is now worth up to 30 days ([decision](decisions/2026-12-14/session-idle-lifetime-one-month.md)).
 - **`rti` sits in every access token, and that is harmless.** It is the `jti` of a refresh token, but
   no endpoint accepts a bare `jti`: the refresh endpoint verifies a SIGNED refresh JWT
   (`type: 'refresh'`, `sid`, `jti`), and the access token's `rti` is only compared with the row's
@@ -309,7 +309,7 @@ one jar and one lock manager, and its control shows both presenting one cookie w
 
 **The cookie and the `X-Canari-Refresh` header** are two transports of one `jti`; the rule reads the
 `jti`, so both behave alike. **The desktop browser that loses its cookie COMMIT after using the new
-token** ([KILL-2](backlog.d/p2-an-unclean-kill-of-a-browser-inside-30-s-of-a-rotation-signs-the-user-out.md))
+token** ([KILL-2](backlog.d/auth-refresh-sign-out-and-sessions.md#p2---an-unclean-kill-of-a-browser-inside-30-s-of-a-rotation-signs-the-user-out-kill-2-2026-10-25-design-after-the-stable))
 is NOT covered past 60 s: it proved receipt, then reverted on disk - a replay, exactly as under the
 clock. Inside 60 s it is answered, as the clock answered it: the receipt rule is never shorter.
 
@@ -837,7 +837,7 @@ rotated device id, another account, a transport failure, a plain expiry),
 
 **Order of a sign-out, and ONE owner of the push deregistration (2026-11-29).** The sign-out handler (`endSessionImpl`) releases the socket and tears the live session down; `clearAuth` drops the identity and sends ONE request, `POST /api/auth/logout`. The client sends NO `DELETE /api/mls/push/unregister/:deviceId`: the revocation deletes the session in a transaction that also writes a `session_push_endings` row, and `SessionPushEndService` drains it against chat-delivery (the session's row, and the device's row when no live session is bound to it). History: the client call was first refused `HTTP 401` because it raced the revocation (Mi 9T, `1.6.7-alpha.3`; fixed 2026-11-08 by awaiting it before the revocation), then still `E [Push] FCM token deregistration refused: HTTP 401` at EVERY sign-out on the iPhone 12 (`1.8.4-alpha.1`, dev): the call carried the session context's `authToken`, set at login and never refreshed, while the 15-minute access token had rotated in `auth.ts` (edge log: the 401 came 11 minutes after the last refresh, the two sign-outs 1 and 3 minutes after a login answered 200). Two owners of one fact, one of them with a credential that can be stale - so the client's was removed rather than patched with a token read: a refresh at sign-out is refused by design (`_signOutGeneration`). The same applies on Android and desktop (the call was Tauri-only; the web never sent it). The server route stays for clients older than `1.8.4`. The latch `noteAccountErasedOnServer` that spared an account deletion the call went with it. Pinned by `signOutTimeline.test.ts` (socket, then exactly one request, no `/push/` call) and `auth.test.ts`. **The copy itself is gone (2026-12-07)**: `globalSession.authToken`, `setAuthToken`, the `MessagingContext` copy and the `authToken` prop chain (chat, posts, reels, comments) were deleted; the layout's "session established" gate reads `isLoggedIn && userId && !isOfflineSession`, and every media path asks `getToken` at the request. Pinned by `sessionTokenOwner.svelte.test.ts` (the session exposes no copy) and `PostMedia.loading.svelte.test.ts` (a card mounted with no token still downloads).
 
-**One destination, one owner (2026-11-29).** A shared iPhone whose previous account signed out offline kept a row naming the install's APNs token and PushKit `voipToken`; when the next account signed in, that account's calls rang on the new account's screen (ids only, but it says who is being called - principle 1). `POST /mls/push/register` and `POST /mls/push/refresh-token` now delete other accounts' rows naming the same `token` or `voipToken` in the write's own transaction (`claimDestination`, served by migration 059's two indexes, the second partial), warn once per row (`took over a destination still listed for user=...`) and sweep the evicted device's push envelopes; the user's own rows under another `deviceId` are covered below. **Refused: ending the push of an idle-expired session.** The sweep (`deleteExpired`) drops a session after 7 idle days; queueing its push ending would silence a member who only reads previews for a week (principle 2), and the eviction already closes the shared-phone hole, so the sweep is unchanged. **Same account, rotated `deviceId` (2026-12-07).** A reinstall or a device-key reset mints a new `deviceId` and left the old row naming the same token (a push or a ring sent twice, or to a token FCM/APNs had retired). The same two doors now also delete THIS user's rows under another `deviceId` naming the same `token` or `voipToken` (`claimDestination`: the registering row is the only exclusion, so the allowlist is the token itself and the user's other devices, holding other tokens, stay), in the same transaction, warned as `the same user under device=...`. No migration: migration 059's indexes serve it. Pinned by `push.controller.register-session.spec.ts` and the PostgreSQL suite `059_push_token_destination_indexes.integration.spec.ts`.
+**One destination, one owner (2026-11-29).** A shared iPhone whose previous account signed out offline kept a row naming the install's APNs token and PushKit `voipToken`; when the next account signed in, that account's calls rang on the new account's screen (ids only, but it says who is being called - principle 1). `POST /mls/push/register` and `POST /mls/push/refresh-token` now delete other accounts' rows naming the same `token` or `voipToken` in the write's own transaction (`claimDestination`, served by migration 059's two indexes, the second partial), warn once per row (`took over a destination still listed for user=...`) and sweep the evicted device's push envelopes; the user's own rows under another `deviceId` are covered below. **Refused: ending the push of an idle-expired session.** The sweep (`deleteExpired`) drops a session after 30 idle days; queueing its push ending would silence a member who only reads previews for a month (principle 2), and the eviction already closes the shared-phone hole, so the sweep is unchanged. **Same account, rotated `deviceId` (2026-12-07).** A reinstall or a device-key reset mints a new `deviceId` and left the old row naming the same token (a push or a ring sent twice, or to a token FCM/APNs had retired). The same two doors now also delete THIS user's rows under another `deviceId` naming the same `token` or `voipToken` (`claimDestination`: the registering row is the only exclusion, so the allowlist is the token itself and the user's other devices, holding other tokens, stay), in the same transaction, warned as `the same user under device=...`. No migration: migration 059's indexes serve it. Pinned by `push.controller.register-session.spec.ts` and the PostgreSQL suite `059_push_token_destination_indexes.integration.spec.ts`.
 
 **A reader that loses its session to a revocation stands down (2026-11-18).** `SeenHelps.#load` classifies by TYPE: `SessionExpiredError` (its subclass for a revoked device included) and `SignOutInProgressError` end the read at info level; the end has its own announcement and reaction (the logout or the full reset). Any other failure still logs `[seenHelps] reading the seen set failed` at error level.
 
@@ -917,7 +917,7 @@ token after the first pass is taken by the final one.
 
 **Scope.** Every delete is keyed on the account, and then on the ending session or on a binding read
 and judged stale, so it cannot reach another account's registration nor a live session's. A session
-that EXPIRES (7 idle days, `deleteExpired`) is not a revocation and leaves the push registration as
+that EXPIRES (30 idle days, `deleteExpired`) is not a revocation and leaves the push registration as
 it is - **decided by the user, 2026-10-23: only an explicit sign-out (or a revocation) ends it, never
 an expiry alone**, so an idle phone keeps its notifications, as WhatsApp's does.
 
@@ -1138,7 +1138,7 @@ URL, as `?t=<avatar token>`, decided owner 2026-11-02.
   UTC day) - every refresh of the day answers the same one - but it differs per viewer and per day,
   so each viewer's first load of each face each day misses the edge and the browser cache. The Mi 9T
   community-open reading with cold avatars is owed BEFORE the phase-1 stable
-  ([backlog](backlog.d/p2-avatar-urls-refuse-unsigned-requests.md#the-cold-avatar-cost---owed-before-the-phase-1-stable)).
+  ([backlog](backlog.d/avatars-and-media-credentials.md#the-cold-avatar-cost---owed-before-the-phase-1-stable)).
 - **Who is exempt: a service, by credential.** chat-delivery's notification face
   (`GET /api/mls/push/avatar/:id`) and social-service's public roster relay ask core on behalf of a
   caller they authenticated themselves, with `x-internal-secret` - the credential every
@@ -1154,7 +1154,7 @@ URL, as `?t=<avatar token>`, decided owner 2026-11-02.
   a request carrying none is still answered, its one `[AVATAR]` line saying `access=unsigned
   via=<nginx|direct> origin=<native|web|none>` - the evidence that separates an old build from a
   builder that bypasses the helper or a service missing its secret. Phase 2 refuses it once that count says the old builds
-  are gone ([backlog](backlog.d/p2-avatar-urls-refuse-unsigned-requests.md)).
+  are gone ([backlog](backlog.d/avatars-and-media-credentials.md#p2---signed-avatar-urls-phase-2-refuse-an-avatar-request-that-carries-no-token-once-the-measurement-says-the-old-builds-are-gone)).
 - **One client builder, and every cache keyed by the PERSON.** `avatarUrl(userId)`
   (`frontend/src/lib/utils/avatarUrl.ts`) is the only place the URL is built; the token is in memory
   only, adopted by `auth.ts` with the access token and dropped at a sign-out or a proven-dead session
@@ -1172,7 +1172,7 @@ URL, as `?t=<avatar token>`, decided owner 2026-11-02.
 **Canari, signed in, opens a sibling site that signs in through MiConnect (MiGallery first, then Sky
 and Le Cercle) already signed in**, instead of the site asking for a MiConnect login the browser has
 long forgotten. Decided by the owner on 2026-11-07; the design, the threats and the per-site work
-are in [the design note](backlog.d/sign-in-handoff-to-the-ecosystem-sites-and-migallery-notifications.md),
+are in [the design note](backlog.d/ecosystem-sign-in-handoff-sky-cercle-migallery.md#p2---one-tap-from-canari-signs-the-user-into-its-miconnect-sites-and-migallerys-notifications-go-through-canari-owner-2026-11-07-decided-canaris-half-of-the-handoff-built-2026-11-08-migallerys-flag-on-2026-11-14-le-cercles-and-skys-2026-12-03),
 which also holds **the contract a site implements**. This section is what Canari does.
 
 - **The mint.** `POST /api/auth/handoff { aud, dest }` -> `{ url, expiresInSeconds }` on
@@ -1248,7 +1248,7 @@ which also holds **the contract a site implements**. This section is what Canari
   since 2026-12-03, Portail-etu's is false** (it signs in through nothing). A flag goes on only when core-service runs MiConnect's access check at mint (F3-bound,
   above - without it a handoff bypasses MiConnect's decisions), the site's provider `sub_mode` was read as `hashed_user_id`, and the site's
   redemption is live with handoff sessions MARKED and stepped up through a MiConnect sign-in before
-  any state-changing action - the answer to login CSRF ([the design note](backlog.d/sign-in-handoff-to-the-ecosystem-sites-and-migallery-notifications.md),
+  any state-changing action - the answer to login CSRF ([the design note](backlog.d/ecosystem-sign-in-handoff-sky-cercle-migallery.md#p2---one-tap-from-canari-signs-the-user-into-its-miconnect-sites-and-migallerys-notifications-go-through-canari-owner-2026-11-07-decided-canaris-half-of-the-handoff-built-2026-11-08-migallerys-flag-on-2026-11-14-le-cercles-and-skys-2026-12-03),
   sections 0 and 3.7).
 - **The fragment.** The token rides after `#`, which no browser sends to a server, so it stays out
   of every access log and `Referer`. The site's landing page removes it at once and redeems it with
@@ -1288,7 +1288,7 @@ which also holds **the contract a site implements**. This section is what Canari
   shared-links tab), runs its Safe Browsing gate, then `openEcosystemSiteLink`, which matches with
   `ecosystemSiteLink` - the exact origin, no query, no fragment, no credentials, the normalised
   path on the allowlist - and otherwise opens the link as before. Why a link someone else wrote may
-  do this, and why it cannot leak the token: [the design note, section 3.7](backlog.d/sign-in-handoff-to-the-ecosystem-sites-and-migallery-notifications.md).
+  do this, and why it cannot leak the token: [the design note, section 3.7](backlog.d/ecosystem-sign-in-handoff-sky-cercle-migallery.md#p2---one-tap-from-canari-signs-the-user-into-its-miconnect-sites-and-migallerys-notifications-go-through-canari-owner-2026-11-07-decided-canaris-half-of-the-handoff-built-2026-11-08-migallerys-flag-on-2026-11-14-le-cercles-and-skys-2026-12-03).
 - **Pinned by** `handoff.service.spec.ts` (the mint, refusals, fail-closed, the audit line, the token
   in no log line), `handoff-redeem.contract.spec.ts` (a reference verifier, the contract's steps in
   order, run over the vectors `libs/contracts/handoff-token.cases.json` and over minted tokens:
@@ -1313,7 +1313,7 @@ which also holds **the contract a site implements**. This section is what Canari
   9-byte key.
 - **One key signing two token KINDS means each verifier must check the kind.** A refresh token
   verifies wherever an access token does, so without a `type` guard it authenticates its holder for
-  7 days.
+  30 days.
 - **Never `JWT_OLD_SECRET`.** Its second step - removing the old value - is invisible and never
   taken, and it is backwards for the case you rotate in. Rotating the signing secret is the hard cut;
   the everyday lever is the session row.

@@ -24,7 +24,7 @@
  *   {@link AnswerBodyLostError}, a transport failure too.
  */
 
-import { isContractRefusalCode } from './refusalCodes';
+import { isContractRefusalCode } from './refusalContract';
 import { TransportFailureError } from './transportFailure';
 
 /**
@@ -146,6 +146,30 @@ export class NotFromApiError extends TransportFailureError {
         ' - not the API, read as no answer'
     );
     this.name = 'NotFromApiError';
+  }
+}
+
+/**
+ * A 2xx that DID come from the API (its JSON content type, a body that parsed) but whose shape is
+ * none the route documents. Distinct from {@link NotFromApiError}, which says the answerer was not
+ * the API at all: here the API spoke and said something this build cannot read (a newer or older
+ * server), so the log must not blame a portal. Still a transport failure for every caller: nothing
+ * it would have decided may be assumed.
+ */
+export class UnexpectedApiShapeError extends TransportFailureError {
+  constructor(
+    /** What was being asked, for the log (`GET /api/mls/groups/:id`). */
+    readonly where: string,
+    /** The 2xx status it answered with. */
+    readonly status: number,
+    /** What shape was expected, for the log. */
+    readonly expected: string
+  ) {
+    super(
+      null,
+      `${where} answered ${status} with JSON of an unexpected shape (wanted ${expected})`
+    );
+    this.name = 'UnexpectedApiShapeError';
   }
 }
 

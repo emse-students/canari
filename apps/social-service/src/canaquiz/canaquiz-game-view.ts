@@ -1,4 +1,5 @@
 import type { GameQuestion } from './entities/quiz-game.entity';
+import { CANAQUIZ_TYPED_SPELLINGS_SHOWN } from './canaquiz-game.constants';
 import { isScoredKind } from './canaquiz-scoring';
 
 /** A question as players see it: never the correct answers. */
@@ -30,6 +31,8 @@ export interface RevealAnswer {
   answer: Record<string, unknown>;
   correct: boolean | null;
   points: number;
+  /** The host hid this typed text: it is counted in `answered`, never listed (see {@link typedSpellings}). */
+  textHidden?: boolean;
 }
 
 /** What a reveal shows the whole room: the right answer and how the answers spread. */
@@ -43,10 +46,43 @@ export interface RevealView {
   counts: number[];
   answered: number;
   correctCount: number;
+  /**
+   * Typed questions, HOST view only: each distinct typed spelling with how many typed it and whether it
+   * was accepted, the most given first. Free text is never sent to the phones.
+   */
+  typed?: { text: string; count: number; correct: boolean }[];
+  /** Host only, present only when above 0: how many typed answers the host hid (their text is in no list). */
+  typedHidden?: number;
 }
 
-/** Builds the reveal of one closed question from its answers. */
-export function buildReveal(index: number, q: GameQuestion, answers: RevealAnswer[]): RevealView {
+/** Groups typed answers by spelling (trimmed, case kept as typed), most given first, capped. */
+export function typedSpellings(
+  answers: readonly RevealAnswer[],
+  cap = CANAQUIZ_TYPED_SPELLINGS_SHOWN
+): NonNullable<RevealView['typed']> {
+  const by = new Map<string, { text: string; count: number; correct: boolean }>();
+  for (const a of answers) {
+    if (a.textHidden) continue;
+    const text = typeof a.answer.text === 'string' ? a.answer.text.trim() : '';
+    if (!text) continue;
+    const row = by.get(text) ?? { text, count: 0, correct: false };
+    row.count += 1;
+    row.correct = row.correct || a.correct === true;
+    by.set(text, row);
+  }
+  return [...by.values()]
+    .sort((a, b) => b.count - a.count || a.text.localeCompare(b.text))
+    .slice(0, cap);
+}
+
+/** Builds the reveal of one closed question from its answers; `forHost` adds the typed list. */
+export function buildReveal(
+  index: number,
+  q: GameQuestion,
+  answers: RevealAnswer[],
+  forHost = false
+): RevealView {
+  const hiddenCount = q.kind === 'typed_answer' ? answers.filter((a) => a.textHidden).length : 0;
   let counts: number[] = [];
   let correct: RevealView['correct'] = null;
   if (q.kind === 'multiple_choice' || q.kind === 'poll') {
@@ -73,5 +109,7 @@ export function buildReveal(index: number, q: GameQuestion, answers: RevealAnswe
     counts,
     answered: answers.length,
     correctCount: answers.filter((a) => a.correct === true).length,
+    ...(forHost && q.kind === 'typed_answer' ? { typed: typedSpellings(answers) } : {}),
+    ...(forHost && hiddenCount > 0 ? { typedHidden: hiddenCount } : {}),
   };
 }

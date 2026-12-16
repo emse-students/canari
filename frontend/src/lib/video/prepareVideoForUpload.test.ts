@@ -10,7 +10,7 @@ import {
   VideoPrepareError,
   videoSpanTrim,
 } from './prepareVideoForUpload';
-import { AUDIO_BITRATE, VIDEO_BUDGET_SHARE } from './videoEncodingPlan';
+import { AUDIO_BITRATE, VIDEO_BUDGET_SHARE, VIDEO_KEY_FRAME_INTERVAL } from './videoEncodingPlan';
 import { strippedOutputTags } from './mp4Metadata';
 import { box, utf8 } from './mp4Box.test-helper';
 
@@ -62,12 +62,18 @@ const state: {
   decodes: [number, number | undefined][];
   /** Every window the LOUDNESS was measured over, beside the conversion. */
   loudnessDecodes: [number, number | undefined][];
+  /** The options the engine's input source was built with (what the demuxer reads through). */
+  sourceOptions: {
+    getSize: () => number;
+    read: (s: number, e: number) => Promise<Uint8Array>;
+  } | null;
 } = {
   script: { video: true, audio: true, duration: 20, width: 1080, height: 1920, fps: 60 },
   init: null,
   cancelled: false,
   decodes: [],
   loudnessDecodes: [],
+  sourceOptions: null,
 };
 
 // The muxer here is a stand-in writing zeros: the duration patch reads real bytes in its own test
@@ -121,7 +127,11 @@ vi.mock('mediabunny', () => {
   }
   return {
     ALL_FORMATS: [],
-    BlobSource: class {},
+    CustomSource: class {
+      constructor(options: NonNullable<typeof state.sourceOptions>) {
+        state.sourceOptions = options;
+      }
+    },
     BufferTarget: class {},
     Mp4OutputFormat: class {
       constructor(readonly options: unknown) {}
@@ -260,6 +270,28 @@ describe('trimToVideo', () => {
 });
 
 describe('prepareVideoForUpload', () => {
+  it('reads its source by RANGES through whatever slices it, never whole (a native pick of any size)', async () => {
+    // A source declaring 1.8 GB that has no bytes at all: any read of it whole would throw.
+    const requested: [number, number][] = [];
+    const huge = {
+      size: 1_800_000_000,
+      type: 'video/quicktime',
+      name: 'long.mov',
+      slice(start: number, end: number) {
+        requested.push([start, end]);
+        return { arrayBuffer: async () => new ArrayBuffer(end - start) };
+      },
+    };
+    const prepared = await prepareVideoForUpload(huge);
+
+    expect(state.sourceOptions?.getSize()).toBe(1_800_000_000);
+    const bytes = await state.sourceOptions?.read(1_000_000, 1_000_016);
+    expect(bytes?.byteLength).toBe(16);
+    expect(requested).toEqual([[1_000_000, 1_000_016]]);
+    expect(prepared.sourceBytes).toBe(1_800_000_000);
+    expect(prepared.file.name).toBe('long.mp4');
+  });
+
   it('asks the encoder for the plan and returns a codec-naming fragmented MP4', async () => {
     const seen: number[] = [];
     state.script.progress = [0, 0.5, 1];
@@ -278,7 +310,7 @@ describe('prepareVideoForUpload', () => {
       width: 720,
       height: 1280,
       frameRate: 30,
-      keyFrameInterval: 2,
+      keyFrameInterval: VIDEO_KEY_FRAME_INTERVAL,
       allowTransformationMetadata: false,
       forceTranscode: true,
     });
@@ -476,9 +508,12 @@ describe('prepareVideoForUpload', () => {
     // The member's 49 s AV1 + AAC-LC clip on Firefox (2026-10-13): forcing an AAC encode there
     // discarded the track as `no_encodable_target_codec` - Firefox has no AAC encoder - and the
     // whole video was refused, although the MP4 carries that AAC as it is.
-    state.script.audioCodec = 'mp4a.40.2';
-    state.script.audioBitrate = 320_000;
-    state.script.canEncodeAac = false;
+    state.script = {
+      ...state.script,
+      audioCodec: 'mp4a.40.2',
+      audioBitrate: 320_000,
+      canEncodeAac: false,
+    };
     state.script.duration = 200;
     await prepareVideoForUpload(SOURCE, { maxBytes: MAX_BYTES });
     // The codec alone: a quality, a sample rate or forceTranscode would each make it re-encode.
@@ -781,5 +816,22 @@ describe('the loudness measured at send (owner, 2026-11-11)', () => {
     const said = warn.mock.calls.flat().filter((l) => String(l).includes('cannot decode'));
     expect(said).toHaveLength(1);
     warn.mockRestore();
+  });
+});
+
+describe('the audio route line', () => {
+  it('carries the route, the measured bitrate and the AAC encoder fact that chose it', async () => {
+    const debug = vi.spyOn(console, 'debug').mockImplementation(() => {});
+    state.script = {
+      ...state.script,
+      audioCodec: 'mp4a.40.2',
+      audioBitrate: 320_000,
+      canEncodeAac: false,
+    };
+    await prepareVideoForUpload(SOURCE, {});
+    expect(state.init!.audio).toEqual({ codec: 'aac' });
+    const lines = debug.mock.calls.map((c) => String(c[0]));
+    expect(lines).toContain('[video-prep] audio: copy, 320 kb/s, AAC encoder absent');
+    debug.mockRestore();
   });
 });

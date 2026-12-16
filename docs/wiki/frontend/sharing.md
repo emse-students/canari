@@ -64,8 +64,8 @@ message, a picture or a post opens the system sheet.
    **Nothing older is deleted until a new share is handed over**: a capture that throws or keeps
    nothing leaves the share before it intact (refusals of an all-refused share are added to the
    waiting manifest, or handed over alone). Then each copy is deleted by whoever ends its share -
-   the chat page reading it (`take_picked_file`), the page dropping it unread on cancel, on a
-   replacement or over the ceiling (`discard_picked_file`, the same allowlist), or the capture that
+   the staging releasing it (`release_picked_file`), the page dropping it unread on cancel, on a
+   replacement or over the ceiling (`release_picked_file`, the same allowlist), or the capture that
    replaces an undrained share. What a dead page leaves is swept **once per process, at the first
    `onCreate`** - when no page exists to be staging anything - keeping only what the waiting
    manifest names (`IncomingShare.sweepOrphansOnce`). An activity re-created INSIDE a living process
@@ -98,8 +98,8 @@ message, a picture or a post opens the system sheet.
    (`incomingShare.takeFor`): the text joins the draft (in front of anything already typed), and the
    files are read NOW and **one at a time** (`stageSharedFiles`), behind the same session hold as a
    picked file (`whenSessionUp`), every one into the conversation the share was taken by - read ONCE,
-   so a member opening another one during a video re-encode does not receive the rest - each through `take_picked_file`,
-   which deletes the copy as it reads it, and staged before the next is read. **A non-video over
+   so a member opening another one during a video re-encode does not receive the rest - each read BY RANGES (`fileFromNativePick`, never whole into the WebView: 2026-12-14, [mobile](mobile.md#a-picked-file-never-crosses-into-the-webview-whole-ios-2026-12-14)),
+   released once read, and staged before the next is read. **A non-video over
    the composer's ceiling is deleted unread**: the manifest carries each copy's size, and the share
    applies the composer's own predicate (`refusedBeforePreparation`, `media.ts`) against the
    server's `uploadLimits()`; a video goes to the encoder, which is its ceiling. Its allowlist names the inbox itself and NOT the app cache around it, which also
@@ -209,6 +209,27 @@ preselection, never a destination by itself.
   (`CanariFirebaseMessagingService.publishConversationShortcut`) share the dynamic set. NOT
   long-lived: the sheet needs no cached copy, so removing the dynamic shortcut removes it
   everywhere. Capped at `getMaxShortcutCountPerActivity`.
+- **A group's shortcut carries the GROUP's picture, never the sender's (2026-12-15).** On API 30+ the
+  `chat_<group>` shortcut's icon is the notification's header circle. It was published with the
+  sender's face on every post (the last speaker won) and with that sender as its Person. Now
+  `ConversationShortcutIcon.plan` (pure, JVM-tested; the FCM service hands the shortcut nothing but
+  its output) gives a DM the peer's face and Person, and a group its own picture, else the initials
+  of its title, and NO Person. The group's picture is known natively through its own statement,
+  `publish_group_pictures` (`groupPicturesNative.ts`, `GroupPictures.kt`, prefs `canari_group_pictures`):
+  group id to public media id for EVERY group row the page holds, the whole set restated on change,
+  with the lifetime of the sealed group names (`groupNameMirror.ts`) and erased at sign-out by
+  `clear_conversation_shortcuts` (`ConversationShortcuts.clear`). It is NOT part of the share
+  suggestions, so it does not depend on the five most recent conversations nor on the member leaving
+  suggestions on. The push reads the file cache only (`ConversationShortcutIcon.groupPicture`; an
+  unreadable store or cache is logged and draws the placeholder): no network on the post path. The
+  statement also fetches, off its own answer (`GroupPictures.prefetch`, one thread), every stated
+  picture the cache lacks, so the NEXT push finds it; a miss draws the placeholder now. The message line
+  keeps the sender's face (the MessagingStyle Person). iOS is not affected the same way: the NSE
+  intent sets no group image, the sender's `INPerson` image is Apple's own banner avatar for a
+  message, so the page never states group pictures on iOS (Android gate in `publishGroupPictures`;
+  the Swift handler stays only as the registered command's answer and is unreachable). A sign-out
+  erase bumps a generation: a statement queued before it is dropped (logged), and an in-flight one
+  does not mark its set as stated. The prefetch queues a media id once while it is pending.
 - **A salon never publishes a conversation shortcut** (2026-11-01), though its notification takes
   the group shape since then: the cap above is shared, a busy salon posting one per message would
   evict the DMs' shortcuts and these suggestions, and the sheet offers conversations, not salons.
@@ -286,7 +307,7 @@ half, [below](#share-suggestions-ios---lot-s5), **which has the same gap**: a do
 `INSendMessageIntent` carries a `speakableGroupName` and no `INImage` (see its first lines), so the
 iOS suggestions show no photo either. Not fixed here (it needs an image per donation through
 `INInteraction`/`setImage(_:forParameterNamed:)` and a cached file the extension can read); planned in
-[its backlog entry](../backlog.d/p3-ios-share-suggestions-carry-no-photo.md).
+[its backlog entry](../backlog.d/ios-native-share-theme-glass-and-traces.md#p3---the-ios-share-suggestions-carry-no-photo-2026-11-20).
 
 **The late picture, pinned by a JVM test (2026-11-22, `1.7.3-alpha.6`).** No test account has a profile photo and a
 sign-out would drop the shared bench seat's state, so the upgrade is `ShareTargetsUpgradeTest.kt` over
@@ -653,8 +674,8 @@ Android leaves - from there, steps 3 to 6 above are the same code.
    twins of the envelope (Kotlin, Swift) or the Rust library in a memory-capped extension, and an
    attacker who reads the app's files on an unlocked phone can use its Keystore or Keychain entry
    too. The platform's protection covers text and files alike.
-   **No log line names a shared file**: a copy is `<index>_<sender's name>`, so `take_picked_file`
-   and `discard_picked_file` say the share id and the byte count, never the path.
+   **No log line names a shared file**: a copy is `<index>_<sender's name>`, so the picked-file commands
+   say the byte count, never the path.
 
 ## Decisions
 
@@ -862,7 +883,7 @@ setup's, and the capture tells the gate before its thread starts), the plugin's
 `the_android_launch_sweep_leaves_a_pending_share_out_to_the_intake`,
 `ShareRulesTest.emptyingTheLastShareOutRemovesTheTokenItsTmpAndEveryShare` and `SharedOutGateTest`
 (a fresh task and a task recreated from recents whose share arrives by `onNewIntent` both keep it). Owed: the reading on the Mi 9T
-([backlog](../backlog.d/share-out-and-back-into-canari-reading.md)).
+(backlog).
 
 ## One copy helper, one share-failure path (2026-10-30)
 
@@ -903,3 +924,7 @@ public media id now goes through `publicMediaSrc` (`apiUrl.ts`, built on `mediaU
 `LINK_PREVIEW`), draws the shared avatar placeholder with the community's initials
 (`CanariLinkPreview.placeholder`). Tests: `canariLinkPreview.communityInvite.test.ts`,
 `CanariLinkPreviewMedia.svelte.test.ts`.
+
+## A link shows its address, its card names the page (2026-12-13)
+
+In message text `AppLink` shows `shortUrlForDisplay(href)` (scheme and `www.` dropped, punycode never decoded, full URL in `title` and `aria-label`); the in-app card title comes from the `ROUTE_LABELS` table in `publicAppUrl.ts`, and is "Lien" when the reader cannot see the target. [Decision](../decisions/2026-12-13/a-link-shows-where-it-goes.md).

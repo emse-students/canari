@@ -10,7 +10,7 @@ Recorded so no question answered here is asked again.
 
 2. **Videos are compressed on the device to 720p by default** (owner, 2026-11-29): they are sent uncompressed today. Native work
    (Android `MediaCodec`, iOS `AVAssetExportSession`, through Tauri) is planned in
-   [the backlog entry](../backlog.d/on-device-video-compression-to-720p.md).
+   the backlog entry.
 
 3. **The media cache has no age-based retention** (owner, 2026-11-29): the size cap with least-recently-used eviction is enough. An
    age rule could not evict a copy that may be the only one (principle 2), so it would free nothing more than the cap.
@@ -53,7 +53,7 @@ Recorded so no question answered here is asked again.
    - **(B), later**: once Apple grants the notification-filtering entitlement the owner is requesting, an
      alert push with `mutable-content` that the notification service extension checks the mailbox for and
      drops when nothing is new - instant, and unaffected by a force-quit. Designed, not built
-     ([backlog entry](../backlog.d/ios-new-mail-notifications-through-the-notification-filter.md)).
+     ([backlog entry](../backlog.d/ios-native-push-extension-and-share.md#ios-new-mail-notices-through-the-notification-filter-path-b-once-apple-grants-the-entitlement)).
 
 9. **The ten-minute cadence of (A) is the product, not a heal** (lead, 2026-11-29, reversible): the rule
    "idempotence from durable state, never from a clock" governs a clock standing in for a fact; this one

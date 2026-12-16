@@ -22,6 +22,10 @@ found in one of them is its own entry in [backlog.d](../backlog.d/README.md) (mo
 - [group-calls-p2p-mesh-up-to-4-audio-3-video-decided-2026-10-31.md](group-calls-p2p-mesh-up-to-4-audio-3-video-decided-2026-10-31.md)
   - the design and decisions of the group calls chantier.
 - [audience-audit-2026-11-14.md](audience-audit-2026-11-14.md) - the audit of the audience model and
-  the owner's answers; its one open finding is [the campus and formation admin](../backlog.d/p3-the-campus-and-formation-admin.md).
+  the owner's answers; its one finding was the campus and formation admin (abandoned by the owner, 2026-12-13, [closures](2026-12-13/backlog-closures-of-2026-12-13.md)).
+
+- [2026-12-12, the refund notice on, the Lydia payer page in the app, the reaction banner rule](2026-12-12/the-owner-answers-of-2026-12-12.md).
+- [2026-12-14, the upload ceiling is a platform setting, 200 MB by default](2026-12-14/the-upload-ceiling-is-a-platform-setting.md).
+- 2026-12-16, five records: [media cleanup in production](2026-12-16/media-cleanup-in-production-after-the-dev-rehearsal.md), [the video pinch counts for Android](2026-12-16/canareels-video-pinch-iphone-pass-counts-for-android.md), [a CanaQuiz reading defect moves to 1.11.1](2026-12-16/a-canaquiz-reading-defect-moves-to-1-11-1.md), [minesweeper achievement names kept](2026-12-16/minesweeper-achievement-names-are-kept.md), [minesweeper achievements in 1.11.1](2026-12-16/minesweeper-achievements-ship-in-1-11-1.md).
 
 A new record is a file here, linked from the page that applies it, with no `target:` line.

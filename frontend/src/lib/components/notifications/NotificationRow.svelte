@@ -351,7 +351,11 @@
    * five: a type this chain does not name would inherit the COMMENT sentence, glyph and colour. The
    * actor is the platform; `text` holds the admin's note on a refusal, shown after the sentence.
    */
-  const PROFILE_TYPES = ['profile_correction_applied', 'profile_correction_refused'] as const;
+  const PROFILE_TYPES = [
+    'profile_correction_applied',
+    'profile_correction_refused',
+    'alumni_merge_done',
+  ] as const;
   /**
    * A FOLLOW REQUEST AND ITS ACCEPTANCE (WP-F4), named for the same reason: left to the `{:else}`
    * they would read "a commente". The actor is a PERSON either way - the one asking, or the one who
@@ -373,6 +377,8 @@
     // An edit (owner, 2026-11-02): the booking moved, or the reader was taken off it.
     booking_changed: m.notif_booking_changed_text,
     booking_removed: m.notif_booking_removed_text,
+    // A booking made on a space the reader manages (opt-in, decision 2026-12-13): a PERSON acted.
+    booking_new: m.notif_booking_new_text,
   };
   /**
    * A delegate (a list) paused or resumed by its receiver, or a delegation request told to the
@@ -607,7 +613,7 @@
         <CalendarCog size={glyph} strokeWidth={2.75} />
       {:else if notif.type === 'event_pending' || notif.type === 'event_pending_coorganiser'}
         <CalendarClock size={glyph} strokeWidth={2.75} />
-      {:else if notif.type === 'profile_correction_applied'}
+      {:else if notif.type === 'profile_correction_applied' || notif.type === 'alumni_merge_done'}
         <UserCheck size={glyph} strokeWidth={2.75} />
       {:else if notif.type === 'profile_correction_refused'}
         <UserX size={glyph} strokeWidth={2.75} />
@@ -627,7 +633,7 @@
         <CalendarX size={glyph} strokeWidth={2.75} />
       {:else if notif.type === 'booking_withdrawn'}
         <CalendarMinus size={glyph} strokeWidth={2.75} />
-      {:else if notif.type === 'booking_added'}
+      {:else if notif.type === 'booking_added' || notif.type === 'booking_new'}
         <CalendarPlus size={glyph} strokeWidth={2.75} />
       {:else if notif.type === 'booking_changed'}
         <CalendarClock size={glyph} strokeWidth={2.75} />
@@ -769,9 +775,11 @@
             text={eventReason}
           />{/if}
       {:else if isProfileNotif}
-        {notif.type === 'profile_correction_applied'
-          ? m.notif_profile_correction_applied_text()
-          : m.notif_profile_correction_refused_text()}
+        {notif.type === 'alumni_merge_done'
+          ? m.notif_alumni_merge_done_text()
+          : notif.type === 'profile_correction_applied'
+            ? m.notif_profile_correction_applied_text()
+            : m.notif_profile_correction_refused_text()}
         {#if bodyText}<span class="italic"><EmojiText text={bodyText} /></span>{/if}
       {:else if isPostNotif}
         {m.notif_post_text()}

@@ -19,7 +19,6 @@ vi.mock('$lib/utils/openExternal', () => ({
 }));
 vi.mock('$lib/utils/canariLinkPreview', () => ({
   fetchCanariLinkPreview: async () => null,
-  getCachedCanariLinkPreview: () => null,
 }));
 
 import MessageBubble from './MessageBubble.svelte';

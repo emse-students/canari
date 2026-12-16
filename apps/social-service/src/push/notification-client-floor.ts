@@ -102,6 +102,12 @@ export const PAYMENT_QUEUE_NOTICE_MIN_CLIENT_VERSION = '1.8.5';
  */
 export const MODERATION_NOTICE_MIN_CLIENT_VERSION = '1.9.0';
 
+/**
+ * The first build that draws the notice an alumnus gets when an admin's merge of their old account
+ * completes (`alumni_merge_done`, 2026-12-11). A bell row only: no push, so no push key.
+ */
+export const ALUMNI_MERGE_DONE_MIN_CLIENT_VERSION = '1.10.1';
+
 /** The first build that draws a campus trend as a suggestion rather than as a person (2026-11-10). */
 export const CAMPUS_TREND_MIN_CLIENT_VERSION = '1.6.10';
 
@@ -129,6 +135,7 @@ export const NOTIFICATION_TYPE_MIN_CLIENT = {
   event_pending: null,
   profile_correction_applied: null,
   profile_correction_refused: null,
+  alumni_merge_done: ALUMNI_MERGE_DONE_MIN_CLIENT_VERSION,
   repost_personal_requested: '1.3.1',
   repost_personal_accepted: '1.3.1',
   repost_personal_refused: '1.3.1',
@@ -154,6 +161,8 @@ export const NOTIFICATION_TYPE_MIN_CLIENT = {
   event_pending_coorganiser: '1.6.3',
   booking_changed: '1.6.3',
   booking_removed: '1.6.3',
+  // A new booking told to the managers who opted in (owner, 2026-12-13): first drawn by 1.10.2.
+  booking_new: '1.10.2',
   delegation_revoked: '1.6.3',
   delegation_receiver_not_ready: '1.6.3',
   delegation_resumed: '1.6.3',
@@ -250,6 +259,7 @@ export const PUSH_KEY_MIN_CLIENT: Readonly<Record<PushContentKey, string | null>
   social_member_repost: '1.6.0',
   social_booking_changed: '1.6.3',
   social_booking_removed: '1.6.3',
+  social_booking_new: '1.10.2',
   delegation_revoked: '1.6.3',
   delegation_receiver_not_ready: '1.6.3',
   delegation_resumed: '1.6.3',

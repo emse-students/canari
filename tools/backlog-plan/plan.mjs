@@ -18,7 +18,7 @@
  * is owed a measurement and nothing else (on a phone, on dev or on production). The owner,
  * 2026-11-13: *"au plus tot, marre de trainer ca"* - so a reading may only target the EARLIEST tier,
  * and the page lists them under one `### Readings owed` heading, an anchor that therefore never
- * moves while readings exist.
+ * moves, with or without a reading owed (it then reads "None owed").
  *
  * THE ORDER INSIDE A TIER. P1 first, then the entries with no severity (the chantiers, decisions and
  * questions the owner placed in the tier), then P2, then P3; inside a group the OLDEST first (the
@@ -51,7 +51,7 @@ import { fileURLToPath } from 'node:url';
  * new one is INSERTED where its version falls (1.8.1 between 1.8.0 and 1.9.0), its opening logged in
  * roadmap.md.
  */
-export const TIERS = ['1.10.1', '1.10.2'];
+export const TIERS = ['1.11.1', '1.11.2', '1.12.0'];
 
 /** The title prefix that makes an entry a reading - owed a measurement and nothing else. */
 export const READING_PREFIX = 'Reading owed - ';
@@ -77,7 +77,7 @@ export const READING_WHEN = ['now', 'next-alpha'];
  * request, in plain sight of the reviewer, instead of the count growing in silence (it went from 86
  * to 134 across three triages, 2026-12-06 to 2026-12-10). Lower it whenever readings are taken.
  */
-export const READING_CEILING = 91;
+export const READING_CEILING = 3;
 
 const VERSION = /^\d+\.\d+\.\d+$/;
 const GROUPS = [
@@ -208,8 +208,11 @@ export function render(entries, stamp = '') {
       out.push('');
     }
     const readings = mine.filter((e) => e.reading).sort(byAge);
-    if (readings.length) {
+    if (readings.length || tier === TIERS[0]) {
+      // The earliest tier ALWAYS carries the heading, even with nothing owed: CHANGELOG.md links to
+      // `plan.md#readings-owed`, and the day the last reading closes must not break those links.
       out.push('### Readings owed', '');
+      if (!readings.length) out.push('_None owed._', '');
       for (const e of readings) out.push(`- [ ] [${label(e.title.replace(READING_TITLE, ''))}](backlog.d/${e.file})`);
       out.push('');
     }

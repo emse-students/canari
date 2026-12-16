@@ -1,4 +1,5 @@
 <script lang="ts">
+  import Button from '$lib/components/ui/Button.svelte';
   import {
     KeyRound,
     Monitor,
@@ -211,7 +212,8 @@
         -->
         <!-- The visible label is hidden below `sm`, so the icon button needs its own name
              (iPhone 12 bench, 2026-10-15: VoiceOver read it as an unnamed button). -->
-        <button
+        <Button
+          variant="bare"
           data-change-pin
           aria-label={m.profile_pin_change_btn()}
           onclick={() => {
@@ -222,7 +224,7 @@
         >
           <Pencil size={16} strokeWidth={2.5} />
           <span class="hidden sm:inline">{m.profile_pin_change_btn()}</span>
-        </button>
+        </Button>
       </div>
 
       <SettingsAlumniLinkRow />
@@ -242,7 +244,8 @@
               </p>
             </div>
           </div>
-          <button
+          <Button
+            variant="bare"
             role="switch"
             aria-checked={biometricEnabled}
             aria-label={m.profile_biometric_heading()}
@@ -255,7 +258,7 @@
               class="absolute top-0.5 left-0.5 h-5 w-5 rounded-full bg-white shadow-md transition-transform duration-200
  {biometricEnabled ? 'translate-x-6' : 'translate-x-0'}"
             ></span>
-          </button>
+          </Button>
         </div>
       {/if}
 
@@ -283,8 +286,8 @@
             class="flex shrink-0 items-center gap-1 rounded-xl bg-black/5 p-1 dark:bg-white/10"
           >
             {#each [{ value: 'every_12h', label: m.profile_biometric_cadence_12h() }, { value: 'every_launch', label: m.profile_biometric_cadence_every_launch() }] as const as opt (opt.value)}
-              <button
-                type="button"
+              <Button
+                variant="bare"
                 role="radio"
                 aria-checked={biometricCadence === opt.value}
                 disabled={cadenceBusy}
@@ -295,7 +298,7 @@
                   : 'text-text-muted hover:text-text-main'}"
               >
                 {opt.label}
-              </button>
+              </Button>
             {/each}
           </div>
         </div>
@@ -316,7 +319,8 @@
               </p>
             </div>
           </div>
-          <button
+          <Button
+            variant="bare"
             role="switch"
             aria-checked={staySignedIn}
             aria-label={m.profile_stay_signed_in_heading()}
@@ -328,7 +332,7 @@
               class="absolute top-0.5 left-0.5 h-5 w-5 rounded-full bg-white shadow-md transition-transform duration-200
  {staySignedIn ? 'translate-x-6' : 'translate-x-0'}"
             ></span>
-          </button>
+          </Button>
         </div>
       {/if}
 
@@ -346,7 +350,8 @@
             </p>
           </div>
         </div>
-        <button
+        <Button
+          variant="bare"
           onclick={() => (showDevicePanel = true)}
           class="text-text-main focus-visible:ring-text-muted relative inline-flex shrink-0 items-center gap-2 rounded-xl bg-black/5 px-4 py-2 text-sm font-bold transition-all outline-none hover:bg-black/10 focus-visible:ring-2 active:scale-95 dark:bg-white/10 dark:hover:bg-white/20"
         >
@@ -359,7 +364,7 @@
               {deviceCount > 99 ? '99+' : deviceCount}
             </span>
           {/if}
-        </button>
+        </Button>
       </div>
     </div>
   {:else}

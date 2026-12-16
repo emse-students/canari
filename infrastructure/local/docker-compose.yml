@@ -58,7 +58,7 @@ services:
 
   postgres:
     # Same rule. The tag pinned the MAJOR only, so every patch arrived unannounced.
-    image: postgres:18-alpine@sha256:1018733457011bf88d81db98cf43aac6d5150afc18787dbe204771fedf80ff95
+    image: postgres:18-alpine@sha256:5a7b763f3942d5a6fb42d1d966db8b86de69dfb6ebe7a95670231bc110622a9d
     # Postgres logs every checkpoint by default (several lines an hour, 2026-11-13) and a checkpoint is
     # routine, not an event: `log_checkpoints=off`. Changing a datastore's command recreates it at the
     # next ordinary deploy (docs/wiki/infrastructure/logging.md).
@@ -354,7 +354,6 @@ services:
       GARAGE_ACCESS_KEY_ID: ${GARAGE_ACCESS_KEY_ID:?run 'make local-env' - infrastructure/.env carries no GARAGE_ACCESS_KEY_ID}
       GARAGE_SECRET_ACCESS_KEY: ${GARAGE_SECRET_ACCESS_KEY:?run 'make local-env' - infrastructure/.env carries no GARAGE_SECRET_ACCESS_KEY}
       GARAGE_BUCKET: ${GARAGE_BUCKET:?run 'make local-env' - infrastructure/.env carries no GARAGE_BUCKET}
-      MEDIA_MAX_SIZE_MB: "${MEDIA_MAX_SIZE_MB:-50}"
       # THE INDEX IS IN POSTGRES since slice 1 of the move (docs/wiki/services/media-service.md,
       # "Moving the state to Postgres"): the estate's database, through the variables core reads.
       DB_HOST: postgres

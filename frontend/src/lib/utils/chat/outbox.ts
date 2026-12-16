@@ -1,3 +1,4 @@
+import { swallowed } from '$lib/utils/swallowed';
 import type { SvelteMap } from 'svelte/reactivity';
 import { bumpOutboxQueueVersion } from './outboxActivity.svelte';
 import { DELIVERY, type FrameDelivery } from '$lib/mls-client/frameDelivery';
@@ -23,6 +24,7 @@ import {
   REEL_TAKE_RECORDS,
 } from '$lib/db/outboxCodec';
 import { REEL_TAKE_MAX_SENDS } from '$lib/db/sqliteBatch';
+import { IdbConnectionClosedError } from '$lib/db/idbConnection';
 import {
   OutboxBlobCorruptError,
   OutboxBlobMissingError,
@@ -129,7 +131,7 @@ import {
   requestLeaderHandover,
   whenTabLeadershipDecided,
 } from '$lib/mls-client/tabLeader';
-import { promotedSinceLoad, refusesCommitsHere } from '$lib/mls-client/stateAuthority';
+import { promotedSinceLoad } from '$lib/mls-client/stateAuthority';
 import {
   requestLeaderOutboxFlush,
   publishOutboxEntrySent,
@@ -147,6 +149,7 @@ import { insertMessageOrdered, replaceMessageOrdered } from './messageOrder';
 import { mapStoredMessagesToChatMessages } from './messageUtils';
 import { noteServerTime } from './serverClock';
 import { beginConversationRowWrite } from './conversationRowWrites';
+import { mlsGestureHost } from '$lib/mls-client/mlsGestureHost';
 
 /** How the queue left one message for now - see {@link OutboxController.awaitSettled}. */
 export type OutboxSettlement = 'sent' | 'failed' | 'pending';
@@ -457,6 +460,20 @@ export class ReelTakeTooManySendsError extends OutboxEnqueueError {
 export function isEnqueueQuotaFailure(e: unknown): boolean {
   return (
     e instanceof OutboxEnqueueError && e.cause instanceof OutboxBlobWriteError && e.cause.quota
+  );
+}
+
+/**
+ * True when an enqueue failed because the local store's connection was closed and could not be
+ * reopened (the blob write's cause is an {@link IdbConnectionClosedError}): the member's browser
+ * storage is the fault and a restart is the cure, so the composer says that and not the generic
+ * line. Read from the TYPE of the cause chain, never from a message.
+ */
+export function isEnqueueStorageClosedFailure(e: unknown): boolean {
+  return (
+    e instanceof OutboxEnqueueError &&
+    e.cause instanceof OutboxBlobWriteError &&
+    e.cause.cause instanceof IdbConnectionClosedError
   );
 }
 
@@ -3291,7 +3308,9 @@ export function createOutbox(deps: OutboxDeps): OutboxController {
     // a stale entry cannot storm the delivery service.
     if (isChannelConversationId(entry.conversationId)) {
       log(`[OUTBOX] ${entry.id.slice(0, 8)}… channel entry - dropped (channels do not use MLS)`);
-      await storage?.deleteOutboxEntry(entry.id).catch(() => {});
+      await storage
+        ?.deleteOutboxEntry(entry.id)
+        .catch(swallowed('OUTBOX', 'deleting a leaked channel entry'));
       return 'error';
     }
 
@@ -3607,7 +3626,7 @@ export function createOutbox(deps: OutboxDeps): OutboxController {
       // froze released the lock (`tabLeader.ts`, `watchPageLifecycle`) and resumed here. The entry
       // stays queued for the tab that leads now; the service refuses the same thing at the encrypt.
       // The state's fact, as at the top of the flush: a tab promoted in place does not send either.
-      if (refusesCommitsHere()) throw new FollowerTabSendError(terminalId, 'lead-lost');
+      if (!mlsGestureHost().runsHere()) throw new FollowerTabSendError(terminalId, 'lead-lost');
       // HELD UNTIL THE SENT ROW IS DELETED, NOT ONLY WHILE THE POST RUNS. A sent row stays queued
       // through `persistSent` and its own delete, and a withdrawal reading it there was answered
       // "never sent" for a frame the peers already had - so no `delete_message` went out.
@@ -4108,7 +4127,7 @@ export function createOutbox(deps: OutboxDeps): OutboxController {
     // leads on a copy it loaded as a follower, and sends nothing until its promotion reload - the
     // queue waits for the reloaded page, whose own first flush drains it. Asking "the leader" from
     // there would ask this very tab.
-    if (refusesCommitsHere()) {
+    if (!mlsGestureHost().runsHere()) {
       if (promotedSinceLoad()) {
         log(
           '[OUTBOX] Flush skipped - this tab has just become the leader and reloads; the reloaded page drains the shared queue.'

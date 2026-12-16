@@ -18,7 +18,7 @@ moved by a global admin at `/admin/platform` ("Durées de conservation"):
 | `retentionReelDays` | `retention_reel_days` | 365 | 1-3650 | a feed CanaReel, from its publication | social-service, `posts."expiresAt"` at `createPost` |
 | `retentionLiveReplayDays` | `retention_live_replay_days` | 3 | 1-365 | a live replay, from the live's end | social-service, `posts."expiresAt"` at `publishReplay` |
 | `retentionChatReelDays` | `retention_chat_reel_days` | 30 | 1-365 | a CanaReel sent in a conversation, from its upload or its chat hold | media-service, the chat hold's `dueAt` on the index entry |
-| `retentionIdleFileDays` | `retention_idle_file_days` | 90 | 1-3650 | a file sent in a conversation (`ephemeral`), from its last download | media-service, `idleRetentionMs` on the index entry |
+| `retentionIdleFileDays` | `retention_idle_file_days` | 90 | 1-3650 | a file sent in a conversation (`ephemeral`), from its last download; **and the media of a released post** (moved onto `ephemeral` by `POST /media/internal/retention-class`, owner 2026-12-13) | media-service, `idleRetentionMs` on the index entry, written at the upload or at the move into `ephemeral` |
 
 **READ AT CREATION, NEVER AT THE SWEEP.** Each service reads the column when it CREATES the item and
 writes the resulting expiry onto the item; the deleting job reads only the item. So a lowered
@@ -205,7 +205,7 @@ on the item at creation; "sweep" = the job computes "now minus N" each run.
 | Feed CanaReels | 365 d, stamp | social `posts.service.ts` (`createPost`) |
 | Live replays | 3 d after the end, stamp | social `lives.service.ts` (`publishReplay`) |
 | CanaReels sent in a conversation | 30 d, stamp (hold `dueAt`) | media `media.service.ts` |
-| Files sent in a conversation (`ephemeral`) | 90 d idle, stamp (`idleRetentionMs`) | media `media.service.ts` (`isDue`) |
+| Files sent in a conversation and the media of a released post (`ephemeral`) | 90 d idle, stamp (`idleRetentionMs`, at the upload or at the move into `ephemeral`) | media `media.service.ts` (`isDue`, `setRetentionClassOf`) |
 
 ### Not yet settings - user data and content
 
@@ -264,5 +264,5 @@ service's in-memory rooms) are not retention of user data and are left out.
 setting read there would apply a lowered value to everything already stored, against the owner's
 rule. Each needs its expiry stamped at creation first (a column per table, or an entry field), as the
 four above have. That is the follow-up, planned in
-[backlog.d](backlog.d/retention-durations-not-yet-settings.md); the infrastructure ones (backups,
+[backlog.d](backlog.d/media-retention-reclaim-and-legacy.md#p2---the-retention-durations-a-sweep-applies-are-not-yet-admin-settings); the infrastructure ones (backups,
 TTLs of seconds or hours) are listed there with the reason each may stay a constant.

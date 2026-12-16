@@ -1,12 +1,12 @@
-version: 1.10.0
+version: 1.11.1
 Nouveau :
-- Les photos et vidéos envoyées ensemble forment une pile
-- Tout marquer comme lu, dans chaque liste
-- Le Tableau de bord devient Menu
-- Tout sélectionner dans un dossier du Mail
-- De nouveaux sons Canari
+- Des succès à débloquer au démineur
+- Vos mails en cours d'écriture s'enregistrent seuls
+- Choisir où enregistrer un fichier reçu
+- Les pièces jointes d'un mail s'ouvrent dans l'app
+- Une affiche du mois pour plusieurs espaces
 Corrigé :
-- Un nouveau mail s'affiche sans recharger
-- Une notification ouvre la bonne conversation
-- L'en-tête en verre est de retour dans les conversations
-- L'image des invitations à une communauté s'affiche
+- Un brouillon se rouvre avec ses destinataires
+- Les pièces jointes de plus de 1 Mo partent
+- Votre réponse apparaît dans le fil du mail
+- Toutes les photos d'un envoi avec légende se voient

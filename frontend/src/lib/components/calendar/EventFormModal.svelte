@@ -25,6 +25,7 @@
   } from '$lib/calendar/eventForm';
   import type { Association } from '$lib/associations/api';
   import { m } from '$lib/paraglide/messages';
+  import { composerDropZone } from '$lib/utils/composerDropZone';
   import { useOverlayLayer } from '$lib/utils/overlayLayer.svelte';
 
   /**
@@ -171,13 +172,23 @@
   async function onPosterPicked(e: Event) {
     const input = e.target as HTMLInputElement;
     const file = input.files?.[0];
-    if (!file || !poster) return;
+    try {
+      if (file) await uploadPoster(file);
+    } finally {
+      input.value = '';
+    }
+  }
+
+  /** True while an image is dragged over the poster zone. */
+  let posterDropActive = $state(false);
+
+  /** ONE poster, picked or dropped: the same upload, the same error line. */
+  async function uploadPoster(file: File) {
+    if (!poster || poster.uploading) return;
     try {
       await poster.onUpload(file);
     } catch (e) {
       error = uploadFailureText(e, m.asso_calendar_image_upload_error());
-    } finally {
-      input.value = '';
     }
   }
 
@@ -375,9 +386,14 @@
                 </div>
               {:else}
                 <label
+                  use:composerDropZone={{
+                    onFiles: (files) => void uploadPoster(files[0]),
+                    onActiveChange: (v) => (posterDropActive = v),
+                    disabled: poster.uploading,
+                  }}
                   class="border-cn-border bg-cn-bg text-text-muted hover:border-accent/50 flex cursor-pointer items-center gap-2 rounded-xl border-2 border-dashed px-4 py-3 text-sm transition-colors {poster.uploading
                     ? 'pointer-events-none opacity-50'
-                    : ''}"
+                    : ''} {posterDropActive ? 'border-accent-icon bg-accent/15' : ''}"
                 >
                   <ImagePlus size={18} class="text-text-muted/60 shrink-0" />
                   {poster.uploading

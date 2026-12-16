@@ -18,9 +18,43 @@ import {
   searchQuery,
   searchRequest,
   sendMsgRequest,
+  sendRawMsgRequest,
+  ownDraftParts,
 } from './zimbraRequests';
 
+/** The headers a read asks for: the reaction target, and what forbids sending one. */
+const REACTION_HEADERS = [
+  { n: 'In-Reply-To' },
+  { n: 'References' },
+  { n: 'X-MS-Reactions' },
+  { n: 'List-Id' },
+  { n: 'Precedence' },
+  { n: 'List-Unsubscribe' },
+  { n: 'List-Post' },
+  { n: 'Auto-Submitted' },
+];
+
 /** Every SOAP request the client sends, in the shape measured on partage.emse.fr. */
+
+describe('a reaction is sent as uploaded raw MIME', () => {
+  it('SendMsg names the upload (aid), the reply origin and the send id, and carries no mp', () => {
+    const message = { ...emptyMessage(), suid: 'u-1' } as OutgoingMessage;
+    expect(sendRawMsgRequest(message, 'up-9')).toEqual({
+      SendMsgRequest: { _jsns: 'urn:zimbraMail', suid: 'u-1', m: { aid: 'up-9' } },
+    });
+    const reply = {
+      ...message,
+      origin: { kind: 'reply', messageId: '12', messageIdHeader: '<a@b>' },
+    };
+    expect(sendRawMsgRequest(reply as OutgoingMessage, 'up-9')).toEqual({
+      SendMsgRequest: {
+        _jsns: 'urn:zimbraMail',
+        suid: 'u-1',
+        m: { aid: 'up-9', origid: '12', rt: 'r' },
+      },
+    });
+  });
+});
 
 describe('session requests', () => {
   it('AuthRequest names the account by name and carries the password', () => {
@@ -113,10 +147,21 @@ describe('search', () => {
 
   it('GetConv fetches every message, GetMsg one, both with their HTML', () => {
     expect(getConvRequest('-12')).toEqual({
-      GetConvRequest: { _jsns: 'urn:zimbraMail', c: { id: '-12', fetch: 'all', html: 1 } },
+      GetConvRequest: {
+        _jsns: 'urn:zimbraMail',
+        c: {
+          id: '-12',
+          fetch: 'all',
+          html: 1,
+          header: REACTION_HEADERS,
+        },
+      },
     });
     expect(getMsgRequest('12')).toEqual({
-      GetMsgRequest: { _jsns: 'urn:zimbraMail', m: { id: '12', html: 1 } },
+      GetMsgRequest: {
+        _jsns: 'urn:zimbraMail',
+        m: { id: '12', html: 1, header: REACTION_HEADERS },
+      },
     });
   });
 
@@ -261,5 +306,33 @@ describe('folderEmptyRequest', () => {
         action: { op: 'empty', id: '3', recursive: true },
       },
     });
+  });
+});
+
+describe('the parts of a resumed draft survive a save that replaces its id', () => {
+  const held = { ...emptyMessage(), forwardedParts: [{ messageId: '@draft', part: '2' }] };
+
+  it('names the draft by its CURRENT id, whatever id it had when the parts were taken', () => {
+    const first = saveDraftRequest({ ...held, draftId: '77' }).SaveDraftRequest as {
+      m: { attach: { mp: unknown } };
+    };
+    expect(first.m.attach.mp).toEqual([{ mid: '77', part: '2' }]);
+    // The same message after the server re-id'd the draft: no part was rewritten.
+    const second = saveDraftRequest({ ...held, draftId: '78' }).SaveDraftRequest as {
+      m: { attach: { mp: unknown } };
+    };
+    expect(second.m.attach.mp).toEqual([{ mid: '78', part: '2' }]);
+  });
+
+  it('leaves the parts of another message alone and drops one with no draft to name', () => {
+    const mixed = {
+      ...emptyMessage(),
+      forwardedParts: [{ messageId: '40', part: '3' }, ...held.forwardedParts],
+    };
+    expect(ownDraftParts({ ...mixed, draftId: '78' })).toEqual([
+      { messageId: '40', part: '3' },
+      { messageId: '78', part: '2' },
+    ]);
+    expect(ownDraftParts({ ...mixed, draftId: null })).toEqual([{ messageId: '40', part: '3' }]);
   });
 });

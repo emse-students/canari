@@ -13,7 +13,7 @@ use std::sync::{
 };
 use tokio::sync::mpsc;
 
-use crate::models::{AuthParams, TokenRejection, decode_access_claims};
+use crate::models::{AuthParams, SocketIdentity, TokenRejection, decode_socket_claims};
 use crate::state::{AdmissionRefusal, AppState};
 
 /// Heartbeat cadence: one WebSocket ping every this many seconds.
@@ -153,6 +153,9 @@ struct ConnectionGuard {
     field: String,
     /// Unique ID assigned to this connection, used for O(1) removal from the map.
     conn_id: u64,
+    /// Whether the socket wrote presence. A guest's receive-only socket never does, so its exit has
+    /// nothing to retire in Redis.
+    presence: bool,
 }
 
 impl Drop for ConnectionGuard {
@@ -162,6 +165,14 @@ impl Drop for ConnectionGuard {
         // or a fast reconnect).  `AppState::remove_session` owns that decision so
         // the explicit-disconnect path asks exactly the same question.
         let still_connected = self.state.remove_session(&self.conn_key, self.conn_id);
+        if !self.presence {
+            tracing::debug!(
+                "[quiz-ws] guest socket {} left (another local session: {})",
+                self.conn_key,
+                still_connected
+            );
+            return;
+        }
 
         // The presence itself is decided by the shared hash inside the script (crate::addressing):
         // it goes when no session of the device is left on ANY process. `still_connected` is this
@@ -300,32 +311,10 @@ pub async fn ws_handler(
         return (StatusCode::UNAUTHORIZED, "Missing auth token").into_response();
     };
 
-    match decode_access_claims(&token, state.jwt_secret.as_bytes()) {
-        Ok(claims) => {
-            // Use the device_id provided by the client to keep the same routing key
-            // across reconnections (otherwise group:members becomes stale).
-            // Security relies on the JWT: only the userId from the token can access messages.
-            fn is_valid_device_id(id: &str) -> bool {
-                !id.is_empty()
-                    && id.len() <= 256
-                    && id
-                        .chars()
-                        .all(|c| c.is_ascii_alphanumeric() || c == '_' || c == '-')
-            }
-            let device_id = params
-                .device_id
-                .as_deref()
-                .filter(|id| {
-                    let valid = is_valid_device_id(id);
-                    if !valid && !id.is_empty() {
-                        tracing::warn!(
-                            "[ws] device_id contains invalid characters, generating UUID instead"
-                        );
-                    }
-                    valid
-                })
-                .map(|id| id.to_string())
-                .unwrap_or_else(|| uuid::Uuid::new_v4().to_string());
+    match decode_socket_claims(&token, state.jwt_secret.as_bytes()) {
+        Ok(SocketIdentity::Guest(claims)) => guest_upgrade(ws, state, claims.sub, &params),
+        Ok(SocketIdentity::Member(claims)) => {
+            let device_id = device_id_of(&params);
 
             // What the code behind this socket declared (history-answer-addressing, rule 6).
             let declared = crate::addressing::SessionCaps::from_query(params.caps.as_deref());
@@ -374,6 +363,7 @@ pub async fn ws_handler(
                     field: crate::addressing::session_field(&state.instance_id, conn_id),
                     conn_key,
                     conn_id,
+                    presence: true,
                 },
                 tx,
                 rx,
@@ -389,10 +379,7 @@ pub async fn ws_handler(
                 })
         }
         Err(TokenRejection::NotAnAccessToken(kind)) => {
-            tracing::warn!(
-                "[ws] upgrade refused: a '{}' token is not an access token",
-                kind
-            );
+            tracing::warn!("[ws] upgrade refused: a '{}' token opens no socket", kind);
             (StatusCode::UNAUTHORIZED, "Invalid parameters").into_response()
         }
         Err(TokenRejection::Invalid(e)) => {
@@ -400,6 +387,167 @@ pub async fn ws_handler(
             (StatusCode::UNAUTHORIZED, "Invalid parameters").into_response()
         }
     }
+}
+
+/// The device id a client names, or a fresh one.
+///
+/// Use the device_id provided by the client to keep the same routing key across reconnections
+/// (otherwise group:members becomes stale). Security relies on the JWT: only the subject of the
+/// token can access its messages.
+fn device_id_of(params: &AuthParams) -> String {
+    fn is_valid_device_id(id: &str) -> bool {
+        !id.is_empty()
+            && id.len() <= 256
+            && id
+                .chars()
+                .all(|c| c.is_ascii_alphanumeric() || c == '_' || c == '-')
+    }
+    params
+        .device_id
+        .as_deref()
+        .filter(|id| {
+            let valid = is_valid_device_id(id);
+            if !valid && !id.is_empty() {
+                tracing::warn!(
+                    "[ws] device_id contains invalid characters, generating UUID instead"
+                );
+            }
+            valid
+        })
+        .map(|id| id.to_string())
+        .unwrap_or_else(|| uuid::Uuid::new_v4().to_string())
+}
+
+/// The longest frame a guest game socket accepts: it only ever listens, so anything it sends is
+/// refused at the socket before it is buffered.
+const GUEST_MAX_FRAME_BYTES: usize = 1024;
+
+/// Opens the RECEIVE-ONLY game socket of a CanaQuiz guest (`type: quiz_guest` token, subject
+/// `qg:<playerId>`). Same admission as a member's socket (per-subject and per-process limits, answered
+/// 503 before any upgrade), but none of what an account's socket carries: no presence, no census, no
+/// usage, no MLS dispatch. The subject is the routing key, so `canaquiz.game` frames addressed to
+/// `qg:<playerId>` reach it through the ordinary subscriber.
+fn guest_upgrade(
+    ws: WebSocketUpgrade,
+    state: Arc<AppState>,
+    subject: String,
+    params: &AuthParams,
+) -> Response {
+    let device_id = device_id_of(params);
+    let conn_key = format!("{}:{}", subject, device_id);
+    let conn_id = state.next_conn_id.fetch_add(1, Ordering::Relaxed);
+    let (tx, rx) = mpsc::channel::<String>(64);
+    match state.admit(
+        &subject,
+        &conn_key,
+        conn_id,
+        tx,
+        crate::addressing::SessionCaps::default(),
+    ) {
+        Ok(active) => tracing::info!(
+            "[quiz-ws] guest socket registered: {} (conn_id={}, {} active)",
+            conn_key,
+            conn_id,
+            active
+        ),
+        Err(refusal) => return refuse_admission(&state, &subject, &refusal),
+    }
+    let guard = ConnectionGuard {
+        state: state.clone(),
+        field: String::new(),
+        conn_key,
+        conn_id,
+        presence: false,
+    };
+    ws.max_frame_size(GUEST_MAX_FRAME_BYTES)
+        .max_message_size(GUEST_MAX_FRAME_BYTES)
+        .on_upgrade(move |socket| handle_guest_socket(socket, guard, rx))
+}
+
+/// What the guest socket does with a frame its client sent.
+#[derive(Debug, PartialEq, Eq)]
+enum GuestInbound {
+    /// Heartbeat traffic: nothing to do.
+    Continue,
+    /// A frame a receive-only socket has no use for, or the client's own Close: end the socket.
+    Close,
+}
+
+/// THE WHOLE INBOUND RULE OF A GUEST SOCKET, as a pure function so a mutation of it fails a unit
+/// test: only the heartbeat (ping, pong) is tolerated; text and binary are a client this socket was
+/// not made for (logged), a Close is the client leaving.
+fn guest_inbound(message: &Message) -> GuestInbound {
+    match message {
+        Message::Ping(_) | Message::Pong(_) => GuestInbound::Continue,
+        Message::Close(_) => GuestInbound::Close,
+        Message::Text(_) | Message::Binary(_) => {
+            tracing::warn!("[quiz-ws] a data frame on a receive-only socket - closing");
+            GuestInbound::Close
+        }
+    }
+}
+
+/// Drives a guest's socket: relays the frames routed to it and keeps the heartbeat. THERE IS NO
+/// INBOUND PROTOCOL: a text or binary frame from a guest is a client this socket was not made for, and
+/// ends it (logged), so a guest pass can never be used to speak to the gateway.
+async fn handle_guest_socket(
+    socket: WebSocket,
+    guard: ConnectionGuard,
+    mut rx: mpsc::Receiver<String>,
+) {
+    tracing::debug!("[quiz-ws] guest socket open: {}", guard.conn_key);
+    let (mut sender, mut receiver) = socket.split();
+    let missed = Arc::new(AtomicU32::new(0));
+    let missed_send = missed.clone();
+    let mut send_task = tokio::spawn(async move {
+        let mut ping = tokio::time::interval(std::time::Duration::from_secs(PING_INTERVAL_SECS));
+        ping.tick().await;
+        loop {
+            tokio::select! {
+                frame = rx.recv() => match frame {
+                    Some(text) => {
+                        if sender.send(Message::Text(text.into())).await.is_err() {
+                            break;
+                        }
+                    }
+                    None => break,
+                },
+                _ = ping.tick() => {
+                    if missed_send.fetch_add(1, Ordering::Relaxed) + 1 > MAX_MISSED_PONGS {
+                        tracing::info!("[quiz-ws] no pong after {} pings - closing", MAX_MISSED_PONGS);
+                        break;
+                    }
+                    if sender.send(Message::Ping(vec![].into())).await.is_err() {
+                        break;
+                    }
+                }
+            }
+        }
+    });
+    let key = guard.conn_key.clone();
+    let mut recv_task = tokio::spawn(async move {
+        while let Some(msg) = receiver.next().await {
+            let msg = match msg {
+                Ok(msg) => msg,
+                Err(_) => break,
+            };
+            if matches!(msg, Message::Pong(_)) {
+                missed.store(0, Ordering::Relaxed);
+            }
+            if guest_inbound(&msg) == GuestInbound::Close {
+                tracing::debug!(
+                    "[quiz-ws] {} ended its socket or spoke on it - closing",
+                    key
+                );
+                break;
+            }
+        }
+    });
+    tokio::select! {
+        _ = &mut send_task => recv_task.abort(),
+        _ = &mut recv_task => send_task.abort(),
+    }
+    tracing::debug!("[quiz-ws] guest socket closed: {}", guard.conn_key);
 }
 
 /// A socket's place on this process, held from before its upgrade until its task ends.
@@ -419,11 +567,12 @@ struct Admitted {
 fn refuse_admission(state: &AppState, user_id: &str, refusal: &AdmissionRefusal) -> Response {
     if let Some(n) = state.note_refusal(user_id, refusal) {
         tracing::warn!(
-            "[ws] socket REFUSED for {} ({:?}; limits {} per account, {} in all) - refusal #{} of this episode",
+            "[ws] socket REFUSED for {} ({:?}; limits {} per account, {} members and {} guests in all) - refusal #{} of this episode",
             user_id,
             refusal,
             state.max_connections_per_account,
             state.max_connections,
+            state.max_guest_connections,
             n
         );
     }
@@ -1104,9 +1253,12 @@ mod tests {
 
     // ── Admission, as a client sees it ────────────────────────────────────
 
-    use super::{Admitted, ConnectionGuard, refuse_admission, ws_handler};
+    use super::{
+        Admitted, ConnectionGuard, GuestInbound, guest_inbound, refuse_admission, ws_handler,
+    };
     use crate::audience::PresenceAudience;
     use crate::state::{AdmissionRefusal, AppState};
+    use axum::extract::ws::Message;
     use axum::{Router, http::StatusCode, routing::get};
     use std::sync::Arc;
     use tokio::sync::mpsc;
@@ -1297,6 +1449,7 @@ mod tests {
                 conn_key: "user-1:device-1".to_string(),
                 field: crate::addressing::session_field(&state.instance_id, 7),
                 conn_id: 7,
+                presence: true,
             },
             tx,
             rx,
@@ -1306,6 +1459,141 @@ mod tests {
 
         assert!(state.connected_users.lock().unwrap().is_empty());
         assert!(!state.session_caps.lock().unwrap().contains_key(&7));
+    }
+
+    /// The upgrade URL of a token of any kind: the base of [`serve`]'s URL with its own token.
+    fn url_with(base: &str, sub: &str, kind: &str, device: &str) -> String {
+        // A guest pass is signed with the DERIVED guest key; everything else with the root secret.
+        let key: Vec<u8> = if kind == "quiz_guest" && sub.starts_with("qg:") {
+            crate::models::guest_key(SECRET.as_bytes()).to_vec()
+        } else {
+            SECRET.as_bytes().to_vec()
+        };
+        let token = jsonwebtoken::encode(
+            &jsonwebtoken::Header::new(jsonwebtoken::Algorithm::HS256),
+            &crate::models::Claims {
+                sub: sub.to_string(),
+                exp: 4_000_000_000,
+                kind: Some(kind.to_string()),
+            },
+            &jsonwebtoken::EncodingKey::from_secret(&key).unwrap(),
+        )
+        .unwrap();
+        let root = base.split('?').next().unwrap();
+        format!("{root}?token={token}&device_id={device}")
+    }
+
+    /// A guest game token opens the receive-only socket: frames routed to its `qg:` subject reach
+    /// it, no presence is written, and its place is freed when it leaves.
+    #[tokio::test]
+    async fn a_guest_pass_opens_a_socket_that_receives_game_frames() {
+        use futures::StreamExt;
+        use tokio_tungstenite::tungstenite::Message as Wire;
+
+        let state = Arc::new(state());
+        let base = serve(state.clone()).await("x", "x");
+        let (mut socket, answer) =
+            tokio_tungstenite::connect_async(url_with(&base, "qg:player-1", "quiz_guest", "d1"))
+                .await
+                .expect("a guest pass opens the game socket");
+        assert_eq!(answer.status(), StatusCode::SWITCHING_PROTOCOLS);
+
+        let sender = {
+            let map = state.connected_users.lock().unwrap();
+            map.get("qg:player-1:d1")
+                .and_then(|m| m.values().next().cloned())
+                .expect("registered under the guest subject")
+        };
+        sender
+            .send(r#"{"type":"canaquiz.game"}"#.to_string())
+            .await
+            .unwrap();
+        // BOUNDED, so a frame that never arrives FAILS the test instead of hanging it.
+        let next = tokio::time::timeout(std::time::Duration::from_secs(5), socket.next())
+            .await
+            .expect("the frame must arrive within 5 s");
+        match next {
+            Some(Ok(Wire::Text(text))) => assert_eq!(text.as_str(), r#"{"type":"canaquiz.game"}"#),
+            other => panic!("the frame must arrive, got {other:?}"),
+        }
+    }
+
+    /// THE GUEST SOCKET HAS NO INBOUND PROTOCOL: a data frame ends it and frees its place.
+    #[tokio::test]
+    async fn a_guest_socket_that_speaks_is_closed_and_its_place_freed() {
+        use futures::{SinkExt, StreamExt};
+        use tokio_tungstenite::tungstenite::Message as Wire;
+
+        let state = Arc::new(state());
+        let base = serve(state.clone()).await("x", "x");
+        let (mut socket, _) =
+            tokio_tungstenite::connect_async(url_with(&base, "qg:player-2", "quiz_guest", "d1"))
+                .await
+                .unwrap();
+        socket
+            .send(Wire::Text(r#"{"type":"ping"}"#.into()))
+            .await
+            .unwrap();
+        // The server ends the socket: the stream finishes (a Close frame, then None, or an error).
+        // BOUNDED, so a socket that stays open FAILS the test instead of hanging it.
+        let ended = tokio::time::timeout(std::time::Duration::from_secs(5), async {
+            while let Some(Ok(frame)) = socket.next().await {
+                assert!(
+                    !matches!(frame, Wire::Text(_)),
+                    "no reply to a guest's frame"
+                );
+            }
+        })
+        .await;
+        assert!(
+            ended.is_ok(),
+            "the guest socket that spoke was never closed"
+        );
+        // The guard runs when the task ends; give the runtime its turn, without a clock.
+        for _ in 0..50 {
+            if state.connected_users.lock().unwrap().is_empty() {
+                break;
+            }
+            tokio::task::yield_now().await;
+        }
+        assert!(state.connected_users.lock().unwrap().is_empty());
+    }
+
+    /// Only the two kinds open `/api/ws`: a refresh token and a guest kind carrying an account's
+    /// subject are both a 401 before any upgrade.
+    #[tokio::test]
+    async fn the_socket_refuses_a_refresh_token_and_a_guest_pass_in_an_account_s_name() {
+        let state = Arc::new(state());
+        let base = serve(state.clone()).await("x", "x");
+        for (sub, kind) in [("user-1", "refresh"), ("user-1", "quiz_guest")] {
+            match tokio_tungstenite::connect_async(url_with(&base, sub, kind, "d1")).await {
+                Err(WsError::Http(answer)) => assert_eq!(answer.status(), StatusCode::UNAUTHORIZED),
+                other => panic!("{kind} for {sub} must be a 401, got {other:?}"),
+            }
+        }
+        assert!(state.connected_users.lock().unwrap().is_empty());
+    }
+
+    /// The inbound rule, frame by frame.
+    #[test]
+    fn a_guest_socket_tolerates_only_the_heartbeat() {
+        assert_eq!(
+            guest_inbound(&Message::Ping(vec![].into())),
+            GuestInbound::Continue
+        );
+        assert_eq!(
+            guest_inbound(&Message::Pong(vec![].into())),
+            GuestInbound::Continue
+        );
+        assert_eq!(
+            guest_inbound(&Message::Text("x".into())),
+            GuestInbound::Close
+        );
+        assert_eq!(
+            guest_inbound(&Message::Binary(vec![1].into())),
+            GuestInbound::Close
+        );
+        assert_eq!(guest_inbound(&Message::Close(None)), GuestInbound::Close);
     }
 
     #[test]

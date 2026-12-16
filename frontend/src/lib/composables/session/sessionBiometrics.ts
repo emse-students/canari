@@ -2,6 +2,7 @@
  * Biometric functions extracted from useChatSession:
  * isBiometricPromptDismissed, dismissBiometricPromptImpl, enrollBiometricImpl.
  */
+import { swallowed } from '$lib/utils/swallowed';
 import { invoke } from '@tauri-apps/api/core';
 import { BiometricService } from '$lib/services/biometric';
 import {
@@ -53,7 +54,7 @@ export async function dismissBiometricPromptImpl(): Promise<void> {
   localStorage.setItem(BIOMETRIC_DISMISSED_KEY, 'true');
   if (isTauriRuntime()) {
     await invoke('set_native_flag', { key: 'biometricPromptDismissed', value: true }).catch(
-      () => {}
+      swallowed('BIOMETRIC', 'writing the native dismissed-prompt flag')
     );
   }
 }

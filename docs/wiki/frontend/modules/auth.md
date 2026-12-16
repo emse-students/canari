@@ -947,7 +947,7 @@ app's one request deadline (`requestDeadline.ts`) and the connectivity reading. 
 `pin_attempts_throttled`, classified at the throw (`pinThrottle.ts`), its `Retry-After` shown as the
 minute to retry at, rounded up, never a countdown (row 12). The password sign-in link reads "Se
 connecter avec un mot de passe", not "Connexion externe (service-account)" (row 25). Row 19 (salt
-rotation between two devices) is [an entry](../../backlog.d/p2-pin-salt-two-devices-what-the-code-does-and-does-not-show.md).
+rotation between two devices) is [an entry](../../device-readings-1-10-1-mi9t-final.md).
 
 **The same audit: the gate's states (rows 15, 16, 18).** A first setup asks the PIN twice: "Confirmez
 votre PIN"; a second entry that differs is emptied and the confirmation asked again, and "Choisir un
@@ -1382,7 +1382,7 @@ renamed, never read or rewritten** - no MLS byte and no key is touched by a swit
 #### The attempt fence (2026-12-02)
 
 The salt alone could not answer two questions a lost `pin-reset` answer raises
-([backlog](../../backlog.d/p2-pin-salt-two-devices-what-the-code-does-and-does-not-show.md)): is the
+([backlog](../../device-readings-1-10-1-mi9t-final.md)): is the
 request still IN FLIGHT (it could land after the rollback and delete the PIN under the state just
 put back), and did a changed salt come from THIS attempt or from another device's reset? Each reset
 is now an ATTEMPT the client names, and the server keeps its fate (`pin_reset_attempt`, migration
@@ -1558,7 +1558,7 @@ fenced-then-late, replay, the reset/fence race, legacy) and `pinReset.test.ts`.
   database, so what stays is unreadable, though its sizes and count remain), the in-app log (it may name the account's ids and
   conversation ids) and the preferences shared by the install. The whole-browser
   reset, when no other account is recorded, takes all of them. Tracked by
-  [the passing-computer metadata entry](../../backlog.d/p2-a-passing-computer-keeps-no-readable-metadata-after-a-close.md).
+  [the passing-computer metadata entry](../../backlog.d/mls-state-ownership-native-checkpoint-and-resume.md#p2---a-passing-computer-keeps-no-readable-metadata-after-a-close).
 
   **The scope is read FIRST, and decides what the session end erases** (round 7):
   `endAccountSessionLocally(..., { eraseAccountRecords: scope === 'install' })`. For one account it
@@ -2233,7 +2233,7 @@ to the hardware-held key is unfinished), every other device B seals its stores u
 PBKDF2(PIN, OLD salt). No PIN can derive that key again, because the old salt is cached nowhere, on
 purpose. So B's history became unopenable at its next lock. B's gate then offered the "ancien PIN"
 recovery, which derives the old key from the CURRENT salt and so can only fail after a reset
-([backlog](../../backlog.d/p2-re-registering-the-pin-verifier-strands-every-other-client-silently-and-only.md)).
+([backlog](../../backlog.d/mls-key-package-pool-and-device-admission.md#p3---re-registering-the-pin-verifier-two-readings-are-left-2026-09-04)).
 The alternative, restarting B as a new device at once, loses that history; it was refused under
 principle 2.
 
@@ -2349,11 +2349,18 @@ After a reset, no PIN derives the old key, and ending the session would drop the
 
   Each of these drops the held key exactly as a kill does. The durable fix is to persist the old key, wrapped under the new key, before the move, so
   that a new-PIN unlock finishes it. It is deferred to its own entry
-  ([backlog](../../backlog.d/p2-a-re-seal-killed-half-way-leaves-stores-under-a-key-nothing-derives.md)).
+  ([backlog](../../backlog.d/mls-state-ownership-native-checkpoint-and-resume.md#p2---a-re-seal-killed-half-way-leaves-stores-under-a-key-nothing-derives-2026-12-02)).
 - **A device locked or offline during the reset.** It holds no key in memory, so its history stays
   unopenable, and the gate now says so plainly instead of offering a recovery that cannot work. A
   reset is "forgot PIN": the person had no PIN to type, so no derivation can rescue that case. Only a
   live session can.
+
+  **Decided, not owed (owner, 2026-12-13):** such a device is NOT rescued. A reset deliberately cuts the
+  old PIN everywhere, because a reset is what you do when the PIN may have leaked, and a stolen device
+  must not open with it. That device starts fresh and gets its history back from the backup or the
+  other devices. Rejected: keeping the old salt (it re-opens a stolen device with a leaked PIN), and a
+  second at-rest copy of the device key under the backup recovery code (an extra key copy, and it only
+  helps holders of the code). A PIN CHANGE (same salt) keeps its old-PIN recovery.
 
 ### When a state still refuses to open
 
@@ -2869,6 +2876,7 @@ A sign-out keeps the local state on purpose; a deletion is the one exit after wh
 - **A LOST 204 WIPES NOTHING, AND THAT IS ACCEPTED, NOT DETECTED.** When the server committed the deletion but the answer never arrived, `deleteMyAccount()` throws (a transport failure, or a deadline), the error is shown, no marker is written and the session continues until its next refresh answers 401 - the ordinary expired-session path. Detecting it would mean reading "this account was deleted" out of a 401 that also means "this session expired", a distinction the server does not carry; guessing it from the refusal is the learning-by-failing the rules forbid. The cost: that account's rows stay under its device key, unreadable without its PIN, until the next device reset - and a retry of the deletion (a 401 or 404 then) does not wipe either. Owed only if a server signal ever separates the two.
 - **THE ID GUARANTEE.** The user id is the MiConnect `sub`, a `varchar(255)` copied as it comes: a UUID, a hash, a username or an email. Both sides accept exactly `[A-Za-z0-9_.@-]{1,255}` (`isWipeableAccountId`, `is_wipeable_account_id`) and REFUSE anything else, loudly, rather than normalise it: the stores were created under the raw id, so a normalised one names another file, and an id holding `:` would let the prefix keys `history_*:<id>:` reach another account's.
 - LEFT ALONE, deliberately: every other account's database, slot and keys, the in-app log, the preferences, and the `mls.bin` slot (the signed-in account's state). The deleted account's PARKED MLS state goes (`delete_user_mls_state`, [one state per account](#one-mls-state-per-account-on-a-native-install-owner-decision-2026-11-02)).
+- **A CASE-COLLIDING WIPE IS REPORTED ONCE, AND NEVER WIPED BY ITSELF (owner, 2026-12-13).** `wipeDeletedAccountLocalData` still REFUSES an id that differs from another stored id only by letter case (three keys and the native database file would be shared) and keeps the marker owed - but a refusal nobody hears of is a wipe owed for ever, so the first refusal of a start also sends ONE typed report (`caseCollisionReport.ts`, `POST /api/users/me/client-anomaly`, core-service `ClientAnomalyController`). No existing channel fits: the in-app log leaves only when a member sends it (consent), and the integrity routes are bound to a group and its membership. The report carries facts that separate the causes and NO account id: `reason` (deleted or revoked), `twins` (how many ids fold together), `twinsAlsoOwed` (two deleted accounts, versus a live twin), `ownIdLowerCase` (which side is the mixed-case one: a legacy write versus two subjects) and `native` (the database FILE is shared, or only keys); the server logs one ERROR line (`[CLIENT_ANOMALY]`, reporter shortened) and stores nothing. ONCE PER MARKER is durable state, not a clock: `canari_case_collision_reported:v1` holds the ids the server answered 2xx for, is pruned of ids no longer owed (so a new marker of the same id reports afresh), and a send that failed (signed out at a start-up resume, offline) is simply tried again at the next start, at ERROR. Pinned by `caseCollisionReport.test.ts`, the wiring case of `accountLocalWipe.test.ts` (without the call in the refusal branch no request leaves) and `client-anomaly.controller.spec.ts`.
 - Tests: `accountLocalWipe.test.ts` (the resume against a sign-in landing before and during it, the case collision, the whole key list), `accountLocalKeys.guard.test.ts`, `auth.deletedAccount.test.ts` (`clearAuthLocally` sends no logout; `accountLiveness`; scenario A - the callback drops the marker and a tokenless resume then wipes nothing; `isDeletedAccountHere` holds after the LIVE wipe finished, and a resumed wipe leaves no flag), `pinFirstSetupRefuted.test.ts` (`account_deleted` asks no salt and no recovery), `ConversationsMiniPanel.deleted.svelte.test.ts`, `offlineUnlock.test.ts` (scenario B - the refusal precedes every store opener and `getToken`), `deletedAccountGuards.test.ts`, `user.deleteMyAccount.test.ts`, `apiFetch.test.ts` (`onAuthorization`), three Rust tests in `commands/storage.rs`, eight in `commands/push.rs` (`delete_user_push_files_tests`, App Group container included, `push_context_lock_tests`). **What only a device proves:** the SQLite file and the keystore entry are really gone on Android and iOS (where `app_config_dir()` was never read on hardware), and a second WebView tab is not a thing a phone has.
 
 ### One sign-out sent two logouts, and the vault logged the user back in during it - FIXED 2026-10-17

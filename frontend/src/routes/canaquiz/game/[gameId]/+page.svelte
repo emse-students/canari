@@ -1,0 +1,199 @@
+<script lang="ts">
+  import { onDestroy, onMount } from 'svelte';
+  import { page } from '$app/state';
+  import { goto } from '$app/navigation';
+  import { resolve } from '$app/paths';
+  import Button from '$lib/components/ui/Button.svelte';
+  import ProjectorScreen from '$lib/components/canaquiz/game/ProjectorScreen.svelte';
+  import HostRoster from '$lib/components/canaquiz/game/HostRoster.svelte';
+  import { GameSession } from '$lib/canaquiz/gameSession.svelte';
+  import {
+    endGame,
+    memberClient,
+    nextGame,
+    removePlayer,
+    setNameHidden,
+    hideTypedText,
+    setJoinsOpen,
+    startGame,
+  } from '$lib/canaquiz/gameApi';
+  import { hostNext, joinTarget } from '$lib/canaquiz/gameView';
+  import { showConfirm } from '$lib/stores/confirm.svelte';
+  import { m } from '$lib/paraglide/messages';
+  import { Log } from '$lib/utils/Log';
+
+  const gameId = $derived(page.params.gameId ?? '');
+  const quizTitle = $derived(page.url.searchParams.get('t') || m.canaquiz_title());
+
+  let session = $state<GameSession | null>(null);
+  let qrSvg = $state('');
+  let failure = $state<string | null>(null);
+  let busy = $state(false);
+
+  const game = $derived(session?.state ?? null);
+  const joinHost = $derived(game?.code ? joinTarget(game.code).host : '');
+  const next = $derived(game ? hostNext(game) : null);
+
+  onMount(async () => {
+    Log.d('CANAQUIZ', 'host screen opened');
+    const s = new GameSession(gameId, memberClient);
+    session = s;
+    await s.open();
+  });
+  onDestroy(() => session?.close());
+
+  $effect(() => {
+    const code = game?.code;
+    if (!code || qrSvg) return;
+    const url = joinTarget(code).url;
+    void import('qrcode')
+      .then((qr) => qr.toString(url, { type: 'svg', margin: 0 }))
+      .then((svg) => (qrSvg = svg))
+      .catch((err) =>
+        Log.w('CANAQUIZ', 'join QR could not be drawn, the code is still shown', err)
+      );
+  });
+
+  async function command(
+    run: () => Promise<void>,
+    failureText: string = m.canaquiz_game_host_failed()
+  ): Promise<void> {
+    if (busy) return;
+    busy = true;
+    failure = null;
+    try {
+      await run();
+      await session?.refresh('host command');
+    } catch (err) {
+      Log.w('CANAQUIZ', 'host command refused', err);
+      failure = failureText;
+      await session?.refresh('host command failed');
+    } finally {
+      busy = false;
+    }
+  }
+
+  function advance(): Promise<void> {
+    if (!game || !next) return Promise.resolve();
+    const s = game;
+    return command(() => (s.status === 'lobby' ? startGame(gameId) : nextGame(gameId, next.from)));
+  }
+
+  function kick(playerId: string): Promise<void> {
+    return command(() => removePlayer(gameId, playerId), m.canaquiz_game_kick_failed());
+  }
+
+  /** Mid-game removal (the lobby taps the avatar instead): a confirm first, the server refuses only a finished game. */
+  async function kickAsked(playerId: string, name: string): Promise<void> {
+    Log.d('CANAQUIZ', 'host confirms a mid-game removal');
+    if (!(await showConfirm(m.canaquiz_game_kick_confirm({ name }), { danger: true }))) return;
+    await kick(playerId);
+  }
+
+  function hideName(playerId: string, hidden: boolean): Promise<void> {
+    return command(() => setNameHidden(gameId, playerId, hidden), m.canaquiz_game_hide_failed());
+  }
+
+  function hideText(text: string): Promise<void> {
+    const index = game?.index ?? -1;
+    return command(() => hideTypedText(gameId, index, text), m.canaquiz_game_hide_failed());
+  }
+
+  async function stop(): Promise<void> {
+    if (!(await showConfirm(m.canaquiz_game_host_stop_confirm(), { danger: true }))) return;
+    await command(() => endGame(gameId));
+    await goto(resolve('/canaquiz'));
+  }
+
+  const label = $derived(
+    next?.label === 'start'
+      ? m.canaquiz_game_host_start()
+      : next?.label === 'reveal'
+        ? m.canaquiz_game_host_reveal()
+        : next?.label === 'ranking'
+          ? m.canaquiz_game_host_ranking()
+          : next?.label === 'finish'
+            ? game?.status === 'ranking'
+              ? m.canaquiz_game_host_finish()
+              : m.canaquiz_game_host_continue()
+            : m.canaquiz_game_host_next()
+  );
+</script>
+
+<div class="host">
+  {#if game && session}
+    <div class="stage">
+      <ProjectorScreen
+        {game}
+        {quizTitle}
+        fetchedAt={session.fetchedAt}
+        {joinHost}
+        {qrSvg}
+        onRemove={(id) => kick(id)}
+        onHideName={hideName}
+        onHideText={hideText}
+      />
+    </div>
+    {#if game.status !== 'lobby' && game.status !== 'finished'}
+      <HostRoster players={game.lobbyPlayers ?? []} disabled={busy} onRemove={kickAsked} />
+    {/if}
+    <div class="bar">
+      {#if failure}<span role="alert">{failure}</span>{/if}
+      {#if game.status === 'lobby'}
+        <Button
+          variant="secondary"
+          disabled={busy}
+          onclick={() => command(() => setJoinsOpen(gameId, game.access.joinsClosed))}
+          >{game.access.joinsClosed
+            ? m.canaquiz_game_host_open_joins()
+            : m.canaquiz_game_host_close_joins()}</Button
+        >
+      {/if}
+      {#if game.status !== 'finished'}
+        <Button disabled={busy} onclick={advance}>{label}</Button>
+        <Button variant="secondary" disabled={busy} onclick={stop}
+          >{m.canaquiz_game_host_stop()}</Button
+        >
+      {:else}
+        <Button
+          variant="secondary"
+          onclick={() => goto(resolve('/canaquiz/game/[gameId]/results', { gameId }))}
+          >{m.canaquiz_results_open()}</Button
+        >
+        <Button onclick={() => goto(resolve('/canaquiz'))}>{m.canaquiz_game_host_continue()}</Button
+        >
+      {/if}
+    </div>
+  {:else if session?.failed}
+    <p class="msg">{m.canaquiz_game_load_failed()}</p>
+    <Button onclick={() => session?.refresh('retry')}>{m.canaquiz_game_retry()}</Button>
+  {:else}
+    <p class="msg">{m.canaquiz_game_loading()}</p>
+  {/if}
+</div>
+
+<style>
+  .host {
+    min-height: 100dvh;
+    background: var(--cq-desk);
+    color: var(--cq-on-desk);
+    display: flex;
+    flex-direction: column;
+    align-items: center;
+    justify-content: center;
+    gap: 0.8rem;
+    padding: 0.8rem;
+  }
+  /* The 16:9 box always fits the viewport (letterboxed): the host bar below it needs ~4.5rem. */
+  .stage {
+    width: min(100%, calc((100dvh - 4.5rem) * 16 / 9));
+  }
+  .bar {
+    display: flex;
+    gap: 0.6rem;
+    align-items: center;
+  }
+  .msg {
+    font-family: var(--font-display);
+  }
+</style>

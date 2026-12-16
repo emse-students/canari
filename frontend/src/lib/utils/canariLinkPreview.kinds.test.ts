@@ -112,7 +112,7 @@ describe('internal link kinds: the guest form address, lists, and the answers th
     formsApi.getForm.mockRejectedValue(new FormNotFoundError('f5'));
     formsApi.getPublicForm.mockRejectedValue(new formsApi.PublicFormUnavailableError(true));
     const first = await fetchCanariLinkPreview('https://canari.emse.fr/f/f5');
-    expect(first).toMatchObject({ kind: 'route', title: 'Formulaire' });
+    expect(first).toMatchObject({ kind: 'route', title: 'Lien' });
     await fetchCanariLinkPreview('https://canari.emse.fr/f/f5');
     expect(formsApi.getForm).toHaveBeenCalledTimes(1);
   });

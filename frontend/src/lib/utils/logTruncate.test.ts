@@ -180,3 +180,90 @@ describe('installConsoleIdTruncation redacts what it prints', () => {
     );
   });
 });
+
+describe('observeConsoleWarnings', () => {
+  const nativeWarn = console.warn;
+  let mod: typeof import('./logTruncate');
+  let native: ReturnType<typeof vi.fn>;
+
+  beforeEach(async () => {
+    vi.resetModules();
+    native = vi.fn();
+    console.warn = native as unknown as typeof console.warn;
+    mod = await import('./logTruncate');
+  });
+
+  afterEach(() => {
+    console.warn = nativeWarn;
+    vi.restoreAllMocks();
+  });
+
+  it('sees a warning after it was printed and sunk, with the arguments as the caller wrote them', () => {
+    const order: string[] = [];
+    native.mockImplementation(() => order.push('printed'));
+    mod.installConsoleIdTruncation(() => order.push('sunk'));
+    mod.observeConsoleWarnings(({ args }) => order.push(`observed ${String(args[0])}`));
+    console.warn('user=d82cd2268993451edb547bdd7ff278447f6619f67d0d73a520897e54f0714df2');
+    expect(order).toEqual([
+      'printed',
+      'sunk',
+      'observed user=d82cd2268993451edb547bdd7ff278447f6619f67d0d73a520897e54f0714df2',
+    ]);
+  });
+
+  it('is registered before or after the install alike, once per function, and ignores other levels', () => {
+    const seen = vi.fn();
+    mod.observeConsoleWarnings(seen);
+    mod.observeConsoleWarnings(seen);
+    mod.installConsoleIdTruncation();
+    console.info('not a warning');
+    expect(seen).not.toHaveBeenCalled();
+    console.warn('a warning');
+    expect(seen).toHaveBeenCalledTimes(1);
+  });
+
+  it('gives the caller stack without the wrapper, and a throwing observer stops no other', () => {
+    const error = vi.spyOn(console, 'error').mockImplementation(() => {});
+    mod.installConsoleIdTruncation();
+    let stack = '';
+    mod.observeConsoleWarnings(() => {
+      throw new Error('boom');
+    });
+    mod.observeConsoleWarnings((w) => {
+      stack = w.callerStack;
+    });
+    function theCaller(): void {
+      console.warn('x');
+    }
+    theCaller();
+    expect(stack).toContain('theCaller');
+    expect(stack).not.toContain('wrapper');
+    expect(error).toHaveBeenCalledWith(
+      expect.any(String),
+      '[LOG] a console warning observer threw',
+      expect.any(Error)
+    );
+  });
+
+  it('builds the caller stack only when an observer reads it, and once', () => {
+    const capture = vi.spyOn(Error, 'captureStackTrace');
+    let seen: import('./logTruncate').ConsoleWarning | undefined;
+    mod.observeConsoleWarnings((w) => (seen = w));
+    mod.installConsoleIdTruncation();
+    capture.mockClear();
+    console.warn('no one reads the frames');
+    expect(capture).not.toHaveBeenCalled();
+    void seen!.callerStack;
+    void seen!.callerStack;
+    expect(capture).toHaveBeenCalledTimes(1);
+    capture.mockRestore();
+  });
+
+  it('does not re-enter for a warning an observer raised itself', () => {
+    mod.installConsoleIdTruncation();
+    const seen = vi.fn(() => console.warn('from the observer'));
+    mod.observeConsoleWarnings(seen);
+    console.warn('first');
+    expect(seen).toHaveBeenCalledTimes(1);
+  });
+});

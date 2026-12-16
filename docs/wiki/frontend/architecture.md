@@ -78,6 +78,26 @@ checks `version.json` and falls back to a full page load); the app's own `import
 The listener does not `preventDefault`, so the failing import still rejects and its caller still
 reports it. Pinned by `staleBuild.test.ts`.
 
+#### The same build, and the chunk still fails: a transport failure, retried once (2026-12-15)
+
+Read from a test seat's app log on dev: `/chat` drew the 500 page after `Failed to fetch dynamically
+imported module .../nodes/48.<hash>.js`. The chunk existed and the build was current (`same-build`),
+and Retry recovered it: a stalled or reset request. `src/lib/utils/chunkTransport.ts`:
+
+| Rule | Why |
+|---|---|
+| The `vite:preloadError` handler RECORDS the failure (error object, address, build, a probe promise); `handleClientError` matches the reported error to it by IDENTITY (`caught.error === record.error`), `+error.svelte` acts only on a matched record, and an unmatched record is dropped | classified at the throw, never by text or a clock: a failed import elsewhere (a PDF export) followed by a render crash is neither labelled nor retried. The address is the one thing read from the message, as data to probe. Verified on SvelteKit 3.5.2: `client.js` `load_node`, then `load_route`, then `handle_error` passes `caught.error` unwrapped for anything but an `HttpError`, so the identity holds; the test pins it through the same seam |
+| ONE OWNER PER EVENT: only a `same-build` verdict of `staleBuild` is probed and retried; every other verdict stays `staleBuild`'s | no double handling of a deploy. `staleBuild`'s same-build line is WARN; the ERROR is `chunkTransport`'s (refused chunk, second failure); the crash report of a matched failure is WARN |
+| The address is fetched once, `no-store`: 2xx = served, any other status = refused (a missing chunk, a defect: ERROR, never retried), a thrown fetch = transport | a status is an answer; the next occurrence names its cause |
+| The retry WAITS for the probe (aborted by an `AbortSignal` when the error page unmounts) | retrying while it is pending would retry a 404 chunk; the probe is one bounded fetch. Safari and Firefox may cache a failed module import, so a retry can fail again instantly: the guard bounds it to one |
+| Served or transport: the error page re-runs `goto(..., { replace: true, refreshAll: true })` once | what the button does, without the reader's tap |
+| Guard: `sessionStorage` key `canari:chunk-retry:<build>:<address>` written BEFORE the retry and read back; a null, throwing or non-persisting storage means no auto-retry (WARN) | durable state, no timer; a second failure shows the page and logs ERROR |
+
+The retry is a signal: it logs `[chunkLoad] transport failure on <url>, retried once` at WARN. Measure
+its rate from the app logs (in-app log export, `[chunkLoad]` lines): retries per session against
+sessions; a rate that climbs names a network or server defect, and `refused` ERROR lines name a real
+missing chunk. Pinned by `chunkTransport.test.ts` and `pageCrash.svelte.test.ts`.
+
 ### The same response declares its stylesheets twice, and only one of the two is useful
 
 `resolve(event, { ... })` in `src/hooks.server.ts` takes a `preload` predicate alongside
@@ -694,7 +714,7 @@ know it had been evicted would be claiming knowledge it does not have.
 ## Auth / token management
 
 - **Access token**: JWT HS256 (15 min), stored in memory only - never localStorage.
-- **Refresh token**: HttpOnly cookie (7 days), rotated on each use via `POST /api/auth/refresh`.
+- **Refresh token**: HttpOnly cookie (30 days), rotated on each use via `POST /api/auth/refresh`.
 - **WebSocket auth**: cookie `canari_ws_token` set via `document.cookie` on each token refresh.
 - A 401 renews the token and resends the same request once, for `apiFetch`, the media upload and the
   MLS delivery API alike - one implementation, `utils/renewOn401.ts` ([sessions](../sessions.md#a-401-renews-the-token-and-sends-the-same-request-once---one-rule-every-caller)).
@@ -864,6 +884,17 @@ never as a flag or a plugin argument. Three traps, all read in `@inlang/paraglid
   the vitest suites keep resolving the locale as before. It writes another outdir, hence another
   cache key, and never touches the app's folder.
 
+### The inlang plugins are local pinned dependencies, never a CDN (2026-12-12)
+
+`project.inlang/settings.json` `modules` named two jsdelivr URLs, and paraglide fetched them at every compile.
+When the fetch failed (release run of `v1.10.1-alpha.7`, iOS build) it only WARNED (`PluginImportError`),
+compiled what it could, and the build died later on a misleading rollup `MISSING_EXPORT "common_delete_button"`.
+The two plugins are now exact-pinned devDependencies and `modules` holds `./node_modules/...` paths (the SDK reads
+local paths from the file system, resolved from the frontend folder; the plugin files are self-contained
+bundles). `scripts/assert-paraglide-complete.mjs`, chained after both compile scripts, fails the compile when a key of
+`messages/fr.json` has no compiled output, so a plugin that cannot load stops the build at its cause.
+`.github/scripts/tests/paraglide-no-cdn.test.mjs` pins both.
+
 ## Mobile keyboard detection
 
 The root layout detects the virtual keyboard via `visualViewport`:
@@ -944,7 +975,7 @@ One pull request, because `adapter-node@6` requires `@sveltejs/kit@3` and `kit@3
 - **`cookie` override removed.** `overrides.cookie ^0.7` existed to lift kit 2's `cookie@0.6`; kit 3 depends on `cookie@2`, which the pin broke (`parseCookie is not a function`).
 - **adapter-node 6.** `ORIGIN` is gone and so are the three compose lines that set it (2026-10-27): the origin is derived per request: scheme `https` by default, host from `Host` (nginx `@ssr` forwards it); `PROTOCOL_HEADER` is deliberately NOT set (it would trust a client-sendable value; the edge names have no Cloudflare in front). The app has no form action or remote function for the CSRF origin check to guard; **the day one is added, verify the derived origin behind nginx first** (`$host` and the port matter; a local origin would be `https://localhost`), because that check compares it with the browser's. Static assets are served from a table recorded at build time, with content-hash ETags and `GET`/`HEAD` only. The server half of `check-bundle-consistency.mjs` now reads `const global = "__sveltekit_..."` instead of `version_hash`.
 - **`$lib` is resolved by Vite and TypeScript, not by `kit.alias` (2026-11-17).** Kit 3 deprecates `alias: { $lib: 'src/lib' }` (`config_option_deprecated_alias` at every sync, dev and build) and, on Windows, the alias also produced a false `tsconfig_invalid: "paths" was overwritten` (Kit compares its generated path with a `path.resolve` that win32 normalises differently). Kit's own replacement, `bunx sv@latest migrate sveltekit-3 --tasks lib-alias`, rewrites 1567 files (7645 imports gain a `.js` extension, for `#lib` subpath imports); it was RUN on 2026-10-27 and REVERTED because it conflicts with every open frontend pull request. Neither import spelling is needed to end the noise: `kit.config.js` declares no alias, `vite.config.js` carries `resolve.alias: [LIB_ALIAS]` (the same `{ find: '$lib', replacement: <posix src/lib> }` Kit generated in `get_config_aliases`), and `tsconfig.json` carries `paths` for `$lib` and `$lib/*` (Kit's generated parent now has `paths: {}`, so there is nothing to overwrite). `vitest.config.ts` already had its own `$lib`. **Proven unchanged:** a build before and after produced the same 4671 files, 4668 of them byte for byte; the other three (`version.json`, `index.html`, `app-shell.html`) differ only by the build stamp and the `__sveltekit_<hash>` global derived from it; `bun run check` 0 errors 0 warnings; the full vitest suite. `#lib` stays a free choice, not a debt.
-- **Behaviour kept on purpose.** `version.pollInterval: 0` (the app owns stale-build recovery) - which stops Kit 3's hourly poll ONLY: Kit still fetches `/_app/version.json` on every return to visible and every window focus ([backlog](../backlog.d/p3-sveltekit-3-what-the-audit-of-2613-left-open.md)).
+- **Behaviour kept on purpose.** `version.pollInterval: 0` (the app owns stale-build recovery) - which stops Kit 3's hourly poll ONLY: Kit still fetches `/_app/version.json` on every return to visible and every window focus ([backlog](../backlog.d/browser-storage-and-frontend-hygiene.md#p3---sveltekit-3-what-the-audit-of-2613-left-open-2026-10-28)).
 - **UNVERIFIED here:** the `ORIGIN` removal behind nginx; the web app on dev (`frontend-ssr` container, SEO head injection was smoke-tested against a local `build/index.js` only); both phones. `goto` rejecting a URL no route resolves is handled below.
 
 ### A path no route matches - `AppPath` for code, `gotoAppPath` for the rest
@@ -956,7 +987,7 @@ One pull request, because `adapter-node@6` requires `@sveltejs/kit@3` and `kit@3
 
 The vitest stub of `$app/paths` matches against `src/routes` for the same reason: a stub matching nothing would send every caller down the document branch and test nothing.
 
-**Still a fallback, and why it stays:** the checkout return in `hooks.client.ts` (`navigate`) catches any `goto` failure and assigns `window.location.href`. Its targets are `AppPath`, so a missing route is no longer what it catches; what is left is a navigation failing for another reason on the payment return, which nothing here has observed. It is filed in [backlog](../backlog.d/p3-sveltekit-3-what-the-audit-of-2613-left-open.md) rather than removed blind.
+**Still a fallback, and why it stays:** the checkout return in `hooks.client.ts` (`navigate`) catches any `goto` failure and assigns `window.location.href`. Its targets are `AppPath`, so a missing route is no longer what it catches; what is left is a navigation failing for another reason on the payment return, which nothing here has observed. It is filed in [backlog](../backlog.d/browser-storage-and-frontend-hygiene.md#p3---sveltekit-3-what-the-audit-of-2613-left-open-2026-10-28) rather than removed blind.
 
 ## A draggable card never starts a drag from a field (2026-11-06)
 

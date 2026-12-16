@@ -97,8 +97,8 @@
       <p class="text-text-muted text-xs font-semibold">{m.moderation_live_cut_reason_prompt()}</p>
       <div class="space-y-2">
         {#each reasons as option (option.value)}
-          <button
-            type="button"
+          <Button
+            variant="bare"
             class="border-cn-border text-text-main hover:border-accent-icon w-full rounded-xl border px-3 py-2.5 text-left text-sm transition-colors disabled:opacity-40 {reason ===
             option.value
               ? 'border-accent-icon bg-accent/10'
@@ -108,7 +108,7 @@
             data-live-cut-reason={option.value}
           >
             {option.label}
-          </button>
+          </Button>
         {/each}
       </div>
       <label class="block">

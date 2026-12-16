@@ -1,7 +1,7 @@
 # The browser-wide MLS worker
 
 **Status (2026-12-09): designed, feasibility measured, slice 1 built and the worker hosts the MLS
-service interface (slice 3, pull requests 1 and 2), behind a compiled switch that is OFF.** The entry and its plan: [backlog](../backlog.d/a-browser-wide-worker-holds-the-mls-state-instead-of-a-leader-tab.md).
+service interface (slice 3, pull requests 1 and 2), behind a compiled switch that is OFF.** The entry and its plan: [backlog](../backlog.d/mls-state-ownership-native-checkpoint-and-resume.md#p2---a-browser-wide-worker-holds-the-mls-state-instead-of-a-leader-tab).
 The model it replaces: [multi-tab leadership](../protocols/mls-protocol.md#multi-tab-leadership) and
 [chat](modules/chat.md#a-follower-tabs-commits-are-run-by-the-leader-2026-11-08).
 
@@ -369,7 +369,7 @@ Each is a draft pull request of its own, adversarially reviewed as MLS code.
         build retried and accused). `mlsHostPort.ts` is the port-backed `IMlsService`: each async
         member is one `mls` call. A result that does not clone after the member RAN is answered `ran-unanswered` (distinct from `failed`, so a caller never retries a commit or an encrypt that already advanced the ratchet), never silence. A call on a port that got no welcome (refused at hello) is `not-attached`. The stand-ins are linked into the MLS worker's bundle only (`workerStandIns.js` reads the bundle's entry), so a dedicated worker reaching the page still fails `workerScope.test.ts`.
       - **The hand-off hold fails closed, at both ends** (entry
-        [hand-off-hold-failure-stops-the-ratchet](../backlog.d/hand-off-hold-failure-stops-the-ratchet.md)).
+        the hand-off-hold failure, closed).
         A `holdForHandOff` the port rejects (worker gone, tab not open, or the worker's own failure)
         is a hold not taken: until `releaseHandOff`, a hold that succeeds, or `reloadStateFromDisk`,
         the port host rejects every other member without sending, and the worker refuses `hold-failed`
@@ -389,25 +389,66 @@ Each is a draft pull request of its own, adversarially reviewed as MLS code.
         `processIncomingMessagesBatch` and `fetchHistoryBatch` are defined on the port host and
         answered `failed` by a worker without them; the production worker pass honouring
         `worker.plugins` is untested until the chunk is emitted.
-      - **GATES BEFORE THE SWITCH goes on** (found by the deep review of pull request 2; each is a
-        scenario a later pull request must close with a test):
-        1. **`aliasWindowToGlobal` makes the page detectors take the page branch.** The worker
-           aliases `window` to its own global for the WASM glue, so code testing `typeof window` or
-           `window.addEventListener` believes it is in a page: `WebMlsService`'s `pagehide` and
-           `pageshow` handlers, `tabLeader`'s `holdLeaderLockUntilUnload`, and
-           `initializeConnection`. Scenario: the worker, as owner, takes a page-only branch (a leader
-           lock held until an unload that never comes, a lifecycle handler on a scope with no such event).
-        2. **`retire()` neither drains in-flight `mls` work nor destroys the service.** A deploy
-           hand-over in the middle of a commit leaves the old worker's member running while the new
-           one takes the locks: two writers. Scenario: retire during `addMember`.
-        3. **`holdFailed` is per worker, not per tab, and the hold guard is checked only when a call
-           arrives.** A hold refused for one tab fails every tab's ratchet until the hold ends, and a
-           call already past the check when the hold fails is not stopped. Scenario: two tabs, one
-           failed hold, a call in flight.
-        4. **Inline crypto and key-package work blocks every port and shares WASM memory.** The page
-           workers run on the shared worker's own thread: a mint or a catch-up page stalls every tab's
-           calls, and `terminate()` cannot stop a mint that is running. Scenario: a 50-package mint
-           with a tab waiting on `describe`.
+      - **GATES BEFORE THE SWITCH goes on - what pull request 2b closed (2026-12-16, each with a test that
+        fails without it) and what it did NOT** (found by the deep review of pull request 2, then of 2b):
+        1. **`aliasWindowToGlobal` made the page detectors take the page branch.** CLOSED for the worker's
+           service graph: one predicate, `inPageDocument()` (`utils/pageScope.ts`, a `window` AND a
+           `document`), replaces the bare `typeof window` in `WebMlsService` (`pagehide`/`pageshow`),
+           `BaseMlsService`, `initializeConnection`, `tabLeader` and `utils/pageUnload.ts` (its `watch()`
+           threw on the first gateway socket close, through `isPageLeaving`). The alias stays (the WASM glue
+           needs it); `pageScope.test.ts` scans those files, asserts the rest of `services/` holds only
+           `notificationReport` (a listener on the global, harmless), and runs `isPageLeaving` in a worker
+           scope. NOT scanned: the other `utils/` files, which are not in the worker's graph today; a file
+           that joins it asks the helper.
+           A refused state write has its own worker answer now: `endDocumentAfterRefusedRotation` in a
+           worker logs at `error` and calls the host's `onWriterEnded` listener, and
+           `MlsHostCore.abandonOwnership` leaves `owner` (every tab hears the phase), drains and destroys
+           the service and frees both locks, so a latched worker never stays owner losing every ratchet advance.
+        2. **`retire()` neither drained in-flight `mls` work nor destroyed the service.** CLOSED for the
+           calls and for the service's own writers, and for nothing more. The runner's `close()` refuses every
+           new call (the hand-off pair included: a hold must not outlive the ownership, unreachable on web
+           today since Tauri never uses the shared worker), drains every member EXCEPT the pure waiters, then
+           FENCES the service's pulls and waits for its own pull and scheduler to go idle
+           (`BaseMlsService.whenWritesSettled`: a pull a call started keeps decrypting and persisting after the
+           call returned, a drain's own end issues the pull it owes, and `destroy()` latches the writes; with
+           every pull refused from the fence on, re-reading the pull and the scheduler until neither moves
+           ends by construction, and what a refused pull would have listed stays unacknowledged for the
+           successor; with no message handler it answers at error and returns instead of hanging;
+           `processQueue` refuses on a destroyed client at error, because reaching it means frames were queued after destroy; a pull that LANDS on a destroyed or fenced client drops its page at the pull, before the queue, at debug: the expected end of a sign-out, rows left on the server), then destroys it; `retire()` awaits all of it BEFORE any lock moves. The pure waiters
+           (`MLS_HOST_PURE_WAITERS`: `whenInitialDrainSettled`, `whenDistributionEpochSettled`,
+           `whenGroupDrained`, `whenGroupFrameApplied`, `whenBulkIngestsClosed`) are NOT drained: only
+           `destroy()` releases them, so they are answered `not-owner` at close. `waitForMessageQueueIdle` and
+           `waitForGroupQueueIdle` are NOT pure waiters (they start or join a pull and wait for a drain that
+           writes): they are drained like any writer. The drain logs the members it waits for and, as each
+           settles, who is still running, so a stuck drain is read from the last line. A drain that never ends
+           keeps the locks, visibly (`retiring`), never on a clock. A steal during the drain leaves the worker
+           `lost`, not `retired`. **NOT closed:** a checkpoint in flight (see the gates below) and a `lost`
+           worker's service.
+        3. **`holdFailed` was per worker, and the hold guard was read only when a call arrived.** CLOSED: the
+           failed-hold state is a `WeakSet` keyed by the tab's port (the core passes it to `run`), ended
+           by that tab's own release, and the guard is read again after the service build is awaited.
+        4. **Inline crypto and key-package work blocked every port and shared WASM memory.** CLOSED for the
+           mint only: an inline worker handles a request on a MACROTASK (`yieldToMainThread`), never a
+           microtask, and the key-package handler mints in steps of five (`mintKeyPackagesInSteps`, which
+           fails loudly on a client that answers no package), yielding between whole WASM calls;
+           `terminate()` sets the flag the mint checks between steps and nothing is saved or posted
+           afterwards. **NOT closed:** `save_state` (the checkpoint export) and one `decryptPage` call are
+           single WASM calls that cannot be split, so a very large state still holds the thread for that one
+           call; the persister moving into the worker (pull request 3) must bound it. The 15 s WASM load
+           timeout (`mlsWasmLoader`) is a KNOWN CLOCK DECISION, kept as it is and not part of this proof.
+      - **Gates before the switch goes on, recorded for pull request 3 (NOT done in 2b):**
+        - `destroy()` latches the writes, so a checkpoint still in flight when `close()` runs resolves
+          `ended` and its state is lost. `close()` must FLUSH a final checkpoint first, then destroy.
+        - A `lost` worker (its owner lock stolen) does not close or destroy its service: only a retiring
+          or a self-abandoning one does. A `lost` worker must close or destroy it, otherwise two writers
+          exist.
+        - A self-abandoned worker of the served build has no successor: after `abandonOwnership` the
+          worker is `retired`, which is terminal, and while a tab keeps it alive no same-build worker takes
+          over. Pull request 3 must give the tabs a way to start one (or the worker a way to re-elect).
+        - The fence stops PULLS, not live socket frames: pull request 3 must PAUSE THE SOCKET before
+          `whenWritesSettled`, or a frame arriving mid-close is queued behind the wait.
+   2b. **The gesture host** (`mlsGestureHost.ts`, [below](#the-gesture-host-a-step-of-slice-3-between-pull-requests-2-and-3-2026-12-06)):
+      every commit-bearing gesture asks one seam which tab runs it; in-page, no behaviour change.
    3. **The socket and the persister move into the worker.**
    4. **The boot is wired**, with the gate review's three items: "a gesture" is any `pointerdown` or
       `keydown`; an immediate re-attach once the dead worker PROVED progress; an `onConnection` hook.
@@ -445,6 +486,59 @@ Each is a draft pull request of its own, adversarially reviewed as MLS code.
    release, eligibility, `stateAuthority`'s load fact, the follower boot, `tabCommitDelegation`'s
    executors and the `emit-frame` / `seal-salon-message` handovers. In the same change as slice 3's
    switch-on for production: removing the reload-on-lead-change and the follower boot is one change.
+
+### The gesture host, a step of slice 3 between pull requests 2 and 3 (2026-12-06)
+
+`IMlsService` forwards the service's methods (pull requests 1 and 2), but a commit-bearing GESTURE
+(a send, an invite, a rename, a pin change, a Graine seal) never called the service on its own: it
+first asked which tab runs it, reading `refusesCommitsHere()` or the tab role, and handed it to the
+leader over `delegateCommitToLeader` otherwise. That decision lived in about thirty call sites. The
+worker has no such tab, so the decision needs ONE seam before the boot (pull request 4) is wired,
+or the boot would edit every site. **The web behaves exactly as before: the host is in-page.**
+
+**`mls-client/mlsGestureHost.ts`** - `runsHere()` (may this document write: `!refusesCommitsHere()`),
+`handsOver()` (is a gesture routed to the owner: this tab follows - a leader promoted in place still
+runs it, and the service refuses it, typed) and `handOver(op)` (the delegation, answered by value).
+33 sites that read `refusesCommitsHere()`, called `delegateCommitToLeader` or routed a gesture on
+`getTabLeadership() === 'follower'` ask the host instead, and `mlsGestureHost.test.ts` fails any new
+one. The service's own write guards stay, allow-listed: they move with the service. Every OTHER read
+of the tab's role (57, in 20 files: the three accessors `getTabLeadership`, `getIsTabLeader`,
+`whenTabLeadershipDecided` and the session's `isTabLeader`, however the answer is compared or bound:
+read gates, the outbox, repair, calls, tab-to-tab message sync, the connection and watchdogs) is
+pinned by an exact inventory in that test, each file classified (none hands a commit over;
+two refuse a commit off the leader without a hand-over, `commitRemoval.ts` and `departureCommitter.ts`, and are PR 4's first look). It is pull request 4's work list, since
+a tab that runs no election would otherwise read as a leader. So is `promotedSinceLoad()`, which still guards hand-overs
+(`frameFromAnyTab`, `channelSeal`, `outbox`, `repair`): pull request 4 gives it a meaning under the
+worker host, or pull request 5 deletes it with the promotion it describes. **About fifteen gestures check only `runsHere()` and have no `handOver` branch** (the key-package
+top-up in `keyPackageTopUp.ts`, the outbox flush gate and the take writes in `outbox.ts`, the
+background service's `ownsMlsState`, the history-range ask, `groupActions.ts`, `recovery.ts`, the
+seal and repair runs): under a worker host, where `runsHere()` is false in every tab, they would
+go dead in every tab. Giving each a hand-over (or the worker's own run) is pull request 4's work,
+so "no gesture changes when the worker installs" is NOT claimed. Pull request 4 then
+installs a worker gesture host (`runsHere()` false in every tab, `handOver` a call over the port).
+
+**Proved, 2026-12-12 (the draft's resumption).** Two tests carry the claim "every commit-bearing
+gesture goes through the one host and two tabs never both commit one group". (1) In
+`mlsGestureHost.test.ts`: every `kind` of the `DelegatedCommitOp` union (the creations, `invite`,
+`remove` - which is also the leave and the removal sweep -, `emit-frame` for a send, a rename and a pin
+change, the Graine key-group entries and seals, the missing-seed ask) is read out of
+`tabCommitDelegation.ts` and must have a caller that hands it over through `mlsGestureHost().handOver`
+(or `enterKeyGroupOnGesture`, which does); a gesture calling `delegateCommitToLeader` directly fails
+both that and the offender scan. (2) `BaseMlsService.twoTabCommit.test.ts`: the central guard is
+`runCommitTransaction` (`refreshOwnLeaf` also refuses at its own entry, and `externalJoin` ONLY there, at
+`BaseMlsService.ts` `externalJoin`: it does not pass through `runCommitTransaction`); each service
+method that stages a commit (`addMember`, `replaceMember`, `addMembersBulk`, `removeMember`,
+`removeMemberDevice`, `removeDepartedMembers`, `refreshOwnLeaf`, the external join) is refused,
+typed, in a follower and in a leader promoted in place, and with two tabs of one account on one group
+the leader reaches the commit once and the follower zero times. The guard is read when a commit asks for the lock, so a lead lost
+afterwards is a third case, also tested: the checkpoint every commit awaits before its first request is
+refused as a follower's (`checkpointBody`), the stage is cleared as unsaved
+(`CommitStageNotSavedError`) and no request leaves, whether the lead goes before the lock is granted or
+during the stage (mutation: removing that refusal fails both). Mutation: removing the guard of
+`runCommitTransaction` fails 19 of the 23 tests (the leaf refresh survives only through its own entry
+guard); routing one gesture around the host fails two. A rename and a leave have no commit method of
+their own (the rename is a frame, the leave is a removal), so they are covered by the `emit-frame` and
+`remove` kinds.
 
 ## Readings owed
 

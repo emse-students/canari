@@ -35,6 +35,7 @@ use tauri::{
 use crate::state::{AppState, PendingDb};
 
 // Re-export commands for generate_handler!
+use crate::commands::applog_spill::{applog_spill_append, applog_spill_discard, applog_spill_read};
 use crate::commands::at_rest_key::{
     cle_au_repos_lire, cle_au_repos_marquer, cle_au_repos_oublier, cle_au_repos_preparer,
     cle_au_repos_schema, supprimer_cle_appareil,
@@ -57,19 +58,19 @@ use crate::commands::mls::{
     cles_signature_epinglees, confirmer_commit, confirmer_commit_welcome_du,
     contexte_correspond_base, creer_groupe, date_feuille, definir_politique_admission,
     envoyer_message_bytes, epoques_departs, exporter_group_info, exporter_ratchet_tree,
-    exporter_secret, feuille_portant_cle, generer_key_packages_et_persister,
-    graine_member_signature_key, graine_run, graine_session_keypair,
-    graine_sign_with_device_credential, graine_sign_with_session_key, graine_verify_signature,
-    graine_verify_signatures, groupe_actif, groupes_commit_en_attente, history_answer_keypair,
-    initialiser_mls, key_package_a_clef_privee, last_resort_tenu, lire_ledgers_mls, lister_groupes,
-    lister_identites_membres, mls_external_join_standing, obtenir_epoch, open_history_answer,
-    oublier_groupe, oublier_key_packages, prendre_constats_fork, prendre_evenements_appareils,
-    preuves_appartenance, rafraichir_feuille, recenser_key_packages, recevoir_message_bytes,
-    recevoir_messages_batch, recuperer_cle_session_mls, rejoindre_par_commit_externe,
-    remplacer_appareil, retirer_membres, retirer_membres_par_appareil,
-    sauvegarder_mls_et_persister, seal_history_answer, skip_send_generations,
-    soumission_en_attente, terminer_session_mls, trailer_welcome, verifier_key_package,
-    welcome_remis, welcomes_dus,
+    exporter_secret, exporter_secret_at_epoch, feuille_portant_cle,
+    generer_key_packages_et_persister, graine_member_signature_key, graine_run,
+    graine_session_keypair, graine_sign_with_device_credential, graine_sign_with_session_key,
+    graine_verify_signature, graine_verify_signatures, groupe_actif, groupes_commit_en_attente,
+    history_answer_keypair, initialiser_mls, key_package_a_clef_privee, last_resort_tenu,
+    lire_ledgers_mls, lister_groupes, lister_identites_membres, mls_external_join_standing,
+    obtenir_epoch, open_history_answer, oublier_groupe, oublier_key_packages,
+    prendre_constats_fork, prendre_evenements_appareils, preuves_appartenance, rafraichir_feuille,
+    recenser_key_packages, recevoir_message_bytes, recevoir_messages_batch,
+    recuperer_cle_session_mls, rejoindre_par_commit_externe, remplacer_appareil, retirer_membres,
+    retirer_membres_par_appareil, sauvegarder_mls_et_persister, seal_history_answer,
+    skip_send_generations, soumission_en_attente, terminer_session_mls, trailer_welcome,
+    verifier_key_package, welcome_remis, welcomes_dus,
 };
 use crate::commands::mls_account_state::{
     adopt_unsettled_user_mls_reset, commit_user_mls_reset, delete_user_mls_state,
@@ -84,8 +85,9 @@ use crate::commands::notifications::{
 };
 use crate::commands::nse_outcomes::take_nse_outcomes;
 use crate::commands::outbox_mirror::{read_outbox_mirror, store_outbox_mirror};
-use crate::commands::picked_files::discard_picked_file;
-use crate::commands::picked_files::take_picked_file;
+use crate::commands::picked_files::inspect_picked_file;
+use crate::commands::picked_files::read_picked_file_range;
+use crate::commands::picked_files::release_picked_file;
 use crate::commands::push::{
     ack_fcm_cache, acknowledge_quick_reply, check_push_secret_health, claim_device_notices,
     delete_user_push_files, delete_user_quick_replies, forget_account_graine_seeds,
@@ -1746,6 +1748,19 @@ pub fn run() {
             device_key: Arc::new(Mutex::new(None)),
         })
         .manage(Arc::new(commands::mail_socket::MailSockets::default()))
+        // A PAGE THAT STARTS LOADING HOLDS NO PICK HANDLE, so a `canari-pick-*` copy still in the
+        // cache belongs to a page that died mid-pick (the WebContent process did on a 1.8 GB video,
+        // 2026-12-14) and nothing else will ever release it. Only iOS makes them (PHPicker).
+        .on_page_load(|webview, payload| {
+            #[cfg(target_os = "ios")]
+            if payload.event() == tauri::webview::PageLoadEvent::Started {
+                // The list is taken NOW (before this page can pick) and deleted off the page-load
+                // path: `remove_dir_all` of a multi-GB copy would hold the load.
+                commands::picked_files::start_orphan_sweep(webview.app_handle());
+            }
+            #[cfg(not(target_os = "ios"))]
+            let _ = (webview, payload);
+        })
         .setup(move |app| {
             // FIRST: from here on a line reaches the log file and the WebView as well as logcat
             // (see `process_logger`); before it, logcat only.
@@ -2031,6 +2046,7 @@ pub fn run() {
             recevoir_message_bytes,
             recevoir_messages_batch,
             exporter_secret,
+            exporter_secret_at_epoch,
             get_fcm_token,
             get_push_diagnostic,
             check_push_secret_health,
@@ -2091,6 +2107,9 @@ pub fn run() {
             unclaimed_quick_replies,
             begin_background_flush,
             end_background_flush,
+            applog_spill_append,
+            applog_spill_read,
+            applog_spill_discard,
             delete_user_quick_replies,
             read_and_clear_pending_share,
             advance_share_epoch,
@@ -2101,8 +2120,9 @@ pub fn run() {
             forget_account_graine_seeds,
             actualiser_cle_keystore_avec_devicekey,
             flush_webview_cookies,
-            take_picked_file,
-            discard_picked_file,
+            inspect_picked_file,
+            read_picked_file_range,
+            release_picked_file,
             mail_socket_open,
             mail_socket_write,
             mail_socket_close,

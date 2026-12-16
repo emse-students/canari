@@ -1,5 +1,5 @@
 import type { IMlsService } from './IMlsService';
-import { refusesCommitsHere } from './stateAuthority';
+import { mlsGestureHost } from '$lib/mls-client/mlsGestureHost';
 
 /** What answering a `key_packages_low` frame came to. */
 export type KeyPackageTopUpOutcome = 'topped-up' | 'not-leader' | 'failed';
@@ -31,7 +31,7 @@ export async function topUpKeyPackagesOnLowSignal(
   usable: number | null,
   log: (line: string) => void
 ): Promise<KeyPackageTopUpOutcome> {
-  if (refusesCommitsHere()) {
+  if (!mlsGestureHost().runsHere()) {
     log('[KP] key_packages_low on a copy that may not mint - the leader tops the pool up');
     return 'not-leader';
   }

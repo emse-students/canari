@@ -226,6 +226,7 @@
     <PostMedia
       {media}
       galleryMode
+      peek
       announceLoading={active}
       poster={posterUrl}
       onLoaded={active ? onMediaLoaded : undefined}
@@ -236,6 +237,7 @@
       {media}
       galleryMode
       minimalPlayer
+      peek
       {playerSafeBottom}
       {durationMs}
       poster={posterUrl}

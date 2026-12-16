@@ -32,6 +32,13 @@ object ConversationShortcuts {
     private val record = ShortcutRecord("canari_conversation_shortcuts", TAG)
 
     /**
+     * The public media id the page stated as group [groupId]'s picture (`GroupPictures`), for a
+     * notification that must draw the GROUP in its header circle. Null when none is stated; throws
+     * when the store is unreadable (the caller says it and draws the group's initials).
+     */
+    fun groupMediaId(context: Context, groupId: String): String? = GroupPictures.mediaIdOf(context, groupId)
+
+    /**
      * Records [info]'s id, then pushes it; past [CAP], removes the oldest recorded. Returns whether
      * the platform took it. A record that cannot be written stops the push: an unrecorded shortcut
      * is one no sign-out could name.
@@ -66,6 +73,7 @@ object ConversationShortcuts {
      */
     @Synchronized
     fun clear(context: Context): Int {
+        GroupPictures.clear(context)
         val ids = record.read(context)
         if (ids.isEmpty()) {
             Log.d(TAG, "clear: nothing recorded")

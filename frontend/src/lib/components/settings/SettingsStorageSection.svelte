@@ -1,4 +1,5 @@
 <script lang="ts">
+  import Button from '$lib/components/ui/Button.svelte';
   import { onMount } from 'svelte';
   import { Trash2, LoaderCircle } from '@lucide/svelte';
   import { showConfirm } from '$lib/stores/confirm.svelte';
@@ -125,11 +126,11 @@
       onValueChange={handleCapChange}
     />
 
-    <button
-      type="button"
+    <Button
+      variant="secondary"
       onclick={handleClearCache}
       disabled={clearing || usage.mediaCacheBytes === 0}
-      class="border-cn-border text-text-main hover:border-accent/40 mt-6 inline-flex items-center gap-2 rounded-xl border px-4 py-2.5 text-sm font-bold transition-all active:scale-95 disabled:opacity-50 sm:ml-[3.75rem]"
+      class="mt-6 sm:ml-[3.75rem]"
     >
       {#if clearing}
         <LoaderCircle size={16} class="animate-spin" />
@@ -138,6 +139,6 @@
         <Trash2 size={16} strokeWidth={2.5} />
         {m.settings_storage_clear_cache_button()}
       {/if}
-    </button>
+    </Button>
   {/if}
 </div>

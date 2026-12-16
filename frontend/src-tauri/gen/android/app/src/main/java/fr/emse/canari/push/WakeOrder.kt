@@ -4,7 +4,7 @@ import java.util.TreeMap
 
 /**
  * ARRIVAL ORDER, FOR EVERY PUSH BOUND FOR THE MLS LANE - WAKE-UP OR FULL - WITHIN A BOUND
- * (docs/wiki/backlog.d/push-payloads-carry-nothing-for-google-and-apple.md).
+ * (docs/wiki/backlog.d/push-payloads-content-free-push.md).
  *
  * The lane is the device's single writer of `mls.bin`, and the order it runs work in is load-bearing:
  * a key-group Welcome must be joined before the salon push sealed on that group is opened (NOTIF-21),

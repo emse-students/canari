@@ -1,4 +1,5 @@
 <script lang="ts">
+  import Button from '$lib/components/ui/Button.svelte';
   import { intlLocale } from '$lib/utils/intlLocale';
   import { X, ClipboardList, Plus } from '@lucide/svelte';
   import type { Form } from '$lib/forms/api';
@@ -63,14 +64,14 @@
       <ClipboardList size={16} strokeWidth={2.5} class="text-accent-icon shrink-0" />
       {m.post_form_fallback_title()}
     </p>
-    <button
-      type="button"
+    <Button
+      variant="bare"
       onclick={onRemove}
       class="ui-icon-button text-text-muted hover:bg-cn-surface hover:text-text-main rounded-full transition-colors"
       title={m.post_form_section_remove_label()}
     >
       <X size={16} />
-    </button>
+    </Button>
   </div>
 
   {#if availableForms.length > 0}

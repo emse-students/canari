@@ -168,7 +168,7 @@ const SAFE_LOCALS = new Set(
   remove_proposals external unattended unattributed_kept unattributed_dropped left_to_the_app
   channels_dropped parked_files leftovers flags unrecorded winner first_index unreadable_lines
   waiting uncropped lockscreenVisibility importance appSounds vibrate sound done files held_channel
-  hasVideo callEnded unlabelled domain locality bgStatus refusal fingerprint key_fingerprint current stated document dropped_ids declaredGroup serverSaysMentioned kind data_dir db_dir locale groupTag closedAs quiet`.split(
+  hasVideo callEnded unlabelled domain locality bgStatus refusal fingerprint key_fingerprint current stated document dropped_ids declaredGroup serverSaysMentioned kind data_dir db_dir locale groupTag closedAs quiet origin defaultPackage providers viewHandlers chosen pinnedPackage pinnedRule`.split(
     /\s+/
   )
 );
@@ -472,7 +472,7 @@ const REVIEWED_GROUPS: [string, string[]][] = [
       '2x native_push_log.rs|name',
       'nse_outcomes.rs|key',
       '3x nse_outcomes.rs|name',
-      'picked_files.rs|name',
+      '2x picked_files.rs|name',
       '3x push.rs|name',
       '2x storage.rs|base',
       'storage.rs|loggable_path(dir)',
@@ -496,7 +496,7 @@ const REVIEWED_GROUPS: [string, string[]][] = [
   ],
   [
     "the gallery plugin's staging: a session is a `crypto.randomUUID()` (`valid_session` refuses anything else), a staged path is the cache dir + prefix + session, and a saved name is `reelFileName` / `replayFileName` (never an attachment's name, which `share_staged` does not log)",
-    ['10x commands.rs|session', '3x commands.rs|name', '2x commands.rs|path.display()'],
+    ['16x commands.rs|session', '3x commands.rs|name', '2x commands.rs|path.display()'],
   ],
   [
     'a flag of the restore plugin (whether the key asks for cloud backup)',

@@ -41,19 +41,25 @@ describe('SearchRow', () => {
     expect(input.value).toBe('');
     expect(onclear).toHaveBeenCalledOnce();
     expect(t.querySelector('[data-search-row-clear]')).toBeNull();
+    // The cross unmounted itself: focus must be back on the field, not dropped to body.
+    expect(document.activeElement).toBe(input);
   });
 
   it('insets the clear cross as far from the right end as the magnifier is from the left (owner, 2026-12-09)', () => {
     const t = render({ placeholder: 'Rechercher', value: 'Jgf' });
     const clear = t.querySelector('[data-search-row-clear]') as HTMLElement;
-    const glass = t.querySelector('svg.lucide-search') as SVGElement;
-    // The glyph is 16 px at left-3.5 (0.875rem): its centre is 0.875rem + 0.5rem = 5.5 units from the
-    // left. The cross is CENTRED (translate-x-1/2) at right-5.5, the same distance from the right,
-    // whatever the button's width (28 px with a mouse, 44 px on touch).
-    expect(glass.classList.contains('left-3.5')).toBe(true);
-    expect(clear.classList.contains('right-5.5')).toBe(true);
-    expect(clear.classList.contains('translate-x-1/2')).toBe(true);
-    expect(clear.classList.contains('right-1')).toBe(false);
+    const glass = t.querySelector('[data-input-leading]') as HTMLElement;
+    const slot = t.querySelector('[data-input-trailing]') as HTMLElement;
+    // Both ends are CENTRED 5.5 units (22 px) from their edge, whatever the glyph or the button's
+    // width (28 px with a mouse, 44 px on touch): `Input` owns the pair.
+    expect(glass.classList.contains('left-5.5')).toBe(true);
+    expect(glass.classList.contains('-translate-x-1/2')).toBe(true);
+    const field = t.querySelector('input')!;
+    expect(field.classList.contains('pl-11')).toBe(true);
+    expect(field.classList.contains('pr-11')).toBe(true);
+    expect(slot.classList.contains('right-5.5')).toBe(true);
+    expect(slot.classList.contains('translate-x-1/2')).toBe(true);
+    expect(slot.contains(clear)).toBe(true);
   });
 
   it('draws the buttons beside the field, left and right', () => {

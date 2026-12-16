@@ -1,4 +1,5 @@
 <script lang="ts">
+  import Button from '$lib/components/ui/Button.svelte';
   import { ArrowUpDown } from '@lucide/svelte';
   import { onMount, tick } from 'svelte';
   import type { PostComment } from '$lib/posts/api';
@@ -304,8 +305,8 @@
       <div class="mb-2 flex flex-wrap items-center justify-end gap-1">
         <ArrowUpDown size={12} class="text-text-muted opacity-60" />
         {#each [['recent', m.post_sort_recent_label()], ['oldest', m.post_sort_oldest_label()], ['liked', m.post_sort_liked_label()]] as const as [mode, label] (mode)}
-          <button
-            type="button"
+          <Button
+            variant="bare"
             onclick={() => void selectSort(mode)}
             class="tap-target text-2xs rounded-full px-2 py-0.5 font-bold transition-colors {sortMode ===
             mode
@@ -313,7 +314,7 @@
               : 'text-text-muted hover:text-text-main'}"
           >
             {label}
-          </button>
+          </Button>
         {/each}
       </div>
     {/if}
@@ -347,14 +348,14 @@
 
     <!-- Older comments, page by page. -->
     {#if hasOlderComments}
-      <button
-        type="button"
+      <Button
+        variant="bare"
         onclick={() => void onLoadOlder?.()}
         disabled={loadingMore}
         class="tap-target text-text-muted hover:text-text-main text-2xs mb-2 w-full rounded-lg py-1.5 font-bold transition-colors disabled:opacity-50"
       >
         {loadingMore ? m.common_loading_label() : m.post_comment_load_older_label()}
-      </button>
+      </Button>
     {/if}
   </div>
 

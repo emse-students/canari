@@ -602,6 +602,7 @@ async function takeSalonTurn(
       kind: 'settled',
       serverId: row?.id ?? null,
       serverMs: row?.serverMs,
+      ...(row?.everyoneVouched ? { everyoneVouched: true } : {}),
     });
     return leavesTurn('sent');
   } catch (error: unknown) {
@@ -1426,7 +1427,7 @@ export async function addReaction(
       messageId,
       actorName: currentUserDisplayName ?? userId,
       at,
-    }).catch(() => {});
+    });
   }
   return true;
 }

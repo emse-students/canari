@@ -1,4 +1,4 @@
-.PHONY: garage-reset local-stack-up apply-local-migrations lint-ci-scripts check-services all install install-node install-bun install-rust install-oxvelte install-wasm-pack install-frontend install-services install-hooks setup-env setup-env-prod local-env production production-check build-frontend reload-services test test-gateway test-history test-frontend test-android test-harness test-ci-scripts test-migration-baseline test-migration-baseline-postgres bench-mls clean run-ci lint-frontend
+.PHONY: garage-reset local-stack-up apply-local-migrations seed-local-spaces lint-ci-scripts check-services all install install-node install-bun install-rust install-oxvelte install-wasm-pack install-frontend install-services install-hooks setup-env setup-env-prod local-env production production-check build-frontend reload-services test test-gateway test-history test-frontend test-android test-harness test-ci-scripts test-migration-baseline test-migration-baseline-postgres bench-mls clean run-ci lint-frontend
 
 # Cible par défaut : installation complète et déploiement LOCAL
 .DEFAULT_GOAL := all
@@ -327,6 +327,8 @@ CI_SHELL_SCRIPTS = .github/scripts/*.sh .github/scripts/lib/*.sh .github/scripts
 test-ci-scripts: lint-ci-scripts
 	@echo "${BLUE}🧪 CI script self-tests…${RESET}"
 	@bash .github/scripts/tests/ceiling.test.sh
+	@bash .github/scripts/tests/apt-install.test.sh
+	@bun .github/scripts/tests/ci-runner.test.mjs
 	@bash .github/scripts/tests/workflow-expressions.test.sh
 	@bun .github/scripts/tests/action-pins.test.mjs
 	@bun .github/scripts/tests/image-digest-pins.test.mjs
@@ -334,6 +336,7 @@ test-ci-scripts: lint-ci-scripts
 	@bun .github/scripts/tests/secret-levels.test.mjs
 	@bun .github/scripts/tests/no-long-dashes.test.mjs
 	@bun .github/scripts/tests/request-body-leaves-copies.test.mjs
+	@bun .github/scripts/tests/packed-body-copies.test.mjs
 	@bash .github/scripts/tests/compose-wiring.test.sh
 	@bash .github/scripts/tests/compose-logging.test.sh
 	@bun .github/scripts/tests/image-user.test.mjs
@@ -351,9 +354,12 @@ test-ci-scripts: lint-ci-scripts
 	@bash .github/scripts/tests/pre-commit-restage.test.sh
 	@bash .github/scripts/tests/local-ci.test.sh
 	@bash .github/scripts/tests/machine-slot.test.sh
+	@bun .github/scripts/tests/slot-capacity.test.mjs
+	@bun .github/scripts/tests/artifact-cache.test.mjs
 	@bash .github/scripts/tests/dev-reset-guards.test.sh
 	@bun test ./tools/dev-seed/
 	@bun test ./tools/play-vitals/
+	@bun test ./tools/ios-device/
 	@cd libs/handoff && bun install --frozen-lockfile --silent && bun test
 	@cd libs/leave-in-app-browser && bun test
 	@bun libs/leave-in-app-browser/generate.ts --check
@@ -365,6 +371,7 @@ test-ci-scripts: lint-ci-scripts
 	@bash .github/scripts/tests/migration-baseline-postgres.test.sh
 	@bash .github/scripts/tests/local-migrations.test.sh
 	@bun .github/scripts/tests/local-migrations.test.mjs
+	@bun .github/scripts/tests/local-spaces-seed.test.mjs
 	@bun .github/scripts/tests/migration-numbers.test.mjs
 	@bash .github/scripts/tests/deploy-registry-retry.test.sh
 	@bash .github/scripts/tests/deploy-replace.test.sh
@@ -415,6 +422,7 @@ test-ci-scripts: lint-ci-scripts
 	@bun .github/scripts/tests/docs-merge-artefacts.test.mjs
 	@bun .github/scripts/tests/line-endings.test.mjs
 	@bun .github/scripts/tests/assert-frontend-build.test.mjs
+	@bun .github/scripts/tests/paraglide-no-cdn.test.mjs
 	@bun .github/scripts/tests/dead-code-ratchet.test.mjs
 	@bun .github/scripts/tests/wiki-links.test.mjs
 	@bun .github/scripts/tests/docs-private-guard.test.mjs
@@ -423,6 +431,7 @@ test-ci-scripts: lint-ci-scripts
 	@bun .github/scripts/tests/backlog-fragments.test.mjs
 	@bun .github/scripts/tests/decisions-one-file-each.test.mjs
 	@bun .github/scripts/tests/backlog-plan.test.mjs
+	@bun .github/scripts/tests/moderation-grid-parity.test.mjs
 	@bun .github/scripts/tests/static-headers.test.mjs
 	@bun .github/scripts/tests/static-compression.test.mjs
 	@bun .github/scripts/tests/adminer-route.test.mjs
@@ -677,6 +686,13 @@ run-services:
 local-stack-up:
 	@$(LOCAL_COMPOSE) up -d --build --wait --remove-orphans || { $(MAKE) --no-print-directory check-services; exit 1; }
 	@$(MAKE) --no-print-directory apply-local-migrations
+	@$(MAKE) --no-print-directory seed-local-spaces
+
+# LES ESPACES (formation x campus), LUS DANS LES CONSTANTES DE L'ENTITE (pas copiés de 071, un fichier
+# de données que le rejeu saute). Idempotent. Voir infrastructure/local/spaces-seed-sql.mjs.
+seed-local-spaces:
+	@bun infrastructure/local/spaces-seed-sql.mjs | $(LOCAL_COMPOSE) exec -T postgres psql -X -q -v ON_ERROR_STOP=1 -U admin -d auth_db
+	@echo "local spaces: every formation x campus pair of space.entity.ts seeded"
 
 # LES FICHIERS DE MIGRATION, REJOUÉS SUR LA BASE LOCALE (2026-11-30). Le schéma local vient de
 # `synchronize` ; sans ceci, une table que SEULE une migration crée (090, 071) n'existait jamais ici.

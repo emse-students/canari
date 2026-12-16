@@ -372,7 +372,7 @@ this one by more than a tag (its project name, its public domain, and PostgreSQL
 moved to 18 on 2026-10-31 - copying this file there would start it on an EMPTY `database_18`
 volume), and production's copy lacks the `MICONNECT_READER_TOKEN` line and the logging block (measured
 2026-11-13). Deploying the file is the next step once the test stack is on 18:
-[backlog](../backlog.d/miconnect-compose-file-is-not-deployed.md).
+[backlog](../backlog.d/authentik-and-identity-provider-operations.md#p3---the-release-deploys-miconnects-version-not-its-compose-file-the-test-stack-is-on-postgresql-16).
 
 ### The daily report: does the host run what was released, and was MiConnect edited by hand?
 
@@ -401,8 +401,8 @@ read-only reports that run independently, and one write:
 
   | Project | Service | Running | Until | Why |
   | --- | --- | --- | --- | --- |
-  | `miconnect-test` | `postgresql` | `postgres:16-alpine` | 2026-12-31 | the test stack is not on PostgreSQL 18 yet ([backlog](../backlog.d/miconnect-compose-file-is-not-deployed.md)) |
-  | `miconnect-test`, `miconnect` | `gate` | `absent` | 2026-12-31 | the in-app browser gate (#4103) is pinned in `compose.yml` but put in by hand, and only once every sibling site gates itself - the rollout order the owner decided ([hand step](../frontend/leaving-in-app-browsers.md#miconnect-in-production---the-hand-step), [backlog](../backlog.d/p1-meta-in-app-browsers-are-left-not-used.md)) |
+  | `miconnect-test` | `postgresql` | `postgres:16-alpine` | 2026-12-31 | the test stack is not on PostgreSQL 18 yet ([backlog](../backlog.d/authentik-and-identity-provider-operations.md#p3---the-release-deploys-miconnects-version-not-its-compose-file-the-test-stack-is-on-postgresql-16)) |
+  | `miconnect-test`, `miconnect` | `gate` | `absent` | 2026-12-31 | the in-app browser gate (#4103) is pinned in `compose.yml` but put in by hand, and only once every sibling site gates itself - the rollout order the owner decided ([hand step](../frontend/leaving-in-app-browsers.md#miconnect-in-production---the-hand-step), [backlog](../backlog.d/authentik-and-identity-provider-operations.md#p3---the-dev-and-test-miconnect-stacks-run-the-in-app-browser-gate)) |
 - **Blueprints** (`infrastructure/authentik/blueprint-drift.sh`): the `prod-released` tree's
   `apply-blueprints.sh dry-run` against production - one transaction, rolled back, the very call every
   pre-release makes - red on any change. The worker is found by its compose labels (project
@@ -461,7 +461,7 @@ source wherever a note left a doubt. One major step (2026.8 -> 2026.11), which a
 | SAML providers verify logout signatures; ML-DSA; RAC endpoints become devices; Entra ID, Platform SSO, the read-only role, GeoIP | No SAML provider, no RAC, no Entra source, no Platform SSO here. The managed read-only role's members gain the admin interface |
 | **Property mappings must return a dict or `None`** | Every mapping of `10-mappings.yaml` and `30-sources.yaml` returns a dict (`{}` included), read one by one |
 | OAuth2: refresh tokens hashed at rest, a reused one revokes its family, an inactive user's is refused; RP logins tracked per session for logout; logout with unfinished flows allowed | Existing refresh tokens keep working (looked up by their plaintext column, hashed at their next save, no backfill - migration `0039`). The refresh grant is closed on gated providers anyway ([below](#the-refresh-grant-is-closed-on-gated-providers-181)); the end-session tests pass unchanged |
-| Database migrations: the events index rebuild (writes to events blocked, about 12 s per million events), passwords to devices, icon paths, refresh-token columns | Short at our size. The user `password` columns are kept (nullable), like the refresh token's plaintext column. Measured in the CI upgrade leg (2026-12-05): the first 2026.11 worker rejects the tasks 2026.8 left queued, one `Failed to decode task, rejecting` error each (`django_dramatiq_postgres.broker`), in one burst at the first start. Expected at the upgrade and only then: the dev reading checks that the test stack's worker logs none after it ([entry](../backlog.d/reading-owed-authentik-2026-11-sign-ins.md)) |
+| Database migrations: the events index rebuild (writes to events blocked, about 12 s per million events), passwords to devices, icon paths, refresh-token columns | Short at our size. The user `password` columns are kept (nullable), like the refresh token's plaintext column. Measured in the CI upgrade leg (2026-12-05): the first 2026.11 worker rejects the tasks 2026.8 left queued, one `Failed to decode task, rejecting` error each (`django_dramatiq_postgres.broker`), in one burst at the first start. Expected at the upgrade and only then: the dev reading checks that the test stack's worker logs none after it ([entry](../device-readings-1-10-1-web-last.md)) |
 | Image: Debian krb5 deb13u2 and zstd deb13u1 | The 15 allowlist entries for them are deleted (the scan named them dead); setuptools and the QUIC-only OpenSSL entries stay |
 
 ### The order of the rollout
@@ -481,7 +481,7 @@ source wherever a note left a doubt. One major step (2026.8 -> 2026.11), which a
    run `main`'s pin: an upgrade to 2026.11 that would start without a base URL is refused there,
    read-only, and a stale outpost value is a warning.
 4. **The next pre-release** upgrades `miconnect-test` first (dump, recreate, checks, rollback on
-   failure), then deploys dev. The [readings](../backlog.d/reading-owed-authentik-2026-11-sign-ins.md)
+   failure), then deploys dev. The [readings](../device-readings-1-10-1-web-last.md)
    are taken on dev.
 5. **The next stable** upgrades production first, once gate 8 has seen the morning preflight pass on
    the `2026.11.0` pin, then applies the blueprints. Sign-in is down while `server` migrates.
@@ -506,7 +506,7 @@ as its `Issuer`. The reading of 2026-12-05, by the lead with the owner, on produ
 **So the check is EXPECTED to pass, by inference.** The residual risk: it breaks only if the scheme or
 host authentik sees differs between the AuthnRequest and the ACS POST, which the gate's forwarded
 headers make identical today. The first Alumni sign-in after the production stable stays an owed
-reading ([entry](../backlog.d/reading-owed-authentik-2026-11-sign-ins.md)), with
+reading ([entry](../device-readings-1-10-1-web-last.md)), with
 `docker logs` of the server read for `Assertion audience does not match source entity ID`.
 
 **The forward fix, if it fails, is NOT one line.** The field is the source's `issuer_override`.
@@ -654,7 +654,7 @@ has taken it, and is deleted then - so the names older pages quote are kept here
 | Kind | Before WPA-2 | Since |
 | --- | --- | --- |
 | scope mappings | `First + Last Names`, `Formation`, `Personnel de l'école`, `Promotion`, `avatar`, `fake-email` | `miconnect-claim-name`, `-formation`, `-school-status`, `-promo`, `-avatar`, `-email` |
-| CAS source mapping | `CAS EMSE` | `miconnect-cas-identity` |
+| CAS source mapping | `CAS EMSE` (the mapping keeps its name; the source button reads "Élève ou personnel (compte de l'École)" since 2026-12-11) | `miconnect-cas-identity` |
 | prompts | `Formation`, `Promotion`, `School Worker` | `miconnect-enrollment-prompt-formation`, `-promo`, `-status` |
 | policies | `Validate promo year`, `is-student`, `Merge attributes` | `miconnect-enrollment-validate-promo`, `-is-student`, `-merge-status` |
 | prompt stages | `Request School Status`, `Request Promo & Formation` | `miconnect-enrollment-ask-status`, `-ask-promo`, then (WP2, 2026-10-01) `-ask-affiliations`, `-ask-cursus` |
@@ -669,7 +669,7 @@ application slugs are in each client's issuer URL, a rename deferred with the OI
 `password-login` is the test campaign's `PASSWORD_LOGIN_FLOW_SLUG`. Stage, prompt, policy, mapping and
 provider names are read by nothing outside authentik, and those are the ones renamed.
 
-**The login button and the dev tiles (2026-11-25).** The CAS source's display name is `CAS EMSE` (the button reads "Continue with <name>"); its slug `cas-emse` identifies it, so the rename updates in place and nothing is created. `canari-dev` and `canari-local` carry `meta_hide: true`: the tile leaves every person's application library, and NO policy binding is added, because a binding on an application also gates authorization through it and the test accounts, every pre-release build and the local estate sign in to those providers. `test-blueprints.sh` asserts both (`LOGIN-POLISH-OK`): the field, the library listing of an ordinary user (dev tiles absent, `canari` present) and a granted authorization on the dev provider. The script also derives its compose project name from the checkout path (override: `MICONNECT_TEST_PROJECT`), so two worktrees never share one test instance.
+**The login button and the dev tiles (2026-11-25).** The CAS source's display name is "Élève ou personnel (compte de l'École)" (it was `CAS EMSE` until 2026-12-11, and the Alumni source reads "Ancien élève (compte Alumni)") (the button reads "Continue with <name>"); its slug `cas-emse` identifies it, so the rename updates in place and nothing is created. `canari-dev` and `canari-local` carry `meta_hide: true`: the tile leaves every person's application library, and NO policy binding is added, because a binding on an application also gates authorization through it and the test accounts, every pre-release build and the local estate sign in to those providers. `test-blueprints.sh` asserts both (`LOGIN-POLISH-OK`): the field, the library listing of an ordinary user (dev tiles absent, `canari` present) and a granted authorization on the dev provider. The script also derives its compose project name from the checkout path (override: `MICONNECT_TEST_PROJECT`), so two worktrees never share one test instance.
 
 ### The profile editor's one write path (1.8.1)
 
@@ -947,7 +947,7 @@ proven in the rig and withdrawn (review of #4087) for two caveats that must be s
 entry and was linked with no page. authentik runs a SAML source's pre-authentication flow only for
 the POST bindings (`InitiateView`); with `REDIRECT` it redirects straight to the IdP. So the source is
 `binding_type: POST_AUTO`, and `miconnect-alumni-pre-authentication` - a page naming the signed-in
-account ("Lier ton compte Alumni au compte MiConnect <name> ?") with a box its validation policy
+account ("Relier ton compte Alumni à ce compte MiConnect ?" (the word "lier" became "relier" on 2026-12-11)) with a box its validation policy
 requires, shown only to a signed-in person - runs before the auto-submitted request. It shows on
 every signed-in way to the source: the Settings > Sources "Connect" button and the direct URL. A
 marker in a URL ("the link step sent them") would be read when the flow is planned, where authentik
@@ -1098,7 +1098,7 @@ Browser → Authentik /authorize (PKCE S256 + state)
   → Browser POSTs code + PKCE verifier to core-service
   → core-service exchanges code + verifier for tokens (server-side)
   → core-service upserts user in PostgreSQL (sub = userId)
-  → Returns { access_token (JWT HS256, 15 min), refresh (HttpOnly cookie, 7d) }
+  → Returns { access_token (JWT HS256, 15 min), refresh (HttpOnly cookie, 30d) }
 ```
 
 core-service forwards the `code_verifier` when the client sends one and publishes `oidcPkce: true` in
@@ -1550,6 +1550,8 @@ viewport and `overflow: hidden` cut the card's left edge. Removed by #1098 and L
 stacked. The #1081 fixes this page called unpasted were already live: the live CSS read back that day
 differed from the file by the #1098 lines only.
 
+**The source list ran past the card, and the divider ran to its edge (2026-12-13).** Read on the public pages (identification, password, the fallback and enrolment refusals, the 404) at 360, 768 and 1280 px, driving headless Chrome over CDP and swapping the page's brand stylesheet for the new one before anything shipped. The identification stage draws its buttons in a `<fieldset class="pf-c-form__group">` inside the stage's own shadow root, where the ancestor-scoped `.pf-c-login .pf-c-form__group` rule never matched: the fieldset kept PatternFly's 3rem side padding on top of the body's, and its default `min-width: min-content` let the longest label size it (457 px in a 302 px column on a phone, 489 px in a 418 px card), so the buttons sat 48 px right of the title and were clipped by the viewport. The footer's divider was edge to edge while header and body kept their own paddings. After: one `--mc-inset` token (3rem, 1.5rem on a phone) for header, body and footer, a bounded fieldset and wrapping button labels; 0 elements outside the card at all three widths on identification, password and fallback. **Rule: a selector that names a Shadow DOM ancestor matches nothing in a stage's own root, so a layout fix is checked against the stage that renders it, not the login stage it was written for.** Still open: the consent, MFA and recovery stages (behind a sign-in) and a screenshot check that guards the layout ([backlog entry](../backlog.d/authentik-and-identity-provider-operations.md#p2---audit-every-authentik-miconnect-screen-clear-readable-and-consistent-at-every-screen-size-2026-12-13)).
+
 **Applying a CSS change is a release**, since 2026-09-30: edit `70-brand.yaml`; the pre-release
 dry-run prints the change, and the stable release applies it. Then check a flow page on a phone
 before calling it done. Until that day it was done through `ak shell` in `miconnect-server-1`. **A
@@ -1878,7 +1880,7 @@ collection of name and first name, as one required tick, for new AND existing ac
 > by asking each consent stage binding alone (`target_in`), because a binding's own `target` field is not
 > the id the filter takes (it never matched on a real authentik, CI 2026-11-20).
 > Without it, binding migallery, sky and cercle to the flow refused every handoff mint
-> ([sign-in handoff](../backlog.d/sign-in-handoff-to-the-ecosystem-sites-and-migallery-notifications.md)).
+> ([sign-in handoff](../backlog.d/ecosystem-sign-in-handoff-sky-cercle-migallery.md#p2---one-tap-from-canari-signs-the-user-into-its-miconnect-sites-and-migallerys-notifications-go-through-canari-owner-2026-11-07-decided-canaris-half-of-the-handoff-built-2026-11-08-migallerys-flag-on-2026-11-14-le-cercles-and-skys-2026-12-03)).
 > **The set is asserted twice:** `.github/scripts/tests/held-blueprints.test.sh` reads the providers
 > naming the flow out of the blueprint (no Docker); `test-blueprints.sh` runs `test-consent-flow.py`
 > on a built instance (fresh AND upgraded from main), which asserts the exact set (`BOUND`) and that

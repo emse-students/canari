@@ -359,6 +359,35 @@ fn graine_seeds(bytes: &[u8]) -> Option<Vec<serde_json::Value>> {
 /// statement), `None` for any other event. Only the plaintext the decrypt already produced is read: the
 /// author-signed `sentAt` rides with it so the receiver can bound the server's date.
 pub fn name_statement_of(event: &str, data: &str, sent_at: i64) -> Option<serde_json::Value> {
+    // A `memberAdded` frame carries the group's NAME (`groupName`, a string) for the people it adds: the
+    // one frame a phone that was closed when it was admitted decrypts in its OWN epoch (the creation's
+    // statement is in an earlier one, the join push is refused for an offline device, and a silent
+    // statement is never decrypted by a closed app). It is a RELAY, never a statement: every member's
+    // phone reads this visible frame and any member can send one, so `learn_group_name` takes it only
+    // for a newcomer named in `newUsers` that holds no name, PROVISIONALLY, with no date or rank.
+    if event == "memberAdded" {
+        let data = serde_json::from_str::<serde_json::Value>(data).ok();
+        let name = data
+            .as_ref()
+            .and_then(|d| d.get("groupName"))
+            .and_then(|n| n.as_str())
+            .filter(|n| !n.trim().is_empty());
+        let (Some(name), Some(data)) = (name, data.as_ref()) else {
+            log::debug!("[PushBG] a memberAdded frame carries no group name");
+            return None;
+        };
+        let new_users = data
+            .get("newUsers")
+            .cloned()
+            .filter(|u| u.is_array())
+            .unwrap_or_else(|| serde_json::json!([]));
+        log::debug!("[PushBG] a name relay rides this memberAdded frame");
+        return Some(serde_json::json!({
+            "event": crate::commands::group_names::NAME_RELAY_EVENT,
+            "data": serde_json::json!({ "name": name, "newUsers": new_users }).to_string(),
+            "sentAt": sent_at,
+        }));
+    }
     if event != "groupRenamed" && event != "groupNamed" {
         return None;
     }
@@ -1352,6 +1381,43 @@ mod tests {
             extract_full_message_info(&system_frame("edit_message", "{}"), PushLanguage::French);
         assert!(other.get("nameStatement").is_none());
         assert!(name_statement_of("memberAdded", "{}", 1).is_none());
+    }
+
+    /// THE LINK A DEAD NEWCOMER NEEDED (reading of 2026-12-13): the `memberAdded` frame, which it
+    /// decrypts in its own epoch to draw the banner, carries the group's name, and the decrypt hands
+    /// it over as a provisional RELAY (never a statement) with the people the frame adds. Without the name it hands over
+    /// none, and the banner is unchanged.
+    #[test]
+    fn a_member_added_frame_carrying_the_name_hands_it_over_as_a_relay() {
+        let named = r#"{"newUsers":["bob"],"groupName":"Les ROOTz"}"#;
+        let mut frame = system_frame("memberAdded", named);
+        // A real signed `sentAt` (AppMessage field 8): the frame the phone reads always carries one.
+        write_tag(&mut frame, 8, 0);
+        write_varint(&mut frame, 1_700_000_005_000);
+        let info = extract_full_message_info(&frame, PushLanguage::French);
+        assert_eq!(info["ok"], true, "the join banner is still drawn");
+        assert_eq!(
+            info["nameStatement"]["event"],
+            crate::commands::group_names::NAME_RELAY_EVENT,
+            "a RELAY, never a statement dated by this frame"
+        );
+        let data: serde_json::Value =
+            serde_json::from_str(info["nameStatement"]["data"].as_str().unwrap()).unwrap();
+        assert_eq!(data["name"], "Les ROOTz");
+        assert_eq!(data["newUsers"], serde_json::json!(["bob"]));
+        assert_eq!(info["nameStatement"]["sentAt"], 1_700_000_005_000_i64);
+
+        for bare in [
+            r#"{"newUsers":["bob"]}"#,
+            r#"{"newUsers":["bob"],"groupName":{"name":"Les ROOTz"}}"#,
+            r#"{"newUsers":["bob"],"groupName":"  "}"#,
+            r#"{"newUsers":["bob"],"groupName":7}"#,
+            "not json",
+        ] {
+            let info =
+                extract_full_message_info(&system_frame("memberAdded", bare), PushLanguage::French);
+            assert!(info.get("nameStatement").is_none(), "no relay in {bare}");
+        }
     }
 
     #[test]

@@ -45,12 +45,27 @@ describe('gallery command contract', () => {
     expect(commandsRs).toMatch(/fn save_video[\s\S]*?session: String,\s*name: String/);
     expect(commandsRs).toMatch(/fn discard_video[\s\S]*?session: String/);
     expect(commandsRs).toMatch(/fn discard_shared_out<R: Runtime>\(app: AppHandle<R>\)/);
+    expect(commandsRs).toMatch(
+      /fn publish_group_pictures[\s\S]*?pictures: std::collections::HashMap<String, String>/
+    );
     expect(commandsRs).toMatch(/fn share_text[\s\S]*?text: String/);
     expect(commandsRs).toMatch(
       /fn share_staged[\s\S]*?session: String,\s*name: String,\s*mime: String/
     );
-    expect(commandsRs).toMatch(/fn write_staged_document[\s\S]*?session: String,\s*uri: String/);
-    expect(commandsRs).toMatch(/pub struct DocumentWritten \{\s*pub written: u64,/);
+    expect(commandsRs).toMatch(
+      /fn save_staged_document_as[\s\S]*?session: String,\s*name: String,\s*mime: Option<String>/
+    );
+    expect(commandsRs).toMatch(
+      /fn take_save_outcome<R: Runtime>\(\s*app: AppHandle<R>,\s*id: Option<String>,?\s*\)/
+    );
+    expect(commandsRs).toMatch(
+      /fn save_staged_download[\s\S]*?session: String,\s*name: String,\s*mime: String/
+    );
+    expect(commandsRs).toMatch(
+      /fn open_download<R: Runtime>\(\s*app: AppHandle<R>,\s*uri: String,?\s*\)/
+    );
+    expect(commandsRs).toMatch(/pub struct DocumentSaved \{\s*pub status: String,/);
+    expect(commandsRs).toMatch(/pub struct OpenDownloadAnswer \{\s*pub status: String,/);
     expect(commandsRs).toMatch(/fn publish_share_targets[\s\S]*?targets: Vec<ShareTarget>/);
     expect(commandsRs).toMatch(
       /pub struct ShareTarget \{\s*pub id: String,\s*pub label: String,\s*pub link: String,/

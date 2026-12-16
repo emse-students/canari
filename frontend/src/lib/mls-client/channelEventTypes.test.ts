@@ -127,3 +127,9 @@ describe('isEphemeralFrame', () => {
     }
   });
 });
+
+describe('canaquiz frames', () => {
+  it('routes the live-game signal to the channel-event handler', () => {
+    expect(isChannelEventFrame('canaquiz.game')).toBe(true);
+  });
+});

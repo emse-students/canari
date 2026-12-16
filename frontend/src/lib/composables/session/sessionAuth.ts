@@ -5,6 +5,7 @@
  * Each function receives `ctx: SessionContext` instead of the closure,
  * and `cb: ChatSessionCallbacks` to interact with conversations / UI.
  */
+import { swallowed } from '$lib/utils/swallowed';
 import { invoke } from '@tauri-apps/api/core';
 import { releaseAppLockHold } from '$lib/stores/callAnswerUnlock.svelte';
 import { bindGroupTreeReader } from '$lib/utils/chat/groupTreeMembers';
@@ -273,6 +274,7 @@ import {
   buildConversationRow,
   deriveConversationIdentity,
   eraseStaleStoredName,
+  isGroupRowRemoved,
   markConversationDeletedRemotely,
 } from '$lib/utils/chat/conversations';
 import { answerBaseRefreshRequest } from '$lib/utils/chat/staleBase';
@@ -2437,7 +2439,7 @@ export async function loginImpl(
           'ℹ️ Private browsing mode: your messages will not be saved after the tab is closed.'
         );
       })
-      .catch(() => {});
+      .catch(swallowed('AUTH', 'the private-browsing probe (storage estimate)'));
 
     // Offline: there is no token to warm, and asking again would throw INSIDE this try - whose
     // catch calls resetMls() + clearDeviceKey(). A network blip would then
@@ -2712,6 +2714,7 @@ export async function loginImpl(
           failed === true
         ),
       onCallEndUnsent: (callId: string) => forgetCallRecordServerTime(callId),
+      isConversationRemoved: (groupId: string) => isGroupRowRemoved(cb.conversations, groupId),
       onCallEndAnswered: (groupId: string, callId: string, serverTimestamp: number) =>
         patchCallRecordServerTime(getCallSystemMessageContext(), groupId, callId, serverTimestamp),
     });
@@ -2728,6 +2731,7 @@ export async function loginImpl(
           groupId,
           name,
           saveConversation: cb.saveConversation,
+          storage: ctx.getStorage() ?? undefined,
         }),
     });
     setupMessageHandler({
@@ -3284,7 +3288,7 @@ export async function loginImpl(
       import('@tauri-apps/plugin-store')
         .then(({ load }) => load(SESSION_META_STORE, { autoSave: true, defaults: {} }))
         .then((store) => store.set(lastActiveKey, nowMs))
-        .catch(() => {});
+        .catch(swallowed('AUTH', 'persisting the last-active instant to the Tauri store'));
     }
 
     if (!getIsTabLeader()) return;

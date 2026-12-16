@@ -1,6 +1,6 @@
 <script lang="ts">
   import { onMount } from 'svelte';
-  import { Pencil, Plus, Trash2 } from '@lucide/svelte';
+  import { Pencil, Play, Plus, Trash2 } from '@lucide/svelte';
   import PageContainer from '$lib/components/layout/PageContainer.svelte';
   import PageHeader from '$lib/components/layout/PageHeader.svelte';
   import Button from '$lib/components/ui/Button.svelte';
@@ -52,6 +52,7 @@
   <PageHeader title={m.canaquiz_title()} subtitle={m.canaquiz_subtitle()}>
     {#snippet actions()}
       {#if available}
+        <Button href="/canaquiz/play" variant="soft">{m.canaquiz_game_play_title()}</Button>
         <Button href="/canaquiz/character" variant="soft">{m.canaquiz_char_entry()}</Button>
         <Button href="/canaquiz/new">
           <Plus size={16} />
@@ -78,7 +79,8 @@
       {#each quizzes as q (q.id)}
         <li>
           <Card>
-            <div class="flex items-center justify-between gap-3">
+            <!-- A phone stacks the actions UNDER the title and meta (side by side they crushed the title to "Quiz ..."); from sm up they sit on the right. -->
+            <div class="flex flex-col gap-3 sm:flex-row sm:items-center sm:justify-between">
               <div class="min-w-0">
                 <p class="truncate font-semibold">{q.title}</p>
                 <p class="text-text-muted text-sm">
@@ -90,7 +92,14 @@
                   {/if}
                 </p>
               </div>
-              <div class="flex gap-2">
+              <div class="flex flex-wrap gap-2">
+                <Button
+                  href={`/canaquiz/${q.id}/launch?t=${encodeURIComponent(q.title)}`}
+                  size="compact"
+                >
+                  <Play size={16} />
+                  {m.canaquiz_game_launch_button()}
+                </Button>
                 <Button href={`/canaquiz/${q.id}/edit`} variant="soft" size="compact">
                   <Pencil size={16} />
                   {m.canaquiz_edit_button()}

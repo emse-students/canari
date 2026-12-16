@@ -27,7 +27,7 @@ private let kKeychainService = "fr.emse.canari"
 /// down with the request (JS -> `initialiser_mls` -> `GetKeyBytesRequest`). French because that is
 /// what shipped: a missing translation must degrade to the previous wording, never to an unlock
 /// that cannot happen.
-private let kBiometricReason = "Confirmez votre identité pour déverrouiller Canari."
+private let kBiometricReason = "Confirme ton identité pour déverrouiller Canari."
 
 class KeystorePlugin: Plugin {
   /// Request to store a raw 32-byte key in the Keychain.

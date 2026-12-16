@@ -12,6 +12,7 @@
 import { invoke } from '@tauri-apps/api/core';
 import { galleryCommand } from '$lib/services/galleryCommands';
 import { isMobileTauriRuntime } from '$lib/utils/appVersion';
+import { forgetStatedGroupPictures } from './groupPicturesNative';
 import { Log } from '$lib/utils/Log';
 
 /** Every suggestion's shortcut id is this prefix and a conversation id. */
@@ -306,6 +307,8 @@ function eraseNotificationShortcuts(
       // Forget it and the next publish donates again by fact. Same queue as publish: ordered.
       lastPublished = null;
       lastTargets = null;
+      // The same erase removed the group pictures stated for the notifications.
+      forgetStatedGroupPictures();
       Log.d(
         'ShareTargets',
         `publish state reset after the conversation shortcuts erase (${reason})`

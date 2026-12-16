@@ -3,15 +3,14 @@ import { TypeOrmModule } from '@nestjs/typeorm';
 import { AssociationsModule } from '../associations/associations.module';
 import { CanaquizController } from './canaquiz.controller';
 import { CanaquizService } from './canaquiz.service';
-import {
-  CanaquizClock,
-  CanaquizEvents,
-  LoggingCanaquizEvents,
-  SystemCanaquizClock,
-} from './canaquiz-events';
+import { CanaquizClock, CanaquizEvents, SystemCanaquizClock } from './canaquiz-events';
+import { CanaquizDirectory, SqlCanaquizDirectory } from './canaquiz-directory';
+import { GatewayCanaquizEvents } from './canaquiz-gateway-events';
+import { CanaquizGuestController } from './canaquiz-guest.controller';
 import { CanaquizEnabledGuard } from './canaquiz-enabled.guard';
 import { CanaquizGameController } from './canaquiz-game.controller';
 import { CanaquizGameService } from './canaquiz-game.service';
+import { CanaquizRetentionScheduler } from './canaquiz-retention.scheduler';
 import { QuizAnswer } from './entities/quiz-answer.entity';
 import { QuizGame } from './entities/quiz-game.entity';
 import { QuizPlayer } from './entities/quiz-player.entity';
@@ -24,13 +23,15 @@ import { Quiz } from './entities/quiz.entity';
     TypeOrmModule.forFeature([Quiz, QuizQuestion, QuizGame, QuizPlayer, QuizAnswer]),
     AssociationsModule,
   ],
-  controllers: [CanaquizController, CanaquizGameController],
+  controllers: [CanaquizController, CanaquizGameController, CanaquizGuestController],
   providers: [
     CanaquizService,
     CanaquizGameService,
+    CanaquizRetentionScheduler,
     CanaquizEnabledGuard,
     { provide: CanaquizClock, useClass: SystemCanaquizClock },
-    { provide: CanaquizEvents, useClass: LoggingCanaquizEvents },
+    { provide: CanaquizEvents, useClass: GatewayCanaquizEvents },
+    { provide: CanaquizDirectory, useClass: SqlCanaquizDirectory },
   ],
 })
 export class CanaquizModule {}

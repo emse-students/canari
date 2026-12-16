@@ -23,8 +23,8 @@ import { urlLengthAt, urlMayStartAt } from './markdownText';
  * lose anything.
  */
 
-/** Same options `PostMarkdown` hands svelte-markdown. */
-const parser = new Marked({ gfm: true, breaks: true });
+/** Same options `PostMarkdown` hands svelte-markdown; the mail composer renders its HTML with this very instance. */
+export const markdownParser = new Marked({ gfm: true, breaks: true });
 
 const MAX_PARAGRAPH = 8000;
 const MAX_CANDIDATES = 24;
@@ -229,7 +229,7 @@ function looseCandidates(paragraph: string): Candidate[] {
 function render(markdown: string, budget: Budget): string | null {
   if (budget.left < markdown.length) return null;
   budget.left -= markdown.length;
-  return parser.parse(markdown, { async: false }) as string;
+  return markdownParser.parse(markdown, { async: false }) as string;
 }
 
 /** One paragraph (no blank line, no code): the rewrite that loses nothing, or the paragraph. */

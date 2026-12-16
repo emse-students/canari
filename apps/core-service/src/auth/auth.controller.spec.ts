@@ -9,6 +9,7 @@ import {
   ServiceUnavailableException,
   UnauthorizedException,
 } from '@nestjs/common';
+import { hkdfSync } from 'node:crypto';
 import type { Request, Response } from 'express';
 import * as jwt from 'jsonwebtoken';
 import { mintAvatarToken } from './avatar-token';
@@ -88,7 +89,7 @@ function makeReq(
 }
 
 function signRefresh(claims: Record<string, unknown>): string {
-  return jwt.sign(claims, JWT_SECRET, { expiresIn: '7d' });
+  return jwt.sign(claims, JWT_SECRET, { expiresIn: SESSION_TTL_SECONDS });
 }
 
 /** An access token as the one issuer mints it - naming its session - or, with `sid: null`, without. */
@@ -570,7 +571,7 @@ describe('AuthController sessions', () => {
 
     it.each([
       ['a token carrying the claim', { vis: true, exp: deadline }],
-      // A token an earlier release signed: no `vis`, the ordinary 7-day `exp`. The ROW decides.
+      // A token an earlier release signed: no `vis`, the ordinary idle-window `exp`. The ROW decides.
       ['a token signed by an earlier release, with no claim', {}],
     ])(
       'rotates from %s with the ROW deadline, re-deriving the claim, keeping the session cookie (review of #4427)',
@@ -582,7 +583,7 @@ describe('AuthController sessions', () => {
             canari_refresh: jwt.sign(
               { sub: 'user-1', type: 'refresh', sid: 'sid-1', jti: 'jti-1', ...extra },
               JWT_SECRET,
-              'exp' in extra ? undefined : { expiresIn: '7d' }
+              'exp' in extra ? undefined : { expiresIn: SESSION_TTL_SECONDS }
             ),
           },
         });
@@ -614,7 +615,7 @@ describe('AuthController sessions', () => {
       sessions.rotate.mockResolvedValue({
         status: 'rotated',
         tokenId: 'jti-2',
-        expiresAt: new Date(Date.now() + 7 * 24 * 3600 * 1000),
+        expiresAt: new Date(Date.now() + SESSION_TTL_SECONDS * 1000),
         visitor: false,
       } as RotateResult);
       const req = makeReq({
@@ -1018,9 +1019,15 @@ describe('AuthController sessions', () => {
           visitor: false,
         });
         expect(body.visitor).toBeUndefined();
-        expect(out.cookieOptions['canari_refresh']?.['maxAge']).toBe(SESSION_TTL_SECONDS * 1000);
-        const claims = jwt.verify(out.cookies['canari_refresh'], JWT_SECRET) as { vis?: boolean };
+        expect(out.cookieOptions['canari_refresh']?.['maxAge']).toBe(30 * 24 * 60 * 60 * 1000);
+        const claims = jwt.verify(out.cookies['canari_refresh'], JWT_SECRET) as {
+          vis?: boolean;
+          iat: number;
+          exp: number;
+        };
         expect(claims.vis).toBeUndefined();
+        // The credential's own deadline is thirty days, written out (owner, 2026-12-14).
+        expect(claims.exp - claims.iat).toBe(30 * 24 * 60 * 60);
       });
 
       it('refuses a visitor field that is not a boolean', async () => {
@@ -1645,6 +1652,24 @@ describe('AuthController sessions', () => {
     });
 
     /**
+     * ONLY AN ACCESS TOKEN IS ONE (an allowlist, not a denylist of 'refresh'): a CanaQuiz guest token
+     * carrying a live-looking `sid` is refused by its TYPE, so it is not the missing `sid` that
+     * stops it. Signed with the root secret here, which a guest token never is, to prove the type
+     * check alone does it.
+     */
+    it('refuses a guest game token even when it names a live session', async () => {
+      const bearer = jwt.sign(
+        { sub: 'qg:player', type: 'quiz_guest', sid: '0a0a0a0a-0000-4000-8000-0000000000a3' },
+        JWT_SECRET,
+        { expiresIn: '1h' }
+      );
+      await expect(controller.listSessions(makeReq({ bearer }))).rejects.toThrow(
+        UnauthorizedException
+      );
+      expect(sessions.listForUser).not.toHaveBeenCalled();
+    });
+
+    /**
      * The session routes read the token themselves (`requireAccessToken`), so they apply the same
      * liveness rule as `verify`: a token whose session has ended lists, revokes and binds nothing.
      */
@@ -1739,6 +1764,34 @@ describe('AuthController sessions', () => {
     });
 
     const SID = '0a0a0a0a-0000-4000-8000-0000000000a1';
+
+    /**
+     * A CANAQUIZ GUEST TOKEN IS NOT A MEMBER (`apps/social-service/src/canaquiz/canaquiz-guest-token.ts`):
+     * signed with a key derived from the secret it fails the signature, and signed with the secret
+     * itself it fails the type allowlist - with a `sid` named, so the missing-session path is not
+     * what answers. Neither may log anyone in.
+     */
+    it('does not authenticate a guest game token, signed either way', async () => {
+      const derived = hkdfSync(
+        'sha256',
+        Buffer.from(JWT_SECRET),
+        Buffer.from('canari-quiz-guest'),
+        Buffer.from('quiz-guest/v1'),
+        32
+      );
+      const body = { sub: 'qg:player', type: 'quiz_guest', sid: SID };
+      for (const key of [JWT_SECRET, Buffer.from(derived)]) {
+        const out = makeRes();
+        await controller.verify(
+          makeReq({ bearer: jwt.sign(body, key, { expiresIn: '1h' }) }),
+          out.res
+        );
+        expect(out.headers['X-Logged-In']).toBe('false');
+        expect(out.headers['X-User-Id']).toBe('');
+      }
+      expect(sessions.isLive).not.toHaveBeenCalled();
+    });
+
     const accessFor = (sid: string | undefined, admin = false): string =>
       jwt.sign({ sub: 'user-1', admin, type: 'access', ...(sid ? { sid } : {}) }, JWT_SECRET, {
         expiresIn: '1h',

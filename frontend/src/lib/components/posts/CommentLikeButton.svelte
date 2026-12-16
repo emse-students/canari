@@ -1,4 +1,5 @@
 <script lang="ts">
+  import Button from '$lib/components/ui/Button.svelte';
   import { Heart } from '@lucide/svelte';
   import { m } from '$lib/paraglide/messages';
 
@@ -26,8 +27,8 @@
   let { liked, count, onLike, enabled = true, class: className = '' }: Props = $props();
 </script>
 
-<button
-  type="button"
+<Button
+  variant="bare"
   onclick={onLike}
   disabled={!enabled}
   title={enabled ? undefined : m.post_like_muted_label()}
@@ -41,4 +42,4 @@
 >
   <Heart size={15} strokeWidth={2.25} class={liked ? 'fill-current' : ''} />
   {#if count > 0}<span class="tabular-nums">{count}</span>{/if}
-</button>
+</Button>

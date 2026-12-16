@@ -288,6 +288,7 @@ import {
   isMediaHeldLocally,
 } from '$lib/utils/mediaBlobCache';
 import { mediaUrl } from '$lib/utils/apiUrl';
+import type { GateLane } from '$lib/utils/requestGate';
 import {
   DEFAULT_UPLOAD_IDLE_MS,
   UploadAbortedError,
@@ -828,6 +829,9 @@ export function refusedBeforePreparation(
 
 /**
  * THE UPLOAD CEILING, ASKED OF THE SERVER ONCE PER PAGE, because it is the server's number.
+ *
+ * (Since 2026-12-14 the server's number is the platform setting `media_max_mb`; the env variable
+ * `MEDIA_MAX_SIZE_MB` named below no longer exists.)
  *
  * It used to be `VITE_MEDIA_MAX_SIZE_MB`, inlined at BUILD time. Nothing in CI ever wrote that
  * variable - only `scripts/setup-env.sh`, on a developer's machine - so every shipped build refused
@@ -1399,15 +1403,17 @@ export class MediaService {
    * @param distance   How far the row is from the screen, read each time a slot frees: the gate
    *                   serves visible rows first, then the nearest, small bodies before large ones
    *                   (`LoadHint`, `requestGate.ts`). Without it the row is asked for in order.
+   * @param lane       `background` for media that must never outrank a real one (no surface uses it today; the fan's back cards did until 2026-12-14).
    * @returns          A cached object URL (`blob:…`). Call
    *                   `releaseDecryptedMediaBlobUrl(ref)` when the element unmounts.
    */
   async downloadAndDecrypt(
     ref: MediaRef,
     signal?: AbortSignal,
-    distance?: () => number
+    distance?: () => number,
+    lane?: GateLane
   ): Promise<string> {
-    return acquireDecryptedMediaBlobUrl(ref, this.baseUrl, signal, undefined, distance);
+    return acquireDecryptedMediaBlobUrl(ref, this.baseUrl, signal, lane, distance);
   }
 
   /** Whether this media is already on the device, so a big video loads without a tap. */

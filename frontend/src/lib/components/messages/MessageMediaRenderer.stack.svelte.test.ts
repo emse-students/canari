@@ -10,10 +10,12 @@
 import { describe, it, expect, afterEach, vi } from 'vitest';
 import { flushSync, mount, unmount } from 'svelte';
 /** The viewer fetches the members it has not decrypted yet; resolved offline here. */
+const requested = vi.hoisted(() => [] as string[]);
 vi.mock('$lib/media', async (orig) => ({
   ...(await orig<typeof import('$lib/media')>()),
   MediaService: class {
     downloadAndDecrypt(ref: { mediaId: string }) {
+      requested.push(ref.mediaId);
       return Promise.resolve(`blob:test/${ref.mediaId}`);
     }
   },
@@ -117,6 +119,49 @@ describe('MessageMediaRenderer - a stack of one send', () => {
     );
   });
 
+  it('turns a pair by 6 degrees and a trio by 10, the front card following the count', () => {
+    for (const [count, front, back] of [
+      [2, 6, ['-6']],
+      [3, 10, ['-10', '0']],
+    ] as const) {
+      const { lead, stack } = stackOf(count);
+      render({ mediaRef: lead, mediaStack: stack });
+      const sheets = [...document.querySelectorAll<HTMLElement>('[data-media-stack-sheet]')];
+      expect(sheets.map((el) => el.dataset.angle)).toEqual([...back]);
+      expect(document.querySelector('[data-media-fan-front]')?.getAttribute('style')).toBe(
+        `transform: rotate(calc(${front}deg * var(--s, 1)));`
+      );
+      mounted.pop()!();
+      document.body.innerHTML = '';
+    }
+  });
+
+  it('requests and draws the thumbnail of each VISIBLE back card, and no more', async () => {
+    requested.length = 0;
+    const { lead, stack } = stackOf(10);
+    render({ mediaRef: lead, mediaStack: stack });
+    await vi.waitFor(() => {
+      flushSync();
+      expect(document.querySelectorAll('[data-media-stack-thumb]')).toHaveLength(3);
+    });
+    const thumbs = [...document.querySelectorAll<HTMLImageElement>('[data-media-stack-thumb]')];
+    expect(thumbs.map((img) => img.getAttribute('src')).sort()).toEqual([
+      'blob:test/media-1',
+      'blob:test/media-2',
+      'blob:test/media-3',
+    ]);
+    expect([...requested].sort()).toEqual(['media-1', 'media-2', 'media-3']);
+  });
+
+  it('asks for no back thumbnail while the front card has not loaded', async () => {
+    requested.length = 0;
+    const { lead, stack } = stackOf(3);
+    render({ mediaRef: lead, mediaStack: stack, blobUrl: null });
+    await Promise.resolve();
+    flushSync();
+    expect(requested).toEqual([]);
+  });
+
   it('draws ONE card behind the front one for a stack of two', () => {
     const { lead, stack } = stackOf(2);
     render({ mediaRef: lead, mediaStack: stack });
@@ -217,6 +262,45 @@ describe('MessageMediaRenderer - a stack of one send', () => {
     // The height the tabs take is reserved, so the row never grows when the pile appears.
     expect(wrapper.style.paddingTop).toBe('1rem');
     expect(document.querySelectorAll('[data-media-stack-count]')).toHaveLength(1);
+  });
+
+  it('under a caption each folder tab shows its own photo, requested once the front one is loaded', async () => {
+    requested.length = 0;
+    const { lead, stack } = stackOf(4);
+    render({ mediaRef: lead, mediaStack: stack, bleed: true, textContent: "J'ai ca perso" });
+    await vi.waitFor(() => {
+      flushSync();
+      expect(
+        document.querySelectorAll('[data-media-stack-tab] [data-media-stack-thumb]')
+      ).toHaveLength(2);
+    });
+    const tabs = [...document.querySelectorAll<HTMLElement>('[data-media-stack-tab]')];
+    expect(tabs.map((t) => t.querySelector('img')?.getAttribute('src'))).toEqual([
+      'blob:test/media-2',
+      'blob:test/media-1',
+    ]);
+    expect(tabs.every((t) => t.className.includes('overflow-hidden'))).toBe(true);
+  });
+
+  it('under a caption no tab fetches while the front photo has not loaded', async () => {
+    requested.length = 0;
+    const { lead, stack } = stackOf(3);
+    render({ mediaRef: lead, mediaStack: stack, bleed: true, textContent: 'x', blobUrl: null });
+    await Promise.resolve();
+    flushSync();
+    // The tabs are drawn (so the test can bite) but nothing was asked for and no photo is in them.
+    expect(document.querySelectorAll('[data-media-stack-tab]')).toHaveLength(2);
+    expect(document.querySelectorAll('[data-media-stack-thumb]')).toHaveLength(0);
+    expect(requested).toEqual([]);
+    // The same stack once the front photo has its blob: now the tabs ask, and draw.
+    mounted.pop()!();
+    document.body.innerHTML = '';
+    render({ mediaRef: lead, mediaStack: stack, bleed: true, textContent: 'x' });
+    await vi.waitFor(() => {
+      flushSync();
+      expect(document.querySelectorAll('[data-media-stack-thumb]')).toHaveLength(2);
+    });
+    expect([...requested].sort()).toEqual(['media-1', 'media-2']);
   });
 
   it('the folder tabs lift on hover and press without taking the pointer, and not under reduced motion', () => {

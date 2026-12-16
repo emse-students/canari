@@ -16,4 +16,6 @@ The live game is built now (slices 2 and 3 of the [backlog entry](../../backlog.
 - **Joining mid-game stays allowed**: the late player scores from the current question. Guessing codes is braked per member (10 failures a minute, typed 429); the guest equivalent and a host-controlled lobby close are owed by slice 3.
 - **`quiz_games.quizId` is ON DELETE RESTRICT on purpose**: quizzes are soft-deleted, so a played game keeps its quiz.
 
+Addendum 2026-12-15: the switch is now ON on dev (pinned `true` in `docker-compose.dev.yml`) so the lead can read the live game there; production stays OFF.
+
 Not CanaQuiz: the group-call key rollover also ships in `1.10.2` (owner); it belongs to the calls decisions, not to this page.

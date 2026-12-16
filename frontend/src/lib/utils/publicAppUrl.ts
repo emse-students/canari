@@ -179,6 +179,32 @@ export function isInAppHref(href: string, base?: string): boolean {
 }
 
 /**
+ * The ONE route-label table: the first path prefix that matches names the page a card shows as its
+ * title (owner decision 2026-12-13). A route not listed falls to the generic "Lien" label.
+ */
+const ROUTE_LABELS: ReadonlyArray<readonly [string, () => string]> = [
+  ['/chat', () => m.link_label_chat()],
+  ['/communities', () => m.link_label_community()],
+  ['/c/join', () => m.link_label_community_invite()],
+  ['/g/join', () => m.link_label_group_invite()],
+  ['/notifications', () => m.link_label_notifications()],
+  ['/calendar', () => m.link_label_calendar()],
+  ['/shop', () => m.link_label_shop()],
+  ['/posts', () => m.link_label_post()],
+  ['/forms', () => m.link_label_form()],
+  ['/f', () => m.link_label_form()],
+  ['/associations', () => m.link_label_association()],
+  ['/lists', () => m.link_label_association()],
+  ['/profile', () => m.link_label_profile()],
+  ['/bookings', () => m.link_label_bookings()],
+  ['/lives', () => m.link_label_lives()],
+  ['/events', () => m.link_label_events()],
+  ['/dashboard', () => m.link_label_dashboard()],
+  ['/account', () => m.link_label_account()],
+  ['/admin', () => m.link_label_admin()],
+];
+
+/**
  * Short localized label naming WHAT an in-app Canari link points at. Returns null for
  * external URLs.
  *
@@ -192,19 +218,8 @@ export function publicAppLinkLabel(href: string, base?: string): string | null {
 
   const pathname = path.split(/[?#]/)[0] || '/';
   if (pathname === '/') return m.link_label_home();
-  if (pathname === '/chat' || pathname.startsWith('/chat/')) return m.link_label_chat();
-  if (pathname === '/communities' || pathname.startsWith('/communities/'))
-    return m.link_label_community();
-  if (pathname.startsWith('/c/join/')) return m.link_label_community_invite();
-  if (pathname.startsWith('/g/join/')) return m.link_label_group_invite();
-  if (pathname === '/notifications' || pathname.startsWith('/notifications/'))
-    return m.link_label_notifications();
-  if (pathname === '/calendar' || pathname.startsWith('/calendar/')) return m.link_label_calendar();
-  if (pathname === '/shop' || pathname.startsWith('/shop/')) return m.link_label_shop();
-  if (pathname.startsWith('/posts/')) return m.link_label_post();
-  if (pathname.startsWith('/forms/') || pathname.startsWith('/f/')) return m.link_label_form();
-  if (pathname.startsWith('/associations/') || pathname.startsWith('/lists/'))
-    return m.link_label_association();
-  if (pathname.startsWith('/profile/')) return m.link_label_profile();
+  for (const [prefix, label] of ROUTE_LABELS) {
+    if (pathname === prefix || pathname.startsWith(`${prefix}/`)) return label();
+  }
   return m.link_label_generic();
 }

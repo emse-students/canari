@@ -84,6 +84,7 @@ import { isPageLeaving, onPageDeparture } from '$lib/utils/pageUnload';
 import { beginBootSpan, endBootSpan } from '$lib/mls-client/bootBenchmark';
 import { sanitizeForLog } from '$lib/utils/logSanitize';
 import { ACCOUNT_KEY } from '$lib/utils/accountLocalKeys';
+import { inPageDocument } from '$lib/utils/pageScope';
 
 /**
  * Worker result for key package generation done off the main thread.
@@ -483,7 +484,7 @@ export class WebMlsService extends BaseMlsService {
     // fires when a bfcache restore brings the same document back - at which point the socket is gone
     // for real and the reconnect is exactly what is wanted, so it is asked for here rather than left
     // to the next visibility change.
-    if (!this._pageHideHandler && typeof window !== 'undefined') {
+    if (!this._pageHideHandler && inPageDocument()) {
       this._pageHideHandler = () => {
         this.pageHidden = true;
       };
@@ -1891,6 +1892,17 @@ export class WebMlsService extends BaseMlsService {
   ): Promise<Uint8Array> {
     if (!this.client) throw new Error('WC not initialized');
     return this.client.export_secret(groupId, label, context, keyLen);
+  }
+
+  /** WASM client wrapper - `export_secret_at_epoch`: the secret and the epoch it ran at, atomically. */
+  async exportSecretAtEpoch(
+    groupId: string,
+    label: string,
+    context: Uint8Array,
+    keyLen: number
+  ): Promise<{ secret: Uint8Array; epoch: number }> {
+    if (!this.client) throw new Error('WC not initialized');
+    return this.client.export_secret_at_epoch(groupId, label, context, keyLen);
   }
 
   /** WASM client wrapper - publishes this device's static fallback KeyPackage to the delivery service, including device name/OS metadata. */

@@ -6,8 +6,7 @@ NAME is still a plaintext column today, so the server knows what every group is 
 to Google and Apple ([dm-vs-community-encryption](dm-vs-community-encryption.md#both)). The owner
 ordered the work on 2026-11-14 ([decisions](../decisions/owner-decisions-of-2026-11-14.md)): group
 names (step 6 of his privacy order), then a sealed community state - name, photo, salons, role labels,
-community nicknames (step 7). The backlog entry is
-[p1-encrypt-the-names-of-groups-communities-and-salons](../backlog.d/p1-encrypt-the-names-of-groups-communities-and-salons.md).
+community nicknames (step 7). The parent backlog entry is closed (2026-12-13): slices A to C are built and shipped, slice D is DONE (2026-12-14, below) and slice E has one entry per step.
 
 ## Every server-side reader, enumerated (origin/main, 2026-11-17)
 
@@ -722,8 +721,7 @@ the stored name as is and its clients label a Welcome `name ?? senderId`, so a N
 code - in the deploy window, or after a rollback - would make a device overwrite a dated name with a
 sender id. Production has run `1.10.0` since 2026-12-10 and `v1.9.2` onwards already serve `''` for
 every group through `servedConversationName`, so the window is closed and the rollback target is safe.
-Tracked as its own entry, [slice D](../backlog.d/p1-sealed-names-slice-d-null-the-group-names-at-rest.md),
-`1.10.1`. **Numbering:** built as 063, renumbered 064 when main took
+**DONE (2026-12-14): the read-only production measure found `would_null=0` - 85 group names already nulled on production, 293 on dev - so nothing is left to null and the entry is closed.** **Numbering:** built as 063, renumbered 064 when main took
 `063_device_group_membership_skipped_reason.sql`; the baseline
 (`apps/chat-delivery-service/src/baseline/baseline.sql`) replaces 001-063, so 064 is an ordinary
 migration run after it.
@@ -761,9 +759,8 @@ group once this ships; a row that must find a group by name needs a group create
   being served the NULL.
 - **`down` is nothing**: the column stays; the names return only from the dump the deploy takes right
   before a held file. Idempotent: a second run nulls zero rows.
-- **Owed**: the order above; read the `[064]` counts on dev after the approval line, and the
-  key-shaped and `A & B` counts on production before the stable (a non-zero count is a legacy row to
-  inspect, not an error).
+- **Owed**: nothing. The counts were read on 2026-12-14 (read-only): `would_null=0` on production (85
+  already nulled) and on dev (293 already nulled).
 
 Tests: `064_null_the_group_names_at_rest.integration.spec.ts` (against PostgreSQL, run by the
 `test-chat-delivery-integration` job, its `dm_groups` built from the service baseline so a column drift fails it: a group, an empty name, a NULL, a key-shaped group, a DM, a
@@ -800,10 +797,16 @@ was dead left a missing or stale copy, and its banner fell back to the members' 
 - **No torn file.** Every read-merge-write of the copy (`replace_group_names`, `learn_group_name`,
   `remove_group_names_of`) holds `group_names.lock` (`commands::push::lock_exclusive`) and writes by tmp
   file and rename, so the WebView and a native push never interleave.
-- **Scope.** Only a VISIBLE `groupRenamed` is learned, on all three natives. The silent `groupNamed`
-  answer is `ok: false`, and every native parser drops such an answer before it reads the statement,
-  so NO platform learns a silent statement yet (a backlog follow-up,
-  [entry](../backlog.d/native-names-copy-learns-renames-while-closed.md)).
+- **Scope (2026-12-12).** A VISIBLE `groupRenamed` is learned on all three natives. The silent
+  `groupNamed` answers `ok: false` / `plaintext-not-renderable` with the statement attached
+  (`classify_plaintext`); **Android now reads it** (`PushDecrypt.NothingToRender.nameStatementJson`,
+  taught through the same title call with no members by `learnSilentGroupName`, live and in the held-frame
+  replay; the one decision "a statement, never for a declared DM" is `push/NameLesson.kt`, shared with the
+  visible path and unit-tested). **iOS does not, by construction:** a silent peer frame is decrypted by neither
+  the extension (alert pushes only) nor `CanariHandleBackgroundFrame` (which only dismisses the shade), so a
+  group created while the iPhone's app is closed is named at the next visible rename or app open. Giving that
+  handler an MLS decrypt is a design of its own, not done. The reading is the entry
+  [a renamed group's push](../device-verification.md#the-mi-9t-readings-of-2026-12-13-1102-alpha2-a-new-groups-name-reaches-a-closed-phone-the-custom-tab-provider) (PASSED 2026-12-13, entry deleted).
 - **Only a group learns (2026-12-09 review).** A DM peer holds the same MLS keys and can send a rename
   frame, which would retitle the banner. The server declares the kind (`isGroup`) and the three natives
   take the learning title call only when it is not `false`; the kind also rides the FFI (1 group, 0 DM,
@@ -896,3 +899,7 @@ is the source; the same token with no fragment still named the real group (the l
 the link opened on a SECOND phone through the app link (one bench phone; the app's entitlements claim only production hosts), the
 sign-in survival of the fragment from a signed-out reader (web rig), the `[LEGACY]` log line (ring not flushed), and the old-link "a group"
 rendering (it waits for the part that stops the server naming groups).
+
+## A group joined by Welcome learns its name from the `memberAdded` frame (2026-12-13)
+
+The creation statement (a silent `groupNamed`) is sent in the first epoch, before the other members are invited, so a member added afterwards cannot decrypt it. The inviter's join push restating the name is addressed and reaches only an online device, and a closed Android app drops every silent push undecrypted (a server cannot tell a statement from a receipt). The one frame a dead newcomer decrypts in its own epoch is the visible `memberAdded` system frame, so it carries `groupName`, the group's name as a plain string (`memberAddedNameField`, taken from the row as it is after the add), and the native `name_statement_of` hands it over as a RELAY (`groupNameRelayed`, `{ name, newUsers }`), never as a statement. Every member's phone reads this visible frame and any member can send one, so a relayed name is PROVISIONAL and never enters the order (`name_supersedes` is unchanged and only ever sees real statements). The rule of `learn_group_name`: a relay is taken ONLY when the frame's `newUsers` names THIS device's user (`not-newcomer` otherwise: an existing member never takes it) and ONLY when the group is one the WebView has never seen and the copy holds no entry for it or a provisional one (`already-held` otherwise, so a name the WebView wrote, even undated, is never replaced; a second relay replaces a provisional one). The WebView sends the ids of ALL its groups with each restatement (`unnamedGroupIds`, the `unnamed` argument of `store_group_names`), and the copy keeps each unnamed one as a KNOWN-UNNAMED marker (`unnamed` in `group_names.json`): without it a forger listing every member of an unnamed group in `newUsers` could plant a name on each. A copy with no format marker (written before this change) answers a relay with `copy-predates-markers` until the first restatement writes it. A newcomer's new group changes the written signature (which includes those ids), so the next open writes the copy, and a restatement drops any relayed entry the WebView does not confirm (a group it does not contain, or one it holds unnamed). It is stored with NO date and NO rank, marked `relayed` in `group_names.json`, and ANY other word overrides it whatever its date: a real `groupNamed`/`groupRenamed`, the WebView's `replace_group_names` (undated included), or a later relay. A provisional entry never blocks anything. The name rides inside the MLS frame; the server learns nothing.

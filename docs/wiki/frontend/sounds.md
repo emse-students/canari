@@ -125,19 +125,32 @@ that lands in the background within that window of an unrelated tap can still so
   was created silent and a sound cannot be added later; it is read for its importance and deleted,
   and its null sound is NOT carried as the user's "None"). iOS: the APNs `sound` and the local
   twins in `canari_push.mm` name the same files, which are in both Resources phases.
-- **Kept silent, on purpose**: a followed live starting, a Minesweeper win, likes, new posts,
-  followers and the agenda. A sound there would compete for the reader's attention for no reason they
+- **Kept silent, on purpose** (likes, new posts and followers were silent too until the owner's
+  2026-12-13 choice, [below](#five-more-gazouillis-for-the-kinds-that-had-none-owner-2026-12-13)): a followed live starting, a Minesweeper win, a birthday and the agenda. A sound there would compete for the reader's attention for no reason they
   asked for (principle 3, your attention is not for sale), and a sound on everything makes the ones
   that matter (a message, a payment) indistinguishable (principle 2, the essential is never lost).
   The iPhone is silent for them too ([the owner decision](../decisions/2026-12-09/on-the-iphone-the-social-kinds-are-silent-as-on-android.md)):
   the APNs `sound` key is omitted (`internalApnsSound` in `push-payload.ts` answers `undefined`, never
   `"default"`) and the local twin in `canari_push.mm` posts an empty sound; the banner still shows.
 - **A mention inside a comment shares the comment sound**; no separate one was chosen.
-- **Left on the platform default**: the new-device notice of the notification extension, a security
-  alert the owner did not put on the list.
+- **Left on the platform default**: a security alert the owner did not put on the list (the new-device notice has its own sound since 2026-12-13).
 - Pinned by `soundPalette.test.ts`, `appSound.test.ts`, `toastErrorSound.test.ts`,
   `owedWrites.test.ts`, `postNotifStore.svelte.test.ts`, `notificationChannels.test.ts`,
   `iosNotificationSounds.test.ts` and `push-payload.spec.ts`.
+
+### Five more gazouillis, for the kinds that had none (owner, 2026-12-13)
+
+[The decision](../decisions/2026-12-13/house-sounds-chosen.md) supersedes item 6 of 2026-12-09 for new
+posts and the social kinds: `post` (a new post or repost), `social` (a reaction to a post, a follow
+request or its acceptance, a campus trend), `device` (a device added to the account), `sync` (the
+pending-send nudge) and `reply` (a quick reply not sent). The agenda, lives, birthdays and bookings stay
+silent. Android: four new channels (`canari_posts`, `canari_engagement`, `canari_device`,
+`canari_sync`) carry the importance of the silent `canari_social`, which stays; the kind is chosen by
+`SocialSoundKinds.kindOf` (pure, `SocialSoundKindsTest`). iOS: `internalApnsSound`, the local twin in
+`canari_push.mm` and the extension name the files; `iosNotificationSounds.test.ts` compares the three
+key lists. They are device sounds only (not in the in-app Bruitages list), so the Bruitages setting does not gate them: like every
+OS notification sound they follow the notification channel and the phone's ringer. Non-goal: Android's
+"reply not sent" shares the conversation banner, so it has no sound of its own.
 
 ### iOS channel files (2026-10-17)
 
@@ -149,8 +162,7 @@ that lands in the background within that window of an unrelated tap can still so
   local notifications `canari_push.mm` posts (message, mention, reaction), and the "mention" trill
   the extension sets after decrypting, the one fact the server cannot see. A name a build does not
   bundle plays the default, silently, so `iosNotificationSounds.test.ts` holds the four spellings
-  and the two Resources phases together. A post, a comment, a form keep the default, as their
-  Android channels do.
+  and the two Resources phases together.
 
 **Owed:** a listen on the Mi 9T and the Pixel (channels, after upgrade: the old entries gone, the new
 ones sounding) and on a browser (the in-app trills against the prototype); on the iPhone 12, a DM, a
@@ -344,7 +356,7 @@ that loses.
 pins: only `CallForegroundService.kt` sets `MODE_IN_COMMUNICATION`, no native code sets an
 `AVAudioSession` category or mode), `VoiceRecorder.gesture.svelte.test.ts` (what is asked, idle, in a
 call, during a ring) and `audioSession.test.ts`. **Verified by compiling only**: the readings on
-both phones are [owed](../backlog.d/reading-owed-voice-notes-are-recorded-not-called.md).
+both phones are owed.
 
 **One channel, whatever the engine granted (iPhone 12, `1.7.3-alpha.4`).** The note recorded on the
 iPhone was AAC in TWO channels: WebKit implements no `channelCount` (absent from
@@ -438,3 +450,9 @@ audio mode (`CallSoundHoldTest.kt` holds the call's).
 Native: an Android or iOS resume drain pulls rows the app had not acknowledged, which is exactly what the push announced, so the same rule removes the double there; the native push channels are untouched. Unread badges update as always.
 
 **Decision (charter principle 3, your attention is not for sale; reversible):** the end of a drain that brought messages from others yields AT MOST ONE plain trill, and only when the reader could see the arrival land (`arrival.seen`, the same predicate as the live trill); it yields nothing when the reader cannot see it, and never a notification. It is `quietSignalAfterCatchUp`, spent at the close of the last buffering window; deleting its call makes a drain fully silent. Pinned by `useMessaging.catchUpQuiet.svelte.test.ts` (a drain of N gives 0 per-message sounds or banners, a live frame after it still sounds, the drain's end gives one trill or none) and `setupMessageHandler.test.ts` (which frames are marked).
+
+### What no bench phone can provoke, and what closes it (2026-12-14)
+
+- **The `canari_sync` ticks.** They play only when a drain RUNS and the server refuses a queued frame for good (`OutboxRetry.tells`, a final 4xx): with the network denied no drain runs (the retry worker waits on `NetworkType.CONNECTED`), with it restored everything sends. `PendingSyncTickTest.kt` drives the answer to the decision, `houseSoundProvoking.test.ts` pins the constraint and the channel.
+- **The silent kinds** (birthday, agenda, live, booking) are held on three platforms by `SocialSoundKindsTest.kt`, `push-payload.spec.ts` and `iosNotificationSounds.test.ts`.
+- **iPhone, owed**: the failed quick reply (lever: be removed from the conversation, then reply from the lock screen) and the new-device notice (it needs an alert message after the commit; an XCTest over `announceOwnDevicesAdded` would lift it). Both are pinned by source meanwhile.

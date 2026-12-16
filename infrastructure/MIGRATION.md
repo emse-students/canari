@@ -37,6 +37,10 @@ The `deploy-to-server` job runs on a self-hosted runner (label `self-hosted`).
    sudo ./svc.sh start
    ```
 
+### Two more self-hosted runners, for CI test jobs only (2026-12-16)
+
+Two separate Linux runners carry the long CI test jobs (label `canari-pve` and no other). They are NOT the deploy runner above: each is its own container with its own Docker daemon, on an isolated network, holds no deploy secret and runs one job at a time (the routed jobs publish fixed service ports). To register one: create a registration token (Settings, Actions, Runners, New self-hosted runner), run `config.sh --no-default-labels --labels canari-pve` as an unprivileged user in the docker group, point `ACTIONS_RUNNER_HOOK_JOB_STARTED` and `ACTIONS_RUNNER_HOOK_JOB_COMPLETED` (in the runner's `.env`) at a script that deletes the workspace and every container, network and volume, then install the service. **Never without `--no-default-labels`**: the deploy and monitor jobs ask for the bare `self-hosted` and would be sent there. The box needs git, curl, jq, build-essential, clang, cmake, libssl-dev, libcurl4-openssl-dev, pkg-config, python3, shellcheck (the version in `.shellcheck-version`), the PostgreSQL client, unzip and Docker with its compose and buildx plugins; anything more is installed on it, not worked around in a job. The repository variable `CANARI_SELF_HOSTED` (`on`) routes jobs to them and never routes a fork's; any other value sends everything back to GitHub-hosted runners ([cicd](../docs/wiki/cicd.md#the-long-linux-jobs-run-on-a-self-hosted-runner-when-the-switch-is-on-2026-12-16)).
+
 ## 2. Clone the repository
 
 ```bash
@@ -353,7 +357,12 @@ Generate strong values: `openssl rand -hex 32` (secrets), `openssl rand -base64 
 (the state of both estates), media-service uses its default, 2 GB
 ([media-service](../docs/wiki/services/media-service.md)). The three compose files forward it.
 
-**Four switches, all unset (off) on both estates until their dry-run report has been read:**
+**Four switches, all unset (off) on both estates until their dry-run report has been read. Their values are
+PERSISTED across deploys (2026-12-15):** each is a `host:` row of `infrastructure/deploy/env-manifest.tsv`
+with an empty key in `.env.example`, so `render-env.sh` keeps the value an operator set in the host's
+`infrastructure/.env` (it must match `[A-Za-z0-9._:/-]{0,64}`, anything else is dropped with a note) instead of
+dropping the key on the next deploy. Switching one on is a host edit followed by a restart of the service, in the
+order of [the runbook](../docs/wiki/runbooks/media-reclaim-switch-on.md).
 `MEDIA_RECLAIM_APPLY` (social-service: lets the daily public-image reclaim QUEUE the unreferenced old
 images for deletion; unset it only counts), `MEDIA_DELETE_OUTBOX_APPLY` (social-service: lets the delete
 queue act; unset it only reports what it would delete), `MEDIA_CLASSIFY_APPLY` (social-service: lets the

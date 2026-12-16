@@ -1,9 +1,12 @@
 <script lang="ts">
+  import { fromAction } from 'svelte/attachments';
+  import Button from '$lib/components/ui/Button.svelte';
   import { retryMediaOnReconnect } from '$lib/composables/useMediaReconnectRetry.svelte';
   import { untrack } from 'svelte';
   import { FileText, Download, Image as ImageIcon, LoaderCircle, Mic } from '@lucide/svelte';
   import MediaLoadFailure from '$lib/components/shared/MediaLoadFailure.svelte';
   import { Log } from '$lib/utils/Log';
+  import { pinchPeek } from '$lib/actions/pinchPeek';
   import LetterboxedImage from '$lib/components/shared/LetterboxedImage.svelte';
   import { MediaService } from '$lib/media';
   import type { MediaRef, MediaType } from '$lib/media';
@@ -74,6 +77,13 @@
     durationMs?: number | null;
     /** When set, clicking the image calls this instead of opening its own lightbox. */
     onOpen?: () => void;
+    /**
+     * Two fingers on a PICTURE enlarge it under the fingers and it returns on release (pinch to
+     * peek, owner 2026-12-13, `actions/pinchPeek`). Opt-in: the post card's media and the CanaReels
+     * pane say yes; a tiny thumbnail or a comment's picture does not. A video peeks only in `galleryMode`
+     * (the CanaReels pane, owner 2026-12-15); the feed's clip keeps its own gestures.
+     */
+    peek?: boolean;
     /** When true, renders the image/video filling its container (used inside gallery lightbox). */
     galleryMode?: boolean;
     /**
@@ -156,6 +166,7 @@
   let {
     media,
     onOpen,
+    peek = false,
     galleryMode = false,
     letterbox = false,
     videoFit = 'contain',
@@ -435,8 +446,6 @@
 
   /** A compact row's file is being fetched because the reader asked: the row shows it. */
   const busy = $derived(compactFile && asked && loading);
-  /** A compact row's file arrived for a SAVE: it waits for a tap of its own (see `activate`). */
-  let saveReady = $state(false);
 
   /**
    * Opens or saves the file.
@@ -444,9 +453,10 @@
    * - Ready (a full card, a warm blob, or a row whose fetch is done): it happens now, inside the tap.
    * - A compact row not yet fetched: the request is remembered and the fetch starts. THE FIRST
    *   REQUEST WINS: while one is pending, further taps are ignored (they used to overwrite it).
-   *   An OPEN runs as soon as the file is in - showing the viewer needs no gesture. A SAVE does
-   *   not: a download started from an effect, long after the tap, is the call WKWebView and Tauri
-   *   may refuse, so the row turns to "ready - tap to save" and the save runs on THAT tap.
+   *   When the file is in, the request runs by itself: an OPEN shows the viewer, a SAVE calls the
+   *   same `downloadBlob` as the ready path. ONE TAP, ON EVERY PLATFORM (owner, 2026-12-14: a
+   *   download is never refused there, so the second action runs right after the first): the old
+   *   "ready - tap to save" second tap is gone.
    * - A failure drops the pending request. After "Reessayer" the file arrives and the row is
    *   simply ready: the reader taps again, and the tap acts at once.
    */
@@ -458,7 +468,6 @@
       pending: pendingAction,
     });
     if (blobUrl) {
-      saveReady = false;
       if (action === 'open') pdfViewerOpen = true;
       else downloadBlob(blobUrl, media.fileName ?? (isPdf ? 'document.pdf' : 'file'));
       return;
@@ -481,8 +490,9 @@
     if (!blobUrl) return;
     const action = pendingAction;
     pendingAction = null;
+    Log.d('PostMedia.activate', { running: action, mediaId: media.mediaId });
     if (action === 'open') pdfViewerOpen = true;
-    else saveReady = true;
+    else downloadBlob(blobUrl, media.fileName ?? (isPdf ? 'document.pdf' : 'file'));
   });
 
   let lightboxOpen = $state(false);
@@ -586,24 +596,29 @@
       <img
         src={blobUrl}
         alt={media.fileName ?? m.post_image_alt()}
-        class="max-h-full max-w-full object-contain select-none"
+        class="h-full w-full object-contain select-none"
+        use:pinchPeek={{ enabled: peek }}
       />
     {:else if mediaType === 'video'}
-      <!-- A streamed `playUrl` reaches the element untouched: `VideoPlayer` never appends to it. -->
-      <VideoPlayer
-        src={playUrl!}
-        disableRemotePlayback={streamManaged}
-        streamed={streamUrl !== null}
-        declaredDurationMs={durationMs}
-        onVideo={attachStream}
-        class="h-full w-full"
-        positionKey={media.mediaId}
-        loudness={media.loudness}
-        variant={minimalPlayer ? 'reel' : 'lightbox'}
-        safeBottom={playerSafeBottom}
-        {poster}
-        {onPlaybackBlocked}
-      />
+      <!-- A streamed `playUrl` reaches the element untouched: `VideoPlayer` never appends to it.
+           The wrapper carries the pinch to peek of a CLIP (owner, 2026-12-15, `actions/pinchPeek`):
+           a canvas copy follows the fingers while the real video goes on playing. -->
+      <div class="h-full w-full" use:pinchPeek={{ enabled: peek }}>
+        <VideoPlayer
+          src={playUrl!}
+          disableRemotePlayback={streamManaged}
+          streamed={streamUrl !== null}
+          declaredDurationMs={durationMs}
+          onVideo={attachStream}
+          class="h-full w-full"
+          positionKey={media.mediaId}
+          loudness={media.loudness}
+          variant={minimalPlayer ? 'reel' : 'lightbox'}
+          safeBottom={playerSafeBottom}
+          {poster}
+          {onPlaybackBlocked}
+        />
+      </div>
     {:else}
       <div class="flex flex-col items-center gap-3 text-white/80">
         <FileText size={48} strokeWidth={1.5} />
@@ -683,12 +698,13 @@
       <!-- ========== IMAGE ========== -->
       <!-- `data-double-tap-defers`: on a post card the viewer opens once the double-tap window has
            passed, since a second tap on the picture likes the post (`doubleTapLike`). -->
-      <button
-        type="button"
+      <Button
+        variant="bare"
         onclick={handleClick}
         class="group/img focus-visible:ring-accent/50 block h-full w-full cursor-zoom-in outline-none focus-visible:z-10 focus-visible:ring-4"
         aria-label={m.post_zoom_image_label()}
         data-double-tap-defers
+        {@attach fromAction(pinchPeek, () => ({ enabled: peek }))}
       >
         <!-- NO HOVER ZOOM WHEN THE WHOLE PICTURE IS THE POINT: scaling a contained picture past
              its box crops it again, which is the defect this branch exists to end. The grid cell
@@ -715,7 +731,7 @@
             decoding="async"
           />
         {/if}
-      </button>
+      </Button>
     {:else if mediaType === 'video'}
       <!-- ========== VIDEO ========== -->
       <!-- UNDER A SINGLE-ATTACHMENT POST THE BOX IS THE CALLER'S (`letterbox`): `PostContent`
@@ -809,7 +825,7 @@
         <img
           src={blobUrl}
           alt={media.fileName ?? m.post_image_enlarged_alt()}
-          class="max-h-full max-w-full object-contain select-none"
+          class="h-full w-full object-contain select-none"
         />
       {:else}
         <!-- Canari's player, never the engine's `controls` (`VideoPlayer`). Opened from a video
@@ -862,8 +878,8 @@
     </span>
   {/snippet}
   {#snippet download()}
-    <button
-      type="button"
+    <Button
+      variant="bare"
       onclick={(e) => {
         e.stopPropagation();
         activate('download');
@@ -882,21 +898,13 @@
         <Download
           size={18}
           strokeWidth={2.5}
-          class="{saveReady
-            ? 'text-accent-text'
-            : 'opacity-70'} transition-opacity group-hover/att:opacity-100"
+          class="opacity-70 transition-opacity group-hover/att:opacity-100"
         />
       {/if}
-    </button>
+    </Button>
   {/snippet}
 
-  <div
-    class="w-full max-w-full"
-    aria-busy={busy}
-    data-file-card
-    data-busy={busy ? '' : undefined}
-    data-save-ready={saveReady ? '' : undefined}
-  >
+  <div class="w-full max-w-full" aria-busy={busy} data-file-card data-busy={busy ? '' : undefined}>
     <AttachmentCard
       kind="file"
       onclick={isPdf ? openPdfViewer : undefined}
@@ -905,7 +913,7 @@
         : undefined}
       chip={fileChip}
       title={media.fileName ?? m.post_media_file_label()}
-      subtitle={saveReady ? m.post_file_ready_to_save() : formatFileSize(media.size)}
+      subtitle={formatFileSize(media.size)}
       tile={fileTile}
       hero={isPdf && !compactFile}
       banner={pdfPage}

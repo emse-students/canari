@@ -1,3 +1,4 @@
+import { swallowed } from '$lib/utils/swallowed';
 import type {
   ExternalJoinOutcome,
   GroupMeta,
@@ -29,12 +30,12 @@ import { holdsGroupState } from './groupUsability';
 import { wasJoinedInBackground } from './backgroundJoins';
 import { readWelcomeOwedFromRow, type WelcomeOwedReading } from './welcomeOwed';
 import { getTabLeadership } from '$lib/mls-client/tabLeader';
-import { refusesCommitsHere } from '$lib/mls-client/stateAuthority';
 import { classifyOwnUninvitedEntry, reportOwnUninvitedEntry } from '$lib/mls-client/uninvitedEntry';
 import { isNeverAdmitted } from './admissionState';
 import { readGroupSweepSnapshot } from './groupSweep';
 import { noteNoHolderReading, readNoHolder, releaseHiddenOnceActive } from './noHolder.svelte';
 import { noteAskedAsANewPerson, resetAskedAsANewPerson } from './newPersonAsk.svelte';
+import { mlsGestureHost } from '$lib/mls-client/mlsGestureHost';
 
 /**
  * Minimum interval between two recovery attempts for the same not-ready group (throttle + cadence).
@@ -518,8 +519,9 @@ export async function requestReAdd(
   }
   deps.log(`[READD] ${groupId.slice(0, 8)}... getGroupMeta -> ${meta === null ? 'null' : 'ok'}`);
 
-  // No server metadata: `getGroupMeta` returns null for both absent groups and network errors, so
-  // resolve the ambiguity - `getGroupServerStatus` distinguishes a CONFIRMED ABSENT (no dm_groups
+  // No server metadata: `getGroupMeta` returns null for an absent group and THROWS (logged above) for a
+  // failed read, so both land here as `null`, and
+  // `getGroupServerStatus` resolves the ambiguity - it distinguishes a CONFIRMED ABSENT (no dm_groups
   // row) from a transient network error.
   if (meta === null) {
     deps.log(`[READD] ${groupId.slice(0, 8)}... getGroupServerStatus…`);
@@ -864,7 +866,7 @@ export async function requestReAdd(
   // holds a group the leader joined since, so "not held here" proves nothing about the account. Its
   // join would be refused (`FollowerTabCommitError`), and the ask that used to follow could reach a
   // seat the leader holds healthily. The leader's own recovery reads the same group.
-  if (refusesCommitsHere()) {
+  if (!mlsGestureHost().runsHere()) {
     deps.log(
       `[READD] ${groupId.slice(0, 8)}... not held in this follower tab's copy - no join, no ask from here; the leader tab recovers it`
     );
@@ -1086,7 +1088,9 @@ export async function requestReAdd(
     const entry = findByGroupId(deps.conversations, groupId);
     if (entry && entry[1].lifecycle !== 'active') {
       deps.conversations.set(entry[0], { ...entry[1], lifecycle: 'active' });
-      await deps.saveConversation(entry[0]).catch(() => {});
+      await deps
+        .saveConversation(entry[0])
+        .catch(swallowed('RECOVERY', 'saving the reactivated row'));
       // The row is usable from here, exactly as the Welcome path's is: what waited on it - a lost
       // invitation of this member's (`owedInvitations.ts`), frames left behind - is woken by the one
       // event that announces it.
@@ -1575,7 +1579,7 @@ async function answeredBySeat(
   }
   // ONLY THE ACCOUNT'S STATE MAY SAY THE GROUP IS LOST: a follower tab's copy was loaded once and
   // does not hold what the leader joined since, and its mutex does not serialize with the leader's.
-  if (refusesCommitsHere()) {
+  if (!mlsGestureHost().runsHere()) {
     deps.log(
       `[READD] ${short}... answered 'active' in a follower tab - its copy is not the account's state and cannot prove the group lost; nothing demoted, the leader tab decides`
     );

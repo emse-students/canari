@@ -349,9 +349,9 @@ not the CAS or MiConnect pages, and needs the same durable mark anyway); boundin
   Residual risks: (a) the blueprint test (`test-signin-source-claim.py`, part 2b) drives the REAL Alumni
   authentication flow to its login stage and reads the claim with the very session it logged in, so
   the stamp surviving `login()`'s `cycle_key` is proven; what no CI drives is Alumnforce's own SAML
-  round trip and its logout, so the dev reading in
-  [the entry](backlog.d/p1-the-alumni-leave-needs-the-sign-in-source.md) stays
-  **With the card caveat removed (owner, 2026-12-07: the text was too long), an Alumni session can stay open on a shared computer until that reading passes**, and case (c) below stays open even after the fix. (b) The same account signing in through Alumni and
+  round trip and its logout, so
+  the CAS sign-in steps of the former dev reading are counted passed (owner's hand, 2026-12-07; the entry was deleted 2026-12-12)
+  **With the card caveat removed (owner, 2026-12-07: the text was too long), an Alumni session can stay open on a shared computer**, and case (c) below stays open even after the fix. (b) The same account signing in through Alumni and
   then through the CAS in the SAME browser session, with no sign-out between, still reads Alumni (the
   stock CAS flow is not ours to stamp): a passing leave always signs out first. (c) **On the
   Alumni-chose-CAS enrolment path** (`20-enrollment.yaml`, the `alumni_route = cas` branch of the
@@ -390,7 +390,7 @@ is sealed:
   more than is true: the session ends at the sign-out, at the browser's close unless the browser
   restores its tabs, and at the latest twelve hours after the sign-in; the messages are erased at the
   sign-out or at the next opening of the site. Closing the
-  gap is planned: [a passing computer keeps no readable metadata after a close](backlog.d/p2-a-passing-computer-keeps-no-readable-metadata-after-a-close.md).
+  gap is planned: [a passing computer keeps no readable metadata after a close](backlog.d/mls-state-ownership-native-checkpoint-and-resume.md#p2---a-passing-computer-keeps-no-readable-metadata-after-a-close).
 
 The next open of the site in that browser erases the account's stores. A browser set to restore its
 previous session keeps session cookies alive across a restart: the session then continues as the
@@ -418,7 +418,7 @@ chat-delivery already carrying the route.
   server side is ended by the deadline regardless.
 - **A rolling deploy or a rollback** (migration 037): a replica of the previous release reads no
   `visitor` and signs no `vis`, so for the overlap a passing session IT refreshes gets the ordinary
-  7-day window back, and an ending it handles queues no retirement - the device is then the ordinary
+  30-day window back, and an ending it handles queues no retirement - the device is then the ordinary
   orphan it would have been without this feature. The next refresh this release answers puts the
   passing deadline back in the token only if the row still carries it; one the old replica moved stays
   moved.
@@ -506,3 +506,5 @@ chat-delivery already carrying the route.
   real authentik: an expired hint returns with the state, a forged one is refused),
   `signOutCause.callSites.test.ts` (the `visitor-ended` label, `refuseDurablyHeldBindingImpl`'s
   included, native mapping included).
+
+**No write after the clear (2026-12-13).** A deadline that ends a passing-computer session in an OPEN tab runs `clearAuth('visitor-ended')` while the connection sync may still be mid-await; its later writes (message-store open, `history_last_connected` stamp, audit records) left an empty IndexedDB database and a per-user key behind about 140 ms after the wipe. `syncConnectionAfterWsOpen` and `runConnectionPass` (`initializeConnection.ts`) now compare `signOutGeneration()` with the value read at their start and write nothing once it moved (a fact, not a clock). Test: `initializeConnection.test.ts`.

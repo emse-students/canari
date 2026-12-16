@@ -121,6 +121,9 @@ export function notificationHref(
     // of its own - the profile is where the corrected data, or the request's state, is shown.
     case 'profile_correction_applied':
     case 'profile_correction_refused':
+    // An admin's merge of the reader's old account into their Alumni one completed (D48): `postId`
+    // holds the MERGE's id, which has no page - the profile shows the merged data.
+    case 'alumni_merge_done':
       return '/profile';
     // An association refunded the reader (Lydia refunds, lot 4): their purchases, where the payment
     // now reads as refunded. `postId` is the association's id, which that page does not need.
@@ -202,6 +205,7 @@ export function notificationHref(
     case 'booking_reminder':
     case 'booking_changed':
     case 'booking_removed':
+    case 'booking_new':
       return BOOKINGS_HREF;
     // The openings told to an association's followers (engagement WP-4): `postId` is the booking
     // SPACE, which Reservations lists; for an event it is the EVENT, which the agenda shows.
@@ -269,6 +273,7 @@ export const KNOWN_NOTIFICATION_TYPES: ReadonlySet<string> = new Set([
   'event_coorganiser_accepted',
   'profile_correction_applied',
   'profile_correction_refused',
+  'alumni_merge_done',
   'live_cut',
   'live_suspended',
   'live_withdrawn',
@@ -283,6 +288,7 @@ export const KNOWN_NOTIFICATION_TYPES: ReadonlySet<string> = new Set([
   'booking_reminder',
   'booking_changed',
   'booking_removed',
+  'booking_new',
   'booking_open',
   'event_open',
   'lydia_payments_active',

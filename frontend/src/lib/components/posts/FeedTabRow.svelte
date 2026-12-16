@@ -1,4 +1,6 @@
 <script lang="ts">
+  import { fromAction } from 'svelte/attachments';
+  import Button from '$lib/components/ui/Button.svelte';
   /**
    * THE FEED'S ONE ROW (user, 2026-10-16 - two stacked bars read as clutter on the phone): the three
    * tabs, and the CanaReels entry (`ReelsEntryButton`) at its right end.
@@ -10,15 +12,14 @@
    * or leaves the row. The scroller's vertical padding keeps the pills' 44 px touch target inside
    * it, since a horizontal scroller clips both axes. What a tab tap does is the feed page's.
    *
-   * AT A DOUBLED FONT NO TAB CAN OVERFLOW, WHATEVER THE SCALE (Mi 9T, `font_scale` 2.0, S9: "Campus"
-   * left the right edge; the `min-w-min` fix moved it to "Organisations" at the LEFT, 1.8.1-alpha.2:
-   * the longest word was a floor, the row overflowed, the selected middle tab was centred and the
-   * first tab slid under the start fade as "rganisations"). A tab is `flex-auto` (basis = its own
-   * label, so a short label never takes a third) with `min-w-0`, and its label wraps between words,
-   * then INSIDE a word (`[overflow-wrap:anywhere] break-words hyphens-auto`), exactly as the Thème
-   * control's segment does. The row's width is therefore a ceiling that content cannot exceed, so the
-   * sideways scroll below is a safety net that no font scale reaches, never a state. The pill grows in
-   * height (`min-h-11`). The pill is measured from the real tab boxes, so unequal widths are fine.
+   * A TAB NEVER BREAKS INSIDE A WORD (Android emulator, system text 130 %, 2026-12-12: "Organisa-tions",
+   * "Cam-pus"). This reverses the 1.8.1-alpha.2 rule that let a label wrap between words and then
+   * inside one. A tab is `flex-auto shrink-0 whitespace-nowrap` (basis = its own label, so a short
+   * label never takes a third and a roomy row is still shared). When the labels no longer fit, the
+   * row scrolls sideways, faded at the edge that has more (`scrollFades`), the selected tab revealed
+   * whole by `revealTab`, which keeps the fade's width clear before its first letter (the
+   * "rganisations" of `font_scale` 2.0 came from the old centring, not from scrolling). The pill is
+   * measured from the real tab boxes, so unequal widths are fine.
    *
    * THE THREE LABELS FIT WITHOUT SCROLLING AT 390 PX AND 360 PX (dev tour, `1.6.9-alpha.4`: "Mon
    * espace" was clipped at the track's right edge at 390): `px-2.5` (10 px) instead of 14, and a crowded row
@@ -250,13 +251,13 @@
         ></span>
       {/if}
       {#each FEED_TABS as tab (tab.feed)}
-        <button
-          type="button"
+        <Button
+          variant="bare"
           data-feed-tab={tab.feed}
-          use:guideAnchor={`posts.tab.${tab.feed}`}
+          {@attach fromAction(guideAnchor, () => `posts.tab.${tab.feed}`)}
           onclick={() => onFeed(tab.feed)}
           aria-pressed={feed === tab.feed}
-          class="tap-target focus-visible:ring-accent-icon relative z-1 min-w-0 flex-auto rounded-full px-2.5 text-sm leading-tight [overflow-wrap:anywhere] break-words hyphens-auto transition-colors group-data-compact/tabs:px-2 group-data-compact/tabs:text-xs focus-visible:ring-2 focus-visible:outline-none {feed ===
+          class="tap-target focus-visible:ring-accent-icon relative z-1 flex-auto shrink-0 rounded-full px-2.5 text-sm leading-tight whitespace-nowrap transition-colors group-data-compact/tabs:px-2 group-data-compact/tabs:text-xs focus-visible:ring-2 focus-visible:outline-none {feed ===
           tab.feed
             ? settled === tab.feed
               ? 'text-on-accent font-semibold'
@@ -264,7 +265,7 @@
             : 'text-text-muted hover:text-text-main font-medium'}"
         >
           {tab.label()}
-        </button>
+        </Button>
       {/each}
     </div>
   </div>

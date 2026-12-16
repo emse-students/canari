@@ -11,6 +11,7 @@ import {
   type Formation,
 } from '$lib/profile/miconnectProfile';
 import { m } from '$lib/paraglide/messages';
+import { refusalCode } from '$lib/utils/apiRefusal';
 
 /**
  * A MONTH OF THE AGENDA AS A SAVED PROJECT (owner, 2026-12-01), the pure half of the export page:
@@ -143,4 +144,44 @@ export function monthSpaceLabel(space: { formation: string; campus: string }): s
     ? campusLabel(space.campus as Campus)
     : space.campus;
   return m.calendar_month_space_label({ formation, campus });
+}
+
+/** The stable key of a set of spaces: sorted ids joined, so two orders of one set compare equal. */
+export function keyOfSpaces(ids: readonly string[]): string {
+  return [...new Set(ids)].sort().join(',');
+}
+
+/** Several spaces named for a reader, in one line: `ICM · Saint-Etienne, FISE · Gardanne`. */
+export function monthSpacesLabel(
+  spaces: ReadonlyArray<{ formation: string; campus: string }>
+): string {
+  return spaces.map(monthSpaceLabel).join(', ');
+}
+
+/**
+ * The sheets a save would replace, named for the warning: the spaces of each, and `(live)` when
+ * its publication goes with it. One line per save, `; `-separated.
+ */
+export function absorbedSheetsLabel(
+  absorbed: ReadonlyArray<{
+    spaces: ReadonlyArray<{ formation: string; campus: string }>;
+    published: boolean;
+  }>
+): string {
+  return absorbed
+    .map(
+      (a) =>
+        monthSpacesLabel(a.spaces) + (a.published ? ` (${m.calendar_month_absorbs_live()})` : '')
+    )
+    .join('; ');
+}
+
+/**
+ * The sentence of a refused month write: the refusal a multi-space month adds gets its own words
+ * (decided from the error's CODE, never its prose), anything else the caller's generic line.
+ */
+export function monthWriteFailureText(err: unknown, generic: string): string {
+  const code = refusalCode(err);
+  if (code === 'CALENDAR_MONTH_SPACES_NOT_SAVED') return m.calendar_month_spaces_not_saved();
+  return generic;
 }

@@ -1,4 +1,5 @@
 <script lang="ts">
+  import Button from '$lib/components/ui/Button.svelte';
   /**
    * "REPUBLIE PAR N PERSONNES" (WP-F6, owner 2026-11-02): the AUTHOR of a personal post reads who
    * reposted it to their followers, and removes one repost with "Retirer". Opened from the post's
@@ -146,23 +147,23 @@
         {#each reposters as reposter (reposter.userId)}
           <FollowPersonRow userId={reposter.userId} createdAt={reposter.createdAt}>
             {#snippet actions()}
-              <button
-                type="button"
+              <Button
+                variant="bare"
                 class={PERSON_ROW_BUTTON}
                 data-reposter-remove={reposter.userId}
                 disabled={pending.has(reposter.userId)}
                 onclick={() => handleRemove(reposter.userId)}
               >
                 {m.post_reposters_remove()}
-              </button>
+              </Button>
             {/snippet}
           </FollowPersonRow>
         {/each}
       </ul>
       {#if next}
-        <button type="button" class={PERSON_ROW_BUTTON} disabled={loadingMore} onclick={loadMore}>
+        <Button variant="bare" class={PERSON_ROW_BUTTON} disabled={loadingMore} onclick={loadMore}>
           {m.follow_list_more()}
-        </button>
+        </Button>
       {/if}
     {/if}
   </div>

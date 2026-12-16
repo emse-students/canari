@@ -2,6 +2,7 @@ import { playAppSound } from '$lib/utils/appSound';
 import { Log } from '$lib/utils/Log';
 import { refusalStatus } from '$lib/utils/apiRefusal';
 import { onAppScreenChange } from '$lib/utils/appForeground';
+import { currentPayerPageEpoch, onPaymentPageEnded } from '$lib/utils/paymentPage';
 import { paymentReturnVerdict, type PaymentRequestState } from './paymentReturn';
 import { returnOutcomeOf, type PaymentReturnOutcome } from './paymentReturnPoll';
 
@@ -129,23 +130,54 @@ export function createPaymentReader<T extends PaymentAnswer>(
 
 /**
  * THE PAYER'S RETURN TO THE APP IS THE TRIGGER, NOT A CLOCK. On a native phone Lydia's page opens
- * in the system browser (or the payer confirms in the Lydia app), and the payer comes back to Canari
+ * in the in-app browser (or the payer confirms in the Lydia app), and the payer comes back to Canari
  * by hand: no return URL is guaranteed to bring them (`webhook.controller.ts`, Lydia is app-driven).
  * So `onReturn` runs each time the app comes back on screen; the caller reads ONCE from it.
+ * A return raises several signals on iOS (the foreground edge, the sheet's end): THIS watcher reads
+ * on the first and ignores the second of the same return - "the same return" being a fact, the
+ * payer page opened since it last read, never a clock. The memory is per watcher: two pending
+ * payments each read once per return, none starved by the other.
  *
  * `subscribe` is the app's one screen-transition source (`onAppScreenChange`: `canari:foreground`
  * on the phones, `visibilitychange` elsewhere), injected for tests. Returns the unsubscribe.
  */
 export function watchReturnsToApp(
   onReturn: () => void,
-  subscribe: (onChange: (onScreen: boolean) => void) => () => void = onAppScreenChange
+  subscribe: (onChange: (onScreen: boolean) => void) => () => void = onAppScreenChange,
+  subscribeEnded: (onEnded: () => void) => () => void = onPaymentPageEnded
 ): () => void {
   Log.d('checkoutReturn', 'watching for the payer return to the app');
-  return subscribe((onScreen) => {
-    if (!onScreen) return;
+  let handledAtEpoch: number | null = null;
+  /** True for the FIRST signal of a return of this watcher, false for the others of that return. */
+  const firstSignalOfReturn = (): boolean => {
+    const epoch = currentPayerPageEpoch();
+    if (handledAtEpoch === epoch) {
+      Log.d('checkoutReturn', 'this return was already read by this watcher, not read again');
+      return false;
+    }
+    handledAtEpoch = epoch;
+    return true;
+  };
+  const offScreen = subscribe((onScreen) => {
+    if (!onScreen) {
+      // The payer left again: whatever comes back next is a new return.
+      handledAtEpoch = null;
+      return;
+    }
+    if (!firstSignalOfReturn()) return;
     Log.d('checkoutReturn', 'back on screen with a checkout pending');
     onReturn();
   });
+  // The in-app payer page (iOS sheet) going away raises no screen edge: its end is the same return.
+  const offEnded = subscribeEnded(() => {
+    if (!firstSignalOfReturn()) return;
+    Log.d('checkoutReturn', 'the in-app payer page closed with a checkout pending');
+    onReturn();
+  });
+  return () => {
+    offScreen();
+    offEnded();
+  };
 }
 
 /**

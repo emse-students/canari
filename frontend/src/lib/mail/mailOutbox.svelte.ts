@@ -131,6 +131,11 @@ export interface OutboxItem {
 /** What a drain tells the screen about an item nobody is waiting on. */
 export type OutboxEvent =
   | { kind: 'sent' }
+  /**
+   * The server ANSWERED a send, whoever waited on it (a direct send, a drain, one held back for the
+   * undo): the message it answers, so an open thread reads its conversation again.
+   */
+  | { kind: 'send_answered'; origin: string | null }
   | { kind: 'send_held'; hold: OutboxHold }
   | { kind: 'act_held'; hold: OutboxHold }
   /** Owed actions settled (applied, gone, held or discarded): the lists are read again. */
@@ -139,13 +144,15 @@ export type OutboxEvent =
 /**
  * What a press of "Envoyer" came to: `sent`; `queued` (owed, with the failure that holds it, for the
  * `uncertain` (held: the answer could not be read, the outbox shows it); `undoable` (written with a
- * not-before time: it leaves after `notBefore` unless {@link MailOutbox.cancelSend} takes it back).
+ * not-before time: it leaves after `notBefore` unless {@link MailOutbox.cancelSend} takes it back);
+ * `duplicate` (a reaction with the same `suid` is already queued or in flight: nothing was added).
  */
 export type SendOutcome =
   | { kind: 'sent' }
   | { kind: 'undoable'; slot: string; notBefore: number }
   | { kind: 'queued'; cause: MailErrorKind }
-  | { kind: 'uncertain' };
+  | { kind: 'uncertain' }
+  | { kind: 'duplicate' };
 
 /** How long "Envoyé · Annuler" can take a send back, in milliseconds (owner, 2026-12-10). */
 export const UNDO_SEND_MS = 5000;
@@ -393,6 +400,33 @@ export class MailOutbox {
     message: OutgoingMessage,
     options: { undoWindowMs?: number } = {}
   ): Promise<SendOutcome> {
+    if (!message.reaction) return this.sendOnce(message, options);
+    // A reaction is idempotent per (target, emoji) while it is in flight or queued (its suid names that
+    // pair): a double tap adds nothing. The memory set closes the gap before the entry is written.
+    const suid = message.suid;
+    const queued = this.slots().some(
+      (slot) => outboxSlotKind(slot) === 'send' && slot.split(':').slice(2).join(':') === suid
+    );
+    if (queued || this.reactionsInFlight.has(suid)) {
+      Log.i('MAIL-OUTBOX', 'a reaction already queued or in flight - the repeat is dropped');
+      return { kind: 'duplicate' };
+    }
+    this.reactionsInFlight.add(suid);
+    try {
+      return await this.sendOnce(message, options);
+    } finally {
+      this.reactionsInFlight.delete(suid);
+    }
+  }
+
+  /** The reaction `suid`s whose send is between the call and the written entry (see {@link send}). */
+  // eslint-disable-next-line svelte/prefer-svelte-reactivity -- bookkeeping, never read by a template
+  private readonly reactionsInFlight = new Set<string>();
+
+  private async sendOnce(
+    message: OutgoingMessage,
+    options: { undoWindowMs?: number }
+  ): Promise<SendOutcome> {
     const mailbox = this.deps.queueMailbox();
     const key = this.deps.deviceKey();
     if (!mailbox || !key) {
@@ -401,6 +435,7 @@ export class MailOutbox {
         'send not queueable (password not remembered, or key not held) - direct'
       );
       await this.deps.api.send(message);
+      this.tellAnswered(message);
       return { kind: 'sent' };
     }
     const slot = this.slotFor('send', message.suid);
@@ -491,6 +526,13 @@ export class MailOutbox {
       if (!this.windowOpen(entry.notBefore)) {
         Log.i('MAIL-OUTBOX', 'cancelSend: too late - the undo window is over');
         return null;
+      }
+      if (entry.message.reaction) {
+        // A reaction has no composer to reopen: taking it back is cancelling it, nothing is kept.
+        store.clear(this.deps.userId, slot, this.storage);
+        Log.i('MAIL-OUTBOX', 'cancelSend: a reaction was cancelled before it left');
+        void this.refresh();
+        return entry.message;
       }
       // THE CONTENT MOVES FROM "TO SEND" TO "DRAFT" IN THIS ORDER: the device draft is written FIRST
       // and the entry cleared only once it is, so no kill and no failure leaves the mail in neither
@@ -803,6 +845,13 @@ export class MailOutbox {
     return locks.request(`canari-mail-outbox-${this.deps.userId}`, run);
   }
 
+  /** A send the server answered: the thread it belongs to is told (`send_answered`). */
+  private tellAnswered(message: OutgoingMessage): void {
+    const origin = message.origin?.messageId ?? null;
+    Log.d('MAIL-OUTBOX', `a send was answered (${origin ? 'an answer or forward' : 'new mail'})`);
+    this.tell({ kind: 'send_answered', origin });
+  }
+
   private tell(event: OutboxEvent): void {
     for (const listener of this.listeners) {
       try {
@@ -946,6 +995,7 @@ export class MailOutbox {
       // ANSWERED: nothing is owed any more.
       this.heldInMemory.delete(slot);
       store.clear(this.deps.userId, slot, this.storage);
+      if (entry.kind === 'send') this.tellAnswered(entry.message);
       if (entry.kind === 'act') settled++;
       else if (this.awaited.has(slot)) this.outcomes.set(slot, { kind: 'done' });
       else if (entry.notBefore !== undefined) {

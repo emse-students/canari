@@ -5,7 +5,7 @@ const h = vi.hoisted(() => ({ native: false, goto: vi.fn(async () => {}) }));
 vi.mock('$lib/utils/tauriRuntime', () => ({ isTauriRuntime: () => h.native }));
 vi.mock('$lib/navigation/gotoAppPath', () => ({ gotoAppPath: h.goto }));
 
-import { openFormView } from './openFormView';
+import { formViewHrefFrom, openFormView } from './openFormView';
 
 describe('openFormView', () => {
   afterEach(() => {
@@ -20,6 +20,17 @@ describe('openFormView', () => {
     openFormView('/forms/f1?preview=1');
     expect(h.goto).toHaveBeenCalledWith('/forms/f1?preview=1');
     expect(open).not.toHaveBeenCalled();
+  });
+
+  it('carries the page it was opened from as the fill page redirect, so Back returns there', () => {
+    h.native = true;
+    openFormView('/forms/f1?preview=1', '/forms');
+    expect(h.goto).toHaveBeenCalledWith('/forms/f1?preview=1&redirect=%2Fforms');
+    openFormView('/forms/f1', '/menu?tab=forms');
+    expect(h.goto).toHaveBeenLastCalledWith('/forms/f1?redirect=%2Fmenu%3Ftab%3Dforms');
+    expect(formViewHrefFrom('/forms/f1', '/forms/f1/edit')).toBe(
+      '/forms/f1?redirect=%2Fforms%2Ff1%2Fedit'
+    );
   });
 
   it('opens a new tab on the web', () => {

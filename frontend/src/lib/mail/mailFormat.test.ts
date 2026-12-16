@@ -3,6 +3,7 @@ import type { MailAddress } from './mailTypes';
 import { m } from '$lib/paraglide/messages';
 import {
   attachmentFileName,
+  attachmentViewKind,
   displayNameOf,
   isSelf,
   MAIL_LIST_FILTERS,
@@ -154,5 +155,41 @@ describe('foldRecipients', () => {
     expect(foldRecipients(['a', 'b', 'c'])).toEqual({ shown: ['a', 'b', 'c'], others: 0 });
     expect(foldRecipients(['a', 'b', 'c', 'd', 'e'])).toEqual({ shown: ['a', 'b'], others: 3 });
     expect(foldRecipients([])).toEqual({ shown: [], others: 0 });
+  });
+});
+
+describe('attachmentViewKind', () => {
+  it('opens the types the app has a viewer for, by declared type', () => {
+    expect(attachmentViewKind('application/pdf', 'a')).toBe('pdf');
+    expect(attachmentViewKind('image/png', 'a')).toBe('image');
+    expect(attachmentViewKind('video/mp4; x=y', 'a')).toBe('video');
+    expect(attachmentViewKind('audio/mpeg', 'a')).toBe('audio');
+  });
+
+  it('falls back to the extension only for a missing or generic type', () => {
+    expect(attachmentViewKind('application/octet-stream', 'Rapport.PDF')).toBe('pdf');
+    expect(attachmentViewKind('', 'a.mp3')).toBe('audio');
+    expect(attachmentViewKind('application/zip', 'a.pdf')).toBeNull();
+  });
+
+  it('keeps everything else, SVG included, save-only', () => {
+    expect(attachmentViewKind('image/svg+xml', 'a.svg')).toBeNull();
+    expect(attachmentViewKind('application/octet-stream', 'a.docx')).toBeNull();
+    expect(attachmentViewKind('application/octet-stream', 'noext')).toBeNull();
+  });
+});
+
+describe('a draft row names its recipients', () => {
+  it('"À : name", the first names of several, "+N" past three, and "Sans destinataire" for none', async () => {
+    const { recipientsLine, recipientFaces } = await import('./mailFormat');
+    const bob = { address: 'bob@etu.emse.fr', name: 'Bob DURAND' };
+    const ann = { address: 'ann@etu.emse.fr', name: 'Ann MARTIN' };
+    const cat = { address: 'cat@etu.emse.fr', name: null };
+    const dan = { address: 'dan@etu.emse.fr', name: null };
+    expect(recipientsLine([])).toBe('Sans destinataire');
+    expect(recipientsLine([bob])).toBe('À : Bob DURAND');
+    expect(recipientsLine([bob, ann])).toBe('À : Bob, Ann');
+    expect(recipientsLine([bob, ann, cat, dan])).toBe('À : Bob, Ann, cat +1');
+    expect(recipientFaces([bob, ann, cat])).toEqual([bob, ann]);
   });
 });

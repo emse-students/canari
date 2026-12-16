@@ -4,7 +4,7 @@
 > 2026-11-02): nothing a signed-out visitor reads may go further than portail-etu.emse.fr shows. A
 > profile's memberships and past roles need a session since that day.
 
-**Status (2026-11-23): WP0, WPA, WP1, WP2, WP3, WP4 and WP6 (a to e) are in production; WP5 is next, then WP7 to WP9 ([backlog](backlog.d/the-miconnect-profile-reform-wp5-is-next.md)); WP8 is UNBLOCKED, the Alumni SSO having been measured on 2026-11-23.** Every answer below was given by the user on
+**Status (2026-11-23): WP0, WPA, WP1, WP2, WP3, WP4 and WP6 (a to e) are in production; WP5 is next, then WP7 to WP9 ([backlog](backlog.d/miconnect-reform-sync-and-console.md#the-miconnect-profile-reform---wp5-is-next-decided-2026-09-29-re-read-2026-11-11)); WP8 is UNBLOCKED, the Alumni SSO having been measured on 2026-11-23.** Every answer below was given by the user on
 2026-09-29, one question at a time. The technical plan that turns them into work packages is section 4,
 VALIDATED the same day. Sections 1 and 3 describe production as measured BEFORE WP0/WP1: read them as the
 starting point, not as today's state. Anyone can log in to MiConnect with a School CAS account (and soon a Mines Saint-Etienne
@@ -102,7 +102,7 @@ criterion, hard-coded three times, and every admin flag is local:
   apprentices), PDIS, Autre** - **spelt `FSSS` until 1.8.3, and glossed here "formation sous statut
   salarie", which was wrong**: the owner settled on 2026-11-26 that FSSS and FISA are the same
   population and that the name is FISA; migration 187 (social-service) rewrote every stored value
-  ([backlog entry](backlog.d/p2-the-formation-fsss-is-fisa.md) for what the other estates owe) - one bucket for
+  (the Le Cercle half was run on 2026-11-29, 3506 rows, re-count 0: its `docs/wiki/deployment.md`) - one bucket for
   masters, doctorates and the rest, no sub-values. **PDIS added 2026-10-04 (user), same shape as the
   others and nobody in it yet**: the list lives in `SPACE_FORMATIONS` + migration 071 (social-service),
   `FORMATIONS` (frontend, ONE list: `profileEdit.ts` re-exports it), `FORMATIONS` in core-service
@@ -290,7 +290,7 @@ built.
 ### Four facts the plan is shaped by
 
 - **Canari never re-reads Authentik after the first sign-in.** `refreshToken`
-  (`apps/core-service/src/auth/auth.controller.ts`) reloads only `admin`, and the session is 7 days
+  (`apps/core-service/src/auth/auth.controller.ts`) reloads only `admin`, and the session is 30 days
   IDLE with no absolute cap (`auth-sessions.service.ts`). An active user never passes through
   `oidc/callback` again, so "at the next sign-in" (D14) would be NEVER for Canari. Hence Canari, the
   editor, writes its OWN row in the same request (WP4), and the migration writes Canari's rows
@@ -533,8 +533,9 @@ filters.
 - Frontend: the directory shows each cursus entry, the posts and the campus, and filters on campus
   and post (Paraglide keys `directory_label_campus`, `directory_label_post`, `profile_campus_*`,
   `profile_post_*`). The profile page (own and by id) shows them as ONE muted line since 2026-11-10 (`ProfileSummaryLine.svelte`, reading `cursus` only, so a person not yet backfilled shows no entry until the backfill or their next sign-in).
-- **The directory page's filters (owner, 2026-12-06, S3 of the admin/directory rework; the layout is superseded by the next bullet)**: `/directory` keeps compact rows, search on submit (no timer), "Dans ta promo" before any search and the server's accent/typo tolerance; the filters changed. The **formation is a closed picker over `FORMATIONS`** (the server still matches a substring, so a closed value works; the free-text field and its 120-character issue are gone). The **campus is an inline two-value toggle** above the results on every width (a second click clears it). The other filters (promo, formation, status, association) are **inline on a wide screen and in a "Filtres" tray on a phone** (`PHONE_VIEWPORT_QUERY`, the tray button carries the active count), after NN/g's mobile faceted search; a pick runs the search at once, with the name as typed. Every active filter is a removable chip, with one "Tout effacer" that keeps the name (MoJ, filter a list). **The association picker reads the reader's directory (`listAssociationDirectory`, D37), not `scope=all`**, so it never names an association the reader cannot see. No server change, and the member endpoint gains no admin field. Tests: `routes/directory/page.svelte.test.ts`, `lib/directory/filters.test.ts`.
-- **The directory page as Google Contacts (owner, 2026-12-08, replaces the tray and the inline pickers above; formation stays a closed list, an association picker still reads `listAssociationDirectory`, the search still runs on submit and a late answer is still dropped)**: one search field, a **view toggle** and ONE row of same-size filter chips (`DirectoryFilterChip`: promo, cursus, campus, status, association; each opens the shared `Picker` menu, an active chip shows its value on an accent edge, "Tout effacer" keeps the name). The people are an **A-Z list** (letter sections, a 56 px round photo, name over promo / cursus, a sticky side bar of 26 labelled letter buttons) or a **grid of photo cards**; the choice is remembered per account (`ACCOUNT_KEY.directoryView`, `lib/directory/viewPreference.ts`). A tap opens the **contact card** (`DirectoryContactCard`: big photo, name, facts, follow control, then "Message" - the profile page's own ask, `openDirectMessage` - and "Voir le profil"). **The phone tray and the inline campus toggle of #4516 and #4534 are REPLACED, on purpose, by this one chip row** (owner's contacts-style request of 2026-12-08): every filter is a same-size chip on every width, the campus included (its menu has the two campuses and "Tout"), so there is nothing to look for in a tray - a decision, not a loss. **A-Z with paging**: `GET /users/directory` takes `sort=name` (accent- and case-insensitive on the display name, even with a name query, which otherwise orders by closeness; `id` breaks ties; the key is `NAME_SORT_KEY`: `unaccent(lower(name))` without leading white space, compared in BYTE order (`COLLATE "C"`, never the database's locale), names that do not start with a letter A-Z last - the client's `#` section; `letterOf` mirrors the fold (Ø, Æ, Œ, Ł, ß, Đ, Þ... , `grouping.test.ts` lists them, the two cannot share one table across packages)), the page always sends it, and `lib/directory/grouping.ts` keys sections by letter so an appended page joins its section; a side-bar letter not loaded yet loads on (50 per page, at most `MAX_JUMP_PAGES` = 6, then the jump stops and says so under the list: a deterministic cap, chosen over a server letter count, which would be a new endpoint and a second query per search) until it appears or is passed (passing only rules a letter out while the pages arrived in letter order); a jump ends without scrolling when a new search replaces it or the page is left; on a short screen the bar shows every second, third... letter (a dot for the skipped ones) so each target keeps 44 px, and a letter nobody files under is disabled. **No "Appel" button, ever** (owner, 2026-12-10): the card offers Message and Voir le profil only; calls are owned by a conversation on the chat page (`CallService.startCall(groupId)`). Tests: `routes/directory/page.svelte.test.ts`, `lib/directory/{grouping,viewPreference,filters}.test.ts`, `lib/utils/chat/openDirectMessage.test.ts`, `users.service.spec.ts` (`sort=name`).
+- **The directory page's filters (owner, 2026-12-06, S3 of the admin/directory rework; the layout is superseded by the next bullet)**: `/directory` keeps compact rows, search on submit (no timer; superseded 2026-12-15, see the type-to-search bullet below), "Dans ta promo" before any search and the server's accent/typo tolerance; the filters changed. The **formation is a closed picker over `FORMATIONS`** (the server still matches a substring, so a closed value works; the free-text field and its 120-character issue are gone). The **campus is an inline two-value toggle** above the results on every width (a second click clears it). The other filters (promo, formation, status, association) are **inline on a wide screen and in a "Filtres" tray on a phone** (`PHONE_VIEWPORT_QUERY`, the tray button carries the active count), after NN/g's mobile faceted search; a pick runs the search at once, with the name as typed. Every active filter is a removable chip, with one "Tout effacer" that keeps the name (MoJ, filter a list). **The association picker reads the reader's directory (`listAssociationDirectory`, D37), not `scope=all`**, so it never names an association the reader cannot see. No server change, and the member endpoint gains no admin field. Tests: `routes/directory/page.svelte.test.ts`, `lib/directory/filters.test.ts`.
+- **The directory page as Google Contacts (owner, 2026-12-08, replaces the tray and the inline pickers above; formation stays a closed list, an association picker still reads `listAssociationDirectory`, the search ran on submit, superseded 2026-12-15 by the bullet below, and a late answer is still dropped)**: one search field, a **view toggle** and ONE row of same-size filter chips (`DirectoryFilterChip`: promo, cursus, campus, status, association; each opens the shared `Picker` menu, an active chip shows its value on an accent edge, "Tout effacer" keeps the name). The people are an **A-Z list** (letter sections, a 56 px round photo, name over promo / cursus, a sticky side bar of 26 labelled letter buttons) or a **grid of photo cards**; the choice is remembered per account (`ACCOUNT_KEY.directoryView`, `lib/directory/viewPreference.ts`). A tap opens the **contact card** (`DirectoryContactCard`: big photo, name, facts, follow control, then "Message" - the profile page's own ask, `openDirectMessage` - and "Voir le profil"). **The phone tray and the inline campus toggle of #4516 and #4534 are REPLACED, on purpose, by this one chip row** (owner's contacts-style request of 2026-12-08): every filter is a same-size chip on every width, the campus included (its menu has the two campuses and "Tout"), so there is nothing to look for in a tray - a decision, not a loss. **A-Z with paging**: `GET /users/directory` takes `sort=name` (accent- and case-insensitive on the display name, even with a name query, which otherwise orders by closeness; `id` breaks ties; the key is `NAME_SORT_KEY`: `unaccent(lower(name))` without leading white space, compared in BYTE order (`COLLATE "C"`, never the database's locale), names that do not start with a letter A-Z last - the client's `#` section; `letterOf` mirrors the fold (Ø, Æ, Œ, Ł, ß, Đ, Þ... , `grouping.test.ts` lists them, the two cannot share one table across packages)), the page always sends it, and `lib/directory/grouping.ts` keys sections by letter so an appended page joins its section; a side-bar letter not loaded yet loads on (50 per page, at most `MAX_JUMP_PAGES` = 6, then the jump stops and says so under the list: a deterministic cap, chosen over a server letter count, which would be a new endpoint and a second query per search) until it appears or is passed (passing only rules a letter out while the pages arrived in letter order); a jump ends without scrolling when a new search replaces it or the page is left; on a short screen the bar shows every second, third... letter (a dot for the skipped ones) so each target keeps 44 px, and a letter nobody files under is disabled. **No "Appel" button, ever** (owner, 2026-12-10): the card offers Message and Voir le profil only; calls are owned by a conversation on the chat page (`CallService.startCall(groupId)`). Tests: `routes/directory/page.svelte.test.ts`, `lib/directory/{grouping,viewPreference,filters}.test.ts`, `lib/utils/chat/openDirectMessage.test.ts`, `users.service.spec.ts` (`sort=name`).
+- **The directory's name filters while typing (owner, 2026-12-15: "Pour les conversations ou l'annuaire, on peut mettre a chaque lettre s'il y a une ou deux secondes d'attente non ? Histoire d'avoir fluidite sans faire 50 requetes")**: the "no timer, search on submit" design of 2026-12-06 and 2026-12-08 is REPLACED. The name search leaves once typing pauses for `SERVER_PACE_MS` = 400 ms (`lib/search/pacing.ts`), under the owner's ceiling of one or two seconds and long enough that a word costs one request, not one per letter. Enter, the phone's search key and a picked chip still ask AT ONCE and cancel the pause. Which answer is shown never depends on the clock: each request takes a ticket (`createLatest`) and an answer that is not the latest is dropped, so a slow older answer cannot overwrite a newer one. A name too short for the server (under 2 characters) is not sent: the list of the name goes away, with no request when no other criterion is in force; an over-long name waits for the reader (the field is flagged). The same helper paces the conversation filter's member rows (`ChatListSearch`, the conversations themselves filter on every keystroke, being local) and the universal search's server sections ([universal-search](frontend/universal-search.md#pacing-and-which-answer-wins)). Charter: principle 7 (simple, light), no new data leaves earlier than a submit would have sent it. Tests: `lib/search/pacing.test.ts`, `routes/directory/page.svelte.test.ts`, `lib/search/chatListSearch.svelte.test.ts`.
 - **Not observed**: a real sign-in writing the columns on dev/prod.
 
 **WP4 - Editing from Canari (D9, D10).**
@@ -634,7 +635,7 @@ two cannot disagree for long.
   consecutive TRANSPORT or auth failures (network, 401/403/429, 5xx) stop the run (token revoked, MiConnect down); a deterministic answer about one account (not found, an unexpected shape) is counted and skipped, so bad accounts never starve the ones after them.
 - **Idempotent from durable state**: a row that already says what MiConnect says writes nothing; the
   timer only decides how late a change is noticed. The same sync for Sky, MiGallery, Portail-etu and Le
-  Cercle is [its own entry](backlog.d/the-miconnect-sync-in-every-service.md).
+  Cercle is [its own entry](backlog.d/miconnect-reform-sync-and-console.md#the-miconnect-sync-in-every-service).
 
 **4b - the correction request (D10), as built 2026-10-05.**
 
@@ -969,7 +970,7 @@ colle - proven in production on 2026-11-23 with a real alumni account.
 
 **WP8 re-decided - what the Alumni SSO is for (owner, 2026-11-23).** It replaces D28's "a date the
 user sets" with a rule per promo, and adds the cotisant gate. Planned in `1.8.0`
-([backlog](backlog.d/the-alumni-sso-window-link-and-cotisant-gate.md)).
+([backlog](backlog.d/alumni-merge-sso-window-and-notices.md#p2---the-alumni-sso-the-free-window-the-link-due-mid-second-year-the-cotisant-gate-the-merge)).
 
 - **D42 - The free window.** A person whose cursus has entry year P signs in without any alumni
   condition until 31 August of P+5 (promo 2024: until 2029-08-31). The promo is trustworthy enough
@@ -1027,7 +1028,7 @@ user sets" with a rule per promo, and adds the cotisant gate. Planned in `1.8.0`
   same day.
 - **D49 - A link MiConnect did not propose names the account first** (owner, 2026-11-23). Signed in
   through the CAS, the owner reached the Alumni entry and was linked at once, with no page. Every
-  link outside the D44 step therefore asks "Lier ton compte Alumni au compte MiConnect <name> ?" -
+  link outside the D44 step therefore asks "Relier ton compte Alumni à ce compte MiConnect ?" -
   the settings page's "Connect" button included. As built, the page shows on EVERY signed-in way to
   the source except the D44 step's link: since 2026-11-25 the step writes a server-side offer whose nonce its link carries, that
   the link flow turns into a single-use proposal, and that link resumes the application's sign-in
@@ -1190,11 +1191,11 @@ attribute keys, once nothing reads them - each removal measured, per
 Decided 2026-11-26 ([decisions](decisions/owner-decisions-of-2026-11-26-alumni.md)); designed the
 same day. **The Canari and MiConnect halves (D54, D55, D57) and the pickers (D56) are BUILT** - see
 "As built" at the end of this section; what they still owe is in
-[Canari](backlog.d/alumni-merge-canari-side-push-subjects-manual-and-sibling-jobs.md). The other
+[Canari](backlog.d/alumni-merge-sso-window-and-notices.md#p2---the-alumni-merge-canari-and-miconnect-sides-deployed-the-pre-183-merge-repaired-and-read). The other
 entries, each `target: 1.8.3`:
-[Sky](backlog.d/alumni-merge-sky-transfers-then-erases-the-duplicate.md),
-[MiGallery](backlog.d/alumni-merge-migallery-transfers-then-erases-the-duplicate.md),
-[Le Cercle](backlog.d/alumni-merge-le-cercle-transfers-then-erases-the-duplicate.md).
+[Sky](backlog.d/alumni-merge-sso-window-and-notices.md#p2---sky-an-alumni-duplicates-account-is-transferred-to-the-real-account-then-erased),
+[MiGallery](backlog.d/alumni-merge-sso-window-and-notices.md#p2---migallery-an-alumni-duplicates-account-is-transferred-to-the-real-account-then-erased),
+[Le Cercle](backlog.d/alumni-merge-sso-window-and-notices.md#p2---le-cercle-an-alumni-duplicates-account-is-transferred-to-the-real-account-then-erased).
 
 **What was measured first (2026-11-26, read-only).** Of the two merges marked that day, one
 completed at the person's Alumni sign-in within minutes, the other waits. The completed duplicate had
@@ -1259,7 +1260,7 @@ duplicate's account by that subject alone, since nothing else tells two rows of 
   Cercle's D53 transfer and its order against that credit, which this side does not prove. If Le
   Cercle PARKED it under the duplicate's id, Canari's next re-send names the target, but Le Cercle
   answers a known payment intent first, so whether the park moves to the target is again Le
-  Cercle's to show. Recorded in [the 1.8.5 entry](backlog.d/erasure-strands-owed-cercle-top-ups.md);
+  Cercle's to show. Recorded in [the open races entry](backlog.d/backups-retention-and-gdpr.md#p2---erasure-of-owed-le-cercle-top-ups-four-windows-still-open);
   this pull request does not close it. Also not covered there: a duplicate's erasure call in flight
   when the target's own erasure commits, and a restore replay, which re-erases without the successor.
 - **D53 - How each site transfers** (the allowlist is these tables and nothing else; every other
@@ -1433,7 +1434,7 @@ duplicate's account by that subject alone, since nothing else tells two rows of 
   ROSTER rather than the search, its rows carry no promo or formation, so homonyms read identical (and
   the warning repeats at every keystroke), and a merging duplicate already a member is shown - the
   claim above holds for the search-fed pickers only until
-  [the entry](backlog.d/p3-the-mention-list-from-a-conversation-roster-tells-no-homonyms-apart.md) ships.
+  [the entry](backlog.d/browser-storage-and-frontend-hygiene.md#p3---the-mention-list-fed-from-a-conversations-roster-tells-no-homonyms-apart-and-shows-a-merging-duplicate) ships.
 - **D57 - The merge's Event survives the duplicate** (a defect of `1.8.0`, P2, found 2026-11-26). No
   `custom_alumni_merge` Event exists in production although a merge completed. Cause, read in
   authentik 2026.8.6: the policy journals through `Event.from_http`, which during a flow sets the
@@ -2947,7 +2948,7 @@ Set up through the API as the dev global admin (a dedicated test account): two t
 | 7 | a revoke restores the baseline | PASS | after the revoke: post 404, reaction 404, comment 404, the posts gone from the feed, `Publication introuvable` on screen |
 | 8 | a star reads audiences of its own campus only | PASS | before: 403 `AUDIENCE_ADMIN_OR_BDE_REQUIRED`; as `MANAGE_ASSO` of a saint-etienne BDE: own-campus association 200 `[{campus: saint-etienne}]`, the gardanne association 403 `AUDIENCE_OUTSIDE_BDE_CAMPUS` |
 
-Two P3 client defects were found on the way, both in the [backlog](backlog.d/audiences-of-associations-lists-and-institutions-built-in-production-since-v1-2.md).
+Two P3 client defects were found on the way, both found while reading it (the reading entry was closed 2026-12-12, [decision](decisions/2026-12-12/readings-the-owner-counts-as-done.md)).
 
 ### Follow requests, member reposts and visibility between spaces - the decisions of 2026-10-25, all shipped
 
@@ -3992,8 +3993,10 @@ every door (`institutionReachAdmitsUserSql`), the spaces narrow the organiser's 
 read grants, through `ReadOpts.spaceFilter`), and a `students` event closes the read-grant door.
 `eventReachesSpaceMatchingSql` (the agenda's space filter and the anonymous per-selection feed) asks
 the same filter, and a `staff` event reaches no space, as `postReachesSpaceSql` does. **Staff by
-campus is NOT applied to events**: the owner's decision of 2026-11-14 is for posts only, so an
-event's "Personnel" still reaches only the staff who already have a door (not decided, parked in
+campus IS applied to events** (owner, 2026-11-19; built 2026-12-13): `institutionReachStaffCampusDoorSql`, the post's door, is one more
+disjunct of the organiser's side of `eventVisibleToUserSql`, behind the same public gate, so an
+event ticking Saint-Etienne's spaces with the public "Personnel" or "Tous" reaches Saint-Etienne's
+staff and no other campus's (`institution-event-reach.integration.spec.ts`, the staff-by-campus case;
 [open-questions](open-questions.md#decided-2026-11-14-by-the-owner-oui-par-campus---an-institutions-personnel-public-reaches-every-staff-account-of-its-campuses)).
 
 **Co-organised events - decided by the lead, reversible:**

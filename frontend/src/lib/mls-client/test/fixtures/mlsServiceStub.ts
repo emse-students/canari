@@ -59,6 +59,7 @@ export function createMlsServiceStub(
     }),
     runUnderMlsLock: vi.fn((fn: () => Promise<unknown>) => fn()),
     exportSecret: vi.fn().mockResolvedValue(new Uint8Array(32)),
+    exportSecretAtEpoch: vi.fn().mockResolvedValue({ secret: new Uint8Array(32), epoch: 0 }),
     connect: vi.fn().mockResolvedValue(undefined),
     isWsOpen: vi.fn().mockReturnValue(true),
     fetchUserDevices: vi.fn().mockResolvedValue([]),

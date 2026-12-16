@@ -46,7 +46,7 @@ import { POST_EDIT_STALE } from '$lib/posts/editStaleRefusal';
 import { MutedError } from '$lib/moderation/muteCheck';
 import { isTransportFailure } from '$lib/utils/transportFailure';
 import { localizedMessage } from '$lib/utils/localizedError';
-import { overDailyLimitSentence } from '$lib/utils/mediaErrors';
+import { overDailyLimitSentence, uploadRefusalCause } from '$lib/utils/mediaErrors';
 import { imageNotCleanableMessage } from '$lib/utils/imageFormat';
 import { isVideoPrepareError } from '$lib/video/prepareVideoForUpload';
 import { videoPrepareFailureMessage } from '$lib/video/videoPrepareMessages';
@@ -145,6 +145,9 @@ export function publishFailureMessage(
   const refusedPicture = imageNotCleanableMessage(error);
   if (refusedPicture) return refusedPicture;
   if (isVideoPrepareError(error)) return videoPrepareFailureMessage(error) ?? fallback;
+  // A file over the server's ceiling (413): the one refusal a member can act on, so it says so
+  // instead of the generic "could not publish". The sentence is the chat outbox's, never worded twice.
+  if (uploadRefusalCause(error) === 'too-large') return m.outbox_upload_too_large();
   // A file the media service refused because the member reached the daily bound: its own sentence,
   // the one the chat thread shows (`overDailyLimitSentence`).
   return overDailyLimitSentence(error) ?? localizedMessage(error, fallback);

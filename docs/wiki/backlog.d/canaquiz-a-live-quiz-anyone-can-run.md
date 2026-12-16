@@ -1,12 +1,22 @@
 ## CanaQuiz - a live quiz anyone can run, with points and a ranking (owner, 2026-11-19)
 
-target: 1.10.2
+target: 1.11.1
+
+_2026-12-16: the switch opens in production in 1.11.1, after two steps: the reconnection defect is fixed (PR 4944, shipped) and a full game is read on dev with the bench devices; the lead then flips it and tells the owner ([decision](../decisions/2026-12-16/owner-answers-of-the-afternoon.md))._
+
+_2026-12-15: slice 4 first half built (hide a pseudonym or a typed answer, remove mid-game; migration 216; [moderation](../frontend/modules/canaquiz.md#moderation-slice-4-first-half)); its dev readings are recorded in [canaquiz](../frontend/modules/canaquiz.md#the-dev-readings-2026-12-16); slice 4 second half built (results view and endpoint, client summary PDF, 30-day sweep, Art. 30 row C41 and the privacy policy; [results](../frontend/modules/canaquiz.md#results-and-the-30-day-sweep-slice-4-second-half)); the sweep is read by its specs only. Still open: the slice-4 items on guest sockets._
+
+_2026-12-15: dev reading of the first alpha found three defects, fixed: a launch failed on a create response the client parsed as a state (now a shared wire contract), no menu led to `/canaquiz` (now in the Menu, switch-gated), and the quiz card crushed its title on a phone ([module page](../frontend/modules/canaquiz.md#the-game-screens-slice-3-ui))._
+
+_2026-12-15: the game screens of slice 3 built, as the mock-up ([game screens](../frontend/modules/canaquiz.md#the-game-screens-slice-3-ui)); a look on a phone is still owed._
+
+_2026-12-14: slice 3 built (server and gateway first, UI in a second pull request); the rest retargeted to 1.11.1 (owner)._
 
 _2026-12-10: retargeted from `1.10.1`: that version holds the work in flight and the P1 entries only (owner, 2026-12-10)._
 
 _2026-12-09: moved to 1.10.1 (was 1.10.0; 1.10.0 holds in-flight work only). 2026-12-10: sliced; slice 1 is built behind its switch ([module page](../frontend/modules/canaquiz.md))._
 
-Designed with the owner on 2026-11-19 ([decisions](../decisions/owner-decisions-of-2026-11-19.md)). Slices 1 (authoring) and 2 (the live game, server) are built, and so are the account-bound characters (2026-12-11, [characters](../frontend/modules/canaquiz.md#characters)); the rest is not. Still owed from the characters: drawing them in a live game (slice 3) and a look at the art on a phone.
+Designed with the owner on 2026-11-19 ([decisions](../decisions/owner-decisions-of-2026-11-19.md)). Slices 1 (authoring) and 2 (the live game, server) are built, and so are the account-bound characters (2026-12-11, [characters](../frontend/modules/canaquiz.md#characters)); the rest is not. Still owed from the characters: a look at the art on a phone.
 It is a live quiz built the Canari way: a host runs it, the players answer from their phones, they
 score on correctness and speed, and a ranking shows between the questions. **It is our own
 design**: no other product's name, branding, layout or look is reused.
@@ -96,7 +106,7 @@ re-engagement push, and a player is notified only of a game they joined.
 
 1. **Authoring (built).** Tables `quizzes` and `quiz_questions`, create/edit/list/delete with the forms authority, the editor screens for multiple choice, true/false, typed answer, poll and slide. Tests: unit and integration specs of social-service, the shared contract cases run by both validators, frontend vitest.
 2. **The game and its authority (built, server only).** A `quiz_games` row, a join code, host start/next/end, the server-held question and timer, idempotent answers by `(game, question, player)`, server-clock scoring. Tests: scoring and timing units on a fake clock, an idempotence spec, a two-player integration game.
-3. **Players and realtime.** Guest and member join, pseudonyms, a signed guest game token for the WebSocket, the phone screen, reconnect rule, projected and phones-only modes, rankings. Tests: gateway spec, reconnect specs, a browser spec of a two-context game.
+3. **Players and realtime (built: server and gateway, then UI).** Guest and member join, pseudonyms, a signed guest game token for the WebSocket, the phone screen, reconnect rule, projected and phones-only modes, rankings. Tests: gateway spec, reconnect specs, a browser spec of a two-context game.
 4. **Moderation and results.** Hide and remove gestures, results view, summary PDF, the 30-day retention sweep, Art. 30 register. Tests: sweep spec, hidden-text-never-in-results spec.
 5. **The other question types** (ordering, slider, pin, word cloud, open answer, brainstorm, scale) and images, one family at a time.
 6. **Load measurement.** The measured steps of the player ceiling, naming the first limit hit.
@@ -105,3 +115,5 @@ re-engagement push, and a player is notified only of a game they joined.
 - by a member and by a guest;
 - in projected mode and in phones-only mode;
 - with the ranking, the hide gesture and the 30-day sweep each read.
+
+Note 2026-12-15: `CANAQUIZ_ENABLED` is pinned `true` in `docker-compose.dev.yml`, so the next pre-release serves the game on dev for the readings above; production stays OFF until they pass.

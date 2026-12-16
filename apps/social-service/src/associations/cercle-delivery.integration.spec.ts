@@ -108,6 +108,7 @@ maybe('Cercle deliveries against PostgreSQL', () => {
       "lastError" text,
       "nextAttemptAt" timestamptz,
       "autoRetryCount" int NOT NULL DEFAULT 0,
+      "erasedAt" timestamptz,
       "createdAt" timestamp NOT NULL DEFAULT now()
     )`);
     repo = ds.getRepository(WebhookDelivery);
@@ -337,11 +338,106 @@ maybe('Cercle deliveries against PostgreSQL', () => {
 
     // The next sweep sends the top-up the duplicate paid for the TARGET, and Le Cercle credits it.
     answers = { pi_owed: 200 };
+    // The `late` row is still PENDING: the sweep now sends it too (nobody holds its claim).
     expect(await service().retryDueWebhookDeliveries()).toMatchObject({
-      delivered: 1,
-      attempted: 1,
+      delivered: 2,
+      attempted: 2,
     });
-    expect(sentFor).toEqual({ pi_owed: 'target-account' });
+    takeLogged(
+      'warn',
+      /^\[CERCLE\] sweep sent a queued delivery nobody was sending: .* intent=pi_late -> delivered$/
+    );
+    expect(sentFor).toEqual({ pi_owed: 'target-account', pi_late: 'target-account' });
     expect(await statusOf(neverSent)).toBe('delivered');
+  });
+
+  it("DELIVER FIRST, THEN ERASE: an erased account's owed top-up is sent before its id goes, and one that cannot be sent keeps it", async () => {
+    const queued = await insert({
+      userId: 'erased-account',
+      paymentIntentId: 'pi_queued',
+      status: 'pending',
+    });
+    const refused = await insert({
+      userId: 'erased-account',
+      paymentIntentId: 'pi_refused',
+      status: 'failed',
+      nextAttemptAt: new Date(Date.now() + HOUR),
+    });
+    const credited = await insert({
+      userId: 'erased-account',
+      paymentIntentId: 'pi_credited',
+      status: 'delivered',
+    });
+    answers = { pi_queued: 200, pi_refused: new Error('Request failed with status code 503') };
+
+    // The route's order: the delivery step, then the statement of the erasure transaction.
+    await expect(service().deliverOwedTopUpsBeforeErasure('erased-account')).resolves.toEqual({
+      delivered: 1,
+      stillOwed: 1,
+    });
+    takeLogged(
+      'warn',
+      /^\[CERCLE\] webhook attempt 2 failed: Request failed with status code 503$/
+    );
+    takeLogged(
+      'error',
+      /^\[CERCLE\] delivery failed for intent=pi_refused: next automatic attempt at .*$/
+    );
+    const [anonymise] = ERASURE_ROW_STATEMENTS.filter((st) => st.label === 'webhook_deliveries');
+    await ds.query(anonymise.sql, erasureParams(anonymise, 'erased-account'));
+
+    // Sent under the REAL id (the Cercle could credit it), and only then anonymised.
+    expect(sentFor.pi_queued).toBe('erased-account');
+    expect(await statusOf(queued)).toBe('delivered');
+    const userOf = async (id: string) => (await repo.findOneByOrFail({ id })).userId;
+    expect(await userOf(queued)).toBe('[deleted]');
+    expect(await userOf(credited)).toBe('[deleted]');
+    // What could not be sent is NOT dropped nor anonymised: it stays owed under its payer.
+    expect(await userOf(refused)).toBe('erased-account');
+    expect(await statusOf(refused)).not.toBe('delivered');
+    const erasedAtOf = async (id: string) => (await repo.findOneByOrFail({ id })).erasedAt;
+    expect(await erasedAtOf(refused)).not.toBeNull();
+    // No later pass: the send that settles the erased row anonymises it itself.
+    answers.pi_refused = 200;
+    await service().deliverOwedTopUpsBeforeErasure('erased-account');
+    expect(await statusOf(refused)).toBe('delivered');
+    expect(await userOf(refused)).toBe('[deleted]');
+  });
+
+  it('a PENDING row is sent by the sweep, and one whose claim another connection holds is not', async () => {
+    const orphan = await insert({
+      paymentIntentId: 'pi_orphan',
+      status: 'pending',
+      attemptCount: 0,
+    });
+    const live = await insert({ paymentIntentId: 'pi_live', status: 'pending', attemptCount: 0 });
+    answers = { pi_orphan: 200, pi_live: 200 };
+
+    // A live sender: a session-level advisory lock on another connection, as `withDeliveryClaim` takes.
+    const holder = new Client({ connectionString: URL });
+    await holder.connect();
+    await holder.query('SELECT pg_advisory_lock($1, hashtext($2))', [1_128_546_883, live]);
+    try {
+      const counts = await service().retryDueWebhookDeliveries();
+      expect(counts).toEqual({ delivered: 1, parked: 0, failed: 0, attempted: 2 });
+      expect(await statusOf(orphan)).toBe('delivered');
+      expect(await statusOf(live)).toBe('pending');
+      expect(sentFor).toEqual({ pi_orphan: 'user-1' });
+    } finally {
+      // The holder's death releases the claim with no clock: closing its connection is the proof.
+      await holder.end();
+    }
+    const counts = await service().retryDueWebhookDeliveries();
+    expect(counts.delivered).toBe(1);
+    expect(await statusOf(live)).toBe('delivered');
+    // Each send of a queued row by the sweep is accused: the primary path (the checkout) did not send it.
+    takeLogged(
+      'warn',
+      /^\[CERCLE\] sweep sent a queued delivery nobody was sending: .* intent=pi_orphan -> delivered$/
+    );
+    takeLogged(
+      'warn',
+      /^\[CERCLE\] sweep sent a queued delivery nobody was sending: .* intent=pi_live -> delivered$/
+    );
   });
 });

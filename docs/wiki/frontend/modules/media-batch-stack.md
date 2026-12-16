@@ -31,13 +31,18 @@ feature.
 
 Owner, 2026-12-10 (validated on a mockup; replaces the three flat sheets of 1.10.0). A stack WITHOUT
 a caption is drawn as a uniform fan, by `stackSheets` / `stackFanPadding` (`mediaBatchGrouping.ts`)
-and `MessageMediaRenderer`. A stack WITH a caption (`bleed`) keeps its own path, untouched here.
+and `MessageMediaRenderer`. A stack WITH a caption (`bleed`) draws the folder tabs of [the decision](../../decisions/2026-12-10/a-captioned-multi-media-message-is-a-folder-pile.md); since 2026-12-16 (owner report: blank grey tabs) each tab holds a `StackBackCard` too (member `depth`, same enabled/distance rules, `overflow-hidden` on the tab), so the photos peek above the front one and rise further on hover. At most two tabs are drawn (`FOLDER_TAB_MAX`).
 
-- **Angles:** one constant, `STACK_FAN_MAX_ANGLE` = 14 degrees. With n = min(count, 4) cards, card j
-  sits at -14 + j * 28 / (n - 1): n=2 gives -14, +14; n=3 gives -14, 0, +14; n=4 gives -14, -4.667,
-  +4.667, +14. Photo 1 is the front card at +14, the others behind it in order; only the front card
-  is the real picture, the cards behind are decoration. The pill (the count of the send) stays on
-  the front card.
+- **Angles (owner, 2026-12-13: 14 degrees was too wide for a pair):** the half-opening M follows the
+  count, `stackFanMaxAngle(count)` = min(14, 4 * n - 2) with n = min(count, 4): 6 for two photos, 10
+  for three, 14 from four. With n cards, card j sits at -M + j * 2M / (n - 1): n=2 gives -6, +6; n=3
+  gives -10, 0, +10; n=4 gives -14, -4.667, +4.667, +14. Photo 1 is the front card at +M, photo k
+  the card `depth` k behind it, in order. The pill (the count of the send) stays on the front card.
+- **Thumbnails on the back cards (2026-12-13):** they were empty decoration; each card now draws its
+  own photo (`StackBackCard.svelte`: member `depth`'s decrypted blob through the ordinary pool, an
+  `<img>`). It asks only once the front card has its blob (so only a row near the screen pays), in the foreground lane ranked by the row's distance like the front photo (2026-12-14: the background lane is SUSPECTED of having left a visible card empty behind a busy thread; an iPhone run with nine fans of 2.5 MiB screenshots reproduced only a transient empty sheet at +1 s of a cold start), and
+  only for the at most three cards drawn, never for all ten of a send. A video member or a failed
+  load leaves its card plain (logged). A failure that is not a lost link is not retried while the card stays on screen, exactly like the front photo (its answer is the manual Retry, which a decorative card has none of). A healthy card logs nothing. A card that unmounts without having painted logs ONCE at info, which the in-app ring records: "left without painting, state <never-enabled|requested|loaded|failed (cause)|not-drawable>" when it unmounts first; "loaded" (the img onload never fired) separates a decode/paint defect from a starved or failed fetch. The cards keep `overflow-hidden` so the photo follows the corner.
 - **Pivot:** every card turns about its bottom centre (`transform-origin: 50% 100%`), no scale-down.
   The card is 192 px wide (`w-48`) and at most 224 px tall (`max-h-56`), so a fan fits a 351 px
   phone bubble.
@@ -103,5 +108,5 @@ before: nothing breaks and nothing is retired ([legacy-compatibility](../../lega
 `mediaBatch.test.ts`, `proto/codec.mediaBatch.test.ts` (round trip and an old reader),
 `utils/chat/mediaBatchGrouping.test.ts`, `utils/chat/buildMediaMessage.batch.test.ts`,
 `components/chat/ChatMessageGroups.mediaStack.svelte.test.ts`,
-`components/messages/MessageMediaRenderer.stack.svelte.test.ts` (pill, viewer on the batch, no
+`components/messages/MessageMediaRenderer.stack.svelte.test.ts` (back thumbnails requested and drawn, angle by count, pill, viewer on the batch, no
 thumbnail download, download in the viewer, the long-press sheet and the hover menu).

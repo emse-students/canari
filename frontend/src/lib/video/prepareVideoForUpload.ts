@@ -28,7 +28,6 @@
 import type { Conversion, DiscardedTrack } from 'mediabunny';
 import {
   AUDIO_BITRATE,
-  VIDEO_KEY_FRAME_INTERVAL,
   VIDEO_PROFILES,
   planVideoEncoding,
   type VideoEncodingPlan,
@@ -44,9 +43,11 @@ import {
   type DecodedChunk,
 } from './audioTimeline';
 import { declareMp4Duration } from '$lib/utils/mp4Duration';
+import { customSourceOptions, type PickedMediaSource } from '$lib/utils/pickedMediaSource';
 import { metadataLeftIn, neutraliseTrackUserData, strippedOutputTags } from './mp4Metadata';
 import { reencodedMediaName } from '$lib/utils/reencodedMediaName';
 import { LoudnessMeter, type MediaLoudness } from './loudnessMeter';
+import { videoConversionOptions } from './videoEncoderTuning';
 import { isAppActive, isAppInForeground, watchViewLoss } from '$lib/utils/appForeground';
 
 /**
@@ -155,6 +156,8 @@ export interface PreparedVideo {
   height: number;
   /** Its duration in seconds. */
   durationSeconds: number;
+  /** The plan's `reduced`: the output got a lower resolution than the profile or the source would give. */
+  reduced: boolean;
   /** The source's size and the output's, for the log line and the caller's own. */
   sourceBytes: number;
   outputBytes: number;
@@ -175,12 +178,14 @@ function describeDiscarded(discarded: DiscardedTrack[]): string {
 /**
  * Prepares `source` for upload: reads it, re-encodes it to the one format, and returns the result.
  *
- * @param source A picked `File`, a recorder's `Blob`, a gallery video - any container the engine's
- *               demuxers know (MP4, MOV, WebM, Matroska...).
+ * @param source A picked `File`, a recorder's `Blob`, a gallery video, or a native pick read by
+ *               ranges (`PickedMediaSource`) - any container the engine's demuxers know (MP4, MOV,
+ *               WebM, Matroska...). It is read by RANGES and never whole, so a source of any size
+ *               costs the page the slices the demuxer asks for.
  * @throws {VideoPrepareError} for every way it can fail, each with its {@link VideoPrepareFault}.
  */
 export async function prepareVideoForUpload(
-  source: Blob,
+  source: PickedMediaSource,
   options: PrepareVideoOptions = {}
 ): Promise<PreparedVideo> {
   const {
@@ -205,7 +210,10 @@ export async function prepareVideoForUpload(
 
   // Loaded on demand: the demuxers and muxers are only paid for by a member who picks a video.
   const mb = await import('mediabunny');
-  const input = new mb.Input({ source: new mb.BlobSource(source), formats: mb.ALL_FORMATS });
+  const input = new mb.Input({
+    source: new mb.CustomSource(customSourceOptions(source)),
+    formats: mb.ALL_FORMATS,
+  });
   let conversion: Conversion | null = null;
   const onAbort = () => {
     console.debug('[video-prep] abort requested');
@@ -348,6 +356,8 @@ export async function prepareVideoForUpload(
         : audioRoute === 'encode'
           ? profile.audioBitrate
           : 0;
+    // The copy of a dear track on an engine with no AAC encoder is a route chosen on facts, not a
+    // fallback: the line below carries the two facts that chose it (route, measured bitrate, encoder).
     console.debug(
       `[video-prep] audio: ${audioRoute}, ${Math.round(audioBitrate / 1000)} kb/s` +
         (canEncodeAac !== null ? `, AAC encoder ${canEncodeAac ? 'present' : 'absent'}` : '')
@@ -392,22 +402,7 @@ export async function prepareVideoForUpload(
       output,
       tracks: 'primary',
       showWarnings: false,
-      video: {
-        codec: 'avc',
-        width: plan.width,
-        height: plan.height,
-        fit: 'contain',
-        quality: new mb.Quality({ bitrate: plan.videoBitrate, bitrateMode: 'variable' }),
-        // CONSTANT, whatever the source: every frame lands on the 1/30 s grid, a hole in a
-        // variable-rate source is filled by holding the frame before it, and the track's timescale
-        // is the rate itself. The audio keeps the source's own timeline (holes restored below).
-        frameRate: plan.frameRate,
-        keyFrameInterval: VIDEO_KEY_FRAME_INTERVAL,
-        // Baked into the frames: a rotation left in the track header is one more thing every
-        // player, MSE included, has to honour for the video to stand up.
-        allowTransformationMetadata: false,
-        forceTranscode: true,
-      },
+      video: videoConversionOptions(mb, plan),
       audio: audioConversionOptions(mb, audioRoute, profile.audioBitrate, {
         holes: audioHoles,
         start: windowStart,
@@ -511,11 +506,9 @@ export async function prepareVideoForUpload(
     console.debug('[video-prep] output read back: no metadata box, no header time');
     const mimeType = await output.getMimeType();
     // Keeps the source's name stem, the extension follows the new type (owner, 2026-12-05).
-    const file = new File(
-      [buffer],
-      reencodedMediaName(source instanceof File ? source.name : '', mimeType),
-      { type: mimeType }
-    );
+    const file = new File([buffer], reencodedMediaName(source.name ?? '', mimeType), {
+      type: mimeType,
+    });
     console.debug(
       `[video-prep] done in ${Math.round(performance.now() - started)} ms: ${source.size} -> ` +
         `${buffer.byteLength} bytes, ${file.type}`
@@ -525,6 +518,7 @@ export async function prepareVideoForUpload(
       width: plan.width,
       height: plan.height,
       durationSeconds,
+      reduced: plan.reduced,
       sourceBytes: source.size,
       outputBytes: buffer.byteLength,
       loudness,

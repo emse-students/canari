@@ -94,7 +94,7 @@ Recorded so no question answered here is asked again. Each line names where its 
   destinataires" (the same list, that conversation ticked) and the conversation's name, which sends
   there in one tap. The list's first row reads **"Publier"**, not "Publier sur CanaReels". **No save
   button** on the review. **No camera icon on the conversation rows.** **Community salons in the list
-  move to `1.7.1`** ([reels-in-salons](../backlog.d/reels-in-salons.md)).
+  move to `1.7.1`** ([reels-in-salons](../backlog.d/social-spaces-audience-and-communities.md#canareels-sent-to-community-salons-rc-8-the-salon-send-path-and-the-salon-rows-of-envoyer-)).
 - **A PHOTO taken in the CanaReels tab gets the same review as a video** ("Publier" / "Envoyer à...")
   and arrives as an ordinary image in the chosen chats (D-photo).
 - **The `1.7.0` stable ships once every reading is taken**, even if that is tomorrow.

@@ -20,6 +20,7 @@ import android.webkit.JavascriptInterface
 import android.webkit.WebView
 import androidx.activity.SystemBarStyle
 import androidx.activity.enableEdgeToEdge
+import app.tauri.gallery.SaveDocumentBridge
 import androidx.core.splashscreen.SplashScreen.Companion.installSplashScreen
 import androidx.core.view.ViewCompat
 import androidx.core.view.WindowCompat
@@ -43,7 +44,9 @@ import fr.emse.canari.keyboard.ImeAnswer
 import fr.emse.canari.keyboard.imeAnswerOf
 import fr.emse.canari.keyboard.imeAnnouncementScript
 import fr.emse.canari.keyboard.imeCssPx
+import fr.emse.canari.keyboard.SafeAreaPx
 import fr.emse.canari.keyboard.rideableImeAnimation
+import fr.emse.canari.keyboard.safeAreaScript
 import fr.emse.canari.keyboard.sampleImeCurve
 import fr.emse.canari.orientation.OrientationMode
 import fr.emse.canari.orientation.TURN_SIZE_STOP_SCRIPT
@@ -190,6 +193,13 @@ class MainActivity : TauriActivity() {
         IncomingShare.sweepOrphansOnce(this)
         // The file chooser's copies an earlier process left (PickedFiles), for the same reason.
         PickedFiles.sweepOnce(this)
+        // THE SAVE PICKER OUTLIVES THE PROCESS: its launcher is registered under a fixed key on EVERY
+        // create, so a recreated activity receives the result of a picker opened before Android ended
+        // the app (a one-time microphone grant), and finishes the copy. A fresh start (no saved state)
+        // abandons what the dead task left. The page takes what it must tell the member (SaveDocumentBridge).
+        SaveDocumentBridge.register(this, freshStart = savedInstanceState == null) {
+            tellPage("canari-save-outcome")
+        }
         if (savedInstanceState == null && !fromHistory && IncomingShare.isShare(intent)) {
             IncomingShare.capture(this, intent) { runOnUiThread { pushIncomingShare() } }
         }
@@ -277,8 +287,41 @@ class MainActivity : TauriActivity() {
             if (imeAnnouncements.shouldAnnounce(ime)) {
                 announceIme(ime, imeAnimationCapture.take(), "the keyboard moved")
             }
+            val bars = insets.getInsets(WindowInsetsCompat.Type.systemBars() or WindowInsetsCompat.Type.displayCutout())
+            publishSafeArea(SafeAreaPx(top = bars.top, bottom = bars.bottom, left = bars.left, right = bars.right), "insets changed")
             insets
         }
+    }
+
+    /** The safe area the page holds (`publishSafeArea`); null until one is sent, and after a new document. */
+    private var publishedSafeArea: SafeAreaPx? = null
+
+    /** True once the "no WebView yet" decision of `publishSafeArea` was logged: it is logged once. */
+    private var loggedSafeAreaBeforeWebView = false
+
+    /**
+     * Publishes the window's system-bar and cutout insets to the page as CSS variables
+     * (`safeAreaScript`): THE ONE SOURCE of the safe area on Android, because an older System WebView
+     * reports `env(safe-area-inset-*)` as 0 on an edge-to-edge window and the header drew under the
+     * status bar (measured 2026-12-12, Chrome 124 on Android 15). Sent only when the value changed
+     * or the page is a new document (`forget`); the system bars are NOT withdrawn while the keyboard
+     * is up (the page pins the bottom itself, `keyboardSafeAreaBottomOverride`).
+     */
+    private fun publishSafeArea(px: SafeAreaPx, why: String, forget: Boolean = false) {
+        if (forget) publishedSafeArea = null
+        if (px == publishedSafeArea) return
+        val webView = liveWebView ?: run {
+            // Before the WebView exists the insets pass runs several times; the page's ready signal
+            // (`forget = true`) is the defined first publish, so say so once, not on every pass.
+            if (!loggedSafeAreaBeforeWebView) {
+                loggedSafeAreaBeforeWebView = true
+                Log.d("MainActivity", "safe area $px: no WebView yet, first published at the page's ready signal")  // log-safe: four inset sizes in px, numbers the shell computed
+            }
+            return
+        }
+        publishedSafeArea = px
+        Log.d("MainActivity", "safe area: $px px -> page told ($why)")  // log-safe: four inset sizes in px, numbers the shell computed
+        webView.evaluateJavascript(safeAreaScript(px, resources.displayMetrics.density), null)
     }
 
     /** What the page holds of the keyboard's inset, and what is on its way (`ImeAnnouncements`). */
@@ -533,7 +576,19 @@ class MainActivity : TauriActivity() {
                 val content = findViewById<View>(android.R.id.content) ?: return@runOnUiThread
                 val ime = ViewCompat.getRootWindowInsets(content)?.getInsets(WindowInsetsCompat.Type.ime())?.bottom ?: 0
                 imeAnnouncements.forgetPage()
+                // A reloaded document holds no status bar request (its holder count starts at 0), so a
+                // bar the previous document hid would stay hidden: show it here, once per document.
+                // The viewer hides it again from its own effect if it is turned.
+                WindowCompat.getInsetsController(window, window.decorView).show(WindowInsetsCompat.Type.statusBars())
+                Log.d("MainActivity", "status bar shown for a new page")
                 announceIme(ime, null, "the page said it is ready")
+                // A new document has none of the inline variables the previous one held.
+                val bars = ViewCompat.getRootWindowInsets(content)?.getInsets(WindowInsetsCompat.Type.systemBars() or WindowInsetsCompat.Type.displayCutout())
+                if (bars == null) {
+                    Log.w("MainActivity", "safe area: no root insets at the page's ready signal - published on the first insets pass")
+                } else {
+                    publishSafeArea(SafeAreaPx(top = bars.top, bottom = bars.bottom, left = bars.left, right = bars.right), "the page said it is ready", forget = true)
+                }
             }
         }
     }
@@ -800,6 +855,26 @@ class MainActivity : TauriActivity() {
                 controller.isAppearanceLightStatusBars = light
                 controller.isAppearanceLightNavigationBars = light
                 Log.d("MainActivity", "theme=$theme -> light bar icons=$light")
+            }
+        }
+
+        /**
+         * THE STATUS BAR, HIDDEN OR SHOWN (2026-12-14): the CanaReels viewer draws edge to edge when
+         * the phone is turned. A swipe from the top edge shows the bar again, transiently.
+         */
+        @JavascriptInterface
+        fun setStatusBarHidden(hidden: Boolean) {
+            runOnUiThread {
+                val controller = WindowCompat.getInsetsController(window, window.decorView)
+                if (hidden) {
+                    controller.systemBarsBehavior =
+                        androidx.core.view.WindowInsetsControllerCompat.BEHAVIOR_SHOW_TRANSIENT_BARS_BY_SWIPE
+                    controller.hide(WindowInsetsCompat.Type.statusBars())
+                    Log.d("MainActivity", "status bar hidden")
+                } else {
+                    controller.show(WindowInsetsCompat.Type.statusBars())
+                    Log.d("MainActivity", "status bar shown")
+                }
             }
         }
 
@@ -1176,6 +1251,7 @@ class MainActivity : TauriActivity() {
      */
     override fun onDestroy() {
         super.onDestroy()
+        SaveDocumentBridge.unregister(this)
         if (CallRingPlayer.screenHold === ringScreenHold) CallRingPlayer.screenHold = null
         val webView = liveWebView ?: run {
             Log.d("MainActivity", "onDestroy: no WebView was ever created, nothing to destroy")

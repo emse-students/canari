@@ -152,6 +152,7 @@ import {
   enqueueOutboxMessage,
   enqueueOutboxTake,
   isEnqueueQuotaFailure,
+  isEnqueueStorageClosedFailure,
   outboxReelSendDeleted,
   outboxReelTakeReachOf,
   settlementHeld,
@@ -220,6 +221,7 @@ import { canonicalUserId } from '$lib/mls-client/leafIdentity';
 import { ReactionsByConversation } from '$lib/utils/chat/reactionsByConversation';
 import { claimChannelReadSignal } from '$lib/utils/chat/channelReadSignal';
 import { isVideoPrepareError, prepareVideoForUpload } from '$lib/video/prepareVideoForUpload';
+import { preparedAtPick } from '$lib/video/preparedAtPick';
 import { videoPrepareFailureMessage } from '$lib/video/videoPrepareMessages';
 import { categoryOfConversation } from '$lib/notifications/categories';
 import {
@@ -287,6 +289,16 @@ interface StoreStepOutcome {
   left: number;
   orphans: number;
   threw: boolean;
+}
+
+/**
+ * What the composer says when the durable queue refused a media send: the cause the member can act on
+ * (storage full, a storage connection the browser closed) and the generic line otherwise.
+ */
+function enqueueRefusalMessage(error: unknown): string {
+  if (isEnqueueQuotaFailure(error)) return m.chat_media_send_error_storage_full();
+  if (isEnqueueStorageClosedFailure(error)) return m.chat_media_send_error_storage_closed();
+  return m.chat_media_send_error_generic();
 }
 
 /**
@@ -4611,9 +4623,7 @@ export function useMessaging() {
         const mediaRefusal = emptyFile
           ? m.chat_media_unreadable()
           : (describeApiRefusal(status, m.chat_media_action_send()) ??
-            (isEnqueueQuotaFailure(error)
-              ? m.chat_media_send_error_storage_full()
-              : m.chat_media_send_error_generic()));
+            enqueueRefusalMessage(error));
         // The file that threw is the first one not sent: the loop stops at it.
         const restageable = fileEntries.slice(sentMediaMessageCount + (emptyFile ? 1 : 0));
         const unsent = fileEntries.length - sentMediaMessageCount;
@@ -4884,6 +4894,19 @@ export function useMessaging() {
     maxBytes: number | undefined,
     ctx: MessagingContext
   ): Promise<import('$lib/media').PendingMediaFile | null> {
+    // ALREADY ENCODED AT PICK TIME (`preparedAtPick.ts`): staged as is, never encoded twice.
+    const atPick = preparedAtPick(file, maxBytes);
+    if (atPick) {
+      ctx.log(`[MEDIA] video staged as prepared at pick: ${atPick.file.size} bytes`);
+      return {
+        file: atPick.file,
+        ...(atPick.dims?.width ? { width: atPick.dims.width } : {}),
+        ...(atPick.dims?.height ? { height: atPick.dims.height } : {}),
+        ...(atPick.placeholder ? { placeholder: atPick.placeholder } : {}),
+        ...(atPick.durationMs ? { durationMs: atPick.durationMs } : {}),
+        ...(atPick.loudness ? { loudness: atPick.loudness } : {}),
+      };
+    }
     try {
       const prepared = await prepareVideoForUpload(file, videoPreparation.optionsFor(maxBytes));
       ctx.log(
@@ -5075,11 +5098,7 @@ export function useMessaging() {
         // bubbles are drawn below. Anything else wrote nothing, and the member is told.
         if (!(e instanceof MessageWrittenError)) {
           ctx.log(`[MEDIA] chat reel ${takeId.slice(0, 8)}… NOT queued: ${String(e)}`);
-          ctx.setSendError(
-            isEnqueueQuotaFailure(e)
-              ? m.chat_media_send_error_storage_full()
-              : m.chat_media_send_error_generic()
-          );
+          ctx.setSendError(enqueueRefusalMessage(e));
           return null;
         }
         console.error(`[MEDIA] chat reel ${takeId.slice(0, 8)}… queued, with a fault:`, e);

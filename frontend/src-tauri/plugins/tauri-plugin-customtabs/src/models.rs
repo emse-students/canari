@@ -11,6 +11,10 @@ use serde::{Deserialize, Serialize};
 ///   alert) - nothing comes back, and the page must hand its button back.
 /// - `HandedOff` (Android): the Chrome Custom Tab is a separate activity the OS owns; the plugin
 ///   cannot see it end, and its end IS the app's foreground edge, which the page already observes.
+/// - `Dismissed` (iOS, `open_payment_page` / `close_payment_page` only): the payer's page (a
+///   `SFSafariViewController`) is gone - the payer tapped "Done", or the app's own payment return
+///   closed it. The page reads the payment's state from this, since a sheet that goes away raises no
+///   foreground edge.
 ///
 /// A session that failed for any other reason is not an outcome: the command REJECTS.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
@@ -19,6 +23,7 @@ pub enum CustomTabOutcome {
     Completed,
     Cancelled,
     HandedOff,
+    Dismissed,
 }
 
 /// What `open_custom_tab` answers: `{ "outcome": "completed" | "cancelled" | "handedOff" }`.
@@ -39,6 +44,7 @@ mod tests {
             (CustomTabOutcome::Completed, "completed"),
             (CustomTabOutcome::Cancelled, "cancelled"),
             (CustomTabOutcome::HandedOff, "handedOff"),
+            (CustomTabOutcome::Dismissed, "dismissed"),
         ] {
             let json = format!(r#"{{"outcome":"{wire}"}}"#);
             let parsed: OpenCustomTabResponse = serde_json::from_str(&json).unwrap();

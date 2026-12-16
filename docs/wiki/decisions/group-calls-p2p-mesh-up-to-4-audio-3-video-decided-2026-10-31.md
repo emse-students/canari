@@ -111,7 +111,7 @@ Each is one pull request or more; none is built by the D3 change.
 4. **WP-GC4 - the relay setting (D2)**: **server half BUILT 2026-11-13** -
    `platform_config.call_relay` (`none` | `call-service`, core migration 023, `none` in production
    and on dev until the client's SFU leg ships), read at a group call's `initiate`; with
-   `call-service`, a caller that declares `groupCallVersion >= 2` goes through the SFU FROM THE START (`mode: sfu` signed into the tokens - interim until WP-GC5); the
+   `call-service`, a caller that declares `groupCallVersion >= 3` goes through the SFU FROM THE START (`mode: sfu` signed into the tokens - interim until WP-GC5); the
    SFU's atomic seat cap (2..=8), the sender's user id as each forwarded track's stream id, and the
    late joiner's renegotiation; a 5-party encrypted call through the SFU in CI
    ([calls](../frontend/modules/calls.md#the-relay-leg-wp-gc4-2026-11-13),
@@ -120,7 +120,7 @@ Each is one pull request or more; none is built by the D3 change.
    (`services/callSfuLeg.ts`, `roomTokenMode` - a signed `cloudflare` mode is refused as
    `RoomTokenModeUnsupportedError`; the SFU `Joined { others }`; the CI's relayed call now runs through
    it - [calls](../frontend/modules/calls.md#the-apps-sfu-leg-wp-gc4-client-2026-11-16)).
-   Owed: its `CallService` wiring once WP-GC6 merges, then `groupCallVersion` 2. A renegotiation scheduled while the peer holds a remote offer is retried
+   Owed: its `CallService` wiring once WP-GC6 merges, then `groupCallVersion` 3 (the mesh with epoch-keyed media is 2). A renegotiation scheduled while the peer holds a remote offer is retried
    once it is stable again (#3497); a reading under joins faster than a round trip is still owed.
 5. **WP-GC5 - the switch (D1)**: on the participant past the cap, everyone opens the SFU leg,
    proves it, then closes the mesh legs; a rig row that FAILS when any frame crosses the SFU leg
@@ -136,4 +136,4 @@ Delete this entry when WP-C11 ships; its rule goes to `durable-rules.md`, the me
 
 **The readings the group-call build owes once it ships in a stable (carried here on 2026-11-14 from three reading entries deleted by the owner's rule that a reading of unshipped code is deleted: none of WP-GC1 to WP-GC4, #3489-#3502, is in `v1.6.12`).** File them as readings on the pre-release that first carries the group-call client, not before. (1) On dev with `group_calls_mode = mesh`, a three-way AUDIO call and a three-way VIDEO call between the Mi 9T, the iPhone 12 and a desktop browser, each started once from each phone: every participant hears and (video) sees the two others, the shield shows everywhere, each log has one `[leg ...]` line set per other participant with `E2E path check ... PASS`, a leave closes only that leg (`leg closed`) until the last, one member declining changes nothing for the two others. (2) The Mi 9T and the iPhone 12 each as a sender to two receivers for five minutes: each leg's `[CALL_REPORT]` (fps sent, ladder rung, `videoSendReduced`), the phone's CPU (Android `top`, Xcode gauge) and temperature; whether the cap of 3 in video holds. (3) On the iPhone 12 in the three-way call, the worker's `E2E receiver transformer #N` lines (one per participant), no `E2E key mismatch`, no `undecryptable`, both voices heard, each leg's `[CALL_REPORT]` (`callId/<user8>`) carrying decrypted frames: whether WebKit hands each receiver transform ITS options when one page holds two peer connections.
 
-_2026-11-20, a pointer:_ WP-GC6's client half (`callRoomOccupancy.ts`) lives on the unmerged local branch `feat/group-calls-wp1`, behind `main`; the SFU leg's `CallService` wiring waits on it (see [the empty-room entry](../backlog.d/group-call-empty-room-answer-and-outcome-less-ring.md)).
+_2026-11-20, a pointer:_ WP-GC6's client half (`callRoomOccupancy.ts`) lives on the unmerged local branch `feat/group-calls-wp1`, behind `main`; the SFU leg's `CallService` wiring waits on it (see [the empty-room reading](../device-verification.md#the-group-call-mesh-readings-of-2026-12-14-on-dev)).

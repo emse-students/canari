@@ -14,6 +14,7 @@
  * answer is shown is still the counter's.
  */
 import { Log } from '$lib/utils/Log';
+import { SERVER_PACE_MS, createPacer } from './pacing';
 import type { PostEntity } from '$lib/posts/api';
 import type { PostSearchCriteria, PostSearchPick } from '$lib/posts/postSearchFilters';
 import { hasSearchCriteria } from '$lib/posts/postSearchFilters';
@@ -28,8 +29,7 @@ import {
   type SearchSource,
 } from './types';
 
-/** How long the typing must pause before the words are sent to a server. */
-export const SERVER_PACE_MS = 400;
+export { SERVER_PACE_MS };
 
 /** One section's answer as the page draws it. */
 export interface SectionState<H = SearchHit> {
@@ -88,7 +88,7 @@ export function createUniversalSearch(opts: {
   const posts = $state<SectionState<PostEntity>>(idle(OVERVIEW_LIMIT));
   /** The number of the latest run asked of each section (plain, never drawn). */
   const epochs: Partial<Record<SearchSectionId, number>> = {};
-  let serverTimer: ReturnType<typeof setTimeout> | null = null;
+  const pacer = createPacer();
   let disposed = false;
 
   function nextEpoch(section: SearchSectionId): number {
@@ -182,8 +182,7 @@ export function createUniversalSearch(opts: {
   }
 
   function cancelPacedRun(): void {
-    if (serverTimer) clearTimeout(serverTimer);
-    serverTimer = null;
+    pacer.cancel();
   }
 
   /** Marks the server sections as asked, so the page says "searching" while the pause runs. */
@@ -226,15 +225,13 @@ export function createUniversalSearch(opts: {
     setQuery(next: string): void {
       query = next;
       runAll(true);
-      cancelPacedRun();
       markServerSectionsPending();
-      serverTimer = setTimeout(() => {
-        serverTimer = null;
+      pacer.schedule(() => {
         void runPosts();
         for (const section of SEARCH_SECTIONS) {
           if (section !== 'posts' && sourceOf(section) === 'server') void runSection(section);
         }
-      }, SERVER_PACE_MS);
+      });
     },
 
     /** Enter, or the phone's search key: every section now, no pause. */

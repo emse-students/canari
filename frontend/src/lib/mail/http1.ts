@@ -170,10 +170,12 @@ class ResponseReader {
 
   /**
    * The error for a stream that ended before the response was whole, typed HERE where the end is
-   * known: our own close is `closed_by_us` (a cancellation), anything else is `ended`.
+   * known: our own close is `closed_by_us` (a cancellation), anything else is `ended`. A close
+   * ordered AFTER another end already landed (the stream was dead while this exchange's write was
+   * still stuck) is ours too: the stop is what the exchange is abandoned for, so nothing is accused.
    */
   private endedError(detail: string): HttpProtocolError {
-    const ours = this.stream.end?.kind === 'closed_by_us';
+    const ours = this.stream.end?.kind === 'closed_by_us' || this.stream.closeOrdered;
     Log.d('MAIL-HTTP', `the stream ended ${detail} (${ours ? 'closed by us' : 'not by us'})`);
     return new HttpProtocolError(ours ? 'closed_by_us' : 'ended', detail);
   }
@@ -230,10 +232,7 @@ class ResponseReader {
     }
     const end = this.stream.end?.kind;
     if (end !== 'tls_closed') {
-      throw new HttpProtocolError(
-        'ended',
-        `a body framed by the end, which was ${end ?? 'unknown'}`
-      );
+      throw this.endedError(`in a body framed by the end, which was ${end ?? 'unknown'}`);
     }
     return this.queue.take(this.queue.size);
   }
@@ -360,6 +359,11 @@ export class Http1Connection {
   /** Whether another request may be sent on this connection. */
   get usable(): boolean {
     return !this.spent && !this.retiring && !this.stream.ended;
+  }
+
+  /** How many requests are in flight or queued: 1 means the one asking is alone on the stream. */
+  get inFlight(): number {
+    return this.pending;
   }
 
   /** Whether no request is in flight or queued: closing the stream now cuts nobody's answer. */

@@ -80,18 +80,18 @@ questions the first draft of this page left open, the same day.
 7. **An association's live is ended and moderated (chat lines, viewers) by its other `POST_AS_ASSO`
    holders**, not only by the broadcaster. Built 2026-12-02 (`LivesService.speaksFor`, the one
    predicate; L2, L4, L5); the bureau's own queue is the part left
-   ([WP](backlog.d/p2-an-association-live-is-moderated-by-its-co-holders.md)).
+   ([WP](backlog.d/lives-replay-chat-cap-and-polling.md#p2---a-bureau-holder-who-is-not-a-content-moderator-sees-no-live_chat-report-of-its-lives)).
 8. **Agenda: a BDE validates, rejects or deletes an event, but never rewrites another body's event
    text.** The same rule for **forms**, which the platform admin and the parent BDE's super-admin edit
    today. **Built 2026-11-30** ([what it is](#validate-never-rewrite-built-2026-11-30)).
 9. **Sanctions: the mute extends to votes, comment likes and nicknames.** Community and group messages
    stay outside it - each place regulates itself. Account suspension touches MiConnect and is a
-   [decided 2026-11-19: a platform admin suspends, in Canari only](backlog.d/a-platform-admin-suspends-an-account-in-canari.md).
+   [decided 2026-11-19: a platform admin suspends, in Canari only](backlog.d/admin-people-and-observatory.md#a-platform-admin-suspends-an-account-in-canari-only-owner-2026-11-19).
    Votes and comment likes are built; nicknames: Built: [moderation-and-blocking](moderation-and-blocking.md#community-nickname-reports).
 10. **Encrypted groups (MLS): ALL MEMBERS ARE EQUAL.** *"A quoi sert un role d'admin dans les groupes ?
     Les communautes oui, les groupes, tout le monde est a egalite non ?"* The unread `role` column of
     `dm_group_members` and its misleading comment go; removing a member stays open to every member.
-    [WP, a held migration](backlog.d/p3-the-unread-mls-group-role-column-is-dropped.md).
+    The entity maps it inert (never selected, inserted or updated); [a held migration drops the column](backlog.d/held-migrations-and-dead-schema.md#p3---dm_group_membersrole-promises-group-admins-that-do-not-exist-a-held-migration).
 11. **The writer of an association's post is visible to its moderators** (the platform admin, the
     BDE in scope), as an association comment's already is; **the raw `authorId` of `/posts/hidden` is
     closed.** Built 2026-11-17: one rule serves it everywhere, `/posts/hidden` included (P8); the
@@ -356,7 +356,7 @@ The clients draw the pencil from what the server serves, apart from the bin: `ca
 | Mute / unmute (ONE platform-wide row) | yes | yes, a person of its spaces (U3) | no (U3) | no | no | no |
 | Set another member's nickname | no | no | no | **yes, unless muted** (U4) | clear their own | no |
 | Handle a reported nickname | **recourse**: clears it from the queue (U5) | no | no | **yes**: reads its community's reports, clears or dismisses (U5) | - | a member reports |
-| Suspend an account | open question | - | - | - | - | - |
+| Suspend an account | open question [SUSPEND] | - | - | - | - | - |
 
 - (U1) `CS/users/users.controller.ts` behind `GlobalAdminGuard`, fields in `CS/users/profile-edit.service.ts`.
 - (U2) `PATCH /users/me` is the person's own writer of the bio (`CS/users/dto/user.dto.ts`); a moderator's erasure is `POST /users/:id/bio/erase` (`CS/users/bio-erasure.controller.ts`, built 2026-11-30), which empties it and records the erased text in `bio_erasures`; `profile-edit.service.ts` does not cover the bio. The scope is asked of social-service (`mayModerateUser`, as U3), never copied.
@@ -391,8 +391,8 @@ delete `SS/channels/channel.service.ts` with `SS/channels/moderation-grant.ts`, 
 | Block (refuses an add, a call, a 1-to-1) | - | - | yes | - |
 
 `assertCallerMayMutateMembership` (`CD/controllers/members.controller.ts`, "A PLATFORM GLOBAL ADMIN IS
-NOT EXEMPT"). The `role` column (`CD/entities/group-member.entity.ts`) is written `member` by
-`CD/utils/group-membership.ts` and read nowhere - to drop.
+NOT EXEMPT"). The `role` column is mapped inert by `CD/entities/group-member.entity.ts` (the writer in
+`CD/utils/group-membership.ts` is gone too); only the column itself remains, for the held DROP.
 
 ### Reports - which queue, and what follows
 
@@ -439,7 +439,7 @@ moderation read (`allowHidden` passes it, `SS/posts/post-openable.ts`). Unchange
 | Not decided | - | events, forms | not covered |
 | Broadcast ladder | AP, BM | warning, 30-day suspension of broadcasting, withdrawal ([lives](services/lives.md#the-strike-ladder-wp-l8b)) | same |
 | Bio erasure | AP, BM of the person's spaces | the bio emptied, never rewritten (decision 16) | built 2026-11-30, ONE route (`POST /users/:id/bio/erase`, core-service) asking social-service for the scope; recorded in `bio_erasures` (the journal adopts that row); **the person is told** ([the notice](moderation-and-blocking.md#the-person-is-told-of-an-erased-bio-decision-16-built-2026-12-06), built 2026-12-06) |
-| Account suspension | - | [decided 2026-11-19, not built](backlog.d/a-platform-admin-suspends-an-account-in-canari.md) | does not exist |
+| Account suspension | - | [decided 2026-11-19, not built](backlog.d/admin-people-and-observatory.md#a-platform-admin-suspends-an-account-in-canari-only-owner-2026-11-19) | does not exist |
 
 ---
 
@@ -447,12 +447,12 @@ moderation read (`allowHidden` passes it, `SS/posts/post-openable.ts`). Unchange
 
 | Tag | Gap | Closed by | Target |
 | --- | --- | --- | --- |
-| `GRID` | nothing asserts this page | [the grid as table-driven specs](backlog.d/the-moderation-authority-grid-is-asserted-by-table-driven-specs.md) | `1.8.0` |
-| `LIVE` | built 2026-12-02 but for the bureau's queue: its holders do not see the `live_chat` reports of their lives | [the live's moderators](backlog.d/p2-an-association-live-is-moderated-by-its-co-holders.md) | `1.8.6` |
+| `LIVE` | built 2026-12-02 but for the bureau's queue: its holders do not see the `live_chat` reports of their lives | [the live's moderators](backlog.d/lives-replay-chat-cap-and-polling.md#p2---a-bureau-holder-who-is-not-a-content-moderator-sees-no-live_chat-report-of-its-lives) | `1.8.6` |
 | `JOURNAL` | built 2026-12-02, the co-holder acts of the `LIVE` entry included | [the journal](moderation-and-blocking.md#the-moderation-journal-decision-13) | `1.8.6` |
 | `NOTICE` | built 2026-12-06, the bio erasure's included | [the notice](moderation-and-blocking.md#the-notice-of-a-moderation-act-decision-14-built-2026-12-06), [the bio's](moderation-and-blocking.md#the-person-is-told-of-an-erased-bio-decision-16-built-2026-12-06) | `1.9.0` |
-| `BIO` | built, recorded and told; no peer reads the row | [the reading](backlog.d/a-moderator-erases-a-bio-reading.md), [journal](moderation-and-blocking.md#the-moderation-journal-decision-13) | `1.8.4` |
-| `MLS` | an unread `role` column promises group admins | [drop the column (held migration)](backlog.d/p3-the-unread-mls-group-role-column-is-dropped.md) | `1.9.0` |
+| `BIO` | built, recorded and told; no peer reads the row | [the reading, closed 2026-12-12](decisions/2026-12-12/readings-the-owner-counts-as-done.md), [journal](moderation-and-blocking.md#the-moderation-journal-decision-13) | `1.8.4` |
+| `SUSPEND` | no account suspension: decided 2026-11-19, not built | [the suspension](backlog.d/admin-people-and-observatory.md#a-platform-admin-suspends-an-account-in-canari-only-owner-2026-11-19) | `1.10.2` |
+| `MLS` | an unread `role` column promises group admins | [drop the column (held migration)](backlog.d/held-migrations-and-dead-schema.md#p3---dm_group_membersrole-promises-group-admins-that-do-not-exist-a-held-migration) | `1.9.0` |
 
 The P1 entries and the grid spec they are proven by go first, in `1.8.0` (the plan's order: P1 first);
 the rest are the newest entries of the backlog and take `1.9.0` under the owner's order of 2026-11-11
@@ -467,22 +467,31 @@ decisions. None is planned.
 
 ## Open questions
 
-- **Account suspension** - [decided 2026-11-19, not built](backlog.d/a-platform-admin-suspends-an-account-in-canari.md).
+- **Account suspension** - [decided 2026-11-19, not built](backlog.d/admin-people-and-observatory.md#a-platform-admin-suspends-an-account-in-canari-only-owner-2026-11-19).
 
 ## How the grid is asserted
 
-A grid nobody tests drifts from the code within a week. [The grid WP](backlog.d/the-moderation-authority-grid-is-asserted-by-table-driven-specs.md)
-writes it as ONE table-driven spec per service, each row `{ grid, action, role, expected }` named
+A grid nobody tests drifts from the code within a week. The grid (built 2026-12-13)
+is written as ONE table-driven spec per service, each row `{ grid, action, role, expected }` named
 after a row and a column of this page, run on the real predicates:
 
 - `apps/social-service/src/moderation/moderation-authority.grid.integration.spec.ts` - posts,
   comments, lives, agenda, forms, people, the reports queue and the journal, against PostgreSQL, on
   one fixture: a space governed by a BDE, a space governed by an institution with no BDE, an
   association under the BDE, a parentless association, an institution, a community, and one person
-  per role.
+  per role. Its gaps are `it.todo` rows in `moderation-authority.grid.gaps.spec.ts` beside it (the CI job
+  running the PostgreSQL specs refuses a todo).
 - `apps/chat-delivery-service/src/controllers/members.controller.grid.spec.ts` - every admitted member
   adds and removes; a platform admin is refused like any non-member.
 
 **A gap is countable**: every grid cell carrying a bracketed tag is one `it.todo` naming that tag (a
 cell with two tags is one row per tag), and the work package turns its rows into
 assertions in the pull request that closes it.
+
+**The parity guard** (`.github/scripts/tests/moderation-grid-parity.test.mjs`, in `make test-ci-scripts`)
+reads the `Action` column of every grid above (the first cell, cut at its first parenthesis, colon
+or dash) and fails when a row has no `{ grid, action }` row in a spec, or the reverse, and when the
+`it.todo` count of a gap cell, or of a tag, differs from the page's. A row whose rule is a private
+method or lives in another service carries a `delegated` pointer instead of cells: the file that
+asserts it and a string that file must still hold. The communities grid is out of scope (its own
+channel specs). A bio, a mute or a nickname row is a real assertion, not a todo.

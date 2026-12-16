@@ -13,12 +13,20 @@ import { randomBytes } from 'crypto';
 import { Repository } from 'typeorm';
 import { clientVersionAtLeast, clientVersionCore } from '../common/client-version';
 import { isUniqueViolation } from '../common/pg-errors';
-import { inReviewCohortSql, isInReviewCohort, sameSideOfReviewCohort } from '../review-cohort';
+import { sameSideOfReviewCohort } from '../review-cohort';
+import { sameSideAsSql } from './minesweeper.cohort-sql';
 import { SubmitMinesweeperDto } from './dto/submit-minesweeper.dto';
 import { MinesweeperBan } from './entities/minesweeper-ban.entity';
 import { MinesweeperChallenge } from './entities/minesweeper-challenge.entity';
 import { MinesweeperReplay } from './entities/minesweeper-replay.entity';
 import { MinesweeperScore } from './entities/minesweeper-score.entity';
+import { MinesweeperAchievementsService } from './minesweeper.achievements.service';
+import type { AchievementLocale } from './minesweeper.achievements.texts';
+import {
+  allMinesFlagged,
+  createAchievementTally,
+  observeAchievementMove,
+} from './minesweeper.achievements';
 import { packMoves, unpackMoves } from './movePacking';
 import {
   PROFILE_MIN_MOVES,
@@ -106,17 +114,6 @@ const SUBMITTABLE: ReadonlyArray<string> = ['open', 'played', 'expired'];
 
 /** Ranked Minesweeper: issue seeds, verify solves by replay, store best times. */
 /**
- * A SQL boolean on the player id `column`: the player stands on the same side of the review cohort's
- * boundary as `userId` (`review-cohort.ts`) - so a review account ranks among the cohort only, and a
- * member never sees a review account on the board. `true` with no cohort configured, or no user.
- */
-function sameSideAsSql(userId: string | undefined, column: string): string {
-  const inCohort = inReviewCohortSql(column);
-  if (inCohort === 'false' || userId === undefined) return 'true';
-  return isInReviewCohort(userId) ? inCohort : `NOT ${inCohort}`;
-}
-
-/**
  * The generator a new ranked challenge is issued with, or null when this client cannot be ranked.
  *
  * RANKED IS OPEN ONLY TO A CLIENT THAT CAN MAKE THE LATEST GENERATOR (owner, 2026-11-13). A time is
@@ -142,7 +139,8 @@ export class MinesweeperService {
     @InjectRepository(MinesweeperBan)
     private readonly bans: Repository<MinesweeperBan>,
     @InjectRepository(MinesweeperReplay)
-    private readonly replays: Repository<MinesweeperReplay>
+    private readonly replays: Repository<MinesweeperReplay>,
+    private readonly achievements: MinesweeperAchievementsService
   ) {}
 
   /** Whether a global admin has banned this user from the ranked game. */
@@ -445,6 +443,7 @@ export class MinesweeperService {
 
     const watch = createCheatWatch();
     const tally = createMoveTally();
+    const achievementTally = createAchievementTally();
     const result = verifySolve(
       challenge.seed,
       moves,
@@ -458,6 +457,7 @@ export class MinesweeperService {
       // opened cells included), and every move is tallied for what a hand does besides opening cells.
       (board, move) => {
         tallyMove(tally, board, move);
+        observeAchievementMove(achievementTally, board, move);
         if (move.type === 'reveal') watchReveal(watch, board, move.y * board.width + move.x);
       }
     );
@@ -523,6 +523,11 @@ export class MinesweeperService {
       flagTapShare: flagTapShare(tally),
       pointerType: dto.pointerType ?? null,
       deviceClass: dto.deviceClass ?? null,
+      guessCount: watch.guesses,
+      flagActions: achievementTally.flagActions,
+      wastedMoves: achievementTally.wastedMoves,
+      wrongFlags: achievementTally.wrongFlags,
+      allMinesFlagged: allMinesFlagged(achievementTally),
     });
     // ONE TRANSACTION: the status and the score land together or not at all, so a failed save leaves
     // the challenge submittable for the retry instead of `submitted` with no score.
@@ -541,6 +546,8 @@ export class MinesweeperService {
       throw err;
     }
     await this.keepReplay(score.id, dto.moves);
+    // Announced on the end-of-game screen only (owner, 2026-12-15); never fails the win.
+    const achievements = await this.achievements.judgeNewWin(userId, score.id);
     this.logger.log(
       `minesweeper score ok user=${userId} id=${challengeId} scored=${durationMs} server=${serverDurationMs} claimed=${dto.claimedDurationMs} gap=${gapMs}ms moves=${moves.length} witnessed=${witnessed} pointer=${dto.pointerType ?? 'none'} device=${dto.deviceClass ?? 'none'}`
     );
@@ -562,6 +569,7 @@ export class MinesweeperService {
       rank,
       previousRank,
       ranksGained,
+      achievements,
     };
   }
 
@@ -615,6 +623,8 @@ export class MinesweeperService {
       rank: await this.rankForDurationMs(best.durationMs),
       previousRank: null,
       ranksGained: 0,
+      // A retry whose answer was lost also heals an award the first call could not make.
+      achievements: await this.achievements.judgeNewWin(userId, score.id),
     };
   }
 
@@ -869,40 +879,35 @@ export class MinesweeperService {
    * game that was lost, abandoned or rejected.
    */
   async stats(userId: string) {
-    const [startedCount, aggregateRows, recent, standing] = await Promise.all([
-      this.startedChallenges(userId),
-      this.scores.query(
-        `
+    const [startedCount, aggregateRows, recent, standing, firstMs, bestRank, promoStanding] =
+      await Promise.all([
+        this.startedChallenges(userId),
+        this.scores.query(
+          `
         SELECT COUNT(*)::int AS won,
-               MIN("durationMs")::int AS best,
-               ROUND(AVG("durationMs"))::int AS average,
-               ROUND(percentile_cont(0.5) WITHIN GROUP (ORDER BY "durationMs"))::int AS median
+               MIN("durationMs")::int AS best
         FROM minesweeper_scores
         WHERE "userId" = $1
         `,
-        [userId]
-      ) as Promise<
-        Array<{
-          won: number | string;
-          best: number | null;
-          average: number | null;
-          median: number | null;
-        }>
-      >,
-      this.scores.query(
-        `
+          [userId]
+        ) as Promise<Array<{ won: number | string; best: number | null }>>,
+        this.scores.query(
+          `
         SELECT id AS "scoreId", "durationMs", "moveCount", "verifiedAt"
         FROM minesweeper_scores
         WHERE "userId" = $1
         ORDER BY "verifiedAt" DESC
         LIMIT ${RECENT_WINS_LIMIT}
         `,
-        [userId]
-      ) as Promise<
-        Array<{ scoreId: string; durationMs: number; moveCount: number; verifiedAt: Date }>
-      >,
-      this.me(userId),
-    ]);
+          [userId]
+        ) as Promise<
+          Array<{ scoreId: string; durationMs: number; moveCount: number; verifiedAt: Date }>
+        >,
+        this.me(userId),
+        this.firstWinMs(userId),
+        this.bestRankEver(userId),
+        this.promoRankOf(userId),
+      ]);
 
     const won = Number(aggregateRows[0]?.won ?? 0);
     // A score always has its challenge, but never trust that for a ratio: won cannot exceed played.
@@ -914,9 +919,11 @@ export class MinesweeperService {
       lost: played - won,
       winRate: played > 0 ? won / played : null,
       bestMs: won > 0 ? (aggregate?.best ?? null) : null,
-      averageMs: won > 0 ? (aggregate?.average ?? null) : null,
-      medianMs: won > 0 ? (aggregate?.median ?? null) : null,
       rank: standing.rank,
+      firstMs,
+      bestRank,
+      promo: promoStanding?.promo ?? null,
+      promoRank: promoStanding?.rank ?? null,
       recent: recent.map((r) => ({
         scoreId: r.scoreId,
         durationMs: r.durationMs,
@@ -924,6 +931,103 @@ export class MinesweeperService {
         verifiedAt: new Date(r.verifiedAt).toISOString(),
       })),
     };
+  }
+
+  /**
+   * The player's rank among the ranked players of THEIR promo (`users.promo`, as the per-promo board counts it: banned
+   * players out, same side of the review cohort, each player's best time), for the stats screen's promo tile. Null
+   * without a best time or without a promo (an account with no cursus is in no promo ranking).
+   */
+  private async promoRankOf(userId: string): Promise<{ promo: number; rank: number } | null> {
+    this.logger.debug(`minesweeper promo rank user=${userId}`);
+    const rows = (await this.scores.query(
+      `
+      /* stats:promorank */
+      SELECT u.promo AS promo,
+             1 + (
+               SELECT COUNT(*)::int FROM (
+                 SELECT MIN(s."durationMs") AS best
+                 FROM minesweeper_scores s
+                 JOIN users pu ON pu.id = s."userId"
+                 WHERE pu.promo = u.promo
+                   AND NOT EXISTS (SELECT 1 FROM minesweeper_bans b WHERE b."userId" = s."userId")
+                   AND ${sameSideAsSql(userId, 's."userId"')}
+                 GROUP BY s."userId"
+               ) bests WHERE bests.best < (SELECT MIN("durationMs") FROM minesweeper_scores WHERE "userId" = $1)
+             ) AS rank
+      FROM users u
+      WHERE u.id = $1 AND u.promo IS NOT NULL
+        AND EXISTS (SELECT 1 FROM minesweeper_scores WHERE "userId" = $1)
+      `,
+      [userId]
+    )) as Array<{ promo: number | string; rank: number | string }>;
+    if (rows.length === 0) return null;
+    return { promo: Number(rows[0].promo), rank: Number(rows[0].rank) };
+  }
+
+  /** The duration of the player's FIRST ranked win (the stats screen's "gain since your start"), or null. */
+  private async firstWinMs(userId: string): Promise<number | null> {
+    const rows = (await this.scores.query(
+      `SELECT "durationMs" FROM minesweeper_scores WHERE "userId" = $1 ORDER BY "verifiedAt" ASC LIMIT 1 /* stats:first */`,
+      [userId]
+    )) as Array<{ durationMs: number }>;
+    return rows[0]?.durationMs ?? null;
+  }
+
+  /**
+   * The best overall rank the player ever held: for each win that set a personal best, the rank that time would have
+   * had among the best times of the others AT THAT MOMENT (later removals are not replayed). Null without a win.
+   * Same side of the review cohort and no banned player, as `rankForDurationMs`.
+   */
+  private async bestRankEver(userId: string): Promise<number | null> {
+    this.logger.debug(`minesweeper best rank ever user=${userId}`);
+    const rows = (await this.scores.query(
+      `
+      /* stats:bestrank */
+      SELECT MIN(r.rank)::int AS best
+      FROM (
+        SELECT s."durationMs", s."verifiedAt"
+        FROM minesweeper_scores s
+        WHERE s."userId" = $1
+          AND s."durationMs" = (
+            SELECT MIN(p."durationMs") FROM minesweeper_scores p
+            WHERE p."userId" = $1 AND p."verifiedAt" <= s."verifiedAt")
+      ) imp
+      CROSS JOIN LATERAL (
+        SELECT 1 + COUNT(*) AS rank FROM (
+          SELECT MIN(o."durationMs") AS best
+          FROM minesweeper_scores o
+          WHERE o."userId" <> $1
+            AND o."verifiedAt" <= imp."verifiedAt"
+            AND NOT EXISTS (SELECT 1 FROM minesweeper_bans b WHERE b."userId" = o."userId")
+            AND ${sameSideAsSql(userId, 'o."userId"')}
+          GROUP BY o."userId"
+        ) bests WHERE bests.best < imp."durationMs"
+      ) r
+      `,
+      [userId]
+    )) as Array<{ best: number | null }>;
+    return rows[0]?.best ?? null;
+  }
+
+  /** The caller's own achievements: earned ones, and the count of locked secrets. */
+  ownAchievements(userId: string, locale?: AchievementLocale) {
+    return this.achievements.view(userId, undefined, locale, true);
+  }
+
+  /**
+   * An achievement the phone declares (a lost game's cause, the tutorial...): see
+   * `MinesweeperAchievementsService.declare`. A banned player cannot earn one.
+   */
+  async declareAchievement(userId: string, id: string, challengeId?: string) {
+    await this.assertNotBanned(userId);
+    const unlocked = await this.achievements.declare(userId, id, challengeId);
+    return { achievements: unlocked };
+  }
+
+  /** A player's achievements as a viewer sees them (hidden for a banned player or across the review cohort). */
+  userAchievements(userId: string, viewerId: string, locale?: AchievementLocale) {
+    return this.achievements.view(userId, viewerId, locale);
   }
 
   async me(userId: string) {
@@ -953,7 +1057,18 @@ export class MinesweeperService {
         actorId: adminId,
         target: { kind: 'game_score', id: scoreId, playerId: score.userId },
       });
+      // The player's achievement lock BEFORE the delete: an award reading the scores cannot interleave with it.
+      await this.achievements.lockPlayer(score.userId, m);
       await m.delete(MinesweeperScore, { id: scoreId });
+      // What only this win justified is revoked (or re-credited to another win) in the same transaction. A savepoint
+      // isolates it: a failure here is logged and the next reconcile heals it, but never undoes the removal.
+      try {
+        await m.transaction((sp) => this.achievements.reconcile(score.userId, sp));
+      } catch (err) {
+        this.logger.error(
+          `minesweeper achievements reconcile failed after removal score=${scoreId} user=${score.userId}: ${err instanceof Error ? err.message : String(err)}`
+        );
+      }
     });
     this.logger.warn(
       `minesweeper score removed id=${scoreId} user=${score.userId} ms=${score.durationMs} by=${adminId}`

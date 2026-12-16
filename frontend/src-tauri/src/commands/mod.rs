@@ -9,6 +9,8 @@ pub mod bench;
 // host test run so CI pins the replacement rules without a device.
 #[cfg(any(target_os = "ios", test))]
 pub mod app_group_share;
+// The in-app log's leave-screen batch handed to this process, which iOS lets finish (2026-12-15).
+pub mod applog_spill;
 pub mod conversation_nicknames;
 pub mod cookies;
 pub mod display_names;

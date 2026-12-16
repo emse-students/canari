@@ -7,18 +7,23 @@
    * Every keystroke may ask the directory; an answer is applied only if it answers the text STILL
    * typed (a counter of requests, never a timer), so a slow answer for "le" never replaces the one
    * for "leca". Enter, a comma or a semicolon turns the text into a chip when it is an address.
+   *
+   * Faces are `MailSenderAvatar`, the face of a person everywhere in Mail: a member's Canari photo.
+   * A burst of new rows costs ONE batched member lookup (`mailSenderFaces`), answers are held, and a
+   * Gravatar is asked only for a row near the viewport, so a typed query never costs more than its
+   * directory calls and rows scrolled out of view load nothing.
    */
   import { X } from '@lucide/svelte';
+  import type { Snippet } from 'svelte';
   import Button from '$lib/components/ui/Button.svelte';
   import Input from '$lib/components/ui/Input.svelte';
-  import AvatarPlaceholder from '$lib/components/shared/AvatarPlaceholder.svelte';
+  import MailSenderAvatar from './MailSenderAvatar.svelte';
   import { m } from '$lib/paraglide/messages';
   import type { MailApi } from '$lib/mail/mailApi';
   import { classifyMailFailure } from '$lib/mail/mailErrors';
   import { displayNameOf } from '$lib/mail/mailFormat';
   import type { DirectoryMatch, MailAddress } from '$lib/mail/mailTypes';
   import { parseMailbox } from '$lib/mail/zimbraParse';
-  import { getInitials } from '$lib/utils/avatar';
   import { Log } from '$lib/utils/Log';
 
   interface Props {
@@ -29,9 +34,11 @@
     api: Pick<MailApi, 'directory'>;
     /** The mailbox is known unreachable: the directory is not asked, one call per keystroke would fail. */
     unreachable?: boolean;
+    /** Drawn at the right end of the line (the composer's "Cc / Cci" link on the first row). */
+    trailing?: Snippet;
   }
 
-  let { label, id, recipients = $bindable(), api, unreachable = false }: Props = $props();
+  let { label, id, recipients = $bindable(), api, unreachable = false, trailing }: Props = $props();
 
   let text = $state('');
   let suggestions = $state<DirectoryMatch[]>([]);
@@ -103,45 +110,55 @@
   }
 </script>
 
-<div class="border-cn-border-field flex flex-col border-b" data-mail-recipients={id}>
-  <div class="flex flex-wrap items-center gap-1.5 px-4 py-1.5">
-    <label for={id} class="text-text-muted w-10 shrink-0 text-sm font-semibold">{label}</label>
-    {#each recipients as recipient (recipient.address)}
-      <span
-        class="bg-cn-surface-alt text-text-main flex items-center gap-1.5 rounded-full py-0.5 pr-1 pl-0.5 text-sm font-semibold"
-        data-mail-chip
-      >
-        <AvatarPlaceholder
-          seed={recipient.address}
-          initials={getInitials(displayNameOf(recipient))}
-          class="text-2xs h-6 w-6 rounded-full"
-        />
-        <span class="text-fade max-w-48" title={recipient.address}>{displayNameOf(recipient)}</span>
-        <Button
-          variant="bare"
-          class="text-text-muted hover:text-text-main rounded-full p-0.5"
-          aria-label={m.mail_recipient_remove({ name: displayNameOf(recipient) })}
-          onclick={() => remove(recipient.address)}
+<div class="border-cn-border flex flex-col border-b" data-mail-recipients={id}>
+  <div class="flex min-h-12 items-start gap-1.5 px-4 py-1">
+    <label
+      for={id}
+      class="text-text-muted flex h-10 w-10 shrink-0 items-center text-sm font-semibold"
+      >{label}</label
+    >
+    <div class="flex min-h-10 min-w-0 flex-1 flex-wrap items-center gap-1.5">
+      {#each recipients as recipient (recipient.address)}
+        <span
+          class="bg-cn-surface-alt text-text-main flex items-center gap-1.5 rounded-full py-0.5 pr-1 pl-0.5 text-sm font-semibold"
+          data-mail-chip
         >
-          <X size={14} />
-        </Button>
-      </span>
-    {/each}
-    <Input
-      {id}
-      type="email"
-      bind:value={text}
-      quiet
-      class="min-w-32 flex-1"
-      autocomplete="off"
-      oninput={(e) => void ask(e.currentTarget.value)}
-      {onkeydown}
-      {onblur}
-      role="combobox"
-      aria-expanded={suggestions.length > 0}
-      aria-controls="{id}-suggestions"
-      aria-autocomplete="list"
-    />
+          <MailSenderAvatar
+            address={recipient.address}
+            name={displayNameOf(recipient)}
+            seed={recipient.address}
+            class="text-2xs h-6 w-6 rounded-full"
+          />
+          <span class="text-fade max-w-32" title={recipient.address}
+            >{displayNameOf(recipient)}</span
+          >
+          <Button
+            variant="bare"
+            class="text-text-muted hover:text-text-main rounded-full p-0.5"
+            aria-label={m.mail_recipient_remove({ name: displayNameOf(recipient) })}
+            onclick={() => remove(recipient.address)}
+          >
+            <X size={14} />
+          </Button>
+        </span>
+      {/each}
+      <Input
+        {id}
+        type="email"
+        bind:value={text}
+        quiet
+        class="min-w-20 flex-1"
+        autocomplete="off"
+        oninput={(e) => void ask(e.currentTarget.value)}
+        {onkeydown}
+        {onblur}
+        role="combobox"
+        aria-expanded={suggestions.length > 0}
+        aria-controls="{id}-suggestions"
+        aria-autocomplete="list"
+      />
+    </div>
+    <div class="flex h-10 shrink-0 items-center">{@render trailing?.()}</div>
   </div>
   {#if suggestions.length}
     <ul
@@ -161,9 +178,10 @@
             class="hover:bg-cn-surface-alt flex w-full items-center gap-3 px-4 py-2 text-left"
             onclick={() => add(suggestion)}
           >
-            <AvatarPlaceholder
+            <MailSenderAvatar
+              address={suggestion.address}
+              name={displayNameOf(suggestion)}
               seed={suggestion.address}
-              initials={getInitials(displayNameOf(suggestion))}
               class="h-8 w-8 shrink-0 rounded-full text-xs"
             />
             <span class="flex min-w-0 flex-col">

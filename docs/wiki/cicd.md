@@ -353,7 +353,7 @@ release. **That is what makes a rollback real**: production is deployed by `--ta
 exists for every service, so re-running an old release's `Deploy to Production Server` puts THAT
 release back. It used to deploy `latest`, and v0.16.1's rerun redeployed v0.16.4 while passing twenty
 steps (2026-09-06). `release-chain.test.sh` pins the pair; the GHCR prune keeps 30 pushes.
-A rollback does not revert a migration the newer release applied: read it before rolling back across one.
+A rollback does not revert a migration the newer release applied: read it before rolling back across one. **Rollback floor for social-service (migration 213, `submissions.email` dropped)**: an image older than 1.10.1 still names the column and its submission inserts fail once 213 has run; the last good release, 1.10.2, is safe.
 **Nor does it take MiConnect back**: its step runs first and finds authentik NEWER than the old
 release's pin. Production's stable passes `--newer keep`, so it keeps it (`keep-newer`: a warning
 naming both versions, the `.env` line set to the running tag, the checks on the running version,
@@ -847,7 +847,7 @@ declaration cannot hold:
 | Mode        | Meaning                                         | Services                                                                                            | What it requires                                             |
 | ----------- | ----------------------------------------------- | --------------------------------------------------------------------------------------------------- | ------------------------------------------------------------ |
 | `overlap`   | two replicas at once, as above                  | gateway, chat-delivery, core, social, call-service (2026-12-02), media-service (2026-12-07, [slice 5](services/media-service.md#slice-5-the-flip-built-2026-12-07)), frontend-ssr, frontend                                      | no host port, no writable volume, a healthcheck with `start_interval`, a `canari.deploy.rotation` naming every proxy in front (`frontend:3012,mesh:3012`) |
-| `exclusive` | recreated in place - a short gap remains        | adminer (built here while upstream lacks a fixed `libpq`, [legacy](legacy-compatibility.md)) | -                                                            |
+| `exclusive` | recreated in place - a short gap remains        | none (adminer was, 2026-11-13 to 2026-12-16, while it was built here) | -                                                            |
 | `pinned`    | a third-party image, never changed by a release | postgres, redis, garage, `edge`, `mesh`                                                             | not an image this repository builds                          |
 
 **A PINNED DIGEST THAT MOVES IS PULLED BEFORE ANY `up`, THROUGH THE REGISTRY RETRY.** The release's
@@ -1012,8 +1012,8 @@ So `retire` now also prints, from the same window, every error line of the stopp
 `[RETIRED_ERRORS] <service> <id>: <line>`, then `[RETIRED_ERRORS] service=<name> container=<id>
 count=<n>` (`unknown` with a `::warning::` when the log cannot be read). `deploy-rolling.test.sh` case
 1 asserts the exact counts (api 1, frontend 0) and, when a POST fails, prints these lines beside the
-running proxies' logs, so the next failure names its hop. The cause itself is still open:
-[backlog](backlog.d/p2-the-deploy-s-rolling-replace-two-posts-answered-502-across-a-release-cause.md).
+running proxies' logs, so the next failure names its hop. The cause itself was never reproduced and the entry is closed (owner, 2026-12-13):
+[closure decision](decisions/2026-12-13/backlog-closures-of-2026-12-13.md).
 
 **What it does not cover:**
 
@@ -2673,6 +2673,8 @@ operation ([authentik](infrastructure/authentik.md#postgresql-16---18-2026-10-31
 
 **The arming is tied to ONE commit.** The evaluation must be of the event's head: the file list is read BEFORE the commit list, and the commit list must end on `github.event.pull_request.head.sha` - otherwise refused, and the run the new head raised decides (`B28`). The App path then hands the ONE shared arming step `armable=true` (#3244, `B34`): that step arms with `gh pr merge --auto --squash --match-head-commit <that sha>` (GraphQL `expectedHeadOid`), so GitHub refuses the arming if the head moved after the reads, and merges an already-mergeable pull request on that same sha under the conditions below.
 
+**A ready event with a stale head judges the current head (#4798, 2026-12-12).** A push to a DRAFT raises a `synchronize` that skips; `gh pr ready` then raises `ready_for_review` with the previous head in its payload, and the handoff "the run for the new head decides" is false because that run already happened. For `ready_for_review` only, the guard reads the head before and after the file list (they must agree), adopts it, publishes it as the `authz` output `head_sha`, and the arming step binds `expectedHeadOid` to it. Every other event keeps the handoff (`B32`). A pull request that edits this workflow is on the owner list and is merged by the lead by hand, [decisions](decisions/2026-12-12/the-owner-decisions-of-2026-12-12-evening.md).
+
 **What the refresh refuses, and how a refusal is seen.** A commit that is not a signed Dependabot commit; a file that is not a manifest or a lockfile; a crate of the Tauri runtime (`tauri`, `tauri-*`, `wry`, `tao`), named by the trailer OR moved by the refresh in any lock (a runtime bump is a native work package owed a device reading); a BREAKING update (`ceiling_update_is_breaking` in `lib/ceiling.sh`: a major, a `0.x` minor, a `0.0.x` patch, or no `update-type` at all, which is how Dependabot writes a requirement update); a dependency `lib/ceiling.sh` has no gate for; a trailer whose name or version is not a crate name and a full semver; a `cargo update` that fails; a lock still failing `cargo metadata --locked` after it; a lock that gains a `source =` other than crates.io; commits that do not cherry-pick onto `main`; a refresh pull request a person closed; a branch of the reserved name that already exists with no pull request of the App's and a tip the App did not write. **The breaking refusal is this path's alone**: the ceiling itself still decides nothing on semver, because a break stops the suite on its own; the unattended second actor is the one that must not write lockfiles for a bump nobody asked for. Each refusal is written ONCE on the pull request (a marker) and listed in ONE issue, _Dependabot cargo updates the lockfile refresh refused_ - found by its exact title, updated each run, closed once nothing is refused. That is the split `cargo-unreachable` already uses: **the issue says there is work; a red run says the mechanism is broken** (an unreadable API, a cargo that cannot answer, a refused push or pull request).
 
 **Idempotence is durable state, not a clock.** The branch name derives from `#n`, so a refresh pull request that exists decides everything (open or merged: close `#n`; closed by a person: refused, nothing reopened). **But the NAME is not ours alone**: anybody can open a pull request from a fork on a branch of that name, and `gh pr list --head` matches by name. So only pull requests from THIS repository (`isCrossRepository == false`) AUTHORED BY THE App (`app/<slug>`) count, the newest by `createdAt` when there are several; any other is ignored and named once in the issue (and the issue then stays open, so it is seen). A run that died after its push and before its pull request leaves a branch the next run overwrites, with `--force-with-lease` on the SHA it just read - **and only when that branch's tip was authored by the App**: a branch of the reserved name with no App pull request and a tip somebody else wrote is refused, never overwritten. A run that died before closing `#n` is finished by the next one. The job has its own concurrency group, so two runs never both read "no pull request yet".
@@ -3590,6 +3592,8 @@ rate says the design is right; only its reader was wrong._
 
 ### Container images are scanned (2026-10-23)
 
+**The workflows' own images are asserted too (2026-12-15).** Dependabot does not read `.github/workflows/`, so the `image:` of a CI service container and the image of a `docker run` step are pinned by hand and could drift from production. `image-digest-pins.test.mjs` fails on one without a digest, and on one whose repository, tag and digest differ from what `docker-compose.{dev,prod}.yml` pin for the same name and tag; an image only CI starts (coturn) needs just its digest. Moving a pin means moving the compose file and `ci.yml` together.
+
 `bun audit` and `cargo audit` read lockfiles; what an estate RUNS is images, and until 2026-10-23
 nothing read them. `Dependency audit / Container image scan` (`code-analysis.yml`, job
 `image-scan`) runs `.github/scripts/image-scan.sh`: Trivy, pinned by version and SHA-256 in the job's
@@ -3602,11 +3606,10 @@ stage UPGRADES its base's packages** (`apk upgrade`, `apt-get upgrade`) is the e
 exactly what it does not run, so it is listed as `dockerfile:<path>` and `image-scan.sh` BUILDS it
 (`docker build`, the same file `build.yml` builds) and scans the local result
 (`--image-src docker`). Both that build and the release's are uncached (`--no-cache`, `no-cache:` for
-`adminer` in `build.yml`), so a cached upgrade layer cannot hold an older package than the scan read. A
+the built images in `build.yml`), so a cached upgrade layer cannot hold an older package than the scan read. A
 build that fails is a FINDING (exit 1), not an outage: the file is ours; exit 2 stays for the registry
-and the database. Two such files: `Dockerfile.adminer` (below), whose `RUN` also checks
-`apk info -e 'libxml2>=2.13.9-r5'` so a repository that hands over no fix fails the build, and
-`Dockerfile.frontend` since 2026-11-20 (`libxml2`, below). Every one is built `no-cache` by `build.yml`
+and the database. Such files: `Dockerfile.frontend` since 2026-11-20 (`libxml2`, below), the two Rust runtimes and
+`Dockerfile.frontend-ssr`. (`Dockerfile.adminer` was one until 2026-12-16, see the end of this section.) Every one is built `no-cache` by `build.yml`
 too, which `image-scan-targets.test.sh` asserts per file. **The build context is STAGED** (2026-11-20):
 `image-scan.sh` copies exactly the `COPY`/`ADD` sources into a fresh directory. A source the checkout
 does not hold - `frontend/build`, which the release downloads from `build-frontend` - is staged EMPTY,
@@ -3671,7 +3674,7 @@ asserted per target, never assumed from the file name.
   `brotli-libs@1.2.0-r1` so a later build is not covered: the inventory shows only libcurl (all four)
   and freetype (nginx) depend on it, which decode brotli in fetched HTTP responses and WOFF2 fonts, not
   in request bodies - runtime use was not verified. The rescan retires the entry when the pins move
-  ([backlog](backlog.d/p3-bump-the-four-alpine-pins-when-upstream-rebuilds-with-brotli-1-2-1-2026-10-24.md)).
+  ([backlog](backlog.d/infrastructure-images-pins-and-dated-drift.md#p3---bump-the-four-alpine-pins-when-upstream-rebuilds-with-brotli-121-2026-10-24)).
 - Later the same day, two more on every pull request. **`CVE-2026-109869`**, `undici` 6.28.0 in
   `node:24-alpine`, is npm's own copy (`usr/local/lib/node_modules/npm/node_modules/undici`) and the
   tag was already the newest Node 24 (24.22.1, npm 11.19.1): **allowlisted** by path with the other
@@ -3679,7 +3682,7 @@ asserted per target, never assumed from the file name.
   not that file. **`CVE-2026-111497` again**, as Debian's `libbrotli1` 1.1.0-2+b7 in
   `goauthentik/server:2026.8.5` (fixed in 1.1.0-2+deb13u1): 2026.8.5 is the newest authentik release,
   so **allowlisted** by purl
-  ([backlog](backlog.d/p3-bump-authentik-when-a-release-ships-debian-s-libbrotli1-1-1-0-2-deb13u1-2026.md)).
+  ([backlog](backlog.d/authentik-and-identity-provider-operations.md#p3---bump-authentik-when-a-release-ships-debians-libbrotli1-110-2deb13u1-2026-10-24)).
   One id on two packages exposed a hole in the retirement: the id check stays satisfied while EITHER
   half is reported, so the half that moved would never retire. **The retirement now also reads each
   purl-scoped entry as `id package version`** (`image-scan.sh --allowlist-purls`, compared with a YAML
@@ -3690,13 +3693,17 @@ asserted per target, never assumed from the file name.
 - **2026-11-10, the image scan red on krb5-libs 1.22.2-r1 (16 CVEs) and libxslt 1.1.43-r3 (2)**, HIGH, fixed in Alpine (1.22.3-r0, 1.1.43-r4) but in no official `postgres:18-alpine` or `nginx` image yet (each newest digest pulled and read that day), and no Dockerfile of ours between compose and them. The krb5 advisories are in the KDC and kadmind, which the image does not ship, and postgres answers `scram-sha-256` only; libxslt is reached only through nginx's xslt module, which no configuration loads (`nginx -T` on the production frontend and edge). **Allowlisted by purl** with the owner's approval, retiring with the pins.
 - **2026-11-03, the image scan red on `CVE-2026-117610` and `CVE-2026-118370`**, libexpat 2.9.0-r0 (HIGH, fixed in Alpine's 2.10.0-r0), in `nginx:1.31.8-alpine` and `nginx:stable-alpine`. The pinned digest (built 2026-10-28) is still the newest plain `1.31-alpine`; the `-perl` rebuild of 2026-10-31 and the floating heads carry 2.9.0-r0 too, so there was no digest to move to: **allowlisted by purl** (`pkg:apk/alpine/libexpat@2.9.0-r0`), reached only through fontconfig (the optional `image_filter` module), retiring with the pins.
 - **2026-10-28, main's CI red again: `CVE-2026-109383` and `CVE-2026-87018`**, two more advisories on npm's bundled `undici` 6.28.0 (fixed in 6.29.1). `node:24-alpine` was re-pulled that day (24.22.1, npm 11.19.1) and still carries 6.28.0, so there was no digest to move to: **allowlisted by purl** (`pkg:npm/undici@6.28.0`), retiring with the image.
-- **2026-11-20, the image scan red on every pull request from 20:10Z: `CVE-2026-86144`**, libxml2 2.13.9-r2 (HIGH, fixed in Alpine 3.24's 2.13.9-r3), in adminer, `nginx:stable-alpine` (the frontend base), the `nginx:1.31.8-alpine` edge and both `postgres:18-alpine` pins. Read from Docker Hub's layers that evening, no upstream build carried r3: the newest `postgres:18-alpine` (`ff64c9e3`, 2026-11-18), `nginx:1.31.8-alpine` (still `fed7e14b`), `nginx:1.31-alpine` and `stable-alpine` (2026-11-18) all ship r2. **The two images we build ship the fix**: `Dockerfile.adminer` upgrades `libxml2` beside `libpq`, and `Dockerfile.frontend` gained `apk upgrade --no-cache libxml2`, each asserting `libxml2>=2.13.9-r3`, so the scan now builds both (the frontend through the staged context above) and the release builds both uncached. **The upstream pins are allowlisted by purl** (`pkg:apk/alpine/libxml2@2.13.9-r2`): nginx reaches libxml2 only through the unloaded xslt module, and postgres parses XML only for the `xml` type, which no schema or service query uses. The rescan retires the entry when the pins move ([backlog](backlog.d/p3-bump-the-four-alpine-pins-when-upstream-rebuilds-with-brotli-1-2-1-2026-10-24.md)).
+- **2026-11-20, the image scan red on every pull request from 20:10Z: `CVE-2026-86144`**, libxml2 2.13.9-r2 (HIGH, fixed in Alpine 3.24's 2.13.9-r3), in adminer, `nginx:stable-alpine` (the frontend base), the `nginx:1.31.8-alpine` edge and both `postgres:18-alpine` pins. Read from Docker Hub's layers that evening, no upstream build carried r3: the newest `postgres:18-alpine` (`ff64c9e3`, 2026-11-18), `nginx:1.31.8-alpine` (still `fed7e14b`), `nginx:1.31-alpine` and `stable-alpine` (2026-11-18) all ship r2. **The two images we build ship the fix**: `Dockerfile.adminer` upgrades `libxml2` beside `libpq`, and `Dockerfile.frontend` gained `apk upgrade --no-cache libxml2`, each asserting `libxml2>=2.13.9-r3`, so the scan now builds both (the frontend through the staged context above) and the release builds both uncached. **The upstream pins are allowlisted by purl** (`pkg:apk/alpine/libxml2@2.13.9-r2`): nginx reaches libxml2 only through the unloaded xslt module, and postgres parses XML only for the `xml` type, which no schema or service query uses. The rescan retires the entry when the pins move ([backlog](backlog.d/infrastructure-images-pins-and-dated-drift.md#p3---bump-the-four-alpine-pins-when-upstream-rebuilds-with-brotli-121-2026-10-24)).
 - **2026-11-27, the image scan red on every pull request: `libxml2` 2.13.9-r2 (`CVE-2026-11979`, `CVE-2026-86138..86143`, fixed in Alpine 3.24's 2.13.9-r4/r5) and Debian `libpam-modules 1.5.2-6+deb12u2` (`CVE-2025-6020`, fixed in deb12u3)**. The two Alpine images we build take r5 from the repository (`Dockerfile.frontend`, `Dockerfile.adminer`); the two Rust runtimes (`FROM debian:bookworm-slim`) now run `apt-get upgrade` plus a `dpkg --compare-versions` assertion, and so are built `no-cache` by `build.yml` like the others. Adminer's `libpq` upgrade was deleted: the scan warned it was a no-op, and the base carries 18.7-r0. No upstream `postgres:18-alpine` or `nginx` digest carried r4 or r5 that day (`nginx:1.31-alpine` and `stable-alpine`: r3), so those upstream images are the open half.
 - **2026-11-20, authentik 2026.8.6 (#3877) retired 65 allowlist entries at once**: the Python libraries (aiohttp, dnspython, msgpack, oauthlib, pyasn1), Debian apt, libbrotli1 and libpq5, and 13 entries scoped by id alone. The image-scan retirement check named them from the failed run; they were deleted in the bump's own commit. One entry (`CVE-2025-47273`) still reports and remains.
 - **2026-11-23, the image scan red on every pull request from ~02:00Z: 14 HIGH krb5 advisories on Debian `1.21.3-5+deb13u1`**, each reported on the six binary packages of source krb5 in `goauthentik/server:2026.8.6` (84 findings), fixed by Debian `1.21.3-5+deb13u2`. Read from ghcr.io that day, no authentik tag is newer than 2026.8.6 and its digest is still the 2026-11-20 build, so there was no pin to move to. The libraries are there for authentik's optional Kerberos source (`gssapi`, `python-kadmin-rs`), and no Kerberos source, LDAP source or LDAP provider is configured (counted read-only in both estates' authentik databases that day: 0 each); nine advisories are in kadmind and two in the KDC, neither shipped in the image, one in ticket authdata a Kerberos service verifies, and two in the ASN.1 decoder a client shares, reachable only if authentik speaks Kerberos. **Allowlisted by purl** (14 entries, the six Debian purls each, separate from the Alpine `krb5-libs` entries with the same ids), retiring with the next authentik release that ships deb13u2, or an in-place rebuild of the 2026.8.6 tag (the pin is a tag, not a digest). The pin did not move, so gate 8 and the dev pass are not newly owed.
-- **2026-11-25, the image scan red on main and every pull request from ~08:15Z: `CVE-2026-124851`**, Debian `libzstd1 1.5.7+dfsg-1` (HIGH, fixed by `1.5.7+dfsg-1+deb13u1`, DSA-6657-1) in `goauthentik/server:2026.8.6`; no authentik release is newer (2026.11.0 is an rc) and the tag is still the 2026-11-20 digest. The flaw leaks the decoder's internal buffer into the DECOMPRESSED output, so it needs an attacker who supplies zstd data and reads the result. Measured in the image (ELF `DT_NEEDED`, `ldd`): only `libcrypto.so.3` links libzstd, for TLS certificate decompression (RFC 8879), which authentik's TLS client offers (`compress_certificate: zlib, zstd` in a handshake run in the image) - but a decompressed certificate is parsed locally and never returned to the peer. Python 3.14 is built without `_zstd`, urllib3 and aiohttp advertise `gzip,deflate` only, no `zstandard` package is installed, and the Go binary links no libzstd. **Allowlisted by purl** (`pkg:deb/debian/libzstd1@1.5.7+dfsg-1`), retiring with the next authentik release or an in-place rebuild of the tag that ships deb13u1 ([backlog](backlog.d/p3-bump-authentik-when-a-release-ships-debian-s-libbrotli1-1-1-0-2-deb13u1-2026.md)). A patched authentik image (the adminer route) was not taken: the advisory does not reach us, and it would put a third-party identity provider's rebuild, push and gate-8 preflight on every release. **Owed later, not today:** postgres, nginx and redis (Alpine `zstd-libs 1.5.7-r2`) and `debian:bookworm-slim` (`1.5.4+dfsg2-5`) carry affected versions too; no fix is published for their distribution yet, so `--ignore-unfixed` hides them, and they will go red on their own the day one is.
+- **2026-11-25, the image scan red on main and every pull request from ~08:15Z: `CVE-2026-124851`**, Debian `libzstd1 1.5.7+dfsg-1` (HIGH, fixed by `1.5.7+dfsg-1+deb13u1`, DSA-6657-1) in `goauthentik/server:2026.8.6`; no authentik release is newer (2026.11.0 is an rc) and the tag is still the 2026-11-20 digest. The flaw leaks the decoder's internal buffer into the DECOMPRESSED output, so it needs an attacker who supplies zstd data and reads the result. Measured in the image (ELF `DT_NEEDED`, `ldd`): only `libcrypto.so.3` links libzstd, for TLS certificate decompression (RFC 8879), which authentik's TLS client offers (`compress_certificate: zlib, zstd` in a handshake run in the image) - but a decompressed certificate is parsed locally and never returned to the peer. Python 3.14 is built without `_zstd`, urllib3 and aiohttp advertise `gzip,deflate` only, no `zstandard` package is installed, and the Go binary links no libzstd. **Allowlisted by purl** (`pkg:deb/debian/libzstd1@1.5.7+dfsg-1`), retiring with the next authentik release or an in-place rebuild of the tag that ships deb13u1 ([backlog](backlog.d/authentik-and-identity-provider-operations.md#p3---bump-authentik-when-a-release-ships-debians-libbrotli1-110-2deb13u1-2026-10-24)). A patched authentik image (the adminer route) was not taken: the advisory does not reach us, and it would put a third-party identity provider's rebuild, push and gate-8 preflight on every release. **Owed later, not today:** postgres, nginx and redis (Alpine `zstd-libs 1.5.7-r2`) and `debian:bookworm-slim` (`1.5.4+dfsg2-5`) carry affected versions too; no fix is published for their distribution yet, so `--ignore-unfixed` hides them, and they will go red on their own the day one is.
 - **2026-12-04, the dependency audit red on every pull request: DOMPurify `GHSA-hrxw-jjj6-2g2j` and `GHSA-qm7q-q8h9-jg8q` (frontend, via jsPDF) and OpenSSL `CVE-2026-107494`, `CVE-2026-124709` on Debian `3.5.7-1~deb13u3` (HIGH, fixed in `3.5.10-1~deb13u1`) in `goauthentik/server:2026.8.6`.** DOMPurify moved to `^3.5.1`. The OpenSSL half has no digest to move to: authentik `2026.8.7` and `2026.11.0` carry the same OpenSSL (read with `dpkg -l` in each image), so both ids are **allowlisted by purl** on the four packages (`openssl`, `openssl-provider-legacy`, `libssl3t64`, `libssl-dev`), both being OpenSSL QUIC code paths the image never uses; they retire with the first authentik release carrying 3.5.10-1~deb13u1.
 - **2026-12-05, authentik 2026.11.0 (#4228) retired the 15 Debian krb5 and zstd entries** (deb13u2 and deb13u1 in the image), named dead by the scan of the bump's own pull request and deleted in it; setuptools 70.3.0 and the OpenSSL pair stay. The gate's `nginx:1.31.10-alpine` (#4229, same pull request) carries `libxml2 2.13.9-r3`, so the six libxml2 entries cover r3 too ([authentik](infrastructure/authentik.md#authentik-202611-2026-12-05-what-changed-the-rollout-the-way-back)). Four purls were ADDED in the same pull request, each a QUIC-only OpenSSL advisory on a package version the scan found: `pkg:apk/alpine/libcrypto3@3.5.9-r1` and `pkg:apk/alpine/libssl3@3.5.9-r1` (the gate's `nginx:1.31.10-alpine`) under CVE-2026-124709 (fixed in Alpine's 3.5.9-r2) and CVE-2026-107494 (fixed in 3.5.10-r0) - nginx is not built for and not asked to `listen ... quic`; and `pkg:deb/debian/openssl-provider-legacy@3.5.9-1~deb13u1` (authentik 2026.11.0, which moved that one package from 3.5.7-1~deb13u3) under the same two CVEs, fixed in Debian 3.5.10-1~deb13u1 - authentik opens no QUIC listener and dials no QUIC peer (Python ssl, Go crypto/tls and libpq over TCP). The rescan retires each when a rebuilt image drops the version.
+
+**2026-12-16, the image scan red on every pull request: Go stdlib CVE-2026-97044, -97047, -97048, -97049, -97053** (HIGH, fixed in Go 1.26.12 and 1.27.5) in `gosu`, in both postgres pins (`postgres:18-alpine`), and shadow `CVE-2026-150246` (`login.defs`, `passwd`, fixed in Debian 1:4.17.5-0+deb13u1) in `ghcr.io/goauthentik/server:2026.11.0`. No digest to bump to: the newest `18-alpine` still ships gosu 1.20 (the latest gosu release) on Go 1.24.6, and 2026.11.0 is the latest authentik (2026.5.10 and 2026.8.7 are older branches). **Allowlisted by purl, with their reasons** (gosu runs once and `exec`s postgres; the shadow tools need AccountsService or a shell nobody has in the container); each retires with its pin. **The patched adminer image is gone** (the same day): the scan's no-op warning named every upgrade of `Dockerfile.adminer` (libxml2, OpenSSL, busybox, ssl_client, sqlite-libs), so the file was deleted and production's `adminer` service is `adminer:6.3.2@sha256:e015fdd6...` again, `pinned`, moved by Dependabot's docker-compose ecosystem. The next release replaces the `canari/adminer` container with upstream's (a short gap on a console only a global admin opens, once).
+
+**2026-12-16, later the same day, red again on every pull request: krb5 `CVE-2026-137717`** (a KDC denial of service, fixed in Alpine's 1.22.4-r0) in both postgres pins, and **`CVE-2026-119586`** (the `sqlite3` shell's `.recover`, fixed in 3.54.1-r1) in adminer. Both images had been rebuilt that morning, each read with `apk list -I`. **Canari's postgres pin moved** (production, dev, local and the CI services) to `sha256:5a7b763f...`: krb5 1.22.4-r0, the same PostgreSQL 18.7, on Alpine 3.25 instead of 3.24. That base change was checked against the stored indexes before it was taken: the cluster sorts through musl's libc (provider `c`, no recorded collation version, no column on an ICU collation), so no index needs a rebuild. **Adminer's pin moved too**, but its new build still carries sqlite-libs 3.54.1-r0: allowlisted by purl, since the image has the library and no `sqlite3` shell. The identity provider's postgres stays on its digest, allowlisted by purl, because it moves by hand in the owner's window ([backlog](backlog.d/authentik-and-identity-provider-operations.md#p3---the-identity-providers-postgresql-pin-moves-by-hand-in-its-own-window)).
 
 **2026-11-13, the image scan red on every pull request: 38 HIGH PostgreSQL advisories in `libpq
 18.6-r0`**, fixed in Alpine 3.24's `18.7-r0`, in `adminer@sha256:3a07decd...` - which was `adminer:6.3.0`,
@@ -3704,10 +3711,9 @@ the newest upstream build (2026-11-06): no digest to move to. **The owner chose 
 an allowlist and not removing the console: `infrastructure/local/Dockerfile.adminer` is that same
 digest plus `apk upgrade --no-cache libpq`, built and pushed by every release like the services
 (`build.yml`), run by production as `canari/adminer:v<version>` and replaced `exclusive`ly; the scan
-builds it and reads the result. It goes the day upstream ships the fix
-([legacy-compatibility](legacy-compatibility.md#removal-once-upstream-adminer-ships-libpq--187-r0---the-adminer-image-this-repository-builds-owner-2026-11-13)).
+builds it and reads the result. It went on 2026-12-16 (above).
 
-**2026-10-26, the nightly `Scheduled` run red again: `CVE-2026-92392`**, curl 8.22.0-r0 (fixed in Alpine's 8.23.0-r0), in `adminer`, both nginx pins and `postgres:18-alpine`. The four floating heads were rescanned that day: `postgres:18-alpine` had a newer digest than the pin and `nginx:stable-alpine` had moved, but both still carried 8.22.0-r0, so there was no patched digest. **Allowlisted by purl** (`curl` and `libcurl`, 8.22.0-r0); it retires with the pins, and the backlog item for the brotli pins now owes both fixes ([backlog](backlog.d/p3-bump-the-four-alpine-pins-when-upstream-rebuilds-with-brotli-1-2-1-2026-10-24.md)).
+**2026-10-26, the nightly `Scheduled` run red again: `CVE-2026-92392`**, curl 8.22.0-r0 (fixed in Alpine's 8.23.0-r0), in `adminer`, both nginx pins and `postgres:18-alpine`. The four floating heads were rescanned that day: `postgres:18-alpine` had a newer digest than the pin and `nginx:stable-alpine` had moved, but both still carried 8.22.0-r0, so there was no patched digest. **Allowlisted by purl** (`curl` and `libcurl`, 8.22.0-r0); it retires with the pins, and the backlog item for the brotli pins now owes both fixes ([backlog](backlog.d/infrastructure-images-pins-and-dated-drift.md#p3---bump-the-four-alpine-pins-when-upstream-rebuilds-with-brotli-121-2026-10-24)).
 
 **Trivy's Dockerfile misconfiguration scan is not run; its two findings are asserted instead.**
 Measured the same day, it found `DS-0002` (no non-root `USER`) in all eight Dockerfiles and `DS-0029`
@@ -3719,7 +3725,7 @@ root bought them nothing - the four Bun services run as the image's `bun` user, 
 (`make test-ci-scripts`) fails a final stage left as root, a compose `user: root`, and an `apt-get
 install` with recommends. Two images stay root BY NAME in its allowlist, each with its reason, and
 the entry fails once its image gains a `USER`: the nginx frontend (port 80) and media-service
-(root-owned volumes) - [backlog](backlog.d/p3-two-service-images-still-run-as-root.md).
+(root-owned volumes) - [backlog](backlog.d/infrastructure-images-pins-and-dated-drift.md#p3---two-service-images-still-run-as-root-the-nginx-frontend-and-media-service-trivy-ds-0002-2026-10-23-narrowed-2026-11-11).
 
 ### The images production RUNS are scanned weekly, and each finding is one issue (2026-12-07)
 
@@ -3853,7 +3859,7 @@ runtime bump and stops being this recipe.
 
 ### Five audit advisories are suppressed on one edge of media-service, and why each is unreachable
 
-The open line is in [backlog](backlog.d/p3-audit-advisories-are-suppressed-because-they-cannot-be-reached-and-retire.md); the reasoning is here. The reachability argument for the `decode-uri-component` ignore and the assertion that keeps it honest are in `.github/workflows/code-analysis.yml`, the only copy of that half.
+The open line is in [backlog](backlog.d/infrastructure-images-pins-and-dated-drift.md#p3---audit-advisories-are-suppressed-because-they-cannot-be-reached-and-retire-themselves); the reasoning is here. The reachability argument for the `decode-uri-component` ignore and the assertion that keeps it honest are in `.github/workflows/code-analysis.yml`, the only copy of that half.
 
 - `GHSA-vcc3-ghjq-m6fr` (moderate, denial of service) covers every `decode-uri-component` at or below 0.4.2 and reaches media-service as `minio > query-string > decode-uri-component`. It is ignored for that one service only: nothing in the chain can move (minio 8.0.7 is the latest release and pins `query-string: ^7.1.3`, which pins `decode-uri-component: ^0.2.2`), and the fixed 0.5.0 is ESM-only where `query-string@7` is CommonJS, so an override would fail at boot instead of at audit.
 - `GHSA-qr28-fpjm-wq7f` (high, denial of service; added 2026-10-29 when it turned every pull request red) is quadratic replacement of percent-encoded runs in the same `decode-uri-component`, every version at or below 0.5.0, on the same edge. Its fix, 0.5.1, is `type: module` as well, so the override stays refused for the same reason, and it rides the same premise: minio's dist calls query-string only as `stringify`, which never reaches `decodeComponent`.
@@ -4042,6 +4048,84 @@ prove. Agents push with at most four developers at once (owner, same evening).
    were "main moved" ratchet drift (#3580, #3599) and dead wiki links found only by CI (#3607,
    #3608, #3599).
 
+### The push is light on a draft, and the WASM is built once per machine (2026-12-16)
+
+**The owner's decisions, 2026-12-16** ([decisions](decisions/2026-12-16/the-push-is-light-on-a-draft-and-the-machine-caches-and-shares.md)),
+which revise the two corrections above: with about ten worktrees pushing, a push waited up to two
+hours for the machine slot, and `frontend-generated` (about 360 s) was redone in every worktree.
+
+**1. The weight of a push follows the pull request.** `local-ci.sh push` asks GitHub for the open
+pull request of the branch (`gh pr list --head <branch> --state open`):
+
+| State | Weight | What it runs |
+| --- | --- | --- |
+| open **draft**, or **no pull request yet** | `light` | the path rules, whole-tree scans, ratchet, lockfile and Tauri guards, the services' `typecheck`, and `checks.sh frontend-lint-fast` (oxlint and oxfmt, seconds). NOT the three checks that wait for a machine slot: `frontend-generated`, `frontend-lint` (svelte-check), `frontend-test` |
+| open **ready** | `full` | everything the push tier ran before |
+| `gh` missing, unauthenticated, offline, or an answer that is not one | `full` | a doubt is never read as light; the reason is printed |
+| a release branch or a tag | `full` | not a pull request branch |
+
+`LOCAL_CI_FULL=1` forces `full`; `LOCAL_CI_PR_STATE=draft|ready|none|unknown` names the state without
+asking GitHub, but only together with `LOCAL_CI_SELFTEST=1` (the self-test): an ambient variable is ignored. The pull request asked about is the one of the PUSHED ref (`refs/heads/<name>` of the pre-push input, so `git push origin local:feature/x` asks about `feature/x`); a detached HEAD has no name and is `full`; with several open pull requests on one head, any ready one makes it `full`. The push prints `[push] weight: light (pull request: draft)` and a light
+plan prints `FULL TIER (owed before the pull request is ready)` on stderr. The commit tier is unchanged.
+
+**What the light push does not lose.** GitHub CI runs every job on every pull request, draft or not,
+and the full tier is owed before ready, so nothing is skipped for good - only deferred to a point
+where it is paid once instead of on every push. The three checks the light push leaves out are not checks CI does not
+run: `frontend-generated`, svelte-check and the vitest run are CI jobs too.
+
+**The full tier is owed once, before ready; running it is the lead's routine (GitHub CI still runs everything, so nothing here is a gate CI lacks):**
+
+```sh
+bash .github/scripts/local-ci.sh ready 1234     # in the PR's worktree: full tier on HEAD, then `gh pr ready 1234`
+bash .github/scripts/local-ci.sh ready-check    # exit 0 only when the full tier passed on exactly HEAD
+```
+
+`ready` refuses a dirty tree and a HEAD that is not the pull request's head on GitHub (it merges
+nothing: the commit it verifies must be the one marked ready), runs the full plan against the last
+full stamp or the merge base with `origin/main`, and only then runs `gh pr ready`. The two weights
+keep separate stamps in `.git/canari-local-ci/` (`verified-head` for full, `verified-light-head` for
+light), so a light pass can never answer `ready-check`. Agents open drafts and never mark ready; the
+lead runs `ready` (or `ready-check` before its own `gh pr ready`). Marking ready by hand is still
+possible, and still caught by CI, which merges nothing it has not passed.
+
+**2. The WASM is built once per machine.** `frontend_generated` keys the output on a SHA-256 of its
+inputs - the git tree hashes of `frontend/mls-wasm`, `mls-core` and `mail-tls` (their `Cargo.lock`
+files included), the `rust-toolchain.toml` blob, `rustc --version`, `wasm-pack --version`, the text of
+`check_mls_wasm_build` in `checks.sh` (so a changed flag changes the key) and the platform. A hit
+copies the cached files into `frontend/src/lib/wasm`; a miss builds, runs `mls-wasm-verify` and only
+then stores. The mechanism is `.github/scripts/lib/artifact-cache.mjs`:
+
+- **No clock, no TTL, no "latest".** A changed input is a different key, so a stale entry is unreachable
+  rather than expired. Entries are never rewritten.
+- **No partial or corrupt entry can be served.** A store copies into `.tmp-*` beside the entries and
+  renames it to `<key>` atomically; two worktrees storing one key race harmlessly (the loser discards
+  its copy). Each entry carries a manifest of per-file SHA-256 that a restore verifies first; a failing
+  entry is reported, removed and treated as a miss, and the rebuild stores it again.
+- **A cache that cannot be read or written is a warning, never a gate:** the build runs.
+- **A dirty input is never cached:** the key hashes the committed trees but the build reads the working tree, so when `git status` shows a change under the three crates or `rust-toolchain.toml` the cache is bypassed for both read and write (said on stderr). An empty key input refuses the key and the build runs uncached.
+- **Location**, outside every repository: `CANARI_ARTIFACT_CACHE` if set, else
+  `%LOCALAPPDATA%\canari\artifact-cache` on Windows (Git Bash included), `$XDG_CACHE_HOME` or `~/.cache`
+  plus `canari/artifact-cache` elsewhere (`bun .github/scripts/artifact-cache.mjs root` prints it). It
+  only grows, a few MB per distinct set of inputs; deleting the directory is always safe.
+- **Not cached:** the protobuf bindings (seconds, and they depend on the installed `node_modules`), and
+  `node_modules` itself - bun's own install cache is already machine-wide, so a second worktree's
+  `bun install` copies from it rather than downloading.
+
+**3. Two heavy checks at once, when the machine can take it.** `machine-slot.mjs` now has one address
+per slot (slot 0 keeps the old name, so an older checkout's script competes for slot 0 only); a waiter
+listens on every address and wakes on the FIRST holder to close. The capacity is
+`lib/slot-capacity.mjs`: `min(2, floor(logical cores / 8), floor(RAM GiB / 12))`, at least 1, a pure
+function of the hardware, overridable with `CANARI_MACHINE_SLOT_CAPACITY`. **Measured on the owner's
+workstation (2026-12-16):** AMD Ryzen 7 7800X3D, 8 cores and 16 logical processors, 33.4 GB (31.1 GiB)
+installed, about 12 GB free at the time of the measurement under the load of other sessions -> capacity
+2. Two vitest pools of 15 threads on 16 logical cores is 2x oversubscription, against the 5x that
+saturated the machine on 2026-11-22; the first reading with two holders is owed in the next push log.
+
+**4. Fewer pull requests (owner, 2026-12-16, "Des PR moins souvent ?").** Each push has a fixed
+local-CI cost, and parallel pull requests on one file conflict (`MailCompose.svelte` was edited by
+seven at once). So: batch work into fewer pull requests, one branch per area (for example one for the
+mail client) instead of one per small fix, and put the review fixes of one review round in ONE push.
+
 ### One copy of every command
 
 Three scripts, and nothing else names a check's command:
@@ -4077,7 +4161,7 @@ docs-only push runs the path rules and the whole-tree scans, in seconds.
 | `test-frontend-shards` | split since 2026-11-16 evening: the related tests at push; the whole suite (the cases below) is CI's, said by a named line | `checks.sh frontend-test-related <base>`: `vitest related` over the range's changed `frontend/src` files, plus every source-tree scan (`src/test/sourceTree`) and every test naming a changed file - what the import graph cannot see. **A change to the test setup** (the top-level configs of it are ALSO in `ci-scopes.sh`'s `frontend=true`, asserted alone by `local-ci.test.sh` since 2026-11-16, or the whole-suite rule below would never be reached; `vite.config.js`, `vitest.config.ts`, `kit.config.js`, `tsconfig.json`, `package.json`, `bun.lock`, `src/test/`, `messages/`, `project.inlang/`, `static/`, the two MLS crates and `libs/proto` - generated into `src` - and `libs/contracts`), **or a deletion under `frontend/src`** (no import graph is left to ask), owes the whole suite, which the push does NOT run since the evening correction: it says by a named line that the suite is CI's (owner, 2026-11-16) | the whole suite 12-15 min here (1786 files, 19165 tests; ~6-7 min per shard on a CI runner) | the whole suite with coverage is CI's |
 | `test-android` | CI only since 2026-11-16 evening (was push) | `android-unit-tests.sh` (a JDK) | 75 s (272 tests) | - |
 | `test-harness` | CI only since 2026-11-16 evening (was push) | `make test-harness` | 41 s | - |
-| `test-ci-scripts` | split since 2026-11-16 evening: the whole-tree scans and path rules at push, `make test-ci-scripts` CI only (was push, by range) | until 2026-11-16 evening, `make test-ci-scripts` when the range touched a CI script; now on every push only its whole-tree scans (`control-characters`, `no-nul-in-source`, `line-endings`) and the path rules over the range; then `ratchet-not-raised.mjs` against the merge base | `make test-ci-scripts`: 43 min here without `deploy-rolling.test.sh` (the push of 2026-11-15), 46 min with it (6 min on a CI runner) | CI runs this suite on every pull request, and the push leaves it to CI, said by name on stderr (one of several places the push proves less since the evening correction). Needs `shellcheck`. **`deploy-rolling.test.sh` does not run under Docker Desktop** (the recipe reads `docker info`, prints a named line, and runs it on any other engine): it measures a Linux engine's reload timing, and here it failed twice in two runs on two different cases - its own control saw no failure from DNS-name calls, then one `ConnectionRefused` in 44502 POSTs across 450 reloads. CI, on a Linux engine, is green on it. Not diagnosed further; open in [backlog.d](backlog.d/p3-the-checks-at-commit-shape-is-carried-to-the-other-repos-and-the-ci-only-list-shrinks.md) |
+| `test-ci-scripts` | split since 2026-11-16 evening: the whole-tree scans and path rules at push, `make test-ci-scripts` CI only (was push, by range) | until 2026-11-16 evening, `make test-ci-scripts` when the range touched a CI script; now on every push only its whole-tree scans (`control-characters`, `no-nul-in-source`, `line-endings`) and the path rules over the range; then `ratchet-not-raised.mjs` against the merge base | `make test-ci-scripts`: 43 min here without `deploy-rolling.test.sh` (the push of 2026-11-15), 46 min with it (6 min on a CI runner) | CI runs this suite on every pull request, and the push leaves it to CI, said by name on stderr (one of several places the push proves less since the evening correction). Needs `shellcheck`. **`deploy-rolling.test.sh` does not run under Docker Desktop** (the recipe reads `docker info`, prints a named line, and runs it on any other engine): it measures a Linux engine's reload timing, and here it failed twice in two runs on two different cases - its own control saw no failure from DNS-name calls, then one `ConnectionRefused` in 44502 POSTs across 450 reloads. CI, on a Linux engine, is green on it. Not diagnosed further; open in [backlog.d](backlog.d/cross-client-rig-and-test-tooling.md#p3---the-checks-at-commit-shape-is-carried-to-the-four-other-repos-and-the-ci-only-list-shrinks-2026-11-15) |
 | `mls-forward-compat` | CI only since 2026-11-16 evening (was push) | `mls-forward-compat.sh` | 107 s | - |
 | `security` | split | the lockfile and Tauri-parity guards at push (`checks.sh lockfile-version`, `tauri-parity`, < 1 s each) | - | CodeQL and the secret scan are GitHub services: CI only |
 | `boot-nest-apps` | CI only | - | - | boots each service on PostgreSQL, Redis and an S3 endpoint |
@@ -4095,7 +4179,7 @@ docs-only push runs the path rules and the whole-tree scans, in seconds.
 The pre-push prints the CI-only jobs its range will trigger, so nobody reads a green push as a
 green pull request. Three of them could run on a workstation with Docker or an SDK and were not
 measured there; that is open in
-[backlog.d](backlog.d/p3-the-checks-at-commit-shape-is-carried-to-the-other-repos-and-the-ci-only-list-shrinks.md).
+[backlog.d](backlog.d/cross-client-rig-and-test-tooling.md#p3---the-checks-at-commit-shape-is-carried-to-the-four-other-repos-and-the-ci-only-list-shrinks-2026-11-15).
 
 ### The commit tier - what fires on which staged path
 
@@ -4204,11 +4288,11 @@ push `shellcheck`, `cargo`, `node` or `java` as the planned checks need them.
    a failure prints the last 40 lines of its log (`.git/canari-local-ci/<check>.log`, per worktree)
    and stops. `local-ci.sh push-plan <base>` prints that plan and runs nothing - how the self-test
    reads it; the self-test runs the push itself for real, against stub checks.
-   **The checks that use every core (`frontend-generated`, `frontend-lint`, `frontend-test`) take ONE
-   machine-wide slot** (`.github/scripts/machine-slot.mjs`), so concurrent pushes from several checkouts
+   **The checks that use every core (`frontend-generated`, `frontend-lint`, `frontend-test`) take a
+   machine-wide slot (two since 2026-12-16, [below](#the-push-is-light-on-a-draft-and-the-wasm-is-built-once-per-machine-2026-12-16))** (`.github/scripts/machine-slot.mjs`), so concurrent pushes from several checkouts
    queue instead of running several suites on the same cores - which is what failed tests that pass
    alone (measured 2026-11-22: 23-25 timeouts with three at once, 1-7 one after another;
-   [test-suite-reform](test-suite-reform.md), the sixth reading). One holder at a time, no queue (the
+   [test-suite-reform](test-suite-reform.md), the sixth reading). One holder at a time then, at most the capacity now, no queue (the
    first waiter to bind wins), no clock: a waiting check prints the holder's pid and start time, and
    `kill <pid>` (`Stop-Process -Id <pid>` on Windows) is the way out of a hung one.
 4. On success it stamps the verified commit - the ONE writer of the stamp, never reached without
@@ -4280,6 +4364,28 @@ is the tool that reads all four and records that it does not yet assert it.
 - **`github.event.pull_request.author_association` skips a real collaborator whose ORGANISATION MEMBERSHIP IS PRIVATE, silently and every time.** `arm-auto-merge.yml` used to gate on `contains(["OWNER","MEMBER","COLLABORATOR"], author_association)`. Measured on #709: `gh api repos/.../pulls/709` answered `author_association: "MEMBER"` and `gh api repos/.../collaborators/<login>/permission` answered `admin`, queried seconds apart with a token that can see private membership - while the WEBHOOK payload the `if:` reads is computed without that visibility, so it fell back to a value outside the three names and the job's `if:` was false. A private membership setting is a choice about the author's own profile, unrelated to their access to the repository, so it cannot be what decides arming. The fix asks the real question directly, in a step (not the job-level `if:`, since that cannot make an API call): `gh api repos/$REPO/collaborators/$AUTHOR/permission`, gating the merge step on `admin`/`maintain`/`write` (Dependabot still by name). `release-chain.test.sh` now refuses `author_association` to come back.
 - **A DRAFT RUN COULD CANCEL THE ARMING, BECAUSE BOTH SHARED ONE CONCURRENCY GROUP.** Measured on #1259 (2026-09-30): a push and `gh pr ready` in the same second queued a `synchronize` whose payload still read `draft: true` and a `ready_for_review`; `cancel-in-progress: true` kept one of them, and the one it kept skipped on the draft guard. The pull request sat with `CI passed` green and nothing armed, and `gh run rerun` of the cancelled run armed it. The group now ends in `-${{ github.event.pull_request.draft }}`, in all four repositories, so a draft run can only cancel another draft run; `release-chain.test.sh` asserts it.
 
+## The long Linux jobs run on a self-hosted runner when the switch is on (2026-12-16)
+
+**Why.** Measured by the owner on 2026-12-16: `main`'s CI spends most of its wall time QUEUED for a GitHub-hosted runner (mean queue 13-43 min), while the jobs themselves take 18 min at most. Two self-hosted Linux runners (label `canari-pve`; Debian, 6 shared vCPU and 7 GB each) take the longest jobs off that queue. **Each runner is its own container with its own Docker daemon and its own network namespace, and takes one job at a time**: the routed jobs publish fixed service ports (5432, 6379), and two jobs on one Docker host would collide on them.
+
+**What runs where.**
+
+| On the self-hosted runner (switch on) | Stays on GitHub |
+| --- | --- |
+| `Test Rust` for every crate but the Tauri one (chat gateway with its Redis service, the MLS crates, the mail TLS crate), `Boot the real AppModule`, the two service integration specs (PostgreSQL `services:`), `Test TS Backend`, `Test Frontend (Svelte)`, the four `Test Frontend` shards, `Test CI Scripts (self-tests)` (its PostgreSQL `services:`) | `Detect changes` and `CI passed` (they decide and judge, and must exist when the box is down), the Tauri crate of `Test Rust` (webkit2gtk and GTK, a GUI stack the box does not carry), Android unit tests and compile, iOS (macOS), the SFU e2e, harness, MLS compatibility, MiConnect blueprints, CodeQL and the audits (`code-analysis.yml`), the image scan, every release, deploy and scheduled job |
+
+**The switch is declared, and it is ONE expression.** `.github/scripts/ci-runner.sh` is called once, by `changes` (step `Choose the runner`), and writes the `runner` output; every routed job says `runs-on: ${{ fromJSON(needs.changes.outputs.runner) }}` (the Tauri entry of `Test Rust` adds `matrix.component.tauri == true && 'ubuntu-24.04' ||` in front). The output is the self-hosted label only when BOTH hold: (a) the run is not a pull request from a fork (the head repository is this one, or the event is a push or a dispatch on this repository), and (b) the repository variable `CANARI_SELF_HOSTED` is exactly `on`. Otherwise it is `ubuntu-24.04`. **Turning it off is one place: set the variable to anything else, or delete it.** This is a declared switch, NOT a silent fallback ([the fallback rule](../../CLAUDE.md)): nothing degrades by itself. **GitHub has no automatic fallback: a job routed to an offline runner WAITS** (until its timeout), so when the box is down the owner or the lead flips the variable and reruns. `ci-runner.test.mjs` (in `make test-ci-scripts`) runs the real script over every event shape and lifts the routed jobs out of `ci.yml`; a mutation that drops the fork test fails three of its assertions.
+
+**Security model.** The repository is PUBLIC, so the boxes must never run a stranger's code:
+- **What stops a fork is the APPROVAL, and only the approval.** The repository setting requires a maintainer's approval before ANY external contributor's workflow runs (`all_external_contributors`). The routing script also sends a fork to `ubuntu-24.04` whatever the variable says (the test pins a fork, an unknown head and a look-alike name), but a fork's pull request runs the fork's OWN `ci.yml`, which could name the label itself. So never approve a fork's run whose diff touches `.github/`, and never relax that setting while the runners exist. No `pull_request_target` job is routed, and `arm-auto-merge.yml` stays hosted.
+- **Every author with write access is trusted**, Dependabot's branches and a `workflow_dispatch` from any writer's branch included: their code runs on the boxes. Network isolation and the cleanup between jobs bound what a bad one could do.
+- **The label is `canari-pve` ALONE.** The runners are registered with `--no-default-labels`, because the estate's deploy and monitor jobs ask for the bare `self-hosted`: a test box carrying it would be handed a deploy with its secrets, and a test job asking for it could land on the runner that reaches production. `ci.yml` names no literal `self-hosted`.
+- **Persistent registration, cleaned between jobs, isolated.** The runners are NOT ephemeral: a hook before and after every job deletes the workspace, the temporary directory and every container, network and volume. The tool cache and the runner user's home (the Rust toolchain, the package caches) stay, so a malicious writer's job could poison a later one. The network cannot reach the estate. A routed job holds no deploy secret.
+
+**Runner-agnostic jobs.** The box is assumed to have git, curl, jq, build-essential, clang, cmake, python3, shellcheck, the PostgreSQL client, unzip and Docker with its compose and buildx plugins, and nothing else; the runner user has no sudo. The caches that hold compiled output carry `runner.environment` in their key, because the box and a hosted image have different C libraries. Bun comes from `.bun-version` and node from `setup-node` (tool cache); `Test Rust` installs its toolchain with `dtolnay/rust-toolchain` (which installs rustup when missing); `actions/cache` works unchanged. `apt-install.sh` knows the difference: under `RUNNER_ENVIRONMENT=self-hosted` it touches no apt source, accepts the packages dpkg already has, tries the missing ones with `sudo -n`, and otherwise FAILS naming them (the box is provisioned, the job does not degrade). `build-mls-wasm` asks it for `clang` when the Linux runner has none (ring needs a wasm32 C compiler). A first run on the box can still reveal a tool a script assumes (the `make test-ci-scripts` recipe calls many): install it on the box, never branch the job on the runner.
+
+**What would refute this.** Queue times that do not fall once the variable is `on` (measure with `gh run list`), or a routed job red only on the box for a tool, which the first run shows by name.
+
 ## `bun install` stalls, then fails with "Fail extracting tarball" (2026-12-03)
 
 **Symptom.** `error: Fail extracting tarball for "<pkg>"` or `error: Integrity check failed for tarball: <pkg>`, in a different job each time (the audit trees, `Test Frontend` shards), always after `bun install` sat silent for **exactly 5, 8 or 9 minutes**, and always green on a rerun. Nine runs between 2026-12-02 07:37Z and 2026-12-03 09:39Z (46833358589, 46851539169, 46913808036, 46926221895, 47031752339, 47031778977, 47031785950, 47033909934, 47076495796); none in the 250 failed runs from 2026-11-26 to 2026-12-01. The packages differ (oxlint and its `-gnu` AND `-musl` bindings, `@rolldown/binding-linux-x64-musl`, `@lucide/svelte`, `mediabunny`, `@angular-devkit/schematics-cli`, `@inlang/paraglide-js`): never one package, never one tree.
@@ -4289,6 +4395,18 @@ is the tool that reads all four and records that it does not yet assert it.
 **Refuted: a shared or half-written cache.** Every failed job logged `Cache hit for: bun-tw6RmwqZSA0Bnj0yIUzvSupv0Nk=` with `~34 MB (35658635 B)`: the SAME key and size in all nine, and in the green jobs. That cache is `setup-bun`'s copy of the bun binary (`Using a cached version of Bun`), not a package cache. Nothing in the repo restores a package cache for `bun install`, so every install downloads from registry.npmjs.org and no entry can be shared mid-write. The runner image (`ubuntu-24.04` 20261122.23.1) and `.bun-version` did not change, so what changed on those two days is the network path, and the defect is bun's handling of it.
 
 **Fix.** `.bun-version` 1.4.0 -> 1.4.5, the pin CI reads. The service Dockerfiles already pin `oven/bun:1.4.5-alpine` (the rolling fixture pins 1.4.3) and had run 1.4.5 with `--frozen-lockfile`, which is evidence for this bump. No retry loop: the retry belongs to the installer, which now has it. **What would refute this:** a stall on 1.4.5 with a retry line before the failure would put the blame on the network, and the next step would be a registry mirror.
+
+## apt on a hosted runner reads Ubuntu's archive only
+
+`.github/scripts/apt-install.sh` installs every system package the Linux jobs need, and all of them come from Ubuntu's own archive. **apt is pointed at the Ubuntu sources only, an allowlist:** before the first `update`, every file in `sources.list.d` that names neither an `ubuntu.com` host nor the runner's mirror list (`mirror+file:/etc/apt/apt-mirrors.txt`) is set aside (`.disabled`) and logged by name.
+
+**The first allowlist (#4842) set Ubuntu itself aside, on 2026-12-14.** The runner image's own `ubuntu.sources` names no host, only `URIs: mirror+file:/etc/apt/apt-mirrors.txt`, so it was moved with Microsoft's, and every job that ran the script failed with `Unable to locate package cmake`. The script was then tested only with `bash -n` and shellcheck, which cannot see that. `apt-install.test.sh` (in `make test-ci-scripts`) now runs the allowlist over the source formats the runner ships: the mirror-list `.sources`, a host-named `.sources`, a `.list`, Microsoft's, and a host in a comment. A mutation back to the first predicate fails it.
+
+The allowlist has two causes:
+- **2026-11-11:** `azure.archive.ubuntu.com` did not resolve three times. Retries cover a blip, and a mirror that stays dark is rewritten to `archive.ubuntu.com`.
+- **2026-12-13:** `packages.microsoft.com`, a repository the runner image ships and nothing here uses, answered 403. The `update` exited 100 on both attempts and failed "Test Rust (Frontend Mail TLS)" on #4833, because the mirror rewrite touched only the Ubuntu hosts.
+
+A source nothing installs from can only fail a job, never help one. **What would refute this:** a package that needs a third-party source. It would fail with the set-aside file named in the log, and the fix would be to keep that one source by name.
 
 ## See also
 

@@ -39,7 +39,9 @@ describe('session answers', () => {
 
   it('GetInfoResponse: the canonical address and the display name', () => {
     expect(
-      parseInfo({ GetInfoResponse: { name: 'a@emse.fr', attrs: { _attrs: { displayName: 'A' } } } })
+      parseInfo({
+        GetInfoResponse: { name: 'a@emse.fr', attrs: { _attrs: { displayName: 'A' } } },
+      })
     ).toEqual({ address: 'a@emse.fr', displayName: 'A', aliases: [] });
     expect(
       parseInfo({
@@ -177,6 +179,7 @@ describe('lists', () => {
             { address: 'prof@emse.fr', name: 'Prof' },
             { address: 'me@etu.emse.fr', name: null },
           ],
+          recipients: [],
           flags: parseFlags('ua'),
         },
       ],
@@ -320,6 +323,108 @@ describe('messages', () => {
     ],
   };
 
+  it('GetMsg: an RFC 9078 reaction part is read apart from the body, with the In-Reply-To header', () => {
+    const reaction = {
+      id: '41',
+      f: '2',
+      mid: '<r1@example.org>',
+      header: [{ n: 'In-Reply-To', _content: '<abc@example.com>' }],
+      mp: [
+        {
+          part: 'TEXT',
+          ct: 'multipart/mixed',
+          mp: [
+            { part: '1', ct: 'text/plain', cd: 'reaction', content: '\u{1F44D}\r\n' },
+            { part: '2', ct: 'text/plain', body: true, content: 'Ada reacted with a thumbs up' },
+          ],
+        },
+      ],
+    };
+    const message = parseMessage({ GetMsgResponse: { m: [reaction] } });
+    expect(message.inReplyTo).toBe('<abc@example.com>');
+    expect(message.reactionPart).toEqual({ emojis: ['\u{1F44D}'], placed: true });
+    expect(message.text).toBe('Ada reacted with a thumbs up');
+    expect(message.attachments).toEqual([]);
+  });
+
+  it('GetMsg: X-MS-Reactions and List-Id are read when the read asked for them', () => {
+    const plain = parseMessage({
+      GetMsgResponse: {
+        m: [
+          {
+            id: '5',
+            f: '2',
+            mid: '<p@example.com>',
+            header: [
+              { n: 'X-MS-Reactions', _content: 'disallow' },
+              { n: 'List-Id', _content: '<list.example.com>' },
+              { n: 'References', _content: '<a@x> <b@x>' },
+              { n: 'Precedence', _content: 'bulk' },
+              { n: 'List-Unsubscribe', _content: '<mailto:u@example.com>' },
+              { n: 'List-Post', _content: '<mailto:l@example.com>' },
+              { n: 'Auto-Submitted', _content: 'auto-generated' },
+            ],
+            mp: [{ part: '1', ct: 'text/plain', body: true, content: 'x' }],
+          },
+        ],
+      },
+    });
+    expect(plain.reactionsPolicy).toBe('disallow');
+    expect(plain.listId).toBe('<list.example.com>');
+    expect(plain.references).toBe('<a@x> <b@x>');
+    expect(plain.precedence).toBe('bulk');
+    expect(plain.listUnsubscribe).toBe('<mailto:u@example.com>');
+    expect(plain.listPost).toBe('<mailto:l@example.com>');
+    expect(plain.autoSubmitted).toBe('auto-generated');
+    const none = parseMessage({
+      GetMsgResponse: {
+        m: [{ id: '6', f: '2', mp: [{ part: '1', ct: 'text/plain', content: 'x' }] }],
+      },
+    });
+    expect(none.reactionsPolicy).toBeNull();
+    expect(none.listId).toBeNull();
+    expect(none.precedence).toBeNull();
+    expect(none.autoSubmitted).toBeNull();
+  });
+
+  it('GetMsg: a reaction part that is not the first of the outermost multipart is not placed', () => {
+    const second = {
+      id: '44',
+      f: '2',
+      mp: [
+        {
+          part: 'TEXT',
+          ct: 'multipart/mixed',
+          mp: [
+            { part: '1', ct: 'text/plain', body: true, content: 'Contract attached' },
+            { part: '2', ct: 'text/plain', cd: 'reaction', content: '\u{1F44D}\r\n' },
+          ],
+        },
+      ],
+    };
+    expect(parseMessage({ GetMsgResponse: { m: [second] } }).reactionPart?.placed).toBe(false);
+  });
+
+  it('GetMsg: a reaction part sent without its content has no emoji, a plain mail has no part', () => {
+    const bare = {
+      id: '42',
+      f: '2',
+      mp: [{ part: '1', ct: 'text/plain', cd: 'reaction' }],
+    };
+    expect(parseMessage({ GetMsgResponse: { m: [bare] } }).reactionPart).toEqual({
+      emojis: [],
+      placed: true,
+    });
+    const plain = {
+      id: '43',
+      f: '2',
+      mp: [{ part: '1', ct: 'text/plain', body: true, content: 'hi' }],
+    };
+    const message = parseMessage({ GetMsgResponse: { m: [plain] } });
+    expect(message.reactionPart).toBeNull();
+    expect(message.inReplyTo).toBeNull();
+  });
+
   it('GetMsg: addresses by type, the bodies, the attachments and inline images', () => {
     const message = parseMessage({ GetMsgResponse: { m: [raw] } });
     expect(message).toMatchObject({
@@ -418,5 +523,56 @@ describe('directory and uploads', () => {
     expect(parseUploadAnswer(`413,'null'`)).toEqual({ status: 413, uploads: [] });
     expect(() => parseUploadAnswer('<html>')).toThrow(MailError);
     expect(() => parseUploadAnswer(`200,'null',not json`)).toThrow(MailError);
+  });
+
+  it('an upload the server named nothing carries a null name, never an empty one', () => {
+    const answer = parseUploadAnswer(`200,'null',[{"aid":"a1:b2","ct":"text/plain","s":3}]`);
+    expect(answer.uploads[0].filename).toBeNull();
+  });
+});
+
+describe('a draft as the server lists and returns it', () => {
+  it('a conversation row carries its To: recipients apart from its senders', () => {
+    const page = parseConversationPage(
+      {
+        SearchResponse: {
+          c: [
+            {
+              id: '-9',
+              su: 'PO10342356',
+              e: [
+                { t: 't', a: 'bob@etu.emse.fr', p: 'Bob' },
+                { t: 'c', a: 'cc@etu.emse.fr' },
+              ],
+            },
+          ],
+        },
+      },
+      0
+    );
+    expect(page.items[0].senders).toEqual([]);
+    expect(page.items[0].recipients).toEqual([{ address: 'bob@etu.emse.fr', name: 'Bob' }]);
+  });
+
+  it('GetMsg of a draft: Bcc, and what it answers (origid, rt)', () => {
+    const answer = (rt: string) =>
+      parseMessage({
+        GetMsgResponse: {
+          m: [
+            {
+              id: '77',
+              l: '6',
+              origid: '12',
+              rt,
+              e: [{ t: 'b', a: 'hidden@etu.emse.fr' }],
+              mp: [{ part: '1', ct: 'text/plain', body: true, content: 'hi' }],
+            },
+          ],
+        },
+      });
+    expect(answer('r').bcc).toEqual([{ address: 'hidden@etu.emse.fr', name: null }]);
+    expect(answer('r').draftOrigin).toEqual({ kind: 'reply', messageId: '12' });
+    expect(answer('w').draftOrigin).toEqual({ kind: 'forward', messageId: '12' });
+    expect(answer('x').draftOrigin).toBeNull();
   });
 });

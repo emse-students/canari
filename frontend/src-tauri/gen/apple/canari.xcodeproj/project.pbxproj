@@ -46,12 +46,22 @@
 		DA10CA11E0000000000005B4 /* canari_gazouillis_mail.wav in Resources */ = {isa = PBXBuildFile; fileRef = DA10CA11E0000000000005F4 /* canari_gazouillis_mail.wav */; };
 		DA10CA11E0000000000005B5 /* canari_gazouillis_comment.wav in Resources */ = {isa = PBXBuildFile; fileRef = DA10CA11E0000000000005F5 /* canari_gazouillis_comment.wav */; };
 		DA10CA11E0000000000005B6 /* canari_gazouillis_confirm.wav in Resources */ = {isa = PBXBuildFile; fileRef = DA10CA11E0000000000005F6 /* canari_gazouillis_confirm.wav */; };
+		DA10CA11E0000000000005B7 /* canari_gazouillis_post.wav in Resources */ = {isa = PBXBuildFile; fileRef = DA10CA11E0000000000005F7 /* canari_gazouillis_post.wav */; };
+		DA10CA11E0000000000005B8 /* canari_gazouillis_social.wav in Resources */ = {isa = PBXBuildFile; fileRef = DA10CA11E0000000000005F8 /* canari_gazouillis_social.wav */; };
+		DA10CA11E0000000000005B9 /* canari_gazouillis_device.wav in Resources */ = {isa = PBXBuildFile; fileRef = DA10CA11E0000000000005F9 /* canari_gazouillis_device.wav */; };
+		DA10CA11E0000000000005BA /* canari_gazouillis_sync.wav in Resources */ = {isa = PBXBuildFile; fileRef = DA10CA11E0000000000005FA /* canari_gazouillis_sync.wav */; };
+		DA10CA11E0000000000005BB /* canari_gazouillis_reply.wav in Resources */ = {isa = PBXBuildFile; fileRef = DA10CA11E0000000000005FB /* canari_gazouillis_reply.wav */; };
 		DA10CA11E0000000000005C1 /* canari_gazouillis_message.wav in Resources */ = {isa = PBXBuildFile; fileRef = DA10CA11E0000000000005F1 /* canari_gazouillis_message.wav */; };
 		DA10CA11E0000000000005C2 /* canari_gazouillis_mention.wav in Resources */ = {isa = PBXBuildFile; fileRef = DA10CA11E0000000000005F2 /* canari_gazouillis_mention.wav */; };
 		DA10CA11E0000000000005C3 /* canari_gazouillis_reaction.wav in Resources */ = {isa = PBXBuildFile; fileRef = DA10CA11E0000000000005F3 /* canari_gazouillis_reaction.wav */; };
 		DA10CA11E0000000000005C4 /* canari_gazouillis_mail.wav in Resources */ = {isa = PBXBuildFile; fileRef = DA10CA11E0000000000005F4 /* canari_gazouillis_mail.wav */; };
 		DA10CA11E0000000000005C5 /* canari_gazouillis_comment.wav in Resources */ = {isa = PBXBuildFile; fileRef = DA10CA11E0000000000005F5 /* canari_gazouillis_comment.wav */; };
 		DA10CA11E0000000000005C6 /* canari_gazouillis_confirm.wav in Resources */ = {isa = PBXBuildFile; fileRef = DA10CA11E0000000000005F6 /* canari_gazouillis_confirm.wav */; };
+		DA10CA11E0000000000005C7 /* canari_gazouillis_post.wav in Resources */ = {isa = PBXBuildFile; fileRef = DA10CA11E0000000000005F7 /* canari_gazouillis_post.wav */; };
+		DA10CA11E0000000000005C8 /* canari_gazouillis_social.wav in Resources */ = {isa = PBXBuildFile; fileRef = DA10CA11E0000000000005F8 /* canari_gazouillis_social.wav */; };
+		DA10CA11E0000000000005C9 /* canari_gazouillis_device.wav in Resources */ = {isa = PBXBuildFile; fileRef = DA10CA11E0000000000005F9 /* canari_gazouillis_device.wav */; };
+		DA10CA11E0000000000005CA /* canari_gazouillis_sync.wav in Resources */ = {isa = PBXBuildFile; fileRef = DA10CA11E0000000000005FA /* canari_gazouillis_sync.wav */; };
+		DA10CA11E0000000000005CB /* canari_gazouillis_reply.wav in Resources */ = {isa = PBXBuildFile; fileRef = DA10CA11E0000000000005FB /* canari_gazouillis_reply.wav */; };
 		DA10CA11E0000000000006B1 /* canari_ring_callkit.wav in Resources */ = {isa = PBXBuildFile; fileRef = DA10CA11E0000000000006F1 /* canari_ring_callkit.wav */; };
 		5AE1A2B3C4D5E6F700000002 /* CanariShare.appex in Embed Foundation Extensions */ = {isa = PBXBuildFile; fileRef = 5AE1A2B3C4D5E6F700000001 /* CanariShare.appex */; settings = {ATTRIBUTES = (RemoveHeadersOnCopy, ); }; };
 		5AE1A2B3C4D5E6F700000015 /* ShareViewController.swift in Sources */ = {isa = PBXBuildFile; fileRef = 5AE1A2B3C4D5E6F70000000D /* ShareViewController.swift */; };
@@ -149,6 +159,11 @@
 		DA10CA11E0000000000005F4 /* canari_gazouillis_mail.wav */ = {isa = PBXFileReference; lastKnownFileType = audio.wav; path = canari_gazouillis_mail.wav; sourceTree = "<group>"; };
 		DA10CA11E0000000000005F5 /* canari_gazouillis_comment.wav */ = {isa = PBXFileReference; lastKnownFileType = audio.wav; path = canari_gazouillis_comment.wav; sourceTree = "<group>"; };
 		DA10CA11E0000000000005F6 /* canari_gazouillis_confirm.wav */ = {isa = PBXFileReference; lastKnownFileType = audio.wav; path = canari_gazouillis_confirm.wav; sourceTree = "<group>"; };
+		DA10CA11E0000000000005F7 /* canari_gazouillis_post.wav */ = {isa = PBXFileReference; lastKnownFileType = audio.wav; path = canari_gazouillis_post.wav; sourceTree = "<group>"; };
+		DA10CA11E0000000000005F8 /* canari_gazouillis_social.wav */ = {isa = PBXFileReference; lastKnownFileType = audio.wav; path = canari_gazouillis_social.wav; sourceTree = "<group>"; };
+		DA10CA11E0000000000005F9 /* canari_gazouillis_device.wav */ = {isa = PBXFileReference; lastKnownFileType = audio.wav; path = canari_gazouillis_device.wav; sourceTree = "<group>"; };
+		DA10CA11E0000000000005FA /* canari_gazouillis_sync.wav */ = {isa = PBXFileReference; lastKnownFileType = audio.wav; path = canari_gazouillis_sync.wav; sourceTree = "<group>"; };
+		DA10CA11E0000000000005FB /* canari_gazouillis_reply.wav */ = {isa = PBXFileReference; lastKnownFileType = audio.wav; path = canari_gazouillis_reply.wav; sourceTree = "<group>"; };
 		DA10CA11E0000000000006F1 /* canari_ring_callkit.wav */ = {isa = PBXFileReference; lastKnownFileType = audio.wav; path = canari_ring_callkit.wav; sourceTree = "<group>"; };
 		5AE1A2B3C4D5E6F700000001 /* CanariShare.appex */ = {isa = PBXFileReference; explicitFileType = "wrapper.app-extension"; includeInIndex = 0; path = CanariShare.appex; sourceTree = BUILT_PRODUCTS_DIR; };
 		5AE1A2B3C4D5E6F70000000D /* ShareViewController.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = ShareViewController.swift; sourceTree = "<group>"; };
@@ -320,6 +335,11 @@
 				DA10CA11E0000000000005F4 /* canari_gazouillis_mail.wav */,
 				DA10CA11E0000000000005F5 /* canari_gazouillis_comment.wav */,
 				DA10CA11E0000000000005F6 /* canari_gazouillis_confirm.wav */,
+				DA10CA11E0000000000005F7 /* canari_gazouillis_post.wav */,
+				DA10CA11E0000000000005F8 /* canari_gazouillis_social.wav */,
+				DA10CA11E0000000000005F9 /* canari_gazouillis_device.wav */,
+				DA10CA11E0000000000005FA /* canari_gazouillis_sync.wav */,
+				DA10CA11E0000000000005FB /* canari_gazouillis_reply.wav */,
 			);
 			name = NotificationSounds;
 			path = ../android/app/src/main/res/raw;
@@ -535,6 +555,11 @@
 				DA10CA11E0000000000005B4 /* canari_gazouillis_mail.wav in Resources */,
 				DA10CA11E0000000000005B5 /* canari_gazouillis_comment.wav in Resources */,
 				DA10CA11E0000000000005B6 /* canari_gazouillis_confirm.wav in Resources */,
+				DA10CA11E0000000000005B7 /* canari_gazouillis_post.wav in Resources */,
+				DA10CA11E0000000000005B8 /* canari_gazouillis_social.wav in Resources */,
+				DA10CA11E0000000000005B9 /* canari_gazouillis_device.wav in Resources */,
+				DA10CA11E0000000000005BA /* canari_gazouillis_sync.wav in Resources */,
+				DA10CA11E0000000000005BB /* canari_gazouillis_reply.wav in Resources */,
 				DA10CA11E0000000000006B1 /* canari_ring_callkit.wav in Resources */,
 			);
 			runOnlyForDeploymentPostprocessing = 0;
@@ -550,6 +575,11 @@
 				DA10CA11E0000000000005C4 /* canari_gazouillis_mail.wav in Resources */,
 				DA10CA11E0000000000005C5 /* canari_gazouillis_comment.wav in Resources */,
 				DA10CA11E0000000000005C6 /* canari_gazouillis_confirm.wav in Resources */,
+				DA10CA11E0000000000005C7 /* canari_gazouillis_post.wav in Resources */,
+				DA10CA11E0000000000005C8 /* canari_gazouillis_social.wav in Resources */,
+				DA10CA11E0000000000005C9 /* canari_gazouillis_device.wav in Resources */,
+				DA10CA11E0000000000005CA /* canari_gazouillis_sync.wav in Resources */,
+				DA10CA11E0000000000005CB /* canari_gazouillis_reply.wav in Resources */,
 			);
 			runOnlyForDeploymentPostprocessing = 0;
 		};
@@ -777,7 +807,7 @@
 				"CODE_SIGN_IDENTITY[sdk=iphoneos*]" = "Apple Distribution: Les Rootz (4CLNB8SR6L)";
 				CODE_SIGN_STYLE = Manual;
 				COPY_PHASE_STRIP = NO;
-				CURRENT_PROJECT_VERSION = 101000104;
+				CURRENT_PROJECT_VERSION = 101100101;
 				DEBUG_INFORMATION_FORMAT = dwarf;
 				DEVELOPMENT_TEAM = "";
 				"DEVELOPMENT_TEAM[sdk=iphoneos*]" = 4CLNB8SR6L;
@@ -817,7 +847,7 @@
 					"$(PROJECT_DIR)/Externals/x86_64/$(CONFIGURATION)",
 				);
 				LOCALIZATION_PREFERS_STRING_CATALOGS = YES;
-				MARKETING_VERSION = 1.10.1;
+				MARKETING_VERSION = 1.11.1;
 				MTL_ENABLE_DEBUG_INFO = INCLUDE_SOURCE;
 				MTL_FAST_MATH = YES;
 				ONLY_ACTIVE_ARCH = YES;
@@ -874,7 +904,7 @@
 				"CODE_SIGN_IDENTITY[sdk=iphoneos*]" = "Apple Distribution: Les Rootz (4CLNB8SR6L)";
 				CODE_SIGN_STYLE = Manual;
 				COPY_PHASE_STRIP = NO;
-				CURRENT_PROJECT_VERSION = 101000104;
+				CURRENT_PROJECT_VERSION = 101100101;
 				DEBUG_INFORMATION_FORMAT = "dwarf-with-dsym";
 				DEVELOPMENT_TEAM = "";
 				"DEVELOPMENT_TEAM[sdk=iphoneos*]" = 4CLNB8SR6L;
@@ -908,7 +938,7 @@
 					"$(PROJECT_DIR)/Externals/x86_64/$(CONFIGURATION)",
 				);
 				LOCALIZATION_PREFERS_STRING_CATALOGS = YES;
-				MARKETING_VERSION = 1.10.1;
+				MARKETING_VERSION = 1.11.1;
 				MTL_ENABLE_DEBUG_INFO = NO;
 				MTL_FAST_MATH = YES;
 				PRODUCT_BUNDLE_IDENTIFIER = fr.emse.canari.notifications;
@@ -1078,7 +1108,7 @@
 				"CODE_SIGN_IDENTITY[sdk=iphoneos*]" = "Apple Distribution: Les Rootz (4CLNB8SR6L)";
 				CODE_SIGN_STYLE = Manual;
 				COPY_PHASE_STRIP = NO;
-				CURRENT_PROJECT_VERSION = 101000104;
+				CURRENT_PROJECT_VERSION = 101100101;
 				DEBUG_INFORMATION_FORMAT = dwarf;
 				DEVELOPMENT_TEAM = "";
 				"DEVELOPMENT_TEAM[sdk=iphoneos*]" = 4CLNB8SR6L;
@@ -1110,7 +1140,7 @@
 					"@executable_path/../../Frameworks",
 				);
 				LOCALIZATION_PREFERS_STRING_CATALOGS = YES;
-				MARKETING_VERSION = 1.10.1;
+				MARKETING_VERSION = 1.11.1;
 				MTL_ENABLE_DEBUG_INFO = INCLUDE_SOURCE;
 				MTL_FAST_MATH = YES;
 				ONLY_ACTIVE_ARCH = YES;
@@ -1167,7 +1197,7 @@
 				"CODE_SIGN_IDENTITY[sdk=iphoneos*]" = "Apple Distribution: Les Rootz (4CLNB8SR6L)";
 				CODE_SIGN_STYLE = Manual;
 				COPY_PHASE_STRIP = NO;
-				CURRENT_PROJECT_VERSION = 101000104;
+				CURRENT_PROJECT_VERSION = 101100101;
 				DEBUG_INFORMATION_FORMAT = "dwarf-with-dsym";
 				DEVELOPMENT_TEAM = "";
 				"DEVELOPMENT_TEAM[sdk=iphoneos*]" = 4CLNB8SR6L;
@@ -1193,7 +1223,7 @@
 					"@executable_path/../../Frameworks",
 				);
 				LOCALIZATION_PREFERS_STRING_CATALOGS = YES;
-				MARKETING_VERSION = 1.10.1;
+				MARKETING_VERSION = 1.11.1;
 				MTL_ENABLE_DEBUG_INFO = NO;
 				MTL_FAST_MATH = YES;
 				PRODUCT_BUNDLE_IDENTIFIER = fr.emse.canari.share;

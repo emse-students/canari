@@ -76,7 +76,9 @@ describe('AccountThrottlerGuard', () => {
   it('never lets a forged or refresh token pick a bucket: those count per visitor', async () => {
     const forged = jwt.sign({ sub: 'victim' }, 'another-secret');
     const refresh = jwt.sign({ sub: 'user-1', type: 'refresh' }, SECRET);
-    for (const token of [forged, refresh]) {
+    // An allowlist: a token of any other type (a CanaQuiz guest token) picks no account bucket either.
+    const guest = jwt.sign({ sub: 'qg:player', type: 'quiz_guest' }, SECRET);
+    for (const token of [forged, refresh, guest]) {
       await expect(
         tracker({ headers: { authorization: `Bearer ${token}`, 'x-real-ip': '203.0.113.7' } })
       ).resolves.toBe('ip:203.0.113.7');

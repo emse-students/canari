@@ -19,6 +19,7 @@ import {
   stackLeadOfMembers,
   stackViewerItems,
   stackableMedia,
+  stackFanMaxAngle,
 } from './mediaBatchGrouping';
 
 let counter = 0;
@@ -314,9 +315,10 @@ describe('stackSheets', () => {
     expect(stackSheets(9).map((s) => s.depth)).toEqual([3, 2, 1]);
   });
 
-  it('fills [-14, +14] uniformly, the front photo at +14 (exact angles for 2, 3, 4)', () => {
-    expect(stackSheets(2).map((s) => s.angle)).toEqual([-14]);
-    expect(stackSheets(3).map((s) => s.angle)).toEqual([-14, 0]);
+  it('fills [-M, +M] uniformly, M following the count: 6 for 2, 10 for 3, 14 from 4 on', () => {
+    expect([1, 2, 3, 4, 5, 9].map(stackFanMaxAngle)).toEqual([2, 6, 10, 14, 14, 14]);
+    expect(stackSheets(2).map((s) => s.angle)).toEqual([-6]);
+    expect(stackSheets(3).map((s) => s.angle)).toEqual([-10, 0]);
     expect(stackSheets(4).map((s) => s.angle)).toEqual([-14, -4.667, 4.667]);
     expect(stackSheets(7).map((s) => s.angle)).toEqual([-14, -4.667, 4.667]);
   });
@@ -324,7 +326,7 @@ describe('stackSheets', () => {
   it('writes each angle as a multiple of the spread variable, and is deterministic', () => {
     expect(stackSheets(4)).toEqual(stackSheets(4));
     expect(stackSheets(3).map((s) => s.transform)).toEqual([
-      'rotate(calc(-14deg * var(--s, 1)))',
+      'rotate(calc(-10deg * var(--s, 1)))',
       'rotate(calc(0deg * var(--s, 1)))',
     ]);
   });
@@ -360,7 +362,8 @@ describe('stackFanPadding', () => {
   });
 
   it('contains a card turned 14 degrees about its bottom centre, and grows with its height', () => {
-    expect(stackFanPadding(192, 224, 3)).toEqual({ x: 52, top: 17, bottom: 24 });
+    expect(stackFanPadding(192, 224, 4)).toEqual({ x: 52, top: 17, bottom: 24 });
+    expect(stackFanPadding(192, 224, 2).x).toBeLessThan(stackFanPadding(192, 224, 4).x);
     expect(stackFanPadding(192, 144, 2).x).toBeLessThan(stackFanPadding(192, 224, 2).x);
   });
 });
@@ -381,7 +384,7 @@ describe('the fan at rest stays inside its padded box', () => {
     for (const count of [2, 3, 4, 9]) {
       for (const h of [100, 144, 192, 224]) {
         const pad = stackFanPadding(192, h, count);
-        const angles = [14, ...stackSheets(count).map((sh) => sh.angle)];
+        const angles = [stackFanMaxAngle(count), ...stackSheets(count).map((sh) => sh.angle)];
         for (const deg of angles) {
           for (const [x, y] of corners(192, h, deg)) {
             expect(x).toBeGreaterThanOrEqual(-96 - pad.x);

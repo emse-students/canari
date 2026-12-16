@@ -15,6 +15,7 @@ import { GUIDES } from './index';
 import { chatsHint } from './chatsHint';
 import { feedTabsHint } from './feedTabsHint';
 import { reelsHint } from './reelsHint';
+import { marksAnchor, marksPerTabAnchor } from './anchorMarks.test-helper';
 
 vi.mock('$lib/utils/Log', () => ({ Log: { d: () => {}, i: () => {} } }));
 
@@ -70,11 +71,8 @@ describe.each(CASES)('$guide.id', ({ guide, route, files, anchors }) => {
   it('names anchors the sources really mark', () => {
     const source = files.map(src).join('\n');
     for (const anchor of anchors) {
-      const literal = `use:guideAnchor={'${anchor}'}`;
-      const perTab =
-        anchor.startsWith('posts.tab.') &&
-        source.includes('use:guideAnchor={`posts.tab.${tab.feed}`}');
-      expect(source.includes(literal) || perTab).toBe(true);
+      const perTab = anchor.startsWith('posts.tab.') && marksPerTabAnchor(source);
+      expect(marksAnchor(source, anchor) || perTab, anchor).toBe(true);
     }
   });
 });

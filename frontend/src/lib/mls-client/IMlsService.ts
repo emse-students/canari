@@ -1460,6 +1460,18 @@ export interface IMlsService {
     context: Uint8Array,
     keyLen: number
   ): Promise<Uint8Array>;
+  /**
+   * {@link exportSecret} plus the epoch the secret was exported AT, read from the same group state
+   * in the same step (WASM: one call; native: one command under one lock). A group call key's id is
+   * derived from this epoch: `getEpoch` is a different question, a cache on native that a commit can
+   * overtake between two reads.
+   */
+  exportSecretAtEpoch(
+    groupId: string,
+    label: string,
+    context: Uint8Array,
+    keyLen: number
+  ): Promise<{ secret: Uint8Array; epoch: number }>;
 
   // Networking
   /**
@@ -2223,7 +2235,10 @@ export interface IMlsService {
   getRevokedLeaves(groupId: string, identities: string[]): Promise<string[]>;
   /** Returns all groups the given user belongs to according to the delivery service. */
   getUserGroups(userId: string): Promise<UserGroupRow[]>;
-  /** Fetches server metadata for one group (name, soft-delete tombstone). */
+  /**
+   * Fetches server metadata for one group (name, soft-delete tombstone). `null` only when the server
+   * answered that the group does not exist; a failed read (transport, non-2xx, not the API) THROWS.
+   */
   getGroupMeta(groupId: string): Promise<GroupMeta | null>;
   /**
    * Statut serveur d'un groupe en distinguant l'absence CONFIRMEE (`'absent'` : ligne `dm_groups`

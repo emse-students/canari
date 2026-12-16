@@ -9,8 +9,12 @@ permissions = [
   "allow-share-text",
   "allow-share-staged",
   "allow-discard-shared-out",
-  "allow-write-staged-document",
+  "allow-save-staged-document-as",
+  "allow-take-save-outcome",
+  "allow-save-staged-download",
+  "allow-open-download",
   "allow-publish-share-targets",
   "allow-clear-share-targets",
   "allow-clear-conversation-shortcuts",
+  "allow-publish-group-pictures",
 ]

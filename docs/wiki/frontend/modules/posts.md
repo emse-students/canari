@@ -67,7 +67,7 @@ Two more the same day, after the review of #3299:
   non-anonymous. Before it, such a repost was in no tab (Associations shows no member repost).
 - **B. "Seen up to" (after 1.6.9, not built)**: one server-side date per account syncs the
   "Nouveau" badge across devices, and Pour toi then leads with what is really unseen instead of
-  "under 48 h" ([backlog.d](../../backlog.d/seen-up-to-one-date-per-account.md)).
+  "under 48 h" ([backlog.d](../../backlog.d/social-spaces-audience-and-communities.md#p3---seen-up-to-one-server-side-date-per-account-for-the-nouveau-badge-and-a-real-unseen-first-in-pour-toi-owner-2026-11-10-after-169)).
   **Before it is built, check it against principle 1 of the charter (keep the least data
   possible, [Nos principes](../../../principes.md)): a per-account server-side date is a new stored datum.**
 
@@ -444,7 +444,9 @@ empty field, four unlabelled icons, and "Publier" ABOVE them. The measurement it
 
 ## The background publish queue
 
-Owner decisions of 2026-11-06 ([backlog](../../backlog.d/p2-uploads-of-several-photos-are-slow-on-a-bad-network-and-stop-in-the-background.md)):
+**An oversized video is prepared BEFORE it is queued** (2026-12-13, [decision](../../decisions/2026-12-13/a-large-video-is-compressed-before-it-is-queued.md)): a video above the raw ceiling is compressed in the composer or the editor (`prepareFilesBeforeQueue`; progress and cancel shown, media frozen meanwhile) and only the prepared bytes plus `media.prepared` reach `enqueuePost`; enqueue failures are classified by type (`enqueueFailure.ts`).
+
+Owner decisions of 2026-11-06 ([backlog](../../backlog.d/slow-and-weak-links.md#p2---sending-several-photos-or-videos-is-slow-on-a-bad-network-and-the-send-stops-when-the-app-goes-to-the-background)):
 Publish closes the composer AT ONCE, the send goes on in the background behind a discreet progress
 line with a Retry, and the post is never lost. Code: `lib/posts/publishQueue/`.
 
@@ -771,7 +773,7 @@ count are taken off - the banner is its progress line and the comment arrives, u
 cannot hold the record says why and hands the text back. It is gated by `serverQueuedWrites()`: an
 estate that does not store the id keeps the old behaviour (no id sent, rolled back and told), since an
 older server would drop it and double a replay. **Still open**: the edit and the delete of a comment
-(the entry [p2-a-comment-edit-or-delete-tapped-offline](../../backlog.d/p2-a-comment-edit-or-delete-tapped-offline-is-an-owed-write.md)).
+(the entry [p2-a-comment-edit-or-delete-tapped-offline](../../backlog.d/owed-writes-and-offline-copies.md#p2---a-comments-edit-or-delete-tapped-offline-is-refused-it-must-be-an-owed-write-on-the-comments-client-id-2026-12-08)).
 
 **An edit with nothing to upload is NOT queued.** It is one small request, sent and answered in the
 editor (nothing to defer, so no second path: `EditPostForm.submitEdit`). The editor closes through
@@ -1221,8 +1223,8 @@ Associations, Suivis, Mon espace) for that reader - the security property - and 
 reader, one rule at a time, the review account and a platform admin included as readers (audience, follow accepted and pending, anonymity, an association's post
 never under its officer, hidden, scheduled, expired reel, a block both ways and through a
 republication, the review cohort, the promo cutoff, a republication's placement and its reader), and
-a keyset that neither repeats nor skips, a post published between two pages included. Reading owed:
-[backlog](../../backlog.d/reading-owed-the-profile-publications-section.md).
+a keyset that neither repeats nor skips, a post published between two pages included. Read on dev 1.10.1-alpha.5, 2026-12-12:
+[verdicts](../../device-readings-1-10-1-web-alpha5.md).
 
 ## A body made of Markdown cannot hold an image, so nothing but text is ever put in it
 
@@ -1599,10 +1601,11 @@ compacted into the gallery; documents were not.
   (`fileCard`). What a tap does (`activate`):
   - **Feedback**: while the fetch runs the card is `aria-busy` and the download icon is a spinner.
   - **The first request wins**: a second tap while one is pending is ignored (it used to overwrite it).
-  - **An open** runs as soon as the file is in (showing the viewer needs no gesture). **A save does
-    not**: a download started from an effect, after the tap, is what WKWebView and Tauri may refuse,
-    so the row turns "ready - tap to save" and the save runs on that second tap. The iPhone reading
-    is owed ([device-verification](../../device-verification.md#m-bis-several-documents-in-a-post-compact-rows-and-the-save-that-needs-its-own-tap---owed-on-iphone)).
+  - **An open and a save both run as soon as the file is in**: the viewer opens, or the same
+    `downloadBlob` as the ready path saves it. One tap on every platform (owner, 2026-12-14: a
+    download is never refused, so the second action follows the first). The old "ready - tap to
+    save" second tap is gone. The reading is taken by the lead on the bench iPhone and the Mi 9T
+    ([device-verification](../../device-verification.md#m-bis-several-documents-in-a-post-compact-rows-and-the-save-that-needs-its-own-tap---owed-on-iphone)).
   - **A failure drops the pending request.** "Reessayer" fetches again and the row is then simply
     ready: the next tap acts at once, the old request never comes back by itself.
   - **A tap beats `deferred`**: a row far from the viewport still fetches when tapped.
@@ -3480,3 +3483,31 @@ the same thread (`comment-reply-target.ts`: a comment of ANOTHER thread is a 400
 JSON beside `parentId` (no migration). The line reads `replyTargetOf` (`commentAuthor.ts`): the comment
 `replyToId` names, else the root - so older comments and replies to the root are unchanged, and a
 deleted answered comment draws no badge (the root would name the wrong person). A kept draft stores the answered comment's id.
+
+## Pinch to peek on a photo (owner, 2026-12-13)
+
+Decision: [pinch-to-peek-on-post-photos](../../decisions/2026-12-13/pinch-to-peek-on-post-photos.md). Instagram's gesture: two fingers on a PHOTO enlarge it under the fingers, it follows them, and on release it animates back. Nothing stays zoomed and no viewer opens. Videos are not concerned. The photo viewer's own zoom (`MediaLightbox`) is unchanged.
+
+**One implementation, three files.**
+
+- `utils/pinchPeek.ts` (pure, `pinchPeek.test.ts`): `nextPeekPhase` (`idle` / `peeking` / `releasing`, decided by the POINTER COUNT alone: two start it, a lift, a third finger or a cancel ends it, and a release is final for its sequence), and `peekTransform`, which is `zoomAboutPivot` of `utils/pinchZoom.ts` from the identity about the starting midpoint (relative to the photo's centre), plus the midpoint's travel. Scale is clamped to `[1, PEEK_MAX_SCALE]`: a peek never shrinks a photo.
+- `actions/pinchPeek.ts` (DOM, `pinchPeek.test.ts`): the action. Pointer events of type `touch` or `pen` on the node; a mouse never peeks.
+- `PostMedia`'s `peek` prop wires it to a picture: on the feed's picture button (a lone photo, every grid cell, a carousel cell) and on the `galleryMode` picture, which is the CanaReels pane (`ReelMediaPane`). It is opt-in so a thumbnail or a comment's picture is untouched.
+
+**The enlarged photo is a COPY** in a `position: fixed` element on `document.body`, at the real photo's rect, `z-index` one rung under the pinned gates (above every overlay, the viewer included): the card's `overflow-hidden` would cut the real element and `.page-scroll-wrap`'s `will-change: transform` makes it the containing block of every `fixed` inside it. The real photo is `visibility: hidden` while the copy is out. A scrim (`--color-cn-scrim`) fades in with the scale.
+
+**What it must not break, and why it does not.**
+
+- One finger: the action never calls `preventDefault` for it (a test pins it), so scrolling the feed, the tap that opens the viewer, the double-tap like, the carousel's horizontal swipe and the reel viewer's vertical swipe are untouched. The viewer's own touch classifier already treats `touches >= 2` as `pinch` and drives nothing.
+- No page zoom instead: `touch-action: pan-y` on the photo node removes `pinch-zoom` from what the engine may do for a gesture starting there (one finger still scrolls), a non-passive `touchmove` refuses the engine's pan while two fingers are down, and WebKit's `gesturestart` is cancelled on a photo. `.page-scroll-wrap` keeps `touch-action: pan-y pinch-zoom` unconditionally, as [design-reference](../design-reference.md) section 28 requires; its double-tap trade-off is not reopened. Nothing here is measured on a device yet: that is the reading below.
+- The click a finished peek might make is swallowed once (a window capture listener, as the viewer does for a mouse drag), so a pinch never opens the viewer. The listeners are bound ONLY while that guard is armed (from the release to the click, or to the next pointerdown anywhere, or a click with `detail 0`, i.e. a keyboard activation), never one per photo for its whole life.
+- A pointer map that a lost `pointerup` left stale cannot start a peek from one finger: a PRIMARY pointerdown is the first contact of a gesture, so it rebuilds the map. A new peek while another copy is still landing is accepted (the old copy is removed and its way back cancelled).
+- The way back uses `--motion-slow` and `--motion-ease-out`, read from the document, and the copy is removed when the animation's `finished` resolves, not on a timer; under `prefers-reduced-motion` (or with no animation support) it goes at once.
+
+**A VIDEO PEEKS TOO, IN THE CANAREELS PANE ONLY (owner, 2026-12-15, Instagram).** The same action takes a `<video>`: the copy is a `<canvas>` redrawn from the playing element at every presented frame (`requestVideoFrameCallback`, else `requestAnimationFrame`; a render loop, the gesture stays decided by the pointer count). If a PLAYING clip's `currentTime` moves and no frame callback comes for two rAF ticks in a row, that peek draws on every rAF tick (decided per frame, never by a timer). The real clip is hidden with `opacity: 0` (NOT `visibility: hidden`: an engine may stop presenting frames of a hidden video and freeze the copy while the sound runs), its previous inline value restored on release, and is never paused or moved, so sound and progress go on. A draw failure is logged once per peek; the loop logs its start (mode) and stop. `PostMedia` wraps the gallery-mode player in a `use:pinchPeek` div (`ReelMediaPane` passes `peek`); a clip with no decoded frame yet does not peek; the feed's clip is untouched. The scale maths is the photo's (1x to `PEEK_MAX_SCALE` 4x, about the pinch midpoint, following it). **The reel viewer's swipe**: it already ignored every touch sequence that began with two fingers or more and a lone finger left after a lift; it now also gives a drag back when a second finger lands on one already taken (the page springs home with no verdict), pinned by `ReelViewer.svelte.test.ts`. The viewer is portalled out of every `swipeBack` host, so `data-swipe-back-off` is not needed; Android's own edge-back cannot be switched per pinch (its exclusion rects are read at touch start) and is part of the reading. Reading: taken 2026-12-16, result below.
+
+**What the tests prove, and what they do not.** happy-dom proves only the WIRING: the phase decisions, the copy's creation and removal, the guard's lifetime, the absence of `preventDefault` for one finger. The real touch behaviour is NOT proven by any test here: `touch-action: pan-y` keeping the engine from zooming the page, `gesturestart` on WebKit, the click a multi-touch really ends with, and the WAAPI landing are a DEVICE reading on the Mi 9T and the iPhone.
+
+**Reading owed on a phone** (the device procedure is in the pull request): pinch a feed photo, then a photo in the CanaReels viewer, on the Mi 9T and the iPhone: it enlarges, follows, returns; scrolling, swiping and the double-tap like still work; the page does not zoom.
+
+**Video pinch READ (lead, bench iPhone 12, 1.11.0-alpha.3, build 101100003, 2026-12-16): PASS.** A two-finger pinch on a playing video reel enlarged it under the fingers with the overlays hidden; two frames captured 2.5 s apart during the hold differ (the enlarged copy keeps moving); on release it animated back to the SAME reel with playback continued (progress bar advanced, about 10% to 25%); a vertical one-finger drag with a second finger landed then lifted while the first kept dragging did not change reel; a one-finger swipe still changes reel; a pinch on a photo reel enlarges it too. Not taken: sound was muted on the bench so "sound goes on" was not heard; tap pause and double-tap like were not re-read. **Android:** under the owner's decision (b) of 2026-12-16 ([decisions](../../decisions/2026-12-16/canareels-video-pinch-iphone-pass-counts-for-android.md)) this iPhone pass counts for Android; the doubt stays written down: a pinch driven through uiautomator2 on the Mi 9T was inconclusive (the peek copy appeared, the text did not visibly enlarge) and the left/right edge "no Back" check was not taken.

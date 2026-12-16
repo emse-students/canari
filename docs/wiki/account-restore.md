@@ -39,7 +39,7 @@ adds one.** This is the design's one invariant, and every rule below follows fro
 - **A restore key is bound to the `auth_sessions` row that registered it (`ON DELETE CASCADE`).**
   Whatever ends that session ends the key, through mechanisms that already exist: a sign-out
   (`POST /api/auth/logout`), "remove this device" (`DELETE /api/auth/sessions/:id`), "sign out
-  everywhere else", the one-session-per-device purge (`bindDevice`), the 7-day idle expiry swept
+  everywhere else", the one-session-per-device purge (`bindDevice`), the 30-day idle expiry swept
   hourly, and account erasure. A key whose session row exists but is past `expiresAt` is refused
   before the sweep reaches it, exactly as a refresh is.
 - **A restore is single-use and a TRANSFER.** ONE transaction spends the challenge, deletes the
@@ -120,7 +120,7 @@ thief later. Two rules close it:
   RESTORE_REGISTRATION_CONFLICT`, never a 500, and the next start re-checks.
 
 **The cost of that invariant, stated plainly.** A phone that is lost, broken or simply unused for
-more than 7 days has an expired session, so its key is gone and the new phone signs in through
+more than 30 days has an expired session, so its key is gone and the new phone signs in through
 MiConnect. Play's requirement is that restore is supported, not that it outlives the session; a key
 that outlived its session would be a credential stronger than any login Canari issues, kept for a
 period nobody chose. **This is a product trade-off the user may widen later.**
@@ -139,7 +139,7 @@ life, and the key's copy in the Google backup with it - clearing the key on the 
 reach a backup already taken. This is the SAME residual the refresh row already has (the session
 is alive, only this phone forgot it); the restore makes it reachable from a restored phone. Closing
 it needs a durable sign-out (a revocation retried until answered), which is filed in the
-[backlog](backlog.d/p3-a-sign-out-that-never-reached-the-server-leaves-a-restore-key-alive-in-the.md)
+[backlog](backlog.d/auth-refresh-sign-out-and-sessions.md#p3---a-sign-out-that-never-reached-the-server-leaves-a-restore-key-alive-in-the-google-backup)
 rather than built here.
 
 **Server-side theft.** The tables hold public keys and session ids. A database leak yields nothing
@@ -434,3 +434,5 @@ raise to `1.8.3` (2026-11-29).
 | The UP and UV flags a real restore key sets | **owed: a device reading** (the server log of a real registration and assertion); if UP is set, the server is tightened to require it |
 | The platform REPLACES the consumed key when the new phone registers its own | **owed: a device reading** - a second restore from the new phone's backup must sign in with the NEW key |
 | `E2eeUnavailableException` and its second path | **owed: a device reading** on a phone with no screen lock; the rate is `SELECT "cloudBackup", count(*) FROM restore_credentials GROUP BY 1` |
+
+**The boot says each unread restore line once (2026-12-13).** `bootUnreadCount` runs twice per row (stored page, then replay) and used to log in both; it now returns the count and the number held, and the census loop in `loadExistingConversations` says the `[RESTORE] <id> unread N of M held` debug line once per badged row, over the count the badge keeps (`restoreUnreadCount.test.ts`).

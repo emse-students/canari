@@ -1,4 +1,5 @@
 <script lang="ts">
+  import Button from '$lib/components/ui/Button.svelte';
   import { X } from '@lucide/svelte';
 
   /**
@@ -19,12 +20,12 @@
   let { label, title, onclick }: Props = $props();
 </script>
 
-<button
-  type="button"
+<Button
+  variant="bare"
   {onclick}
   aria-label={label}
   {title}
   class="absolute top-1 right-1 flex size-7 items-center justify-center rounded-full bg-black/60 text-white outline-none before:absolute before:-inset-2 before:content-[''] hover:bg-red-500 focus-visible:ring-2 focus-visible:ring-red-400"
 >
   <X size={14} strokeWidth={2.5} />
-</button>
+</Button>

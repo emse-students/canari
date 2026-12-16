@@ -1,5 +1,6 @@
 <script lang="ts">
   import { invoke } from '@tauri-apps/api/core';
+  import { mlsGestureHost } from '$lib/mls-client/mlsGestureHost';
   import { forgetPostComposerMedia } from '$lib/posts/postComposerDraft';
   import { takeKeyGroupPushJoins } from '$lib/utils/graine/keyGroupPushJoins';
   import { noteServerTime } from '$lib/utils/chat/serverClock';
@@ -193,10 +194,12 @@
     noteSalonCommunities,
   } from '$lib/utils/users/conversationNicknames.svelte';
   import { resolveCallPeers } from '$lib/utils/chat/callPeers';
+  import { heldGroupPictures, publishGroupPictures } from '$lib/sharing/groupPicturesNative';
   import {
     heldGroupNames,
     heldGroupStandings,
     mirrorGroupNames,
+    unnamedGroupIds,
     type GroupNameStandings,
     openGroupNameMirror,
   } from '$lib/utils/chat/groupNameMirror';
@@ -248,7 +251,6 @@
   import { forgetSeedsHandedToLeader, seedRepairExecutors } from '$lib/utils/graine/repair';
   import { onLeaderTabChanged } from '$lib/mls-client/tabLeader';
   import { flushActiveMlsStateEncrypted } from '$lib/mls-client/mlsStatePersisterRegistry';
-  import { refusesCommitsHere } from '$lib/mls-client/stateAuthority';
   import { Log } from '$lib/utils/Log';
   import { insertMessageOrdered } from '$lib/utils/chat/messageOrder';
   import { mergeRelayedBatch } from '$lib/utils/chat/messageMerge';
@@ -730,6 +732,7 @@
           globalSession.userId,
           heldGroupNames(globalConvs.conversations),
           heldGroupStandings(globalConvs.conversations),
+          unnamedGroupIds(globalConvs.conversations),
         ])
       : ''
   );
@@ -743,18 +746,34 @@
       groupNameMirrorOpenFor = null;
       return;
     }
-    const [account, names, standings] = JSON.parse(key) as [
+    const [account, names, standings, unnamed] = JSON.parse(key) as [
       string,
       Record<string, string>,
       GroupNameStandings,
+      string[],
     ];
     untrack(() => {
       if (groupNameMirrorOpenFor !== account) {
         groupNameMirrorOpenFor = account;
         openGroupNameMirror(account);
       }
-      void mirrorGroupNames(account, names, standings);
+      void mirrorGroupNames(account, names, standings, unnamed);
     });
+  });
+  // A GROUP NOTIFICATION'S HEADER CIRCLE IS THE GROUP'S PICTURE, never the sender's: the push path
+  // cannot ask this WebView for it, so the picture id of EVERY group row is stated natively beside
+  // the names (`groupPicturesNative.ts`), independent of the share suggestions. A TEXT key, so a
+  // message that changes no picture never re-runs the effect.
+  const groupPicturesKey = $derived(
+    globalSession.isLoggedIn && globalSession.userId
+      ? JSON.stringify(heldGroupPictures(globalConvs.conversations))
+      : ''
+  );
+  $effect(() => {
+    const key = groupPicturesKey;
+    if (!key) return;
+    const pictures = JSON.parse(key) as Record<string, string>;
+    untrack(() => void publishGroupPictures(pictures));
   });
   let pinLoading = $state(false);
   /** The PIN typed on the gate, bound to `PinModal` so a refusal can empty it (`refusePinAttempt`). */
@@ -2603,7 +2622,7 @@
               // and a leave runs only signed in.
               if (isMobileTauriRuntime()) await getOutbox()?.handOff();
             },
-            ownsMlsState: () => !refusesCommitsHere(),
+            ownsMlsState: () => mlsGestureHost().runsHere(),
             checkpoint: flushActiveMlsStateEncrypted,
             release: () => invokeNative('pause_mls_foreground'),
             stopHeartbeat: stopForegroundHeartbeat,

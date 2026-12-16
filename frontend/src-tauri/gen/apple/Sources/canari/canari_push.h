@@ -17,7 +17,7 @@ static inline NSString *_Nonnull CanariErrorReason(NSError *_Nullable error) {
 FOUNDATION_EXPORT NSString *_Nullable CanariTauriDataDir(void);
 
 /// Tauri `app_cache_dir` (Library/Caches/fr.emse.canari) of the CALLING process: where the copies of
-/// a share into Canari are moved for `take_picked_file` to read.
+/// a share into Canari are moved for the ranged picked-file commands to read.
 FOUNDATION_EXPORT NSString *_Nullable CanariTauriCacheDir(void);
 
 /// Reads the push secret. pending_push_secret.txt WINS over the Keychain when present -

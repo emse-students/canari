@@ -626,7 +626,7 @@ Before, the service was recreated in place and every call being set up in those 
 - **A call still RINGING across the take-out is handed to the new replica (2026-12-06).** The failure
   it closes: the caller joined the old replica, the callee answered on the new one, the caller's
   resume found no seat there and was answered `call-over`, so the call ended in the ring - the window
-  of one ring, once per release ([the entry that asked for it](../backlog.d/reading-owed-a-ringing-call-is-handed-to-the-next-replica.md)).
+  of one ring, once per release ([the entry that asked for it](../device-readings-1-10-1-web-final.md)).
   **The decision, of the options the entry named.** (1) The frontend's nginx routing a `Join` by room
   id to the replica that holds it: refused - the deploy's whole contract is that the list names ONE
   replica after the move, and routing by id would keep the old one in the list for as long as any
@@ -670,7 +670,7 @@ Before, the service was recreated in place and every call being set up in those 
     moves the list (`infrastructure/lib/rolling.sh`), reads the old replica quiet, and only then
     stops it, and the caller re-joins on its 1 s first rung after that - a few seconds per release.
     A GROUP call answered on the new replica inside it reads `others: 0` and ends as answered into
-    an empty room ([the entry](../backlog.d/p3-a-group-call-answered-while-its-caller-is-handed-off-ends-as-empty.md)).
+    an empty room ([the entry](../backlog.d/group-calls-roster-resume-and-ios-ring.md#p3---a-group-call-answered-while-its-handed-off-caller-is-away-ends-as-an-empty-room-found-2026-12-06)).
     A 1:1 callee just waits for its `PeerReady`, and pairs when the caller arrives.
   - Pinned by `p2p::tests` (`a_room_that_never_paired_is_handed_off_whole`, `..._paired_once_is_not_handed_off`,
     `an_away_seat_of_an_unpaired_room_is_named_apart`, `a_seat_that_cannot_be_told_stays_and_its_room_drains_in_place`)
@@ -688,7 +688,7 @@ Before, the service was recreated in place and every call being set up in those 
   changes, then `Drained: no room is open, exiting`. Unit tests: `drain::tests`. Said plainly: on a replica that carries a live call the proof is rarely reached before Docker's 10 s stop kills the process - a p2p seat whose socket drops waits `CALL_P2P_SEAT_GRACE_SEC` (60 s) for its device, so its room stays open longer than the deploy waits. The drain is exact for an IDLE replica (it exits at once, and a replica carrying only ringing calls is idle once it handed them off) and a bound for a busy one; a paired call then resumes on the new replica and is answered `call-over`. `drain::tests` and `a_sigterm_closes_the_listener_and_the_process_leaves_with_its_last_room` (`tests/p2p_signalling.rs`, unix, CI) pin it.
 - Its healthcheck carries `start_interval: 2s` (the old replica leaves when the new one is `healthy`).
 
-Unverified until a deploy reads it: the `Draining`/`Drained` lines and a ringing call handed off on a real release ([the reading](../backlog.d/reading-owed-a-ringing-call-is-handed-to-the-next-replica.md)); the
+Unverified until a deploy reads it: the `Draining`/`Drained` lines and a ringing call handed off on a real release ([the reading](../device-readings-1-10-1-web-final.md)); the
 `deploy-rolling` load test does not cover this service (its fixture estate has no call-service).
 
 ## Environment variables

@@ -1195,7 +1195,7 @@ static void CanariObserveOrientation(void) {
 }
 
 // ════════════════════════════════════════════════════════════════════════════
-// THE CAMERA IN FRONT - the volume buttons as its shutter, the phone's angle for its glyphs
+// THE CAMERA IN FRONT - the phone's angle for its glyphs
 // ════════════════════════════════════════════════════════════════════════════
 //
 // Owner, 2026-11-11 (docs/wiki/frontend/screen-orientation.md, "The camera keeps its layout"). The
@@ -1203,13 +1203,10 @@ static void CanariObserveOrientation(void) {
 // front, `off` at its teardown and at every page load (`cameraHardware.svelte.ts`); the app leaving
 // the screen disarms it here too (`didEnterBackground`), so no stale flag survives. While armed:
 //
-// - THE VOLUME BUTTONS ARE THE SHUTTER through Apple's public API for camera apps,
-//   `AVCaptureEventInteraction` (AVKit, iOS 17.2+), added to the WebView: a press is `began`, the
-//   release `ended`, a system interruption `cancelled`, each sent to the page as
-//   `canari:camera-key`. The system does not change the volume while an enabled interaction receives
-//   the buttons. Before iOS 17.2 nothing is installed and the buttons stay the system's. Apple
-//   delivers these events only to an app that is using the camera; this app's camera is WebKit's
-//   (`getUserMedia`), so whether WebKit's capture counts is a reading owed on the iPhone 12.
+// - THERE IS NO VOLUME SHUTTER ON iOS (withdrawn 2026-12-13). Read 2026-11-15 on the iPhone 12:
+//   `AVCaptureEventInteraction` installed on the WebView received no press, because WebKit's
+//   `getUserMedia` capture does not count as the app using the camera, and the system volume moved
+//   under the camera. Android keeps its own (CameraHardware.kt).
 // - THE PHONE'S ANGLE comes from the accelerometer (`CMMotionManager`), which ignores the rotation
 //   lock as a camera must - `UIDevice.orientation` stops at the lock. Sent as `canari:device-angle`
 //   (`{degrees}`, clockwise from upright) when it moved by `kCanariCameraAngleStep` or more; the
@@ -1219,8 +1216,6 @@ static BOOL g_canariCameraArmed = NO;
 static CMMotionManager *g_canariMotion = nil;
 /// The angle last sent, -1 until the first reading of this arming.
 static NSInteger g_canariCameraAngleSent = -1;
-/// The `AVCaptureEventInteraction` while armed on iOS 17.2+, nil otherwise.
-static id<UIInteraction> g_canariCaptureInteraction = nil;
 static const NSInteger kCanariCameraAngleStep = 10;
 
 static void CanariPushCameraEvent(NSString *name, NSString *detail) {
@@ -1256,56 +1251,6 @@ static BOOL CanariCameraAngleWorthSending(NSInteger last, NSInteger now) {
   return MIN(d, 360 - d) >= kCanariCameraAngleStep;
 }
 
-/// Installs the volume buttons' interaction. NO only when it SHOULD be installed and could not be
-/// (no WebView yet): the caller then stays disarmed, so the page's next `on` tries again. YES once
-/// installed, and on iOS before 17.2, where there is nothing to install.
-static BOOL CanariInstallCaptureInteraction(void) {
-  if (@available(iOS 17.2, *)) {
-    WKWebView *webView = CanariFindWebView();
-    if (webView == nil) {
-      NSLog(@"[CanariCamera] ERROR asked to arm with no WebView: stays disarmed, the volume buttons stay the system's");
-      return NO;
-    }
-    AVCaptureEventInteraction *interaction =
-        [[AVCaptureEventInteraction alloc] initWithEventHandler:^(AVCaptureEvent *event) {
-          NSString *phase = nil;
-          switch (event.phase) {
-            case AVCaptureEventPhaseBegan:
-              phase = @"down";
-              break;
-            case AVCaptureEventPhaseEnded:
-              phase = @"up";
-              break;
-            case AVCaptureEventPhaseCancelled:
-              phase = @"cancel";
-              break;
-          }
-          if (phase == nil) {
-            NSLog(@"[CanariCamera] capture event of unknown phase %ld - ignored", (long)event.phase);
-            return;
-          }
-          NSLog(@"[CanariCamera] volume button %@: the camera's shutter", phase);
-          CanariPushCameraEvent(@"canari:camera-key",
-                                [NSString stringWithFormat:@"{phase:'%@'}", phase]);
-        }];
-    [webView addInteraction:interaction];
-    g_canariCaptureInteraction = interaction;
-    NSLog(@"[CanariCamera] AVCaptureEventInteraction installed on the WebView");
-    return YES;
-  } else {
-    NSLog(@"[CanariCamera] iOS before 17.2: no AVCaptureEventInteraction, the volume buttons stay the system's");
-    return YES;
-  }
-}
-
-static void CanariRemoveCaptureInteraction(void) {
-  if (g_canariCaptureInteraction == nil) return;
-  UIView *view = g_canariCaptureInteraction.view;
-  [view removeInteraction:g_canariCaptureInteraction];
-  g_canariCaptureInteraction = nil;
-  NSLog(@"[CanariCamera] AVCaptureEventInteraction removed");
-}
-
 static void CanariStartCameraAngle(void) {
   if (g_canariMotion == nil) g_canariMotion = [CMMotionManager new];
   if (!g_canariMotion.accelerometerAvailable) {
@@ -1332,20 +1277,16 @@ static void CanariStartCameraAngle(void) {
                            }];
 }
 
-/// Arms or disarms the volume shutter and the angle together; one line per change. Main thread.
+/// Arms or disarms the angle reading; one line per change. Main thread.
 static void CanariApplyCameraArmed(BOOL on, NSString *why) {
   if (on == g_canariCameraArmed) return;
   if (on) {
-    // ARMED ONLY ONCE THE INTERACTION IS IN PLACE: a flag set without it would claim the buttons
-    // while the system still owns them, and refuse the page's next `on` as a repeat.
-    if (!CanariInstallCaptureInteraction()) return;
     g_canariCameraArmed = YES;
     NSLog(@"[CanariCamera] armed by %@", why);
     CanariStartCameraAngle();
   } else {
     g_canariCameraArmed = NO;
     NSLog(@"[CanariCamera] disarmed by %@", why);
-    CanariRemoveCaptureInteraction();
     [g_canariMotion stopAccelerometerUpdates];
   }
 }

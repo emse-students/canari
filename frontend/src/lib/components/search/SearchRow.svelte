@@ -45,6 +45,9 @@
     ...rest
   }: Props = $props();
 
+  /** The inner <input>: the cross unmounts itself when it empties the field, so focus goes back here. */
+  let inputEl = $state<HTMLInputElement | null>(null);
+
   /** The field's box, spelt out (Tailwind reads whole class names), applied to the shared `Input` through `[&_input]:`. */
   const INPUT_BOX =
     '[&_input]:bg-text-main/8 [&_input]:text-text-main [&_input]:h-10 [&_input]:min-h-10 [&_input]:w-full ' +
@@ -60,46 +63,44 @@
   }
 </script>
 
+{#snippet glass()}<Search size={16} aria-hidden="true" />{/snippet}
+
+{#snippet clear()}
+  {#if value}
+    <Button
+      variant="bare"
+      icon
+      class="text-text-muted hover:text-text-main rounded-full"
+      aria-label={m.chat_clear_search_label()}
+      data-search-row-clear
+      onclick={() => {
+        value = '';
+        inputEl?.focus({ preventScroll: true });
+        onclear?.();
+      }}
+    >
+      <X size={16} />
+    </Button>
+  {/if}
+{/snippet}
+
 <div class="flex items-center gap-2 px-4 py-2 {className}" data-search-row>
   {@render leading?.()}
-  <div class="relative min-w-0 flex-1">
-    <!-- SYMMETRIC INSET (owner, 2026-12-09): the 16 px magnifier is centred 5.5 units (22 px) from the
-         left end (`left-3.5` + half the glyph); the clear cross is centred the same distance from the
-         right end (`right-5.5` + `translate-x-1/2`, whatever the button's own width, 28 px with a
-         mouse or 44 px on touch), so it never touches the rounded end. The test holds the pair. -->
-    <Search
-      size={16}
-      class="text-text-muted pointer-events-none absolute top-1/2 left-3.5 z-10 -translate-y-1/2"
-      aria-hidden="true"
+  <div class="min-w-0 flex-1" use:focusInput={focusOnOpen}>
+    <Input
+      type="search"
+      bind:value
+      bind:el={inputEl}
+      {placeholder}
+      aria-label={placeholder}
+      enterkeyhint="search"
+      autocomplete="off"
+      class="{INPUT_BOX} ui-search-own-clear"
+      data-search-row-field
+      leading={glass}
+      trailing={clear}
+      {...rest}
     />
-    <div use:focusInput={focusOnOpen}>
-      <Input
-        type="search"
-        bind:value
-        {placeholder}
-        aria-label={placeholder}
-        enterkeyhint="search"
-        autocomplete="off"
-        class="{INPUT_BOX} ui-search-own-clear [&_input]:pr-10 [&_input]:pl-10"
-        data-search-row-field
-        {...rest}
-      />
-    </div>
-    {#if value}
-      <Button
-        variant="bare"
-        icon
-        class="text-text-muted hover:text-text-main absolute top-1/2 right-5.5 translate-x-1/2 -translate-y-1/2 rounded-full"
-        aria-label={m.chat_clear_search_label()}
-        data-search-row-clear
-        onclick={() => {
-          value = '';
-          onclear?.();
-        }}
-      >
-        <X size={16} />
-      </Button>
-    {/if}
   </div>
   {@render trailing?.()}
 </div>

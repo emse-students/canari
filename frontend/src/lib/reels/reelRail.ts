@@ -21,6 +21,8 @@ export interface ReelRailActions {
   onReact: (type: string) => void;
   onComments: () => void;
   onSend: () => void;
+  /** The "..." menu's report row (owner, 2026-12-14); absent, the row is not offered. */
+  onReport?: () => void;
 }
 
 /** The reaction a tap on the heart sends, and whether it is a removal: the input of `toggledReactions`. */

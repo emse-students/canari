@@ -76,11 +76,18 @@ padding or a corner on a control: that is the drift this page exists to stop.
   attachment card: no `.ui-control`, no colour, a focus ring, the call site giving only its layout -
   so no call site ever cancels the control box with overrides);
   sizes `default` and `compact`; `icon` (a square the height of the row, needs an `aria-label`);
-  `loading` (spinner, inert) and `disabled`; `href` (renders an anchor in the same box). The old
+  `loading` (spinner, inert) and `disabled`; `href` (renders an anchor in the same box). `bind:el` hands back the rendered element (also on `Input`), for a popover anchor or a focus call; a hand-written `use:` action on a control becomes `{@attach fromAction(action, () => params)}`. The old
   `outline` variant (a 2 px black edge, the one in the screenshot) is gone: its three users are
   `secondary`.
 - **`Input.svelte`** - THE text field (there is no separate `Field`; a parallel one would be the
   drift again). `density="compact"` for the dense case, `quiet` for a flat line in a hairline-separated form (the mail composer).
+  **An icon or a button INSIDE the field goes through its `leading` / `trailing` snippets, never an
+  `absolute` sibling** (1.10.3-alpha.5: the share sheet's magnifier vanished, because `Input` wraps its
+  `<input>` in its own `relative` div, which paints later than a positioned sibling and covers it).
+  The slots live in that wrapper, centre their content 22 px from the left / right end whatever its
+  width, reserve the padding (`pl-11` / `pr-11`), and `leading` takes no tap. `trailing` with `reveal` is refused (the
+  slot is not drawn, a warning is logged). `inputSiblingGuard.test.ts` fails on any element wearing `absolute` beside a `<Input`;
+  converted in the sweep: `PostShareSheet`, `ConversationPickList`, `directory/+page`, `SearchRow`.
 - **`Select.svelte`** - a labelled `Picker` (the app's own sheet/popover, never the system's
   native select on Android). `Picker variant="field"` is the same box when no label is wanted.
   `Picker`'s field density now defaults to `default` (it used to default to compact, a 38 px box
@@ -168,6 +175,30 @@ Existing components, found before writing any: `ui/Button`, `ui/Input`, `ui/Sele
 - The `.ui-icon-button` header chrome keeps its 44 / 38 px until its migration; touch targets are
   governed by `touchTargets.test.ts`, which this page does not replace.
 - Switches and checkboxes are not controls in the sense of the three decisions.
+
+## The stock is drained to zero for 1.10.2 (owner, 2026-12-08, retargeted 2026-12-12)
+
+The ratchet above stops growth and nothing else: between 2026-11-07 and 2026-12-08 it moved from 263
+files and 833 raw controls to 251 and 787, because no one had planned to empty it. The owner confirmed
+the three decisions of 2026-11-07 (and the 8px corner) and chose to **drain the stock to ZERO
+before 1.10.0** (it shipped without it; now 1.10.2), one pull request per zone, ending with the deletion of `rawControlsRatchet.json` so the guard
+becomes absolute ([decision](../decisions/owner-decisions-of-2026-12-08-ui-homogeneity.md)). The zones,
+with their files and counts:
+
+1. [posts and channels](../backlog.d/ui-raw-controls-drain-to-zero.md)
+2. [associations, institutions, shop](../backlog.d/ui-raw-controls-drain-to-zero.md#p2---controls-drain-28-associations-institutions-shop-92-raw-controls-33-files)
+3. [chat and sidebar](../backlog.d/ui-raw-controls-drain-to-zero.md#p2---controls-drain-38-chat-and-sidebar-98-raw-controls-24-files)
+4. [messages, live, notifications](../backlog.d/ui-raw-controls-drain-to-zero.md#p2---controls-drain-48-messages-live-notifications-83-raw-controls-26-files)
+5. [forms and pricing](../backlog.d/ui-raw-controls-drain-to-zero.md#p2---controls-drain-58-forms-and-pricing-100-raw-controls-19-files)
+6. [bookings and reels](../backlog.d/ui-raw-controls-drain-to-zero.md#p2---controls-drain-68-bookings-and-reels-95-raw-controls-35-files)
+7. [administration, settings, moderation](../backlog.d/ui-raw-controls-drain-to-zero.md#p2---controls-drain-78-administration-settings-moderation-98-raw-controls-30-files)
+8. [shared, profile, calendar, auth and the long tail](../backlog.d/ui-raw-controls-drain-to-zero.md#p2---controls-drain-88-shared-profile-calendar-auth-and-the-long-tail-123-raw-controls-50-files)
+9. [the ratchet reaches zero](../backlog.d/ui-raw-controls-drain-to-zero.md#p2---the-raw-controls-ratchet-reaches-zero-and-its-file-is-deleted-the-guard-becoming-absolute)
+
+Pills (999px) are for chips, filters and badges only, never for a button. The same mechanism (a
+mandatory component, a test, its own ratchet, its own drain entries) now covers the back arrow
+(`layout/PageHeader.svelte`, `backPatternGuard.test.ts`), then the empty state, the desktop page layout
+and the legal-page shell.
 
 ## The quiet field's contrast (2026-12-08)
 

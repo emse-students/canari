@@ -40,7 +40,7 @@
     stackFanColumns,
     stackCardHeight,
     stackFanTransform,
-    STACK_FAN_MAX_ANGLE,
+    stackFanMaxAngle,
     STACK_FAN_SPREAD,
     STACK_CARD_WIDTH,
     stackInFlight,
@@ -49,6 +49,7 @@
   } from '$lib/utils/chat/mediaBatchGrouping';
   import { nearViewport } from '$lib/actions/nearViewport';
   import ChatReelTile from './ChatReelTile.svelte';
+  import StackBackCard from './StackBackCard.svelte';
   import UploadAction from './UploadAction.svelte';
   import { uploadCaption } from '$lib/utils/chat/uploadLabel';
   import type { UploadView } from '$lib/utils/chat/uploadProgress.svelte';
@@ -61,6 +62,8 @@
   interface Props {
     /** The conversation's nickname scope ("Modifier les pseudos"): names drawn here are read in it. */
     nicknameScope?: string | null;
+    /** How far this row is from the screen: the fan's back cards queue by it, like the front photo. */
+    distance?: () => number;
     /** Parsed media descriptor from the message envelope, or null for text-only messages. */
     mediaRef: MediaRef | null;
     /** Decrypted object URL for the media blob, or null while loading. */
@@ -170,6 +173,7 @@
 
   let {
     mediaRef = null,
+    distance,
     mediaStack,
     onReactSend,
     reactedByMe,
@@ -618,8 +622,8 @@
         </MediaFrame>
       {/snippet}
       {#if mediaStack && fanned}
-        <!-- A FAN OF PHOTOS (owner, 2026-12-10): the cards fill [-14, +14] degrees uniformly about
-             their bottom centre, the front photo at +14 and the others behind it in order. The
+        <!-- A FAN OF PHOTOS (owner, 2026-12-10): the cards fill [-M, +M] degrees uniformly about
+             their bottom centre (M grows with the count, 6 for a pair), the front photo at +M and the others behind it in order. The
              wrapper's padding (stackFanPadding) is the room the turned corners need AT REST, inside
              the layout box: nothing is clipped (no overflow-hidden here or above) and the bubble
              does not move when the fan appears. Hover, or a finger down, multiplies every angle by
@@ -628,6 +632,7 @@
              pill, on the front card. -->
         <div
           data-media-stack={mediaStack.members.length}
+          role="group"
           data-media-fan
           data-pressed={fanPressed}
           class="media-fan relative grid w-fit max-w-full"
@@ -646,17 +651,25 @@
                 aria-hidden="true"
                 data-media-stack-sheet={sheet.depth}
                 data-angle={sheet.angle}
-                class="media-fan-card border-cn-border pointer-events-none absolute inset-0 rounded-3xl border {sheet.depth ===
+                class="media-fan-card border-cn-border pointer-events-none absolute inset-0 overflow-hidden rounded-3xl border {sheet.depth ===
                 1
                   ? 'bg-cn-surface-alt'
                   : 'bg-control-fill'}"
                 style="transform: {sheet.transform}"
-              ></div>
+              >
+                {#if mediaStack.members[sheet.depth]}
+                  <StackBackCard
+                    media={mediaStack.members[sheet.depth].media}
+                    enabled={!!blobUrl}
+                    {distance}
+                  />
+                {/if}
+              </div>
             {/each}
             <div
               data-media-fan-front
               class="media-fan-card relative"
-              style="transform: {stackFanTransform(STACK_FAN_MAX_ANGLE)}"
+              style="transform: {stackFanTransform(stackFanMaxAngle(mediaStack.members.length))}"
             >
               {@render pictureFrame()}
               <span
@@ -690,12 +703,20 @@
             <div
               aria-hidden="true"
               data-media-stack-tab={tab.depth}
-              class="border-cn-border pointer-events-none absolute rounded-t-2xl border border-b-0 motion-safe:transition-transform motion-safe:duration-450 motion-safe:ease-[cubic-bezier(.2,.8,.2,1)] motion-safe:group-hover/pile:transform-[translateY(calc(-1*var(--lift)))_rotate(var(--tilt))] motion-safe:group-active/pile:transform-[translateY(calc(-1*var(--lift)))_rotate(var(--tilt))] {tab.depth ===
+              class="border-cn-border pointer-events-none absolute overflow-hidden rounded-t-2xl border border-b-0 motion-safe:transition-transform motion-safe:duration-450 motion-safe:ease-[cubic-bezier(.2,.8,.2,1)] motion-safe:group-hover/pile:transform-[translateY(calc(-1*var(--lift)))_rotate(var(--tilt))] motion-safe:group-active/pile:transform-[translateY(calc(-1*var(--lift)))_rotate(var(--tilt))] {tab.depth ===
               1
                 ? 'bg-cn-surface-alt'
                 : 'bg-control-fill'}"
               style="top: {tab.topRem}rem; bottom: 0; left: {tab.insetPercent}%; right: {tab.insetPercent}%; --lift: {tab.liftRem}rem; --tilt: {tab.tiltDeg}deg"
-            ></div>
+            >
+              {#if mediaStack.members[tab.depth]}
+                <StackBackCard
+                  media={mediaStack.members[tab.depth].media}
+                  enabled={!!blobUrl}
+                  {distance}
+                />
+              {/if}
+            </div>
           {/each}
           <div class="rounded-t-bubble relative overflow-hidden">
             {@render pictureFrame()}

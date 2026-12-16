@@ -46,14 +46,14 @@ const RAW_TABLES = [
   // The global association categories, read by no code since migration 147 (per-map carte zones)
   // and kept only until their drop: a label, a slug, an order - no account, nothing to erase.
   // Removed from this list BY the drop migration
-  // (docs/wiki/backlog.d/drop-the-global-association-categories.md).
+  // (docs/wiki/backlog.d/held-migrations-and-dead-schema.md).
   'association_categories',
   // Migration 188's ledger of the Alumni duplicates already told: a MiConnect uuid and two dates, no
   // account. Core's erasure deletes the FLAG; the ledger row follows at the NEXT announce (its sweep),
   // not in the erasure itself - and a flag that comes back has a new incarnation (`flaggedAt`), so
   // the stale row never skips it (register M1).
   'alumni_duplicate_announcements',
-  // Migration 204's queue of media ids owed a delete: an id, a reason, counters. No account; a row
+  // Migration 205's queue of media ids owed a delete: an id, a reason, counters. No account; a row
   // is dropped the moment media-service confirms the delete.
   'media_delete_outbox',
   'read_grants',
@@ -113,6 +113,8 @@ const RAW_TABLES = [
   // settings and media references (an id and its key) - no account; they go with their space.
   'calendar_month_projects',
   'calendar_month_publications',
+  // migration 218: the link of a month's sheet to its spaces - three ids and a month, no account.
+  'calendar_month_project_spaces',
 ];
 
 const SRC = join(__dirname, '..');

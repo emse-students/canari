@@ -1,6 +1,7 @@
 import { Injectable, Logger } from '@nestjs/common';
 import * as jwt from 'jsonwebtoken';
 import { ClientIpThrottlerGuard } from './client-ip-throttler.guard';
+import { isAccessTokenType } from '../../auth/access-token-type';
 
 /**
  * A throttle counted per ACCOUNT, for a route only a signed-in caller can use - the restore-key
@@ -27,8 +28,8 @@ export function verifiedAccessSubject(
       sub?: string;
       type?: string;
     };
-    // A refresh token is signed with the same key: it is not an access token.
-    if (payload.type === 'refresh' || !payload.sub) return null;
+    // Another kind of token (refresh, CanaQuiz guest) is not an access token: an allowlist.
+    if (!isAccessTokenType(payload.type) || !payload.sub) return null;
     return payload.sub;
   } catch {
     return null;

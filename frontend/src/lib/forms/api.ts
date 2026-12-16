@@ -1,5 +1,5 @@
 import { m } from '$lib/paraglide/messages';
-import { assertJsonLeafBudget } from '$lib/utils/jsonLeafBudget';
+import { assertJsonLeafBudget, packWhenOverBudget } from '$lib/utils/jsonLeafBudget';
 import { statusLabels } from './paymentStatus';
 import type { WaitlistView } from './waitlist';
 import type { SeatHoldView } from './seatHold';
@@ -337,7 +337,7 @@ async function refusal(res: Response, fallback: string): Promise<SocialApiError>
 export async function createForm(payload: CreateFormPayload): Promise<Form> {
   const res = await apiFetch(`${socialUrl()}/api/forms`, {
     method: 'POST',
-    body: JSON.stringify(payload),
+    body: JSON.stringify(packWhenOverBudget(payload, 'createForm')),
   });
   if (!res.ok) throw await refusal(res, 'Failed to create form');
   return res.json();
@@ -375,7 +375,7 @@ export async function getForm(id: string): Promise<Form> {
 export async function updateForm(id: string, payload: CreateFormPayload): Promise<Form> {
   const res = await apiFetch(`${socialUrl()}/api/forms/${id}`, {
     method: 'PATCH',
-    body: JSON.stringify(payload),
+    body: JSON.stringify(packWhenOverBudget(payload, 'updateForm')),
   });
   if (!res.ok) throw await refusal(res, 'Failed to update form');
   return res.json();
@@ -408,7 +408,9 @@ export async function saveFormDraft(
   saveId: string,
   opts: { leaving?: boolean } = {}
 ): Promise<{ revision: number; savedAt: string }> {
-  const body = JSON.stringify({ baseRevision, document, saveId });
+  const body = JSON.stringify(
+    packWhenOverBudget({ baseRevision, document, saveId }, 'saveFormDraft')
+  );
   const keepalive = opts.leaving === true && body.length <= KEEPALIVE_BODY_MAX;
   if (opts.leaving && !keepalive) {
     Log.d(
@@ -702,6 +704,8 @@ export async function checkSubmission(
    * seat, nothing else answering for them). Absent from a server older than it: no action.
    */
   cashSwitchable?: ResumableAnswer | null;
+  /** The pending answer's open request can be settled by a retry ("Payer à nouveau"); absent from an older server: not offered. */
+  openRetryable?: boolean;
   /**
    * The caller's live seat hold on this capped form ("Reserver ma place", `seatHold.ts`), or null.
    * Absent from a server older than it: the page then offers no hold.
@@ -1337,7 +1341,7 @@ export async function editFormAnswer(
 ): Promise<{ submissionId: string; editedAt: string | null }> {
   const res = await apiFetch(
     `${socialUrl()}/api/forms/${encodeURIComponent(formId)}/submissions/${encodeURIComponent(submissionId)}/answers`,
-    { method: 'PUT', body: JSON.stringify({ answers }) }
+    { method: 'PUT', body: JSON.stringify(packWhenOverBudget({ answers }, 'editFormAnswer')) }
   );
   if (!res.ok) throw await refusal(res, 'Answer change failed');
   return res.json();
@@ -1375,7 +1379,7 @@ export async function submitForm(
     // The build is named: the server takes an answer without the declared fields only from a
     // build older than the questions that ask them (`respondent-identity.ts`).
     headers: withClientVersionHeader(),
-    body: JSON.stringify(payload),
+    body: JSON.stringify(packWhenOverBudget(payload, 'submitForm')),
   });
   // Through the one builder, so a payment refusal (`code`, and the amount bounds) is worded by
   // `providerRefusalMessage` in the reader's language rather than shown as the server's prose.
@@ -1524,7 +1528,7 @@ export async function submitPublicForm(
   }
 ): Promise<PublicSubmitReply> {
   const url = `${socialUrl()}/api/public/forms/${encodeURIComponent(id)}/submit`;
-  const body = JSON.stringify(payload);
+  const body = JSON.stringify(packWhenOverBudget(payload, 'submitPublicForm'));
   // A guest has no session, so this plain `fetch` is not under `trackedFetch`: the leaf guard is
   // called here directly (`jsonLeafBudget.ts`).
   assertJsonLeafBudget('POST', url, body);

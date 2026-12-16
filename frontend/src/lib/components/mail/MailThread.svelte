@@ -16,6 +16,7 @@
     ChevronDown,
     Download,
     Ellipsis,
+    FileText,
     Forward,
     LoaderCircle,
     Reply,
@@ -27,6 +28,10 @@
   import MailSenderAvatar from './MailSenderAvatar.svelte';
   import MailActionBar from './MailActionBar.svelte';
   import MailHtmlFrame from './MailHtmlFrame.svelte';
+  import MailReactionChips from './MailReactionChips.svelte';
+  import MailReactionPicker from './MailReactionPicker.svelte';
+  import { reactionTarget } from '$lib/mail/mailReactionSend';
+  import { foldReactions, logFoldReport } from '$lib/mail/mailReaction';
   import MailStatePanel from './MailStatePanel.svelte';
   import { m } from '$lib/paraglide/messages';
   import type { MailClient } from '$lib/mail/mailClient.svelte';
@@ -35,6 +40,8 @@
   import { mailErrorRetryable, mailErrorText } from '$lib/mail/mailErrorText';
   import {
     attachmentFileName,
+    attachmentViewKind,
+    type AttachmentViewKind,
     displayNameOf,
     foldRecipients,
     isSelf,
@@ -45,15 +52,22 @@
   import { replyMessage } from '$lib/mail/mailCompose';
   import { splitQuotedHtml, splitQuotedText } from '$lib/mail/mailQuote';
   import {
+    answersThread,
     initiallyExpanded,
     scrollTargetId,
     threadLayout,
     threadMessages,
   } from '$lib/mail/mailThread';
-  import type { MailConversation, MailMessage, OutgoingMessage } from '$lib/mail/mailTypes';
+  import type {
+    AttachmentRef,
+    MailConversation,
+    MailMessage,
+    OutgoingMessage,
+  } from '$lib/mail/mailTypes';
   import type { MailUiAction } from '$lib/mail/mailView';
   import { formatFileSize } from '$lib/utils/fileSize';
-  import { saveBlobAs } from '$lib/utils/fileDownload';
+  import { downloadDecryptedFile } from '$lib/utils/fileDownload';
+  import MailAttachmentViewer from './MailAttachmentViewer.svelte';
   import { showToast } from '$lib/stores/toast.svelte';
   import { Log } from '$lib/utils/Log';
 
@@ -81,6 +95,8 @@
     onCompose: (kind: 'reply' | 'reply_all' | 'forward', message: MailMessage) => void;
     /** A `mailto:` link of a mail was pressed: a new message, prefilled from it. */
     onComposeMessage: (initial: OutgoingMessage) => void;
+    /** An emoji reaction to a message (sent to its sender only, through the undo window). */
+    onReact: (message: MailMessage, emoji: string) => void;
   }
 
   let {
@@ -94,6 +110,7 @@
     onMore,
     onCompose,
     onComposeMessage,
+    onReact,
   }: Props = $props();
 
   let conversation = $state<MailConversation | null>(null);
@@ -127,7 +144,10 @@
   /** Draws `opened`: the last message and the unread ones open, the rest folded. */
   function show(opened: MailConversation) {
     conversation = opened;
-    expanded = initiallyExpanded(threadMessages(opened.messages));
+    // The fold is pure (it runs in a derived); what it kept and why is logged ONCE, here, per load.
+    const openedFold = foldReactions(threadMessages(opened.messages));
+    logFoldReport(openedFold.report);
+    expanded = initiallyExpanded(openedFold.messages);
     showMiddle = false;
     quotesOpen = new Set();
   }
@@ -171,6 +191,37 @@
     }
   }
 
+  /**
+   * The server accepted a send that answers a message of THIS thread: the conversation is read again,
+   * so the answer (Sent) draws without closing and reopening. The server's answer is the source, no
+   * optimistic copy; a message already drawn stays folded or open as the reader left it, the new ones
+   * open. A failure is logged and leaves the thread as drawn (the next open reads it anyway).
+   */
+  async function refreshAfterSend(id: string) {
+    Log.d('MAIL-UI', 'a send answered this thread - it is read again');
+    try {
+      const opened = await client.api.conversation(id);
+      if (id !== conversationId || !conversation) return;
+      const known = new Set(conversation.messages.map((msg) => msg.id));
+      const added = opened.messages.filter((msg) => !known.has(msg.id)).map((msg) => msg.id);
+      const [wasOpen, middle, quotesWas] = [expanded, showMiddle, quotesOpen];
+      // The same path as a load (fold report included); then what the reader had open stays open
+      // and the new messages open.
+      show(opened);
+      expanded = new Set([...expanded, ...wasOpen, ...added]);
+      showMiddle = middle;
+      quotesOpen = quotesWas;
+      // A re-read scrolls to the newest message (the reply): the once-per-thread marker is lifted.
+      scrolledFor = null;
+      client.store.keepThread(opened, client.session.generation);
+    } catch (err) {
+      Log.w(
+        'MAIL-UI',
+        `the thread was not read again after a send (${classifyMailFailure(err).kind})`
+      );
+    }
+  }
+
   async function markRead(id: string) {
     try {
       await client.store.act('read', [id]);
@@ -188,6 +239,17 @@
   });
 
   $effect(() =>
+    client.outbox.onEvent((event) => {
+      if (event.kind !== 'send_answered' || !conversation) return;
+      if (!answersThread(conversation.messages, event.origin)) {
+        Log.d('MAIL-UI', 'a send was answered, not of this thread - nothing read again');
+        return;
+      }
+      void refreshAfterSend(conversation.id);
+    })
+  );
+
+  $effect(() =>
     client.store.onActed((op, ids) => {
       if (!conversation || !ids.includes(conversation.id)) return;
       Log.d('MAIL-UI', `the open thread follows ${op}`);
@@ -195,8 +257,16 @@
     })
   );
 
+  /**
+   * ONE grid for every message, folded or open (owner, 2026-12-14, Gmail's conversation view): the
+   * same outer inset, this avatar at the same x, then the name column. Bodies and the quote pill
+   * start at the inset, not under the name.
+   */
+  const AVATAR_CLASS = 'h-10 w-10 shrink-0 rounded-full text-sm';
+
   /** Oldest first, Sent included, Trash and Junk out, one copy per Message-ID. */
-  const messages = $derived(threadMessages(conversation?.messages ?? []));
+  const folded = $derived(foldReactions(threadMessages(conversation?.messages ?? [])));
+  const messages = $derived(folded.messages);
 
   /**
    * The R, A and F keys: reply, reply all or forward the LAST message, as the buttons in each message's
@@ -296,20 +366,63 @@
       : m.mail_to_line({ names: folded.shown.join(', ') });
   }
 
-  async function download(message: MailMessage, index: number) {
-    const attachment = message.attachments[index];
-    Log.d('MAIL-UI', 'attachment download');
+  /** Fetches an attachment's bytes as a typed blob; a failure is reported and logged, never thrown. */
+  async function fetchAttachment(attachment: AttachmentRef): Promise<Blob | null> {
     try {
       const bytes = await client.api.download(attachment);
-      await saveBlobAs(
-        new Blob([bytes as Uint8Array<ArrayBuffer>], { type: attachment.contentType }),
-        attachmentFileName(attachment.filename)
-      );
+      return new Blob([bytes as Uint8Array<ArrayBuffer>], { type: attachment.contentType });
     } catch (err) {
       const kind = classifyMailFailure(err).kind;
-      Log.w('MAIL-UI', `attachment download failed (${kind})`);
+      Log.w('MAIL-UI', `attachment fetch failed (${kind})`);
       showToast(mailErrorText(kind));
+      return null;
     }
+  }
+
+  /**
+   * Saves one attachment through the one reporting path every download uses
+   * (`downloadDecryptedFile`: where the picker offers it, a toast with the outcome, an error toast).
+   */
+  async function download(message: MailMessage, index: number) {
+    const attachment = message.attachments[index];
+    Log.i('MAIL-UI', 'attachment save started');
+    const blob = await fetchAttachment(attachment);
+    if (!blob) return;
+    await downloadDecryptedFile(blob, attachmentFileName(attachment.filename));
+  }
+
+  /** The attachment open in the in-app viewer, its object URL owned (and revoked) here. */
+  let viewing = $state<{ url: string; fileName: string; kind: AttachmentViewKind } | null>(null);
+
+  // Teardown only (the empty tracked read is the point: the cleanup runs once, when the thread
+  // unmounts): a thread closed while a viewer is open must not leak its object URL.
+  $effect(() => () => {
+    if (viewing) URL.revokeObjectURL(viewing.url);
+  });
+
+  function closeViewer() {
+    if (viewing) URL.revokeObjectURL(viewing.url);
+    viewing = null;
+  }
+
+  /** Opens an attachment in the viewer the app already has for its type, without saving it. */
+  async function openAttachment(message: MailMessage, index: number) {
+    const attachment = message.attachments[index];
+    const kind = attachmentViewKind(attachment.contentType, attachment.filename);
+    if (!kind) {
+      Log.i('MAIL-UI', 'attachment has no viewer, saving instead');
+      await download(message, index);
+      return;
+    }
+    Log.i('MAIL-UI', `attachment open started (${kind})`);
+    const blob = await fetchAttachment(attachment);
+    if (!blob) return;
+    closeViewer();
+    viewing = {
+      url: URL.createObjectURL(blob),
+      fileName: attachmentFileName(attachment.filename),
+      kind,
+    };
   }
 </script>
 
@@ -374,18 +487,20 @@
         {/if}
       </div>
 
-      <div class="flex flex-col gap-3">
+      <div class="divide-cn-border flex flex-col divide-y" data-mail-thread-list>
         {#each layout as item, i (item.kind === 'gap' ? `gap-${i}` : item.message.id)}
           {#if item.kind === 'gap'}
-            <Button
-              variant="soft"
-              size="compact"
-              class="self-start rounded-full"
-              onclick={() => (showMiddle = true)}
-              data-mail-thread-gap
-            >
-              {m.mail_thread_hidden_messages({ count: item.count })}
-            </Button>
+            <div class="py-3" data-mail-thread-gap-row>
+              <Button
+                variant="soft"
+                size="compact"
+                class="rounded-full"
+                onclick={() => (showMiddle = true)}
+                data-mail-thread-gap
+              >
+                {m.mail_thread_hidden_messages({ count: item.count })}
+              </Button>
+            </div>
           {:else}
             {@const message = item.message}
             {@const quote = quotes.get(message.id)}
@@ -399,7 +514,7 @@
             {#if !expanded.has(message.id)}
               <Button
                 variant="bare"
-                class="bg-cn-surface-alt flex items-center gap-3 rounded-lg px-3 py-2 text-left"
+                class="flex w-full items-center gap-3 py-3 text-left"
                 onclick={() => toggleExpanded(message.id)}
                 data-mail-message-folded
               >
@@ -407,19 +522,20 @@
                   address={sender?.address ?? null}
                   name={senderName}
                   seed={message.id}
-                  class="h-8 w-8 shrink-0 rounded-full text-xs"
+                  class={AVATAR_CLASS}
                 />
                 <span class="flex min-w-0 flex-1 flex-col">
                   <span class="text-text-main text-fade text-sm font-bold">{senderName}</span>
                   <span class="text-text-muted text-fade text-sm">{message.fragment}</span>
                 </span>
+                <MailReactionChips chips={folded.chips.get(message.id) ?? []} {self} compact />
                 <span class="text-text-muted shrink-0 text-xs"
                   >{mailListDate(message.date, Date.now())}</span
                 >
               </Button>
             {:else}
               <article
-                class="flex flex-col gap-3"
+                class="flex flex-col gap-3 py-3"
                 data-mail-message
                 data-mail-message-id={message.id}
               >
@@ -428,7 +544,7 @@
                     address={sender?.address ?? null}
                     name={senderName}
                     seed={message.id}
-                    class="h-10 w-10 shrink-0 rounded-full text-sm"
+                    class={AVATAR_CLASS}
                   />
                   <div class="flex min-w-0 flex-1 flex-col">
                     <Button
@@ -500,6 +616,9 @@
                     >
                       <Forward size={20} />
                     </Button>
+                    {#if reactionTarget(message, self).ok}
+                      <MailReactionPicker onPick={(emoji) => onReact(message, emoji)} />
+                    {/if}
                   </div>
                 </div>
 
@@ -542,22 +661,36 @@
                   </div>
                 {/if}
 
+                <MailReactionChips chips={folded.chips.get(message.id) ?? []} {self} />
+
                 {#if message.attachments.some((a) => !isInlineImagePart(a))}
                   <ul class="flex flex-wrap gap-2">
                     {#each message.attachments as attachment, index (attachment.part)}
                       {#if !isInlineImagePart(attachment)}
-                        <li>
+                        {@const openable =
+                          attachmentViewKind(attachment.contentType, attachment.filename) !== null}
+                        <li class="flex items-stretch gap-1">
                           <Button
                             variant="bare"
                             class="border-cn-border flex items-center gap-3 rounded-lg border py-2 pr-3 pl-2 text-left"
-                            onclick={() => void download(message, index)}
-                            aria-label={m.mail_attachment_download({ name: attachment.filename })}
+                            onclick={() =>
+                              void (openable
+                                ? openAttachment(message, index)
+                                : download(message, index))}
+                            aria-label={openable
+                              ? m.mail_attachment_open({ name: attachment.filename })
+                              : m.mail_attachment_download({ name: attachment.filename })}
+                            data-mail-attachment={openable ? 'open' : 'save'}
                           >
                             <span
                               class="bg-cn-surface-alt text-text-main flex h-9 w-9 items-center justify-center rounded-lg"
                               aria-hidden="true"
                             >
-                              <Download size={18} />
+                              {#if openable}
+                                <FileText size={18} />
+                              {:else}
+                                <Download size={18} />
+                              {/if}
                             </span>
                             <span class="flex min-w-0 flex-col">
                               <span class="text-text-main text-fade max-w-48 text-sm font-bold"
@@ -568,6 +701,17 @@
                               >
                             </span>
                           </Button>
+                          {#if openable}
+                            <Button
+                              variant="bare"
+                              class="border-cn-border text-text-main flex items-center rounded-lg border px-2"
+                              onclick={() => void download(message, index)}
+                              aria-label={m.mail_attachment_download({ name: attachment.filename })}
+                              data-mail-attachment="save"
+                            >
+                              <Download size={18} />
+                            </Button>
+                          {/if}
                         </li>
                       {/if}
                     {/each}
@@ -581,3 +725,12 @@
     {/if}
   </div>
 </div>
+
+{#if viewing}
+  <MailAttachmentViewer
+    url={viewing.url}
+    fileName={viewing.fileName}
+    kind={viewing.kind}
+    onClose={closeViewer}
+  />
+{/if}

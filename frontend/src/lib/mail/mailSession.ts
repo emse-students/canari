@@ -326,8 +326,12 @@ export class MailSession {
    * One plain HTTP exchange carrying the session as Zimbra's `ZM_AUTH_TOKEN` cookie (the upload
    * servlet, an attachment download), read by `read`, renewed once like {@link call}.
    */
-  async http<T>(build: (token: string) => HttpRequest, read: HttpAnswerReader<T>): Promise<T> {
-    return this.withToken(async (token) => read(await this.soap.exchange(build(token))));
+  async http<T>(
+    build: (token: string) => HttpRequest,
+    read: HttpAnswerReader<T>,
+    signal?: AbortSignal
+  ): Promise<T> {
+    return this.withToken(async (token) => read(await this.soap.exchange(build(token), signal)));
   }
 
   /**

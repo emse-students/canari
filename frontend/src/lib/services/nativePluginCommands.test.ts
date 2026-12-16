@@ -1,4 +1,4 @@
-import { readFileSync } from 'node:fs';
+import { readdirSync, readFileSync } from 'node:fs';
 import { fileURLToPath } from 'node:url';
 import {
   CUSTOM_TABS_COMMAND_NAMES,
@@ -23,6 +23,18 @@ import {
  * not a copied file. (`galleryCommands.test.ts` has a different shape and stays apart.)
  */
 const read = (rel: string) => readFileSync(fileURLToPath(new URL(rel, import.meta.url)), 'utf8');
+
+/** Every `ext` source under `rel`, concatenated (a plugin's native code may sit in subfolders). */
+function readDirSources(rel: string, ext: string): string {
+  const walk = (dir: string): string[] =>
+    readdirSync(dir, { withFileTypes: true }).flatMap((e) => {
+      const p = `${dir}/${e.name}`;
+      return e.isDirectory() ? walk(p) : p.endsWith(ext) ? [p] : [];
+    });
+  return walk(fileURLToPath(new URL(rel, import.meta.url)))
+    .map((p) => readFileSync(p, 'utf8'))
+    .join('\n');
+}
 
 interface PluginRow {
   label: string;
@@ -109,10 +121,15 @@ describe.each(ROWS)('$label plugin command contract', (row) => {
     for (const cmd of jsCommands) expect(acl).toContain(cmd);
   });
 
-  it('grants every JS-invoked command in the default permission set', () => {
+  it('grants every JS-invoked command, in the default set or explicitly in a capability', () => {
     const defaultToml = read(`${row.pluginDir}permissions/default.toml`);
+    const capability = read('../../../src-tauri/capabilities/default.json');
     for (const cmd of jsCommands) {
-      expect(defaultToml).toContain(`allow-${cmd.replace(/_/g, '-')}`);
+      const allow = `allow-${cmd.replace(/_/g, '-')}`;
+      expect(
+        defaultToml.includes(allow) || capability.includes(`${row.plugin}:${allow}`),
+        `${cmd} is granted nowhere`
+      ).toBe(true);
     }
   });
 });
@@ -135,4 +152,31 @@ describe('keystore mutations stay behind the at-rest guard', () => {
 
   // The app windows' side - every capability file, not only `default.json` - is held in
   // `tauriCapabilities.test.ts`, which already reads the whole directory.
+});
+
+/**
+ * A command that reaches a platform is called by NAME from Rust (`run_mobile_plugin("openPaymentPage")`):
+ * a Kotlin `@Command` or a Swift `@objc` method that drifted from it resolves to nothing at runtime, on
+ * a phone only, while every build stays green.
+ */
+describe('customtabs native method names', () => {
+  const dir = '../../../src-tauri/plugins/tauri-plugin-customtabs/';
+  const mobileRs = read(`${dir}src/mobile.rs`);
+  const names = [...mobileRs.matchAll(/run_mobile_plugin(?:_async)?\(\s*"(\w+)"/g)].map(
+    (m) => m[1]
+  );
+  const kotlin = readDirSources(`${dir}android/src/main/java`, '.kt');
+  const swift = readDirSources(`${dir}ios/Sources`, '.swift');
+
+  it('calls the three native methods the app uses', () => {
+    expect(names).toEqual(['openCustomTab', 'openPaymentPage', 'closePaymentPage']);
+  });
+
+  it.each(['openCustomTab', 'openPaymentPage', 'closePaymentPage'])(
+    'has a Kotlin @Command and a Swift @objc %s',
+    (name) => {
+      expect(kotlin).toMatch(new RegExp(`@Command\\s+fun ${name}\\(`));
+      expect(swift).toMatch(new RegExp(`@objc (?:public )?func ${name}\\(`));
+    }
+  );
 });

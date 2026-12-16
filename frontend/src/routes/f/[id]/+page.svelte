@@ -1,5 +1,5 @@
 <script lang="ts">
-  import { navigateExternal } from '$lib/utils/openExternal';
+  import { navigateToPayerPage } from '$lib/utils/paymentPage';
   import { resolve } from '$app/paths';
   import { Log } from '$lib/utils/Log';
   import { page } from '$app/state';
@@ -242,7 +242,7 @@
       });
       if (reply.checkoutUrl) {
         Log.d('PublicForm', `answer sent, to Lydia's payer page form=${form.id}`);
-        await navigateExternal(reply.checkoutUrl);
+        await navigateToPayerPage(reply.checkoutUrl);
         return;
       }
       Log.d('PublicForm', `answer sent form=${form.id} cash=${reply.cashPayment === true}`);

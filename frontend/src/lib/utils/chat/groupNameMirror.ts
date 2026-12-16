@@ -40,6 +40,20 @@ export function heldGroupNames(
   return names;
 }
 
+/**
+ * The ids of the groups this device shows with NO name of its own, sorted: the native copy records them
+ * as KNOWN-UNNAMED, so a name relayed by a `memberAdded` frame can only land on a group this device has
+ * never seen (a true newcomer), never on one a forger lists among the added users.
+ */
+export function unnamedGroupIds(conversations: Iterable<[string, Conversation]>): string[] {
+  const rows = [...conversations];
+  const named = heldGroupNames(rows);
+  return rows
+    .filter(([id, row]) => (row.conversationType ?? 'group') === 'group' && !(id in named))
+    .map(([id]) => id)
+    .sort();
+}
+
 const isDateMs = (v: unknown): v is number =>
   typeof v === 'number' && Number.isSafeInteger(v) && v > 0;
 
@@ -78,6 +92,7 @@ let owed: {
   owner: string;
   names: Record<string, string>;
   standings: GroupNameStandings;
+  unnamed: string[];
   signature: string;
 } | null = null;
 /** The signature last written, by account. */
@@ -106,12 +121,17 @@ function ownerOf(account: string | null | undefined): string | null {
 }
 
 /** A stable text of a name set, to tell an unchanged set from a changed one. */
-function signatureOf(names: Record<string, string>, standings: GroupNameStandings): string {
-  return JSON.stringify(
+function signatureOf(
+  names: Record<string, string>,
+  standings: GroupNameStandings,
+  unnamed: string[]
+): string {
+  return JSON.stringify([
     Object.keys(names)
       .sort()
-      .map((id) => [id, names[id], standings[id] ?? null])
-  );
+      .map((id) => [id, names[id], standings[id] ?? null]),
+    [...unnamed].sort(),
+  ]);
 }
 
 /**
@@ -124,7 +144,8 @@ function signatureOf(names: Record<string, string>, standings: GroupNameStanding
 export async function mirrorGroupNames(
   account: string,
   names: Record<string, string>,
-  standings: GroupNameStandings = {}
+  standings: GroupNameStandings,
+  unnamed: string[]
 ): Promise<void> {
   const who = ownerOf(account);
   if (!who) return;
@@ -132,12 +153,12 @@ export async function mirrorGroupNames(
     Log.d('GroupNameMirror', 'the account signed out - its copy is not written again');
     return;
   }
-  const signature = signatureOf(names, standings);
+  const signature = signatureOf(names, standings, unnamed);
   if (written?.owner === who && written.signature === signature) {
     owed = null;
     return;
   }
-  owed = { owner: who, names, standings, signature };
+  owed = { owner: who, names, standings, unnamed, signature };
   await flushGroupNameMirror();
 }
 
@@ -151,6 +172,7 @@ async function writeOwed(): Promise<void> {
       userId: batch.owner,
       names: batch.names,
       standings: batch.standings,
+      unnamed: batch.unnamed,
     });
     if (answer.outcome === 'noKey') {
       // KEPT OWED, said on the transition only: Rust says the key's absence once too, and a line

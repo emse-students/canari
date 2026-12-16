@@ -35,6 +35,8 @@ const {
   shareTargetId,
 } = await import('./shareTargetsNative');
 const { suggestionIfHeld } = await import('./shareDestinations');
+const { publishGroupPictures, resetGroupPicturesStateForTests } =
+  await import('./groupPicturesNative');
 
 const ME = '11111111-1111-4111-8111-111111111111';
 
@@ -98,6 +100,7 @@ beforeEach(() => {
     cmd === PUBLISH ? CLEAN : cmd === OWED ? null : 0
   );
   resetShareTargetsStateForTests();
+  resetGroupPicturesStateForTests();
 });
 
 describe('the photo the session knows exists', () => {
@@ -336,6 +339,16 @@ describe('clearing', () => {
     await eraseAccountShortcuts('signed out');
     expect(calls(CLEAR)).toHaveLength(1);
     expect(calls(CLEAR_CONVERSATIONS)).toHaveLength(1);
+  });
+
+  it('the erase also forgets the group pictures stated, so the next session states them again', async () => {
+    const STATE = 'plugin:gallery|publish_group_pictures';
+    await publishGroupPictures({ g1: 'm1' });
+    await publishGroupPictures({ g1: 'm1' });
+    expect(calls(STATE)).toHaveLength(1);
+    await eraseAccountShortcuts('signed out');
+    await publishGroupPictures({ g1: 'm1' });
+    expect(calls(STATE)).toHaveLength(2);
   });
 
   it('a sign-out issued while a publish is IN FLIGHT lands after it', async () => {

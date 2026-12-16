@@ -358,6 +358,8 @@ export const PHASES = {
       'multi.mjs --only 3',
       'multi.mjs --only 4',
       'multi.mjs --only 5',
+      // 11 READS ONLY (epoch forks, `epochfork.mjs`), so it runs before 6, which kills the app.
+      'multi.mjs --only 11',
       'multi.mjs --only 6',
       // FOUR ROWS THAT READ THE MEMBERSHIP TABLE, added 2026-08-28 after a conversation lost both its
       // directions for 134 minutes. `multi.mjs` is about the phone as a second device; these are
