@@ -880,6 +880,225 @@ step 5.
    nulling `channel_workspaces.name`, `channel_workspaces.slug` and `channels.name`, and dropping the
    slug's unique index, with a before and after count.
 
+## Slice E1 - the design (2026-12-16, FOR REVIEW: no code is written before it is read)
+
+E1 is additive: the plaintext columns stay and every reader keeps reading them; E2 moves the readers.
+This section is the format and the sealing only. Everything below was read from the code on
+2026-12-16; the file and function names are the evidence.
+
+### 1. Reuse first: a state record IS a Graine v2 message of a one-message session
+
+The question was whether a record can ride the machinery as it is (`canari-graine-v1` derivation,
+v2 header and signature, seed distribution on the key group, repair by session id) with no new key
+kind, no new rotation rule and no new proto frame. **It fits, with exactly three small exceptions,
+and no proto change.**
+
+What a record is: a Graine v2 session minted for ONE record write. A FRESH random 32-byte seed and a
+fresh session id per write (`newGraineSeed`, `newGraineSessionId`), one message at `index = counter`,
+sealed by `sealWithGraineV2`. Writes are rare, so a fresh seed per write needs no rotation trigger and
+no "who mints version N" race: the session id namespace is the writer's own, as for every session
+([channel-encryption](channel-encryption.md) 4.1). Nothing is derived from an earlier key.
+
+What the code already gives, for free:
+
+- **Distribution and scope.** The seed goes out as the ordinary `GraineMsg` on the key group. A
+  private salon has its OWN key group whose roster is `allowedUsers` (channel-encryption 13), so a
+  salon's name record, sealed under a seed distributed there, is unreadable to a community member
+  outside the salon BY CRYPTOGRAPHY, not by the server's access rule. A public salon's and the
+  community's record ride the community's group. Placement is `seedOutsideScope`
+  (`utils/graine/frameHandler.ts`), which resolves a seed's `channelId` through the salon listing.
+- **Authorship.** v2 binds the header `lp(label) || lp(channelId) || lp(sessionId) ||
+  lp(minterUserId) || be32(index)` as AES-GCM additional data, signs ciphertext and header with the
+  session's Ed25519 key, and the session is endorsed by the minting device's MLS credential key
+  (`graineV2.ts`, channel-encryption 21). So a record names the user who wrote it and a plain member
+  cannot make it appear as someone else's. See point 5.
+- **Missing seed.** A device that holds the record but not the seed asks for it by session id
+  (`GRAINE_REQUEST_KIND_SESSIONS`, `GraineBundleMsg.missing_session_ids`), and the existing wait on
+  the key group's drain (`salonReadGate.ts`) already hides a row whose seed has not landed.
+- **Purge.** `StoredGraineSession.workspaceId` is stored, so `forgetCommunityGraine` removes a
+  record's seed with the community.
+
+What does NOT fit, and the change each one costs (all on the client, none on the wire):
+
+1. **`history_visibility = joined` would hide the current state from a newcomer.** The floor is
+   computed by the SERVER from `channel_messages` dates against the member's arrival
+   (`utils/graine/historyBoundary.ts`, "a session can span an arrival"), and a newcomer is never
+   handed a seed minted before it arrived under `joined`. A record has no `channel_messages` row and
+   is not history: it is the CURRENT state, which every member must read. So the answerer hands a
+   state session at `firstIndex` 0 to any member entitled to its scope, whatever the setting, and the
+   server's floor query is not asked for it. What this lets a newcomer derive: the older indexes of
+   a session, which are older states of a session this design never reuses (one message per
+   session), and the server serves one row per record, never the old ones.
+2. **The history bundle and its 8 000-seed cap.** A state session must not enter a HISTORY bundle:
+   every write would add a seed (about 330 bytes on the wire) to a bundle whose cap is 8 000 and that
+   a `joined` community withholds. State sessions are excluded from `gatherCommunityHistory` and are
+   obtained only by name, through the repair ask, from the session id the server's record names. The
+   device keeps ONLY the record's current session: when a record's counter advances, the previous
+   state seed is deleted (a deterministic local rule, no clock).
+3. **The scope of a state `channelId`.** `seedOutsideScope` and the v2 header carry a `channelId`.
+   A state record uses a reserved text there, `state1:community:<workspaceId>` or
+   `state1:salon:<channelId>`, which the placement function parses back to the salon (to place it in
+   the salon's group) or to the community. The header is unchanged, so every v2 vector and the native
+   `mobile/graine.rs` stay valid. A native push never opens a record (content-free push, E2), so no
+   Swift, Kotlin or JNI change; the native mirror must ignore the `state1:` prefix rather than try to
+   resolve a salon for it, which is a test, not new code.
+
+Rotation, join and departure need NO new rule: a leaver never receives a seed minted after its Remove
+(it is not in the group's epoch), and a leaver already knew the old name. A new write is a fresh seed
+to the current roster only. Nothing needs an admin online when somebody leaves: the next write, by
+whoever is entitled, is the rotation, exactly as a seed's is lazy
+([channel-encryption](channel-encryption.md) 4.1).
+
+**Verdict: no new key kind, no wrapped key, no new frame.** A versioned key with rotation would have
+been the alternative; it was rejected (table, end of section).
+
+### 2. The records: several, each served under the rule of the plaintext it mirrors
+
+NOT one blob: it would show a member the names of the private salons it cannot see today.
+
+| Record | Holds | Sealed on | Served by the server to | Written by |
+| --- | --- | --- | --- | --- |
+| community, one per community | name, slug, photo reference | the community key group | members, as `listWorkspacesForUser` and `getWorkspaceBySlug` are | a holder of `MANAGE_WORKSPACE` |
+| salon, one per salon | name | the salon's scope (a public salon: the community group; a private one: its own group) | whoever `channelIsReadableBy` allows, and for a public salon every member | a holder of `MANAGE_WORKSPACE` or `MANAGE_CHANNELS` as the plaintext rename is |
+| role labels | the role names of `channel_roles` | the community key group | members | `MANAGE_WORKSPACE` |
+
+A private salon's key group is its own since 2026-08-20, so **the server's access rule is NOT what
+hides a private salon's name from other members once the record exists: the roster of the group is.**
+The community key group, by contrast, is community-wide: a PUBLIC salon's name is hidden from nobody
+in the community, which is what the plaintext says today.
+
+**Community nicknames are NOT in E1, and that is a finding, not a deferral.** A nickname is edited by
+the member it names and ALSO by a moderator, is dated by the server's clock for ordering, and a
+member's report makes a moderator read its text on the SERVER
+(`community-nicknames.service.ts`, `ReportedNickname`, `nicknameReportIsCurrentSql`). Sealing it
+moves moderation, which is a product decision (principle 1 against the moderators' reach) and its own
+slice. If the owner wants it in this slice, the shape would be one record per (community, user),
+written by that user or by a moderator, with the author check of point 5 allowing exactly those two.
+
+### 3. The wire and the storage (additive)
+
+One table, `sealed_state_records`: `id` uuid, `kind` (`community`, `salon`, `roles`), `workspace_id`,
+`channel_id` (null unless `salon`), `counter` integer, `session_id`, `minter_user_id`, the v2 sealed
+parts (`nonce`, `ciphertext`, `signature`) and the minter's `endorsement` as bytea, `updated_at`; a
+unique index on (`kind`, `workspace_id`, `channel_id`). Plaintext columns untouched. One new column on
+`channel_workspaces` and `channels`: `plain_rev` integer, bumped by every plaintext write (point 6). A
+purely additive migration, classified with `migration-class.mjs --write`.
+
+- `GET` a community's records answers every record the caller may read in one call (rows served under
+  each kind's rule in the table above, the same `channelIsReadableBy` function), each with its counter.
+- `PUT` a record is a compare-and-set: it succeeds only when `counter = current + 1` (a first record is
+  `1`), answers 409 with the current counter otherwise, refuses a caller who lacks the plaintext's
+  permission, and refuses a body whose header `minterUserId` is not the caller. The server cannot
+  check the signature or the seal, which it never could for a message either.
+- **AAD, completely.** The header binds the label, the record's `channelId` text (so KIND, community
+  and salon: `state1:salon:<id>`), the session id (the key's identity), the minter, and the index,
+  which IS the counter. So a blob cannot be moved to another record, kind, community, or counter.
+- **The counter** is per record, `uint32`. A device never goes backwards: it keeps the highest
+  counter it has opened per record and refuses a lower one, logging at ERROR with the record id and
+  both counters (never the content).
+- **What a hostile server can still do.** Withhold a write, and serve an OLD but genuine record to a
+  NEW device that has no memory of the counter (an older name the community really had, never an
+  invented one: the AAD and the signature make a forgery impossible). It is the same class as the
+  48-hour rename ordering power already accepted above. A new device is told the counter by the only
+  witness that exists without a new frame: the record itself. The residual is therefore stated, not
+  hidden; a seed-distribution frame carrying the counter would close it and is E2's decision if the
+  owner wants it.
+
+### 4. Who may write, and the readers' check (authorship, not deferred)
+
+The existing frame DOES authenticate its author: the endorsement binds the session key to the minting
+device's MLS credential key and the header names `minterUserId`, which a receiver already checks
+against the endorsement (`graineAdmission.ts`). So a plain member cannot forge an admin's rename to
+the other members: its record would carry ITS user id. What E1 adds is the permission check, and it
+costs one rule: a reader accepts a record only when the minter held the permission the plaintext
+write requires (`MANAGE_WORKSPACE`, or the salon permission), read from the server's role data. That
+is the server's word, but the same word decides every permission in the product, so it adds no new
+trust. In E1 nothing reads the records, so the check is written and tested now (a pure function) and
+wired by E2. The server's own `PUT` check is the second wall.
+
+### 5. Dual write: old clients, divergence, first records
+
+A build before E1 writes the plaintext only, and cannot seal. The server therefore bumps `plain_rev`
+on every plaintext write, and a record's sealed content names `basedOnPlainRev`, the revision it
+mirrors. **Divergence = a record absent, or `basedOnPlainRev` lower than the list's `plain_rev`.** A
+device holding the write permission that opens the community detects it from the list it already
+fetches and HEALS: seal the plaintext as served, `PUT` at `counter + 1`. This is idempotent from
+durable state (the two revisions), has no timer and no election: two admins healing at once race on
+the compare-and-set, the loser gets 409, re-reads, finds the record current, and writes nothing.
+Order inside one heal: PUT first, distribute the seed only if the PUT won, so a loser sends no seed
+to the key group; the window where a record exists before its seed is the case the existing seed
+wait and repair already handle.
+
+Existing communities get their first record by the same rule (no record = diverged). Only holders of
+the permission write, which is a handful of people, never every member's device at once; the first
+admin to open the community after the deploy writes it, the rest 409 and read.
+
+A new client that renames writes the plaintext (bumping `plain_rev`) and then runs the same heal,
+so there is ONE mechanism, whoever the writer is.
+
+### 6. Size and traffic (against the measured 199-seat key group)
+
+- **A write:** one record is under 2 KB of plaintext for the community, about 300 bytes for a salon.
+  The seed distribution is one v2 `GraineMsg` (about 330 bytes) in one MLS frame (about 170 bytes of
+  framing), which the SERVER queues once per recipient device seat: at 199 seats about 100 KB of
+  `queued_message` rows per write (the measured cost of any seed, channel-encryption 4.3). Writes
+  are renames and photo changes, a few per community per year; a first-record heal is one write per
+  record, once. A community of 30 salons heals 31 records: about 3 MB of rows once, on a 199-seat
+  group, which is the single measured heavy case and is bounded by doing it per record only when
+  that record diverges.
+- **A join:** the newcomer reads the records (about 31 KB at 30 salons) and asks for the 31 current
+  state sessions by name in one `SESSIONS` request (about 10 KB back), under one bundle page.
+- **A boot:** nothing beyond the list the device already fetches; records are opened once and kept
+  in the device's store, and the server may answer `If-None-Match` on the counters.
+
+### 7. What the owner decides (a visible behaviour)
+
+1. **An admin who has not joined a private salon sees its name today** (`viewerHasAccess: false`,
+   channel-encryption 13). Once the salon's name is sealed under the salon's own group, an unjoined
+   admin cannot read it. Options: show "a private salon" (recommended: consistent with principle 1,
+   and the admin can still join in one click and then reads it), or keep a second, community-readable
+   copy of private salon names, which defeats the purpose. Not visible in E1 (nothing reads the
+   records); needed by E2.
+2. **Community nicknames** are out of E1 (moderation reads their text on the server). In or later.
+3. Whether a seed-distribution frame should carry the counter, to close the stale-record residual.
+
+### 8. The choices, and the alternatives rejected
+
+| Choice | Alternative rejected | Why |
+| --- | --- | --- |
+| A record is a Graine v2 one-message session | A new community "state key", minted by an admin, versioned, distributed in a new frame | no new key kind, no rotation trigger, no two-admins-mint-version-N race, no proto change; every property already tested |
+| A FRESH seed per write | The writer's ordinary outbound session on a reserved scope | a reused session is rotated by 100 messages, 7 days, a join and a departure; none of that is wanted for a record, and a newcomer could not read a seed minted before it joined |
+| State sessions handed at `firstIndex` 0 to entitled members, outside the history bundle | Treat a record as a channel message under the history floor | the floor is computed from `channel_messages`, and `joined` would hide the current name from every newcomer |
+| One record per community, one per salon, one for role labels | One blob | a blob shows private salon names to members who cannot see them |
+| A private salon's record sealed in the salon's group | Everything in the community group | the roster of that group IS the access rule; the community group is community-wide |
+| The index IS the counter | A counter inside the plaintext | bound in the AAD and the signature without touching the v2 header or the native vectors |
+| Compare-and-set on the server, `counter = current + 1` | Last write wins; a device clock | no clock decides; a lost race re-reads and retries from durable state |
+| Heal by `plain_rev` against `basedOnPlainRev` | Every member's device seals on open; a timer | only holders of the permission write; a CAS lets one win; nothing runs on a schedule |
+| PUT before the seed distribution | Distribute then PUT | a lost CAS must not cost the key group a seed |
+| Reader checks the minter's permission; the frame's endorsement gives the author | A new admin signature scheme | the author is already proven; only the permission is new |
+| Nicknames out of E1 | Seal them with the rest | moderators read a reported nickname on the server; a product decision |
+| Lazy rotation at the next write | An admin who rotates when someone leaves | nothing may depend on an admin being online |
+
+### 9. Tests and mutation proofs owed
+
+- Pure format: seal and open of a record round-trip; the header is pinned by a vector (kind, id,
+  counter). **Mutations:** opening under a different `channelId` (another kind or community), another
+  counter or another session id fails; a record opened with the minter changed fails.
+- Counter: the server's `PUT` refuses `counter` other than `current + 1` (409 with the current
+  value). **Mutation:** accepting any counter fails the test. A device refuses a lower counter and
+  logs it.
+- Access: each kind is served under the same function as the plaintext; a non-member and, for a
+  private salon, a member outside `allowedUsers`, get nothing. **Mutation:** serving every salon
+  record to every member fails.
+- Authorship: a record whose minter lacks the permission is refused by the reader function and by the
+  `PUT`. **Mutation:** dropping the permission check fails.
+- Placement: a `state1:salon:<id>` seed is placed in that salon's group and out of the others; a
+  state session is excluded from the history bundle and handed at `firstIndex` 0 under `joined`.
+  **Mutation:** letting the floor apply fails the `joined` newcomer test.
+- Dual write: an old client's plaintext write bumps `plain_rev`; the heal writes once, two healers
+  race and one gets 409 and writes nothing; no timer is involved.
+- Migration: additive, classified; an integration test for the unique key.
+
 ## Decisions taken by the owner (2026-11-17)
 
 - **What a shared invite link shows before joining** (`/g/join/<token>`, `/c/join/<token>`, and their
