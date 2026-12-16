@@ -913,6 +913,8 @@
       if (outcome.kind === 'undoable') undoPill.announce(outcome.slot);
       else if (outcome.kind === 'sent') showToast(m.mail_sent(), 'info');
       else if (outcome.kind === 'queued') showToast(mailSendQueuedText(outcome.cause), 'info');
+      else if (outcome.kind === 'duplicate')
+        Log.d('MAIL-UI', 'the same reaction is already on its way');
       else showToast(m.mail_outbox_uncertain_toast());
     } catch (err) {
       Log.w('MAIL-UI', `ERROR: a reaction was refused: ${classifyMailFailure(err).kind}`);

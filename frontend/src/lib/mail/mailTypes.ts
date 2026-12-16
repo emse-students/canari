@@ -111,6 +111,8 @@ export interface MailMessage extends MessageSummary {
   reactionsPolicy?: string | null;
   /** The `List-Id` header, when present: a list mail is never reacted to (a reaction would reach the list). */
   listId?: string | null;
+  /** The `References` header (the thread's message ids): a reaction continues it. */
+  references?: string | null;
   /** The `Precedence` header (`bulk`, `list`, `junk`): a mass mailing is not a person to react to. */
   precedence?: string | null;
   /** The `List-Unsubscribe` header: present on newsletters and lists. */

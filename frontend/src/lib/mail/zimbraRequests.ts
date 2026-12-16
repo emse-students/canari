@@ -167,6 +167,7 @@ export function shownCheckRequest(ids: readonly number[]): Body {
  */
 const REQUESTED_HEADERS = [
   { n: 'In-Reply-To' },
+  { n: 'References' },
   { n: 'X-MS-Reactions' },
   { n: 'List-Id' },
   { n: 'Precedence' },

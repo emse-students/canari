@@ -127,6 +127,16 @@ What is built:
   `REQUESTED_HEADERS` (`zimbraRequests.ts`) and `MailMessage` (`zimbraParse.ts`). **Not checked:** a From the school
   directory knows as a list or alias (the autocomplete answer carries no such flag). **No confirmation dialog:** two
   gestures and the undo window are enough (same decision).
+- **Review of 2026-12-16, built:** no reaction to a message that is itself a reaction (`is-reaction`); `References`
+  carries the target's own chain (well-formed ids only, last 20) then its `Message-ID`; a long ASCII subject is
+  folded at 66 characters, an id never cut; **a double tap is one send**: the `suid` is derived from (target
+  Message-ID, emoji) (`reactionSuid`), and `MailOutbox.send` answers `duplicate` while that `suid` is queued or in
+  flight (memory set for the gap before the entry is written), so the same emoji can be sent again once delivered or cancelled.
+- **The refusals depend on Partage returning the headers.** A header Zimbra omits reads as absent, so a mail from a
+  list or a machine whose `List-Id`, `Precedence`, `List-Unsubscribe`, `List-Post` or `Auto-Submitted` is not returned
+  would be offered a reaction (the policy FAILS OPEN on a missing header). The owed reading confirms Partage returns them.
+- **Documented limit:** the reaction is sent from the account's main address; send-as identities (an alias the
+  original was addressed to) are not offered.
 - `mailApi.ts`: `send()` of an `OutgoingMessage` with `reaction` uploads `reaction.eml` as `message/rfc822`,
   then `sendRawMsgRequest` (`m: { aid, origid, rt: 'r' }`).
 - UI: `MailReactionPicker.svelte` (the chat's six `QUICK_REACTION_EMOJIS`, one tap, no free picker) in the

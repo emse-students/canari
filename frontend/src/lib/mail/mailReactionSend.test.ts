@@ -7,7 +7,9 @@ import {
   encodeHeaderValue,
   MAIL_REACTION_EMOJIS,
   reactionMessage,
+  reactionSuid,
   reactionTarget,
+  referenceChain,
 } from './mailReactionSend';
 import { takenBackSlot } from './mailLocalDraft';
 import type { MailAddress, MailMessage } from './mailTypes';
@@ -71,7 +73,12 @@ describe('the reactions offered', () => {
 describe('reactionTarget: when a reaction may be sent, and to whom', () => {
   it('goes to the sender only, never Cc or the other recipients', () => {
     const verdict = reactionTarget(target(), [ME.address]);
-    expect(verdict).toEqual({ ok: true, to: ADA, messageId: '<abc123@example.org>' });
+    expect(verdict).toEqual({
+      ok: true,
+      to: ADA,
+      messageId: '<abc123@example.org>',
+      references: ['<abc123@example.org>'],
+    });
   });
 
   it('is absent on x-ms-reactions: disallow (any case) and on list mail', () => {
@@ -83,6 +90,14 @@ describe('reactionTarget: when a reaction may be sent, and to whom', () => {
       ok: false,
       why: 'list-mail',
     });
+  });
+
+  it('is absent on a message that is itself a reaction', () => {
+    expect(
+      reactionTarget(target({ reactionPart: { emojis: ['\u{1F44D}'], placed: true } }), [
+        ME.address,
+      ])
+    ).toEqual({ ok: false, why: 'is-reaction' });
   });
 
   it('is absent when the sender may not be one person (no reaction when in doubt)', () => {
@@ -123,6 +138,51 @@ describe('reactionTarget: when a reaction may be sent, and to whom', () => {
   });
 });
 
+describe('the References chain, the suid and long subjects', () => {
+  it('carries the target chain then its own id, dropping malformed ids and keeping the last 20', () => {
+    expect(referenceChain('<a@x> <b@x>', '<c@x>')).toEqual(['<a@x>', '<b@x>', '<c@x>']);
+    expect(referenceChain('<a@x> bad\r\nBcc: x <c@x>', '<c@x>')).toEqual(['<a@x>', '<c@x>']);
+    expect(referenceChain(null, '<c@x>')).toEqual(['<c@x>']);
+    const many = Array.from({ length: 30 }, (_, i) => `<m${i}@x>`).join(' ');
+    const chain = referenceChain(many, '<t@x>');
+    expect(chain).toHaveLength(20);
+    expect(chain[0]).toBe('<m11@x>');
+    expect(chain.at(-1)).toBe('<t@x>');
+    const out = reactionMessage(target({ references: '<a@x> <b@x>' }), '\u{1F44D}', context)!;
+    expect(out.reaction!.mime).toContain('References: <a@x> <b@x> <abc123@example.org>\r\n');
+  });
+
+  it('gives the same suid to the same (target, emoji) and another to anything else', () => {
+    const one = reactionSuid('<a@x>', '\u{1F44D}');
+    expect(reactionSuid('<a@x>', '\u{1F44D}')).toBe(one);
+    expect(reactionSuid('<b@x>', '\u{1F44D}')).not.toBe(one);
+    expect(reactionSuid('<a@x>', '\u2764\ufe0f')).not.toBe(one);
+    expect(one).toMatch(/^reaction-[0-9a-f]{16}$/);
+  });
+
+  it('folds a long ASCII subject so no header line passes 998 characters (76 in practice)', () => {
+    const out = reactionMessage(
+      target({ subject: `${'word '.repeat(400)}${'x'.repeat(3000)}` }),
+      '\u{1F44D}',
+      context
+    )!;
+    const head = out.reaction!.mime.split('\r\n\r\n')[0];
+    for (const line of head.split('\r\n')) expect(line.length).toBeLessThanOrEqual(78);
+    const subject = head.split('\r\n').reduce<string[]>((acc, line) => {
+      if (line.startsWith('Subject:')) acc.push(line);
+      else if (acc.length && line.startsWith(' ')) acc.push(line);
+      return acc;
+    }, []);
+    expect(subject.length).toBeGreaterThan(40);
+    expect(
+      subject
+        .join('')
+        .replace(/^Subject: Re: /, '')
+        .replace(/ /g, '')
+    ).toBe(('word'.repeat(400) + 'x'.repeat(3000)).replace(/ /g, ''));
+  });
+});
+
 describe('reactionMessage: the RFC 9078 message', () => {
   it('has the reaction part FIRST, then the plain and HTML fallbacks, threaded on the target', () => {
     const out = reactionMessage(target(), '\u{1F44D}', context)!;
@@ -159,7 +219,7 @@ describe('reactionMessage: the RFC 9078 message', () => {
     const out = reactionMessage(target(), '❤️', context)!;
     expect(out.to).toEqual([ADA]);
     expect(out.cc).toEqual([]);
-    expect(out.suid).toBe('uid-1');
+    expect(out.suid).toBe(reactionSuid('<abc123@example.org>', '❤️'));
     expect(out.origin).toEqual({
       kind: 'reply',
       messageId: '12',
@@ -223,6 +283,7 @@ describe('header encoding', () => {
       subject: 's',
       emoji: 'x',
       inReplyTo: '<i@j>',
+      references: ['<i@j>'],
       messageId: '<m@n>',
       date: 'D',
       fallback: 'f',

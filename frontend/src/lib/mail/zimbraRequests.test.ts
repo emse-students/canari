@@ -24,6 +24,7 @@ import {
 /** The headers a read asks for: the reaction target, and what forbids sending one. */
 const REACTION_HEADERS = [
   { n: 'In-Reply-To' },
+  { n: 'References' },
   { n: 'X-MS-Reactions' },
   { n: 'List-Id' },
   { n: 'Precedence' },

@@ -361,6 +361,7 @@ function messageOf(m: Json): MailMessage {
     inReplyTo: requestedHeader(m, 'In-Reply-To'),
     reactionsPolicy: requestedHeader(m, 'X-MS-Reactions'),
     listId: requestedHeader(m, 'List-Id'),
+    references: requestedHeader(m, 'References'),
     precedence: requestedHeader(m, 'Precedence'),
     listUnsubscribe: requestedHeader(m, 'List-Unsubscribe'),
     listPost: requestedHeader(m, 'List-Post'),

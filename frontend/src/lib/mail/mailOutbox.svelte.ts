@@ -139,13 +139,15 @@ export type OutboxEvent =
 /**
  * What a press of "Envoyer" came to: `sent`; `queued` (owed, with the failure that holds it, for the
  * `uncertain` (held: the answer could not be read, the outbox shows it); `undoable` (written with a
- * not-before time: it leaves after `notBefore` unless {@link MailOutbox.cancelSend} takes it back).
+ * not-before time: it leaves after `notBefore` unless {@link MailOutbox.cancelSend} takes it back);
+ * `duplicate` (a reaction with the same `suid` is already queued or in flight: nothing was added).
  */
 export type SendOutcome =
   | { kind: 'sent' }
   | { kind: 'undoable'; slot: string; notBefore: number }
   | { kind: 'queued'; cause: MailErrorKind }
-  | { kind: 'uncertain' };
+  | { kind: 'uncertain' }
+  | { kind: 'duplicate' };
 
 /** How long "Envoyé · Annuler" can take a send back, in milliseconds (owner, 2026-12-10). */
 export const UNDO_SEND_MS = 5000;
@@ -392,6 +394,33 @@ export class MailOutbox {
   async send(
     message: OutgoingMessage,
     options: { undoWindowMs?: number } = {}
+  ): Promise<SendOutcome> {
+    if (!message.reaction) return this.sendOnce(message, options);
+    // A reaction is idempotent per (target, emoji) while it is in flight or queued (its suid names that
+    // pair): a double tap adds nothing. The memory set closes the gap before the entry is written.
+    const suid = message.suid;
+    const queued = this.slots().some(
+      (slot) => outboxSlotKind(slot) === 'send' && slot.split(':').slice(2).join(':') === suid
+    );
+    if (queued || this.reactionsInFlight.has(suid)) {
+      Log.i('MAIL-OUTBOX', 'a reaction already queued or in flight - the repeat is dropped');
+      return { kind: 'duplicate' };
+    }
+    this.reactionsInFlight.add(suid);
+    try {
+      return await this.sendOnce(message, options);
+    } finally {
+      this.reactionsInFlight.delete(suid);
+    }
+  }
+
+  /** The reaction `suid`s whose send is between the call and the written entry (see {@link send}). */
+  // eslint-disable-next-line svelte/prefer-svelte-reactivity -- bookkeeping, never read by a template
+  private readonly reactionsInFlight = new Set<string>();
+
+  private async sendOnce(
+    message: OutgoingMessage,
+    options: { undoWindowMs?: number }
   ): Promise<SendOutcome> {
     const mailbox = this.deps.queueMailbox();
     const key = this.deps.deviceKey();

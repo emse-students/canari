@@ -357,6 +357,7 @@ describe('messages', () => {
             header: [
               { n: 'X-MS-Reactions', _content: 'disallow' },
               { n: 'List-Id', _content: '<list.example.com>' },
+              { n: 'References', _content: '<a@x> <b@x>' },
               { n: 'Precedence', _content: 'bulk' },
               { n: 'List-Unsubscribe', _content: '<mailto:u@example.com>' },
               { n: 'List-Post', _content: '<mailto:l@example.com>' },
@@ -369,6 +370,7 @@ describe('messages', () => {
     });
     expect(plain.reactionsPolicy).toBe('disallow');
     expect(plain.listId).toBe('<list.example.com>');
+    expect(plain.references).toBe('<a@x> <b@x>');
     expect(plain.precedence).toBe('bulk');
     expect(plain.listUnsubscribe).toBe('<mailto:u@example.com>');
     expect(plain.listPost).toBe('<mailto:l@example.com>');

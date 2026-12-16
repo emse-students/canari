@@ -28,12 +28,42 @@ export type ReactionRefusal =
   | 'list-unsubscribe'
   | 'list-post'
   | 'auto-submitted'
-  | 'reply-to-differs';
+  | 'reply-to-differs'
+  | 'is-reaction';
 
 /** A Message-ID in its angle brackets, one token: what may safely go into a header. */
 // eslint-disable-next-line no-control-regex -- control characters are exactly what is refused
 const MESSAGE_ID = /^<[^<>\s\u0000-\u001f\u007f]{1,200}>$/;
 const ADDRESS = /^[^\s<>"(),;:\\[\]@]+@[^\s<>"(),;:\\[\]@]+$/;
+
+/** How many earlier ids a reaction's `References` keeps (RFC 5322 advises trimming a long chain). */
+const MAX_REFERENCES = 20;
+
+/**
+ * The `References` of a reaction: the target's own chain (only well-formed ids, so nothing injected
+ * rides along) then the target's `Message-ID`, the oldest dropped past {@link MAX_REFERENCES}.
+ */
+export function referenceChain(references: string | null | undefined, messageId: string): string[] {
+  const chain = (references ?? '')
+    .split(/\s+/)
+    .filter((id) => MESSAGE_ID.test(id) && id !== messageId);
+  return [...chain.slice(-(MAX_REFERENCES - 1)), messageId];
+}
+
+/**
+ * The `suid` of a reaction: the same for the same (target, emoji), so the outbox sees a double tap
+ * as one send (it is also the id Zimbra de-duplicates on). FNV-1a, two seeds: a name, not a secret.
+ */
+export function reactionSuid(messageId: string, emoji: string): string {
+  const text = `${messageId}|${emoji}`;
+  let a = 0x811c9dc5;
+  let b = 0x01000193;
+  for (let i = 0; i < text.length; i++) {
+    a = Math.imul(a ^ text.charCodeAt(i), 0x01000193) >>> 0;
+    b = Math.imul(b ^ text.charCodeAt(i), 0x85ebca6b) >>> 0;
+  }
+  return `reaction-${a.toString(16).padStart(8, '0')}${b.toString(16).padStart(8, '0')}`;
+}
 
 /**
  * Whether a reaction may be sent to `message`, and to whom: its SENDER only (never `Reply-To`, never
@@ -47,11 +77,15 @@ const ADDRESS = /^[^\s<>"(),;:\\[\]@]+@[^\s<>"(),;:\\[\]@]+$/;
 export function reactionTarget(
   message: MailMessage,
   self: readonly string[]
-): { ok: true; to: MailAddress; messageId: string } | { ok: false; why: ReactionRefusal } {
+):
+  | { ok: true; to: MailAddress; messageId: string; references: string[] }
+  | { ok: false; why: ReactionRefusal } {
   const refuse = (why: ReactionRefusal) => ({ ok: false as const, why });
   const messageId = message.messageIdHeader?.trim() ?? '';
   if (!messageId) return refuse('no-message-id');
   if (!MESSAGE_ID.test(messageId)) return refuse('unsafe-message-id');
+  // A reaction to a reaction is noise: the folded chip is not a message anyone wrote to answer.
+  if (message.reactionPart) return refuse('is-reaction');
   if (message.reactionsPolicy?.trim().toLowerCase() === 'disallow') return refuse('disallowed');
   if (message.listId?.trim()) return refuse('list-mail');
   const precedence = message.precedence?.trim().toLowerCase();
@@ -70,7 +104,12 @@ export function reactionTarget(
   }
   const mine = self.map((a) => a.toLowerCase());
   if (mine.includes(from.address.toLowerCase())) return refuse('own-message');
-  return { ok: true, to: from, messageId };
+  return {
+    ok: true,
+    to: from,
+    messageId,
+    references: referenceChain(message.references, messageId),
+  };
 }
 
 /** Folds base64 to 76-column lines (RFC 2045). */
@@ -81,11 +120,40 @@ function base64Lines(text: string): string {
   return (btoa(binary).match(/.{1,76}/g) ?? []).join('\r\n');
 }
 
-/** An RFC 2047 header value: ASCII stays, anything else becomes `=?UTF-8?B?...?=` words of <= 45 bytes. */
+/** The longest a header LINE may be (RFC 5322 section 2.1.1); folded well under it. */
+const FOLD_AT = 66;
+
+/**
+ * Folds an ASCII header value at spaces so no physical line passes {@link FOLD_AT}; a longer word is
+ * cut, unless `cut` is false (an id must stay whole: such a line is at most one id long).
+ */
+function foldAscii(value: string, cut = true): string {
+  const lines: string[] = [];
+  let line = '';
+  for (const word of value.split(' ')) {
+    let rest = word;
+    while (cut && rest.length > FOLD_AT - 1) {
+      if (line) {
+        lines.push(line);
+        line = '';
+      }
+      lines.push(rest.slice(0, FOLD_AT - 1));
+      rest = rest.slice(FOLD_AT - 1);
+    }
+    if (line && line.length + 1 + rest.length > FOLD_AT) {
+      lines.push(line);
+      line = rest;
+    } else line = line ? `${line} ${rest}` : rest;
+  }
+  lines.push(line);
+  return lines.join('\r\n ');
+}
+
+/** An RFC 2047 header value: ASCII stays (folded), anything else becomes `=?UTF-8?B?...?=` words of <= 45 bytes. */
 export function encodeHeaderValue(value: string): string {
   const clean = value.replace(/[\r\n]+/g, ' ');
   // eslint-disable-next-line no-control-regex -- ASCII test of a header value
-  if (/^[ -~]*$/.test(clean)) return clean;
+  if (/^[ -~]*$/.test(clean)) return foldAscii(clean);
   const encoder = new TextEncoder();
   const words: string[] = [];
   let chunk = '';
@@ -121,6 +189,8 @@ export interface ReactionMimeInput {
   emoji: string;
   /** The `Message-ID` header of the mail reacted to (with its brackets). */
   inReplyTo: string;
+  /** The `References` chain: the target's own, then the target's `Message-ID`. */
+  references: string[];
   /** This reaction's own `Message-ID`. */
   messageId: string;
   /** The `Date` header, already formatted. */
@@ -141,7 +211,7 @@ export function buildReactionMime(input: ReactionMimeInput): string {
       `To: ${input.to}`,
       `Subject: ${encodeHeaderValue(input.subject)}`,
       `In-Reply-To: ${input.inReplyTo}`,
-      `References: ${input.inReplyTo}`,
+      `References: ${foldAscii(input.references.join(' '), false)}`,
       `Message-ID: ${input.messageId}`,
       `Date: ${input.date}`,
       'MIME-Version: 1.0',
@@ -175,7 +245,7 @@ export interface ReactionContext {
   fallback: (name: string, emoji: string) => string;
   /** The current time, ms. */
   now: number;
-  /** A unique id: the send's `suid`, and the seed of the Message-ID and the boundary. */
+  /** A unique id: the seed of the Message-ID and the boundary (the `suid` is derived from target and emoji). */
   uid: string;
 }
 
@@ -209,6 +279,7 @@ export function reactionMessage(
     subject,
     emoji,
     inReplyTo: verdict.messageId,
+    references: verdict.references,
     messageId: `<reaction-${context.uid}@${domain}>`,
     date: new Date(context.now).toUTCString().replace('GMT', '+0000'),
     fallback,
@@ -225,7 +296,7 @@ export function reactionMessage(
     forwardedParts: [],
     origin: { kind: 'reply', messageId: target.id, messageIdHeader: verdict.messageId },
     draftId: null,
-    suid: context.uid,
+    suid: reactionSuid(verdict.messageId, emoji),
     reaction: { emoji, mime },
   };
 }
