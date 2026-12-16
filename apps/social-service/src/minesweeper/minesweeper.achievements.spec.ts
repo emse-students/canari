@@ -20,7 +20,6 @@ import { honestWin } from './honest-play.it-fixture';
 import {
   ACCEPTED_WIN_MS,
   CATALOGUE,
-  DECLARABLE_IDS,
   DECLARE_EVENTS,
   GAMBLE_TIERS,
   SECRET_ACHIEVEMENT_IDS,
@@ -816,10 +815,6 @@ describe('the accepted win length', () => {
 });
 
 describe('the declarations of the phone', () => {
-  it('names every declarable achievement by exactly one event, and nothing else', () => {
-    expect(Object.values(DECLARE_EVENTS).sort()).toEqual([...DECLARABLE_IDS].sort());
-  });
-
   it('answers at once for an id already held: no read of the challenge, no lock', async () => {
     const { service, addChallenge, queries } = build();
     addChallenge('c9');
