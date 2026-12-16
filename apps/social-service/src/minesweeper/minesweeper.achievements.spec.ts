@@ -10,7 +10,7 @@
  * The SQL (insert, standings) needs a real PostgreSQL and none is available to this suite: the in-memory manager
  * below interprets only the statement shapes the service issues, so it proves the LOGIC, not the SQL text.
  */
-import { BadRequestException, Logger, NotFoundException } from '@nestjs/common';
+import { BadRequestException, ConflictException, Logger, NotFoundException } from '@nestjs/common';
 import type { Repository } from 'typeorm';
 import { CHALLENGE, createBoard, revealCell, toggleFlag, verifySolve } from './engine/game';
 import { MinesweeperAchievement } from './entities/minesweeper-achievement.entity';
@@ -858,9 +858,12 @@ describe('the declarations of the phone', () => {
     await expect(service.declare('u1', 'tchao', 'theirs')).rejects.toBeInstanceOf(
       NotFoundException
     );
-    await expect(service.declare('u1', 'tchao', 'idle')).rejects.toBeInstanceOf(
-      BadRequestException
-    );
+    // The unstarted one is a TYPED, retryable 409 (the first-dig ping may still be on its way), never a verdict.
+    const early = await service.declare('u1', 'tchao', 'idle').catch((e: unknown) => e);
+    expect(early).toBeInstanceOf(ConflictException);
+    expect((early as ConflictException).getResponse()).toMatchObject({
+      code: 'challenge_not_started',
+    });
     expect(rows.size).toBe(0);
   });
 

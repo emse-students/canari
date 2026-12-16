@@ -1,4 +1,10 @@
-import { BadRequestException, Injectable, Logger, NotFoundException } from '@nestjs/common';
+import {
+  BadRequestException,
+  ConflictException,
+  Injectable,
+  Logger,
+  NotFoundException,
+} from '@nestjs/common';
 import { InjectRepository } from '@nestjs/typeorm';
 import type { EntityManager, Repository } from 'typeorm';
 import { sameSideOfReviewCohort } from '../review-cohort';
@@ -415,7 +421,12 @@ export class MinesweeperAchievementsService {
       }
       if (challenge.playedAt === null) {
         this.logger.warn(`minesweeper declare refused: not started user=${userId} id=${id}`);
-        throw new BadRequestException('Challenge was never started');
+        // A TYPED, RETRYABLE answer (409 + code): the first-dig ping that sets `playedAt` is fire-and-forget and may
+        // land AFTER this declaration, so the client keeps the debt on this code instead of dropping it as a verdict.
+        throw new ConflictException({
+          code: 'challenge_not_started',
+          message: 'Challenge was never started',
+        });
       }
       if (LOSS_CAUSE_IDS.includes(id)) {
         const won = await this.achievements.manager.findOne(MinesweeperScore, {

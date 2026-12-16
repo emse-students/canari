@@ -879,42 +879,40 @@ export class MinesweeperService {
    * game that was lost, abandoned or rejected.
    */
   async stats(userId: string) {
-    const [startedCount, aggregateRows, recent, standing, firstMs, bestRank] = await Promise.all([
-      this.startedChallenges(userId),
-      this.scores.query(
-        `
+    const [startedCount, aggregateRows, recent, standing, firstMs, bestRank, promoStanding] =
+      await Promise.all([
+        this.startedChallenges(userId),
+        this.scores.query(
+          `
         SELECT COUNT(*)::int AS won,
                MIN("durationMs")::int AS best
         FROM minesweeper_scores
         WHERE "userId" = $1
         `,
-        [userId]
-      ) as Promise<Array<{ won: number | string; best: number | null }>>,
-      this.scores.query(
-        `
+          [userId]
+        ) as Promise<Array<{ won: number | string; best: number | null }>>,
+        this.scores.query(
+          `
         SELECT id AS "scoreId", "durationMs", "moveCount", "verifiedAt"
         FROM minesweeper_scores
         WHERE "userId" = $1
         ORDER BY "verifiedAt" DESC
         LIMIT ${RECENT_WINS_LIMIT}
         `,
-        [userId]
-      ) as Promise<
-        Array<{ scoreId: string; durationMs: number; moveCount: number; verifiedAt: Date }>
-      >,
-      this.me(userId),
-      this.firstWinMs(userId),
-      this.bestRankEver(userId),
-    ]);
+          [userId]
+        ) as Promise<
+          Array<{ scoreId: string; durationMs: number; moveCount: number; verifiedAt: Date }>
+        >,
+        this.me(userId),
+        this.firstWinMs(userId),
+        this.bestRankEver(userId),
+        this.promoRankOf(userId),
+      ]);
 
     const won = Number(aggregateRows[0]?.won ?? 0);
     // A score always has its challenge, but never trust that for a ratio: won cannot exceed played.
     const played = Math.max(startedCount, won);
     const aggregate = aggregateRows[0];
-    const promoStanding = await this.promoRankOf(
-      userId,
-      won > 0 ? (aggregate?.best ?? null) : null
-    );
     return {
       played,
       won,
@@ -940,12 +938,8 @@ export class MinesweeperService {
    * players out, same side of the review cohort, each player's best time), for the stats screen's promo tile. Null
    * without a best time or without a promo (an account with no cursus is in no promo ranking).
    */
-  private async promoRankOf(
-    userId: string,
-    bestMs: number | null
-  ): Promise<{ promo: number; rank: number } | null> {
+  private async promoRankOf(userId: string): Promise<{ promo: number; rank: number } | null> {
     this.logger.debug(`minesweeper promo rank user=${userId}`);
-    if (bestMs === null) return null;
     const rows = (await this.scores.query(
       `
       /* stats:promorank */
@@ -959,12 +953,13 @@ export class MinesweeperService {
                    AND NOT EXISTS (SELECT 1 FROM minesweeper_bans b WHERE b."userId" = s."userId")
                    AND ${sameSideAsSql(userId, 's."userId"')}
                  GROUP BY s."userId"
-               ) bests WHERE bests.best < $2
+               ) bests WHERE bests.best < (SELECT MIN("durationMs") FROM minesweeper_scores WHERE "userId" = $1)
              ) AS rank
       FROM users u
       WHERE u.id = $1 AND u.promo IS NOT NULL
+        AND EXISTS (SELECT 1 FROM minesweeper_scores WHERE "userId" = $1)
       `,
-      [userId, bestMs]
+      [userId]
     )) as Array<{ promo: number | string; rank: number | string }>;
     if (rows.length === 0) return null;
     return { promo: Number(rows[0].promo), rank: Number(rows[0].rank) };

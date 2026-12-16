@@ -115,10 +115,8 @@ describe('MinesweeperService.stats - the promo tile', () => {
     expect(stats).toMatchObject({ promo: 2026, promoRank: 3 });
   });
 
-  it('is null for a player with no promo, and for one with no win (no query is made)', async () => {
+  it('is null for a player with no promo (no win is the SQL EXISTS, run by the integration spec)', async () => {
     expect(await build({ ...won }).stats('me')).toMatchObject({ promo: null, promoRank: null });
-    const lone = build({ promoStanding: { promo: 2026, rank: 1 } });
-    expect(await lone.stats('me')).toMatchObject({ promo: null, promoRank: null });
   });
 });
 
