@@ -26,5 +26,6 @@ found in one of them is its own entry in [backlog.d](../backlog.d/README.md) (mo
 
 - [2026-12-12, the refund notice on, the Lydia payer page in the app, the reaction banner rule](2026-12-12/the-owner-answers-of-2026-12-12.md).
 - [2026-12-14, the upload ceiling is a platform setting, 200 MB by default](2026-12-14/the-upload-ceiling-is-a-platform-setting.md).
+- 2026-12-16, five records: [media cleanup in production](2026-12-16/media-cleanup-in-production-after-the-dev-rehearsal.md), [the video pinch counts for Android](2026-12-16/canareels-video-pinch-iphone-pass-counts-for-android.md), [a CanaQuiz reading defect moves to 1.11.1](2026-12-16/a-canaquiz-reading-defect-moves-to-1-11-1.md), [minesweeper achievement names kept](2026-12-16/minesweeper-achievement-names-are-kept.md), [minesweeper achievements in 1.11.1](2026-12-16/minesweeper-achievements-ship-in-1-11-1.md).
 
 A new record is a file here, linked from the page that applies it, with no `target:` line.
