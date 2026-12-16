@@ -3622,3 +3622,11 @@ puts a `CAGradientLayer` mask on the title's label, over its last `2em`, only wh
 is wider than the label, mirrored for right-to-left. Every layout pass decides it from the measure,
 so no timer. NOT YET READ ON A DEVICE: the label is found by walking the subviews, which the
 configuration API does not expose. The "Ajouter un commentaire..." placeholder is not a name and stays.
+
+### Concentric nested corners (2026-12-12)
+
+When a rounded element sits inside a rounded container at the container's edge, the outer radius must equal the inner radius plus the padding between them (`R_outer = R_inner + padding`):
+
+- **Segmented controls & theme/language pickers** (`SegmentedControl.svelte`, `SettingsPreferencesSection.svelte`): outer track `rounded-2xl` (12 px) with `p-1` (4 px) and inner tabs `rounded-lg` (8 px).
+- **Popovers** (`FloatingSurface.svelte` + `MenuList.svelte`): popover `rounded-2xl` (12 px) with `p-1` (4 px) and menu items `rounded-lg` (8 px).
+- **Desktop navigation rail & discussions mini-panel** (`AppSidebar.svelte`, `app.css` `.app-nav-rail`, `ConversationsMiniPanel.svelte`, `ConversationTile.svelte`, `EditPostForm.svelte` media tray): outer surface `1rem` (16 px) with `8 px` padding (`p-2` / `px-2`) and inner items/buttons `rounded-lg` (8 px).

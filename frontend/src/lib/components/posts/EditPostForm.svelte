@@ -595,7 +595,7 @@
 
     <!-- Text area + image preview. -->
     <div
-      class="relative mb-2 rounded-2xl border border-black/5 bg-black/5 p-2 shadow-inner transition-colors dark:border-white/10 dark:bg-black/40"
+      class="relative mb-2 rounded-[1rem] border border-black/5 bg-black/5 p-2 shadow-inner transition-colors dark:border-white/10 dark:bg-black/40"
     >
       <MarkdownComposerField
         bind:this={editorField}
@@ -621,7 +621,7 @@
               role="listitem"
             >
               <div
-                class="group relative aspect-square w-full overflow-hidden rounded-2xl border border-black/10 shadow-sm dark:border-white/10"
+                class="group relative aspect-square w-full overflow-hidden rounded-lg border border-black/10 shadow-sm dark:border-white/10"
               >
                 <PostMedia media={mediaItem} compact />
                 <MediaThumbRemoveButton
@@ -649,7 +649,7 @@
               role="listitem"
             >
               <div
-                class="group relative aspect-square w-full overflow-hidden rounded-2xl border border-black/10 shadow-sm dark:border-white/10"
+                class="group relative aspect-square w-full overflow-hidden rounded-lg border border-black/10 shadow-sm dark:border-white/10"
               >
                 {#if newFileThumbIcons[i]}
                   <div

@@ -3657,7 +3657,7 @@ html.keyboard-open .page-scroll-wrap:has(.app-layout) {
        them here too only ever produced a second answer that was already being overridden. */
     left: 0.75rem;
     border: none;
-    border-radius: 0.75rem;
+    border-radius: 1rem;
     box-shadow: none;
   }
 
