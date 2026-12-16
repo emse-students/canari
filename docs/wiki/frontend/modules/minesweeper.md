@@ -1275,12 +1275,28 @@ was refused).
 span, idempotence, revocation, declarations, events, the secrets' count, ban, the lock), `movePacking.spec.ts`. The SQL needs a real
 PostgreSQL and is not covered by the suite.
 
-**The screens.** `frontend/src/lib/minesweeper/achievements.ts` names what the server sends (ids and tiers, never a
-label) and groups it by family in the owner's order (Pour rire, Paliers de temps, Constance et curiosite, Exploits
-rares); a tiered one shows ONE card at its highest tier. `MinesweeperAchievementBanner` is the ONLY announcement: a
-small banner on the win overlay of `MinesweeperModal`, read from the `achievements` of the accepted submit (nothing
-elsewhere: no push, no badge, no counter). `ProfileMinesweeperAchievements` is the profile section (own profile: the
-own route; someone else's: the public one), drawn only once something is earned, with `MinesweeperAchievementCard`
-in the mock-ups' language (raised `--ms-panel` face, 64px rounded icon tile, tier chip). A locked secret is the same
-card with a lock, "Succes secret" and "Continue a jouer pour le decouvrir": the server sends a COUNT, so the client has
-nothing to name. An earned secret is marked "secret". An id this build does not know is skipped and logged.
+**The screens.** `achievements.ts` is the 27 PUBLIC achievements' catalogue (name, condition, tier chips; Paraglide) and the
+list builder: every public one is drawn, earned in colour and the others greyed with their condition, by family in the owner's
+order (Debut, Chrono, Doigte, Podium, Endurance, Defaite, Ultime), then a "Secret" section holding the earned secret ones and a
+generic placeholder per locked one (the server sends a COUNT). The 8 secret ones (id, name, art) live on the server only:
+they arrive as `label` and `art` once earned, and `achievementsSecretText.test.ts` fails if an id, a name or a picture
+reaches the messages, the catalogue or `achievementArt.ts`, or if a colour token of the server art is missing from `app.css`.
+`MinesweeperAchievementBadge` is the ONE art component (a medal gradient from the family's `--color-ach-fam-*` tokens, the
+flat-polygon art by id from `achievementArt.ts` or the server's SVG). `MinesweeperAchievementCard`: image, name, condition,
+tier chips; a tap shows the date; an earned secret one shows image and name only. The full list lives on the MINESWEEPER profile,
+`/games/player/[id]` (`ProfileMinesweeperAchievements`, own route for one's own id, the public one otherwise); the main
+profile only shows the small "N succes" counter (`ProfileMinesweeperAchievementCount`) linking to it. `MinesweeperAchievementBanner`
+is the ONLY announcement: the end-of-game banner, fed by the submit's `achievements` and by what the phone declared.
+
+**The Stats tab** (`MinesweeperStats`) leads with the personal record and what it gained since the first ranked win
+(`firstMs - bestMs`), then the rank now with the best rank ever, wins, played with the win rate, losses; the last 20 wins as a
+chart whose record bar is gold; and the strip of earned achievements ("7 sur 36"). It carries no average and no median (owner,
+2026-12-16: they hid the progress; the server stopped computing them). `stats()` returns `firstMs` (oldest verified win) and
+`bestRank` (each personal-best-setting win ranked against the others' bests at that moment; banned players excluded; later
+removals not replayed). Both are SQL (`/* stats:first */`, `/* stats:bestrank */`) the suite's fake does not run.
+
+**What only the phone sees is declared as an EVENT, never as an achievement id.** `declareMinesweeperAchievement(event, challengeId?)`
+posts `tutorial_done` (the whole training solved), `legacy_entry` (five taps on the Settings header), and, in a ranked game,
+`cell_clicks_100`, `mine_on_second_move`, `one_safe_cell_loss`, `cheat_trap` (decided by `achievementEvents.ts`). The server maps
+event to achievement (`DECLARE_EVENTS`), so the client bundle names no secret id. It is best effort: it never throws, and
+logs a refusal.

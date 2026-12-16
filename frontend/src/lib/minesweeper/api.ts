@@ -4,6 +4,7 @@ import { apiFetch } from '$lib/utils/apiFetch';
 import { socialUrl } from '$lib/utils/apiUrl';
 import { withClientVersionHeader } from '$lib/utils/appVersion';
 import { refusalFromResponse } from '$lib/utils/apiRefusalError';
+import { Log } from '$lib/utils/Log';
 import { LATEST_GENERATOR_VERSION, type GeneratorVersion, type MinesweeperConfig } from './game';
 import { packMoves } from './movePacking';
 import type { ReplaySource, TimedMove } from './replay';
@@ -105,9 +106,11 @@ export interface MinesweeperStats {
   /** 0..1, null before the first ranked game. */
   winRate: number | null;
   bestMs: number | null;
-  averageMs: number | null;
-  medianMs: number | null;
   rank: number | null;
+  /** The duration of the first ranked win, null before one: the stats screen shows the gain since it. */
+  firstMs: number | null;
+  /** The best overall rank ever held, null before a win. */
+  bestRank: number | null;
   /** Latest wins, newest first. */
   recent: MinesweeperRecentWin[];
 }
@@ -299,6 +302,43 @@ export async function fetchMyMinesweeperAchievements(): Promise<MinesweeperAchie
   const res = await apiFetch(`${minesweeperBase()}/achievements`, { headers: languageHeader() });
   if (!res.ok) throw await refusalFromResponse(res, 'Failed to load minesweeper achievements');
   return res.json();
+}
+
+/** A fact the phone saw that the server cannot (it names the fact, never the achievement it settles). */
+export type AchievementEvent =
+  | 'tutorial_done'
+  | 'legacy_entry'
+  | 'cell_clicks_100'
+  | 'mine_on_second_move'
+  | 'one_safe_cell_loss'
+  | 'cheat_trap';
+
+/**
+ * Reports an `AchievementEvent` (with the ranked challenge it happened in, when it belongs to a game). BEST EFFORT:
+ * it never throws - a failure is logged and the fact is simply not credited, the game is never blocked on it.
+ * Returns what it unlocked (none for a refusal).
+ */
+export async function declareMinesweeperAchievement(
+  event: AchievementEvent,
+  challengeId?: string
+): Promise<UnlockedAchievement[]> {
+  Log.d('minesweeper', `declare achievement event=${event} challenge=${challengeId ?? '-'}`);
+  try {
+    const res = await apiFetch(`${minesweeperBase()}/achievements/declare`, {
+      method: 'POST',
+      headers: languageHeader(),
+      body: JSON.stringify({ event, challengeId }),
+    });
+    if (!res.ok) {
+      Log.w('minesweeper', `declare achievement refused event=${event} status=${res.status}`);
+      return [];
+    }
+    const body = (await res.json()) as { achievements?: UnlockedAchievement[] };
+    return body.achievements ?? [];
+  } catch (error) {
+    Log.w('minesweeper', `declare achievement failed event=${event}: ${String(error)}`);
+    return [];
+  }
 }
 
 /** Another player's achievements, as the server lets any member read them (earned only, never a loss). */

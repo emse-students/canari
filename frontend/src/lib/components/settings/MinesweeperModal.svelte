@@ -98,6 +98,8 @@
     watchReveal,
   } from '$lib/minesweeper/cheat';
   import { springTrap } from '$lib/minesweeper/trap';
+  import { declareMinesweeperAchievement, type AchievementEvent } from '$lib/minesweeper/api';
+  import { lossEvents, noteCellClick, safeCellsLeft } from '$lib/minesweeper/achievementEvents';
   import {
     createInputWitness,
     INPUT_EVENTS,
@@ -313,6 +315,14 @@
   let winRanksGained = $state(0);
   /** What the last accepted submit unlocked (announced on the win overlay only). */
   let winAchievements = $state<UnlockedAchievement[]>([]);
+  /** What the phone declared about this game (a loss shape, a hundred taps): announced by the end-of-game banner only. */
+  let declaredAchievements = $state<UnlockedAchievement[]>([]);
+  /** The anti-cheat trap fired on a dig of this game. */
+  let trapSprung = false;
+  /** Safe cells still hidden just before the latest reveal. */
+  let safeLeftBeforeDig = 0;
+  /** Taps per cell of this ranked game, for the hundred-taps event. */
+  let cellTaps = new Map<number, number>();
   /** Server-scored duration when submit succeeds; falls back to local elapsed. */
   let winDurationMs = $state<number | null>(null);
 
@@ -380,6 +390,10 @@
     winRank = null;
     winRanksGained = 0;
     winAchievements = [];
+    declaredAchievements = [];
+    trapSprung = false;
+    safeLeftBeforeDig = 0;
+    cellTaps = new Map();
     winDurationMs = null;
     challengeId = null;
     rankedMode = false;
@@ -596,6 +610,17 @@
     if (board.status === 'won' && rankedMode && challengeId) {
       void submitRankedResult();
     }
+    if (board.status === 'lost' && rankedMode && challengeId) {
+      const reveals = moves.filter((mv) => mv.type === 'reveal').length;
+      for (const event of lossEvents({ trapped: trapSprung, reveals, safeLeftBeforeDig }))
+        void declareEvent(event, challengeId);
+    }
+  }
+
+  /** Tells the server one fact only the phone saw; what it unlocks joins the end-of-game banner. Best effort: the call never throws. */
+  async function declareEvent(event: AchievementEvent, withChallenge?: string) {
+    const unlocked = await declareMinesweeperAchievement(event, withChallenge);
+    if (unlocked.length > 0) declaredAchievements = [...declaredAchievements, ...unlocked];
   }
 
   /**
@@ -713,7 +738,10 @@
       revealCell(cloneBoard(board), index % board.width, Math.floor(index / board.width)).status ===
         'won';
     if (cheatVerdict(cheatWatch, wins) === null && !scriptedInput(inputWitness)) return;
-    if (springTrap(board, index)) console.debug('[minesweeper] reveal settled', { index });
+    if (springTrap(board, index)) {
+      trapSprung = true;
+      console.debug('[minesweeper] reveal settled', { index });
+    }
   }
 
   function dig(x: number, y: number) {
@@ -722,6 +750,7 @@
     // Ghost taps after a long-press flag must not log a no-op reveal (breaks server replay).
     if (cell.state === 'flagged') return;
     const t = moveTime();
+    safeLeftBeforeDig = safeCellsLeft(board);
     if (rankedMode && challengeId) guardRankedReveal(y * board.width + x, t);
     moves.push({ type: 'reveal', x, y, t });
     revealCell(board, x, y);
@@ -793,6 +822,8 @@
     } else {
       vp.resetTap();
     }
+    if (rankedMode && challengeId && noteCellClick(cellTaps, i))
+      void declareEvent('cell_clicks_100', challengeId);
     primaryAction(i % board.width, Math.floor(i / board.width));
   }
 
@@ -995,8 +1026,10 @@
                 {/if}
               {/if}
             {/if}
-            {#if winAchievements.length > 0}
-              <MinesweeperAchievementBanner unlocked={winAchievements} />
+            {#if winAchievements.length > 0 || declaredAchievements.length > 0}
+              <MinesweeperAchievementBanner
+                unlocked={[...winAchievements, ...declaredAchievements]}
+              />
             {/if}
             <button
               type="button"

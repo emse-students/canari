@@ -19,6 +19,7 @@ import { DeclareAchievementDto } from './dto/declare-achievement.dto';
 import { StartMinesweeperDto } from './dto/start-minesweeper.dto';
 import { SubmitMinesweeperDto } from './dto/submit-minesweeper.dto';
 import { unpackMoves } from './movePacking';
+import { DECLARE_EVENTS } from './minesweeper.achievements';
 import { describeUnlocked, localeOf } from './minesweeper.achievements.texts';
 import { MinesweeperService } from './minesweeper.service';
 import { RouteParams } from '../common/route-params';
@@ -126,7 +127,11 @@ export class MinesweeperController {
    */
   @Post('achievements/declare')
   declareAchievement(@Headers('x-user-id') userId: string, @Body() dto: DeclareAchievementDto) {
-    return this.minesweeperService.declareAchievement(userId, dto.id, dto.challengeId);
+    return this.minesweeperService.declareAchievement(
+      userId,
+      DECLARE_EVENTS[dto.event],
+      dto.challengeId
+    );
   }
 
   /** The caller's earned achievements and the COUNT of locked secrets (never their names). */

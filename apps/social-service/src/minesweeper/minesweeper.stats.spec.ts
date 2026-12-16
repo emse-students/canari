@@ -6,7 +6,7 @@
  * Pinned: the shape and the arithmetic of `stats` (lost = played - won, a rate that is null rather
  * than NaN for a player who never played, `won` never above `played`), the offset and `total` of the
  * leaderboard with ranks that continue across pages, and a negative or fractional offset clamped.
- * The SQL itself (percentile_cont, DISTINCT ON) needs a real PostgreSQL and none is available here.
+ * The SQL itself (DISTINCT ON, the best-rank LATERAL) needs a real PostgreSQL and none is available here.
  */
 import type { Repository } from 'typeorm';
 import { MinesweeperService } from './minesweeper.service';
@@ -18,7 +18,7 @@ import { noAchievements } from './minesweeper.achievements.stub';
 
 interface Fixture {
   played: number;
-  aggregate: { won: number; best: number | null; average: number | null; median: number | null };
+  aggregate: { won: number; best: number | null };
   recent: Array<{ scoreId: string; durationMs: number; moveCount: number; verifiedAt: Date }>;
   leaderboardRows: Array<{
     scoreId: string;
@@ -28,16 +28,20 @@ interface Fixture {
     verifiedAt: Date;
   }>;
   rankCount: number;
+  firstMs: number | null;
+  bestRank: number | null;
   personalBest: { durationMs: number; moveCount: number; verifiedAt: Date } | null;
 }
 
 function build(f: Partial<Fixture> = {}) {
   const fx: Fixture = {
     played: 0,
-    aggregate: { won: 0, best: null, average: null, median: null },
+    aggregate: { won: 0, best: null },
     recent: [],
     leaderboardRows: [],
     rankCount: 0,
+    firstMs: null,
+    bestRank: null,
     personalBest: null,
     ...f,
   };
@@ -47,7 +51,10 @@ function build(f: Partial<Fixture> = {}) {
   const scores = {
     findOne: async () => fx.personalBest,
     query: async (sql: string) => {
-      if (sql.includes('percentile_cont')) return [fx.aggregate];
+      if (sql.includes('COUNT(*)::int AS won')) return [fx.aggregate];
+      if (sql.includes('stats:first'))
+        return fx.firstMs === null ? [] : [{ durationMs: fx.firstMs }];
+      if (sql.includes('stats:bestrank')) return [{ best: fx.bestRank }];
       if (sql.includes('LIMIT')) return fx.recent;
       if (sql.includes('DISTINCT ON')) return fx.leaderboardRows;
       if (sql.includes('FROM users')) return [];
@@ -101,9 +108,9 @@ describe('MinesweeperService.stats', () => {
       lost: 0,
       winRate: null,
       bestMs: null,
-      averageMs: null,
-      medianMs: null,
       rank: null,
+      firstMs: null,
+      bestRank: null,
       recent: [],
     });
   });
@@ -112,7 +119,7 @@ describe('MinesweeperService.stats', () => {
     const when = new Date('2026-11-02T09:00:00Z');
     const stats = await build({
       played: 8,
-      aggregate: { won: 2, best: 41_000, average: 50_000, median: 50_000 },
+      aggregate: { won: 2, best: 41_000 },
       recent: [
         { scoreId: 'a', durationMs: 41_000, moveCount: 90, verifiedAt: when },
         { scoreId: 'b', durationMs: 59_000, moveCount: 95, verifiedAt: when },
@@ -124,16 +131,32 @@ describe('MinesweeperService.stats', () => {
     expect(stats.won).toBe(2);
     expect(stats.lost).toBe(6);
     expect(stats.winRate).toBeCloseTo(0.25);
-    expect([stats.bestMs, stats.averageMs, stats.medianMs]).toEqual([41_000, 50_000, 50_000]);
+    expect(stats.bestMs).toBe(41_000);
     expect(stats.rank).toBe(4);
     expect(stats.recent.map((r) => r.scoreId)).toEqual(['a', 'b']);
     expect(stats.recent[0].verifiedAt).toBe(when.toISOString());
   });
 
+  it('carries the first win and the best rank ever, for the gain since the start', async () => {
+    const stats = await build({
+      played: 3,
+      aggregate: { won: 3, best: 41_000 },
+      firstMs: 230_000,
+      bestRank: 2,
+      personalBest: {
+        durationMs: 41_000,
+        moveCount: 90,
+        verifiedAt: new Date('2026-11-02T09:00:00Z'),
+      },
+    }).stats('me');
+    expect(stats.firstMs).toBe(230_000);
+    expect(stats.bestRank).toBe(2);
+  });
+
   it('never reports more wins than games played', async () => {
     const stats = await build({
       played: 1,
-      aggregate: { won: 3, best: 30_000, average: 31_000, median: 31_000 },
+      aggregate: { won: 3, best: 30_000 },
     }).stats('me');
     expect(stats.played).toBe(3);
     expect(stats.lost).toBe(0);

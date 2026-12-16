@@ -8,6 +8,7 @@
   import { LogOut } from '@lucide/svelte';
   import { createGuardedSignOut } from '$lib/stores/guardedSignOut.svelte';
   import { m } from '$lib/paraglide/messages';
+  import { declareMinesweeperAchievement } from '$lib/minesweeper/api';
 
   /** Consecutive taps needed on the page header to unlock the easter egg. */
   const EASTER_EGG_TAPS = 5;
@@ -43,6 +44,8 @@
     tapCount += 1;
     if (tapCount >= EASTER_EGG_TAPS) {
       tapCount = 0;
+      // The old way in is a fact only this phone sees: declared, best effort, before leaving.
+      void declareMinesweeperAchievement('legacy_entry');
       void goto(resolve('/games/play'));
     }
   }

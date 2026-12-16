@@ -7,6 +7,9 @@
    DECLARED by the phone (`POST minesweeper/achievements/declare`). The server checks that the ranked challenge named
    exists, is the caller's and was STARTED (the tutorial and OG need none). Nobody gains anything by faking these: a
    badge, never a rank. A declaration is never revoked.
+   The phone names an EVENT (`tutorial_done`, `legacy_entry`, `cell_clicks_100`, `mine_on_second_move`,
+   `one_safe_cell_loss`, `cheat_trap`), never an achievement id: the server maps it (`DECLARE_EVENTS`), so the app bundle
+   names no secret one.
 3. **Server-counted facts.** LOSSES are ranked challenges started and never won (an abandon counts; a refused cheat
    does not). They cover 100 / 1000 losses and 10 / 20 in a row, ordered by start; "Mine de rien" is a win right after
    10 losses in a row. Same-day counts use the PARIS day. "Le Pic du Midi" is a win verified 12:00 to 12:01 Paris.

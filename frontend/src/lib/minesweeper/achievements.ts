@@ -1,14 +1,14 @@
 /**
- * The minesweeper achievements on the client (owner, 2026-12-15; charter principle 3: nothing here pushes, nags or
- * counts a streak). The SERVER judges and awards them from a verified ranked win; this file only NAMES what it sends
- * (ids and tiers, never a label) and groups it for display.
+ * The minesweeper achievements on the client (owner, 2026-12-16; charter principle 3: nothing here pushes, nags or
+ * counts a streak). The SERVER judges and awards them; this file only NAMES what it sends and groups it for display.
  *
- * Secret ones (`secret`) are shown as a locked placeholder until earned: the server sends only HOW MANY are locked.
- * Their id, name and criterion live on the SERVER ONLY and arrive as `label` and `criterion` once earned
- * ([decision](docs/wiki/decisions/2026-12-15/minesweeper-achievements-secret-text-lives-on-the-server.md)): this
- * file and the Paraglide messages carry none of them (`achievementsSecretText.test.ts` fails otherwise).
+ * The 27 public achievements are drawn here (name, condition, art, tier chips). The 8 secret ones are NOT: their id,
+ * name and picture live on the SERVER ONLY and arrive as `label` and `art` once earned, and a locked one is a generic
+ * placeholder ([decision](docs/wiki/decisions/2026-12-16/minesweeper-achievements-catalogue-of-35.md)). Nothing in
+ * this file or in the Paraglide messages names one (`achievementsSecretText.test.ts` fails otherwise).
  */
 import { m } from '$lib/paraglide/messages';
+import { ACHIEVEMENT_ART, ACHIEVEMENT_FAMILY } from './achievementArt';
 
 /** One earned achievement, as `GET minesweeper/achievements` lists it. */
 export interface EarnedMinesweeperAchievement {
@@ -17,143 +17,273 @@ export interface EarnedMinesweeperAchievement {
   tier: number;
   earnedAt: string;
   secret: boolean;
-  /** The name and criterion of an EARNED secret achievement, in the language asked for: sent by the server only. */
+  /** The name and picture of an EARNED secret achievement, in the language asked for: sent by the server only. */
   label?: string;
-  criterion?: string;
+  art?: string;
 }
 
-/** What a client may learn of a player's achievements: the earned ones, and a COUNT of the secret ones still locked. */
+/** What a client may learn of a player's achievements: the earned ones, a COUNT of the locked secrets, the total. */
 export interface MinesweeperAchievementsView {
   earned: EarnedMinesweeperAchievement[];
   lockedSecrets: number;
+  total: number;
 }
 
-/** What a ranked submit announces for the win just verified (the end-of-game banner reads it). */
+/** What a ranked submit or a declaration announces for what was just unlocked. */
 export interface UnlockedAchievement {
   id: string;
   tier: number;
-  /** Set (with `criterion`) only for a secret achievement this win earned. */
+  /** Set (with `art`) only for a secret achievement just earned. */
   label?: string;
-  criterion?: string;
+  art?: string;
 }
 
-/** The four sections of the profile, in the owner's order. */
-export type AchievementFamily = 'fun' | 'time' | 'steady' | 'rare';
-export const ACHIEVEMENT_FAMILIES: readonly AchievementFamily[] = ['fun', 'time', 'steady', 'rare'];
+/** The sections of the list, in the owner's order; `secret` gathers the earned secret ones and the placeholders. */
+export type AchievementFamily =
+  | 'debut'
+  | 'chrono'
+  | 'doigte'
+  | 'podium'
+  | 'endurance'
+  | 'defaite'
+  | 'ultime'
+  | 'secret';
+export const ACHIEVEMENT_FAMILIES: readonly AchievementFamily[] = [
+  'debut',
+  'chrono',
+  'doigte',
+  'podium',
+  'endurance',
+  'defaite',
+  'ultime',
+  'secret',
+];
 
-/** The icon a card draws (a `@lucide/svelte` component name, resolved by the card). */
-export type AchievementIconName =
-  | 'Dices'
-  | 'Flag'
-  | 'Timer'
-  | 'Medal'
-  | 'Sparkles'
-  | 'Crown'
-  | 'Award';
+/** How the tier chips of a tiered achievement are worded. */
+type ChipKind = 'minutes' | 'hours' | 'guesses' | 'plain';
 
 interface AchievementEntry {
-  family: AchievementFamily;
-  icon: AchievementIconName;
   name: () => string;
-  /** The criterion, worded for the earned `tier` (0 when the achievement has no tiers). */
-  describe: (tier: number) => string;
+  desc: () => string;
+  chips?: { kind: ChipKind; values: readonly number[] };
 }
 
-/** Cumulative guesses and win-time minutes behind each tier: the wording only, the server holds the real limits. */
-const GAMBLE_COUNT = [0, 1, 10, 50];
-const SPEED_MINUTES = [0, 10, 5, 3];
-
-/** Where an earned secret achievement is drawn: it has no entry here, only what the server sent. */
-const SECRET_FAMILY: AchievementFamily = 'rare';
-const SECRET_ICON: AchievementIconName = 'Award';
-
+/** The 27 public achievements; the chip values are wording only, the server holds the real limits. */
 const CATALOGUE: Record<string, AchievementEntry> = {
+  pic_sings: {
+    name: () => m.minesweeper_ach_pic_sings_name(),
+    desc: () => m.minesweeper_ach_pic_sings_desc(),
+  },
+  first_step: {
+    name: () => m.minesweeper_ach_first_step_name(),
+    desc: () => m.minesweeper_ach_first_step_desc(),
+  },
+  kachow: {
+    name: () => m.minesweeper_ach_kachow_name(),
+    desc: () => m.minesweeper_ach_kachow_desc(),
+    chips: { kind: 'minutes', values: [10, 5, 3] },
+  },
+  film: { name: () => m.minesweeper_ach_film_name(), desc: () => m.minesweeper_ach_film_desc() },
+  director: {
+    name: () => m.minesweeper_ach_director_name(),
+    desc: () => m.minesweeper_ach_director_desc(),
+  },
   gamble: {
-    family: 'fun',
-    icon: 'Dices',
     name: () => m.minesweeper_ach_gamble_name(),
-    describe: (tier) =>
-      m.minesweeper_ach_gamble_desc({ count: String(GAMBLE_COUNT[tier] ?? GAMBLE_COUNT[1]) }),
+    desc: () => m.minesweeper_ach_gamble_desc(),
+    chips: { kind: 'guesses', values: [1, 5, 10] },
   },
-  pacifist: {
-    family: 'fun',
-    icon: 'Flag',
-    name: () => m.minesweeper_ach_pacifist_name(),
-    describe: () => m.minesweeper_ach_pacifist_desc(),
+  force: { name: () => m.minesweeper_ach_force_name(), desc: () => m.minesweeper_ach_force_desc() },
+  mission: {
+    name: () => m.minesweeper_ach_mission_name(),
+    desc: () => m.minesweeper_ach_mission_desc(),
   },
-  speed: {
-    family: 'time',
-    icon: 'Timer',
-    name: () => m.minesweeper_ach_speed_name(),
-    describe: (tier) =>
-      m.minesweeper_ach_speed_desc({ minutes: String(SPEED_MINUTES[tier] ?? SPEED_MINUTES[1]) }),
+  eyes: { name: () => m.minesweeper_ach_eyes_name(), desc: () => m.minesweeper_ach_eyes_desc() },
+  magritte: {
+    name: () => m.minesweeper_ach_magritte_name(),
+    desc: () => m.minesweeper_ach_magritte_desc(),
   },
-  centurion: {
-    family: 'steady',
-    icon: 'Medal',
-    name: () => m.minesweeper_ach_centurion_name(),
-    describe: () => m.minesweeper_ach_centurion_desc(),
+  infinity: {
+    name: () => m.minesweeper_ach_infinity_name(),
+    desc: () => m.minesweeper_ach_infinity_desc(),
+    chips: { kind: 'plain', values: [10, 50, 100] },
   },
-  flawless: {
-    family: 'rare',
-    icon: 'Sparkles',
-    name: () => m.minesweeper_ach_flawless_name(),
-    describe: () => m.minesweeper_ach_flawless_desc(),
+  back: { name: () => m.minesweeper_ach_back_name(), desc: () => m.minesweeper_ach_back_desc() },
+  topgun: {
+    name: () => m.minesweeper_ach_topgun_name(),
+    desc: () => m.minesweeper_ach_topgun_desc(),
   },
-  promo_first: {
-    family: 'rare',
-    icon: 'Crown',
-    name: () => m.minesweeper_ach_promo_first_name(),
-    describe: () => m.minesweeper_ach_promo_first_desc(),
+  highlander: {
+    name: () => m.minesweeper_ach_highlander_name(),
+    desc: () => m.minesweeper_ach_highlander_desc(),
+  },
+  king: { name: () => m.minesweeper_ach_king_name(), desc: () => m.minesweeper_ach_king_desc() },
+  brain: {
+    name: () => m.minesweeper_ach_brain_name(),
+    desc: () => m.minesweeper_ach_brain_desc(),
+    chips: { kind: 'hours', values: [1, 10, 50] },
+  },
+  boudier: {
+    name: () => m.minesweeper_ach_boudier_name(),
+    desc: () => m.minesweeper_ach_boudier_desc(),
+  },
+  groundhog: {
+    name: () => m.minesweeper_ach_groundhog_name(),
+    desc: () => m.minesweeper_ach_groundhog_desc(),
+  },
+  rotk: { name: () => m.minesweeper_ach_rotk_name(), desc: () => m.minesweeper_ach_rotk_desc() },
+  peak: { name: () => m.minesweeper_ach_peak_name(), desc: () => m.minesweeper_ach_peak_desc() },
+  cheer: {
+    name: () => m.minesweeper_ach_cheer_name(),
+    desc: () => m.minesweeper_ach_cheer_desc(),
+  },
+  believe: {
+    name: () => m.minesweeper_ach_believe_name(),
+    desc: () => m.minesweeper_ach_believe_desc(),
+  },
+  phoenix: {
+    name: () => m.minesweeper_ach_phoenix_name(),
+    desc: () => m.minesweeper_ach_phoenix_desc(),
+  },
+  chill: { name: () => m.minesweeper_ach_chill_name(), desc: () => m.minesweeper_ach_chill_desc() },
+  granny: {
+    name: () => m.minesweeper_ach_granny_name(),
+    desc: () => m.minesweeper_ach_granny_desc(),
+  },
+  goldmine: {
+    name: () => m.minesweeper_ach_goldmine_name(),
+    desc: () => m.minesweeper_ach_goldmine_desc(),
+  },
+  anypct: {
+    name: () => m.minesweeper_ach_anypct_name(),
+    desc: () => m.minesweeper_ach_anypct_desc(),
   },
 };
 
-/** A card to draw: one earned achievement at its HIGHEST tier. */
+/** The public ids in display order (the art table is generated in the owner's order). */
+export const PUBLIC_ACHIEVEMENT_IDS: readonly string[] = Object.keys(ACHIEVEMENT_FAMILY);
+
+/** One tier chip: its text and whether the player holds that tier. */
+export interface TierChip {
+  tier: number;
+  text: string;
+  earned: boolean;
+}
+
+/** A card to draw: one achievement, earned (at its highest tier) or still locked. */
 export interface AchievementCard {
   id: string;
-  tier: number;
   family: AchievementFamily;
-  icon: AchievementIconName;
+  /** The family key that picks the medal gradient (`--color-ach-fam-<key>-a/-b`). */
+  colour: string;
+  earned: boolean;
+  /** Highest tier held, 0 for none or for an achievement with no tiers. */
+  tier: number;
   name: string;
+  /** The condition line; empty for an earned secret achievement, which shows its image and name only. */
   description: string;
+  chips: TierChip[];
   secret: boolean;
+  /** The server's SVG of an earned secret achievement (a public one is drawn from `ACHIEVEMENT_ART`). */
+  art: string | null;
+  earnedAt: string | null;
 }
 
-/** Whether this client knows `id` (an id a newer server sends before this build knows it is skipped, and logged). */
+/** Whether this client knows `id` as a public achievement. */
 export function isKnownAchievement(id: string): boolean {
-  return Object.hasOwn(CATALOGUE, id);
+  return Object.hasOwn(CATALOGUE, id) && Object.hasOwn(ACHIEVEMENT_ART, id);
 }
 
-/** The display data of one achievement, or null for an id this build does not know. */
+/** The SVG markup drawn for a public achievement, or null for an id this build does not know. */
+export function publicArt(id: string): string | null {
+  return isKnownAchievement(id) ? ACHIEVEMENT_ART[id] : null;
+}
+
+function chipText(kind: ChipKind, n: number): string {
+  switch (kind) {
+    case 'minutes':
+      return m.minesweeper_ach_chip_minutes({ n: String(n) });
+    case 'hours':
+      return m.minesweeper_ach_chip_hours({ n: String(n) });
+    case 'guesses':
+      return n === 1
+        ? m.minesweeper_ach_chip_guess_one({ n: String(n) })
+        : m.minesweeper_ach_chip_guess_many({ n: String(n) });
+    default:
+      return String(n);
+  }
+}
+
+/** The tier chips of `entry` with the earned ones flagged (none for an achievement with no tiers). */
+function chipsOf(entry: AchievementEntry, tier: number): TierChip[] {
+  if (!entry.chips) return [];
+  const { kind, values } = entry.chips;
+  return values.map((n, i) => ({ tier: i + 1, text: chipText(kind, n), earned: tier >= i + 1 }));
+}
+
+/**
+ * The card of a PUBLIC achievement, earned (`item` given) or locked. Null for an id this build does not know (a newer
+ * server may send one): skipped and logged.
+ */
+export function publicCard(
+  id: string,
+  item?: { tier: number; earnedAt: string | null }
+): AchievementCard | null {
+  if (!isKnownAchievement(id)) {
+    console.warn('[minesweeper] unknown achievement id skipped', id);
+    return null;
+  }
+  const entry = CATALOGUE[id];
+  const tier = item?.tier ?? 0;
+  return {
+    id,
+    family: ACHIEVEMENT_FAMILY[id] as AchievementFamily,
+    colour: ACHIEVEMENT_FAMILY[id],
+    earned: item !== undefined,
+    tier,
+    name: entry.name(),
+    description: entry.desc(),
+    chips: chipsOf(entry, tier),
+    secret: false,
+    art: null,
+    earnedAt: item?.earnedAt ?? null,
+  };
+}
+
+/** The card of an EARNED secret achievement: its image and name only, never a condition. Null without a name. */
+export function secretCard(item: {
+  id: string;
+  tier: number;
+  label?: string;
+  art?: string;
+  earnedAt?: string | null;
+}): AchievementCard | null {
+  if (!item.label || !item.art) {
+    console.warn('[minesweeper] secret achievement without its text skipped');
+    return null;
+  }
+  return {
+    id: item.id,
+    family: 'secret',
+    colour: 'secret',
+    earned: true,
+    tier: item.tier,
+    name: item.label,
+    description: '',
+    chips: [],
+    secret: true,
+    art: item.art,
+    earnedAt: item.earnedAt ?? null,
+  };
+}
+
+/** The card of anything the server announced or listed as earned, public or secret; null when unusable. */
 export function achievementCard(
   item: EarnedMinesweeperAchievement | UnlockedAchievement
 ): AchievementCard | null {
-  if (!isKnownAchievement(item.id)) {
-    // A secret achievement is unknown to the client by design: the server names it once earned.
-    if (item.label) {
-      return {
-        id: item.id,
-        tier: item.tier,
-        family: SECRET_FAMILY,
-        icon: SECRET_ICON,
-        name: item.label,
-        description: item.criterion ?? '',
-        secret: true,
-      };
-    }
-    console.warn('[minesweeper] unknown achievement id skipped', item.id);
-    return null;
-  }
-  const entry = CATALOGUE[item.id];
-  return {
-    id: item.id,
-    tier: item.tier,
-    family: entry.family,
-    icon: entry.icon,
-    name: entry.name(),
-    description: entry.describe(item.tier),
-    secret: 'secret' in item ? item.secret : false,
-  };
+  const earnedAt = 'earnedAt' in item ? item.earnedAt : null;
+  if (item.label) return secretCard({ ...item, earnedAt });
+  return publicCard(item.id, { tier: item.tier, earnedAt });
 }
 
 /** One item per id, at its highest tier (a gold win also holds the bronze and the silver it beat). */
@@ -166,34 +296,64 @@ export function highestTiers<T extends { id: string; tier: number }>(items: read
   return [...best.values()];
 }
 
-/** The cards of a view, grouped by family in the owner's order; an empty family is left out. */
-export function groupAchievements(
+/** A section of the list. */
+export interface AchievementGroup {
+  family: AchievementFamily;
+  cards: AchievementCard[];
+}
+
+/**
+ * THE FULL LIST, by family in the owner's order: every public achievement (earned in colour, locked greyed with its
+ * condition), then a final section holding the earned secret ones; `lockedSecrets` placeholders are drawn by the
+ * caller after them.
+ */
+export function listAchievements(
   earned: readonly EarnedMinesweeperAchievement[]
-): { family: AchievementFamily; cards: AchievementCard[] }[] {
-  const cards = highestTiers(earned)
-    .map((item) => achievementCard(item))
-    .filter((c): c is AchievementCard => c !== null);
-  return ACHIEVEMENT_FAMILIES.map((family) => ({
-    family,
-    cards: cards.filter((c) => c.family === family),
-  })).filter((g) => g.cards.length > 0);
+): AchievementGroup[] {
+  const held = new Map(highestTiers(earned).map((e) => [e.id, e]));
+  const groups: AchievementGroup[] = ACHIEVEMENT_FAMILIES.map((family) => ({ family, cards: [] }));
+  const at = (family: AchievementFamily) => groups.find((g) => g.family === family)!;
+  for (const id of PUBLIC_ACHIEVEMENT_IDS) {
+    const item = held.get(id);
+    const card = publicCard(id, item ? { tier: item.tier, earnedAt: item.earnedAt } : undefined);
+    if (card) at(card.family).cards.push(card);
+  }
+  for (const item of held.values()) {
+    if (!item.secret) continue;
+    const card = secretCard(item);
+    if (card) at('secret').cards.push(card);
+  }
+  return groups.filter((g) => g.cards.length > 0);
+}
+
+/** How many DISTINCT achievements are earned (a tiered one counts once, whatever its tier). */
+export function earnedCount(earned: readonly EarnedMinesweeperAchievement[]): number {
+  return new Set(earned.map((e) => e.id)).size;
 }
 
 /** The family section title. */
 export function familyLabel(family: AchievementFamily): string {
   switch (family) {
-    case 'fun':
-      return m.minesweeper_ach_family_fun();
-    case 'time':
-      return m.minesweeper_ach_family_time();
-    case 'steady':
-      return m.minesweeper_ach_family_steady();
-    case 'rare':
-      return m.minesweeper_ach_family_rare();
+    case 'debut':
+      return m.minesweeper_ach_family_debut();
+    case 'chrono':
+      return m.minesweeper_ach_family_chrono();
+    case 'doigte':
+      return m.minesweeper_ach_family_doigte();
+    case 'podium':
+      return m.minesweeper_ach_family_podium();
+    case 'endurance':
+      return m.minesweeper_ach_family_endurance();
+    case 'defaite':
+      return m.minesweeper_ach_family_defaite();
+    case 'ultime':
+      return m.minesweeper_ach_family_ultime();
+    case 'secret':
+      return m.minesweeper_ach_family_secret();
   }
 }
 
-/** The tier chip text (bronze, silver, gold), or null for an achievement with no tiers. */
+/** The tier name (bronze, silver, gold), or null for an achievement with no tiers. */
 export function tierLabel(tier: number): string | null {
   if (tier === 1) return m.minesweeper_ach_tier_bronze();
   if (tier === 2) return m.minesweeper_ach_tier_silver();

@@ -11,6 +11,7 @@ import { adoptTransitionAnimations } from '../../../test/adoptTransitionAnimatio
 import { CHALLENGE, createBoard, revealCell } from '$lib/minesweeper/game';
 
 const startChallenge = vi.hoisted(() => vi.fn());
+const declare = vi.hoisted(() => vi.fn());
 /** Whether the browser made the events of this test: the synthetic ones of a test never are, so the test says. */
 const input = vi.hoisted(() => ({ trusted: true }));
 
@@ -24,6 +25,7 @@ vi.mock('$lib/minesweeper/api', () => ({
   startMinesweeperChallenge: startChallenge,
   submitMinesweeperChallenge: vi.fn(),
   reportMinesweeperChallengeStarted: vi.fn().mockResolvedValue(undefined),
+  declareMinesweeperAchievement: declare,
   formatDurationMs: (ms: number) => `${ms}ms`,
   MinesweeperBannedError: class extends Error {},
   MinesweeperUpdateRequiredError: class extends Error {},
@@ -50,6 +52,7 @@ beforeEach(() => {
   setCurrentUserId('alice');
   localStorage.clear();
   startChallenge.mockReset();
+  declare.mockReset().mockResolvedValue([]);
   startChallenge.mockResolvedValue({ challengeId: 'c1', seed: SEED, generatorVersion: 1 });
   vi.mocked(springTrap).mockClear();
   input.trusted = true;
@@ -97,6 +100,8 @@ describe('MinesweeperModal - the trap', () => {
     }
     expect(lost()).toBe(true);
     expect(springTrap).toHaveBeenCalled();
+    // A trapped game owes the trap, with its challenge, and no other loss event.
+    expect(declare.mock.calls).toEqual([['cheat_trap', 'c1']]);
   });
 
   it('wins nothing and loses nothing at a human pace: the same safe cells, 150 ms apart', async () => {
@@ -110,6 +115,7 @@ describe('MinesweeperModal - the trap', () => {
     }
     expect(lost()).toBe(false);
     expect(springTrap).not.toHaveBeenCalled();
+    expect(declare).not.toHaveBeenCalled();
   });
 
   it('loses a ranked game dug with no trusted input, even at a human pace (a script calling the game)', async () => {
@@ -135,5 +141,15 @@ describe('MinesweeperModal - the trap', () => {
       flushSync();
     }
     expect(springTrap).not.toHaveBeenCalled();
+    expect(declare).not.toHaveBeenCalled();
+  });
+
+  it('declares the hundred taps on one cell of a ranked game once, with its challenge', async () => {
+    await openAndDig(false);
+    for (let i = 0; i < 120; i++) dig(FIRST);
+    flushSync();
+    expect(declare.mock.calls.filter((c) => c[0] === 'cell_clicks_100')).toEqual([
+      ['cell_clicks_100', 'c1'],
+    ]);
   });
 });

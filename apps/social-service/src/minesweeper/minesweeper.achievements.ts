@@ -107,6 +107,19 @@ export const DECLARABLE_IDS: readonly string[] = CATALOGUE.filter((d) => d.kind 
 /** The declarable ids that need no ranked challenge: the tutorial and the old Settings entry, played outside a game. */
 export const DECLARABLE_WITHOUT_CHALLENGE: readonly string[] = ['pic_sings', 'og'];
 
+/**
+ * What the phone reports, by EVENT NAME, to the achievement it settles. The client names a fact it saw (never an
+ * achievement), so the ids of the secret ones stay on the server: the client bundle carries none of them.
+ */
+export const DECLARE_EVENTS: Readonly<Record<string, string>> = {
+  tutorial_done: 'pic_sings',
+  legacy_entry: 'og',
+  cell_clicks_100: 'chief',
+  mine_on_second_move: 'tchao',
+  one_safe_cell_loss: 'lounes',
+  cheat_trap: 'trap',
+};
+
 /** One earned achievement: the id and its tier (0 for an achievement with no tiers). */
 export interface AchievementKey {
   id: AchievementId;

@@ -12,6 +12,7 @@ const api = vi.hoisted(() => ({
   me: vi.fn(),
   promos: vi.fn(),
   stats: vi.fn(),
+  achievements: vi.fn(),
 }));
 vi.mock('$lib/minesweeper/api', async (importOriginal) => ({
   ...(await importOriginal<Record<string, unknown>>()),
@@ -19,6 +20,7 @@ vi.mock('$lib/minesweeper/api', async (importOriginal) => ({
   fetchMinesweeperMe: api.me,
   fetchMinesweeperPromos: api.promos,
   fetchMinesweeperStats: api.stats,
+  fetchMyMinesweeperAchievements: api.achievements,
 }));
 vi.mock('$lib/stores/user', () => ({ currentUserId: () => 'u-1' }));
 vi.mock('svelte/transition', () => ({
@@ -57,14 +59,15 @@ beforeEach(() => {
     ],
     mine: 2026,
   });
+  api.achievements.mockResolvedValue({ earned: [], total: 36 });
   api.stats.mockResolvedValue({
     played: 5,
     won: 3,
     lost: 2,
     winRate: 0.6,
     bestMs: 61_000,
-    averageMs: 70_000,
-    medianMs: 69_000,
+    firstMs: 90_000,
+    bestRank: 2,
     rank: 3,
     recent: [],
   });

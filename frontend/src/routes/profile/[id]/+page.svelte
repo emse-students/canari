@@ -53,7 +53,7 @@
   import { slide, fade } from 'svelte/transition';
   import ProfileView from '$lib/components/profile/ProfileView.svelte';
   import ProfileMinesweeperBadge from '$lib/components/profile/ProfileMinesweeperBadge.svelte';
-  import ProfileMinesweeperAchievements from '$lib/components/profile/ProfileMinesweeperAchievements.svelte';
+  import ProfileMinesweeperAchievementCount from '$lib/components/profile/ProfileMinesweeperAchievementCount.svelte';
   import type { UserMembershipRow, UserRoleHistoryRow, SkyEntourage } from '$lib/profile/api';
   import { readProfileWithExtras } from '$lib/profile/profileExtras';
   import { getUserDisplayNameSync } from '$lib/utils/users/displayName';
@@ -399,6 +399,7 @@
         {#snippet details()}
           <ProfileSummaryLine userId={p.id} profile={p} />
           <ProfileMinesweeperBadge userId={p.id} />
+          <ProfileMinesweeperAchievementCount userId={p.id} />
         {/snippet}
         {#snippet actions()}
           <!-- ONE accent button: "Suivre" until the reader follows, then "Message". -->
@@ -456,8 +457,6 @@
           />
         {/snippet}
       </ProfileHeader>
-
-      <ProfileMinesweeperAchievements userId={p.id} />
 
       {#if actionMessage}
         <p class="text-text-muted text-xs font-medium" role="status">{actionMessage}</p>

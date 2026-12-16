@@ -879,26 +879,17 @@ export class MinesweeperService {
    * game that was lost, abandoned or rejected.
    */
   async stats(userId: string) {
-    const [startedCount, aggregateRows, recent, standing] = await Promise.all([
+    const [startedCount, aggregateRows, recent, standing, firstMs, bestRank] = await Promise.all([
       this.startedChallenges(userId),
       this.scores.query(
         `
         SELECT COUNT(*)::int AS won,
-               MIN("durationMs")::int AS best,
-               ROUND(AVG("durationMs"))::int AS average,
-               ROUND(percentile_cont(0.5) WITHIN GROUP (ORDER BY "durationMs"))::int AS median
+               MIN("durationMs")::int AS best
         FROM minesweeper_scores
         WHERE "userId" = $1
         `,
         [userId]
-      ) as Promise<
-        Array<{
-          won: number | string;
-          best: number | null;
-          average: number | null;
-          median: number | null;
-        }>
-      >,
+      ) as Promise<Array<{ won: number | string; best: number | null }>>,
       this.scores.query(
         `
         SELECT id AS "scoreId", "durationMs", "moveCount", "verifiedAt"
@@ -912,6 +903,8 @@ export class MinesweeperService {
         Array<{ scoreId: string; durationMs: number; moveCount: number; verifiedAt: Date }>
       >,
       this.me(userId),
+      this.firstWinMs(userId),
+      this.bestRankEver(userId),
     ]);
 
     const won = Number(aggregateRows[0]?.won ?? 0);
@@ -924,9 +917,9 @@ export class MinesweeperService {
       lost: played - won,
       winRate: played > 0 ? won / played : null,
       bestMs: won > 0 ? (aggregate?.best ?? null) : null,
-      averageMs: won > 0 ? (aggregate?.average ?? null) : null,
-      medianMs: won > 0 ? (aggregate?.median ?? null) : null,
       rank: standing.rank,
+      firstMs,
+      bestRank,
       recent: recent.map((r) => ({
         scoreId: r.scoreId,
         durationMs: r.durationMs,
@@ -934,6 +927,51 @@ export class MinesweeperService {
         verifiedAt: new Date(r.verifiedAt).toISOString(),
       })),
     };
+  }
+
+  /** The duration of the player's FIRST ranked win (the stats screen's "gain since your start"), or null. */
+  private async firstWinMs(userId: string): Promise<number | null> {
+    const rows = (await this.scores.query(
+      `SELECT "durationMs" FROM minesweeper_scores WHERE "userId" = $1 ORDER BY "verifiedAt" ASC LIMIT 1 /* stats:first */`,
+      [userId]
+    )) as Array<{ durationMs: number }>;
+    return rows[0]?.durationMs ?? null;
+  }
+
+  /**
+   * The best overall rank the player ever held: for each win that set a personal best, the rank that time would have
+   * had among the best times of the others AT THAT MOMENT (later removals are not replayed). Null without a win.
+   * Same side of the review cohort and no banned player, as `rankForDurationMs`.
+   */
+  private async bestRankEver(userId: string): Promise<number | null> {
+    this.logger.debug(`minesweeper best rank ever user=${userId}`);
+    const rows = (await this.scores.query(
+      `
+      /* stats:bestrank */
+      SELECT MIN(r.rank)::int AS best
+      FROM (
+        SELECT s."durationMs", s."verifiedAt"
+        FROM minesweeper_scores s
+        WHERE s."userId" = $1
+          AND s."durationMs" = (
+            SELECT MIN(p."durationMs") FROM minesweeper_scores p
+            WHERE p."userId" = $1 AND p."verifiedAt" <= s."verifiedAt")
+      ) imp
+      CROSS JOIN LATERAL (
+        SELECT 1 + COUNT(*) AS rank FROM (
+          SELECT MIN(o."durationMs") AS best
+          FROM minesweeper_scores o
+          WHERE o."userId" <> $1
+            AND o."verifiedAt" <= imp."verifiedAt"
+            AND NOT EXISTS (SELECT 1 FROM minesweeper_bans b WHERE b."userId" = o."userId")
+            AND ${sameSideAsSql(userId, 'o."userId"')}
+          GROUP BY o."userId"
+        ) bests WHERE bests.best < imp."durationMs"
+      ) r
+      `,
+      [userId]
+    )) as Array<{ best: number | null }>;
+    return rows[0]?.best ?? null;
   }
 
   /** The caller's own achievements: earned ones, and the count of locked secrets. */

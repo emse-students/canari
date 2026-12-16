@@ -19,6 +19,8 @@ import { MinesweeperScore } from './entities/minesweeper-score.entity';
 import { honestWin } from './honest-play.it-fixture';
 import {
   CATALOGUE,
+  DECLARABLE_IDS,
+  DECLARE_EVENTS,
   GAMBLE_TIERS,
   SECRET_ACHIEVEMENT_IDS,
   SPEED_TIERS_MS,
@@ -735,6 +737,10 @@ describe('the rank events', () => {
 });
 
 describe('the declarations of the phone', () => {
+  it('names every declarable achievement by exactly one event, and nothing else', () => {
+    expect(Object.values(DECLARE_EVENTS).sort()).toEqual([...DECLARABLE_IDS].sort());
+  });
+
   it('earns a declared achievement for a started challenge of the caller, and is idempotent', async () => {
     const { service, addChallenge, rows } = build();
     addChallenge('c9');

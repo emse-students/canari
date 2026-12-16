@@ -24,7 +24,7 @@
 
 <!--
   THE ONLY PLACE AN ACHIEVEMENT IS ANNOUNCED (owner, 2026-12-15, charter principle 3): a small banner on the end of
-  the game, in the screen the player is already looking at. No push, no badge elsewhere, no counter.
+  the game, in the screen the player is already looking at. No push. (The list lives on the minesweeper profile.)
 -->
 {#if cards.length > 0}
   <div
@@ -40,7 +40,9 @@
       {#each cards as card (card.id)}
         <li class="text-sm font-bold">
           {card.name}
-          <span class="text-text-muted text-xs font-medium">{card.description}</span>
+          {#if card.description}
+            <span class="text-text-muted text-xs font-medium">{card.description}</span>
+          {/if}
         </li>
       {/each}
     </ul>
