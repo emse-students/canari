@@ -85,10 +85,23 @@ export interface PngScan {
   alpha: boolean;
 }
 
+/** More chunks than this before the first `IDAT` is not a picture a camera or an editor wrote. */
+export const MAX_PNG_CHUNKS_BEFORE_IDAT = 256;
+
+/** A PNG with an absurd run of chunks before its pixels, refused by {@link scanPng}. */
+export class PngChunkFloodError extends Error {
+  constructor(readonly chunks: number) {
+    super(`a PNG with more than ${chunks} chunks before its first IDAT`);
+    this.name = 'PngChunkFloodError';
+  }
+}
+
 /**
  * Walks a PNG chunk by chunk (never searching bytes, so a text chunk that merely CONTAINS `acTL` is
- * not an animation) until the first `IDAT`, however far that is. `read(at, length)` returns the
- * bytes at an offset (a file slice), `size` is the file's length.
+ * not an animation) until the first `IDAT`, at most {@link MAX_PNG_CHUNKS_BEFORE_IDAT} chunks far.
+ * `read(at, length)` returns the bytes at an offset (a file slice), `size` is the file's length.
+ * @throws PngChunkFloodError past the cap (each chunk is a slice read: a crafted run of empty chunks
+ *   would cost one read per 12 bytes of the file)
  */
 export async function scanPng(
   read: (at: number, length: number) => Promise<Uint8Array>,
@@ -98,8 +111,14 @@ export async function scanPng(
   let animated = false;
   let trns = false;
   let at = 8;
-  // Every chunk costs at least 12 bytes, so this bounds the walk by the file, never by a counter.
+  let walked = 0;
   while (at + 8 <= size) {
+    if (walked++ >= MAX_PNG_CHUNKS_BEFORE_IDAT) {
+      console.warn(
+        `[media] PNG refused: more than ${MAX_PNG_CHUNKS_BEFORE_IDAT} chunks before IDAT`
+      );
+      throw new PngChunkFloodError(MAX_PNG_CHUNKS_BEFORE_IDAT);
+    }
     const header = await read(at, 8);
     const length = new DataView(header.buffer, header.byteOffset, 8).getUint32(0, false);
     const type = ascii(header, 4, 4);

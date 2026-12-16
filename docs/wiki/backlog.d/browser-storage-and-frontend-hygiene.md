@@ -46,24 +46,6 @@ not named. **Owed:** one reading in a browser with the console's stack (open a c
 profile, on a build with the dev warnings), then the fix where it reads - most likely a value
 captured before an `await` and read after the block it belongs to has gone.
 
-### P3 - A browser whose storage is broken is told the connection failed (KILL-2, 2026-10-25)
-
-
-_2026-12-10: retargeted from `1.10.1`: that version holds the work in flight and the P1 entries only (owner, 2026-12-10)._
-
-_2026-12-09: moved to 1.10.1 (was 1.9.2; 1.10.0 holds in-flight work only)._
-
-When the browser serves no storage at all - `indexedDB` and `navigator.storage.estimate()` both
-throw `Internal error`, `localStorage` an empty in-memory store - the page boots to the PIN gate
-and says *"La connexion n'a pas abouti. Réessayez dans un instant."*, with the status pill on
-*Hors-ligne*. Nothing is wrong with the connection, and retrying never helps: the user cannot tell
-that their browser's storage is the fault, nor that a browser restart is the cure. Seen on
-`1.4.1-alpha.3` after a test rig's whole-browser kill left a Chrome profile without its quota
-database (the data was intact on disk and came back on a clean restart, so the product wiped
-nothing). The fix is to classify a storage failure at boot as its own type where it is thrown, so
-the gate can name it; whether it earns a distinct message is decided with the fix.
-Re-read 2026-11-11: still real - no storage-failure type exists in `frontend/src/lib`. Re-read again 2026-12-11.
-
 ### P3 - the console lines met during the web readings of 2026-12-04 that are neither expected nor necessary
 
 
@@ -81,18 +63,15 @@ ACCEPTABLE"). Three items of the first pass are closed and gone (the edge-inject
 2026-12-05, [history-reconciliation](../protocols/history-reconciliation.md#a-group-this-device-does-not-hold-is-not-walked-2026-12-05))
 and the passing sign-in refusal logged as an error (fixed, now `info`).
 
-1. **`GET /api/users/me/notes` answered 410 on every fresh device**: fixed 2026-12-10, the move asks
-   `GET /users/me/notepad-held` (always 200) first ([legacy-compatibility](../legacy-compatibility.md)).
-2. **Still open: `[PENDING] pull asked on a DESTROYED MLS client`** (1, a caller holding a destroyed client;
+1. **Still open: `[PENDING] pull asked on a DESTROYED MLS client`** (1, a caller holding a destroyed client;
    the caller is not yet found). The other lines of the first pass (the presence poll, the post page's token
    read and the attached form's read on a dead session) are fixed: `isSessionEnded` turns them into one `log` line.
-3. **`[MLS] revocation check not answered - treated as NOT revoked: SessionExpiredError`** (2, at `warn`):
+2. **`[MLS] revocation check not answered - treated as NOT revoked: SessionExpiredError`** (2, at `warn`):
    a fallback taken on the device a `device_revoked` frame had just revoked - the check is asked with
    an access token that died with the session, so its answer was already known. Needs a design pass.
-4. **`[RESET] CanariDBLog is still open elsewhere - delete deferred`** (2): the wipe races its own log
+3. **`[RESET] CanariDBLog is still open elsewhere - delete deferred`** (2): the wipe races its own log
    database. Needs a design pass.
 
-_2026-12-05, `1.9.0-alpha.1`: item 1 met again, once (`GET /api/users/me/notes -> 410`), on a device freshly minted on W3 ([sitting](../device-verification.md#the-readings-of-2026-12-05-190-alpha1-on-the-mi-9t-the-iphone-12-and-dev))._
 
 ### P3 - the small residuals the 1.8.3 and 1.8.4 reviews left, each with the test that closes it
 
@@ -104,7 +83,7 @@ _2026-12-09: moved to 1.10.1 (was 1.10.0; 1.10.0 holds in-flight work only)._
 _2026-12-05: moved to 1.10.0 when 1.9.0 was cut to a weekly size (owner, 2026-12-05)._
 
 Non-blocking findings of the adversarial reviews, gathered so none lives only in a chat. Each line is
-deleted when it ships; a line that grows becomes its own entry.
+deleted when it ships (2026-12-16: items 2 and 8, the post composer's two lines and the KILL-2 storage sentence shipped, their numbers stay unfilled); a line that grows becomes its own entry.
 
 1. **Android banner instants (review of #4110).** `SupersededLines.actionInstants` falls back to the
    REPLAYED message's instants when the newest line is a placeholder (`sentAt` 0), so "Marquer comme
@@ -112,15 +91,8 @@ deleted when it ships; a line that grows becomes its own entry.
    lines, or the server instant; extend `SupersededLinesTest`. Also check that a `notify` throw caused
    by the system server (`RemoteException`, `DeadSystemException`) is classified as kept, not FAILED,
    as the shade reads already are.
-2. **The minesweeper page (after #4106).** Escape on `/games/play` should follow the Back link (it
-   closed the old modal; a desktop keyboard user has lost it), and the page needs a visually hidden
-   `h1`. A component test for each.
-3. **The post composer and the link preview (review of #4150-#4152).** `CreatePostForm.svelte`: the
-   doc comment "The events a post as an association may link to" sits above `eventNotOfAuthorSentence`,
-   which needs its own. `unlinkableSelection` (`lib/posts/postEventLink.ts`) logs inside a `$derived`,
-   so the line repeats at every recompute (noise rule): log at the change, not in the derivation.
-   `LinkPreviewCard.svelte`: the wide-cover probe duplicates the Open Graph picture's probe (one
-   helper), and the square-to-wide swap flashes.
+3. **The link preview (review of #4150-#4152).** `LinkPreviewCard.svelte`: the wide-cover probe
+   duplicates the Open Graph picture's probe (one helper), and the square-to-wide swap flashes.
 4. **The background worker's notice streak (same review).** `MlsBackgroundWorker.kt` reads, increments
    and writes its streak without a lock: two workers can both show the notice (harmless, a double
    notice).
@@ -135,8 +107,6 @@ deleted when it ships; a line that grows becomes its own entry.
    gesture; give landings their own cause, or pass `gesture = false`. A salon press is counted twice
    (harmless). `followPendingChatOpening.svelte.test.ts` asserts by reading the source of
    `MainChatPage.svelte`, a weak test: replace it with a behavioural one.
-8. **A chunk-count cap in `scanPng` (review of #4226).** The walk to the first `IDAT` goes "however
-   far"; refuse a PNG with more than a few hundred chunks before `IDAT`, with a test on a crafted file.
 9. **A `set-caches` run killed between its `.env` write and the recreate (1.8.4).** The `.env` then
    holds `AUTHENTIK_CACHE__TIMEOUT_*=0` lines that no running container carries, and a rerun is REFUSED
    by the "nothing staged by hand rides along" check (fail-safe, the hand step shown;
@@ -200,7 +170,7 @@ Ask of each handler: **is it the ONLY reader of this rejection?**
   `actions.swallowedRejections.test.ts`, `mlsDeliveryApi.groupStatus.test.ts`,
   `setupMessageHandler.test.ts`. The other files are untouched.
 
-- **The sweep of 2026-12-16 (28 sites, MLS, mail, calendar and minesweeper areas left alone):** the swallowed failures outside those areas (local store saves and deletes in `conversations.ts`, `recovery.ts`, `outbox.ts`, `useChannelWorkspaces`; add-lock releases in `groupCreation.ts`; native flags in `biometric.ts`; the pinned-messages read and the forms token pre-fetch, which stay quiet (debug, with the reason) for the routine failures of a background read - no connection, a session that ended, a 401/403 - through `routineFailure`, decided by type; `notifyReaction` never rejects, so its two dead `.catch` were removed; the boot and expired-session redirects; the private-browsing probe; the Tauri last-active store write; the export fonts; the legacy-state purge) now end in `swallowed(tag, what)` (`utils/swallowed.ts`, a warning in the in-app log, `d` for two cosmetic ones). `silentCatchRatchet.test.ts` is the gate this entry asked for: it holds the count of the remaining shapes per file, found by `test/silentCatches.ts` (comments and strings blanked, wrapped calls counted) and fails on a new one. **Left:** the same triage of `BaseMlsService.ts` (11), `mlsDeliveryApi.ts` (8), `progressDeadline.ts` (4), `initializeConnection.ts`, `setupMessageHandler.ts` (MLS worker area, open PR), the mail files, `callGroupCurrent.ts` and the `.catch(() => null)` values of the calendar and forms routes; each remaining table row either becomes a one-line comment naming the other reader, or `swallowed`.
+- **The sweep of 2026-12-16 (28 sites, MLS, mail, calendar and minesweeper areas left alone):** the swallowed failures outside those areas (local store saves and deletes in `conversations.ts`, `recovery.ts`, `outbox.ts`, `useChannelWorkspaces`; add-lock releases in `groupCreation.ts`; native flags in `biometric.ts`; the pinned-messages read and the forms token pre-fetch, which stay quiet (debug, with the reason) for the routine failures of a background read - no connection, a session that ended, a 401/403 - through `routineFailure`, decided by type; `notifyReaction` never rejects, so its two dead `.catch` were removed; the boot and expired-session redirects; the private-browsing probe; the Tauri last-active store write; the export fonts; the legacy-state purge) now end in `swallowed(tag, what)` (`utils/swallowed.ts`, a warning in the in-app log, `d` for two cosmetic ones). `silentCatchRatchet.test.ts` is the gate this entry asked for: it holds the count of the remaining shapes per file, found by `test/silentCatches.ts` (comments and strings blanked, wrapped calls counted) and fails on a new one. **Second pass, same day:** three `.catch(() => null)` VALUES whose `null` withdrew something silently (the issuing association of a cotisation tag, the agenda rights of `/calendar`, the association of the form editor) now say why through `swallowed(..., routineFailure)`; every other shape outside the areas below was read and is a tail (a serialization chain, a handle kept beside the returned one) or a JSON-body parse value. **Left:** the same triage of `BaseMlsService.ts` (11), `mlsDeliveryApi.ts` (8), `progressDeadline.ts` (4), `initializeConnection.ts`, `setupMessageHandler.ts` (MLS worker area, open PR), the mail files, `callGroupCurrent.ts` and the `.catch(() => null)` values of the calendar and forms routes; each remaining table row either becomes a one-line comment naming the other reader, or `swallowed`.
 
 #### How to take it
 

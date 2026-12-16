@@ -14,6 +14,8 @@
  */
 import 'fake-indexeddb/auto';
 import { IndexedDbStorage, StorageOpenError } from './indexeddb';
+import { LocalizedError, localizedMessage } from '$lib/utils/localizedError';
+import { m } from '$lib/paraglide/messages';
 
 // The Tauri half of the question needs both of these faked: the runtime check, so the SQLite branch
 // is taken at all, and the SQLite backend, so its open can be made to fail the way a full disk does.
@@ -68,6 +70,11 @@ describe('the store cannot be opened at all', () => {
 
       expect(failure).toBeInstanceOf(StorageOpenError);
       expect(failure.blocked).toBe(false);
+      // The reader is told it is the browser's storage, not the connection (KILL-2): the error is
+      // the reader's own sentence, so every login catch that asks `localizedMessage` shows it.
+      expect(failure).toBeInstanceOf(LocalizedError);
+      expect(localizedMessage(failure, 'FALLBACK')).toBe(m.storage_open_failed());
+      expect(localizedMessage(failure, 'FALLBACK')).not.toBe(m.auth_pin_login_failed());
       expect((failure.cause as DOMException).name).toBe('QuotaExceededError');
     });
   });
@@ -83,6 +90,7 @@ describe('the store cannot be opened at all', () => {
 
       expect(failure).toBeInstanceOf(StorageOpenError);
       expect(failure.blocked).toBe(true);
+      expect(localizedMessage(failure, 'FALLBACK')).toBe(m.storage_open_blocked());
     });
   });
 });
