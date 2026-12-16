@@ -3,13 +3,14 @@
 # calls it once, every routed job reads its `runner` output in `runs-on` (never a copy of the rule).
 #
 # Prints one line, `runner=<JSON>`, for $GITHUB_OUTPUT:
-#   - the self-hosted label set (a JSON array) when BOTH hold:
+#   - the self-hosted runner's label (a JSON array) when BOTH hold:
 #       (a) the run is not a pull request from a fork: the event is not `pull_request`, or the head
 #           repository is this repository. A fork's code must NEVER reach the box.
 #       (b) the repository variable CANARI_SELF_HOSTED is exactly `on` (the declared switch).
 #   - `"ubuntu-24.04"` otherwise.
-# The label set carries `canari-pve` on purpose: the bare `self-hosted` label also matches the
-# runner that reaches the estate's production host, which no test job may ever land on.
+# The label is `canari-pve` ALONE, and the box is registered without the default labels: the estate's
+# deploy and monitor jobs ask for the bare `self-hosted`, so a test box carrying that label would be
+# handed them, and a test job asking for it could land on the runner that reaches production.
 #
 # Inputs (environment): EVENT_NAME, HEAD_REPO (the pull request's head repository, empty for any
 # other event), REPO (this repository), SWITCH (the variable's value, empty when unset).
@@ -22,7 +23,7 @@ repo="${REPO:-}"
 switch="${SWITCH:-}"
 
 hosted='"ubuntu-24.04"'
-self='["self-hosted","linux","x64","canari-pve"]'
+self='["canari-pve"]'
 
 echo "ci-runner: event=${event:-<empty>} head_repo=${head_repo:-<none>} repo=${repo:-<empty>} switch=${switch:-<unset>}" >&2
 

@@ -11,8 +11,8 @@
  *   switch, empty inputs), is made by running the real script;
  * - `ci.yml` has no literal `self-hosted` label, and every routed job reads the ONE `runner` output
  *   of `changes` (so the rule exists once, not once per job);
- * - the label set carries `canari-pve`, because the bare `self-hosted` label also matches the runner
- *   that reaches production.
+ * - the label is `canari-pve` alone: the bare `self-hosted` label belongs to the runner that reaches
+ *   production, and neither kind of job may ever land on the other's machine.
  *
  * Usage: bun .github/scripts/tests/ci-runner.test.mjs   (no arguments, no network)
  */
@@ -33,7 +33,7 @@ const bad = (m) => {
 const check = (cond, good, evil) => (cond ? ok(good) : bad(evil));
 
 const HOSTED = '"ubuntu-24.04"';
-const SELF = '["self-hosted","linux","x64","canari-pve"]';
+const SELF = '["canari-pve"]';
 const REPO = 'emse-students/canari';
 
 function decide(env) {
@@ -68,7 +68,8 @@ for (const [name, env, want] of cases) {
 console.log('the workflow reads the one decision:');
 const jobs = ci.slice(ci.indexOf('\njobs:\n'));
 check(!/runs-on:\s*\[?\s*self-hosted/.test(ci), 'ci.yml names no literal self-hosted runner', 'ci.yml has a literal `runs-on: self-hosted`: the switch and the fork rule would be bypassed');
-check(SELF.includes('canari-pve'), 'the self-hosted label set carries canari-pve', 'the label set lost canari-pve: the bare self-hosted label reaches the production runner');
+const self = JSON.parse(decide({ EVENT_NAME: 'push', REPO, SWITCH: 'on' }));
+check(self.length === 1 && self[0] === 'canari-pve', 'the routed label is canari-pve alone', `the routed labels are ${JSON.stringify(self)}: the bare self-hosted label reaches the production runner`);
 
 const routed = [
   'test-rust', 'boot-nest-apps', 'test-social-integration', 'test-chat-delivery-integration',
