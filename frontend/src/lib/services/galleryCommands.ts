@@ -23,6 +23,7 @@ export const GALLERY_COMMAND_NAMES = {
   discardSharedOut: 'discard_shared_out',
   writeStagedDocument: 'write_staged_document',
   saveStagedDownload: 'save_staged_download',
+  openDownload: 'open_download',
   publishShareTargets: 'publish_share_targets',
   clearShareTargets: 'clear_share_targets',
   clearConversationShortcuts: 'clear_conversation_shortcuts',

@@ -1,4 +1,6 @@
 import { appendLog } from '$lib/utils/sessionLog';
+import { yieldToMainThread } from '$lib/utils/scheduling/yieldToMainThread';
+import type { MintPacing } from './keyPackages';
 import { createMlsCryptoHandler } from './mlsCryptoWorkerHandler';
 import { createMlsEncryptHandler } from './mlsEncryptWorkerHandler';
 import { createMlsKeyPackageHandler } from './mlsKeyPackageWorkerHandler';
@@ -26,8 +28,9 @@ type Listener = (event: never) => void;
  * already off the main thread.
  *
  * It keeps what the callers rely on and nothing else: a request is handled on a LATER turn (never
- * re-entrantly inside `postMessage`: a MICROTASK, still synchronous work on the worker's own thread,
- * so a long handler blocks every port of the worker), replies are delivered on a microtask, in order, and after
+ * re-entrantly inside `postMessage`: a macrotask, so another port is served between two requests;
+ * a handler's own synchronous work still blocks the thread, which is why the key-package handler
+ * mints in steps and yields through the pacing it is given, and stops once `terminate()` ran), replies are delivered on a microtask, in order, and after
  * `terminate()` nothing is handled or delivered. There is no copy of transferred buffers: a caller
  * hands them over and does not read them again, as with a real transfer. A handler that throws
  * is answered as an `error` event, never swallowed - the handlers catch their own failures and post
@@ -35,7 +38,10 @@ type Listener = (event: never) => void;
  */
 export function createInlineWorker<Req, Res>(
   label: string,
-  attach: (post: (message: Res, transfer?: Transferable[]) => void) => (msg: Req) => Promise<void>
+  attach: (
+    post: (message: Res, transfer?: Transferable[]) => void,
+    pacing: MintPacing
+  ) => (msg: Req) => Promise<void>
 ): Worker {
   const listeners: Record<'message' | 'error' | 'messageerror', Set<Listener>> = {
     message: new Set(),
@@ -49,11 +55,17 @@ export function createInlineWorker<Req, Res>(
       for (const listener of listeners[type]) (listener as (e: object) => void)(event);
     });
   };
-  const handle = attach((message) => dispatch('message', { data: message }));
+  const handle = attach((message) => dispatch('message', { data: message }), {
+    // A real event-loop turn, so the other ports of the shared worker are served between steps.
+    yieldTurn: () => yieldToMainThread(),
+    cancelled: () => terminated,
+  });
   const worker = {
     postMessage(message: Req): void {
       if (terminated) return;
-      queueMicrotask(() => {
+      // A MACROTASK, not a microtask: a chain of microtasks never lets another port of the shared
+      // worker run, so one request used to hold every tab (gate 4, mls-shared-worker.md).
+      void yieldToMainThread().then(() => {
         if (terminated) return;
         handle(message).catch((error: unknown) => {
           appendLog(

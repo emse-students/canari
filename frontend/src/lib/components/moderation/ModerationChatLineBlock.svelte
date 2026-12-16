@@ -66,8 +66,8 @@
     </p>
     <div class="text-text-muted flex items-center gap-1.5">
       <span>{m.moderation_chat_line_live_label()}</span>
-      <button
-        type="button"
+      <Button
+        variant="bare"
         onclick={() => void copyId(liveId)}
         class="text-text-muted/50 hover:text-text-muted text-2xs flex items-center gap-1 font-mono transition-colors"
         title={m.admin_copy_id_label()}
@@ -75,7 +75,7 @@
       >
         {liveId}
         <Copy size={10} />
-      </button>
+      </Button>
     </div>
     {#if onHide}
       {@const target = line}

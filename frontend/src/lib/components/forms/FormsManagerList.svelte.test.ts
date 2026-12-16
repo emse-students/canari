@@ -550,6 +550,17 @@ describe('FormsManagerList - closing a form (owner, 2026-11-16)', () => {
     );
   });
 
+  it('confirms a successful close with an INFO notice, never an error toast', async () => {
+    const target = await render([form({})]);
+    await openMenu(target, 'f1');
+    entry('close')!.click();
+    await vi.waitFor(() =>
+      expect(toastStore.toasts.some((t) => t.message === m.form_list_closed_toast())).toBe(true)
+    );
+    expect(toastStore.toasts.map((t) => t.type)).toEqual(['info']);
+    toastStore.toasts.forEach((t) => dismissToast(t.id));
+  });
+
   it('closes after a confirmation, and the row gets its "Ferme" badge and a "Rouvrir" entry', async () => {
     const target = await render([form({})]);
     expect(target.querySelector('[data-testid="form-closed-badge"]')).toBeNull();

@@ -138,7 +138,9 @@ export async function commitStaged(
 }
 
 /** What the shared Downloads collection answered: the name it kept, or that it cannot be used here. */
-export type DownloadSaveOutcome = { status: 'saved'; name: string } | { status: 'unsupported' };
+export type DownloadSaveOutcome =
+  | { status: 'saved'; name: string; uri?: string }
+  | { status: 'unsupported' };
 
 /**
  * Saves the file staged under `session` into the shared Downloads collection (Android 10+,
@@ -153,20 +155,19 @@ export async function saveStagedDownload(
   mime: string
 ): Promise<DownloadSaveOutcome> {
   console.debug(`[gallery] saving a download into Downloads, session ${session}`);
-  let answer: { status: string; name?: string };
+  let answer: { status: string; name?: string; uri?: string };
   try {
-    answer = await invoke<{ status: string; name?: string }>(galleryCommand('saveStagedDownload'), {
-      session,
-      name,
-      mime,
-    });
+    answer = await invoke<{ status: string; name?: string; uri?: string }>(
+      galleryCommand('saveStagedDownload'),
+      { session, name, mime }
+    );
   } catch (err) {
     console.error('[gallery] the download was not saved into Downloads', err);
     throw new GalleryError('failed', 'gallery: the download was not saved', { cause: err });
   }
   if (answer.status === 'saved' && answer.name) {
     console.debug('[gallery] the download was saved into Downloads');
-    return { status: 'saved', name: answer.name };
+    return { status: 'saved', name: answer.name, uri: answer.uri };
   }
   if (answer.status === 'unsupported') {
     console.debug('[gallery] no Downloads collection on this Android, the dialog is kept');
@@ -174,6 +175,20 @@ export async function saveStagedDownload(
   }
   console.error(`[gallery] Downloads answered an unknown status: ${answer.status}`);
   throw new GalleryError('failed', `gallery: unknown download status ${answer.status}`);
+}
+
+/**
+ * Opens a file saved into Downloads (`uri` from {@link saveStagedDownload}) with the app that
+ * handles its type: the Open action of the "saved into Downloads" notice. Rejects when no app can.
+ */
+export async function openDownload(uri: string): Promise<void> {
+  console.info('[gallery] opening a download');
+  try {
+    await invoke(galleryCommand('openDownload'), { uri });
+  } catch (err) {
+    console.error('[gallery] the download did not open', err);
+    throw new GalleryError('failed', 'gallery: the download did not open', { cause: err });
+  }
 }
 
 /** The OS's answer for the camera permission; `unknown` when the plugin could not say. */

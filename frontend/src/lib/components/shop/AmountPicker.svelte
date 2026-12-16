@@ -1,4 +1,5 @@
 <script lang="ts">
+  import Button from '$lib/components/ui/Button.svelte';
   import { Delete } from '@lucide/svelte';
   import { m } from '$lib/paraglide/messages';
   import { getLocale } from '$lib/paraglide/runtime';
@@ -115,8 +116,8 @@
   <div class="flex flex-wrap justify-center gap-2">
     {#each chips as cents (cents)}
       {@const selected = !keypadOpen && valueCents === cents}
-      <button
-        type="button"
+      <Button
+        variant="bare"
         aria-pressed={selected}
         onclick={() => pickChip(cents)}
         class="min-h-11 rounded-full border px-4 text-sm font-semibold transition-colors {selected
@@ -124,10 +125,10 @@
           : 'border-cn-border text-text-main hover:bg-cn-border/40'}"
       >
         {formatAmountCents(cents, currency, locale, true)}
-      </button>
+      </Button>
     {/each}
-    <button
-      type="button"
+    <Button
+      variant="bare"
       aria-pressed={keypadOpen}
       onclick={openKeypad}
       class="min-h-11 rounded-full border px-4 text-sm font-semibold transition-colors {keypadOpen
@@ -135,7 +136,7 @@
         : 'border-cn-border text-text-main hover:bg-cn-border/40'}"
     >
       {m.shop_amount_other()}
-    </button>
+    </Button>
   </div>
 
   {#if keypadOpen}
@@ -150,8 +151,8 @@
       bind:this={keypad}
     >
       {#each KEYS as key (key)}
-        <button
-          type="button"
+        <Button
+          variant="bare"
           onclick={() => press(key)}
           aria-label={key === 'back' ? m.shop_amount_backspace() : undefined}
           class="text-text-main hover:bg-cn-border/40 active:bg-cn-border/60 flex min-h-12 items-center justify-center rounded-xl text-xl font-semibold transition-colors"
@@ -163,7 +164,7 @@
           {:else}
             {key}
           {/if}
-        </button>
+        </Button>
       {/each}
     </div>
   {/if}

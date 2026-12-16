@@ -1,6 +1,12 @@
 import { describe, expect, it } from 'vitest';
 import type { MailMessage } from './mailTypes';
-import { initiallyExpanded, scrollTargetId, threadLayout, threadMessages } from './mailThread';
+import {
+  answersThread,
+  initiallyExpanded,
+  scrollTargetId,
+  threadLayout,
+  threadMessages,
+} from './mailThread';
 
 const FLAGS = {
   unread: false,
@@ -119,5 +125,14 @@ describe('scrollTargetId', () => {
   it('is the last message', () => {
     expect(scrollTargetId([msg('a', 1), msg('b', 2)])).toBe('b');
     expect(scrollTargetId([])).toBeNull();
+  });
+});
+
+describe('answersThread', () => {
+  it('is true only for a send answering a message of the thread', () => {
+    const messages = [msg('1', 1), msg('2', 2)];
+    expect(answersThread(messages, '2')).toBe(true);
+    expect(answersThread(messages, '9')).toBe(false);
+    expect(answersThread(messages, null)).toBe(false);
   });
 });

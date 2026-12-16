@@ -1,4 +1,5 @@
 <script lang="ts">
+  import Button from '$lib/components/ui/Button.svelte';
   import { onMount } from 'svelte';
   import { settings } from '$lib/stores/settingsStore.svelte';
   import { themeStore } from '$lib/stores/themeStore.svelte';
@@ -140,7 +141,8 @@
         </div>
       </div>
 
-      <button
+      <Button
+        variant="bare"
         role="switch"
         aria-checked={settings.soundsEnabled}
         aria-label={m.profile_pref_sounds_aria()}
@@ -152,7 +154,7 @@
           class="absolute top-0.5 left-0.5 h-5 w-5 rounded-full bg-white shadow-md transition-transform duration-200
  {settings.soundsEnabled ? 'translate-x-6' : 'translate-x-0'}"
         ></span>
-      </button>
+      </Button>
     </div>
 
     {#if isTouchDevice}
@@ -173,7 +175,8 @@
           </div>
         </div>
 
-        <button
+        <Button
+          variant="bare"
           role="switch"
           aria-checked={settings.vibrationsEnabled}
           aria-label={m.profile_pref_vibrations_aria()}
@@ -185,7 +188,7 @@
             class="absolute top-0.5 left-0.5 h-5 w-5 rounded-full bg-white shadow-md transition-transform duration-200
  {settings.vibrationsEnabled ? 'translate-x-6' : 'translate-x-0'}"
           ></span>
-        </button>
+        </Button>
       </div>
     {/if}
 
@@ -205,7 +208,8 @@
           </div>
         </div>
 
-        <button
+        <Button
+          variant="bare"
           role="switch"
           aria-checked={settings.shareSuggestionsEnabled}
           aria-label={m.settings_share_suggestions_aria()}
@@ -217,7 +221,7 @@
             class="absolute top-0.5 left-0.5 h-5 w-5 rounded-full bg-white shadow-md transition-transform duration-200
  {settings.shareSuggestionsEnabled ? 'translate-x-6' : 'translate-x-0'}"
           ></span>
-        </button>
+        </Button>
       </div>
     {/if}
 
@@ -245,8 +249,8 @@
       >
         {#each [{ value: 'system', label: m.profile_system(), Icon: Monitor }, { value: 'light', label: m.profile_light(), Icon: Sun }, { value: 'dark', label: m.profile_dark(), Icon: Moon }] as opt (opt.value)}
           {@const Icon = opt.Icon}
-          <button
-            type="button"
+          <Button
+            variant="bare"
             role="radio"
             aria-checked={themeStore.preference === opt.value}
             aria-label={opt.label}
@@ -261,7 +265,7 @@
             <span class="min-w-0 [overflow-wrap:anywhere] break-words hyphens-auto"
               >{opt.label}</span
             >
-          </button>
+          </Button>
         {/each}
       </div>
     </div>
@@ -351,8 +355,8 @@
         class="flex w-full shrink-0 items-center gap-1 rounded-xl bg-black/5 p-1 sm:w-auto dark:bg-white/10"
       >
         {#each locales as locale (locale)}
-          <button
-            type="button"
+          <Button
+            variant="bare"
             role="radio"
             aria-checked={getLocale() === locale}
             aria-label={LOCALE_LABELS[locale]}
@@ -364,7 +368,7 @@
               : 'text-text-muted hover:text-text-main'}"
           >
             {locale}
-          </button>
+          </Button>
         {/each}
       </div>
     </div>
@@ -380,14 +384,14 @@
         </div>
       </div>
 
-      <button
-        type="button"
+      <Button
+        variant="bare"
         onclick={replayWelcomeTour}
         data-guide-replay="welcome-tour"
         class="border-cn-border text-text-main hover:bg-text-main/10 focus-visible:ring-accent-icon w-full shrink-0 rounded-lg border px-3 py-1.5 text-xs font-semibold transition-colors outline-none focus-visible:ring-2 sm:w-auto"
       >
         {m.guide_replay_button()}
-      </button>
+      </Button>
     </div>
 
     <div class="flex flex-col gap-3">
@@ -402,14 +406,14 @@
       </div>
       <div class="flex flex-wrap gap-2">
         {#each REPLAYABLE_HINTS as hint (hint.id)}
-          <button
-            type="button"
+          <Button
+            variant="bare"
             onclick={() => replayHint(hint)}
             data-guide-replay={hint.id}
             class="border-cn-border text-text-main hover:bg-text-main/10 focus-visible:ring-accent-icon rounded-lg border px-3 py-1.5 text-xs font-semibold transition-colors outline-none focus-visible:ring-2"
           >
             {hint.replay!.label()}
-          </button>
+          </Button>
         {/each}
       </div>
     </div>

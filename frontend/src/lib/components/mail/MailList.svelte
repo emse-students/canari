@@ -288,6 +288,7 @@
             selected={store.selected.includes(conversation.id)}
             selecting={store.selected.length > 0}
             active={conversation.id === activeId}
+            draft={store.currentFolder?.role === 'drafts'}
             {offset}
             armed={offset !== 0 ? mailSwipeAction(offset, sides) : null}
             side={offset > 0 ? sides.right : sides.left}

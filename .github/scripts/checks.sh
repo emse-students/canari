@@ -15,6 +15,7 @@
 #   ts <service> [install|lint|format|typecheck|build|test]...   one NestJS service (default: all)
 #   frontend-prepare          deps, SvelteKit sync, protobuf bindings (the WASM is mls-wasm-build)
 #   frontend-lint             oxlint + oxvelte, svelte-check, oxfmt --check
+#   frontend-lint-fast        oxlint + oxvelte and oxfmt --check only: seconds (a draft pull request's push)
 #   dead-code                 the knip ratchet
 #   frontend-test [shard]     vitest with coverage, the whole suite or shard N of 4
 #   frontend-test-related <base>   the push's vitest: only what `base..HEAD` reaches (owner, 2026-11-16)
@@ -147,6 +148,17 @@ check_frontend_lint() {
     echo "svelte-check ran out of memory (V8 heap abort, exit $rc): raise --max-old-space-size in frontend/package.json 'check' scripts" >&2
   fi
   [ "$rc" -eq 0 ] || return "$rc"
+  (cd frontend && bun run format:check)
+}
+
+# The draft-light push's frontend gate (owner, 2026-12-16): the linter and the formatter, no
+# svelte-check. The dependencies are installed only when missing (bun's own cache makes that cheap),
+# and without writing core.hooksPath into the config every worktree shares.
+check_frontend_lint_fast() {
+  if [ ! -d frontend/node_modules ]; then
+    (cd frontend && CANARI_KEEP_HOOKS_PATH=1 bun install --frozen-lockfile)
+  fi
+  (cd frontend && bun run lint) || return 1
   (cd frontend && bun run format:check)
 }
 
@@ -299,6 +311,7 @@ case "$name" in
   ts) check_ts "$@" ;;
   frontend-prepare) check_frontend_prepare ;;
   frontend-lint) check_frontend_lint ;;
+  frontend-lint-fast) check_frontend_lint_fast ;;
   dead-code) check_dead_code ;;
   frontend-test) check_frontend_test "$@" ;;
   frontend-test-related) check_frontend_test_related "$@" ;;
