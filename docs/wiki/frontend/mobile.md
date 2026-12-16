@@ -1575,7 +1575,7 @@ restore) would replay the same way. And a declared change means the app must re-
 Compose-less WebView text scaling already does through the system. The defect was the replay, so the
 replay is fixed where it starts.
 
-**Reading owed:** [the reading](../backlog.d/android-native-and-the-tauri-shell.md#p2---a-recreated-android-activity-still-logs-destroyed-webview-calls-session-is-kept).
+The guard is the vendored wry client's (#4756); the re-read on the Mi 9T is a procedure in the pull request that closed its backlog entry.
 
 ### The install-source probe
 
@@ -2313,8 +2313,8 @@ theme change (redrawn when the DOM's colours differ from those the held glyphs w
 refused pass after one succeeded keeps the native bar** at error level, with its last good list, and
 is not retried until the next change; only a refusal before any pass hands the bottom to the web
 bar. **A pass that outlives a destroy configures nothing**, and the mount's setup removes a bar the
-plugin already holds, since `onDestroy` removed none while the status was `pending`. The visible 4-then-5 rebuild of every cold start remains - the gate is `off` until the
-live answer - and is its own entry, [mail mode at cold start](../backlog.d/ios-native-share-theme-glass-and-traces.md#p3---the-ios-tab-bar-is-built-with-four-tabs-then-five-on-every-cold-start-the-servers-mail-mode-is-not-known-until-apiversion-answers).
+plugin already holds, since `onDestroy` removed none while the status was `pending`. The visible 4-then-5 rebuild of every cold start was the gate being `off` until the
+live answer; it is closed by the persisted mail-mode hint ([mail-client](../mail-client.md#the-tab-offline-2026-12-06)).
 Android has no native bar: `BottomNav` draws `places` in one synchronous `{#each}`, so there is no
 second read to disagree with the first.
 
@@ -6966,3 +6966,23 @@ for every size, and nothing whole in the page above what the server could take a
   Swift build on the Windows bench.
 
 **Read on `1.10.3-alpha.3` (iPhone 12, 2026-12-15): PASS.** A 3:42 4K60 HEVC video (335 916 076 bytes) was picked, attached after the compression and published with the WebContent alive. The system copy took about 2 min 18 s, against 2 min 16 s on `1.10.2`: `.current` did not shorten it. The compression-end and upload lines are missing from the pulled ring (the leave-screen write was cut by the iOS suspension, held open since, [the in-app log](#the-in-app-log)); [readings](../device-verification.md#the-reading-of-2026-12-15-1103-alpha3-101000303-iphone-12-a-long-video-picked-in-the-post-composer).
+
+## Native residuals closed together (2026-12-17)
+
+- **iOS share sheet.** The notification extension's sender `INPerson` carries `suggestionType: .none`
+  (as a group's stand-in already did), so a donated message never makes its sender a share-sheet
+  contact: a suggestion that outlived every delete (reads of 2026-11-26 and 2026-12-11) is never made.
+- **iOS factory wipe.** `wipe_app_group` ends with `wipe_group_remainder`: the App Group container is
+  emptied but for a named survivors list (`graine_seeds.lock`, the container metadata plist,
+  `Library/Preferences`); a file an extension starts keeping later is covered without a second list.
+- **iOS wake notice.** A wake whose fetch is refused claims `row:<queuedMessageId>` in the announced
+  ledger (`announced::row_key`); the page's claim adopts a message whose `frameId` row was claimed
+  (`adopt_announced_rows`), so the notice and the page alert once.
+- **Android quick reply.** The native handler records the reply (`InFlightReplyStore`) before the
+  enqueue and clears it after its decision; every record found at the start of a process is a dead
+  handler's and ends its banner's spinner (`InFlightReplies.decide`: delivered log, else pending).
+- **Android shortcut at sign-out.** `ConversationShortcuts.push` reads the signed-in account before and
+  after the platform took the shortcut, under the lock the erase takes (`ShortcutPublishGuard`), and
+  withdraws what an overtaking sign-out would leave behind.
+- **Glass pill.** `renderedAvatarPng` paints every face of an unnamed group, the second ringed by a
+  transparent gap, like the header.

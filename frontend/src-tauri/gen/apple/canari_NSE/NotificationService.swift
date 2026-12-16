@@ -1229,9 +1229,24 @@ class NotificationService: UNNotificationServiceExtension {
       NseLog.log.error("[CanariNSE] [PUSH_WAKE] ERROR fetch failed stage=\(stage, privacy: .public) - drawn as not loaded")
       noteCause("wake-\(stage)")
       trace?.outcome = "fallback"
+      noteWakeNoticeAnnouncement(queuedMessageId: queuedMessageId)
       applyWakeUnavailable(content: content, locale: ctx.locale)
       finish()
     }
+  }
+
+  /// The "not loaded" notice announces a message nobody here can name: the wake knows only the queue
+  /// row it was sent for. `finish` claims that row in the shared ledger (`row:<id>`, Rust
+  /// `announced::row_key`), and the page - which decrypts the same row later and sends it as
+  /// `frameId` - finds it announced and does not alert a second time.
+  private func noteWakeNoticeAnnouncement(queuedMessageId: String) {
+    guard let rawKey = canari_announced_row_key(queuedMessageId) else {
+      NseLog.log.notice("[CanariNSE] [ANNOUNCED] the wake notice is not claimed by row: no row id - the app may announce the message again")
+      return
+    }
+    announceKey = String(cString: rawKey)
+    canari_free_string(rawKey)
+    NseLog.log.notice("[CanariNSE] [ANNOUNCED] the wake notice is claimed by its queue row")
   }
 
   /// The body a wake-up gets when its message could not be fetched: it says so, never the generic
@@ -2335,7 +2350,16 @@ class NotificationService: UNNotificationServiceExtension {
       displayName: senderName,
       image: faceData.map { INImage(imageData: $0) },
       contactIdentifier: nil,
-      customIdentifier: senderId)
+      customIdentifier: senderId,
+      isMe: false,
+      // NOT A PERSON THE SHARE SHEET MAY OFFER (privacy, principle 1). The default suggestion type
+      // made every sender this extension donated a contact suggestion in the share sheet, and the
+      // suggestion outlived the account: after a sign-out the next account's sheet still offered the
+      // previous one's senders (iPhone 12 readings of 2026-11-26 and 2026-12-11), though both the
+      // app's and this extension's deletes answered success. A suggestion never made needs no
+      // delete; the communication style only reads the name and the face. The app's own share
+      // suggestions (conversations, `ShareSuggestions`) stay, and the app erases those at sign-out.
+      suggestionType: .none)
     var recipients: [INPerson]?
     var speakableGroupName: INSpeakableString?
     if let groupName = groupName {

@@ -93,6 +93,25 @@ object MlsContextLoader {
     fun loadPushContext(context: Context): PushContext? = readPushContext(context).context
 
     /**
+     * The id of the account SIGNED IN right now, or null: `push_context.json` holds a usable context
+     * (a sign-out strips its session half, `PushContextVerdict.Incomplete.signedOut`). Cheap like
+     * [loadUserId] - no Keystore read - and the answer a publish brackets itself with
+     * (`ShortcutPublishGuard`). An unreadable file answers null and says so: refusing a shortcut is
+     * the safe side.
+     */
+    fun signedInUserId(context: Context): String? {
+        val file = File(tauriDataDir(context), "push_context.json")
+        if (!file.exists()) return null
+        return try {
+            val j = JSONObject(file.readText())
+            if (PushContextVerdict.of { j.optString(it) } == PushContextVerdict.Usable) j.optString("userId") else null
+        } catch (e: Exception) {
+            Log.w("MlsContextLoader", "signedInUserId: push_context.json unreadable (${e.javaClass.simpleName}) - taken as signed out")
+            null
+        }
+    }
+
+    /**
      * Reads just the `userId` field of push_context.json.
      *
      * Deliberately NOT [loadPushContext]: that one also resolves the device key from the Keystore,

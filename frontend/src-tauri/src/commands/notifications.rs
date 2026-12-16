@@ -727,8 +727,9 @@ pub(crate) struct AnnouncedMessageArg {
     #[serde(default)]
     server_at: i64,
     /// The queue row the message was decrypted from (empty when none): what a wake push's
-    /// "could not be loaded" notice recorded, so the Android builder can tell a message that notice
-    /// already announced. Not part of the iOS key.
+    /// "could not be loaded" notice recorded, so the builder can tell a message that notice
+    /// already announced. Not part of the iOS key, but the ledger records the iOS notice by it
+    /// (`announced::row_key`).
     #[serde(default)]
     frame_id: String,
 }
@@ -751,8 +752,10 @@ pub(crate) fn claim_message_announcement(
     {
         let dir = crate::app_group::app_group_dir()?;
         let key = crate::native_cache::app_cache_key(&app)?;
-        let messages: Vec<(String, i64)> =
-            messages.into_iter().map(|m| (m.sender_id, m.at)).collect();
+        let messages: Vec<(String, i64, String)> = messages
+            .into_iter()
+            .map(|m| (m.sender_id, m.at, m.frame_id))
+            .collect();
         let (claim, keys) =
             crate::mobile::announced::page_claim_in(&dir, &key, &conversation_id, &messages)?;
         Ok(MessageAnnouncement {
