@@ -46,6 +46,9 @@ class FakeTrack extends EventTarget {
     super();
   }
   stop() {}
+  clone() {
+    return new FakeTrack(this.kind);
+  }
 }
 
 const IPHONE_UA =
@@ -260,6 +263,22 @@ describe('the microphone', () => {
     expect(mediaCaptureInUse().reason).toContain('camera held by camera-only');
     expect(session.set).toEqual(['ambient']);
     stream.getTracks()[0].stop();
+    expect(mediaCaptureInUse().active).toBe(false);
+  });
+
+  it('a cloned camera track keeps the hold until the clone has stopped too, a clone of a clone included', async () => {
+    const session = fakeSession();
+    armAudioSession();
+    const d = devices(['video'], session);
+    await captureUserMedia(d.devices, { video: true }, 'camera-only');
+    const original = d.tracks[0];
+    const clone = original.clone();
+    const cloneOfClone = clone.clone();
+    original.stop();
+    expect(mediaCaptureInUse().active).toBe(true);
+    clone.stop();
+    expect(mediaCaptureInUse().active).toBe(true);
+    cloneOfClone.stop();
     expect(mediaCaptureInUse().active).toBe(false);
   });
 

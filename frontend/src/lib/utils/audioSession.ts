@@ -262,6 +262,8 @@ export function whenMediaCaptureIdle(): Promise<void> {
 
 /** What each watched audio track does when it stops or ends, called at most once. */
 const trackEnds = new WeakMap<object, () => void>();
+/** Adds a clone of a held track to the hold of the track it was cloned from (see {@link installStopWatch}). */
+const trackGroups = new WeakMap<object, (clone: MediaStreamTrack) => void>();
 let stopWatchInstalled = false;
 
 /**
@@ -278,6 +280,17 @@ function installStopWatch(): void {
     original.call(this);
     trackEnds.get(this)?.();
   };
+  // A CLONE KEEPS THE DEVICE OPEN after the original stops, so it joins its original's hold: the hold
+  // ends when the last of them has stopped, never before (the device is still in use) and never
+  // after (a hold left behind sends every later save to Downloads).
+  const originalClone = MediaStreamTrack.prototype.clone;
+  if (typeof originalClone === 'function') {
+    MediaStreamTrack.prototype.clone = function clone(this: MediaStreamTrack) {
+      const copy = originalClone.call(this);
+      trackGroups.get(this)?.(copy);
+      return copy;
+    };
+  }
 }
 
 /** Calls `onEnd` once, when `track` is stopped by the page or ended by the system. */
@@ -291,6 +304,23 @@ function watchTrackEnd(track: MediaStreamTrack, onEnd: () => void): void {
   };
   trackEnds.set(track, end);
   track.addEventListener('ended', end, { once: true });
+}
+
+/**
+ * Holds until EVERY track of `tracks` (and every clone of one, however late) has stopped or ended, then
+ * calls `onAllEnded` once.
+ */
+function watchTrackGroup(tracks: MediaStreamTrack[], onAllEnded: () => void): void {
+  let live = 0;
+  const enlist = (track: MediaStreamTrack) => {
+    live += 1;
+    trackGroups.set(track, enlist);
+    watchTrackEnd(track, () => {
+      live -= 1;
+      if (live === 0) onAllEnded();
+    });
+  };
+  for (const track of tracks) enlist(track);
 }
 
 /**
@@ -322,13 +352,7 @@ export async function captureUserMedia(
     release('the capture holds no audio track');
     return stream;
   }
-  let live = audio.length;
-  for (const track of audio) {
-    watchTrackEnd(track, () => {
-      live -= 1;
-      if (live === 0) release('its audio tracks stopped');
-    });
-  }
+  watchTrackGroup(audio, () => release('its audio tracks stopped'));
   return stream;
 }
 
@@ -352,13 +376,7 @@ async function captureCamera(
     release('the capture holds no video track');
     return stream;
   }
-  let live = video.length;
-  for (const track of video) {
-    watchTrackEnd(track, () => {
-      live -= 1;
-      if (live === 0) release('its video tracks stopped');
-    });
-  }
+  watchTrackGroup(video, () => release('its video tracks stopped'));
   return stream;
 }
 

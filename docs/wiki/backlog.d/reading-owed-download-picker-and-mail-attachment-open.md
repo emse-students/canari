@@ -12,4 +12,4 @@ where the 2026-12-13 silent write to Downloads is kept and its notice carries an
 command `open_download`, `GalleryPlugin.openDownload`, never compiled or run off the bench). A mail
 PDF, image, video or audio attachment opens in the app's own viewers.
 
-(a) with a quick save and (b) PASSED on 2026-12-16 on the Mi 9T; only (a) long and (c) remain. The long picker is covered by `save_staged_document_as` and `SaveDocumentBridge` (parked save, recreated activity).
+(a) with a quick save and (b) PASSED on 2026-12-16 on the Mi 9T; only (a) long and (c) remain. The long picker is covered by `save_staged_document_as` and `SaveDocumentBridge` (parked save, recreated activity). Review round: saves are serial (queue, native busy refusal, per-save id), a document the member already had is never deleted, one notice per save (record always, claim by id), orphaned copies are swept, a cloned camera track holds the camera; the new Kotlin bridge compiles only in CI.

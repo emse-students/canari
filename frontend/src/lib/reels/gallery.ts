@@ -206,18 +206,28 @@ export async function openDownload(uri: string): Promise<void> {
   }
 }
 
-/** What the Android save picker came to: the member cancelled, or the bytes are in the chosen document. */
-export type DocumentSaveOutcome =
+/**
+ * What the Android save picker came to: the member cancelled, the bytes are in the chosen document,
+ * the copy failed (`failed`: the document the member picked was empty or new and is removed, or an
+ * existing one is untouched), the copy failed halfway into a document that HELD content (`overwrite_lost`:
+ * the old content is gone, and the member must be told), or the native side already holds ANOTHER
+ * save (`busy`: a typed refusal, the page's queue is meant to make it unreachable).
+ */
+type DocumentSaveOutcome =
   | { status: 'cancelled' }
-  | { status: 'saved'; name: string; written: number; recorded?: number; onDisk?: number };
+  | { status: 'saved'; name: string; written: number; recorded?: number; onDisk?: number }
+  | { status: 'failed' }
+  | { status: 'overwrite_lost' }
+  | { status: 'busy' };
 
 /**
  * Android: opens the save picker for the staged file of `session` and copies it into the document
  * the member picks. The native side keeps a private pending copy until the picker answers, so the
  * save completes even if the OS kills the app behind the picker (the result then reaches the
  * recreated activity, and {@link takeSaveOutcome} tells the page afterwards). The staged copy is
- * removed by the command on every path. Rejects with a `failed` {@link GalleryError} when the copy
- * did not happen (the native side has then already deleted the empty document).
+ * removed by the command on every path. `session` IS the save's id: it names the parked copy and the
+ * recorded outcome, so a result is only ever applied to the save it belongs to. Rejects with a
+ * `failed` {@link GalleryError} only when the command did not run (IPC, permission).
  */
 export async function saveStagedDocumentAs(
   session: string,
@@ -242,6 +252,14 @@ export async function saveStagedDocumentAs(
     console.info('[gallery] the save picker was cancelled');
     return { status: 'cancelled' };
   }
+  if (
+    answer.status === 'failed' ||
+    answer.status === 'overwrite_lost' ||
+    answer.status === 'busy'
+  ) {
+    console.warn(`[gallery] the save did not complete: ${answer.status}`);
+    return { status: answer.status } as DocumentSaveOutcome;
+  }
   if (answer.status === 'saved' && answer.name !== undefined && answer.written !== undefined) {
     return {
       status: 'saved',
@@ -256,20 +274,30 @@ export async function saveStagedDocumentAs(
 }
 
 /**
- * What became of a save whose page was gone when the picker answered (the process was killed behind
- * it): `saved`, `failed` (the copy failed and the empty document was removed), `abandoned` (the
- * picker never answered a process that was restarted: nothing was written, nothing kept) or
+ * What became of a save whose page could not be told directly (the process was killed behind the
+ * picker, or the page was reloaded): `saved`, `failed` (the copy failed and a document proven new was
+ * removed), `overwrite_lost` (it failed halfway into a document that held content: that content is
+ * gone), `abandoned` (the picker never answered a restarted process: nothing written, nothing kept) or
  * `none`. Taken once: asking again answers `none`.
  */
-export type PendingSaveOutcome = {
-  status: 'saved' | 'failed' | 'abandoned' | 'none';
+type PendingSaveOutcome = {
+  status: 'saved' | 'failed' | 'overwrite_lost' | 'abandoned' | 'none';
   name?: string;
+  id?: string;
 };
 
-export async function takeSaveOutcome(): Promise<PendingSaveOutcome> {
-  console.debug('[gallery] asking what became of a save the restart hid');
+/**
+ * Reads, and so consumes, the recorded outcome. With an `id` it is an ACKNOWLEDGEMENT: only that
+ * save's outcome is taken, so a live page that has just been answered directly learns whether the
+ * startup reader already told the member (`none`) and says nothing twice.
+ */
+export async function takeSaveOutcome(id?: string): Promise<PendingSaveOutcome> {
+  console.debug(`[gallery] asking what became of a save the restart hid (ack=${id !== undefined})`);
   try {
-    const answer = await invoke<PendingSaveOutcome>(galleryCommand('takeSaveOutcome'));
+    const answer = await invoke<PendingSaveOutcome>(
+      galleryCommand('takeSaveOutcome'),
+      id === undefined ? undefined : { id }
+    );
     if (answer.status !== 'none') console.info(`[gallery] a hidden save came to: ${answer.status}`);
     return answer;
   } catch (err) {

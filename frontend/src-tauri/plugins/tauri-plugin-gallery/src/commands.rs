@@ -375,14 +375,19 @@ pub(crate) async fn share_staged<R: Runtime>(
 /// What `save_staged_document_as` and `take_save_outcome` answer.
 ///
 /// `status` is `saved` (the member picked a place and the bytes are in it, `written` of them),
-/// `cancelled` (the picker was dismissed, the staged copy is gone) for the first; and `saved`,
-/// `failed`, `abandoned` or `none` for the second, which reports a save whose page died behind
-/// the picker. A failure to write is a command error, never a status.
+/// `cancelled` (the picker was dismissed, the staged copy is gone), `failed` (the copy failed; a
+/// document proven new and empty was removed), `overwrite_lost` (the member picked a document that
+/// held data and the overwrite failed half-way: the old content is gone) or `busy` (another save is
+/// still pending: refused, never replaced) for the first; and `saved`, `failed`, `overwrite_lost`,
+/// `abandoned` or `none` for the second, which tells what the member must still be told. A failure
+/// to even start is a command error. `id` is the save's id (the staging session) when known.
 #[derive(serde::Serialize, serde::Deserialize)]
 pub struct DocumentSaved {
     pub status: String,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub name: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub id: Option<String>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub written: Option<u64>,
     /// The size the document's provider states once the stream is closed (`OpenableColumns.SIZE`);
@@ -435,7 +440,7 @@ pub(crate) async fn save_staged_document_as<R: Runtime>(
     #[cfg(target_os = "android")]
     let outcome = app
         .gallery()
-        .save_document_as(staged.to_string_lossy().into_owned(), name, mime)
+        .save_document_as(session.clone(), staged.to_string_lossy().into_owned(), name, mime)
         .await;
     #[cfg(not(target_os = "android"))]
     let outcome: crate::Result<DocumentSaved> = {
@@ -454,14 +459,19 @@ pub(crate) async fn save_staged_document_as<R: Runtime>(
     outcome
 }
 
-/// What became of a save whose page was gone (`status`: `saved`, `failed`, `abandoned` or `none`),
-/// taken once at start so the member is told what the restart hid. Android only.
+/// What the member must still be told about a save (`status`: `saved`, `failed`, `overwrite_lost`,
+/// `abandoned` or `none`), taken ONCE: at start (what a dead page missed) or by a live page
+/// acknowledging its own save with `id`, which takes that save's outcome and no other. Whoever takes
+/// it first says it. Android only.
 #[command]
-pub(crate) async fn take_save_outcome<R: Runtime>(app: AppHandle<R>) -> crate::Result<DocumentSaved> {
-    log::info!("[gallery] take_save_outcome");
+pub(crate) async fn take_save_outcome<R: Runtime>(
+    app: AppHandle<R>,
+    id: Option<String>,
+) -> crate::Result<DocumentSaved> {
+    log::info!("[gallery] take_save_outcome, acknowledging a live save: {}", id.is_some());
     #[cfg(target_os = "android")]
     {
-        let outcome = app.gallery().take_save_outcome();
+        let outcome = app.gallery().take_save_outcome(id);
         match &outcome {
             Ok(a) => log::debug!("[gallery] take_save_outcome: {}", a.status),
             Err(e) => log::error!("[gallery] take_save_outcome failed: {e}"),
@@ -470,7 +480,7 @@ pub(crate) async fn take_save_outcome<R: Runtime>(app: AppHandle<R>) -> crate::R
     }
     #[cfg(not(target_os = "android"))]
     {
-        let _ = app;
+        let _ = (app, id);
         Err(crate::Error::AndroidOnly)
     }
 }
@@ -847,6 +857,22 @@ mod tests {
         assert_eq!(sent[0]["avatar"]["hasPhoto"], true);
         assert_eq!(sent[1]["avatar"]["hasPhoto"], false);
         assert!(sent[2].get("avatar").is_none());
+    }
+
+    #[test]
+    fn a_save_answer_names_the_save_it_is_for_and_the_typed_refusals() {
+        // The page matches an outcome to its own save by `id`; `busy` and `overwrite_lost` are typed
+        // statuses, never error prose the page would have to read.
+        for status in ["busy", "overwrite_lost", "failed"] {
+            let raw = format!(r#"{{"status":"{status}","id":"s-1","name":"a.txt"}}"#);
+            let answer: super::DocumentSaved = serde_json::from_str(&raw).unwrap();
+            assert_eq!(answer.status, status);
+            assert_eq!(answer.id.as_deref(), Some("s-1"));
+            let sent = serde_json::to_value(&answer).unwrap();
+            assert_eq!(sent["id"], "s-1");
+        }
+        let none: super::DocumentSaved = serde_json::from_str(r#"{"status":"none"}"#).unwrap();
+        assert!(serde_json::to_value(&none).unwrap().get("id").is_none());
     }
 
     #[test]

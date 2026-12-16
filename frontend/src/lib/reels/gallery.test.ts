@@ -134,9 +134,9 @@ describe('the Android save picker and the outcome a restart hid', () => {
     });
   });
 
-  it('rejects a failed copy and an unknown answer, never a silent success', async () => {
+  it('rejects a command that did not run and an unknown answer, never a silent success', async () => {
     vi.spyOn(console, 'error').mockImplementation(() => {});
-    invoke.mockRejectedValueOnce(new Error('copy failed'));
+    invoke.mockRejectedValueOnce(new Error('no activity'));
     await expect(saveStagedDocumentAs('s', 'a', 'b/c')).rejects.toBeInstanceOf(GalleryError);
     invoke.mockResolvedValueOnce({ status: 'saved' }); // no name, no size: not a save we can vouch for
     await expect(saveStagedDocumentAs('s', 'a', 'b/c')).rejects.toBeInstanceOf(GalleryError);
@@ -145,6 +145,21 @@ describe('the Android save picker and the outcome a restart hid', () => {
   it('reads the recorded outcome through its own command', async () => {
     invoke.mockResolvedValue({ status: 'abandoned', name: 'x.txt' });
     await expect(takeSaveOutcome()).resolves.toEqual({ status: 'abandoned', name: 'x.txt' });
-    expect(invoke).toHaveBeenCalledWith('plugin:gallery|take_save_outcome');
+    expect(invoke).toHaveBeenCalledWith('plugin:gallery|take_save_outcome', undefined);
   });
+
+  it('acknowledges one save by its id, so only that save outcome is taken', async () => {
+    invoke.mockResolvedValue({ status: 'none' });
+    await takeSaveOutcome('s9');
+    expect(invoke).toHaveBeenCalledWith('plugin:gallery|take_save_outcome', { id: 's9' });
+  });
+
+  it.each(['failed', 'overwrite_lost', 'busy'])(
+    'returns the typed %s refusal of the native side, never a silent success and never a throw',
+    async (status) => {
+      vi.spyOn(console, 'warn').mockImplementation(() => {});
+      invoke.mockResolvedValueOnce({ status });
+      await expect(saveStagedDocumentAs('s', 'a', 'b/c')).resolves.toEqual({ status });
+    }
+  );
 });

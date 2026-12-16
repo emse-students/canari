@@ -14,6 +14,7 @@ const writeFile = vi.fn();
 const invoke = vi.fn();
 const stageBlob = vi.fn();
 const saveStagedDocumentAs = vi.fn();
+const takeSaveOutcome = vi.fn();
 
 vi.mock('@tauri-apps/plugin-dialog', () => ({ save: (...args: unknown[]) => save(...args) }));
 vi.mock('@tauri-apps/plugin-fs', () => ({
@@ -36,7 +37,15 @@ vi.mock('$lib/reels/gallery', () => ({
   saveStagedDownload: (...args: unknown[]) => saveStagedDownload(...args),
   saveStagedDocumentAs: (...args: unknown[]) => saveStagedDocumentAs(...args),
   openDownload: (...args: unknown[]) => openDownload(...args),
+  takeSaveOutcome: (...args: unknown[]) => takeSaveOutcome(...args),
 }));
+
+// The claim after a live answer finds the outcome still recorded (this page tells it), unless a test
+// says another reader took it first.
+beforeEach(() => {
+  takeSaveOutcome.mockReset();
+  takeSaveOutcome.mockResolvedValue({ status: 'saved' });
+});
 
 type TauriWindow = Window & { __TAURI_INTERNALS__?: unknown };
 
@@ -381,7 +390,7 @@ describe('saveObjectUrlAs on Android: the picker, except while the microphone is
 
     // Told at once, and NO picker while the call runs.
     expect(showToast).toHaveBeenCalledWith(
-      "Le fichier sera enregistr\u00e9 \u00e0 la fin de l'appel.",
+      "Le fichier sera enregistr\u00e9 d\u00e8s que l'appel, l'enregistrement ou la cam\u00e9ra en cours sera termin\u00e9.",
       'info'
     );
     expect(saveStagedDocumentAs).not.toHaveBeenCalled();
@@ -555,5 +564,158 @@ describe('downloadDecryptedFile: the Downloads notice carries an Open action', (
     await downloadDecryptedFile('blob:x', 'a.jpg');
 
     expect(showToast.mock.calls[0][2]).toEqual({});
+  });
+});
+
+describe('saves one at a time, and each save is told once', () => {
+  beforeEach(() => {
+    android = true;
+    saveStagedDocumentAs.mockReset();
+    showToast.mockReset();
+    invoke.mockReset();
+    stageBlob.mockReset();
+    saveStagedDownload.mockReset();
+    resetAudioSessionForTest();
+    resetCallSoundGateForTest();
+    pretendTauri(new Uint8Array([1]));
+  });
+  afterEach(() => {
+    android = false;
+    vi.restoreAllMocks();
+    delete (window as TauriWindow).__TAURI_INTERNALS__;
+  });
+
+  const saved = (name: string) => ({ status: 'saved', name, written: 1, recorded: 1 });
+
+  it('starts the second save only when the first has ended, never two pickers at once', async () => {
+    let endFirst: (v: unknown) => void = () => {};
+    saveStagedDocumentAs.mockImplementationOnce(
+      () => new Promise((resolve) => (endFirst = resolve))
+    );
+    saveStagedDocumentAs.mockResolvedValueOnce(saved('b.txt'));
+
+    const first = saveBlobAs(new Blob(['AAAA']), 'a.txt');
+    const second = saveBlobAs(new Blob(['BBBB']), 'b.txt');
+    await vi.waitFor(() => expect(saveStagedDocumentAs).toHaveBeenCalledOnce());
+    for (let i = 0; i < 20; i++) await Promise.resolve();
+    // The second is not even staged: its bytes would be parked beside the first's.
+    expect(stageBlob).toHaveBeenCalledOnce();
+    expect(saveStagedDocumentAs).toHaveBeenCalledOnce();
+
+    endFirst(saved('a.txt'));
+    await expect(first).resolves.toBe(true);
+    await expect(second).resolves.toBe(true);
+    expect(saveStagedDocumentAs.mock.calls.map((c) => c[1])).toEqual(['a.txt', 'b.txt']);
+    // Two different saves, two different ids.
+    expect(saveStagedDocumentAs.mock.calls[0][0]).not.toBe(saveStagedDocumentAs.mock.calls[1][0]);
+  });
+
+  it('a failed first save does not stop the queue', async () => {
+    vi.spyOn(console, 'error').mockImplementation(() => {});
+    invoke.mockResolvedValue(undefined);
+    saveStagedDocumentAs.mockRejectedValueOnce(new Error('no activity'));
+    saveStagedDocumentAs.mockResolvedValueOnce(saved('b.txt'));
+
+    const first = saveBlobAs(new Blob(['A']), 'a.txt');
+    const second = saveBlobAs(new Blob(['B']), 'b.txt');
+
+    await expect(first).rejects.toThrow('no activity');
+    await expect(second).resolves.toBe(true);
+  });
+
+  it('two saves deferred by one call are each offered, in order, one after the other', async () => {
+    saveStagedDownload.mockResolvedValue({ status: 'unsupported' });
+    let endFirst: (v: unknown) => void = () => {};
+    saveStagedDocumentAs.mockImplementationOnce(
+      () => new Promise((resolve) => (endFirst = resolve))
+    );
+    saveStagedDocumentAs.mockResolvedValueOnce(saved('b.txt'));
+    reportCallSoundPhase('svc', 'incall');
+
+    await saveBlobAs(new Blob(['A']), 'a.txt');
+    await saveBlobAs(new Blob(['B']), 'b.txt');
+    reportCallSoundPhase('svc', 'ended');
+
+    await vi.waitFor(() => expect(saveStagedDocumentAs).toHaveBeenCalledOnce());
+    for (let i = 0; i < 20; i++) await Promise.resolve();
+    expect(saveStagedDocumentAs).toHaveBeenCalledOnce();
+    endFirst(saved('a.txt'));
+    await vi.waitFor(() => expect(saveStagedDocumentAs).toHaveBeenCalledTimes(2));
+    expect(saveStagedDocumentAs.mock.calls.map((c) => c[1])).toEqual(['a.txt', 'b.txt']);
+  });
+
+  it('logs a deferred save dropped because the page closed, and stops listening once it ran', async () => {
+    const warn = vi.spyOn(console, 'warn').mockImplementation(() => {});
+    saveStagedDownload.mockResolvedValue({ status: 'unsupported' });
+    saveStagedDocumentAs.mockResolvedValue(saved('a.txt'));
+    reportCallSoundPhase('svc', 'incall');
+    await saveBlobAs(new Blob(['A']), 'a.txt');
+
+    window.dispatchEvent(new Event('pagehide'));
+    expect(warn).toHaveBeenCalledWith(expect.stringContaining('a deferred save was dropped'));
+
+    warn.mockClear();
+    reportCallSoundPhase('svc', 'ended');
+    await vi.waitFor(() => expect(saveStagedDocumentAs).toHaveBeenCalledOnce());
+    await vi.waitFor(() => expect(showToast).toHaveBeenCalledTimes(2));
+    window.dispatchEvent(new Event('pagehide'));
+    expect(warn).not.toHaveBeenCalledWith(expect.stringContaining('a deferred save was dropped'));
+  });
+
+  it('says a save once: when the outcome reader already told it, this page stays silent', async () => {
+    saveStagedDocumentAs.mockResolvedValue(saved('a.txt'));
+    takeSaveOutcome.mockResolvedValue({ status: 'none' });
+
+    await downloadDecryptedFile(new Blob(['A']), 'a.txt');
+
+    const [session] = saveStagedDocumentAs.mock.calls[0] as [string];
+    expect(takeSaveOutcome).toHaveBeenCalledWith(session);
+    expect(showToast).not.toHaveBeenCalled();
+  });
+
+  it('says a failed copy once, and not at all when the outcome reader already told it', async () => {
+    vi.spyOn(console, 'error').mockImplementation(() => {});
+    saveStagedDocumentAs.mockResolvedValue({ status: 'failed' });
+    await downloadDecryptedFile(new Blob(['A']), 'a.txt');
+    expect(showToast).toHaveBeenCalledOnce();
+    expect(showToast.mock.calls[0][1]).toBe('error');
+
+    showToast.mockClear();
+    takeSaveOutcome.mockResolvedValue({ status: 'none' });
+    await downloadDecryptedFile(new Blob(['A']), 'a.txt');
+    expect(showToast).not.toHaveBeenCalled();
+  });
+
+  it('tells the member the old content is gone when an overwrite failed halfway', async () => {
+    vi.spyOn(console, 'error').mockImplementation(() => {});
+    saveStagedDocumentAs.mockResolvedValue({ status: 'overwrite_lost' });
+
+    await downloadDecryptedFile(new Blob(['A']), 'a.txt');
+
+    expect(showToast).toHaveBeenCalledOnce();
+    expect(showToast.mock.calls[0][0]).toContain('ancien contenu');
+    expect(showToast.mock.calls[0][1]).toBe('error');
+  });
+
+  it('a busy refusal is an error, the staged copy is discarded', async () => {
+    vi.spyOn(console, 'error').mockImplementation(() => {});
+    invoke.mockResolvedValue(undefined);
+    saveStagedDocumentAs.mockResolvedValue({ status: 'busy' });
+
+    await downloadDecryptedFile(new Blob(['A']), 'a.txt');
+
+    const [session] = stageBlob.mock.calls[0] as [string];
+    expect(invoke).toHaveBeenCalledWith('plugin:gallery|discard_video', { session });
+    expect(showToast.mock.calls[0][1]).toBe('error');
+  });
+
+  it('a claim that cannot be made is logged and the save is told anyway', async () => {
+    vi.spyOn(console, 'error').mockImplementation(() => {});
+    saveStagedDocumentAs.mockResolvedValue(saved('a.txt'));
+    takeSaveOutcome.mockRejectedValue(new Error('ipc'));
+
+    await downloadDecryptedFile(new Blob(['A']), 'a.txt');
+
+    expect(showToast).toHaveBeenCalledOnce();
   });
 });

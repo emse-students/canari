@@ -323,6 +323,8 @@ class GalleryPlugin(private val activity: Activity) : Plugin(activity) {
 
     @InvokeArg
     class SaveDocumentAsArgs {
+        /** The save's id (the page's staging session): it names the parked file and matches the answer. */
+        lateinit var id: String
         lateinit var path: String
         lateinit var name: String
         var mime: String? = null
@@ -335,23 +337,34 @@ class GalleryPlugin(private val activity: Activity) : Plugin(activity) {
      * activity's own launcher ([SaveDocumentBridge]), so a recreated activity still finishes the copy
      * (or removes the empty document and records what to tell the member).
      *
-     * Answers `{status: "saved", name, written, recorded?, onDisk?}` or `{status: "cancelled"}`; a
-     * failed copy is a rejection, and the empty document is removed.
+     * Answers `{status: "saved", name, written, recorded?, onDisk?}`, `{status: "cancelled"}`,
+     * `{status: "failed"}` (a document proven new and empty is removed), `{status: "overwrite_lost"}`
+     * (the member picked a document that held data and the overwrite failed half-way) or
+     * `{status: "busy"}` (another save is still pending: refused, never replaced). The ending is also
+     * recorded, and the page acknowledges it with `takeSaveOutcome`.
      */
     @Command
     fun saveDocumentAs(invoke: Invoke) {
         val args = invoke.parseArgs(SaveDocumentAsArgs::class.java)
         Log.d(TAG, "saveDocumentAs: ${File(args.path).length()} bytes staged")
-        SaveDocumentBridge.launch(activity, invoke, args.path, args.name, args.mime ?: DownloadFile.FALLBACK_MIME)
+        SaveDocumentBridge.launch(activity, invoke, args.id, args.path, args.name, args.mime ?: DownloadFile.FALLBACK_MIME)
+    }
+
+    @InvokeArg
+    class TakeSaveOutcomeArgs {
+        /** Set by a live page acknowledging its own save: only that save's outcome is taken. */
+        var id: String? = null
     }
 
     /**
-     * What became of a save whose page was gone (the process died behind the picker): `{status}` is
-     * `saved`, `failed`, `abandoned` or `none`, with the `name` when known. Taken once.
+     * What became of a save the member must be told about: `{status}` is `saved`, `failed`,
+     * `overwrite_lost`, `abandoned` or `none`, with the `name` and the save's `id` when known.
+     * Taken once, so whoever takes it first says it.
      */
     @Command
     fun takeSaveOutcome(invoke: Invoke) {
-        invoke.resolve(SaveDocumentBridge.takeOutcome(activity.applicationContext))
+        val args = invoke.parseArgs(TakeSaveOutcomeArgs::class.java)
+        invoke.resolve(SaveDocumentBridge.takeOutcome(activity.applicationContext, args.id))
     }
 
     /** The name MediaStore kept for `uri` (`DISPLAY_NAME`), or null when it cannot be read (logged). */

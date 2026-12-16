@@ -52,11 +52,44 @@ principle 2 (the essential is never lost): never a silent empty file.
 3. **The outcome is told, never silent**: native records `outcome.txt`; the page reads it once at
    startup (`takeSaveOutcome`) and on the `canari-save-outcome` event, then toasts
    "saved after restart" or "interrupted, nothing was saved" (Paraglide fr and en).
-4. **Android 9 (no MediaStore Downloads) during a call**: the toast "Le fichier sera enregistre a la
-   fin de l'appel" and the picker opens when the capture ends (event, `whenMediaCaptureIdle`).
+4. **Android 9 (no MediaStore Downloads) during a call, a recording or the camera**: the toast says the
+   file is saved "as soon as the call, recording or camera in use ends" (it names no one holder: any of
+   them can be the one still running) and the picker opens when the capture ends (event,
+   `whenMediaCaptureIdle`). If several saves wait, each is offered in order, one after the other. A
+   page that closes while a save waits logs it (`pagehide`): the bytes live only in that page.
 5. **A camera-only capture counts** as capture in use (`holdCamera`): the camera hold never touches the
    iOS audio session category.
 6. **`open_download` only opens a row this app put in MediaStore Downloads** (shape check in Rust and
    in Kotlin plus the owner package); anything else answers a typed `refused`.
 7. **Owed**: the picker left open past 90 s with a one-time grant
    ([backlog](../../backlog.d/reading-owed-download-picker-and-mail-attachment-open.md)).
+
+### Review round: one save at a time, never damage a document, one notice
+
+The picker's result carries a document and nothing else, so two saves in flight cannot be told apart
+(the second would have been written with the first's bytes, or a result applied to the wrong parked
+file). Charter principle 2.
+
+- **Strictly one at a time.** JS: a queue (`enqueueAndroidSave`) starts the next save only when the
+  previous one has ENDED, however many deferred saves one call end wakes in the same tick. Native: a
+  second `begin` while a save is pending is a typed refusal (`busy`), never a silent replacement.
+  Every save has its own id (the staging session): the parked bytes are `pending-<id>.bin`, the record
+  and the outcome carry it, and a result is applied only to the save it names.
+- **A document the member already had is never deleted or damaged.** The size is measured BEFORE the
+  copy; only a document proven new and empty is removed after a failure. A pre-existing non-empty one is
+  left alone and reported (`failed`); a copy that fails halfway into one has lost its old content, which
+  is said in its own words (`overwrite_lost`, "the previous content is lost"). An unknown size is never
+  a licence to delete.
+- **One notice.** The activity ALWAYS records an outcome (a dead listener, "Don't keep activities" or a
+  page reload cannot lose it); the live page, once answered, "claims" it with `takeSaveOutcome(id)`, and
+  whoever takes it first says it. `takeOutcome` and `recordOutcome` are synchronized and written to a
+  temp file then renamed: never shown twice, never read half-written. The slot is single: a second
+  unreported outcome replaces the first, and says so in the log.
+- **An orphaned copy is swept.** A process that died between receiving the result and the end of the
+  copy leaves a `copying` record: on every start, a copy this process is not itself running is
+  orphaned, its bytes are deleted, a document proven new is removed and the loss is recorded.
+- **A cloned camera track holds the camera too.** `MediaStreamTrack.prototype.clone` joins the clone to
+  its original's hold, which ends only when the original and every clone has stopped.
+- **Known limits.** A 0-byte document the picker created whose result died with the process cannot be
+  identified, so it stays. The "Compile Android app" job is the only compile of the bridge Kotlin; the
+  pure logic (`PendingSave`) is unit-tested on the JVM.

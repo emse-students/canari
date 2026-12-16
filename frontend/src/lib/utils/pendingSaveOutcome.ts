@@ -15,7 +15,7 @@ import { m } from '$lib/paraglide/messages';
 import { isAndroidTauriRuntime } from './appVersion';
 
 /** The event the activity dispatches on the page once it has recorded an outcome. */
-export const SAVE_OUTCOME_EVENT = 'canari-save-outcome';
+const SAVE_OUTCOME_EVENT = 'canari-save-outcome';
 
 /**
  * Reads the recorded outcome (taken once, so two readers never tell it twice) and says it.
@@ -42,6 +42,10 @@ export async function announcePendingSaveOutcome(): Promise<void> {
           : m.common_download_saved(),
         'info'
       );
+      return;
+    case 'overwrite_lost':
+      console.error('[download] a save failed halfway into a document that held content');
+      showToast(m.common_download_overwrite_lost(), 'error');
       return;
     case 'failed':
     case 'abandoned':

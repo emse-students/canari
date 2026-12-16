@@ -2,6 +2,8 @@ package app.tauri.gallery
 
 import java.io.File
 import java.io.IOException
+import java.nio.file.Files
+import java.nio.file.StandardCopyOption
 
 /** What copying the pending bytes into the picked document came to. */
 data class CopyStats(val written: Long, val recorded: Long?, val onDisk: Long?)
@@ -11,13 +13,46 @@ fun interface DocumentCopy {
     fun copy(source: File, uri: String): CopyStats
 }
 
-/** How a save picker's life ended. [Cancelled] is the member's choice; the rest are for the page to say. */
-sealed class SaveEnd {
-    data class Saved(val name: String, val stats: CopyStats) : SaveEnd()
-    object Cancelled : SaveEnd()
-    data class Failed(val name: String?, val reason: String) : SaveEnd()
-    data class Abandoned(val name: String?) : SaveEnd()
+/** What this class may do to a document the picker handed over; Android's is a `ContentResolver`. */
+interface DocumentGuard {
+    /** The document's current size in bytes, or null when the provider cannot say. */
+    fun sizeOf(uri: String): Long?
+
+    /** Removes the document; throws when the provider refuses. */
+    fun delete(uri: String)
 }
+
+/** A second save was started while one is still pending: refused, never a silent replacement. */
+class SaveBusyException(message: String) : IOException(message)
+
+/**
+ * How a save picker's life ended. [Cancelled] is the member's choice; the rest are for the page to
+ * say. [Failed.lostPrevious] is true when the member picked a document that already held data and
+ * the overwrite failed half-way: the old content is gone and the new one is not whole.
+ */
+sealed class SaveEnd {
+    data class Saved(val id: String, val name: String, val stats: CopyStats) : SaveEnd()
+    object Cancelled : SaveEnd()
+    data class Failed(val id: String?, val name: String?, val reason: String, val lostPrevious: Boolean = false) : SaveEnd()
+    data class Abandoned(val id: String?, val name: String?) : SaveEnd()
+}
+
+/** What the page must say after a restart: `status` is saved, failed, overwrite_lost or abandoned. */
+data class SavedOutcome(val status: String, val name: String, val id: String)
+
+private const val PICKING = "picking"
+private const val COPYING = "copying"
+private val ID_SHAPE = Regex("[A-Za-z0-9_-]{1,64}")
+
+/** What `pending.txt` holds: one line per field. `fresh` is true, false or unknown (see [PendingSave.finish]). */
+private data class PendingRecord(
+    val id: String,
+    val name: String,
+    val mime: String,
+    val state: String,
+    val uri: String,
+    val fresh: String,
+)
 
 /**
  * THE SAVE THE SYSTEM PICKER IS HOLDING, KEPT ON DISK SO IT SURVIVES THE PROCESS THAT STARTED IT -
@@ -30,166 +65,280 @@ sealed class SaveEnd {
  * disk: the bytes in [dir] (app-private cache, which no other app reads and which the launch sweep of
  * `gallery-*` files does not touch) and the name beside them.
  *
- * ONE SAVE AT A TIME: a picker is modal. A second [begin] replaces whatever was pending (its result
- * can no longer be told apart), and said.
+ * ONE SAVE AT A TIME, AND A SECOND ONE IS REFUSED: the picker's answer carries no id, so the only
+ * thing that tells two saves apart is that there is never more than one. [begin] throws
+ * [SaveBusyException] while a record exists (the first draft replaced it, and a second save's bytes
+ * went into the first save's document). Each save has an id, carried by its parked file
+ * (`pending-<id>.bin`) and its record, and [finish] is told which save the live page was waiting for,
+ * so an answer is never matched with other bytes.
+ *
+ * NEVER DAMAGE A DOCUMENT THE MEMBER ALREADY HAD: the picker may hand over an existing file. Its size
+ * is measured BEFORE we open it; only a document proven new and empty (size 0) is ever deleted. An
+ * overwrite that fails half-way cannot restore what it truncated, so it is reported as
+ * [SaveEnd.Failed.lostPrevious] and said as such.
  *
  * EVERY ENDING LEAVES NOTHING BEHIND: the pending bytes (they may be a decrypted file) are deleted on
- * saved, cancelled, failed and abandoned, and a document the picker created but whose copy failed is
- * deleted too, so a 0-byte file is never left to look like a save. What the page must still say after
- * a restart is [recordOutcome]d and [takeOutcome]n once.
+ * saved, cancelled, failed and abandoned. A process that died while copying (the record says
+ * `copying`, nobody in this process is copying it) is swept by [recoverLeftover] at the next start,
+ * not the next fresh one. What the page must still say is [recordOutcome]d (always, live page or not)
+ * and [takeOutcome]n once, under one lock and through a temporary file, so it is neither shown twice
+ * nor read half-written.
  */
 class PendingSave(private val dir: File, private val log: (String) -> Unit = {}) {
     private val record = File(dir, "pending.txt")
-    private val data = File(dir, "pending.bin")
     private val outcome = File(dir, "outcome.txt")
 
+    private fun dataOf(id: String) = File(dir, "pending-$id.bin")
+
+    /** The id of the save in flight, or null when none is. */
+    fun pendingId(): String? = synchronized(LOCK) { readRecord()?.id }
+
     /** The name of the save in flight, or null when none is. */
-    fun pendingName(): String? = readRecord()?.first
+    fun pendingName(): String? = synchronized(LOCK) { readRecord()?.name }
 
     /**
-     * Moves the staged file under `staged` into [dir] and records `name` and `mime` beside it. A save
-     * already pending is discarded first. Throws [IOException] when the bytes cannot be taken, with
+     * Moves the staged file into [dir] as `pending-<id>.bin` and records the save beside it. Throws
+     * [SaveBusyException] when a save is already pending (nothing is touched), [IllegalArgumentException]
+     * for an id that is not file-name safe, and [IOException] when the bytes cannot be taken, with
      * nothing pending left behind.
      */
-    fun begin(staged: File, name: String, mime: String) {
+    fun begin(id: String, staged: File, name: String, mime: String) = synchronized(LOCK) {
         log("begin: ${staged.length()} bytes")
-        if (readRecord() != null || data.exists()) {
-            log("begin: replacing a save that was still pending")
-            discard()
+        require(ID_SHAPE.matches(id)) { "the save id is not file-name safe" }
+        if (readRecord() != null) {
+            log("begin: refused, a save is still pending")
+            throw SaveBusyException("a save is already pending")
         }
+        sweepStrayData(null)
         if (!dir.isDirectory && !dir.mkdirs()) throw IOException("the pending directory cannot be created")
+        val data = dataOf(id)
         if (!staged.renameTo(data)) {
             // A different file system is not expected (same cache), but a copy keeps the contract.
             try {
                 staged.copyTo(data, overwrite = true)
                 staged.delete()
             } catch (e: IOException) {
-                discard()
+                discard(id)
                 throw e
             }
         }
-        val tmp = File(dir, "pending.txt.tmp")
         try {
-            tmp.writeText("$name\n$mime\n")
-            if (!tmp.renameTo(record)) throw IOException("the pending record cannot be written")
+            writeRecord(PendingRecord(id, oneLine(name), oneLine(mime), PICKING, "", "unknown"))
         } catch (e: IOException) {
-            tmp.delete()
-            discard()
+            discard(id)
             throw e
         }
     }
 
     /**
      * The picker's answer: `uri` is the document it created, or null when the member backed out.
-     * Copies the pending bytes into it through [copy]; on any failure removes the document through
-     * [deleteDocument] (it would be a 0-byte file) and says why. The pending files are removed on
-     * EVERY path.
+     * `expectedId` is the save the live page was waiting for (null after a process death, when the
+     * record alone says); an answer that does not match the record never touches the other save.
+     * Copies the pending bytes through [copy]. A document is deleted only when it was proven new and
+     * empty before the copy. The pending files are removed on EVERY path that owns them.
      */
-    fun finish(uri: String?, copy: DocumentCopy, deleteDocument: (String) -> Unit): SaveEnd {
-        val pending = readRecord()
-        val source = if (data.isFile) data else null
-        log("finish: uri=${uri != null}, pending=${pending != null}, bytes=${source?.length()}")
+    fun finish(expectedId: String?, uri: String?, copy: DocumentCopy, documents: DocumentGuard): SaveEnd {
+        val pending = synchronized(LOCK) { readRecord() }
+        log("finish: uri=${uri != null}, pending=${pending != null}")
+        if (pending != null && expectedId != null && pending.id != expectedId) {
+            log("finish: the answer is for another save than the one pending, leaving the pending one alone")
+            if (uri != null) removeIfNewAndEmpty(uri, documents)
+            return SaveEnd.Failed(expectedId, null, "the answer does not match the pending save")
+        }
         if (uri == null) {
-            discard()
+            if (pending != null) synchronized(LOCK) { discard(pending.id) }
             return SaveEnd.Cancelled
         }
-        if (pending == null || source == null) {
-            // A document exists and nothing says what belongs in it: never leave it empty.
-            log("finish: a document was created with no pending save, removing it")
-            removeDocument(uri, deleteDocument)
-            discard()
-            return SaveEnd.Failed(pending?.first, "nothing was pending")
+        val source = pending?.let { dataOf(it.id) }
+        if (pending == null || source == null || !source.isFile) {
+            // A document exists and nothing says what belongs in it: never leave a new one empty.
+            log("finish: a document was created with no pending bytes")
+            removeIfNewAndEmpty(uri, documents)
+            if (pending != null) synchronized(LOCK) { discard(pending.id) }
+            return SaveEnd.Failed(pending?.id ?: expectedId, pending?.name, "nothing was pending")
         }
-        val name = pending.first
+        val before = try {
+            documents.sizeOf(uri)
+        } catch (e: Exception) {
+            log("finish: the document size is unknown (${e.javaClass.simpleName})")
+            null
+        }
+        val fresh = when (before) {
+            0L -> "true"
+            null -> "unknown"
+            else -> "false"
+        }
+        log("finish: the document was ${if (before == null) "of unknown size" else "$before bytes"} before the copy") // log-safe: a byte count
         val expected = source.length()
         try {
+            synchronized(LOCK) { writeRecord(pending.copy(state = COPYING, uri = uri, fresh = fresh)) }
             val stats = copy.copy(source, uri)
             if (stats.written != expected) {
-                log("finish: wrote ${stats.written} of $expected bytes, removing the document") // log-safe: byte counts only
-                removeDocument(uri, deleteDocument)
-                return SaveEnd.Failed(name, "short write ${stats.written} of $expected")
+                log("finish: wrote ${stats.written} of $expected bytes") // log-safe: byte counts only
+                return failedCopy(pending, uri, fresh, documents, "short write ${stats.written} of $expected")
             }
-            return SaveEnd.Saved(name, stats)
+            return SaveEnd.Saved(pending.id, pending.name, stats)
         } catch (e: Exception) {
-            log("finish: the copy failed (${e.javaClass.simpleName}), removing the document")
-            removeDocument(uri, deleteDocument)
-            return SaveEnd.Failed(name, "copy failed: ${e.javaClass.simpleName}")
+            log("finish: the copy failed (${e.javaClass.simpleName})")
+            return failedCopy(pending, uri, fresh, documents, "copy failed: ${e.javaClass.simpleName}")
         } finally {
-            discard()
+            synchronized(LOCK) { discard(pending.id) }
         }
     }
 
+    /** A copy that did not complete: removes the document only when it was proven new, says if old data was lost. */
+    private fun failedCopy(r: PendingRecord, uri: String, fresh: String, documents: DocumentGuard, reason: String): SaveEnd {
+        if (fresh == "true") {
+            removeDocument(uri, documents)
+            return SaveEnd.Failed(r.id, r.name, reason)
+        }
+        log("failedCopy: the document was not proven new, it is left in place (previous content ${if (fresh == "false") "lost" else "unknown"})")
+        return SaveEnd.Failed(r.id, r.name, reason, lostPrevious = fresh == "false")
+    }
+
     /**
-     * A FRESH START (no saved instance state) cannot be answered by any picker: the task was removed
-     * with the picker open, so the result is gone. Whatever is pending is deleted and the page is
-     * told. Returns the ending recorded, or null when nothing was pending.
+     * Sweeps what a dead process left, at EVERY start (`inFlightId` is the save THIS process is copying
+     * right now, or null):
+     * - a record in state `copying` nobody in this process is copying: the process died between taking
+     *   the result and the end of the copy. The decrypted bytes are deleted at once, a document proven
+     *   new and empty is removed, and the ending is recorded (old data possibly lost when it was not new).
+     * - on a FRESH start (no saved instance state) a record still in state `picking`: the task was
+     *   removed with the picker open, so no result can ever come. It is abandoned, no clock.
+     * Returns the ending recorded, or null when there was nothing to say.
      */
-    fun abandonLeftover(): SaveEnd.Abandoned? {
-        val pending = readRecord()
-        if (pending == null && !data.exists()) return null
-        log("abandonLeftover: a save was pending at a fresh start")
-        discard()
-        val end = SaveEnd.Abandoned(pending?.first)
+    fun recoverLeftover(freshStart: Boolean, inFlightId: String?, documents: DocumentGuard): SaveEnd? {
+        val pending = synchronized(LOCK) {
+            val r = readRecord()
+            sweepStrayData(r?.id)
+            r
+        } ?: return null
+        val orphanCopy = pending.state == COPYING && pending.id != inFlightId
+        val abandonedPick = freshStart && pending.state == PICKING
+        if (!orphanCopy && !abandonedPick) return null
+        log("recoverLeftover: a save was pending (state ${pending.state}), fresh start $freshStart") // log-safe: a state word and a boolean
+        val end: SaveEnd = if (orphanCopy) {
+            if (pending.fresh == "true" && pending.uri.isNotEmpty()) removeDocument(pending.uri, documents)
+            SaveEnd.Failed(pending.id, pending.name, "the process ended while copying", lostPrevious = pending.fresh == "false")
+        } else {
+            SaveEnd.Abandoned(pending.id, pending.name)
+        }
+        synchronized(LOCK) { discard(pending.id) }
         recordOutcome(end)
         return end
     }
 
-    /** Keeps what the page must say after a restart: a [SaveEnd.Saved], [SaveEnd.Failed] or [SaveEnd.Abandoned]. */
+    /** Keeps what the page must say: a [SaveEnd.Saved], [SaveEnd.Failed] or [SaveEnd.Abandoned]. */
     fun recordOutcome(end: SaveEnd) {
-        val line = when (end) {
-            is SaveEnd.Saved -> "saved\n${end.name}\n"
-            is SaveEnd.Failed -> "failed\n${end.name.orEmpty()}\n"
-            is SaveEnd.Abandoned -> "abandoned\n${end.name.orEmpty()}\n"
+        val (status, name, id) = when (end) {
+            is SaveEnd.Saved -> Triple("saved", end.name, end.id)
+            is SaveEnd.Failed -> Triple(if (end.lostPrevious) "overwrite_lost" else "failed", end.name.orEmpty(), end.id.orEmpty())
+            is SaveEnd.Abandoned -> Triple("abandoned", end.name.orEmpty(), end.id.orEmpty())
             SaveEnd.Cancelled -> return
         }
-        try {
-            if (!dir.isDirectory) dir.mkdirs()
-            outcome.writeText(line)
-            log("recordOutcome: ${line.substringBefore('\n')}") // log-safe: the status word of the outcome, the name is on the next line and is not logged
-        } catch (e: IOException) {
-            log("recordOutcome: not written (${e.javaClass.simpleName})")
+        synchronized(LOCK) {
+            try {
+                if (!dir.isDirectory) dir.mkdirs()
+                if (outcome.isFile) log("recordOutcome: replacing an outcome nobody took")
+                val tmp = File(dir, "outcome.txt.tmp")
+                tmp.writeText("$status\n${oneLine(name)}\n$id\n")
+                replaceFile(tmp, outcome)
+                log("recordOutcome: $status") // log-safe: the status word of the outcome
+            } catch (e: IOException) {
+                log("recordOutcome: not written (${e.javaClass.simpleName})")
+            }
         }
     }
 
-    /** The recorded outcome (`status` is saved, failed or abandoned; `name` may be empty), once: it is deleted. */
-    fun takeOutcome(): Pair<String, String>? {
+    /**
+     * The recorded outcome, once: it is deleted. `onlyId` (a live page acknowledging its own save)
+     * takes it only when it is that save's, and leaves any other untouched.
+     */
+    fun takeOutcome(onlyId: String? = null): SavedOutcome? = synchronized(LOCK) {
         if (!outcome.isFile) return null
         val lines = try {
             outcome.readLines()
         } catch (e: IOException) {
             log("takeOutcome: unreadable (${e.javaClass.simpleName})")
-            emptyList()
+            outcome.delete()
+            return null
+        }
+        val id = lines.getOrNull(2).orEmpty()
+        if (onlyId != null && id != onlyId) {
+            log("takeOutcome: the recorded outcome is another save's, left in place")
+            return null
         }
         outcome.delete()
         val status = lines.getOrNull(0) ?: return null
-        return status to (lines.getOrNull(1) ?: "")
+        SavedOutcome(status, lines.getOrNull(1).orEmpty(), id)
     }
 
-    private fun removeDocument(uri: String, deleteDocument: (String) -> Unit) {
+    /** Drops what is pending for `id` without an ending to report (the picker never opened). */
+    fun clear(id: String) = synchronized(LOCK) { discard(id) }
+
+    private fun removeIfNewAndEmpty(uri: String, documents: DocumentGuard) {
+        val size = try {
+            documents.sizeOf(uri)
+        } catch (e: Exception) {
+            log("removeIfNewAndEmpty: size unknown (${e.javaClass.simpleName})")
+            null
+        }
+        if (size == 0L) removeDocument(uri, documents)
+        else log("removeIfNewAndEmpty: the document is not proven new and empty, left in place")
+    }
+
+    private fun removeDocument(uri: String, documents: DocumentGuard) {
         try {
-            deleteDocument(uri)
+            documents.delete(uri)
         } catch (e: Exception) {
             log("removeDocument: not removed (${e.javaClass.simpleName})")
         }
     }
 
-    private fun readRecord(): Pair<String, String>? {
+    private fun oneLine(text: String) = text.replace('\n', ' ').replace('\r', ' ')
+
+    private fun readRecord(): PendingRecord? {
         if (!record.isFile) return null
         return try {
             val lines = record.readLines()
-            if (lines.size < 2) null else lines[0] to lines[1]
+            if (lines.size < 6) null
+            else PendingRecord(lines[0], lines[1], lines[2], lines[3], lines[4], lines[5])
         } catch (e: IOException) {
             log("readRecord: unreadable (${e.javaClass.simpleName})")
             null
         }
     }
 
-    /** Drops whatever is pending without an ending to report (the picker never opened). */
-    fun clear() = discard()
+    private fun writeRecord(r: PendingRecord) {
+        val tmp = File(dir, "pending.txt.tmp")
+        tmp.writeText("${r.id}\n${r.name}\n${r.mime}\n${r.state}\n${r.uri}\n${r.fresh}\n")
+        replaceFile(tmp, record)
+    }
 
-    private fun discard() {
-        for (file in listOf(data, record, File(dir, "pending.txt.tmp"))) {
-            if (file.exists() && !file.delete()) log("discard: ${file.name} was not removed") // log-safe: a fixed file name of our own pending directory
+    /** Moves `tmp` over `target` in one step (a plain `renameTo` refuses an existing target on some systems). */
+    private fun replaceFile(tmp: File, target: File) {
+        try {
+            Files.move(tmp.toPath(), target.toPath(), StandardCopyOption.REPLACE_EXISTING, StandardCopyOption.ATOMIC_MOVE)
+        } catch (e: IOException) {
+            tmp.delete()
+            throw e
         }
+    }
+
+    /** Deletes every parked file but the one of `keepId`. */
+    private fun sweepStrayData(keepId: String?) {
+        val keep = keepId?.let { dataOf(it).name }
+        dir.listFiles { f -> f.name.startsWith("pending-") && f.name.endsWith(".bin") && f.name != keep }
+            ?.forEach { if (!it.delete()) log("sweepStrayData: a parked file was not removed") }
+    }
+
+    private fun discard(id: String) {
+        for (file in listOf(dataOf(id), record, File(dir, "pending.txt.tmp"))) {
+            if (file.exists() && !file.delete()) log("discard: a pending file was not removed")
+        }
+    }
+
+    private companion object {
+        /** ONE lock for every instance: the bridge builds a [PendingSave] per call, the files are shared. */
+        val LOCK = Any()
     }
 }

@@ -78,12 +78,13 @@ export function saveDialogFilters(fileName: string): { name: string; extensions:
 
 /**
  * What a save came to: nothing (cancelled), written - `downloadsName` set when it went to Downloads -
- * or DEFERRED (Android 9 during a call: the member was told it will be saved when the call ends, and
- * the save reports itself then).
+ * or DEFERRED (Android 9 during a call or a capture: the member was told it will be saved when that
+ * ends, and the save reports itself then). `told` is a save whose ending was already said to the
+ * member by the other reader of its outcome (see {@link claimOutcome}): nothing more to say.
  */
 type SaveOutcome =
-  | { saved: false; deferred?: boolean }
-  | { saved: true; downloadsName?: string; downloadsUri?: string };
+  | { saved: false; deferred?: boolean; told?: boolean }
+  | { saved: true; downloadsName?: string; downloadsUri?: string; told?: boolean };
 
 /**
  * Says what a finished save gives the member to know: the Downloads name and the Open action when it
@@ -142,6 +143,61 @@ async function saveIntoDownloads(
 }
 
 /**
+ * THE SAVES ARE SERIAL: the picker's result carries a document and nothing else, so two saves in
+ * flight could not be told apart (the second would be written with the first's bytes). The next save
+ * starts only when the previous one has ENDED (saved, cancelled or failed), whoever asked, however
+ * many deferred saves a call's end wakes in one tick.
+ */
+let androidSaveQueue: Promise<unknown> = Promise.resolve();
+let androidSavesPending = 0;
+
+function enqueueAndroidSave(
+  bytes: Uint8Array,
+  fileName: string,
+  mime: string
+): Promise<SaveOutcome> {
+  androidSavesPending += 1;
+  console.info(
+    `[download] "${fileName}" joins the save queue (${androidSavesPending - 1} ahead of it)`
+  );
+  const run = androidSaveQueue.then(() => saveThroughAndroidPicker(bytes, fileName, mime));
+  androidSaveQueue = run
+    .catch((err: unknown) => {
+      // The caller of `run` reports it; the queue only needs to move on.
+      console.debug('[download] a queued save ended in an error, the next one may start', err);
+    })
+    .finally(() => {
+      androidSavesPending -= 1;
+    });
+  return run;
+}
+
+/**
+ * After a LIVE answer from the picker: asks the native side for the outcome it recorded for this
+ * save and consumes it. `true` when it was still there, so this page is the one to tell the member;
+ * `false` when the startup or event reader took it first (a reload or a restart raced the answer),
+ * so nothing is said twice. A claim that cannot be made is logged and counts as "tell the member":
+ * a second notice is better than none.
+ */
+async function claimOutcome(session: string): Promise<boolean> {
+  try {
+    const { takeSaveOutcome } = await import('$lib/reels/gallery');
+    const taken = await takeSaveOutcome(session);
+    const mine = taken.status !== 'none';
+    console.debug(
+      `[download] claiming the outcome of ${session}: ${mine ? 'mine' : 'already told'}`
+    );
+    return mine;
+  } catch (err) {
+    console.error(
+      '[download] the outcome of this save could not be claimed, telling it anyway',
+      err
+    );
+    return true;
+  }
+}
+
+/**
  * Android: stages the bytes, then hands them to the native save picker, which copies them into the
  * document the member picks and survives the process being killed behind the picker (see the module
  * comment). The provider's size record is checked and said: an Android picker's `File` takes its
@@ -187,6 +243,28 @@ async function saveThroughAndroidPicker(
     console.info('[download] save picker cancelled, nothing written');
     return { saved: false };
   }
+  if (answer.status === 'busy') {
+    // The queue makes this unreachable: reaching it means another save was started behind its back.
+    console.error('[download] the native side already holds another save, this one was refused');
+    await discardStaged();
+    throw new Error('download: another save is in flight');
+  }
+  const mine = await claimOutcome(session);
+  if (answer.status === 'overwrite_lost') {
+    console.error('[download] the copy failed halfway into a document that held content');
+    if (!mine) return { saved: false, told: true };
+    showToast(m.common_download_overwrite_lost(), 'error');
+    return { saved: false, told: true };
+  }
+  if (answer.status === 'failed') {
+    console.error('[download] the copy into the picked document failed');
+    if (!mine) return { saved: false, told: true };
+    throw new Error('download: the copy into the picked document failed');
+  }
+  if (!mine) {
+    console.info('[download] the save was already told by the outcome reader');
+    return { saved: true, told: true };
+  }
   const { written, recorded, onDisk } = answer;
   if (recorded === undefined) {
     console.warn(
@@ -222,14 +300,24 @@ function deferSaveUntilCaptureEnds(bytes: Uint8Array, fileName: string, mime: st
   console.info(
     `[download] "${fileName}" waits for the call or capture to end (no Downloads on this Android)`
   );
-  showToast(m.common_download_after_call(), 'info');
+  showToast(m.common_download_after_capture(), 'info');
+  // A page that closes while a save waits loses it (the bytes live only in this page): say so in the
+  // log, the one place the loss can still be seen.
+  const onPageHide = () => {
+    console.warn(
+      `[download] a deferred save was dropped: the page closed before "${fileName}" was saved`
+    );
+  };
+  window.addEventListener('pagehide', onPageHide);
   void whenMediaCaptureIdle()
     .then(async () => {
+      window.removeEventListener('pagehide', onPageHide);
       console.info(`[download] the capture ended, asking where to save "${fileName}"`);
-      const outcome = await saveThroughAndroidPicker(bytes, fileName, mime);
-      if (outcome.saved) reportSaved(outcome);
+      const outcome = await enqueueAndroidSave(bytes, fileName, mime);
+      if (outcome.saved && !outcome.told) reportSaved(outcome);
     })
     .catch((err: unknown) => {
+      window.removeEventListener('pagehide', onPageHide);
       console.error('[download] the deferred save failed', err);
       showToast(m.common_download_failed(), 'error');
     });
@@ -266,7 +354,7 @@ async function writeThroughSaveDialog(
       return { saved: false, deferred: true };
     }
     console.info(`[download] picker: ${capture.reason}`);
-    return saveThroughAndroidPicker(bytes, fileName, mime);
+    return enqueueAndroidSave(bytes, fileName, mime);
   }
   console.info('[download] picker: not Android');
   const { save } = await import('@tauri-apps/plugin-dialog');
@@ -398,7 +486,7 @@ export async function downloadDecryptedFile(
     console.info(
       `[download] outcome saved=${outcome.saved}${!outcome.saved && outcome.deferred ? ' deferred' : ''}`
     );
-    if (outcome.saved && isTauriRuntime()) reportSaved(outcome);
+    if (outcome.saved && isTauriRuntime() && !outcome.told) reportSaved(outcome);
   } catch (err) {
     console.error('[download] failed', err);
     showToast(m.common_download_failed(), 'error');

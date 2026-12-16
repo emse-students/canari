@@ -36,6 +36,15 @@ describe('announcePendingSaveOutcome', () => {
     expect(showToast).toHaveBeenCalledWith('Fichier enregistré : rapport.pdf.', 'info');
   });
 
+  it('tells a save that failed halfway into a document that held content, in its own words', async () => {
+    takeSaveOutcome.mockResolvedValue({ status: 'overwrite_lost', name: 'a.txt' });
+    vi.spyOn(console, 'error').mockImplementation(() => {});
+    await announcePendingSaveOutcome();
+    expect(showToast).toHaveBeenCalledOnce();
+    expect(showToast.mock.calls[0][0]).toContain('ancien contenu');
+    expect(showToast.mock.calls[0][1]).toBe('error');
+  });
+
   it.each(['failed', 'abandoned'])(
     'tells a save that did not complete (%s) as an error',
     async (status) => {

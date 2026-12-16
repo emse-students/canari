@@ -55,6 +55,21 @@ struct SaveDownloadPayload {
 
 #[derive(Serialize)]
 #[serde(rename_all = "camelCase")]
+struct SaveDocumentPayload {
+    id: String,
+    path: String,
+    name: String,
+    mime: String,
+}
+
+#[derive(Serialize)]
+#[serde(rename_all = "camelCase")]
+struct TakeOutcomePayload {
+    id: Option<String>,
+}
+
+#[derive(Serialize)]
+#[serde(rename_all = "camelCase")]
 struct OpenDownloadPayload {
     uri: String,
 }
@@ -127,20 +142,21 @@ impl<R: Runtime> Gallery<R> {
     /// stay open for minutes, and a blocking call would hold a runtime thread the whole time.
     pub async fn save_document_as(
         &self,
+        id: String,
         path: String,
         name: String,
         mime: String,
     ) -> crate::Result<DocumentSaved> {
         self.0
-            .run_mobile_plugin_async("saveDocumentAs", SaveDownloadPayload { path, name, mime })
+            .run_mobile_plugin_async("saveDocumentAs", SaveDocumentPayload { id, path, name, mime })
             .await
             .map_err(Into::into)
     }
 
     /// Android only: what became of a save whose page was gone (`take_save_outcome`), taken once.
-    pub fn take_save_outcome(&self) -> crate::Result<DocumentSaved> {
+    pub fn take_save_outcome(&self, id: Option<String>) -> crate::Result<DocumentSaved> {
         self.0
-            .run_mobile_plugin("takeSaveOutcome", ())
+            .run_mobile_plugin("takeSaveOutcome", TakeOutcomePayload { id })
             .map_err(Into::into)
     }
 

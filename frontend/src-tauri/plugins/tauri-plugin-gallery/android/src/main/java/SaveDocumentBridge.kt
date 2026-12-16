@@ -40,9 +40,15 @@ object SaveDocumentBridge {
     private val io = Executors.newSingleThreadExecutor()
 
     @Volatile private var launcher: ActivityResultLauncher<Request>? = null
-    @Volatile private var waiting: Invoke? = null
+    @Volatile private var waiting: Waiting? = null
     @Volatile private var onOutcome: (() -> Unit)? = null
     @Volatile private var owner: ComponentActivity? = null
+
+    /** The save this process is copying right now (an orphan sweep must not touch it). */
+    @Volatile private var copyingId: String? = null
+
+    /** The page call waiting for the picker, and the save it is for. */
+    private class Waiting(val id: String, val invoke: Invoke)
 
     private class Request(val name: String, val mime: String)
 
@@ -60,6 +66,25 @@ object SaveDocumentBridge {
     private fun pending(context: Context) =
         PendingSave(File(context.cacheDir, "pending_save")) { line -> Log.d(TAG, line) } // log-safe: forwards the pure class log lines, which carry counts, states and fixed file names (never the user file name)
 
+    /** What [PendingSave] may do to a document, through the provider. */
+    private fun guard(context: Context) = object : DocumentGuard {
+        override fun sizeOf(uri: String): Long? {
+            val resolver = context.contentResolver
+            val target = Uri.parse(uri)
+            val own = resolver.openFileDescriptor(target, "r")?.use { it.statSize.takeIf { n -> n >= 0 } }
+            if (own != null) return own
+            return resolver.query(target, arrayOf(OpenableColumns.SIZE), null, null, null)?.use { c ->
+                if (c.moveToFirst() && !c.isNull(0)) c.getLong(0) else null
+            }
+        }
+
+        override fun delete(uri: String) {
+            if (!DocumentsContract.deleteDocument(context.contentResolver, Uri.parse(uri))) {
+                throw IllegalStateException("the provider refused to delete the document")
+            }
+        }
+    }
+
     /**
      * Registers the launcher under its fixed key; call it from EVERY `onCreate`, after
      * `super.onCreate` (the saved state is restored there). `freshStart` is `savedInstanceState ==
@@ -70,18 +95,17 @@ object SaveDocumentBridge {
         val context = activity.applicationContext
         owner = activity
         this.onOutcome = onOutcome
-        if (freshStart) {
-            pending(context).abandonLeftover()?.let {
-                Log.w(TAG, "a save was left pending by a task that no longer exists, it is reported to the page")
-                onOutcome()
-            }
+        // Every start, fresh or not: a copy a dead process left is swept at once, a pick only on a fresh one.
+        pending(context).recoverLeftover(freshStart, copyingId, guard(context))?.let {
+            Log.w(TAG, "a save was left pending by a process that no longer exists, it is reported to the page")
+            onOutcome()
         }
         launcher?.unregister()
         launcher = activity.activityResultRegistry.register(REGISTRY_KEY, Contract()) { uri ->
             Log.i(TAG, "the picker answered (document=${uri != null})")
-            val invoke = waiting
+            val answered = waiting
             waiting = null
-            io.execute { finish(context, uri?.toString(), invoke) }
+            io.execute { finish(context, answered, uri?.toString()) }
         }
     }
 
@@ -90,6 +114,10 @@ object SaveDocumentBridge {
         // A newer activity may already own the key (it registers before the old one is destroyed).
         if (owner !== activity) return
         owner = null
+        // The page of a destroyed activity is dead: its call can no longer be answered, the recorded
+        // outcome reaches the next page instead.
+        waiting?.let { Log.w(TAG, "unregister: the page waiting for the picker is gone, the outcome will be recorded") }
+        waiting = null
         launcher?.unregister()
         launcher = null
     }
@@ -99,7 +127,7 @@ object SaveDocumentBridge {
      * ([PendingSave.begin]), then the launcher is started on the main thread. The answer to `invoke`
      * comes from [finish].
      */
-    fun launch(activity: Activity, invoke: Invoke, path: String, name: String, mime: String) {
+    fun launch(activity: Activity, invoke: Invoke, id: String, path: String, name: String, mime: String) {
         val context = activity.applicationContext
         val started = launcher
         if (started == null) {
@@ -109,17 +137,18 @@ object SaveDocumentBridge {
         }
         val safe = DownloadFile.safeName(name)
         try {
-            pending(context).begin(File(path), safe, typeFor(safe, mime))
+            pending(context).begin(id, File(path), safe, typeFor(safe, mime))
+        } catch (e: SaveBusyException) {
+            // A typed answer, never a replacement: the page queues its saves and must not get here.
+            Log.e(TAG, "launch: refused, a save is still pending")
+            invoke.resolve(JSObject().put("status", "busy"))
+            return
         } catch (e: Exception) {
             Log.e(TAG, "launch: the pending copy was not kept: ${e.javaClass.simpleName}")
             invoke.reject("saveDocumentAs failed: ${e.javaClass.simpleName}")
             return
         }
-        waiting?.let {
-            Log.w(TAG, "launch: replacing a picker whose page is still waiting")
-            it.reject("saveDocumentAs failed: superseded by another save")
-        }
-        waiting = invoke
+        waiting = Waiting(id, invoke)
         activity.runOnUiThread {
             try {
                 Log.i(TAG, "launch: opening the picker")
@@ -127,18 +156,22 @@ object SaveDocumentBridge {
             } catch (e: Exception) {
                 Log.e(TAG, "launch: the picker did not open: ${e.javaClass.simpleName}")
                 waiting = null
-                io.execute { pending(context).clear() }
+                io.execute { pending(context).clear(id) }
                 invoke.reject("saveDocumentAs failed: ${e.javaClass.simpleName}")
             }
         }
     }
 
-    /** What the member must be told about a save whose page was gone: `{status, name}`, once, or `{status: "none"}`. */
-    fun takeOutcome(context: Context): JSObject {
-        val taken = pending(context).takeOutcome()
-        Log.d(TAG, "takeOutcome: ${taken?.first ?: "none"}") // log-safe: a status word (saved, failed, abandoned) or none
-        return JSObject().put("status", taken?.first ?: "none").also { answer ->
-            if (taken != null && taken.second.isNotEmpty()) answer.put("name", taken.second)
+    /**
+     * What the member must be told about a save, once: `{status, name, id}` or `{status: "none"}`.
+     * `onlyId` is a live page acknowledging its own save: it takes that outcome and no other.
+     */
+    fun takeOutcome(context: Context, onlyId: String?): JSObject {
+        val taken = pending(context).takeOutcome(onlyId)
+        Log.d(TAG, "takeOutcome: ${taken?.status ?: "none"}") // log-safe: a status word (saved, failed, abandoned) or none
+        return JSObject().put("status", taken?.status ?: "none").also { answer ->
+            if (taken != null && taken.name.isNotEmpty()) answer.put("name", taken.name)
+            if (taken != null && taken.id.isNotEmpty()) answer.put("id", taken.id)
         }
     }
 
@@ -150,44 +183,52 @@ object SaveDocumentBridge {
         return MimeTypeMap.getSingleton().getMimeTypeFromExtension(extension) ?: DownloadFile.FALLBACK_MIME
     }
 
-    private fun finish(context: Context, uri: String?, invoke: Invoke?) {
-        val resolver = context.contentResolver
+    private fun finish(context: Context, answered: Waiting?, uri: String?) {
+        val id = answered?.id
+        copyingId = id ?: pending(context).pendingId()
         val end = try {
             pending(context).finish(
+                id,
                 uri,
-                DocumentCopy { source, target -> copyInto(context, source, Uri.parse(target)) }
-            ) { document ->
-                if (!DocumentsContract.deleteDocument(resolver, Uri.parse(document))) {
-                    Log.w(TAG, "finish: the provider refused to delete the empty document")
-                }
-            }
+                DocumentCopy { source, target -> copyInto(context, source, Uri.parse(target)) },
+                guard(context)
+            )
         } catch (e: Throwable) {
             Log.e(TAG, "finish: ${e.javaClass.simpleName}")
-            SaveEnd.Failed(null, "unexpected ${e.javaClass.simpleName}")
+            SaveEnd.Failed(id, null, "unexpected ${e.javaClass.simpleName}")
+        } finally {
+            copyingId = null
         }
-        deliver(context, end, invoke)
+        deliver(context, end, answered?.invoke)
     }
 
-    /** Tells the waiting page, or records the ending for the page that will take it. */
+    /**
+     * ALWAYS records the ending (a dead page cannot be told, and a live one acknowledges it), then
+     * answers the waiting call and tells the page there is an outcome. Whoever takes it first says it,
+     * so the member sees exactly one notice.
+     */
     private fun deliver(context: Context, end: SaveEnd, invoke: Invoke?) {
         Log.i(TAG, "deliver: ${end.javaClass.simpleName}, page waiting=${invoke != null}")
-        if (invoke != null) {
+        if (end === SaveEnd.Cancelled) {
+            invoke?.resolve(JSObject().put("status", "cancelled"))
+            return
+        }
+        pending(context).recordOutcome(end)
+        invoke?.resolve(
             when (end) {
-                is SaveEnd.Saved -> invoke.resolve(
+                is SaveEnd.Saved ->
                     JSObject().put("status", "saved").put("name", end.name).put("written", end.stats.written)
                         .also { answer ->
                             end.stats.recorded?.let { answer.put("recorded", it) }
                             end.stats.onDisk?.let { answer.put("onDisk", it) }
                         }
-                )
-                SaveEnd.Cancelled -> invoke.resolve(JSObject().put("status", "cancelled"))
-                is SaveEnd.Failed -> invoke.reject("saveDocumentAs failed: ${end.reason}")
-                is SaveEnd.Abandoned -> invoke.reject("saveDocumentAs failed: abandoned")
+                is SaveEnd.Failed ->
+                    JSObject().put("status", if (end.lostPrevious) "overwrite_lost" else "failed").put("id", end.id)
+                is SaveEnd.Abandoned -> JSObject().put("status", "failed").put("id", end.id)
+                SaveEnd.Cancelled -> JSObject().put("status", "cancelled")
             }
-            return
-        }
-        pending(context).recordOutcome(end)
-        if (end !== SaveEnd.Cancelled) onOutcome?.invoke()
+        )
+        onOutcome?.invoke()
     }
 
     /**
