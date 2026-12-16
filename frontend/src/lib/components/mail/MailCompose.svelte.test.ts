@@ -643,4 +643,33 @@ describe('MailCompose header (owner, 2026-12-14: the phone header was ugly)', ()
     const { target } = render(emptyMessage());
     expect(target.innerHTML).not.toContain('border-cn-border-field');
   });
+
+  it('a file dropped on the composer is uploaded as an attachment, like a picked one', async () => {
+    const { target, api } = render(prefilledReply());
+    api.upload.mockResolvedValue({
+      uploadId: 'up1',
+      filename: 'a.txt',
+      contentType: 'text/plain',
+      size: 1,
+    });
+    const root = target.querySelector<HTMLElement>('[data-mail-compose]')!;
+    const file = new File(['x'], 'a.txt', { type: 'text/plain' });
+    const fire = (type: string, files: File[] = []) => {
+      const event = new Event(type, { bubbles: true, cancelable: true }) as DragEvent;
+      Object.defineProperty(event, 'dataTransfer', {
+        value: { files, items: [], types: ['Files'], effectAllowed: 'all', dropEffect: 'none' },
+      });
+      root.dispatchEvent(event);
+      flushSync();
+      return event;
+    };
+    fire('dragenter');
+    expect(target.querySelector('[data-drop-overlay]')).not.toBeNull();
+    expect(fire('dragover').defaultPrevented).toBe(true);
+    fire('drop', [file]);
+    expect(target.querySelector('[data-drop-overlay]')).toBeNull();
+    await vi.waitFor(() => expect(api.upload).toHaveBeenCalledTimes(1));
+    expect(api.upload.mock.calls[0][0]).toMatchObject({ filename: 'a.txt' });
+    await vi.waitFor(() => expect(target.textContent).toContain('a.txt'));
+  });
 });

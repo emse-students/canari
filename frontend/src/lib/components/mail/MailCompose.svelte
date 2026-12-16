@@ -36,6 +36,7 @@
     Type,
     X,
   } from '@lucide/svelte';
+  import DropOverlay from '$lib/components/shared/DropOverlay.svelte';
   import Button from '$lib/components/ui/Button.svelte';
   import Input from '$lib/components/ui/Input.svelte';
   import AvatarPlaceholder from '$lib/components/shared/AvatarPlaceholder.svelte';
@@ -78,6 +79,7 @@
   } from '$lib/mail/mailTypes';
   import { formatFileSize } from '$lib/utils/fileSize';
   import { showToast } from '$lib/stores/toast.svelte';
+  import { composerDropZone } from '$lib/utils/composerDropZone';
   import { Log } from '$lib/utils/Log';
   import { onMount, tick } from 'svelte';
   import {
@@ -365,9 +367,18 @@
     else forgetLocalCopy();
   });
 
+  /** The picker's choice: the same upload as a drop, then the input is emptied so the same file can be picked again. */
   async function attach(event: Event & { currentTarget: HTMLInputElement }) {
     const files = [...(event.currentTarget.files ?? [])];
     event.currentTarget.value = '';
+    await attachFiles(files);
+  }
+
+  /** True while a file is dragged over the composer; draws the drop overlay. */
+  let dropActive = $state(false);
+
+  /** Uploads each file and keeps it as an attachment: ONE path for the picker and a drop. */
+  async function attachFiles(files: File[]) {
     Log.d('MAIL-UI', `attach ${files.length} file(s)`);
     for (const file of files) {
       const pending = { name: file.name, size: file.size };
@@ -467,7 +478,17 @@
   }
 </script>
 
-<div class="bg-cn-surface flex h-full min-h-0 flex-col" data-mail-compose>
+<div
+  class="bg-cn-surface relative flex h-full min-h-0 flex-col"
+  data-mail-compose
+  use:composerDropZone={{
+    onFiles: (files) => void attachFiles(files),
+    onActiveChange: (v) => (dropActive = v),
+  }}
+>
+  {#if dropActive}
+    <DropOverlay label={m.mail_compose_drop_overlay()} />
+  {/if}
   <input
     bind:this={fileInput}
     type="file"
