@@ -944,8 +944,8 @@ export class MediaController {
   // POST /media/internal/owned - which of these objects did this member upload (read-only)
   // ---------------------------------------------------------------------------
   /**
-   * Sole consumer: social-service, before a comment or a post stores the ids it cites. Changes
-   * nothing - the rule is {@link MediaService.ownedBy}.
+   * Sole consumer: social-service, before a comment or a post stores the ids it cites. It is a
+   * citation call (clears a delete reservation) - the rule is {@link MediaService.ownedBy}.
    */
   @Post('internal/owned')
   owned(

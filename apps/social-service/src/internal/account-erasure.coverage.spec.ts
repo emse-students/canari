@@ -53,7 +53,7 @@ const RAW_TABLES = [
   // not in the erasure itself - and a flag that comes back has a new incarnation (`flaggedAt`), so
   // the stale row never skips it (register M1).
   'alumni_duplicate_announcements',
-  // Migration 204's queue of media ids owed a delete: an id, a reason, counters. No account; a row
+  // Migration 205's queue of media ids owed a delete: an id, a reason, counters. No account; a row
   // is dropped the moment media-service confirms the delete.
   'media_delete_outbox',
   'read_grants',

@@ -41,6 +41,7 @@ import {
 } from './canaquiz-game.constants';
 import {
   buildReveal,
+  type RevealAnswer,
   publicQuestion,
   type PublicQuestion,
   type RevealView,
@@ -56,6 +57,7 @@ import {
   type PlayerStanding,
   type RankedPlayer,
 } from './canaquiz-ranking';
+import { buildResults, type GameResults } from './canaquiz-results';
 import { isScoredKind, judgeAnswer, scoreAnswer } from './canaquiz-scoring';
 import { type GameQuestion, QuizGame } from './entities/quiz-game.entity';
 import { QuizAnswer } from './entities/quiz-answer.entity';
@@ -650,6 +652,15 @@ export class CanaquizGameService {
           message: 'A question and a text are required.',
         });
       }
+      if (game.status !== 'reveal' || game.currentIndex !== questionIndex) {
+        this.logger.log(
+          `[CANAQUIZ] hide-text refused: game ${game.id.slice(0, 8)} is ${game.status} on question ${game.currentIndex}, not the reveal of ${String(questionIndex)}`
+        );
+        throw new ConflictException({
+          code: CANAQUIZ_BAD_STATE,
+          message: 'A typed text is hidden during the reveal of its question.',
+        });
+      }
       const res = await m.query(
         `UPDATE quiz_answers SET "textHiddenAt" = $4
            WHERE "gameId" = $1 AND "questionIndex" = $2 AND btrim("answer"->>'text') = $3
@@ -658,6 +669,18 @@ export class CanaquizGameService {
       );
       const n = Array.isArray(res) ? (res[1] as number) : 0;
       if (!n) {
+        const already = await m.query(
+          `SELECT 1 FROM quiz_answers
+             WHERE "gameId" = $1 AND "questionIndex" = $2 AND btrim("answer"->>'text') = $3
+               AND "textHiddenAt" IS NOT NULL LIMIT 1`,
+          [game.id, questionIndex, spelling]
+        );
+        if (Array.isArray(already) && already.length > 0) {
+          this.logger.log(
+            `[CANAQUIZ] hide-text: already hidden on question ${String(questionIndex)} of game ${game.id.slice(0, 8)}, nothing to do`
+          );
+          return;
+        }
         this.logger.log(
           `[CANAQUIZ] hide-text refused: nobody typed that on question ${String(questionIndex)} of game ${game.id.slice(0, 8)}`
         );
@@ -775,6 +798,43 @@ export class CanaquizGameService {
     this.logger.debug(`[CANAQUIZ] state game=${gameId.slice(0, 8)} for ${actorLabel(who)}`);
     await this.settle(gameId);
     return this.buildState(this.dataSource.manager, gameId, who);
+  }
+
+  /**
+   * Host only: the results of a FINISHED game (per-question detail and the ranking), 404 for anyone
+   * else and 409 before the game is over. Built by {@link buildResults}, where hidden text is left out.
+   */
+  async resultsFor(gameId: string, userId: string): Promise<GameResults> {
+    this.logger.debug(
+      `[CANAQUIZ] results game=${gameId.slice(0, 8)} by user=${userId.slice(0, 8)}`
+    );
+    const m = this.dataSource.manager;
+    const game = await m.getRepository(QuizGame).findOne({ where: { id: gameId } });
+    if (!game || game.hostId !== userId) {
+      this.logger.log(
+        `[CANAQUIZ] results refused: user=${userId.slice(0, 8)} does not host ${gameId.slice(0, 8)}, answered 404`
+      );
+      throw new NotFoundException('Game not found');
+    }
+    if (game.status !== 'finished') {
+      this.logger.log(`[CANAQUIZ] results refused: game ${gameId.slice(0, 8)} is ${game.status}`);
+      throw this.badState(game, 'read the results of');
+    }
+    const players = await m.getRepository(QuizPlayer).find({ where: { gameId } });
+    const present = new Set(players.filter((p) => !p.removedAt).map((p) => p.id));
+    const rows = await m.getRepository(QuizAnswer).find({ where: { gameId } });
+    const byQuestion: RevealAnswer[][] = game.questions.map(() => []);
+    for (const a of rows) {
+      if (!present.has(a.playerId) || !byQuestion[a.questionIndex]) continue;
+      byQuestion[a.questionIndex].push({
+        playerId: a.playerId,
+        answer: a.answer,
+        correct: a.correct,
+        points: a.points,
+        textHidden: !!a.textHiddenAt,
+      });
+    }
+    return buildResults(game.questions, byQuestion, rankedFrom(players));
   }
 
   /**
@@ -980,6 +1040,40 @@ export class CanaquizGameService {
     }
     const q = game.currentIndex >= 0 ? game.questions[game.currentIndex] : undefined;
     const showQuestion = q && (game.status === 'question' || game.status === 'reveal');
+    if (!isHost && player?.removedAt) {
+      // A removed phone learns it was removed and nothing else: no question, reveal or ranking.
+      this.logger.log(
+        `[CANAQUIZ] state: ${actorLabel(who)} was removed from game ${gameId.slice(0, 8)}, minimal state`
+      );
+      return {
+        gameId,
+        status: game.status,
+        mode: game.mode,
+        isHost: false,
+        index: -1,
+        questionCount: game.questions.length,
+        serverNow: this.now().toISOString(),
+        openedAt: null,
+        closesAt: null,
+        question: null,
+        reveal: null,
+        ranking: null,
+        playerCount: null,
+        access: {
+          guestsAllowed: game.guestsAllowed,
+          pseudonyms: game.pseudonyms,
+          joinsClosed: game.joinsClosed,
+        },
+        characters: {},
+        me: {
+          playerId: player.id,
+          name: player.pseudonym,
+          answered: false,
+          removed: true,
+          result: null,
+        },
+      };
+    }
     const everyone = await m.getRepository(QuizPlayer).find({ where: { gameId } });
     const ranked = rankedFrom(everyone);
     const present = new Set(everyone.filter((p) => !p.removedAt).map((p) => p.id));

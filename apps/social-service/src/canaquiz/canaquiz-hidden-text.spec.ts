@@ -172,4 +172,25 @@ describe('hidden text never reaches another client', () => {
     expect(reveal.reveal?.answered).toBe(2);
     expect(JSON.stringify(reveal)).not.toContain(HIDDEN_NAME);
   });
+
+  it.each(['question', 'reveal', 'ranking', 'finished'] as const)(
+    'a player removed mid-game reads only that they were removed, in the %s state',
+    async (status) => {
+      const state = await build({
+        status,
+        hideName: false,
+        hideText: false,
+        removeBob: true,
+      }).stateFor(GAME_ID, 'bob');
+      expect(state.me?.removed).toBe(true);
+      expect(state.question).toBeNull();
+      expect(state.reveal).toBeNull();
+      expect(state.ranking).toBeNull();
+      expect(state.playerCount).toBeNull();
+      expect(state.index).toBe(-1);
+      const body = JSON.stringify(state);
+      expect(body).not.toContain('capital?');
+      expect(body).not.toContain('Alice');
+    }
+  );
 });
