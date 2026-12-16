@@ -72,6 +72,12 @@ export class GameSession {
       // A read that succeeds proves the pass is good again: the reconnect loop may resume.
       this.refused = false;
       this.armDeadline(next);
+      if (this.isTerminal() && this.stopLink) {
+        // Finished or removed: a socket open has nothing more to tell this screen.
+        Log.d('CANAQUIZ', 'terminal state, the member socket link is dropped');
+        this.stopLink();
+        this.stopLink = null;
+      }
     } catch (err) {
       Log.w('CANAQUIZ', `refresh (${why}) failed`, err);
       if (err instanceof ApiRefusalError && [401, 403, 404].includes(err.status)) {

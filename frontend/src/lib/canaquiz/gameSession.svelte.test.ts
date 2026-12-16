@@ -103,6 +103,22 @@ describe('GameSession', () => {
     expect(state).toHaveBeenCalledTimes(2);
   });
 
+  it('a member stops listening to the socket link once the game is finished or the player removed', async () => {
+    const state = vi
+      .fn()
+      .mockResolvedValueOnce(base({ status: 'question' }))
+      .mockResolvedValue(base({ status: 'finished' }));
+    const session = new GameSession('g1', { state, answer: vi.fn() });
+    await session.open();
+    publishGatewayOpen();
+    await vi.advanceTimersByTimeAsync(0);
+    expect(state).toHaveBeenCalledTimes(2);
+    publishGatewayOpen();
+    await vi.advanceTimersByTimeAsync(0);
+    expect(state).toHaveBeenCalledTimes(2);
+    session.close();
+  });
+
   it('a guest has its own socket and ignores the member link', async () => {
     const state = vi.fn().mockResolvedValue(base());
     const session = new GameSession('g1', { state, answer: vi.fn() }, 'tok');

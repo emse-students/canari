@@ -8,6 +8,9 @@ import { guestSubject } from './canaquiz-guest-token';
 /** The frame every CanaQuiz client refetches its own state on. */
 export const CANAQUIZ_GAME_FRAME = 'canaquiz.game';
 
+/** How many games' hosts are remembered; a live game is short, so this is generous. */
+const HOST_CACHE_MAX = 500;
+
 /** What the frame carries: which game moved, to what, never a result, a name or an answer. */
 export interface CanaquizFrame {
   gameId: string;
@@ -36,6 +39,12 @@ export function frameOf(event: CanaquizGameEvent): CanaquizFrame {
 @Injectable()
 export class GatewayCanaquizEvents extends CanaquizEvents {
   private readonly logger = new Logger(GatewayCanaquizEvents.name);
+  /**
+   * The host of a game never changes, so it is read once per game and kept (bounded): an accepted
+   * answer is the hottest event (200 players = 200 per question) and would otherwise cost one
+   * game-row read each. A gone game is never cached. No timer, no invalidation: nothing can change.
+   */
+  private readonly hostOf = new Map<string, string>();
 
   constructor(
     @InjectDataSource() private readonly ds: DataSource,
@@ -54,17 +63,14 @@ export class GatewayCanaquizEvents extends CanaquizEvents {
 
   /** The routing subjects a frame goes to; exported shape for the spec through `fanOut`. */
   async fanOut(event: CanaquizGameEvent): Promise<void> {
-    const games: { hostId: string }[] = await this.ds.query(
-      `SELECT "hostId" FROM quiz_games WHERE id = $1`,
-      [event.gameId]
-    );
-    if (games.length === 0) {
+    const hostId = await this.hostIdOf(event.gameId);
+    if (hostId === null) {
       this.logger.warn(
         `[CANAQUIZ] fan-out: game ${event.gameId.slice(0, 8)} is gone, nothing sent`
       );
       return;
     }
-    const subjects = new Set<string>([games[0].hostId]);
+    const subjects = new Set<string>([hostId]);
     if (event.type !== 'player.joined' && event.type !== 'answer.received') {
       const players: { id: string; userId: string | null }[] = await this.ds.query(
         `SELECT id, "userId" FROM quiz_players WHERE "gameId" = $1`,
@@ -77,5 +83,23 @@ export class GatewayCanaquizEvents extends CanaquizEvents {
       frameOf(event) as unknown as Record<string, unknown>,
       [...subjects]
     );
+  }
+
+  /** The game's host, from memory after the first read; null when the game no longer exists. */
+  private async hostIdOf(gameId: string): Promise<string | null> {
+    const known = this.hostOf.get(gameId);
+    if (known !== undefined) return known;
+    const games: { hostId: string }[] = await this.ds.query(
+      `SELECT "hostId" FROM quiz_games WHERE id = $1`,
+      [gameId]
+    );
+    if (games.length === 0) return null;
+    if (this.hostOf.size >= HOST_CACHE_MAX) {
+      // Bounded: drop the oldest game (insertion order), a re-read costs one query.
+      const oldest = this.hostOf.keys().next().value;
+      if (oldest !== undefined) this.hostOf.delete(oldest);
+    }
+    this.hostOf.set(gameId, games[0].hostId);
+    return games[0].hostId;
   }
 }
