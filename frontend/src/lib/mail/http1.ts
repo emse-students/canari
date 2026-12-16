@@ -361,6 +361,11 @@ export class Http1Connection {
     return !this.spent && !this.retiring && !this.stream.ended;
   }
 
+  /** How many requests are in flight or queued: 1 means the one asking is alone on the stream. */
+  get inFlight(): number {
+    return this.pending;
+  }
+
   /** Whether no request is in flight or queued: closing the stream now cuts nobody's answer. */
   get idle(): boolean {
     return this.pending === 0;

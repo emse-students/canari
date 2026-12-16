@@ -614,6 +614,7 @@ fn the_close_codes_are_distinct_and_in_the_private_range() {
         close_code::CAP,
         close_code::UNAVAILABLE,
         close_code::WATCH_SHARE,
+        close_code::TOO_LARGE,
     ];
     let mut sorted = codes.to_vec();
     sorted.sort_unstable();
@@ -635,6 +636,7 @@ fn the_close_codes_are_distinct_and_in_the_private_range() {
         ("CAP", close_code::CAP),
         ("UNAVAILABLE", close_code::UNAVAILABLE),
         ("WATCH_SHARE", close_code::WATCH_SHARE),
+        ("TOO_LARGE", close_code::TOO_LARGE),
     ] {
         assert!(
             client.contains(&format!("  {name}: {code},")),
@@ -806,6 +808,45 @@ async fn a_text_frame_ends_the_connection_as_a_protocol_fault() {
     assert_eq!(
         next_binary_or_close(&mut socket).await,
         Err(Some(close_code::PROTOCOL))
+    );
+}
+
+#[tokio::test]
+async fn a_message_above_the_bound_ends_with_its_own_code_and_one_at_the_slice_passes() {
+    let core = fake_core(&[("student", Some("student"))]).await;
+    let url = serve(Some(relay_to(&echo_upstream().await, core))).await;
+    // The client's slice is carried (and echoed back by the upstream).
+    let mut socket = open(&url("student")).await.unwrap();
+    socket
+        .send(WsMessage::Binary(vec![7u8; CLIENT_SEND_SLICE_BYTES].into()))
+        .await
+        .unwrap();
+    assert!(next_binary_or_close(&mut socket).await.is_ok());
+    // A whole attachment body in ONE message is refused with a code, not a bare reset.
+    let mut socket = open(&url("student")).await.unwrap();
+    socket
+        .send(WsMessage::Binary(vec![0u8; 1_444_852 + 2048].into()))
+        .await
+        .unwrap();
+    assert_eq!(
+        next_binary_or_close(&mut socket).await,
+        Err(Some(close_code::TOO_LARGE))
+    );
+}
+
+#[test]
+fn the_client_slice_is_below_the_relays_bound() {
+    const { assert!(CLIENT_SEND_SLICE_BYTES <= MAX_CLIENT_MESSAGE_BYTES / 2) };
+    let client = include_str!(concat!(
+        env!("CARGO_MANIFEST_DIR"),
+        "/../../frontend/src/lib/mail/relayTransport.ts"
+    ));
+    assert!(
+        client.contains(&format!(
+            "RELAY_MAX_MESSAGE_BYTES = {} * 1024;",
+            CLIENT_SEND_SLICE_BYTES / 1024
+        )),
+        "relayTransport.ts must cut its sends at CLIENT_SEND_SLICE_BYTES"
     );
 }
 

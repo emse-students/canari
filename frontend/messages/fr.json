@@ -8174,6 +8174,8 @@
   "mail_compose_font_mono": "Chasse fixe",
   "mail_compose_remove_attachment": "Retirer {name}",
   "mail_compose_uploading": "Envoi…",
+  "mail_compose_cancel_upload": "Annuler l'envoi de {name}",
+  "mail_compose_remove_forwarded": "Retirer les pièces jointes transférées",
   "mail_compose_forwarded_parts": [
     {
       "declarations": ["input count", "local countPlural = count: plural"],

@@ -204,8 +204,27 @@
   let bodyEl = $state<HTMLTextAreaElement | null>(null);
   // svelte-ignore state_referenced_locally
   let showCopies = $state(initial.cc.length > 0 || initial.bcc.length > 0);
-  // Raw: the entries are compared by identity when an upload ends (a proxied one never equals its source).
-  let uploading = $state.raw<{ name: string; size: number }[]>([]);
+  /**
+   * The uploads in flight, keyed by `id`: a `$state` array hands its items back as PROXIES, so an
+   * identity test against the object that was pushed never matches (the chip of a failed or a
+   * finished upload would stay forever, and "Envoyer" disabled with it).
+   */
+  let uploading = $state<{ id: number; name: string; size: number }[]>([]);
+  let nextUploadId = 0;
+  /**
+   * One controller per upload in flight: cancelling aborts the request itself (the connection it
+   * rides is closed, the rest of a large file is never sent), and closing the composer aborts all.
+   * An entry lives exactly as long as its upload, so none can leak.
+   */
+  const uploadAborts = new SvelteMap<number, AbortController>();
+  /** Set when the composer is gone: the files still queued are not started. */
+  let destroyed = false;
+  onDestroy(() => {
+    destroyed = true;
+    if (uploadAborts.size > 0)
+      Log.d('MAIL-UI', `composer closed: ${uploadAborts.size} upload(s) aborted`);
+    for (const abort of uploadAborts.values()) abort.abort();
+  });
   let sending = $state(false);
   /** A close is saving the draft: another close waits on it instead of saving a second one. */
   let closing = false;
@@ -486,18 +505,26 @@
    */
   // Opening the draft IS a trustworthy read of it: its parts and chips seed the record.
   // svelte-ignore state_referenced_locally
-  let saved: { draftId: string; partIds: string[]; chipIds: string[] } | null =
+  let saved: {
+    draftId: string;
+    partIds: string[];
+    chipIds: string[];
+    forwarded: number;
+  } | null =
     initial.draftId && keptFiles.length
       ? {
           draftId: initial.draftId,
           partIds: keptFiles.map((r) => r.part),
           chipIds: keptChips.map((c) => c.uploadId),
+          forwarded: initial.forwardedParts.length,
         }
       : null;
   /** The chips the message now being saved carries (what {@link saved} becomes if its read-back works). */
   let carriedChips: string[] = [];
   /** How many parts that message holds (files plus forwarded parts): a read-back must show as many. */
   let carriedParts = 0;
+  /** How many forwarded references that message was built from: removing one makes {@link saved} stale. */
+  let carriedForwarded = 0;
   /** The reopened draft's files by chip id: their bytes are downloaded only when a rebuild needs them. */
   const keptRefs = new SvelteMap<string, AttachmentRef>();
   // svelte-ignore state_referenced_locally
@@ -532,6 +559,8 @@
     const reuse =
       known !== null &&
       known.draftId === draft.draftId &&
+      // A forwarded attachment removed since the save is still a part of the saved draft: rebuild.
+      known.forwarded === message.forwardedParts.length &&
       known.chipIds.every((id) => chips.some((c) => c.uploadId === id));
     const toSend = reuse ? chips.filter((c) => !known.chipIds.includes(c.uploadId)) : chips;
     if (reuse) {
@@ -541,7 +570,9 @@
       );
     } else {
       const reason =
-        known === null ? 'no verified read-back of the last save' : 'a file was removed';
+        known === null
+          ? 'no verified read-back of the last save'
+          : 'a file or a forwarded attachment was removed';
       Log.i('MAIL-UI', `sending all ${chips.length} file(s) again (${reason})`);
     }
     try {
@@ -596,6 +627,7 @@
       : message.forwardedParts;
     carriedChips = reuse ? [...known.chipIds, ...sentIds] : sentIds;
     carriedParts = forwardedParts.length + sentIds.length;
+    carriedForwarded = message.forwardedParts.length;
     return { ...message, attachments: ready, forwardedParts };
   }
 
@@ -625,7 +657,12 @@
         );
         return;
       }
-      saved = { draftId, partIds: stored.attachments.map((a) => a.part), chipIds: carriedChips };
+      saved = {
+        draftId,
+        partIds: stored.attachments.map((a) => a.part),
+        chipIds: carriedChips,
+        forwarded: carriedForwarded,
+      };
     } catch (err) {
       Log.w(
         'MAIL-UI',
@@ -668,6 +705,7 @@
       draft.text,
       draft.font,
       draft.attachments.map((a) => a.uploadId).join(),
+      draft.forwardedParts.length,
       quote,
       unreachable,
     ];
@@ -700,12 +738,18 @@
 
   async function attachAll(files: File[]): Promise<void> {
     for (const file of files) {
+      if (destroyed) {
+        Log.d('MAIL-UI', 'composer closed: the remaining files are not uploaded');
+        return;
+      }
       if (sending || closing) {
         Log.w('MAIL-UI', 'attach stopped: the message is being sent or saved');
         showToast(m.mail_attach_busy());
         return;
       }
-      const pending = { name: file.name, size: file.size };
+      const pending = { id: nextUploadId++, name: file.name, size: file.size };
+      const abort = new AbortController();
+      uploadAborts.set(pending.id, abort);
       uploading = [...uploading, pending];
       try {
         const source: FileToUpload = {
@@ -713,17 +757,42 @@
           contentType: file.type || 'application/octet-stream',
           bytes: new Uint8Array(await file.arrayBuffer()),
         };
-        const uploaded: UploadedAttachment = await api.upload(source);
-        sources.set(uploaded.uploadId, source);
-        draft.attachments = [...draft.attachments, uploaded];
+        const uploaded: UploadedAttachment = await api.upload(source, abort.signal);
+        if (abort.signal.aborted) {
+          Log.d('MAIL-UI', 'an upload the reader cancelled answered - dropped');
+        } else {
+          sources.set(uploaded.uploadId, source);
+          draft.attachments = [...draft.attachments, uploaded];
+        }
       } catch (err) {
-        const kind = classifyMailFailure(err).kind;
-        Log.w('MAIL-UI', `an attachment did not upload (${kind})`);
-        showToast(mailErrorText(kind));
+        if (abort.signal.aborted) {
+          Log.d('MAIL-UI', 'an upload the reader cancelled ended - nothing attached, nothing said');
+        } else {
+          const kind = classifyMailFailure(err).kind;
+          Log.w('MAIL-UI', `an attachment did not upload (${kind})`);
+          showToast(mailErrorText(kind));
+        }
       } finally {
-        uploading = uploading.filter((u) => u !== pending);
+        uploadAborts.delete(pending.id);
+        if (!destroyed) uploading = uploading.filter((u) => u.id !== pending.id);
       }
     }
+  }
+
+  /**
+   * The reader cancels an upload in flight: its chip goes at once and the request is aborted (the
+   * connection it rides is closed when it is alone on it); an answer that still comes is dropped.
+   */
+  function cancelUpload(id: number) {
+    Log.d('MAIL-UI', 'cancel an upload in flight');
+    uploadAborts.get(id)?.abort();
+    uploading = uploading.filter((u) => u.id !== id);
+  }
+
+  /** The forwarded attachments are carried by reference: dropping them is dropping the reference. */
+  function removeForwardedParts() {
+    Log.d('MAIL-UI', `remove ${draft.forwardedParts.length} forwarded attachment(s)`);
+    draft.forwardedParts = [];
   }
 
   function removeAttachment(uploadId: string) {
@@ -1104,18 +1173,37 @@
               </Button>
             </li>
           {/each}
-          {#each uploading as pending (pending)}
+          {#each uploading as pending (pending.id)}
             <li
-              class="border-cn-border text-text-muted flex items-center gap-2 rounded-lg border px-3 py-1.5 text-sm"
+              class="border-cn-border text-text-muted flex items-center gap-2 rounded-lg border py-1.5 pr-1 pl-3 text-sm"
               role="status"
+              data-mail-uploading
             >
               <span class="text-fade max-w-48 font-bold">{pending.name}</span>
               <span class="text-xs">{m.mail_compose_uploading()}</span>
+              <Button
+                variant="ghost"
+                size="compact"
+                icon
+                aria-label={m.mail_compose_cancel_upload({ name: pending.name })}
+                onclick={() => cancelUpload(pending.id)}
+              >
+                <X size={16} />
+              </Button>
             </li>
           {/each}
           {#if draft.forwardedParts.length}
-            <li class="text-text-muted px-1 py-1.5 text-sm">
+            <li class="text-text-muted flex items-center gap-2 py-1.5 pr-1 pl-1 text-sm">
               {m.mail_compose_forwarded_parts({ count: draft.forwardedParts.length })}
+              <Button
+                variant="ghost"
+                size="compact"
+                icon
+                aria-label={m.mail_compose_remove_forwarded()}
+                onclick={removeForwardedParts}
+              >
+                <X size={16} />
+              </Button>
             </li>
           {/if}
         </ul>

@@ -1,5 +1,11 @@
 import { describe, expect, it } from 'vitest';
-import { RELAY_CLOSE, mailRelayUrl, relayEnd, relayTransport } from './relayTransport';
+import {
+  RELAY_CLOSE,
+  RELAY_MAX_MESSAGE_BYTES,
+  mailRelayUrl,
+  relayEnd,
+  relayTransport,
+} from './relayTransport';
 import type { TransportEnd } from './transport';
 
 /** The part of a WebSocket the relay transport touches, driven by the test. */
@@ -110,6 +116,33 @@ describe('relayTransport', () => {
     expect(sockets[0].sent).toEqual([new Uint8Array([1, 2])]);
     sockets[0].onmessage?.({ data: new TextEncoder().encode('tls').buffer });
     expect(received).toEqual(['tls']);
+  });
+
+  it('cuts a 1.4 MB write into messages below the relay bound, bytes intact and in order', async () => {
+    const { sockets, pending } = opener();
+    sockets[0].accept();
+    const transport = await pending;
+    const body = new Uint8Array(1_444_852 + 2048).map((_, i) => i % 251);
+    await transport.send(body);
+    const sent = sockets[0].sent;
+    expect(sent.length).toBeGreaterThan(1);
+    expect(Math.max(...sent.map((m) => m.length))).toBeLessThanOrEqual(RELAY_MAX_MESSAGE_BYTES);
+    // The relay refuses above 1 MiB (MAX_CLIENT_MESSAGE_BYTES): the bound sits well below it.
+    expect(RELAY_MAX_MESSAGE_BYTES).toBeLessThanOrEqual(512 * 1024);
+    const joined = new Uint8Array(sent.reduce((n, m) => n + m.length, 0));
+    let at = 0;
+    for (const m of sent) {
+      joined.set(m, at);
+      at += m.length;
+    }
+    expect(joined).toEqual(body);
+  });
+
+  it('a relay refusal of an oversize message is a named failure, not a bare 1006', () => {
+    expect(relayEnd(RELAY_CLOSE.TOO_LARGE, false)).toEqual({
+      kind: 'failed',
+      detail: 'the relay refused a message above its size bound',
+    });
   });
 
   it('a socket refused before opening is unreachable', async () => {

@@ -1,4 +1,4 @@
-import { describe, expect, it } from 'vitest';
+import { describe, expect, it, vi } from 'vitest';
 import { FakeStream } from '../../test/mailFakes';
 import {
   MAIL_HOST,
@@ -11,6 +11,7 @@ import {
 } from './soapClient';
 import { CAP_FIRST_MS, RelayRefusalGate } from './relayRefusalGate';
 import { MailTransportError } from './transport';
+import type { HttpRequest } from './http1';
 
 const utf8 = (s: string) => new TextEncoder().encode(s);
 
@@ -200,6 +201,58 @@ describe('ZimbraSoapClient', () => {
     expect(second.status).toBe(200);
     expect(streams).toHaveLength(2);
     expect(streams[1].written[0].startsWith('GET /service/home/~/?id=1 HTTP/1.1')).toBe(true);
+  });
+
+  describe('a cancelled exchange (an upload the reader cancelled)', () => {
+    const upload: HttpRequest = {
+      method: 'POST',
+      path: '/service/upload',
+      headers: {},
+      body: new Uint8Array(8),
+    };
+
+    it('releases the caller at once, cuts the connection it rode alone, and the next call opens a new one', async () => {
+      // The upload is never answered: only the cut ends it, as on the wire.
+      const { soap, streams } = client((s, request) => {
+        if (!request.startsWith('POST /service/upload')) s.push(answer(200, '{"Body":{"R":{}}}'));
+      });
+      const abort = new AbortController();
+      const sent = soap.exchange(upload, abort.signal);
+      const settled = expect(sent).rejects.toMatchObject({ kind: 'closed_by_us' });
+      await vi.waitFor(() => expect(streams[0]?.written).toHaveLength(1));
+      abort.abort();
+      await settled;
+      expect(streams[0].closeOrdered).toBe(true);
+      await expect(soap.call({ A: {} })).resolves.toEqual({ R: {} });
+      expect(streams).toHaveLength(2);
+    });
+
+    it('is refused before any byte when already cancelled', async () => {
+      const { soap, streams } = client((s) => s.push(answer(200, '{"Body":{"R":{}}}')));
+      const abort = new AbortController();
+      abort.abort();
+      await expect(soap.exchange(upload, abort.signal)).rejects.toMatchObject({
+        kind: 'closed_by_us',
+      });
+      expect(streams.every((s) => s.written.length === 0)).toBe(true);
+    });
+
+    it('never cuts a connection another call is using: the caller is released, the call lives', async () => {
+      let release!: () => void;
+      const { soap, streams } = client((s, request) => {
+        if (request.includes('"Slow"')) release = () => s.push(answer(200, '{"Body":{"R":{}}}'));
+      });
+      const slow = soap.call({ Slow: {} });
+      await vi.waitFor(() => expect(streams[0]?.written).toHaveLength(1));
+      const abort = new AbortController();
+      const sent = soap.exchange(upload, abort.signal);
+      const settled = expect(sent).rejects.toMatchObject({ kind: 'closed_by_us' });
+      abort.abort();
+      await settled;
+      expect(streams[0].closeOrdered).toBe(false);
+      release();
+      await expect(slow).resolves.toEqual({ R: {} });
+    });
   });
 
   it('holds the next open after a relay cap refusal, without opening, then opens once it passes', async () => {

@@ -13,7 +13,12 @@ import { flushSync, mount, unmount } from 'svelte';
 import { emptyMessage } from '$lib/mail/mailCompose';
 import type { OutgoingMessage } from '$lib/mail/mailTypes';
 import type { SendOutcome } from '$lib/mail/mailOutbox.svelte';
-import { mailDraftStoreFor, mailLocalDraftKeys } from '$lib/mail/mailLocalDraft';
+import {
+  mailDraftStoreFor,
+  mailLocalDraftKeys,
+  takenBackDraftOf,
+  takenBackSlot,
+} from '$lib/mail/mailLocalDraft';
 import { MAIL_DRAFT_AUTOSAVE_IDLE_MS } from '$lib/mail/mailDraftAutosave';
 import { saveDraftRequest, sendMsgRequest } from '$lib/mail/zimbraRequests';
 import { OWN_DRAFT } from '$lib/mail/mailTypes';
@@ -644,6 +649,179 @@ describe('MailCompose header (owner, 2026-12-14: the phone header was ugly)', ()
     await vi.waitFor(() => expect(ready.disabled).toBe(true));
   });
 
+  /** Attaches one file through the real input and returns the input. */
+  function attachOne(target: HTMLElement, name = 'a.txt') {
+    const input = target.querySelector<HTMLInputElement>('[data-mail-attach-input]')!;
+    Object.defineProperty(input, 'files', {
+      configurable: true,
+      value: [new File(['x'], name, { type: 'text/plain' })],
+    });
+    input.dispatchEvent(new Event('change', { bubbles: true }));
+  }
+
+  it('a FAILED upload leaves no chip and frees the send button', async () => {
+    const { target, api } = render(prefilledReply());
+    api.upload.mockRejectedValue(new Error('relay socket closed'));
+    attachOne(target);
+    await vi.waitFor(() => expect(api.upload).toHaveBeenCalled());
+    await vi.waitFor(() => expect(target.querySelector('[data-mail-uploading]')).toBeNull());
+    expect(target.querySelector<HTMLButtonElement>('[data-mail-send]')!.disabled).toBe(false);
+  });
+
+  it('a finished upload becomes a removable chip and its uploading chip is gone', async () => {
+    const { target, api } = render(prefilledReply());
+    api.upload.mockResolvedValue({
+      uploadId: 'u1',
+      filename: 'a.txt',
+      size: 1,
+      contentType: 'text/plain',
+    });
+    attachOne(target);
+    await vi.waitFor(() => expect(target.textContent).toContain('a.txt'));
+    expect(target.querySelector('[data-mail-uploading]')).toBeNull();
+    target
+      .querySelector<HTMLButtonElement>(
+        'button[aria-label^="Retirer a.txt"], button[aria-label^="Remove a.txt"]'
+      )!
+      .click();
+    flushSync();
+    expect(target.textContent).not.toContain('a.txt');
+  });
+
+  it('cancelling an upload in flight removes its chip and drops the late answer', async () => {
+    const { target, api } = render(prefilledReply());
+    let answer!: (v: unknown) => void;
+    api.upload.mockReturnValue(new Promise((r) => (answer = r)));
+    attachOne(target);
+    await vi.waitFor(() => expect(target.querySelector('[data-mail-uploading]')).not.toBeNull());
+    target.querySelector<HTMLButtonElement>('[data-mail-uploading] button')!.click();
+    flushSync();
+    expect(target.querySelector('[data-mail-uploading]')).toBeNull();
+    answer({ uploadId: 'late', filename: 'a.txt', size: 1, contentType: 'text/plain' });
+    await new Promise((r) => setTimeout(r, 0));
+    flushSync();
+    expect(target.textContent).not.toContain('a.txt');
+    expect(target.querySelector<HTMLButtonElement>('[data-mail-send]')!.disabled).toBe(false);
+  });
+
+  /** Attaches several files in ONE change, as a multi-select does. */
+  function attachMany(target: HTMLElement, names: string[]) {
+    const input = target.querySelector<HTMLInputElement>('[data-mail-attach-input]')!;
+    Object.defineProperty(input, 'files', {
+      configurable: true,
+      value: names.map((n) => new File(['x'], n, { type: 'text/plain' })),
+    });
+    input.dispatchEvent(new Event('change', { bubbles: true }));
+  }
+
+  it('cancelling aborts the request itself and the next file does not wait behind it', async () => {
+    const { target, api } = render(prefilledReply());
+    const signals: AbortSignal[] = [];
+    api.upload.mockImplementation((file: { filename: string }, signal: AbortSignal) => {
+      signals.push(signal);
+      if (file.filename === 'big.bin') {
+        // Never answers by itself: only an abort ends it, as the wire does once the stream is cut.
+        return new Promise((_, reject) =>
+          signal.addEventListener('abort', () => reject(new Error('cancelled')))
+        );
+      }
+      return Promise.resolve({
+        uploadId: 'u2',
+        filename: file.filename,
+        size: 1,
+        contentType: 'text/plain',
+      });
+    });
+    attachMany(target, ['big.bin', 'small.txt']);
+    await vi.waitFor(() => expect(target.querySelector('[data-mail-uploading]')).not.toBeNull());
+    expect(signals[0].aborted).toBe(false);
+    target.querySelector<HTMLButtonElement>('[data-mail-uploading] button')!.click();
+    flushSync();
+    expect(signals[0].aborted).toBe(true);
+    // The second file goes on its own, without a toast for the cancelled one.
+    await vi.waitFor(() => expect(target.textContent).toContain('small.txt'));
+    expect(target.textContent).not.toContain('big.bin');
+    expect(target.querySelector('[data-mail-uploading]')).toBeNull();
+    expect(target.querySelector<HTMLButtonElement>('[data-mail-send]')!.disabled).toBe(false);
+  });
+
+  it('closing the composer aborts an upload in flight and starts no further file', async () => {
+    const { target, api, stop } = render(prefilledReply());
+    const signals: AbortSignal[] = [];
+    api.upload.mockImplementation((_file: unknown, signal: AbortSignal) => {
+      signals.push(signal);
+      return new Promise((_, reject) =>
+        signal.addEventListener('abort', () => reject(new Error('cancelled')))
+      );
+    });
+    attachMany(target, ['a.bin', 'b.bin']);
+    await vi.waitFor(() => expect(signals).toHaveLength(1));
+    stop();
+    expect(signals[0].aborted).toBe(true);
+    await new Promise((r) => setTimeout(r, 0));
+    expect(api.upload).toHaveBeenCalledOnce();
+  });
+
+  it('a taken-back send reopens with its finished uploads as removable chips, never as uploading', async () => {
+    localStorage.clear();
+    const device = { userId: 'u-tb', mailbox: 'ada@etu.emse.fr' };
+    const message: OutgoingMessage = {
+      ...prefilledReply(),
+      suid: 's-1',
+      attachments: [
+        { uploadId: 'old-id', filename: 'kept.pdf', size: 9, contentType: 'application/pdf' },
+      ],
+    };
+    const store = mailDraftStoreFor(device.userId, () => KEY, device.mailbox);
+    await store.save(takenBackSlot(message), takenBackDraftOf(message));
+    const { target, restored } = render(message, { ...device, kind: 'reply' });
+    await restored();
+    expect(target.textContent).toContain('kept.pdf');
+    expect(target.querySelector('[data-mail-uploading]')).toBeNull();
+    // A stale id (Zimbra drops an upload 15 minutes after its last use) is refused at send with
+    // upload_expired and dropped by retakenMessage; the reader can also remove the chip here.
+    expect(
+      target.querySelector(
+        'button[aria-label^="Retirer kept.pdf"], button[aria-label^="Remove kept.pdf"]'
+      )
+    ).not.toBeNull();
+  });
+
+  it('a failed upload, the composer closed and reopened: no phantom uploading chip', async () => {
+    localStorage.clear();
+    const device = { userId: 'u-up', mailbox: 'ada@etu.emse.fr' };
+    const first = render(prefilledReply(), device);
+    await first.restored();
+    first.api.upload.mockRejectedValue(new Error('relay socket closed'));
+    attachOne(first.target);
+    await vi.waitFor(() => expect(first.api.upload).toHaveBeenCalled());
+    await vi.waitFor(() => expect(first.target.querySelector('[data-mail-uploading]')).toBeNull());
+    await first.app.close();
+    first.stop();
+    // The kept copy never holds an upload in flight (only the typed fields, and a taken-back
+    // send's finished uploads), so a reopened composer has nothing to restore as uploading.
+    const second = render(prefilledReply(), device);
+    await second.restored();
+    expect(second.target.querySelector('[data-mail-uploading]')).toBeNull();
+    expect(second.target.querySelector<HTMLButtonElement>('[data-mail-send]')!.disabled).toBe(
+      false
+    );
+  });
+
+  it('the forwarded attachments carry a remove control', () => {
+    const { target } = render({
+      ...prefilledReply(),
+      forwardedParts: [{ messageId: 'm1', part: '2' }],
+    });
+    const btn = target.querySelector<HTMLButtonElement>(
+      'button[aria-label="Retirer les pièces jointes transférées"], button[aria-label="Remove the forwarded attachments"]'
+    )!;
+    expect(btn).not.toBeNull();
+    btn.click();
+    flushSync();
+    expect(target.textContent).not.toMatch(/transférée|forwarded/);
+  });
+
   it('opening the copies puts the focus in the Cc field', async () => {
     const { target } = render(emptyMessage());
     target.querySelector<HTMLButtonElement>('[data-mail-copies-toggle]')!.click();
@@ -1057,6 +1235,39 @@ describe('MailCompose autosave of a draft with attachments', () => {
       { mid: 'd-2', part: '10' },
       { mid: 'd-2', part: '11' },
     ]);
+  });
+
+  it('removing the forwarded attachments AFTER an autosave drops them from the next save', async () => {
+    vi.useFakeTimers();
+    const c = render(
+      {
+        ...emptyMessage(),
+        to: [{ address: 'bob@etu.emse.fr', name: 'Bob' }],
+        subject: 'Fwd: PO',
+        forwardedParts: [{ messageId: 'm1', part: '2' }],
+      },
+      undefined,
+      false,
+      { kind: 'forward' }
+    );
+    let n = 0;
+    c.api.saveDraft.mockImplementation(async () => `d-${++n}`);
+    c.api.message.mockResolvedValue(stored('f.pdf'));
+    type(c.target, 'one');
+    await vi.advanceTimersByTimeAsync(IDLE);
+    expect(c.api.saveDraft.mock.calls[0][0].forwardedParts).toEqual([
+      { messageId: 'm1', part: '2' },
+    ]);
+    // Without this the saved part would be kept by mp: the reader removed it and it came back.
+    c.target
+      .querySelector<HTMLButtonElement>(
+        'button[aria-label="Retirer les pièces jointes transférées"], button[aria-label="Remove the forwarded attachments"]'
+      )!
+      .click();
+    flushSync();
+    await vi.advanceTimersByTimeAsync(IDLE);
+    expect(c.api.saveDraft).toHaveBeenCalledTimes(2);
+    expect(c.api.saveDraft.mock.calls[1][0].forwardedParts).toEqual([]);
   });
 
   it('no autosave loop when nothing changed, even though Zimbra renumbers the parts', async () => {
