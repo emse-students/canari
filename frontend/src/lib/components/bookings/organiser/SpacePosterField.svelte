@@ -9,6 +9,7 @@
   import { getToken } from '$lib/stores/auth';
   import { m } from '$lib/paraglide/messages';
   import { Log } from '$lib/utils/Log';
+  import { composerDropZone } from '$lib/utils/composerDropZone';
 
   /**
    * THE SPACE'S POSTER IN THE EDITOR (D35, section General). Saved ON ITS OWN the moment it is
@@ -53,13 +54,6 @@
     const input = event.currentTarget;
     const file = input.files?.[0];
     input.value = '';
-    if (file) void upload(file);
-  }
-
-  function dropped(event: DragEvent) {
-    event.preventDefault();
-    over = false;
-    const file = event.dataTransfer?.files?.[0];
     if (file) void upload(file);
   }
 
@@ -139,17 +133,10 @@
        focusable, its focus ring drawn on the zone), whether or not a poster is already set. -->
   <div
     role="presentation"
-    ondragover={(e) => {
-      e.preventDefault();
-      over = true;
+    use:composerDropZone={{
+      onFiles: (files) => void upload(files[0]),
+      onActiveChange: (v) => (over = v),
     }}
-    ondragleave={(e) => {
-      // Crossing onto a child (the icon, the text) fires a leave on the zone too: only a pointer
-      // that really left it ends the highlight.
-      const into = e.relatedTarget;
-      if (!(into instanceof Node && e.currentTarget.contains(into))) over = false;
-    }}
-    ondrop={dropped}
     class="space-y-2"
   >
     {#if poster}

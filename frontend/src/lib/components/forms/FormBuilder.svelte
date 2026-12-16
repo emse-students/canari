@@ -56,6 +56,8 @@
     TEXT_BLOCK_TYPE,
   } from '$lib/forms/formBlocks';
   import { m } from '$lib/paraglide/messages';
+  import { composerDropZone } from '$lib/utils/composerDropZone';
+  import DropOverlay from '$lib/components/shared/DropOverlay.svelte';
   import { Log } from '$lib/utils/Log';
 
   let {
@@ -365,7 +367,20 @@
   async function handleImageUpload(e: Event) {
     const input = e.target as HTMLInputElement;
     const file = input.files?.[0];
-    if (!file || !imageUploadFn) return;
+    if (!file) return;
+    try {
+      await uploadQuestionImage(file);
+    } finally {
+      input.value = '';
+    }
+  }
+
+  /** True while an image is dragged over the question's image row. */
+  let imageDropActive = $state(false);
+
+  /** ONE question image, picked or dropped: same upload, same refusal text. */
+  async function uploadQuestionImage(file: File) {
+    if (!imageUploadFn || uploadingImage) return;
     Log.d('FORMS', `question image: upload ${file.type} ${file.size} bytes`);
     uploadingImage = true;
     imageUploadError = '';
@@ -376,7 +391,6 @@
       imageUploadError = questionImageUploadError(err);
     } finally {
       uploadingImage = false;
-      input.value = '';
     }
   }
 </script>
@@ -537,7 +551,18 @@
     </FloatingSurface>
 
     <!-- Optional description and image: one row of affordances, each opening its own field -->
-    <div class="mb-3 space-y-3">
+    <div
+      class="relative mb-3 space-y-3"
+      role="group"
+      use:composerDropZone={{
+        onFiles: (files) => void uploadQuestionImage(files[0]),
+        onActiveChange: (v) => (imageDropActive = v),
+        disabled: !offersImage || uploadingImage,
+      }}
+    >
+      {#if imageDropActive}
+        <DropOverlay label={m.drop_overlay_image()} />
+      {/if}
       {#if item.type === TEXT_BLOCK_TYPE}
         <!-- A text block's paragraph: the form description's Markdown (bold, lists, links). -->
         <Textarea

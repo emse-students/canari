@@ -90,6 +90,7 @@
   import '@fontsource/leckerli-one/400.css';
   import '@fontsource/chewy/400.css';
   import { m } from '$lib/paraglide/messages';
+  import { composerDropZone } from '$lib/utils/composerDropZone';
   import { showToast } from '$lib/stores/toast.svelte';
   import { showConfirm } from '$lib/stores/confirm.svelte';
 
@@ -605,7 +606,19 @@
     const input = e.target as HTMLInputElement;
     const file = input.files?.[0] ?? null;
     input.value = '';
+    await takeBackground(file);
+  }
+
+  /** True while an image is dragged over the background chooser. */
+  let bgDropActive = $state(false);
+
+  /** ONE background photo, picked or dropped: the same preparation and the same save. */
+  async function takeBackground(file: File | null) {
     if (!file || busy) return;
+    if (!file.type.startsWith('image/')) {
+      Log.d('CALENDAR-EXPORT', `background refused: ${file.type || 'untyped'} is not an image`);
+      return;
+    }
     if (!projectMode || !space) {
       const dataUrl = await fileToDataUrl(file);
       opts.bgDataUrl = dataUrl;
@@ -876,7 +889,14 @@
               </div>
             {:else}
               <label
-                class="border-cn-border bg-cn-bg text-text-muted inline-flex cursor-pointer items-center gap-2 rounded-xl border px-3 py-2 text-xs font-semibold transition-colors hover:bg-(--cn-surface)"
+                use:composerDropZone={{
+                  onFiles: (files) => void takeBackground(files[0]),
+                  onActiveChange: (v) => (bgDropActive = v),
+                  disabled: busy !== null,
+                }}
+                class="border-cn-border bg-cn-bg text-text-muted inline-flex cursor-pointer items-center gap-2 rounded-xl border px-3 py-2 text-xs font-semibold transition-colors hover:bg-(--cn-surface) {bgDropActive
+                  ? 'border-accent-icon bg-accent/15'
+                  : ''}"
               >
                 <ImagePlus size={14} />
                 {m.calendar_export_bg_choose()}

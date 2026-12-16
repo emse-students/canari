@@ -8133,6 +8133,8 @@
   "mail_compose_new": "New message",
   "mail_compose_open": "Write a mail",
   "mail_compose_close": "Close",
+  "drop_overlay_file": "Drop the file here",
+  "drop_overlay_image": "Drop the image here",
   "mail_compose_drop_overlay": "Drop to attach to your message",
   "mail_compose_attach": "Attach a file",
   "mail_compose_send": "Send",
