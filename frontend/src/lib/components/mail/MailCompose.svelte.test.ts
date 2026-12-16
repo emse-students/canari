@@ -672,4 +672,29 @@ describe('MailCompose header (owner, 2026-12-14: the phone header was ugly)', ()
     expect(api.upload.mock.calls[0][0]).toMatchObject({ filename: 'a.txt' });
     await vi.waitFor(() => expect(target.textContent).toContain('a.txt'));
   });
+
+  it('a text selection dragged in is left to the textarea, and a child dragleave keeps the overlay', () => {
+    const { target } = render(prefilledReply());
+    const root = target.querySelector<HTMLElement>('[data-mail-compose]')!;
+    const fire = (type: string, types: string[], el: EventTarget = root, related?: Node | null) => {
+      const event = new Event(type, { bubbles: true, cancelable: true }) as DragEvent;
+      Object.defineProperty(event, 'dataTransfer', {
+        value: { files: [], items: [], types, effectAllowed: 'all', dropEffect: 'none' },
+      });
+      Object.defineProperty(event, 'relatedTarget', { value: related ?? null });
+      el.dispatchEvent(event);
+      flushSync();
+      return event;
+    };
+    const text = ['text/html', 'text/plain'];
+    expect(fire('dragover', text).defaultPrevented).toBe(false);
+    expect(fire('drop', text).defaultPrevented).toBe(false);
+    expect(target.querySelector('[data-drop-overlay]')).toBeNull();
+
+    const child = root.querySelector('textarea, input, button')!;
+    fire('dragenter', ['Files']);
+    fire('dragenter', ['Files'], child);
+    fire('dragleave', ['Files'], child, root);
+    expect(target.querySelector('[data-drop-overlay]')).not.toBeNull();
+  });
 });

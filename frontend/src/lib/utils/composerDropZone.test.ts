@@ -61,6 +61,31 @@ describe('composerDropZone', () => {
     expect(onFiles).not.toHaveBeenCalled();
   });
 
+  it('does not claim a text/html + text/plain drag when the zone has no text handler', () => {
+    const { node, onActiveChange } = zone();
+    drag('dragenter', node, ['text/html', 'text/plain']);
+    expect(drag('dragover', node, ['text/html', 'text/plain']).defaultPrevented).toBe(false);
+    expect(drag('drop', node, ['text/html', 'text/plain']).defaultPrevented).toBe(false);
+    expect(onActiveChange).not.toHaveBeenCalledWith(true);
+  });
+
+  it('still claims a text/html drag when the zone has a text handler', () => {
+    const { node } = zone({ onText: vi.fn() });
+    expect(drag('dragover', node, ['text/html', 'text/plain']).defaultPrevented).toBe(true);
+  });
+
+  it('prevents a file dragged or dropped outside any zone, but not a claimed one or a text drag', () => {
+    const { node } = zone();
+    expect(drag('dragover', document.body, ['Files']).defaultPrevented).toBe(true);
+    expect(drag('drop', document.body, ['Files']).defaultPrevented).toBe(true);
+    expect(drag('dragover', document.body, ['text/plain']).defaultPrevented).toBe(false);
+    const input = document.createElement('input');
+    input.type = 'file';
+    document.body.appendChild(input);
+    expect(drag('dragover', input, ['Files']).defaultPrevented).toBe(false);
+    expect(drag('dragover', node, ['Files']).defaultPrevented).toBe(true);
+  });
+
   it('does nothing when disabled', () => {
     const { node, onFiles, onActiveChange } = zone({ disabled: true });
     drag('dragenter', node, ['Files']);
