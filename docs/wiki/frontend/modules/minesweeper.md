@@ -1228,6 +1228,11 @@ plain member a 404. The scrubber both ways and the refit on a stage change are `
 
 ## Achievements (owner, 2026-12-15)
 
+**Read on the Mi 9T, 2026-12-16 (`1.11.1-alpha.1`, dev): PASS.** One ranked win named its six achievements on the end
+screen and nowhere else; the stats strip, the Minesweeper profile, the locked secrets, the main profile's badge and
+a second account's view match the design, in light and dark; removing the score removed the cards it had earned. Not read: a
+ban, the banner in dark.
+
 Decisions: [public and earned only](../../decisions/2026-12-15/minesweeper-achievements-are-public-and-earned-only.md), [verified by the server](../../decisions/2026-12-15/minesweeper-achievements-are-verified-by-the-server.md), [announced on the end screen only](../../decisions/2026-12-15/minesweeper-achievements-are-announced-on-the-end-screen-only.md), [moderation](../../decisions/2026-12-15/minesweeper-achievements-moderation.md), [secret text on the server](../../decisions/2026-12-15/minesweeper-achievements-secret-text-lives-on-the-server.md); of 2026-12-16: [the catalogue of 35](../../decisions/2026-12-16/minesweeper-achievements-catalogue-of-35.md), [who judges what](../../decisions/2026-12-16/minesweeper-achievements-who-judges-what.md), [where the list lives](../../decisions/2026-12-16/minesweeper-achievements-where-the-list-lives.md), [what a loss counts as play time](../../decisions/2026-12-16/minesweeper-achievements-loss-play-time.md), [long wins](../../decisions/2026-12-16/minesweeper-long-wins-are-accepted.md). Charter principle 3: nothing here brings a player back.
 
 **Where the judging lives.** `apps/social-service/src/minesweeper/minesweeper.achievements.ts` (pure: the `CATALOGUE` of 35, the thresholds,
