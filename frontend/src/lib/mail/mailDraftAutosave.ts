@@ -20,7 +20,7 @@ import { Log } from '$lib/utils/Log';
  */
 export const MAIL_DRAFT_AUTOSAVE_IDLE_MS = 4000;
 
-export type DraftAutosaveState = 'saved' | 'failed' | null;
+export type DraftAutosaveState = 'saved' | 'failed' | 'blocked' | null;
 
 interface DraftAutosaveDeps {
   /** The message as it would be saved now, or null while nothing is written. */
@@ -40,10 +40,10 @@ interface DraftAutosaveDeps {
   /** False while the mailbox is known unreachable: no attempt is made. */
   reachable: () => boolean;
   /**
-   * Runs before each save, inside the in-flight slot: false means the message cannot be saved soundly
-   * yet (its attachments are unverified), so nothing is saved and the next change asks again.
+   * Runs on a message about to be saved, inside the in-flight slot: returns the message to save instead
+   * (its attachments rebuilt), or null when it cannot be saved soundly (state `blocked`, nothing saved).
    */
-  beforeSave?: () => Promise<boolean>;
+  prepare?: (message: OutgoingMessage) => Promise<OutgoingMessage | null>;
   idleMs?: number;
 }
 
@@ -123,11 +123,6 @@ export class DraftAutosave {
   /** One look at the message and, when it changed, one save; never throws (a failure is the state). */
   private async attempt(): Promise<void> {
     try {
-      if (this.deps.beforeSave && !(await this.deps.beforeSave())) {
-        Log.w('MAIL-DRAFT', 'autosave: skipped, the message cannot be saved soundly yet');
-        this.deps.onState('failed');
-        return;
-      }
       const message = this.deps.snapshot();
       if (!message) return;
       const fingerprint = draftFingerprint(message, this.deps.attachedKey());
@@ -139,9 +134,15 @@ export class DraftAutosave {
         Log.d('MAIL-DRAFT', 'autosave: mailbox unreachable, no attempt (the next change retries)');
         return;
       }
+      const toSave = this.deps.prepare ? await this.deps.prepare(message) : message;
+      if (!toSave) {
+        Log.w('MAIL-DRAFT', 'autosave: skipped, the message cannot be saved soundly');
+        this.deps.onState('blocked');
+        return;
+      }
       Log.d('MAIL-DRAFT', `autosave: saving (draft id ${message.draftId ?? 'none yet'})`);
-      const id = await this.deps.save(message);
-      await this.deps.onSaved(id, message);
+      const id = await this.deps.save(toSave);
+      await this.deps.onSaved(id, toSave);
       this.lastSaved = fingerprint;
       this.deps.onState('saved');
     } catch (err) {

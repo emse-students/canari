@@ -43,7 +43,7 @@
   import { getInitials } from '$lib/utils/avatar';
   import MailRecipientField from './MailRecipientField.svelte';
   import { m } from '$lib/paraglide/messages';
-  import type { MailApi } from '$lib/mail/mailApi';
+  import type { FileToUpload, MailApi } from '$lib/mail/mailApi';
   import {
     bodyWithoutQuote,
     composeDirty,
@@ -82,7 +82,7 @@
   import { Log } from '$lib/utils/Log';
   import { proveDraftParts, type CarriedPart } from '$lib/mail/mailDraftParts';
   import { onDestroy, onMount, tick } from 'svelte';
-  import { SvelteSet } from 'svelte/reactivity';
+  import { SvelteMap, SvelteSet } from 'svelte/reactivity';
   import { DraftAutosave, type DraftAutosaveState } from '$lib/mail/mailDraftAutosave';
   import {
     localDraftOf,
@@ -471,6 +471,18 @@
    * nothing is guessed: no save, no close and no send until a read-back proves the mapping again.
    */
   let unverified = false;
+  /**
+   * The bytes of every file attached in THIS session, by upload id, released with the composer. They are the
+   * one source an unverified draft can be rebuilt from: part ids of the server draft are not stable, the
+   * files the reader chose are.
+   */
+  const sources = new SvelteMap<string, FileToUpload>();
+  /** The id a chip was first uploaded under: stable across a re-upload, so a rebuild changes no fingerprint. */
+  const origins = new SvelteMap<string, string>();
+  onDestroy(() => {
+    sources.clear();
+    origins.clear();
+  });
 
   /** The attachments of the message as the server must receive them now (see {@link held}). */
   function carriedByTheDraft(snapshot: Pick<OutgoingMessage, 'attachments'>) {
@@ -545,26 +557,62 @@
     await proveSavedParts();
   }
 
-  /** Before a save, a close or a send: proves again what is unproven. True when the attachments are sound. */
-  async function attachmentsSound(): Promise<boolean> {
-    if (!unverified) return true;
-    Log.d('MAIL-UI', 'the attachments are unverified: reading the draft back again');
-    await proveSavedParts();
-    return !unverified;
+  /**
+   * The message to save or send now, with attachments that are SOUND, or null when they cannot be made so.
+   * Unproven attachments are first read back again; if that does not prove them either, the draft's
+   * attachments are REBUILT from their sources: every file of this session is uploaded afresh and the
+   * message carries upload ids only, no part id, so nothing depends on how Zimbra numbered a part. Only a
+   * part kept from a draft opened earlier (`OWN_DRAFT`, no source here) cannot be rebuilt: that is the
+   * one case refused. A re-upload that fails throws, as any upload does.
+   */
+  async function soundOutgoing(): Promise<OutgoingMessage | null> {
+    if (unverified) {
+      Log.d('MAIL-UI', 'the attachments are unverified: reading the draft back again');
+      await proveSavedParts();
+    }
+    if (!unverified) return outgoing();
+    if (draft.forwardedParts.some((p) => p.messageId === OWN_DRAFT)) {
+      Log.w('MAIL-UI', 'unverified attachments of an opened draft cannot be rebuilt: refused');
+      return null;
+    }
+    const missing = draft.attachments.filter((a) => !sources.has(a.uploadId));
+    if (missing.length) {
+      Log.w('MAIL-UI', `${missing.length} attachment(s) have no source of this session: refused`);
+      return null;
+    }
+    Log.i(
+      'MAIL-UI',
+      `rebuilding ${draft.attachments.length} attachment(s) from their sources (the saved draft's parts are unproven)`
+    );
+    const rebuilt: UploadedAttachment[] = [];
+    for (const chip of draft.attachments) {
+      const source = sources.get(chip.uploadId)!;
+      const fresh = await api.upload(source);
+      sources.delete(chip.uploadId);
+      sources.set(fresh.uploadId, source);
+      origins.set(fresh.uploadId, origins.get(chip.uploadId) ?? chip.uploadId);
+      origins.delete(chip.uploadId);
+      rebuilt.push(fresh);
+    }
+    draft.attachments = rebuilt;
+    held = null;
+    savedUploads.clear();
+    ambiguousUploads.clear();
+    return outgoing();
   }
 
   // --- The server copy, saved after a pause in typing (`mailDraftAutosave.ts`, owner 2026-12-16) ---
   /** The last autosave's outcome, shown as one discreet line; null before the first one. */
   let autosaveState = $state<DraftAutosaveState>(null);
   const autosave = new DraftAutosave({
-    snapshot: () => (dirty && !sending && !closing && !unverified ? outgoing() : null),
+    snapshot: () => (dirty && !sending && !closing ? outgoing() : null),
     save: (message) => {
       carriedByTheSave = carriedOf(message);
       return api.saveDraft(message);
     },
-    beforeSave: attachmentsSound,
+    prepare: (message) => (unverified ? soundOutgoing() : Promise.resolve(message)),
     attachedKey: () =>
-      `${draft.attachments.map((a) => a.uploadId).join()}|${draft.forwardedParts.map((p) => p.messageId).join()}`,
+      `${draft.attachments.map((a) => origins.get(a.uploadId) ?? a.uploadId).join()}|${draft.forwardedParts.map((p) => p.messageId).join()}`,
     onSaved: async (id) => {
       await adoptSavedId(id);
       await holdSavedParts();
@@ -600,11 +648,14 @@
       const pending = { name: file.name, size: file.size };
       uploading = [...uploading, pending];
       try {
-        const uploaded: UploadedAttachment = await api.upload({
+        const source: FileToUpload = {
           filename: file.name,
           contentType: file.type || 'application/octet-stream',
           bytes: new Uint8Array(await file.arrayBuffer()),
-        });
+        };
+        const uploaded: UploadedAttachment = await api.upload(source);
+        sources.set(uploaded.uploadId, source);
+        origins.set(uploaded.uploadId, uploaded.uploadId);
         draft.attachments = [...draft.attachments, uploaded];
       } catch (err) {
         const kind = classifyMailFailure(err).kind;
@@ -617,6 +668,8 @@
   }
 
   function removeAttachment(uploadId: string) {
+    sources.delete(uploadId);
+    origins.delete(uploadId);
     if (ambiguousUploads.has(uploadId)) {
       markUnverified('a removed file shares its name with another');
     } else if (savedUploads.delete(uploadId) && held) {
@@ -657,14 +710,14 @@
     // An autosave in flight must land first: the send carries its draft id, so the sent mail removes it.
     autosave.cancel();
     await autosave.whenIdle();
-    if (!(await attachmentsSound())) {
-      Log.w('MAIL-UI', 'send refused: the draft attachments are not verified');
-      showToast(m.mail_attachments_unverified());
-      sending = false;
-      return;
-    }
     try {
-      const outcome = await sendMessage(outgoing());
+      const message = unverified ? await soundOutgoing() : outgoing();
+      if (!message) {
+        Log.w('MAIL-UI', 'send refused: the attachments of the opened draft are not verified');
+        showToast(m.mail_attachments_unverified());
+        return;
+      }
+      const outcome = await sendMessage(message);
       // Owed or held: the outbox holds it sealed now, so the composer's own copy is over as well.
       settleLocalCopy(outcome.kind === 'sent' ? 'sent' : `${outcome.kind} in the outbox`);
       if (outcome.kind === 'undoable') Log.d('MAIL-UI', 'the send is inside its undo window');
@@ -699,17 +752,21 @@
     // An autosave in flight lands first (and carries its draft id), so a close replaces it, never doubles it.
     autosave.cancel();
     await autosave.whenIdle();
-    if (!(await attachmentsSound())) {
-      Log.w('MAIL-UI', 'close refused: the draft attachments are not verified');
-      showToast(m.mail_attachments_unverified());
-      closing = false;
-      return;
-    }
     Log.d('MAIL-UI', 'composer closed with content - saved as a draft');
     try {
-      const message = outgoing();
-      if (autosave.isSaved(message)) Log.d('MAIL-UI', 'the autosave already holds this content');
-      else await adoptSavedId(await api.saveDraft(message));
+      const built = outgoing();
+      if (autosave.isSaved(built)) {
+        Log.d('MAIL-UI', 'the autosave already holds this content');
+      } else {
+        const message = unverified ? await soundOutgoing() : built;
+        if (!message) {
+          Log.w('MAIL-UI', 'close refused: the attachments of the opened draft are not verified');
+          showToast(m.mail_attachments_unverified());
+          closing = false;
+          return;
+        }
+        await adoptSavedId(await api.saveDraft(message));
+      }
       settleLocalCopy('saved as a draft');
       showToast(m.mail_draft_saved(), 'info');
     } catch (err) {
@@ -764,7 +821,11 @@
 
   {#if autosaveState}
     <p class="text-text-muted px-4 pb-1 text-xs" role="status" data-mail-autosave={autosaveState}>
-      {autosaveState === 'saved' ? m.mail_draft_saved() : m.mail_draft_not_saved()}
+      {autosaveState === 'saved'
+        ? m.mail_draft_saved()
+        : autosaveState === 'blocked'
+          ? m.mail_draft_attachments_blocked()
+          : m.mail_draft_not_saved()}
     </p>
   {/if}
   <div class="min-h-0 flex-1 overflow-y-auto">
@@ -965,13 +1026,17 @@
             <li
               class="border-cn-border flex items-center gap-2 rounded-lg border py-1.5 pr-1 pl-3 text-sm"
             >
-              <span class="text-text-main text-fade max-w-48 font-bold">{attachment.filename}</span>
+              <span class="text-text-main text-fade max-w-48 font-bold"
+                >{attachment.filename ?? sources.get(attachment.uploadId)?.filename ?? ''}</span
+              >
               <span class="text-text-muted text-xs">{formatFileSize(attachment.size)}</span>
               <Button
                 variant="ghost"
                 size="compact"
                 icon
-                aria-label={m.mail_compose_remove_attachment({ name: attachment.filename })}
+                aria-label={m.mail_compose_remove_attachment({
+                  name: attachment.filename ?? sources.get(attachment.uploadId)?.filename ?? '',
+                })}
                 onclick={() => removeAttachment(attachment.uploadId)}
               >
                 <X size={16} />

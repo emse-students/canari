@@ -996,8 +996,12 @@ describe('MailCompose autosave of a resumed draft with an attachment', () => {
   });
 
   /** Saves once with the resumed part, attaches `names` and saves again: the draft then holds them. */
-  const withUploads = async (names: string[], readBack: (ReturnType<typeof part>[] | Error)[]) => {
-    const c = render(withFile(), undefined, false, { kind: 'draft' });
+  const withUploads = async (
+    names: string[],
+    readBack: (ReturnType<typeof part>[] | Error)[],
+    initial: OutgoingMessage = withFile()
+  ) => {
+    const c = render(initial, undefined, false, { kind: 'draft' });
     names.forEach((n, i) => c.api.upload.mockResolvedValueOnce(upload(`up${i + 1}`, n)));
     let n = 1;
     c.api.saveDraft.mockImplementation(async () => `d-${++n}`);
@@ -1024,6 +1028,9 @@ describe('MailCompose autosave of a resumed draft with an attachment', () => {
     type(c.target, 'two');
     await vi.advanceTimersByTimeAsync(IDLE);
     // Still unproven: no second save carrying a stale part id, and the user is told the line is not saved.
+    expect(c.target.querySelector('[data-mail-autosave]')?.getAttribute('data-mail-autosave')).toBe(
+      'blocked'
+    );
     expect(c.api.saveDraft).toHaveBeenCalledTimes(1);
     c.api.message.mockResolvedValue({ attachments: [part('a.pdf', '7'), part('b.txt', '8')] });
     type(c.target, 'three');
@@ -1094,6 +1101,53 @@ describe('MailCompose autosave of a resumed draft with an attachment', () => {
     await vi.advanceTimersByTimeAsync(IDLE);
     const second = c.api.saveDraft.mock.calls[1][0];
     expect(second.forwardedParts.map((p) => p.part).sort()).toEqual(['3', '4']);
+  });
+
+  const fresh = (): OutgoingMessage => ({ ...withFile(), draftId: null, forwardedParts: [] });
+
+  it('unverified attachments of this session are rebuilt on send: upload ids only, no part id', async () => {
+    vi.useFakeTimers();
+    const c = await withUploads(['b.txt'], [new Error('network')], fresh());
+    expect(c.api.saveDraft).toHaveBeenCalledTimes(1);
+    c.api.upload.mockResolvedValueOnce(upload('up9', 'b.txt'));
+    c.api.message.mockRejectedValue(new Error('network'));
+    c.target.querySelector<HTMLButtonElement>('[data-mail-send]')!.click();
+    await vi.advanceTimersByTimeAsync(0);
+    const sent = c.api.send.mock.calls[0][0];
+    expect(sent.attachments.map((a) => a.uploadId)).toEqual(['up9']);
+    expect(sent.forwardedParts).toEqual([]);
+    const wire = sendMsgRequest(sent) as { SendMsgRequest: { m: Record<string, any> } };
+    expect(wire.SendMsgRequest.m.attach).toEqual({ aid: 'up9' });
+  });
+
+  it('two files of one name, one removed: the draft is rebuilt from the remaining source', async () => {
+    vi.useFakeTimers();
+    const c = await withUploads(
+      ['same.txt', 'same.txt'],
+      [[part('same.txt', '4'), part('same.txt', '5')]],
+      fresh()
+    );
+    c.target.querySelectorAll<HTMLButtonElement>('[aria-label*="same.txt"]')[1].click();
+    flushSync();
+    c.api.upload.mockResolvedValueOnce(upload('up9', 'same.txt'));
+    c.api.message.mockResolvedValue({ attachments: [part('same.txt', '7')] });
+    type(c.target, 'two');
+    await vi.advanceTimersByTimeAsync(IDLE);
+    expect(c.api.upload).toHaveBeenCalledTimes(3);
+    const second = c.api.saveDraft.mock.calls[1][0];
+    expect(second.attachments.map((a) => a.uploadId)).toEqual(['up9']);
+    expect(second.forwardedParts).toEqual([]);
+  });
+
+  it('a close with unverified attachments of this session saves a rebuilt draft', async () => {
+    vi.useFakeTimers();
+    const c = await withUploads(['b.txt'], [[part('zz.txt', '4')]], fresh());
+    type(c.target, 'two');
+    c.api.upload.mockResolvedValueOnce(upload('up9', 'b.txt'));
+    c.api.message.mockRejectedValue(new Error('network'));
+    await c.app.close();
+    expect(c.api.saveDraft).toHaveBeenCalledTimes(2);
+    expect(c.api.saveDraft.mock.calls[1][0].attachments.map((a) => a.uploadId)).toEqual(['up9']);
   });
 
   it('a keystroke during a slow close save fires no second save', async () => {
