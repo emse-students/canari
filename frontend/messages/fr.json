@@ -4610,11 +4610,19 @@
   ],
   "calendar_month_grid_label": "Calendrier du mois",
   "calendar_month_space_label": "{formation} · {campus}",
-  "calendar_month_space_picker": "Agenda",
   "calendar_month_spaces_label": "Agendas couverts par ce calendrier",
   "calendar_month_spaces_all": "Tout cocher",
   "calendar_month_spaces_hint": "Un seul calendrier est publié pour tous les agendas cochés.",
-  "calendar_month_absorbs_warning": "Enregistrer remplace {count} autre(s) calendrier(s) de ce mois qui couvre(nt) un agenda coché : {sheets}.",
+  "calendar_month_absorbs_warning": [
+    {
+      "declarations": ["input count", "local countPlural = count: plural"],
+      "selectors": ["countPlural"],
+      "match": {
+        "countPlural=one": "Enregistrer remplace {count} autre calendrier de ce mois qui couvre un agenda coché : {sheets}.",
+        "countPlural=other": "Enregistrer remplace {count} autres calendriers de ce mois qui couvrent un agenda coché : {sheets}."
+      }
+    }
+  ],
   "calendar_month_absorbs_live": "publié",
   "calendar_month_shared_spaces": "Ces agendas, gérés par d'autres, restent sur ce calendrier et vous ne pouvez pas les retirer : {spaces}.",
   "calendar_month_spaces_not_saved": "Les agendas cochés ne sont pas ceux du calendrier enregistré : enregistrez d'abord.",
