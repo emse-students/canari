@@ -1196,6 +1196,32 @@ describe('the leave-screen hand-off to the native process (iPhone 12, 1.10.3-alp
     await holdsSettled();
   });
 
+  it('hands over the lines the leave sequence logs AFTER the screen edge, sync and after an await (1.11.0-alpha.3)', async () => {
+    appLog.installAppLogFlushTriggers();
+    appLog.captureConsoleLine('log', ['[API] before the leave']);
+    screen.change(false);
+    // The session's leave sequence runs after the edge listener.
+    appLog.captureConsoleLine('log', ['[LIFECYCLE] App in background - connection paused.']);
+    await Promise.resolve();
+    appLog.captureConsoleLine('log', ['[MLS] state handed off to the background engines']);
+    const handed = spill.file
+      .flatMap((l) => (JSON.parse(l).text as string).split('\n'))
+      .map(lineOf);
+    expect(handed).toEqual([
+      '[API] before the leave',
+      '[LIFECYCLE] App in background - connection paused.',
+      '[MLS] state handed off to the background engines',
+    ]);
+    await holdsSettled();
+  });
+
+  it('hands over nothing per line while on screen', async () => {
+    appLog.installAppLogFlushTriggers();
+    appLog.captureConsoleLine('log', ['[API] on screen']);
+    expect(spill.file).toHaveLength(0);
+    await holdsSettled();
+  });
+
   it('never makes the IndexedDB write wait for the hand-off reply (a frozen IPC must not delay it)', async () => {
     spill.hang = true;
     appLog.installAppLogFlushTriggers();

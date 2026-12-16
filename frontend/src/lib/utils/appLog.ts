@@ -257,6 +257,12 @@ function push(line: string, seq: number, askFlush = true): void {
     pendingChars -= oldest.length + 1;
     droppedLines++;
   }
+  // Off screen, every line is handed over AS IT IS CAPTURED, before any write can take it from the
+  // batch: the leave sequence (LIFECYCLE, MLS hand-off, share targets) logs AFTER the screen edge,
+  // some of it after an await, so an edge-only hand-off saved the lines before the leave and lost
+  // the leave's own (iPhone 12, 1.11.0-alpha.3). No timer, no listener order: the line is handed
+  // over by the call that captured it.
+  if (offScreen) handOffToNative();
   if (!askFlush || holdingForScreen || writerEnded()) return;
   if (persistence === 'failed') {
     // A stopped writer is asked again once per FLUSH_LINES new lines, never at every line.
@@ -801,7 +807,19 @@ let spilledThroughSeq = 0;
  * there is nothing to hand over.
  */
 function handOffToNative(): Promise<void> | null {
-  if (!isSpillAvailable() || writerEnded()) return null;
+  if (!isSpillAvailable() || writerEnded() || handingOff) return null;
+  handingOff = true;
+  try {
+    return handOffNow();
+  } finally {
+    handingOff = false;
+  }
+}
+
+/** Guards the hand-off against re-entry (a line it captures itself while posting). */
+let handingOff = false;
+
+function handOffNow(): Promise<void> | null {
   const from = pendingSeqs.findIndex((n) => n > spilledThroughSeq);
   if (from < 0) {
     console.debug('[APPLOG] hand-off: nothing new to hand to the native process');
