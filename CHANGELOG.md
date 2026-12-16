@@ -5615,7 +5615,7 @@ own error log to `crit` ([logging](docs/wiki/infrastructure/logging.md#the-error
 
 ### Security - production's adminer runs upstream's image with Alpine's `libpq` upgraded to 18.7
 
-Upstream's newest adminer carried `libpq 18.6-r0` and 38 HIGH PostgreSQL advisories, failing the image scan on every pull request; every release now builds `infrastructure/local/Dockerfile.adminer` (the same digest plus `apk upgrade libpq`) and the scan reads the built image, until upstream ships the fix ([legacy-compatibility](docs/wiki/legacy-compatibility.md#removal-once-upstream-adminer-ships-libpq--187-r0---the-adminer-image-this-repository-builds-owner-2026-11-13)).
+Upstream's newest adminer carried `libpq 18.6-r0` and 38 HIGH PostgreSQL advisories, failing the image scan on every pull request; every release now builds `infrastructure/local/Dockerfile.adminer` (the same digest plus `apk upgrade libpq`) and the scan reads the built image, until upstream ships the fix ([legacy-compatibility](docs/wiki/cicd.md#container-images-are-scanned-2026-10-23)).
 
 ### Fixed - the image scan allowlists the 34 libpq5 advisories of 2026-11-13 in authentik 2026.8.5
 
