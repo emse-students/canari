@@ -90,6 +90,17 @@ pub const UPSTREAM_CONNECT_DEADLINE: Duration = Duration::from_secs(10);
 /// reaches it as an unexplained 1006. Ten seconds of margin, so the two never race
 /// (`.github/scripts/tests/mail-relay-route.test.mjs` holds both bounds).
 pub const IDLE_DEADLINE: Duration = Duration::from_secs(90);
+/// How often the relay sends the client a WebSocket Ping while the pipe carries nothing. The
+/// SMALLEST idle bound of any hop in front of the relay is 60 s (a hop outside this repository cut
+/// a silent wait at exactly 60 s, 2026-12-16), so a connection is never silent for longer than this:
+/// two pings fit inside that bound. A ping is NOT activity for [`IDLE_DEADLINE`] (an abandoned
+/// connection must still end), it only keeps the path alive. The client's WaitSet is also asked for
+/// a wait that ends under the same bound (`WAIT_TIMEOUT_SECONDS`, docs/wiki/mail-client-transport.md).
+pub const KEEPALIVE_PING_INTERVAL: Duration = Duration::from_secs(20);
+/// The smallest idle bound of any hop in front of the relay, see [`KEEPALIVE_PING_INTERVAL`].
+const HOP_IDLE_FLOOR: Duration = Duration::from_secs(60);
+const _: () = assert!(KEEPALIVE_PING_INTERVAL.as_secs() * 2 <= HOP_IDLE_FLOOR.as_secs());
+const _: () = assert!(HOP_IDLE_FLOOR.as_secs() < IDLE_DEADLINE.as_secs());
 /// How long the eligibility question to core-service may take. core-service answers it with ONE
 /// primary-key read of `users.mailClass` and asks nobody else, so a slower answer is a fault.
 pub const ELIGIBILITY_DEADLINE: Duration = Duration::from_secs(5);
@@ -895,6 +906,12 @@ async fn pipe(
     let mut window_bytes = 0u64;
     let idle = tokio::time::sleep(idle_after);
     tokio::pin!(idle);
+    // The first tick is one interval away (`interval_at`), a missed one is skipped, never replayed.
+    let mut keepalive = tokio::time::interval_at(
+        tokio::time::Instant::now() + KEEPALIVE_PING_INTERVAL,
+        KEEPALIVE_PING_INTERVAL,
+    );
+    keepalive.set_missed_tick_behavior(tokio::time::MissedTickBehavior::Skip);
     let (mut ws_tx, mut ws_rx) = socket.split();
     let (mut tcp_rx, mut tcp_tx) = stream.into_split();
     let mut tally = Tally::default();
@@ -954,6 +971,11 @@ async fn pipe(
                     break RelayEnd::UpstreamFault;
                 }
             },
+            _ = keepalive.tick() => {
+                if ws_tx.send(Message::Ping(Vec::new().into())).await.is_err() {
+                    break RelayEnd::ClientClosed;
+                }
+            }
             () = &mut idle => break RelayEnd::Idle,
         }
     };
