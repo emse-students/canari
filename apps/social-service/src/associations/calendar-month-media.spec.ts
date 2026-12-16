@@ -13,11 +13,18 @@ const LIVING = '11111111-1111-4111-8111-111111111111';
 const DELETED = '22222222-2222-4222-8222-222222222222';
 
 function setup(
-  opts: { cited?: string[]; listed?: Array<{ mediaId: string; space: string }> } = {}
+  opts: {
+    cited?: string[];
+    listed?: Array<{ mediaId: string; space: string }>;
+    emptied?: number;
+  } = {}
 ) {
   const cited = new Set(opts.cited ?? []);
   const query = jest.fn(async (sql: string, params: unknown[] = []) => {
     if (sql.includes('pg_advisory_xact_lock')) return [];
+    if (sql.startsWith('DELETE FROM calendar_month_projects')) {
+      return Array.from({ length: opts.emptied ?? 0 }, (_, i) => ({ id: `empty-${i}` }));
+    }
     if (sql.includes('FROM spaces')) {
       return (params[0] as string[]).filter((id) => id === LIVING).map((id) => ({ id }));
     }
@@ -58,7 +65,7 @@ function setup(
     log: logged.log,
     debug: () => {},
   });
-  return { media, post, manager, logged };
+  return { media, post, manager, logged, db };
 }
 
 describe('CalendarMonthMedia', () => {
@@ -116,6 +123,15 @@ describe('CalendarMonthMedia', () => {
     const alive = setup({ listed: [{ mediaId: 'orphan', space: LIVING }] });
     await alive.media.reconcileOnce();
     expect(alive.logged.warn).toHaveBeenCalledWith(expect.stringContaining('living space'));
+  });
+
+  it('removes the saved projects covering no space (all deleted) before it lists the orphans, and says so', async () => {
+    const { media, db, logged } = setup({ emptied: 2 });
+    await media.reconcileOnce();
+    const sweep = (db.query as jest.Mock).mock.calls[0][0] as string;
+    expect(sweep).toContain('DELETE FROM calendar_month_projects');
+    expect(sweep).toContain('NOT EXISTS');
+    expect(logged.log).toHaveBeenCalledWith(expect.stringContaining('2 saved project(s)'));
   });
 
   it('reads a space out of its own binding only', () => {

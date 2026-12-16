@@ -9,8 +9,6 @@
   import { goto } from '$app/navigation';
   import { isGlobalAdmin, isAssociationSuperAdmin, fetchMyProfile } from '$lib/stores/user';
   import AgendaSelectionFields from '$lib/components/calendar/AgendaSelectionFields.svelte';
-  import Picker from '$lib/components/ui/Picker.svelte';
-  import type { PickerOption } from '$lib/components/ui/picker';
   import {
     defaultAgendaSelection,
     EMPTY_AGENDA_SELECTION,
@@ -52,10 +50,14 @@
     type CalendarExportOptions,
   } from '$lib/utils/calendarExport';
   import {
+    absorbedSheetsLabel,
     dateOfMonthKey,
     eventsFingerprint,
+    keyOfSpaces,
     monthKeyOf,
     monthSpaceLabel,
+    monthSpacesLabel,
+    monthWriteFailureText,
     photoSourceOf,
     publicationStaleness,
     sameSettings,
@@ -121,8 +123,8 @@
 
   /**
    * THE AGENDA IS ONE PER SELECTION (D40): the sheet is a campus's and/or a formation's, so the page
-   * ALWAYS sends one. With a space the caller manages chosen, the selection IS that space (a saved
-   * month belongs to one space, owner 2026-12-01); without one - a caller who manages no space -
+   * ALWAYS sends one. With spaces the caller manages ticked, the selection IS those spaces (one
+   * saved month covers the ticked spaces, owner 2026-12-16); without one - a caller who manages no space -
    * the reader's own spaces by default, a required choice when they have none, and nothing is saved.
    * One association's sheet needs none: the association IS the selection.
    */
@@ -136,26 +138,32 @@
   }
 
   /**
-   * WHICH sheet the events on screen are - `space|month`, the space empty without one - or null
+   * WHICH sheet the events on screen are - `spaces|month`, the spaces empty without any - or null
    * while none is loaded. The staleness check and the publish read it: between two months, or two
-   * spaces, the events on screen are not the target's.
+   * sets of spaces, the events on screen are not the target's.
    */
   let eventsTarget = $state<string | null>(null);
   /** Bumped by every events load, so a slower answer for a month left behind is dropped. */
   let eventsSeq = 0;
 
-  /** The key `eventsTarget` compares: one space's one month. */
-  function targetKey(space: string, month: string): string {
-    return `${space}|${month}`;
+  /** The key `eventsTarget` compares: one set of spaces' one month. */
+  function targetKey(spacesKey: string, month: string): string {
+    return `${spacesKey}|${month}`;
   }
 
-  async function loadMonth() {
-    void loadProject();
+  /**
+   * Loads the month: its project and its events. `adopt` (a month opened, not a space ticked) lets
+   * the project's own spaces replace the ticked ones - all of them by default for a month never
+   * saved - and reloads once if that changed the set.
+   */
+  async function loadMonth(adopt = true) {
+    void loadProject(adopt);
     const seq = ++eventsSeq;
     const askedMonth = monthKeyOf(focusDate);
-    // With a space, the sheet is the SPACE's (review of #4342): the events its students are shown,
+    // With spaces, the sheet is the SPACES' (review of #4342): the events their students are shown,
     // the same for every editor - never the editor's own agenda.
-    const askedSpace = projectMode ? spaceId : '';
+    const askedSpaces = projectMode ? [...ticked] : [];
+    const askedSpace = keyOfSpaces(askedSpaces);
     if (!askedSpace && !filterAssociationId && !isAgendaSelected(selection)) {
       events = [];
       eventsTarget = null;
@@ -169,14 +177,15 @@
       const start = new Date(focusDate.getFullYear(), focusDate.getMonth(), 1, 0, 0, 0, 0);
       const end = new Date(focusDate.getFullYear(), focusDate.getMonth() + 1, 0, 23, 59, 59, 999);
       const range = { from: start.toISOString(), to: end.toISOString() };
-      found = askedSpace
-        ? await listMonthSheetEvents(askedSpace, range)
-        : await listAggregatedCalendarFeed({
-            ...range,
-            associationId: filterAssociationId || undefined,
-            campus: filterAssociationId ? undefined : selection.campus || undefined,
-            formation: filterAssociationId ? undefined : selection.formation || undefined,
-          });
+      found =
+        askedSpaces.length > 0
+          ? await listMonthSheetEvents(askedSpaces, range)
+          : await listAggregatedCalendarFeed({
+              ...range,
+              associationId: filterAssociationId || undefined,
+              campus: filterAssociationId ? undefined : selection.campus || undefined,
+              formation: filterAssociationId ? undefined : selection.formation || undefined,
+            });
       loaded = true;
     } catch (err) {
       Log.w('calendar.export: events load failed, sheet drawn empty', { month: askedMonth, err });
@@ -242,12 +251,10 @@
    * editing it", carte-vie-asso.md), and nothing republishes by itself.
    */
   let spaces = $state<MonthSpace[]>([]);
-  let spaceId = $state('');
-  const projectMode = $derived(!filterAssociationId && spaceId !== '');
-  const space = $derived(spaces.find((s) => s.id === spaceId) ?? null);
-  const spaceOptions = $derived<PickerOption[]>(
-    spaces.map((s) => ({ value: s.id, label: monthSpaceLabel(s) }))
-  );
+  /** The spaces the month covers: every offered one by default (owner, 2026-12-16), never none. */
+  let ticked = $state<string[]>([]);
+  const tickedKey = $derived(keyOfSpaces(ticked));
+  const projectMode = $derived(!filterAssociationId && ticked.length > 0);
   let monthState = $state<MonthEditorState<SheetSettings> | null>(null);
   let savedMonths = $state<MonthListItem[]>([]);
   /**
@@ -273,7 +280,9 @@
    * the load that answers it.
    */
   const onTarget = $derived(
-    monthState !== null && monthState.month === monthKey && monthState.space.id === spaceId
+    monthState !== null &&
+      monthState.month === monthKey &&
+      keyOfSpaces(monthState.spaces.map((s) => s.id)) === tickedKey
   );
   /**
    * A SAVED PHOTO THE SHEET ON SCREEN DOES NOT DRAW (review of #4342, M2): its decryption failed,
@@ -281,16 +290,24 @@
    * refused, and the panel says why, until the photo is chosen again or removed.
    */
   const photoMissing = $derived(photo.ref !== null && opts.bgDataUrl === null);
+  /** Whether the ticked spaces differ from the ones the saved project covers. */
+  const spacesDiffer = $derived(
+    project !== null &&
+      keyOfSpaces(project.spaceIds.filter((id) => !sharedIds.has(id))) !== tickedKey
+  );
+  /** The spaces of the saved sheet the caller does not manage: kept by a save, never ticked here. */
+  const sharedIds = $derived(new Set((monthState?.sharedSpaces ?? []).map((s) => s.id)));
   /** Whether what the editor shows differs from what the server holds for this month. */
   const dirty = $derived(
     projectMode &&
       monthState !== null &&
       (project === null ||
+        spacesDiffer ||
         !sameSettings(sheetSettingsOf(opts), project.settings) ||
         (photo.ref?.mediaId ?? null) !== (project.photo?.mediaId ?? null))
   );
 
-  /** Loads the caller's spaces, then picks the first: a BDE usually manages one. */
+  /** Loads the caller's spaces and ticks every one: one publication covers them all by default. */
   async function loadSpaces() {
     try {
       spaces = await listMonthSpaces();
@@ -298,35 +315,71 @@
       Log.w('calendar.export: month spaces unavailable, nothing can be saved', err);
       spaces = [];
     }
-    spaceId = spaces[0]?.id ?? '';
+    ticked = spaces.map((s) => s.id).sort();
     Log.d('calendar.export: month spaces', { count: spaces.length });
-    if (space) selection = { campus: space.campus, formation: space.formation } as AgendaSelection;
   }
 
-  function spaceChanged(next: string) {
+  /** Ticks or unticks one space; the last ticked one stays (a sheet covers at least one). */
+  function toggleSpace(id: string, box: HTMLInputElement) {
+    if (busy) {
+      box.checked = ticked.includes(id);
+      return;
+    }
+    const next = ticked.includes(id) ? ticked.filter((t) => t !== id) : [...ticked, id];
+    if (next.length === 0) {
+      Log.d('calendar.export: the last ticked space stays', { id });
+      // The native box already flipped: put it back, the state did not change.
+      box.checked = true;
+      return;
+    }
+    ticked = next.sort();
+    Log.d('calendar.export: spaces ticked', { count: ticked.length });
+    void loadMonth(false);
+  }
+
+  function tickAllSpaces() {
     if (busy) return;
-    spaceId = next;
-    if (space) selection = { campus: space.campus, formation: space.formation } as AgendaSelection;
-    void loadMonth();
+    ticked = spaces.map((s) => s.id).sort();
+    void loadMonth(false);
   }
 
   /** Loads the month's project (or its pre-fill) into the controls, and the list of saved months. */
-  async function loadProject() {
+  async function loadProject(adopt: boolean) {
     if (!projectMode) return;
     const seq = ++loadSeq;
-    const [askedSpace, askedMonth] = [spaceId, monthKey];
+    const [askedSpaces, askedMonth] = [[...ticked], monthKey];
     try {
       const [state, months] = await Promise.all([
-        getMonthEditorState<SheetSettings>(askedSpace, askedMonth),
-        listSavedMonths(askedSpace),
+        getMonthEditorState<SheetSettings>(askedSpaces, askedMonth),
+        listSavedMonths(askedSpaces),
       ]);
       if (seq !== loadSeq) return;
       savedMonths = months;
       await applyLoadedState(state, seq);
+      if (seq === loadSeq && adopt) adoptSpacesOf(state, askedSpaces);
     } catch (err) {
       Log.w('calendar.export: month load failed', { month: askedMonth, err });
       if (seq === loadSeq) showToast(m.calendar_month_load_failed(), 'error');
     }
+  }
+
+  /**
+   * A month OPENED takes the spaces its project covers (the ones the caller manages), or every
+   * offered space when it was never saved, and reloads once when that changes the ticked set: the
+   * events on screen are the new set's. The reload does not adopt, so this cannot loop.
+   */
+  function adoptSpacesOf(state: MonthEditorState<SheetSettings>, asked: string[]) {
+    const offered = new Set(spaces.map((s) => s.id));
+    const wanted = state.project
+      ? state.project.spaceIds.filter((id) => offered.has(id))
+      : [...offered];
+    if (wanted.length === 0 || keyOfSpaces(wanted) === keyOfSpaces(asked)) return;
+    Log.d('calendar.export: the month opens on its own spaces', {
+      month: state.month,
+      count: wanted.length,
+    });
+    ticked = wanted.sort();
+    void loadMonth(false);
   }
 
   /** Puts a freshly OPENED month into the controls: its own state, else its pre-fill, else defaults. */
@@ -349,8 +402,14 @@
         );
       }
     }
-    // Only the load still asked for, and only for the month and space still on screen.
-    if (seq !== loadSeq || state.month !== monthKey || state.space.id !== spaceId) return;
+    // Only the load still asked for, and only for the month and spaces still on screen.
+    if (
+      seq !== loadSeq ||
+      state.month !== monthKey ||
+      keyOfSpaces(state.spaces.map((s) => s.id)) !== tickedKey
+    ) {
+      return;
+    }
     monthState = state;
     photo = nextPhoto;
     opts = { ...DEFAULT_EXPORT_OPTIONS, ...source?.settings, bgDataUrl };
@@ -366,12 +425,12 @@
 
   /**
    * Takes the server's answer to a WRITE. The list of saved months follows it whatever is on
-   * screen; the controls take it only when it IS the month and space on screen - a write that
+   * screen; the controls take it only when it IS the month and spaces on screen - a write that
    * answers after the editor moved never puts the old month into the new one (review of #4342).
    */
   function applyWrittenState(state: MonthEditorState<SheetSettings>) {
-    if (state.space.id !== spaceId) {
-      Log.w('calendar.export: a write answered for a space no longer on screen, dropped', {
+    if (keyOfSpaces(state.spaces.map((s) => s.id)) !== tickedKey) {
+      Log.w('calendar.export: a write answered for spaces no longer on screen, dropped', {
         month: state.month,
       });
       return;
@@ -407,7 +466,9 @@
     const pub = monthState?.publication;
     const saved = monthState?.project;
     const month = monthState?.month;
-    const target = monthState ? targetKey(monthState.space.id, monthState.month) : null;
+    const target = monthState
+      ? targetKey(keyOfSpaces(monthState.spaces.map((s) => s.id)), monthState.month)
+      : null;
     if (!pub || !saved || !month || loading || target !== eventsTarget) {
       staleness = null;
       return;
@@ -450,9 +511,9 @@
       : ''
   );
 
-  /** One space's one month: what a write is about, fixed when it is asked. */
+  /** One set of spaces' one month: what a write is about, fixed when it is asked. */
   interface MonthTarget {
-    spaceId: string;
+    spaceIds: string[];
     month: string;
   }
 
@@ -467,7 +528,7 @@
   ): Promise<MonthEditorState<SheetSettings> | null> {
     try {
       const state = await saveMonthProject<SheetSettings>(
-        target.spaceId,
+        target.spaceIds,
         target.month,
         settings,
         source
@@ -477,7 +538,7 @@
       return state;
     } catch (err) {
       Log.w('calendar.export: month save failed', { month: target.month, err });
-      showToast(m.calendar_month_save_failed(), 'error');
+      showToast(monthWriteFailureText(err, m.calendar_month_save_failed()), 'error');
       return null;
     }
   }
@@ -488,10 +549,10 @@
   }
 
   async function handleSave() {
-    if (busy || !space || !onTarget) return;
+    if (busy || !projectMode || !onTarget) return;
     busy = 'save';
     try {
-      const target = { spaceId: space.id, month: monthKey };
+      const target = { spaceIds: [...ticked], month: monthKey };
       if (await saveMonth(target, sheetSettingsOf(opts), editorPhotoSource())) {
         showToast(m.calendar_month_saved_toast(), 'info');
       }
@@ -513,9 +574,10 @@
   async function handlePublish() {
     // Only the events of THIS month of THIS space, loaded: a failed or late load would freeze a
     // wrong sheet.
-    if (busy || !space || !onTarget || eventsTarget !== targetKey(space.id, monthKey)) return;
+    if (busy || !projectMode || !onTarget || eventsTarget !== targetKey(tickedKey, monthKey))
+      return;
     const snap = {
-      target: { spaceId: space.id, month: monthKey },
+      target: { spaceIds: [...ticked], month: monthKey },
       focusDate: new Date(focusDate),
       events: $state.snapshot(events) as AssociationCalendarFeedEvent[],
       opts: $state.snapshot(opts) as Required<CalendarExportOptions>,
@@ -550,7 +612,7 @@
         eventsFingerprint(snap.target.month, snap.events),
       ]);
       const state = await publishMonth<SheetSettings>(
-        snap.target.spaceId,
+        snap.target.spaceIds,
         snap.target.month,
         { pdf, png },
         { settingsFingerprint: s, eventsFingerprint: e }
@@ -564,15 +626,18 @@
       showToast(m.calendar_month_published_toast(), 'info');
     } catch (err) {
       Log.w('calendar.export: month publish failed', { month: snap.target.month, err });
-      showToast(uploadFailureText(err, m.calendar_month_publish_failed()), 'error');
+      showToast(
+        monthWriteFailureText(err, uploadFailureText(err, m.calendar_month_publish_failed())),
+        'error'
+      );
     } finally {
       busy = null;
     }
   }
 
   async function handleUnpublish() {
-    if (busy || !space || !onTarget) return;
-    const target = { spaceId: space.id, month: monthKey };
+    if (busy || !projectMode || !onTarget) return;
+    const target = { spaceIds: [...ticked], month: monthKey };
     const confirmed = await showConfirm(
       m.calendar_month_unpublish_confirm({ month: monthName(target.month) }),
       { danger: true, confirmLabel: m.calendar_month_unpublish() }
@@ -580,11 +645,11 @@
     if (!confirmed || busy) return;
     busy = 'unpublish';
     try {
-      applyWrittenState(await unpublishMonth<SheetSettings>(target.spaceId, target.month));
+      applyWrittenState(await unpublishMonth<SheetSettings>(target.spaceIds, target.month));
       Log.i('calendar.export: month unpublished', { month: target.month });
     } catch (err) {
       Log.w('calendar.export: month unpublish failed', { month: target.month, err });
-      showToast(m.calendar_month_unpublish_failed(), 'error');
+      showToast(monthWriteFailureText(err, m.calendar_month_unpublish_failed()), 'error');
     } finally {
       busy = null;
     }
@@ -599,14 +664,14 @@
    *
    * WITH A SPACE, CHOOSING A PHOTO SAVES THE MONTH: the picture is encrypted and uploaded to the
    * media service (never a data URL in the project), and the month is saved citing it and the
-   * colours just derived - the save claims it for the space.
+   * colours just derived - the save claims it for the spaces.
    */
   async function handleBgChange(e: Event) {
     const input = e.target as HTMLInputElement;
     const file = input.files?.[0] ?? null;
     input.value = '';
     if (!file || busy) return;
-    if (!projectMode || !space) {
+    if (!projectMode) {
       const dataUrl = await fileToDataUrl(file);
       opts.bgDataUrl = dataUrl;
       const palette = await paletteFromImage(dataUrl);
@@ -614,7 +679,7 @@
       return;
     }
     if (!onTarget) return;
-    const target = { spaceId: space.id, month: monthKey };
+    const target = { spaceIds: [...ticked], month: monthKey };
     busy = 'photo';
     try {
       const prepared = await prepareQuestionImage(file);
@@ -623,7 +688,13 @@
       const next = { ...opts, ...palette, bgDataUrl: dataUrl };
       const ref = await uploadSheetMedia(prepared, prepared.name || 'photo');
       const state = await saveMonth(target, sheetSettingsOf(next), { upload: ref });
-      if (state && state.space.id === spaceId && state.month === monthKey) opts = next;
+      if (
+        state &&
+        keyOfSpaces(state.spaces.map((s) => s.id)) === tickedKey &&
+        state.month === monthKey
+      ) {
+        opts = next;
+      }
       Log.d('calendar.export: month photo set', { month: target.month, saved: !!state });
     } catch (err) {
       Log.w('calendar.export: month photo failed', { month: target.month, err });
@@ -776,27 +847,55 @@
           class="border-cn-border bg-cn-surface space-y-5 rounded-2xl border p-5 shadow-sm lg:sticky lg:top-4"
         >
           {#if projectMode}
-            <!-- A saved month belongs to ONE space (owner, 2026-12-01): the spaces offered are the
-                 ones the caller manages, and one space is a fact, not a choice. -->
-            <div class="space-y-1">
+            <!-- One month covers the spaces ticked here (owner, 2026-12-16), every one the caller
+                 manages ticked by default, and is published ONCE for all of them. -->
+            <fieldset class="space-y-2" data-testid="month-spaces">
+              <legend class="text-text-muted text-xs font-bold">
+                {m.calendar_month_spaces_label()}
+              </legend>
+              {#each spaces as sp (sp.id)}
+                <label class="text-text-main flex items-center gap-2 text-sm font-medium">
+                  <input
+                    type="checkbox"
+                    class="accent-cn-primary size-4"
+                    data-testid="month-space-{sp.id}"
+                    checked={ticked.includes(sp.id)}
+                    disabled={busy !== null}
+                    onchange={(e) => toggleSpace(sp.id, e.currentTarget)}
+                  />
+                  {monthSpaceLabel(sp)}
+                </label>
+              {/each}
               {#if spaces.length > 1}
-                <label for="month-space" class="text-text-muted text-xs font-bold"
-                  >{m.calendar_month_space_picker()}</label
-                >
-                <Picker
-                  id="month-space"
-                  value={spaceId}
-                  options={spaceOptions}
-                  label={m.calendar_month_space_picker()}
-                  triggerClass="border-cn-border text-text-main flex w-full items-center justify-between gap-2 rounded-xl border bg-(--cn-surface) px-3 py-2 text-left text-sm font-medium"
-                  onValueChange={spaceChanged}
-                  disabled={busy !== null}
-                />
-              {:else if space}
-                <p class="text-text-muted text-xs font-bold">{m.calendar_month_space_picker()}</p>
-                <p class="text-text-main text-sm font-bold">{monthSpaceLabel(space)}</p>
+                <p class="text-text-muted text-xs">{m.calendar_month_spaces_hint()}</p>
+                {#if ticked.length < spaces.length}
+                  <Button
+                    variant="secondary"
+                    size="compact"
+                    data-testid="month-spaces-all"
+                    onclick={tickAllSpaces}
+                    disabled={busy !== null}
+                  >
+                    {m.calendar_month_spaces_all()}
+                  </Button>
+                {/if}
               {/if}
-            </div>
+              {#if (monthState?.sharedSpaces.length ?? 0) > 0 && onTarget}
+                <p class="text-text-muted text-xs" data-testid="month-shared">
+                  {m.calendar_month_shared_spaces({
+                    spaces: monthSpacesLabel(monthState?.sharedSpaces ?? []),
+                  })}
+                </p>
+              {/if}
+              {#if (monthState?.absorbed.length ?? 0) > 0 && onTarget}
+                <p class="text-amber-warn-text text-xs font-semibold" data-testid="month-absorbs">
+                  {m.calendar_month_absorbs_warning({
+                    count: monthState?.absorbed.length ?? 0,
+                    sheets: absorbedSheetsLabel(monthState?.absorbed ?? []),
+                  })}
+                </p>
+              {/if}
+            </fieldset>
             <hr class="border-cn-border/60" />
           {:else if !filterAssociationId}
             <AgendaSelectionFields {selection} {reader} onChange={selectionChanged} />
@@ -1086,7 +1185,7 @@
                     loading ||
                     !onTarget ||
                     photoMissing ||
-                    eventsTarget !== targetKey(spaceId, monthKey)}
+                    eventsTarget !== targetKey(tickedKey, monthKey)}
                   aria-busy={busy === 'publish'}
                 >
                   <Send size={16} aria-hidden="true" />
@@ -1099,7 +1198,7 @@
                   size="compact"
                   data-testid="month-unpublish"
                   onclick={handleUnpublish}
-                  disabled={busy !== null || !onTarget}
+                  disabled={busy !== null || !onTarget || spacesDiffer}
                 >
                   <CloudOff size={14} aria-hidden="true" />
                   {m.calendar_month_unpublish()}

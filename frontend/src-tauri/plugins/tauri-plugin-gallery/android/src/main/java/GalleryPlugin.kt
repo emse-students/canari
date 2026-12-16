@@ -307,7 +307,9 @@ class GalleryPlugin(private val activity: Activity) : Plugin(activity) {
                 val kept = displayNameOf(uri) ?: wanted
                 if (kept != wanted) Log.d(TAG, "saveDownload: name taken, MediaStore kept a free one")
                 Log.d(TAG, "saveDownload: $written bytes published")
-                invoke.resolve(JSObject().put("status", "saved").put("name", kept).put("written", written))
+                invoke.resolve(
+                    JSObject().put("status", "saved").put("name", kept).put("written", written).put("uri", uri.toString())
+                )
             } catch (e: Throwable) {
                 // A half-written row must not stay in Downloads as a broken file.
                 uri?.let { row ->
@@ -320,6 +322,35 @@ class GalleryPlugin(private val activity: Activity) : Plugin(activity) {
                 Log.e(TAG, "saveDownload failed: ${e.javaClass.simpleName}")
                 invoke.reject("saveDownload failed: ${e.javaClass.simpleName}")
             }
+        }
+    }
+
+    @InvokeArg
+    class OpenDownloadArgs {
+        lateinit var uri: String
+    }
+
+    /**
+     * Opens a file this app saved into Downloads with the app that handles its type: the Open action
+     * of the "saved into Downloads" notice. The row is ours, so read access is granted for it alone.
+     * No handler installed is a rejection the page reports, never a silent nothing.
+     */
+    @Command
+    fun openDownload(invoke: Invoke) {
+        val args = invoke.parseArgs(OpenDownloadArgs::class.java)
+        try {
+            val row = Uri.parse(args.uri)
+            // The type MediaStore recorded for the row (set from the file name when it was saved).
+            val type = activity.contentResolver.getType(row) ?: "*/*"
+            Log.i(TAG, "openDownload: $type")
+            val intent = Intent(Intent.ACTION_VIEW)
+                .setDataAndType(row, type)
+                .addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION or Intent.FLAG_ACTIVITY_NEW_TASK)
+            activity.startActivity(intent)
+            invoke.resolve()
+        } catch (e: Exception) {
+            Log.e(TAG, "openDownload failed: ${e.javaClass.simpleName}")
+            invoke.reject("openDownload failed: ${e.javaClass.simpleName}")
         }
     }
 
