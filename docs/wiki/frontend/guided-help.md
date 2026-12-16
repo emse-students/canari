@@ -296,11 +296,19 @@ Pinned by `guideNews.test.ts` (version, derivation, the engine rules over made-u
 button gone, replay declared). Owed on hardware: the three hints and the Settings replay read on the
 Mi 9T and the iPhone 12.
 
+## What's new in 1.11.1
+
+The what's-new (`guides/whatsNew1111.ts`), replacing 1.11.0's. ONE id, `whats-new-1-11-1`, `news: true`, a centred
+"Quoi de neuf" summary on `/posts`, three one-line items: the Minesweeper achievements (#4925), the mail drafts saved
+on their own (#4938), the choice of where a received file is saved (#4933). Pinned in `guides/whatsNew1111.test.ts`.
+1.11.0's id stays on the allowlist for old clients (retirement rule below). **The bump to a new version makes `main`
+red until this page's id follows: write the news BEFORE cutting the first alpha of a version.**
+
 ## What's new in 1.11.0
 
-The what's-new (`guides/whatsNew1110.ts`), replacing 1.10.2's. ONE id, `whats-new-1-11-0`, `news: true`, a centred
+The what's-new of 1.11.0 (retired by 1.11.1), replacing 1.10.2's. ONE id, `whats-new-1-11-0`, `news: true`, a centred
 "Quoi de neuf" summary on `/posts`, two one-line items: a mail can be reacted to with an emoji (RFC 9078, #4861),
-and a session now lasts a month of inactivity instead of a week (#4862). Pinned in `guides/whatsNew1110.test.ts`.
+and a session now lasts a month of inactivity instead of a week (#4862).
 1.10.2's id stays on the allowlist for old clients (retirement rule below).
 
 ## What's new in 1.10.2
