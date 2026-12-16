@@ -145,7 +145,15 @@ class HeldFrameWorker(context: Context, workerParams: WorkerParameters) :
             synchronized(HeldStore.LOCK) {
                 WorkManager.getInstance(context).cancelAllWorkByTag(HeldFrames.WORK_TAG)
                 val held = readStore(context)
-                if (held.isNotEmpty()) Log.d(TAG, "takenOverByApp: ${held.size} held frame(s) kept, replays cancelled while the app is in front")
+                // THE APP NOW SHOWS WHAT A HELD ENVELOPE WOULD DRAW: cleared (never the silent admission).
+                val cleared = HeldFrames.clearedByTakeover(held)
+                cleared.forEach { settle(context, it) }
+                if (cleared.isNotEmpty()) {
+                    Log.d(TAG, "takenOverByApp: ${cleared.size} held envelope wake(s) that would draw a banner cleared, the app shows their content")
+                    cancelUnmeteredWhenIdle(context)
+                }
+                val kept = held.size - cleared.size
+                if (kept > 0) Log.d(TAG, "takenOverByApp: $kept held frame(s) kept, replays cancelled while the app is in front")
             }
         }
 
@@ -189,8 +197,6 @@ class HeldFrameWorker(context: Context, workerParams: WorkerParameters) :
             }
         }
 
-        private const val DRAWN_FILE = "wake_draws.json"
-
         /**
          * This process run's identity in the draw ledger ([DrawnWakes]): a claim of another run is one
          * a dead process left between claim and draw, and is re-taken. One per class load, which is
@@ -203,31 +209,31 @@ class HeldFrameWorker(context: Context, workerParams: WorkerParameters) :
          * store's lock; a ledger that cannot be read answers [DrawnWakes.Claim.TAKEN] and says so - a
          * duplicate line is the lesser loss than a message not drawn.
          */
-        internal fun claimDraw(context: Context, queuedMessageId: String): DrawnWakes.Claim = synchronized(HeldStore.LOCK) {
-            val ledger = readDrawn(context) ?: return@synchronized DrawnWakes.Claim.TAKEN
-            val (claim, next) = DrawnWakes.claim(ledger, queuedMessageId, PROCESS_RUN)
-            if (claim.draws) writeDrawn(context, next)
+        internal fun claimDraw(context: Context, queuedMessageId: String, book: DrawnWakes.Book = DrawnWakes.Book.MESSAGES): DrawnWakes.Claim = synchronized(HeldStore.LOCK) {
+            val ledger = readDrawn(context, book) ?: return@synchronized DrawnWakes.Claim.TAKEN
+            val (claim, next) = DrawnWakes.claim(ledger, queuedMessageId, PROCESS_RUN, book.cap)
+            if (claim.draws) writeDrawn(context, book, next)
             claim
         }
 
         /** Records that [queuedMessageId]'s message was posted ([DrawnWakes.drawn]): from now on every copy is refused. */
-        internal fun markDrawn(context: Context, queuedMessageId: String) {
+        internal fun markDrawn(context: Context, queuedMessageId: String, book: DrawnWakes.Book = DrawnWakes.Book.MESSAGES) {
             synchronized(HeldStore.LOCK) {
-                val ledger = readDrawn(context) ?: return
-                writeDrawn(context, DrawnWakes.drawn(ledger, queuedMessageId))
+                val ledger = readDrawn(context, book) ?: return
+                writeDrawn(context, book, DrawnWakes.drawn(ledger, queuedMessageId, book.cap))
             }
         }
 
         /** Releases this run's claim whose draw did not happen ([DrawnWakes.release]). */
-        internal fun releaseDraw(context: Context, queuedMessageId: String) {
+        internal fun releaseDraw(context: Context, queuedMessageId: String, book: DrawnWakes.Book = DrawnWakes.Book.MESSAGES) {
             synchronized(HeldStore.LOCK) {
-                val ledger = readDrawn(context) ?: return
-                writeDrawn(context, DrawnWakes.release(ledger, queuedMessageId, PROCESS_RUN))
+                val ledger = readDrawn(context, book) ?: return
+                writeDrawn(context, book, DrawnWakes.release(ledger, queuedMessageId, PROCESS_RUN))
             }
         }
 
-        private fun readDrawn(context: Context): List<DrawnWakes.Entry>? {
-            val file = File(context.noBackupFilesDir, DRAWN_FILE)
+        private fun readDrawn(context: Context, book: DrawnWakes.Book): List<DrawnWakes.Entry>? {
+            val file = File(context.noBackupFilesDir, book.file)
             if (!file.exists()) return emptyList()
             return try {
                 val array = JSONArray(file.readText())
@@ -241,13 +247,13 @@ class HeldFrameWorker(context: Context, workerParams: WorkerParameters) :
             }
         }
 
-        private fun writeDrawn(context: Context, ledger: List<DrawnWakes.Entry>) {
+        private fun writeDrawn(context: Context, book: DrawnWakes.Book, ledger: List<DrawnWakes.Entry>) {
             try {
                 val array = JSONArray()
                 ledger.forEach { array.put(JSONObject().put("id", it.id).put("state", it.state)) }
-                val tmp = File(context.noBackupFilesDir, "$DRAWN_FILE.tmp")
+                val tmp = File(context.noBackupFilesDir, "${book.file}.tmp")
                 tmp.writeText(array.toString())
-                if (!tmp.renameTo(File(context.noBackupFilesDir, DRAWN_FILE))) Log.e(TAG, "writeDrawn: the rename was refused")
+                if (!tmp.renameTo(File(context.noBackupFilesDir, book.file))) Log.e(TAG, "writeDrawn: the rename was refused")
             } catch (e: Exception) {
                 Log.e(TAG, "writeDrawn: failed: ${throwableSite(e)}")
             }

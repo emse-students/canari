@@ -181,8 +181,20 @@ class WakeReplayPasses(
  */
 object DrawnWakes {
 
-    /** The most recent ids kept. */
+    /** The most recent MESSAGE ids kept. */
     const val CAP = 500
+
+    /** The most recent ENVELOPE ids kept (their own book, so a burst of envelopes never evicts a message id). */
+    const val ENVELOPE_CAP = 200
+
+    /**
+     * ONE BOOK PER KIND OF ID: its file and its cap. Queued message ids and envelope ids are kept in
+     * separate files, each bounded on its own, so neither can push the other's entries out.
+     */
+    enum class Book(val file: String, val cap: Int) {
+        MESSAGES("wake_draws.json", CAP),
+        ENVELOPES("envelope_draws.json", ENVELOPE_CAP),
+    }
 
     /** The state of an id whose message was posted. */
     const val DRAWN = "drawn"
@@ -211,7 +223,7 @@ object DrawnWakes {
     }
 
     /** [ledger] with [id] claimed by [run], and what the claim came to. An empty id is never refused. */
-    fun claim(ledger: List<Entry>, id: String, run: String): Pair<Claim, List<Entry>> {
+    fun claim(ledger: List<Entry>, id: String, run: String, cap: Int = CAP): Pair<Claim, List<Entry>> {
         if (id.isEmpty()) return Claim.TAKEN to ledger
         val existing = ledger.firstOrNull { it.id == id }
         val claim = when {
@@ -220,13 +232,13 @@ object DrawnWakes {
             existing.state == DRAWING + run -> return Claim.DRAWING to ledger
             else -> Claim.RETAKEN
         }
-        return claim to ((ledger.filterNot { it.id == id }) + Entry(id, DRAWING + run)).takeLast(CAP)
+        return claim to ((ledger.filterNot { it.id == id }) + Entry(id, DRAWING + run)).takeLast(cap)
     }
 
     /** [ledger] with [id]'s message recorded as posted. */
-    fun drawn(ledger: List<Entry>, id: String): List<Entry> {
+    fun drawn(ledger: List<Entry>, id: String, cap: Int = CAP): List<Entry> {
         if (id.isEmpty()) return ledger
-        return (ledger.filterNot { it.id == id } + Entry(id, DRAWN)).takeLast(CAP)
+        return (ledger.filterNot { it.id == id } + Entry(id, DRAWN)).takeLast(cap)
     }
 
     /** What a LIVE wake's claim becomes once its frame leaves the place that would post it. */

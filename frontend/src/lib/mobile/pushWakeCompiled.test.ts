@@ -146,17 +146,41 @@ describe('the wake-up push the registration promises', () => {
     const service = read(ANDROID);
     const run = service.slice(
       service.indexOf('private fun dispatchEnvelope('),
-      service.indexOf('private fun supersedeHeldWake(')
+      service.indexOf('private fun claimEnvelopeDraw(')
     );
-    // Claimed before the dispatch, recorded only after it RETURNED, given back when it threw.
-    const claim = run.indexOf('HeldFrameWorker.claimDraw(this, envelopeId)');
-    const dispatch = run.indexOf('dispatchPush(fields)');
-    const record = run.indexOf('HeldFrameWorker.markDrawn(this, envelopeId)');
-    expect(claim).toBeGreaterThan(0);
-    expect(dispatch).toBeGreaterThan(claim);
-    expect(record).toBeGreaterThan(dispatch);
-    expect(run).toMatch(
-      /catch \(e: Throwable\) \{\s*HeldFrameWorker\.releaseDraw\(this, envelopeId\)/
+    // The router is handed the map; the id is NEVER recorded here (dispatchPush only queues the work).
+    expect(run).not.toContain('markDrawn');
+    expect(run).not.toContain('claimDraw');
+    // A ledgered push (a post, a form reminder, a salon message) carries its envelope id to the branch.
+    expect(run).toContain('WakeAnswer.ledgered(fields["type"])');
+    // The branch that DRAWS claims it first and records it where the draw ENDS, given back on a failure.
+    const router = service.slice(service.indexOf('private fun routePush('));
+    const social = router.slice(
+      router.indexOf('if (msgType == "social" || msgType == "form_reminder")')
+    );
+    expect(social.indexOf('if (!claimEnvelopeDraw(data)) return')).toBeGreaterThan(0);
+    expect(social.indexOf('if (!claimEnvelopeDraw(data)) return')).toBeLessThan(
+      social.indexOf('runWithWakeLock("fcm_social")')
+    );
+    expect(social.slice(0, 6000)).toMatch(
+      /shown = true\s*\} finally \{\s*settleEnvelopeDraw\(data, shown\)/
+    );
+    const channel = router.slice(router.indexOf('if (msgType == "channel") {'));
+    expect(channel.indexOf('if (!claimEnvelopeDraw(data)) return')).toBeGreaterThan(0);
+    expect(channel.slice(0, 4000)).toMatch(
+      /handleChannelMessage\(data\)\s*done = true\s*\} finally \{/
+    );
+    expect(channel.slice(0, 4000)).toContain('settleEnvelopeDraw(data, done)');
+    // The admission is NOT ledgered: it runs again on every redelivery and replay.
+    const welcome = router.slice(
+      router.indexOf('if (msgType == "welcome_request_pending")'),
+      router.indexOf('if (data["isWelcome"] == "true")')
+    );
+    expect(welcome).not.toContain('EnvelopeDraw');
+    expect(welcome).not.toContain('ENVELOPE_KEY');
+    // Two books, each bounded on its own.
+    expect(read(ANDROID_ANSWER.replace('WakeAnswer.kt', 'WakeReplayPasses.kt'))).toContain(
+      'ENVELOPES("envelope_draws.json", ENVELOPE_CAP)'
     );
     // A live success settles the held copy of the same envelope; a replay goes through the same door.
     const fetched = service.slice(
@@ -164,7 +188,7 @@ describe('the wake-up push the registration promises', () => {
       service.indexOf('private fun countWake(')
     );
     expect(fetched).toContain(
-      'EnvelopeRun.DRAWN_NOW, EnvelopeRun.HANDLED_NOW, EnvelopeRun.ALREADY -> supersedeHeldWake(ref.id)'
+      'EnvelopeRun.DRAWN_NOW, EnvelopeRun.HANDLED_NOW -> supersedeHeldWake(ref.id)'
     );
     expect(service).toMatch(
       /dispatchEnvelope\(WakeAnswer\.refOf\(held\.fields\)\?\.tag \?: "none", held\.frameKey, step\.fields\)/
@@ -174,6 +198,25 @@ describe('the wake-up push the registration promises', () => {
     expect(fetched).toContain(
       'WakeAnswer.failureLine(envelope, silent, MainActivity.isInForeground, mentionsOnly)'
     );
+  });
+
+  it('dispatchVerdict and routePush name the same types: a new branch in one fails until it is in the other (#4963)', () => {
+    const service = read(ANDROID);
+    const answer = read(ANDROID_ANSWER);
+    const start = service.indexOf('private fun routePush(');
+    const router = service.slice(start, service.indexOf('private fun runWithWakeLock(', start));
+    const routed = new Set([...router.matchAll(/msgType == "([a-z_]+)"/g)].map((m) => m[1]));
+    // The calls are the router's own, never an envelope; every other branch must be an envelope type.
+    for (const own of ['call_ring', 'call_ring_end']) routed.delete(own);
+    const list = /ENVELOPE_TYPES: Set<String> =\s*setOf\(([^)]*)\)/.exec(answer)?.[1] ?? '';
+    const envelopeTypes = new Set([...list.matchAll(/"([a-z_]+)"/g)].map((m) => m[1]));
+    expect([...routed].sort()).toEqual([...envelopeTypes].sort());
+    // dispatchVerdict's silent kinds are named in the router too.
+    const verdict = answer.slice(answer.indexOf('fun dispatchVerdict('));
+    for (const silent of ['channel_read', 'welcome_request_pending']) {
+      expect(verdict).toContain(`"${silent}"`);
+      expect(routed.has(silent)).toBe(true);
+    }
   });
 
   it('every type an envelope may carry has a branch in the Android router (WP-W4)', () => {

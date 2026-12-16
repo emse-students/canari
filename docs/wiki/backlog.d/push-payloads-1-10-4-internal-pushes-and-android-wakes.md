@@ -37,6 +37,7 @@ _2026-12-14: split from [the push payloads entry](push-payloads-content-free-pus
 6. **In front, network cut** (review of #4963). App OPEN, airplane mode on, a comment arrives on one of the account's posts: no banner and no "could not be loaded" line. Airplane mode off, then move the app to the background: the held wake replays (`replay ...` / `HANDLED` or `UPGRADED` in a pass line), at most one banner for it.
 6b. **A muted salon with a failed fetch does not ring.** Mute (or set to mentions only) a salon, app killed, airplane mode on, a salon text arrives: if a "could not be loaded" line appears it is silent (no sound, no heads-up).
 6c. **No double draw.** A comment arrives while the network is cut and then restored: ONE banner, never two (the held copy and the redelivery share one envelope id).
+6d. **The app takes over.** Cut the network, a comment arrives (a "could not be loaded" line or a held wake), open the app: the held wake does not draw a banner afterwards. A held ADMISSION (a join request on a private salon you own) is NOT dropped by opening the app: it runs at the next replay.
 7. **A DM still wakes** (version 1 behaviour unchanged): a 1:1 text, app killed: banner with text, `[PUSH_SEND] ... mode=wake`, `[PUSH_WAKE] served queued=`.
 8. **The measure.** `push_wake_daily` still carries the `message/visible` and `message/silent` rows as before; the envelope rows sit under `envelope`.
 

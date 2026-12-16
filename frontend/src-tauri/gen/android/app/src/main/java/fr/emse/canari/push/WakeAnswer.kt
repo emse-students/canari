@@ -94,6 +94,17 @@ object WakeAnswer {
         else -> FailureLine.LOUD
     }
 
+    /**
+     * Whether an envelope of [type] is LEDGERED by id: only a push that DRAWS a notification (a post,
+     * a form reminder, a salon message), whose second copy would be a second banner. NOT the welcome
+     * request: the admission is idempotent (see `processWelcomeRequestBackground`: a staged Add,
+     * one Redis add-lock and a server that accepts one commit per epoch make a second run end as a
+     * refusal or a no-op, and the full push, which had no ledger, already ran it once per delivery),
+     * so a redelivery or a replay must always run it again - a death between queue and run must never
+     * turn into a newcomer nobody admits. Nor a salon read, a pure cancellation.
+     */
+    fun ledgered(type: String?): Boolean = type == "social" || type == "form_reminder" || type == "channel"
+
     /** What dispatching a fetched envelope's map will do, asked before it is dispatched. */
     enum class Dispatch {
         /** No account owns this install's pushes: the router drops it. */

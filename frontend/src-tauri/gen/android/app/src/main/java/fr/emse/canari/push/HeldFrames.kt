@@ -168,6 +168,23 @@ object HeldFrames {
         data class Dispatch(val fields: Map<String, String>) : WakeStep()
     }
 
+    /**
+     * The key a fetched ENVELOPE's data map carries into the router for a push that DRAWS and is
+     * ledgered ([WakeAnswer.ledgered]): its envelope id, so the branch that posts it claims the id
+     * before drawing and records it when the draw ENDED - never when it was only queued.
+     */
+    const val ENVELOPE_KEY = "_envelopeId"
+
+    /**
+     * The held envelope wakes the app's takeover clears: every one that would DRAW a banner
+     * (`silent` is not `true`), because the app now shows its content; a replay in front would only
+     * wait for the server's `gone`, and a registration that failed all session would draw it stale.
+     * NEVER a silent one - the welcome-request admission is silent, and only a member's device can
+     * admit the newcomer.
+     */
+    fun clearedByTakeover(held: List<HeldFrame>): List<HeldFrame> =
+        wakesHeld(held).filter { isEnvelopeWake(it) && it.fields["silent"] != "true" }
+
     /** Whether a held wake names an envelope (`envelopeId`) rather than a queued MLS row. */
     fun isEnvelopeWake(frame: HeldFrame): Boolean = WakeAnswer.refOf(frame.fields)?.source == WakeAnswer.Source.ENVELOPE
 

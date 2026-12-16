@@ -213,4 +213,38 @@ class WakeAnswerTest {
         assertEquals(WakeAnswer.Dispatch.SILENT, WakeAnswer.dispatchVerdict(false, false, welcomeRequest))
         assertEquals(WakeAnswer.Dispatch.SILENT, WakeAnswer.dispatchVerdict(false, false, social + ("silent" to "true")))
     }
+
+    // ---- #4963 delta review: what is ledgered, and the verdict table tied to the types ----
+
+    @Test
+    fun `only a push that draws is ledgered, never the admission nor a salon read`() {
+        listOf("social", "form_reminder", "channel").forEach { assertTrue("$it", WakeAnswer.ledgered(it)) }
+        listOf("welcome_request_pending", "channel_read", "message", null).forEach {
+            assertFalse("$it", WakeAnswer.ledgered(it))
+        }
+    }
+
+    /**
+     * EVERY ENVELOPE TYPE HAS ONE DECIDED VERDICT IN THE BACKGROUND, and the table's keys are
+     * [WakeAnswer.ENVELOPE_TYPES] itself: a type added to the list without a decision here fails, and
+     * `pushWakeCompiled.test.ts` ties the same list to the branches of `routePush`.
+     */
+    @Test
+    fun `the verdict of every envelope type is decided, and the table is the type list`() {
+        val expected = mapOf(
+            "social" to WakeAnswer.Dispatch.DRAWS,
+            "form_reminder" to WakeAnswer.Dispatch.DRAWS,
+            "channel" to WakeAnswer.Dispatch.DRAWS,
+            "channel_read" to WakeAnswer.Dispatch.SILENT,
+            "welcome_request_pending" to WakeAnswer.Dispatch.SILENT,
+        )
+        assertEquals(WakeAnswer.ENVELOPE_TYPES, expected.keys)
+        expected.forEach { (type, verdict) ->
+            assertEquals(type, verdict, WakeAnswer.dispatchVerdict(false, false, mapOf("type" to type)))
+        }
+        // Everything silent is also never ledgered; everything ledgered draws.
+        expected.forEach { (type, verdict) ->
+            if (WakeAnswer.ledgered(type)) assertEquals(type, WakeAnswer.Dispatch.DRAWS, verdict)
+        }
+    }
 }

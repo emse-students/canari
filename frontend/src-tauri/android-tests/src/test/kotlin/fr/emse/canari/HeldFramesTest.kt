@@ -462,4 +462,41 @@ class HeldFramesTest {
         // A dispatch that threw gives its claim back, so nothing is refused for ever.
         assertTrue(fr.emse.canari.push.DrawnWakes.claim(fr.emse.canari.push.DrawnWakes.release(afterClaim, "e1", "run1"), "e1", "run1").first.draws)
     }
+
+    // ---- #4963 delta review: two books, and the app's takeover ----
+
+    /**
+     * ENVELOPE IDS HAVE THEIR OWN BOOK AND CAP: a burst of envelopes bounded at its own cap never
+     * evicts a message id, and the message book keeps its own.
+     */
+    @Test
+    fun `the envelope book and the message book are separate files with their own caps`() {
+        val books = fr.emse.canari.push.DrawnWakes.Book.values().associateBy { it.name }
+        assertEquals(500, books.getValue("MESSAGES").cap)
+        assertEquals(200, books.getValue("ENVELOPES").cap)
+        assertNotEquals(books.getValue("MESSAGES").file, books.getValue("ENVELOPES").file)
+        // A message book at its cap, and a burst of 300 envelopes recorded in the other book.
+        var messages = emptyList<fr.emse.canari.push.DrawnWakes.Entry>()
+        repeat(500) { messages = fr.emse.canari.push.DrawnWakes.drawn(messages, "m$it", fr.emse.canari.push.DrawnWakes.CAP) }
+        var envelopes = emptyList<fr.emse.canari.push.DrawnWakes.Entry>()
+        repeat(300) {
+            val (_, claimed) = fr.emse.canari.push.DrawnWakes.claim(envelopes, "e$it", "run", fr.emse.canari.push.DrawnWakes.ENVELOPE_CAP)
+            envelopes = fr.emse.canari.push.DrawnWakes.drawn(claimed, "e$it", fr.emse.canari.push.DrawnWakes.ENVELOPE_CAP)
+        }
+        assertEquals(200, envelopes.size)
+        assertEquals("the oldest envelope id left, the newest stayed", listOf("e100", "e299"), listOf(envelopes.first().id, envelopes.last().id))
+        assertEquals("no message id was evicted by the burst", 500, messages.size)
+        assertEquals("m0", messages.first().id)
+    }
+
+    @Test
+    fun `the app's takeover clears the held envelopes that would draw a banner, never the admission`() {
+        val visible = HeldFrames.wake(mapOf("type" to "wake", "envelopeId" to "e1", "silent" to "false"), 5L, "u1")
+        val admission = HeldFrames.wake(mapOf("type" to "wake", "envelopeId" to "e2", "silent" to "true"), null, "u1")
+        val queued = HeldFrames.wake(wakeFields(), 6L, "u1")
+        val frame = frame()
+        val cleared = HeldFrames.clearedByTakeover(listOf(visible, admission, queued, frame))
+        assertEquals(listOf(visible), cleared)
+        assertTrue("the admission stays held", admission !in cleared)
+    }
 }

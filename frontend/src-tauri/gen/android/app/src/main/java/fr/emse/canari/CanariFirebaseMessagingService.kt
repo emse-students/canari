@@ -483,6 +483,14 @@ class CanariFirebaseMessagingService : FirebaseMessagingService() {
          */
         private val WELCOMES_ON_LANE = java.util.concurrent.ConcurrentHashMap<String, Int>()
 
+        /**
+         * The envelope ids whose salon push re-queued ITSELF behind a Welcome ([handleChannelMessage]): the
+         * run that re-queued must not record the envelope's draw - the re-queued run, which draws it,
+         * does. Added where the re-queue happens, removed (read) by the run that queued it a moment
+         * later on the same lane thread, so it is empty between pushes.
+         */
+        private val REQUEUED_ENVELOPES: MutableSet<String> = java.util.concurrent.ConcurrentHashMap.newKeySet()
+
         /** High-priority channel: DMs and group messages (sound + vibration). */
         const val CHANNEL_MESSAGES = "canari_messages_v3"
 
@@ -5770,8 +5778,16 @@ class CanariFirebaseMessagingService : FirebaseMessagingService() {
             // network, and `onMessageReceived` must return promptly or Android stops delivering to
             // this process. The WakeLock is what [handleReactionNotification] already takes for the
             // same reason, one line below.
+            // A copy of an ENVELOPE already drawn is not drawn again; the id is recorded once the banner is posted.
+            if (!claimEnvelopeDraw(data)) return
             runWithWakeLock("fcm_social") {
-                showSimpleNotification(title, body, deepLink, channel, socialLargeIcon(data), stableId, quiet)
+                var shown = false
+                try {
+                    showSimpleNotification(title, body, deepLink, channel, socialLargeIcon(data), stableId, quiet)
+                    shown = true
+                } finally {
+                    settleEnvelopeDraw(data, shown)
+                }
             }
             return
         }
@@ -5790,8 +5806,18 @@ class CanariFirebaseMessagingService : FirebaseMessagingService() {
         if (msgType == "channel") {
             val salonId = data["channelId"]?.let { "channel_$it" }
             Log.d(TAG, "type=channel → groupId=${ConversationRef.of(salonId)} - background channel notification")
+            if (!claimEnvelopeDraw(data)) return
             runSerializedWithWakeLock("fcm_channel") {
-                handleChannelMessage(data)
+                var done = false
+                try {
+                    handleChannelMessage(data)
+                    done = true
+                } finally {
+                    // Recorded at the END of the lane work. A run that re-queued itself behind a Welcome
+                    // leaves its claim to the re-queued run, which ends it.
+                    val requeued = data[HeldFrames.ENVELOPE_KEY]?.let { REQUEUED_ENVELOPES.remove(it) } == true
+                    if (!requeued) settleEnvelopeDraw(data, done)
+                }
             }
             return
         }
@@ -7438,9 +7464,9 @@ class CanariFirebaseMessagingService : FirebaseMessagingService() {
                     }
                     Log.d(TAG, "[PUSH_WAKE] fetched $wakeId type=${outcome.fields["type"]} silent=$silent -> dispatching as the full push")
                     when (dispatchEnvelope(wakeId, ref.id, outcome.fields)) {
-                        // Dispatched, or drawn by an earlier copy: a held copy of the same envelope is
-                        // settled, so its replay cannot dispatch it a second time.
-                        EnvelopeRun.DRAWN_NOW, EnvelopeRun.HANDLED_NOW, EnvelopeRun.ALREADY -> supersedeHeldWake(ref.id)
+                        // Handed to the router: a held copy of the same envelope is settled, so its
+                        // replay cannot dispatch it a second time (the ledger refuses a second draw).
+                        EnvelopeRun.DRAWN_NOW, EnvelopeRun.HANDLED_NOW -> supersedeHeldWake(ref.id)
                         else -> Unit
                     }
                     return
@@ -7913,8 +7939,7 @@ class CanariFirebaseMessagingService : FirebaseMessagingService() {
                         when (dispatchEnvelope(WakeAnswer.refOf(held.fields)?.tag ?: "none", held.frameKey, step.fields)) {
                             EnvelopeRun.DRAWN_NOW -> HeldFrames.Replay.UPGRADED
                             EnvelopeRun.HANDLED_NOW -> HeldFrames.Replay.HANDLED
-                            EnvelopeRun.ALREADY, EnvelopeRun.DROPPED -> HeldFrames.Replay.GONE
-                            EnvelopeRun.BUSY -> HeldFrames.Replay.DRAWING
+                            EnvelopeRun.DROPPED -> HeldFrames.Replay.GONE
                             EnvelopeRun.KEPT -> HeldFrames.Replay.FOREGROUND
                         }
                     }
@@ -8017,17 +8042,11 @@ class CanariFirebaseMessagingService : FirebaseMessagingService() {
 
     /** What [dispatchEnvelope] came to. */
     private enum class EnvelopeRun {
-        /** Dispatched, and it draws a notification. */
+        /** Handed to the router, and it draws a notification. */
         DRAWN_NOW,
 
-        /** Dispatched, handled with nothing drawn (an admission, a salon read, a silent push). */
+        /** Handed to the router, handled with nothing drawn (an admission, a salon read, a silent push). */
         HANDLED_NOW,
-
-        /** An earlier copy was dispatched and recorded: nothing dispatched again. */
-        ALREADY,
-
-        /** Another copy in this process is dispatching it now: kept, nothing dispatched. */
-        BUSY,
 
         /** The app is in front and this type does not act there: kept held for the hand-back. */
         KEPT,
@@ -8037,12 +8056,12 @@ class CanariFirebaseMessagingService : FirebaseMessagingService() {
     }
 
     /**
-     * DISPATCHES ONE ENVELOPE'S MAP AT MOST ONCE, by its id, in the durable ledger a queued wake's draw
-     * uses ([DrawnWakes]): claimed before the dispatch, recorded only once [dispatchPush] RETURNED (the
-     * router accepted it: handed to its lane or thread), given back if it threw. A process that dies
-     * between the claim and the record leaves a claim another run re-takes, so the redelivery still
-     * admits or draws - the claim is never a "done". A redelivered copy of a dispatched envelope, and a
-     * held copy replayed after its live twin, are refused ([EnvelopeRun.ALREADY]).
+     * HANDS ONE ENVELOPE'S MAP TO THE ROUTER. A push that DRAWS ([WakeAnswer.ledgered]) carries its
+     * envelope id ([HeldFrames.ENVELOPE_KEY]) so the branch that posts it claims the id in the envelope
+     * book of the durable ledger ([DrawnWakes.Book.ENVELOPES]) and records it when the draw ENDED -
+     * not here: `dispatchPush` only QUEUES the work, and a death or a failure after that must leave
+     * the redelivery and the held replay free to run it again. The welcome request and a salon read
+     * are not ledgered at all ([WakeAnswer.ledgered]).
      */
     private fun dispatchEnvelope(wakeId: String, envelopeId: String, fields: Map<String, String>): EnvelopeRun {
         val verdict = WakeAnswer.dispatchVerdict(PushRegistrationEnd.isSignedOut(this), MainActivity.isInForeground, fields)
@@ -8057,26 +8076,35 @@ class CanariFirebaseMessagingService : FirebaseMessagingService() {
             }
             else -> Unit
         }
-        when (HeldFrameWorker.claimDraw(this, envelopeId)) {
+        dispatchPush(if (WakeAnswer.ledgered(fields["type"])) fields + (HeldFrames.ENVELOPE_KEY to envelopeId) else fields)
+        return if (verdict == WakeAnswer.Dispatch.DRAWS) EnvelopeRun.DRAWN_NOW else EnvelopeRun.HANDLED_NOW
+    }
+
+    /**
+     * The claim a ledgered envelope's drawing branch takes before it draws: true when this copy
+     * proceeds. A map without an envelope id (a full push, a queued row) always proceeds. A copy
+     * already drawn, or being drawn by another in this process, is refused and said.
+     */
+    private fun claimEnvelopeDraw(data: Map<String, String>): Boolean {
+        val id = data[HeldFrames.ENVELOPE_KEY] ?: return true
+        return when (HeldFrameWorker.claimDraw(this, id, DrawnWakes.Book.ENVELOPES)) {
             DrawnWakes.Claim.DRAWN -> {
-                Log.d(TAG, "[PUSH_WAKE] $wakeId already dispatched on this device, not dispatched again")
-                return EnvelopeRun.ALREADY
+                Log.d(TAG, "[PUSH_WAKE] envelope=${id.take(8)} already drawn on this device, not drawn again")
+                false
             }
             DrawnWakes.Claim.DRAWING -> {
-                Log.d(TAG, "[PUSH_WAKE] $wakeId another copy is dispatching it now, not dispatched")
-                return EnvelopeRun.BUSY
+                Log.d(TAG, "[PUSH_WAKE] envelope=${id.take(8)} another copy is drawing it now, not drawn")
+                false
             }
-            else -> Unit
+            else -> true
         }
-        try {
-            dispatchPush(fields)
-        } catch (e: Throwable) {
-            HeldFrameWorker.releaseDraw(this, envelopeId)
-            Log.e(TAG, "[PUSH_WAKE] $wakeId dispatch threw, claim given back: ${throwableSite(e)}")
-            throw e
-        }
-        HeldFrameWorker.markDrawn(this, envelopeId)
-        return if (verdict == WakeAnswer.Dispatch.DRAWS) EnvelopeRun.DRAWN_NOW else EnvelopeRun.HANDLED_NOW
+    }
+
+    /** Ends [claimEnvelopeDraw]'s claim: recorded when the draw [done], given back when it did not happen. */
+    private fun settleEnvelopeDraw(data: Map<String, String>, done: Boolean) {
+        val id = data[HeldFrames.ENVELOPE_KEY] ?: return
+        if (done) HeldFrameWorker.markDrawn(this, id, DrawnWakes.Book.ENVELOPES)
+        else HeldFrameWorker.releaseDraw(this, id, DrawnWakes.Book.ENVELOPES)
     }
 
     /**
@@ -9470,7 +9498,17 @@ class CanariFirebaseMessagingService : FirebaseMessagingService() {
             !graineSeedHeld(cacheKey, channelId, sessionId)
         ) {
             Log.d(TAG, "handleChannelMessage: the Welcome into key group ${seedGroupId.take(8)} is queued behind this push -> re-queued after it channel=${ConversationRef.of(salonId)} index=$messageIndex")
-            runSerializedWithWakeLock("fcm_channel", requeueOfThisFrame = true) { handleChannelMessage(data.toMap()) }
+            data[HeldFrames.ENVELOPE_KEY]?.let { REQUEUED_ENVELOPES.add(it) }
+            runSerializedWithWakeLock("fcm_channel", requeueOfThisFrame = true) {
+                var done = false
+                try {
+                    handleChannelMessage(data.toMap())
+                    done = true
+                } finally {
+                    val requeued = data[HeldFrames.ENVELOPE_KEY]?.let { REQUEUED_ENVELOPES.remove(it) } == true
+                    if (!requeued) settleEnvelopeDraw(data, done)
+                }
+            }
             return
         }
 

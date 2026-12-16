@@ -528,19 +528,33 @@ already answered `GET /mls/push/wake?envelopeId=`; this is the declaration and t
   already the case since WP-W3), so `message/visible` and `message/silent` read as before. An owed
   report still rides an envelope fetch (the server counts it on that route too), which only delivers
   counts of earlier MLS wakes sooner.
-- **An envelope is dispatched at most once, by its id** (review of #4963). `dispatchEnvelope` claims the
-  id in the durable ledger a queued wake's draw uses (`DrawnWakes`, bounded at 500, envelope ids are
-  uuids so they never collide), calls `dispatchPush`, and records the id only once that call RETURNED
-  (the router accepted it: handed to its lane or thread); a throw gives the claim back. The claim is
-  never a "done": a process that dies between claim and record leaves a claim another run re-takes, so
-  the redelivery still admits or draws. A live success also settles a held copy of the same envelope
-  (`supersedeHeldWake`), so "copy A failed and was held, redelivered B succeeded, A's replay" cannot
-  dispatch twice. This replaces the first build's decision to leave a redelivery undeduped, and it makes
-  the server's "the device deduplicates by the envelope id" true. The notification tag = `envelopeId`
-  of the plan is not built: the ledger is what dedupes.
+- **A drawing envelope is dispatched once, by its id; the admission is not ledgered** (reviews of
+  #4963). The ledger sits in the DRAWING branches of `routePush`, never in `dispatchEnvelope`, because
+  only the branch knows when the work ended: `WakeAnswer.ledgered(type)` is `social`, `form_reminder`,
+  `channel`. Such a branch claims the id before its lane work (`claimEnvelopeDraw`) and records it only
+  when the work ENDED (`settleEnvelopeDraw`, in a `finally`: a banner shown, a channel message handled);
+  a failure gives the claim back. A channel message that `handleChannelMessage` requeues on the lane
+  hands the settlement to the requeued run (`REQUEUED_ENVELOPES`). The claim is never a "done": a
+  process that dies mid-work leaves a claim another run re-takes, so the redelivery still draws.
+- **`welcome_request_pending` and `channel_read` are NOT ledgered, so a redelivery and a replay always
+  run them.** The admission is idempotent by construction: the Add is staged in `mls.bin`, one Redis
+  add-lock serializes it, and the server accepts one commit per epoch, so a second run finds the member
+  already staged or already added and does nothing; the full push had no ledger either and already ran it
+  once per delivery. A salon read is a pure cancellation. Marking either "done" when the router merely
+  QUEUED its lane (the first fix) would have lost an admission whose process died before it ran.
+- **Envelope ids have their own book** (`DrawnWakes.Book.ENVELOPES`, `envelope_draws.json`, capped at
+  200) beside the message book (`wake_draws.json`, 500): a burst of envelopes can never evict a message
+  id, and both caps are asserted in `HeldFramesTest`. A live success settles a held copy of the same
+  envelope (`supersedeHeldWake`), so "copy A held, redelivery B succeeded, A's replay" cannot draw
+  twice. The notification tag = `envelopeId` of the plan is not built: the ledger is what dedupes.
+- **The app coming to the front clears the held VISIBLE envelopes** (`HeldFrames.clearedByTakeover`,
+  applied by `takenOverByApp`): the open app then shows their content. The SILENT admission is never
+  cleared, because the app showing a salon does not admit a member. `dispatchVerdict` is asserted against
+  `routePush`'s branches in `pushWakeCompiled.test.ts` (the `msgType` set equals `ENVELOPE_TYPES`) and
+  against a decided verdict per type in `WakeAnswerTest`.
 - **The failure line of an envelope** (`WakeAnswer.failureLine`, decided at failure time). In front: none
   (the full push was dropped silently by the foreground guard, and the open app has the content), but a
-  network failure still HOLDS the wake. In the background: drawn on the SILENT channel, because an
+  network failure still HOLDS the wake. In the background: drawn on the SILENT channel (ANY failed background envelope line is quiet, unmuted conversations included), because an
   envelope wake carries no `notifLevel` (it names no kind, so the server cannot say whether the
   conversation is muted or mentions-only) - a muted conversation never rings. No level was added to the
   wake, so what Google sees is unchanged. A queued row keeps its level.
