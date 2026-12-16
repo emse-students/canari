@@ -25,7 +25,7 @@ export class MinesweeperAchievement {
 
   @PrimaryColumn({
     type: 'smallint',
-    default: 0,
+    default: () => '0',
     primaryKeyConstraintName: 'minesweeper_achievements_pkey',
   })
   tier!: number;
