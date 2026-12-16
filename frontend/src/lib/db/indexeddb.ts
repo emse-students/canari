@@ -3,6 +3,8 @@ import { IdbConnection, type IdbVersionChangeAnswer } from './idbConnection';
 import { nameRankFields, nameSyncField, parseNameSync } from '$lib/utils/chat/groupName';
 import { encryptData, decryptData, PayloadUnreadableError } from '../encryption';
 import { appendLog } from '$lib/utils/sessionLog';
+import { LocalizedError } from '$lib/utils/localizedError';
+import { m } from '$lib/paraglide/messages';
 import { normalizeConversationLifecycle } from '$lib/utils/chat/groupLifecycle';
 import { deviceWindowMs, parseHistoryFloor } from '$lib/utils/chat/historyWindow';
 import {
@@ -514,18 +516,19 @@ function reportUnplacedRows(store: IDBObjectStore, repaired: number, unreadable:
  * have branched on by reading it. `cause` carries the DOMException; `blocked` separates the one
  * failure that is not an error at all.
  */
-export class StorageOpenError extends Error {
+export class StorageOpenError extends LocalizedError {
+  /** The developer sentence for the log; `message` is the reader's (a `LocalizedError`). */
+  readonly detail: string;
   constructor(
     readonly dbName: string,
     readonly blocked: boolean,
     options?: { cause?: unknown }
   ) {
-    super(
-      blocked
-        ? `IndexedDB open blocked for ${dbName} - another tab holds an older version open`
-        : `IndexedDB open failed for ${dbName}`,
-      options
-    );
+    super(blocked ? m.storage_open_blocked() : m.storage_open_failed());
+    if (options && 'cause' in options) this.cause = options.cause;
+    this.detail = blocked
+      ? `IndexedDB open blocked for ${dbName} - another tab holds an older version open`
+      : `IndexedDB open failed for ${dbName}`;
     this.name = 'StorageOpenError';
   }
 }
@@ -623,7 +626,11 @@ export class IndexedDbStorage implements IStorage {
         );
         return new StorageOpenError(this.dbName, true);
       },
-      openError: (cause) => new StorageOpenError(this.dbName, false, { cause }),
+      openError: (cause) => {
+        const failure = new StorageOpenError(this.dbName, false, { cause });
+        console.error(`[DB] ${failure.detail}: ${String(cause)}`);
+        return failure;
+      },
       // Registered while a connection is OPEN and nowhere else: an open connection is exactly what
       // defers a delete, so the set holds what is open rather than what was ever constructed.
       onOpen: () => openConnections.add(this),

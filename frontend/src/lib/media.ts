@@ -632,7 +632,14 @@ export async function compressImage(
     const dims = await readImageDimensions(file);
     return { file, width: dims?.width ?? 0, height: dims?.height ?? 0 };
   }
-  const png = format === 'png' ? await scanPng((at, n) => sliceOf(file, at, n), file.size) : null;
+  let png: Awaited<ReturnType<typeof scanPng>> | null = null;
+  if (format === 'png') {
+    try {
+      png = await scanPng((at, n) => sliceOf(file, at, n), file.size);
+    } catch (error) {
+      return refuse('undecodable', error);
+    }
+  }
   const animatedWebp = format === 'webp' && isAnimatedWebp(head);
   // The pictures a canvas would flatten to one frame: each has its own allowlist rewriter, and any
   // irregularity refuses the file (the original bytes are never the fallback).
