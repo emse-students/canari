@@ -466,9 +466,11 @@ maybe('BDE governance against PostgreSQL (migrations 071 and 072 included)', () 
         [A.bdeSe, VALIDATE_EVENTS]
       );
       const holders = await client.query(BDE_AGENDA_RIGHT_HOLDERS_OVER_SQL, [A.clubSe]);
-      expect(holders.rows.map((r) => r.userId)).toContain('ghostVal');
+      expect(holders.rows.map((r) => r.userId)).not.toContain('ghostVal');
       expect((await client.query(EVENT_HAS_MANAGER_SQL, [A.clubSe])).rows[0].managed).toBe(false);
       await client.query(`INSERT INTO users (id) VALUES ('ghostVal')`);
+      const after = await client.query(BDE_AGENDA_RIGHT_HOLDERS_OVER_SQL, [A.clubSe]);
+      expect(after.rows.map((r) => r.userId)).toContain('ghostVal');
       expect((await client.query(EVENT_HAS_MANAGER_SQL, [A.clubSe])).rows[0].managed).toBe(true);
     } finally {
       await client.query('ROLLBACK');
