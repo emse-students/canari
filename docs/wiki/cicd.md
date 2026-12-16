@@ -4046,6 +4046,83 @@ prove. Agents push with at most four developers at once (owner, same evening).
    were "main moved" ratchet drift (#3580, #3599) and dead wiki links found only by CI (#3607,
    #3608, #3599).
 
+### The push is light on a draft, and the WASM is built once per machine (2026-12-16)
+
+**The owner's decisions, 2026-12-16** ([decisions](decisions/2026-12-16/the-push-is-light-on-a-draft-and-the-machine-caches-and-shares.md)),
+which revise the two corrections above: with about ten worktrees pushing, a push waited up to two
+hours for the machine slot, and `frontend-generated` (about 360 s) was redone in every worktree.
+
+**1. The weight of a push follows the pull request.** `local-ci.sh push` asks GitHub for the open
+pull request of the branch (`gh pr list --head <branch> --state open`):
+
+| State | Weight | What it runs |
+| --- | --- | --- |
+| open **draft**, or **no pull request yet** | `light` | the path rules, whole-tree scans, ratchet, lockfile and Tauri guards, the services' `typecheck`, and `checks.sh frontend-lint-fast` (oxlint and oxfmt, seconds). NOT the three checks that wait for a machine slot: `frontend-generated`, `frontend-lint` (svelte-check), `frontend-test` |
+| open **ready** | `full` | everything the push tier ran before |
+| `gh` missing, unauthenticated, offline, or an answer that is not one | `full` | a doubt is never read as light; the reason is printed |
+| a release branch or a tag | `full` | not a pull request branch |
+
+`LOCAL_CI_FULL=1` forces `full`; `LOCAL_CI_PR_STATE=draft|ready|none|unknown` names the state without
+asking GitHub (the self-test). The push prints `[push] weight: light (pull request: draft)` and a light
+plan prints `FULL TIER (owed before the pull request is ready)` on stderr. The commit tier is unchanged.
+
+**What the light push does not lose.** GitHub CI runs every job on every pull request, draft or not,
+and the full tier is owed before ready, so nothing is skipped for good - only deferred to a point
+where it is paid once instead of on every push. The three checks the light push leaves out are not checks CI does not
+run: `frontend-generated`, svelte-check and the vitest run are CI jobs too.
+
+**The full tier is owed once, before ready, and the lead enforces it:**
+
+```sh
+bash .github/scripts/local-ci.sh ready 1234     # in the PR's worktree: full tier on HEAD, then `gh pr ready 1234`
+bash .github/scripts/local-ci.sh ready-check    # exit 0 only when the full tier passed on exactly HEAD
+```
+
+`ready` refuses a dirty tree and a HEAD that is not the pull request's head on GitHub (it merges
+nothing: the commit it verifies must be the one marked ready), runs the full plan against the last
+full stamp or the merge base with `origin/main`, and only then runs `gh pr ready`. The two weights
+keep separate stamps in `.git/canari-local-ci/` (`verified-head` for full, `verified-light-head` for
+light), so a light pass can never answer `ready-check`. Agents open drafts and never mark ready; the
+lead runs `ready` (or `ready-check` before its own `gh pr ready`). Marking ready by hand is still
+possible, and still caught by CI, which merges nothing it has not passed.
+
+**2. The WASM is built once per machine.** `frontend_generated` keys the output on a SHA-256 of its
+inputs - the git tree hashes of `frontend/mls-wasm`, `mls-core` and `mail-tls` (their `Cargo.lock`
+files included), the `rust-toolchain.toml` blob, `rustc --version`, `wasm-pack --version`, the text of
+`check_mls_wasm_build` in `checks.sh` (so a changed flag changes the key) and the platform. A hit
+copies the cached files into `frontend/src/lib/wasm`; a miss builds, runs `mls-wasm-verify` and only
+then stores. The mechanism is `.github/scripts/lib/artifact-cache.mjs`:
+
+- **No clock, no TTL, no "latest".** A changed input is a different key, so a stale entry is unreachable
+  rather than expired. Entries are never rewritten.
+- **No partial or corrupt entry can be served.** A store copies into `.tmp-*` beside the entries and
+  renames it to `<key>` atomically; two worktrees storing one key race harmlessly (the loser discards
+  its copy). Each entry carries a manifest of per-file SHA-256 that a restore verifies first; a failing
+  entry is reported, removed and treated as a miss, and the rebuild stores it again.
+- **A cache that cannot be read or written is a warning, never a gate:** the build runs.
+- **Location**, outside every repository: `CANARI_ARTIFACT_CACHE` if set, else
+  `%LOCALAPPDATA%\canari\artifact-cache` on Windows (Git Bash included), `$XDG_CACHE_HOME` or `~/.cache`
+  plus `canari/artifact-cache` elsewhere (`bun .github/scripts/artifact-cache.mjs root` prints it). It
+  only grows, a few MB per distinct set of inputs; deleting the directory is always safe.
+- **Not cached:** the protobuf bindings (seconds, and they depend on the installed `node_modules`), and
+  `node_modules` itself - bun's own install cache is already machine-wide, so a second worktree's
+  `bun install` copies from it rather than downloading.
+
+**3. Two heavy checks at once, when the machine can take it.** `machine-slot.mjs` now has one address
+per slot (slot 0 keeps the old name, so an older checkout's script competes for slot 0 only); a waiter
+listens on every address and wakes on the FIRST holder to close. The capacity is
+`lib/slot-capacity.mjs`: `min(2, floor(logical cores / 8), floor(RAM GiB / 12))`, at least 1, a pure
+function of the hardware, overridable with `CANARI_MACHINE_SLOT_CAPACITY`. **Measured on the owner's
+workstation (2026-12-16):** AMD Ryzen 7 7800X3D, 8 cores and 16 logical processors, 33.4 GB (31.1 GiB)
+installed, about 12 GB free at the time of the measurement under the load of other sessions -> capacity
+2. Two vitest pools of 15 threads on 16 logical cores is 2x oversubscription, against the 5x that
+saturated the machine on 2026-11-22; the first reading with two holders is owed in the next push log.
+
+**4. Fewer pull requests (owner, 2026-12-16, "Des PR moins souvent ?").** Each push has a fixed
+local-CI cost, and parallel pull requests on one file conflict (`MailCompose.svelte` was edited by
+seven at once). So: batch work into fewer pull requests, one branch per area (for example one for the
+mail client) instead of one per small fix, and put the review fixes of one review round in ONE push.
+
 ### One copy of every command
 
 Three scripts, and nothing else names a check's command:
@@ -4208,11 +4285,11 @@ push `shellcheck`, `cargo`, `node` or `java` as the planned checks need them.
    a failure prints the last 40 lines of its log (`.git/canari-local-ci/<check>.log`, per worktree)
    and stops. `local-ci.sh push-plan <base>` prints that plan and runs nothing - how the self-test
    reads it; the self-test runs the push itself for real, against stub checks.
-   **The checks that use every core (`frontend-generated`, `frontend-lint`, `frontend-test`) take ONE
-   machine-wide slot** (`.github/scripts/machine-slot.mjs`), so concurrent pushes from several checkouts
+   **The checks that use every core (`frontend-generated`, `frontend-lint`, `frontend-test`) take a
+   machine-wide slot (two since 2026-12-16, [below](#the-push-is-light-on-a-draft-and-the-wasm-is-built-once-per-machine-2026-12-16))** (`.github/scripts/machine-slot.mjs`), so concurrent pushes from several checkouts
    queue instead of running several suites on the same cores - which is what failed tests that pass
    alone (measured 2026-11-22: 23-25 timeouts with three at once, 1-7 one after another;
-   [test-suite-reform](test-suite-reform.md), the sixth reading). One holder at a time, no queue (the
+   [test-suite-reform](test-suite-reform.md), the sixth reading). One holder at a time then, at most the capacity now, no queue (the
    first waiter to bind wins), no clock: a waiting check prints the holder's pid and start time, and
    `kill <pid>` (`Stop-Process -Id <pid>` on Windows) is the way out of a hung one.
 4. On success it stamps the verified commit - the ONE writer of the stamp, never reached without

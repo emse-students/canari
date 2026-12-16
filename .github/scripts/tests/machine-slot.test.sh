@@ -6,11 +6,15 @@
 # load reading). Two properties carry that: a second holder is granted only once the first has
 # released, and a holder killed outright (no release ever written) frees the slot by dying - there
 # is no stale lock for anything to time out. The order is read from events, never from a clock.
+# With a capacity of two (owner, 2026-12-16), two holders run at once and a third waits for the FIRST
+# of them to release.
 set -euo pipefail
 cd "$(git rev-parse --show-toplevel)"
 
 # A private slot, so this test neither waits for nor blocks a real push on the same machine.
 export CANARI_MACHINE_SLOT_NAME="canari-machine-slot-selftest-$$"
+# The first sections pin the one-slot behaviour whatever the hardware derives; the last one the two.
+export CANARI_MACHINE_SLOT_CAPACITY=1
 SLOT_TOOL=.github/scripts/machine-slot.mjs
 fail=0
 check() { # <description> <expected> <actual>
@@ -74,6 +78,49 @@ read -r granted <&"${D[0]}"
 check "a holder killed outright leaves the slot free" granted "$granted"
 exec {d_out}>&-
 wait "$holder_d" || true
+
+# 3. Capacity two: two holders at once, the third waits for the first release (an event, not a clock).
+# Bash keeps ONE coproc per shell, so each holder lives in its own subshell: it says when it is
+# granted by writing <dir>/<name>.granted, and releases when <dir>/<name>.release appears.
+export CANARI_MACHINE_SLOT_CAPACITY=2
+dir3="$(mktemp -d)"
+holder_in_subshell() { # <name>
+  (
+    coproc H { exec bun "$SLOT_TOOL" "$1"; }
+    h_out=${H[1]}
+    read -r g <&"${H[0]}"
+    echo "$1 $g" >"$dir3/$1.granted"
+    until [ -e "$dir3/$1.release" ]; do sleep 0.1; done
+    exec {h_out}>&-
+    wait
+  ) 2>"$dir3/$1.said" &
+}
+until_file() { # <file> <what>
+  local n=0
+  until [ -e "$1" ]; do
+    sleep 0.1
+    n=$((n + 1))
+    [ "$n" -lt 600 ] || {
+      echo "FAIL $2 never happened"
+      exit 1
+    }
+  done
+}
+holder_in_subshell E
+until_file "$dir3/E.granted" "the first holder being granted"
+check "capacity 2: the first holder is granted" "E granted" "$(cat "$dir3/E.granted")"
+holder_in_subshell F
+until_file "$dir3/F.granted" "the second holder being granted while the first holds"
+check "capacity 2: a second holder is granted while the first still holds" "F granted" "$(cat "$dir3/F.granted")"
+holder_in_subshell G
+until grep -q "G waits for" "$dir3/G.said" 2>/dev/null; do sleep 0.1; done
+check "capacity 2: a third holder is refused while two hold" "no" "$([ -e "$dir3/G.granted" ] && echo yes || echo no)"
+touch "$dir3/F.release"
+until_file "$dir3/G.granted" "the third holder being granted after one release"
+check "capacity 2: the third is granted once ONE of the two released" "G granted" "$(cat "$dir3/G.granted")"
+touch "$dir3/E.release" "$dir3/G.release"
+wait
+rm -rf "$dir3"
 
 rm -f "$events" "$waits"
 exit "$fail"
