@@ -97,6 +97,7 @@ async function render(messages: MailMessage[], selfAddresses: string[] = ['me@et
       onMore: vi.fn(),
       onCompose,
       onComposeMessage: vi.fn(),
+      onReact: vi.fn(),
     },
   });
   let gone = false;
@@ -134,13 +135,13 @@ describe('MailThread answer buttons', () => {
     const { target } = await render([only]);
     expect(target.querySelector('[data-mail-reply-bar]')).toBeNull();
     const header = target.querySelector('[data-mail-message-actions]')!;
-    expect(labels(header)).toEqual(['Répondre', 'Transférer']);
+    expect(labels(header)).toEqual(['Répondre', 'Transférer', 'Réagir']);
   });
 
   it('offer reply all only when the message has other recipients', async () => {
     const { target, onCompose } = await render([message('1', 2)]);
     const header = target.querySelector('[data-mail-message-actions]')!;
-    expect(labels(header)).toEqual(['Répondre', 'Répondre à tous', 'Transférer']);
+    expect(labels(header)).toEqual(['Répondre', 'Répondre à tous', 'Transférer', 'Réagir']);
     header.querySelectorAll('button')[1].click();
     expect(onCompose).toHaveBeenCalledWith('reply_all', expect.objectContaining({ id: '1' }));
   });
@@ -168,6 +169,7 @@ describe('MailThread reply all follows replyMessage', () => {
     expect(labels(target.querySelector('[data-mail-message-actions]')!)).toEqual([
       'Répondre',
       'Transférer',
+      'Réagir',
     ]);
   });
 
@@ -178,6 +180,21 @@ describe('MailThread reply all follows replyMessage', () => {
     expect(labels(target.querySelector('[data-mail-message-actions]')!)).toContain(
       'Répondre à tous'
     );
+  });
+});
+
+describe('MailThread reaction button', () => {
+  it('is offered on a plain received mail, and absent on list mail, disallowed mail and the own mail', async () => {
+    const plain = await render([message('1', 1)]);
+    expect(plain.target.querySelector('[data-mail-reaction-picker]')).not.toBeNull();
+    const list = await render([{ ...message('1', 1), listId: '<l.etu.emse.fr>' }]);
+    expect(list.target.querySelector('[data-mail-reaction-picker]')).toBeNull();
+    const disallowed = await render([{ ...message('1', 1), reactionsPolicy: 'disallow' }]);
+    expect(disallowed.target.querySelector('[data-mail-reaction-picker]')).toBeNull();
+    const own = await render([
+      { ...message('1', 1), from: { address: 'me@etu.emse.fr', name: null } },
+    ]);
+    expect(own.target.querySelector('[data-mail-reaction-picker]')).toBeNull();
   });
 });
 

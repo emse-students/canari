@@ -50,6 +50,30 @@ describe('/games/play', () => {
     expect(modal()).not.toBeNull();
   });
 
+  it('has a visually hidden h1 naming the page', async () => {
+    await open();
+    const h1 = document.querySelectorAll('h1');
+    expect(h1).toHaveLength(1);
+    expect(h1[0].classList.contains('sr-only')).toBe(true);
+    expect(h1[0].textContent?.trim()).not.toBe('');
+  });
+
+  it('Escape follows the Back link once the mode question is out of the way', async () => {
+    await open();
+    const link = document.querySelector<HTMLAnchorElement>('[data-back-link]')!;
+    const clicked = vi.fn((e: Event) => e.preventDefault());
+    link.addEventListener('click', clicked);
+    // The mode modal owns Escape while it is open: the page does not also leave.
+    window.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape' }));
+    expect(clicked).not.toHaveBeenCalled();
+    // Pick a mode: the question is out of the way, the page answers Escape.
+    document.querySelector<HTMLElement>('[data-testid="mode-play"]')!.click();
+    flushSync();
+    await vi.waitFor(() => expect(modal()).toBeNull());
+    window.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape' }));
+    expect(clicked).toHaveBeenCalledTimes(1);
+  });
+
   it('asks it again for a returning player, a stored mode and a level included, on the stored mode', async () => {
     localStorage.setItem('canari.minesweeper.unranked', '0');
     localStorage.setItem('canari.minesweeper.level', 'expert');

@@ -905,6 +905,52 @@ describe('the undo window of a send (a not-before time on the durable entry)', (
     expect(server.send).not.toHaveBeenCalled();
   });
 
+  it('"Annuler" on a REACTION cancels it: no draft is kept, nothing ever leaves', async () => {
+    const server = fakeServer();
+    const { c, now } = clock();
+    const { box } = outbox(server, { now });
+    const reaction: OutgoingMessage = {
+      ...message(),
+      reaction: { emoji: '\u{1F44D}', mime: 'Subject: x\r\n\r\n' },
+    };
+    const outcome = await box.send(reaction, { undoWindowMs: 5000 });
+    if (outcome.kind !== 'undoable') throw new Error('expected undoable');
+    expect(await box.cancelSend(outcome.slot)).toEqual(reaction);
+    expect(
+      await mailDraftStoreFor(USER, () => KEY_A, BOX).load(takenBackSlot(reaction))
+    ).toBeNull();
+    expect(mailOutboxKeys(USER)).toEqual([]);
+    c.t += 60_000;
+    await box.drain();
+    expect(server.send).not.toHaveBeenCalled();
+  });
+
+  it('a double tap on the same reaction sends one: the repeat is a duplicate, in flight or queued', async () => {
+    const server = fakeServer();
+    const { c, now } = clock();
+    const { box } = outbox(server, { now });
+    const reaction: OutgoingMessage = {
+      ...message(),
+      suid: 'reaction-0123456789abcdef',
+      reaction: { emoji: '\u{1F44D}', mime: 'Subject: x\r\n\r\n' },
+    };
+    const [first, second] = await Promise.all([
+      box.send(reaction, { undoWindowMs: 5000 }),
+      box.send({ ...reaction }, { undoWindowMs: 5000 }),
+    ]);
+    expect([first.kind, second.kind].sort()).toEqual(['duplicate', 'undoable']);
+    expect(await box.send({ ...reaction }, { undoWindowMs: 5000 })).toEqual({ kind: 'duplicate' });
+    expect(mailOutboxKeys(USER)).toHaveLength(1);
+    // Another emoji on the same mail is another send.
+    const other = { ...reaction, suid: 'reaction-fedcba9876543210' };
+    expect((await box.send(other, { undoWindowMs: 5000 })).kind).toBe('undoable');
+    c.t += 5000;
+    await box.drain();
+    expect(server.delivered).toHaveLength(2);
+    // Once delivered, the same reaction may be sent again.
+    expect((await box.send({ ...reaction }, { undoWindowMs: 5000 })).kind).toBe('undoable');
+  });
+
   it('a take-back whose draft cannot be written keeps the send queued: the mail is never in neither place', async () => {
     const server = fakeServer();
     const { c, now } = clock();
