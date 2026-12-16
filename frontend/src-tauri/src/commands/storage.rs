@@ -158,6 +158,8 @@ pub(crate) async fn recharger_mls_au_resume(
     // Mark active BEFORE reading: any in-flight background write completes (lock) and subsequent
     // ones give up -> the read below picks up the latest background advance.
     mark_foreground_active();
+    // THE HAND-OFF ENDS HERE: what ran while it held is said by name before the reload swaps the state.
+    crate::concurrency::end_hand_off("resume reload");
     let manager_state = state.mls_manager.clone();
     let data_dir = app.path().app_data_dir().map_err(|e| e.to_string())?;
     tauri::async_runtime::spawn_blocking(move || {
@@ -413,6 +415,10 @@ pub(crate) fn mls_foreground_heartbeat() {
 #[tauri::command]
 pub(crate) fn pause_mls_foreground() {
     crate::concurrency::mark_foreground_inactive();
+    // The leave's order is export, THEN this: from here a foreground command that advances state is
+    // a leak (`note_foreground_advance`), named at the resume reload.
+    #[cfg(any(target_os = "android", target_os = "ios"))]
+    crate::concurrency::mark_handed_off();
 }
 
 /// The memo of background Welcomes the server refused as stale, keyed by the digest of `mls.bin`

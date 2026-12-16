@@ -2753,7 +2753,19 @@ export abstract class BaseMlsService implements IMlsService {
    * The hand-off of the MLS state to the background engines, while it holds: the release of the
    * mutex and of the catch-up gate it closed, and the promise every parked caller waits on.
    */
-  private handOff: { release: () => void; takenBack: Promise<void> } | null = null;
+  private handOff: {
+    release: () => void;
+    takenBack: Promise<void>;
+    /** The acquisition finished: every op in flight settled, so from here the state is FINAL. */
+    held: boolean;
+    /** A checkpoint that started while `held` wrote it: any later one is covered by it. */
+    exported: boolean;
+    /** Ratchet-advancing ops that reached the port while `held`, by name (a leak, accused). */
+    leaks: Map<string, number>;
+  } | null = null;
+
+  /** Checkpoint writes under way that ARE the hand-off's export (see {@link persistCheckpoint}). */
+  private handOffExportsInFlight = 0;
 
   /** The acquisition in progress, so two leaves share one ({@link holdForHandOff} is idempotent). */
   private handOffAcquiring: Promise<void> | null = null;
@@ -2822,6 +2834,8 @@ export abstract class BaseMlsService implements IMlsService {
         await this.beginCatchUpAfterSends(HAND_OFF_SESSION, true);
         // Ended meanwhile (the client destroyed): nothing is handed off, and nothing is said.
         if (this.handOff?.takenBack !== takenBack) return;
+        // FROM HERE THE STATE IS FINAL: every op in flight settled and every later one is parked.
+        this.handOff.held = true;
         console.log(
           '[MLS] state handed off to the background engines - every MLS operation waits for the return reload'
         );
@@ -2839,6 +2853,9 @@ export abstract class BaseMlsService implements IMlsService {
     const takenBack = new Promise<void>((resolve) => (resolveTakenBack = resolve));
     this.handOff = {
       takenBack,
+      held: false,
+      exported: false,
+      leaks: new Map(),
       release: () => {
         this.endCatchUp(HAND_OFF_SESSION);
         releaseMutex();
@@ -2859,6 +2876,66 @@ export abstract class BaseMlsService implements IMlsService {
     this.handOff = null;
     held.release();
     console.log(`[MLS] state taken back from the background engines (${why})`);
+    if (held.leaks.size > 0) {
+      // The accusation is said at each leak; the sum is what a reader of the return needs.
+      console.error(
+        `[MLS] ${[...held.leaks.values()].reduce((a, b) => a + b, 0)} ungated op(s) advanced the state while it was handed off: ${[...held.leaks].map(([op, n]) => `${op} x${n}`).join(', ')}`
+      );
+    }
+  }
+
+  /**
+   * THE HAND-OFF GATE FOR A FREE-STANDING WRITER: waits for the return reload when the state is
+   * handed off, and returns at once otherwise. ONLY for a caller that holds nothing the leave's
+   * export or the reload needs (no MLS mutex, no catch-up session, no checkpoint hold, no row owed, no
+   * tracked native mutation): a parked op that held one would make the export wait for the reload that
+   * waits for the export. It ends when {@link releaseHandOff} runs - the reload answered, or the client
+   * is destroyed - and never on what a background engine does, so an engine that dies changes nothing.
+   */
+  protected async parkWhileHandedOff(op: string): Promise<void> {
+    if (!this.handOff) return;
+    console.log(
+      `[MLS] ${op} parked: the state is handed off to the background engines - it runs after the return reload`
+    );
+    while (this.handOff) await this.handOff.takenBack;
+  }
+
+  /** Whether the state is handed off AND final (the acquisition finished). */
+  protected get isHandOffHeld(): boolean {
+    return this.handOff?.held === true;
+  }
+
+  /**
+   * ACCUSES a native op that advanced the ratchet or the key store while the hand-off was held, by
+   * name. Every path that should reach here is parked or serialized earlier; one that does is the
+   * leak the hand-off gate exists to remove (the return then reports `live-ahead`). Counted per op and
+   * summed at {@link releaseHandOff}. Does not park: the callers of these ops hold the locks an
+   * export waits on, so a wait here is the deadlock the gate must not create.
+   */
+  protected noteAdvanceWhileHandedOff(op: string): void {
+    const held = this.handOff;
+    if (!held?.held) return;
+    held.leaks.set(op, (held.leaks.get(op) ?? 0) + 1);
+    console.error(
+      `[MLS] UNGATED ${op} ran while the state is handed off to the background engines: it advances a ratchet or the key store after the export (the return will report live-ahead)`
+    );
+  }
+
+  /**
+   * ACCUSES a state write that is not the hand-off's export while the hand-off is held. The export
+   * is the checkpoint {@link persistCheckpoint} starts under the hold; anything else writing
+   * `mls.bin` from the live manager (a re-seal, a bare save) lands after it.
+   */
+  protected noteStateWriteWhileHandedOff(op: string): void {
+    if (this.handOffExportsInFlight > 0) return;
+    this.noteAdvanceWhileHandedOff(op);
+  }
+
+  /** The ungated ops accused in the hand-off held now (tests, the log). */
+  get handOffLeakCount(): number {
+    let total = 0;
+    for (const n of this.handOff?.leaks.values() ?? []) total += n;
+    return total;
   }
 
   /**
@@ -6604,15 +6681,36 @@ export abstract class BaseMlsService implements IMlsService {
    * so this does not reload it.
    */
   async persistCheckpoint(options?: { endsDocumentOnRefusal?: boolean }): Promise<void> {
+    // WHILE THE STATE IS HANDED OFF, THE FIRST CHECKPOINT IS THE EXPORT AND THE REST ARE COVERED BY
+    // IT. Every op is parked from the hold on, so what a checkpoint would write now is what the export
+    // wrote; writing it again would only refresh the native foreground guard (a write does) over an
+    // engine that owns the file. Skipped, not parked: a final checkpoint of a sign-out awaits this, and
+    // nothing ends the hand-off but a reload or the client's destruction. Read with nothing awaited
+    // before the turn, so a hold landing meanwhile is met by the next checkpoint.
+    const handedOff = this.handOff?.held ? this.handOff : null;
+    if (handedOff?.exported) {
+      console.log(
+        '[MLS] checkpoint skipped: the state is handed off and its export is already written - nothing advanced since'
+      );
+      return;
+    }
     // A TURN BEFORE ANYTHING IS READ: a re-seal asked earlier runs first, and the key read below is
     // the one it left ({@link CheckpointTurns}).
     const endTurn = await this.checkpointTurns.shared();
     try {
-      await this.checkpointBody(
-        'checkpoint',
-        // Read INSIDE the turn, at the write: a re-seal cannot move it until this checkpoint settled.
-        (latch, ledgers) => this.writeCheckpoint(this.currentDeviceKeyB64, latch, ledgers)
-      );
+      if (handedOff) this.handOffExportsInFlight += 1;
+      try {
+        await this.checkpointBody(
+          'checkpoint',
+          // Read INSIDE the turn, at the write: a re-seal cannot move it until this checkpoint settled.
+          (latch, ledgers) => this.writeCheckpoint(this.currentDeviceKeyB64, latch, ledgers)
+        );
+      } finally {
+        if (handedOff) this.handOffExportsInFlight -= 1;
+      }
+      // ONLY A WRITE THAT LANDED UNDER THIS HOLD IS ITS EXPORT: one started before the hold, or one
+      // that failed, is not, and the next checkpoint exports.
+      if (handedOff && this.handOff === handedOff) handedOff.exported = true;
     } catch (e) {
       // A STALE REFUSAL IS PERMANENT: the stored state is not one this client descends from (another
       // document wrote after this one loaded, a restore, a late put of a former leader), and no later
@@ -6675,6 +6773,10 @@ export abstract class BaseMlsService implements IMlsService {
     what: 'key-package mint' | 'key-package forget',
     write: (ledgers?: StateLedgerChanges) => Promise<T>
   ): Promise<T> {
+    // PARKED BEFORE ANY HOLD, never inside one: the mint and the forget change the key store and
+    // write `mls.bin`, so they run after the return reload, not after the export. Taken here, the
+    // turn and the row holds below are not held while parked, so the export is not made to wait.
+    await this.parkWhileHandedOff(what);
     const endTurn = await this.checkpointTurns.shared();
     try {
       return await this.checkpointBody(what, (_latch, ledgers) => write(ledgers));
@@ -6980,6 +7082,9 @@ export abstract class BaseMlsService implements IMlsService {
    */
   async changeDeviceKey(newDeviceKeyB64: string): Promise<void> {
     if (this.stateWritesEnded === true) throw new MlsStateWriteRefusedError('ended');
+    // PARKED BEFORE THE EXCLUSIVE TURN: a re-seal queued behind a holder of a shared turn would make
+    // the export's own shared turn wait behind it. The re-seal runs after the return.
+    await this.parkWhileHandedOff('re-seal');
     // AN EXCLUSIVE TURN: every checkpoint in flight settles under the old key first, and none starts
     // until the key below has moved - a checkpoint landing after the re-seal under the old key left
     // the state sealed under a key the vault no longer holds (review of #4375).

@@ -203,7 +203,7 @@ describe('no donation outlives the account it named (review of #3938)', () => {
     const mls = read(resolve(here, '../services/TauriMlsService.ts'));
     expect(mls.indexOf('await honourOwedNotificationErase(')).toBeGreaterThan(-1);
     expect(mls.indexOf('await honourOwedNotificationErase(')).toBeLessThan(
-      mls.indexOf("invoke('store_push_context'")
+      mls.indexOf("this.native('store_push_context'")
     );
     const layout = read(resolve(here, '../../routes/+layout.svelte'));
     expect(layout).toContain("void honourOwedNotificationErase('launch');");

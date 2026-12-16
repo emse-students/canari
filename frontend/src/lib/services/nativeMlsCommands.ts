@@ -1,0 +1,133 @@
+/**
+ * EVERY NATIVE COMMAND THE TAURI MLS PORT CALLS, AND WHAT EACH ONE OWES THE HAND-OFF.
+ *
+ * While the MLS state is handed to the background engines (`BaseMlsService.holdForHandOff`, from the
+ * leave's export to the return's reload) this page must advance no ratchet and write no state: a
+ * generation spent after the export is spent by the native drain too (`SecretReuseError` at the
+ * peer), and the return's reload then reports `live-ahead` and erases the engines' advance.
+ *
+ * The port reaches Rust through ONE method, `TauriMlsService.native`, whose command name is typed by
+ * this table: a command with no class here does not compile, and `nativeMlsCommands.test.ts` fails on
+ * a raw `invoke` in the port, on a `#[tauri::command]` of `commands/mls.rs` that is neither listed
+ * here nor declared unused, and on a listed command that Rust does not register. The class is what
+ * `native` does about the hand-off, and it is decided HERE, once, so a new op cannot forget the gate.
+ *
+ * See docs/wiki/protocols/mls-desync-prevention.md (the hand-off gate) for the deadlock argument.
+ */
+
+/**
+ * What a command owes the hand-off.
+ *
+ * - `read`: leaves the ratchet, the key store and `mls.bin` alone (epochs, membership, exports,
+ *   queues the manager hands out). Runs at any time.
+ * - `lifecycle`: starts, ends or re-keys the native session, or IS the resume reload that ends the
+ *   hand-off. Never gated: the reload cannot wait for the hand-off it ends.
+ * - `parks`: a free-standing writer, called holding nothing the leave's export or the reload needs.
+ *   `native` waits for the return reload before issuing it.
+ * - `serialized`: advances the ratchet or the key store, and is ordered against the hand-off by the
+ *   MLS mutex and the catch-up gate (a send, a decrypt, a commit, a join), or by a gate its caller
+ *   takes BEFORE any hold (`checkpointWithChange`, `changeDeviceKey`). It is NOT parked here: a
+ *   decrypt is called with a row owed (`RowsOwedLedger.owe`, nothing awaited between), so a wait there
+ *   would hold the export's own wait. Reaching the call with the hand-off held is a leak, accused by
+ *   name (`BaseMlsService.noteAdvanceWhileHandedOff`).
+ * - `export`: writes `mls.bin` from the live manager. The first one after the hold IS the export (every
+ *   op is parked from the hold on, so the state it writes is final); a later one is covered by it
+ *   (`BaseMlsService.persistCheckpoint` skips it). A write that did not come through that path while the
+ *   hand-off is held is a leak, accused by name.
+ */
+export type NativeCommandClass = 'read' | 'lifecycle' | 'parks' | 'serialized' | 'export';
+
+/** The classification itself: every command of the port, by name. */
+export const NATIVE_MLS_COMMANDS = {
+  // ---- read ----
+  obtenir_epoch: 'read',
+  lister_groupes: 'read',
+  lire_ledgers_mls: 'read',
+  recenser_key_packages: 'read',
+  last_resort_tenu: 'read',
+  key_package_a_clef_privee: 'read',
+  mls_state_absent: 'read',
+  mls_state_owner: 'read',
+  verifier_key_package: 'read',
+  cles_signature_epinglees: 'read',
+  epoques_departs: 'read',
+  preuves_appartenance: 'read',
+  prendre_evenements_appareils: 'read',
+  prendre_constats_fork: 'read',
+  date_feuille: 'read',
+  cle_feuille: 'read',
+  contexte_correspond_base: 'read',
+  soumission_en_attente: 'read',
+  welcomes_dus: 'read',
+  groupes_commit_en_attente: 'read',
+  exporter_ratchet_tree: 'read',
+  exporter_group_info: 'read',
+  mls_external_join_standing: 'read',
+  exporter_secret: 'read',
+  exporter_secret_at_epoch: 'read',
+  groupe_actif: 'read',
+  lister_identites_membres: 'read',
+  graine_member_signature_key: 'read',
+  feuille_portant_cle: 'read',
+  graine_run: 'read',
+  graine_sign_with_device_credential: 'read',
+  recuperer_cle_session_mls: 'read',
+  load_push_context: 'read',
+  // ---- lifecycle ----
+  initialiser_mls: 'lifecycle',
+  recharger_mls_au_resume: 'lifecycle',
+  actualiser_cle_keystore_avec_devicekey: 'lifecycle',
+  supprimer_cle_appareil: 'lifecycle',
+  store_device_identity: 'lifecycle',
+  store_push_context: 'lifecycle',
+  // ---- parks ----
+  creer_groupe: 'parks',
+  definir_politique_admission: 'parks',
+  // ---- serialized ----
+  skip_send_generations: 'serialized',
+  ajouter_membres_bulk: 'serialized',
+  remplacer_appareil: 'serialized',
+  retirer_membres: 'serialized',
+  retirer_membres_par_appareil: 'serialized',
+  rafraichir_feuille: 'serialized',
+  confirmer_commit_welcome_du: 'serialized',
+  welcome_remis: 'serialized',
+  confirmer_commit: 'serialized',
+  annuler_commit: 'serialized',
+  rejoindre_par_commit_externe: 'serialized',
+  trailer_welcome: 'serialized',
+  envoyer_message_bytes: 'serialized',
+  recevoir_message_bytes: 'serialized',
+  recevoir_messages_batch: 'serialized',
+  generer_key_packages_et_persister: 'serialized',
+  oublier_key_packages: 'serialized',
+  oublier_groupe: 'serialized',
+  // ---- export ----
+  sauvegarder_mls_et_persister: 'export',
+} as const satisfies Record<string, NativeCommandClass>;
+
+/** A command of the port: the type `TauriMlsService.native` takes, so an unclassified one cannot compile. */
+export type NativeMlsCommand = keyof typeof NATIVE_MLS_COMMANDS;
+
+/**
+ * The `#[tauri::command]` functions of `commands/mls.rs` the port never calls, so the test that
+ * reads the Rust file can tell "unused on purpose" from "added and not classified". Calling one
+ * means moving it to {@link NATIVE_MLS_COMMANDS} with a class.
+ */
+export const NATIVE_MLS_COMMANDS_NOT_USED_BY_THE_PORT = [
+  // The TS side of these is another module (the Graine and history engines), not this port.
+  'graine_session_keypair',
+  'graine_sign_with_session_key',
+  'graine_verify_signature',
+  'graine_verify_signatures',
+  'history_answer_keypair',
+  'seal_history_answer',
+  'open_history_answer',
+  // Ends the native session at a sign-out (`mlsStateOwner`/session teardown), not the port.
+  'terminer_session_mls',
+] as const;
+
+/** The class of `command`. */
+export function nativeCommandClass(command: NativeMlsCommand): NativeCommandClass {
+  return NATIVE_MLS_COMMANDS[command];
+}

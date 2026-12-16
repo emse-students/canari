@@ -1679,6 +1679,67 @@ failures, the accusation, the release), `storage.rs`
 hand-off to the background engines`), and `screenPauseWiring.test.ts` (the leave order, the heartbeat
 stopped only after the release, the reload step's failure path).
 
+**The hand-off gate has ONE door in the Tauri port (2026-12-16).** Every native command of
+`TauriMlsService` goes through `native()`, typed by `nativeMlsCommands.ts`: a command with no class does
+not compile, and `nativeMlsCommands.test.ts` fails on a raw `invoke`, on a `#[tauri::command]` of
+`commands/mls.rs` that is neither classified nor declared unused, on a name Rust does not register, and on
+an advancing command that forgot the native counter. The class is what the door does while the state is
+handed off:
+
+| Class | Commands | At the door, with the hand-off held |
+| --- | --- | --- |
+| `read` | epochs, membership, exports, the queues the manager hands out, `obtenir_epoch`... | nothing |
+| `lifecycle` | `initialiser_mls`, `recharger_mls_au_resume` (THE reload), the keystore refresh, the push context | nothing: the reload cannot wait for the hand-off it ends |
+| `parks` | `creer_groupe`, `definir_politique_admission` | waits for `releaseHandOff` |
+| `serialized` | send, decrypt, commits, joins, Welcomes, `skip_send_generations`, the key-package mint and forget, `oublier_groupe` | ACCUSED by name (`UNGATED <op>`), counted, summed at the take-back |
+| `export` | `sauvegarder_mls_et_persister` | accused unless it is the export (below) |
+
+**Why not park everything at the door, as the entry proposed.** Parking is only safe for a caller that holds
+nothing the leave's export or the reload waits for, and most advancing ops do: a decrypt calls the door with
+a row owed (`RowsOwedLedger.owe`, nothing awaited between), and the export's `hold()` waits for that mark; a
+mint runs inside a checkpoint turn and both row holds; a re-seal holds the EXCLUSIVE turn, so the export's
+shared turn would queue behind it; a forget is TRACKED, and `persistState` awaits every tracked mutation.
+A wait at the door there is "the export waits for the reload that waits for the export". So the gate sits
+where nothing is held, and the door only accuses what slipped past it:
+
+- the mint and the forget (`checkpointWithChange`) and the re-seal (`changeDeviceKey`) park at their TOP, before
+  any turn or hold; `forgetGroup` updates its caches at once and defers (untracked) its native half;
+- the others are ordered by the MLS mutex and the catch-up gate, which the hold takes: whatever was in flight
+  settles before the hold resolves, whatever comes later parks at the mutex or the gate.
+
+**The checkpoints.** From the hold on every op is parked, so the first checkpoint that STARTS under the hold
+writes the final state: it IS the export (`handOff.exported` once it landed). Every later one is covered by
+it and returns, logged, without writing: a write would only refresh the native foreground guard over an engine
+that owns the file (`write_mls_state_blob` does), and a sign-out's final checkpoint awaits it - parked, it
+would wait for a reload that a signed-out session never runs. A checkpoint that started before the hold, or
+that failed, is not the export.
+
+**No deadlock, no wait for ever - from state, not a clock.** Everything that waits waits on `takenBack`, resolved
+only by `releaseHandOff`, whose callers are the reload (`recharger_mls_au_resume` answered), the platform
+with no reload, and `destroy()`. None reads a background engine, so an engine that dies changes nothing; a
+reload that keeps failing leaves the hold, and the return owed (as it was). Self-wait is excluded by
+construction: (1) the reload path, before it releases, issues only `read` and `lifecycle` commands
+(`TauriMlsService.handOffGate.test.ts`, "issues only commands that never wait"); (2) the export path takes
+shared turns and row holds, which parked callers do not hold (they park before taking one) and which are
+counters, not exclusive; (3) the only exclusive turn (the re-seal) parks before requesting it; (4) the hold
+itself is acquired before anything can park (a parked op needs `handOff` set, which needs the mutex, which
+its holder released); (5) a tracked native mutation is never parked.
+
+**The native counter.** `pause_mls_foreground` (mobile) marks the state handed off; every advancing command
+calls `note_foreground_advance(name)` first; while handed off it is counted and said at ERROR, and the
+resume reload (`end_hand_off`) names each command with its count and clears it. The leave's order is export,
+THEN the pause, so after it ANY foreground write is a leak. A refusal there would strand a command the page
+believes ordered, so it only accuses. Residual window: a mint or forget whose top gate was passed a turn
+before the hold lands runs after the export; it is accused by name by both counters, never parked inside
+its holds.
+
+**The typed refusal across the MLS worker port.** An error CLASS does not cross a port, so `fetchCommitsSince`'s
+`NotAGroupMemberError` (a 403 for this caller: an ANSWER) carries `portCode = 'not-a-group-member'`, which the
+worker's runner turns into the outcome's `refusal` (`typedRefusalOf`); the page's `MlsHostCallError` keeps it,
+and `isNotAGroupMember` (`notAGroupMember.ts`) matches the class OR that code - never the name or the message
+(an error merely NAMED so stays `failed`). The epoch-gap arm of `setupMessageHandler.ts` uses it, so a client
+behind the worker still asks the removal record instead of falling back silently to the gap ladder.
+
 Option (a) - pause only the socket at `onPause`, and hand the outbox back and release the guard at
 `onStop` - was not taken: the page would need a second native fact (paused vs stopped) next to the
 screen edge, and the spells this reading found may themselves be paused-not-stopped ones in which the
