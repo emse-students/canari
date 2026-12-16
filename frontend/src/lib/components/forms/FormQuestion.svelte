@@ -7,6 +7,8 @@
   import type { PickerOption } from '$lib/components/ui/picker';
   import { Ban, CircleAlert, Paperclip, Upload, X } from '@lucide/svelte';
   import { m } from '$lib/paraglide/messages';
+  import { composerDropZone } from '$lib/utils/composerDropZone';
+  import DropOverlay from '$lib/components/shared/DropOverlay.svelte';
   import { uploadFormAnswerFile, type UploadedAnswerFile } from '$lib/forms/api';
   import {
     FILE_RETENTION_DEFAULT_DAYS,
@@ -125,6 +127,15 @@
     // Cleared at once, so picking the same file again after a refusal fires `change` again.
     input.value = '';
     if (!file) return;
+    await takeFile(file);
+  }
+
+  /** True while a file is dragged over the file zone. */
+  let dropActive = $state(false);
+
+  /** ONE answer file, picked or dropped: the same refusal, then the same upload. */
+  async function takeFile(file: File) {
+    if (disabled || uploading) return;
     fileError = pickedFileProblem(file);
     if (fileError) {
       Log.d(
@@ -514,7 +525,12 @@
         </div>
       {/if}
       <label
-        class="border-cn-border hover:border-accent/60 bg-cn-bg text-text-main flex cursor-pointer items-center justify-center gap-2 rounded-2xl border-2 border-dashed px-4 py-3 text-sm font-semibold transition-all {disabled ||
+        use:composerDropZone={{
+          onFiles: (files) => void takeFile(files[0]),
+          onActiveChange: (v) => (dropActive = v),
+          disabled: disabled || uploading,
+        }}
+        class="border-cn-border hover:border-accent/60 bg-cn-bg text-text-main relative flex cursor-pointer items-center justify-center gap-2 rounded-2xl border-2 border-dashed px-4 py-3 text-sm font-semibold transition-all {disabled ||
         uploading
           ? 'cursor-not-allowed opacity-60'
           : ''}"
@@ -526,6 +542,9 @@
           disabled={disabled || uploading}
           onchange={onFilePicked}
         />
+        {#if dropActive}
+          <DropOverlay label={m.drop_overlay_file()} />
+        {/if}
         <Upload size={16} />
         {#if upload}
           {upload.percent === null

@@ -873,6 +873,60 @@ describe('MailCompose header (owner, 2026-12-14: the phone header was ugly)', ()
     const { target } = render(emptyMessage());
     expect(target.innerHTML).not.toContain('border-cn-border-field');
   });
+
+  it('a file dropped on the composer is uploaded as an attachment, like a picked one', async () => {
+    const { target, api } = render(prefilledReply());
+    api.upload.mockResolvedValue({
+      uploadId: 'up1',
+      filename: 'a.txt',
+      contentType: 'text/plain',
+      size: 1,
+    });
+    const root = target.querySelector<HTMLElement>('[data-mail-compose]')!;
+    const file = new File(['x'], 'a.txt', { type: 'text/plain' });
+    const fire = (type: string, files: File[] = []) => {
+      const event = new Event(type, { bubbles: true, cancelable: true }) as DragEvent;
+      Object.defineProperty(event, 'dataTransfer', {
+        value: { files, items: [], types: ['Files'], effectAllowed: 'all', dropEffect: 'none' },
+      });
+      root.dispatchEvent(event);
+      flushSync();
+      return event;
+    };
+    fire('dragenter');
+    expect(target.querySelector('[data-drop-overlay]')).not.toBeNull();
+    expect(fire('dragover').defaultPrevented).toBe(true);
+    fire('drop', [file]);
+    expect(target.querySelector('[data-drop-overlay]')).toBeNull();
+    await vi.waitFor(() => expect(api.upload).toHaveBeenCalledTimes(1));
+    expect(api.upload.mock.calls[0][0]).toMatchObject({ filename: 'a.txt' });
+    await vi.waitFor(() => expect(target.textContent).toContain('a.txt'));
+  });
+
+  it('a text selection dragged in is left to the textarea, and a child dragleave keeps the overlay', () => {
+    const { target } = render(prefilledReply());
+    const root = target.querySelector<HTMLElement>('[data-mail-compose]')!;
+    const fire = (type: string, types: string[], el: EventTarget = root, related?: Node | null) => {
+      const event = new Event(type, { bubbles: true, cancelable: true }) as DragEvent;
+      Object.defineProperty(event, 'dataTransfer', {
+        value: { files: [], items: [], types, effectAllowed: 'all', dropEffect: 'none' },
+      });
+      Object.defineProperty(event, 'relatedTarget', { value: related ?? null });
+      el.dispatchEvent(event);
+      flushSync();
+      return event;
+    };
+    const text = ['text/html', 'text/plain'];
+    expect(fire('dragover', text).defaultPrevented).toBe(false);
+    expect(fire('drop', text).defaultPrevented).toBe(false);
+    expect(target.querySelector('[data-drop-overlay]')).toBeNull();
+
+    const child = root.querySelector('textarea, input, button')!;
+    fire('dragenter', ['Files']);
+    fire('dragenter', ['Files'], child);
+    fire('dragleave', ['Files'], child, root);
+    expect(target.querySelector('[data-drop-overlay]')).not.toBeNull();
+  });
 });
 
 describe('MailCompose autosave (owner, 2026-12-16)', () => {
@@ -1193,6 +1247,44 @@ describe('MailCompose autosave of a draft with attachments', () => {
     const second = c.api.saveDraft.mock.calls[1][0];
     expect(second.forwardedParts).toEqual([]);
     expect(second.attachments.map((a) => a.filename)).toEqual(['a.pdf', 'c.pdf']);
+  });
+
+  it('a DROPPED file joins the autosave like a picked one, and its removed chip is gone from the next save', async () => {
+    vi.useFakeTimers();
+    const c = await open(reopened(), []);
+    c.api.upload.mockImplementation(async (f: { filename: string }) => ({
+      uploadId: `up-${f.filename}`,
+      filename: f.filename,
+      contentType: 'text/plain',
+      size: 1,
+    }));
+    const root = c.target.querySelector<HTMLElement>('[data-mail-compose]')!;
+    const event = new Event('drop', { bubbles: true, cancelable: true }) as DragEvent;
+    Object.defineProperty(event, 'dataTransfer', {
+      value: {
+        files: [new File(['x'], 'dropped.txt', { type: 'text/plain' })],
+        items: [],
+        types: ['Files'],
+        effectAllowed: 'all',
+        dropEffect: 'none',
+      },
+    });
+    type(c.target, 'one');
+    root.dispatchEvent(event);
+    flushSync();
+    await vi.advanceTimersByTimeAsync(IDLE);
+    expect(c.api.saveDraft).toHaveBeenCalledTimes(1);
+    expect(c.api.saveDraft.mock.calls[0][0].attachments.map((a) => a.uploadId)).toEqual([
+      'up-dropped.txt',
+    ]);
+    c.api.message.mockResolvedValue(stored('dropped.txt'));
+    c.target.querySelector<HTMLButtonElement>('[aria-label*="dropped.txt"]')!.click();
+    flushSync();
+    await vi.advanceTimersByTimeAsync(IDLE);
+    expect(c.api.saveDraft).toHaveBeenCalledTimes(2);
+    const second = c.api.saveDraft.mock.calls[1][0];
+    expect(second.attachments).toEqual([]);
+    expect(second.forwardedParts).toEqual([]);
   });
 
   it('a close waits for a file still uploading, so it is saved with the draft', async () => {

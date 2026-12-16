@@ -1012,7 +1012,7 @@ export class MinesweeperService {
 
   /** The caller's own achievements: earned ones, and the count of locked secrets. */
   ownAchievements(userId: string, locale?: AchievementLocale) {
-    return this.achievements.view(userId, undefined, locale);
+    return this.achievements.view(userId, undefined, locale, true);
   }
 
   /**

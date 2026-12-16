@@ -13,8 +13,8 @@
 //! FileProvider, iOS `UIActivityViewController`), and `share_text` opens it on a text. See
 //! `docs/wiki/frontend/share-out.md`.
 //!
-//! It serves the SAVE dialog too, on Android: `write_staged_document` copies a staged file into the
-//! document `ACTION_CREATE_DOCUMENT` created, through the provider's own stream, because the
+//! It serves the SAVE dialog too, on Android: `save_staged_document_as` opens the picker and copies a staged file into the
+//! document `ACTION_CREATE_DOCUMENT` created, through the provider's own stream and through the process being killed behind the picker (`take_save_outcome` tells what a dead page missed), because the
 //! `plugin-fs` write detaches the descriptor and the provider records a size of 0
 //! (`utils/fileDownload.ts`). `save_staged_download` writes into the shared Downloads collection
 //! instead, with no dialog at all (`MediaStore.Downloads`, Android 10+): the dialog is another
@@ -70,7 +70,8 @@ pub fn init<R: Runtime>() -> TauriPlugin<R> {
             commands::share_text,
             commands::share_staged,
             commands::discard_shared_out,
-            commands::write_staged_document,
+            commands::save_staged_document_as,
+            commands::take_save_outcome,
             commands::save_staged_download,
             commands::open_download,
             commands::publish_share_targets,

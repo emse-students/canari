@@ -1,5 +1,7 @@
 <script lang="ts">
   import { m } from '$lib/paraglide/messages';
+  import { composerDropZone } from '$lib/utils/composerDropZone';
+  import DropOverlay from '$lib/components/shared/DropOverlay.svelte';
   import { canvasToBlob } from '$lib/utils/canvasBlob';
 
   /**
@@ -73,11 +75,19 @@
   function onPickFile(ev: Event) {
     const input = ev.target as HTMLInputElement;
     const file = input.files?.[0];
+    takeFile(file);
+    input.value = '';
+  }
+
+  /** True while an image is dragged over the cropper. */
+  let dropActive = $state(false);
+
+  /** ONE photo, picked or dropped: a non-image is ignored, like the picker's. */
+  function takeFile(file: File | undefined) {
     revoke();
     if (!file || !file.type.startsWith('image/')) return;
     pickedName = file.name;
     objectUrl = URL.createObjectURL(file);
-    input.value = '';
   }
 
   function handleImageLoad() {
@@ -208,7 +218,18 @@
   }
 </script>
 
-<div class="border-cn-border bg-cn-surface space-y-4 rounded-2xl border p-4">
+<div
+  class="border-cn-border bg-cn-surface relative space-y-4 rounded-2xl border p-4"
+  role="group"
+  aria-label={m.asso_logo_preview_aria()}
+  use:composerDropZone={{
+    onFiles: (files) => takeFile(files[0]),
+    onActiveChange: (v) => (dropActive = v),
+  }}
+>
+  {#if dropActive}
+    <DropOverlay label={m.drop_overlay_image()} />
+  {/if}
   <div class="flex flex-wrap items-center gap-3">
     <input
       type="file"

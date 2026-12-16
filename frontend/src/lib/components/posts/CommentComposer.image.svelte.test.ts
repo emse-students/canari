@@ -10,6 +10,7 @@ import { describe, it, expect, afterAll, afterEach, beforeEach, vi } from 'vites
 import { flushSync, mount, tick, unmount } from 'svelte';
 import CommentComposer from './CommentComposer.svelte';
 import type { CommentOutcome } from '$lib/posts/postCommentThread.svelte';
+import { dropFiles } from '../../../test/dropFiles';
 import { m } from '$lib/paraglide/messages';
 import { adoptTransitionAnimations } from '../../../test/adoptTransitionAnimations';
 
@@ -113,6 +114,25 @@ describe('the image button', () => {
     expect(
       target.querySelector<HTMLInputElement>('[data-testid="comment-image-input"]')!.accept
     ).toBe('image/*');
+  });
+
+  it('takes an image dropped on the composer through the same staging as a pick', async () => {
+    const { target, onSubmit } = mountComposer();
+    dropFiles(target.querySelector('[role="group"]')!, [photo()]);
+    await settle();
+    expect(env.compressImage).toHaveBeenCalledOnce();
+    expect(sendButton(target).disabled).toBe(false);
+    expect(onSubmit).not.toHaveBeenCalled();
+  });
+
+  it('refuses a dropped non-image like a picked one', async () => {
+    const { target } = mountComposer();
+    dropFiles(target.querySelector('[role="group"]')!, [
+      new File(['x'], 'a.pdf', { type: 'application/pdf' }),
+    ]);
+    await settle();
+    expect(env.compressImage).not.toHaveBeenCalled();
+    expect(sendButton(target).disabled).toBe(true);
   });
 
   it('compresses the pick and hands the PREPARED file to onSubmit, with nothing uploaded here', async () => {

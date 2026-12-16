@@ -193,6 +193,19 @@ export function podiumHeadline(me: PlayerStanding | null): 'win' | 'podium' | 't
   return me.onPodium ? 'podium' : 'thanks';
 }
 
+/**
+ * What the pill under the score of a phone's ranking screen says. A rank when the server shows the field size;
+ * otherwise (nobody is shown last) an encouragement while the game goes on, and, after the LAST question, a line
+ * that is true of a finished game: "everything is still open" would no longer be.
+ */
+export function rankingNote(
+  me: PlayerStanding | null,
+  isLastQuestion: boolean
+): 'rank' | 'encourage' | 'last' {
+  if (me && me.of != null) return 'rank';
+  return isLastQuestion ? 'last' : 'encourage';
+}
+
 /** Which phone screen a state calls for; one function so screens and tests agree. */
 export type PhoneView =
   | 'removed'

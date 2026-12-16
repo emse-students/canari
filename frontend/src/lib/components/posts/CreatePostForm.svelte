@@ -835,7 +835,11 @@
   class="relative flex min-h-0 flex-1 flex-col"
   role="group"
   aria-label={m.post_create_message_placeholder()}
-  use:composerDropZone={{ onFiles: addFiles, onActiveChange: (v) => (dropActive = v) }}
+  use:composerDropZone={{
+    onFiles: addFiles,
+    onActiveChange: (v) => (dropActive = v),
+    webImages: true,
+  }}
   use:keyboardMediaTarget={{
     surface: 'post',
     accept: (file) => {

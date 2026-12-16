@@ -43,6 +43,8 @@
   import { Log } from '$lib/utils/Log';
   import { keyboardMediaTarget } from '$lib/utils/keyboardMedia';
   import { m } from '$lib/paraglide/messages';
+  import { composerDropZone } from '$lib/utils/composerDropZone';
+  import DropOverlay from '$lib/components/shared/DropOverlay.svelte';
 
   /**
    * THE BOX A COMMENT IS WRITTEN IN, and everything that belongs to writing one: the reply banner,
@@ -186,6 +188,9 @@
     Log.d('CommentComposer', `image picked (${file.type}, ${file.size} bytes)`);
     await stageMediaFile(file);
   }
+
+  /** True while an image is dragged over the composer. */
+  let dropActive = $state(false);
 
   function openImagePicker() {
     if (!nativeLibrary) {
@@ -385,7 +390,19 @@
   }
 </script>
 
-<div class="flex flex-col gap-2">
+<div
+  class="relative flex flex-col gap-2"
+  role="group"
+  aria-label={m.post_comment_add_image_label()}
+  use:composerDropZone={{
+    onFiles: (files) => void takePickedFiles(files),
+    onActiveChange: (v) => (dropActive = v),
+    disabled: preparingMedia || (gifLoad !== null && !gifLoad.error),
+  }}
+>
+  {#if dropActive}
+    <DropOverlay label={m.drop_overlay_image()} />
+  {/if}
   <NativePickProgress />
   {#if replyTo}
     <div
