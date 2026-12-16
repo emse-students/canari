@@ -31,6 +31,20 @@ describe('owed declarations', () => {
     setCurrentUserId(null);
   });
 
+  it('has no bucket without an account: nothing is written, the drop is logged', () => {
+    setCurrentUserId(null);
+    expect(owedDeclaresKey()).toBeNull();
+    oweDeclare({ event: 'legacy_entry' });
+    expect(vi.mocked(console.warn)).toHaveBeenCalled();
+    expect(localStorage.length).toBe(0);
+  });
+
+  it('keeps the expiry date of a challenge across a reload', () => {
+    setCurrentUserId('alice');
+    oweDeclare({ event: 'loss_note', challengeId: 'c1', until: 1234 });
+    expect(loadOwedDeclares()).toEqual([{ event: 'loss_note', challengeId: 'c1', until: 1234 }]);
+  });
+
   it('keeps one entry per event and challenge, and clears it when settled', () => {
     oweDeclare({ event: 'tutorial_done' });
     oweDeclare({ event: 'tutorial_done' });
@@ -39,16 +53,16 @@ describe('owed declarations', () => {
     settleDeclare({ event: 'tutorial_done' });
     expect(loadOwedDeclares()).toEqual([{ event: 'loss_note', challengeId: 'c1' }]);
     settleDeclare({ event: 'loss_note', challengeId: 'c1' });
-    expect(localStorage.getItem(owedDeclaresKey())).toBeNull();
+    expect(localStorage.getItem(owedDeclaresKey()!)).toBeNull();
   });
 
   it('reads a stored value that is not what we wrote as none, and says so', () => {
     const warn = vi.mocked(console.warn);
-    localStorage.setItem(owedDeclaresKey(), '{not json');
+    localStorage.setItem(owedDeclaresKey()!, '{not json');
     expect(loadOwedDeclares()).toEqual([]);
-    localStorage.setItem(owedDeclaresKey(), '{"a":1}');
+    localStorage.setItem(owedDeclaresKey()!, '{"a":1}');
     expect(loadOwedDeclares()).toEqual([]);
-    localStorage.setItem(owedDeclaresKey(), '[{"event":3},{"event":"og"}]');
+    localStorage.setItem(owedDeclaresKey()!, '[{"event":3},{"event":"og"}]');
     expect(loadOwedDeclares()).toEqual([{ event: 'og', challengeId: undefined }]);
     expect(warn).toHaveBeenCalledTimes(3);
   });

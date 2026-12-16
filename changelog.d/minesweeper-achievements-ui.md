@@ -7,3 +7,5 @@ A fact the phone declares while offline (training done, old way in, a loss cause
 The Stats tab also shows your rank inside your promo, the hundredth tap on one cell counts from the very first tap, and a secret unlocked by a declaration sent again at open is announced by a toast.
 
 A declaration that overtakes the game-start ping is kept owed (typed 409), the owed list is per account, and the old way in is not declared twice.
+
+A game that never starts no longer leaves a declaration owed for ever (settled by the challenge's own date, no repeating warning), and nothing is kept owed without a signed-in account.

@@ -14,9 +14,12 @@ vi.mock('$lib/utils/appVersion', () => ({
 
 import { declareMinesweeperAchievement, resendOwedDeclares } from './api';
 import { loadOwedDeclares } from './owedDeclares';
+import { setCurrentUserId } from '$lib/stores/userState.svelte';
+import { Log } from '$lib/utils/Log';
 
 beforeEach(() => {
   localStorage.clear();
+  setCurrentUserId('alice');
   apiFetch.mockReset();
   vi.spyOn(console, 'debug').mockImplementation(() => {});
   vi.spyOn(console, 'warn').mockImplementation(() => {});
@@ -86,6 +89,42 @@ describe('declareMinesweeperAchievement', () => {
     // A 409 with no such code is a verdict like any 4xx.
     apiFetch.mockResolvedValue(new Response('{}', { status: 409 }));
     await declareMinesweeperAchievement('loss_note', 'c6');
+    expect(loadOwedDeclares()).toEqual([]);
+  });
+
+  it('settles a never-started challenge by its own date, and only warns on a refusal that is not the expected one', async () => {
+    const warn = vi.spyOn(Log, 'w').mockImplementation(() => {});
+    const notStarted = () =>
+      new Response(JSON.stringify({ code: 'challenge_not_started' }), { status: 409 });
+    // Within the challenge's life: owed, and NOT a warning (the ping may be late).
+    apiFetch.mockResolvedValue(notStarted());
+    await declareMinesweeperAchievement('loss_note', 'c7', Date.now() + 60_000);
+    expect(loadOwedDeclares()).toHaveLength(1);
+    expect(warn).not.toHaveBeenCalled();
+    // Past its date the game can never start: the next open settles the debt for good, still silently.
+    vi.useFakeTimers({ toFake: ['Date'] });
+    vi.setSystemTime(Date.now() + 120_000);
+    try {
+      apiFetch.mockResolvedValue(notStarted());
+      await resendOwedDeclares();
+    } finally {
+      vi.useRealTimers();
+    }
+    expect(loadOwedDeclares()).toEqual([]);
+    expect(warn).not.toHaveBeenCalled();
+    // A verdict that is not the expected refusal still warns.
+    apiFetch.mockResolvedValue(new Response('{}', { status: 400 }));
+    await declareMinesweeperAchievement('loss_note', 'c8');
+    expect(warn).toHaveBeenCalledTimes(1);
+  });
+
+  it('writes no declaration without a signed-in account, and says so', async () => {
+    setCurrentUserId(null);
+    apiFetch.mockRejectedValue(new Error('offline'));
+    await declareMinesweeperAchievement('tutorial_done');
+    expect(loadOwedDeclares()).toEqual([]);
+    expect(vi.mocked(console.warn)).toHaveBeenCalled();
+    setCurrentUserId('alice');
     expect(loadOwedDeclares()).toEqual([]);
   });
 

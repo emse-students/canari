@@ -7,7 +7,7 @@ import { refusalFromResponse } from '$lib/utils/apiRefusalError';
 import { Log } from '$lib/utils/Log';
 import { LATEST_GENERATOR_VERSION, type GeneratorVersion, type MinesweeperConfig } from './game';
 import { packMoves } from './movePacking';
-import { loadOwedDeclares, oweDeclare, settleDeclare } from './owedDeclares';
+import { loadOwedDeclares, oweDeclare, settleDeclare, type OwedDeclare } from './owedDeclares';
 import type { ReplaySource, TimedMove } from './replay';
 import type { MinesweeperAchievementsView, UnlockedAchievement } from './achievements';
 
@@ -325,12 +325,14 @@ export type AchievementEvent =
  */
 export async function declareMinesweeperAchievement(
   event: AchievementEvent,
-  challengeId?: string
+  challengeId?: string,
+  until?: number
 ): Promise<UnlockedAchievement[]> {
-  const entry = { event, challengeId };
+  const entry: OwedDeclare = { event, challengeId };
+  if (until !== undefined) entry.until = until;
   // DURABLE BEFORE SENT: owed until the server answers, so an offline failure is sent again later.
   oweDeclare(entry);
-  const { settled, unlocked } = await postDeclare(event, challengeId);
+  const { settled, unlocked } = await postDeclare(entry);
   if (settled) settleDeclare(entry);
   return unlocked;
 }
@@ -374,7 +376,7 @@ export async function resendOwedDeclares(): Promise<UnlockedAchievement[]> {
   const unlocked: UnlockedAchievement[] = [];
   try {
     for (const entry of owed) {
-      const out = await postDeclare(entry.event, entry.challengeId);
+      const out = await postDeclare(entry);
       if (out.settled) settleDeclare(entry);
       unlocked.push(...out.unlocked);
     }
@@ -385,9 +387,9 @@ export async function resendOwedDeclares(): Promise<UnlockedAchievement[]> {
 }
 
 async function postDeclare(
-  event: string,
-  challengeId?: string
+  entry: OwedDeclare
 ): Promise<{ settled: boolean; unlocked: UnlockedAchievement[] }> {
+  const { event, challengeId } = entry;
   Log.d('minesweeper', `declare achievement event=${event} challenge=${challengeId ?? '-'}`);
   try {
     const res = await apiFetch(`${minesweeperBase()}/achievements/declare`, {
@@ -397,6 +399,16 @@ async function postDeclare(
     });
     if (!res.ok) {
       const code = await refusalCode(res);
+      if (code === DECLARE_NOT_STARTED_CODE) {
+        // THE ONE REFUSAL THAT IS EXPECTED: the first-dig ping may be late. It ends with the challenge's own date (a fact
+        // the phone holds, no counter): past it the game can no longer start, so the debt is settled, not owed forever.
+        const expired = entry.until !== undefined && Date.now() > entry.until;
+        Log.d(
+          'minesweeper',
+          `declare achievement not started yet event=${event} settled=${expired} (challenge expired=${expired})`
+        );
+        return { settled: expired, unlocked: [] };
+      }
       const settled = declareSettled(res.status, code);
       Log.w(
         'minesweeper',

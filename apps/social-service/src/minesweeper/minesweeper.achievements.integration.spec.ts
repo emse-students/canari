@@ -246,9 +246,10 @@ maybe('minesweeper achievements against PostgreSQL', () => {
     await expect(achievements.declare('e', 'chief', others)).rejects.toThrow('Challenge not found');
     takeLogged('warn', 'minesweeper declare refused: unknown challenge user=e id=chief');
     const unstarted = await openChallenge('e', false);
-    await expect(achievements.declare('e', 'chief', unstarted)).rejects.toThrow(
-      'Challenge was never started'
-    );
+    // Classified by the typed code the client reads, never by the message.
+    await expect(achievements.declare('e', 'chief', unstarted)).rejects.toMatchObject({
+      response: { code: 'challenge_not_started' },
+    });
     takeLogged('warn', 'minesweeper declare refused: not started user=e id=chief');
 
     const started = await openChallenge('e', true);

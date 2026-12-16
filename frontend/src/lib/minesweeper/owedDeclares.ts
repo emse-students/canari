@@ -3,11 +3,12 @@ import { OWED_DECLARES_KEY } from './settings';
 
 /**
  * The storage key of the CURRENT account's debts: a declaration is the account's own fact (its tutorial, its old way
- * in), so it must never be sent as another account after a re-login on the same device. No signed-in account has its
- * own bucket, which nothing sends (a declaration needs a session).
+ * in), so it must never be sent as another account after a re-login on the same device. NULL with no signed-in
+ * account: there is no bucket to write to (a bucket nothing ever resends would be a debt owed forever).
  */
-export function owedDeclaresKey(): string {
-  return `${OWED_DECLARES_KEY}.${currentUserId() ?? 'anonymous'}`;
+export function owedDeclaresKey(): string | null {
+  const userId = currentUserId();
+  return userId ? `${OWED_DECLARES_KEY}.${userId}` : null;
 }
 
 /**
@@ -24,6 +25,8 @@ export function owedDeclaresKey(): string {
 export interface OwedDeclare {
   event: string;
   challengeId?: string;
+  /** Epoch ms the challenge stops being able to start (its `expiresAt`): past it a never-started game is settled. */
+  until?: number;
 }
 
 /** The most a phone remembers: a handful of loss causes of one session is all a real player can owe. */
@@ -35,9 +38,11 @@ const sameDeclare = (a: OwedDeclare, b: OwedDeclare) =>
 /** Reads the owed list; anything that is not a list of `{ event, challengeId? }` is dropped, logged. */
 export function loadOwedDeclares(): OwedDeclare[] {
   if (typeof localStorage === 'undefined') return [];
+  const key = owedDeclaresKey();
+  if (key === null) return [];
   let raw: unknown;
   try {
-    const text = localStorage.getItem(owedDeclaresKey());
+    const text = localStorage.getItem(key);
     if (text === null) return [];
     raw = JSON.parse(text);
   } catch (err) {
@@ -55,21 +60,29 @@ export function loadOwedDeclares(): OwedDeclare[] {
       typeof entry !== 'object' ||
       entry === null ||
       typeof entry.event !== 'string' ||
-      (entry.challengeId !== undefined && typeof entry.challengeId !== 'string')
+      (entry.challengeId !== undefined && typeof entry.challengeId !== 'string') ||
+      (entry.until !== undefined && typeof entry.until !== 'number')
     ) {
       console.warn('[minesweeper] dropped a malformed owed declaration');
       continue;
     }
-    kept.push({ event: entry.event, challengeId: entry.challengeId as string | undefined });
+    const owed: OwedDeclare = {
+      event: entry.event,
+      challengeId: entry.challengeId as string | undefined,
+    };
+    if (entry.until !== undefined) owed.until = entry.until as number;
+    kept.push(owed);
   }
   return kept;
 }
 
 function saveOwedDeclares(list: readonly OwedDeclare[]): void {
   if (typeof localStorage === 'undefined') return;
+  const key = owedDeclaresKey();
+  if (key === null) return;
   try {
-    if (list.length === 0) localStorage.removeItem(owedDeclaresKey());
-    else localStorage.setItem(owedDeclaresKey(), JSON.stringify(list));
+    if (list.length === 0) localStorage.removeItem(key);
+    else localStorage.setItem(key, JSON.stringify(list));
   } catch (err) {
     console.warn('[minesweeper] could not store the owed declarations', err);
   }
@@ -77,6 +90,12 @@ function saveOwedDeclares(list: readonly OwedDeclare[]): void {
 
 /** Records a declaration as owed (once per event and challenge); the oldest falls off past the bound. */
 export function oweDeclare(entry: OwedDeclare): void {
+  if (owedDeclaresKey() === null) {
+    console.warn('[minesweeper] no signed-in account, the declaration is dropped', {
+      event: entry.event,
+    });
+    return;
+  }
   const list = loadOwedDeclares();
   if (list.some((e) => sameDeclare(e, entry))) return;
   list.push(entry);

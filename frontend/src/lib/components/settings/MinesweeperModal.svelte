@@ -248,6 +248,8 @@
   let rankedDigs = 0;
   /** Set once `startMinesweeperChallenge` succeeds; null means casual (unranked) play. */
   let challengeId = $state<string | null>(null);
+  /** Epoch ms the held challenge expires at: a declaration of a game that never started is settled past it. */
+  let challengeUntil: number | undefined;
   let rankedMode = $state(false);
   /** ~10x/s while playing, frozen on win/loss. */
   let elapsedMs = $state(0);
@@ -405,6 +407,7 @@
     cellTaps = new Map();
     winDurationMs = null;
     challengeId = null;
+    challengeUntil = undefined;
     rankedMode = false;
     firstClickBusy = false;
     pendingCell = null;
@@ -445,6 +448,7 @@
     console.debug('[minesweeper] casual board', spec);
     installBoard(createBoard(spec.config, null, spec.generator, spec.targetScore));
     challengeId = null;
+    challengeUntil = undefined;
     rankedMode = false;
   }
 
@@ -488,6 +492,8 @@
             createBoard(DEFAULT_CONFIG, challenge.seed, challenge.generatorVersion ?? 1)
           );
           challengeId = challenge.challengeId;
+          const until = Date.parse(challenge.expiresAt);
+          challengeUntil = Number.isNaN(until) ? undefined : until;
           rankedMode = true;
           console.debug('[minesweeper] ranked challenge started', {
             challengeId: challenge.challengeId,
@@ -655,7 +661,11 @@
 
   /** Tells the server one fact only the phone saw; what it unlocks joins the end-of-game banner. Best effort: the call never throws. */
   async function declareEvent(event: AchievementEvent, withChallenge?: string) {
-    const unlocked = await declareMinesweeperAchievement(event, withChallenge);
+    const unlocked = await declareMinesweeperAchievement(
+      event,
+      withChallenge,
+      withChallenge ? challengeUntil : undefined
+    );
     if (unlocked.length > 0) declaredAchievements = [...declaredAchievements, ...unlocked];
   }
 
