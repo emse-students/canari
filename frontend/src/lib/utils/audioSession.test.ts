@@ -16,7 +16,9 @@ import {
   captureUserMedia,
   decideAudioSessionType,
   holdMicrophone,
+  mediaCaptureInUse,
   reportAudibleMedia,
+  whenMediaCaptureIdle,
   resetAudioSessionForTest,
 } from './audioSession';
 import { reportCallSoundPhase, resetCallSoundGateForTest } from './callSoundGate';
@@ -44,6 +46,9 @@ class FakeTrack extends EventTarget {
     super();
   }
   stop() {}
+  clone() {
+    return new FakeTrack(this.kind);
+  }
 }
 
 const IPHONE_UA =
@@ -247,6 +252,64 @@ describe('the microphone', () => {
     await captureUserMedia(d.devices, { video: true }, 'camera-switch');
     expect(d.typeAtAsk).toEqual(['ambient']);
     expect(session.set).toEqual(['ambient']);
+  });
+
+  it('a camera-only capture counts as a capture in use until its video tracks stop, and leaves the audio session alone', async () => {
+    const session = fakeSession();
+    armAudioSession();
+    const d = devices(['video'], session);
+    const stream = await captureUserMedia(d.devices, { video: true }, 'camera-only');
+    expect(mediaCaptureInUse().active).toBe(true);
+    expect(mediaCaptureInUse().reason).toContain('camera held by camera-only');
+    expect(session.set).toEqual(['ambient']);
+    stream.getTracks()[0].stop();
+    expect(mediaCaptureInUse().active).toBe(false);
+  });
+
+  it('a cloned camera track keeps the hold until the clone has stopped too, a clone of a clone included', async () => {
+    const session = fakeSession();
+    armAudioSession();
+    const d = devices(['video'], session);
+    await captureUserMedia(d.devices, { video: true }, 'camera-only');
+    const original = d.tracks[0];
+    const clone = original.clone();
+    const cloneOfClone = clone.clone();
+    original.stop();
+    expect(mediaCaptureInUse().active).toBe(true);
+    clone.stop();
+    expect(mediaCaptureInUse().active).toBe(true);
+    cloneOfClone.stop();
+    expect(mediaCaptureInUse().active).toBe(false);
+  });
+
+  it('a refused camera capture holds nothing', async () => {
+    const session = fakeSession();
+    armAudioSession();
+    const refused = {
+      getUserMedia: vi.fn(async () => {
+        throw new Error('denied');
+      }),
+    } as unknown as MediaDevices;
+    await expect(captureUserMedia(refused, { video: true }, 'camera-only')).rejects.toThrow(
+      'denied'
+    );
+    expect(mediaCaptureInUse().active).toBe(false);
+    expect(session.set).toEqual(['ambient']);
+  });
+
+  it('whenMediaCaptureIdle resolves at once when nothing is in use, else on the event that ends the last use', async () => {
+    await expect(whenMediaCaptureIdle()).resolves.toBeUndefined();
+
+    reportCallSoundPhase('svc', 'incall');
+    const release = holdMicrophone('voice-note');
+    let woken = 0;
+    void whenMediaCaptureIdle().then(() => woken++);
+    reportCallSoundPhase('svc', 'ended');
+    await Promise.resolve();
+    expect(woken).toBe(0); // the microphone is still held
+    release('done');
+    await Promise.resolve();
+    expect(woken).toBe(1);
   });
 
   it('two captures: the session waits for the last release', () => {

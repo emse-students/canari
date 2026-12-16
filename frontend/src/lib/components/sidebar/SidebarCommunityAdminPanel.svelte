@@ -45,6 +45,7 @@
     type GraineHistoryVisibility,
   } from '$lib/crypto/graineConstants';
   import { m } from '$lib/paraglide/messages';
+  import { composerDropZone } from '$lib/utils/composerDropZone';
   import { resolveUserDisplayName } from '$lib/utils/users/displayName';
   import { membersByFamilyName, removeControlDisabled } from '$lib/utils/users/memberOrder.svelte';
   import { userDisplayNames } from '$lib/utils/users/displayNames.svelte';
@@ -636,7 +637,19 @@
   async function handleImageFileChange(event: Event) {
     const input = event.target as HTMLInputElement;
     const file = input.files?.[0];
-    if (!file || !selectedWorkspace?.id) return;
+    try {
+      if (file) await uploadCommunityImage(file);
+    } finally {
+      input.value = '';
+    }
+  }
+
+  /** True while an image is dragged over the community's avatar. */
+  let avatarDropActive = $state(false);
+
+  /** ONE community image, picked or dropped: the same format check, then the same upload. */
+  async function uploadCommunityImage(file: File) {
+    if (!selectedWorkspace?.id || imageUploading || !canManage) return;
     // The public avatar route decodes JPEG, PNG and WebP only; anything else would be a 400.
     if (!['image/jpeg', 'image/png', 'image/webp'].includes(file.type)) {
       imageUploadError = m.chat_community_select_image_error();
@@ -654,7 +667,6 @@
       imageUploadError = uploadFailureText(e, m.chat_community_upload_error());
     } finally {
       imageUploading = false;
-      input.value = '';
     }
   }
 
@@ -771,7 +783,17 @@
           <h2 class="text-text-main text-xl font-bold">{m.chat_community_overview_tab()}</h2>
 
           <div class="flex items-center gap-6">
-            <div class="relative shrink-0">
+            <div
+              class="relative shrink-0 rounded-full {avatarDropActive
+                ? 'ring-accent-icon ring-4'
+                : ''}"
+              role="presentation"
+              use:composerDropZone={{
+                onFiles: (files) => void uploadCommunityImage(files[0]),
+                onActiveChange: (v) => (avatarDropActive = v),
+                disabled: !canManage || imageUploading,
+              }}
+            >
               <div class="h-24 w-24 overflow-hidden rounded-full shadow-md">
                 <GroupAvatar
                   id={selectedWorkspaceId}

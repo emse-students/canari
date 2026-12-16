@@ -2,6 +2,7 @@
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import { flushSync, mount, unmount } from 'svelte';
 import SpacePosterField from './SpacePosterField.svelte';
+import { dropFiles, fileDragEvent } from '../../../../test/dropFiles';
 import { m } from '$lib/paraglide/messages';
 
 vi.mock('$lib/media', () => ({
@@ -44,16 +45,21 @@ describe('SpacePosterField - the drop zone', () => {
     open();
     const zone = document.querySelector('[data-poster-zone]') as HTMLElement;
     const lit = () => zone.className.includes('bg-accent/15');
-    zone.parentElement!.dispatchEvent(new Event('dragover', { bubbles: true, cancelable: true }));
+    const host = zone.parentElement!;
+    host.dispatchEvent(fileDragEvent('dragenter'));
+    host.dispatchEvent(fileDragEvent('dragover'));
     flushSync();
     expect(lit()).toBe(true);
+    // Crossing onto a child fires enter on the child then leave on the zone: still lit.
+    const child = zone.querySelector('svg') ?? zone;
+    child.dispatchEvent(fileDragEvent('dragenter'));
     const leave = (relatedTarget: EventTarget | null) => {
-      const e = new Event('dragleave', { bubbles: true });
+      const e = fileDragEvent('dragleave');
       Object.defineProperty(e, 'relatedTarget', { value: relatedTarget });
-      zone.parentElement!.dispatchEvent(e);
+      host.dispatchEvent(e);
       flushSync();
     };
-    leave(zone.querySelector('svg') ?? zone);
+    leave(child);
     expect(lit()).toBe(true);
     leave(null);
     expect(lit()).toBe(false);
@@ -62,11 +68,7 @@ describe('SpacePosterField - the drop zone', () => {
   it('refuses a dropped file of a type the server does not take', async () => {
     open();
     const zone = document.querySelector('[data-poster-zone]') as HTMLElement;
-    const drop = new Event('drop', { bubbles: true, cancelable: true });
-    Object.defineProperty(drop, 'dataTransfer', {
-      value: { files: [new File(['x'], 'a.pdf', { type: 'application/pdf' })] },
-    });
-    zone.dispatchEvent(drop);
+    dropFiles(zone, [new File(['x'], 'a.pdf', { type: 'application/pdf' })]);
     await Promise.resolve();
     flushSync();
     expect(document.body.textContent).toContain(m.bookings_poster_type_error());

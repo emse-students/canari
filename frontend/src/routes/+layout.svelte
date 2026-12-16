@@ -31,6 +31,7 @@
   import NativeTabBar, { nativeTabBar } from '$lib/components/navigation/NativeTabBar.svelte';
   import { screenCover } from '$lib/actions/coversScreen.svelte';
   import { isAndroidTauriRuntime, isIosTauriRuntime } from '$lib/utils/appVersion';
+  import { watchPendingSaveOutcome } from '$lib/utils/pendingSaveOutcome';
   import {
     askCallChannelDndIfOwed,
     DND_REGRANT_TOAST_MS,
@@ -254,6 +255,8 @@
     // A GIF committed by the soft keyboard goes to the focused composer, or the member is told it
     // cannot go there: one owner for the whole app (utils/keyboardMedia.ts).
     const disposeKeyboardMedia = installKeyboardMediaDispatcher();
+    // What became of a save the OS killed the app behind (the picker outlived the process), told once.
+    const disposePendingSaveOutcome = watchPendingSaveOutcome();
     // A page that has just loaded holds no call: an ongoing-call service still up is the orphan of
     // the page before it (a reload mid-call). Once per page load (WP-C-BG-A).
     if (isAndroidTauriRuntime()) {
@@ -327,6 +330,7 @@
       cancelRestore(); // a restore left running would keep its document key listener
       disposePressedClickGuard();
       disposeKeyboardMedia();
+      disposePendingSaveOutcome();
       stopOwedDmMarkDrain();
       stopDeletedAccountGuards();
       disposeDynamicType();

@@ -36,4 +36,6 @@ dependencies {
     implementation(project(":tauri-android"))
     // FileProvider, for a file shared out; the version tauri-android itself declares.
     implementation("androidx.core:core-ktx:1.7.0")
+    // The activity result registry the save picker is registered in (`SaveDocumentBridge`); the version the app itself declares.
+    implementation("androidx.activity:activity-ktx:1.10.1")
 }
