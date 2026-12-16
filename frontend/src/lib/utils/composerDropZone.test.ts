@@ -74,6 +74,12 @@ describe('composerDropZone', () => {
     expect(drag('dragover', node, ['text/html', 'text/plain']).defaultPrevented).toBe(true);
   });
 
+  it('claims a url drag when the zone fetches web images, without a text handler', () => {
+    const { node } = zone({ webImages: true });
+    expect(drag('dragover', node, ['text/uri-list']).defaultPrevented).toBe(true);
+    expect(drag('dragover', zone().node, ['text/uri-list']).defaultPrevented).toBe(false);
+  });
+
   it('prevents a file dragged or dropped outside any zone, but not a claimed one or a text drag', () => {
     const { node } = zone();
     expect(drag('dragover', document.body, ['Files']).defaultPrevented).toBe(true);

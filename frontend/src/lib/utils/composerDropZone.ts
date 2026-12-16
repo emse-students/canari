@@ -8,6 +8,11 @@ export interface ComposerDropZoneOptions extends ComposerDropHandlers {
   onActiveChange?: (active: boolean) => void;
   /** Disables the zone (a phone has no pointer drag). */
   disabled?: boolean;
+  /**
+   * The zone takes an image dragged from a web page (its address or markup) and fetches it: it then
+   * claims url and markup drags like a zone with a text handler (the post sheet).
+   */
+  webImages?: boolean;
 }
 
 /** True when the drag carries real files (the only thing a browser would OPEN in the window). */
@@ -17,12 +22,12 @@ function carriesFiles(dt: DataTransfer | null | undefined): boolean {
 
 /**
  * A drag this zone claims. Files always; an image or a URL (and the `text/html` a selection also
- * carries) ONLY when the zone has a text handler: without one, claiming it would swallow a
+ * carries) ONLY when the zone has a text handler or fetches web images: without one, claiming it would swallow a
  * selection dragged into a plain textarea, which the browser inserts natively when left alone.
  */
 function isDroppable(dt: DataTransfer | null, options: ComposerDropZoneOptions): boolean {
   if (carriesFiles(dt)) return true;
-  if (!options.onText) return false;
+  if (!options.onText && !options.webImages) return false;
   const types = Array.from(dt?.types ?? []);
   return types.includes('text/uri-list') || types.includes('text/html');
 }
