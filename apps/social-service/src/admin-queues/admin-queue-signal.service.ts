@@ -21,7 +21,9 @@ export type AdminQueueChange =
   | { queue: 'profile-corrections' }
   | { queue: 'alumni-duplicates' }
   | { queue: 'moderation'; reportIds: readonly string[] }
-  | { queue: 'agenda'; associationId: string };
+  | { queue: 'agenda'; associationId: string }
+  /** A membership gained, lost or changed VALIDATE_EVENTS: every admin and that account recount. */
+  | { queue: 'agenda-managers'; userId: string };
 
 /** The members holding any permission bit: the only accounts a scoped door can open for. */
 const STAFF_SQL = `(SELECT DISTINCT aqs_m."userId" AS uid FROM association_members aqs_m
@@ -87,6 +89,8 @@ const RECIPIENTS_SQL: Record<AdminQueueChange['queue'], string> = {
   agenda: `SELECT id AS uid FROM users WHERE admin = true AND NOT ${eventHasManagerSql('$1::uuid')}
     UNION SELECT aqs_c.uid FROM ${STAFF_SQL}
     WHERE ${holdsBdeAgendaRightOverSql('aqs_c.uid', '$1::uuid')}`,
+  // Who may be told of a manager change: every admin, and the account whose right moved.
+  'agenda-managers': `SELECT id AS uid FROM users WHERE admin = true UNION SELECT $1::varchar AS uid`,
 };
 
 /**
@@ -129,7 +133,9 @@ export class AdminQueueSignal {
           ? [change.reportIds]
           : change.queue === 'agenda'
             ? [change.associationId]
-            : [];
+            : change.queue === 'agenda-managers'
+              ? [change.userId]
+              : [];
       if (change.queue === 'moderation' && change.reportIds.length === 0) return;
       const rows: { uid: string }[] = await this.db.query(RECIPIENTS_SQL[change.queue], params);
       const userIds = [...new Set(rows.map((r) => r.uid))];

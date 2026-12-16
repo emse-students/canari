@@ -41,6 +41,13 @@ describe('AdminQueueSignal', () => {
     expect(query.mock.calls[1][0]).not.toContain('mgr_m');
   });
 
+  it('tells every admin and the account itself when an agenda manager changes (owner, 2026-12-16)', async () => {
+    const { signal, query } = make([{ uid: 'adm' }, { uid: 'u1' }]);
+    await signal.changed({ queue: 'agenda-managers', userId: 'u1' });
+    expect(query.mock.calls[0][1]).toEqual(['u1']);
+    expect(query.mock.calls[0][0]).toContain('admin = true');
+  });
+
   it('asks nothing for no report, and sends nothing to nobody', async () => {
     const none = make([{ uid: 'a' }]);
     await none.signal.changed({ queue: 'moderation', reportIds: [] });

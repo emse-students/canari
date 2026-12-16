@@ -496,6 +496,27 @@ describe('AssociationsService scoped event governance', () => {
     expect(told).toEqual(['se1', 'admin1']);
   });
 
+  it('tells the agenda badges when a membership gains, loses or changes VALIDATE_EVENTS, and only then (owner, 2026-12-16)', async () => {
+    const { service } = makeGovernanceService({});
+    const changed = jest.fn(async () => undefined);
+    (service as unknown as { adminQueueSignal: unknown }).adminQueueSignal = { changed };
+    const tell = (
+      service as unknown as {
+        tellAgendaManagerChange: (u: string, before: number, after: number) => Promise<void>;
+      }
+    ).tellAgendaManagerChange.bind(service);
+    const V = AssociationPermissionFlag.VALIDATE_EVENTS;
+    await tell('u1', 0, V); // a manager appears
+    await tell('u1', V, 0); // a manager leaves
+    await tell('u1', V | 1, 1); // a manager loses the flag among others
+    expect(changed).toHaveBeenCalledTimes(3);
+    expect(changed).toHaveBeenCalledWith({ queue: 'agenda-managers', userId: 'u1' });
+    changed.mockClear();
+    await tell('u1', 0, 1); // another flag only
+    await tell('u1', V, V | 1); // the flag stays
+    expect(changed).not.toHaveBeenCalled();
+  });
+
   it('warns only when nobody at all could be told', async () => {
     const warn = jest.spyOn(Logger.prototype, 'warn').mockImplementation(() => undefined);
     const { service, notifications } = makeGovernanceService({ managed: false, admins: [] });

@@ -22,6 +22,10 @@ test here, so none is invented. An admin who is himself a manager counts as one 
   unmanaged. This REPLACES the former "a targeted space has no BDE" test: an event targeting one
   governed and one ungoverned space no longer tells the admins, and a BDE with nobody holding
   `VALIDATE_EVENTS` now does;
+- a manager appearing, leaving or gaining or losing `VALIDATE_EVENTS` (`addMember`, `updateMemberRole`,
+  `removeMember`) sends the `agenda-managers` frame to every admin and the account itself, so an open
+  badge does not stay stale. Account erasure removes memberships in raw SQL and sends none: an
+  admin's badge catches up at its next refetch;
 - the bell's gate (`eventValidatorSql`): an admin's existing row clears once a manager exists.
 
 **What does not change.** `/admin/agenda` lists every pending event and the admin can still act on

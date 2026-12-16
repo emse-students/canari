@@ -174,8 +174,8 @@ export const ASSOCIATIONS_UNDER_BDE_AGENDA_RIGHT_SQL = `SELECT agenda_asso.id FR
   WHERE ${holdsBdeAgendaRightOverSql('$1', 'agenda_asso.id')} ORDER BY agenda_asso.id`;
 
 /** Every user holding the BDE agenda right over the events of association `$1` - who is told. */
-export const BDE_AGENDA_RIGHT_HOLDERS_OVER_SQL = `SELECT DISTINCT agenda_holder."userId" FROM association_members agenda_holder
-  WHERE ${holdsBdeAgendaRightOverSql('agenda_holder."userId"', '$1')} ORDER BY agenda_holder."userId"`;
+export const BDE_AGENDA_RIGHT_HOLDERS_OVER_SQL = `SELECT DISTINCT agenda_holder."userId"
+  ${activeAgendaHoldersWhereSql('agenda_holder', 'agenda_u', '$1')} ORDER BY agenda_holder."userId"`;
 
 /**
  * THE EVENT HAS A MANAGER (owner, 2026-12-16): association `association` (an SQL expression) has an
@@ -188,9 +188,22 @@ export const BDE_AGENDA_RIGHT_HOLDERS_OVER_SQL = `SELECT DISTINCT agenda_holder.
  * proposal's notice and the bell's gate all read it): where a manager exists the event is theirs.
  */
 export function eventHasManagerSql(association: string): string {
-  return `EXISTS (SELECT 1 FROM association_members mgr_m
-    JOIN users mgr_u ON mgr_u.id = mgr_m."userId"
-    WHERE ${holdsBdeAgendaRightOverSql('mgr_m."userId"', association)})`;
+  return `EXISTS (SELECT 1 ${activeAgendaHoldersWhereSql('mgr_m', 'mgr_u', association)})`;
+}
+
+/**
+ * The FROM and WHERE of the ACTIVE holders of the agenda right over association `association`: the
+ * membership rows `member` that carry VALIDATE_EVENTS at all (a cheap filter, so the predicate is
+ * not asked of every row), whose account `user` still exists, and that hold the right over it
+ * (`holdsBdeAgendaRightOverSql`). ONE statement for who is TOLD and who COUNTS AS a manager, so the
+ * notice's recipients and `eventHasManagerSql` cannot disagree.
+ */
+function activeAgendaHoldersWhereSql(member: string, user: string, association: string): string {
+  const flag = String(AssociationPermissionFlag.VALIDATE_EVENTS);
+  return `FROM association_members ${member}
+    JOIN users ${user} ON ${user}.id = ${member}."userId"
+    WHERE (${member}.permissions & ${flag}) <> 0
+      AND ${holdsBdeAgendaRightOverSql(`${member}."userId"`, association)}`;
 }
 
 /** Does association `$1` have an event manager (`eventHasManagerSql`)? Answers `managed`. */
