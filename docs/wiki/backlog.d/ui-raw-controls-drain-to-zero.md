@@ -1,6 +1,6 @@
 ## P2 - UI homogeneity: drain the raw controls in seven zones, then the ratchet reaches zero
 
-target: 1.11.0
+target: 1.11.1
 
 _Consolidated by chantier (owner decision, 14 December 2026): each section below is a former entry of this area, its substance unchanged. Readings that carry the `Reading owed - ` title stay separate entries._
 _Zone 1/8 (posts and channels, 98 controls, 34 files) shipped on 2026-12-15: the ratchet went from 780 to 682 controls and 249 to 215 files. `ui/Button` and `ui/Input` gained a bindable `el` handle for a caller that anchors a popover or moves focus; a hand-written action on a button becomes `{@attach fromAction(action, () => params)}`. Keep the other seven zones as below._
