@@ -356,17 +356,8 @@ export async function prepareVideoForUpload(
         : audioRoute === 'encode'
           ? profile.audioBitrate
           : 0;
-    // A dear track copied because this engine cannot encode AAC is the one way a video still pays
-    // for a heavy sound: it is a signal (the primary path - encode - was unavailable), never quiet.
-    if (copiesDearAudio(audioRoute, sourceAudioBitrate, profile.audioBitrate)) {
-      dearAudioCopies += 1;
-      console.error(
-        `[video-prep] audio copied at ${Math.round((sourceAudioBitrate ?? 0) / 1000)} kb/s, ` +
-          `dearer than the ${Math.round(profile.audioBitrate / 1000)} kb/s an encode costs: this ` +
-          `engine has no AAC encoder, so the sound takes bits from the picture (occurrence ` +
-          `${dearAudioCopies} since the page loaded)`
-      );
-    }
+    // The copy of a dear track on an engine with no AAC encoder is a route chosen on facts, not a
+    // fallback: the line below carries the two facts that chose it (route, measured bitrate, encoder).
     console.debug(
       `[video-prep] audio: ${audioRoute}, ${Math.round(audioBitrate / 1000)} kb/s` +
         (canEncodeAac !== null ? `, AAC encoder ${canEncodeAac ? 'present' : 'absent'}` : '')
@@ -696,27 +687,6 @@ async function measureLoudness(
       `, ${seconds.toFixed(1)} s measured in ${Math.round(performance.now() - started)} ms`
   );
   return result;
-}
-
-/** How many times this page copied an audio track dearer than an encode (see {@link copiesDearAudio}). */
-let dearAudioCopies = 0;
-
-/** Reads the counter of {@link copiesDearAudio} occurrences, for the console export and the tests. */
-export function dearAudioCopyCount(): number {
-  return dearAudioCopies;
-}
-
-/**
- * Whether a route COPIES a track that costs more than `audioBitrate`. `chooseAudioRoute` only does
- * that on an engine with no AAC encoder (it encodes a dear track otherwise), so a `true` here is a
- * fallback taken and must be counted and logged where it is decided.
- */
-export function copiesDearAudio(
-  route: 'none' | 'copy' | 'encode',
-  sourceBitrate: number | null,
-  audioBitrate: number
-): boolean {
-  return route === 'copy' && sourceBitrate !== null && sourceBitrate > audioBitrate;
 }
 
 /** The codec string of AAC-LC, the one audio format the output carries. */

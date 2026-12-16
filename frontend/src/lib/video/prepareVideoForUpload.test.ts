@@ -6,8 +6,6 @@
  */
 import {
   chooseAudioRoute,
-  copiesDearAudio,
-  dearAudioCopyCount,
   prepareVideoForUpload,
   VideoPrepareError,
   videoSpanTrim,
@@ -821,26 +819,9 @@ describe('the loudness measured at send (owner, 2026-11-11)', () => {
   });
 });
 
-describe('copiesDearAudio', () => {
-  it('names a copied track dearer than the encode, and nothing else', () => {
-    expect(copiesDearAudio('copy', 320_000, AUDIO_BITRATE)).toBe(true);
-    expect(copiesDearAudio('copy', AUDIO_BITRATE, AUDIO_BITRATE)).toBe(false);
-    expect(copiesDearAudio('copy', null, AUDIO_BITRATE)).toBe(false);
-    expect(copiesDearAudio('encode', 320_000, AUDIO_BITRATE)).toBe(false);
-    expect(copiesDearAudio('none', 320_000, AUDIO_BITRATE)).toBe(false);
-  });
-
-  it('is what chooseAudioRoute yields only without an AAC encoder', () => {
-    const facts = { codecString: 'mp4a.40.2', removeAudio: false, sourceBitrate: 320_000 };
-    const without = chooseAudioRoute({ ...facts, canEncodeAac: false });
-    const withEncoder = chooseAudioRoute({ ...facts, canEncodeAac: true });
-    expect(copiesDearAudio(without, 320_000, AUDIO_BITRATE)).toBe(true);
-    expect(copiesDearAudio(withEncoder, 320_000, AUDIO_BITRATE)).toBe(false);
-  });
-
-  it('is counted and logged at error level by the seam when a dear track is copied', async () => {
-    const error = vi.spyOn(console, 'error').mockImplementation(() => {});
-    const before = dearAudioCopyCount();
+describe('the audio route line', () => {
+  it('carries the route, the measured bitrate and the AAC encoder fact that chose it', async () => {
+    const debug = vi.spyOn(console, 'debug').mockImplementation(() => {});
     state.script = {
       ...state.script,
       audioCodec: 'mp4a.40.2',
@@ -849,10 +830,8 @@ describe('copiesDearAudio', () => {
     };
     await prepareVideoForUpload(SOURCE, {});
     expect(state.init!.audio).toEqual({ codec: 'aac' });
-    expect(dearAudioCopyCount()).toBe(before + 1);
-    expect(error.mock.calls.some((c) => String(c[0]).includes('audio copied at 320 kb/s'))).toBe(
-      true
-    );
-    error.mockRestore();
+    const lines = debug.mock.calls.map((c) => String(c[0]));
+    expect(lines).toContain('[video-prep] audio: copy, 320 kb/s, AAC encoder absent');
+    debug.mockRestore();
   });
 });

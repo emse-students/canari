@@ -135,9 +135,9 @@ cause, the measurement and the reader half are in
 | Resolution ladder | 720, 540, 480, 360 (short side; `chat` starts at 540). The sharpest rung whose density is at least 0.054 bits per pixel per frame at 30 fps (720p = 1.5 Mb/s, 540p 0.84, 480p 0.66, 360p 0.37) | the 9 min 42 s clip measured 2026-12-14 got 0.49 Mb/s at 720p, blocky; at fixed bitrate a smaller picture is sharper. At 50 MB it now gets 360p, at 200 MB 720p. The frame rate stays a constant 30 (60 fps would cost twice for no reader) |
 | Quality warning | the composer toasts the expected resolution (`video_pick_lower_quality`) at pick when the ladder drops below the profile's own size | `reducedResolutionFor`, told ONCE per pick by `warnLowerQuality` on every path: the post forms (`withoutOverLongVideos`), the conversation composer (`vetPickedFiles`, which skips a file the native picker already encoded) and the native pick itself (`nativeAttachPicker`); no trim UI exists yet ([backlog](../backlog.d/a-video-trim-in-the-post-composer.md)) |
 | Budget share | 90 % of `maxBytes` asked of the encoder | the fragments' boxes and a variable-rate encoder's overshoot |
-| Audio | AAC, 128 kb/s; an AAC-LC (`mp4a.40.2`) source at most 128 kb/s, or on an engine with no AAC encoder, is COPIED and budgeted at its measured bitrate | a copy loses nothing; a dearer track is re-encoded where it can be, so a long clip's video keeps its budget; where it cannot (no AAC encoder), the copy is logged with `console.error` and counted (`dearAudioCopyCount`), never silent |
+| Audio | AAC, 128 kb/s; an AAC-LC (`mp4a.40.2`) source at most 128 kb/s, or on an engine with no AAC encoder, is COPIED and budgeted at its measured bitrate | a copy loses nothing; a dearer track is re-encoded where it can be, so a long clip's video keeps its budget; where it cannot (no AAC encoder) it is copied and the debug line `[video-prep] audio: copy, N kb/s, AAC encoder absent` carries the facts |
 | Frame rate | a CONSTANT 30 (`VIDEO_FRAME_RATE`), every source resampled onto the grid | the Canari camera's rate; a 60 fps clip costs twice for no reader, and a variable-rate one hands every player [timestamps to interpret](#constant-frame-rate-and-the-audio-holes-the-decoder-closes) |
-| Key frames | every 3 s (`VIDEO_KEY_FRAME_INTERVAL`, 2 s before 2026-12-16) | every fragment starts on one: the seek granularity; longer is measured better at equal size ([measured](#encoder-tuning-measured-2026-12-16)) |
+| Key frames | every 5 s (`VIDEO_KEY_FRAME_INTERVAL`, 2 s before 2026-12-16) | every fragment starts on one: the seek granularity; longer is measured better at equal size ([measured](#encoder-tuning-measured-2026-12-16)) |
 
 ## Encoder tuning, measured 2026-12-16
 
@@ -174,8 +174,9 @@ ignores them (so they are not set; `videoEncoderTuning.ts` keeps the one place t
 **Reading.** A longer key-frame interval is the only lever that moved the score: on the hard,
 moving clip +2.1 mean / +2.3 p5 at 3 s and +4.7 / +7.6 at 5 s for the same bytes; neutral on the
 easy ones; 1 s costs. The curves are noisy on 10 s clips (rate control, not monotone in bitrate), so
-a 3-point difference on one clip is a direction, not a constant. **Chosen: 3 s**, the middle of the
-measured gain, keeping seeks coarse by at most 3 s; 5 s is the next step if the device reading holds.
+a 3-point difference on one clip is a direction, not a constant. **Chosen: 5 s**, the best measured. The
+trade-off: a seek decodes up to 5 s of frames from the previous key frame (about 150 frames, a
+fraction of a second on a phone) and the future direct seek through `mfra` lands on 5 s fragments.
 
 **Why the interval was 1 s on the owner's clip although the code asks for 2 s (since 2026-10-02).**
 HYPOTHESIS, not measured: the phone's hardware encoder (MediaCodec) inserts its own I-frame every
@@ -184,7 +185,7 @@ not reach that phone's file: the device reading below settles it (ffprobe a fres
 
 **What depends on the interval** (read in the code and [video-player](modules/video-player.md)): streaming
 reads 1 MiB byte ranges, not fragments, so key frames do not gate it; the tail-duration reader
-reaches back at most 3 segments, and a 3 s fragment at about 2.4 Mb/s is about 0.9 MB, which fits;
+reaches back at most 3 segments, and a 5 s fragment at about 2.4 Mb/s is about 1.5-1.8 MB, which fits;
 fragments start on key frames, so the interval is the seek granularity of the future direct seek
 through `mfra`. The live path has its own key-frame rule (MediaRecorder) and is untouched.
 
@@ -192,7 +193,8 @@ through `mfra`. The live path has its own key-frame rule (MediaRecorder) and is 
 encoder exists, so a 320 kb/s copy means an older build or an engine whose encoder probe failed
 (cause undetermined, owed to the reading). At the owner's numbers the 192 kb/s saved is about 9 %
 more video bits. Where NO AAC encoder exists (Firefox) the copy stays (Opus in MP4 would be a second
-format), but it is now `console.error` with a counter, not silent. AAC quality itself is not
+format): that is a primary route chosen before any work, on facts, not a fallback, so it is one
+`console.debug` line carrying the route, the measured bitrate and the encoder fact. AAC quality itself is not
 measurable here.
 
 **Limits.** The encoder is a desktop Chrome one, a phone's may differ; VMAF under-reports dark

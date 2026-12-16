@@ -16,6 +16,8 @@ const plan = {
 describe('videoConversionOptions', () => {
   it('carries the plan and the tuning key frame interval to the encoder', () => {
     const o = videoConversionOptions(mb, plan) as Record<string, unknown>;
+    // The measured value (docs/wiki/frontend/video-preparation.md#encoder-tuning-measured-2026-12-16).
+    expect(o.keyFrameInterval).toBe(5);
     expect(o.keyFrameInterval).toBe(VIDEO_KEY_FRAME_INTERVAL);
     expect(o.keyFrameInterval).toBe(VIDEO_ENCODER_TUNING.keyFrameInterval);
     expect(o.width).toBe(1280);

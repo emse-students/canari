@@ -8,7 +8,8 @@ limits: [video-preparation](../../docs/wiki/frontend/video-preparation.md#encode
 
 ```sh
 bun test tools/video-encode-quality                  # the arithmetic, no browser
-bun tools/video-encode-quality/bench.mjs --work F:/scratch/venc --rates 1400000,2000000,2800000
+# the exact run behind the published table (every clip, every variant, reference 2.0 Mb/s = REFERENCE_BITRATE)
+bun tools/video-encode-quality/bench.mjs --work F:/scratch/venc --rates 1400000,2000000,2800000 --json result.json
 bun tools/video-encode-quality/bench.mjs --only dark --variants kf2,kf3 --json out.json
 ```
 
