@@ -68,12 +68,33 @@ import {
  */
 
 /**
+ * THE BOUND CHAIN (docs/wiki/mail-client-transport.md#the-bound-chain), one ordering from one
+ * constant: the wait the server is asked for ({@link WAIT_TIMEOUT_SECONDS}, with its measured
+ * overshoot) ends BELOW {@link HOP_IDLE_FLOOR_S}, the smallest idle bound any hop between this page
+ * and the mailbox may hold, which is below the relay's idle close (90 s), the Cloudflare edge's
+ * (100 s) and nginx's (120 s). So a `WaitSetRequest` always ends with the server's own answer ("no
+ * change"), never with a transport cut. `mailWatcher.test.ts` holds the order, reading the relay's
+ * constants from `mail_relay.rs`.
+ */
+export const HOP_IDLE_FLOOR_S = 60;
+
+/**
  * How long one `WaitSetRequest` may block on the server, in seconds. Measured on Partage 2026-11-27:
  * 60 answered after 63 s, 1 after 33 s (the server's floor is about 30 s), and with none given the
- * wait blocked past five minutes. It must stay under the web relay's idle close (90 s,
- * `IDLE_DEADLINE` in `mail_relay.rs`), with the measured overshoot: `mailWatcher.test.ts` asserts it.
+ * wait blocked past five minutes. 60 was CUT at exactly 60 s on the production web path (2026-12-16:
+ * a hop outside this repository bounds a silent connection at 60 s, nginx's default), so the wait
+ * asks for the floor, 30 s: it answers after ~33 s, 27 s under {@link HOP_IDLE_FLOOR_S}.
  */
-export const WAIT_TIMEOUT_SECONDS = 60;
+export const WAIT_TIMEOUT_SECONDS = 30;
+
+/** The server's measured overshoot of the wait it was asked for (60 s answered after 63 s). */
+export const WAIT_OVERSHOOT_S = 3;
+
+/**
+ * A wait that was cut after blocking at least this long, on a run whose last wait answered, is the
+ * NORMAL cycle (a hop ended a silent connection), not a server that is down: see the catch in `loop`.
+ */
+export const NORMAL_CYCLE_MIN_BLOCK_MS = 10_000;
 
 /** How many inbox messages one read of the delta asks for (the next page only if the proof is not met). */
 export const DELTA_PAGE_SIZE = 50;
@@ -268,6 +289,8 @@ export interface MailWatcherDeps {
    * timer.
    */
   onChanged?(): void;
+  /** The clock, in ms (`Date.now` by default): injected so a test never waits a real wait. */
+  now?(): number;
   /** Resolves after `ms`, or earlier when `signal` aborts or the controller's events say "retry now". */
   pause(ms: number, signal: AbortSignal): Promise<void>;
   /**
@@ -320,6 +343,10 @@ export class MailWatcher {
   /** The delta in flight: the loop and a background check never read and write the cursor at once. */
   private delta: Promise<unknown> = Promise.resolve();
   private readonly store: MailCursorStore;
+
+  private now(): number {
+    return (this.deps.now ?? Date.now)();
+  }
 
   constructor(private readonly deps: MailWatcherDeps) {
     this.store = deps.store ?? platformCursorStore();
@@ -514,6 +541,8 @@ export class MailWatcher {
     let emptyStreak = 0;
     // A change the wait reported, whose delta is not yet read: the live list is told after it is.
     let changePending = false;
+    // When the wait now in flight was sent; null outside a wait.
+    let waitingSince: number | null = null;
     try {
       while (!signal.aborted) {
         const account = readyAccount(session);
@@ -537,9 +566,11 @@ export class MailWatcher {
             }
           }
           if (signal.aborted) break;
+          waitingSince = this.now();
           const answer = parseWaitSetAnswer(
             await call(waitSetRequest(handle.waitSet, handle.seq, WAIT_TIMEOUT_SECONDS))
           );
+          waitingSince = null;
           if (signal.aborted) break;
           if (answer.canceled) {
             handle = null;
@@ -576,6 +607,21 @@ export class MailWatcher {
         } catch (err) {
           if (signal.aborted) break;
           const failure = classifyMailFailure(err);
+          const blockedMs = waitingSince === null ? 0 : this.now() - waitingSince;
+          waitingSince = null;
+          if (failure.kind === 'transport' && handle && blockedMs >= NORMAL_CYCLE_MIN_BLOCK_MS) {
+            // A wait that had blocked a long time and is cut by the path is a silent
+            // connection a hop ended: the server was reachable throughout. It
+            // is the normal cycle, never a rung of the ladder (the next attempt that fails to even
+            // connect IS counted), so the next wait is opened at once.
+            Log.i(
+              'MAIL-WATCH',
+              `the wait was cut by the path after ${blockedMs} ms (${failure.code}) - normal cycle, reopening`
+            );
+            failures = 0;
+            readDelta = true;
+            continue;
+          }
           if (failure.kind === 'wait_lost') {
             handle = null;
             failures = await this.lostWaitSet('lapsed on the server', healthy, failures, signal);
