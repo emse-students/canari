@@ -165,7 +165,15 @@ export function shownCheckRequest(ids: readonly number[]): Body {
  * reaction reacts to; `X-MS-Reactions` and `List-Id` decide whether a reaction may be SENT to a message
  * (docs/wiki/mail-reactions.md). Zimbra does not return them by default.
  */
-const REQUESTED_HEADERS = [{ n: 'In-Reply-To' }, { n: 'X-MS-Reactions' }, { n: 'List-Id' }];
+const REQUESTED_HEADERS = [
+  { n: 'In-Reply-To' },
+  { n: 'X-MS-Reactions' },
+  { n: 'List-Id' },
+  { n: 'Precedence' },
+  { n: 'List-Unsubscribe' },
+  { n: 'List-Post' },
+  { n: 'Auto-Submitted' },
+];
 
 /** `GetConvRequest`: every message of a conversation, with its HTML body (defanged). */
 export function getConvRequest(id: string): Body {

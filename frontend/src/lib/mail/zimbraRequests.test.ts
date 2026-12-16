@@ -22,7 +22,15 @@ import {
 } from './zimbraRequests';
 
 /** The headers a read asks for: the reaction target, and what forbids sending one. */
-const REACTION_HEADERS = [{ n: 'In-Reply-To' }, { n: 'X-MS-Reactions' }, { n: 'List-Id' }];
+const REACTION_HEADERS = [
+  { n: 'In-Reply-To' },
+  { n: 'X-MS-Reactions' },
+  { n: 'List-Id' },
+  { n: 'Precedence' },
+  { n: 'List-Unsubscribe' },
+  { n: 'List-Post' },
+  { n: 'Auto-Submitted' },
+];
 
 /** Every SOAP request the client sends, in the shape measured on partage.emse.fr. */
 

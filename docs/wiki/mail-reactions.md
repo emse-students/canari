@@ -120,8 +120,13 @@ What is built:
 - **Recipients: the target's `From` ONLY** (the first sketch said `Reply-To` else `From`: a reaction must not
   follow a `Reply-To` to someone the sender never named), never reply-all, never a list. Refused, with the
   reason logged: no `Message-ID`, an unsafe `Message-ID` (header injection), the account's own message, no
-  sender, `X-MS-Reactions: disallow`, a `List-Id`. The two headers join `REQUESTED_HEADERS`
-  (`zimbraRequests.ts`) and `MailMessage.reactionsPolicy` / `listId` (`zimbraParse.ts`).
+  sender, `X-MS-Reactions: disallow`, a `List-Id`, and, **no reaction when in doubt** (owner, 2026-12-16,
+  [decision](decisions/2026-12-16/mail-reaction-two-gestures-and-no-reaction-in-doubt.md)), a sender that may not be
+  one person: `Precedence: bulk|list|junk`, `List-Unsubscribe`, `List-Post`, `Auto-Submitted` other than `no`, a
+  `Reply-To` naming someone other than the sender. Each is a typed reason with a test. The headers join
+  `REQUESTED_HEADERS` (`zimbraRequests.ts`) and `MailMessage` (`zimbraParse.ts`). **Not checked:** a From the school
+  directory knows as a list or alias (the autocomplete answer carries no such flag). **No confirmation dialog:** two
+  gestures and the undo window are enough (same decision).
 - `mailApi.ts`: `send()` of an `OutgoingMessage` with `reaction` uploads `reaction.eml` as `message/rfc822`,
   then `sendRawMsgRequest` (`m: { aid, origid, rt: 'r' }`).
 - UI: `MailReactionPicker.svelte` (the chat's six `QUICK_REACTION_EMOJIS`, one tap, no free picker) in the

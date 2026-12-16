@@ -38,7 +38,7 @@ function target(extra: Partial<MailMessage> = {}): MailMessage {
     from: ADA,
     to: [{ address: ME.address, name: null }],
     cc: [{ address: 'cc@example.org', name: null }],
-    replyTo: [{ address: 'reply@example.org', name: null }],
+    replyTo: [],
     flags: { ...FLAGS },
     messageIdHeader: '<abc123@example.org>',
     html: null,
@@ -69,7 +69,7 @@ describe('the reactions offered', () => {
 });
 
 describe('reactionTarget: when a reaction may be sent, and to whom', () => {
-  it('goes to the sender only, never Reply-To, Cc or the other recipients', () => {
+  it('goes to the sender only, never Cc or the other recipients', () => {
     const verdict = reactionTarget(target(), [ME.address]);
     expect(verdict).toEqual({ ok: true, to: ADA, messageId: '<abc123@example.org>' });
   });
@@ -82,6 +82,28 @@ describe('reactionTarget: when a reaction may be sent, and to whom', () => {
     expect(reactionTarget(target({ listId: '<list.example.org>' }), [ME.address])).toEqual({
       ok: false,
       why: 'list-mail',
+    });
+  });
+
+  it('is absent when the sender may not be one person (no reaction when in doubt)', () => {
+    const why = (extra: Partial<MailMessage>) => reactionTarget(target(extra), [ME.address]);
+    for (const precedence of ['bulk', ' List ', 'JUNK']) {
+      expect(why({ precedence })).toEqual({ ok: false, why: 'bulk-precedence' });
+    }
+    expect(why({ precedence: 'first-class' })).toMatchObject({ ok: true });
+    expect(why({ listUnsubscribe: '<mailto:u@example.org>' })).toEqual({
+      ok: false,
+      why: 'list-unsubscribe',
+    });
+    expect(why({ listPost: '<mailto:l@example.org>' })).toEqual({ ok: false, why: 'list-post' });
+    expect(why({ autoSubmitted: 'auto-replied' })).toEqual({ ok: false, why: 'auto-submitted' });
+    expect(why({ autoSubmitted: ' No ' })).toMatchObject({ ok: true });
+    expect(why({ replyTo: [{ address: 'reply@example.org', name: null }] })).toEqual({
+      ok: false,
+      why: 'reply-to-differs',
+    });
+    expect(why({ replyTo: [{ address: ADA.address.toUpperCase(), name: null }] })).toMatchObject({
+      ok: true,
     });
   });
 

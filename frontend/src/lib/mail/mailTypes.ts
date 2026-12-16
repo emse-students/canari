@@ -111,6 +111,14 @@ export interface MailMessage extends MessageSummary {
   reactionsPolicy?: string | null;
   /** The `List-Id` header, when present: a list mail is never reacted to (a reaction would reach the list). */
   listId?: string | null;
+  /** The `Precedence` header (`bulk`, `list`, `junk`): a mass mailing is not a person to react to. */
+  precedence?: string | null;
+  /** The `List-Unsubscribe` header: present on newsletters and lists. */
+  listUnsubscribe?: string | null;
+  /** The `List-Post` header: present on mailing lists. */
+  listPost?: string | null;
+  /** The `Auto-Submitted` header (RFC 3834): anything but `no` was sent by a machine. */
+  autoSubmitted?: string | null;
   /**
    * The emoji of a part carried with `Content-Disposition: reaction` (RFC 9078), when the message
    * has one: `emojis` is empty when the server sent the part without its content, and `placed` tells

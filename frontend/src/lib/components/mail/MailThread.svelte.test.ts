@@ -80,6 +80,7 @@ async function render(messages: MailMessage[], selfAddresses: string[] = ['me@et
       onMore: vi.fn(),
       onCompose,
       onComposeMessage: vi.fn(),
+      onReact: vi.fn(),
     },
   });
   mounted.push(() => void unmount(app));

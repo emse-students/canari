@@ -23,7 +23,12 @@ export type ReactionRefusal =
   | 'own-message'
   | 'no-sender'
   | 'disallowed'
-  | 'list-mail';
+  | 'list-mail'
+  | 'bulk-precedence'
+  | 'list-unsubscribe'
+  | 'list-post'
+  | 'auto-submitted'
+  | 'reply-to-differs';
 
 /** A Message-ID in its angle brackets, one token: what may safely go into a header. */
 // eslint-disable-next-line no-control-regex -- control characters are exactly what is refused
@@ -34,6 +39,10 @@ const ADDRESS = /^[^\s<>"(),;:\\[\]@]+@[^\s<>"(),;:\\[\]@]+$/;
  * Whether a reaction may be sent to `message`, and to whom: its SENDER only (never `Reply-To`, never
  * reply-all, never a list). Not offered on a message that names no `Message-ID` to answer, one the
  * account wrote itself, one carrying `X-MS-Reactions: disallow` (the sender asked), or list mail.
+ * NO REACTION WHEN IN DOUBT (owner, 2026-12-16): also refused when the sender may not be one person
+ * - `Precedence: bulk|list|junk`, `List-Unsubscribe`, `List-Post`, `Auto-Submitted` other than `no`, a
+ * `Reply-To` that names someone other than the sender. (A From that the school directory knows as a
+ * list or alias is NOT checked: the autocomplete answer carries no such flag.)
  */
 export function reactionTarget(
   message: MailMessage,
@@ -45,8 +54,20 @@ export function reactionTarget(
   if (!MESSAGE_ID.test(messageId)) return refuse('unsafe-message-id');
   if (message.reactionsPolicy?.trim().toLowerCase() === 'disallow') return refuse('disallowed');
   if (message.listId?.trim()) return refuse('list-mail');
+  const precedence = message.precedence?.trim().toLowerCase();
+  if (precedence === 'bulk' || precedence === 'list' || precedence === 'junk') {
+    return refuse('bulk-precedence');
+  }
+  if (message.listUnsubscribe?.trim()) return refuse('list-unsubscribe');
+  if (message.listPost?.trim()) return refuse('list-post');
+  const auto = message.autoSubmitted?.trim().toLowerCase();
+  if (auto && auto !== 'no') return refuse('auto-submitted');
   const from = message.from;
   if (!from || !ADDRESS.test(from.address)) return refuse('no-sender');
+  const sender = from.address.toLowerCase();
+  if (message.replyTo.some((a) => a.address.trim().toLowerCase() !== sender)) {
+    return refuse('reply-to-differs');
+  }
   const mine = self.map((a) => a.toLowerCase());
   if (mine.includes(from.address.toLowerCase())) return refuse('own-message');
   return { ok: true, to: from, messageId };
