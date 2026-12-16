@@ -8168,7 +8168,7 @@
   "mail_compose_preview_show": "Preview the formatting",
   "mail_compose_preview_hide": "Back to editing",
   "mail_compose_font": "Font",
-  "mail_compose_font_default": "Default",
+  "mail_compose_font_default": "System",
   "mail_compose_font_canari": "Canari",
   "mail_compose_font_sans": "Sans serif",
   "mail_compose_font_serif": "Serif",

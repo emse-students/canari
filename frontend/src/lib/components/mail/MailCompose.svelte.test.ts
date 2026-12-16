@@ -472,6 +472,47 @@ describe('MailCompose formatting bar and typeface (owner, 2026-12-08)', () => {
     localStorage.clear();
   });
 
+  it('a resumed draft keeps the typeface it was written in and sends it, whatever the account picked', async () => {
+    localStorage.clear();
+    const { target, api } = render({ ...withRecipient(), font: 'serif' });
+    type(target, 'plain words');
+    target.querySelector<HTMLElement>(SEND)!.click();
+    await vi.waitFor(() => expect(api.send).toHaveBeenCalledOnce());
+    expect(api.send.mock.calls[0][0].html!.startsWith('<div style="font-family:Georgia')).toBe(
+      true
+    );
+  });
+
+  it('an untouched default (canari) sends a plain mail as plain text, no font', async () => {
+    localStorage.clear();
+    const { target, api } = render(withRecipient());
+    type(target, 'plain words');
+    target.querySelector<HTMLElement>(SEND)!.click();
+    await vi.waitFor(() => expect(api.send).toHaveBeenCalledOnce());
+    expect(api.send.mock.calls[0][0].html).toBeNull();
+  });
+
+  it('the EDITING textarea draws the chosen font, for every choice, and opens on canari', () => {
+    localStorage.clear();
+    const { target } = render(emptyMessage());
+    const area = target.querySelector<HTMLTextAreaElement>('[data-mail-body]')!;
+    expect(area.style.fontFamily).toContain('Nunito');
+    for (const [value, expected] of [
+      ['default', 'system-ui'],
+      ['sans', 'Arial'],
+      ['serif', 'Georgia'],
+      ['mono', 'Courier New'],
+      ['canari', 'Nunito'],
+    ] as const) {
+      target.querySelector<HTMLButtonElement>('[data-mail-font-button]')!.click();
+      flushSync();
+      document.querySelector<HTMLElement>(`[data-menu-item="${value}"]`)!.click();
+      flushSync();
+      expect(area.style.fontFamily).toContain(expected);
+    }
+    localStorage.clear();
+  });
+
   const preview = (target: HTMLElement) => {
     target.querySelector<HTMLButtonElement>('[data-mail-format-bar] [aria-pressed]')!.click();
     flushSync();
