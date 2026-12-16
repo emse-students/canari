@@ -8472,6 +8472,7 @@
   "canaquiz_game_players_one": "player",
   "canaquiz_game_players_many": "players",
   "canaquiz_game_answers_count": "answers",
+  "canaquiz_game_answers_count_one": "answer",
   "canaquiz_game_hint_poll": "A poll does not score points.",
   "canaquiz_game_typed_wait": "Type your answer on your phone",
   "canaquiz_game_accepted": "Accepted: {answers}. Case and punctuation are ignored.",
