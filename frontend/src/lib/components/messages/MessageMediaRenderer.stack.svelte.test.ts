@@ -288,7 +288,19 @@ describe('MessageMediaRenderer - a stack of one send', () => {
     render({ mediaRef: lead, mediaStack: stack, bleed: true, textContent: 'x', blobUrl: null });
     await Promise.resolve();
     flushSync();
+    // The tabs are drawn (so the test can bite) but nothing was asked for and no photo is in them.
+    expect(document.querySelectorAll('[data-media-stack-tab]')).toHaveLength(2);
+    expect(document.querySelectorAll('[data-media-stack-thumb]')).toHaveLength(0);
     expect(requested).toEqual([]);
+    // The same stack once the front photo has its blob: now the tabs ask, and draw.
+    mounted.pop()!();
+    document.body.innerHTML = '';
+    render({ mediaRef: lead, mediaStack: stack, bleed: true, textContent: 'x' });
+    await vi.waitFor(() => {
+      flushSync();
+      expect(document.querySelectorAll('[data-media-stack-thumb]')).toHaveLength(2);
+    });
+    expect([...requested].sort()).toEqual(['media-1', 'media-2']);
   });
 
   it('the folder tabs lift on hover and press without taking the pointer, and not under reduced motion', () => {
