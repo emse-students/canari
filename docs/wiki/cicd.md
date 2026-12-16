@@ -847,7 +847,7 @@ declaration cannot hold:
 | Mode        | Meaning                                         | Services                                                                                            | What it requires                                             |
 | ----------- | ----------------------------------------------- | --------------------------------------------------------------------------------------------------- | ------------------------------------------------------------ |
 | `overlap`   | two replicas at once, as above                  | gateway, chat-delivery, core, social, call-service (2026-12-02), media-service (2026-12-07, [slice 5](services/media-service.md#slice-5-the-flip-built-2026-12-07)), frontend-ssr, frontend                                      | no host port, no writable volume, a healthcheck with `start_interval`, a `canari.deploy.rotation` naming every proxy in front (`frontend:3012,mesh:3012`) |
-| `exclusive` | recreated in place - a short gap remains        | adminer (built here while upstream lacks a fixed `libpq`, [legacy](legacy-compatibility.md)) | -                                                            |
+| `exclusive` | recreated in place - a short gap remains        | none (adminer was, 2026-11-13 to 2026-12-16, while it was built here) | -                                                            |
 | `pinned`    | a third-party image, never changed by a release | postgres, redis, garage, `edge`, `mesh`                                                             | not an image this repository builds                          |
 
 **A PINNED DIGEST THAT MOVES IS PULLED BEFORE ANY `up`, THROUGH THE REGISTRY RETRY.** The release's
@@ -3606,11 +3606,10 @@ stage UPGRADES its base's packages** (`apk upgrade`, `apt-get upgrade`) is the e
 exactly what it does not run, so it is listed as `dockerfile:<path>` and `image-scan.sh` BUILDS it
 (`docker build`, the same file `build.yml` builds) and scans the local result
 (`--image-src docker`). Both that build and the release's are uncached (`--no-cache`, `no-cache:` for
-`adminer` in `build.yml`), so a cached upgrade layer cannot hold an older package than the scan read. A
+the built images in `build.yml`), so a cached upgrade layer cannot hold an older package than the scan read. A
 build that fails is a FINDING (exit 1), not an outage: the file is ours; exit 2 stays for the registry
-and the database. Two such files: `Dockerfile.adminer` (below), whose `RUN` also checks
-`apk info -e 'libxml2>=2.13.9-r5'` so a repository that hands over no fix fails the build, and
-`Dockerfile.frontend` since 2026-11-20 (`libxml2`, below). Every one is built `no-cache` by `build.yml`
+and the database. Such files: `Dockerfile.frontend` since 2026-11-20 (`libxml2`, below), the two Rust runtimes and
+`Dockerfile.frontend-ssr`. (`Dockerfile.adminer` was one until 2026-12-16, see the end of this section.) Every one is built `no-cache` by `build.yml`
 too, which `image-scan-targets.test.sh` asserts per file. **The build context is STAGED** (2026-11-20):
 `image-scan.sh` copies exactly the `COPY`/`ADD` sources into a fresh directory. A source the checkout
 does not hold - `frontend/build`, which the release downloads from `build-frontend` - is staged EMPTY,
@@ -3702,14 +3701,15 @@ asserted per target, never assumed from the file name.
 - **2026-12-04, the dependency audit red on every pull request: DOMPurify `GHSA-hrxw-jjj6-2g2j` and `GHSA-qm7q-q8h9-jg8q` (frontend, via jsPDF) and OpenSSL `CVE-2026-107494`, `CVE-2026-124709` on Debian `3.5.7-1~deb13u3` (HIGH, fixed in `3.5.10-1~deb13u1`) in `goauthentik/server:2026.8.6`.** DOMPurify moved to `^3.5.1`. The OpenSSL half has no digest to move to: authentik `2026.8.7` and `2026.11.0` carry the same OpenSSL (read with `dpkg -l` in each image), so both ids are **allowlisted by purl** on the four packages (`openssl`, `openssl-provider-legacy`, `libssl3t64`, `libssl-dev`), both being OpenSSL QUIC code paths the image never uses; they retire with the first authentik release carrying 3.5.10-1~deb13u1.
 - **2026-12-05, authentik 2026.11.0 (#4228) retired the 15 Debian krb5 and zstd entries** (deb13u2 and deb13u1 in the image), named dead by the scan of the bump's own pull request and deleted in it; setuptools 70.3.0 and the OpenSSL pair stay. The gate's `nginx:1.31.10-alpine` (#4229, same pull request) carries `libxml2 2.13.9-r3`, so the six libxml2 entries cover r3 too ([authentik](infrastructure/authentik.md#authentik-202611-2026-12-05-what-changed-the-rollout-the-way-back)). Four purls were ADDED in the same pull request, each a QUIC-only OpenSSL advisory on a package version the scan found: `pkg:apk/alpine/libcrypto3@3.5.9-r1` and `pkg:apk/alpine/libssl3@3.5.9-r1` (the gate's `nginx:1.31.10-alpine`) under CVE-2026-124709 (fixed in Alpine's 3.5.9-r2) and CVE-2026-107494 (fixed in 3.5.10-r0) - nginx is not built for and not asked to `listen ... quic`; and `pkg:deb/debian/openssl-provider-legacy@3.5.9-1~deb13u1` (authentik 2026.11.0, which moved that one package from 3.5.7-1~deb13u3) under the same two CVEs, fixed in Debian 3.5.10-1~deb13u1 - authentik opens no QUIC listener and dials no QUIC peer (Python ssl, Go crypto/tls and libpq over TCP). The rescan retires each when a rebuilt image drops the version.
 
+**2026-12-16, the image scan red on every pull request: Go stdlib CVE-2026-97044, -97047, -97048, -97049, -97053** (HIGH, fixed in Go 1.26.12 and 1.27.5) in `gosu`, in both postgres pins (`postgres:18-alpine`), and shadow `CVE-2026-150246` (`login.defs`, `passwd`, fixed in Debian 1:4.17.5-0+deb13u1) in `ghcr.io/goauthentik/server:2026.11.0`. No digest to bump to: the newest `18-alpine` still ships gosu 1.20 (the latest gosu release) on Go 1.24.6, and 2026.11.0 is the latest authentik (2026.5.10 and 2026.8.7 are older branches). **Allowlisted by purl, with their reasons** (gosu runs once and `exec`s postgres; the shadow tools need AccountsService or a shell nobody has in the container); each retires with its pin. **The patched adminer image is gone** (the same day): the scan's no-op warning named every upgrade of `Dockerfile.adminer` (libxml2, OpenSSL, busybox, ssl_client, sqlite-libs), so the file was deleted and production's `adminer` service is `adminer:6.3.2@sha256:e015fdd6...` again, `pinned`, moved by Dependabot's docker-compose ecosystem. The next release replaces the `canari/adminer` container with upstream's (a short gap on a console only a global admin opens, once).
+
 **2026-11-13, the image scan red on every pull request: 38 HIGH PostgreSQL advisories in `libpq
 18.6-r0`**, fixed in Alpine 3.24's `18.7-r0`, in `adminer@sha256:3a07decd...` - which was `adminer:6.3.0`,
 the newest upstream build (2026-11-06): no digest to move to. **The owner chose a patched image**, not
 an allowlist and not removing the console: `infrastructure/local/Dockerfile.adminer` is that same
 digest plus `apk upgrade --no-cache libpq`, built and pushed by every release like the services
 (`build.yml`), run by production as `canari/adminer:v<version>` and replaced `exclusive`ly; the scan
-builds it and reads the result. It goes the day upstream ships the fix
-([legacy-compatibility](legacy-compatibility.md#removal-once-upstream-adminer-ships-libpq--187-r0---the-adminer-image-this-repository-builds-owner-2026-11-13)).
+builds it and reads the result. It went on 2026-12-16 (above).
 
 **2026-10-26, the nightly `Scheduled` run red again: `CVE-2026-92392`**, curl 8.22.0-r0 (fixed in Alpine's 8.23.0-r0), in `adminer`, both nginx pins and `postgres:18-alpine`. The four floating heads were rescanned that day: `postgres:18-alpine` had a newer digest than the pin and `nginx:stable-alpine` had moved, but both still carried 8.22.0-r0, so there was no patched digest. **Allowlisted by purl** (`curl` and `libcurl`, 8.22.0-r0); it retires with the pins, and the backlog item for the brotli pins now owes both fixes ([backlog](backlog.d/infrastructure-images-pins-and-dated-drift.md#p3---bump-the-four-alpine-pins-when-upstream-rebuilds-with-brotli-121-2026-10-24)).
 
