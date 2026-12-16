@@ -30,6 +30,7 @@ interface Fixture {
   rankCount: number;
   firstMs: number | null;
   bestRank: number | null;
+  promoStanding: { promo: number; rank: number } | null;
   personalBest: { durationMs: number; moveCount: number; verifiedAt: Date } | null;
 }
 
@@ -42,6 +43,7 @@ function build(f: Partial<Fixture> = {}) {
     rankCount: 0,
     firstMs: null,
     bestRank: null,
+    promoStanding: null,
     personalBest: null,
     ...f,
   };
@@ -55,6 +57,7 @@ function build(f: Partial<Fixture> = {}) {
       if (sql.includes('stats:first'))
         return fx.firstMs === null ? [] : [{ durationMs: fx.firstMs }];
       if (sql.includes('stats:bestrank')) return [{ best: fx.bestRank }];
+      if (sql.includes('stats:promorank')) return fx.promoStanding ? [fx.promoStanding] : [];
       if (sql.includes('LIMIT')) return fx.recent;
       if (sql.includes('DISTINCT ON')) return fx.leaderboardRows;
       if (sql.includes('FROM users')) return [];
@@ -96,6 +99,26 @@ describe('MinesweeperService.stats - what counts as played', () => {
     // An open row counts only when issued before the cutoff (it was a started game then).
     expect(queries[0]).toContain('status = \'open\' AND "startedAt" <');
     expect(queries[0]).not.toContain("'void'");
+  });
+});
+
+describe('MinesweeperService.stats - the promo tile', () => {
+  const when = new Date('2026-11-02T09:00:00Z');
+  const won = {
+    played: 2,
+    aggregate: { won: 2, best: 41_000 },
+    personalBest: { durationMs: 41_000, moveCount: 90, verifiedAt: when },
+  };
+
+  it('carries the rank among the promo and the promo itself', async () => {
+    const stats = await build({ ...won, promoStanding: { promo: 2026, rank: 3 } }).stats('me');
+    expect(stats).toMatchObject({ promo: 2026, promoRank: 3 });
+  });
+
+  it('is null for a player with no promo, and for one with no win (no query is made)', async () => {
+    expect(await build({ ...won }).stats('me')).toMatchObject({ promo: null, promoRank: null });
+    const lone = build({ promoStanding: { promo: 2026, rank: 1 } });
+    expect(await lone.stats('me')).toMatchObject({ promo: null, promoRank: null });
   });
 });
 

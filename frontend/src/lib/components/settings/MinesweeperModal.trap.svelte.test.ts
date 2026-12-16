@@ -13,6 +13,7 @@ import { CHALLENGE, createBoard, revealCell } from '$lib/minesweeper/game';
 const startChallenge = vi.hoisted(() => vi.fn());
 const declare = vi.hoisted(() => vi.fn());
 const resend = vi.hoisted(() => vi.fn());
+const toast = vi.hoisted(() => vi.fn());
 /** Whether the browser made the events of this test: the synthetic ones of a test never are, so the test says. */
 const input = vi.hoisted(() => ({ trusted: true }));
 
@@ -22,6 +23,10 @@ vi.mock('$lib/minesweeper/trust', async (importOriginal) => ({
 }));
 
 vi.mock('$app/navigation', () => ({ goto: vi.fn() }));
+vi.mock('$lib/stores/toast.svelte', async (importOriginal) => ({
+  ...(await importOriginal<typeof import('$lib/stores/toast.svelte')>()),
+  showToast: toast,
+}));
 vi.mock('$lib/minesweeper/api', () => ({
   startMinesweeperChallenge: startChallenge,
   submitMinesweeperChallenge: vi.fn(),
@@ -56,6 +61,7 @@ beforeEach(() => {
   startChallenge.mockReset();
   declare.mockReset().mockResolvedValue([]);
   resend.mockReset().mockResolvedValue([]);
+  toast.mockReset();
   startChallenge.mockResolvedValue({ challengeId: 'c1', seed: SEED, generatorVersion: 1 });
   vi.mocked(springTrap).mockClear();
   input.trusted = true;
@@ -171,6 +177,35 @@ describe('MinesweeperModal - the trap', () => {
     }
     expect(springTrap).not.toHaveBeenCalled();
     expect(declare).not.toHaveBeenCalled();
+  });
+
+  it('counts the tap that starts the game: a hundred taps in all declare, not a hundred and one', async () => {
+    await openAndDig(false);
+    // openAndDig made tap 1 (the first dig, before any challenge existed); 99 more make the hundredth.
+    for (let i = 0; i < 99; i++) dig(FIRST);
+    flushSync();
+    expect(declare.mock.calls.filter((c) => c[0] === 'cell_clicks_100')).toEqual([
+      ['cell_clicks_100', 'c1'],
+    ]);
+  });
+
+  it('announces a secret unlocked by the resend at open with one toast carrying its server label', async () => {
+    resend.mockResolvedValue([
+      { id: 'secret_x', tier: 0, label: 'Server label', art: '<svg></svg>' },
+    ]);
+    const app = mount(MinesweeperModal, { target: document.body });
+    mounted.push(() => unmount(app, { outro: false }));
+    flushSync();
+    await flushMacrotask();
+    flushSync();
+    expect(toast).toHaveBeenCalledTimes(1);
+    expect(toast.mock.calls[0][0]).toContain('Server label');
+    expect(toast.mock.calls[0][1]).toBe('info');
+  });
+
+  it('says nothing at open when the resend unlocks nothing', async () => {
+    await openAndDig(true);
+    expect(toast).not.toHaveBeenCalled();
   });
 
   it('declares the hundred taps on one cell of a ranked game once, with its challenge', async () => {

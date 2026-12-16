@@ -1292,11 +1292,13 @@ profile only shows the small "N succes" counter (`ProfileMinesweeperAchievementC
 is the ONLY announcement: the end-of-game banner, fed by the submit's `achievements` and by what the phone declared.
 
 **The Stats tab** (`MinesweeperStats`) leads with the personal record and what it gained since the first ranked win
-(`firstMs - bestMs`), then the rank now with the best rank ever, wins, played with the win rate, losses; the last 20 wins as a
+(`firstMs - bestMs`), then the rank now with the best rank ever, the rank inside the player's promo (a tile shown only with a promo and a win: `promo`, `promoRank`, SQL `/* stats:promorank */`), wins, played with the win rate, losses; the last 20 wins as a
 chart whose record bar is gold; and the strip of earned achievements ("7 sur 36"). It carries no average and no median (owner,
 2026-12-16: they hid the progress; the server stopped computing them). `stats()` returns `firstMs` (oldest verified win) and
 `bestRank` (each personal-best-setting win ranked against the others' bests at that moment; banned players excluded; later
-removals not replayed). Both are SQL (`/* stats:first */`, `/* stats:bestrank */`) the suite's fake does not run.
+removals not replayed). All three are SQL (`/* stats:first */`, `/* stats:bestrank */`, `/* stats:promorank */`) that the unit suite's fake does not run; `minesweeper.achievements.integration.spec.ts` (REAL PostgreSQL, gated on `SOCIAL_IT_DATABASE_URL`, run by CI) runs them, with migration 217 and the three `/* ach:* */` rank queries, `declare` and the revocation on a removed score.
+
+**Every tap counts for `cell_clicks_100`, the one that starts the game included**: the count is made before the challenge exists and the declaration waits for the tap that reaches it. A secret unlocked by the resend at open (the owed declarations) is announced by one info toast (`minesweeper_ach_toast_one/many`), as the end screen's banner does after a submit.
 
 **What only the phone sees is declared as an EVENT, never as an achievement id.** `declareMinesweeperAchievement(event, challengeId?)`
 posts `tutorial_done` (the whole training solved), `legacy_entry` (five taps on the Settings header), and, in a ranked game,

@@ -96,6 +96,18 @@
               rank: m.minesweeper_rank({ rank: String(stats.bestRank) }),
             }),
     },
+    ...(stats.promoRank === null
+      ? []
+      : [
+          {
+            label: m.minesweeper_stats_promo_rank(),
+            value: m.minesweeper_rank({ rank: String(stats.promoRank) }),
+            sub:
+              stats.promo === null
+                ? null
+                : m.minesweeper_stats_promo_of({ promo: String(stats.promo) }),
+          },
+        ]),
     { label: m.minesweeper_stats_won(), value: String(stats.won), sub: null },
     {
       label: m.minesweeper_stats_played(),

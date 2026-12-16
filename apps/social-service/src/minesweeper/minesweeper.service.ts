@@ -911,6 +911,10 @@ export class MinesweeperService {
     // A score always has its challenge, but never trust that for a ratio: won cannot exceed played.
     const played = Math.max(startedCount, won);
     const aggregate = aggregateRows[0];
+    const promoStanding = await this.promoRankOf(
+      userId,
+      won > 0 ? (aggregate?.best ?? null) : null
+    );
     return {
       played,
       won,
@@ -920,6 +924,8 @@ export class MinesweeperService {
       rank: standing.rank,
       firstMs,
       bestRank,
+      promo: promoStanding?.promo ?? null,
+      promoRank: promoStanding?.rank ?? null,
       recent: recent.map((r) => ({
         scoreId: r.scoreId,
         durationMs: r.durationMs,
@@ -927,6 +933,41 @@ export class MinesweeperService {
         verifiedAt: new Date(r.verifiedAt).toISOString(),
       })),
     };
+  }
+
+  /**
+   * The player's rank among the ranked players of THEIR promo (`users.promo`, as the per-promo board counts it: banned
+   * players out, same side of the review cohort, each player's best time), for the stats screen's promo tile. Null
+   * without a best time or without a promo (an account with no cursus is in no promo ranking).
+   */
+  private async promoRankOf(
+    userId: string,
+    bestMs: number | null
+  ): Promise<{ promo: number; rank: number } | null> {
+    this.logger.debug(`minesweeper promo rank user=${userId}`);
+    if (bestMs === null) return null;
+    const rows = (await this.scores.query(
+      `
+      /* stats:promorank */
+      SELECT u.promo AS promo,
+             1 + (
+               SELECT COUNT(*)::int FROM (
+                 SELECT MIN(s."durationMs") AS best
+                 FROM minesweeper_scores s
+                 JOIN users pu ON pu.id = s."userId"
+                 WHERE pu.promo = u.promo
+                   AND NOT EXISTS (SELECT 1 FROM minesweeper_bans b WHERE b."userId" = s."userId")
+                   AND ${sameSideAsSql(userId, 's."userId"')}
+                 GROUP BY s."userId"
+               ) bests WHERE bests.best < $2
+             ) AS rank
+      FROM users u
+      WHERE u.id = $1 AND u.promo IS NOT NULL
+      `,
+      [userId, bestMs]
+    )) as Array<{ promo: number | string; rank: number | string }>;
+    if (rows.length === 0) return null;
+    return { promo: Number(rows[0].promo), rank: Number(rows[0].rank) };
   }
 
   /** The duration of the player's FIRST ranked win (the stats screen's "gain since your start"), or null. */

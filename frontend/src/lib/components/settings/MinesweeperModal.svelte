@@ -56,7 +56,12 @@
   import MinesweeperModeModal from '../games/MinesweeperModeModal.svelte';
   import MinerLamp from '../games/MinerLamp.svelte';
   import MinesweeperAchievementBanner from '../games/MinesweeperAchievementBanner.svelte';
-  import type { UnlockedAchievement } from '$lib/minesweeper/achievements';
+  import {
+    achievementCard,
+    highestTiers,
+    type UnlockedAchievement,
+  } from '$lib/minesweeper/achievements';
+  import { showToast } from '$lib/stores/toast.svelte';
   import { cloneBoard, type TimedMove } from '$lib/minesweeper/replay';
   import {
     createPointerTally,
@@ -600,7 +605,7 @@
       const outcome = await deliverPendingSubmit(userId, challengeId);
       if (outcome) applyOutcome(outcome);
       // The server just answered: the moment to send again what an offline spell left owed.
-      if (outcome?.kind === 'accepted') void resendOwed();
+      if (outcome?.kind === 'accepted') void resendOwed('banner');
     } finally {
       submitPending = false;
     }
@@ -623,10 +628,29 @@
     }
   }
 
-  /** Sends again what is still owed; what it unlocks joins the end-of-game banner. */
-  async function resendOwed() {
+  /**
+   * Sends again what is still owed. After a win, what it unlocks joins the end-of-game banner; at OPEN there is no
+   * end screen (and the board is reset right after), so it is announced by one toast, the app's pattern.
+   */
+  async function resendOwed(announce: 'banner' | 'toast') {
     const unlocked = await resendOwedDeclares();
-    if (unlocked.length > 0) declaredAchievements = [...declaredAchievements, ...unlocked];
+    if (unlocked.length === 0) return;
+    console.debug('[minesweeper] owed declarations unlocked', { count: unlocked.length, announce });
+    if (announce === 'banner') {
+      declaredAchievements = [...declaredAchievements, ...unlocked];
+      return;
+    }
+    const names = highestTiers(unlocked)
+      .map((item) => achievementCard(item)?.name)
+      .filter((name): name is string => Boolean(name));
+    if (names.length === 0) return;
+    const text = names.join(', ');
+    showToast(
+      names.length === 1
+        ? m.minesweeper_ach_toast_one({ names: text })
+        : m.minesweeper_ach_toast_many({ names: text }),
+      'info'
+    );
   }
 
   /** Tells the server one fact only the phone saw; what it unlocks joins the end-of-game banner. Best effort: the call never throws. */
@@ -642,7 +666,7 @@
    */
   onMount(() => {
     // A declaration the server never answered (offline) is sent again now: a natural moment, no timer.
-    void resendOwed();
+    void resendOwed('toast');
     startGame();
     void afterBoardChange();
     const userId = currentUserId();
@@ -836,8 +860,15 @@
     } else {
       vp.resetTap();
     }
-    if (rankedMode && challengeId && noteCellClick(cellTaps, i))
-      void declareEvent('cell_clicks_100', challengeId);
+    // EVERY tap is counted, the one that starts the game included (no challenge exists yet at that tap);
+    // the declaration waits for the tap that reaches the count, by when the challenge is known.
+    if (noteCellClick(cellTaps, i)) {
+      if (rankedMode && challengeId) void declareEvent('cell_clicks_100', challengeId);
+      else
+        console.debug(
+          '[minesweeper] hundred taps on one cell in a game that is not ranked: not declared'
+        );
+    }
     primaryAction(i % board.width, Math.floor(i / board.width));
   }
 

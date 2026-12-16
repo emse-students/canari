@@ -28,6 +28,8 @@ const STATS = {
   firstMs: 90000,
   rank: 4,
   bestRank: 2,
+  promo: 2026,
+  promoRank: 1,
   recent: [
     { scoreId: 'a', durationMs: 41000, moveCount: 90, verifiedAt: '2026-11-01T10:00:00Z' },
     { scoreId: 'b', durationMs: 59000, moveCount: 95, verifiedAt: '2026-11-02T10:00:00Z' },
@@ -145,6 +147,21 @@ describe('MinesweeperStats', () => {
     ).toBeNull();
   });
 
+  it('shows the rank inside the class, with the class year, and hides the tile without one', async () => {
+    component = mount(MinesweeperStats, { target: document.body });
+    await settle();
+    const tiles = document.querySelector('[data-testid="games-stats"]')?.textContent ?? '';
+    expect(tiles).toContain('Rang dans votre promo');
+    expect(tiles).toContain('promo 2026');
+    unmount(component);
+    component = null;
+    document.body.innerHTML = '';
+    api.stats.mockResolvedValue({ ...STATS, promo: null, promoRank: null });
+    component = mount(MinesweeperStats, { target: document.body });
+    await settle();
+    expect(document.body.textContent).not.toContain('Rang dans votre promo');
+  });
+
   it('shows dashes for a player with no win and says there is nothing yet', async () => {
     api.stats.mockResolvedValue({
       ...STATS,
@@ -154,6 +171,8 @@ describe('MinesweeperStats', () => {
       firstMs: null,
       rank: null,
       bestRank: null,
+      promo: null,
+      promoRank: null,
       recent: [],
     });
     component = mount(MinesweeperStats, { target: document.body });

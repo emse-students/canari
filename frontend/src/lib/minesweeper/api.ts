@@ -112,6 +112,10 @@ export interface MinesweeperStats {
   firstMs: number | null;
   /** The best overall rank ever held, null before a win. */
   bestRank: number | null;
+  /** The player's class year, null without one or without a win. */
+  promo: number | null;
+  /** Rank among that class's verified bests, null when `promo` is. */
+  promoRank: number | null;
   /** Latest wins, newest first. */
   recent: MinesweeperRecentWin[];
 }

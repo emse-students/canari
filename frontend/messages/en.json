@@ -8596,6 +8596,8 @@
   "minesweeper_ach_locked_hint": "Keep playing to discover it",
   "minesweeper_ach_banner_one": "Achievement unlocked",
   "minesweeper_ach_banner_many": "Achievements unlocked",
+  "minesweeper_ach_toast_one": "Achievement unlocked: {names}",
+  "minesweeper_ach_toast_many": "Achievements unlocked: {names}",
   "minesweeper_ach_chip_minutes": "{n} min",
   "minesweeper_ach_chip_hours": "{n} h",
   "minesweeper_ach_chip_guess_one": "{n} move",
@@ -8684,6 +8686,8 @@
   "minesweeper_stats_record_since": "-{time} since you started",
   "minesweeper_stats_record_label": "Your record",
   "minesweeper_stats_best_rank": "best: {rank}",
+  "minesweeper_stats_promo_rank": "Rank in your class",
+  "minesweeper_stats_promo_of": "class of {promo}",
   "minesweeper_stats_rank_now": "Current rank",
   "minesweeper_stats_ranked_pill": "Ranked",
   "minesweeper_stats_games_rate": "{rate}% win rate"

@@ -68,6 +68,8 @@ beforeEach(() => {
     bestMs: 61_000,
     firstMs: 90_000,
     bestRank: 2,
+    promo: 2026,
+    promoRank: 1,
     rank: 3,
     recent: [],
   });

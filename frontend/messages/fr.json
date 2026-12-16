@@ -8596,6 +8596,8 @@
   "minesweeper_ach_locked_hint": "Continue à jouer pour le découvrir",
   "minesweeper_ach_banner_one": "Succès débloqué",
   "minesweeper_ach_banner_many": "Succès débloqués",
+  "minesweeper_ach_toast_one": "Succès débloqué : {names}",
+  "minesweeper_ach_toast_many": "Succès débloqués : {names}",
   "minesweeper_ach_chip_minutes": "{n} min",
   "minesweeper_ach_chip_hours": "{n} h",
   "minesweeper_ach_chip_guess_one": "{n} coup",
@@ -8684,6 +8686,8 @@
   "minesweeper_stats_record_since": "-{time} depuis tes débuts",
   "minesweeper_stats_record_label": "Ton record",
   "minesweeper_stats_best_rank": "meilleur : {rank}",
+  "minesweeper_stats_promo_rank": "Rang dans votre promo",
+  "minesweeper_stats_promo_of": "promo {promo}",
   "minesweeper_stats_rank_now": "Rang actuel",
   "minesweeper_stats_ranked_pill": "Classé",
   "minesweeper_stats_games_rate": "{rate} % de victoires"
