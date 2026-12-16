@@ -11,6 +11,7 @@ vi.mock('$lib/utils/Log', () => ({
 import { apiFetch } from '$lib/utils/apiFetch';
 import { createGame, guestClient, joinGame, joinGameAsGuest, memberClient } from './gameApi';
 import { parseGameState } from './gameWire';
+import { podiumHeadline, standingLine } from './gameView';
 
 const WIRE = JSON.parse(
   readFileSync(join(process.cwd(), '..', 'libs', 'contracts', 'canaquiz-game-wire.json'), 'utf8')
@@ -116,7 +117,12 @@ describe('the live-game wire contract (libs/contracts/canaquiz-game-wire.json)',
     expect(r.me?.result?.gained).toBe(900);
     const k = parseGameState(WIRE.statePlayerRanking);
     expect(k.ranking?.top[0].rank).toBe(1);
-    expect(k.ranking?.me?.leadOver?.points).toBe(900);
+    // Alice 900 vs Bob 250: `leadOver.points` is the LEAD (650), never Bob's total, and the phone
+    // reads it as sent (a client that subtracted again said 250 here).
+    expect(k.ranking?.me?.points).toBe(900);
+    expect(k.ranking?.me?.leadOver?.points).toBe(650);
+    expect(standingLine(k.ranking?.me ?? null)).toMatchObject({ kind: 'leader', points: 650 });
+    expect(podiumHeadline(k.ranking?.me ?? null)).toBe('win');
     // The host's "+N" beside each row is `gain`: a non-zero one must survive the parse (it read +0).
     for (const name of ['statePlayerRanking', 'stateHostRanking']) {
       expect(parseGameState(WIRE[name]).ranking?.top[0].gain).toBe(900);

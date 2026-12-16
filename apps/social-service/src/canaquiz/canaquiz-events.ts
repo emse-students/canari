@@ -4,6 +4,11 @@ import type { RankedPlayer } from './canaquiz-ranking';
 /** What the game announces. They reach the gateway as signal frames (`canaquiz-gateway-events.ts`). */
 export type CanaquizGameEvent =
   | { type: 'player.joined'; gameId: string; playerId: string; name: string }
+  /**
+   * A player's answer was stored: the host alone is told, so its "N answered" counter is live. The
+   * client folds a burst into one refetch (single-flight), which is the throttle by design.
+   */
+  | { type: 'answer.received'; gameId: string }
   /** The host removed a player from the lobby; the removed phone is told too (its row stays). */
   | { type: 'player.removed'; gameId: string; playerId: string }
   | {

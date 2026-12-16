@@ -33,6 +33,7 @@ import {
   CANAQUIZ_MAX_PSEUDONYM_LENGTH,
   CANAQUIZ_MEMBERS_ONLY,
   CANAQUIZ_NOT_A_PLAYER,
+  CANAQUIZ_PODIUM_SIZE,
   CANAQUIZ_PSEUDONYM_REQUIRED,
   CANAQUIZ_QUESTION_CLOSED,
   CANAQUIZ_REMOVED,
@@ -89,7 +90,10 @@ export interface GameState {
   answeredCount?: number;
   /** What the host chose at launch; `joinsClosed` also tells a player why a friend cannot join. */
   access: { guestsAllowed: boolean; pseudonyms: boolean; joinsClosed: boolean };
-  /** Host only, in the lobby: who is in (names only, so the screen can greet them). */
+  /**
+   * Host only, until the game is finished: who is in (names only: the lobby greets them, and the host
+   * removes one mid-game from the same list). Hidden pseudonyms arrive masked like everywhere.
+   */
   lobbyPlayers?: { playerId: string; name: string; nameHidden?: true }[];
   /**
    * The stored character spec of each MEMBER shown in this payload (the top, the caller, the lobby),
@@ -706,7 +710,7 @@ export class CanaquizGameService {
   ): Promise<{ accepted: true; duplicate: boolean }> {
     this.logger.debug(`[CANAQUIZ] answer game=${gameId.slice(0, 8)} by ${actorLabel(who)}`);
     await this.settle(gameId);
-    return this.dataSource.transaction(async (m) => {
+    const outcome = await this.dataSource.transaction(async (m) => {
       const game = await m.getRepository(QuizGame).findOne({
         where: { id: gameId },
         lock: { mode: 'pessimistic_read' },
@@ -788,6 +792,9 @@ export class CanaquizGameService {
       }
       return { accepted: true as const, duplicate };
     });
+    // After the commit, like every event: the host's counter moves on a stored answer only.
+    if (!outcome.duplicate) this.publish([{ type: 'answer.received', gameId }]);
+    return outcome;
   }
 
   /**
@@ -1021,7 +1028,11 @@ export class CanaquizGameService {
     game.finishedAt = this.now();
     game.questionClosesAt = null;
     this.logger.log(`[CANAQUIZ] game ${game.id.slice(0, 8)} finished`);
-    events.push({ type: 'game.finished', gameId: game.id, podium: topOf(ranked ?? [], 3) });
+    events.push({
+      type: 'game.finished',
+      gameId: game.id,
+      podium: topOf(ranked ?? [], CANAQUIZ_PODIUM_SIZE),
+    });
   }
 
   private async rankedOf(m: EntityManager, gameId: string): Promise<RankedPlayer[]> {
@@ -1127,7 +1138,7 @@ export class CanaquizGameService {
         )
       : [];
     const lobbyPlayers =
-      isHost && game.status === 'lobby'
+      isHost && game.status !== 'finished'
         ? ranked.map((p) => ({
             playerId: p.playerId,
             name: p.name,

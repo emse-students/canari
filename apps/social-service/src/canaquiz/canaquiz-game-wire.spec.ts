@@ -97,7 +97,14 @@ function build(scene: Scene = {}) {
     joinedAt,
     removedAt: null,
   };
-  const bob = { ...alice, id: BOB_ID, userId: 'bob', pseudonym: 'Bob', points: 0, streak: 0 };
+  const bob = {
+    ...alice,
+    id: BOB_ID,
+    userId: 'bob',
+    pseudonym: 'Bob',
+    points: scene.played ? 250 : 0,
+    streak: 0,
+  };
   const players = scene.played && !scene.solo ? [alice, bob] : [alice];
   const answers = scene.played
     ? [
@@ -240,6 +247,22 @@ describe('CanaQuiz live-game wire shapes (libs/contracts/canaquiz-game-wire.json
     expect(
       (WIRE.stateHostRanking as { ranking: { top: { gain: number }[] } }).ranking.top[0].gain
     ).toBe(900);
+  });
+
+  it('the standing carries the GAP as sent, not the neighbour total: Alice 900 vs Bob 250 is 650', async () => {
+    const { service } = build({ status: 'ranking', currentIndex: 0, played: true });
+    const body = overTheWire(await service.stateFor(GAME_ID, 'alice')) as {
+      ranking: { me: { points: number; leadOver: { points: number }; onPodium: boolean } };
+    };
+    expect(body.ranking.me.points).toBe(900);
+    expect(body.ranking.me.leadOver.points).toBe(650);
+    expect(body.ranking.me.onPodium).toBe(true);
+    const fixture = (
+      WIRE.statePlayerRanking as {
+        ranking: { me: { points: number; leadOver: { points: number }; onPodium: boolean } };
+      }
+    ).ranking.me;
+    expect(fixture).toMatchObject({ points: 900, leadOver: { points: 650 }, onPodium: true });
   });
 
   it.each([

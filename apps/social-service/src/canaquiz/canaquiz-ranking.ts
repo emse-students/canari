@@ -1,4 +1,4 @@
-import { CANAQUIZ_TOP_SIZE } from './canaquiz-game.constants';
+import { CANAQUIZ_PODIUM_SIZE, CANAQUIZ_TOP_SIZE } from './canaquiz-game.constants';
 
 /** What the ranking reads of a player. */
 export interface RankablePlayer {
@@ -34,6 +34,12 @@ export interface PlayerStanding {
    * the charter forbids, so that player is never told n.
    */
   of: number | null;
+  /**
+   * Whether this player stands on the podium the projector draws: the SAME `topOf(ranked, 3)` rule as
+   * the finished state, so the phone never re-derives it (the lowest score is never on it, and the
+   * podium is shortened to players - 1). The phone words "you are on the podium" from this alone.
+   */
+  onPodium: boolean;
 }
 
 /** The player count a standing may carry: see {@link PlayerStanding.of}. */
@@ -94,7 +100,7 @@ export function topOf(ranked: readonly RankedPlayer[], size = CANAQUIZ_TOP_SIZE)
 }
 
 /**
- * One player's standing. THE GAP IS ALWAYS TOWARD THE ONE AHEAD, or the lead over the second for the
+ * One player's standing. `GapTo.points` IS THE GAP ITSELF (never the neighbour's total). THE GAP IS ALWAYS TOWARD THE ONE AHEAD, or the lead over the second for the
  * leader: the charter forbids designating anyone as last, so nothing is computed downward from a
  * player and no total is exposed (the client decides what to draw from the rank alone).
  */
@@ -105,6 +111,7 @@ export function standingOf(
   const index = ranked.findIndex((p) => p.playerId === playerId);
   if (index < 0) return null;
   const me = ranked[index];
+  const onPodium = topOf(ranked, CANAQUIZ_PODIUM_SIZE).some((p) => p.playerId === playerId);
   const toGap = (p: RankedPlayer, points: number): GapTo => ({
     playerId: p.playerId,
     name: p.name,
@@ -123,6 +130,7 @@ export function standingOf(
       gapUp: ahead ? toGap(ahead, ahead.points - me.points) : null,
       leadOver: null,
       of: fieldSizeFor(ranked, me.points),
+      onPodium,
     };
   }
   const other = ranked.find((p) => p.playerId !== playerId);
@@ -133,5 +141,6 @@ export function standingOf(
     gapUp: null,
     leadOver: other ? toGap(other, me.points - other.points) : null,
     of: fieldSizeFor(ranked, me.points),
+    onPodium,
   };
 }
