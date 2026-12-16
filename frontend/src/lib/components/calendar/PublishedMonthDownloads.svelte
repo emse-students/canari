@@ -16,7 +16,7 @@
     listPublishedMonthSheets,
     type PublishedMonthSheet,
   } from '$lib/associations/api';
-  import { monthKeyOf, monthSpaceLabel } from '$lib/calendar/monthProject';
+  import { monthKeyOf, monthSpaceLabel, monthSpacesLabel } from '$lib/calendar/monthProject';
   import { intlLocale } from '$lib/utils/intlLocale';
   import { showToast } from '$lib/stores/toast.svelte';
   import { getSavedUserId } from '$lib/stores/user';
@@ -89,7 +89,10 @@
 {#each sheets as sheet (sheet.id)}
   {@const label =
     sheets.length > 1
-      ? m.calendar_month_download_label_space({ month: monthName, space: monthSpaceLabel(sheet) })
+      ? m.calendar_month_download_label_space({
+          month: monthName,
+          space: sheet.spaces?.length ? monthSpacesLabel(sheet.spaces) : monthSpaceLabel(sheet),
+        })
       : m.calendar_month_download_label({ month: monthName })}
   <div class="flex max-w-full min-w-0 flex-col gap-2" data-testid="published-month-sheet">
     <p class="text-text-muted text-xs font-bold first-letter:uppercase">{label}</p>

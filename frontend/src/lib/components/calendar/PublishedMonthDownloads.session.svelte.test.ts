@@ -4,6 +4,7 @@
  * answer, so an anonymous `/calendar` must not fire it - and a signed-in reader still gets a button
  * once a sheet is published.
  */
+import { monthSpacesLabel } from '$lib/calendar/monthProject';
 import { describe, it, expect, afterEach, vi } from 'vitest';
 import { flushSync, mount, tick, unmount } from 'svelte';
 
@@ -53,6 +54,7 @@ describe('the published month sheets', () => {
       {
         id: 'pub-1',
         month: '2026-11',
+        spaces: [{ formation: 'ICM', campus: 'saint-etienne' }],
         formation: 'ICM',
         campus: 'saint-etienne',
         publishedAt: '2026-11-01T00:00:00.000Z',
@@ -63,5 +65,46 @@ describe('the published month sheets', () => {
     await render();
     expect(mocks.listPublishedMonthSheets).toHaveBeenCalledWith('2026-11');
     expect(document.querySelectorAll('[data-testid="published-month-sheet"]')).toHaveLength(1);
+  });
+
+  it('name every space of ONE sheet when several are listed', async () => {
+    mocks.savedUserId.value = 'user-1';
+    const ref = { mediaId: 'a', key: 'k', iv: 'i', mimeType: 'application/pdf', size: 1 };
+    mocks.listPublishedMonthSheets.mockResolvedValue([
+      {
+        id: 'pub-1',
+        month: '2026-11',
+        spaces: [
+          { formation: 'ICM', campus: 'saint-etienne' },
+          { formation: 'FISE', campus: 'gardanne' },
+        ],
+        formation: 'ICM',
+        campus: 'saint-etienne',
+        publishedAt: '2026-11-01T00:00:00.000Z',
+        pdf: ref,
+        png: { ...ref, mediaId: 'b' },
+      },
+      {
+        id: 'pub-2',
+        month: '2026-11',
+        spaces: [{ formation: 'FISC', campus: 'saint-etienne' }],
+        formation: 'FISC',
+        campus: 'saint-etienne',
+        publishedAt: '2026-11-01T00:00:00.000Z',
+        pdf: { ...ref, mediaId: 'c' },
+        png: { ...ref, mediaId: 'd' },
+      },
+    ]);
+    await render();
+    const labels = [...document.querySelectorAll('[data-testid="published-month-sheet"] p')].map(
+      (p) => p.textContent ?? ''
+    );
+    expect(labels[0]).toContain(
+      monthSpacesLabel([
+        { formation: 'ICM', campus: 'saint-etienne' },
+        { formation: 'FISE', campus: 'gardanne' },
+      ])
+    );
+    expect(labels[0]).toContain(', ');
   });
 });

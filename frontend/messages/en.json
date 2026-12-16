@@ -4579,7 +4579,22 @@
   ],
   "calendar_month_grid_label": "Month calendar",
   "calendar_month_space_label": "{formation} · {campus}",
-  "calendar_month_space_picker": "Agenda",
+  "calendar_month_spaces_label": "Agendas covered by this calendar",
+  "calendar_month_spaces_all": "Tick all",
+  "calendar_month_spaces_hint": "One calendar is published for every ticked agenda.",
+  "calendar_month_absorbs_warning": [
+    {
+      "declarations": ["input count", "local countPlural = count: plural"],
+      "selectors": ["countPlural"],
+      "match": {
+        "countPlural=one": "Saving replaces {count} other calendar of this month covering a ticked agenda: {sheets}.",
+        "countPlural=other": "Saving replaces {count} other calendars of this month covering a ticked agenda: {sheets}."
+      }
+    }
+  ],
+  "calendar_month_absorbs_live": "live",
+  "calendar_month_shared_spaces": "These agendas, managed by others, stay on this calendar and you cannot remove them: {spaces}.",
+  "calendar_month_spaces_not_saved": "The ticked agendas are not the saved calendar's: save first.",
   "calendar_month_load_failed": "Could not load the saved month.",
   "calendar_month_save_failed": "Saving the month failed.",
   "calendar_month_saved_toast": "Month saved.",
