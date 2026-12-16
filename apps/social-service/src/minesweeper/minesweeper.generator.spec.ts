@@ -21,6 +21,7 @@ import type { MinesweeperBan } from './entities/minesweeper-ban.entity';
 import type { MinesweeperChallenge } from './entities/minesweeper-challenge.entity';
 import type { MinesweeperReplay } from './entities/minesweeper-replay.entity';
 import type { MinesweeperScore } from './entities/minesweeper-score.entity';
+import { noAchievements } from './minesweeper.achievements.stub';
 
 function build() {
   const saved: Array<Partial<MinesweeperChallenge>> = [];
@@ -35,7 +36,8 @@ function build() {
     challenges as unknown as Repository<MinesweeperChallenge>,
     {} as unknown as Repository<MinesweeperScore>,
     bans as unknown as Repository<MinesweeperBan>,
-    {} as unknown as Repository<MinesweeperReplay>
+    {} as unknown as Repository<MinesweeperReplay>,
+    noAchievements
   );
   return { service, challenges, saved };
 }

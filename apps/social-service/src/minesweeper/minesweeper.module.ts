@@ -1,10 +1,12 @@
 import { Module } from '@nestjs/common';
 import { TypeOrmModule } from '@nestjs/typeorm';
+import { MinesweeperAchievement } from './entities/minesweeper-achievement.entity';
 import { MinesweeperBan } from './entities/minesweeper-ban.entity';
 import { MinesweeperChallenge } from './entities/minesweeper-challenge.entity';
 import { MinesweeperReplay } from './entities/minesweeper-replay.entity';
 import { MinesweeperScore } from './entities/minesweeper-score.entity';
 import { MinesweeperController } from './minesweeper.controller';
+import { MinesweeperAchievementsService } from './minesweeper.achievements.service';
 import { MinesweeperService } from './minesweeper.service';
 
 /** Ranked Minesweeper challenges, verified scores, and leaderboard. */
@@ -15,9 +17,10 @@ import { MinesweeperService } from './minesweeper.service';
       MinesweeperScore,
       MinesweeperBan,
       MinesweeperReplay,
+      MinesweeperAchievement,
     ]),
   ],
   controllers: [MinesweeperController],
-  providers: [MinesweeperService],
+  providers: [MinesweeperService, MinesweeperAchievementsService],
 })
 export class MinesweeperModule {}
