@@ -179,4 +179,38 @@ class WakeAnswerTest {
         }
         assertEquals(listOf("admission:u2:d2", "salon"), lane)
     }
+
+    // ---- #4963 review: the failure line and the dispatch verdict ----
+
+    @Test
+    fun `a failed envelope in front draws no line, in the background it draws one on the silent channel`() {
+        val none = WakeAnswer.FailureLine.NONE
+        // In front: the full push was dropped silently by the guard, the open app has the content.
+        assertEquals(none, WakeAnswer.failureLine(envelope = true, silent = false, foreground = true, mentionsOnly = false))
+        // Background: an envelope carries no level, so a muted or mentions-only conversation must not ring.
+        assertEquals(WakeAnswer.FailureLine.QUIET, WakeAnswer.failureLine(envelope = true, silent = false, foreground = false, mentionsOnly = false))
+        assertEquals(none, WakeAnswer.failureLine(envelope = true, silent = true, foreground = false, mentionsOnly = false))
+        // A queued row keeps what it always did: its level decides, in front or not.
+        assertEquals(WakeAnswer.FailureLine.LOUD, WakeAnswer.failureLine(envelope = false, silent = false, foreground = false, mentionsOnly = false))
+        assertEquals(WakeAnswer.FailureLine.QUIET, WakeAnswer.failureLine(envelope = false, silent = false, foreground = false, mentionsOnly = true))
+        assertEquals(none, WakeAnswer.failureLine(envelope = false, silent = true, foreground = false, mentionsOnly = false))
+    }
+
+    @Test
+    fun `the dispatch verdict mirrors the router's guards with the same foreground guard`() {
+        val social = mapOf("type" to "social")
+        val reaction = mapOf("type" to "social", "reaction" to "true")
+        val channel = mapOf("type" to "channel")
+        assertEquals(WakeAnswer.Dispatch.DROPPED_SIGNED_OUT, WakeAnswer.dispatchVerdict(true, false, social))
+        // In front: a post acts, a reaction, a salon message and an admission do not.
+        assertEquals(WakeAnswer.Dispatch.DRAWS, WakeAnswer.dispatchVerdict(false, true, social))
+        assertEquals(WakeAnswer.Dispatch.HELD_FOR_FRONT, WakeAnswer.dispatchVerdict(false, true, reaction))
+        assertEquals(WakeAnswer.Dispatch.HELD_FOR_FRONT, WakeAnswer.dispatchVerdict(false, true, channel))
+        assertEquals(WakeAnswer.Dispatch.HELD_FOR_FRONT, WakeAnswer.dispatchVerdict(false, true, welcomeRequest))
+        assertEquals(WakeAnswer.Dispatch.SILENT, WakeAnswer.dispatchVerdict(false, true, mapOf("type" to "channel_read")))
+        // In the background: drawn, or handled with nothing drawn.
+        assertEquals(WakeAnswer.Dispatch.DRAWS, WakeAnswer.dispatchVerdict(false, false, channel))
+        assertEquals(WakeAnswer.Dispatch.SILENT, WakeAnswer.dispatchVerdict(false, false, welcomeRequest))
+        assertEquals(WakeAnswer.Dispatch.SILENT, WakeAnswer.dispatchVerdict(false, false, social + ("silent" to "true")))
+    }
 }

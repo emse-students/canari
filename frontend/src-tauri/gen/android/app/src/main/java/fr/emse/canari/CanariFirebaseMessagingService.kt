@@ -7436,8 +7436,13 @@ class CanariFirebaseMessagingService : FirebaseMessagingService() {
                         Log.w(TAG, "[PUSH_WAKE] account-switched $wakeId type=${outcome.fields["type"]} - the account that owned this wake is not the one signed in now, nothing drawn")
                         return
                     }
-                    Log.d(TAG, "[PUSH_WAKE] fetched $wakeId type=${outcome.fields["type"]} silent=$silent -> dispatched as the full push")
-                    dispatchPush(outcome.fields)
+                    Log.d(TAG, "[PUSH_WAKE] fetched $wakeId type=${outcome.fields["type"]} silent=$silent -> dispatching as the full push")
+                    when (dispatchEnvelope(wakeId, ref.id, outcome.fields)) {
+                        // Dispatched, or drawn by an earlier copy: a held copy of the same envelope is
+                        // settled, so its replay cannot dispatch it a second time.
+                        EnvelopeRun.DRAWN_NOW, EnvelopeRun.HANDLED_NOW, EnvelopeRun.ALREADY -> supersedeHeldWake(ref.id)
+                        else -> Unit
+                    }
                     return
                 }
                 // THE SAME WAKE IS NEVER DRAWN TWICE. A push path never persists `mls.bin`, so the
@@ -7476,8 +7481,12 @@ class CanariFirebaseMessagingService : FirebaseMessagingService() {
                 // The device report counts the visible MLS wakes only (G6); an envelope wake's sends and
                 // fetches are the server's own `envelope` count.
                 if (!envelope) countWake(silent, if (outcome.held) WakeReport.Event.HELD else WakeReport.Event.FAILED)
+                // THE LINE IS DECIDED FROM WHAT IS TRUE NOW ([WakeAnswer.failureLine]): none in front for an
+                // envelope, and the silent channel for an envelope, which carries no notification level.
+                val line = WakeAnswer.failureLine(envelope, silent, MainActivity.isInForeground, mentionsOnly)
+                val quiet = line == WakeAnswer.FailureLine.QUIET
                 if (!outcome.held) {
-                    if (!silent) wakeLineShade(mentionsOnly, queuedId).post()
+                    if (line != WakeAnswer.FailureLine.NONE) wakeLineShade(quiet, queuedId).post()
                     return
                 }
                 // THE SERVER WAS NEVER REACHED: the row is intact and the same fetch on a working
@@ -7486,7 +7495,7 @@ class CanariFirebaseMessagingService : FirebaseMessagingService() {
                 // cannot take this one down. The line's identity is what the replay withdraws; a
                 // silent wake drew none. The account is kept with it ([HeldFrames.belongsTo]).
                 val userId = MlsContextLoader.loadUserId(this)
-                wakeLineShade(mentionsOnly, queuedId).postAndHold(drawn = !silent) { lineId ->
+                wakeLineShade(quiet, queuedId).postAndHold(drawn = line != WakeAnswer.FailureLine.NONE) { lineId ->
                     HeldFrameWorker.hold(this, HeldFrames.wake(data, lineId, userId))
                 }
             }
@@ -7897,9 +7906,17 @@ class CanariFirebaseMessagingService : FirebaseMessagingService() {
                         val wakeId = WakeAnswer.refOf(held.fields)?.tag ?: "none"
                         Log.w(TAG, "[PUSH_WAKE] account-switched $wakeId - the held envelope's account is not the one signed in now, nothing drawn")
                     }
+                    // WHAT HAPPENED, not what was hoped: drawn, handled with nothing drawn, drawn already by
+                    // another copy, being drawn now, or kept for the app in front. A line is withdrawn for
+                    // every verdict that made it false ([HeldFrames.withdrawsWakeLine]).
                     val replay = if (!stillHeld || !sameAccount) HeldFrames.Replay.GONE else {
-                        dispatchPush(step.fields)
-                        HeldFrames.ofWakeShown(held.placeholderStamps.isNotEmpty())
+                        when (dispatchEnvelope(WakeAnswer.refOf(held.fields)?.tag ?: "none", held.frameKey, step.fields)) {
+                            EnvelopeRun.DRAWN_NOW -> HeldFrames.Replay.UPGRADED
+                            EnvelopeRun.HANDLED_NOW -> HeldFrames.Replay.HANDLED
+                            EnvelopeRun.ALREADY, EnvelopeRun.DROPPED -> HeldFrames.Replay.GONE
+                            EnvelopeRun.BUSY -> HeldFrames.Replay.DRAWING
+                            EnvelopeRun.KEPT -> HeldFrames.Replay.FOREGROUND
+                        }
                     }
                     atRelease = replay
                     finishHeldWake(held, replay, "envelope type=${step.fields["type"]}", verdict)
@@ -7996,6 +8013,70 @@ class CanariFirebaseMessagingService : FirebaseMessagingService() {
         } finally {
             verdict.complete(replay)
         }
+    }
+
+    /** What [dispatchEnvelope] came to. */
+    private enum class EnvelopeRun {
+        /** Dispatched, and it draws a notification. */
+        DRAWN_NOW,
+
+        /** Dispatched, handled with nothing drawn (an admission, a salon read, a silent push). */
+        HANDLED_NOW,
+
+        /** An earlier copy was dispatched and recorded: nothing dispatched again. */
+        ALREADY,
+
+        /** Another copy in this process is dispatching it now: kept, nothing dispatched. */
+        BUSY,
+
+        /** The app is in front and this type does not act there: kept held for the hand-back. */
+        KEPT,
+
+        /** No account owns the pushes: dropped. */
+        DROPPED,
+    }
+
+    /**
+     * DISPATCHES ONE ENVELOPE'S MAP AT MOST ONCE, by its id, in the durable ledger a queued wake's draw
+     * uses ([DrawnWakes]): claimed before the dispatch, recorded only once [dispatchPush] RETURNED (the
+     * router accepted it: handed to its lane or thread), given back if it threw. A process that dies
+     * between the claim and the record leaves a claim another run re-takes, so the redelivery still
+     * admits or draws - the claim is never a "done". A redelivered copy of a dispatched envelope, and a
+     * held copy replayed after its live twin, are refused ([EnvelopeRun.ALREADY]).
+     */
+    private fun dispatchEnvelope(wakeId: String, envelopeId: String, fields: Map<String, String>): EnvelopeRun {
+        val verdict = WakeAnswer.dispatchVerdict(PushRegistrationEnd.isSignedOut(this), MainActivity.isInForeground, fields)
+        when (verdict) {
+            WakeAnswer.Dispatch.DROPPED_SIGNED_OUT -> {
+                Log.w(TAG, "[PUSH_WAKE] $wakeId not dispatched - this device is signed out, no account owns its pushes")
+                return EnvelopeRun.DROPPED
+            }
+            WakeAnswer.Dispatch.HELD_FOR_FRONT -> {
+                Log.d(TAG, "[PUSH_WAKE] $wakeId not dispatched - the app is in front and this type does not act there")
+                return EnvelopeRun.KEPT
+            }
+            else -> Unit
+        }
+        when (HeldFrameWorker.claimDraw(this, envelopeId)) {
+            DrawnWakes.Claim.DRAWN -> {
+                Log.d(TAG, "[PUSH_WAKE] $wakeId already dispatched on this device, not dispatched again")
+                return EnvelopeRun.ALREADY
+            }
+            DrawnWakes.Claim.DRAWING -> {
+                Log.d(TAG, "[PUSH_WAKE] $wakeId another copy is dispatching it now, not dispatched")
+                return EnvelopeRun.BUSY
+            }
+            else -> Unit
+        }
+        try {
+            dispatchPush(fields)
+        } catch (e: Throwable) {
+            HeldFrameWorker.releaseDraw(this, envelopeId)
+            Log.e(TAG, "[PUSH_WAKE] $wakeId dispatch threw, claim given back: ${throwableSite(e)}")
+            throw e
+        }
+        HeldFrameWorker.markDrawn(this, envelopeId)
+        return if (verdict == WakeAnswer.Dispatch.DRAWS) EnvelopeRun.DRAWN_NOW else EnvelopeRun.HANDLED_NOW
     }
 
     /**

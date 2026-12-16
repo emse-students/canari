@@ -124,13 +124,13 @@ describe('the wake-up push the registration promises', () => {
     expect(answer).toContain('ENVELOPE("push", "envelopeId", "envelope")');
     expect(service).toContain('WakeAnswer.query(ref, ctx.userId, ctx.deviceId, silent)');
     expect(service).toContain('fields, ref.source)');
-    // The fetched envelope goes through the same dispatcher a full push takes, never a second handler.
+    // The fetched envelope goes through the same dispatcher a full push takes (dispatchEnvelope wraps dispatchPush), never a second handler.
     const fetched = service.slice(
       service.indexOf('private fun onWakeFetched('),
       service.indexOf('private fun countWake(')
     );
     expect(fetched).toMatch(
-      /if \(envelope\) \{[\s\S]*?dispatchPush\(outcome\.fields\)\s*return\s*\}/
+      /if \(envelope\) \{[\s\S]*?dispatchEnvelope\(wakeId, ref\.id, outcome\.fields\)[\s\S]*?return\s*\}/
     );
     // The account that owned the wake at arrival is the one asked at dispatch.
     expect(fetched).toContain(
@@ -139,8 +139,40 @@ describe('the wake-up push the registration promises', () => {
     // A failed envelope is never counted into the device report either.
     expect(fetched).toContain('if (!envelope) countWake(silent, if (outcome.held)');
     // A held envelope is replayed through the same dispatcher, in its turn.
+    expect(service).toMatch(/is HeldFrames\.WakeStep\.Dispatch -> \{[\s\S]*?dispatchEnvelope\(/);
+  });
+
+  it('an envelope is dispatched at most once by its id, and its failure line is decided at failure time (#4963)', () => {
+    const service = read(ANDROID);
+    const run = service.slice(
+      service.indexOf('private fun dispatchEnvelope('),
+      service.indexOf('private fun supersedeHeldWake(')
+    );
+    // Claimed before the dispatch, recorded only after it RETURNED, given back when it threw.
+    const claim = run.indexOf('HeldFrameWorker.claimDraw(this, envelopeId)');
+    const dispatch = run.indexOf('dispatchPush(fields)');
+    const record = run.indexOf('HeldFrameWorker.markDrawn(this, envelopeId)');
+    expect(claim).toBeGreaterThan(0);
+    expect(dispatch).toBeGreaterThan(claim);
+    expect(record).toBeGreaterThan(dispatch);
+    expect(run).toMatch(
+      /catch \(e: Throwable\) \{\s*HeldFrameWorker\.releaseDraw\(this, envelopeId\)/
+    );
+    // A live success settles the held copy of the same envelope; a replay goes through the same door.
+    const fetched = service.slice(
+      service.indexOf('private fun onWakeFetched('),
+      service.indexOf('private fun countWake(')
+    );
+    expect(fetched).toContain(
+      'EnvelopeRun.DRAWN_NOW, EnvelopeRun.HANDLED_NOW, EnvelopeRun.ALREADY -> supersedeHeldWake(ref.id)'
+    );
     expect(service).toMatch(
-      /is HeldFrames\.WakeStep\.Dispatch -> \{[\s\S]*?dispatchPush\(step\.fields\)/
+      /dispatchEnvelope\(WakeAnswer\.refOf\(held\.fields\)\?\.tag \?: "none", held\.frameKey, step\.fields\)/
+    );
+    expect(service).toContain('EnvelopeRun.HANDLED_NOW -> HeldFrames.Replay.HANDLED');
+    // The failure line comes from the pure decision, asked with the foreground of NOW.
+    expect(fetched).toContain(
+      'WakeAnswer.failureLine(envelope, silent, MainActivity.isInForeground, mentionsOnly)'
     );
   });
 

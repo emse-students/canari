@@ -212,7 +212,7 @@ object HeldFrames {
      * which every post of the line takes too ([WakeLineShade]), so the two cannot interleave.
      */
     fun withdrawsWakeLine(replay: Replay, held: List<HeldFrame>, settled: HeldFrame, shownLine: Long?): Boolean {
-        if (replay != Replay.UPGRADED && replay != Replay.DRAINED && replay != Replay.GONE) return false
+        if (replay != Replay.UPGRADED && replay != Replay.DRAINED && replay != Replay.GONE && replay != Replay.HANDLED) return false
         if (shownLine == null) return false
         val wakes = wakesHeld(held)
         if (wakes.none { shownLine in it.placeholderStamps } && shownLine !in settled.placeholderStamps) return false
@@ -247,7 +247,7 @@ object HeldFrames {
      */
     fun passLevel(replays: List<Replay>, stoppedAt: Replay?): Level = when {
         stoppedAt == Replay.STILL_UNREACHABLE -> Level.WARN
-        replays.any { it == Replay.UPGRADED || it == Replay.REPLAYED || it == Replay.DRAINED } -> Level.INFO
+        replays.any { it == Replay.UPGRADED || it == Replay.REPLAYED || it == Replay.DRAINED || it == Replay.HANDLED } -> Level.INFO
         else -> Level.DEBUG
     }
 
@@ -261,6 +261,11 @@ object HeldFrames {
          * and drawn, and the "could not be loaded" line it drew is withdrawn.
          */
         UPGRADED,
+        /**
+         * A held envelope wake's push was dispatched and handled with NOTHING drawn (a salon read, an
+         * admission, a silent push): done, and its "could not be loaded" line, if any, is false.
+         */
+        HANDLED,
         /** A held SILENT wake: its frame was fetched and run as the silent push it is - nothing was drawn. */
         REPLAYED,
         /**
@@ -364,7 +369,7 @@ object HeldFrames {
      */
     fun level(replay: Replay): Level = when (replay) {
         Replay.GONE, Replay.FOREGROUND, Replay.EMPTY, Replay.UNSHOWN, Replay.CONSUMED, Replay.UNTRIED, Replay.DRAWING -> Level.DEBUG
-        Replay.UPGRADED, Replay.REPLAYED, Replay.DRAINED, Replay.STILL_UNREACHABLE, Replay.STATE_BUSY -> Level.INFO
+        Replay.UPGRADED, Replay.REPLAYED, Replay.DRAINED, Replay.HANDLED, Replay.STILL_UNREACHABLE, Replay.STATE_BUSY -> Level.INFO
         Replay.NOT_READABLE -> Level.WARN
         Replay.FAILED -> Level.ERROR
     }

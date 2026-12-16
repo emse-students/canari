@@ -427,4 +427,39 @@ class HeldFramesTest {
             HeldFrames.afterWakeFetch(WakeAnswer.classify(null, null, null, WakeAnswer.Source.ENVELOPE), foreground = false, envelope = true),
         )
     }
+
+    // ---- #4963 review: an envelope's replay says what happened; the ledger dedupes by envelope id ----
+
+    @Test
+    fun `a handled envelope withdraws its line like a drawn one, and a kept one does not`() {
+        val wake = HeldFrames.wake(envelopeWake + ("silent" to "false"), lineId = 7L, userId = "u1")
+        listOf(Replay.UPGRADED, Replay.HANDLED, Replay.GONE, Replay.DRAINED).forEach {
+            assertTrue("$it withdraws", HeldFrames.withdrawsWakeLine(it, listOf(wake), wake, shownLine = 7L))
+        }
+        listOf(Replay.FOREGROUND, Replay.DRAWING, Replay.STILL_UNREACHABLE).forEach {
+            assertFalse("$it keeps the line", HeldFrames.withdrawsWakeLine(it, listOf(wake), wake, shownLine = 7L))
+        }
+        assertFalse(HeldFrames.keeps(Replay.HANDLED))
+    }
+
+    /**
+     * THE DOUBLE DRAW: copy A fails and is held, B (the redelivery) succeeds, then A's replay would
+     * dispatch it again. The ledger is keyed by envelope id: a claim refuses while it stands, a
+     * recorded dispatch refuses for good, and a claim a dead run left is re-taken - so a death between
+     * the claim and the record still redelivers.
+     */
+    @Test
+    fun `an envelope is dispatched once by its id, and a death before the record redelivers it`() {
+        val (first, afterClaim) = fr.emse.canari.push.DrawnWakes.claim(emptyList(), "e1", "run1")
+        assertTrue(first.draws)
+        // A second copy in the same process while the first dispatches.
+        assertEquals(fr.emse.canari.push.DrawnWakes.Claim.DRAWING, fr.emse.canari.push.DrawnWakes.claim(afterClaim, "e1", "run1").first)
+        // The process died after the claim, before the record: the redelivery in the next run draws.
+        assertEquals(fr.emse.canari.push.DrawnWakes.Claim.RETAKEN, fr.emse.canari.push.DrawnWakes.claim(afterClaim, "e1", "run2").first)
+        // Recorded once the dispatch was accepted: every later copy, live or replayed, is refused.
+        val recorded = fr.emse.canari.push.DrawnWakes.drawn(afterClaim, "e1")
+        assertEquals(fr.emse.canari.push.DrawnWakes.Claim.DRAWN, fr.emse.canari.push.DrawnWakes.claim(recorded, "e1", "run3").first)
+        // A dispatch that threw gives its claim back, so nothing is refused for ever.
+        assertTrue(fr.emse.canari.push.DrawnWakes.claim(fr.emse.canari.push.DrawnWakes.release(afterClaim, "e1", "run1"), "e1", "run1").first.draws)
+    }
 }

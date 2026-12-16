@@ -74,6 +74,53 @@ object WakeAnswer {
      */
     fun sameAccount(arrival: String?, now: String?): Boolean = arrival != null && arrival == now
 
+    /** What a failed visible wake draws: nothing, the loud "could not be loaded" line, or it on the silent channel. */
+    enum class FailureLine { NONE, LOUD, QUIET }
+
+    /**
+     * THE "COULD NOT BE LOADED" LINE OF A FAILED FETCH, decided from what is true when it FAILED.
+     * A silent wake draws none. An ENVELOPE fetched with the app in front draws none either: the
+     * full push was dropped silently by the foreground guard ([ForegroundGuard]) and the open app has
+     * the content over its WebSocket, so a banner over it would be noise. An envelope carries no
+     * `notifLevel` (a wake names no kind, so the server cannot say whether the conversation is muted
+     * or mentions-only), so its line is drawn on the SILENT channel: a muted conversation never rings.
+     * A queued row keeps its level: `mentions` is silent, anything else loud.
+     */
+    fun failureLine(envelope: Boolean, silent: Boolean, foreground: Boolean, mentionsOnly: Boolean): FailureLine = when {
+        silent -> FailureLine.NONE
+        envelope && foreground -> FailureLine.NONE
+        envelope -> FailureLine.QUIET
+        mentionsOnly -> FailureLine.QUIET
+        else -> FailureLine.LOUD
+    }
+
+    /** What dispatching a fetched envelope's map will do, asked before it is dispatched. */
+    enum class Dispatch {
+        /** No account owns this install's pushes: the router drops it. */
+        DROPPED_SIGNED_OUT,
+
+        /** The app is in front and this type does not act there ([ForegroundGuard]): the router drops it; kept held for the hand-back. */
+        HELD_FOR_FRONT,
+
+        /** Handled with nothing drawn: a salon read, an admission, any silent push. */
+        SILENT,
+
+        /** Drawn as a notification. */
+        DRAWS,
+    }
+
+    /** [Dispatch] for a fetched map, mirroring the router's guards with the same [ForegroundGuard]. */
+    fun dispatchVerdict(signedOut: Boolean, foreground: Boolean, fields: Map<String, String>): Dispatch {
+        val type = fields["type"]
+        val isReaction = type == "social" && fields["reaction"] == "true"
+        return when {
+            signedOut -> Dispatch.DROPPED_SIGNED_OUT
+            foreground && !ForegroundGuard.actsInForeground(type, isReaction) -> Dispatch.HELD_FOR_FRONT
+            type == "channel_read" || type == "welcome_request_pending" || fields["silent"] == "true" -> Dispatch.SILENT
+            else -> Dispatch.DRAWS
+        }
+    }
+
     /**
      * The query of `GET /api/mls/push/wake` for [ref]. A queued row also carries the `silent` bit the
      * wake carried (the server decides the answer's shape from it); an envelope's silence is stored

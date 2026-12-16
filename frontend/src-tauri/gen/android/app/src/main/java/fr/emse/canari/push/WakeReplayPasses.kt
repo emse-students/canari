@@ -167,7 +167,7 @@ class WakeReplayPasses(
  * its live copy drew it, a live copy after the replay drew it, two live copies of one wake: each would
  * draw the message twice.
  *
- * Each queued id moves through two states. A copy about to draw CLAIMS it - `drawing` by THIS process
+ * Each queued id - or envelope id (WP-W4: the same ledger, uuids never collide) - moves through two states. A copy about to draw CLAIMS it - `drawing` by THIS process
  * run ([claim]) - and records `drawn` once the message is posted ([drawn]). Only a recorded draw
  * refuses for good ([Claim.DRAWN]). A claim of this run refuses while it stands ([Claim.DRAWING]: the
  * other copy is drawing now, the refused one keeps its wake and touches no line). A claim of ANOTHER
