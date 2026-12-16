@@ -1,6 +1,6 @@
 ## P1 - Sealed community state: E3 and E4, the server stops and the held migration
 
-target: 1.11.2
+target: 1.12.2
 
 _Consolidated by chantier (owner decision, 14 December 2026): each section below is a former entry of this area, its substance unchanged. Readings that carry the `Reading owed - ` title stay separate entries._
 

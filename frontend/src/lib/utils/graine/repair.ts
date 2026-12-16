@@ -20,6 +20,7 @@ import {
   isGraineReady,
   knownHistoryVisibility,
   requireGraineRuntime,
+  registeredScopeOfSalon,
   scopeForChannel,
 } from './runtime';
 import {
@@ -32,6 +33,8 @@ import { historyFloorFor, withinHistoryFloor } from './historyBoundary';
 import { distributionEpochFor, GraineDistributionUnavailableError } from './seedDistribution';
 import { isInEpochGap } from '$lib/utils/chat/epochGapRegistry';
 import { canonicalUserId, deviceIdOfLeaf, userIdOfLeaf } from '$lib/mls-client/leafIdentity';
+import { isStateChannelId, stateScopeOf } from './stateScope';
+import { forgetStateSeedNotes } from './stateSeedNotes';
 import { describeKeyGroupFrameLosses } from '$lib/mls-client/keyGroupFrameLosses';
 import { describeKeptFrames } from '$lib/mls-client/keptKeyGroupFrames';
 import {
@@ -594,10 +597,9 @@ async function resolveRepairTargets(channelId: string): Promise<RepairTargets> {
   // THE ROSTER TO ASK IS THE ROSTER THAT HOLDS THE SEED. On a private salon that is the salon's own
   // members, and asking the community's would name an answerer who cannot even see the request -
   // it travels on the salon's group, which they are not in.
-  const memberScope = scope.kind === 'channel' ? 'channel' : 'workspace';
   const label = `channel ${channelId.slice(0, 8)}`;
   const { roster, online, devices } = electionRoster(
-    await channels().listMembers(channelId, memberScope, { presence: true }),
+    await listRepairRoster(channelId, scope, label),
     label
   );
   const answering = await answeringDevicesOn(groupId, devices, label);
@@ -609,6 +611,35 @@ async function resolveRepairTargets(channelId: string): Promise<RepairTargets> {
     ownOtherDevices: await ownDevicesOnTheGroup(scope),
     answering,
   };
+}
+
+/**
+ * The members to elect an answerer among, with presence.
+ *
+ * A sealed state record rides the COMMUNITY's group whatever its salon (owner, 2026-12-16), so
+ * its group's scope no longer names its roster: a PRIVATE salon's record is held by the salon's
+ * readers, so they are asked (a device the salon is not listed for drops the seed and answers
+ * 'missing', so the walk reaches the next member, then exhaustion - never a stall); a public
+ * salon's, a community's and the roles' record by the whole community. The state text itself is
+ * never sent to the roster route, which takes a channel id.
+ */
+async function listRepairRoster(channelId: string, scope: DistributionScope, label: string) {
+  const state = stateScopeOf(channelId);
+  if (!state) {
+    return channels().listMembers(channelId, scope.kind === 'channel' ? 'channel' : 'workspace', {
+      presence: true,
+    });
+  }
+  if (state.kind === 'salon') {
+    const own = registeredScopeOfSalon(state.channelId);
+    if (own?.kind === 'channel') {
+      console.debug(
+        `[GRAINE] electing for a private salon's state record: ${label}, the salon's roster`
+      );
+      return channels().listMembers(state.channelId, 'channel', { presence: true });
+    }
+  }
+  return channels().listWorkspaceMembers(scope.workspaceId, { presence: true });
 }
 
 /**
@@ -896,7 +927,7 @@ async function requestSeedsForChannel(
   // predates us is a frame the whole group decrypts to learn what we already knew - and the answer
   // is silence, so it would be re-sent at every start. The answerer applies the same rule, which is
   // where the rule is ENFORCED; this is only what stops us wasting the group's bandwidth on it.
-  const beyondReach = await withheldFromUs(workspaceId, userId, sessions);
+  const beyondReach = await withheldFromUs(channelId, workspaceId, userId, sessions);
   for (const sessionId of beyondReach) {
     sessions.delete(sessionId);
     forgetAskedSession(sessionId, 'out-of-reach');
@@ -1047,10 +1078,19 @@ function formatAge(ms: number): string {
  * entitled to, for a saving of one frame.
  */
 async function withheldFromUs(
+  channelId: string,
   workspaceId: string,
   userId: string,
   sessions: Map<string, MissingSeed>
 ): Promise<string[]> {
+  // The one place the rule is applied to a repair; a state record is CURRENT state, never history
+  // (sealed-names, slice E1), so nothing here ever holds one back.
+  if (isStateChannelId(channelId)) {
+    console.debug(
+      `[STATE] asking for ${sessions.size} state session(s) of ${channelId.slice(0, 20)}: current state is no history, the 'joined' rule does not hold it back`
+    );
+    return [];
+  }
   let floor: number | null;
   try {
     floor = await historyFloorFor(workspaceId, userId);
@@ -1866,6 +1906,7 @@ export function forgetWorkspaceRepairState(
     forgetHistoryHeldNothing(userId, workspaceId);
     forgetHistoryClosedSeen(userId, workspaceId);
     forgetPagedHistoryAnswer(userId, workspaceId);
+    forgetStateSeedNotes(userId, workspaceId);
   } else {
     // Left in place: it names this community's key group and epoch, which a re-join replaces, so it
     // answers nothing then - but a leave with no runtime is worth naming.

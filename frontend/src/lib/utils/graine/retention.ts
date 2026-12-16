@@ -3,6 +3,7 @@ import { forgetAskedSession } from './repair';
 import { forgetGraineMirroredSessions } from './graineMirror';
 import { channelService } from '$lib/services/ChannelService';
 import { onAppForegroundChange } from '$lib/utils/appForeground';
+import { notedStateSessionIds } from './stateSeedNotes';
 
 /**
  * Drops the Graine seeds whose messages the server no longer has.
@@ -110,6 +111,12 @@ export async function sweepExpiredGraineSeeds(): Promise<number> {
     return 0;
   }
   if (held.length === 0) return 0;
+  const notedState = notedStateSessionIds(userId);
+  if (notedState.size > 0) {
+    console.debug(
+      `[GRAINE] retention sweep keeps ${notedState.size} state record session(s) by their local note`
+    );
+  }
 
   // PROGRESS IS DURABLE, NOT HELD IN A VARIABLE. Each chunk is judged and its expired seeds dropped
   // before the next is asked: a chunk the server answered is a fact about those sessions alone, and
@@ -144,8 +151,11 @@ export async function sweepExpiredGraineSeeds(): Promise<number> {
     const live = new Set(answer.live);
     liveCount += live.size;
     const cutoff = Date.now() - windowDays * DAY_MS;
+    // A sealed state record's current session is kept whatever the server answers: no message ever
+    // names it, so "not live" says nothing about it (sealed-names, slice E1). ONLY the session a
+    // durable local note names, one per record this device opened - never every `state1:` session.
     const sessionIds = chunkRows
-      .filter((s) => !live.has(s.sessionId) && s.createdAt < cutoff)
+      .filter((s) => !live.has(s.sessionId) && s.createdAt < cutoff && !notedState.has(s.sessionId))
       .map((s) => s.sessionId);
     if (sessionIds.length === 0) continue;
 

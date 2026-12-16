@@ -28,10 +28,12 @@ import {
   knownHistoryVisibility,
   rawChannelId,
   requireGraineRuntime,
+  registeredScopeOfSalon,
   scopeForChannel,
   whenHistoryRuleKnown,
 } from './runtime';
 import { sameScope, scopeLabel, type DistributionScope } from '$lib/mls-client/distributionScope';
+import { isStateChannelId, stateScopeOf } from './stateScope';
 import { applyHistoryFloors, historyFloorsFor } from './historyBoundary';
 import { pastPolicyFor } from './admissionGate';
 import {
@@ -91,7 +93,8 @@ export type SeedStoreOutcome =
   | 'declined'
   | 'v1-refused'
   | 'out-of-scope'
-  | 'awaiting-listing';
+  | 'awaiting-listing'
+  | 'not-for-us';
 
 /**
  * What storing one incoming seed did, and - for a NEW v2 session - which key proved its endorsement.
@@ -190,6 +193,15 @@ export async function storeIncomingSeed(
     const outside = seedOutsideScope(seed.channelId, scope);
     if (outside === 'other-salon-group' || outside === 'private-salon') {
       return { outcome: 'out-of-scope', outOfScope: outside };
+    }
+    if (outside === 'not-for-us') {
+      // A salon's state record whose salon the community listing did not name to this viewer: not
+      // stored, not waited for (no waiting list for it) - the normal repair asks for it if the salon
+      // is listed later.
+      console.debug(
+        `[GRAINE] dropping state seed ${seed.sessionId} from ${senderId}: its salon is not listed for this viewer in community ${workspaceId.slice(0, 8)}`
+      );
+      return { outcome: 'not-for-us' };
     }
     if (outside === 'unlisted') {
       // Private and closed to this viewer, or public and created since the listing: only the
@@ -384,6 +396,9 @@ function seedConflict(
  * - `not-listed-yet`: the community's group, and its listing has not answered yet. The RECEIVER
  *   keeps the seed: a public salon's seeds arrive with the key group, before the listing, and
  *   answerers filter at the source.
+ * - `not-for-us`: a STATE record of a salon (it rides the community's group whether the salon is
+ *   public or private), the listing has answered and did not name that salon to this viewer. The
+ *   receiver drops it quietly (no waiting list); the answerer never hands it on.
  *
  * The ANSWERER withholds every non-null answer: a seed whose roster it does not know is not one it
  * can place on a key group.
@@ -391,7 +406,30 @@ function seedConflict(
 function seedOutsideScope(
   channelId: string,
   scope: DistributionScope
-): 'other-salon-group' | 'private-salon' | 'unlisted' | 'not-listed-yet' | null {
+): 'other-salon-group' | 'private-salon' | 'unlisted' | 'not-for-us' | 'not-listed-yet' | null {
+  // A sealed state record (sealed-names, slice E1) is placed by what it NAMES, and EVERY one rides the
+  // community's group (owner, 2026-12-16: the seal hides names from the server, not from members).
+  // A community's or roles' record is accepted only on the community's own group naming THAT
+  // community; a salon's only on the community group of the salon's community, a private salon
+  // included - never on a private salon's own group, which no honest sender uses for it.
+  const state = stateScopeOf(channelId);
+  if (state && state.kind !== 'salon') {
+    const here =
+      scope.kind === 'workspace' && scope.workspaceId.toLowerCase() === state.workspaceId;
+    return here ? null : 'other-salon-group';
+  }
+  if (state) {
+    if (scope.kind !== 'workspace') return 'other-salon-group';
+    const own = registeredScopeOfSalon(state.channelId);
+    if (own) {
+      return own.workspaceId.toLowerCase() === scope.workspaceId.toLowerCase()
+        ? null
+        : 'other-salon-group';
+    }
+    // The listing HAS answered and does not name the salon: private and closed to this viewer (or
+    // created since). Not ours to hold: dropped, and asked for by the normal repair if it is listed.
+    return isCommunityListed(scope.workspaceId) ? 'not-for-us' : 'not-listed-yet';
+  }
   const salon = rawChannelId(channelId);
   if (scope.kind === 'channel') return salon === scope.channelId ? null : 'other-salon-group';
   const known = scopeForChannel(salon);
@@ -540,6 +578,7 @@ export async function handleDistributionFrame(frame: DistributionFrame): Promise
       );
       return;
     }
+    if (outcome === 'not-for-us') return;
     if (outcome === 'awaiting-listing') {
       console.info(
         `[GRAINE] seed ${msg.graine.sessionId} from ${frame.sender} waits, unstored: salon ${salon} is not in ${scopeLabel(frame.scope)}'s listing - kept only if it is registered as public`
@@ -945,6 +984,20 @@ async function gatherNamedSessions(
   return { seeds: share.seeds, missing, truncated };
 }
 
+/**
+ * The answer when the ordinary seeds cannot be handed over (silence): the state sessions alone, or
+ * silence when there are none. They are not history, so a gate that refuses the past does not
+ * refuse them.
+ */
+function onlyState(
+  stateWire: canari.GraineMsg.$Properties[],
+  inScope: number,
+  outOfScope: number
+): AskersShare | null {
+  if (stateWire.length === 0) return null;
+  return { seeds: stateWire, inScope, outOfScope, policy: null };
+}
+
 /** What {@link seedsTheAskerMayRead} hands over, and what it had to work with. */
 interface AskersShare {
   /** The seeds that travel, floors applied. */
@@ -998,7 +1051,8 @@ async function seedsTheAskerMayRead(
   frame: DistributionFrame,
   found: StoredGraineSession[],
   what: string,
-  cap = Number.POSITIVE_INFINITY
+  cap = Number.POSITIVE_INFINITY,
+  includeState = true
 ): Promise<AskersShare | null | Undecided> {
   // A V1 SESSION NEVER TRAVELS (2026-11-25): every receiver refuses an arriving v1 seed since the
   // floor 1.0.3 (section 21.7, decided 2026-09-28), so relaying one was a refusal line on every new
@@ -1013,8 +1067,21 @@ async function seedsTheAskerMayRead(
         `without ${v1Dropped} held v1 session(s): no receiver accepts a v1 seed since 1.0.3`
     );
   }
-  const inScope = withinFrameScope(frame, v2Only);
-  const outOfScope = v2Only.length - inScope.length;
+  const inRoster = withinFrameScope(frame, v2Only);
+  const outOfScope = v2Only.length - inRoster.length;
+  // STATE SESSIONS ARE SPLIT OFF HERE, after the roster check and BEFORE the cap, the history rule,
+  // the admission gate and the floor: a record is the CURRENT state, which every member entitled to
+  // its scope must read whatever `history_visibility` says (sealed-names, slice E1). They are handed
+  // by name only (`includeState`), never as history, and are no part of the counts a history answer
+  // reasons with.
+  const stateSessions = includeState ? inRoster.filter((s) => isStateChannelId(s.channelId)) : [];
+  const stateWire = stateSessions.map(toWireSeed);
+  const inScope = inRoster.filter((s) => !isStateChannelId(s.channelId));
+  if (stateSessions.length > 0) {
+    console.debug(
+      `[STATE] handing ${stateSessions.length} state session(s) to ${frame.sender} (${what}) outside the history rule`
+    );
+  }
   // NEWEST FIRST, then the cap: the store's read has no order, and a cap on an arbitrary slice could
   // keep only sessions that predate a `joined` asker's arrival - an empty, truncated answer, the same
   // at every ask. The newest sessions are the ones a recent arrival may read.
@@ -1023,7 +1090,7 @@ async function seedsTheAskerMayRead(
       ? [...inScope].sort((a, b) => b.createdAt - a.createdAt).slice(0, cap)
       : inScope;
   if (held.length === 0) {
-    return { seeds: [], inScope: inScope.length, outOfScope, policy: null };
+    return { seeds: stateWire, inScope: inScope.length, outOfScope, policy: null };
   }
 
   if (knownHistoryVisibility(frame.workspaceId) === null) {
@@ -1038,7 +1105,7 @@ async function seedsTheAskerMayRead(
   if (decision === 'unobserved') return UNOBSERVED;
   if (decision === 'shared') {
     return {
-      seeds: held.map(toWireSeed),
+      seeds: [...stateWire, ...held.map(toWireSeed)],
       inScope: inScope.length,
       outOfScope,
       policy: 'shared',
@@ -1049,7 +1116,8 @@ async function seedsTheAskerMayRead(
   // device was given the seed" and asked of nobody, so a passing read failure would cost a member
   // who would have been proven part of a session for good. Silence costs a re-ask at the
   // requester's next start, and records nothing. The gate already said why, at warn.
-  if (decision === 'unverifiable') return null;
+  // The state sessions still travel: they are not what the gate guards.
+  if (decision === 'unverifiable') return onlyState(stateWire, inScope.length, outOfScope);
 
   let floors: Map<string, number>;
   try {
@@ -1063,7 +1131,7 @@ async function seedsTheAskerMayRead(
         `${frame.workspaceId.slice(0, 8)} - cannot place their history boundary: ` +
         String(e)
     );
-    return null;
+    return onlyState(stateWire, inScope.length, outOfScope);
   }
 
   const { kept, withheld } = applyHistoryFloors(held, floors);
@@ -1078,7 +1146,7 @@ async function seedsTheAskerMayRead(
     );
   }
   return {
-    seeds: kept.map(toWireSeed),
+    seeds: [...stateWire, ...kept.map(toWireSeed)],
     inScope: inScope.length,
     outOfScope,
     policy: 'joined',
@@ -1110,11 +1178,15 @@ async function gatherCommunityHistory(
   // The store answers per COMMUNITY, private salons included; the answer goes back on the key group
   // the request arrived on, so it carries only that group's salons (`seedsTheAskerMayRead`).
   const held = await storage.getGraineSessionsForWorkspace(frame.workspaceId, deviceKeyB64);
+  // State sessions are NOT history: they are excluded from the share (only a named repair serves
+  // them), but `held` stays whole for the row-count comparison below, so a store holding nothing
+  // else still answers "I hold nothing" and the warning compares like with like.
   const share = await seedsTheAskerMayRead(
     frame,
-    held,
+    held.filter((session) => !isStateChannelId(session.channelId)),
     'the history they asked for',
-    GRAINE_HISTORY_BUNDLE_MAX_SEEDS
+    GRAINE_HISTORY_BUNDLE_MAX_SEEDS,
+    false
   );
   if (share === null || isUndecided(share)) return share;
   const { seeds, inScope, outOfScope, policy } = share;
@@ -1241,13 +1313,16 @@ async function seedsWeMayKeep(
 function seedsWeMayFloor(
   frame: DistributionFrame,
   seeds: IncomingSeed[]
-): { listed: IncomingSeed[]; otherRoster: string[]; notListed: number } {
+): { listed: IncomingSeed[]; exempt: IncomingSeed[]; otherRoster: string[]; notListed: number } {
   const listed: IncomingSeed[] = [];
+  // State records are CURRENT state, not history: no floor is asked for them, and a floor query
+  // naming a reserved text would fail the WHOLE bundle (seedsWeMayKeep fails closed).
+  const exempt: IncomingSeed[] = [];
   const otherRoster: string[] = [];
   let notListed = 0;
   for (const seed of seeds) {
     const outside = seedOutsideScope(seed.channelId, frame.scope);
-    if (outside === null) listed.push(seed);
+    if (outside === null) (isStateChannelId(seed.channelId) ? exempt : listed).push(seed);
     else if (outside === 'other-salon-group' || outside === 'private-salon') {
       otherRoster.push(seed.sessionId);
     } else notListed++;
@@ -1258,7 +1333,7 @@ function seedsWeMayFloor(
         `their salon is not listed on this device and the community is set to 'joined', so no floor can be placed for them`
     );
   }
-  return { listed, otherRoster, notListed };
+  return { listed, exempt, otherRoster, notListed };
 }
 
 /**
@@ -1335,9 +1410,9 @@ async function absorbSeedBundle(
   // must never reach that question. The rule is unknown here only for a pure decline (no seed).
   let toStore = carried;
   if (rule === 'joined') {
-    const { listed, otherRoster } = seedsWeMayFloor(frame, carried);
+    const { listed, exempt, otherRoster } = seedsWeMayFloor(frame, carried);
     refusedOutOfScope.push(...otherRoster);
-    toStore = await seedsWeMayKeep(frame, listed);
+    toStore = [...exempt, ...(await seedsWeMayKeep(frame, listed))];
   }
   let absorbed = 0;
   let alreadyHeld = 0;
@@ -1373,6 +1448,7 @@ async function absorbSeedBundle(
     } else if (outcome === 'awaiting-listing') {
       awaitingListing++;
     }
+    // 'not-for-us' is said per seed by storeIncomingSeed, at debug: nothing to add per bundle.
   }
 
   if (refusedOutOfScope.length + awaitingListing > 0) {

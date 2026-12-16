@@ -129,7 +129,7 @@ Two facts that decide every capacity question about communities, both verified a
   ciphertext carries no MLS framing.
 - **The Graine seeds are swept on the SAME window, derived rather than timed.**
   `POST /api/channels/graine/live-sessions` answers which of a device's sessions are still named by
-  a stored message; the device forgets the rest. One window, one clock - and it is what makes the
+  a stored message (or is the session of a current sealed state record, which no message ever names: [sealed-names](../protocols/sealed-names.md#slice-e1---the-design-2026-12-16-revised-after-review-e1a-built-2026-12-16-e1b-waits)); the device forgets the rest. One window, one clock - and it is what makes the
   pinned exemption safe, since a pinned message keeps its session alive by still naming it. The
   refusals that carry the design (a young session is never dropped, an unanswered chunk sweeps
   nothing) are in [channel-encryption](../protocols/channel-encryption.md#8-retention-one-window-and-the-seeds-derived-from-it---shipped-2026-08-19).
