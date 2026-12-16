@@ -633,6 +633,75 @@ describe('MailCompose header (owner, 2026-12-14: the phone header was ugly)', ()
     await vi.waitFor(() => expect(ready.disabled).toBe(true));
   });
 
+  /** Attaches one file through the real input and returns the input. */
+  function attachOne(target: HTMLElement, name = 'a.txt') {
+    const input = target.querySelector<HTMLInputElement>('[data-mail-attach-input]')!;
+    Object.defineProperty(input, 'files', {
+      configurable: true,
+      value: [new File(['x'], name, { type: 'text/plain' })],
+    });
+    input.dispatchEvent(new Event('change', { bubbles: true }));
+  }
+
+  it('a FAILED upload leaves no chip and frees the send button', async () => {
+    const { target, api } = render(prefilledReply());
+    api.upload.mockRejectedValue(new Error('relay socket closed'));
+    attachOne(target);
+    await vi.waitFor(() => expect(api.upload).toHaveBeenCalled());
+    await vi.waitFor(() => expect(target.querySelector('[data-mail-uploading]')).toBeNull());
+    expect(target.querySelector<HTMLButtonElement>('[data-mail-send]')!.disabled).toBe(false);
+  });
+
+  it('a finished upload becomes a removable chip and its uploading chip is gone', async () => {
+    const { target, api } = render(prefilledReply());
+    api.upload.mockResolvedValue({
+      uploadId: 'u1',
+      filename: 'a.txt',
+      size: 1,
+      contentType: 'text/plain',
+    });
+    attachOne(target);
+    await vi.waitFor(() => expect(target.textContent).toContain('a.txt'));
+    expect(target.querySelector('[data-mail-uploading]')).toBeNull();
+    target
+      .querySelector<HTMLButtonElement>(
+        'button[aria-label^="Retirer a.txt"], button[aria-label^="Remove a.txt"]'
+      )!
+      .click();
+    flushSync();
+    expect(target.textContent).not.toContain('a.txt');
+  });
+
+  it('cancelling an upload in flight removes its chip and drops the late answer', async () => {
+    const { target, api } = render(prefilledReply());
+    let answer!: (v: unknown) => void;
+    api.upload.mockReturnValue(new Promise((r) => (answer = r)));
+    attachOne(target);
+    await vi.waitFor(() => expect(target.querySelector('[data-mail-uploading]')).not.toBeNull());
+    target.querySelector<HTMLButtonElement>('[data-mail-uploading] button')!.click();
+    flushSync();
+    expect(target.querySelector('[data-mail-uploading]')).toBeNull();
+    answer({ uploadId: 'late', filename: 'a.txt', size: 1, contentType: 'text/plain' });
+    await new Promise((r) => setTimeout(r, 0));
+    flushSync();
+    expect(target.textContent).not.toContain('a.txt');
+    expect(target.querySelector<HTMLButtonElement>('[data-mail-send]')!.disabled).toBe(false);
+  });
+
+  it('the forwarded attachments carry a remove control', () => {
+    const { target } = render({
+      ...prefilledReply(),
+      forwardedParts: [{ messageId: 'm1', part: '2' }],
+    });
+    const btn = target.querySelector<HTMLButtonElement>(
+      'button[aria-label="Retirer les pièces jointes transférées"], button[aria-label="Remove the forwarded attachments"]'
+    )!;
+    expect(btn).not.toBeNull();
+    btn.click();
+    flushSync();
+    expect(target.textContent).not.toMatch(/transférée|forwarded/);
+  });
+
   it('opening the copies puts the focus in the Cc field', async () => {
     const { target } = render(emptyMessage());
     target.querySelector<HTMLButtonElement>('[data-mail-copies-toggle]')!.click();

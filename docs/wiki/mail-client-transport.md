@@ -241,7 +241,7 @@ never the reason text; `the_close_codes_are_distinct_and_in_the_private_range` h
 equal): 4000 the upstream closed, 4001 the byte cap, 4002 the upstream failed, 4003 a non-binary
 frame, 4004 the connection was idle for `IDLE_DEADLINE`, 4005 the account is not eligible, 4006 a cap
 of the account or of the relay (above), 4007 the account's eligibility could not be established, 4008
-a new-mail watcher refused because the watchers hold their share ([the reserve](#the-screens-reserve-2026-12-01)). The
+a new-mail watcher refused because the watchers hold their share ([the reserve](#the-screens-reserve-2026-12-01)), 4009 a client message above the size bound ([below](#the-message-bound-2026-12-16)). The
 page reads 4005-4008 as `TransportEnd` `refused` with its `RelayRefusal` (`not_eligible`, `cap`,
 `unavailable`; 4008 is a `cap` too, with `cap: 'watch_share'` set for the log only), and a handshake that meets it rejects with `MailTransportError` `refused`, its
 `refusal` set: "do not offer the tab", "later" and "our fault" are three types, never one 1006.
@@ -256,6 +256,23 @@ An ordinary end (the client or the upstream closed, or idle) is INFO; a cap or a
 level depends on how the socket ended, as for `/api/ws`
 ([chat-gateway](services/chat-gateway.md#how-a-socket-ended-and-why-the-level-of-the-line-depends-on-it)).
 A repeated refusal is counted rather than repeated.
+
+### The message bound (2026-12-16)
+
+The relay refuses a client WebSocket message above `MAX_CLIENT_MESSAGE_BYTES` (1 MiB). A request body
+is ONE write to the TLS engine, so attaching a 1.44 MB file produced one message of more than the
+bound and the socket was cut: the page saw a bare 1006 (60 ms after the POST), "HTTP ended: inside
+a line", then "an attachment did not upload (transport)"; a 52 KB file passed. **The client now
+never sends a message above `RELAY_MAX_MESSAGE_BYTES` (256 KiB, `relayTransport.ts`)**: `send()` cuts
+every write into slices, which is sound because the relay is a byte pipe and TCP carries no record
+boundary. The same number is `CLIENT_SEND_SLICE_BYTES` in `mail_relay.rs`; `the_client_slice_is_below_the_relays_bound`
+reads the client source and fails if the two differ or the slice exceeds half the bound.
+A message above the bound is no longer a bare reset: the socket library is given a ceiling of
+4 MiB (a library capacity error leaves no way to send a close code, measured), the relay checks the
+bound itself and closes with 4009, which the client reads as a named `failed`. Only the Tauri
+build is out of scope: its socket is raw TCP (`tauriSocketTransport`), with no message bound.
+Test: `a_message_above_the_bound_ends_with_its_own_code_and_one_at_the_slice_passes` (a 1.4 MB message
+read as a bare end before the change) and the 1.4 MB case of `relayTransport.test.ts`.
 
 **`mail_mode` on while the relay is still off (the window before this ships in a stable), 2026-12-08.** `platformTransport` (`frontend/src/lib/mail/connect.ts`) picks the transport by platform alone: a Tauri app (Android, iOS, desktop) uses `tauriSocketTransport`, a direct TLS socket to the school server, and never touches the relay, so native Mail works with the relay off. The web opens `wss://.../api/mail/relay`, which answers 404 while off; `relayTransport` turns that into `MailTransportError('unreachable')`, mapped to a typed `not_sent` MailError. So the Mail tab (shown from `mail_mode`, `appVersionCheck.svelte.ts`) is present on web but cannot connect or send: a BROKEN web tab. `mail_mode` therefore must not be switched on in production before the relay is on there, unless web users may see that failing tab.
 

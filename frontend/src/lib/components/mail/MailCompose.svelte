@@ -36,6 +36,7 @@
     Type,
     X,
   } from '@lucide/svelte';
+  import { SvelteSet } from 'svelte/reactivity';
   import Button from '$lib/components/ui/Button.svelte';
   import Input from '$lib/components/ui/Input.svelte';
   import AvatarPlaceholder from '$lib/components/shared/AvatarPlaceholder.svelte';
@@ -167,7 +168,15 @@
   let bodyEl = $state<HTMLTextAreaElement | null>(null);
   // svelte-ignore state_referenced_locally
   let showCopies = $state(initial.cc.length > 0 || initial.bcc.length > 0);
-  let uploading = $state<{ name: string; size: number }[]>([]);
+  /**
+   * The uploads in flight, keyed by `id`: a `$state` array hands its items back as PROXIES, so an
+   * identity test against the object that was pushed never matches (the chip of a failed or a
+   * finished upload would stay forever, and "Envoyer" disabled with it).
+   */
+  let uploading = $state<{ id: number; name: string; size: number }[]>([]);
+  let nextUploadId = 0;
+  /** The uploads the reader cancelled: their answer, whenever it comes, is dropped. */
+  const cancelledUploads = new SvelteSet<number>();
   let sending = $state(false);
   /** A close is saving the draft: another close waits on it instead of saving a second one. */
   let closing = false;
@@ -370,7 +379,7 @@
     event.currentTarget.value = '';
     Log.d('MAIL-UI', `attach ${files.length} file(s)`);
     for (const file of files) {
-      const pending = { name: file.name, size: file.size };
+      const pending = { id: nextUploadId++, name: file.name, size: file.size };
       uploading = [...uploading, pending];
       try {
         const uploaded: UploadedAttachment = await api.upload({
@@ -378,15 +387,36 @@
           contentType: file.type || 'application/octet-stream',
           bytes: new Uint8Array(await file.arrayBuffer()),
         });
-        draft.attachments = [...draft.attachments, uploaded];
+        if (cancelledUploads.has(pending.id)) {
+          Log.d('MAIL-UI', 'an upload the reader cancelled answered - dropped');
+        } else {
+          draft.attachments = [...draft.attachments, uploaded];
+        }
       } catch (err) {
         const kind = classifyMailFailure(err).kind;
         Log.w('MAIL-UI', `an attachment did not upload (${kind})`);
-        showToast(mailErrorText(kind));
+        if (!cancelledUploads.has(pending.id)) showToast(mailErrorText(kind));
       } finally {
-        uploading = uploading.filter((u) => u !== pending);
+        cancelledUploads.delete(pending.id);
+        uploading = uploading.filter((u) => u.id !== pending.id);
       }
     }
+  }
+
+  /**
+   * The reader cancels an upload in flight: its chip goes at once and its answer is dropped when it
+   * comes (the mailbox session has no abort of a request on the wire; nothing is attached).
+   */
+  function cancelUpload(id: number) {
+    Log.d('MAIL-UI', 'cancel an upload in flight');
+    cancelledUploads.add(id);
+    uploading = uploading.filter((u) => u.id !== id);
+  }
+
+  /** The forwarded attachments are carried by reference: dropping them is dropping the reference. */
+  function removeForwardedParts() {
+    Log.d('MAIL-UI', `remove ${draft.forwardedParts.length} forwarded attachment(s)`);
+    draft.forwardedParts = [];
   }
 
   function removeAttachment(uploadId: string) {
@@ -716,18 +746,37 @@
               </Button>
             </li>
           {/each}
-          {#each uploading as pending (pending)}
+          {#each uploading as pending (pending.id)}
             <li
-              class="border-cn-border text-text-muted flex items-center gap-2 rounded-lg border px-3 py-1.5 text-sm"
+              class="border-cn-border text-text-muted flex items-center gap-2 rounded-lg border py-1.5 pr-1 pl-3 text-sm"
               role="status"
+              data-mail-uploading
             >
               <span class="text-fade max-w-48 font-bold">{pending.name}</span>
               <span class="text-xs">{m.mail_compose_uploading()}</span>
+              <Button
+                variant="ghost"
+                size="compact"
+                icon
+                aria-label={m.mail_compose_cancel_upload({ name: pending.name })}
+                onclick={() => cancelUpload(pending.id)}
+              >
+                <X size={16} />
+              </Button>
             </li>
           {/each}
           {#if draft.forwardedParts.length}
-            <li class="text-text-muted px-1 py-1.5 text-sm">
+            <li class="text-text-muted flex items-center gap-2 py-1.5 pr-1 pl-1 text-sm">
               {m.mail_compose_forwarded_parts({ count: draft.forwardedParts.length })}
+              <Button
+                variant="ghost"
+                size="compact"
+                icon
+                aria-label={m.mail_compose_remove_forwarded()}
+                onclick={removeForwardedParts}
+              >
+                <X size={16} />
+              </Button>
             </li>
           {/if}
         </ul>

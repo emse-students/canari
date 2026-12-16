@@ -8161,6 +8161,8 @@
   "mail_compose_font_mono": "Monospace",
   "mail_compose_remove_attachment": "Remove {name}",
   "mail_compose_uploading": "Uploading…",
+  "mail_compose_cancel_upload": "Cancel the upload of {name}",
+  "mail_compose_remove_forwarded": "Remove the forwarded attachments",
   "mail_compose_forwarded_parts": [
     {
       "declarations": ["input count", "local countPlural = count: plural"],
