@@ -644,3 +644,63 @@ describe('MailCompose header (owner, 2026-12-14: the phone header was ugly)', ()
     expect(target.innerHTML).not.toContain('border-cn-border-field');
   });
 });
+
+describe('MailCompose on a draft of the server', () => {
+  const BOX = 'ada@etu.emse.fr';
+  const resumed = (): OutgoingMessage => ({
+    ...emptyMessage(),
+    to: [{ address: 'bob@etu.emse.fr', name: 'Bob' }],
+    subject: 'PO',
+    text: 'the server text',
+    draftId: 'd-9',
+  });
+  const kept = (over: Record<string, unknown> = {}) => ({
+    to: [{ address: 'bob@etu.emse.fr', name: 'Bob' }],
+    cc: [],
+    bcc: [],
+    subject: 'PO',
+    text: 'typed on this device',
+    origin: null,
+    draftId: 'd-9',
+    suid: 's',
+    ...over,
+  });
+  const device = { userId: 'user-r', kind: 'draft' };
+  const store = () => mailDraftStoreFor('user-r', () => KEY, BOX);
+
+  it('restores the kept copy when it is based on the draft being opened', async () => {
+    localStorage.clear();
+    await store().save('draft:d-9', kept({ basedDate: 500 }));
+    const c = render(resumed(), device, false, { basedDate: 500, keep: true });
+    await c.restored();
+    expect(c.target.querySelector('textarea')!.value).toBe('typed on this device');
+  });
+
+  it('keeps the SERVER text, says so, and drops the copy when the server draft moved on', async () => {
+    localStorage.clear();
+    await store().save('draft:d-9', kept({ basedDate: 400 }));
+    const c = render(resumed(), device, false, { basedDate: 500, keep: true });
+    await c.restored();
+    expect(c.target.querySelector('textarea')!.value).toBe('the server text');
+    expect(toastStore.toasts.map((t) => t.message).join('|')).toContain('modifié ailleurs');
+    expect(await store().load('draft:d-9')).toBeNull();
+  });
+
+  it('a save under a new id moves the kept copy to the slot of that id', async () => {
+    localStorage.clear();
+    const c = render(resumed(), device, false, { basedDate: 500, keep: true });
+    await c.restored();
+    const body = c.target.querySelector('textarea')!;
+    body.value = 'typed after the open';
+    body.dispatchEvent(new Event('input', { bubbles: true }));
+    flushSync();
+    await vi.waitFor(async () => expect(await store().load('draft:d-9')).not.toBeNull());
+    await c.app.adoptSavedId('d-10');
+    expect(await store().load('draft:d-9')).toBeNull();
+    expect(await store().load('draft:d-10')).toMatchObject({
+      draftId: 'd-10',
+      text: 'typed after the open',
+      basedDate: null,
+    });
+  });
+});
