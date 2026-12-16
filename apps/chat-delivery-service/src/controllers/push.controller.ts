@@ -62,6 +62,7 @@ import {
   PUSH_DELIVERY_RECORDER,
   PushDeliveryTally,
   type WakeCode,
+  type WakeDevice,
   type WakeFetchOutcome,
 } from '../utils/push-delivery-records';
 
@@ -312,10 +313,13 @@ export class PushController {
   private countWakeFetch(
     platform: string | undefined,
     outcome: WakeFetchOutcome,
-    code: WakeCode
+    code: WakeCode,
+    device: WakeDevice
   ): void {
     const tally = new PushDeliveryTally('wake_fetch');
-    tally.wakeFetched(platform ?? 'unknown', outcome, code);
+    // The device is the key `push_wake_daily` reads its app version band and notification state by,
+    // the same lookup the `woken` send side uses (migration 065).
+    tally.wakeFetched(platform ?? 'unknown', outcome, code, device);
     PUSH_DELIVERY_RECORDER.record(this.pushTokenRepo.manager, tally, 'wake');
   }
 
@@ -816,7 +820,7 @@ export class PushController {
       this.logger.log(
         `[PUSH_WAKE] gone queued=${messageId} device=${cutDeviceId(deviceId)} - drained or acknowledged since the push`
       );
-      this.countWakeFetch(token?.platform, 'gone', messageWakeCode(silent));
+      this.countWakeFetch(token?.platform, 'gone', messageWakeCode(silent), { userId, deviceId });
       return { status: 'gone' };
     }
     const groupId = queued.groupId ?? '';
@@ -850,7 +854,7 @@ export class PushController {
       `[PUSH_WAKE] served queued=${messageId} device=${cutDeviceId(deviceId)} silent=${input.silent} welcome=${input.isWelcome}`
     );
     // Counted under the bit the WAKE carried, the same the send counted it under.
-    this.countWakeFetch(token?.platform, 'served', messageWakeCode(silent));
+    this.countWakeFetch(token?.platform, 'served', messageWakeCode(silent), { userId, deviceId });
     return answer;
   }
 
@@ -888,7 +892,10 @@ export class PushController {
         `[PUSH_WAKE] foreign envelope=${short} device=${cutDeviceId(deviceId)} - it belongs to another ` +
           `registration (a wake for an account this device no longer runs); answered gone`
       );
-      this.countWakeFetch(await this.registrationPlatform(userId, deviceId), 'gone', 'envelope');
+      this.countWakeFetch(await this.registrationPlatform(userId, deviceId), 'gone', 'envelope', {
+        userId,
+        deviceId,
+      });
       return { status: 'gone' };
     }
     if (found.kind === 'gone') {
@@ -896,14 +903,20 @@ export class PushController {
         `[PUSH_WAKE] gone envelope=${short} device=${cutDeviceId(deviceId)} - the app opened, the ` +
           `registration went or the cap evicted it since the push`
       );
-      this.countWakeFetch(await this.registrationPlatform(userId, deviceId), 'gone', 'envelope');
+      this.countWakeFetch(await this.registrationPlatform(userId, deviceId), 'gone', 'envelope', {
+        userId,
+        deviceId,
+      });
       return { status: 'gone' };
     }
     this.logger.log(
       `[PUSH_WAKE] ${found.times > 1 ? `served again times=${found.times}` : 'served'} envelope=${short} ` +
         `device=${cutDeviceId(deviceId)} platform=${found.platform} kind=${found.content.data?.type ?? 'none'}`
     );
-    this.countWakeFetch(found.platform, found.times > 1 ? 'served_again' : 'served', 'envelope');
+    this.countWakeFetch(found.platform, found.times > 1 ? 'served_again' : 'served', 'envelope', {
+      userId,
+      deviceId,
+    });
     return buildEnvelopeAnswer(found.content, found.platform, found.locale);
   }
 

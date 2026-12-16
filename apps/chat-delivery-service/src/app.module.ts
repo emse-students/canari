@@ -51,6 +51,7 @@ import { JoinAskPush } from './entities/join-ask-push.entity';
 import { RevokedDeviceGroup } from './entities/revoked-device-group.entity';
 import { PushEnvelope } from './entities/push-envelope.entity';
 import { PushDeliveryDaily } from './entities/push-delivery-daily.entity';
+import { PushWakeDaily } from './entities/push-wake-daily.entity';
 import { SentFrameReceipt } from './entities/sent-frame-receipt.entity';
 import { UninvitedEntry } from './entities/uninvited-entry.entity';
 import { GroupLastMessage } from './entities/group-last-message.entity';
@@ -127,6 +128,7 @@ class RedisShutdown implements OnModuleDestroy {
         RevokedDeviceGroup,
         PushEnvelope,
         PushDeliveryDaily,
+        PushWakeDaily,
         SentFrameReceipt,
         UninvitedEntry,
         GroupLastMessage,
