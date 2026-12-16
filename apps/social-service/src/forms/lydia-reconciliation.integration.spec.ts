@@ -123,6 +123,13 @@ maybe('the Lydia reconciliation sweep, against PostgreSQL', () => {
       `${readFileSync(join(__dirname, '../migrations/112_product_checkouts_held_tier.sql'), 'utf8')}
 RESET lock_timeout;`
     );
+    await ds.query(
+      readFileSync(
+        join(__dirname, '../migrations/219_product_checkout_confirm_callback_at.sql'),
+        'utf8'
+      )
+    );
+    await ds.query('RESET lock_timeout');
     // `associations` is the entity's own table (built above): the sweep's key test reads its Lydia
     // columns, and the tier settlement reads its slug and cotisation mode.
     // The one column of `spaces` the association's derived `isBdeAssociation` reads.

@@ -356,6 +356,53 @@ export class LydiaReconciliationService {
     }
   }
 
+  /**
+   * THE SECOND LOOK AT A CONFIRM LYDIA'S STATE LAGGED BEHIND: an attempt still `open` that holds a
+   * verified callback as evidence (`confirmCallbackAt`, `ProductsService.keepConfirmEvidence`) is read
+   * at Lydia again, once the callback is a minute old, without waiting for the request to end. Only a
+   * VERIFIED `paid` acts, through the one writer (`applyRequestState`), with the request id the
+   * callback stored; `open` and everything else leave the attempt untouched (the end-of-life sweep
+   * above owns the cancel and the close). The callback itself decides nothing: a confirm that Lydia
+   * keeps answering `open` grants nothing and is read at most once per tick.
+   */
+  async sweepConfirmedCallbacks(): Promise<void> {
+    if (!isLydiaReconcileEnabled()) return;
+    const rows = await this.checkoutRepo
+      .createQueryBuilder('c')
+      .where(`c.status = 'open'`)
+      .andWhere(`c."confirmCallbackAt" IS NOT NULL`)
+      .andWhere(`c."confirmCallbackAt" <= now() - interval '1 minute'`)
+      .andWhere(this.businessKeyExists(true))
+      .orderBy('c."confirmCallbackAt"', 'ASC')
+      .limit(RECONCILE_BATCH)
+      .getMany();
+    if (rows.length === 0) return;
+    this.logger.log(`[RECONCILE] boutique: ${rows.length} confirmed callback(s) to read again`);
+    for (const row of rows) {
+      const what = `checkout ${row.id} (confirmed callback)`;
+      try {
+        const read = await readVerifiedRequestState(
+          productCheckoutLookup(row),
+          row.vendorToken,
+          row.amountCents
+        );
+        const verified = this.verified(what, read, row.amountCents);
+        if (verified?.state === 'paid') {
+          await this.productsService.applyRequestState(row, 'paid', verified.raw);
+          this.logger.log(
+            `[RECONCILE] ${what}: PAID at Lydia (verified) - recorded with its request id`
+          );
+        } else {
+          this.logger.debug(
+            `[RECONCILE] ${what}: not paid yet (${verified?.state ?? read.verification})`
+          );
+        }
+      } catch (err: unknown) {
+        this.logger.error(`[RECONCILE] ${what}: second read FAILED: ${errorText(err)}`);
+      }
+    }
+  }
+
   /** How many ended boutique attempts stay `open` because their Business holds no key (a gauge). */
   async openWithoutKey(): Promise<number> {
     return this.dueCheckouts().andWhere(this.businessKeyExists(false)).getCount();

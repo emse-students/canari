@@ -88,6 +88,15 @@ export class ProductCheckout {
   settledAt: Date | null;
 
   /**
+   * Migration 219: when a callback VERIFIED with the Business key said "confirmed" while a read of
+   * this attempt's own request at Lydia still answered `open` (Lydia's state lagging its callback).
+   * Evidence that schedules a re-read by the reconciliation sweep, never a payment: the money is
+   * recorded only on Lydia's own answer. Null for every attempt that never met that.
+   */
+  @Column({ type: 'timestamptz', nullable: true })
+  confirmCallbackAt: Date | null;
+
+  /**
    * The tier the buyer held when this attempt OPENED (migration 112): the product id of the tier a
    * cotisation checkout was ranked against, frozen so the settlement decides on what the opening
    * decided and never on a price edited since (`ProductsService.settlementMayGrant`). Null when
