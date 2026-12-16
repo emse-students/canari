@@ -141,6 +141,9 @@ _2026-12-09: moved to 1.10.1 (was 1.10.0; 1.10.0 holds in-flight work only)._
 `sha256:898c60cb...`, and its comment no longer claims the host holds that image because Canari pins
 it too.
 
+**2026-12-16:** Canari's pin moved again, to `sha256:5a7b763f...` (18.7 on Alpine 3.25, krb5 1.22.4-r0).
+That digest, or a newer one, is what this move should take.
+
 **Why not in the same change.** A Canari release never deploys the identity provider: its compose
 file is brought up by hand on the shared host ([authentik](../infrastructure/authentik.md)), so a
 digest moved there would be a line saying something nothing ran. Moving it is a stop and a start of
