@@ -92,6 +92,35 @@ describe('MailApi actions', () => {
     expect(sent.map((r) => r.soap!.element.suid)).toEqual([message.suid, message.suid]);
   });
 
+  it('a reaction is uploaded whole as message/rfc822, then sent by its upload id (never as mp)', async () => {
+    const { zimbra, session, api } = setup((r) =>
+      r.path.startsWith('/service/upload')
+        ? {
+            body: `200,'null',[{"aid":"up-7","ct":"message/rfc822","filename":"reaction.eml","s":9}]`,
+          }
+        : r.soap?.name === 'SendMsgRequest'
+          ? zimbraBody({ SendMsgResponse: { m: [{ id: '202' }] } })
+          : null
+    );
+    await session.signIn(ADDRESS, 'pw', false);
+    const message = {
+      ...emptyMessage(),
+      to: [{ address: 'b@emse.fr', name: null }],
+      reaction: { emoji: '\u{1F44D}', mime: 'Subject: x\r\n\r\nbody' },
+      origin: { kind: 'reply' as const, messageId: '12', messageIdHeader: '<a@b>' },
+    };
+    expect(await api.send(message)).toBe('202');
+    const upload = zimbra.requests.find((r) => r.path.startsWith('/service/upload'))!;
+    expect(upload.body).toBe('Subject: x\r\n\r\nbody');
+    expect(upload.headers['content-type']).toBe('message/rfc822');
+    const sent = zimbra.requests.find((r) => r.soap?.name === 'SendMsgRequest')!;
+    expect(sent.soap!.element).toEqual({
+      _jsns: 'urn:zimbraMail',
+      suid: message.suid,
+      m: { aid: 'up-7', origid: '12', rt: 'r' },
+    });
+  });
+
   it('an empty directory query sends nothing', async () => {
     const { zimbra, session, api } = setup();
     await session.signIn(ADDRESS, 'pw', false);

@@ -44,6 +44,18 @@ describe('the "Envoye · Annuler" pill', () => {
     expect(d.restore).toHaveBeenCalledWith(MESSAGE);
   });
 
+  it('Annuler on a REACTION cancels it: no composer reopens, the reader is told', async () => {
+    const reaction = { ...MESSAGE, reaction: { emoji: 'x', mime: 'y' } } as OutgoingMessage;
+    const d = deps(reaction);
+    createUndoSendPill(d).announce('slot-1');
+    const action = toastStore.current!.action!;
+    dismissToast(toastStore.current!.id);
+    action.run();
+    await vi.advanceTimersByTimeAsync(0);
+    expect(d.restore).not.toHaveBeenCalled();
+    expect(toastStore.current?.message).toBe(m.mail_reaction_cancelled());
+  });
+
   it('leaving the screen ends the pill: no Annuler is left to restore into a dead composer', () => {
     const d = deps();
     const pill = createUndoSendPill(d);
