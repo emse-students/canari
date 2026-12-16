@@ -26,6 +26,7 @@ import { Database } from 'bun:sqlite';
 import { mkdirSync, writeFileSync, mkdtempSync, rmSync, existsSync, readFileSync } from 'node:fs';
 import { join, resolve, relative, isAbsolute, dirname } from 'node:path';
 import { tmpdir } from 'node:os';
+import { decodeRecordValue, mergeSpill } from './applog-decode.mjs';
 
 const bundle = 'fr.emse.canari';
 const py = process.env.PYMOBILEDEVICE3 ? [process.env.PYMOBILEDEVICE3] : ['python', '-W', 'ignore', '-m', 'pymobiledevice3'];
@@ -118,20 +119,9 @@ if (!found) {
   process.exit(1);
 }
 
-const stamp = /\d{4}-\d\d-\d\d \d\d:\d\d:\d\d\.\d{3} [LIWE] /g;
-const count = (s) => (s.match(stamp) ?? []).length;
 const db = new Database(join(dir, found, 'IndexedDB.sqlite3'), { readonly: true });
 const lines = [];
-for (const { value } of db.query('select value from Records order by rowid').all()) {
-  const v = Buffer.from(value);
-  let best = '';
-  for (const p of [0, 1]) {
-    const t = v.subarray(p, v.length - ((v.length - p) % 2)).toString('utf16le');
-    if (count(t) > count(best)) best = t;
-  }
-  if (count(best) < 5) { const t = v.toString('latin1'); if (count(t) > count(best)) best = t; }
-  for (const l of best.split('\n')) if (/^\d{4}-\d\d-\d\d \d\d:\d\d:\d\d\.\d{3} [LIWE] /.test(l)) lines.push(l);
-}
+for (const { value } of db.query('select value from Records order by rowid').all()) lines.push(...decodeRecordValue(value));
 
 // The leave-screen hand-off (2026-12-15): lines the page handed to the native process when the app
 // left the screen sit in a plain file until the next boot folds them into the ring. They are the
@@ -140,22 +130,7 @@ for (const { value } of db.query('select value from Records order by rowid').all
 const spillLocal = join(dir, 'applog-spill.jsonl');
 run('apps', 'pull', bundle, `Library/Application Support/${bundle}/applog-spill.jsonl`, spillLocal);
 if (existsSync(spillLocal)) {
-  const seen = new Set(lines);
-  let added = 0;
-  for (const rec of readFileSync(spillLocal, 'utf8').split('\n')) {
-    if (!rec) continue;
-    try {
-      for (const l of String(JSON.parse(rec).text).split('\n')) {
-        if (/^\d{4}-\d\d-\d\d \d\d:\d\d:\d\d\.\d{3} [LIWE] /.test(l) && !seen.has(l)) {
-          seen.add(l);
-          lines.push(l);
-          added++;
-        }
-      }
-    } catch {
-      console.error('a spill record is not readable JSON, skipped');
-    }
-  }
+  const added = mergeSpill(lines, readFileSync(spillLocal, 'utf8'), () => console.error('a spill record is not readable JSON, skipped'));
   console.log(`${added} line(s) from the native hand-off file merged in`);
 } else {
   console.log('no native hand-off file (nothing handed over since the last launch)');
