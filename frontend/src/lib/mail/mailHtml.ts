@@ -1,5 +1,5 @@
 import { Log } from '$lib/utils/Log';
-import nunitoLatin from '../../../node_modules/@fontsource-variable/nunito/files/nunito-latin-wght-normal.woff2?inline';
+import nunitoLatin from '$lib/assets/mail/nunito-latin-wght-normal.woff2?inline';
 import { MAIL_FRAME_SCRIPT, MAIL_FRAME_SCRIPT_HASH } from '$lib/security/mailFrameScript.js';
 import type { AttachmentRef } from './mailTypes';
 
@@ -182,12 +182,15 @@ export function neutraliseViewportUnits(css: string): string {
 /**
  * THE BASE TYPEFACE OF A MAIL (owner, 2026-12-16: "Les mails dans le reste de l'interface doivent
  * pouvoir s'afficher avec la police Canari par defaut"). The frame is an opaque-origin document that
- * never sees `app.css`, so the app's Nunito (latin subset, the file the app already ships, read by path: the package's `exports` hide `files/`) travels
+ * never sees `app.css`, so the app's Nunito (latin subset, a COPY of `@fontsource-variable/nunito@5.3.1` `files/nunito-latin-wght-normal.woff2` in `assets/mail/`, because the package's `exports` hide `files/`; refresh it with the dependency) travels
  * INSIDE the srcdoc as a `data:` URL - the one source `font-src` allows, nothing fetched. A mail that
  * declares its own font keeps it: this is only the `html,body` default.
  */
 export const MAIL_FRAME_FONT_STACK = "'Nunito Variable',system-ui,sans-serif";
 const MAIL_FRAME_FONT_FACE = `@font-face{font-family:'Nunito Variable';font-style:normal;font-weight:200 1000;font-display:swap;src:url(${nunitoLatin}) format('woff2')}`;
+
+/** The base sheet of every frame, built ONCE at module level so open frames share one string. */
+const MAIL_FRAME_COMMON_CSS = `${MAIL_FRAME_FONT_FACE}html,body{margin:0;overflow-wrap:anywhere;font-family:${MAIL_FRAME_FONT_STACK};font-size:15px;line-height:1.5}img{max-width:100%;height:auto}table{max-width:100%}[data-mail-href]{text-decoration:underline;cursor:pointer}`;
 
 /** The policy of the frame's document: nothing remote, unless the reader allowed its images. */
 export function mailFramePolicy(showRemoteImages: boolean): string {
@@ -388,7 +391,7 @@ export function mailFrameDocument(html: string, options: MailFrameOptions): stri
     Log.w('MAIL-HTML', 'the theme text colour is not a plain colour - the default is used');
   }
   const text = wanted && SAFE_COLOUR.test(wanted) ? wanted : '#f3f4f6';
-  const common = `${MAIL_FRAME_FONT_FACE}html,body{margin:0;overflow-wrap:anywhere;font-family:${MAIL_FRAME_FONT_STACK};font-size:15px;line-height:1.5}img{max-width:100%;height:auto}table{max-width:100%}[data-mail-href]{text-decoration:underline;cursor:pointer}`;
+  const common = MAIL_FRAME_COMMON_CSS;
   // `theme`: no panel, the text inherits the app's colour, so no padding (it aligns with the reader).
   // `light` / `smart-dark`: a panel, and the body never touches its edges. `smart-dark` inverts the
   // whole page and then the images back (CSS only, no script): light backgrounds go dark and dark
