@@ -158,7 +158,7 @@ export type MlsHostRefusal =
   | 'not-a-group-member';
 
 /** The refusal codes an error may carry itself, as `portCode`: the answers a caller acts on. */
-export const ERROR_PORT_CODES: readonly MlsHostRefusal[] = ['not-a-group-member'];
+const ERROR_PORT_CODES: readonly MlsHostRefusal[] = ['not-a-group-member'];
 
 /**
  * The typed refusal a thrown error carries (`portCode`), or `null` for an ordinary failure. Read
