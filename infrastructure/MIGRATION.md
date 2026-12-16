@@ -37,6 +37,10 @@ The `deploy-to-server` job runs on a self-hosted runner (label `self-hosted`).
    sudo ./svc.sh start
    ```
 
+### A second self-hosted runner, for CI test jobs only (2026-12-16)
+
+A separate Linux runner carries the long CI test jobs (labels `self-hosted`, `linux`, `x64`, `canari-pve`). It is NOT the deploy runner above: it sits on an isolated network, runs ephemeral jobs (one registration per job), holds no deploy secret and runs two jobs at once. To re-register it: create a registration token (Settings, Actions, Runners, New self-hosted runner), run `config.sh --ephemeral --labels canari-pve` as an unprivileged user in the docker group, and re-run the registration after each job from a supervisor (the box's own concern, kept out of this repository). The box needs git, curl, jq, build-essential, python3, unzip and Docker; anything more is installed on it, not worked around in a job. The repository variable `CANARI_SELF_HOSTED` (`on`) routes jobs to it and never routes a fork's; any other value sends everything back to GitHub-hosted runners ([cicd](../docs/wiki/cicd.md#the-long-linux-jobs-run-on-a-self-hosted-runner-when-the-switch-is-on-2026-12-16)).
+
 ## 2. Clone the repository
 
 ```bash
