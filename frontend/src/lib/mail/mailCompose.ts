@@ -132,6 +132,11 @@ function prefixed(subject: string, prefix: string, marked: RegExp): string {
   return marked.test(subject) ? subject : `${prefix}${subject}`;
 }
 
+/** The subject of a reply to `subject` (`Re: ` unless it already carries a reply marker). */
+export function replySubject(subject: string): string {
+  return prefixed(subject, REPLY_PREFIX, REPLIED);
+}
+
 /** `addresses` without `exclude` (case-insensitive) and without duplicates. */
 function distinct(addresses: MailAddress[], exclude: Set<string>): MailAddress[] {
   const out: MailAddress[] = [];

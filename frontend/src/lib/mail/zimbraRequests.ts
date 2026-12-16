@@ -162,9 +162,10 @@ export function shownCheckRequest(ids: readonly number[]): Body {
 
 /**
  * The headers a read asks Zimbra to return beside the message: `In-Reply-To` names the message a
- * reaction reacts to (docs/wiki/mail-reactions.md). Zimbra does not return it by default.
+ * reaction reacts to; `X-MS-Reactions` and `List-Id` decide whether a reaction may be SENT to a message
+ * (docs/wiki/mail-reactions.md). Zimbra does not return them by default.
  */
-const REQUESTED_HEADERS = [{ n: 'In-Reply-To' }];
+const REQUESTED_HEADERS = [{ n: 'In-Reply-To' }, { n: 'X-MS-Reactions' }, { n: 'List-Id' }];
 
 /** `GetConvRequest`: every message of a conversation, with its HTML body (defanged). */
 export function getConvRequest(id: string): Body {
@@ -298,6 +299,20 @@ function messageElement(message: OutgoingMessage): Record<string, unknown> {
 export function sendMsgRequest(message: OutgoingMessage): Body {
   const m = messageElement(message);
   if (message.draftId) m.did = message.draftId;
+  return { SendMsgRequest: { _jsns: MAIL, suid: message.suid, m } };
+}
+
+/**
+ * `SendMsgRequest` of a message uploaded whole (`aid`: its RFC 822 text, put through the upload
+ * servlet), the one way to send a part with `Content-Disposition: reaction`: the SOAP `mp` element
+ * carries `ct` and `content` only (zm-mailbox ParseMimeMessage), so a reaction is raw MIME.
+ */
+export function sendRawMsgRequest(message: OutgoingMessage, uploadId: string): Body {
+  const m: Record<string, unknown> = { aid: uploadId };
+  if (message.origin) {
+    m.origid = message.origin.messageId;
+    m.rt = 'r';
+  }
   return { SendMsgRequest: { _jsns: MAIL, suid: message.suid, m } };
 }
 

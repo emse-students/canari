@@ -359,6 +359,8 @@ function messageOf(m: Json): MailMessage {
     replyTo: addresses(m.e, 'r'),
     messageIdHeader: str(m.mid),
     inReplyTo: requestedHeader(m, 'In-Reply-To'),
+    reactionsPolicy: requestedHeader(m, 'X-MS-Reactions'),
+    listId: requestedHeader(m, 'List-Id'),
     ...readParts(summary.id, list(m.mp)),
   };
 }

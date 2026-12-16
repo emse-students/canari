@@ -346,6 +346,34 @@ describe('messages', () => {
     expect(message.attachments).toEqual([]);
   });
 
+  it('GetMsg: X-MS-Reactions and List-Id are read when the read asked for them', () => {
+    const plain = parseMessage({
+      GetMsgResponse: {
+        m: [
+          {
+            id: '5',
+            f: '2',
+            mid: '<p@example.com>',
+            header: [
+              { n: 'X-MS-Reactions', _content: 'disallow' },
+              { n: 'List-Id', _content: '<list.example.com>' },
+            ],
+            mp: [{ part: '1', ct: 'text/plain', body: true, content: 'x' }],
+          },
+        ],
+      },
+    });
+    expect(plain.reactionsPolicy).toBe('disallow');
+    expect(plain.listId).toBe('<list.example.com>');
+    const none = parseMessage({
+      GetMsgResponse: {
+        m: [{ id: '6', f: '2', mp: [{ part: '1', ct: 'text/plain', content: 'x' }] }],
+      },
+    });
+    expect(none.reactionsPolicy).toBeNull();
+    expect(none.listId).toBeNull();
+  });
+
   it('GetMsg: a reaction part that is not the first of the outermost multipart is not placed', () => {
     const second = {
       id: '44',

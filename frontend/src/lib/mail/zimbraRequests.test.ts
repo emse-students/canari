@@ -18,9 +18,33 @@ import {
   searchQuery,
   searchRequest,
   sendMsgRequest,
+  sendRawMsgRequest,
 } from './zimbraRequests';
 
+/** The headers a read asks for: the reaction target, and what forbids sending one. */
+const REACTION_HEADERS = [{ n: 'In-Reply-To' }, { n: 'X-MS-Reactions' }, { n: 'List-Id' }];
+
 /** Every SOAP request the client sends, in the shape measured on partage.emse.fr. */
+
+describe('a reaction is sent as uploaded raw MIME', () => {
+  it('SendMsg names the upload (aid), the reply origin and the send id, and carries no mp', () => {
+    const message = { ...emptyMessage(), suid: 'u-1' } as OutgoingMessage;
+    expect(sendRawMsgRequest(message, 'up-9')).toEqual({
+      SendMsgRequest: { _jsns: 'urn:zimbraMail', suid: 'u-1', m: { aid: 'up-9' } },
+    });
+    const reply = {
+      ...message,
+      origin: { kind: 'reply', messageId: '12', messageIdHeader: '<a@b>' },
+    };
+    expect(sendRawMsgRequest(reply as OutgoingMessage, 'up-9')).toEqual({
+      SendMsgRequest: {
+        _jsns: 'urn:zimbraMail',
+        suid: 'u-1',
+        m: { aid: 'up-9', origid: '12', rt: 'r' },
+      },
+    });
+  });
+});
 
 describe('session requests', () => {
   it('AuthRequest names the account by name and carries the password', () => {
@@ -119,14 +143,14 @@ describe('search', () => {
           id: '-12',
           fetch: 'all',
           html: 1,
-          header: [{ n: 'In-Reply-To' }],
+          header: REACTION_HEADERS,
         },
       },
     });
     expect(getMsgRequest('12')).toEqual({
       GetMsgRequest: {
         _jsns: 'urn:zimbraMail',
-        m: { id: '12', html: 1, header: [{ n: 'In-Reply-To' }] },
+        m: { id: '12', html: 1, header: REACTION_HEADERS },
       },
     });
   });

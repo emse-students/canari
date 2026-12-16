@@ -84,15 +84,14 @@ left, in order:
 1. **Readings on dev with a school-mail account** (what the wiki lists as owed): Partage returns
    `In-Reply-To` for a `header` read, `cd: reaction` for an RFC 9078 part, and its content; the French
    Outlook fallback wording. Until then every failure shows the message as today and logs it.
-2. **Feasibility:** can `SendMsgRequest` carry a part with `Content-Disposition: reaction`? (if not: raw
-   RFC 822 through the upload servlet, or the plain fallback only.)
-3. **Slice 2, sending:** a reaction button with the chat's six emoji, the multipart described in the
-   design, target-only recipients, absent on `x-ms-reactions: disallow` and list mail, through the
-   existing send path and its undo window; strings through Paraglide.
+2. **Feasibility: settled 2026-12-16** - feasible through a raw RFC 822 upload sent by `aid` (`mp` has no
+   `cd`); verdict and evidence in the [design](../mail-reactions.md#the-design-sending-side-built-second-pr-1111).
+3. **Slice 2, sending: built (1.11.1).** What is left is its
+   [reading](reading-owed-mail-reaction-send-outlook-gmail.md).
 4. No new-mail notification (and no list-row count) for a reaction: today both still treat it as a new
    mail. (The chip on a collapsed message line is built: a compact emoji run on the folded row.)
 
-Delete this file when slice 2 and the readings are done.
+Delete this section when the readings above and item 4 are done.
 
 ### P3 - Mail design: the benchmark improvements that need more than styling
 

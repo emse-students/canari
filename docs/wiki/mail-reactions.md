@@ -91,28 +91,51 @@ answer. It takes one line, under what it reacts to, never a card in the thread.
   where the initial layout is computed (so the last open message is the last REAL one, and where the report
   is logged) and one child element per row kind. The visible texts are memoised per message object. The list row's preview ("<name> reacted...") is not touched.
 
-## The design, sending side (NOT built: the backlog entry carries it)
+## The design, sending side (built, second PR, 1.11.1)
 
-- A reaction button on a message offers the app's chat reactions, `QUICK_REACTION_EMOJIS` in
-  `lib/utils/chat/messageActions.ts` (heart, laughing, surprised, sad, thumbs up, angry): one tap, no free
-  picker in the first version. Only thumbs up is in RFC 9078's base vocabulary; the RFC allows any emoji.
-- It sends a message with `In-Reply-To` and `References` naming the target, subject `Re: <subject>`, ONE
-  multipart whose FIRST part is the RFC 9078 part (`text/plain; charset=utf-8`, `Content-Disposition:
-  reaction`, the emoji and CRLF: the RFC places it first), followed by a `multipart/alternative` holding a
-  `text/plain` fallback "<me> a reagi avec 👍" (the sender's language: the recipient's is unknown) and a
-  `text/html` twin. Clients that read the part show the reaction, others read the text. The receiving
-  side folds this shape back (placed first, nothing but the fallback sentence).
-- Recipients: the target's `Reply-To` else `From` ONLY, never reply-all, never a list address (an Outlook
-  reaction to a list reached every member as a reply-all, reported anecdotally: a reaction is not worth
-  that), and the button is absent on a message carrying `x-ms-reactions: disallow` (the header joins
-  `REQUESTED_HEADERS`) or a `List-Id`.
-- It goes through the existing send path and its undo window (a mis-tap on an emoji is the most likely
-  mistake of all; the pill's wording is reused, not edited here).
-- **Feasibility to settle first:** whether `SendMsgRequest` can carry a part with a custom
-  `Content-Disposition`. `zimbraRequests.ts` builds parts as `{ ct, content }`; whether Zimbra's `mp` accepts
-  a `cd` attribute is NOT confirmed. If it does not, the options are a raw RFC 822 sent through the upload
-  servlet, or a reaction sent as the plain fallback only (still readable, not machine-readable).
-  This is why the send side is a second slice and waits for the check.
+**Feasibility verdict (2026-12-16): FEASIBLE, through a raw RFC 822 message, not through `mp`.** Read from
+zm-mailbox (the open-source server Partage runs), NOT measured on Partage:
+
+- `SendMsgRequest`'s `mp` parts carry only `ct`, `content`, `ci` and `attach`: `ParseMimeMessage` reads
+  `A_CONTENT_TYPE`, `E_CONTENT` and `A_CONTENT_ID` and nothing else. There is NO `cd` on send, so a
+  `Content-Disposition: reaction` part cannot be built that way.
+- The SOAP documentation (`soap.txt`) lists `<m aid="{uploaded-MIME-body-ID}" [origid rt]/>`, and `SendMsg`
+  reads `A_ATTACHMENT_ID` and calls `parseUploadedMessage`: the message is then sent as uploaded, headers
+  and parts untouched. So the client uploads the finished RFC 822 text through `/service/upload` (the path
+  the attachments already use) and sends it by `aid`.
+- **Not measured:** what Partage does to such a message (whether it rewrites `From`, adds a `Message-ID`,
+  files a copy in Sent, keeps the part order). That is the reading owed (below).
+
+What is built:
+
+- `lib/mail/mailReactionSend.ts`: `reactionTarget(message, self)` says whether a message may be reacted to
+  and to whom; `buildReactionMime` builds the message; `reactionMessage` returns an `OutgoingMessage` with a
+  `reaction: { emoji, mime }` field. Pure and logged.
+- **Shape: ONE flat `multipart/alternative` of three parts, the way Gmail sends it:** the RFC 9078 part
+  (`text/plain; charset=utf-8`, `Content-Disposition: reaction`, the emoji and CRLF) FIRST, then a
+  `text/plain` fallback ("<me> a réagi avec 👍", the sender's language: the recipient's is unknown) and a
+  `text/html` twin. Every part is base64 in 76-column lines, the Subject is RFC 2047 encoded (`Re: <subject>`),
+  `In-Reply-To` and `References` name the target, `Message-ID` is `<reaction-{uid}@{domain}>`. This replaces the
+  nested shape this page first sketched; the receiving side reads it back (a test folds the built message).
+- **Recipients: the target's `From` ONLY** (the first sketch said `Reply-To` else `From`: a reaction must not
+  follow a `Reply-To` to someone the sender never named), never reply-all, never a list. Refused, with the
+  reason logged: no `Message-ID`, an unsafe `Message-ID` (header injection), the account's own message, no
+  sender, `X-MS-Reactions: disallow`, a `List-Id`. The two headers join `REQUESTED_HEADERS`
+  (`zimbraRequests.ts`) and `MailMessage.reactionsPolicy` / `listId` (`zimbraParse.ts`).
+- `mailApi.ts`: `send()` of an `OutgoingMessage` with `reaction` uploads `reaction.eml` as `message/rfc822`,
+  then `sendRawMsgRequest` (`m: { aid, origid, rt: 'r' }`).
+- UI: `MailReactionPicker.svelte` (the chat's six `QUICK_REACTION_EMOJIS`, one tap, no free picker) in the
+  message actions of `MailThread.svelte`, shown only when `reactionTarget(...).ok`; `MailScreen.svelte`
+  sends it through `outbox.send(..., { undoWindowMs: UNDO_SEND_MS })`, so the undo pill applies. The chat's
+  quick-reaction bar is inline markup in three chat components with no shared picker to reuse, so the mail
+  picker reads the same constant, `EmojiText` and `msg_react_*` strings and leaves the chat alone.
+- **Cancelling a reaction keeps no draft** (`cancelSend` and `undoSendPill`): there is no composer to give
+  back, the pill says "Reaction cancelled". A reaction the server refuses and the user retakes ("Reprendre")
+  falls to the composer holding the fallback text: a degraded path, accepted.
+
+**Reading owed (dev, with school-mail accounts):** [the entry](backlog.d/reading-owed-mail-reaction-send-outlook-gmail.md)
+sends one and reads it in Outlook and Gmail. What it settles: that Partage lets the raw message through
+unchanged, and how each client draws it.
 
 ## Principles and refusals
 

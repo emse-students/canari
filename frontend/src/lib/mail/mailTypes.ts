@@ -107,6 +107,10 @@ export interface MailMessage extends MessageSummary {
    * RFC 9078 reaction (and an Outlook one) uses to name the message it reacts to.
    */
   inReplyTo?: string | null;
+  /** The `X-MS-Reactions` header, when the read asked for it: `disallow` asks that nobody react to this mail. */
+  reactionsPolicy?: string | null;
+  /** The `List-Id` header, when present: a list mail is never reacted to (a reaction would reach the list). */
+  listId?: string | null;
   /**
    * The emoji of a part carried with `Content-Disposition: reaction` (RFC 9078), when the message
    * has one: `emojis` is empty when the server sent the part without its content, and `placed` tells
@@ -171,6 +175,12 @@ export interface OutgoingMessage {
    * twice, so a send resent after a renewal, or by a second press, cannot go out twice.
    */
   suid: string;
+  /**
+   * Set for an emoji reaction (docs/wiki/mail-reactions.md): the finished RFC 822 message, which a send
+   * uploads whole (`sendRawMsgRequest`) because Zimbra's `mp` cannot carry `Content-Disposition: reaction`.
+   * The other fields describe the same mail for the outbox (recipient, subject, fallback text).
+   */
+  reaction?: { emoji: string; mime: string };
 }
 
 /** One suggestion of the address autocomplete. */

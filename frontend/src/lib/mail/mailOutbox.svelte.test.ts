@@ -862,6 +862,26 @@ describe('the undo window of a send (a not-before time on the durable entry)', (
     expect(server.send).not.toHaveBeenCalled();
   });
 
+  it('"Annuler" on a REACTION cancels it: no draft is kept, nothing ever leaves', async () => {
+    const server = fakeServer();
+    const { c, now } = clock();
+    const { box } = outbox(server, { now });
+    const reaction: OutgoingMessage = {
+      ...message(),
+      reaction: { emoji: '\u{1F44D}', mime: 'Subject: x\r\n\r\n' },
+    };
+    const outcome = await box.send(reaction, { undoWindowMs: 5000 });
+    if (outcome.kind !== 'undoable') throw new Error('expected undoable');
+    expect(await box.cancelSend(outcome.slot)).toEqual(reaction);
+    expect(
+      await mailDraftStoreFor(USER, () => KEY_A, BOX).load(takenBackSlot(reaction))
+    ).toBeNull();
+    expect(mailOutboxKeys(USER)).toEqual([]);
+    c.t += 60_000;
+    await box.drain();
+    expect(server.send).not.toHaveBeenCalled();
+  });
+
   it('a take-back whose draft cannot be written keeps the send queued: the mail is never in neither place', async () => {
     const server = fakeServer();
     const { c, now } = clock();

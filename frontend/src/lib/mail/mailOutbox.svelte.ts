@@ -492,6 +492,13 @@ export class MailOutbox {
         Log.i('MAIL-OUTBOX', 'cancelSend: too late - the undo window is over');
         return null;
       }
+      if (entry.message.reaction) {
+        // A reaction has no composer to reopen: taking it back is cancelling it, nothing is kept.
+        store.clear(this.deps.userId, slot, this.storage);
+        Log.i('MAIL-OUTBOX', 'cancelSend: a reaction was cancelled before it left');
+        void this.refresh();
+        return entry.message;
+      }
       // THE CONTENT MOVES FROM "TO SEND" TO "DRAFT" IN THIS ORDER: the device draft is written FIRST
       // and the entry cleared only once it is, so no kill and no failure leaves the mail in neither
       // place. A kill between the two leaves both: the mail still goes out once, and a draft of it
