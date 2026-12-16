@@ -126,7 +126,7 @@ if [ "$ROLES" = "admin maintain" ] && [ "$(grep -c '^  MAINTAINER_ROLES:' "$wf")
 job_name="$(sed -n '/^  approval:/,/^    runs-on/{s/^    name: //p}' "$wf")"
 if [ -n "$job_name" ] && [ "$job_name" != 'Maintainer approval' ]; then pass "the job is not named like the status it posts"; else fail "the job is named '$job_name'"; fi
 # Never a checkout under pull_request_target.
-if sed -n '/^  approval:/,$p' "$wf" | grep -qE '^\s*-?\s*uses:\s*actions/checkout'; then fail "the approval job checks out code"; else pass "the approval job checks nothing out"; fi
+if sed -n '/^  approval:/,$p' "$wf" | grep -E '^\s*-?\s*uses:\s*actions/checkout' >/dev/null; then fail "the approval job checks out code"; else pass "the approval job checks nothing out"; fi
 # The arming steps skip a review event, so a review never runs the arming guard.
 if [ "$(grep -c "github.event_name == 'pull_request_target' && (github.event.action" "$wf")" = 2 ]; then pass "a review event skips the mint and arming-guard steps"; else fail "a review event may reach the arming steps"; fi
 if grep -qF "github.event_name == 'pull_request_review' }}" "$wf"; then pass "a review has a concurrency group of its own: it cannot cancel an arming"; else fail "a review shares the arming group"; fi
