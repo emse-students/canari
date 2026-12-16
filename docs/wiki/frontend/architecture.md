@@ -683,7 +683,7 @@ answer and pins every line of it.
 | Fault | What happens | Is that right? |
 |---|---|---|
 | Tauri, SQLite open fails (no space left) | `getStorage` throws | **Now.** It used to catch and answer with IndexedDB in the same webview |
-| Web, IndexedDB open fails | rejects with `StorageOpenError`, `cause` = the DOMException | **Now.** It used to reject with the string `'IndexedDB open error'` |
+| Web, IndexedDB open fails | rejects with `StorageOpenError` (a `LocalizedError`: its message is the reader's sentence, "the storage of this browser does not answer, it is not your connection", or "another tab holds it" when blocked; `detail` is the log line), `cause` = the DOMException | **Now.** It used to reject with the string `'IndexedDB open error'` |
 | Web, upgrade blocked by another tab | rejects, and says which tabs to close | **Now.** `onblocked` had no handler, so `init()` never settled at all |
 | Web, a write hits the quota | the rejection reaches the caller | Yes - a message that was never persisted must not be reported as sent |
 | Web, the browser evicted the store | opens clean, reads empty | Yes, and it cannot be otherwise - see below |
