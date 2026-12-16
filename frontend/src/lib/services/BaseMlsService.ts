@@ -3453,17 +3453,45 @@ export abstract class BaseMlsService implements IMlsService {
   }
 
   /**
-   * Resolves when this service has NO writer of its own left running: the pull in flight has landed
-   * and the scheduler has applied every frame it queued. The browser-wide worker waits for it between
-   * draining the calls it was asked for and `destroy()` (gate 2, `mls-shared-worker.md`), because a
-   * pull a call started keeps decrypting and persisting after the call returned, and `destroy()`
-   * latches the state writes - the frames it decrypted would be lost with the ratchet state. Unlike
-   * the barrier it starts no pull and does not wait for an OWED one (destroy() abandons that).
+   * Set by {@link whenWritesSettled}: this client pulls no more. Read by {@link mayPull}, so an ask
+   * and an owed pull being issued are both refused (the owed one is settled, as destroy() does).
+   */
+  private pullFenced = false;
+
+  /**
+   * Fences this client's pulling, then resolves when it has NO writer of its own left running. The
+   * browser-wide worker calls it between draining the calls it was asked for and `destroy()` (gate 2,
+   * `mls-shared-worker.md`), because a pull a call started keeps decrypting and persisting after the
+   * call returned, and `destroy()` latches the state writes - the frames it decrypted would be lost
+   * with the ratchet state, or drain on a destroyed client beside the successor.
+   *
+   * THE FENCE COMES FIRST, and it is what makes the wait a proof rather than a snapshot: a drain's own
+   * end issues the pull it owes (`issueOwedPull`) and a Welcome re-fetches for the groups left
+   * behind, each setting `pendingPullInFlight` before the scheduler reports idle. With pulls refused
+   * from here on, nothing can start one, so re-reading the pull and the scheduler until neither moves
+   * terminates by construction, with no clock. What a refused pull would have listed stays on the
+   * server, unacknowledged, for the successor.
+   *
+   * With no `messageCallback` nothing drains the queue (`processQueue` returns at once), so waiting for
+   * idle would hang for ever: it is answered at error and returns, as the mailbox barrier does.
    */
   async whenWritesSettled(): Promise<void> {
-    console.debug('[QUEUE] whenWritesSettled: waiting for the pull in flight and the scheduler');
-    await this.pendingPullInFlight?.catch(() => {});
-    await this.messageScheduler.waitUntilIdle();
+    console.debug(
+      '[QUEUE] whenWritesSettled: pulls fenced, waiting for the pull and the scheduler'
+    );
+    this.pullFenced = true;
+    if (!this.messageCallback) {
+      console.error(
+        `[QUEUE] whenWritesSettled with no messageCallback - ${this.messageScheduler.getPendingCount()} queued message(s) can never drain here, so the wait was SKIPPED`
+      );
+      return;
+    }
+    for (;;) {
+      await this.pendingPullInFlight?.catch(() => {});
+      await this.messageScheduler.waitUntilIdle();
+      if (!this.pendingPullInFlight && !this.messageScheduler.draining) return;
+      console.debug('[QUEUE] whenWritesSettled: a writer moved while waiting, reading again');
+    }
   }
 
   private async settleMailbox(): Promise<void> {
@@ -3970,6 +3998,14 @@ export abstract class BaseMlsService implements IMlsService {
 
   /** Drains per-group queues with round-robin scheduling and a global MLS mutex. */
   protected async processQueue(): Promise<void> {
+    if (this.isDestroyed()) {
+      // A drain scheduled before destroy() must not decrypt on a client the successor replaced: two
+      // writers on one ratchet. Its frames stay unacknowledged on the server.
+      console.error(
+        `[QUEUE] processQueue on a DESTROYED client - ${this.messageScheduler.getPendingCount()} queued message(s) left for the next owner`
+      );
+      return;
+    }
     if (!this.messageCallback) {
       // A frame reached the queue before the pipeline that consumes it existed. Nothing here can
       // drain it, and anything already waiting on `waitUntilIdle` is waiting for good - so this is
@@ -4291,6 +4327,12 @@ export abstract class BaseMlsService implements IMlsService {
    */
   private mayPull(when: 'asked' | 'issued'): boolean {
     if (this.userId === UNRESOLVED_USER_ID) return false;
+    if (this.pullFenced) {
+      // The fence is the worker's own close, so a refusal here is the designed end of the pulls: said
+      // at info, once per refusal, for the reader of the close.
+      console.info(`[PENDING] pull ${when} refused: this client is closing, its pulls are fenced`);
+      return false;
+    }
     if (this.socketRetired) {
       // AT A LEVEL THAT ACCUSES: the caller holds a client that was let go of, exactly as `connect`
       // says of a destroyed client - a pull from it would decrypt and ack for nobody.

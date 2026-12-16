@@ -6,6 +6,17 @@ import { MLS_HOST_NOT_CROSSABLE, createMlsHostServiceRunner, crossesPort } from 
 
 const DEFAULT_TAB = {};
 
+/** One macrotask from a MessageChannel delivery, no clock involved. */
+const turn = (): Promise<void> =>
+  new Promise((resolve) => {
+    const channel = new MessageChannel();
+    channel.port1.onmessage = () => {
+      channel.port1.close();
+      resolve();
+    };
+    channel.port2.postMessage(null);
+  });
+
 function setup(overrides: Record<string, (...a: unknown[]) => unknown> = {}) {
   const calls: { name: string; args: unknown[] }[] = [];
   const service: Record<string, unknown> = {
@@ -235,12 +246,12 @@ describe('the worker side of the mls op', () => {
         },
       });
       const inFlight = runner.run({ member: 'addMember', args: [] });
-      await new Promise((r) => setTimeout(r, 0));
+      await turn();
       const closing = runner.close();
       expect(await runner.run({ member: 'exportSecret', args: [] })).toMatchObject({
         refusal: 'not-owner',
       });
-      await new Promise((r) => setTimeout(r, 0));
+      await turn();
       expect(order).toEqual(['addMember:start']);
       finish();
       await closing;
@@ -256,7 +267,7 @@ describe('the worker side of the mls op', () => {
         destroy,
       });
       const waiter = runner.run({ member: 'whenInitialDrainSettled', args: [] });
-      await new Promise((r) => setTimeout(r, 0));
+      await turn();
       await runner.close();
       expect(await waiter).toMatchObject({ ok: false, refusal: 'not-owner' });
       expect(destroy).toHaveBeenCalledTimes(1);
@@ -275,9 +286,9 @@ describe('the worker side of the mls op', () => {
       });
       void runner.run({ member: 'addMember', args: [] });
       void runner.run({ member: 'whenGroupDrained', args: [] });
-      await new Promise((r) => setTimeout(r, 0));
+      await turn();
       const closing = runner.close();
-      await new Promise((r) => setTimeout(r, 0));
+      await turn();
       expect(destroy).not.toHaveBeenCalled();
       expect(logs.some((l) => l.includes('draining 1 call(s) [addMember]'))).toBe(true);
       finish();
@@ -311,12 +322,12 @@ describe('the worker side of the mls op', () => {
         },
       });
       const barrier = runner.run({ member: 'waitForMessageQueueIdle', args: ['x', null] });
-      await new Promise((r) => setTimeout(r, 0));
+      await turn();
       const closing = runner.close();
-      await new Promise((r) => setTimeout(r, 0));
+      await turn();
       expect(order).toEqual([]);
       barrierDone();
-      await new Promise((r) => setTimeout(r, 0));
+      await turn();
       // The call returned, the pull it started is still decrypting: destroy() must still wait.
       expect(order).toEqual(['barrier']);
       writersDone();

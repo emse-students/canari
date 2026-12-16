@@ -408,9 +408,13 @@ Each is a draft pull request of its own, adversarially reviewed as MLS code.
            calls and for the service's own writers, and for nothing more. The runner's `close()` refuses every
            new call (the hand-off pair included: a hold must not outlive the ownership, unreachable on web
            today since Tauri never uses the shared worker), drains every member EXCEPT the pure waiters, then
-           waits for the service's own pull and scheduler to go idle (`BaseMlsService.whenWritesSettled`: a
-           pull a call started keeps decrypting and persisting after the call returned, and `destroy()` latches
-           the writes), then destroys it; `retire()` awaits all of it BEFORE any lock moves. The pure waiters
+           FENCES the service's pulls and waits for its own pull and scheduler to go idle
+           (`BaseMlsService.whenWritesSettled`: a pull a call started keeps decrypting and persisting after the
+           call returned, a drain's own end issues the pull it owes, and `destroy()` latches the writes; with
+           every pull refused from the fence on, re-reading the pull and the scheduler until neither moves
+           ends by construction, and what a refused pull would have listed stays unacknowledged for the
+           successor; with no message handler it answers at error and returns instead of hanging;
+           `processQueue` refuses on a destroyed client), then destroys it; `retire()` awaits all of it BEFORE any lock moves. The pure waiters
            (`MLS_HOST_PURE_WAITERS`: `whenInitialDrainSettled`, `whenDistributionEpochSettled`,
            `whenGroupDrained`, `whenGroupFrameApplied`, `whenBulkIngestsClosed`) are NOT drained: only
            `destroy()` releases them, so they are answered `not-owner` at close. `waitForMessageQueueIdle` and
