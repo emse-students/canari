@@ -346,7 +346,7 @@ describe('CalendarMonthsService', () => {
         tables(saved('2026-10', ref('a')), saved('2026-11', ref('b'), [SPACE, OTHER]))
       );
       const { svc } = service(db);
-      const state = await svc.editorState([SPACE], '2026-12');
+      const state = await svc.editorState([SPACE], '2026-12', MANAGER);
       expect(state.project).toBeNull();
       expect(state.prefill).toEqual({
         month: '2026-11',
@@ -359,18 +359,34 @@ describe('CalendarMonthsService', () => {
     it('reads the ONE project of the month covering the ticked spaces, with its spaces', async () => {
       const { db } = fakeDb(tables(saved('2026-12', null, [SPACE, OTHER])));
       const { svc } = service(db);
-      const state = await svc.editorState([OTHER], '2026-12');
+      const state = await svc.editorState([OTHER], '2026-12', MANAGER);
       expect(state.project?.spaceIds).toEqual([SPACE.id, OTHER.id]);
-      expect(state.absorbs).toBe(0);
+      expect(state.absorbed).toEqual([]);
+      expect(state.sharedSpaces).toEqual([]);
     });
 
-    it('says how many other saved projects a save would absorb', async () => {
-      const { db } = fakeDb(
-        tables(saved('2026-12', null, [SPACE], 'p-a'), saved('2026-12', null, [OTHER], 'p-b'))
-      );
+    it('names exactly which sheets and publications a save would absorb', async () => {
+      const { db } = fakeDb({
+        ...tables(saved('2026-12', null, [SPACE], 'p-a'), saved('2026-12', null, [OTHER], 'p-b')),
+        publications: {
+          'p-a': {
+            pdf: ref('pdf-1', 'application/pdf'),
+            png: ref('png-1', 'image/png'),
+            settingsFingerprint: 'c'.repeat(64),
+            eventsFingerprint: 'd'.repeat(64),
+            publishedAt: new Date(0),
+          },
+        },
+      });
       const { svc } = service(db);
-      const state = await svc.editorState([SPACE, OTHER], '2026-12');
-      expect(state.absorbs).toBe(1);
+      const state = await svc.editorState([SPACE, OTHER], '2026-12', MANAGER);
+      expect(state.absorbed).toEqual([
+        {
+          spaces: [{ formation: SPACE.formation, campus: SPACE.campus }],
+          published: true,
+          publishedAt: new Date(0).toISOString(),
+        },
+      ]);
       // The most recently updated one leads.
       expect(state.project?.id).toBe('p-b');
     });
@@ -440,20 +456,58 @@ describe('CalendarMonthsService', () => {
       );
     });
 
-    it('refuses to merge or shrink a project covering a space the caller does not manage', async () => {
-      const { db, projects } = fakeDb({
+    it('lets a manager of ONE space of a shared sheet save it, and keeps the other space on it', async () => {
+      const { db, links } = fakeDb({
         ...tables(saved('2026-12', null, [SPACE, OTHER])),
         managedBy: { [MANAGER.userId]: [SPACE] },
       });
       const { svc } = service(db);
-      await expect(
-        svc.save([SPACE], '2026-12', SETTINGS, { kind: 'current' }, MANAGER)
-      ).rejects.toMatchObject({ response: { code: CALENDAR_MONTH_ERROR.SPACE_TAKEN } });
+      const state = await svc.save([SPACE], '2026-12', SETTINGS, { kind: 'current' }, MANAGER);
+      // Not refused, and the space they do not manage is neither freed nor taken.
+      expect(links.map((l) => l.spaceId).sort()).toEqual([SPACE.id, OTHER.id]);
+      expect(state.project?.spaceIds).toEqual([SPACE.id, OTHER.id]);
+      expect(state.sharedSpaces).toEqual([OTHER]);
+    });
+
+    it('lets that manager ADD a space they manage to the shared sheet', async () => {
+      const { db, links } = fakeDb({
+        ...tables(saved('2026-12', null, [SPACE, OTHER])),
+        managedBy: { [MANAGER.userId]: [SPACE, THIRD] },
+      });
+      const { svc } = service(db);
+      await svc.save([SPACE, THIRD], '2026-12', SETTINGS, { kind: 'current' }, MANAGER);
+      expect(links.map((l) => l.spaceId).sort()).toEqual([SPACE.id, OTHER.id, THIRD.id].sort());
+    });
+
+    it('frees an unticked space only when the caller manages it too', async () => {
+      // Manages both: unticking OTHER frees it.
+      const both = fakeDb({
+        ...tables(saved('2026-12', null, [SPACE, OTHER])),
+        managedBy: { [MANAGER.userId]: [SPACE, OTHER] },
+      });
+      await service(both.db).svc.save([SPACE], '2026-12', SETTINGS, { kind: 'current' }, MANAGER);
+      expect(both.links.map((l) => l.spaceId)).toEqual([SPACE.id]);
+      // Manages SPACE only: OTHER stays however they tick.
+      const one = fakeDb({
+        ...tables(saved('2026-12', null, [SPACE, OTHER])),
+        managedBy: { [MANAGER.userId]: [SPACE] },
+      });
+      await service(one.db).svc.save([SPACE], '2026-12', SETTINGS, { kind: 'current' }, MANAGER);
+      expect(one.links.map((l) => l.spaceId).sort()).toEqual([SPACE.id, OTHER.id]);
+    });
+
+    it('keeps the unmanaged spaces of an ABSORBED project too', async () => {
+      const { db, links, projects } = fakeDb({
+        ...tables(
+          saved('2026-12', null, [SPACE], 'p-a'),
+          saved('2026-12', null, [THIRD, OTHER], 'p-b')
+        ),
+        managedBy: { [MANAGER.userId]: [SPACE, THIRD] },
+      });
+      const { svc } = service(db);
+      await svc.save([SPACE, THIRD], '2026-12', SETTINGS, { kind: 'current' }, MANAGER);
       expect(projects).toHaveLength(1);
-      // The platform admin reaches every space and may.
-      await expect(
-        svc.save([SPACE], '2026-12', SETTINGS, { kind: 'current' }, ADMIN)
-      ).resolves.toBeDefined();
+      expect(links.map((l) => l.spaceId).sort()).toEqual([SPACE.id, OTHER.id, THIRD.id].sort());
     });
 
     it('copies the pre-filled photo from that month, claims nothing and releases nothing', async () => {
@@ -534,6 +588,17 @@ describe('CalendarMonthsService', () => {
       await expect(
         svc.publish([SPACE, OTHER], '2026-12', FILES, FP, MANAGER)
       ).rejects.toMatchObject({ response: { code: CALENDAR_MONTH_ERROR.SPACES_NOT_SAVED } });
+    });
+
+    it('lets a manager of one space of a shared sheet publish it for all its spaces', async () => {
+      const { db, live } = fakeDb({
+        ...tables(saved('2026-12', null, [SPACE, OTHER], 'p-a')),
+        managedBy: { [MANAGER.userId]: [SPACE] },
+      });
+      const { svc } = service(db);
+      const state = await svc.publish([SPACE], '2026-12', FILES, FP, MANAGER);
+      expect(live.get('p-a')?.pdf).toEqual(FILES.pdf);
+      expect(state.project?.spaceIds).toEqual([SPACE.id, OTHER.id]);
     });
 
     it('attaches the ONE pair to the project covering every ticked space', async () => {

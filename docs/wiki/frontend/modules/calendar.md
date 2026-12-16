@@ -756,20 +756,20 @@ a reload: the BDE rebuilt the month from nothing every time, and only officers c
   of EVERY ticked space - the BDE `MANAGE_ASSO` standing, the carte's predicate
   (`MANAGED_CARTE_SPACES_SQL`, `poster-scope.ts`), or a platform admin - edits and publishes.
 
-### Storage (migration 190, then 217 - additive)
+### Storage (migration 190, then 218 - additive)
 
 | Table | Holds | Why |
 | --- | --- | --- |
 | `calendar_month_projects` | `id`, `month`, `settings` jsonb, `photo` jsonb (a media reference, or null); `(id, month)` is unique so a link can carry the month | the saved project |
-| `calendar_month_project_spaces` (217) | `(projectId, spaceId, month)`, PK `(projectId, spaceId)`, **`UNIQUE (spaceId, month)`**, FK `(projectId, month)` to the project, FK `spaceId` to `spaces` | which spaces a project covers; the unique key is the rule "a space has at most ONE project per month" |
+| `calendar_month_project_spaces` (218) | `(projectId, spaceId, month)`, PK `(projectId, spaceId)`, **`UNIQUE (spaceId, month)`**, FK `(projectId, month)` to the project, FK `spaceId` to `spaces` | which spaces a project covers; the unique key is the rule "a space has at most ONE project per month" |
 | `calendar_month_publications` | one row per project: `pdf`, `png` (media references), two fingerprints, `publishedAt` | the frozen files, attached to every space the project covers |
 
-**Migration 217** copies every 190 row 1:1 (one project, one link), non-destructively. The legacy
+**Migration 218** copies every 190 row 1:1 (one project, one link), non-destructively. The legacy
 `calendar_month_projects."spaceId"` stays, nullable and unused, so the migration holds no DROP
 COLUMN and needs no owner approval; the backlog entry `calendar-month-spaceid-column-drop` removes
-it once 217 has shipped. The rollback is the commented `DOWN` block of the file: it copies a shared
+it once 218 has shipped. The rollback is the commented `DOWN` block of the file: it copies a shared
 project once per space (publication included), so the 190 shape comes back with no data lost.
-`calendar-month-project-spaces.integration.spec.ts` applies 190 then 217 on a real database and
+`calendar-month-project-spaces.integration.spec.ts` applies 190 then 218 on a real database and
 proves both ways. **There is no trigger**: a project whose every space was deleted (the link rows
 cascade away from `spaces`) covers nothing and no reader reaches it; the hourly reconcile removes
 it, and so releases its files.
@@ -833,9 +833,11 @@ upload, which the save claims); the server resolves it under the locks of the ti
 the ticked spaces: an unticked space is freed (it may join another project of the month), and the
 projects of the month already covering a ticked space are MERGED into one - the most recently
 updated stays, the others and their publications are deleted and their objects released, because a
-space has one project per month. The editor says how many a save would absorb (`absorbs`) before it
-does. A project covering a space the caller does not manage is never merged or shrunk by them (409
-`SPACE_TAKEN`); the platform admin may.
+space has one project per month. The editor lists exactly which sheets and publications a save would
+absorb (`absorbed`: each sheet's spaces and whether it is live) before it does. **Any manager of
+one ticked space edits a shared sheet (owner, 2026-12-16):** a save keeps every space of the touched
+projects the caller does not manage (`sharedSpaces`, shown read-only), so a manager can only add or
+free spaces they manage; the platform admin manages all. There is no 409 for this case.
 
 **Publishing is one small JSON commit.** The editor renders the PDF and the PNG, uploads both, then
 `POST editor/publish` with the two references and the fingerprints; the server locks the space,

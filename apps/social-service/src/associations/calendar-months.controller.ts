@@ -75,8 +75,9 @@ export class CalendarMonthsController {
     @Headers('x-user-id') userId: string,
     @Headers('x-global-admin') ga?: string
   ): Promise<MonthEditorState> {
-    const spaces = await this.service.managedSpaces(spaceIds, caller(userId, ga));
-    return this.service.editorState(spaces, parseMonthKey(month));
+    const who = caller(userId, ga);
+    const spaces = await this.service.managedSpaces(spaceIds, who);
+    return this.service.editorState(spaces, parseMonthKey(month), who);
   }
 
   /**

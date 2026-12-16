@@ -4113,8 +4113,17 @@ export interface MonthEditorState<S = Record<string, unknown>> {
   spaces: MonthSpace[];
   month: string;
   project: MonthProject<S> | null;
-  /** Other saved projects of the month a save of these spaces would merge in and delete. */
-  absorbs: number;
+  /**
+   * The other saved sheets of the month a save of these spaces would replace: the spaces each
+   * covers, and whether it is live (its publication goes with it).
+   */
+  absorbed: Array<{
+    spaces: Array<{ formation: string; campus: string }>;
+    published: boolean;
+    publishedAt: string | null;
+  }>;
+  /** Spaces of the touched sheets the caller does not manage: a save keeps them, none can be removed. */
+  sharedSpaces: MonthSpace[];
   /** The latest earlier saved month, for a month never saved. */
   prefill: {
     month: string;

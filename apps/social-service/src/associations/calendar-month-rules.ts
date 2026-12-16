@@ -27,11 +27,6 @@ export const CALENDAR_MONTH_ERROR = {
    * what was saved, for exactly the spaces it was saved for.
    */
   SPACES_NOT_SAVED: 'CALENDAR_MONTH_SPACES_NOT_SAVED',
-  /**
-   * A save that would take over a saved project covering a space the caller does not manage: the
-   * month of another BDE's space is not theirs to merge or shrink (the platform admin may).
-   */
-  SPACE_TAKEN: 'CALENDAR_MONTH_SPACE_TAKEN',
   /** A media reference that is malformed, or of a type its slot does not take. */
   MEDIA_REF_INVALID: 'CALENDAR_MONTH_MEDIA_REF_INVALID',
   /**

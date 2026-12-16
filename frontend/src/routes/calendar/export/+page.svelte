@@ -50,11 +50,13 @@
     type CalendarExportOptions,
   } from '$lib/utils/calendarExport';
   import {
+    absorbedSheetsLabel,
     dateOfMonthKey,
     eventsFingerprint,
     keyOfSpaces,
     monthKeyOf,
     monthSpaceLabel,
+    monthSpacesLabel,
     monthWriteFailureText,
     photoSourceOf,
     publicationStaleness,
@@ -289,7 +291,12 @@
    */
   const photoMissing = $derived(photo.ref !== null && opts.bgDataUrl === null);
   /** Whether the ticked spaces differ from the ones the saved project covers. */
-  const spacesDiffer = $derived(project !== null && keyOfSpaces(project.spaceIds) !== tickedKey);
+  const spacesDiffer = $derived(
+    project !== null &&
+      keyOfSpaces(project.spaceIds.filter((id) => !sharedIds.has(id))) !== tickedKey
+  );
+  /** The spaces of the saved sheet the caller does not manage: kept by a save, never ticked here. */
+  const sharedIds = $derived(new Set((monthState?.sharedSpaces ?? []).map((s) => s.id)));
   /** Whether what the editor shows differs from what the server holds for this month. */
   const dirty = $derived(
     projectMode &&
@@ -873,9 +880,19 @@
                   </Button>
                 {/if}
               {/if}
-              {#if (monthState?.absorbs ?? 0) > 0 && onTarget}
+              {#if (monthState?.sharedSpaces.length ?? 0) > 0 && onTarget}
+                <p class="text-text-muted text-xs" data-testid="month-shared">
+                  {m.calendar_month_shared_spaces({
+                    spaces: monthSpacesLabel(monthState?.sharedSpaces ?? []),
+                  })}
+                </p>
+              {/if}
+              {#if (monthState?.absorbed.length ?? 0) > 0 && onTarget}
                 <p class="text-amber-warn-text text-xs font-semibold" data-testid="month-absorbs">
-                  {m.calendar_month_absorbs_warning({ count: monthState?.absorbs ?? 0 })}
+                  {m.calendar_month_absorbs_warning({
+                    count: monthState?.absorbed.length ?? 0,
+                    sheets: absorbedSheetsLabel(monthState?.absorbed ?? []),
+                  })}
                 </p>
               {/if}
             </fieldset>

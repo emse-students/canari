@@ -5,7 +5,9 @@ import { m } from '$lib/paraglide/messages';
 import {
   dateOfMonthKey,
   eventsFingerprint,
+  absorbedSheetsLabel,
   keyOfSpaces,
+  monthSpacesLabel,
   monthKeyOf,
   monthWriteFailureText,
   photoSourceOf,
@@ -112,17 +114,30 @@ describe('keyOfSpaces', () => {
 });
 
 describe('monthWriteFailureText', () => {
-  it('words the two multi-space refusals by their code and leaves the rest generic', () => {
+  it('words the multi-space refusal by its code and leaves the rest generic', () => {
     const refused = (code: string) => new SocialApiError('x', code, 409);
-    expect(monthWriteFailureText(refused('CALENDAR_MONTH_SPACE_TAKEN'), 'generic')).toBe(
-      m.calendar_month_space_taken()
-    );
     expect(monthWriteFailureText(refused('CALENDAR_MONTH_SPACES_NOT_SAVED'), 'generic')).toBe(
       m.calendar_month_spaces_not_saved()
     );
     expect(monthWriteFailureText(refused('OTHER'), 'generic')).toBe('generic');
-    expect(monthWriteFailureText(new Error('CALENDAR_MONTH_SPACE_TAKEN'), 'generic')).toBe(
+    expect(monthWriteFailureText(new Error('CALENDAR_MONTH_SPACES_NOT_SAVED'), 'generic')).toBe(
       'generic'
+    );
+  });
+});
+
+describe('absorbedSheetsLabel', () => {
+  it('names each sheet by its spaces and marks the live ones', () => {
+    const icm = { formation: 'ICM', campus: 'saint-etienne' };
+    const fise = { formation: 'FISE', campus: 'gardanne' };
+    expect(absorbedSheetsLabel([])).toBe('');
+    expect(
+      absorbedSheetsLabel([
+        { spaces: [icm, fise], published: true },
+        { spaces: [fise], published: false },
+      ])
+    ).toBe(
+      `${monthSpacesLabel([icm, fise])} (${m.calendar_month_absorbs_live()}); ${monthSpacesLabel([fise])}`
     );
   });
 });

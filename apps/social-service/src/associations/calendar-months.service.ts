@@ -16,7 +16,7 @@ import {
 } from './calendar-month-rules';
 
 /**
- * A SAVED AND PUBLISHED MONTH OF THE AGENDA (owner, 2026-12-01; migrations 190 and 217).
+ * A SAVED AND PUBLISHED MONTH OF THE AGENDA (owner, 2026-12-01; migrations 190 and 218).
  *
  * One project per month holds the sheet's photo and every setting, and COVERS ONE OR SEVERAL SPACES
  * (owner, 2026-12-16: "une seule publication" - one PDF and one PNG attached to every ticked
@@ -42,8 +42,13 @@ import {
  * SAVING MERGES: ticking spaces that already belong to DIFFERENT saved projects of the month makes
  * the save absorb them - the most recently updated one is kept, the others (and their
  * publications) are deleted, because a space has one project per month. The editor says how many
- * a save would absorb (`absorbs`) before it does. A project spanning a space the caller does not
- * manage is refused (409), never merged or shrunk.
+ * a save would absorb (`absorbed`: the spaces and the publication of each) before it does.
+ *
+ * ANY MANAGER OF ONE OF A SHEET'S SPACES MAY EDIT IT (owner, 2026-12-16), so a sheet spanning two
+ * associations' spaces is editable by both. A manager still names only spaces they manage, and a
+ * save KEEPS every space of the projects it touches that the caller does not manage
+ * ({@link foreignIds}, shown as `sharedSpaces`): they can add their own spaces to a shared sheet
+ * and free their own, never free or take another association's. The platform admin manages all.
  *
  * EVERY WRITE IS SERIALISED ON THE SPACES' ROWS (`FOR NO KEY UPDATE`, in id order, as a carte's
  * publish is); every write that changes who cites a media object also takes that object's lock
@@ -97,10 +102,15 @@ export interface MonthEditorState {
    */
   project: MonthProjectView | null;
   /**
-   * How many OTHER saved projects of the month cover a ticked space: a save would absorb them. 0
-   * is the ordinary answer.
+   * The OTHER saved projects of the month covering a ticked space: a save would replace each of
+   * them, and its publication, by this one. Empty is the ordinary answer.
    */
-  absorbs: number;
+  absorbed: AbsorbedSheet[];
+  /**
+   * The spaces of the touched projects the caller does not manage: a save keeps them on the sheet,
+   * the caller can neither add nor remove them.
+   */
+  sharedSpaces: MonthSpace[];
   /**
    * The latest EARLIER saved month covering a ticked space, or null - what a month never saved
    * starts from (owner: "pre-rempli a partir du mois precedent"). Absent once the month has its
@@ -114,6 +124,15 @@ export interface MonthEditorState {
   } | null;
   /** What is live for this month, or null when nothing is. */
   publication: MonthPublicationView | null;
+}
+
+/** A saved sheet a save would replace, as the editor's warning names it. */
+export interface AbsorbedSheet {
+  /** The spaces it covers. */
+  spaces: Array<{ formation: string; campus: string }>;
+  /** Whether it is live: its publication goes with it. */
+  published: boolean;
+  publishedAt: string | null;
 }
 
 /** One saved month in the editor's list of past and future months. */
@@ -258,21 +277,41 @@ export class CalendarMonthsService {
   async editorState(
     spaces: MonthSpace[],
     month: string,
+    caller: MonthCaller,
     manager: EntityManager = this.db.manager
   ): Promise<MonthEditorState> {
     const ids = spaces.map((s) => s.id);
     const covering = await this.coveringProjects(manager, ids, month);
     const project = covering[0] ?? null;
+    const named: MonthSpace[] =
+      covering.length > 0 ? await manager.query(ALL_CARTE_SPACES_SQL) : [];
+    const nameOf = (id: string) => named.find((s) => s.id === id);
+    const absorbed: AbsorbedSheet[] = [];
+    for (const other of covering.slice(1)) {
+      const pub = await this.publicationRow(manager, other.id);
+      absorbed.push({
+        spaces: other.spaceIds.flatMap((id) => {
+          const space = nameOf(id);
+          return space ? [{ formation: space.formation, campus: space.campus }] : [];
+        }),
+        published: pub !== null,
+        publishedAt: pub ? new Date(pub.publishedAt).toISOString() : null,
+      });
+    }
+    const sharedSpaces = (await this.foreignIds(covering, caller)).flatMap(
+      (id) => nameOf(id) ?? []
+    );
     const prefill = project ? null : await this.prefillRow(manager, ids, month);
     const publication = project ? await this.publicationRow(manager, project.id) : null;
     this.logger.debug(
-      `[AGENDA_MONTH] state ${spaces.length} space(s) ${month}: project=${project ? 'saved' : 'none'} absorbs=${Math.max(0, covering.length - 1)} prefill=${prefill?.month ?? 'none'} published=${publication ? 'yes' : 'no'}`
+      `[AGENDA_MONTH] state ${spaces.length} space(s) ${month}: project=${project ? 'saved' : 'none'} absorbs=${absorbed.length} shared=${sharedSpaces.length} prefill=${prefill?.month ?? 'none'} published=${publication ? 'yes' : 'no'}`
     );
     return {
       spaces: [...spaces].sort((a, b) => a.id.localeCompare(b.id)),
       month,
       project: project ? toProjectView(project) : null,
-      absorbs: Math.max(0, covering.length - 1),
+      absorbed,
+      sharedSpaces,
       prefill: prefill
         ? {
             month: prefill.month,
@@ -314,8 +353,6 @@ export class CalendarMonthsService {
    * space are merged into one (see the class comment), what a ticked-then-unticked space left is
    * freed. The photos and publications it replaced are released once no row cites them.
    *
-   * @throws ConflictException (`CALENDAR_MONTH_SPACE_TAKEN`) when a project it would merge or
-   *   shrink covers a space the caller does not manage.
    * @returns the month's state after the save.
    */
   async save(
@@ -328,7 +365,14 @@ export class CalendarMonthsService {
     const ids = spaces.map((s) => s.id).sort();
     const { state, previous } = await this.db.transaction(async (manager) => {
       const covering = await this.lockedCovering(manager, ids, month);
-      await this.assertManagesAll(covering, caller);
+      const foreign = await this.foreignIds(covering, caller);
+      // The caller's own ticks, plus the spaces of the touched projects they do not manage.
+      const finalIds = [...new Set([...ids, ...foreign])].sort();
+      if (foreign.length > 0) {
+        this.logger.debug(
+          `[AGENDA_MONTH] save of ${month} by ${caller.userId.slice(0, 8)} keeps ${foreign.length} space(s) it does not manage on the sheet`
+        );
+      }
       const [primary, ...absorbed] = covering;
       // Read before the write: the rows the write replaces are the evidence of what they cited.
       const released: string[] = primary?.photo ? [primary.photo.mediaId] : [];
@@ -337,7 +381,13 @@ export class CalendarMonthsService {
         const pub = await this.publicationRow(manager, other.id);
         if (pub) released.push(pub.pdf.mediaId, pub.png.mediaId);
       }
-      const photo = await this.resolvePhoto(manager, ids, primary ?? null, photoSource, caller);
+      const photo = await this.resolvePhoto(
+        manager,
+        finalIds,
+        primary ?? null,
+        photoSource,
+        caller
+      );
       if (absorbed.length > 0) {
         this.logger.warn(
           `[AGENDA_MONTH] save of ${month} by ${caller.userId.slice(0, 8)} absorbs ${absorbed.length} other saved project(s) covering a ticked space`
@@ -347,9 +397,9 @@ export class CalendarMonthsService {
         ]);
       }
       const projectId = await this.upsertProject(manager, primary ?? null, month, settings, photo);
-      await this.setSpaces(manager, projectId, ids, month);
+      await this.setSpaces(manager, projectId, finalIds, month);
       return {
-        state: await this.editorState(spaces, month, manager),
+        state: await this.editorState(spaces, month, caller, manager),
         previous: released.filter((id) => id !== photo?.mediaId),
       };
     });
@@ -384,7 +434,7 @@ export class CalendarMonthsService {
         manager,
         [files.pdf.mediaId, files.png.mediaId],
         caller.userId,
-        ids[0]
+        project.spaceIds[0]
       );
       const old = await this.publicationRow(manager, project.id);
       await manager.query(
@@ -404,7 +454,7 @@ export class CalendarMonthsService {
       );
       const kept = new Set([files.pdf.mediaId, files.png.mediaId]);
       return {
-        state: await this.editorState(spaces, month, manager),
+        state: await this.editorState(spaces, month, caller, manager),
         previous: old ? [old.pdf.mediaId, old.png.mediaId].filter((id) => !kept.has(id)) : [],
       };
     });
@@ -432,7 +482,7 @@ export class CalendarMonthsService {
         project.id,
       ]);
       return {
-        state: await this.editorState(spaces, month, manager),
+        state: await this.editorState(spaces, month, caller, manager),
         previous: old ? [old.pdf.mediaId, old.png.mediaId] : [],
       };
     });
@@ -573,10 +623,12 @@ export class CalendarMonthsService {
     const covering = await this.lockedCovering(manager, spaceIds, month);
     const project = covering[0];
     if (!project) throw notSaved(month);
-    await this.assertManagesAll(covering, caller);
+    // The saved set is the caller's ticks plus the spaces they cannot touch: see foreignIds.
+    const foreign = await this.foreignIds(covering, caller);
+    const expected = [...new Set([...spaceIds, ...foreign])].sort();
     const sameSet =
-      project.spaceIds.length === spaceIds.length &&
-      project.spaceIds.every((id, i) => id === spaceIds[i]);
+      project.spaceIds.length === expected.length &&
+      project.spaceIds.every((id, i) => id === expected[i]);
     if (covering.length > 1 || !sameSet) {
       this.logger.warn(
         `[AGENDA_MONTH] ${month}: refused for ${caller.userId.slice(0, 8)} - the ticked spaces are not the saved ones (${spaceIds.length} ticked, ${project.spaceIds.length} saved, ${covering.length} project(s))`
@@ -589,19 +641,17 @@ export class CalendarMonthsService {
     return project;
   }
 
-  /** A project covering a space the caller does not manage is not theirs to merge or shrink. */
-  private async assertManagesAll(projects: ProjectRow[], caller: MonthCaller): Promise<void> {
-    if (caller.isGlobalAdmin || projects.length === 0) return;
+  /**
+   * The spaces of `projects` the caller does not manage, sorted: a save keeps them on the sheet
+   * (owner, 2026-12-16: any manager of a shared sheet's spaces edits it, none frees another
+   * association's space). The platform admin manages every space, so none.
+   */
+  private async foreignIds(projects: ProjectRow[], caller: MonthCaller): Promise<string[]> {
+    if (caller.isGlobalAdmin || projects.length === 0) return [];
     const managed = new Set((await this.listSpaces(caller)).map((s) => s.id));
-    if (projects.some((p) => p.spaceIds.some((id) => !managed.has(id)))) {
-      this.logger.warn(
-        `[AGENDA_MONTH] ${caller.userId.slice(0, 8)} touched a project covering a space it does not manage - refused`
-      );
-      throw new ConflictException({
-        code: CALENDAR_MONTH_ERROR.SPACE_TAKEN,
-        message: 'A saved month of these spaces covers a space you do not manage',
-      });
-    }
+    return [
+      ...new Set(projects.flatMap((p) => p.spaceIds).filter((id) => !managed.has(id))),
+    ].sort();
   }
 
   /** The latest saved month before `month` covering a ticked space, the pre-fill of one never saved. */

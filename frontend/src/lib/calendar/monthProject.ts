@@ -159,12 +159,29 @@ export function monthSpacesLabel(
 }
 
 /**
- * The sentence of a refused month write: the two refusals a multi-space month adds get their own
- * words (decided from the error's CODE, never its prose), anything else the caller's generic line.
+ * The sheets a save would replace, named for the warning: the spaces of each, and `(live)` when
+ * its publication goes with it. One line per save, `; `-separated.
+ */
+export function absorbedSheetsLabel(
+  absorbed: ReadonlyArray<{
+    spaces: ReadonlyArray<{ formation: string; campus: string }>;
+    published: boolean;
+  }>
+): string {
+  return absorbed
+    .map(
+      (a) =>
+        monthSpacesLabel(a.spaces) + (a.published ? ` (${m.calendar_month_absorbs_live()})` : '')
+    )
+    .join('; ');
+}
+
+/**
+ * The sentence of a refused month write: the refusal a multi-space month adds gets its own words
+ * (decided from the error's CODE, never its prose), anything else the caller's generic line.
  */
 export function monthWriteFailureText(err: unknown, generic: string): string {
   const code = refusalCode(err);
-  if (code === 'CALENDAR_MONTH_SPACE_TAKEN') return m.calendar_month_space_taken();
   if (code === 'CALENDAR_MONTH_SPACES_NOT_SAVED') return m.calendar_month_spaces_not_saved();
   return generic;
 }

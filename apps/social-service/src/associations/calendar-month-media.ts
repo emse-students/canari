@@ -17,7 +17,7 @@ const internalHeaders = () => ({ 'x-internal-secret': process.env.INTERNAL_SECRE
 
 /**
  * The binding a month's objects are claimed for at the media service: A SPACE - the lowest id of
- * the spaces the sheet covers when it is written (migration 217: a sheet covers several) - so a
+ * the spaces the sheet covers when it is written (migration 218: a sheet covers several) - so a
  * photo copied from one month to the next is the same claim, and a sheet of unrelated spaces never
  * cites it by accident. The binding is a claim's label, never a statement of who cites the object:
  * the database says that.
@@ -225,7 +225,7 @@ export class CalendarMonthMedia {
    */
   async reconcileOnce(): Promise<number> {
     // A project whose every space was deleted covers nothing and no reader can reach it (migration
-    // 217 keeps no trigger): it goes first, so its objects are orphans in THIS run, not the next.
+    // 218 keeps no trigger): it goes first, so its objects are orphans in THIS run, not the next.
     const emptied = (await this.db.query(
       `DELETE FROM calendar_month_projects p
         WHERE NOT EXISTS (SELECT 1 FROM calendar_month_project_spaces l WHERE l."projectId" = p.id)

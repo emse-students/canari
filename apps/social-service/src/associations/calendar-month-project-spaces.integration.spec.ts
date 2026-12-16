@@ -1,5 +1,5 @@
 /**
- * Migration 217 against a REAL PostgreSQL: a month of the agenda belongs to several spaces, the
+ * Migration 218 against a REAL PostgreSQL: a month of the agenda belongs to several spaces, the
  * schema (not the service) keeps "a space is in at most one project per month", every row of 190 is
  * migrated 1:1, the rerun changes nothing, and the documented rollback rebuilds the shape 190 holds.
  *
@@ -19,11 +19,11 @@ const maybe = URL ? describe : describe.skip;
 
 const migration = (name: string) => readFileSync(join(__dirname, '..', 'migrations', name), 'utf8');
 const M190 = migration('190_calendar_month_projects.sql');
-const M217 = migration('217_calendar_month_project_spaces.sql');
+const M218 = migration('218_calendar_month_project_spaces.sql');
 
-/** The rollback block of 217: the lines between its two markers, un-commented. */
+/** The rollback block of 218: the lines between its two markers, un-commented. */
 function rollbackSql(): string {
-  const lines = M217.split('\n');
+  const lines = M218.split('\n');
   const from = lines.findIndex((l) => l.includes('-- DOWN BEGIN'));
   const to = lines.findIndex((l) => l.includes('-- DOWN END'));
   expect(from).toBeGreaterThan(0);
@@ -41,7 +41,7 @@ const SHA = 'a'.repeat(64);
 const REF = (m: string) =>
   JSON.stringify({ mediaId: m, key: 'k', iv: 'i', mimeType: 'application/pdf', size: 1 });
 
-maybe('migration 217 against PostgreSQL (a month belongs to several spaces)', () => {
+maybe('migration 218 against PostgreSQL (a month belongs to several spaces)', () => {
   const schema = `cal_it_${Math.random().toString(36).slice(2, 10)}`;
   let client: Client;
 
@@ -75,8 +75,8 @@ maybe('migration 217 against PostgreSQL (a month belongs to several spaces)', ()
   });
 
   it('applies twice without error and migrates every project 1:1', async () => {
-    await client.query(M217);
-    await client.query(M217);
+    await client.query(M218);
+    await client.query(M218);
     expect(
       await rows(
         `SELECT "projectId", "spaceId", month FROM calendar_month_project_spaces ORDER BY "projectId"`
@@ -205,7 +205,7 @@ maybe('migration 217 against PostgreSQL (a month belongs to several spaces)', ()
   });
 
   it('applies again after a rollback (the migration is re-runnable)', async () => {
-    await client.query(M217);
+    await client.query(M218);
     expect(await rows(`SELECT count(*)::int AS n FROM calendar_month_project_spaces`)).toEqual([
       { n: (await rows(`SELECT count(*)::int AS n FROM calendar_month_projects`))[0].n },
     ]);

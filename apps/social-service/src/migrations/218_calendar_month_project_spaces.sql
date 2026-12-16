@@ -1,4 +1,4 @@
--- Migration 217: a month of the agenda belongs to SEVERAL spaces, not one (owner, 2026-12-16:
+-- Migration 218: a month of the agenda belongs to SEVERAL spaces, not one (owner, 2026-12-16:
 -- "Une seule publication", docs/wiki/decisions/2026-12-16/one-month-sheet-for-several-spaces.md;
 -- docs/wiki/frontend/modules/calendar.md, "A month is a saved project, and publishing it freezes
 -- two files").

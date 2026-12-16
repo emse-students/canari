@@ -328,4 +328,4 @@ skip apps/social-service/src/migrations/213_drop_submissions_email.sql ALTER TAB
 replay apps/social-service/src/migrations/214_canaquiz_game_access.sql SET timeout, ADD COLUMN IF NOT EXISTS
 replay apps/social-service/src/migrations/215_canaquiz_player_removed_character.sql SET timeout, ADD COLUMN IF NOT EXISTS
 replay apps/social-service/src/migrations/216_canaquiz_moderation.sql SET timeout, ADD COLUMN IF NOT EXISTS
-skip apps/social-service/src/migrations/217_calendar_month_project_spaces.sql INSERT INTO calendar_month_project_spaces is not schema-only
+skip apps/social-service/src/migrations/218_calendar_month_project_spaces.sql INSERT INTO calendar_month_project_spaces is not schema-only
