@@ -44,7 +44,7 @@
    * RAISED AND SUNK (owner's mockups, 2026-11-28, after the flat tonal of 2026-11-04): a hidden cell is a RAISED tile - a
    * face, a lit top edge and a darker bottom edge, the `--ms-*` tokens, one pair of values per theme - and a dug one is
    * flat and sunk (`--ms-open`). The edge is a border and a gradient, never a box-shadow: the ring (Tailwind draws it
-   * with box-shadow) and the hint's glow keep working, and the cell's box does not change, so the board's geometry is
+   * with box-shadow) keeps working, and the cell's box does not change, so the board's geometry is
    * untouched. The only colour on the board is the numbers, the gold flag and the red mine. The pressed first-dig
    * cell keeps the pulse.
    */
@@ -65,9 +65,9 @@
    */
   const ring = $derived(
     highlight === 'hint'
-      ? 'ms-hint ring-accent ring-2 ring-inset'
+      ? 'ring-accent ring-2 ring-inset'
       : highlight === 'wrong'
-        ? 'ms-hint ms-hint-wrong ring-red-err ring-2 ring-inset'
+        ? 'ring-red-err ring-2 ring-inset'
         : highlight === 'read'
           ? 'ring-(--ms-ring) ring-2 ring-inset'
           : highlight === 'far'
@@ -160,30 +160,6 @@
 
   .ms-pending {
     animation: ms-pending-pulse calc(2s * var(--ms-anim, 1)) cubic-bezier(0.4, 0, 0.6, 1) infinite;
-  }
-
-  /*
-   * The bulb's highlight: the ring stays, and a glow in the ring's own colour breathes around it so
-   * the eye finds the cell on a board of 576. Scaled by `--ms-anim` like the rest; at "none" the
-   * duration is zero, the animation ends at once and only the ring is left. The glow is a `filter`, not
-   * a `box-shadow`: Tailwind draws the ring WITH box-shadow, which the glow would erase. Lifted above
-   * its neighbours, which the grid paints after it.
-   */
-  @keyframes ms-hint-glow {
-    50% {
-      filter: drop-shadow(0 0 calc(var(--spacing) * 1.5) var(--ms-glow));
-    }
-  }
-
-  .ms-hint {
-    --ms-glow: color-mix(in srgb, var(--accent) 70%, transparent);
-    position: relative;
-    z-index: 1;
-    animation: ms-hint-glow calc(1.6s * var(--ms-anim, 1)) ease-in-out infinite;
-  }
-
-  .ms-hint-wrong {
-    --ms-glow: color-mix(in srgb, var(--red-err) 70%, transparent);
   }
 
   /* Hidden tile: a raised face - lit top edge, shaded bottom edge. Static: the border sits INSIDE the cell's box (box-border), so the box and the touch area are the cell size, unchanged. */

@@ -27,7 +27,13 @@
   import { m } from '$lib/paraglide/messages';
   import type { ConversationSummary } from '$lib/mail/mailTypes';
   import type { MailSwipeAction } from '$lib/mail/mailGestures';
-  import { mailListDate, rowFaces, sendersLine } from '$lib/mail/mailFormat';
+  import {
+    mailListDate,
+    recipientFaces,
+    recipientsLine,
+    rowFaces,
+    sendersLine,
+  } from '$lib/mail/mailFormat';
 
   interface Props {
     conversation: ConversationSummary;
@@ -40,6 +46,11 @@
     selecting: boolean;
     /** The conversation open beside the list (wide layout). */
     active: boolean;
+    /**
+     * The row is a DRAFT (the Drafts folder is listed): it names who it is addressed to, with a draft
+     * marker, instead of a sender - and a press reopens it in the composer.
+     */
+    draft?: boolean;
     /** The swipe's drawn offset, in px (0 at rest). */
     offset: number;
     /** What letting go does now, when armed. */
@@ -63,6 +74,7 @@
     selected,
     selecting,
     active,
+    draft = false,
     offset,
     armed,
     side,
@@ -103,8 +115,12 @@
   }
 
   const unread = $derived(conversation.unreadCount > 0 || conversation.flags.unread);
-  const faces = $derived(rowFaces(conversation.senders, self));
-  const senders = $derived(sendersLine(conversation.senders, self));
+  const faces = $derived(
+    draft ? recipientFaces(conversation.recipients ?? []) : rowFaces(conversation.senders, self)
+  );
+  const senders = $derived(
+    draft ? recipientsLine(conversation.recipients ?? []) : sendersLine(conversation.senders, self)
+  );
   const subject = $derived(conversation.subject || m.mail_no_subject());
 
   /** A press on the row: Ctrl/Cmd toggles, Shift selects a range, else it toggles while selecting, or opens. */
@@ -208,6 +224,11 @@
               : 'font-semibold'}"
             data-mail-row-senders>{senders}</span
           >
+          {#if draft}
+            <span class="text-red-err shrink-0 text-xs font-semibold" data-mail-row-draft
+              >{m.mail_draft_label()}</span
+            >
+          {/if}
           <!-- THE THREAD COUNT: its own pill after the names, never part of the subject string
                (owner, 2026-12-10: "Re: Gala XYZ3" read as one subject). -->
           {#if conversation.messageCount > 1}

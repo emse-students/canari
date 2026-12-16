@@ -1,8 +1,9 @@
 import { m } from '$lib/paraglide/messages';
 import { getLocale } from '$lib/paraglide/runtime';
 import { Log } from '$lib/utils/Log';
+import { OWN_DRAFT } from './mailTypes';
 import type { MailAccount, MailAddress, MailMessage, OutgoingMessage } from './mailTypes';
-import { mailFontStack } from './mailFont';
+import { fontOfHtml, mailFontStack } from './mailFont';
 import { hasMailFormatting, renderMailMarkdown } from './mailMarkdown';
 import { BAR_STYLE, escapeHtml } from './mailSentHtml';
 
@@ -383,4 +384,34 @@ export function composeSent(
   }
   const inner = `${typedHtml}${quoteHtml}`;
   return { text, html: stack ? `<div style="font-family:${stack}">${inner}</div>` : inner };
+}
+
+/**
+ * A SERVER DRAFT, REOPENED IN THE COMPOSER (owner screenshot, 2026-12-16: the Drafts folder had no way
+ * back into a draft). Recipients (Bcc included, a draft is the sender's own copy), subject and body
+ * come back as typed; the text half is the markdown source `composeSent` kept, so a formatted draft
+ * edits as it was written (an HTML-only draft reads through {@link htmlToText}). Its files are the
+ * parts the server already holds, carried by reference like a forward's (`forwardedParts`, never
+ * downloaded again), and `draftId` is the draft itself, so every save replaces it and the send removes it.
+ * What it answers (`origid`, `rt`, `In-Reply-To`) is kept so Zimbra still threads it; the typeface is
+ * read back from the HTML half.
+ */
+export function draftMessage(draft: MailMessage): OutgoingMessage {
+  Log.d('MAIL-COMPOSE', `resuming a draft (${draft.attachments.length} part(s))`);
+  const origin = draft.draftOrigin
+    ? { ...draft.draftOrigin, messageIdHeader: draft.inReplyTo ?? null }
+    : null;
+  return {
+    ...emptyMessage(),
+    to: draft.to,
+    cc: draft.cc,
+    bcc: draft.bcc ?? [],
+    subject: draft.subject,
+    text: draft.text ?? (draft.html !== null ? htmlToText(draft.html) : ''),
+    font: fontOfHtml(draft.html),
+    // The draft's own parts are named by the marker, not by an id the next save replaces.
+    forwardedParts: draft.attachments.map((a) => ({ messageId: OWN_DRAFT, part: a.part })),
+    origin,
+    draftId: draft.id,
+  };
 }

@@ -83,6 +83,9 @@
   import {
     localDraftOf,
     mailDraftSlot,
+    RESUMED_KIND,
+    keptCopyIsCurrent,
+    moveKeptCopy,
     type MailDraftStore,
     type MailLocalDraft,
   } from '$lib/mail/mailLocalDraft';
@@ -108,6 +111,11 @@
      * outbox is the reader's own text, not a `mailto:` link.
      */
     keep?: boolean;
+    /**
+     * A composer opened on a draft of the server (`kind` `draft`): the date of that draft. The device copy
+     * records it, and a copy based on another date is older than the server's draft and is not restored.
+     */
+    basedDate?: number | null;
     /** The server holds the message now (sent, owed by the outbox, or saved as a draft). */
     onSettled?: () => void;
     /** The account's address, the From of what is sent. It is NOT shown while it is the only one. */
@@ -139,6 +147,7 @@
     drafts = null,
     kind = 'new',
     keep = false,
+    basedDate = null,
     from,
     senders = [],
     onFromChange,
@@ -159,7 +168,9 @@
   const accountId = currentMailClient()?.userId ?? null;
   let draft = $state<OutgoingMessage>({
     ...base,
-    font: accountId ? readMailFont(accountId) : 'default',
+    // svelte-ignore state_referenced_locally
+    // A resumed draft keeps the typeface it was written in (`draftMessage`), whatever the account picked since.
+    font: initial.font ?? (accountId ? readMailFont(accountId) : 'default'),
   });
   /** The quoted original (text, `> ` lines), shown below the field and joined to it on send. */
   let quote = $state(initialSplit.quote);
@@ -301,7 +312,10 @@
   const keepable =
     !!drafts && (keep || initial.origin !== null || !composeDirty(initial, emptyMessage()));
   // svelte-ignore state_referenced_locally
-  const localSlot = mailDraftSlot(kind, initial);
+  let localSlot = mailDraftSlot(kind, initial);
+  /** The server draft's date the copy is based on; `null` once this composer saved the draft itself. */
+  // svelte-ignore state_referenced_locally
+  let copyBase: number | null = basedDate;
   /** The open has looked for a kept copy: before that nothing is written, nothing is cleared. */
   let localChecked = $state(false);
   /** The server holds the message (sent, or saved as a draft): the device copy is over. */
@@ -313,7 +327,22 @@
     void (async () => {
       if (keepable) {
         const kept = await drafts!.load(localSlot);
-        if (kept && !composeDirty(draft, base)) {
+        // A resumed draft opens already holding the server's text: the kept copy is NEWER (it is cleared
+        // once the server saves), so it wins there too - unless the server's draft moved on since
+        // (another device saved it): then the copy is the OLDER text and the server's stays, said aloud.
+        const resumed = kind === RESUMED_KIND;
+        if (
+          kept &&
+          resumed &&
+          !keptCopyIsCurrent(kept, { draftId: draft.draftId, date: basedDate })
+        ) {
+          Log.w(
+            'MAIL-UI',
+            'the kept copy is based on an older server draft - the server text is opened, the copy dropped'
+          );
+          drafts!.clear(localSlot);
+          showToast(m.mail_draft_server_newer(), 'info');
+        } else if (kept && (resumed || !composeDirty(draft, base))) {
           Log.d('MAIL-UI', 'composer restored from the copy kept on this device');
           const split = bodyWithoutQuote(kept.text, quote);
           Log.d('MAIL-UI', `kept copy restored, quote ${split.quote ? 'kept' : 'dropped'}`);
@@ -343,6 +372,25 @@
     }
   }
 
+  /**
+   * THE CONTRACT OF A SAVE THAT REPLACES THE DRAFT (every `SaveDraft` returns a NEW id; the idle autosave
+   * calls this after each one): the new id becomes `draftId`, so the next save replaces IT, and a resumed
+   * draft's device copy moves to the slot of that id, so a kill after the save still finds it where the
+   * Drafts folder will point. The parts held by reference need nothing: they name the draft by
+   * {@link OWN_DRAFT}, resolved to the current id when the request is built.
+   */
+  export async function adoptSavedId(saved: string): Promise<void> {
+    Log.d('MAIL-UI', 'the draft was replaced by the server under a new id');
+    draft.draftId = saved;
+    copyBase = null;
+    if (!keepable || localSettled) return;
+    const next = mailDraftSlot(kind, { origin: initial.origin, draftId: saved });
+    if (next === localSlot) return;
+    const from = localSlot;
+    localSlot = next;
+    await moveKeptCopy(drafts!, from, next, { draftId: saved, basedDate: null });
+  }
+
   /** Forgets the device copy, and the text still waiting to be written; wins over a write in flight. */
   function forgetLocalCopy(): void {
     localLatest = null;
@@ -361,7 +409,7 @@
     // Tracks every typed field: the snapshot reads them all.
     const typed = dirty ? localDraftOf(typedMessage()) : null;
     if (!keepable || !localChecked || localSettled) return;
-    if (typed) void keepOnDevice(typed);
+    if (typed) void keepOnDevice(kind === RESUMED_KIND ? { ...typed, basedDate: copyBase } : typed);
     else forgetLocalCopy();
   });
 
@@ -452,7 +500,7 @@
     closing = true;
     Log.d('MAIL-UI', 'composer closed with content - saved as a draft');
     try {
-      draft.draftId = await api.saveDraft(outgoing());
+      await adoptSavedId(await api.saveDraft(outgoing()));
       settleLocalCopy('saved as a draft');
       showToast(m.mail_draft_saved(), 'info');
     } catch (err) {

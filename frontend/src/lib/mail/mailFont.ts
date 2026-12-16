@@ -64,3 +64,33 @@ export function writeMailFont(userId: string, font: MailFont, store: Storage = l
     Log.w('MAIL-FONT', `ERROR: the typeface could not be kept (${String(err)})`);
   }
 }
+
+/** A font stack as compared across serialisers: lower case, no space, one quote style. */
+function normalisedStack(stack: string): string {
+  return decodeStyleEntities(stack).replace(/"/g, "'").replace(/\s+/g, '').toLowerCase();
+}
+
+/** The quote entities a serialiser may write inside a `style` attribute. */
+function decodeStyleEntities(value: string): string {
+  return value.replace(/&#0*39;|&apos;/gi, "'").replace(/&quot;|&#0*34;/gi, '"');
+}
+
+/**
+ * The typeface a saved HTML body was written in: the stack `composeSent` puts on the outer wrapper
+ * (`<div style="font-family:...">`), read back from the draft so a resumed draft keeps its font.
+ * `default` when the body names none or a stack this app did not write (another client's draft).
+ */
+export function fontOfHtml(html: string | null): MailFont {
+  if (!html) return 'default';
+  const found = /^\s*<div\s+style=(?:"([^"]*)"|'([^']*)')/i.exec(html);
+  // Entities first: an encoded quote (`&#39;`) holds a semicolon that would cut the declaration short.
+  const style = decodeStyleEntities(found?.[1] ?? found?.[2] ?? '');
+  const family = /font-family\s*:\s*([^;]*)/i.exec(style)?.[1];
+  if (!family) return 'default';
+  const wanted = normalisedStack(family);
+  for (const [font, stack] of Object.entries(MAIL_FONT_STACKS)) {
+    if (normalisedStack(stack) === wanted) return font as MailFont;
+  }
+  Log.d('MAIL-FONT', 'a draft names a typeface stack this app did not write - using the default');
+  return 'default';
+}
