@@ -703,12 +703,20 @@
             <div
               aria-hidden="true"
               data-media-stack-tab={tab.depth}
-              class="border-cn-border pointer-events-none absolute rounded-t-2xl border border-b-0 motion-safe:transition-transform motion-safe:duration-450 motion-safe:ease-[cubic-bezier(.2,.8,.2,1)] motion-safe:group-hover/pile:transform-[translateY(calc(-1*var(--lift)))_rotate(var(--tilt))] motion-safe:group-active/pile:transform-[translateY(calc(-1*var(--lift)))_rotate(var(--tilt))] {tab.depth ===
+              class="border-cn-border pointer-events-none absolute overflow-hidden rounded-t-2xl border border-b-0 motion-safe:transition-transform motion-safe:duration-450 motion-safe:ease-[cubic-bezier(.2,.8,.2,1)] motion-safe:group-hover/pile:transform-[translateY(calc(-1*var(--lift)))_rotate(var(--tilt))] motion-safe:group-active/pile:transform-[translateY(calc(-1*var(--lift)))_rotate(var(--tilt))] {tab.depth ===
               1
                 ? 'bg-cn-surface-alt'
                 : 'bg-control-fill'}"
               style="top: {tab.topRem}rem; bottom: 0; left: {tab.insetPercent}%; right: {tab.insetPercent}%; --lift: {tab.liftRem}rem; --tilt: {tab.tiltDeg}deg"
-            ></div>
+            >
+              {#if mediaStack.members[tab.depth]}
+                <StackBackCard
+                  media={mediaStack.members[tab.depth].media}
+                  enabled={!!blobUrl}
+                  {distance}
+                />
+              {/if}
+            </div>
           {/each}
           <div class="rounded-t-bubble relative overflow-hidden">
             {@render pictureFrame()}

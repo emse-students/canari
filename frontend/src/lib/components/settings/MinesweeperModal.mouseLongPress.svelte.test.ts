@@ -13,6 +13,7 @@ vi.mock('$lib/minesweeper/trust', async (importOriginal) => ({
   isTrustedEvent: () => true,
 }));
 vi.mock('$lib/minesweeper/api', () => ({
+  resendOwedDeclares: vi.fn().mockResolvedValue([]),
   startMinesweeperChallenge: vi.fn().mockRejectedValue(new Error('no server in this test')),
   submitMinesweeperChallenge: vi.fn(),
   reportMinesweeperChallengeStarted: vi.fn().mockResolvedValue(undefined),

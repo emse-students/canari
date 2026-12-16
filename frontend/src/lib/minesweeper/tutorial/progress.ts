@@ -8,7 +8,8 @@ import { ALL_LESSON_IDS } from './path';
  * value that is not what we wrote is LOGGED AND IGNORED - the path then starts blank, it never breaks.
  *
  * It is a record of what the player did, never a score: no streak, no points, no medals (charter, principle 3
- * - your attention is not for sale). Nothing here reaches the server, the engine or a game.
+ * - your attention is not for sale). The progress itself stays on the device; only the whole training being solved is declared once (`trainingComplete`),
+ * and nothing here reaches the engine or a game.
  */
 export { TUTORIAL_PROGRESS_KEY };
 
@@ -88,4 +89,11 @@ export function markLampUsed(): TutorialProgress {
   const next = { ...current, lampUsed: true };
   saveTutorialProgress(next);
   return next;
+}
+
+/** True when every lesson of the whole training (both tabs) is solved: what "Le Pic qui Chante" is declared on. */
+export function trainingComplete(progress: TutorialProgress): boolean {
+  const done = new Set(progress.done);
+  for (const id of ALL_LESSON_IDS) if (!done.has(id)) return false;
+  return true;
 }
