@@ -821,6 +821,7 @@ function handOffToNative(): Promise<void> | null {
     text: pending.slice(from).join('\n'),
   };
   spilledThroughSeq = record.lastSeq;
+  const stretch = screenEdges;
   return appendSpill(record).then(
     () => undefined,
     (error: unknown) => {
@@ -830,6 +831,14 @@ function handOffToNative(): Promise<void> | null {
       // Said ONCE per off-screen stretch, and it ends the per-line hand-off until the next screen
       // edge: this line is itself captured (after an await), and re-offering it would post a bigger
       // record to a native side that just refused, looping at IPC speed.
+      if (stretch !== screenEdges) {
+        // A failure from an OLDER stretch must not mute (or speak for) the current one: not captured
+        // (debug), its lines are re-offered by the rewind above.
+        console.debug(
+          `[APPLOG] a hand-off of an earlier off-screen stretch failed after the screen changed: ${String(error)}`
+        );
+        return;
+      }
       if (handOffFailed) return;
       handOffFailed = true;
       console.error(
@@ -861,7 +870,20 @@ async function foldSpillIntoRing(): Promise<void> {
     }
     let recovered = 0;
     let stored = 0;
-    for (const record of records) {
+    // Per session in sequence order, sessions in file order: a failed record re-offered later in the
+    // file (A fails, B lands, C carries A..B+1) would otherwise be trimmed by B's coverage and lose A.
+    const sessionOrder = [...new Set(records.map((r) => r.session))];
+    const ordered = records
+      .map((record, index) => ({ record, index }))
+      .sort(
+        (a, b) =>
+          sessionOrder.indexOf(a.record.session) - sessionOrder.indexOf(b.record.session) ||
+          a.record.firstSeq - b.record.firstSeq ||
+          b.record.lastSeq - a.record.lastSeq ||
+          a.index - b.index
+      )
+      .map((x) => x.record);
+    for (const record of ordered) {
       const have = covered.get(record.session) ?? 0;
       if (record.lastSeq <= have) continue;
       let { firstSeq, text } = record;

@@ -1368,6 +1368,47 @@ describe('the leave-screen hand-off to the native process (iPhone 12, 1.10.3-alp
     ).join('\n'),
   });
 
+  it('a failed record re-offered after a later success loses no line at the fold (A fails, B lands, C carries 5..7)', async () => {
+    spill.file.push(JSON.stringify(rec('old', 6, 6)), JSON.stringify(rec('old', 5, 7)));
+    await boot();
+    const { text } = await appLog.readAppLog();
+    for (const n of [5, 6, 7]) {
+      expect(text.match(new RegExp(`old #${n}$`, 'gm')) ?? []).toHaveLength(1);
+    }
+    expect(text.indexOf('old #5')).toBeLessThan(text.indexOf('old #6'));
+    expect(text.indexOf('old #6')).toBeLessThan(text.indexOf('old #7'));
+  });
+
+  it('a failure of an EARLIER stretch landing in a new one neither mutes nor speaks for it', async () => {
+    spill.manual = true;
+    const error = vi.spyOn(console, 'error').mockImplementation(() => {});
+    const debug = vi.spyOn(console, 'debug').mockImplementation(() => {});
+    appLog.installAppLogFlushTriggers();
+    appLog.captureConsoleLine('log', ['[API] stretch one']);
+    screen.change(false); // stretch one, record 0
+    screen.change(true);
+    screen.change(false); // stretch two
+    appLog.captureConsoleLine('log', ['[LIFECYCLE] stretch two']); // record 1 (or more)
+    const last = spill.settles.length - 1;
+    spill.settles[0](false); // the old failure lands in the new stretch
+    await holdsSettled();
+    await Promise.resolve();
+    await Promise.resolve();
+    const said = () =>
+      error.mock.calls.filter((c) =>
+        String(c[0]).includes('hand-off to the native process failed')
+      );
+    expect(said()).toHaveLength(0);
+    expect(
+      debug.mock.calls.some((c) => String(c[0]).includes('earlier off-screen stretch failed'))
+    ).toBe(true);
+    // The real failure of the current stretch is still said.
+    spill.settles[last](false);
+    await Promise.resolve();
+    await Promise.resolve();
+    expect(said()).toHaveLength(1);
+  });
+
   it('at the next boot the lines the IndexedDB write never stored are folded in, in order, then discarded', async () => {
     spill.file.push(JSON.stringify(rec('old', 1, 3)));
     await boot();
