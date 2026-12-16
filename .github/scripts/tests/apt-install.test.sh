@@ -3,6 +3,8 @@
 # the rest. The runner's own ubuntu.sources names no host, only the mirror list: missing that form
 # set Ubuntu itself aside on 2026-12-14 and every Rust job failed with "Unable to locate package".
 set -euo pipefail
+# The runner this test RUNS on must not choose the branch it tests: the self-hosted cases set it.
+unset RUNNER_ENVIRONMENT
 here="$(cd "$(dirname "$0")/.." && pwd)"
 dir="$(mktemp -d)"
 trap 'rm -rf "$dir"' EXIT
