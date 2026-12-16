@@ -20,10 +20,10 @@ import {
 import { stateChannelIdOf, type StateScope } from './stateScope';
 
 /** `authored`: a permission holder wrote it on purpose. `mirrored`: re-sealed from the server's plaintext. */
-export type StateRecordOrigin = 'authored' | 'mirrored';
+type StateRecordOrigin = 'authored' | 'mirrored';
 
 /** What a record says, by kind. */
-export type StateContent =
+type StateContent =
   | { kind: 'community'; name: string; slug: string }
   | { kind: 'salon'; name: string }
   /** `labels` maps a role id to its `displayLabel`. */

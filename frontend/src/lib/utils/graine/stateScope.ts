@@ -11,7 +11,7 @@
  */
 
 /** The three kinds of record, each with its OWN text so one can never open as another. */
-export type StateRecordKind = 'community' | 'salon' | 'roles';
+type StateRecordKind = 'community' | 'salon' | 'roles';
 
 /** What a state text names: a community (community, roles) or one salon. */
 export type StateScope =
