@@ -1,5 +1,12 @@
 import { describe, expect, it } from 'vitest';
-import { isAnimatedWebp, scanPng, sniffImageFormat, webpMayHaveAlpha } from './imageFormat';
+import {
+  MAX_PNG_CHUNKS_BEFORE_IDAT,
+  PngChunkFloodError,
+  isAnimatedWebp,
+  scanPng,
+  sniffImageFormat,
+  webpMayHaveAlpha,
+} from './imageFormat';
 
 const enc = (s: string) => Array.from(new TextEncoder().encode(s));
 const pad = (bytes: number[], to = 32) =>
@@ -83,10 +90,10 @@ function pngBytes(
   dataOf?: (type: string) => number[] | undefined
 ) {
   const chunk = (type: string, length: number, data?: number[]) => [
-    0,
-    0,
-    0,
-    length,
+    (length >>> 24) & 0xff,
+    (length >>> 16) & 0xff,
+    (length >>> 8) & 0xff,
+    length & 0xff,
     ...enc(type),
     ...(data ?? dataOf?.(type) ?? Array.from({ length }, () => 0)),
     0,
@@ -110,6 +117,26 @@ const readerOf = (bytes: Uint8Array) => async (at: number, length: number) =>
 const scan = (bytes: Uint8Array) => scanPng(readerOf(bytes), bytes.length);
 
 describe('scanPng', () => {
+  it('refuses a crafted run of chunks before the first IDAT, and takes one just under the cap', async () => {
+    const run = (n: number) =>
+      pngBytes(
+        2,
+        Array.from({ length: n }, () => ['tEXt', 0] as [string, number])
+      );
+    await expect(scan(run(MAX_PNG_CHUNKS_BEFORE_IDAT + 10))).rejects.toBeInstanceOf(
+      PngChunkFloodError
+    );
+    // IHDR counts as one chunk, so cap - 2 text chunks plus the IDAT stays inside.
+    const ok = pngBytes(2, [
+      ...Array.from(
+        { length: MAX_PNG_CHUNKS_BEFORE_IDAT - 3 },
+        () => ['tEXt', 0] as [string, number]
+      ),
+      ['IDAT', 1],
+    ]);
+    await expect(scan(ok)).resolves.toMatchObject({ animated: false });
+  });
+
   it('reads transparency from the colour type, and from tRNS on the types that need it', async () => {
     expect((await scan(pngBytes(6, [['IDAT', 1]]))).alpha).toBe(true);
     expect((await scan(pngBytes(4, [['IDAT', 1]]))).alpha).toBe(true);
