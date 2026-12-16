@@ -1776,7 +1776,7 @@ specific than it first looked: the recipient query is `a.isBDE = true AND (permi
 VALIDATE_EVENTS)`, so the grant must be on **the BDE**, while the proposer needs `PROPOSE_EVENT` on
 a NON-BDE association. **That last clause stopped being true on 2026-09-14** - no creation path
 validates any more, whoever asks, so a proposal is now the only outcome and the precondition it
-described is gone ([social-service](services/social-service.md#nothing-is-validated-by-the-act-of-creating-it)).
+described is gone ([social-service](services/social-service-associations.md#calendar-events)).
 It is left here because the 2026-09-09 run was arranged around it.
 Both grants name their account by its OIDC SUBJECT (`subjectFor` in the harness's `accounts.mjs`),
 because the display name that was used for this on the morning of the same day granted the wrong
@@ -4658,7 +4658,7 @@ The reading has one setup and three checks:
   process in which the app was loaded since it last died answers `prepare refused
   reason=warm-process` and sends nothing, by design.
 - **Phone (logcat).** Both of these lines appear (their wording since the typed answer, see
-  [chat-delivery](services/chat-delivery.md#the-background-welcome-answers-what-happened-and-the-stage-is-merged-only-on-an-acceptance-2026-10-22)):
+  [chat-delivery](services/chat-delivery-mls-background-welcome.md#how-it-works-today)):
   - `processWelcomeRequestBackground: Welcome staged ... baseEpoch=N`;
   - `processWelcomeRequestBackground: group=... target=... accepted at base N - Welcome sent - staged Add merged`.
 
@@ -6059,7 +6059,7 @@ No phone and no write. Production's `1.7.2` containers (all recreated 2026-11-20
 | --- | --- | --- |
 | `[PUSH_BLIND]` by platform (entry deleted 2026-11-22, read) | **`PASS`, zero lines** | None in chat-delivery from the window's opening (2026-11-21 04:00Z) to its last line (2026-11-22 00:01Z), none in chat-gateway, core-service or social-service; 3140 push lines carried in the window. So no iOS `missing=seed refused=none`, no Android `held=true`. The `[GRAINE_MIRROR]` once-and-never half still has no instrument on a store build |
 | The daily `[PUSH_COVERAGE]` line (entry deleted 2026-11-22, read) | **`FAIL`: not 0, and worse on `1.7.2`** | 2026-11-21 22:18Z: 250 native devices ran, 43 without a registration; `android build=1.7.2 without=18/29 last: unstated=18`, `ios build=1.7.2 without=25/26 last: unstated=25`; no `1.7.0` or `1.7.1` WARN. By stated outcome every `1.7.0`/`1.7.1` device holds its row; of the `1.7.2` ones 19 Android and 26 iOS hold none, against 11 and 1. About 80 % against about 0 % before: a candidate regression of `1.7.2` (the build carrying #3891), to be filed as a P1 with this tally |
-| Migration 176, the aftermath (held, now deleted; [reels](services/reels.md#migration-176-the-videos-already-posted-became-reels-read-in-production-2026-11-22)) | **`PASS`** | 47 converted rows, 0 due, earliest expiry 2027-10-05, no `[REEL_GC]` deletion, `Reel backfill: 62 live reel blob(s), 0 refused, 0 not reached`. The first boot's own line went with its container; the `1.7.2` boot's covers every live reel |
+| Migration 176, the aftermath (held, now deleted; [reels](services/reels.md#the-rule-what-is-a-canareel)) | **`PASS`** | 47 converted rows, 0 due, earliest expiry 2027-10-05, no `[REEL_GC]` deletion, `Reel backfill: 62 live reel blob(s), 0 refused, 0 not reached`. The first boot's own line went with its container; the `1.7.2` boot's covers every live reel |
 | The MiConnect terms stage, the production read (deleted; [authentik](infrastructure/authentik.md#the-terms-of-use-are-a-stage-of-the-authorization-flow-2026-10-16)) | **`PASS`** | All eight providers on `miconnect-authorization`; 83 accounts carry `cgu_version` `2026-11-20`, so real people saw the page and accepted it; no `policy_exception` from a consent policy (two from `miconnect-password-superuser`, another flow) |
 | Replay bytes, the first week ([entry](backlog.d/lives-replay-chat-cap-and-polling.md#live-replays---a-finished-live-is-kept-three-days-and-shown-as-a-canareel-owner-2026-11-07-designed-and-decided-2026-11-09-built-on-since-2026-11-19-the-readings-owed)) | **`PARTIAL`** | One replay, 0.37 h; `live_segments` 666 files 411 MiB (about 1.1 GB per hour of live, inside the forecast), disk 39 % used. The week ends 2026-11-26 |
 | The Sky handoff boot line ([entry](backlog.d/ecosystem-sign-in-handoff-sky-cercle-migallery.md#p3---core-services-boot-read-of-skys-handoff-access-timed-out-against-miconnect-once-2026-11-20)) | **`PARTIAL`, one clean boot of two** | The `1.7.2` boot read `migallery`, `le-cercle` and `sky` at LOG within 3 s, no timeout |

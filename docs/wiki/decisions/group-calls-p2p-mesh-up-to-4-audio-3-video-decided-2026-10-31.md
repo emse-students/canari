@@ -88,7 +88,7 @@ Each is one pull request or more; none is built by the D3 change.
    [calls](../frontend/modules/calls.md#group-calls---the-mesh-server-half-wp-gc2-2026-11-13));
    **past the cap is REFUSED (`room-full`) as an interim decision, superseded by D1 when WP-GC3
    lands.** **The 3-party CI call is BUILT** (`run.mjs --scenario mesh`, every directed leg proven
-   under its sender's key, [call-service](../services/call-service.md#the-mesh-scenario-wp-gc2-2026-11-13)).
+   under its sender's key, [call-service](../services/call-service.md#the-mesh-scenario)).
    **Client half BUILT 2026-11-13** (one leg per participant in the one call service, the
    `group_call` invite kind an old build drops, per-leg keys and transforms, WP-C11's decline and
    last-leave rules, the tile grid and the start control behind `group_calls_mode = mesh`:
@@ -115,7 +115,7 @@ Each is one pull request or more; none is built by the D3 change.
    SFU's atomic seat cap (2..=8), the sender's user id as each forwarded track's stream id, and the
    late joiner's renegotiation; a 5-party encrypted call through the SFU in CI
    ([calls](../frontend/modules/calls.md#the-relay-leg-wp-gc4-2026-11-13),
-   [call-service](../services/call-service.md#the-relay-for-a-group-call-wp-gc4-2026-11-13)).
+   [call-service](../services/call-service.md#a-relayed-group-call-sfu-mode)).
    `cloudflare` joined the setting with WP-GC3 (2026-11-16). **Client leg BUILT as a module 2026-11-16**
    (`services/callSfuLeg.ts`, `roomTokenMode` - a signed `cloudflare` mode is refused as
    `RoomTokenModeUnsupportedError`; the SFU `Joined { others }`; the CI's relayed call now runs through

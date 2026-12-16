@@ -6,8 +6,8 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 Entries here are condensed. The full account behind each one - what a user saw, what caused
-it, and what was decided - is in [`docs/changelog-archive.md`](docs/changelog-archive.md),
-which is also where every release up to and including v0.13.1 now lives.
+it, and what was decided - is in the git history,
+where every release up to and including v0.13.1 is kept.
 
 **Unreleased changes are not written here**: each one is a file in [`changelog.d/`](changelog.d/README.md),
 folded under its version by the stable release that ships it.
@@ -233,7 +233,7 @@ A photo or video smaller than the screen now fills the viewer (contain with upsc
 
 ### Added - Android reports why a wake was not fetched
 
-The Android wake handler now counts the visible wakes it received, those it skipped with the app in front, those held for lack of a network and those recovered, and reports the counts (no ids) on its next wake fetch; the server records them under `wake_device`, so G6's `unfetched` has causes ([chat-delivery](docs/wiki/services/chat-delivery.md#push-delivery-records---daily-totals-and-the-last-delivery-per-device-2026-11-21)).
+The Android wake handler now counts the visible wakes it received, those it skipped with the app in front, those held for lack of a network and those recovered, and reports the counts (no ids) on its next wake fetch; the server records them under `wake_device`, so G6's `unfetched` has causes ([chat-delivery](docs/wiki/services/chat-delivery-push-delivery-records.md)).
 
 ### Added - the 1.11.0 what's-new: react to a mail with an emoji, stay signed in for a month
 
@@ -374,7 +374,7 @@ kept per account. An unformatted mail stays plain text. The composer no longer s
 
 ### Fixed - a download whose client already left logs one DEBUG line, not an ERROR stack
 
-`GET /media/:id` piped onto a response the reader had already closed, which threw into Nest's catch-all (an ERROR with no media id). It now logs one DEBUG line (the same as a reader leaving mid-body) naming the media and releases the store read ([media-service](docs/wiki/services/media-service.md#a-download-whose-reader-already-left-2026-12-12)).
+`GET /media/:id` piped onto a response the reader had already closed, which threw into Nest's catch-all (an ERROR with no media id). It now logs one DEBUG line (the same as a reader leaving mid-body) naming the media and releases the store read ([media-service](docs/wiki/services/media-client-download.md)).
 
 ### Fixed - A media send refused because the browser's storage closed says so
 
@@ -912,7 +912,7 @@ The notice `lydia_refund_issued` is switched on: its floor (`1.5.3`) is below `m
 
 ### Fixed - the media cache obeys the limit the member chose, and Settings shows used / limit
 
-Every cached copy is evicted oldest-first until the cache fits, including copies the server may no longer hold, and a device already over its limit comes under it at start-up. See [media-service](docs/wiki/services/media-service.md#the-local-copy-follows-the-cap-owner-2026-12-10). A media reopened after the server purged it will be sent back from the device in 1.10.2 ([backlog](docs/wiki/backlog.d/media-retention-reclaim-and-legacy.md#p2---a-media-reopened-after-its-retention-expiry-is-re-uploaded-from-the-device)).
+Every cached copy is evicted oldest-first until the cache fits, including copies the server may no longer hold, and a device already over its limit comes under it at start-up. See [media-service](docs/wiki/services/media-client-download.md). A media reopened after the server purged it will be sent back from the device in 1.10.2 ([backlog](docs/wiki/backlog.d/media-retention-reclaim-and-legacy.md#p2---a-media-reopened-after-its-retention-expiry-is-re-uploaded-from-the-device)).
 
 ### Docs - the Mi 9T readings of 1.10.1 are taken
 
@@ -958,7 +958,7 @@ On Messagerie, Communautes and Mail, unread items you have already seen keep a s
 
 ### Changed - the admin people list is searched and paged by the server
 
-`/admin/people` reads one page at a time (search on submit, "administrators only" and the counts answered by the server, "show more" for the next page) instead of loading every account, and a person's page now lists which profile fields changed and who changed them, never the values. See [core-service](docs/wiki/services/core-service.md#the-admin-people-list-s5-2026-12-08).
+`/admin/people` reads one page at a time (search on submit, "administrators only" and the counts answered by the server, "show more" for the next page) instead of loading every account, and a person's page now lists which profile fields changed and who changed them, never the values. See [core-service](docs/wiki/services/core-service-users.md#the-admin-people-list).
 
 ### Fixed - Android : les notifications jouent de nouveau les gazouillis de Canari au lieu du son par défaut
 
@@ -1023,7 +1023,7 @@ Media picked together and sent in one gesture are drawn as stacked sheets with a
 
 ### Fixed - replaced and orphaned stored images and vault documents are now deleted, and a failed delete is retried
 
-A replaced or deleted logo, event, product, partner or group image, and a deleted vault document, used to be removed by one best-effort call that was forgotten on failure. They go through a retried outbox that never deletes an object a row still cites, and other services only queue; two reconcilers (public images, storage orphans) and the outbox drain report in dry-run until their switches are set (the classification pass has its own). Writers and the drain follow one ordering protocol (a delete reservation in the media index, cleared by any new citation), so a delete never races a new reference. See [media-service](docs/wiki/services/media-service.md#reclaiming-stored-media-reliable-deletes-and-two-reconcilers-owner-2026-12-09).
+A replaced or deleted logo, event, product, partner or group image, and a deleted vault document, used to be removed by one best-effort call that was forgotten on failure. They go through a retried outbox that never deletes an object a row still cites, and other services only queue; two reconcilers (public images, storage orphans) and the outbox drain report in dry-run until their switches are set (the classification pass has its own). Writers and the drain follow one ordering protocol (a delete reservation in the media index, cleared by any new citation), so a delete never races a new reference. See [media-service](docs/wiki/services/media-reclaim-and-erasure.md#reclaiming-public-images-and-vault-documents-deletes-are-reliable).
 
 ### Changed - deleting an account or revoking a device empties the media cache, the logo cache is capped, object backups keep about 2 months
 
@@ -1090,7 +1090,7 @@ The text is kept on the device by the publish queue and the same id makes a repe
 
 ### Fixed - starting a conversation with someone could create two 1:1s with the same person
 
-A start for a person already being started now joins the running one, the server answers a second 1:1 creation with the live one instead of writing it, and an orphan 1:1 nobody is seated in no longer blocks a new start, and a new group is no longer created while the MLS state is handed to the background engines ([chat-delivery](docs/wiki/services/chat-delivery.md#one-live-11-per-creator-and-peer-2026-12-09)).
+A start for a person already being started now joins the running one, the server answers a second 1:1 creation with the live one instead of writing it, and an orphan 1:1 nobody is seated in no longer blocks a new start, and a new group is no longer created while the MLS state is handed to the background engines ([chat-delivery](docs/wiki/services/chat-delivery-conversations.md#one-live-11-per-creator-and-peer)).
 
 ### Fixed - a reaction or a poll vote tapped with no network is kept and sent when it is back
 
@@ -1258,7 +1258,7 @@ It showed at every start; two declines (or one "Activer") now end it for that ac
 
 ### Fixed - a salon set to Mentions stays quiet for a message that does not name you
 
-No tone, no dot on the community icon and no "1" on the salon row: the level now gates the sound and the count, and the server keeps one short-lived entry per member named, deleted once read, to count only what names you. See [chat delivery](docs/wiki/services/chat-delivery.md#a-conversations-notification-level---the-server-applies-none-and-counts-at-mentions-the-device-decides-the-banner).
+No tone, no dot on the community icon and no "1" on the salon row: the level now gates the sound and the count, and the server keeps one short-lived entry per member named, deleted once read, to count only what names you. See [chat delivery](docs/wiki/services/chat-delivery-notification-preferences.md#a-conversations-notification-level).
 
 ### Fixed - a Discussions search hit wears the conversation's real avatar
 
@@ -1302,7 +1302,7 @@ The hint was read through an import cycle before its list of modes existed, so e
 
 ### Fixed - a served download no longer mints an unclassified media entry, and a one-off pass classifies the 436 that exist
 
-A download of an object whose index entry was lost used to re-create it with no class, owner or size, so it could never be swept. It now serves the bytes and logs an error instead. A dry-run-first internal pass (group avatars asked of chat-delivery, each write guarded against a class given meanwhile) classifies the existing entries by what cites them and never deletes: [media-service](docs/wiki/services/media-service.md#the-one-off-classification-pass-and-the-download-that-minted-entries-2026-12-08), register C6.
+A download of an object whose index entry was lost used to re-create it with no class, owner or size, so it could never be swept. It now serves the bytes and logs an error instead. A dry-run-first internal pass (group avatars asked of chat-delivery, each write guarded against a class given meanwhile) classifies the existing entries by what cites them and never deletes: [media-service](docs/wiki/services/media-reclaim-and-erasure.md#the-classification-pass), register C6.
 
 ### Fixed - five visible interface defects (1.9.2)
 
@@ -1382,11 +1382,11 @@ The "in reply to" line of a reply to a reply named the thread's first author; th
 
 ### Fixed - a call still ringing while a release replaces call-service now connects
 
-The retiring replica hands each room that never paired to the next one through its caller, with a signed token the caller re-joins with, instead of leaving the callee to answer into a room the caller was never in ([call-service](docs/wiki/services/call-service.md#a-release-replaces-this-service-beside-the-old-one-2026-12-02)).
+The retiring replica hands each room that never paired to the next one through its caller, with a signed token the caller re-joins with, instead of leaving the callee to answer into a room the caller was never in ([call-service](docs/wiki/services/call-service-p2p.md#a-release-replaces-this-service-beside-the-old-one)).
 
 ### Changed - the stranded-seat report says why an inviter refused a device's KeyPackage
 
-The inviter posts the typed reason of each skipped KeyPackage after the Add; the seat stores it (additive column, migration 063) and the hourly report prints a per-reason breakdown, so an expired package is told apart from a bad signature. See [chat-delivery](docs/wiki/services/chat-delivery.md#a-roster-seat-is-not-a-key-and-only-a-welcome-tells-the-two-apart).
+The inviter posts the typed reason of each skipped KeyPackage after the Add; the seat stores it (additive column, migration 063) and the hourly report prints a per-reason breakdown, so an expired package is told apart from a bad signature. See [chat-delivery](docs/wiki/services/chat-delivery-mls-roster.md#how-it-works-today).
 
 ### Fixed - offline, the mail directory and the draft save no longer say the session expired
 
@@ -1601,11 +1601,11 @@ The wifi came back 3 ms after a failed wait and before its pause began, so the w
 
 ### Changed - the media download streams from the store instead of reading the whole file first
 
-`GET /api/media/:id` sends its head at once and the body as the store yields it, keeping `Range` (206) and `HEAD`; a client that hangs up stops the store read. A video no longer waits for the server's whole read before it shows any progress ([media-service](docs/wiki/services/media-service.md#the-download-streams-the-head-leaves-before-the-object-is-read-2026-12-06)).
+`GET /api/media/:id` sends its head at once and the body as the store yields it, keeping `Range` (206) and `HEAD`; a client that hangs up stops the store read. A video no longer waits for the server's whole read before it shows any progress ([media-service](docs/wiki/services/media-segmented-format.md#the-download-streams)).
 
 ### Fixed - the media index lives in Postgres, the first step to a media-service with no release gap
 
-media-service keeps its index (every object's class, owner, clocks and holds, and the erased-owner record) in Postgres, read and written in sections that one advisory lock orders, so two replicas will behave as one; the JSON file stays as the rollback snapshot, imported once, and merged rather than imported over rows it did not see. The service stays `exclusive` until the remaining slices land ([media-service](docs/wiki/services/media-service.md#moving-the-state-to-postgres-owner-2026-12-05)).
+media-service keeps its index (every object's class, owner, clocks and holds, and the erased-owner record) in Postgres, read and written in sections that one advisory lock orders, so two replicas will behave as one; the JSON file stays as the rollback snapshot, imported once, and merged rather than imported over rows it did not see. The service stays `exclusive` until the remaining slices land ([media-service](docs/wiki/services/media-state-postgres.md#moving-the-state-to-postgres-owner-2026-12-05)).
 
 ### Changed - a photo or video that is sent keeps its original file name
 
@@ -1613,23 +1613,23 @@ By the owner's decision of 2026-12-05 (reversing 2026-11-29), a re-encoded pictu
 
 ### Changed - live segments move to their own object store, so two media-service replicas can share them
 
-The sealed live segments leave the per-replica `live_segments` volume for a second Garage node (`garage-live`, bucket `canari-live`) that no backup reads, keeping decision D2; the old volume is emptied into it at boot ([media-service](docs/wiki/services/media-service.md#slice-4-the-live-segments-in-their-own-object-store-built-2026-12-07)).
+The sealed live segments leave the per-replica `live_segments` volume for a second Garage node (`garage-live`, bucket `canari-live`) that no backup reads, keeping decision D2; the old volume is emptied into it at boot ([media-service](docs/wiki/services/media-state-postgres.md)).
 
 ### Changed - scrolling back through a conversation loads what is on screen first
 
-Media downloads now go through one scheduler: rows on screen first, then the nearest, photos before video bodies, one video body at a time, and a row scrolled far away stops asking. A video over 6 MB waits for a tap unless the device already holds it ([media-service](docs/wiki/services/media-service.md#loading-order-what-the-gate-decides-when-a-conversation-scrolls-2026-12-06)).
+Media downloads now go through one scheduler: rows on screen first, then the nearest, photos before video bodies, one video body at a time, and a row scrolled far away stops asking. A video over 6 MB waits for a tap unless the device already holds it ([media-service](docs/wiki/services/media-client-download.md)).
 
 ### Changed - a deploy no longer cuts an upload or a live segment in flight
 
-media-service is now started beside its old replica and drained, like every other service: both proxies reach it through the rotation, its JSON snapshot is no longer written and its per-replica mounts are gone ([slice 5](docs/wiki/services/media-service.md#slice-5-the-flip-built-2026-12-07)). The first release carrying it replaces the old build in place (it holds its index in a file), so it keeps one short gap; replays and resumable upload sessions in flight then are lost (replays are disposable by decision D2).
+media-service is now started beside its old replica and drained, like every other service: both proxies reach it through the rotation, its JSON snapshot is no longer written and its per-replica mounts are gone ([slice 5](docs/wiki/services/media-state-postgres.md#slice-5-the-flip-built-2026-12-07)). The first release carrying it replaces the old build in place (it holds its index in a file), so it keeps one short gap; replays and resumable upload sessions in flight then are lost (replays are disposable by decision D2).
 
 ### Changed - media-service's upload budgets and uploads in flight are rows in Postgres
 
-The daily budgets' reservations and the uploads in flight are written in the same section as their check, so two replicas can never both pass one budget; a dead process's rows are released by its free liveness lock, never by a clock (slice 2, [media-service](docs/wiki/services/media-service.md#slice-2-the-upload-ledger-built-2026-12-06)).
+The daily budgets' reservations and the uploads in flight are written in the same section as their check, so two replicas can never both pass one budget; a dead process's rows are released by its free liveness lock, never by a clock (slice 2, [media-service](docs/wiki/services/media-state-postgres.md)).
 
 ### Changed - media-service's resumable upload sessions are rows in Postgres, their parts objects
 
-A session and its received parts are rows and each staged part is an object of its own, so any replica takes the next part, answers the status or completes it, and a session's budget belongs to the session rather than to the process that reserved it. A second `complete` on the same replica now waits for the first and gets its `mediaId`; on another replica it is a typed 409 the client retries without losing the session (slice 3, [media-service](docs/wiki/services/media-service.md#slice-3-the-upload-sessions-built-2026-12-06)).
+A session and its received parts are rows and each staged part is an object of its own, so any replica takes the next part, answers the status or completes it, and a session's budget belongs to the session rather than to the process that reserved it. A second `complete` on the same replica now waits for the first and gets its `mediaId`; on another replica it is a typed 409 the client retries without losing the session (slice 3, [media-service](docs/wiki/services/media-streaming-upload.md)).
 
 ### Added - MiConnect's per-application access policies (WP5, step 1), written disabled
 
@@ -1735,7 +1735,7 @@ A tap on any picture or video of a post, a lone one, a grid cell or the "+N", op
 
 ### Added - a member can show no profile photo, and is sent to MiGallery's own picker to choose one
 
-The camera on the own profile now offers "Choisir sur MiGallery" (the member's own picker, with its crop; the new photo shows here as soon as they come back) and "Aucune photo" (initials, and MiGallery is no longer asked). The existing profile-photo prompt follows the same rules and no longer nags a member who chose none ([core-service](docs/wiki/services/core-service.md#the-avatar-choice-owner-2026-12-06)).
+The camera on the own profile now offers "Choisir sur MiGallery" (the member's own picker, with its crop; the new photo shows here as soon as they come back) and "Aucune photo" (initials, and MiGallery is no longer asked). The existing profile-photo prompt follows the same rules and no longer nags a member who chose none ([core-service](docs/wiki/services/core-service-avatars.md#the-avatar-choice)).
 
 ### Added - a profile lists the posts of its association, institution or person that the reader may see
 
@@ -1743,7 +1743,7 @@ The camera on the own profile now offers "Choisir sur MiGallery" (the member's o
 
 ### Fixed - a media added on edit and a comment's picture are sent by the publish queue, in the background
 
-An edit that adds photos or videos and a reply with a picture no longer make the member wait on the upload: the editor and the box close at once, the files go up one by one in resumable parts behind the same progress line as a post, and the edit or the comment follows (a comment under a client id, so a resend is the same comment). Chat media stay on the chat outbox, for the reason on the page ([posts](docs/wiki/frontend/modules/posts.md#the-other-composers-on-the-same-queue), [social-service](docs/wiki/services/social-service.md#a-queued-comment-or-edit-is-the-same-write-twice-2026-12-06)). A comment id is now unique across every post and a removed comment stays removed whoever removed it, and deleting a queued edit says whether it had already landed (the changes are then shown as saved, never cancelled). Every post edit now runs in one transaction (the claim, the save and the mark commit or roll back together, two edits written from the same text never both land), and a claim lives exactly as long as its post.
+An edit that adds photos or videos and a reply with a picture no longer make the member wait on the upload: the editor and the box close at once, the files go up one by one in resumable parts behind the same progress line as a post, and the edit or the comment follows (a comment under a client id, so a resend is the same comment). Chat media stay on the chat outbox, for the reason on the page ([posts](docs/wiki/frontend/modules/posts.md#the-other-composers-on-the-same-queue), [social-service](docs/wiki/services/social-service-posts.md#a-queued-comment-or-edit-is-the-same-write-twice)). A comment id is now unique across every post and a removed comment stays removed whoever removed it, and deleting a queued edit says whether it had already landed (the changes are then shown as saved, never cancelled). Every post edit now runs in one transaction (the claim, the save and the mark commit or roll back together, two edits written from the same text never both land), and a claim lives exactly as long as its post.
 
 ### Fixed - the queued-payload migration spec no longer fails on a cold PostgreSQL
 
@@ -1817,7 +1817,7 @@ The nightly image scan reads `main`, so a fix merged but not yet released looked
 
 ### Changed - an upload over 8 MiB no longer depends on one replica's disk
 
-The chunk routes behind every blob over 8 MiB keep their contract but stage their chunks in the object store through the session rows, so any replica takes a chunk or completes the upload and a restart forgets nothing; an abandoned upload ends by its row's expiry ([the design](docs/wiki/services/media-service.md#slice-3b-the-legacy-chunk-route-built-2026-12-07)). Migration `004_media_chunk_uploads.sql` is additive.
+The chunk routes behind every blob over 8 MiB keep their contract but stage their chunks in the object store through the session rows, so any replica takes a chunk or completes the upload and a restart forgets nothing; an abandoned upload ends by its row's expiry ([the design](docs/wiki/services/media-state-postgres.md)). Migration `004_media_chunk_uploads.sql` is additive.
 
 ### Fixed - the @mention list is no longer cut off inside the post composer modal
 
@@ -1825,7 +1825,7 @@ The list is portalled out of the composer and placed with the shared collision l
 
 ### Fixed - MiGallery profile photos failed in Canari for 18 minutes on 2026-12-06 (16:14 to 16:32 UTC)
 
-The one MiGallery API key that avatars (core-service) and album previews (chat-delivery) share was narrowed to "preview" without checking its other use, so 595 avatar fetches got a 403, seen as 502 by clients; it was reverted at 16:32 and, a 403 never being cached, recovery was immediate. The follow-up is one key per purpose ([the avatar proxy](docs/wiki/services/core-service.md#the-avatar-proxy)).
+The one MiGallery API key that avatars (core-service) and album previews (chat-delivery) share was narrowed to "preview" without checking its other use, so 595 avatar fetches got a 403, seen as 502 by clients; it was reverted at 16:32 and, a 403 never being cached, recovery was immediate. The follow-up is one key per purpose ([the avatar proxy](docs/wiki/services/core-service-avatars.md#the-proxy)).
 
 ### Fixed - a link coming back wakes the app once, when an answer proves it
 
@@ -1833,7 +1833,7 @@ The browser's `online` event ran every reconnect listener against a link still d
 
 ### Fixed - seven recurring production log lines are said once, or at the level their cause deserves
 
-A deep queue, an expired last-resort package, a missing push row, a gone FCM token, a switched-off notification permission, a Lydia success, a legacy agenda link and an old build's refresh with nothing to carry were each re-logged at WARN with no news in them; each is now one line per episode or an INFO line, with the evidence kept ([the 2026-12-06 log read](docs/wiki/services/chat-delivery.md#the-production-log-of-2026-12-06-which-lines-are-expected-which-were-repeats), [sessions](docs/wiki/sessions.md#the-credential-a-client-carries-itself)).
+A deep queue, an expired last-resort package, a missing push row, a gone FCM token, a switched-off notification permission, a Lydia success, a legacy agenda link and an old build's refresh with nothing to carry were each re-logged at WARN with no news in them; each is now one line per episode or an INFO line, with the evidence kept ([the 2026-12-06 log read](docs/wiki/services/chat-delivery-conversations.md#log-lines-reported-as-rates-or-once), [sessions](docs/wiki/sessions.md#the-credential-a-client-carries-itself)).
 
 ### Fixed - the session keeps no copy of the access token
 
@@ -1983,7 +1983,7 @@ is marked (never refused, since ranked is playable offline) and shown to moderat
 
 ### Changed - the orphan-device line now says how many are browsers and how many have a live owner
 
-`[ORPHAN_DEVICES]` gains `web=` and `ownerLiveElsewhere=`. Read on production (2026-12-03), 216 of 233 orphans are browser installs and 198 of those belong to an account active on another device: one-off browser visits, not storage loss. Nothing is revoked ([chat-delivery](docs/wiki/services/chat-delivery.md#orphan-devices-the-gcs-blind-spot-counted-daily-cleaned-by-hand)).
+`[ORPHAN_DEVICES]` gains `web=` and `ownerLiveElsewhere=`. Read on production (2026-12-03), 216 of 233 orphans are browser installs and 198 of those belong to an account active on another device: one-off browser visits, not storage loss. Nothing is revoked ([chat-delivery](docs/wiki/services/chat-delivery-devices.md#orphan-devices-counted-never-reaped)).
 
 ### Fixed - the pre-034 ordering integration test no longer depends on the millisecond it runs in
 
@@ -2054,7 +2054,7 @@ A content-free wake whose fetch failed in transport (Battery Saver, a resolver t
 
 ### Fixed - a release no longer fails the calls being set up: call-service is replaced beside the old replica
 
-call-service joins the overlap services: the new replica starts, the frontend's list moves to it, and the old one closes its listener and exits when its last room is over or Docker stops it. A release still ends the calls it carries (the rooms are in process memory), and a call still ringing across the take-out fails; what is gone is the failure of a call set up during the release. The target is an optional side file, so a rollback to an older release still loads. See [call-service](docs/wiki/services/call-service.md#a-release-replaces-this-service-beside-the-old-one-2026-12-02) and [cicd](docs/wiki/cicd.md#a-rollback-across-the-replica-lists).
+call-service joins the overlap services: the new replica starts, the frontend's list moves to it, and the old one closes its listener and exits when its last room is over or Docker stops it. A release still ends the calls it carries (the rooms are in process memory), and a call still ringing across the take-out fails; what is gone is the failure of a call set up during the release. The target is an optional side file, so a rollback to an older release still loads. See [call-service](docs/wiki/services/call-service-p2p.md#a-release-replaces-this-service-beside-the-old-one) and [cicd](docs/wiki/cicd.md#a-rollback-across-the-replica-lists).
 
 ### Fixed - a page leaving says `disconnect` to the gateway once, not twice
 
@@ -2210,7 +2210,7 @@ The post's publisher (the author, or an association's `POST_AS_ASSO` holders) ma
 
 ### Fixed - a Canva link showed "Unsupported client - Canva" as its preview
 
-Canva serves a shell page to a bare bot User-Agent. The preview fetcher now sends `Mozilla/5.0 (compatible; CanariLinkPreview/1.0; +https://canari-emse.fr) ... Safari/537.36` (a browser-shaped frame carrying our bot name). Earlier bad cards vanish at the next deploy (in-memory cache). See [chat-delivery](docs/wiki/services/chat-delivery.md#canva-serves-a-bot-user-agent-a-shell-page-2026-11-30).
+Canva serves a shell page to a bare bot User-Agent. The preview fetcher now sends `Mozilla/5.0 (compatible; CanariLinkPreview/1.0; +https://canari-emse.fr) ... Safari/537.36` (a browser-shaped frame carrying our bot name). Earlier bad cards vanish at the next deploy (in-memory cache). See [chat-delivery](docs/wiki/services/chat-delivery-security-and-link-preview.md#rules-in-force).
 
 ### Fixed - the mailbox no longer says "the mail server does not answer" after the app was in the background
 
@@ -2341,7 +2341,7 @@ A batched Add waits behind a commit of its group that asked for the MLS mutex fi
 
 ### Fixed - the answers every community and salon route shares now carry a stable code
 
-"Not a member", "no access to this salon", "missing permission" and the three "not found" answers were bare English sentences at about 110 throw sites, so a 403 could only be worded by its status. They carry a `code` now and the community screens word each one. See [social-service](docs/wiki/services/social-service.md#the-community-and-salon-refusals-share-ten-codes-2026-11-30).
+"Not a member", "no access to this salon", "missing permission" and the three "not found" answers were bare English sentences at about 110 throw sites, so a 403 could only be worded by its status. They carry a `code` now and the community screens word each one. See [social-service](docs/wiki/services/social-service-channels.md#refusal-codes).
 
 ### Added - the content-free push switch can be judged across a deploy, and the privacy policy says what it does
 
@@ -2540,7 +2540,7 @@ the inbound-queue STUCK alarm counts on-screen time only; a history reconciliati
 waits on its own group's members ([history-reconciliation](docs/wiki/protocols/history-reconciliation.md));
 "Mes notes" no longer asks for its group id as a user, and warns about its title only when the own
 profile answers with no name; the media cap says its state once per change
-([media-service](docs/wiki/services/media-service.md#the-local-copy-follows-the-cap-owner-2026-12-10));
+([media-service](docs/wiki/services/media-client-download.md));
 the restore says how long the history replay took.
 
 ### Fixed - a page opened by a link no longer inherits the previous page's scroll
@@ -2646,7 +2646,7 @@ Le Cercle answered `404` and Canari retried it on a backoff, so the credit lande
 
 ### Fixed - a group set to "Aucune" no longer rings an iPhone woken by its silent push
 
-The server already sent such a message silent, but iOS woke the app in the background, which decrypted it before the sign-in read of the notification settings answered and raised it as "all". The device now keeps the account's last answered settings, decides on them until the server answers, and drops a decision left over from a signed-out account ([chat-delivery](docs/wiki/services/chat-delivery.md#a-conversations-notification-level---the-server-applies-none-and-counts-at-mentions-the-device-decides-the-banner)).
+The server already sent such a message silent, but iOS woke the app in the background, which decrypted it before the sign-in read of the notification settings answered and raised it as "all". The device now keeps the account's last answered settings, decides on them until the server answers, and drops a decision left over from a signed-out account ([chat-delivery](docs/wiki/services/chat-delivery-notification-preferences.md#a-conversations-notification-level)).
 
 ### Changed - the formation FSSS is now called FISA, and ISTP is no longer mentioned
 
@@ -2704,7 +2704,7 @@ A device holding a profile notepad posts it into "Mes notes" once, then has the 
 
 ### Fixed - a MiGallery album link shows its card again, private albums included
 
-MiGallery v2.23.1 made `/api/albums/[id]/info` the staff's, so Canari's read key got a 403, silently, and every album link drew the generic MiGallery card. Canari now reads MiGallery's read-scoped `/api/albums/[id]/preview` (title, date, place, wide cover for every visibility) and every fallback branch logs with its status ([chat-delivery](docs/wiki/services/chat-delivery.md#who-carries-the-migallery-key-and-who-does-not)).
+MiGallery v2.23.1 made `/api/albums/[id]/info` the staff's, so Canari's read key got a 403, silently, and every album link drew the generic MiGallery card. Canari now reads MiGallery's read-scoped `/api/albums/[id]/preview` (title, date, place, wide cover for every visibility) and every fallback branch logs with its status ([chat-delivery](docs/wiki/services/chat-delivery-link-preview.md#migallery-album-cards)).
 
 ### Changed - every Minesweeper tutorial grid is solvable only through its pattern
 
@@ -2858,7 +2858,7 @@ order, before it deletes anything, so two such deletes queue instead of crossing
 
 ### Fixed - a gallery outage no longer makes every avatar be asked for again on each remount
 
-A face the avatar source answered 5xx for is remembered per user for the life of the outage (one warn per outage, not per face) and ends on an event - any avatar answered, the link or app coming back, a navigation, a reader change - never on a clock ([core-service](docs/wiki/services/core-service.md#the-avatar-proxy)).
+A face the avatar source answered 5xx for is remembered per user for the life of the outage (one warn per outage, not per face) and ends on an event - any avatar answered, the link or app coming back, a navigation, a reader change - never on a clock ([core-service](docs/wiki/services/core-service-avatars.md#the-proxy)).
 
 ### Fixed - a push catch-up that yields to the app in front no longer posts a fallback banner (Android)
 
@@ -2933,11 +2933,11 @@ It was printed twice, once plain and once as a warning or error; the cancelled-s
 
 ### Added - the media cache has a cap: 500 MB by default, 250 MB, 1 GB or unlimited in Settings, least recently used first and never a copy the server may no longer hold
 
-The cached ciphertext grew without bound. A copy leaves only when the server confirmed holding it within 30 days; any other may be the only one left and stays, even above the cap ([media-service](docs/wiki/services/media-service.md#the-cached-ciphertext-has-a-cap-500-mb-by-default-lru-every-copy-evictable-182-changed-2026-12-10)).
+The cached ciphertext grew without bound. A copy leaves only when the server confirmed holding it within 30 days; any other may be the only one left and stays, even above the cap ([media-service](docs/wiki/services/media-client-download.md)).
 
 ### Added - "@tous" (alias "@everyone") calls every member of a group, and of a salon when a moderator writes it
 
-It is a mention like any other: picked from the list it calls everyone, typed by hand it is text. Members at "Mentions" are notified and members at "Aucune" never are. In a salon the server vouches for the call only from a moderator ([chat-delivery](docs/wiki/services/chat-delivery.md#tous---a-call-to-every-member-and-who-may-make-it-decided-2026-11-26)).
+It is a mention like any other: picked from the list it calls everyone, typed by hand it is text. Members at "Mentions" are notified and members at "Aucune" never are. In a salon the server vouches for the call only from a moderator ([chat-delivery](docs/wiki/services/chat-delivery-notification-preferences.md#tous)).
 
 ### Changed - "Mes notes" sits in the conversation list by its last activity instead of above it
 
@@ -2957,7 +2957,7 @@ A new provider `miconnect-reseau` and application `reseau`, open to the group `a
 
 ### Fixed - a MiGallery album card is sharp: its large banner draws the 1200x630 cover, not the 400px square stretched
 
-The hero banner was upscaling the square tile cover about three times; it now draws the wide cover the preview already carried, and a private album keeps the square only ([chat-delivery](docs/wiki/services/chat-delivery.md#who-carries-the-migallery-key-and-who-does-not)).
+The hero banner was upscaling the square tile cover about three times; it now draws the wide cover the preview already carried, and a private album keeps the square only ([chat-delivery](docs/wiki/services/chat-delivery-link-preview.md#migallery-album-cards)).
 
 ### Changed - the Minesweeper and its replay are full-screen pages, not modals
 
@@ -3280,7 +3280,7 @@ journalled; the link reminder shows once per session
 
 ### Fixed - an upload finishing after the account erasure no longer keeps the erased owner
 
-media-service now records the erasure (a keyed pseudonym of the id and the time of the latest pass, kept 24 h) before it deletes, and every path that registers an object refuses a credential or session from before it with `410 OWNER_ERASED`, which the app treats as final, deleting what it had stored; a person who signs in again is not refused ([media-service](docs/wiki/services/media-service.md#an-erased-owner-registers-nothing-2026-11-24)).
+media-service now records the erasure (a keyed pseudonym of the id and the time of the latest pass, kept 24 h) before it deletes, and every path that registers an object refuses a credential or session from before it with `410 OWNER_ERASED`, which the app treats as final, deleting what it had stored; a person who signs in again is not refused ([media-service](docs/wiki/services/media-reclaim-and-erasure.md#an-erased-owner-registers-nothing-2026-11-24)).
 
 ### Fixed - a message reaching an iPhone just left is announced, and a reaction is never louder than a message
 
@@ -3343,7 +3343,7 @@ The nginx access log writes `/api/forms/<id>/submit` and `/api/public/forms/<id>
 
 The comment route stored a body carrying neither (a misnamed field) as an empty comment and pushed
 "Nouveau commentaire" to the post's author; the edit route accepted whitespace-only text. Both DTOs now
-refuse them ([social-service](docs/wiki/services/social-service.md#posts-apiposts)).
+refuse them ([social-service](docs/wiki/services/social-service-posts.md#routes-apiposts)).
 
 ### Fixed - a comment notification tapped while its post is already open opens the comment
 
@@ -3473,7 +3473,7 @@ plugin command); the denied sentence appears on the live sheet, the camera tab a
 ### Fixed - the lives_mode relay line is logged when the mode changes, not on every live segment
 
 social-service remembers the last mode it relayed to media-service and logs only a change (or the first
-answer of a process) ([lives](docs/wiki/services/lives.md#the-two-switches-live_enabled-and-lives_mode)).
+answer of a process) ([lives](docs/wiki/services/lives.md#the-two-switches)).
 
 ### Fixed - two frontend tests no longer fail when the machine is loaded
 
@@ -3844,7 +3844,7 @@ A reply typed in the notification shade, for a conversation this phone had not s
 
 ### Fixed - a reply queued from the notification shade is no longer erased by the open app
 
-A reply sent from the shade while the app was warm in the background, or one the background sender had given up on, was erased by the app's next outbox change: never sent, never shown failed. The app now writes only its own lines of the shared queue, under the lock the native side takes, and takes the shade's lines into its outbox whenever it returns to the front ([chat-delivery](docs/wiki/services/chat-delivery.md#the-outbox-mirror-has-two-writers)).
+A reply sent from the shade while the app was warm in the background, or one the background sender had given up on, was erased by the app's next outbox change: never sent, never shown failed. The app now writes only its own lines of the shared queue, under the lock the native side takes, and takes the shade's lines into its outbox whenever it returns to the front ([chat-delivery](docs/wiki/services/chat-delivery-push-outbox-mirror.md)).
 
 ### Fixed - a DM ending in photos no longer lands on older messages when the keyboard opens
 
@@ -3876,11 +3876,11 @@ The push hook's checks that use every core now take one machine-wide slot, so se
 
 The count already asks about the installed app's devices only; a phone-OS device whose id is neither
 `tauri-` nor `web-` is now accused at WARN, and a test ties the two prefixes to the client
-([chat-delivery](docs/wiki/services/chat-delivery.md#the-servers-row-decides-whether-a-registration-is-owed-2026-11-15)).
+([chat-delivery](docs/wiki/services/chat-delivery-push-registration.md#the-servers-row-decides-whether-a-registration-is-owed)).
 
 ### Added - push delivery records survive a deploy (migration 054)
 
-Daily push totals per path, platform and outcome (failures by provider code), and per device the last push a provider accepted and the last one its handler fetched - two dates, no content, erased with the device. They answer "was member X's notification sent, and did it arrive?" without container logs ([chat-delivery](docs/wiki/services/chat-delivery.md#push-delivery-records---daily-totals-and-the-last-delivery-per-device-2026-11-21)).
+Daily push totals per path, platform and outcome (failures by provider code), and per device the last push a provider accepted and the last one its handler fetched - two dates, no content, erased with the device. They answer "was member X's notification sent, and did it arrive?" without container logs ([chat-delivery](docs/wiki/services/chat-delivery-push-delivery-records.md)).
 
 ### Added - a phone states what its OS lets notifications do, and the push-coverage alarm counts phones only
 
@@ -3889,7 +3889,7 @@ importance; iOS: authorization and alerts), stored with the device (migration 05
 daily coverage as "registered but the OS will not show it". The coverage counts installed-app devices
 only: about 93 mobile-browser devices had made it mostly false, and browser-only members are now one
 information line. The page reads the state through one read-only command, `notification_delivery_state`
-([chat-delivery](docs/wiki/services/chat-delivery.md#registered-is-not-permitted-2026-11-21)).
+([chat-delivery](docs/wiki/services/chat-delivery-push-registration.md#what-the-phone-reads-from-the-os)).
 
 ### Fixed - a reaction's alert raised while the app was open goes when you open its conversation
 
@@ -4372,13 +4372,13 @@ The end instant itself now counts as closed on the server and in the app, and th
 
 ### Fixed - a call ring drops a dead push token, read from the FCM error code
 
-The ring path decided on the error's text, which a real Firebase error never carries, and dropped a token on any `invalid-argument`; one classifier now reads the structured code for every push ([chat-delivery](docs/wiki/services/chat-delivery.md#priority-notifications---calls--mentions-wp-xp-5)).
+The ring path decided on the error's text, which a real Firebase error never carries, and dropped a token on any `invalid-argument`; one classifier now reads the structured code for every push ([chat-delivery](docs/wiki/services/chat-delivery-push-transport.md#calls)).
 
 A token FCM calls malformed (`invalid-argument`, also a bad payload's answer) is kept: measured on production (32 h of reachable log, 1195 sends), zero such failures; every FCM failure line now names its `code=`, which is what would reveal one. A refused credential (`mismatched-credential` and its two siblings) logs at ERROR as our own misconfiguration.
 
 ### Fixed - a passing DNS failure on a link preview or link-safety check answers 502, not a 500 with an ERROR stack
 
-The SSRF guard's own lookup now types `EAI_AGAIN` as an unreachable upstream and a missing name as the caller's 400 ([chat-delivery](docs/wiki/services/chat-delivery.md#one-fetch-per-page-per-six-hours-not-one-per-reader-per-render)).
+The SSRF guard's own lookup now types `EAI_AGAIN` as an unreachable upstream and a missing name as the caller's 400 ([chat-delivery](docs/wiki/services/chat-delivery-security-and-link-preview.md#link-preview-endpoint)).
 
 ### Fixed
 
@@ -4433,11 +4433,11 @@ On the iPhone a 13 MB file read 50 %, then 6 %: every attempt sent it again from
 
 ### Fixed - a malformed association id in a path is answered 400, before any guard reads it
 
-A controller now declares what each path parameter is (`@RouteParams`) and one global guard checks it before every other guard; `AssociationsController` is the first converted ([social-service](docs/wiki/services/social-service.md#path-parameters-are-declared-and-one-global-guard-reads-the-declaration-2026-11-14)).
+A controller now declares what each path parameter is (`@RouteParams`) and one global guard checks it before every other guard; `AssociationsController` is the first converted ([social-service](docs/wiki/services/social-service.md#path-parameters-are-declared-and-one-global-guard-reads-the-declaration)).
 
 ### Fixed - a malformed channel, community, message or role id in a path is answered 400
 
-The two channel controllers declare their path parameters, so the global guard refuses a non-uuid before any handler runs ([social-service](docs/wiki/services/social-service.md#path-parameters-are-declared-and-one-global-guard-reads-the-declaration-2026-11-14)).
+The two channel controllers declare their path parameters, so the global guard refuses a non-uuid before any handler runs ([social-service](docs/wiki/services/social-service.md#path-parameters-are-declared-and-one-global-guard-reads-the-declaration)).
 
 ### Fixed - a string that is not an account id is never labelled "Compte supprimé"
 
@@ -4555,7 +4555,7 @@ admin; nor do they pin posts in that space ([moderation-authority](docs/wiki/mod
 
 ### Fixed - a link preview's oEmbed enrichment no longer fails silently
 
-Each failure is typed where it happens (refused, unreachable, an unusable answer) and logged once per preview: a WARN for the first two, debug for a third party's unusable answer ([chat-delivery](docs/wiki/services/chat-delivery.md#one-fetch-per-page-per-six-hours-not-one-per-reader-per-render)).
+Each failure is typed where it happens (refused, unreachable, an unusable answer) and logged once per preview: a WARN for the first two, debug for a third party's unusable answer ([chat-delivery](docs/wiki/services/chat-delivery-security-and-link-preview.md#link-preview-endpoint)).
 
 ### Fixed - a new member offline when added gets the conversation's nicknames, and the join push no longer carries messages
 
@@ -4610,7 +4610,7 @@ the search and the post by id do. Found by the audience audit of 2026-11-14
 
 ### Added - a 3-party encrypted mesh call in CI
 
-The call-service end-to-end job also runs `--scenario mesh`: three browsers, one key per sender, every directed leg proven decrypted, a fourth user refused past the signed cap, and a wrong key shown to fail its leg ([call-service](docs/wiki/services/call-service.md#the-mesh-scenario-wp-gc2-2026-11-13)).
+The call-service end-to-end job also runs `--scenario mesh`: three browsers, one key per sender, every directed leg proven decrypted, a fourth user refused past the signed cap, and a wrong key shown to fail its leg ([call-service](docs/wiki/services/call-service.md#the-mesh-scenario)).
 
 ### Changed - a call's ring-end push no longer names the conversation
 
@@ -4627,7 +4627,7 @@ conversation's names: since decision 6 it carries ids only, and the phone names 
 
 ### Changed - chat-delivery declares its path parameters
 
-The guard of the three other Nest services is provided here too: a group id that is not a uuid is answered `400` before its handler runs ([chat-delivery](docs/wiki/services/chat-delivery.md#path-parameters-are-declared-2026-11-15)).
+The guard of the three other Nest services is provided here too: a group id that is not a uuid is answered `400` before its handler runs ([chat-delivery](docs/wiki/services/chat-delivery-api.md#path-parameters-are-declared)).
 
 ### Added - "Envoyer a..." to several conversations and CanaReels filmed in a chat reach production
 
@@ -4662,7 +4662,7 @@ An empty overlay strip at the bottom of the viewer covered the lower half of the
 
 ### Changed - core-service and media-service declare their path parameters
 
-The guard of social-service is provided in both: a session, announcement or correction-request id that is not a uuid is answered `400` before its handler runs ([core-service](docs/wiki/services/core-service.md#path-parameters-are-declared-2026-11-14)).
+The guard of social-service is provided in both: a session, announcement or correction-request id that is not a uuid is answered `400` before its handler runs ([core-service](docs/wiki/services/core-service-users.md#path-parameters-are-declared)).
 
 ### Fixed - a new group's invitation is no longer refused by the creator's own other device
 
@@ -4700,7 +4700,7 @@ naming `cap` and `pushedToday` ([engagement](docs/wiki/engagement.md#the-owners-
 
 ### Fixed - the chat-gateway reads the client's Close after `disconnect`, so the edge logs no reset
 
-On `disconnect` the gateway now leaves routing at once and ends the socket on the client's Close; dropping it first had the frontend's nginx reset the connection, three times at the edge on 2026-11-13 - not a keepalive race ([chat-gateway](docs/wiki/services/chat-gateway.md#disconnect-ends-the-session-at-once-and-the-socket-on-the-clients-close-2026-11-14)).
+On `disconnect` the gateway now leaves routing at once and ends the socket on the client's Close; dropping it first had the frontend's nginx reset the connection, three times at the edge on 2026-11-13 - not a keepalive race ([chat-gateway](docs/wiki/services/chat-gateway.md#connection-lifecycle)).
 The replica-reload reading closed in production on `v1.6.12` ([cicd](docs/wiki/cicd.md#a-deploy-replaces-nothing-a-member-is-talking-to)); media-service's root-owned volumes measured and the non-root plan written ([backlog](docs/wiki/backlog.d/infrastructure-images-pins-and-dated-drift.md#p3---two-service-images-still-run-as-root-the-nginx-frontend-and-media-service-trivy-ds-0002-2026-10-23-narrowed-2026-11-11)).
 
 ### Fixed - the Emojis preference row no longer squeezes its description on a phone
@@ -4721,7 +4721,7 @@ republished ([account-erasure](docs/wiki/account-erasure.md#the-dispositions-and
 
 ### Changed - every controller of social-service declares its path parameters
 
-The declaration read by the global guard is the one mechanism: the per-parameter uuid pipes are gone, and a malformed id is a `400` on every route that names a uuid row ([social-service](docs/wiki/services/social-service.md#path-parameters-are-declared-and-one-global-guard-reads-the-declaration-2026-11-14)).
+The declaration read by the global guard is the one mechanism: the per-parameter uuid pipes are gone, and a malformed id is a `400` on every route that names a uuid row ([social-service](docs/wiki/services/social-service.md#path-parameters-are-declared-and-one-global-guard-reads-the-declaration)).
 
 ### Changed - every source-scan test reads the run's snapshot, none walks the disk
 
@@ -4753,7 +4753,7 @@ A hidden leader tab kept the lead and did not finish the send (Firefox), and a s
 
 ### Security - a socket to the gateway sends frames of at most 4096 bytes, at most 240 frames of any kind a minute
 
-Both are server variables with those defaults, sized from what the socket carries and checked against production's counts; past either the gateway logs `[WS LIMIT]` and ends the socket ([chat-gateway](docs/wiki/services/chat-gateway.md#what-one-connection-may-send-2026-11-14)).
+Both are server variables with those defaults, sized from what the socket carries and checked against production's counts; past either the gateway logs `[WS LIMIT]` and ends the socket ([chat-gateway](docs/wiki/services/chat-gateway.md#frame-size-and-rate)).
 
 ### Fixed - a tab that lost the lead can no longer hand out a salon message index already used
 
@@ -4788,7 +4788,7 @@ The worker applies its key commands in the order they were posted, so a key adde
 
 ### Added - call-service's SFU carries a group call, chosen by one server setting
 
-`platform_config.call_relay` (`none` in production) can route a group call through our SFU from the start, with an atomic seat cap, the sender's user id on every forwarded track and E2E transforms throughout; a 5-party encrypted call through the SFU runs in CI ([call-service](docs/wiki/services/call-service.md#the-relay-for-a-group-call-wp-gc4-2026-11-13)).
+`platform_config.call_relay` (`none` in production) can route a group call through our SFU from the start, with an atomic seat cap, the sender's user id on every forwarded track and E2E transforms throughout; a 5-party encrypted call through the SFU runs in CI ([call-service](docs/wiki/services/call-service.md#a-relayed-group-call-sfu-mode)).
 
 ### Changed - the test rig starts a browser seat able to publish a live
 
@@ -4911,7 +4911,7 @@ can flip its lens and switch its microphone and camera off on air
 
 ### Security - the live segment and chat seals are reviewed, and a chat line past 300 characters is no longer drawn
 
-Two adversarial reviews found both seals sound; their low findings are fixed: a viewer drops a chat line longer than the composer allows and draws a line as one run, the key helpers check their own input, and the start of a live says `no-store` ([live](docs/wiki/frontend/modules/live.md#the-adversarial-review-g7-2026-11-17), [lives](docs/wiki/services/lives.md#the-adversarial-review-of-the-chat-seal-g7-2026-11-17)).
+Two adversarial reviews found both seals sound; their low findings are fixed: a viewer drops a chat line longer than the composer allows and draws a line as one run, the key helpers check their own input, and the start of a live says `no-store` ([live](docs/wiki/frontend/modules/live.md#the-adversarial-review-g7-2026-11-17), [lives](docs/wiki/services/lives-chat.md#the-seal-c12-and-what-it-does-not-protect)).
 
 ### Fixed - the live viewer's top bar no longer truncates the name or overlaps the count on a narrow phone
 
@@ -4996,7 +4996,7 @@ carries a nickname ([chat](docs/wiki/frontend/modules/chat.md#per-conversation-n
 
 ### Fixed - a live's seat is no longer taken after its end freed them
 
-The seat take refuses a live that has ended and a viewer that was removed, inside Redis and in the evaluation that grants, so no seat follows an end, a cut or a removal ([lives](docs/wiki/services/lives.md#no-seat-is-taken-on-a-closed-live-2026-11-15)).
+The seat take refuses a live that has ended and a viewer that was removed, inside Redis and in the evaluation that grants, so no seat follows an end, a cut or a removal ([lives](docs/wiki/services/lives-viewers.md#no-seat-is-taken-on-a-closed-live-2026-11-15)).
 
 ### Fixed - a group's "X a ajouté Y" line no longer turns into "Utilisateur inconnu" once the row is reloaded
 
@@ -5071,11 +5071,11 @@ Harness: `purge-devices.mjs` identifies a device row through a `data-device-id` 
 
 ### Fixed - a phone with no push registration names the branch and the await it stopped at
 
-`register-device` now states `unauthorized:<cause>`, `in-progress:<stage>` or `started:<stage>`, and the daily `[PUSH_COVERAGE]` warning tallies them per build, so the 1.6.12 phones that sent no registration can be explained from the report ([chat-delivery](docs/wiki/services/chat-delivery.md#the-servers-row-decides-whether-a-registration-is-owed-2026-11-15)).
+`register-device` now states `unauthorized:<cause>`, `in-progress:<stage>` or `started:<stage>`, and the daily `[PUSH_COVERAGE]` warning tallies them per build, so the 1.6.12 phones that sent no registration can be explained from the report ([chat-delivery](docs/wiki/services/chat-delivery-push-registration.md#the-servers-row-decides-whether-a-registration-is-owed)).
 
 ### Fixed - a phone whose push registration was lost or never sent registers again at its next unlock
 
-A third of the `1.6.12` phones held no push registration and said nothing; `register-device` now answers whether the server holds one and the phone re-registers on `false`, stating its last outcome, and `[PUSH_MISSING]` and a daily `[PUSH_COVERAGE]` count name such phones per build ([chat-delivery](docs/wiki/services/chat-delivery.md#the-servers-row-decides-whether-a-registration-is-owed-2026-11-15)).
+A third of the `1.6.12` phones held no push registration and said nothing; `register-device` now answers whether the server holds one and the phone re-registers on `false`, stating its last outcome, and `[PUSH_MISSING]` and a daily `[PUSH_COVERAGE]` count name such phones per build ([chat-delivery](docs/wiki/services/chat-delivery-push-registration.md#the-servers-row-decides-whether-a-registration-is-owed)).
 
 ### Fixed - a push tapped after the session ended signs in to the page it named
 
@@ -5471,7 +5471,7 @@ A link joiner held outside by `awaitingAdmission` is not rung: `[ring] ... has n
 
 ### Changed - why jest still runs on node is measured, not assumed
 
-Jest on bun, and bun's own runner, were run against all four NestJS services; every one fails, for reasons now named ([nestjs-framework](docs/wiki/services/nestjs-framework.md#why-jest-runs-on-node-and-not-on-bun---measured-2026-11-17)).
+Jest on bun, and bun's own runner, were run against all four NestJS services; every one fails, for reasons now named ([nestjs-framework](docs/wiki/services/nestjs-framework.md#rules-in-force)).
 
 ### Fixed - the call worker's undecryptable-count tests no longer time out under a parallel run
 
@@ -5487,7 +5487,7 @@ The Welcome of a new DM adopted the retired one the peer had deleted and moved i
 
 The server stores one message per sender device and `messageId` (migration 048): a native resend
 after a late answer is answered with the first copy's time, with no second row, history entry or
-push ([chat-delivery](docs/wiki/services/chat-delivery.md#a-message-sent-twice-under-one-id-is-stored-once-migration-048-2026-11-13)).
+push ([chat-delivery](docs/wiki/services/chat-delivery-queue.md#a-message-sent-twice-under-one-id-is-stored-once)).
 
 ### Fixed - MinoWiki sign-in survives a stable deploy
 
@@ -5558,11 +5558,11 @@ back and one re-issued payment ([payments](docs/wiki/frontend/modules/payments.m
 
 One member may upload 2 GB per rolling 24 hours across every class and route; past it the upload is
 refused with a typed answer the app explains in the thread
-([entry](docs/wiki/services/media-service.md#the-daily-upload-bound-per-member-2026-11-13)).
+([entry](docs/wiki/services/media-service.md#limits)).
 
 ### Fixed - chat-delivery's hourly MLS health reports accuse each item once instead of every hour
 
-A commit-log hole, a conversation with too few holders, a stranded device or a stale base is printed at ERROR or WARN on the run that first finds it in its state, again only when that state changes, and counted otherwise by one daily LOG line per report; the ledger is migration 049 ([chat-delivery](docs/wiki/services/chat-delivery.md#each-item-is-accused-once-report_accusations-migration-049-2026-11-13)).
+A commit-log hole, a conversation with too few holders, a stranded device or a stale base is printed at ERROR or WARN on the run that first finds it in its state, again only when that state changes, and counted otherwise by one daily LOG line per report; the ledger is migration 049 ([chat-delivery](docs/wiki/services/chat-delivery-mls-reports.md#accusation-ledger)).
 
 ### Changed - one forms-management list, on `/forms` and in an association's Formulaires tab
 
@@ -5583,7 +5583,7 @@ grid off; an app keeps the old behaviour until its server's `/api/version` says 
 
 Each attempt reads the session's current token; a 401 is renewed once, a second 401 or any other 4xx
 ends the ladder, and only a 5xx or a transport failure is retried
-([chat-delivery](docs/wiki/services/chat-delivery.md#a-device-that-cannot-get-a-push-token-at-all)).
+([chat-delivery](docs/wiki/services/chat-delivery-push-registration.md#a-device-with-no-token)).
 
 ### Changed - the session's server-event callbacks are declared once
 
@@ -5654,7 +5654,7 @@ The creator ends a group nobody holds a seat in; the "made private" line follows
 community's history is asked once at a time; presence watches are counted per holder and a tile
 follows its peer; the share-in picker leads with recent conversations; an account erasure ends a
 1:1 only when its roster is two people, and matches a requester whatever its case
-([chat-delivery](docs/wiki/services/chat-delivery.md#group-management), [account-erasure](docs/wiki/account-erasure.md)).
+([chat-delivery](docs/wiki/services/chat-delivery-api.md#group-routes-groupscontrollerts), [account-erasure](docs/wiki/account-erasure.md)).
 
 ### Changed - the backlog entries of 2026-10-31 triaged
 
@@ -5777,7 +5777,7 @@ A fork of a stable stays compared with stable releases only; a fork of a pre-rel
 ### Fixed - an invitation can grant a role literally named Membre
 
 The name is matched first; only where no role carries it does "Membre" mean the base role
-([social-service](docs/wiki/services/social-service.md#an-invitation-grants-only-a-role-the-inviter-may-grant-2026-10-22)).
+([social-service](docs/wiki/services/social-service-communities.md#roles-and-permissions)).
 
 ### Changed - six service images run as a non-root user
 
@@ -5812,7 +5812,7 @@ The call is never hung up ([calls](docs/wiki/frontend/modules/calls.md#a-call-be
 
 call-service answers `403` to a WebSocket upgrade whose `Origin` is not in `ALLOW_ORIGIN`, now set
 on its container in every estate; `*` is never taken for a list
-([call-service](docs/wiki/services/call-service.md#websocket-protocol)).
+([call-service](docs/wiki/services/call-service.md#the-socket)).
 
 ### Changed - the camera keeps its layout when the phone turns, and the volume keys take the picture
 
@@ -5969,12 +5969,12 @@ messages, forwards, notices and missing-seed requests are done by the main tab, 
 
 ### Changed - the gateway admits a socket in one step, 32 per account and 1000 in all
 
-A socket's place is counted and registered under one lock, before the upgrade; past either limit the request is answered 503 and never upgraded ([chat-gateway](docs/wiki/services/chat-gateway.md#admission-one-step-two-limits-2026-11-12)).
+A socket's place is counted and registered under one lock, before the upgrade; past either limit the request is answered 503 and never upgraded ([chat-gateway](docs/wiki/services/chat-gateway.md#admission)).
 
 ### Added - the gateway says what each connection sent, once, when it ends
 
 One `[WS FRAMES]` line per connection: its frames, its largest frame and its busiest minute. It
-counts and refuses nothing ([chat-gateway](docs/wiki/services/chat-gateway.md#what-one-connection-sent-said-once-when-it-ends-2026-11-13)).
+counts and refuses nothing ([chat-gateway](docs/wiki/services/chat-gateway.md#frame-size-and-rate)).
 
 ### Fixed - a missing salon seed is asked of a peer only after this device's own backlog is in
 
@@ -6020,7 +6020,7 @@ CVE-2026-125350 joins the two libxslt entries of 2026-11-10, scoped to the same 
 
 The image proxy of a link preview now walks a redirect chain one hop at a time, each hop checked
 before it is fetched, through the same code as the page fetch (5 redirects for an image, 3 for a
-page) ([chat-delivery](docs/wiki/services/chat-delivery.md#preview-images-are-proxied-so-the-site-never-sees-the-reader)).
+page) ([chat-delivery](docs/wiki/services/chat-delivery-security-and-link-preview.md#preview-image-proxy)).
 
 ### Fixed - a phone or desktop app keeps its messages 5 years, as the history protocol promises
 
@@ -6042,7 +6042,7 @@ the media too ([chat](docs/wiki/frontend/modules/chat.md#a-media-messages-edit-i
 
 ### Changed - media-service accepts an access token only, with an expiry
 
-A bearer token must carry an expiry and be an access token, the checks chat-gateway makes on a socket ([media-service](docs/wiki/services/media-service.md#what-the-service-asks-of-a-bearer-token-2026-11-12)). Two questions parked ([open-questions](docs/wiki/open-questions.md)) and one triage filed ([silent catches](docs/wiki/backlog.d/browser-storage-and-frontend-hygiene.md#p3---about-a-hundred-promise-rejections-in-the-frontend-end-in-an-empty-handler-triage-owed-no-fix-yet)).
+A bearer token must carry an expiry and be an access token, the checks chat-gateway makes on a socket ([media-service](docs/wiki/services/media-service.md)). Two questions parked ([open-questions](docs/wiki/open-questions.md)) and one triage filed ([silent catches](docs/wiki/backlog.d/browser-storage-and-frontend-hygiene.md#p3---about-a-hundred-promise-rejections-in-the-frontend-end-in-an-empty-handler-triage-owed-no-fix-yet)).
 
 ### Fixed - the chat's crash line names the error; a mention ended before its search no longer reopens the picker
 
@@ -6199,7 +6199,7 @@ their connections at teardown ([roadmap](docs/wiki/roadmap.md), row D068).
 
 The chat gateway answers `403` to a WebSocket upgrade whose `Origin` is not in `ALLOW_ORIGIN`; a
 request with no `Origin` (a native client) is accepted, and `*` is never taken for a list
-([chat-gateway](docs/wiki/services/chat-gateway.md#a-socket-upgrade-must-come-from-an-allowed-origin-2026-11-12)).
+([chat-gateway](docs/wiki/services/chat-gateway.md#upgrade-origin)).
 
 ### Changed - the store notes for 1.6.11
 
@@ -6613,11 +6613,11 @@ The guard now also reads CSS (`text-transform: uppercase`, a letter-spacing of 0
 
 ### Fixed - the media-service test suite no longer deletes committed files
 
-Each media-service test file now runs in a temporary working directory of its own (`apps/media-service/jest.temp-cwd.cjs`), so a run no longer rewrites the `chunks_temp` directory that was committed under the package; that directory and the service's other runtime directories are now ignored, not tracked. See [media-service](docs/wiki/services/media-service.md#the-test-suite-runs-each-file-in-a-temporary-directory-2026-11-09).
+Each media-service test file now runs in a temporary working directory of its own (`apps/media-service/jest.temp-cwd.cjs`), so a run no longer rewrites the `chunks_temp` directory that was committed under the package; that directory and the service's other runtime directories are now ignored, not tracked. See [media-service](docs/wiki/services/media-service.md).
 
 ### Added - mention someone in a live's chat
 
-Typing `@` in a live's chat suggests the people the chat has shown, then anyone allowed to see that live; the mention is a tappable chip, the mentioned viewer's line is highlighted, and they get one push ("X vous a mentionné dans un live") through their mention switch, never a person who cannot see the live. Also fixes the roster picker looping on its first `@` when mounted ([lives](docs/wiki/services/lives.md#mentions-in-the-live-chat-owner-2026-11-09)).
+Typing `@` in a live's chat suggests the people the chat has shown, then anyone allowed to see that live; the mention is a tappable chip, the mentioned viewer's line is highlighted, and they get one push ("X vous a mentionné dans un live") through their mention switch, never a person who cannot see the live. Also fixes the roster picker looping on its first `@` when mounted ([lives](docs/wiki/services/lives-chat.md#mentions)).
 
 ### Fixed - a long press on a message opens the menu only, and its actions fit on one row of icons
 
@@ -6831,7 +6831,7 @@ A GitHub release-download outage failed every pull request on 2026-11-08; the di
 
 ### Fixed - the iPhone keeps its screen on during a video call and while broadcasting a live: WKWebView refuses the Screen Wake Lock, so the iOS app disables the idle timer natively, one hold per owner so a call and a live can overlap ([calls](docs/wiki/frontend/modules/calls.md#the-screen-stays-on-during-an-iphone-video-call-2026-11-08)).
 
-### Fixed - a live card's preview no longer 404s when the broadcaster replaces the picture just after the list was read: the previous poster now survives one round (migration 141), and a poster that is really gone is logged at debug. See [lives](docs/wiki/services/lives.md#titles-and-the-preview-image-owner-2026-11-07).
+### Fixed - a live card's preview no longer 404s when the broadcaster replaces the picture just after the list was read: the previous poster now survives one round (migration 141), and a poster that is really gone is logged at debug. See [lives](docs/wiki/services/lives-preview.md#titles-and-the-preview-image).
 
 ### Fixed - the forms list shared `/forms/<id>` for a public form, which sent a signed-out visitor to login; it now shares `/f/<id>`, and an old `/forms/<id>` link reaches the guest page when the form is public ([forms](docs/wiki/frontend/modules/forms.md)).
 
@@ -6948,7 +6948,7 @@ rows R1a-R3b with their PASS and FAIL lines ([device-verification](docs/wiki/dev
 
 ### Added - a live's chat shows "X a rejoint" when someone arrives (owner decision, 2026-11-07)
 
-Visible to every viewer and the broadcaster, at most three names per poll with the rest folded into "et N autres ont rejoint", never for an account blocked either way, a removed viewer, or a reader the chat is withheld from. This deliberately reverses the "a count, never an identity" rule of the lives design; the policy, the terms and the register say so ([lives](docs/wiki/services/lives.md#arrival-lines-owner-2026-11-07)).
+Visible to every viewer and the broadcaster, at most three names per poll with the rest folded into "et N autres ont rejoint", never for an account blocked either way, a removed viewer, or a reader the chat is withheld from. This deliberately reverses the "a count, never an identity" rule of the lives design; the policy, the terms and the register say so ([lives](docs/wiki/services/lives-viewers.md#arrival-lines)).
 
 ### Changed - the live chat reads better over the video and marks the host's lines
 
@@ -6959,14 +6959,14 @@ A darker gradient under the chat block, medium-weight text with a double shadow,
 A poster key that failed to derive is derived again at the next preview, and two cards asking for
 the same preview share one fetch; the preview's nginx bound is documented as per address, and the
 stale comments now name the poster key and route
-([lives](docs/wiki/services/lives.md#what-the-preview-costs)).
+([lives](docs/wiki/services/lives-preview.md#titles-and-the-preview-image)).
 
 ### Added - a live has a title, and the feed card shows a preview of it
 
 A live may carry a title (80 characters, editable on air), the feed shows one large card or a
 carousel with a still of the stream sealed under a key derived from the live key that opens nothing else,
 taking no seat, and the follower
-push carries the title ([lives](docs/wiki/services/lives.md#titles-and-the-preview-image-owner-2026-11-07)).
+push carries the title ([lives](docs/wiki/services/lives-preview.md#titles-and-the-preview-image)).
 
 ### Changed - the price grid of a form question is one compact, ruled table
 
@@ -6990,7 +6990,7 @@ Marks decided inside the next 2 seconds coalesce into one trailing send ([read-r
 
 ### Fixed - two registrations of one device in the same millisecond no longer answer 500
 
-The server writes a device's key package row in one `INSERT ... ON CONFLICT DO UPDATE` instead of a read then an insert, and the client runs one key package round at a time, so a second caller joins the round in flight. See [chat-delivery](docs/wiki/services/chat-delivery.md#a-registration-writes-its-row-in-one-statement-and-the-client-sends-one-2026-11-07).
+The server writes a device's key package row in one `INSERT ... ON CONFLICT DO UPDATE` instead of a read then an insert, and the client runs one key package round at a time, so a second caller joins the round in flight. See [chat-delivery](docs/wiki/services/chat-delivery-devices.md#registration).
 
 ### Fixed - opening a salon shows its last 20 messages first, and no longer floods the console
 
@@ -7069,7 +7069,7 @@ sectioned and its rare settings fold under "Plus d'options"
 
 ### Changed - the admin connections page draws a line for every platform and every version, over 24 h, 7 d or 30 d
 
-The history no longer merges small cells (owner's decision of 2026-11-05): two line charts with a clickable legend and a hover tooltip replace the stacked area, a period selector adds 7 days and 30 days from a 5-minute peak series kept in Redis, and the live versions are broken down by platform. The reasoning, the Redis size arithmetic and what an admin can now read are in [chat-gateway](docs/wiki/services/chat-gateway.md#the-anonymous-census-and-its-24-hour-series-2026-11-02).
+The history no longer merges small cells (owner's decision of 2026-11-05): two line charts with a clickable legend and a hover tooltip replace the stacked area, a period selector adds 7 days and 30 days from a 5-minute peak series kept in Redis, and the live versions are broken down by platform. The reasoning, the Redis size arithmetic and what an admin can now read are in [chat-gateway](docs/wiki/services/chat-gateway-presence.md#the-anonymous-census).
 
 ### Fixed - a failing edge, server or portal no longer shows the sign-in page at launch
 
@@ -7175,7 +7175,7 @@ Under the sender's name, the caption now reads "A répondu à <quoted author>" (
 
 ### Fixed - a refused link-safety check is now reported as dead, not as a passing warning
 
-Google Safe Browsing refused production's lookups with `403` from an unknown date until the key was fixed on 2026-11-06, and the app logged each one as a transient warning, so every link read "not flagged" unnoticed. A `401` or `403` is now its own verdict, logged at ERROR with Google's own diagnosis (never the key), cached an hour, and counted in a daily `[SAFE_BROWSING] refusals=N` line; network errors and `5xx` still fail open as before ([chat-delivery](docs/wiki/services/chat-delivery.md#link-safety-is-its-own-endpoint-deliberately-not-a-field-on-the-preview-wp-safelink-1)).
+Google Safe Browsing refused production's lookups with `403` from an unknown date until the key was fixed on 2026-11-06, and the app logged each one as a transient warning, so every link read "not flagged" unnoticed. A `401` or `403` is now its own verdict, logged at ERROR with Google's own diagnosis (never the key), cached an hour, and counted in a daily `[SAFE_BROWSING] refusals=N` line; network errors and `5xx` still fail open as before ([chat-delivery](docs/wiki/services/chat-delivery-security-and-link-preview.md#link-safety-endpoint)).
 
 ### Fixed - the salon stored-page test no longer races a 1 s `vi.waitFor` under load
 
@@ -7239,7 +7239,7 @@ The owner raised production, then dev, to `1.6.2` on 2026-11-04. The entries it 
 
 A frame sealed at an epoch before a device's admission could never be opened by it, and was
 acknowledged as a lost key-group frame followed by needless seed requests. chat-delivery now
-withholds it from that device ([chat-delivery](docs/wiki/services/chat-delivery.md#who-a-frame-is-queued-for-and-who-owns-the-gateways-routing-set)).
+withholds it from that device ([chat-delivery](docs/wiki/services/chat-delivery-queue.md#the-send-step-by-step-sendframe)).
 
 ### Changed - a group conversation and a community no longer share words
 
@@ -7409,7 +7409,7 @@ Each row links to the entity's public page and its management page. The list is 
 
 ### Changed - `/admin/status` counts who is connected instead of listing them
 
-The list of connected people and devices is gone: the page now shows totals, a 24-hour anonymous chart of connected devices by platform, and the app versions live right now. The gateway counts from its shared presence keys (no replica counts twice) and keeps one sample a minute for 24 hours ([census](docs/wiki/services/chat-gateway.md#the-anonymous-census-and-its-24-hour-series-2026-11-02)).
+The list of connected people and devices is gone: the page now shows totals, a 24-hour anonymous chart of connected devices by platform, and the app versions live right now. The gateway counts from its shared presence keys (no replica counts twice) and keeps one sample a minute for 24 hours ([census](docs/wiki/services/chat-gateway-presence.md#the-anonymous-census)).
 
 ### Fixed - Android's Back no longer leaves the app while a dialog opened by a Back is up
 
@@ -7459,7 +7459,7 @@ The viewer read the "Mon espace" feed, filtered by spaces, so a reel seen only a
 
 In chat-delivery, a global admin is now refused another person's groups, rosters, roster changes,
 invitations, history, queued messages, devices and PIN like anyone else; only the storage
-aggregates still read the admin header, an asserted allowlist ([chat-delivery](docs/wiki/services/chat-delivery.md#no-platform-admin-bypass-on-conversation-data-owner-2026-11-02)).
+aggregates still read the admin header, an asserted allowlist ([chat-delivery](docs/wiki/services/chat-delivery-api.md#no-platform-admin-bypass-on-conversation-data)).
 
 ### Fixed - the chat reel viewer shows the sender's avatar, not "UI"
 
@@ -7749,7 +7749,7 @@ through nginx and keeps the old window
 
 ### Added - one reel file held by its post and its conversations (RC-14)
 
-media-service keeps a reel file while a post or a conversation holds it; a salon message declares its reel (migration 122, approved by the owner) so a moderator purges only what their salon names; `reel-purge` carries its reason. Server half only, nothing sends to it yet ([media-service](docs/wiki/services/media-service.md#holds-one-file-for-the-feed-and-the-chats-rc-14-2026-11-01), [reels-in-chat](docs/wiki/frontend/modules/reels-in-chat.md#16-what-the-shared-file-server-package-rc-14-built-2026-11-01)).
+media-service keeps a reel file while a post or a conversation holds it; a salon message declares its reel (migration 122, approved by the owner) so a moderator purges only what their salon names; `reel-purge` carries its reason. Server half only, nothing sends to it yet ([media-service](docs/wiki/services/media-retention.md#reel-files-and-holds), [reels-in-chat](docs/wiki/frontend/modules/reels-in-chat.md#16-what-the-shared-file-server-package-rc-14-built-2026-11-01)).
 
 ## [1.6.1] - 2026-11-01
 
@@ -7812,7 +7812,7 @@ SHA-256, and an engine posts only once the app has pre-claimed the account's old
 
 ### Fixed - a local copy of production no longer stops on an unclassified variable
 
-`env-from-prod.sh` refuses any production variable it does not classify, and `QUEUED_PAYLOAD_SHARED_WRITES` (rendered on both estates since migration 034) was in no list; it is kept as production has it ([chat-delivery](docs/wiki/services/chat-delivery.md#a-key-group-frame-is-stored-once-migration-034-2026-10-22)).
+`env-from-prod.sh` refuses any production variable it does not classify, and `QUEUED_PAYLOAD_SHARED_WRITES` (rendered on both estates since migration 034) was in no list; it is kept as production has it ([chat-delivery](docs/wiki/services/chat-delivery-mls-key-group-frames.md#how-it-works-today)).
 
 ### Fixed - an iOS salon notification names its sender and shows their face or initials
 
@@ -7847,7 +7847,7 @@ A captive portal's `511`, the WAF's HTML `403` or an edge's 5xx page no longer c
 The delivery service logs `[ORPHAN_DEVICES]` once a day: devices with queued rows, no session, no push
 token, no ban and no life in 7 days - the same predicate the hand procedure's allowlist uses. The
 scheduled reaper (#2880) was closed instead; the 90-day GC stays
-([chat-delivery](docs/wiki/services/chat-delivery.md#orphan-devices-the-gcs-blind-spot-counted-daily-cleaned-by-hand)).
+([chat-delivery](docs/wiki/services/chat-delivery-devices.md#orphan-devices-counted-never-reaped)).
 `env-from-prod.sh` now classifies `LIVE_ENABLED`, `LYDIA_RECONCILE_ENABLED` and
 `ANDROID_APP_LINK_SHA256`, and its test reads the deploy manifest so an unclassified variable fails.
 
@@ -7857,9 +7857,9 @@ scheduled reaper (#2880) was closed instead; the 90-day GC stays
 membership gate the group routes share; `mls/welcome-request` relays any roster seat, a waiting one
 included, and re-checks its stored asks at the drain; a salon reaction asks social-service whether the
 caller reads the salon, and the client reads a refusal as an answer
-([chat-delivery](docs/wiki/services/chat-delivery.md#the-relay-routes-ask-the-group-2026-11-01)). The
+([chat-delivery](docs/wiki/services/chat-delivery-api-messaging.md#the-relay-routes-ask-the-group)). The
 gateway's WebSocket `welcome_request` frame is retired and its `typing` frame needs a seat
-([chat-gateway](docs/wiki/services/chat-gateway.md#inbound-frames-typing-is-seat-checked-welcome_request-is-retired-2026-11-01)).
+([chat-gateway](docs/wiki/services/chat-gateway.md#message-routing)).
 
 ### Fixed - an Android salon notification names its sender and shows their face or initials
 
@@ -7999,7 +7999,7 @@ Lists and institutions gain those sections (and a list's role editor offers only
 
 ### Changed - a live has no longest duration, and keeps only its newest segments while it runs
 
-The 60-minute cap, its auto-stop, the sheet line and the byte budget derived from it are gone; a live ends by its broadcaster, by 60 s without a segment, or by staff, and the server deletes the segments behind the newest 20 as it goes, so storage per live is bounded whatever its length. Every lives route answers a build below `1.5.4` (or one naming no build, via the new `X-Canari-Client-Version` header) with the switched-off 404, so an old client never meets the new answers. Lives stay off in production until `1.5.4` carries this ([lives](docs/wiki/services/lives.md#what-one-broadcaster-may-store)).
+The 60-minute cap, its auto-stop, the sheet line and the byte budget derived from it are gone; a live ends by its broadcaster, by 60 s without a segment, or by staff, and the server deletes the segments behind the newest 20 as it goes, so storage per live is bounded whatever its length. Every lives route answers a build below `1.5.4` (or one naming no build, via the new `X-Canari-Client-Version` header) with the switched-off 404, so an old client never meets the new answers. Lives stay off in production until `1.5.4` carries this ([lives](docs/wiki/services/lives.md#ingest-and-the-end-are-the-rows-state)).
 
 ### Added - broadcast your screen instead of the camera, on a desktop browser
 
@@ -8562,19 +8562,19 @@ openmls 0.9 merges an external commit inside `finalize`, so "unmerged" is mls-co
 
 ### Added - a follow request can be answered (WP-F2)
 
-The person asked is notified once and accepts or refuses from an inbox; each is told once per pair, a refusal tells nobody, an ask of a non-person or across a block is refused, and one account may hold 100 unanswered requests and tell 50 new people a day, however many asks run at once ([social-service](docs/wiki/services/social-service.md#a-follow-of-a-person-is-a-request-first-wp-f1-migration-114-decided-2026-10-25)).
+The person asked is notified once and accepts or refuses from an inbox; each is told once per pair, a refusal tells nobody, an ask of a non-person or across a block is refused, and one account may hold 100 unanswered requests and tell 50 new people a day, however many asks run at once ([social-service](docs/wiki/services/social-service-posts.md#a-follow-of-a-person-is-a-request-first)).
 
 ### Added - the follow request screens (WP-F4)
 
-A profile's button reads Suivre / Demande envoyee / Abonne, requests are answered from an inbox under the notifications, "Mes abonnes" lets a person remove a follower, and a "follows" notification switch controls the two pushes ([social-service](docs/wiki/services/social-service.md#a-follow-of-a-person-is-a-request-first-wp-f1-migration-114-decided-2026-10-25)).
+A profile's button reads Suivre / Demande envoyee / Abonne, requests are answered from an inbox under the notifications, "Mes abonnes" lets a person remove a follower, and a "follows" notification switch controls the two pushes ([social-service](docs/wiki/services/social-service-posts.md#a-follow-of-a-person-is-a-request-first)).
 
 ### Added - following a person is a request first (WP-F1, migration 114)
 
-`user_follows` gains a status: existing follows are kept as accepted, a new follow of a person is a pending request, and only accepted rows feed Suivis, announces and live pushes ([social-service](docs/wiki/services/social-service.md#a-follow-of-a-person-is-a-request-first-wp-f1-migration-114-decided-2026-10-25)).
+`user_follows` gains a status: existing follows are kept as accepted, a new follow of a person is a pending request, and only accepted rows feed Suivis, announces and live pushes ([social-service](docs/wiki/services/social-service-posts.md#a-follow-of-a-person-is-a-request-first)).
 
 ### Added - a person's own followers list, "remove follower" and sent requests (WP-F3)
 
-A follower can be removed without telling them, and an unanswered request can be withdrawn from a list ([social-service](docs/wiki/services/social-service.md#a-follow-of-a-person-is-a-request-first-wp-f1-migration-114-decided-2026-10-25)).
+A follower can be removed without telling them, and an unanswered request can be withdrawn from a list ([social-service](docs/wiki/services/social-service-posts.md#a-follow-of-a-person-is-a-request-first)).
 
 ### Changed - the register and the privacy policy name follow requests (WP-F7)
 
@@ -8597,7 +8597,7 @@ A history ask now says one line when a member is answered, naming every device t
 ### Security - a group records its creator
 
 A group now records its creator, and only that account enrols itself into the group's empty roster
-([chat-delivery](docs/wiki/services/chat-delivery.md#the-creation-bootstrap-admits-the-creator-alone-migration-042-2026-10-29)).
+([chat-delivery](docs/wiki/services/chat-delivery-mls-roster.md#how-it-works-today)).
 
 ### Fixed - a group opened from a DM no longer shows an empty transcript until a reload
 
@@ -8638,7 +8638,7 @@ Under SvelteKit 3 Kit's own boundary catches a page crash before the layout's co
 The viewer bounds its wait from the shape of the deliveries and re-anchors a short buffer at once
 ([buffer policy](docs/wiki/frontend/modules/live.md#the-buffer-policy-l-f1-2026-10-27)); an
 ordinary end's purge waits for the seated viewers
-([lives](docs/wiki/services/lives.md#deletion-at-the-end-plus-a-sweep-q10-l3)).
+([lives](docs/wiki/services/lives.md#deletion)).
 
 ### Fixed - a live viewer no longer seeks forward on a short wait with media buffered ahead
 
@@ -8697,7 +8697,7 @@ Since SvelteKit 3 the command's own strip navigation closed the composer as it o
 A reverse-proxy log scanner flagged the very long `GET /api/presence?users=...` query strings: the
 client now sends `POST /api/presence` with the ids in its body, split at the 1000-id cap, and the
 legacy GET stays, counted, for installed clients
-([chat-gateway](docs/wiki/services/chat-gateway.md#the-ids-travel-in-a-body-never-in-the-url-2026-10-28)).
+([chat-gateway](docs/wiki/services/chat-gateway-presence.md#the-ids-travel-in-a-body-never-in-the-url)).
 
 ### Security - infrastructure details removed from documentation, and the public-text guard widened
 
@@ -8784,7 +8784,7 @@ The association page prints the preferential price and hides the button for a me
 
 ### Fixed - a social-service refusal reached the app without its code
 
-`socialRequest` dropped the server's `code`, so a screen mapping one (`PROPOSAL_SENDER_GONE`) never saw it; it now reads the code with `refusalFromResponse`, like every other client ([social-service](docs/wiki/services/social-service.md#a-follow-of-a-person-is-a-request-first-wp-f1-migration-114-decided-2026-10-25)).
+`socialRequest` dropped the server's `code`, so a screen mapping one (`PROPOSAL_SENDER_GONE`) never saw it; it now reads the code with `refusalFromResponse`, like every other client ([social-service](docs/wiki/services/social-service-posts.md#a-follow-of-a-person-is-a-request-first)).
 
 ### Changed - SvelteKit 3 and adapter-node 6
 
@@ -8904,11 +8904,11 @@ Backlog entries for the group notification levels, the unknown notification type
 
 ### Fixed - an accepted background Welcome reaches the device even when the app opens during the round trip
 
-The Android background Welcome now stages its Add in `mls.bin` with its submission record, and the foreground settles any stage the background could not, so nothing waits on the network ([chat-delivery](docs/wiki/services/chat-delivery.md#the-background-welcome-answers-what-happened-and-the-stage-is-merged-only-on-an-acceptance-2026-10-22)).
+The Android background Welcome now stages its Add in `mls.bin` with its submission record, and the foreground settles any stage the background could not, so nothing waits on the network ([chat-delivery](docs/wiki/services/chat-delivery-mls-background-welcome.md#how-it-works-today)).
 
 ### Fixed - a shut Android phone answering a re-add from an old epoch no longer forks itself
 
-The background Welcome is now staged and installed only once the server accepts its commit, the route answers a typed `201 accepted` or `409 rejected`, its Welcome is stored in the same transaction as the epoch advance, and a stale refusal is not repeated from the same state ([chat-delivery](docs/wiki/services/chat-delivery.md#the-background-welcome-answers-what-happened-and-the-stage-is-merged-only-on-an-acceptance-2026-10-22)).
+The background Welcome is now staged and installed only once the server accepts its commit, the route answers a typed `201 accepted` or `409 rejected`, its Welcome is stored in the same transaction as the epoch advance, and a stale refusal is not repeated from the same state ([chat-delivery](docs/wiki/services/chat-delivery-mls-background-welcome.md#how-it-works-today)).
 
 ### Documented - a killed phone answers a background Welcome from a stale epoch
 
@@ -8997,7 +8997,7 @@ A member's add and an invite link now carry a signed admission; a newcomer witho
 
 ### Fixed - a platform config, moderation, report or role history write updates columns, never saves the row it read
 
-Two administrators editing different platform settings keep both; a tag grant and a mute are one `INSERT ... ON CONFLICT`; a report review and a role history edit update their own columns, `404`/`409` on a row gone or changed ([social-service](docs/wiki/services/social-service.md#a-member-write-updates-columns-never-saves-the-row-it-read-2026-10-25)).
+Two administrators editing different platform settings keep both; a tag grant and a mute are one `INSERT ... ON CONFLICT`; a report review and a role history edit update their own columns, `404`/`409` on a row gone or changed ([social-service](docs/wiki/services/social-service.md#a-member-write-updates-columns-never-saves-the-row-it-read)).
 
 ### Security - a stricter Content-Security-Policy on the web and in the native apps
 
@@ -9113,7 +9113,7 @@ It read the active devices, which an invitee's own client activates later, so a 
 
 ### Security - the group routes enforce membership
 
-Renaming a group, changing its photo, deleting it, taking its add lock and ending a device's membership now require the caller to be a member of that group ([chat-delivery](docs/wiki/services/chat-delivery.md#group-management)).
+Renaming a group, changing its photo, deleting it, taking its add lock and ending a device's membership now require the caller to be a member of that group ([chat-delivery](docs/wiki/services/chat-delivery-api.md#group-routes-groupscontrollerts)).
 
 ### Changed - on phones, the local key is held by secure hardware and backups have their own recovery code
 
@@ -9172,7 +9172,7 @@ A key group's Welcome is no longer announced to the conversation layer nor, with
 
 ### Changed - a key-group frame can be stored once, not once per seat (readers now, writer later)
 
-Migration 034 and the readers of a shared key-group payload ship now; the writer stays off behind `QUEUED_PAYLOAD_SHARED_WRITES=false` and is turned on in a later release, so no rollback can land on an image that would serve a shared record as an empty frame ([chat-delivery](docs/wiki/services/chat-delivery.md#a-key-group-frame-is-stored-once-migration-034-2026-10-22)).
+Migration 034 and the readers of a shared key-group payload ship now; the writer stays off behind `QUEUED_PAYLOAD_SHARED_WRITES=false` and is turned on in a later release, so no rollback can land on an image that would serve a shared record as an empty frame ([chat-delivery](docs/wiki/services/chat-delivery-mls-key-group-frames.md#how-it-works-today)).
 
 ### Added - a shut Android phone joins a salon's key group from the push
 
@@ -9191,7 +9191,7 @@ Measured on the `1.4.1-alpha.4` replay: a device that stays connected, or never 
 
 Departures, role changes, role edits and admissions now decide under the community removal lock,
 in one lock order
-([social-service](docs/wiki/services/social-service.md#a-community-always-has-an-admin-or-it-has-no-members-2026-08-18)).
+([social-service](docs/wiki/services/social-service-communities.md#a-community-always-has-an-admin-or-it-has-no-members)).
 
 ### Fixed - an unclean exit after a commit no longer makes the next send refresh the leaf again
 
@@ -9207,7 +9207,7 @@ A swipe to the previous section started in the left 30 px is no longer taken by 
 
 ### Fix - a reported live chat line: staff preview only when verified, a removed viewer bounded to what they saw
 
-The staff preview of a reported chat line is shown only when its integrity is verified; a viewer removed from a live may still report the live and any line written before the removal, never one after it; a repeated content mismatch warns once. Wording of the chat seal's scope corrected. See [lives](docs/wiki/services/lives.md#a-reported-chat-line-wp-l8b).
+The staff preview of a reported chat line is shown only when its integrity is verified; a viewer removed from a live may still report the live and any line written before the removal, never one after it; a repeated content mismatch warns once. Wording of the chat seal's scope corrected. See [lives](docs/wiki/services/lives-moderation.md#a-reported-chat-line).
 
 ### Fixed - a salon heard of while the communities were being listed no longer vanishes
 
@@ -9242,7 +9242,7 @@ An eight-line checklist (the startup log names the Lydia base URL, no token prin
 Notification levels, role changes (now conditioned on what was judged, `409 MEMBER_CHANGED_MEANWHILE`),
 an erasure's successor promotion, association role changes and two community settings write one
 column-scoped `UPDATE`; 0 rows refuses the call
-([social-service](docs/wiki/services/social-service.md#a-member-write-updates-columns-never-saves-the-row-it-read-2026-10-25)).
+([social-service](docs/wiki/services/social-service.md#a-member-write-updates-columns-never-saves-the-row-it-read)).
 
 ### Security - MiConnect's password sign-in and enrolment flows are guarded
 
@@ -9369,7 +9369,7 @@ A drawer unfolds upward from the heart with the same eight reactions as the feed
 
 ### Changed - a salon access edit and a private salon creation face the removal bound
 
-Making a salon private, rewriting its access list or creating it private is refused when someone it hides holds more than the actor, checked again under the community removal lock ([social-service](docs/wiki/services/social-service.md#removals-are-bounded-by-the-actor-and-so-is-hiding-a-salon-2026-10-24)).
+Making a salon private, rewriting its access list or creating it private is refused when someone it hides holds more than the actor, checked again under the community removal lock ([social-service](docs/wiki/services/social-service-communities.md#a-community-always-has-an-admin-or-it-has-no-members)).
 
 ### Removed - the local copy of production data
 
@@ -9662,7 +9662,7 @@ Every access write now names the revision it edited (migration 111); a stale one
 
 ### Fixed - a salon grant racing a kick no longer leaves the kicked member on the allowlist
 
-An access-list rewrite now checks, under the community removal lock, that everyone it adds is still a member, and refuses `409 CHANNEL_GRANTEE_NOT_MEMBER` otherwise ([social-service](docs/wiki/services/social-service.md#every-writer-that-adds-to-an-allowlist-asks-membership-under-a-lock-a-kick-also-takes-2026-10-25)).
+An access-list rewrite now checks, under the community removal lock, that everyone it adds is still a member, and refuses `409 CHANNEL_GRANTEE_NOT_MEMBER` otherwise ([social-service](docs/wiki/services/social-service.md#an-access-rewrite-names-the-revision-it-edited-2026-10-25)).
 
 ### Fixed - a salon created while members are online keeps its casing
 
@@ -9732,7 +9732,7 @@ The notepad, the notepad key, the profile, the admin flag, the sign-in's claims,
 edit, a tag renewal and an unmute write one column-scoped `UPDATE`; 0 rows means the row is gone and
 the call is refused. Removing the admin flag ends the person's sessions, nobody writes their own
 flag, and an administrator's user creation never overwrites an existing account
-([core-service](docs/wiki/services/core-service.md#a-user-write-updates-columns-never-saves-the-row-it-read-2026-10-25)).
+([core-service](docs/wiki/services/core-service-users.md#a-user-write-updates-columns)).
 
 ### Fixed - a web MLS state WebCrypto cannot read right now is re-read, never rotated
 
@@ -9855,7 +9855,7 @@ A swipe started in the feed's left 30 CSS px went Back instead of opening the ca
 
 ### Fixed - chat: a link to `archives.canari-emse.fr` (or any sibling subdomain) is no longer rewritten to the Canari app
 
-Only the exact app hosts count as the app, not every `*.canari-emse.fr` ([chat-delivery](docs/wiki/services/chat-delivery.md#what-counts-as-the-app-an-exact-host-never-a-suffix)).
+Only the exact app hosts count as the app, not every `*.canari-emse.fr` ([chat-delivery](docs/wiki/services/chat-delivery-link-preview.md#the-card)).
 
 ### Fixed - a form already holding two questions with one id stays editable
 
@@ -9888,7 +9888,7 @@ The inviter's history push now withholds everything before the invitee arrived, 
 
 ### Fixed - role grants and removals are bounded by the actor's own permissions, and invite use counting is atomic
 
-An invitation, a role assignment, a permission edit, a new role and a removal each reach only as far as their author's own permissions (administrators keep everything); accepting a link claims a use in one conditional statement, so `maxUses` holds under concurrency ([social-service](docs/wiki/services/social-service.md#an-invitation-grants-only-a-role-the-inviter-may-grant-2026-10-22)).
+An invitation, a role assignment, a permission edit, a new role and a removal each reach only as far as their author's own permissions (administrators keep everything); accepting a link claims a use in one conditional statement, so `maxUses` holds under concurrency ([social-service](docs/wiki/services/social-service-communities.md#roles-and-permissions)).
 
 ### Added - docs: the App Review checklist, video shot list and notes for lives
 
@@ -9896,11 +9896,11 @@ A draft page mapping guideline 1.2 to the screens that show it ([store-review-li
 
 ### Added - lives: a push when moderators cut a live, suspend or withdraw the right to broadcast
 
-The three notices of the strike ladder are pushed, worded on the device in French or English, and their tap opens the notifications list, where the suspension and withdrawal now have their own rows ([lives](docs/wiki/services/lives.md#the-three-pushes-a-broadcaster-gets-wp-l8b)).
+The three notices of the strike ladder are pushed, worded on the device in French or English, and their tap opens the notifications list, where the suspension and withdrawal now have their own rows ([lives](docs/wiki/services/lives-moderation.md#the-strike-ladder)).
 
 ### Added - lives: a strike ladder for broadcasters and a reportable chat line (server, dev only)
 
-A cut is a warning, a second within 90 days suspends broadcasting for 30 days, staff may withdraw it from the third; a reported live chat line is checked against its ciphertext and kept signed until handled, 90 days at most ([lives](docs/wiki/services/lives.md#the-strike-ladder-wp-l8b)).
+A cut is a warning, a second within 90 days suspends broadcasting for 30 days, staff may withdraw it from the third; a reported live chat line is checked against its ciphertext and kept signed until handled, 90 days at most ([lives](docs/wiki/services/lives-moderation.md#the-strike-ladder)).
 
 ### Changed - lives (dev builds): five new reactions, the posts' rules, and a flag on a chat line
 
@@ -9908,7 +9908,7 @@ The live reactions are heart, laugh, bravo, fire and the canary chick; the first
 
 ### Added - lives: an hourly alarm on the age of the oldest pending live report (server)
 
-`[LIVE_REPORT_AGE]` logs at error once a pending live or live-chat report is past 24 working hours, the response commitment to the stores ([lives](docs/wiki/services/lives.md#the-24-h-alarm-on-the-live-report-queue-wp-l8b-item-e)).
+`[LIVE_REPORT_AGE]` logs at error once a pending live or live-chat report is past 24 working hours, the response commitment to the stores ([lives](docs/wiki/services/lives-moderation.md#the-24-h-alarm)).
 
 ### Added - lives: staff see a broadcaster's strikes and can withdraw the right to broadcast
 
@@ -9916,7 +9916,7 @@ The admin moderation queue shows a reported live's broadcaster standing (cuts on
 
 ### Added - a live shows how many watch it, to its viewers and its broadcaster (dev only)
 
-An eye and the exact number (confirmed by the owner 2026-10-21), read from the seats the viewer cap already counts and carried by the manifest poll both sides already make; a count only, never a name ([lives](docs/wiki/services/lives.md#the-viewer-count-2026-10-21)).
+An eye and the exact number (confirmed by the owner 2026-10-21), read from the seats the viewer cap already counts and carried by the manifest poll both sides already make; a count only, never a name ([lives](docs/wiki/services/lives-viewers.md#the-viewer-count)).
 
 ### Added - the plan for turning lives on in production
 
@@ -9924,7 +9924,7 @@ The gate list, the order of the switch, a read-only production preflight, the st
 
 ### Added - lives: a runtime server kill switch, `off` by default on every estate
 
-`platform_config.lives_mode` (`off` / `on`, core migration 015) is set at `/admin/platform`, ANDed with `LIVE_ENABLED` on every live route and both media segment routes, and published by `/api/version` so the app hides the live card and chip ([lives](docs/wiki/services/lives.md#the-two-switches-live_enabled-and-lives_mode)).
+`platform_config.lives_mode` (`off` / `on`, core migration 015) is set at `/admin/platform`, ANDed with `LIVE_ENABLED` on every live route and both media segment routes, and published by `/api/version` so the app hides the live card and chip ([lives](docs/wiki/services/lives.md#the-two-switches)).
 
 ### Added - the Lydia API reference
 
@@ -10055,7 +10055,7 @@ The checkout's `customAmountCents` was never validated: `5000.5` passed the boun
 ### Removed - an unused channels-MVP route in social-service
 
 A route left from the channels MVP that no client called is removed, with its frontend wrapper,
-DTOs and wiki rows ([social-service](docs/wiki/services/social-service.md#channels-and-workspaces-apichannels)).
+DTOs and wiki rows ([social-service](docs/wiki/services/social-service-communities.md#routes-apichannels)).
 
 ### Fixed - a slow swipe between tabs (and to the camera) no longer does nothing
 
@@ -10204,7 +10204,7 @@ The viewer's chat panel and reaction bar ride its manifest poll (one loop, no se
 
 ### Added - live chat and floating reactions, server half (WP-L6, off on production)
 
-Messages sealed with the live key and reaction taps summed per 2 s window, carried by the manifest poll, ordered under the live's row lock, erased with the live; the broadcaster or staff can hide a message ([lives](docs/wiki/services/lives.md#live-chat-and-floating-reactions-wp-l6)).
+Messages sealed with the live key and reaction taps summed per 2 s window, carried by the manifest poll, ordered under the live's row lock, erased with the live; the broadcaster or staff can hide a message ([lives](docs/wiki/services/lives-chat.md)).
 
 ### Added - lives: the client foundation (wire types, typed API client, v1 parameters)
 
@@ -10212,7 +10212,7 @@ Messages sealed with the live key and reaction taps summed per 2 s window, carri
 
 ### Documented - the live moderation decisions of 2026-10-20 and the plan for an uncapped audience
 
-Strike ladder, 90-day cut retention, 24 h answers, a reported chat line kept until handled (reverses C2), the five reactions, and the plan for lifting the viewer cap: [lives](docs/wiki/services/lives.md#decisions-of-2026-10-20-moderation-reactions-the-audience), [live](docs/wiki/frontend/modules/live.md#uncapped-audience---the-plan-2026-10-20). Documentation only, nothing is built.
+Strike ladder, 90-day cut retention, 24 h answers, a reported chat line kept until handled (reverses C2), the five reactions, and the plan for lifting the viewer cap: [lives](docs/wiki/services/lives-moderation.md), [live](docs/wiki/frontend/modules/live.md#uncapped-audience---the-plan-2026-10-20). Documentation only, nothing is built.
 
 ### Added - live moderation, client half (dev builds)
 
@@ -10220,8 +10220,8 @@ A cut live has its own screen for the viewer and the broadcaster, the bell shows
 
 ### Added - live moderation, server half (WP-L8): report a live, staff cut, first-live rules
 
-A live is reported through `content_reports` like a post, staff cut it for everyone (`POST /api/lives/:id/cut`, a `410` with `endReason: 'cut'`), and a member must accept the live rules before a first broadcast; dev-only behind `LIVE_ENABLED` ([lives](docs/wiki/services/lives.md#moderation-wp-l8-server-half), [store answers](docs/wiki/store-ugc-answers.md)).
-The broadcaster's pre-live screen shows the first-live rules until the member accepts them, and the start then records the acceptance ([lives](docs/wiki/services/lives.md#the-first-live-rules-l11)).
+A live is reported through `content_reports` like a post, staff cut it for everyone (`POST /api/lives/:id/cut`, a `410` with `endReason: 'cut'`), and a member must accept the live rules before a first broadcast; dev-only behind `LIVE_ENABLED` ([lives](docs/wiki/services/lives-moderation.md), [store answers](docs/wiki/store-ugc-answers.md)).
+The broadcaster's pre-live screen shows the first-live rules until the member accepts them, and the start then records the acceptance ([lives](docs/wiki/services/lives-moderation.md#the-first-live-rules)).
 
 ### Added - lives: the segment seal, format v1
 
@@ -10229,11 +10229,11 @@ The broadcaster's pre-live screen shows the first-live rules until the member ac
 
 ### Added - live segments served from Canari's nginx cache, and a 24-viewer cap for the host (off on production)
 
-A sealed live segment is now fetched without a token and answered by nginx from the second viewer on; only the canonical lower-case path is served (nginx owns the whole prefix), one address is bounded in bytes as well as requests, and a viewer past the host's uplink cap gets a typed `LIVE_FULL` ([lives](docs/wiki/services/lives.md#serving-a-segment-from-the-nginx-cache-wp-l4)).
+A sealed live segment is now fetched without a token and answered by nginx from the second viewer on; only the canonical lower-case path is served (nginx owns the whole prefix), one address is bounded in bytes as well as requests, and a viewer past the host's uplink cap gets a typed `LIVE_FULL` ([lives](docs/wiki/services/lives-viewers.md#the-segment-fetch-is-the-same-request-for-every-viewer)).
 
 ### Added - "X est en live": a live's start is pushed to its broadcaster's followers (server half, off on production)
 
-One push per live, at its first stored segment, to the member's or the association's followers who can see it (spaces respected as for a post, on the watch routes too), in the reader's app language; a tap opens the feed, and the client's LIVE card and viewer route are still owed ([lives](docs/wiki/services/lives.md#the-push-to-the-followers-wp-l7-server-half)).
+One push per live, at its first stored segment, to the member's or the association's followers who can see it (spaces respected as for a post, on the watch routes too), in the reader's app language; a tap opens the feed, and the client's LIVE card and viewer route are still owed ([lives](docs/wiki/services/lives-preview.md#the-push-to-followers)).
 
 ### Added - a viewer can report a live and block its broadcaster (dev builds)
 
@@ -10321,7 +10321,7 @@ The broadcast and the push now come from an outbox entry written in the send's t
 
 ### Changed - refusals a member can act on carry one stable code each
 
-The delivery and core services name PIN, invitation, membership, block-list and directory refusals with a `code` the client words through Paraglide, never the server's English ([chat-delivery](docs/wiki/services/chat-delivery.md#refusal-codes---one-stable-name-per-refusal-a-member-can-act-on-2026-10-19)). Old message texts are unchanged.
+The delivery and core services name PIN, invitation, membership, block-list and directory refusals with a `code` the client words through Paraglide, never the server's English ([chat-delivery](docs/wiki/services/chat-delivery-api.md#refusal-codes)). Old message texts are unchanged.
 
 ### Changed - no test sleeps for a duration
 
@@ -10526,7 +10526,7 @@ A frame queued to about 100 seats wrote about 200 lines and rolled production's 
 
 ### Fixed - a mention of a deleted account reads "Compte supprimé"
 
-`GET /api/users/batch` now names erased accounts in `deleted` (no name is kept) and the mention chip renders the deleted-account label ([core-service](docs/wiki/services/core-service.md#one-request-for-a-list-the-client-already-holds)).
+`GET /api/users/batch` now names erased accounts in `deleted` (no name is kept) and the mention chip renders the deleted-account label ([core-service](docs/wiki/services/core-service-users.md#profiles-in-one-request)).
 
 ### Changed - a message page reads a page, and a drain writes the seen-frame ledger once
 
@@ -10582,7 +10582,7 @@ The voter tooltip keyed rows by display name and threw `each_key_duplicate`; row
 
 ### Security - presence is visible only to people sharing a conversation or a community
 
-`GET /api/presence` now answers only for the asked users who share a live conversation or a community with the caller (absent otherwise, never a 401/403), asking chat-delivery and social-service; the 10 s poll stays until the push is built. Two additive indexes serve the per-poll viewer lookup (chat-delivery 031, social-service 089) ([chat-gateway](docs/wiki/services/chat-gateway.md#who-may-see-whose-presence-wp-presence-2026-10-18)).
+`GET /api/presence` now answers only for the asked users who share a live conversation or a community with the caller (absent otherwise, never a 401/403), asking chat-delivery and social-service; the 10 s poll stays until the push is built. Two additive indexes serve the per-poll viewer lookup (chat-delivery 031, social-service 089) ([chat-gateway](docs/wiki/services/chat-gateway-presence.md#who-may-see-whose-presence)).
 
 ### Fixed - an account deletion on iOS no longer leaves its push context in the App Group
 
@@ -10705,7 +10705,7 @@ An answer from `GET /api/users/batch` with no `deleted` field is read the old wa
 
 ### Added - a read-only report of the app version each device runs
 
-`bun tools/version-report/report.mjs` lists devices below `minClientVersion` from the version stored with each key package, on the dev estate only ([core-service](docs/wiki/services/core-service.md#nothing-records-which-build-each-device-runs-2026-08-27)).
+`bun tools/version-report/report.mjs` lists devices below `minClientVersion` from the version stored with each key package, on the dev estate only ([core-service](docs/wiki/services/core-service.md)).
 
 ### Fixed - a voice note shown as "Format non supporte" logs why
 
@@ -10747,11 +10747,11 @@ Both now have a response deadline, and an expiry is a transport failure that nev
 
 ### Fixed - a member without a photo is no longer asked for one
 
-Which faces exist is asked once per list (`GET /api/users/avatar-presence`, answered by MiGallery), so a salon open no longer collects one `404` per member without a photo - 37 in one Mi 9T walk ([core-service](docs/wiki/services/core-service.md#which-faces-exist-asked-once-per-list-2026-10-14)).
+Which faces exist is asked once per list (`GET /api/users/avatar-presence`, answered by MiGallery), so a salon open no longer collects one `404` per member without a photo - 37 in one Mi 9T walk ([core-service](docs/wiki/services/core-service-avatars.md#which-faces-exist)).
 
 ### Changed - a profile picture no longer flashes its initials when a chat or list remounts
 
-Decoded avatars stay in memory for three minutes after their last use (300 faces at most), so a remount draws the photo on the first frame with no request ([core-service](docs/wiki/services/core-service.md#the-warm-window-a-remount-costs-nothing-for-three-minutes-2026-10-16)).
+Decoded avatars stay in memory for three minutes after their last use (300 faces at most), so a remount draws the photo on the first frame with no request ([core-service](docs/wiki/services/core-service-avatars.md#the-client-cache)).
 
 ### Fixed - the system Back closes the message sheet, not the conversation under it
 
@@ -10833,7 +10833,7 @@ A required priced question not answered yet chooses no cell ([forms](docs/wiki/f
 
 ### Added - a form can ask for a file, read by its managers and deleted after 1 to 30 days
 
-A `file` question takes a PDF, JPEG, PNG or WebP up to 8 MiB, from a member allowed to answer; an image's EXIF/GPS is removed before it is stored. The form's managers download it, and it is purged `fileRetentionDays` after the answer (7 by default), after which the answer reads "file deleted". It is refused on a public or anonymous form ([forms](docs/wiki/frontend/modules/forms.md#the-file-question-2026-10-15), [media-service](docs/wiki/services/media-service.md#the-form-file-class-plaintext-read-by-the-server-only-2026-10-15)).
+A `file` question takes a PDF, JPEG, PNG or WebP up to 8 MiB, from a member allowed to answer; an image's EXIF/GPS is removed before it is stored. The form's managers download it, and it is purged `fileRetentionDays` after the answer (7 by default), after which the answer reads "file deleted". It is refused on a public or anonymous form ([forms](docs/wiki/frontend/modules/forms.md#the-file-question-2026-10-15), [media-service](docs/wiki/services/media-retention.md#the-form-file-class)).
 
 ### Fixed - on Android, a video picked from the gallery on the CanaReels camera is no longer dropped
 
@@ -10849,7 +10849,7 @@ The picker now asks chat-delivery's `GET /api/mls/gifs`, so KLIPY no longer rece
 
 ### Fixed - three guards that failed open now fail closed
 
-`call-service` refuses to start without `CALL_ROOM_SECRET` and no longer defaults a TURN password; core and social require `INTERNAL_SHARED_SECRET` and the HMAC in every environment, not only production. Every estate already set both ([core-service](docs/wiki/services/core-service.md#three-services-refuse-an-unsigned-caller-three-different-ways), [call-service](docs/wiki/services/call-service.md)).
+`call-service` refuses to start without `CALL_ROOM_SECRET` and no longer defaults a TURN password; core and social require `INTERNAL_SHARED_SECRET` and the HMAC in every environment, not only production. Every estate already set both ([core-service](docs/wiki/services/core-service-users.md#rules-in-force), [call-service](docs/wiki/services/call-service.md)).
 
 ### Changed - the in-app camera is the only camera, in chats and in the new-post composer
 
@@ -11058,7 +11058,7 @@ From three associations up, the organiser's colour segment and logo are the midd
 
 ### Added - a notification level per private conversation: all, mentions or none
 
-Groups and direct messages get the salon's three levels, in the same control. The server applies `none`; `mentions` is decided by the device after decryption, and a message it cannot read does not alert ([chat-delivery](docs/wiki/services/chat-delivery.md#a-conversations-notification-level---the-server-applies-none-and-counts-at-mentions-the-device-decides-the-banner)).
+Groups and direct messages get the salon's three levels, in the same control. The server applies `none`; `mentions` is decided by the device after decryption, and a message it cannot read does not alert ([chat-delivery](docs/wiki/services/chat-delivery-notification-preferences.md#a-conversations-notification-level)).
 
 ### Harness lint
 
@@ -11086,7 +11086,7 @@ Lockfile-only patch for RUSTSEC-2026-0347 and RUSTSEC-2026-0348 in `apps/call-se
 
 ### Fixed - a salon's own notification level now applies to messages received over the socket
 
-On web, desktop and an active Android app, a salon set to "mentions" or "none" still raised a banner for every message; it now follows the same decision as private conversations ([chat-delivery](docs/wiki/services/chat-delivery.md#a-conversations-notification-level---the-server-applies-none-and-counts-at-mentions-the-device-decides-the-banner)).
+On web, desktop and an active Android app, a salon set to "mentions" or "none" still raised a banner for every message; it now follows the same decision as private conversations ([chat-delivery](docs/wiki/services/chat-delivery-notification-preferences.md#a-conversations-notification-level)).
 
 ### Changed - opening a salon asks for its history on the press and draws the visible bubbles first
 
@@ -11184,7 +11184,7 @@ GRAINE-AUTH-5 and -6 inject an unsigned salon row and read it live and from hist
 
 ### Changed - one roster read per connection, not one per conversation
 
-The stray-leaf sweep that runs on every connection read the rosters one `GET user-members` at a time (81 requests, 5.0 s in production). It now reads them all in one `POST /api/mls/group-rosters`, authorized group by group; a group it names a stray in is read again, tree then roster, right before the removal. Against a server without the route it removes nobody until the server deploys ([chat-delivery](docs/wiki/services/chat-delivery.md#many-rosters-in-one-read---post-apimlsgroup-rosters-2026-10-13)).
+The stray-leaf sweep that runs on every connection read the rosters one `GET user-members` at a time (81 requests, 5.0 s in production). It now reads them all in one `POST /api/mls/group-rosters`, authorized group by group; a group it names a stray in is read again, tree then roster, right before the removal. Against a server without the route it removes nobody until the server deploys ([chat-delivery](docs/wiki/services/chat-delivery-api.md#membership-routes-memberscontrollerts)).
 
 ### Fixed - a caught-up history batch logs a count, and a held seed is read from the store once
 
@@ -11376,7 +11376,7 @@ They were opaque white full-width bars floating in the middle of the glass heade
 
 ### Fixed - the poll and pinned shortcuts reach their message in the phone apps, and a moderator can close a poll
 
-A jump to a message is now instant: the smooth one was aborted by the anchor correction the closing dropdown triggered under the floating chrome. "Clore le sondage" is offered to moderators as the server already allowed, and closed or ended polls leave the "N sondage actif" bar ([chat](docs/wiki/frontend/modules/chat.md#the-jump-is-instant-because-a-smooth-one-was-cancelled-by-the-tap-that-asked-for-it-2026-10-12), [social-service](docs/wiki/services/social-service.md#channel-polls-and-who-decides-one-is-over)).
+A jump to a message is now instant: the smooth one was aborted by the anchor correction the closing dropdown triggered under the floating chrome. "Clore le sondage" is offered to moderators as the server already allowed, and closed or ended polls leave the "N sondage actif" bar ([chat](docs/wiki/frontend/modules/chat.md#the-jump-is-instant-because-a-smooth-one-was-cancelled-by-the-tap-that-asked-for-it-2026-10-12), [social-service](docs/wiki/services/social-service-channels.md#moderation-pins-polls)).
 
 ### Security - quinn-proto 0.11.18 in the three crates that carry it
 
@@ -11406,7 +11406,7 @@ re-read now waits for the drain to end and happens once per salon
 
 ### Fixed - the "seen by" heads under a salon's last message no longer appear then vanish
 
-A salon row was dated by the server on the live path and by the author's clock on the history load, so the heads flipped with every reload when the author's clock ran ahead; it is now dated by the server on every path ([social-service](docs/wiki/services/social-service.md#read-receipts-in-a-salon)).
+A salon row was dated by the server on the live path and by the author's clock on the history load, so the heads flipped with every reload when the author's clock ran ahead; it is now dated by the server on every path ([social-service](docs/wiki/services/social-service-channels.md#read-marks-and-unread-counts)).
 
 ### Fixed - a salon message whose fate is unknown says so, and other tabs no longer show it twice
 
@@ -11498,7 +11498,7 @@ Every reading owed on the iPhone, classified as read, blocked or waiting for the
 
 ### Fixed - the media index is written atomically, one write at a time
 
-A crash or overlapping writes can no longer leave a truncated `media_metadata.json` that loses every entry at the next boot ([media-service](docs/wiki/services/media-service.md#retention-a-90-day-idle-sweep-on-chat-media-and-nothing-else-deletes-them)).
+A crash or overlapping writes can no longer leave a truncated `media_metadata.json` that loses every entry at the next boot ([media-service](docs/wiki/services/media-retention.md#the-classes)).
 
 ### Documented - the Mi 9T readings of v1.2.4-alpha.2
 
@@ -11535,7 +11535,7 @@ The frame is shown whole (the whole screen when it has its shape, rounded over a
 
 A feed card streams the head of a reel, then only what its playing video needs, and gives the stream
 and its player back off screen; the decrypted media pool is capped by bytes. A reel upload whose post
-was never created is swept a day later ([reels](docs/wiki/frontend/modules/reels.md#watching-the-feed-card-and-the-full-screen-viewer-c7), [media-service](docs/wiki/services/media-service.md#the-reel-pending-class-a-feed-reel-whose-post-does-not-exist-yet-2026-10-11)).
+was never created is swept a day later ([reels](docs/wiki/frontend/modules/reels.md#watching-the-feed-card-and-the-full-screen-viewer-c7), [media-service](docs/wiki/services/media-retention.md#reel-files-and-holds)).
 
 ### Fixed - a reel overlay stays whole inside the frame and can always be grabbed again
 
@@ -11593,11 +11593,11 @@ A media-only own message has no amber bubble, so its card now uses theme tokens;
 
 ### Documented - media streaming upload, WP-S0 measured: the phone's HTTP plugin is the real cost
 
-On the Mi 9T a 13.4 MB upload peaks at about 1.5 GB in the app and 0.8 GB in the WebView, and 50 MB crashes the app, because the Tauri HTTP plugin turns every body byte into a JSON number; the audit of every media-ref surface and the minio buffering are on [media-streaming-upload](docs/wiki/services/media-streaming-upload.md#9-wp-s0-results-2026-10-10---what-the-audit-the-phone-and-the-code-say).
+On the Mi 9T a 13.4 MB upload peaks at about 1.5 GB in the app and 0.8 GB in the WebView, and 50 MB crashes the app, because the Tauri HTTP plugin turns every body byte into a JSON number; the audit of every media-ref surface and the minio buffering are on [media-streaming-upload](docs/wiki/services/media-streaming-upload.md).
 
 ### Added - the media service accepts a streamed, resumable upload in parts, none over 8 MiB
 
-Server half only, additive and called by no client yet: open, put part, status, complete, cancel, with the daily budget reserved once and every body streamed to disk instead of buffered ([media-service](docs/wiki/services/media-service.md#upload-sessions-streamed-resumable-every-body-under-8-mib-wp-s1-2026-10-10), design in [media-streaming-upload](docs/wiki/services/media-streaming-upload.md)).
+Server half only, additive and called by no client yet: open, put part, status, complete, cancel, with the daily budget reserved once and every body streamed to disk instead of buffered ([media-service](docs/wiki/services/media-streaming-upload.md), design in [media-streaming-upload](docs/wiki/services/media-streaming-upload.md)).
 
 ### Fixed - tapping a page no longer waits on the network
 
@@ -11659,7 +11659,7 @@ A file over 10 MiB was dropped by the host's security layer and retried for ever
 
 ### Added - resumable streamed upload sessions (media-service, WP-S1)
 
-Parts of at most 8 MiB are streamed to a staging file, resumable and completed once; large staged uploads reach the store in 5 MiB parts and a failed one is aborted. Unproven against Garage until a real 6 MB and 50 MB upload is read on dev ([media-service](docs/wiki/services/media-service.md#upload-sessions-streamed-resumable-every-body-under-8-mib-wp-s1-2026-10-10)).
+Parts of at most 8 MiB are streamed to a staging file, resumable and completed once; large staged uploads reach the store in 5 MiB parts and a failed one is aborted. Unproven against Garage until a real 6 MB and 50 MB upload is read on dev ([media-service](docs/wiki/services/media-streaming-upload.md)).
 
 ### Fixed - an attachment being sent no longer says "waiting for a connection" while online
 
@@ -11673,7 +11673,7 @@ The Android app deletes `tauri-plugin-notification`'s hardcoded English "Default
 
 ### Added - media-service `chat-reel`: a reel sent in a conversation is deleted 30 days after upload
 
-Swept by age (never by idleness), answered `410` afterwards, capped at 500 MB per member per day (`429`), and deletable by its sender only (`DELETE /api/media/chat-reel/:id`). Nothing sends the class yet. See [media-service](docs/wiki/services/media-service.md#the-chat-reel-class-a-reel-sent-in-a-conversation-rc-2-2026-10-09).
+Swept by age (never by idleness), answered `410` afterwards, capped at 500 MB per member per day (`429`), and deletable by its sender only (`DELETE /api/media/chat-reel/:id`). Nothing sends the class yet. See [media-service](docs/wiki/services/media-retention.md#reel-files-and-holds).
 
 ### Fixed - the floating day pill is glass, so a sender name passing under it is blurred on the iPhone
 
@@ -11821,7 +11821,7 @@ The deep-link plugin drops any `fr.emse.canari://<host>` the config does not lis
 
 ### Added - mute one association's push notifications
 
-A member can silence the push of ONE association from its page or from the notification settings; the post stays in the feed and "Suivre" keeps its meaning. Applied server-side, managers keep their operational notifications. See [social-service](docs/wiki/services/social-service.md#follow-bell-and-read-grants-three-different-facts-decided-by-the-user-2026-10-08-the-mute-became-the-bell-engagement-wp-3-2026-11-08).
+A member can silence the push of ONE association from its page or from the notification settings; the post stays in the feed and "Suivre" keeps its meaning. Applied server-side, managers keep their operational notifications. See [social-service](docs/wiki/services/social-service-posts.md#follow-bell-read-grant).
 
 ### Added - the audience of an association or list is chosen among presets
 
@@ -11837,7 +11837,7 @@ minio is still 8.0.7 and pins `stream-json ^1.8.0` and `query-string ^7.1.3`, so
 
 ### Fixed - a changed profile photo shows at once instead of up to 24 h later
 
-The avatar proxy answers `no-cache` with MiGallery's ETag and a `304` on a matching validator ([core-service](docs/wiki/services/core-service.md#no-cache--the-upstream-etag-and-the-busted-url-it-did-not-need-2026-10-08)).
+The avatar proxy answers `no-cache` with MiGallery's ETag and a `304` on a matching validator ([core-service](docs/wiki/services/core-service-avatars.md#the-proxy)).
 
 ### Changed - backlog sections trimmed to open work
 
@@ -11849,7 +11849,7 @@ Read-only on the MiConnect log: 52 % of the bare-callback failures are Java and 
 
 ### Fixed - chat-delivery-service no longer trusts the `x-user-logged-in` header alone outside production
 
-With `INTERNAL_SHARED_SECRET` unset and `NODE_ENV` not `production`, the guard accepted any caller sending `x-user-logged-in: true` (CodeQL alert 2547). The signed `X-Internal-Token` and a non-empty `x-user-id` are now required in every environment, failing closed and loudly. Production and dev were already pinned to `production` with a secret, so nothing changed there. See [core-service](docs/wiki/services/core-service.md#three-services-refuse-an-unsigned-caller-three-different-ways).
+With `INTERNAL_SHARED_SECRET` unset and `NODE_ENV` not `production`, the guard accepted any caller sending `x-user-logged-in: true` (CodeQL alert 2547). The signed `X-Internal-Token` and a non-empty `x-user-id` are now required in every environment, failing closed and loudly. Production and dev were already pinned to `production` with a secret, so nothing changed there. See [core-service](docs/wiki/services/core-service-users.md#rules-in-force).
 
 ### Fixed - a client goodbye was logged as an unclassifiable ERROR again
 
@@ -11905,7 +11905,7 @@ A phone on the web login now gets a link into the app beside the (already French
 
 ### Fixed - a purged or absent media is already two typed answers; the open entry is closed
 
-Measured on prod: 0 404 and 1 410 in 612 `/api/media/:id` requests, so no change to the answers; the server case is now pinned by a test ([media-service](docs/wiki/services/media-service.md#a-purged-object-reads-as-410-an-absent-one-as-404---and-both-were-already-typed-measured-2026-10-08)).
+Measured on prod: 0 404 and 1 410 in 612 `/api/media/:id` requests, so no change to the answers; the server case is now pinned by a test ([media-service](docs/wiki/services/media-service.md)).
 
 ### Fixed - notification taps: a proposal opens its queue, a salon click opens the communities
 
@@ -12045,7 +12045,7 @@ The `413` page's own body is nginx's, and both relay files on the old VM carry n
 
 ### Fixed - a first-contact Welcome is carried by reference, as a typed outcome
 
-A Welcome (4608 B against a 3716 B budget) is never inlined in the push: the device fetches it by id, and the decision is now a typed `decideProtoCarriage` outcome, with an over-budget MESSAGE logged at warn level. See [chat-delivery](docs/wiki/services/chat-delivery.md#a-welcome-is-carried-by-reference-never-inlined-2026-10-08).
+A Welcome (4608 B against a 3716 B budget) is never inlined in the push: the device fetches it by id, and the decision is now a typed `decideProtoCarriage` outcome, with an over-budget MESSAGE logged at warn level. See [chat-delivery](docs/wiki/services/chat-delivery-mls-background-welcome.md#how-it-works-today).
 
 ### Store notes for 1.2.0
 
@@ -12119,7 +12119,7 @@ An institution's edit page keeps its title on a direct load, its public pages st
 
 ### Fixed - no log line carries a secret any more, a Lydia refusal answers the same on every checkout, deleting an association deletes its forms
 
-social-service logged whole axios errors (the `x-internal-secret` header included) and core-service logged a new Lydia business's `api_token`; both now go through one renderer. The shop checkout answered 500 on a Lydia refusal where the paid form answered 400: both now answer 400 with Lydia's message, and the shop shows it. A deleted institution no longer leaves a "Personnel" form behind ([core-service](docs/wiki/services/core-service.md#how-a-failed-call-is-logged-and-how-a-provider-refusal-is-answered)).
+social-service logged whole axios errors (the `x-internal-secret` header included) and core-service logged a new Lydia business's `api_token`; both now go through one renderer. The shop checkout answered 500 on a Lydia refusal where the paid form answered 400: both now answer 400 with Lydia's message, and the shop shows it. A deleted institution no longer leaves a "Personnel" form behind ([core-service](docs/wiki/services/core-service.md#payments-lydia)).
 
 ### Added - dev receives Lydia's homologation credentials
 
@@ -12197,11 +12197,11 @@ Every `navigator.vibrate` (message long-press, reel capture, notifications) was 
 
 ### A face with no photo is asked about once per session, with no timer
 
-The avatar 404 memory (10 minutes) now lasts until the app reloads or the reader changes ([core-service](docs/wiki/services/core-service.md#an-absence-is-remembered-and-a-group-photo-is-stored-2026-10-05)). Test: `userAvatarCache.test.ts`.
+The avatar 404 memory (10 minutes) now lasts until the app reloads or the reader changes ([core-service](docs/wiki/services/core-service-avatars.md#the-client-cache)). Test: `userAvatarCache.test.ts`.
 
 ### Fixed - people without a photo are asked once, group photos draw at first render, duplicate group reads share one request
 
-A 404 avatar is remembered for the server's own 10 minutes (it was re-asked 11-12 times per user), the group photo id is stored with the local conversation row, and simultaneous `groups/:id` and `user-members` reads join one request ([core-service](docs/wiki/services/core-service.md#an-absence-is-remembered-and-a-group-photo-is-stored-2026-10-05)).
+A 404 avatar is remembered for the server's own 10 minutes (it was re-asked 11-12 times per user), the group photo id is stored with the local conversation row, and simultaneous `groups/:id` and `user-members` reads join one request ([core-service](docs/wiki/services/core-service-avatars.md#the-client-cache)).
 
 ### Changed - the backlog is trimmed to what is still owed
 
@@ -12382,7 +12382,7 @@ When the app's own engine consumed a message before its push could be read, the 
 
 ### Added - Settings can switch notifications off by category, per account
 
-Eight switches (messages, community channels, posts, comments, mentions, reactions, events, forms), all on by default and stored on the account. The server decides before it sends, so a muted category is not pushed (a muted message arrives silent); this device applies the same set to the notifications it raises itself ([chat-delivery](docs/wiki/services/chat-delivery.md#notification-categories---one-switch-per-kind-decided-before-the-send)).
+Eight switches (messages, community channels, posts, comments, mentions, reactions, events, forms), all on by default and stored on the account. The server decides before it sends, so a muted category is not pushed (a muted message arrives silent); this device applies the same set to the notifications it raises itself ([chat-delivery](docs/wiki/services/chat-delivery-notification-preferences.md#category-switches)).
 
 ### Fixed - a message notification shows one identity
 
@@ -12390,7 +12390,7 @@ The app's bird no longer sits above the sender's face: a conversation notificati
 
 ### Fixed - the Lydia validation button, connect-status and the Stripe dashboard link all said "Association not found"
 
-core-service read an association through a route that became login-only on 2026-08-05; it reads a dedicated internal one now ([core-service](docs/wiki/services/core-service.md#payments-stripe--lydia)).
+core-service read an association through a route that became login-only on 2026-08-05; it reads a dedicated internal one now ([core-service](docs/wiki/services/core-service.md#payments-lydia)).
 
 ### Added - the platform can declare payments disabled
 
@@ -12402,7 +12402,7 @@ The rig now names the `[coversScreen]`, `[PICKER]`, boot and `doFetchProto` deci
 
 ### Fixed - pinning in a salon is moderation, the author's own message included
 
-A plain member is no longer offered "Pin" and the server refuses them with `PIN_REQUIRES_MODERATION` (user, 2026-10-05; DMs and groups unchanged); a refused pin is reverted with a toast, and a demoted moderator loses the action live ([social-service](docs/wiki/services/social-service.md#who-may-pin-and-what-the-client-offers-2026-10-05)).
+A plain member is no longer offered "Pin" and the server refuses them with `PIN_REQUIRES_MODERATION` (user, 2026-10-05; DMs and groups unchanged); a refused pin is reverted with a toast, and a demoted moderator loses the action live ([social-service](docs/wiki/services/social-service.md#message-moderation-channelmoderate)).
 
 ### Fixed - agenda PDF: every event title is white with a dark outline and centred in its tile
 
@@ -12538,7 +12538,7 @@ The `+N` counter's tooltip lists who it folds, and a screen reader hears every r
 
 ### Fixed - a picture you just sent no longer stays a blurred placeholder until a reload
 
-The sent message's re-render started a second download of the same media, whose URL the pool revoked and handed to the bubble anyway; a load already on the wire now stays joinable, and the loader returns the pool's URL ([media-service](docs/wiki/services/media-service.md#a-load-on-the-wire-stays-joinable-and-the-pools-url-is-the-one-handed-out-2026-10-05)).
+The sent message's re-render started a second download of the same media, whose URL the pool revoked and handed to the bubble anyway; a load already on the wire now stays joinable, and the loader returns the pool's URL ([media-service](docs/wiki/services/media-client-download.md)).
 
 ### Changed - calendar subscription links are now signed, and only offer your own campus and programmes
 
@@ -12632,7 +12632,7 @@ for the new epoch can no longer be lost to a dropped follow-up. See
 
 ### Added - an hourly report of commit rate and commit-log holes
 
-The chat-delivery service now reports each hour how often groups were re-keyed (naming a device that re-keyed one eight times) and any epoch missing from a commit log ([chat-delivery](docs/wiki/services/chat-delivery.md#the-commit-log-is-observed-hourly-a-re-key-rate-and-any-hole-reportcommitloghealth-2026-10-04)).
+The chat-delivery service now reports each hour how often groups were re-keyed (naming a device that re-keyed one eight times) and any epoch missing from a commit log ([chat-delivery](docs/wiki/services/chat-delivery-mls-reports.md#commit-log-health)).
 
 ### The "a received DM is keyed by its peer" premise is refuted
 
@@ -12756,7 +12756,7 @@ Each member's avatar now sits under the last message they read, whoever wrote it
 
 ### Videos are written segmented, so they play while they download
 
-The writer flag is ON (user's go, `minClientVersion` 1.0.0): [media-service](docs/wiki/services/media-service.md#the-writer-flip---on-since-2026-10-05).
+The writer flag is ON (user's go, `minClientVersion` 1.0.0): [media-service](docs/wiki/services/media-segmented-format.md#the-writer-switch).
 
 ### Changed - the session state and the backlog after 1.0.2
 
@@ -12764,7 +12764,7 @@ The CanaReels chantier is closed to readings, Graine v2 R2 is released, and the 
 
 ### Fixed - the community and salon settings tabs are announced as a tab set
 
-Both strips carry `role="tablist"`, each tab `role="tab"` and `aria-selected`, so a screen reader names the open tab ([social-service](docs/wiki/services/social-service.md#roles-membership-and-channel-access)).
+Both strips carry `role="tablist"`, each tab `role="tab"` and `aria-selected`, so a screen reader names the open tab ([social-service](docs/wiki/services/social-service-communities.md#roles-and-permissions)).
 
 ### Fixed - a stable that reached production no longer ends the run red
 
@@ -12772,7 +12772,7 @@ The final check checked out the release tag, which a stable moves; it checks out
 
 ### Changed - a skipped KeyPackage now says why
 
-`add_members_bulk` returns a typed reason per refused KeyPackage (expired, bad signature, undecodable, ...) and the inviter logs one line per cause; the server-side partition is still owed ([chat-delivery](docs/wiki/services/chat-delivery.md#a-roster-seat-is-not-a-key-and-only-a-welcome-tells-the-two-apart)).
+`add_members_bulk` returns a typed reason per refused KeyPackage (expired, bad signature, undecodable, ...) and the inviter logs one line per cause; the server-side partition is still owed ([chat-delivery](docs/wiki/services/chat-delivery-mls-roster.md#how-it-works-today)).
 
 ### Fixed - the harness reports an MLS frame queued for an offline device instead of leaving it unexplained
 
@@ -12826,7 +12826,7 @@ The preview was muted by an attribute a cloned template does not honour; it is s
 
 ### Fixed - the community and group image was blank on the invite card; an invite link can now be shared as a QR code
 
-Avatars were stored behind the JWT route, so the unauthenticated `/api/media/public/:id` the invite card, the link preview and the SEO head read answered 404 once #507 removed the lazy fallback that used to hide it. They are now uploaded as public assets, and existing ones are promoted by `POST /media/internal/promote-public` ([media-service](docs/wiki/services/media-service.md#group-and-community-images-are-public-assets-2026-10-02)).
+Avatars were stored behind the JWT route, so the unauthenticated `/api/media/public/:id` the invite card, the link preview and the SEO head read answered 404 once #507 removed the lazy fallback that used to hide it. They are now uploaded as public assets, and existing ones are promoted by `POST /media/internal/promote-public` ([media-service](docs/wiki/services/media-service.md)).
 
 ### Fixed - the swipe back to the feed starts at once on a slow phone
 
@@ -12958,7 +12958,7 @@ Several conversation videos could play at once since #1341; now one media plays 
 
 ### Fixed - A post id that is not a UUID is a 400, no longer a server 500
 
-Every `:postId` route parses it first ([social-service](docs/wiki/services/social-service.md#posts-apiposts)).
+Every `:postId` route parses it first ([social-service](docs/wiki/services/social-service-posts.md#routes-apiposts)).
 
 ### Fixed - a photo or a video posted without a caption is no longer refused after its upload
 
@@ -12994,7 +12994,7 @@ Toasts sat under the full-screen viewer's layer, so "CanaReel enregistre" (and a
 
 `SEGMENTED_MEDIA_WRITER_ENABLED` moves to `mediaSegmentedWriterFlag.ts` (still `false`); an
 end-to-end test replaces that one module and runs upload, ranged streaming, seek and whole-blob read
-([media-service](docs/wiki/services/media-service.md#the-writer-flip---on-since-2026-10-05)).
+([media-service](docs/wiki/services/media-segmented-format.md#the-writer-switch)).
 
 ### Fixed - dragging a text selection no longer slides the page to the next tab
 
@@ -13032,15 +13032,15 @@ The viewer no longer starts a video over; a clip that played to its end still do
 
 ### Fixed - the media sweep deleted an association's vault document; it now deletes chat media and nothing else
 
-Vault uploads named no retention class and the idle sweep took everything no exemption named, so one `les-rootz` document answered 410. The sweep is now an allowlist of `ephemeral`, vault documents are `association` (kept, and surviving the uploader's account), and a gone file says "upload it again" instead of "download failed" ([media-service](docs/wiki/services/media-service.md#the-sweep-is-an-allowlist-an-associations-document-was-swept-2026-10-01)).
+Vault uploads named no retention class and the idle sweep took everything no exemption named, so one `les-rootz` document answered 410. The sweep is now an allowlist of `ephemeral`, vault documents are `association` (kept, and surviving the uploader's account), and a gone file says "upload it again" instead of "download failed" ([media-service](docs/wiki/services/media-retention.md#the-classes)).
 
 ### Found - avatars are edge-cached since 2026-09-16, and batching them would now be a regression
 
-A Cache Rule took each avatar from ~900 ms to 17-37 ms; one batched JSON answer would add base64 and lose the per-image cache entries that made it fast ([core-service](docs/wiki/services/core-service.md#the-avatar-proxy)).
+A Cache Rule took each avatar from ~900 ms to 17-37 ms; one batched JSON answer would add base64 and lose the per-image cache entries that made it fast ([core-service](docs/wiki/services/core-service-avatars.md#the-proxy)).
 
 ### Added - one log line per avatar request, at both hops of a notification photo
 
-`[PUSH_AVATAR]` (chat-delivery) and `[AVATAR]` (core-service) now log the outcome, status, duration and a truncated target id of every avatar fetch, so a notification that drew initials once is findable ([chat-delivery](docs/wiki/services/chat-delivery.md#the-push-avatar-log-line)).
+`[PUSH_AVATAR]` (chat-delivery) and `[AVATAR]` (core-service) now log the outcome, status, duration and a truncated target id of every avatar fetch, so a notification that drew initials once is findable ([chat-delivery](docs/wiki/services/chat-delivery-push-registration.md#the-avatar-line)).
 
 ### Added - `seed-bench.mjs` fills the local estate for the verification rows
 
@@ -13190,7 +13190,7 @@ stale and the open salon reloads ([chat](docs/wiki/frontend/modules/chat.md#a-sa
 
 ### Added - segmented media: the reader release (CanaReels R2)
 
-Every client now reads a video sealed in 1 MiB authenticated segments (STREAM), and the media service serves byte ranges, so a later release can play a video while it downloads; nothing writes the format until the writer flip ([media-service](docs/wiki/services/media-service.md#segmented-media-play-while-downloading-canareels-r2---the-reader-release-2026-10-01)).
+Every client now reads a video sealed in 1 MiB authenticated segments (STREAM), and the media service serves byte ranges, so a later release can play a video while it downloads; nothing writes the format until the writer flip ([media-service](docs/wiki/services/media-segmented-format.md)).
 
 ### Changed - the session state and the backlog match the repository of 2026-10-01
 
@@ -13273,7 +13273,7 @@ to `^5.0.12` in each `package.json`, the same mechanism the earlier advisories u
 
 A salon never had them: a sender saw "Envoyé" for ever. The server now keeps how far each member
 has read each salon and tells the salon's readers, so "Lu par" renders exactly as in a group
-([social-service](docs/wiki/services/social-service.md#read-receipts-in-a-salon)).
+([social-service](docs/wiki/services/social-service-channels.md#read-marks-and-unread-counts)).
 
 ### Fixed - a member who cannot manage a salon is no longer offered its settings
 
@@ -13400,7 +13400,7 @@ asset ([calendar](docs/wiki/frontend/modules/calendar.md#the-sheet-on-a-phone-no
 
 ### Added - a copy button on a claimed partnership code
 
-The code is pasted into a partner's checkout, so it is one tap away rather than a long press ([social-service](docs/wiki/services/social-service.md#a-claimed-code-is-copied-by-a-button-not-by-a-long-press-2026-09-29)).
+The code is pasted into a partner's checkout, so it is one tap away rather than a long press ([social-service](docs/wiki/services/social-service-associations.md#partnership-cards)).
 
 ### Changed - on iOS, a conversation's header pieces and the composer's "+" are real Liquid Glass
 
@@ -13505,7 +13505,7 @@ links already posted ([estate-migration](docs/wiki/infrastructure/estate-migrati
 Flipping a channel private/public (behind a confirmation, since it changes who can read it) and
 picking who can write now save themselves the instant they change, the same way the member
 allowlist already did - nothing on the tab is deferred to a button anymore.
-([social-service](docs/wiki/services/social-service.md#roles-membership-and-channel-access))
+([social-service](docs/wiki/services/social-service-communities.md#roles-and-permissions))
 
 ### Fixed - a channel notification titled itself with its own raw conversation id
 
@@ -13669,7 +13669,7 @@ became one real one), and the full-screen editor no longer lets the page show un
 "Ajouter" only staged a list that "Enregistrer" sent, so an added member vanished on reload; it now
 saves at once, like the trash, and making a salon private grants whoever did it. The access tab no
 longer keeps the previous salon's list when the channel changes, and the member search, the delete
-buttons and the tab strip are visible at phone width ([social-service](docs/wiki/services/social-service.md#roles-membership-and-channel-access)).
+buttons and the tab strip are visible at phone width ([social-service](docs/wiki/services/social-service-communities.md#roles-and-permissions)).
 
 ### Fixed - after a failed biometric unlock, "use biometrics" on the PIN modal works again
 
@@ -13754,7 +13754,7 @@ Three of the refusals that sign a device out left no line at all ([sessions](doc
 ### Fixed - every role of a community is visible in its permissions tab, on a phone as on a desktop
 
 The permissions are one card per role with each permission described, instead of a table whose
-other roles hid behind a sideways scroll ([social-service](docs/wiki/services/social-service.md#roles-membership-and-channel-access)).
+other roles hid behind a sideways scroll ([social-service](docs/wiki/services/social-service-communities.md#roles-and-permissions)).
 
 ### Fixed - A salon notification is readable on the first banner: the seed travels with the message
 
@@ -14616,7 +14616,7 @@ Reactions et reponses de sondage sont stockees dans des maps indexees par id uti
 gardes existaient, aucune identique : trois noms ici, cinq la. Une seule liste desormais
 (`common/object-keys.ts`), `votePoll` refuse l'identifiant a l'entree comme le fait deja le sondage
 de salon, et la reconstruction d'une map ignore une cle de cette forme deja stockee.
-[social-service](docs/wiki/services/social-service.md#a-user-id-becomes-a-property-name-and-four-sites-spelled-the-refusal-differently-2026-09-23).
+[social-service](docs/wiki/services/social-service-channels.md#moderation-pins-polls).
 
 ### Fixed - modifier un post remettait son sondage a zero
 
@@ -14759,7 +14759,7 @@ relative se resolvait contre le lien ECRIT et non contre la page qui a repondu, 
 `https://bit.ly/files/event/…jpg` en 404, garde six heures. Et la cascade ne redescendait pas - une
 URL declaree comptait comme une image affichee, donc un carre vide au lieu du favicon juste en
 dessous, lui-meme sonde avant meme que la reponse n'arrive.
-[chat-delivery](docs/wiki/services/chat-delivery.md#a-relative-reference-belongs-to-the-page-that-answered-not-to-the-link-that-was-written-2026-09-23).
+[chat-delivery](docs/wiki/services/chat-delivery-link-preview.md#two-urls).
 
 ### Changed - la retention passe a 90 jours, et les medias du fil n'expirent plus du tout
 
@@ -14768,7 +14768,7 @@ toujours a l'ecran. Une fenetre d'oisivete est la bonne question pour une conver
 ligne permanente. Le chat passe de 30 a 90 jours ; posts, commentaires et avatars prennent une
 classe `archive` que le balayage ne touche jamais, liberee quand le post est supprime.
 [storage-forecast](docs/wiki/infrastructure/storage-forecast.md#6b-reopened-and-moved-2026-09-23-90-days-and-the-feed-leaves-the-clock-entirely),
-[media-service](docs/wiki/services/media-service.md#the-archive-class-the-feed-is-not-a-conversation-2026-09-23).
+[media-service](docs/wiki/services/media-retention.md#the-classes).
 ### Fixed - le travail qu'un scroll fait, a chaque tick
 
 Un scroll n'est pas un evenement mais un flux : le fil de discussion lisait la mise en page a chaque
@@ -15114,7 +15114,7 @@ swipe d'onglets voisin, qui repond a la question inverse.
 Le nom de l'expediteur et celui de la conversation sont le seul texte utilisateur non borne de la
 charge, et cette charge est en clair pour FCM comme pour APNs. Une trame silencieuse n'affiche rien
 et personne ne les y lisait - mesure sur les deux clients. Ils ne partent plus, et les octets
-liberes vont au chiffre. [chat-delivery](docs/wiki/services/chat-delivery.md#what-the-payload-tells-google-and-the-half-that-stopped-2026-09-22).
+liberes vont au chiffre. [chat-delivery](docs/wiki/services/chat-delivery-push-transport.md#what-the-payload-tells-google-and-apple).
 ### Fixed - l'affiche d'une publication partagee hors de Canari ne s'affichait jamais
 
 `og:image` pointait sur une route que social-service demandait sans le prefixe `/api` de
@@ -15160,7 +15160,7 @@ Le canal ERROR de production mesure **0** sur `v0.18.18`, contre 32 par semaine 
 classification : la liste de pardon `EXPECTED_ERRORS` du banc de test est supprimee en entier, pas
 videe. La fenetre de 168 h que la verification demandait etait impossible - un `json-file` meurt avec
 son conteneur.
-[chat-gateway](docs/wiki/services/chat-gateway.md#the-after-count-2026-09-22---and-the-window-the-prediction-could-not-have).
+[chat-gateway](docs/wiki/services/chat-gateway.md).
 
 ### Fixed - l'export Excel parle francais, et le chevron mesure au lieu de deviner
 
@@ -15261,7 +15261,7 @@ seul le systeme le disait (`Cannot find enqueued record for key`). Le meme decal
 l'envers sur une annulation, laissant le resume orphelin qui armait le premier cas. Les deux
 appelants transmettent desormais l'identifiant qu'ils viennent de deplacer. Mesure sur materiel par
 `NOTIF-18`.
-[chat-delivery](docs/wiki/services/chat-delivery.md#the-banner-its-own-badge-refresh-cancelled---fixed-2026-09-21).
+[chat-delivery](docs/wiki/services/chat-delivery-push-client.md#unread-count-correctness-on-android).
 
 ### Fixed - un libelle passe au pluriel cassait le rig depuis douze jours, sans un mot
 
@@ -15454,7 +15454,7 @@ Le correctif precedent a fait parler les logs : Lydia refuse le `provider_token`
 reponse n'a ni `error` ni les champs attendus, dans une forme que `postForm` ne reconnaissait pas
 du tout - elle serait tombee dans un message generique plutot que d'afficher le vrai motif au
 tresorier. Les deux formes sont reconnues desormais.
-[migration plan](plans/stripe-to-lydia-migration.md).
+(the Stripe to Lydia plan was removed; the provider mapping is in [lydia-api](docs/wiki/lydia-api.md)).
 
 ## [0.18.16] - 2026-09-20
 
@@ -15464,7 +15464,7 @@ En prod, deux essais sur la meme association ont recu `{}` (ni erreur, ni les ch
 et rien cote `core-service` ne loggait ce chemin, donc la cause exacte cote Lydia reste a lire au
 prochain essai. `postForm` logge maintenant chaque reponse (`api_token_id` redacte), et
 `createOnboarding` refuse un `{}` silencieux au lieu de le laisser passer pour un succes.
-[migration plan](plans/stripe-to-lydia-migration.md).
+(the Stripe to Lydia plan was removed; the provider mapping is in [lydia-api](docs/wiki/lydia-api.md)).
 
 ### Added - l'apercu d'un lien vers une publication montre sa propre photo, sous le logo
 
@@ -15521,7 +15521,7 @@ que l'API repond en 200 `{ok: false}` et que le frontend ignorait) ne remontait 
 il est desormais persiste (`lydiaDashboardUrl`, migration 063) ; et le titre restait entierement
 vert des la creation, alors que le Business n'est pas encore valide par Lydia (aucun lecteur de
 statut en direct n'existe cote Lydia, lacune connue) - un badge "En attente" l'accompagne maintenant.
-[migration plan](plans/stripe-to-lydia-migration.md).
+(the Stripe to Lydia plan was removed; the provider mapping is in [lydia-api](docs/wiki/lydia-api.md)).
 
 ## [0.18.14] - 2026-09-18
 
@@ -25568,7 +25568,7 @@ _This section covers everything released since `0.14.0`, not only `0.15.0`'s own
 fourteen releases in between were published while `CHANGELOG.md` was the one release-bearing file
 the version bump never touched, so their entries accumulated here. The bump promotes this heading
 from `0.15.0` onward, so no later section spans more than its own release. The full-length account
-of each entry is in [`docs/changelog-archive.md`](docs/changelog-archive.md)._
+of each entry is in the git history._
 
 ### Removed
 
@@ -26995,7 +26995,7 @@ of each entry is in [`docs/changelog-archive.md`](docs/changelog-archive.md)._
   it is sized on the longest body in the table, derived rather than typed. An APNs `loc-key` would
   need no column and is a regression today - iOS shows the raw key when it does not resolve, and
   builds between 2026-07-21 and 2026-08-15 have the extension but not the key table. Details on
-  [chat-delivery](docs/wiki/services/chat-delivery.md#the-one-sentence-this-server-still-composes-and-the-column-that-tells-it-the-language).
+  [chat-delivery](docs/wiki/services/chat-delivery-push-transport.md#the-one-sentence-the-server-composes).
 
 - **The product no longer says "Stripe" anywhere a user can read it, and the payment contract no
   longer depends on Stripe to describe itself.** Stripe is not going to be the only processor
@@ -30277,4 +30277,4 @@ of each entry is in [`docs/changelog-archive.md`](docs/changelog-archive.md)._
 ---
 
 Every release up to and including v0.11.7, and the full-length account of everything above, is
-in [`docs/changelog-archive.md`](docs/changelog-archive.md).
+in the git history.

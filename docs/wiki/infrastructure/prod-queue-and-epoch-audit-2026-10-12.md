@@ -148,7 +148,7 @@ phones that still hold a push token. Only 2 used a session in the last 14 days. 
 mostly 276-byte receipts and reactions, and only 7 commits. Its 18 015 rows sit on ONE abandoned
 browser profile of each member. Each of them has a newer profile that sends, and both members were
 active today. This is the 2026-08-11 shape again
-([chat-delivery](../services/chat-delivery.md#the-answer-was-a-revocation-not-a-sweep-2026-08-11)):
+([chat-delivery](../services/chat-delivery-devices.md#revocation)):
 a replaced generation is still a valid fan-out target. Both queues cross
 `QUEUE_DEPTH_WARN_PER_DEVICE` (2 000), so the hourly report names them, and only a revocation
 stops it.
@@ -158,7 +158,7 @@ stops it.
 **Two per-frame costs are measured**:
 
 - **Bulk pull:** about **0.1 s per frame** on the Mi 9T. That is WP-PENDING-1 in
-  [chat-delivery](../services/chat-delivery.md#wp-pending-1-verified-on-hardware-and-what-the-run-could-not-establish):
+  [chat-delivery](../services/chat-delivery-queue.md):
   about 1 100 DM frames acknowledged in about 100 s, one checkpoint per page, 1 MB per page.
 - **Live, one frame at a time:** at least **0.35 s per frame** on the web client. The checkpoint
   alone has a median of 348 ms (finding C of the console audit).
@@ -577,7 +577,7 @@ and inside them no durable fact the server holds proves that a device was REPLAC
 closed (`deviceName` is set only by a manual rename; `device_signature_key.firstSeenAt` exists only for
 devices enrolled after migration 027, with no backfill). So the GC keeps the silent devices, this
 procedure keeps the orphans, and a daily count watches for the next regrowth
-([chat-delivery](../services/chat-delivery.md#orphan-devices-the-gcs-blind-spot-counted-daily-cleaned-by-hand)).
+([chat-delivery](../services/chat-delivery-devices.md#orphan-devices-counted-never-reaped)).
 
 ### The procedure, re-runnable
 

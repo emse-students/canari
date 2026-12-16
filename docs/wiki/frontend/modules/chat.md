@@ -262,7 +262,7 @@ row's own `createdAt` (`serverAt`): the author's `sentAt` is usually earlier, so
 "newer than the mark" for ever - measured, 49 ms on one machine - and would have been counted unread
 right after it was read. **Not always earlier**: an author whose clock leads the server's writes a
 `sentAt` past `createdAt`, and since 2026-10-12 a salon row is dated by its `createdAt` on every path,
-the history load included ([social-service](../../services/social-service.md#read-receipts-in-a-salon)).
+the history load included ([social-service](../../services/social-service-channels.md#read-marks-and-unread-counts)).
 
 **Refuted, not to be re-opened** (each read in the code AND measured):
 - *`onSelectChannelConversation` marks on load/visibility.* It runs on a click only; `claimChannelReadSignal`
@@ -362,7 +362,7 @@ The Communautes link sits at the top of the list whether or not a community is o
 finger, a right click with a mouse (or the Menu key), opens a menu with **Marquer tout comme lu**.
 Nothing like it existed before: the app had no context menu on the rail at all, and the only
 "Marquer comme lu" was the Android notification action for ONE salon (`POST /api/mls/push/channel-read`,
-[social-service](../../services/social-service.md#read-receipts-in-a-salon)), which moves the read mark.
+[social-service](../../services/social-service-channels.md#read-marks-and-unread-counts)), which moves the read mark.
 
 **The decision: clearing a badge is not reading, so no receipt moves.** A salon's read mark
 (`readMarks`) is also the "Lu par" heads other members see; the server already refused to SEED marks
@@ -4031,7 +4031,7 @@ is drawn (member badges, invite and role pickers, the permission grid headers) g
 resolver `resolveRoleLabel` (`utils/chat/communityRoleLabel.ts`), fed by `globalChannels.roleLabels`
 (by role id), which the listing fills and the `workspace.role.permissions` event (it carries `label`)
 keeps current for every member without a reload. Server side, column choice and refusals:
-[social-service](../../services/social-service.md#a-community-may-name-its-three-roles-owner-2026-11-08).
+[social-service](../../services/social-service-communities.md#roles-and-permissions).
 
 ### Leaving: a private channel, or the whole community - never a public channel
 
@@ -4040,7 +4040,7 @@ channel is readable by every member of the community and keeps no per-member acc
 nothing there to give up: the server answers `400`, and leaving is a community-level action
 (`SidebarCommunityAdminPanel` -> `leaveCurrentWorkspace`). Hiding the button is convenience; the
 refusal is the gate. The scope rule behind it, and the defect that made it necessary, are on
-[social-service](../../services/social-service.md#a-channel-scoped-action-never-touches-community-membership-2026-08-17).
+[social-service](../../services/social-service-communities.md#salon-access).
 
 `leaveCurrentChannel` mutates nothing local until the server has answered, so a refusal leaves the
 sidebar exactly as it was and surfaces as a toast - the divergence between "gone here" and "still
@@ -7010,7 +7010,7 @@ sidebar order kept when they answer in reverse, and no retry while a sibling is 
   to its last row), never draws the viewer, counts an author's own message as read by them, and
   draws no head on its owner's message. Who can appear is what `readWatermarks` holds - for a salon
   the server's `read-marks`, restricted to who may read it now
-  ([social-service](../../services/social-service.md#read-receipts-in-a-salon)). One drawing,
+  ([social-service](../../services/social-service-channels.md#read-marks-and-unread-counts)). One drawing,
   `SeenByHeads.svelte`, serves both: three heads, then `+N`. Each head's tooltip is its owner's
   name (`Avatar`); the `+N` counter's tooltip names the readers it folds, and the screen-reader
   text names every reader (`msg_statut_lu_par_noms`), resolved live by `userDisplayNames`. There is
@@ -7020,7 +7020,7 @@ sidebar order kept when they answer in reverse, and no retry while a sibling is 
   The placement compares a mark with each row's `timestamp`, so both must be on one clock: a salon
   row is dated by its server `createdAt` on every path, or the heads under the last message flicker
   with each history load (2026-10-12,
-  [social-service](../../services/social-service.md#read-receipts-in-a-salon)).
+  [social-service](../../services/social-service-channels.md#read-marks-and-unread-counts)).
   **How a DM or group receipt is computed, end to end.** The reader's receipt effect
   (`MainChatPage`) takes `readMarkTarget`: the newest `messageTime` among the FOREIGN rows held,
   bounded by `serverMarkCeiling` (the newest `serverTimestamp` held, and what the server said to this
@@ -8572,7 +8572,7 @@ wanted to read:
   silences, it does not read. **`mentions` counts only what names the member** (2026-12-08): the sender's cleartext
   `mentionedUserIds` becomes one `channel_unread_mentions` entry per named member, deleted once read (never a list on the message),
   the server count keeps a row at `mentions` only if the member has an entry (or `@tous`, or it predates the flag), and the live tally and the
-  arrival tone apply the same rule on the device ([chat-delivery](../../services/chat-delivery.md#a-conversations-notification-level---the-server-applies-none-and-counts-at-mentions-the-device-decides-the-banner)). An older server sends no
+  arrival tone apply the same rule on the device ([chat-delivery](../../services/chat-delivery-notification-preferences.md#a-conversations-notification-level)). An older server sends no
   `muted`, and nothing is muted then.
 
 Tests: `channel-unread-counts.spec.ts`, `channel.service.spec.ts`, `salonUnread.test.ts`,
@@ -9310,7 +9310,7 @@ a video in a conversation with both, rotate a video, then move on.
 **What the owner decided** ([decisions](../../decisions/owner-decisions-of-2026-11-22.md), charter
 principles 1 then 2): the personal notepad moves into `/chat` as a conversation whose only members
 are the account's own devices, end-to-end like any other. The server side is
-[chat-delivery](../../services/chat-delivery.md#mes-notes---the-self-conversation).
+[chat-delivery](../../services/chat-delivery-conversations.md#mes-notes-the-self-conversation).
 
 **The row.** `conversationType: 'self'`, built by `selfConversationIdentity()` and never with a
 `directPeerId`. Its name and roster cannot say what it is (a legacy malformed `u::u` 1:1 looks the
@@ -9352,7 +9352,7 @@ typed at the throw, never logged as a failure) with the live `groupId` and `othe
 client decides on those facts: a group this device holds is opened and its row re-typed; another
 holder means `self-conversation-arriving`; no holder means one more request with `replaceUnheld`,
 which has the server end the unreadable group and write a new one
-([server](../../services/chat-delivery.md#mes-notes---the-self-conversation)). The notes are believed
+([server](../../services/chat-delivery-conversations.md#mes-notes-the-self-conversation)). The notes are believed
 only from the answer's own `kind: 'self'`: a server older than 056 writes an ordinary group, which
 is deleted as such and the creation refused (`SelfConversationUnsupportedError`,
 `self-conversation-unsupported`, [legacy-compatibility](../../legacy-compatibility.md)). The row is

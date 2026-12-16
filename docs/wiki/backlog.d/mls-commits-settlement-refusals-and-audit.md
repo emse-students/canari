@@ -35,7 +35,7 @@ garantir la disponibilite"*, scoped to availability rather than deliberate refus
 
 _2026-12-10: retargeted from `1.10.1`: that version holds the work in flight and the P1 entries only (owner, 2026-12-10)._
 
-_2026-12-09: found while fixing the duplicate 1:1 ([chat-delivery](../services/chat-delivery.md#one-live-11-per-creator-and-peer-2026-12-09)). Owner decision: the architectural gate ships in 1.10.1 after a deep review; 1.10.0 carries only the five-line `createGroup` park._
+_2026-12-09: found while fixing the duplicate 1:1 ([chat-delivery](../services/chat-delivery-conversations.md#one-live-11-per-creator-and-peer)). Owner decision: the architectural gate ships in 1.10.1 after a deep review; 1.10.0 carries only the five-line `createGroup` park._
 
 `holdForHandOff` (`BaseMlsService.ts`, 2711-2815) takes the MLS mutex and the catch-up gate, so ops parked behind them wait for `releaseHandOff`. Ops that reach the native layer WITHOUT those gates advance the ratchet after the state was exported, and the return reload then reports `live-ahead` or `epoch-regression` (`TauriMlsService.ts:1272-1285`, the E-level "UNGATED path advanced the ratchet after its export").
 
@@ -178,7 +178,7 @@ _2026-12-09: moved to 1.10.1 (was 1.9.2; 1.10.0 holds in-flight work only)._
 
 Since migration 048 the server stores one message per `(group, sender, device, messageId)` and
 answers a repeat with the first copy's receive time
-([chat-delivery](../services/chat-delivery.md#a-message-sent-twice-under-one-id-is-stored-once-migration-048-2026-11-13)).
+([chat-delivery](../services/chat-delivery-queue.md#a-message-sent-twice-under-one-id-is-stored-once)).
 The native senders have always named the id; the foreground `POST mls/send` does not
 (`postApplicationMessage` in `mlsDeliveryApi.ts` posts no `messageId`, though `sendMessage` in
 `BaseMlsService.ts` already receives it as `_messageId`). So a native send whose answer was lost,

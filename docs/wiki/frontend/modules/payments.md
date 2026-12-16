@@ -28,7 +28,7 @@ the matching onboarding: Lydia needs the club's legal profile collected by Canar
 
 Lydia has no live status-poll endpoint, no customer object and no saved methods: the flows that do
 not map onto it were removed rather than faked. The provider mapping and the credentials are in
-[`plans/stripe-to-lydia-migration.md`](../../../../plans/stripe-to-lydia-migration.md) (archived).
+[lydia-api](../../lydia-api.md).
 
 **Which Lydia the credentials address is `LYDIA_ENV`, and each estate sets it differently (2026-10-23).**
 `lydia-payment-provider.ts` trims and lowercases the value and uses `https://lydia-app.com` only when

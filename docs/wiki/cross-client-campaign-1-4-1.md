@@ -391,7 +391,7 @@ alpha; a P2 or P3 goes to [backlog](backlog.md) and does not stop the session.
 ### Decided by the lead (2026-10-24)
 
 - **`QUEUED_PAYLOAD_SHARED_WRITES` STAYS `false` on dev for the 1.4.1 campaign**, as it does on
-  production. The repo rule in [chat-delivery](services/chat-delivery.md#a-key-group-frame-is-stored-once-migration-034-2026-10-22)
+  production. The repo rule in [chat-delivery](services/chat-delivery-mls-key-group-frames.md#how-it-works-today)
   says turning the writer on is a code change in a LATER release, never an operator flip. So this
   campaign runs with the writer OFF.
   - The shared-writes path keeps its unit coverage.

@@ -278,7 +278,7 @@ The composer wiring on an APK and an iOS build carrying `SEGMENTED_MEDIA_WRITER_
   *"Cette video ne peut pas etre lue."*
 - **Chat composer, both phones**: the line runs at PICK time, the file joins the pending strip
   prepared; sent segmented; the other phone and the desktop recipient read it WHOLE (`200`, chat
-  bubbles do not stream - [media-service](../services/media-service.md#who-reads-it-and-how)) and
+  bubbles do not stream - [media-service](../services/media-service.md)) and
   it plays and seeks on the other phone (iPhone's 25.55 s clip on the Mi 9T, Mi 9T's 20 s on the
   iPhone).
 
@@ -495,4 +495,4 @@ fails the 30 fps grid. Owed:
 
 The output plays on every client that exists, segmented or not: it is an ordinary MP4 to a reader
 that reads it whole. Whether it is WRITTEN segmented is a separate switch,
-`SEGMENTED_MEDIA_WRITER_ENABLED` ([media-service](../services/media-service.md#the-writer-flip---on-since-2026-10-05)).
+`SEGMENTED_MEDIA_WRITER_ENABLED` ([media-service](../services/media-segmented-format.md#the-writer-switch)).

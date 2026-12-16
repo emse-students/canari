@@ -39,13 +39,13 @@
 >    store or from an alert push - **never by restoring the fields**, which would put every
 >    student's name back in front of Google on every read receipt.
 >    ([push-payload](../../../../apps/chat-delivery-service/src/services/push-payload.ts),
->    [chat-delivery](../../services/chat-delivery.md#transport---single-gateway-fcm))
+>    [chat-delivery](../../services/chat-delivery-push-transport.md#one-gateway-one-half-per-platform))
 > 2. **A conversation at `none` sends every frame silent, a call invite included (2026-10-14).**
 >    At `none` it arrives silent and will NOT ring; at `mentions` it still rings, because both
 >    native handlers branch on `call_invite` BEFORE the level gate. **DECIDED 2026-10-18: a ring
 >    obeys the conversation's own CALL PERMISSION, not the level** - see
 >    [the call permission](#the-call-permission---its-own-setting-per-conversation-decided-2026-10-18).
->    ([chat-delivery](../../services/chat-delivery.md#a-conversations-notification-level---the-server-applies-none-and-counts-at-mentions-the-device-decides-the-banner))
+>    ([chat-delivery](../../services/chat-delivery-notification-preferences.md#a-conversations-notification-level))
 > 3. **The network blocker was removed by DESIGN, not by an outbound rule (measured 2026-10-15).**
 >    The School border drops the host's outbound UDP, and the SFU's TURN client (webrtc-rs 0.17)
 >    speaks only UDP 3478 to Cloudflare TURN, so the SFU path can never connect from production
@@ -1658,7 +1658,7 @@ created, before negotiation, every frame decrypts. (Narrowed 2026-10-19: attache
 a transceiver a RENEGOTIATION created, it decrypts every frame - [measured below](#audio-quality-measured-2026-10-19).) `initPeerConnection` now does that; `ontrack` attaching late logs a WARN. The same
 session found the worker counting a failed decrypt as `decryptOk` (fixed: `decryptError` only).
 
-**Server half:** [call-service p2p mode](../../services/call-service.md#peer-to-peer-mode-2026-10-17).
+**Server half:** [call-service p2p mode](../../services/call-service-p2p.md#peer-to-peer-mode).
 
 **What was verified, and how** (no device, no local estate):
 
@@ -1862,7 +1862,7 @@ and no ICE restart. A transport failure is not an answer, so it no longer ends a
 
 **The design** - every end is an answer or a spent budget, never a clock:
 
-| Event | Client (`CallService.ts`) | Server ([call-service](../../services/call-service.md#peer-to-peer-mode-2026-10-17)) |
+| Event | Client (`CallService.ts`) | Server ([call-service](../../services/call-service-p2p.md#peer-to-peer-mode)) |
 |---|---|---|
 | this device's signalling socket drops after `Joined` | `onSignallingLost`: re-open on the shared ladder CAPPED at 4 s (`cappedReconnectDelayMs` in `utils/reconnectBackoff.ts`: 1, 2, 4, 4, 4... s), `Join` with the seat's `resume_token`; each attempt has ONE deadline for open AND `Joined` (`CALL_SIGNALLING_RESUME_TIMEOUT_MS`, 5 s - a resource bound: a socket stuck CONNECTING on a black-holed network costs one attempt, not the ladder) | the seat stays ABSENT for `CALL_P2P_SEAT_GRACE_SEC` (60 s) from when the server HOLDS the socket dead - a write error, or two keepalive pings unanswered (`keepalive-lost`, at most 30 s); the partner gets `PeerAway` |
 | resume joined | `signalling resumed on attempt N`; the next `Joined` brings a fresh token | the seat is taken back IN PLACE (same roles); both get `PeerReady { resumed: true }` |
@@ -1896,7 +1896,7 @@ Read from the Mi 9T's exported log and the code, three causes, one chain:
    - the 90 s ghost. **Fix (server):** the keepalive is 10 s and the peer must ANSWER it - two
    pings in a row with no frame of any kind back and the socket ends `keepalive-lost`, which keeps
    the seat for a resume like any network failure
-   ([call-service](../../services/call-service.md#peer-to-peer-mode-2026-10-17)).
+   ([call-service](../../services/call-service-p2p.md#peer-to-peer-mode)).
 2. **The iPhone's restart offer went into that dead socket and was lost**, leaving its peer
    connection in `have-local-offer`. Every later `pc.restartIce()` then fired no
    `negotiationneeded` (it only does from `stable`), so nothing was ever offered again; and the Mi
@@ -2062,7 +2062,7 @@ of its own). Written by `PATCH /api/mls/groups/:groupId/calls` `{ allowed: boole
 non-member, 400 for a non-boolean); read in the same `GET /api/mls/notification-preferences` the
 client makes at sign-in, as `groupCalls` (explicit choices only - an absent group never chose). It
 refreshes on the same three occasions as the level
-([chat-delivery](../../services/chat-delivery.md#a-conversations-notification-level---the-server-applies-none-and-counts-at-mentions-the-device-decides-the-banner)),
+([chat-delivery](../../services/chat-delivery-notification-preferences.md#a-conversations-notification-level)),
 and the server reads the column at each ring, so a stale client copy can only mis-draw the in-app
 ring of an OPEN session, never a push. **Named case: a cold start.** An invite replayed before the
 first `load()` answers (or after it failed) finds no preference, so every conversation reads as
@@ -2501,7 +2501,7 @@ holds one receive key per other participant.
   key is refused, in a set or an add, as two equal 1:1 keys already were. The worker's `report`
   counts each participant's receiver frames apart (`byPeer`: opened, failed, `droppedNoKey`; `''` is
   the 1:1 slot), so one leg that never opens is not hidden behind the others' totals - the CI mesh
-  call judges every directed leg on it ([the mesh scenario](../../services/call-service.md#the-mesh-scenario-wp-gc2-2026-11-13)).
+  call judges every directed leg on it ([the mesh scenario](../../services/call-service.md#the-mesh-scenario)).
 - **The 1:1 call is NOT the N=2 case, on purpose.** It keeps the v2 label and the role contexts, and
   its worker command `setKeys` is unchanged (one receive key in the worker's 1:1 slot, used by a
   receiver transform that names no participant). So a 1:1 call between a client of before 1.7.0 and
@@ -2552,7 +2552,7 @@ other participant, the tile grid, the start control in a group) is the
   together.
 - **The seat cap is signed into the room token.** `initiate` takes `video`; a group call's binding
   holds `maxSeats` (4 audio, 3 video, D-A) and every token of that room carries `max_seats`, which
-  call-service enforces ([the mesh](../../services/call-service.md#the-mesh-wp-gc2-2026-11-13)).
+  call-service enforces ([the mesh](../../services/call-service-p2p.md#the-mesh)).
   The kind is fixed at `initiate` and bound with the cap: a ring announcing another kind is refused
   (403, before any window opens), so an audio room's 4 seats can never carry video, and `initiate`
   itself applies `calls_mode = audio` to a video ask. An audio group call offers no camera later
@@ -2642,9 +2642,9 @@ ships. `cloudflare` joined the list with WP-GC3 ([below](#the-cloudflare-relay-w
 
 The relay never sees a clear frame: each client keeps its per-sender keys and transforms (WP-GC1),
 and learns the sender of every forwarded track from its stream id, which the SFU sets to the sender's
-user id ([call-service](../../services/call-service.md#the-relay-for-a-group-call-wp-gc4-2026-11-13)).
+user id ([call-service](../../services/call-service.md#a-relayed-group-call-sfu-mode)).
 Proven by a 5-party encrypted call through the SFU in CI
-([the scenario](../../services/call-service.md#the-relayed-group-scenario-wp-gc4-2026-11-13)), now
+([the scenario](../../services/call-service.md#the-relayed-group-scenario)), now
 driven by the app's own SFU leg ([below](#the-apps-sfu-leg-wp-gc4-client-2026-11-16)). Pinned by
 `calls.service.spec.ts` (the relay rows), `callRelaysAgree.test.ts`, `appVersion.test.ts` and the
 core-service platform and version specs.
@@ -3044,7 +3044,7 @@ conversation is unchanged. Nothing here is proven on hardware yet: the readings 
 - **The room as the relay says it** (`services/callRoomOccupancy.ts`, `CallRoomOccupancy`).
   call-service's p2p `Joined` now carries `others`: the seats OTHER users hold at that join, an
   away seat counted, since it may resume
-  ([call-service](../../services/call-service.md#the-mesh-wp-gc2-2026-11-13)). The client keeps the
+  ([call-service](../../services/call-service-p2p.md#the-mesh)). The client keeps the
   room from the relay's frames, applied in the socket's own order BEFORE any queued step
   (`trackRoomSeat`): `Joined` seats this device with that count, `PeerReady` / `PeerAway` name a
   seat, `PeerLeft` frees one. The stated seats count before their frames name them, so the count
@@ -4718,7 +4718,7 @@ Session API` line per call at most.
 - WebRTC audio/video calls within MLS groups (E2E encrypted).
 - CallKit integration on iOS (native incoming call UI, app killed).
 - Full-screen intent + ringing on Android.
-- Room token management via [`chat-delivery-service`](../../services/chat-delivery.md#calls).
+- Room token management via [`chat-delivery-service`](../../services/chat-delivery-internal.md#calls-callscontrollerts).
 - SFU relay via [`call-service`](../../services/call-service.md) (WebSocket signaling + media forwarding).
 - Sibling device detection (call on another device → hide incoming UI).
 
@@ -4856,7 +4856,7 @@ Ordering: `call_ring_end` must be processed **before** the foreground guard - a 
 ## See also
 
 - [`services/call-service.md`](../../services/call-service.md) - SFU WebRTC relay
-- [`services/chat-delivery.md#calls`](../../services/chat-delivery.md#calls) - Backend call endpoints
+- [`services/chat-delivery-internal.md#calls-callscontrollerts`](../../services/chat-delivery-internal.md#calls-callscontrollerts) - Backend call endpoints
 - [`protocols/mls-protocol.md`](../../protocols/mls-protocol.md) - E2E encryption for call signaling
 - [`live.md`](live.md) - the livestream plan, built on this SFU once calls are revived
 

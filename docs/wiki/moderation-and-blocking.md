@@ -44,8 +44,8 @@ describing it as a live rival is what made it look like a design decision rather
 | `post` | post id | first 250 characters of the markdown |
 | `comment` | comment id | the comment text, plus `postId` for navigation |
 | `user` | the reported account's id | the account's display name |
-| `live` | a live's id | the broadcaster's display name, plus `live: { state, ..., broadcasterStanding }` - open, ended, cut or gone ([lives](services/lives.md#moderation-wp-l8-server-half)) |
-| `live_chat` | a live chat MESSAGE's id (with `liveId` and the plaintext `message`) | the kept line's text, plus `liveChat: { text, authorName, keptUntil, integrity, ... }` ([lives](services/lives.md#a-reported-chat-line-wp-l8b)) |
+| `live` | a live's id | the broadcaster's display name, plus `live: { state, ..., broadcasterStanding }` - open, ended, cut or gone ([lives](services/lives-moderation.md)) |
+| `live_chat` | a live chat MESSAGE's id (with `liveId` and the plaintext `message`) | the kept line's text, plus `liveChat: { text, authorName, keptUntil, integrity, ... }` ([lives](services/lives-moderation.md#a-reported-chat-line)) |
 | `nickname` | ONE version of a community nickname, `<member row id>@<set-at ms>` | that version's text while it is still shown, null once it was changed or cleared ([chat](frontend/modules/chat.md#per-conversation-nicknames-modifier-les-pseudos-2026-11-08)) |
 
 **WHO A REPORT IS ABOUT IS READ BY THE SERVER, AND HELD FOR THE MODERATORS.** `reportedUserId` is
@@ -77,14 +77,14 @@ when, which reason code) and marks the live's pending reports `reviewed`. A live
 auto-hidden by a count. **A strike ladder reads the cuts** (WP-L8b, 2026-10-21): a warning, then a
 30-day suspension of BROADCASTING (posts untouched - the account mute stays the posting sanction;
 what it covers is [the sanctions table](moderation-authority.md#sanctions)), then a withdrawal staff
-decide ([lives](services/lives.md#the-strike-ladder-wp-l8b)).
+decide ([lives](services/lives-moderation.md#the-strike-ladder)).
 
 `live_chat` arrived with WP-L8b (2026-10-21): the one case where a report CARRIES content. A live
 chat line is sealed with the live key, which the server holds while the live runs, so unlike an MLS
 message it CAN check what the reporter hands over: the server opens the line, compares it to
 `message`, keeps the checked text signed until the report is handled (90 days at most), and never
 keeps the key. Every refusal that would tell a line exists is `404 LIVE_NOT_FOUND`
-([lives](services/lives.md#a-reported-chat-line-wp-l8b)).
+([lives](services/lives-moderation.md#a-reported-chat-line)).
 
 `user` arrived with blocking, as its counterpart: blocking is silent, reporting is how a person asks
 for help. A `message` case was declared in the DTO, the entity and the client type and produced by
@@ -911,7 +911,7 @@ screen that has nothing to do with it. Invitation **links** are out of scope: a 
 from pushing you somewhere, not from you walking in.
 
 **Presence is not hidden by a block** (WP-PRESENCE, 2026-10-18). Its audience is "shares a live
-conversation or a community with you" ([chat-gateway](services/chat-gateway.md#who-may-see-whose-presence-wp-presence-2026-10-18)),
+conversation or a community with you" ([chat-gateway](services/chat-gateway-presence.md#who-may-see-whose-presence)),
 and a block ends neither, for the reason in the first paragraph above. So a blocked person who still
 shares a conversation or a community with you still sees your dot, and you theirs. The audience
 check reads only membership tables and never `user_blocks`: honouring a block there would mean the

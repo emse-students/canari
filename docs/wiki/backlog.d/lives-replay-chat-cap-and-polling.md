@@ -51,7 +51,7 @@ _2026-11-22: moved to 1.8.0 when 1.7.3 shipped._
 Asked on 2026-11-20 (*"ce serait bien que les messages/réactions diffusés pendant le live puissent être
 présents à la rediffusion aussi, comme Twitch"*). It reverses one line of the replay design: **"the chat is
 not replayed"** ([live-replays](../live-replays.md), the request of 2026-11-07, and C2 of
-[lives](../services/lives.md#live-chat-and-floating-reactions-wp-l6)). Nothing below is built; the open
+[lives](../services/lives-chat.md)). Nothing below is built; the open
 questions are for the owner, each with a recommendation. Charter: principle 1 (your messages are yours,
 [principes](../../principes.md)) is the one this touches.
 
@@ -194,7 +194,7 @@ Asked by the owner on 2026-11-07, every question answered the same day:
   time.
 
 What this reverses: today a live keeps only its newest 20 segments and is deleted at its end - "no
-replay", L3 and Q10 in [lives](../services/lives.md#deletion-at-the-end-plus-a-sweep-q10-l3).
+replay", L3 and Q10 in [lives](../services/lives.md#deletion).
 
 What the design owes, measured and not guessed: the bytes per hour from the measured bitrates in
 [lives](../services/lives.md) (about 1.4 GB per hour for an Android broadcaster) against one

@@ -132,7 +132,7 @@ When a release hands a ringing group call to the next call-service replica, the 
 TAKE-OUT: the deploy moves the list to the new replica, reads the old one quiet, then sends it
 SIGTERM, and the caller re-joins on its first resume rung, 1 s after its socket is closed - a few
 seconds per release
-([call-service](../services/call-service.md#a-release-replaces-this-service-beside-the-old-one-2026-12-02)).
+([call-service](../services/call-service-p2p.md#a-release-replaces-this-service-beside-the-old-one)).
 A member who answers on the new replica inside that window is told `others: 0` and
 `endIfAnsweredIntoEmptyRoom` (`CallService.ts`) ends the call as answered into an empty room. A 1:1
 call is unaffected: its callee waits for `PeerReady`. What would close it: the client resumes AT ONCE

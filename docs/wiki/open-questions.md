@@ -739,7 +739,7 @@ line for a backfill of user data) ([cicd](cicd.md#a-migration-the-owner-must-app
 
 ## Should the media cache's sole copies count against its cap? - DECIDED (owner, 2026-12-06)
 
-**The facts** ([media-service](services/media-service.md#the-local-copy-follows-the-cap-owner-2026-12-10)):
+**The facts** ([media-service](services/media-client-download.md)):
 on the owner's web device, ~730 copies the device cannot prove the server still holds weigh ~1.25 GB
 against a 500 MB cap. They are never evicted (decision 8 of 2026-11-22, charter principle 2), and
 they count against the cap, so every new download is evicted by the pass it triggers: the cache keeps
@@ -815,7 +815,7 @@ the phone's own unlock still required (option B, not B')
 
 ## DECIDED 2026-12-05 (the owner: "Peu importe") - a live's segments go to the object store when media-service runs two replicas
 
-Slice 4 of [moving media-service's state to Postgres](services/media-service.md#moving-the-state-to-postgres-owner-2026-12-05):
+Slice 4 of [moving media-service's state to Postgres](services/media-state-postgres.md#moving-the-state-to-postgres-owner-2026-12-05):
 the object store under a `live/` prefix the object backup excludes, the recommended option taken
 under the standing rule for a reversible design question, which keeps D2 (replays never backed up).
 Recorded in [the decisions of 2026-12-05](decisions/owner-decisions-of-2026-12-05.md), item 11.

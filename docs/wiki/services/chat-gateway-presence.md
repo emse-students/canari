@@ -1,0 +1,171 @@
+# chat-gateway: presence, session capabilities and the census
+
+## Purpose
+
+How the gateway keeps "is this device online" in Redis, who may read it, which capabilities a
+socket declares, and the anonymous counts an admin reads. It does not cover the socket transport
+itself ([chat-gateway](chat-gateway.md)) or the distinct-people dashboard ([usage-dashboard](../usage-dashboard.md)).
+
+## Where it lives
+
+| What | Where |
+| --- | --- |
+| Presence handlers, admin routes, legacy GET tally | `apps/chat-gateway/src/presence.rs` |
+| Who may see whom (calls the two services) | `apps/chat-gateway/src/audience.rs` |
+| Session capabilities, presence write and leave scripts | `apps/chat-gateway/src/addressing.rs` |
+| Census, sampler, series scripts | `apps/chat-gateway/src/census.rs` |
+| Usage counting (distinct people) | `apps/chat-gateway/src/usage.rs` |
+| Client store | `frontend/src/lib/stores/presenceStore.ts` |
+| Admin page | `frontend/src/routes/admin/status/+page.svelte` |
+| Shared id cap contract | `libs/contracts/presence-audience.cases.json` |
+
+## How it works today
+
+### Presence
+
+Presence is the Redis key `user:online:{userId}:{deviceId}`, TTL `PRESENCE_TTL_SECS` = 90 s (a
+compile-time assert keeps it above the 75 s dead-socket window), refreshed on each pong. The key is
+per DEVICE and the event is per CONNECTION: two tabs of one browser share a device id, so every path
+that deletes the key asks `AppState` whether another session survives. `ConnectionGuard::drop`
+calls `remove_session`, and `handle_disconnect` retires the session; both log
+`[presence] Skipping DEL ... another session is still active` when one remains.
+
+### Session capabilities
+
+`caps=` on the socket URL is comma-separated and parsed by `SessionCaps`. Two exist, each recorded in
+its OWN hash under the same session field, written with its expiry (`HSETEX`) by one Lua script
+(`WRITE_SESSION`) that validates before its first write:
+
+| Capability | Hash | Meaning |
+| --- | --- | --- |
+| `addressed-history-1` | `addressing:sessions:{userId}:{deviceId}` | the code refuses an addressed conversation frame that is not a solicited, bounded history answer |
+| `join-ask-1` | `addressing:join-ask:{userId}:{deviceId}` | the build routes the invitation-link ask frames |
+
+A field is `{process}:{connection}` valued with the capability or `-`. The presence value is
+`sessions-1`, unless an older gateway's `true` is there, which is neither overwritten nor deleted. A
+session that ends is recorded in `addressing:left:{userId}:{deviceId}` for one TTL before its field
+goes, so a refresh in flight cannot resurrect it; `LEAVE_SESSION` deletes the presence only when the
+hash holds no field on any process, which is why disconnect decisions never use this process's own
+map. chat-delivery addresses a history answer only to a device whose presence is `sessions-1` and
+whose every field is the capability ([history-answer-addressing](../protocols/history-answer-addressing.md)).
+The pub/sub loop forwards the row's `addressed` flag and hands an addressed frame only to local
+sessions that declared; each withheld frame is logged at ERROR. A control frame naming
+`requiresCapability` goes only to sessions holding it; an unknown name drops the frame at ERROR.
+
+### Who may see whose presence
+
+`POST /api/presence` takes `{ "users": [...] }`; `GET /api/presence?users=` is the legacy form behind
+the same `answer_presence`. Visibility is: the caller, plus anyone who shares a live conversation or
+a community with the caller. The gateway asks both services concurrently (5 s deadline,
+`X-Internal-Secret`) and takes the union:
+
+| Asked of | Route | Table |
+| --- | --- | --- |
+| chat-delivery | `POST /api/internal/presence/shared-conversations` | `dm_group_members`, tombstoned conversations excluded |
+| social-service | `POST /api/internal/presence/shared-communities` | `channel_members` on a common `workspaceId` |
+
+Both take `{ viewerId, userIds }` and answer `{ userIds }` (the visible subset, lowercased). Answers:
+
+- `200` with a map `{ id: boolean }` holding only the visible ids; an id the caller may not see is
+  ABSENT, never `false`. `presenceStore.ts` reads absence as "not visible" and drops the id.
+- `400` above `MAX_PRESENCE_USERS` (1000) distinct ids or for a body that is not `{ users: string[] }`
+  (after the 401 for an anonymous caller). The client splits longer watchlists (`presenceChunks`).
+- `503` when either service cannot answer, `INTERNAL_SECRET` or a service URL is unset, or Redis cannot
+  be read. A service refusing the gateway reaches the client as this 503.
+- The `SCAN` of `user:online:{id}:*` runs only for visible ids.
+
+The 1000-id cap exists in three places (`MAX_PRESENCE_USERS` here, `src/utils/presence-audience.ts` in
+both services); `libs/contracts/presence-audience.cases.json` is the one copy all assert against
+([libs](../libs.md#presence-audiencecasesjson)). Each viewer lookup has its own index
+(`IDX_dm_group_members_user`, `IDX_channel_members_user`).
+
+### The ids travel in a body, never in the URL
+
+The POST exists so watched ids stay out of request lines and proxy logs. nginx serves it through the
+same `location /api/presence` and `auth_request`, with `client_max_body_size 128k`
+(`infrastructure/local/Dockerfile.frontend`). A refused body is logged by its KIND only
+(`rejection_kind`). The client posts only when `GET /api/version` says `presencePost: true`
+(`serverPresencePost()`, cached answer when no live one), else keeps the legacy GET; before
+`/api/version` has answered it asks nothing. The legacy GET is counted by `LegacyGetTally`: one line per
+window of at least an hour, `[presence] legacy GET /api/presence served N calls from M callers ...`;
+nginx's access log drops that route's query (`access-log-redaction.test.mjs`). Removal waits on
+that line staying silent ([legacy-compatibility](../legacy-compatibility.md#no-date-yet---the-presence-ids-in-a-url)).
+
+### The anonymous census
+
+`GET /api/admin/presence` (global admin, else 403) answers `{ devices, users, groups: [{ platform,
+version, devices, users }] }`; `GET /api/admin/presence/history?window=24h|7d|30d` (any other value is
+a 400; absent is `24h`) answers `{ now, intervalSecs, windowSecs, samples: [{ t, devices, users, groups }] }`.
+No id of any kind is on either wire; `users` is DISTINCT, so not the sum of the groups.
+
+**What a socket declares.** `platform=` (`web`, `android`, `ios`, `macos`, `windows`, `linux`; else
+`other`) and `app_version=` (`[0-9A-Za-z.-]{1,32}`, build metadata after `+` dropped; else `other`);
+nothing declared is `unknown`. `ClientKind::from_query` bounds both, a sample names at most 32
+versions (the rarest merge into `other`), and a stored point keeps at most 64 cells
+(`MAX_GROUPS_PER_POINT`, the rest summed into `(other, other)`). Every (platform, version) cell is kept,
+down to one device.
+
+**Where it is kept.** The declaration is a string `monitor:client:{userId}:{deviceId}`
+(`platform|version`) written beside each presence refresh with the same TTL, deleted by the script
+that deletes the presence key. The census is derived from the shared `user:online:*` keys joined with
+these, never from a process's own socket map, so two gateways never double count.
+
+| Series | Key | Step | Retention |
+| --- | --- | --- | --- |
+| fine | `monitor:presence:samples` (sorted set, one JSON member per minute) | 60 s | 24 h |
+| coarse | `monitor:presence:samples:5m` | 300 s, MAX per bucket | 30 d |
+
+The `30d` window is the coarse series rolled up to 1800 s (`rollup_max`), so no window answers more than
+2016 points. The coarse value is the MAX per bucket (`merge_max`, idempotent and order free; it answers
+"how many at most"), written by the replica that wrote the minute through a compare-and-swap script
+(`RECORD_COARSE`, 5 attempts). Redis, not Postgres, holds it: every input is Redis state, the gateway has
+no database, and losing the series loses a chart only.
+
+**Replicas.** Every replica samples at each minute boundary; `RECORD_SAMPLE` writes the minute only if no
+member has that score, and a taken minute costs one `ZCOUNT`. Time is Redis's `TIME`, never a replica's:
+the script trims against it and refuses a minute more than one interval from it (the replica logs its skew
+at WARN), and reads are bounded to Redis's now. A minute nobody sampled is a gap (`null`); nothing is
+interpolated, and an unreadable Redis answers 503, never an empty census.
+
+**The admin page** polls live (10 s) and history (60 s) only while the tab is visible. Version line colours
+take the slot of their place counted from the OLDEST shown version (`buildSeries`), so a new release repaints
+no older line.
+
+## Rules in force
+
+- "Not visible" and "offline" are different answers, told apart by absence, because answering `false`
+  for both would state "offline" about someone who may be online.
+- Presence never answers 401 or 403 for a missing audience, because a client may read those as "sign out".
+- A block does not hide presence, because the audience reads membership tables and a block ends no
+  membership ([moderation-and-blocking](../moderation-and-blocking.md#what-a-block-does-not-do)).
+- No time-based cache in front of the viewer lookups, because a clock would then decide what a member
+  sees after leaving; the indexes make the question cheap.
+- Each capability has its own hash, never a new spelling of the first, because shipped chat-delivery
+  compares the history field whole and a list in it would break old readers.
+- A presence write is one Lua script that validates before its first write, and never overwrites an older
+  gateway's `true`, because it is the only trace of a session whose declaration nobody can read.
+- The census is derived from shared Redis keys, never from a process's own map, because a device with a
+  session on each replica would count twice.
+- The census takes time from Redis and refuses a skewed minute, because a replica with a wrong clock
+  would otherwise trim real history and hold minute slots.
+- The admin routes return counts only, never an id (`the_admin_routes_return_counts_and_never_an_id`
+  fails on any id), because the tool is monitoring, not a list of people.
+- The `window` parameter is a closed set, because no request may ask for an unbounded read.
+- Usage counting adds `HMAC-SHA256(key, account id)`, never the id, to Redis, because a plain hash of a
+  guessable id would answer "was X online" for whoever holds a key copy ([usage-dashboard](../usage-dashboard.md)).
+
+## How to verify
+
+- `cargo test` in `apps/chat-gateway`: `presence.rs` (the real handler against fake services on loopback),
+  `audience.rs`, `addressing.rs`, `census.rs` (`two_replicas_sampling_the_same_minute_write_it_once`,
+  `a_write_skewed_ahead_neither_trims_nor_appears`, `a_device_counts_once_whatever_gateway_holds_it`);
+  Redis-backed ones need `GATEWAY_IT_REDIS_URL`.
+- The audience services: `internal-presence.integration.spec.ts` (social-service) and the chat-delivery spec.
+- Frontend: `presenceStore.contract.test.ts` pins the chunk size to the contract.
+- Logs: `[presence] audience unavailable ... answering 503` outliving a deploy is a broken audience.
+
+## See also
+
+- [chat-gateway](chat-gateway.md), [usage-dashboard](../usage-dashboard.md),
+  [register of processing](../compliance/register-of-processing.md) (the census row), [libs](../libs.md)
+- [history-answer-addressing](../protocols/history-answer-addressing.md), [api-surface](../protocols/api-surface.md)

@@ -7,7 +7,7 @@ _Consolidated by chantier (owner decision, 14 December 2026): each section below
 ### P2 - a media reopened after its retention expiry is re-uploaded from the device
 
 
-**Decided by the owner, 2026-12-10** ([decision](../decisions/2026-12-10/media-cache-follows-the-cap.md#the-second-half-a-reopened-media-that-expired-is-re-uploaded-owner-2026-12-10-planned-for-1102)): the local cache follows the cap (shipped in #4713), and a copy the device still holds is sent back when the member reads it after the server purged it. Charter principle 2 is restored for any media that is reopened. Facts: [media-service](../services/media-service.md#the-local-copy-follows-the-cap-owner-2026-12-10).
+**Decided by the owner, 2026-12-10** ([decision](../decisions/2026-12-10/media-cache-follows-the-cap.md#the-second-half-a-reopened-media-that-expired-is-re-uploaded-owner-2026-12-10-planned-for-1102)): the local cache follows the cap (shipped in #4713), and a copy the device still holds is sent back when the member reads it after the server purged it. Charter principle 2 is restored for any media that is reopened. Facts: [media-service](../services/media-client-download.md).
 
 #### Design
 
@@ -70,7 +70,7 @@ _2026-12-10: retargeted from `1.10.1`: that version holds the work in flight and
 
 _2026-12-10: retargeted from `1.10.0` (shipped 2026-12-10)._
 
-The mechanisms shipped dark (owner, 2026-12-09, [media-service](../services/media-service.md#reclaiming-stored-media-reliable-deletes-and-two-reconcilers-owner-2026-12-09)).
+The mechanisms shipped dark (owner, 2026-12-09, [media-service](../services/media-reclaim-and-erasure.md#reclaiming-public-images-and-vault-documents-deletes-are-reliable)).
 Left, all the lead's to take the day the pre-release is on dev:
 
 - Read one outbox drain on dev (a delete that fails, then recovers) and the `[MEDIA_RECLAIM]` and orphan report lines: the counts must look like garbage, never like the index.
@@ -124,7 +124,7 @@ _2026-12-07: moved to 1.9.1 - it can only start once the 1.9.0 stable carrying s
 
 Slice 5 stopped every write to `media_meta/media_metadata.json` but kept a READ-ONLY import of it,
 because production had never run slice 1 and its first boot after the stable must still import the
-pre-Postgres file once ([slice 5](../services/media-service.md#slice-5-the-flip-built-2026-12-07)).
+pre-Postgres file once ([slice 5](../services/media-state-postgres.md#slice-5-the-flip-built-2026-12-07)).
 Once the stable carrying slice 5 has run on production, delete: the import and merge code in
 `media-index.ts`, the `media_meta:/app/media_meta:ro` mount in the three compose files, the `snapshot`
 mark read, and the backup scripts' `media_meta` archive (with `backup-sources.test.sh`).

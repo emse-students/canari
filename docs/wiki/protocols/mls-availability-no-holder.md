@@ -387,7 +387,7 @@ with at least two members (`MIN_MEMBERS_FOR_HOLDER_REPORT`, `retention.constants
 DISTINCT USERS with an `active` device row. It WARNs at one holder and ERRORs at zero, and repairs
 nothing. Since 2026-11-13 each conversation is accused ONCE per holder count, and the ones already
 accused are counted by one daily LOG line
-([chat-delivery](../services/chat-delivery.md#each-item-is-accused-once-report_accusations-migration-049-2026-11-13)). Key groups count the users on their device rows. Last public readings
+([chat-delivery](../services/chat-delivery-mls-reports.md#accusation-ledger)). Key groups count the users on their device rows. Last public readings
 ([mls-graine-state-machine](mls-graine-state-machine.md#the-report-was-read-ten-days-on-2026-09-22-and-it-says-the-lever-worked)):
 
 | | 2026-09-12 | 2026-09-22 |

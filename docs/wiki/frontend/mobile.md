@@ -133,7 +133,7 @@ measurement paths, because there is no single API that answers this on every pla
   logo - which is what makes keeping them indefinitely correct.
 - **User avatars are deliberately NOT among them** since 2026-08-17, and the bucket they used to
   live in is deleted at start-up. Their URL names a PERSON, not a content, so a store with no
-  expiry froze the first photo each device ever drew ([core-service](../services/core-service.md#the-avatar-proxy)).
+  expiry froze the first photo each device ever drew ([core-service](../services/core-service-avatars.md#the-proxy)).
 - The local database above and `mls.bin` have no cross-platform size API. Native reads real file
   sizes via `get_local_storage_usage` (`src-tauri/src/commands/storage.rs`), bucketing
   `{app_data_dir}` by filename; on the web build there is no such command, so `deviceStorage.ts`
@@ -1476,7 +1476,7 @@ destination column is what the app opens, the coverage column is what a test or 
 | `event_validated/rejected/updated/deleted/pending` | FCM + APNs | same | `/calendar` | same | routes |
 | `profile_correction_applied/refused` | none (`skipPush`) | `requestId` | in-app row only, `/profile` | `notificationTarget.test` | no push by design |
 | `alumni_merge_done` | none (`skipPush`) | merge id | in-app row only, `/profile`; floor `1.10.1` | `notificationTarget.test` | no push by design ([decision](../decisions/2026-12-11/the-merged-alumnus-is-told-by-an-in-app-notice-only.md)) |
-| `live_cut`, `live_suspended`, `live_withdrawn` (WP-L8b, 2026-10-21) | FCM + APNs | `target: 'notifications'` (wins over `postId`, the live's or the member's id) | `/notifications`, where the inert row says it | `push-target.spec`, `deepLinkRoutes.test`, `deepLinkHostsDeclared.test` | never run on a phone; never muted by a category ([lives](../services/lives.md#the-three-pushes-a-broadcaster-gets-wp-l8b)) |
+| `live_cut`, `live_suspended`, `live_withdrawn` (WP-L8b, 2026-10-21) | FCM + APNs | `target: 'notifications'` (wins over `postId`, the live's or the member's id) | `/notifications`, where the inert row says it | `push-target.spec`, `deepLinkRoutes.test`, `deepLinkHostsDeclared.test` | never run on a phone; never muted by a category ([lives](../services/lives-moderation.md#the-strike-ladder)) |
 
 A push whose target is `notifications`, tapped while `/notifications` is ALREADY the open page, is a `goto` to the same route: the page does not remount, so its `onMount` read never runs. The page re-reads on `afterNavigate` when the navigation lands on the route it left (`isReentryOfSameRoute`), once, and a fresh mount from another route is not a re-entry (fixed 2026-11-18; [entry, closed by the S5 readings](../device-verification.md#the-phone-readings-of-2026-11-18-s5-170-alpha12-the-alpha12-fixes-on-both-phones)).
 | Incoming call | FCM silent frame | `groupId`, `callId` | `/chat`, accept recorded | NOTIF rows | HELD: `CALLS_ENABLED = false` |
@@ -2142,7 +2142,7 @@ Now (`canari_push.mm`):
   background-join row fix ([backlog](../backlog.md)). The `isWelcome` and `process_queue` branches
   of `CanariHandleFcmData`, which only a silent frame carries, are therefore reached by nothing on
   iOS; its `welcome_request_pending` branch was the same and was deleted on 2026-10-22 (it wrote the
-  add before the server answered - [chat-delivery](../services/chat-delivery.md#the-background-welcome-answers-what-happened-and-the-stage-is-merged-only-on-an-acceptance-2026-10-22)).
+  add before the server answered - [chat-delivery](../services/chat-delivery-mls-background-welcome.md#how-it-works-today)).
 - **`mail_check` (2026-11-29), the one item that is not a dismissal**: the server's periodic wake for
   the new-mail watch (iOS path A). `CanariHandleMailCheckFrame` holds a background task and runs the
   ONE page check the `BGAppRefreshTask` runs too (`CanariRunMailCheck`, `canari_ios.mm`): pending until
@@ -5314,10 +5314,10 @@ needs "can a retry ever succeed".
   native lines on every return to the front. A native append no longer waits behind a drain: it
   goes to `outbox_journal.ndjson` under its own short lock, and every holder of the mirror lock
   folds it in first -
-  [chat-delivery](../services/chat-delivery.md#the-outbox-mirror-has-two-writers).
+  [chat-delivery](../services/chat-delivery-push-outbox-mirror.md).
   Read on a phone and pinned by tests (2026-11-22, `1.7.3-alpha.6`): the retry in
   [the retry section](#the-retry-ends-on-durable-state-never-on-a-count-173), the warm page in
-  [chat-delivery](../services/chat-delivery.md#the-outbox-mirror-has-two-writers).
+  [chat-delivery](../services/chat-delivery-push-outbox-mirror.md).
 
 **ONE ENTRY, ONE SEND.** `drainOutboxBackground` reads the mirror, encrypts, POSTs and only then
 rewrites it, so two drains overlapping both sent the same entry - measured the same day, the
@@ -6218,7 +6218,7 @@ healthy Android rows stood in for both platforms. `PushNotificationService` now 
 `PushRegistrationOutcome` instead of a boolean, and when the retry ladder is exhausted it POSTs
 `/api/mls/push/unavailable` with the platform and the reason. The server writes no row and only logs
 `[PUSH_UNAVAILABLE] user=… device=… platform=… reason=…` - see
-[chat-delivery](../services/chat-delivery.md#a-device-that-cannot-get-a-push-token-at-all).
+[chat-delivery](../services/chat-delivery-push-registration.md#a-device-with-no-token).
 
 **MEASURED ON HARDWARE 2026-08-28, and the verdict was split.** On a fresh 0.14.8 install the
 server printed `[PUSH_UNAVAILABLE] ... platform=ios reason=no-token` at 01:23:39 - the first thing

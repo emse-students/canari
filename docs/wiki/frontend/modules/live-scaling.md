@@ -9,7 +9,7 @@
 **How this page relates to the others.** [live](live.md#uncapped-audience---the-plan-2026-10-20)
 holds the 2026-10-20 plan (an edge cache in front of segments, the manifest split, the abuse limits);
 [live-production](live-production.md#6-the-viewer-cap---from-24-to-none-in-measured-steps) holds the
-cap ladder S0-S6 and the production gates; [lives](../../services/lives.md#the-viewer-cap-wp-l4) holds
+cap ladder S0-S6 and the production gates; [lives](../../services/lives-viewers.md#the-viewer-cap) holds
 the cap as built. **This page changes two things in them**: Cloudflare's terms are now READ (below),
 which moves the delivery recommendation from a plain cache rule to an R2 bucket; and the owner's
 wish turns "open production at 24 with a `live complet` screen" (D-4 there) into a decision to take
@@ -37,7 +37,7 @@ then the arithmetic.
 | B2 | **The host proxy's connections** | a host-wide proxy connection budget set by the school IT department and shared by every site on the host ([realtime-media-feasibility](../../infrastructure/realtime-media-feasibility.md#5-nginx-as-the-segment-server-for-live-option-c) 5); 4 per seated viewer | Canari keeps its share under a quarter of it; `live-segments-route.test.mjs` holds the cap there: **93** | mostly no (arithmetic B) |
 | B3 | **Our nginx, per client address** | `limit_conn lives_segments_conn 24` (= the cap) and `limit_req` 30 r/s burst 60 on the segment location (`Dockerfile.frontend`) | **24 segment fetches in flight behind ONE address** - a lecture hall behind the campus NAT | yes |
 | B4 | **Our nginx, per process** | `worker_connections` not set: the `nginx:stable-alpine` default _(1 024, unverified for this image tag)_ | not near 24 | no |
-| B5 | **media-service and Garage fan-out** | the `live_segments` cache with `proxy_cache_lock`: ONE upstream read per segment per 2 min, whatever the audience ([lives](../../services/lives.md#serving-a-segment-from-the-nginx-cache-wp-l4), read on a running container) | **does not bind on audience** - ~0.5 reads/s per live. It binds on the NUMBER OF LIVES through the cache size (arithmetic C) | per live, not per viewer |
+| B5 | **media-service and Garage fan-out** | the `live_segments` cache with `proxy_cache_lock`: ONE upstream read per segment per 2 min, whatever the audience ([lives](../../services/lives-viewers.md#the-segment-fetch-is-the-same-request-for-every-viewer), read on a running container) | **does not bind on audience** - ~0.5 reads/s per live. It binds on the NUMBER OF LIVES through the cache size (arithmetic C) | per live, not per viewer |
 | B6 | **Redis seats** | `live:seats`, ONE sorted set for the estate; one Lua script per key read and per manifest poll (`live-seats.ts`): `ZREMRANGEBYSCORE` + `ZSCORE` + `ZCARD` + `ZADD`, O(log S) | not at 24. **With #2202 (open) the script also walks the WHOLE set (`ZRANGE 0 -1`) to count one live's viewers: O(S) per poll, O(N^2) per second** - fine at 24, the first thing to change past it (arithmetic D) | yes |
 | B7 | **The per-viewer manifest poll** | 1 poll/s per viewer (`LIVE_MANIFEST_POLL_MS`, client), each: one `auth_request` to core-service (an HS256 verify), then in social-service up to **7 PostgreSQL queries** (`assertMayWatch`: the live with its visibility SQL, the block, the removal; the segment window; with the chat cursors: the viewer's blocks, the messages, the reaction bursts) and **1 Redis script**; pool of 10 connections, of which ingest may use 4 | **unmeasured**: invisible at 24, the wall at a few hundred (arithmetic E) | yes |
 | B8 | **The broadcaster's encode and upload** | the phone encodes and seals; the server transcodes nothing (C3). 3.08 Mb/s from the Mi 9T app WebView at a 2.5 Mb/s ask, the Android encoder floored at ~2.6 Mb/s even at 480p - a `MediaRecorder` floor, WebCodecs on the same phone delivers 1.00 for 1.0 ([stage 0 (ii)](#stage-0-ii---the-bitrate-floor-measured-2026-11-17)); 2.32 Mb/s from iPhone Safari (WP-L1, draft #2109); 4 stores at once per social-service instance (`LIVE_INGEST_MAX_CONCURRENT`) | **never on audience** - a viewer costs the broadcaster nothing. It bounds the number of simultaneous LIVES and the live's own length (battery: ~40 %/h on a charger) | per live |
@@ -63,7 +63,7 @@ moving the bytes off the host.**
 
 **B - the connections (B2).** A seated viewer holds up to four host-proxy connections: its app
 connection (HTTP/2), its WebSocket and that socket's upstream leg, one segment fetch in flight
-([lives](../../services/lives.md#the-viewer-cap-wp-l4)). **Three of the four are held by every
+([lives](../../services/lives-viewers.md#the-viewer-cap)). **Three of the four are held by every
 signed-in member whether or not they watch** (the app connection and the WebSocket pair), so a
 live adds at most ONE connection per viewer - the in-flight segment or manifest request. The 4 x 24
 = 96 of the test is therefore an upper bound that double-counts the online audience. With segments
@@ -108,7 +108,7 @@ Each with what it needs, what it risks, the end-to-end encryption, the cost, and
 invariant every option keeps: **a segment is ciphertext under the live key; its URL is two uuids,
 the second random and learned only from the manifest; the KEY (`GET /api/lives/:id`) and the
 MANIFEST stay per-viewer, authenticated, behind the watch rule, served by social-service on the
-host** ([lives](../../services/lives.md#the-key-q4-served-like-a-post-cek-removal-enforced-by-the-server)).
+host** ([lives](../../services/lives.md#the-key)).
 Caching ciphertext anywhere is therefore harmless to the content; what an option can break is the
 key's or the manifest's per-viewer gate, and none of the five touches it.
 
@@ -376,7 +376,7 @@ iPhone 12 cannot decode it.
 | # | What | Where | Why not here |
 | --- | --- | --- | --- |
 | F1 | **One seat sorted set PER LIVE** (`live:seats:<liveId>`): the count is `ZCARD` (O(1)), the end is `DEL`, the lease sweep is per live. If a host-wide cap must survive until stage 3, a second small key holds the host total | `live-seats.ts` | **#2202 owns that file** (its count walks the shared set, O(S) per poll; it says so itself) |
-| F2 | **The gate on a lease**: a poll whose seat is still held skips the watch rule's three queries; a poll without one runs it in full. **Removal stays immediate** because a removal already frees the seat at once ([lives](../../services/lives.md#the-viewer-cap-wp-l4)), so the removed viewer's next poll finds none and is refused; a block or a space change takes effect within one lease (30 s) instead of one poll - [O-6](#7-the-decisions-owed-by-the-owner) | `lives.service.ts` `manifest` | the manifest is #2202's territory too; the removal ordering (the row committed BEFORE the seat is released) needs its own test |
+| F2 | **The gate on a lease**: a poll whose seat is still held skips the watch rule's three queries; a poll without one runs it in full. **Removal stays immediate** because a removal already frees the seat at once ([lives](../../services/lives-viewers.md#the-viewer-cap)), so the removed viewer's next poll finds none and is refused; a block or a space change takes effect within one lease (30 s) instead of one poll - [O-6](#7-the-decisions-owed-by-the-owner) | `lives.service.ts` `manifest` | the manifest is #2202's territory too; the removal ordering (the row committed BEFORE the seat is released) needs its own test |
 | F3 | **`pollAfterMs` told by the server** in the manifest (as `retryAfterMs` is told), the client's `LIVE_MANIFEST_POLL_MS` becoming its default; and the tail (segment window, chat, reactions) answered from a per-live one-second snapshot, the blocked-author filter moved to the client ([live](live.md#the-manifest-poll-grows-with-the-audience-too), a decision already listed there) | manifest, `livePlayer.ts`, `liveChat.ts` | the same files as #2202 |
 | F4 | `limit_conn lives_segments_conn` per address replaced by a rate measured against the campus NAT - or deleted at stage 3 when segments leave our nginx; `live-segments-route.test.mjs` then asserts the new shape | `Dockerfile.frontend`, the test | behaviour-changing; belongs to stage 3 |
 

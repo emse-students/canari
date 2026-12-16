@@ -92,7 +92,7 @@ floor are this gap and nothing else.
 - `canari-emse.fr` (the apps domain, behind Cloudflare): the response is cached at the edge **per
   full URL, query included**. No `t`: `MISS`, then `HIT`. `t=one`: `HIT` (`Age` 7-8 s, from an earlier
   read). `t=two`: `MISS`, then `HIT` (`Age` 0). A real photo answered `HIT` with an `Age` on
-  2026-09-22 ([core-service](../services/core-service.md#the-avatar-proxy), "The edge caches it").
+  2026-09-22 ([core-service](../services/core-service-avatars.md#the-proxy), "The edge caches it").
 
 What that means, with no change made:
 
@@ -128,7 +128,7 @@ _2026-12-09: moved to 1.10.1 (was 1.9.1; 1.10.0 holds in-flight work only)._
 
 `MIGALLERY_API_KEY` is read by core-service (the avatar proxy) and by chat-delivery (album previews),
 so narrowing it for one purpose breaks the other: on 2026-12-06 it was narrowed to `preview` and every
-avatar fetch got a 403 for 18 minutes ([the avatar proxy](../services/core-service.md#the-avatar-proxy)).
+avatar fetch got a 403 for 18 minutes ([the avatar proxy](../services/core-service-avatars.md#the-proxy)).
 
 **State (code shipped, owner steps owed).** The services read their own variables and fall back to the
 shared key with a boot WARN ([legacy-compatibility](../legacy-compatibility.md#the-shared-migallery-key-2026-12-06)).

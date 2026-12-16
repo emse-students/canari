@@ -315,7 +315,7 @@ reached on a phone only by a long press (hard to hold without voting) and as tal
   **Encrypted like any other media** (per-file CEK, the
   key travelling in the post row) and marked `retentionClass: 'archive'` so the media service's idle
   sweep never takes it - see
-  [media-service](../../services/media-service.md#the-archive-class-the-feed-is-not-a-conversation-2026-09-23).
+  [media-service](../../services/media-retention.md#the-classes).
   This line claimed the opposite until 2026-09-23: *"CEK not used here - public media via
   `POST /api/media/upload/public`"*, a route only `AssociationsService` has ever called. Read
   literally it said a post image was permanent, which is the one thing it was not.
@@ -430,7 +430,7 @@ empty field, four unlabelled icons, and "Publier" ABOVE them. The measurement it
 - **A segmented video can play before it has finished downloading** (CanaReels R2, reader only):
   `PostMedia` streams it through MSE when its ref is segmented and names its codecs, and reads it
   whole otherwise - every video posted today. The format, the choice and the writer flip it waits on
-  are on [media-service](../../services/media-service.md#segmented-media-play-while-downloading-canareels-r2---the-reader-release-2026-10-01).
+  are on [media-service](../../services/media-segmented-format.md).
 - **No stray logo before a video's first frame** (user, Mi 9T: *"un logo bizarre qui s'affiche avant
   que la video ne charge"*, also on every swipe back to the feed). Filmed at 60 fps it was TWO
   things. The loading placeholder drew a camera icon over media already decrypted in memory, because
@@ -486,12 +486,12 @@ oldest post first, media in order, ONE file at a time:
    recorded at each step so a reload or a kill resumes from the server's list of received parts
    (`GET /api/media/upload/session/:id`), never from byte 0; what `writesSegmented` names (a video,
    writer on) goes `segmented-v1`, everything else `single-block` (see
-   [media-streaming-upload](../../services/media-streaming-upload.md#33-session-routes-media-service-additive---the-old-chunk-routes-stay-untouched)
+   [media-streaming-upload](../../services/media-streaming-upload.md#routes)
    - the link preview reads only single-block images);
 3. `createPost` with the client id, `createSent` written to the record BEFORE the request leaves.
    **The id is the idempotency key**: a create whose answer was lost is sent again with the same id
    and the server answers with the post it already holds
-   ([social-service](../../services/social-service.md#a-post-created-twice-is-the-same-post-2026-11-06)).
+   ([social-service](../../services/social-service-posts.md#a-post-created-twice-is-the-same-post)).
    Then the record and its files are deleted.
 
 **Between every two steps, and before the create, a checkpoint**: the pass stops if the member
@@ -546,7 +546,7 @@ correctness bound: what makes a resend safe is the recorded session and the clie
   back before forgetting it, in ONE idempotent request whether or not the create left:
   `POST /api/posts/:id/withdraw {mediaIds}` retires the id (a create still on its way is then refused
   `410`), deletes the post if it landed, and deletes the media the queue uploaded for it EXCEPT any a
-  live post or comment cites ([social-service](../../services/social-service.md#a-post-created-twice-is-the-same-post-2026-11-06)).
+  live post or comment cites ([social-service](../../services/social-service-posts.md#a-post-created-twice-is-the-same-post)).
   Then every open session is released. The citation check is made on the server because neither the
   client nor media-service can make it: an uploader's own `archive` objects include the media of
   posts already published (an association's among them), and the client route that once deleted
@@ -744,7 +744,7 @@ branches on a kind anywhere else:
 | waits for | `publishQueue` | `publishQueue` and `queuedWrites` | `publishQueue` and `queuedWrites` |
 | told on landing | a toast; the page reads its feed again | a toast; `publishPostEdited` -> every card showing the post (`postEdit.ts`) | no toast; `publishPostComments` (`commentBus.ts`) -> every thread showing the post |
 
-[Server side](../../services/social-service.md#a-queued-comment-or-edit-is-the-same-write-twice-2026-12-06):
+[Server side](../../services/social-service-posts.md#a-queued-comment-or-edit-is-the-same-write-twice):
 the claim tables (`comment_client_ids`, `queued_edit_ids`, migration 199), the two withdraw routes
 above. **A queued write's Delete answered with a BARE `404`** (no refusal code - the server's own
 handlers never answer a 404 on these routes - so a rolled-back estate whose cached `queuedWrites` is
@@ -791,7 +791,7 @@ as `editId` and the server claims it, holding the claim row for the whole edit; 
 (`onEditLanded` -> `announcePublished` with its own sentence, "Vos modifications étaient déjà
 enregistrées"), never "cancelled". Not landed: it never will (a PATCH of a retired id is a 410) and the
 uploaded media no live row cites are deleted - so the post can never cite a blob the Delete removed.
-([the order](../../services/social-service.md#a-queued-comment-or-edit-is-the-same-write-twice-2026-12-06).)
+([the order](../../services/social-service-posts.md#a-queued-comment-or-edit-is-the-same-write-twice).)
 **A stale edit is refused, not applied**: the PATCH names what it started from (`base`: the text and the
 media ids), and a post that changed since answers `409 POST_EDIT_STALE`, said as "ce post a changé
 depuis vos modifications" (`publish_queue_edit_stale`), the member Deletes the line and edits again.

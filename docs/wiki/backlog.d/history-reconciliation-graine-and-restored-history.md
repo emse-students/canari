@@ -368,7 +368,7 @@ payload, 883 MB of the 1.5 GB queue): MERGED (#2260), for the next stable (user)
 ships the READERS with migration 034 and the writer OFF (`QUEUED_PAYLOAD_SHARED_WRITES=false`).
 Migration 034 is applied in production; owed: a pull
 request turning the writer on (`QUEUED_PAYLOAD_SHARED_WRITES`, still false) in a later release; then one re-measure of the queue's bytes
-([chat-delivery](../services/chat-delivery.md#a-key-group-frame-is-stored-once-migration-034-2026-10-22)).
+([chat-delivery](../services/chat-delivery-mls-key-group-frames.md#how-it-works-today)).
 Reasoning and numbers:
 [dm-vs-community-encryption](../protocols/dm-vs-community-encryption.md#where-each-system-can-improve).
 

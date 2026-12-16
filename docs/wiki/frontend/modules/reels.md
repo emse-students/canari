@@ -39,7 +39,7 @@ comparison R1 was built from is on
 | C3 | **The PHONE compresses, the server only stores** - *"il faut que la charge serveur soit minimale, sinon on va vite avoir des problemes de stockage et de memoire"*. No server transcoding, no server thumbnails. Target 720p at ~2.5 Mb/s: ~28 MB for 90 s, under the 50 MB cap. |
 | C4 | **A CanaReel lasts 90 seconds at most.** **And (owner, 2026-11-09) EVERY VERTICAL video of 90 s or less IS a CanaReel** - filmed in the CanaReels tab or imported from the gallery into a post composer - published as a reel (the pager, the reel lifetime); a landscape, square or longer video stays an ordinary post video. "Vertical" is `width / height <= 4:5` on the prepared frame, defined once on the server and served ([the rule](#the-rule-every-vertical-video-of-90-s-or-less-is-a-canareel-owner-2026-11-09)). |
 | C5 | **The camera is a TAB, left of the feed** (user's proposal): a swipe right from the feed opens it through the tab swipe that exists since #1223 - no competing gesture. |
-| C6 | **A CanaReel is kept ONE YEAR (owner, 2026-11-09; was ONE MONTH), then deleted - post, comments and reactions with it**; nothing dead stays on screen. The reels already published moved to the year (migration 158, [server](../../services/reels.md#migration-158-the-reels-already-published-move-to-the-year-2026-11-09)). The member can **save a reel to the phone's gallery** first, for memories. |
+| C6 | **A CanaReel is kept ONE YEAR (owner, 2026-11-09; was ONE MONTH), then deleted - post, comments and reactions with it**; nothing dead stays on screen. The reels already published moved to the year (migration 158, [server](../../services/reels.md#the-numbers-and-where-each-is-the-one-copy)). The member can **save a reel to the phone's gallery** first, for memories. |
 | C7 | **A reel is read in the feed, and touching it opens a full-screen vertical viewer** that swipes to the next one. No dedicated Reels tab. |
 | C8 | **Stories: not now.** With one-month reels the two formats overlap. |
 | C9 | **Live, when it comes, is for the WHOLE network**, keyed like a post (its key in the row, as a post CEK is), after calls are revived and the box's egress is MEASURED (~1.5 Mb/s x viewers). The plan and the user's 2026-10-15 decisions: [live](live.md). |
@@ -56,7 +56,7 @@ days" chip was removed (user, 2026-10-02), a reel shows its age.
    own tag, a nonce per segment bound to its index and to the last one), a reader that decrypts as it
    plays and seeks by segment, ranged reads on the media service; old single-block blobs stay
    readable. The segmented writer has been ON since 2026-10-05
-   ([media-service](../../services/media-service.md#the-writer-flip---on-since-2026-10-05)); on-device
+   ([media-service](../../services/media-segmented-format.md#the-writer-switch)); on-device
    compression (C3) is the `prepareVideoForUpload` seam ([video-preparation](../video-preparation.md)),
    composer wiring #1327.
 3. **R3 - CanaReels: SHIPPED in `v1.0.0`-`v1.0.2`.** The camera tab, 90 s capture, publish in the same

@@ -72,7 +72,7 @@ _2026-12-10: retargeted from `1.10.1`: that version holds the work in flight and
 
 _2026-12-10: retargeted from `1.10.0` (shipped 2026-12-10)._
 
-Owner's Mi 9T, app 1.9.2, 2026-12-09: opening a conversation from a profile created two live 1:1s with the same person. The fix is in ([chat-delivery](../services/chat-delivery.md#one-live-11-per-creator-and-peer-2026-12-09)): client single-flight per peer, a server answer `409 DIRECT_CONVERSATION_EXISTS`, and `createGroup` parked during the MLS hand-off.
+Owner's Mi 9T, app 1.9.2, 2026-12-09: opening a conversation from a profile created two live 1:1s with the same person. The fix is in ([chat-delivery](../services/chat-delivery-conversations.md#one-live-11-per-creator-and-peer)): client single-flight per peer, a server answer `409 DIRECT_CONVERSATION_EXISTS`, and `createGroup` parked during the MLS hand-off.
 
 Still owed, in this order:
 

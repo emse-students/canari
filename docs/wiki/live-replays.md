@@ -22,7 +22,7 @@ the feeds and the CanaReels tab**, to **the audience that could see the live**; 
 never becomes one** (lead decision).
 
 What it reverses: L3 and Q10 ("no replay", deletion at the end) and the 20-segment trim of
-2026-10-31 in [lives](services/lives.md#deletion-at-the-end-plus-a-sweep-q10-l3) - for a live that
+2026-10-31 in [lives](services/lives.md#deletion) - for a live that
 keeps a replay only.
 
 ## The owner's decisions of 2026-11-09
@@ -125,7 +125,7 @@ id + index, [seal v1](frontend/modules/live.md#the-segment-seal-format-v1)); eac
 stores it under `live/<liveId>/<random uuid>`; `live_segments` keeps `(liveId, index, name, bytes,
 sha256, createdAt)`. After each confirmed segment `LivesService.trim` deletes what is older than the
 newest 20; at the end `purgeEnded` deletes the prefix, proves it empty by a second listing, then
-deletes the row ([lives](services/lives.md#what-one-broadcaster-may-store)).
+deletes the row ([lives](services/lives.md#ingest-and-the-end-are-the-rows-state)).
 
 ### The three ways to make a reel object, compared
 
@@ -378,7 +378,7 @@ so with the switch off nothing changes for any live.
 bucket, `canari-live`, on a second Garage node `garage-live` with its own volumes, so two replicas can
 share it; the backup still never reads it, and D2 still holds. The `live_segments` volume remains only
 as the source of a boot-time import until slice 5
-([media-service](services/media-service.md#slice-4-the-live-segments-in-their-own-object-store-built-2026-12-07)).
+([media-service](services/media-state-postgres.md)).
 Read the paragraphs below with "the volume" meaning "the node's volumes".
 
 **The choice: a plain disk volume of media-service, not a second Garage node.** The design first named
