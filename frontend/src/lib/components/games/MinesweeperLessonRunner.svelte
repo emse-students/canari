@@ -17,8 +17,10 @@
   import {
     markLampUsed,
     markLessonDone,
+    trainingComplete,
     loadTutorialProgress,
   } from '$lib/minesweeper/tutorial/progress';
+  import { declareMinesweeperAchievement } from '$lib/minesweeper/api';
   import { m } from '$lib/paraglide/messages';
 
   /**
@@ -117,7 +119,14 @@
 
   /** The mini-grid says the goal is met: recorded once, then the solved screen. */
   function solved() {
+    const wasComplete = trainingComplete(progress);
     progress = markLessonDone(lesson.id);
+    // The whole training solved is a fact only this phone knows: declared ONCE, on the solve that completes it
+    // (replaying a lesson afterwards declares nothing); best effort, idempotent on the server.
+    if (!wasComplete && trainingComplete(progress)) {
+      console.debug('[minesweeper] training complete, declaring it');
+      void declareMinesweeperAchievement('tutorial_done');
+    }
     outcome = 'solved';
     // The grid stays: the last step's marks show the solved cells (the correct flag, the safe cell).
     hintStep = stepCount - 1;

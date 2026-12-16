@@ -55,6 +55,13 @@
   import { playModeIcon, playModeLabel, playModeShortLabel } from '$lib/minesweeper/modeLabels';
   import MinesweeperModeModal from '../games/MinesweeperModeModal.svelte';
   import MinerLamp from '../games/MinerLamp.svelte';
+  import MinesweeperAchievementBanner from '../games/MinesweeperAchievementBanner.svelte';
+  import {
+    achievementCard,
+    highestTiers,
+    type UnlockedAchievement,
+  } from '$lib/minesweeper/achievements';
+  import { showToast } from '$lib/stores/toast.svelte';
   import { cloneBoard, type TimedMove } from '$lib/minesweeper/replay';
   import {
     createPointerTally,
@@ -96,6 +103,12 @@
     watchReveal,
   } from '$lib/minesweeper/cheat';
   import { springTrap } from '$lib/minesweeper/trap';
+  import {
+    declareMinesweeperAchievement,
+    resendOwedDeclares,
+    type AchievementEvent,
+  } from '$lib/minesweeper/api';
+  import { lossEvents, noteCellClick, safeCellsLeft } from '$lib/minesweeper/achievementEvents';
   import {
     createInputWitness,
     INPUT_EVENTS,
@@ -235,6 +248,8 @@
   let rankedDigs = 0;
   /** Set once `startMinesweeperChallenge` succeeds; null means casual (unranked) play. */
   let challengeId = $state<string | null>(null);
+  /** Epoch ms the held challenge expires at: a declaration of a game that never started is settled past it. */
+  let challengeUntil: number | undefined;
   let rankedMode = $state(false);
   /** ~10x/s while playing, frozen on win/loss. */
   let elapsedMs = $state(0);
@@ -309,6 +324,16 @@
   /** Final standing from the last accepted submit (shown on the win overlay). */
   let winRank = $state<number | null>(null);
   let winRanksGained = $state(0);
+  /** What the last accepted submit unlocked (announced on the win overlay only). */
+  let winAchievements = $state<UnlockedAchievement[]>([]);
+  /** What the phone declared about this game (a loss shape, a hundred taps): announced by the end-of-game banner only. */
+  let declaredAchievements = $state<UnlockedAchievement[]>([]);
+  /** The anti-cheat trap fired on a dig of this game. */
+  let trapSprung = false;
+  /** Safe cells still hidden just before the latest reveal. */
+  let safeLeftBeforeDig = 0;
+  /** Taps per cell of this ranked game, for the hundred-taps event. */
+  let cellTaps = new Map<number, number>();
   /** Server-scored duration when submit succeeds; falls back to local elapsed. */
   let winDurationMs = $state<number | null>(null);
 
@@ -375,8 +400,14 @@
     submitPending = false;
     winRank = null;
     winRanksGained = 0;
+    winAchievements = [];
+    declaredAchievements = [];
+    trapSprung = false;
+    safeLeftBeforeDig = 0;
+    cellTaps = new Map();
     winDurationMs = null;
     challengeId = null;
+    challengeUntil = undefined;
     rankedMode = false;
     firstClickBusy = false;
     pendingCell = null;
@@ -417,6 +448,7 @@
     console.debug('[minesweeper] casual board', spec);
     installBoard(createBoard(spec.config, null, spec.generator, spec.targetScore));
     challengeId = null;
+    challengeUntil = undefined;
     rankedMode = false;
   }
 
@@ -460,6 +492,8 @@
             createBoard(DEFAULT_CONFIG, challenge.seed, challenge.generatorVersion ?? 1)
           );
           challengeId = challenge.challengeId;
+          const until = Date.parse(challenge.expiresAt);
+          challengeUntil = Number.isNaN(until) ? undefined : until;
           rankedMode = true;
           console.debug('[minesweeper] ranked challenge started', {
             challengeId: challenge.challengeId,
@@ -518,6 +552,7 @@
       winDurationMs = result.durationMs;
       winRank = result.rank;
       winRanksGained = result.ranksGained;
+      winAchievements = result.achievements ?? [];
       submitError = false;
       submitMessage = m.minesweeper_submit_ok({ time: formatDurationMs(result.durationMs) });
       console.debug('[minesweeper] submit accepted', result);
@@ -571,9 +606,12 @@
     submitPending = true;
     winRank = null;
     winRanksGained = 0;
+    winAchievements = [];
     try {
       const outcome = await deliverPendingSubmit(userId, challengeId);
       if (outcome) applyOutcome(outcome);
+      // The server just answered: the moment to send again what an offline spell left owed.
+      if (outcome?.kind === 'accepted') void resendOwed('banner');
     } finally {
       submitPending = false;
     }
@@ -589,6 +627,46 @@
     if (board.status === 'won' && rankedMode && challengeId) {
       void submitRankedResult();
     }
+    if (board.status === 'lost' && rankedMode && challengeId) {
+      const reveals = moves.filter((mv) => mv.type === 'reveal').length;
+      for (const event of lossEvents({ trapped: trapSprung, reveals, safeLeftBeforeDig }))
+        void declareEvent(event, challengeId);
+    }
+  }
+
+  /**
+   * Sends again what is still owed. After a win, what it unlocks joins the end-of-game banner; at OPEN there is no
+   * end screen (and the board is reset right after), so it is announced by one toast, the app's pattern.
+   */
+  async function resendOwed(announce: 'banner' | 'toast') {
+    const unlocked = await resendOwedDeclares();
+    if (unlocked.length === 0) return;
+    console.debug('[minesweeper] owed declarations unlocked', { count: unlocked.length, announce });
+    if (announce === 'banner') {
+      declaredAchievements = [...declaredAchievements, ...unlocked];
+      return;
+    }
+    const names = highestTiers(unlocked)
+      .map((item) => achievementCard(item)?.name)
+      .filter((name): name is string => Boolean(name));
+    if (names.length === 0) return;
+    const text = names.join(', ');
+    showToast(
+      names.length === 1
+        ? m.minesweeper_ach_toast_one({ names: text })
+        : m.minesweeper_ach_toast_many({ names: text }),
+      'info'
+    );
+  }
+
+  /** Tells the server one fact only the phone saw; what it unlocks joins the end-of-game banner. Best effort: the call never throws. */
+  async function declareEvent(event: AchievementEvent, withChallenge?: string) {
+    const unlocked = await declareMinesweeperAchievement(
+      event,
+      withChallenge,
+      withChallenge ? challengeUntil : undefined
+    );
+    if (unlocked.length > 0) declaredAchievements = [...declaredAchievements, ...unlocked];
   }
 
   /**
@@ -597,6 +675,8 @@
    * per visit, so the reset is the mount.
    */
   onMount(() => {
+    // A declaration the server never answered (offline) is sent again now: a natural moment, no timer.
+    void resendOwed('toast');
     startGame();
     void afterBoardChange();
     const userId = currentUserId();
@@ -706,7 +786,10 @@
       revealCell(cloneBoard(board), index % board.width, Math.floor(index / board.width)).status ===
         'won';
     if (cheatVerdict(cheatWatch, wins) === null && !scriptedInput(inputWitness)) return;
-    if (springTrap(board, index)) console.debug('[minesweeper] reveal settled', { index });
+    if (springTrap(board, index)) {
+      trapSprung = true;
+      console.debug('[minesweeper] reveal settled', { index });
+    }
   }
 
   function dig(x: number, y: number) {
@@ -715,6 +798,7 @@
     // Ghost taps after a long-press flag must not log a no-op reveal (breaks server replay).
     if (cell.state === 'flagged') return;
     const t = moveTime();
+    safeLeftBeforeDig = safeCellsLeft(board);
     if (rankedMode && challengeId) guardRankedReveal(y * board.width + x, t);
     moves.push({ type: 'reveal', x, y, t });
     revealCell(board, x, y);
@@ -785,6 +869,15 @@
       if (vp.doubleTap(i, e.clientX, e.clientY)) return;
     } else {
       vp.resetTap();
+    }
+    // EVERY tap is counted, the one that starts the game included (no challenge exists yet at that tap);
+    // the declaration waits for the tap that reaches the count, by when the challenge is known.
+    if (noteCellClick(cellTaps, i)) {
+      if (rankedMode && challengeId) void declareEvent('cell_clicks_100', challengeId);
+      else
+        console.debug(
+          '[minesweeper] hundred taps on one cell in a game that is not ranked: not declared'
+        );
     }
     primaryAction(i % board.width, Math.floor(i / board.width));
   }
@@ -987,6 +1080,11 @@
                   </p>
                 {/if}
               {/if}
+            {/if}
+            {#if winAchievements.length > 0 || declaredAchievements.length > 0}
+              <MinesweeperAchievementBanner
+                unlocked={[...winAchievements, ...declaredAchievements]}
+              />
             {/if}
             <button
               type="button"
