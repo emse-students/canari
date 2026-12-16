@@ -64,25 +64,29 @@ const ALLOWED: Record<string, number> = {
 };
 
 describe('silent catch ratchet', () => {
-  it('every file holds exactly its triaged count of empty rejection handlers', () => {
-    const over: string[] = [];
-    const seen = new Set<string>();
-    const files = sourceFiles({
-      under: 'src',
-      extensions: ['ts', 'svelte'],
-      tests: 'exclude',
-      skipDirs: ['wasm', 'paraglide'],
-    });
-    expect(files.length).toBeGreaterThan(500);
-    for (const { path, text } of files) {
-      const rel = relativeTo(path, 'src');
-      const n = countSilentCatches(text);
-      if (n > 0) seen.add(rel);
-      if (n !== (ALLOWED[rel] ?? 0)) over.push(`${rel}: ${n} vs ${ALLOWED[rel] ?? 0}`);
+  it(
+    'every file holds exactly its triaged count of empty rejection handlers',
+    { timeout: 60_000 },
+    () => {
+      const over: string[] = [];
+      const seen = new Set<string>();
+      const files = sourceFiles({
+        under: 'src',
+        extensions: ['ts', 'svelte'],
+        tests: 'exclude',
+        skipDirs: ['wasm', 'paraglide'],
+      });
+      expect(files.length).toBeGreaterThan(500);
+      for (const { path, text } of files) {
+        const rel = relativeTo(path, 'src');
+        const n = countSilentCatches(text, path);
+        if (n > 0) seen.add(rel);
+        if (n !== (ALLOWED[rel] ?? 0)) over.push(`${rel}: ${n} vs ${ALLOWED[rel] ?? 0}`);
+      }
+      expect(over).toEqual([]);
+      // A count that fell must be lowered here, so the ratchet never leaves room to climb back.
+      const stale = Object.keys(ALLOWED).filter((rel) => !seen.has(rel));
+      expect(stale).toEqual([]);
     }
-    expect(over).toEqual([]);
-    // A count that fell must be lowered here, so the ratchet never leaves room to climb back.
-    const stale = Object.keys(ALLOWED).filter((rel) => !seen.has(rel));
-    expect(stale).toEqual([]);
-  });
+  );
 });

@@ -24,7 +24,7 @@
  *   {@link AnswerBodyLostError}, a transport failure too.
  */
 
-import { isContractRefusalCode } from './refusalCodes';
+import { isContractRefusalCode } from './refusalContract';
 import { TransportFailureError } from './transportFailure';
 
 /**

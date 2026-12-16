@@ -1,4 +1,4 @@
-import { refusalStatus } from './apiRefusal';
+import { ApiRefusalError } from './apiRefusalError';
 import { Log } from './Log';
 import { isSessionEnded } from './tokenVerdict';
 import { isTransportFailure } from './transportFailure';
@@ -20,7 +20,7 @@ export type ExpectedFailure = (error: unknown) => string | null;
 export const routineFailure: ExpectedFailure = (error) => {
   if (isTransportFailure(error)) return 'no connection';
   if (isSessionEnded(error)) return 'session ended';
-  const status = refusalStatus(error);
+  const status = error instanceof ApiRefusalError ? error.status : null;
   if (status === 401 || status === 403) return `refused ${status}`;
   return null;
 };

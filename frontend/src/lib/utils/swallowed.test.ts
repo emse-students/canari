@@ -42,7 +42,7 @@ describe('swallowed', () => {
     it.each([
       ['no connection', new TransportFailureError(new TypeError('x'))],
       ['session ended', new SessionExpiredError()],
-      ['session ended', new SignOutInProgressError()],
+      ['session ended', new SignOutInProgressError('request')],
       ['refused 401', new ApiRefusalError(401, null, 'no')],
       ['refused 403', new ApiRefusalError(403, null, 'no')],
     ])('keeps %s off the warning log, as a debug line with its reason', (reason, error) => {
