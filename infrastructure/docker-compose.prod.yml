@@ -111,7 +111,7 @@ services:
     # images are Alpine, so both clusters are musl and the collation does not move under the
     # indexes). The procedure, its numbers and its rollback are in
     # `docs/wiki/infrastructure/databases.md`, the only copy.
-    image: postgres:18-alpine@sha256:1018733457011bf88d81db98cf43aac6d5150afc18787dbe204771fedf80ff95
+    image: postgres:18-alpine@sha256:5a7b763f3942d5a6fb42d1d966db8b86de69dfb6ebe7a95670231bc110622a9d
     # Postgres logs every checkpoint by default (several lines an hour, 2026-11-13) and a checkpoint is
     # routine, not an event: `log_checkpoints=off`. Changing a datastore's command recreates it at the
     # next ordinary deploy (docs/wiki/infrastructure/logging.md).
@@ -136,7 +136,7 @@ services:
     # REACHED TWO WAYS: loopback on the host (an ssh tunnel), and /adminer/ through the frontend nginx for
     # GLOBAL ADMINS (core-service signs a short cookie; docs/wiki/infrastructure/databases.md). It publishes
     # nothing else.
-    image: adminer:6.3.2@sha256:e015fdd6b4fbe785851f034c5fa1455faa44cfea66904580cc101a9a24b918e1
+    image: adminer:6.3.2@sha256:95472ae7a11e3e6262103cd150911f59d94baa2b1b426732eb31c5336d11d905
     restart: unless-stopped
     ports:
       - "127.0.0.1:8888:8080"
