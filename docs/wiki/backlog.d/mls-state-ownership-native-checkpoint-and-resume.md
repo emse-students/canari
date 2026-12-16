@@ -6,6 +6,8 @@ _Consolidated by chantier (owner decision, 14 December 2026): each section below
 
 ### P2 - A browser-wide worker holds the MLS state, instead of a leader tab
 
+_2026-12-16: the four gates of the switch (page detectors, retire drain, per-tab hold, paced inline mint) are closed behind the switch ([page](../frontend/mls-shared-worker.md)); PR 3 (socket and persister into the worker) is next, retargeted to 1.11.1 (owner, 2026-12-16)._
+
 
 _2026-12-09: moved to 1.10.1 (was 1.9.1; 1.10.0 holds in-flight work only)._
 

@@ -484,6 +484,11 @@ describe('directory and uploads', () => {
     expect(() => parseUploadAnswer('<html>')).toThrow(MailError);
     expect(() => parseUploadAnswer(`200,'null',not json`)).toThrow(MailError);
   });
+
+  it('an upload the server named nothing carries a null name, never an empty one', () => {
+    const answer = parseUploadAnswer(`200,'null',[{"aid":"a1:b2","ct":"text/plain","s":3}]`);
+    expect(answer.uploads[0].filename).toBeNull();
+  });
 });
 
 describe('a draft as the server lists and returns it', () => {

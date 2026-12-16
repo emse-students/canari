@@ -10,7 +10,20 @@ vi.mock('$lib/utils/sessionLog', () => ({ appendLog: vi.fn() }));
 import { createInlineWorker, inlinePageWorkers } from './mlsInlineWorkers';
 import { createMlsCryptoWorkerSession } from './mlsCryptoWorkerSession';
 
-const flush = (): Promise<void> => new Promise((resolve) => setTimeout(resolve, 0));
+/**
+ * One macrotask, resolved from a MessageChannel delivery with no clock involved: the handler these
+ * tests wait for is itself delivered by a MessageChannel, and a timer's order against one is not
+ * guaranteed.
+ */
+const flush = (): Promise<void> =>
+  new Promise((resolve) => {
+    const channel = new MessageChannel();
+    channel.port1.onmessage = () => {
+      channel.port1.close();
+      resolve();
+    };
+    channel.port2.postMessage(null);
+  });
 
 describe('createInlineWorker', () => {
   beforeEach(() => {
@@ -114,5 +127,103 @@ describe('inlinePageWorkers - the real crypto session over an inline worker', ()
         inlinePageWorkers().crypto
       )
     ).rejects.toThrow(/wasm broke/);
+  });
+});
+
+describe('an inline worker shares its thread with the other ports (gate 4)', () => {
+  function dated(i: number) {
+    return { public: new Uint8Array([i]), notAfterSecs: 1, free: vi.fn() };
+  }
+  /** A client whose every call is counted, so a test can see WHEN each mint step runs. */
+  function steppedClient(onMint: (n: number) => void) {
+    return {
+      save_state: vi.fn(() => new Uint8Array([1])),
+      existing_last_resort_key_package: vi.fn(() => undefined),
+      generate_last_resort_key_package: vi.fn(() => dated(250)),
+      generate_key_packages: vi.fn((n: number) => {
+        onMint(n);
+        return Array.from({ length: n }, (_, i) => dated(i));
+      }),
+    };
+  }
+  const request = {
+    type: 'generateKeyPackage',
+    payload: { userId: 'u', deviceId: 'd', deviceKeyB64: 'k', needed: 50, state: undefined },
+  };
+  /** Another port of the shared worker: it re-queues itself, so each delivery is a macrotask. */
+  function otherPortTicks(): { count: () => number; stop: () => void } {
+    let n = 0;
+    let open = true;
+    const channel = new MessageChannel();
+    channel.port1.onmessage = () => {
+      n++;
+      if (open) channel.port2.postMessage(null);
+    };
+    channel.port2.postMessage(null);
+    return {
+      count: () => n,
+      stop: () => {
+        open = false;
+        channel.port1.close();
+      },
+    };
+  }
+
+  it('a 50-package mint lets another port be served before it finishes', async () => {
+    const mintedAt: number[] = [];
+    const ticks = otherPortTicks();
+    loadAndInitWasm.mockResolvedValue(steppedClient(() => mintedAt.push(ticks.count())));
+    const worker = inlinePageWorkers().keyPackage();
+    const done = new Promise<void>((resolve) =>
+      worker.addEventListener('message', (() => resolve()) as never)
+    );
+    worker.postMessage(request as never);
+    await done;
+    ticks.stop();
+    // ten steps of five; the other port's task ran between them, not only after the last one.
+    expect(mintedAt).toHaveLength(10);
+    expect(mintedAt[9]).toBeGreaterThan(mintedAt[0]);
+  });
+
+  it('terminate() during a mint stops it: no further step runs and nothing is posted', async () => {
+    let minted = 0;
+    let worker: Worker;
+    let terminated!: () => void;
+    const terminatedAt = new Promise<void>((resolve) => (terminated = resolve));
+    loadAndInitWasm.mockResolvedValue(
+      steppedClient((n) => {
+        minted += n;
+        if (minted === 10) {
+          worker.terminate();
+          terminated();
+        }
+      })
+    );
+    worker = inlinePageWorkers().keyPackage();
+    const seen: unknown[] = [];
+    worker.addEventListener('message', ((e: MessageEvent) => seen.push(e.data)) as never);
+    worker.postMessage(request as never);
+    await terminatedAt;
+    // Give a mint that ignored the cancel every chance to run its remaining steps.
+    for (let i = 0; i < 8; i++) await flush();
+    expect(minted).toBe(10);
+    expect(seen).toEqual([]);
+  });
+
+  it('a request is handled on a macrotask, so a port message queued before it runs first', async () => {
+    const order: string[] = [];
+    let handled!: () => void;
+    const handledAt = new Promise<void>((resolve) => (handled = resolve));
+    const worker = createInlineWorker<string, string>('t', () => async () => {
+      order.push('handler');
+      handled();
+    });
+    const channel = new MessageChannel();
+    channel.port1.onmessage = () => order.push('other port');
+    channel.port2.postMessage(null);
+    worker.postMessage('x');
+    await handledAt;
+    channel.port1.close();
+    expect(order).toEqual(['other port', 'handler']);
   });
 });

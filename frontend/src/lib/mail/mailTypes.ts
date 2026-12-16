@@ -143,7 +143,8 @@ export interface MailAccount {
 /** A file uploaded to Zimbra, attached by its upload id when the message is sent or saved. */
 export interface UploadedAttachment {
   uploadId: string;
-  filename: string;
+  /** The name the server answered; null when it named none (never an empty string, which could match). */
+  filename: string | null;
   contentType: string;
   size: number;
 }
