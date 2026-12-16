@@ -127,6 +127,10 @@ export function sealedDraftStore(kind: SealedDraftKind): SealedDraftStore {
   const accountGeneration = new Map<string, number>();
   const slotGen = (key: string) => slotGeneration.get(key) ?? 0;
   const accountGen = (userId: string) => accountGeneration.get(userId) ?? 0;
+  // Slots whose keeping was already said: a write lands on every keystroke, so the DECISION (a
+  // composition is kept here) is logged once per slot, and again only after a clear, an erase or a
+  // failure ended it. NOISE IS NEVER ACCEPTABLE (CLAUDE.md): a line per keystroke hides the next defect.
+  const announced = new Set<string>();
   const bumpSlot = (key: string) => slotGeneration.set(key, slotGen(key) + 1);
 
   const keys = (userId: string, store: Storage = localStorage): string[] => {
@@ -173,6 +177,7 @@ export function sealedDraftStore(kind: SealedDraftKind): SealedDraftStore {
           accountGen(userId) !== accountAt ||
           currentSignOutEpoch() !== epochAt
         ) {
+          announced.delete(key);
           Log.d('SEALED-DRAFT', `${kind.label}: erased while it was sealed - not written`);
           return 'superseded';
         }
@@ -180,13 +185,18 @@ export function sealedDraftStore(kind: SealedDraftKind): SealedDraftStore {
           store.setItem(key, JSON.stringify(entry));
         } catch (err) {
           if (!isQuotaError(err)) throw err;
+          announced.delete(key);
           Log.w('SEALED-DRAFT', `ERROR: no room left on this device to keep a ${kind.label}`);
           return 'quota';
         }
-        Log.d('SEALED-DRAFT', `${kind.label}: kept on this device`);
+        if (!announced.has(key)) {
+          announced.add(key);
+          Log.d('SEALED-DRAFT', `${kind.label}: kept on this device`);
+        }
         return 'written';
       });
     } catch (err) {
+      announced.delete(key);
       Log.w('SEALED-DRAFT', `ERROR: ${kind.label} could not be kept on this device`, err);
       return 'failed';
     }
@@ -238,6 +248,7 @@ export function sealedDraftStore(kind: SealedDraftKind): SealedDraftStore {
     clear(userId, slot, store = localStorage) {
       const key = kind.keyOf(userId, slot);
       bumpSlot(key);
+      announced.delete(key);
       if (store.getItem(key) === null) return;
       store.removeItem(key);
       Log.d('SEALED-DRAFT', `${kind.label}: cleared`);
@@ -246,7 +257,10 @@ export function sealedDraftStore(kind: SealedDraftKind): SealedDraftStore {
     erase(userId, store = localStorage) {
       accountGeneration.set(userId, accountGen(userId) + 1);
       const removed = keys(userId, store);
-      for (const key of removed) store.removeItem(key);
+      for (const key of removed) {
+        store.removeItem(key);
+        announced.delete(key);
+      }
       if (removed.length > 0) Log.d('SEALED-DRAFT', `${kind.label}: ${removed.length} erased`);
       return removed;
     },

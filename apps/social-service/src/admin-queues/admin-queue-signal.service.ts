@@ -3,7 +3,7 @@ import { InjectDataSource } from '@nestjs/typeorm';
 import { DataSource } from 'typeorm';
 import { RedisService } from '../common/redis/redis.service';
 import { bdeModeratesCommentSql, reportInBdeScopeSql } from '../spaces/bde-moderation';
-import { holdsBdeAgendaRightOverSql } from '../spaces/bde';
+import { eventHasManagerSql, holdsBdeAgendaRightOverSql } from '../spaces/bde';
 import {
   communityModeratesNicknameReportSql,
   nicknameReportMemberSql,
@@ -21,7 +21,9 @@ export type AdminQueueChange =
   | { queue: 'profile-corrections' }
   | { queue: 'alumni-duplicates' }
   | { queue: 'moderation'; reportIds: readonly string[] }
-  | { queue: 'agenda'; associationId: string };
+  | { queue: 'agenda'; associationId: string }
+  /** A membership gained, lost or changed VALIDATE_EVENTS: every admin and that account recount. */
+  | { queue: 'agenda-managers'; userId: string };
 
 /** The members holding any permission bit: the only accounts a scoped door can open for. */
 const STAFF_SQL = `(SELECT DISTINCT aqs_m."userId" AS uid FROM association_members aqs_m
@@ -83,9 +85,12 @@ const RECIPIENTS_SQL: Record<AdminQueueChange['queue'], string> = {
   // The badge counts what `/admin/moderation` lists, which a community's moderators do not open:
   // they are told of a nickname by its notice, never pinged to recount a queue they have no count in.
   moderation: `SELECT uid FROM (${REPORT_REGULATORS_SQL}) aqs_reg WHERE role <> 'community'`,
-  agenda: `SELECT id AS uid FROM users WHERE admin = true
+  // A global admin only when no event manager holds the event (owner, 2026-12-16).
+  agenda: `SELECT id AS uid FROM users WHERE admin = true AND NOT ${eventHasManagerSql('$1::uuid')}
     UNION SELECT aqs_c.uid FROM ${STAFF_SQL}
     WHERE ${holdsBdeAgendaRightOverSql('aqs_c.uid', '$1::uuid')}`,
+  // Who may be told of a manager change: every admin, and the account whose right moved.
+  'agenda-managers': `SELECT id AS uid FROM users WHERE admin = true UNION SELECT $1::varchar AS uid`,
 };
 
 /**
@@ -128,7 +133,9 @@ export class AdminQueueSignal {
           ? [change.reportIds]
           : change.queue === 'agenda'
             ? [change.associationId]
-            : [];
+            : change.queue === 'agenda-managers'
+              ? [change.userId]
+              : [];
       if (change.queue === 'moderation' && change.reportIds.length === 0) return;
       const rows: { uid: string }[] = await this.db.query(RECIPIENTS_SQL[change.queue], params);
       const userIds = [...new Set(rows.map((r) => r.uid))];

@@ -46,6 +46,18 @@ beforeEach(() => {
 });
 
 describe('the mail kept on the device', () => {
+  it('says the keeping ONCE per composition, never once per keystroke', async () => {
+    const debug = vi.spyOn(console, 'debug');
+    const kept = () =>
+      debug.mock.calls.filter((c) => String(c.join(' ')).includes('kept on this device')).length;
+    for (let i = 0; i < 5; i++) await storeFor(KEY_A).save('new:new', { ...DRAFT, text: 'k' + i });
+    expect(kept()).toBe(1);
+    // A cleared composition ends it: the next one is a new decision, said again.
+    storeFor(KEY_A).clear('new:new');
+    await storeFor(KEY_A).save('new:new', DRAFT);
+    expect(kept()).toBe(2);
+  });
+
   it('is stored sealed, restored after a reload, and opens under its key only', async () => {
     await storeFor(KEY_A).save('new:new', DRAFT);
     const [key] = mailLocalDraftKeys(USER);
