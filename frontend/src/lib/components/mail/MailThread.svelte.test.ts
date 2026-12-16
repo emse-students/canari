@@ -13,7 +13,7 @@ vi.mock('./MailSenderAvatar.svelte', async () => ({
 const downloadDecryptedFile = vi.hoisted(() => vi.fn(async () => {}));
 vi.mock('$lib/utils/fileDownload', () => ({ downloadDecryptedFile }));
 vi.mock('./MailAttachmentViewer.svelte', async () => ({
-  default: (await import('../reels/AvatarStub.test-helper.svelte')).default,
+  default: (await import('./MailAttachmentViewer.test-helper.svelte')).default,
 }));
 
 import MailThread from './MailThread.svelte';
@@ -304,5 +304,9 @@ describe('MailThread attachments', () => {
     first!.querySelector<HTMLButtonElement>('[data-mail-attachment="open"]')!.click();
     await vi.waitFor(() => expect(client.api.download).toHaveBeenCalledOnce());
     expect(downloadDecryptedFile).not.toHaveBeenCalled();
+    await vi.waitFor(() => expect(target.querySelector('[data-mail-viewer]')).not.toBeNull());
+    expect(target.querySelector('[data-mail-viewer]')!.getAttribute('data-mail-viewer')).toBe(
+      'pdf'
+    );
   });
 });

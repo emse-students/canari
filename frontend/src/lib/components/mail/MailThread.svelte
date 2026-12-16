@@ -346,6 +346,8 @@
   /** The attachment open in the in-app viewer, its object URL owned (and revoked) here. */
   let viewing = $state<{ url: string; fileName: string; kind: AttachmentViewKind } | null>(null);
 
+  // Teardown only (the empty tracked read is the point: the cleanup runs once, when the thread
+  // unmounts): a thread closed while a viewer is open must not leak its object URL.
   $effect(() => () => {
     if (viewing) URL.revokeObjectURL(viewing.url);
   });
