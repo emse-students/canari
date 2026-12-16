@@ -257,6 +257,12 @@ function push(line: string, seq: number, askFlush = true): void {
     pendingChars -= oldest.length + 1;
     droppedLines++;
   }
+  // Off screen, every line is handed over AS IT IS CAPTURED, before any write can take it from the
+  // batch: the leave sequence (LIFECYCLE, MLS hand-off, share targets) logs AFTER the screen edge,
+  // some of it after an await, so an edge-only hand-off saved the lines before the leave and lost
+  // the leave's own (iPhone 12, 1.11.0-alpha.3). No timer, no listener order: the line is handed
+  // over by the call that captured it.
+  if (offScreen && !handOffFailed) handOffToNative();
   if (!askFlush || holdingForScreen || writerEnded()) return;
   if (persistence === 'failed') {
     // A stopped writer is asked again once per FLUSH_LINES new lines, never at every line.
@@ -802,6 +808,7 @@ let spilledThroughSeq = 0;
  */
 function handOffToNative(): Promise<void> | null {
   if (!isSpillAvailable() || writerEnded()) return null;
+  // No re-entry guard: a line captured while this runs is dropped by captureConsoleLine itself.
   const from = pendingSeqs.findIndex((n) => n > spilledThroughSeq);
   if (from < 0) {
     console.debug('[APPLOG] hand-off: nothing new to hand to the native process');
@@ -813,19 +820,36 @@ function handOffToNative(): Promise<void> | null {
     lastSeq: pendingSeqs[pendingSeqs.length - 1],
     text: pending.slice(from).join('\n'),
   };
-  const before = spilledThroughSeq;
   spilledThroughSeq = record.lastSeq;
+  const stretch = screenEdges;
   return appendSpill(record).then(
     () => undefined,
     (error: unknown) => {
-      // Not handed: the next leave offers the same lines again. Printed after an await, outside any capture.
-      spilledThroughSeq = before;
+      // Not handed: rewind to just before THIS record, never above a lower rewind another failed
+      // record made meanwhile (overlapping invokes), so its lines are offered again at the next edge.
+      spilledThroughSeq = Math.min(spilledThroughSeq, record.firstSeq - 1);
+      // Said ONCE per off-screen stretch, and it ends the per-line hand-off until the next screen
+      // edge: this line is itself captured (after an await), and re-offering it would post a bigger
+      // record to a native side that just refused, looping at IPC speed.
+      if (stretch !== screenEdges) {
+        // A failure from an OLDER stretch must not mute (or speak for) the current one: not captured
+        // (debug), its lines are re-offered by the rewind above.
+        console.debug(
+          `[APPLOG] a hand-off of an earlier off-screen stretch failed after the screen changed: ${String(error)}`
+        );
+        return;
+      }
+      if (handOffFailed) return;
+      handOffFailed = true;
       console.error(
-        `[APPLOG] the leave-screen hand-off to the native process failed: ${String(error)}`
+        `[APPLOG] the leave-screen hand-off to the native process failed (no per-line hand-off until the next screen edge): ${String(error)}`
       );
     }
   );
 }
+
+/** A hand-off failed in this off-screen stretch: the per-line hand-off stops until the next edge. */
+let handOffFailed = false;
 
 /**
  * At boot, before anything else is written: folds the native process's spill into the ring. A
@@ -846,7 +870,20 @@ async function foldSpillIntoRing(): Promise<void> {
     }
     let recovered = 0;
     let stored = 0;
-    for (const record of records) {
+    // Per session in sequence order, sessions in file order: a failed record re-offered later in the
+    // file (A fails, B lands, C carries A..B+1) would otherwise be trimmed by B's coverage and lose A.
+    const sessionOrder = [...new Set(records.map((r) => r.session))];
+    const ordered = records
+      .map((record, index) => ({ record, index }))
+      .sort(
+        (a, b) =>
+          sessionOrder.indexOf(a.record.session) - sessionOrder.indexOf(b.record.session) ||
+          a.record.firstSeq - b.record.firstSeq ||
+          b.record.lastSeq - a.record.lastSeq ||
+          a.index - b.index
+      )
+      .map((x) => x.record);
+    for (const record of ordered) {
       const have = covered.get(record.session) ?? 0;
       if (record.lastSeq <= have) continue;
       let { firstSeq, text } = record;
@@ -899,6 +936,7 @@ async function foldSpillIntoRing(): Promise<void> {
  */
 function leaveScreen(keepMarker: boolean): void {
   offScreen = true;
+  handOffFailed = false;
   const edge = ++screenEdges;
   if (keepMarker) writeOnScreenMarker('leaving');
   // On iOS the write is HELD OPEN by a background task (begun before it, ended when it settles, no
@@ -952,6 +990,7 @@ export function installAppLogFlushTriggers(): void {
       return;
     }
     offScreen = false;
+    handOffFailed = false;
     cutShortSaid = false;
     screenEdges++;
     if (keepMarker) writeOnScreenMarker('on-screen');
