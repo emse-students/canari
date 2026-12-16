@@ -14,11 +14,25 @@
 # HOW. The inventory, with measured durations, is docs/wiki/cicd.md
 # ("Checks at commit, at push, and in CI only").
 #
+# THE PUSH HAS TWO WEIGHTS (owner, 2026-12-16, revising the 2026-11-15 and 2026-11-16 decisions):
+#   light  the branch has an open DRAFT pull request, or none yet: the checks that take seconds -
+#          the path rules, whole-tree scans, ratchet, lockfile and Tauri guards, the services'
+#          typecheck, the linter and the formatter. The WASM, svelte-check and the vitest run the
+#          range reaches (the checks that wait for a machine slot) are left to the next tier.
+#   full   the pull request is READY (or the state cannot be read: a doubt is never read as light),
+#          a release branch or a tag: everything the push tier ever ran.
+# A draft therefore costs seconds per push, and the full tier is owed ONCE, before the pull request
+# is marked ready: `local-ci.sh ready` runs it and then marks it, `ready-check` asks whether it
+# has passed on exactly this commit. GitHub CI runs every job on every pull request either way.
+#
 # Usage:
 #   local-ci.sh commit             called by .husky/pre-commit, after the fixers
 #   local-ci.sh push <remote>      called by .husky/pre-push, the pushed refs on stdin
 #   local-ci.sh all                every local check, whatever changed (`make run-ci`)
 #   local-ci.sh push-plan <base>   print the push plan for <base>..HEAD, run nothing (the self-test)
+#   local-ci.sh tier               print "light" or "full": what a push of this branch runs (below)
+#   local-ci.sh ready [<pr>]       run the FULL plan on HEAD, then mark the pull request ready
+#   local-ci.sh ready-check        exit 0 only when the full plan passed on exactly HEAD
 #   local-ci.sh tiers              print JOB_TIERS (read by local-ci.test.sh)
 # LOCAL_CI_DRY_RUN=1 makes the COMMIT tier print `PLAN <check>: <command>` instead of running it. The
 # push tier refuses it: a dry push that passed would send unchecked commits, and it writes no stamp.
@@ -85,6 +99,9 @@ STAMP="$STATE_DIR/verified-head"
 # question from the stamp - "is this the push I asked for" - so it is its own file: a stamped
 # commit that fell behind main is merged again, the commit this hook asked for is sent as it is.
 RESEND="$STATE_DIR/resend-head"
+# The commit a LIGHT push verified. Weaker than the stamp, so it is its own file: only the stamp
+# (every check of the full tier passed) may answer `ready-check`.
+LIGHT_STAMP="$STATE_DIR/verified-light-head"
 ZERO=0000000000000000000000000000000000000000
 
 say() { printf '%s\n' "$*"; }
@@ -225,34 +242,117 @@ run_plan() {
 }
 
 # ── Generated artefacts ──────────────────────────────────────────────────────────────────────────
-# The WASM is rebuilt when its inputs changed, keyed exactly like the CI cache in
-# `.github/actions/build-mls-wasm` (both crates and the toolchain file), plus the wasm-pack
-# version. The key is written beside the artefact, in a directory nothing commits.
+# THE WASM IS BUILT ONCE PER MACHINE, NOT ONCE PER WORKTREE PER PUSH (owner, 2026-12-16: the build is
+# ~360 s and ten worktrees were repeating it). Its output is a pure function of its inputs, so it
+# is cached under a content hash of them (`lib/artifact-cache.mjs`, outside every repository): a
+# hit copies the output into this checkout, a miss builds and stores it. The inputs, ALL of them,
+# are in `wasm_inputs` below; nothing else may influence the output without being listed there.
+# The key is also written beside the artefact, in a directory nothing commits, so an unchanged
+# worktree does not even consult the cache.
 WASM_DIR=frontend/src/lib/wasm
 WASM_KEY_FILE="$WASM_DIR/.canari-source-key"
 
+# Every input of the WASM build as `name=value` lines: the three crates (git tree hashes, so a
+# content change anywhere under them moves it - their Cargo.lock files are inside), the toolchain
+# pin, the toolchain and wasm-pack versions actually installed, the build recipe itself (the text
+# of check_mls_wasm_build in checks.sh, so a changed flag changes the key), and the platform.
+# THE ONE LIST of what the WASM build reads from this repository: the key hashes each entry's
+# committed tree and the dirty check looks at the same entries, so they cannot drift. `.cargo/config.toml`
+# is deliberately NOT here: it holds network settings only and no rustflags (the flags are in the
+# recipe, hashed below), so it cannot change the output.
+WASM_PATHS=(frontend/mls-wasm frontend/mls-core frontend/mail-tls rust-toolchain.toml)
+
+wasm_inputs() {
+  local recipe path
+  recipe="$(sed -n '/^check_mls_wasm_build() {/,/^}/p' .github/scripts/checks.sh | git hash-object --stdin)"
+  for path in "${WASM_PATHS[@]}"; do
+    printf '%s\n' "$path=$(git rev-parse "HEAD:$path")"
+  done
+  printf '%s\n' \
+    "rustc=$(rustc --version 2>/dev/null || echo none)" \
+    "wasm-pack=$(wasm-pack --version 2>/dev/null || echo none)" \
+    "wasm-bindgen=$(wasm_tool_version wasm-bindgen)" \
+    "wasm-opt=$(wasm_tool_version wasm-opt)" \
+    "recipe=$recipe" \
+    "platform=$(uname -sm)"
+}
+
+# The version of a binary wasm-pack downloads and runs (wasm-bindgen, wasm-opt = binaryen): a change
+# in either changes the output, so it is part of the key. Looked up on PATH, then in wasm-pack's own
+# cache; `none` when it is not there yet (a first build on a machine), never an empty value.
+wasm_tool_version() { # <tool>
+  local bin out cache
+  bin="$(command -v "$1" 2>/dev/null || true)"
+  if [ -z "$bin" ]; then
+    for cache in "${XDG_CACHE_HOME:-$HOME/.cache}/.wasm-pack" "${LOCALAPPDATA:-/nonexistent}/.wasm-pack" "$HOME/.cache/.wasm-pack"; do
+      bin="$(find "$cache" -type f \( -name "$1" -o -name "$1.exe" \) 2>/dev/null | sort | tail -n 1)"
+      [ -z "$bin" ] || break
+    done
+  fi
+  [ -n "$bin" ] || { echo none; return 0; }
+  out="$("$bin" --version 2>/dev/null | sed -n 1p)" || out=""
+  echo "${out:-unknown}"
+}
+
+# True when a crate the WASM build reads (or the toolchain pin) differs from what the key hashes.
+wasm_inputs_dirty() {
+  [ -n "$(git status --porcelain -- "${WASM_PATHS[@]}" 2>/dev/null)" ]
+}
+
+# The key, or a refusal: a failing lookup inside `mapfile` would be swallowed and leave `name=`.
 wasm_key() {
-  printf '%s %s %s %s %s\n' \
-    "$(git rev-parse HEAD:frontend/mls-wasm)" "$(git rev-parse HEAD:frontend/mls-core)" \
-    "$(git rev-parse HEAD:frontend/mail-tls)" \
-    "$(git rev-parse HEAD:rust-toolchain.toml)" "$(wasm-pack --version 2>/dev/null || echo none)"
+  local inputs=() line
+  mapfile -t inputs < <(wasm_inputs)
+  for line in "${inputs[@]}"; do
+    case "$line" in
+      *=) echo "local-ci: the WASM cache key has an empty input ($line): refusing to key on it" >&2; return 1 ;;
+    esac
+  done
+  [ "${#inputs[@]}" -ge 8 ] || { echo "local-ci: the WASM cache key has only ${#inputs[@]} inputs: refusing" >&2; return 1; }
+  bun .github/scripts/artifact-cache.mjs key wasm "${inputs[@]}"
 }
 
 # The push-tier preparation of the frontend: dependencies, SvelteKit sync, protobuf (always - they
-# are seconds), and the WASM when its key changed. The pinned wasm-pack is installed first, by the
-# script CI uses; on Windows it has no prebuilt binary, refuses, and names the cargo command.
+# are seconds), and the WASM: kept when this checkout built it from these inputs, else restored from
+# the machine cache, else built (and stored for the next worktree). The pinned wasm-pack is
+# installed first, by the script CI uses; on Windows it has no prebuilt binary, refuses, and names
+# the cargo command. A cache that cannot be read or written is SAID and the build goes on: it is an
+# accelerator, never a gate.
 frontend_generated() {
   # The install's `prepare` runs install-husky.js, which writes core.hooksPath into the config every
   # worktree shares. A check never writes that config (lead, 2026-11-15): the value follows the
   # checkout a HUMAN ran `bun install` in. So the install is told not to, at the source.
   CANARI_KEEP_HOOKS_PATH=1 bash .github/scripts/checks.sh frontend-prepare
-  if [ ! -s "$WASM_DIR/mls_wasm_bg.wasm" ] || [ ! -s "$WASM_DIR/mail-tls/mail_tls_bg.wasm" ] || [ "$(cat "$WASM_KEY_FILE" 2>/dev/null)" != "$(wasm_key)" ]; then
-    echo "the MLS WASM is missing or was built from other sources: rebuilding it"
+  local key
+  key="$(wasm_key)" || { echo "the WASM cannot be keyed: building without the machine cache" >&2; key=""; }
+  # The key hashes what is COMMITTED but the build reads the WORKING TREE: a dirty crate built and
+  # stored under the clean key would be served machine-wide. So a dirty input is never stored (and
+  # never restored over): it builds, as before the cache existed.
+  if wasm_inputs_dirty; then
+    echo "the WASM inputs have uncommitted changes, so the machine cache is bypassed (read and write): building from the working tree" >&2
+    key=""
+  fi
+  if [ -z "$key" ]; then
     bash ./scripts/install-wasm-pack.sh
     bash .github/scripts/checks.sh mls-wasm-build
-    wasm_key >"$WASM_KEY_FILE"
+    bash .github/scripts/checks.sh mls-wasm-verify
+    rm -f "$WASM_KEY_FILE"
+    return 0
+  fi
+  if [ -s "$WASM_DIR/mls_wasm_bg.wasm" ] && [ -s "$WASM_DIR/mail-tls/mail_tls_bg.wasm" ] && [ "$(cat "$WASM_KEY_FILE" 2>/dev/null)" = "$key" ]; then
+    echo "the MLS WASM in this checkout was built from these inputs (${key:0:12})"
+  elif bun .github/scripts/artifact-cache.mjs restore wasm "$key" "$WASM_DIR"; then
+    echo "the MLS WASM came from the machine cache (${key:0:12}): no build"
+    printf '%s\n' "$key" >"$WASM_KEY_FILE"
   else
-    echo "the MLS WASM was built from these sources ($(cat "$WASM_KEY_FILE"))"
+    echo "the MLS WASM is not in the machine cache (${key:0:12}), or it was corrupt: building it"
+    bash ./scripts/install-wasm-pack.sh
+    bash .github/scripts/checks.sh mls-wasm-build
+    # Verified BEFORE it is stored: a panic-carrying build must never be served to another worktree.
+    bash .github/scripts/checks.sh mls-wasm-verify
+    bun .github/scripts/artifact-cache.mjs store wasm "$key" "$WASM_DIR" ||
+      echo "WARNING: the machine cache could not store the WASM (${key:0:12}); every worktree rebuilds it until that is fixed"
+    printf '%s\n' "$key" >"$WASM_KEY_FILE"
   fi
   bash .github/scripts/checks.sh mls-wasm-verify
 }
@@ -263,6 +363,7 @@ frontend_generated() {
 # named on stderr, so the reader knows what the push did NOT prove.
 push_plan() {
   local base="$1" scopes
+  : "${PUSH_WEIGHT:=full}"
   scopes="$(CI_WORKFLOW=.github/workflows/ci.yml bash .github/scripts/ci-scopes.sh "$base" HEAD 2>"$STATE_DIR/scopes.log")"
   scope() { printf '%s\n' "$scopes" | sed -n "s/^$1=//p"; }
 
@@ -289,7 +390,11 @@ push_plan() {
   echo "lockfile-version|bash .github/scripts/checks.sh lockfile-version"
   echo "tauri-parity|bash .github/scripts/checks.sh tauri-parity"
   [ "$(scope harness)" = "true" ] && echo "CI only: test-harness" >&2
-  if [ "$(scope frontend)" = "true" ]; then
+  if [ "$(scope frontend)" = "true" ] && [ "$PUSH_WEIGHT" = light ]; then
+    echo "frontend-lint-fast|bash .github/scripts/checks.sh frontend-lint-fast"
+    echo "FULL TIER (owed before the pull request is ready): frontend-generated, svelte-check, frontend-test" >&2
+    echo "CI only: dead-code, frontend-build" >&2
+  elif [ "$(scope frontend)" = "true" ]; then
     echo "frontend-generated|bash .github/scripts/local-ci.sh generated"
     echo "frontend-lint|bash .github/scripts/checks.sh frontend-lint"
     if [ -n "$base" ]; then
@@ -338,6 +443,61 @@ require_tools() {
   fi
 }
 
+# ── The weight of a push: light for a draft, full for a ready pull request ─────────────────────────
+# The state of the branch's pull request: draft | ready | none | unknown. LOCAL_CI_PR_STATE names it
+# without asking GitHub, but ONLY under LOCAL_CI_SELFTEST=1 (the self-test): an ambient variable in a
+# developer's shell must never turn the full tier into a light one. `unknown` is a gh that is
+# missing, unauthenticated or unreachable, or a branch that cannot be named (a detached HEAD): it
+# is said, and read as FULL below. With several open pull requests on one head, ANY ready one makes
+# it ready.
+pr_state() { # <branch>
+  if [ -n "${LOCAL_CI_PR_STATE:-}" ] && [ "${LOCAL_CI_SELFTEST:-}" = "1" ]; then
+    printf '%s\n' "$LOCAL_CI_PR_STATE"
+    return 0
+  fi
+  if [ -z "${1:-}" ] || [ "$1" = "HEAD" ]; then
+    say "local-ci: no branch name (a detached HEAD), so the state of the pull request is unknown" >&2
+    echo unknown
+    return 0
+  fi
+  local out
+  if ! command -v gh >/dev/null 2>&1; then
+    say "local-ci: gh is not installed, so the state of the pull request is unknown" >&2
+    echo unknown
+    return 0
+  fi
+  if ! out="$(gh pr list --head "$1" --state open --json isDraft --jq 'if length == 0 then "none" elif any(.[]; .isDraft | not) then "false" else "true" end' 2>"$STATE_DIR/pr-state.log")"; then
+    say "local-ci: gh could not read the pull request of $1 (the end of $STATE_DIR/pr-state.log: $(tail -n 1 "$STATE_DIR/pr-state.log"))" >&2
+    echo unknown
+    return 0
+  fi
+  case "$out" in
+    none) echo none ;;
+    true) echo draft ;;
+    false) echo ready ;;
+    *)
+      say "local-ci: gh answered '$out' for the pull request of $1, which is not an answer" >&2
+      echo unknown
+      ;;
+  esac
+}
+
+# light | full for a pull request state. ONLY a draft or no pull request at all is light: a ready
+# pull request, and any state this cannot name, owes everything, because the light tier must never
+# be what stands between an unreadable state and the full run.
+weight_for_state() { # <state>
+  case "$1" in
+    draft | none) echo light ;;
+    *) echo full ;;
+  esac
+}
+
+# Did every check THIS weight owes pass on <commit>? A full stamp covers a light push (it ran a superset).
+stamp_covers() { # <commit>
+  [ "$(cat "$STAMP" 2>/dev/null)" = "$1" ] && return 0
+  [ "$PUSH_WEIGHT" = light ] && [ "$(cat "$LIGHT_STAMP" 2>/dev/null)" = "$1" ]
+}
+
 # ── push ─────────────────────────────────────────────────────────────────────────────────────────
 # WHERE A PUSH GOES DECIDES WHETHER MAIN IS MERGED INTO IT. A feature branch becomes a pull request
 # into main, so main is merged first and the run tests what CI will. A release branch or a tag is
@@ -345,7 +505,7 @@ require_tools() {
 # so it is checked as it is, against its own base. main itself takes changes through a pull request
 # only (ruleset 22152902), so a push to it is refused here, by name, before minutes of checks.
 mode_push() {
-  local head lref lsha rref rsha commit pushing=0 passthrough=0 ref_base=""
+  local head lref lsha rref rsha commit pushing=0 passthrough=0 ref_base="" push_branches=()
   if [ "${LOCAL_CI_DRY_RUN:-}" = "1" ]; then
     refuse "LOCAL_CI_DRY_RUN=1 is the commit tier's switch; a push it let through would send commits nothing checked. Unset it and push again (the self-test reads the plan with local-ci.sh push-plan)."
   fi
@@ -359,7 +519,7 @@ mode_push() {
         refuse "this push goes to main ($rref). main takes changes through a pull request only: push a branch and open one (gh pr create)."
         ;;
       refs/heads/release/* | refs/tags/*) passthrough=1 ;;
-      refs/heads/*) ;;
+      refs/heads/*) push_branches+=("${rref#refs/heads/}") ;;
       *) passthrough=1 ;;
     esac
     # A tag names a tag object; what the checks can vouch for is the commit under it.
@@ -383,15 +543,40 @@ mode_push() {
   fi
 
   if [ "$passthrough" -eq 1 ]; then
+    PUSH_WEIGHT=full
     push_passthrough "$head" "$ref_base"
     return
   fi
+
+  # `LOCAL_CI_FULL=1` forces the full tier, whatever the pull request is.
+  local pr_now="forced by LOCAL_CI_FULL=1"
+  if [ "${LOCAL_CI_FULL:-}" = "1" ]; then
+    PUSH_WEIGHT=full
+  else
+    # EVERY pushed branch is asked about and the strongest wins: one ready or unknown pull request
+    # in `git push origin a b` or `--all` makes the whole push full, whatever the order.
+    local b st
+    pr_now=""
+    PUSH_WEIGHT=light
+    for b in "${push_branches[@]}"; do
+      st="$(pr_state "$b")"
+      if [ "$(weight_for_state "$st")" = full ]; then
+        PUSH_WEIGHT=full
+        pr_now="$st"
+        break
+      fi
+      pr_now="$st"
+    done
+    [ -n "$pr_now" ] || pr_now="$(pr_state "")"
+    pr_now="pull request: $pr_now"
+  fi
+  say "[push] weight: $PUSH_WEIGHT ($pr_now; LOCAL_CI_FULL=1 forces full)"
 
   # THE PUSH THIS HOOK ASKED FOR IS SENT BEFORE ANY FETCH. Its merge of origin/main passed every
   # check, and CI tests the pull request merged onto the current main anyway; fetching again would
   # merge whatever main took during the run, and a branch whose plan outlasts main's merge rate
   # would never be sent (measured 2026-11-15: three runs in a row, main moved during each).
-  if [ "$(cat "$RESEND" 2>/dev/null)" = "$head" ] && [ "$(cat "$STAMP" 2>/dev/null)" = "$head" ]; then
+  if [ "$(cat "$RESEND" 2>/dev/null)" = "$head" ] && stamp_covers "$head"; then
     say "[push] ${head:0:12} already passed every local check here, merged by the last run - sending it; CI merges the current main"
     return 0
   fi
@@ -419,7 +604,7 @@ commit, and push again."
     MERGED_NOTE="HEAD now includes a merge of origin/main (${base:0:12}), as ${head:0:12}."
   fi
 
-  if [ "$merged" -eq 0 ] && [ "$(cat "$STAMP" 2>/dev/null)" = "$head" ]; then
+  if [ "$merged" -eq 0 ] && stamp_covers "$head"; then
     say "[push] ${head:0:12} already passed every local check, on top of the current origin/main"
     return 0
   fi
@@ -441,13 +626,18 @@ commit, and push again."
 # 2026-11-15: an hour-long plan, main moved twice meanwhile).
 stamp_base() { # <base> <head>
   local stamped
-  stamped="$(cat "$STAMP" 2>/dev/null || true)"
-  if [ -n "$stamped" ] && [ "$stamped" != "$2" ] && git merge-base --is-ancestor "$stamped" "$2" 2>/dev/null; then
-    say "[push] ${stamped:0:12} was verified; checking only what has come in since" >&2
-    echo "$stamped"
-  else
-    echo "$1"
-  fi
+  local candidate
+  # A light run may start from either stamp (the full one ran a superset); a full run only from its own.
+  for candidate in "$STAMP" "$LIGHT_STAMP"; do
+    [ "$candidate" = "$LIGHT_STAMP" ] && [ "${PUSH_WEIGHT:-full}" != light ] && continue
+    stamped="$(cat "$candidate" 2>/dev/null || true)"
+    if [ -n "$stamped" ] && [ "$stamped" != "$2" ] && git merge-base --is-ancestor "$stamped" "$2" 2>/dev/null; then
+      say "[push] ${stamped:0:12} was verified; checking only what has come in since" >&2
+      echo "$stamped"
+      return 0
+    fi
+  done
+  echo "$1"
 }
 
 # Runs the push plan for <base>..HEAD and, when every check passed, stamps <head>. The ONLY writer
@@ -458,7 +648,12 @@ verify_range() { # <head> <base>
   plan="$(push_plan "$2")"
   require_tools "$plan"
   run_plan "$plan"
-  printf '%s\n' "$1" >"$STAMP"
+  # Each weight writes the stamp it earned: a light pass must never answer `ready-check`.
+  if [ "${PUSH_WEIGHT:-full}" = light ]; then
+    printf '%s\n' "$1" >"$LIGHT_STAMP"
+  else
+    printf '%s\n' "$1" >"$STAMP"
+  fi
 }
 
 # A release branch, a tag, or any ref that is not a feature branch: no merge. Its base is what the
@@ -480,13 +675,55 @@ push_passthrough() { # <head> <ref-base or empty>
 }
 
 # The plan a push of HEAD would run for <base>..HEAD, printed, nothing run and nothing written.
-mode_push_plan() { # <base>
+mode_push_plan() { # <base> [light|full]
   local base="${1:-}" line
+  PUSH_WEIGHT="${2:-full}"
   [ -n "$base" ] || refuse "push-plan: pass the base the range starts from"
   TIER=push
   while IFS= read -r line; do
     [ -n "$line" ] && say "PLAN ${line%%|*}: ${line#*|}"
   done < <(push_plan "$(git rev-parse "$base")")
+}
+
+# ── ready: the full tier, owed once, before a draft pull request is marked ready ───────────────────
+# A draft's pushes ran the light tier. This is where the rest is paid: the FULL plan on HEAD, against
+# the last full stamp or the merge base with origin/main. It merges nothing (the commit it verifies
+# must be the one the pull request carries), so it refuses a HEAD GitHub has not got.
+mode_ready() { # [<pr number or branch>]
+  assert_hooks_path
+  if ! git diff --quiet || ! git diff --cached --quiet; then
+    refuse "the working tree has uncommitted changes, and the checks would read them instead of the commit."
+  fi
+  local head target remote_head
+  head="$(git rev-parse HEAD)"
+  target="${1:-$(git rev-parse --abbrev-ref HEAD)}"
+  command -v gh >/dev/null 2>&1 || refuse "ready needs gh to mark the pull request ready"
+  remote_head="$(gh pr view "$target" --json headRefOid --jq .headRefOid)" || refuse "gh could not read pull request $target"
+  [ "$remote_head" = "$head" ] ||
+    refuse "pull request $target is at ${remote_head:0:12} on GitHub but this checkout is at ${head:0:12}: check out the pull request's head (and push, or pull) so the full plan verifies the commit that will be marked ready."
+  PUSH_WEIGHT=full
+  if [ "$(cat "$STAMP" 2>/dev/null)" = "$head" ]; then
+    say "[ready] ${head:0:12} already passed the full tier here"
+  else
+    say "[ready] fetching origin/main, to find where this branch leaves it (nothing is merged)"
+    git fetch --quiet origin main
+    verify_range "$head" "$(stamp_base "$(git merge-base HEAD origin/main)" "$head")"
+  fi
+  say "[ready] the full tier passed on ${head:0:12}; marking pull request $target ready"
+  gh pr ready "$target"
+}
+
+# Exit 0 only when the FULL tier passed on exactly HEAD. What the lead asks before `gh pr ready` when
+# it does not use `ready` itself; a light stamp never answers it.
+mode_ready_check() {
+  local head
+  head="$(git rev-parse HEAD)"
+  if [ "$(cat "$STAMP" 2>/dev/null)" = "$head" ]; then
+    say "ready-check: the full tier passed on ${head:0:12}"
+    return 0
+  fi
+  say "ready-check: the full tier has NOT passed on ${head:0:12} (last full: $(cut -c1-12 "$STAMP" 2>/dev/null || echo never); last light: $(cut -c1-12 "$LIGHT_STAMP" 2>/dev/null || echo never)). Run: bash .github/scripts/local-ci.sh ready"
+  return 1
 }
 
 # ── all (make run-ci) ────────────────────────────────────────────────────────────────────────────
@@ -699,9 +936,14 @@ case "$mode" in
   commit) mode_commit ;;
   push) mode_push ;;
   push-plan) mode_push_plan "$@" ;;
+  tier) weight_for_state "$(pr_state "$(git rev-parse --abbrev-ref HEAD)")" ;;
+  ready) mode_ready "$@" ;;
+  ready-check) mode_ready_check ;;
   all) mode_all ;;
   tiers) printf '%s' "$JOB_TIERS" ;;
   generated) frontend_generated ;;
+  wasm-dirty) wasm_inputs_dirty ;;
+  pr-state) pr_state "${1:-}" ;;
   plan) mode_plan ;;
   artefacts) mode_artefacts ;;
   vitest) mode_vitest "$@" ;;
@@ -721,7 +963,7 @@ case "$mode" in
     make lint-ci-scripts FILES="$*"
     ;;
   *)
-    echo "usage: local-ci.sh commit | push <remote> | push-plan <base> | all | tiers" >&2
+    echo "usage: local-ci.sh commit | push <remote> | push-plan <base> [light|full] | tier | ready [<pr>] | ready-check | all | tiers" >&2
     exit 2
     ;;
 esac
