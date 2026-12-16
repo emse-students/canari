@@ -948,6 +948,131 @@ describe('MailCompose autosave of a resumed draft with an attachment', () => {
     expect(wire.SendMsgRequest.m.did).toBe('d-2');
     expect(wire.SendMsgRequest.m.attach.mp).toEqual([{ mid: 'd-2', part: '3' }]);
   });
+
+  const attach = (target: HTMLElement, name: string) => {
+    const input = target.querySelector<HTMLInputElement>('[data-mail-attach-input]')!;
+    Object.defineProperty(input, 'files', { value: [new File(['b'], name)], configurable: true });
+    input.dispatchEvent(new Event('change', { bubbles: true }));
+  };
+  const upload = (uploadId: string, filename: string) => ({
+    uploadId,
+    filename,
+    contentType: 'text/plain',
+    size: 1,
+  });
+  const part = (filename: string, n: string) => ({
+    ...stored(n).attachments[0],
+    filename,
+  });
+
+  it('a file removed while a save carrying it is in flight is not held, nor sent', async () => {
+    vi.useFakeTimers();
+    const { api, target } = render(withFile(), undefined, false, { kind: 'draft' });
+    api.upload.mockResolvedValue(upload('up1', 'b.txt'));
+    let release!: () => void;
+    const gate = new Promise<void>((r) => (release = r));
+    api.saveDraft.mockImplementation(async () => {
+      await gate;
+      return 'd-2';
+    });
+    // The read-back still lists the removed file: the server saved it before the removal.
+    api.message.mockResolvedValue({ attachments: [part('a.pdf', '3'), part('b.txt', '4')] });
+    attach(target, 'b.txt');
+    await vi.advanceTimersByTimeAsync(0);
+    type(target, 'one');
+    await vi.advanceTimersByTimeAsync(IDLE);
+    expect(api.saveDraft.mock.calls[0][0].attachments.map((a) => a.uploadId)).toEqual(['up1']);
+    target.querySelector<HTMLButtonElement>('[aria-label*="b.txt"]')!.click();
+    flushSync();
+    release();
+    await vi.advanceTimersByTimeAsync(0);
+    api.saveDraft.mockImplementation(async () => 'd-3');
+    api.message.mockResolvedValue({ attachments: [part('a.pdf', '5')] });
+    type(target, 'two');
+    await vi.advanceTimersByTimeAsync(IDLE);
+    const second = api.saveDraft.mock.calls[1][0];
+    expect(second.forwardedParts).toEqual([{ messageId: OWN_DRAFT, part: '3' }]);
+    expect(second.attachments).toEqual([]);
+  });
+
+  it('a failed read-back is not a failed save, and the next save sends the files again', async () => {
+    vi.useFakeTimers();
+    const { api, target } = render(withFile(), undefined, false, { kind: 'draft' });
+    api.upload.mockResolvedValue(upload('up1', 'b.txt'));
+    api.saveDraft
+      .mockResolvedValueOnce('d-2')
+      .mockResolvedValueOnce('d-3')
+      .mockResolvedValueOnce('d-4');
+    api.message.mockResolvedValueOnce(stored('3')).mockRejectedValue(new Error('network'));
+    type(target, 'zero');
+    await vi.advanceTimersByTimeAsync(IDLE);
+    attach(target, 'b.txt');
+    await vi.advanceTimersByTimeAsync(0);
+    type(target, 'one');
+    await vi.advanceTimersByTimeAsync(IDLE);
+    // The draft IS saved: no "not saved" toast.
+    expect(toastStore.toasts.map((t) => t.message).join('|')).not.toContain('non enregistr');
+    type(target, 'two');
+    await vi.advanceTimersByTimeAsync(IDLE);
+    const third = api.saveDraft.mock.calls[2][0];
+    // No part id of an earlier save is trusted: the upload goes again, the original part stays.
+    expect(third.attachments.map((a) => a.uploadId)).toEqual(['up1']);
+    expect(third.forwardedParts).toEqual([{ messageId: OWN_DRAFT, part: '2' }]);
+  });
+
+  it('removing one of two files of the same name removes the right one', async () => {
+    vi.useFakeTimers();
+    const { api, target } = render(withFile(), undefined, false, { kind: 'draft' });
+    api.upload
+      .mockResolvedValueOnce(upload('up1', 'same.txt'))
+      .mockResolvedValueOnce(upload('up2', 'same.txt'));
+    api.saveDraft.mockResolvedValue('d-2');
+    api.message.mockResolvedValue({
+      attachments: [part('a.pdf', '3'), part('same.txt', '4'), part('same.txt', '5')],
+    });
+    attach(target, 'same.txt');
+    await vi.advanceTimersByTimeAsync(0);
+    attach(target, 'same.txt');
+    await vi.advanceTimersByTimeAsync(0);
+    type(target, 'one');
+    await vi.advanceTimersByTimeAsync(IDLE);
+    // up1 is part 4, up2 part 5 (the order of the save): removing up2 must leave part 4.
+    target.querySelectorAll<HTMLButtonElement>('[aria-label*="same.txt"]')[1].click();
+    flushSync();
+    api.message.mockResolvedValue({ attachments: [part('a.pdf', '6'), part('same.txt', '7')] });
+    type(target, 'two');
+    await vi.advanceTimersByTimeAsync(IDLE);
+    const second = api.saveDraft.mock.calls[1][0];
+    expect(second.forwardedParts).toEqual([
+      { messageId: OWN_DRAFT, part: '3' },
+      { messageId: OWN_DRAFT, part: '4' },
+    ]);
+  });
+
+  it('a keystroke during a slow close save fires no second save', async () => {
+    vi.useFakeTimers();
+    const { api, target, app } = render(
+      { ...emptyMessage(), text: 'first draft' },
+      undefined,
+      false,
+      { kind: 'draft' }
+    );
+    let release!: () => void;
+    const gate = new Promise<void>((r) => (release = r));
+    api.saveDraft.mockImplementation(async () => {
+      await gate;
+      return 'd-1';
+    });
+    type(target, 'typed');
+    const closing = app.close();
+    await vi.advanceTimersByTimeAsync(0);
+    expect(api.saveDraft).toHaveBeenCalledTimes(1);
+    type(target, 'typed more');
+    await vi.advanceTimersByTimeAsync(IDLE * 2);
+    expect(api.saveDraft).toHaveBeenCalledTimes(1);
+    release();
+    await closing;
+  });
 });
 
 describe('MailCompose on a draft of the server', () => {

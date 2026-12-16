@@ -452,7 +452,9 @@
    * names them by the stable {@link OWN_DRAFT} marker (a re-save keeps them, it never re-sends their
    * uploads) and `savedUploads` marks the chips they stand for. `null` before any such save.
    */
-  let held: { part: string; filename: string }[] | null = null;
+  /** A part of the saved draft; `source` is the upload it came from (`null`: a part that was never an upload). */
+  type HeldPart = { part: string; filename: string; source: string | null };
+  let held: HeldPart[] | null = null;
   const savedUploads = new SvelteSet<string>();
 
   /** The attachments of the message as the server must receive them now (see {@link held}). */
@@ -466,8 +468,12 @@
 
   /**
    * After a save that carried attachments: reads the saved draft back for the part ids it now gives them
-   * (they are renumbered by every save, so none is trusted from before). A failure throws, so the
-   * autosave reports it and the next change tries again.
+   * (they are renumbered by every save, so none is trusted from before). Each read-back part is matched,
+   * by file name and in order, to the source that made it: the parts held so far, then the uploads this
+   * save carried. A part whose upload the reader REMOVED while the save was in flight is dropped (the next
+   * save, armed by that removal, deletes it from the draft). When the read-back fails the draft IS saved,
+   * so the save is reported as such, but nothing about its parts is trusted: `held` is dropped and the next
+   * save sends the attachments again from their original sources.
    */
   async function holdSavedParts(saved: OutgoingMessage): Promise<void> {
     if (!saved.attachments.length && !saved.forwardedParts.length) {
@@ -476,16 +482,43 @@
       return;
     }
     Log.d('MAIL-UI', 'reading the saved draft back for its attachment parts');
-    const stored = await api.message(draft.draftId!);
-    held = stored.attachments.map((a) => ({ part: a.part, filename: a.filename }));
-    for (const a of saved.attachments) savedUploads.add(a.uploadId);
+    let stored: Awaited<ReturnType<typeof api.message>>;
+    try {
+      stored = await api.message(draft.draftId!);
+    } catch (err) {
+      Log.w(
+        'MAIL-UI',
+        `the saved draft's attachments are unverified (${classifyMailFailure(err).kind}) - they are sent again from their sources`
+      );
+      held = null;
+      savedUploads.clear();
+      return;
+    }
+    const present = new Set(draft.attachments.map((a) => a.uploadId));
+    const pool: { filename: string; source: string | null; live: boolean }[] = [
+      ...(held ?? []).map((h) => ({ filename: h.filename, source: h.source, live: true })),
+      ...saved.attachments.map((a) => ({
+        filename: a.filename,
+        source: a.uploadId,
+        live: present.has(a.uploadId),
+      })),
+    ];
+    const next: HeldPart[] = [];
+    for (const a of stored.attachments) {
+      const at = pool.findIndex((p) => p.filename === a.filename);
+      const match = at >= 0 ? pool.splice(at, 1)[0] : null;
+      if (match && !match.live) continue;
+      next.push({ part: a.part, filename: a.filename, source: match?.source ?? null });
+    }
+    held = next;
+    for (const a of saved.attachments) if (present.has(a.uploadId)) savedUploads.add(a.uploadId);
   }
 
   // --- The server copy, saved after a pause in typing (`mailDraftAutosave.ts`, owner 2026-12-16) ---
   /** The last autosave's outcome, shown as one discreet line; null before the first one. */
   let autosaveState = $state<DraftAutosaveState>(null);
   const autosave = new DraftAutosave({
-    snapshot: () => (dirty && !sending ? outgoing() : null),
+    snapshot: () => (dirty && !sending && !closing ? outgoing() : null),
     save: (message) => api.saveDraft(message),
     attachedKey: () =>
       `${draft.attachments.map((a) => a.uploadId).join()}|${draft.forwardedParts.map((p) => p.messageId).join()}`,
@@ -541,9 +574,8 @@
   }
 
   function removeAttachment(uploadId: string) {
-    const gone = draft.attachments.find((a) => a.uploadId === uploadId);
-    if (gone && savedUploads.delete(uploadId) && held) {
-      const at = held.findIndex((h) => h.filename === gone.filename);
+    if (savedUploads.delete(uploadId) && held) {
+      const at = held.findIndex((h) => h.source === uploadId);
       if (at >= 0) held.splice(at, 1);
     }
     draft.attachments = draft.attachments.filter((a) => a.uploadId !== uploadId);
