@@ -1,4 +1,4 @@
-## P1 - sealed community state, slice E1: the format and the sealing of the community state, written beside the plaintext
+## P1 - sealed community state, slice E1a: the readers understand a state record (E1 is split in two, E1b is the writer)
 
 target: 1.11.1
 
@@ -18,3 +18,5 @@ The slicing, one draft pull request each, each safe alone (the detail is on
 1. **E1** (this entry) - the state's format and its sealing under a key the community's key group (Graine) distributes, versioned by a monotone counter, written BESIDE the plaintext columns.
 
 E2, E3 and E4 are the three entries linked above.
+
+**E1 is split in two (2026-12-16, design review, [the design](../protocols/sealed-names.md#slice-e1---the-design-2026-12-16-revised-after-review-for-review-no-code-is-written-before-it-is-read)): READERS SHIP FIRST.** This entry is **E1a**: the code that parses, places, keeps and opens a `state1:` record and writes nothing (`stateScopeOf`, the scope, floor and retention exemptions at every site, the format, the server table, the read endpoint, the live-session list). The writer is [E1b](p1-sealed-community-state-slice-e1b-the-writers.md), which turns on only once `minClientVersion` carries E1a. E4 is blocked on a measured proof that every record is current and was opened by a device other than its writer.
