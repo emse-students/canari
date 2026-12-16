@@ -25,7 +25,7 @@
  *
  * Usage: bun .github/scripts/tests/adminer-route.test.mjs [repo-root]
  */
-import { readFileSync } from 'node:fs';
+import { existsSync, readFileSync } from 'node:fs';
 import { join, resolve } from 'node:path';
 
 const ROOT = resolve(process.argv[2] ?? join(import.meta.dirname, '..', '..', '..'));
@@ -164,51 +164,24 @@ for (const port of ports) {
 }
 if (!adminerService) fail('the adminer service was not found in the production compose');
 
-// THE IMAGE IS UPSTREAM'S, WITH `libxml2` UPGRADED, BUILT BY THE RELEASE (owner, 2026-11-13): the scan reads
-// the built image, so production must run exactly that one. Temporary - docs/wiki/legacy-compatibility.md.
-const ownImage = /^\s*image:\s*\$\{REGISTRY:-ghcr\.io\}\/\$\{IMAGE_PREFIX:-emse-students\/canari\}\/adminer:\$\{TAG:-latest\}\s*$/m;
-if (!ownImage.test(adminerService)) {
-  fail('production does not run the adminer image this repository builds (ghcr .../canari/adminer:${TAG})');
+// THE IMAGE IS UPSTREAM'S, PINNED BY TAG AND DIGEST (it was built here from 2026-11-13 to 2026-12-16 to upgrade
+// Alpine packages upstream had not shipped; docs/wiki/legacy-compatibility.md). A moving tag or a local build
+// would put an unscanned or unpinned database console behind the route.
+const upstreamImage = /^\s*image:\s*adminer:[\w.-]+@sha256:[0-9a-f]{64}\s*$/m;
+if (!upstreamImage.test(adminerService)) {
+  fail('production does not run upstream adminer pinned by tag and digest (image: adminer:<tag>@sha256:<64 hex>)');
 }
-if (!/^\s*dockerfile:\s*infrastructure\/local\/Dockerfile\.adminer\s*$/m.test(adminerService)) {
-  fail('the production adminer service is not built from infrastructure/local/Dockerfile.adminer');
+if (/^\s*build:/m.test(adminerService)) {
+  fail('the production adminer service builds an image: it must run upstream\'s pinned one, so a release never replaces it');
 }
-if (!/^\s*canari\.deploy\.replace:\s*exclusive\s*$/m.test(adminerService)) {
-  fail('an image built here is replaced by every release: the adminer service must declare `exclusive`');
+if (!/^\s*canari\.deploy\.replace:\s*pinned\s*$/m.test(adminerService)) {
+  fail('adminer is a third-party image moved only with its digest: the service must declare `pinned`');
 }
 if (!/^\s*-\s*\.\/adminer\/php-hardening\.ini:\/usr\/local\/etc\/php\/conf\.d\/zz-hardening\.ini:ro\s*$/m.test(adminerService)) {
   fail('the adminer service no longer mounts php-hardening.ini read-only');
 }
-const adminerDockerfile = read('infrastructure', 'local', 'Dockerfile.adminer')
-  .split(/\r?\n/)
-  .filter((l) => l.trim() && !l.trim().startsWith('#'));
-const from = adminerDockerfile.filter((l) => /^FROM\s/i.test(l));
-if (from.length !== 1 || !/^FROM\s+adminer:[\w.-]+@sha256:[0-9a-f]{64}$/.test(from[0])) {
-  fail(`Dockerfile.adminer must have ONE stage, FROM upstream adminer pinned by tag and digest (got ${from.join(' | ')})`);
-}
-const runs = adminerDockerfile.filter((l) => /^RUN\s/i.test(l));
-// The one RUN is an exact allowlist of upgrades, each asserted at its fixed version: libxml2 (2026-11-13) and
-// OpenSSL for CVE-2026-124709 (2026-12-01) then CVE-2026-107494 (2026-12-02, 3.5.10-r0), and busybox/ssl_client
-// for CVE-2026-140044 (2026-12-02, 1.37.0-r32), and sqlite-libs for CVE-2026-119373/119374/119379 (2026-12-08,
-// 3.54.1-r0), none yet in upstream adminer.
-const ADMINER_RUN =
-  "RUN apk upgrade --no-cache libxml2 libcrypto3 libssl3 openssl busybox ssl_client sqlite-libs && apk info -e 'libxml2>=2.13.9-r5' 'libssl3>=3.5.10-r0' 'openssl>=3.5.10-r0' 'busybox>=1.37.0-r32' 'ssl_client>=1.37.0-r32' 'sqlite-libs>=3.54.1-r0'";
-if (runs.length !== 1 || runs[0] !== ADMINER_RUN) {
-  fail(`Dockerfile.adminer may only upgrade libxml2, OpenSSL, busybox and sqlite-libs, exactly (got ${runs.join(' | ')})`);
-}
-if (adminerDockerfile.at(-1) !== 'USER adminer') {
-  fail('Dockerfile.adminer must end as the user the upstream image runs as, `USER adminer`');
-}
-if (!/\[adminer\]="\.\/infrastructure\/local\/Dockerfile\.adminer"/.test(read('.github', 'workflows', 'build.yml'))) {
-  fail('build.yml does not build Dockerfile.adminer, so no release pushes the image production runs');
-}
-// A cached `apk upgrade` layer could carry an old libxml2 while the scan builds fresh (review of #3442).
-// A plain OR of `matrix.name == '<name>'` terms, one of them adminer: `... && false` must not pass.
-const noCacheTerms = read('.github', 'workflows', 'build.yml')
-  .match(/^\s*no-cache:\s*\$\{\{\s*(matrix\.name == '[\w-]+'(?:\s*\|\|\s*matrix\.name == '[\w-]+')*)\s*\}\}\s*$/m)?.[1]
-  .split(/\s*\|\|\s*/);
-if (!noCacheTerms?.includes("matrix.name == 'adminer'")) {
-  fail("build.yml may build adminer from its cache - `no-cache: ${{ matrix.name == 'adminer' }}` is missing");
+if (existsSync(join(ROOT, 'infrastructure', 'local', 'Dockerfile.adminer'))) {
+  fail('Dockerfile.adminer is back: adminer is upstream\'s pinned image, nothing builds it');
 }
 
 if (failures.length > 0) {
