@@ -8560,6 +8560,7 @@
   "canaquiz_game_points": "points",
   "canaquiz_game_you_are": "You are {rank} of {n}",
   "canaquiz_game_encourage": "Everything is still open, hang in there!",
+  "canaquiz_game_last_done": "That was the last question, well played all the way!",
   "canaquiz_game_lead_over": "{points} points ahead of {name}",
   "canaquiz_game_tied_with": "Tied with {name}!",
   "canaquiz_game_behind": "{points} points behind {name} ({rank})",

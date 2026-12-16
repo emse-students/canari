@@ -191,12 +191,19 @@ export interface WinFacts {
   wrongFlags: number | null;
   /** Whether every mine was flagged by the player before the winning move; null before the column. */
   allMinesFlagged: boolean | null;
+  /**
+   * The silent catch-up of a game's own award leaves THAT game out of what it credits: it stays a boundary of the
+   * runs and spans (it began, and a win breaks a streak) but earns nothing and counts for nothing.
+   */
+  excluded?: boolean;
 }
 
 /** A ranked challenge the player started and never won. */
 export interface LossFacts {
   /** The first dig the server heard (`playedAt`). */
   startedAt: Date;
+  /** See {@link WinFacts.excluded}: a boundary only. */
+  excluded?: boolean;
 }
 
 /** What one replay counts, move by move. */
@@ -308,6 +315,8 @@ interface Game {
   /** The Paris day it counts on: the day a win was verified, the day a loss began. */
   day: string;
   scoreId: string | null;
+  /** A boundary only: it breaks or extends nothing it was not already part of, and counts for nothing. */
+  excluded: boolean;
 }
 
 /**
@@ -328,8 +337,12 @@ function lossSpan(start: Date, next: Date | undefined): number {
  */
 function gamesOf(wins: readonly WinFacts[], losses: readonly LossFacts[], now: Date): Game[] {
   const starts = [
-    ...wins.map((w) => ({ at: w.startedAt, win: w })),
-    ...losses.map((l) => ({ at: l.startedAt, win: null as WinFacts | null })),
+    ...wins.map((w) => ({ at: w.startedAt, win: w, excluded: w.excluded === true })),
+    ...losses.map((l) => ({
+      at: l.startedAt,
+      win: null as WinFacts | null,
+      excluded: l.excluded === true,
+    })),
   ].sort((a, b) => a.at.getTime() - b.at.getTime());
   const games: Game[] = [];
   starts.forEach((s, i) => {
@@ -340,6 +353,7 @@ function gamesOf(wins: readonly WinFacts[], losses: readonly LossFacts[], now: D
         spanMs: s.win.durationMs,
         day: parisDay(s.win.verifiedAt),
         scoreId: s.win.scoreId,
+        excluded: s.excluded,
       });
       return;
     }
@@ -351,6 +365,7 @@ function gamesOf(wins: readonly WinFacts[], losses: readonly LossFacts[], now: D
       spanMs: lossSpan(s.at, next),
       day: parisDay(s.at),
       scoreId: null,
+      excluded: s.excluded,
     });
   });
   return games;
@@ -371,7 +386,9 @@ export function derivedAchievements(
   now: Date = new Date(),
   held: ReadonlySet<string> = new Set()
 ): Derived[] {
-  const ordered = [...wins].sort((a, b) => a.verifiedAt.getTime() - b.verifiedAt.getTime());
+  const ordered = wins
+    .filter((w) => w.excluded !== true)
+    .sort((a, b) => a.verifiedAt.getTime() - b.verifiedAt.getTime());
   const out = new Map<string, Derived>();
   const grant = (id: string, tier: number, scoreId: string | null): void => {
     const key = `${id}:${tier}`;
@@ -413,6 +430,11 @@ export function derivedAchievements(
   let streak = 0;
   const perDay = new Map<string, { games: number; wins: number; ms: number }>();
   for (const g of games) {
+    if (g.excluded) {
+      // A boundary: an excluded win still ENDS a run of losses (without being credited for it), nothing else counts.
+      if (g.outcome === 'win') streak = 0;
+      continue;
+    }
     playMs += g.spanMs;
     const d = perDay.get(g.day) ?? { games: 0, wins: 0, ms: 0 };
     d.games++;
