@@ -3,6 +3,8 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 vi.mock('$lib/utils/Log', () => ({ Log: { d: vi.fn(), i: vi.fn(), w: vi.fn() } }));
 
 import { ApiRefusalError } from '$lib/utils/apiRefusalError';
+import { TransportFailureError } from '$lib/utils/transportFailure';
+import { connectivity } from '$lib/stores/connectivity.svelte';
 import { GameSession } from './gameSession.svelte';
 import { publishGameSignal } from './gameSignal';
 import { publishGatewayOpen } from '$lib/mls-client/gatewayLink';
@@ -30,8 +32,26 @@ function base(partial: Partial<GameState> = {}): GameState {
   };
 }
 
+const sockets: { onclose: (() => void) | null }[] = [];
+
+/** A WebSocket stand-in that records every socket the session opens. */
+class FakeSocket {
+  onopen = null;
+  onmessage = null;
+  onerror = null;
+  onclose: (() => void) | null = null;
+  constructor() {
+    sockets.push(this);
+  }
+  close() {}
+}
+
 describe('GameSession', () => {
-  beforeEach(() => vi.useFakeTimers());
+  beforeEach(() => {
+    vi.useFakeTimers();
+    connectivity.reset();
+    connectivity.setReachabilityProbe(null);
+  });
   afterEach(() => vi.useRealTimers());
 
   it('folds a refresh asked while one flies into exactly one more', async () => {
@@ -130,19 +150,8 @@ describe('GameSession', () => {
   });
 
   describe('the guest socket', () => {
-    const sockets: { onclose: (() => void) | null }[] = [];
     beforeEach(() => {
       sockets.length = 0;
-      class FakeSocket {
-        onopen = null;
-        onmessage = null;
-        onerror = null;
-        onclose: (() => void) | null = null;
-        constructor() {
-          sockets.push(this);
-        }
-        close() {}
-      }
       vi.stubGlobal('WebSocket', FakeSocket);
       vi.stubGlobal('location', { origin: 'http://localhost' });
     });
@@ -198,6 +207,82 @@ describe('GameSession', () => {
       expect(sockets).toHaveLength(2);
       session.close();
     });
+  });
+
+  describe('reachability returning', () => {
+    /** One unreachable-then-reachable episode: the connectivity layer's proof a reconnect fires on. */
+    const episode = () => {
+      connectivity.notifyServerUnreachable('test');
+      connectivity.notifyServerReachable();
+    };
+
+    it('re-reads once when the last read died on the transport and the server answers again', async () => {
+      const state = vi
+        .fn()
+        .mockResolvedValueOnce(base({ status: 'lobby' }))
+        .mockRejectedValueOnce(new TransportFailureError(new TypeError('x')))
+        .mockResolvedValue(base({ status: 'question' }));
+      const session = new GameSession('g1', { state, answer: vi.fn() });
+      await session.open();
+      await session.refresh('frame');
+      expect(session.failed).toBe(true);
+      episode();
+      await vi.advanceTimersByTimeAsync(0);
+      expect(state).toHaveBeenCalledTimes(3);
+      expect(session.state?.status).toBe('question');
+      expect(session.failed).toBe(false);
+      // The read healed the flag: a second return owes nothing.
+      episode();
+      await vi.advanceTimersByTimeAsync(0);
+      expect(state).toHaveBeenCalledTimes(3);
+      session.close();
+    });
+
+    it('does not re-read when the last read was answered with a status (an answer is not silence)', async () => {
+      const state = vi
+        .fn()
+        .mockResolvedValueOnce(base())
+        .mockRejectedValueOnce(new ApiRefusalError(500, null, 'boom'));
+      const session = new GameSession('g1', { state, answer: vi.fn() });
+      await session.open();
+      await session.refresh('frame');
+      episode();
+      await vi.advanceTimersByTimeAsync(0);
+      expect(state).toHaveBeenCalledTimes(2);
+      session.close();
+    });
+
+    it('folds the re-read into the one in flight, and stops listening on close', async () => {
+      const state = vi
+        .fn()
+        .mockResolvedValueOnce(base())
+        .mockRejectedValueOnce(new TransportFailureError(new TypeError('x')))
+        .mockResolvedValue(base({ status: 'question' }));
+      const session = new GameSession('g1', { state, answer: vi.fn() });
+      await session.open();
+      await session.refresh('frame');
+      session.close();
+      episode();
+      await vi.advanceTimersByTimeAsync(0);
+      expect(state).toHaveBeenCalledTimes(2);
+    });
+  });
+
+  it('a socket that reopens after a failed read resyncs the screen (the reopen the browser cannot be driven to)', async () => {
+    const state = vi
+      .fn()
+      .mockResolvedValueOnce(base({ status: 'lobby' }))
+      .mockRejectedValueOnce(new TransportFailureError(new TypeError('x')))
+      .mockResolvedValue(base({ status: 'question' }));
+    const session = new GameSession('g1', { state, answer: vi.fn() });
+    await session.open();
+    await session.refresh('frame');
+    expect(session.failed).toBe(true);
+    publishGatewayOpen();
+    await vi.advanceTimersByTimeAsync(0);
+    expect(session.state?.status).toBe('question');
+    expect(session.failed).toBe(false);
+    session.close();
   });
 
   it('keeps the last state and flags the failure when a refresh fails', async () => {
