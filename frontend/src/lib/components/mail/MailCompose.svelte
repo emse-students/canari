@@ -380,10 +380,20 @@
   onDestroy(() => autosave.stop());
 
   $effect(() => {
-    // Tracks every typed field (the server's draft id is not one: it is an answer, not an edit) and
-    // the mailbox coming back, which retries a save the network refused.
-    const { draftId: _draftId, ...typed } = $state.snapshot(draft);
-    void [typed, quote, unreachable];
+    // Reads (never serialises) each field the reader edits, so a keystroke costs a few reads; the
+    // draft id is not one (an answer, not an edit). The mailbox coming back retries a refused save,
+    // and the full fingerprint is computed once per idle pause, in `DraftAutosave`.
+    void [
+      draft.to.map((a) => a.address).join(),
+      draft.cc.map((a) => a.address).join(),
+      draft.bcc.map((a) => a.address).join(),
+      draft.subject,
+      draft.text,
+      draft.font,
+      draft.attachments.map((a) => a.uploadId).join(),
+      quote,
+      unreachable,
+    ];
     if (dirty && localChecked && !localSettled) autosave.notify();
   });
 

@@ -22,7 +22,7 @@ export const MAIL_DRAFT_AUTOSAVE_IDLE_MS = 4000;
 
 export type DraftAutosaveState = 'saved' | 'failed' | null;
 
-export interface DraftAutosaveDeps {
+interface DraftAutosaveDeps {
   /** The message as it would be saved now, or null while nothing is written. */
   snapshot: () => OutgoingMessage | null;
   /** Saves (replaces, when the message carries a draft id) and returns the draft id. */
@@ -37,7 +37,7 @@ export interface DraftAutosaveDeps {
 }
 
 /** What makes two messages the same draft: every field but the id the server gave it. */
-export function draftFingerprint(message: OutgoingMessage): string {
+function draftFingerprint(message: OutgoingMessage): string {
   const { draftId: _draftId, ...content } = message;
   return JSON.stringify(content);
 }
