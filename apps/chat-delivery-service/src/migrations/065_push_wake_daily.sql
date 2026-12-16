@@ -26,6 +26,8 @@ CREATE TABLE IF NOT EXISTS "push_wake_daily" (
     "app_version"        varchar(16) NOT NULL DEFAULT 'unknown',
     "notification_state" varchar(16) NOT NULL DEFAULT 'unknown',
     "count"              bigint NOT NULL DEFAULT 0,
-    CONSTRAINT "PK_push_wake_daily" PRIMARY KEY
+    -- The name TypeORM derives for this composite key (the entity carries no explicit name), so a
+    -- baseline built from the entities and one built from this file agree.
+    CONSTRAINT "PK_5126d301c8013dffeb10c3f6093" PRIMARY KEY
         ("day", "kind", "platform", "outcome", "code", "app_version", "notification_state")
 );
