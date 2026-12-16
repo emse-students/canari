@@ -1,4 +1,5 @@
 <script lang="ts">
+  import { routineFailure, swallowed } from '$lib/utils/swallowed';
   import { playAppSound } from '$lib/utils/appSound';
   import { navigateToPayerPage } from '$lib/utils/paymentPage';
   import { safeInternalPath } from '$lib/utils/internalPath';
@@ -463,10 +464,14 @@
       // without a pre-fetched token, so awaiting it put a silent refresh - a full round trip -
       // in front of the form itself. `refresh()` holds one request in flight for every caller, so
       // the `apiFetch` right after joins this one rather than starting a second.
-      void getToken().catch(() => {
-        // Silently ignore - the form loads fine without a pre-fetched token;
-        // apiFetch will retry on the first API call.
-      });
+      void getToken().catch(
+        swallowed(
+          'FORMS',
+          'the pre-fetched token (apiFetch retries on the first API call)',
+          'w',
+          routineFailure
+        )
+      );
     }
   });
 

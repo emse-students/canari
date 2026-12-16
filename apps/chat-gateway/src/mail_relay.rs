@@ -77,9 +77,21 @@ const UNKNOWN_USE: &str = "unknown-use";
 /// socket can cost, not what an account can read. Partage refuses a message above 30 MB, so a
 /// connection carries several of the largest before reaching it.
 pub const MAX_BYTES_PER_CONNECTION: u64 = 256 * 1024 * 1024;
-/// The largest WebSocket message the relay accepts from a client: the client sends what its TLS
-/// produced, records of at most 16 KiB plus overhead, a few at a time.
+/// The largest WebSocket message the relay accepts from a client. The relay is a byte pipe, so the
+/// client may cut its TLS output anywhere: it sends slices of at most [`CLIENT_SEND_SLICE_BYTES`],
+/// whatever one write produced (a 1.4 MB attachment body is ONE write, so more than this in one
+/// go). A bigger message is refused with [`close_code::TOO_LARGE`], never a bare 1006.
 pub const MAX_CLIENT_MESSAGE_BYTES: usize = 1024 * 1024;
+/// The slice the client cuts its sends into (`RELAY_MAX_MESSAGE_BYTES` in
+/// `frontend/src/lib/mail/relayTransport.ts`, asserted equal by
+/// `the_client_slice_is_below_the_relays_bound`): well below [`MAX_CLIENT_MESSAGE_BYTES`].
+#[cfg(test)]
+pub const CLIENT_SEND_SLICE_BYTES: usize = 256 * 1024;
+/// What the socket library itself reads before it refuses a message: a backstop ABOVE
+/// [`MAX_CLIENT_MESSAGE_BYTES`], which the relay enforces itself. A library refusal (a capacity
+/// error) leaves no way to send a close code (measured: the client reads a bare end), so a message
+/// up to this size is read, refused by the relay and told with [`close_code::TOO_LARGE`].
+const SOCKET_READ_CEILING_BYTES: usize = 4 * MAX_CLIENT_MESSAGE_BYTES;
 /// How long the TCP connect to the upstream may take before the upgrade is answered 502.
 pub const UPSTREAM_CONNECT_DEADLINE: Duration = Duration::from_secs(10);
 /// How long a connection may carry nothing, either way, before the relay ends it itself with
@@ -159,6 +171,9 @@ pub mod close_code {
     /// ([`super::MAX_MAIL_WATCHERS`]): a cap like [`CAP`] for the client, told apart so its log
     /// names the share. Only a client that declares `use=watch` can meet it.
     pub const WATCH_SHARE: u16 = 4008;
+    /// The client sent one message above [`super::MAX_CLIENT_MESSAGE_BYTES`]: a client defect,
+    /// told apart so it never reads as the unexplained 1006 of a reset.
+    pub const TOO_LARGE: u16 = 4009;
 }
 
 /// Whether `class` is one of [`MAIL_CLASSES`]: exact, as core-service stores it.
@@ -830,8 +845,8 @@ pub async fn mail_relay_handler(
     };
     let _ = stream.set_nodelay(true);
     tracing::debug!("[mail-relay] {short}: connected to {upstream} for its {purpose:?}, upgrading");
-    ws.max_frame_size(MAX_CLIENT_MESSAGE_BYTES)
-        .max_message_size(MAX_CLIENT_MESSAGE_BYTES)
+    ws.max_frame_size(SOCKET_READ_CEILING_BYTES)
+        .max_message_size(SOCKET_READ_CEILING_BYTES)
         .on_upgrade(move |socket| async move {
             pipe(socket, stream, &relay, &account, purpose, short).await;
             drop(place);
@@ -874,6 +889,8 @@ pub enum RelayEnd {
     Budget,
     /// The client sent a frame that is not binary.
     Protocol,
+    /// The client sent one message above [`MAX_CLIENT_MESSAGE_BYTES`].
+    TooLarge,
     /// The client's socket failed with something other than a reset.
     ClientFault,
     /// The upstream's socket failed.
@@ -921,6 +938,14 @@ async fn pipe(
         tokio::select! {
             incoming = ws_rx.next() => match incoming {
                 Some(Ok(Message::Binary(bytes))) => {
+                    if bytes.len() > MAX_CLIENT_MESSAGE_BYTES {
+                        tracing::warn!(
+                            "[mail-relay] {short}: client message of {} bytes is above {MAX_CLIENT_MESSAGE_BYTES} - closing {}",
+                            bytes.len(),
+                            close_code::TOO_LARGE
+                        );
+                        break RelayEnd::TooLarge;
+                    }
                     idle.as_mut().reset(tokio::time::Instant::now() + idle_after);
                     tally.up_bytes += bytes.len() as u64;
                     if tally.up_bytes + tally.down_bytes > max_bytes {
@@ -942,6 +967,13 @@ async fn pipe(
                 Some(Ok(Message::Close(_))) | None => break RelayEnd::ClientClosed,
                 Some(Err(e)) => match classify_socket_error(&e) {
                     SocketEnd::Goodbye => break RelayEnd::ClientClosed,
+                    SocketEnd::TooLarge => {
+                        tracing::warn!(
+                            "[mail-relay] {short}: client message above {MAX_CLIENT_MESSAGE_BYTES} bytes - closing {}",
+                            close_code::TOO_LARGE
+                        );
+                        break RelayEnd::TooLarge;
+                    }
                     other => {
                         tracing::debug!("[mail-relay] {short}: client socket ended {other:?}: {e}");
                         break RelayEnd::ClientFault;
@@ -990,6 +1022,7 @@ async fn pipe(
         RelayEnd::Budget => Some(close_code::CAP),
         RelayEnd::UpstreamFault => Some(close_code::UPSTREAM_ERROR),
         RelayEnd::Protocol => Some(close_code::PROTOCOL),
+        RelayEnd::TooLarge => Some(close_code::TOO_LARGE),
     };
     if let Some(code) = code {
         let _ = ws_tx
@@ -1022,6 +1055,7 @@ async fn pipe(
         RelayEnd::ByteCap
         | RelayEnd::Budget
         | RelayEnd::Protocol
+        | RelayEnd::TooLarge
         | RelayEnd::ClientFault
         | RelayEnd::UpstreamFault => {
             tracing::warn!("{line}")

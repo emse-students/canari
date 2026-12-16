@@ -99,6 +99,12 @@ runs:
           echo "cc=$cc" >> "$GITHUB_OUTPUT"
           echo "ar=$prefix/bin/llvm-ar" >> "$GITHUB_OUTPUT"
         fi
+        # A self-hosted Linux runner may not ship clang (a hosted image does): apt-install.sh asks
+        # for it there, and fails naming it when the box cannot.
+        if [ "$RUNNER_OS" = "Linux" ] && ! command -v clang >/dev/null 2>&1; then
+          echo "no clang on this Linux runner: asking apt for it"
+          bash .github/scripts/apt-install.sh clang
+        fi
         "$cc" --version | sed -n 1p
         echo 'int canari_wasm_cc_probe(void) { return 0; }' > "$RUNNER_TEMP/probe.c"
         if ! "$cc" --target=wasm32-unknown-unknown -c "$RUNNER_TEMP/probe.c" -o "$RUNNER_TEMP/probe.o"; then

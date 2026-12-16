@@ -103,6 +103,55 @@ describe('push delivery records', () => {
       expect(fetched.acceptedTokenIds()).toEqual([]);
     });
 
+    it('keeps wake counts per device on both sides, so a flush can attribute them (migration 065)', async () => {
+      const dev = { userId: 'u1', deviceId: 'pixel' };
+      const sent = new PushDeliveryTally('message');
+      sent.woken({ id: 't1', platform: 'android', ...dev }, 'message/visible');
+      sent.woken({ id: 't1', platform: 'android', ...dev }, 'message/visible');
+      const fetched = new PushDeliveryTally('wake_fetch');
+      fetched.wakeFetched('android', 'served', 'message/visible', dev);
+      fetched.wakeFetched('android', 'gone', 'message/visible'); // no device: counted, unattributed
+      const folded = new PushDeliveryTally('wake_fetch');
+      folded.absorb(fetched);
+      folded.absorb(fetched);
+      expect(sent.wakeRows()).toEqual([
+        { platform: 'android', outcome: 'woken', code: 'message/visible', count: 2, ...dev },
+      ]);
+      expect(
+        folded.wakeRows().map((r) => `${r.outcome}:${r.userId}/${r.deviceId}=${r.count}`)
+      ).toEqual(['gone:/=2', 'served:u1/pixel=2']);
+
+      const query = jest.fn().mockResolvedValue(undefined);
+      await recordPushDeliveries(managerOf(query), sent, logger, 'tr');
+      const wakeCall = query.mock.calls.find(([sql]) => String(sql).includes('push_wake_daily'));
+      expect(wakeCall?.[1]).toEqual([
+        'message',
+        ['u1'],
+        ['pixel'],
+        ['android'],
+        ['woken'],
+        ['message/visible'],
+        [2],
+      ]);
+    });
+
+    it('a failed wake write is a WARN that names it, and the other writes still go', async () => {
+      const query = jest
+        .fn()
+        .mockImplementation((sql: string) =>
+          String(sql).includes('push_wake_daily')
+            ? Promise.reject(new Error('boom'))
+            : Promise.resolve()
+        );
+      const sent = new PushDeliveryTally('message');
+      sent.attempted({ id: 't1', platform: 'android', userId: 'u1', deviceId: 'd' });
+      sent.accepted({ id: 't1', platform: 'android', userId: 'u1', deviceId: 'd' });
+      sent.woken({ id: 't1', platform: 'android', userId: 'u1', deviceId: 'd' }, 'envelope');
+      await recordPushDeliveries(managerOf(query), sent, logger, 'tr');
+      expect(warn).toHaveBeenCalledWith(expect.stringContaining('wake counts by version'));
+      expect(query).toHaveBeenCalledTimes(3);
+    });
+
     it('names a throw that carries no code `none`, never its prose', () => {
       expect(pushFailureCode(new Error('socket hang up'))).toBe('none');
     });

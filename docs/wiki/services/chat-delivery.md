@@ -2308,6 +2308,45 @@ mode the provider delivers nothing, so the handler never meets a failed fetch, a
 the server alone. Those branches stay pinned by `WakeReportTest` and the held-wake JVM tests, and
 production's own counts are their reading.
 
+**Who does not fetch: the wake counters by app version band and notification state (2026-12-16, G6,
+migration `065`).** The owner asked whether the ~2.7 % of Android wakes never fetched are old devices.
+`push_delivery_daily` cannot say, and an envelope is deleted once served, so nothing per message
+survives. `push_wake_daily` repeats the `woken` sends and the `wake_fetch` answers (and only those)
+with two more keys: `app_version` (major.minor of `key_package."deviceAppVersion"`, `unknown` when
+none or unreadable) and `notification_state` (`key_package."notificationState"`, `unknown` when
+none). A second table and not two more primary-key columns, so a release without it still upserts
+`push_delivery_daily` during a deploy or a rollback; the old table is unchanged. Both sides resolve
+the dimensions THE SAME WAY, at flush, from the same device's `key_package` row (one `LEFT JOIN`, no
+lookup on the send path; the tally keeps the device per count and the writer joins), so `woken` and
+`served`/`gone` of one device always land under identical keys. A fetch by a device with no
+`key_package` row counts `unknown/unknown`. Aggregate only: no account, no device, no content, a few
+dozen rows a day; the version is a band and the state one of five words. Counted from the day the
+migration is deployed (nothing before it is attributable). A failed write logs a WARN that names it.
+The platform stays in the key, so the query below filters `android`.
+
+```sql
+-- Unfetched rate of visible wakes per app version band and notification state, last 7 days (UTC).
+-- unfetched = woken - (served + gone): a gone wake reached the server, so it counts as answered.
+SELECT app_version, notification_state,
+       SUM(count) FILTER (WHERE outcome = 'woken')                       AS woken,
+       SUM(count) FILTER (WHERE outcome IN ('served', 'gone'))          AS answered,
+       SUM(count) FILTER (WHERE outcome = 'woken')
+         - SUM(count) FILTER (WHERE outcome IN ('served', 'gone'))      AS unfetched,
+       ROUND(100.0 * (SUM(count) FILTER (WHERE outcome = 'woken')
+         - SUM(count) FILTER (WHERE outcome IN ('served', 'gone')))
+         / NULLIF(SUM(count) FILTER (WHERE outcome = 'woken'), 0), 2)   AS unfetched_pct
+  FROM push_wake_daily
+ WHERE platform IN ('android') AND code = 'message/visible'
+   AND day >= (now() AT TIME ZONE 'UTC')::date - 6
+ GROUP BY 1, 2
+ ORDER BY woken DESC;
+```
+
+Read it with its limits: a device reports its version and state at `register-device`, so a device
+that updated since reads its older band until it next registers; `unknown` fetch rows with no `woken`
+twin are wakes whose device deleted its `key_package`; a per-band sample under about 30 wakes is
+noise, and the sum over all bands still equals the `push_delivery_daily` figures (check it once).
+
 **How a count rides exactly one request.** The device CLAIMS what it owes into an in-flight slot
 under one lock when it builds a request, so a concurrent fetch (a burst, a live wake and a replay)
 carries none of it. A 200 drops the slot; any other end (4xx/5xx, transport) restores the counts. A

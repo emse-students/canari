@@ -1,3 +1,4 @@
+import { swallowed } from '$lib/utils/swallowed';
 import type { DelegationRefusal } from '$lib/utils/chat/tabCommitDelegation';
 import type { IMlsService } from '$lib/mlsService';
 import type { IStorage } from '$lib/db';
@@ -549,7 +550,10 @@ async function createOwnedGroup(
         log(`Error syncing own devices: ${e}`);
         console.error('[GROUP] Sync own devices failed:', e);
       } finally {
-        if (lockAcquired) await mlsService.releaseAddLock(groupId).catch(() => {});
+        if (lockAcquired)
+          await mlsService
+            .releaseAddLock(groupId)
+            .catch(swallowed('ADD_LOCK', 'releasing the add lock (it expires on its own)'));
       }
     } else {
       // No other devices: still save state after createGroup.
@@ -1174,7 +1178,9 @@ async function attemptBulkAddition(
         `[SYNC] Members added: ${targetUsers.join(', ')} (${announcedUsers.size}/${targetUsers.length} delivered)`
       );
     } finally {
-      await mlsService.releaseAddLock(conversation.id).catch(() => {});
+      await mlsService
+        .releaseAddLock(conversation.id)
+        .catch(swallowed('ADD_LOCK', 'releasing the add lock (it expires on its own)'));
     }
 
     // NOT ADMITTED IS NOT ADDED: refused by the gate (no leaf given), or departed since the merge.
@@ -1649,7 +1655,10 @@ async function performDirectAdd(
     // Save MLS state after the merged commit (crash-safety).
     await persistMlsStateAfterMutation(mlsService, userId, deviceKeyB64, log);
   } finally {
-    if (lockAcquired) await mlsService.releaseAddLock(groupId).catch(() => {});
+    if (lockAcquired)
+      await mlsService
+        .releaseAddLock(groupId)
+        .catch(swallowed('ADD_LOCK', 'releasing the add lock (it expires on its own)'));
   }
 }
 

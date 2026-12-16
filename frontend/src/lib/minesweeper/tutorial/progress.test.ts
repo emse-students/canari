@@ -82,3 +82,14 @@ describe('the tutorial progress', () => {
     expect(warn).toHaveBeenCalled();
   });
 });
+
+describe('trainingComplete', () => {
+  it('is true only once every lesson of both tabs is done', async () => {
+    const { trainingComplete } = await import('./progress');
+    const { ALL_LESSON_IDS } = await import('./path');
+    const all = [...ALL_LESSON_IDS];
+    expect(trainingComplete({ done: all, lampUsed: false })).toBe(true);
+    expect(trainingComplete({ done: all.slice(1), lampUsed: false })).toBe(false);
+    expect(trainingComplete({ done: [], lampUsed: false })).toBe(false);
+  });
+});

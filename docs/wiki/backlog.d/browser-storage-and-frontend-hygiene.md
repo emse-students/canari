@@ -1,6 +1,6 @@
 ## Frontend hygiene: storage failures, silent catches, noise, residuals and SvelteKit 3
 
-target: 1.11.0
+target: 1.11.1
 
 _Consolidated by chantier (owner decision, 14 December 2026): each section below is a former entry of this area, its substance unchanged. Readings that carry the `Reading owed - ` title stay separate entries._
 
@@ -151,7 +151,7 @@ _2026-12-10: retargeted from `1.10.1`: that version holds the work in flight and
 
 _2026-12-09: moved to 1.10.1 (was 1.9.2; 1.10.0 holds in-flight work only)._
 
-**Counted on `main`, 2026-11-12** (`frontend/src`, tests and comment lines excluded): **101**
+**Counted on `main`, 2026-11-12 (81 shapes remain in 48 files after (the ratchet reads wrapped, parameterised and `async` shapes too, after review); the three remaining `preload` handlers and the `hooks.client.ts` native-fetch import are tails or reload races still to be named the sweep of 2026-12-16)** (`frontend/src`, tests and comment lines excluded): **101**
 handlers that take a rejection and return nothing - 72 `.catch(() => {})`, 18
 `.catch(() => undefined)`, 11 `.catch(() => null)`. The backend services hold none of these three
 shapes. The count is of SHAPES, not of defects: a good part of them are correct. The rule every
@@ -199,6 +199,8 @@ Ask of each handler: **is it the ONLY reader of this rejection?**
   `getGroupServerStatus`), `BaseMlsService`/`mlsHost` (plain pass-through). Tests:
   `actions.swallowedRejections.test.ts`, `mlsDeliveryApi.groupStatus.test.ts`,
   `setupMessageHandler.test.ts`. The other files are untouched.
+
+- **The sweep of 2026-12-16 (28 sites, MLS, mail, calendar and minesweeper areas left alone):** the swallowed failures outside those areas (local store saves and deletes in `conversations.ts`, `recovery.ts`, `outbox.ts`, `useChannelWorkspaces`; add-lock releases in `groupCreation.ts`; native flags in `biometric.ts`; the pinned-messages read and the forms token pre-fetch, which stay quiet (debug, with the reason) for the routine failures of a background read - no connection, a session that ended, a 401/403 - through `routineFailure`, decided by type; `notifyReaction` never rejects, so its two dead `.catch` were removed; the boot and expired-session redirects; the private-browsing probe; the Tauri last-active store write; the export fonts; the legacy-state purge) now end in `swallowed(tag, what)` (`utils/swallowed.ts`, a warning in the in-app log, `d` for two cosmetic ones). `silentCatchRatchet.test.ts` is the gate this entry asked for: it holds the count of the remaining shapes per file, found by `test/silentCatches.ts` (comments and strings blanked, wrapped calls counted) and fails on a new one. **Left:** the same triage of `BaseMlsService.ts` (11), `mlsDeliveryApi.ts` (8), `progressDeadline.ts` (4), `initializeConnection.ts`, `setupMessageHandler.ts` (MLS worker area, open PR), the mail files, `callGroupCurrent.ts` and the `.catch(() => null)` values of the calendar and forms routes; each remaining table row either becomes a one-line comment naming the other reader, or `swallowed`.
 
 #### How to take it
 

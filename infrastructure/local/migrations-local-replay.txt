@@ -68,6 +68,7 @@ skip apps/chat-delivery-service/src/migrations/061_mail_check_subscription.sql I
 replay apps/chat-delivery-service/src/migrations/062_device_routes_owed.sql SET timeout, transaction wrapper, CREATE TABLE, CREATE INDEX
 replay apps/chat-delivery-service/src/migrations/063_device_group_membership_skipped_reason.sql SET timeout, ADD COLUMN IF NOT EXISTS
 skip apps/chat-delivery-service/src/migrations/064_null_the_group_names_at_rest.sql DO $$ is not schema-only
+replay apps/chat-delivery-service/src/migrations/065_push_wake_daily.sql SET timeout, CREATE TABLE
 replay apps/core-service/src/migrations/001_user_notes.sql ADD COLUMN IF NOT EXISTS
 replay apps/core-service/src/migrations/002_user_notes_encrypted.sql ADD COLUMN IF NOT EXISTS
 skip apps/core-service/src/migrations/003_auth_sessions.sql DO $$ is not schema-only
@@ -329,3 +330,4 @@ replay apps/social-service/src/migrations/214_canaquiz_game_access.sql SET timeo
 replay apps/social-service/src/migrations/215_canaquiz_player_removed_character.sql SET timeout, ADD COLUMN IF NOT EXISTS
 replay apps/social-service/src/migrations/216_canaquiz_moderation.sql SET timeout, ADD COLUMN IF NOT EXISTS
 replay apps/social-service/src/migrations/217_minesweeper_achievements.sql SET timeout, CREATE TABLE, CREATE INDEX, ADD COLUMN IF NOT EXISTS
+skip apps/social-service/src/migrations/218_calendar_month_project_spaces.sql INSERT INTO calendar_month_project_spaces is not schema-only
