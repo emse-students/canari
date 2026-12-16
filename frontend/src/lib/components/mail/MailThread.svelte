@@ -190,8 +190,15 @@
       if (id !== conversationId || !conversation) return;
       const known = new Set(conversation.messages.map((msg) => msg.id));
       const added = opened.messages.filter((msg) => !known.has(msg.id)).map((msg) => msg.id);
-      conversation = opened;
-      expanded = new Set([...expanded, ...added]);
+      const [wasOpen, middle, quotesWas] = [expanded, showMiddle, quotesOpen];
+      // The same path as a load (fold report included); then what the reader had open stays open
+      // and the new messages open.
+      show(opened);
+      expanded = new Set([...expanded, ...wasOpen, ...added]);
+      showMiddle = middle;
+      quotesOpen = quotesWas;
+      // A re-read scrolls to the newest message (the reply): the once-per-thread marker is lifted.
+      scrolledFor = null;
       client.store.keepThread(opened, client.session.generation);
     } catch (err) {
       Log.w(

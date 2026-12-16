@@ -369,6 +369,29 @@ describe('a send through the outbox', () => {
     expect(mailOutboxKeys(USER)).toHaveLength(1);
   });
 
+  it('a refused and an uncertain send never tell the thread (no send_answered)', async () => {
+    const server = fakeServer();
+    server.send.mockRejectedValueOnce(transport());
+    const before = outbox(server);
+    await before.box.send(message('Refuse'));
+    server.send.mockRejectedValueOnce(new MailError('quota_exceeded', 'mail.QUOTA_EXCEEDED'));
+    const after = outbox(server);
+    const events: OutboxEvent[] = [];
+    after.box.onEvent((e) => events.push(e));
+    await after.box.drain();
+    expect(events.map((e) => e.kind)).toEqual(['send_held']);
+
+    const uncertainServer = fakeServer();
+    uncertainServer.send.mockRejectedValueOnce(
+      new MailError('answer_unreadable', 'unreadable-502')
+    );
+    const { box } = outbox(uncertainServer);
+    const uncertainEvents: OutboxEvent[] = [];
+    box.onEvent((e) => uncertainEvents.push(e));
+    expect(await box.send(message('Incertain'))).toEqual({ kind: 'uncertain' });
+    expect(uncertainEvents.map((e) => e.kind)).not.toContain('send_answered');
+  });
+
   it('a send still pending at the server (TRY_AGAIN) stays owed, and is sent once after', async () => {
     const server = fakeServer();
     server.send.mockRejectedValueOnce(
