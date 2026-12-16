@@ -88,7 +88,7 @@ jobs:
       run-mls-compat: ${{ steps.matrix.outputs.mls_compat }}
       run-miconnect: ${{ steps.matrix.outputs.miconnect }}
       run-call-e2e: ${{ steps.matrix.outputs.call_e2e }}
-      # WHERE THE LONG LINUX JOBS RUN - decided ONCE, here (docs/wiki/cicd.md, "The long Linux jobs
+      # WHERE THE SHORT LINUX JOBS RUN - decided ONCE, here (docs/wiki/cicd.md, "The short Linux jobs
       # run on a self-hosted runner when the switch is on"). Every routed job reads this in `runs-on`.
       runner: ${{ steps.runner.outputs.runner }}
     steps:
@@ -97,7 +97,7 @@ jobs:
           ref: ${{ github.sha }}
           fetch-depth: 0
 
-      - name: Choose the runner of the long Linux jobs
+      - name: Choose the runner of the short Linux jobs
         id: runner
         env:
           EVENT_NAME: ${{ github.event_name }}
@@ -146,7 +146,7 @@ jobs:
     name: Test Rust (${{ matrix.component.name }})
     needs: [changes]
     if: ${{ needs.changes.outputs.rust-matrix != '[]' }}
-    runs-on: ${{ matrix.component.tauri == true && 'ubuntu-24.04' || fromJSON(needs.changes.outputs.runner) }}
+    runs-on: ubuntu-24.04
     strategy:
       fail-fast: false
       matrix:
@@ -599,7 +599,7 @@ jobs:
     name: Social-service integration specs (PostgreSQL)
     needs: [changes]
     if: ${{ contains(needs.changes.outputs.ts-matrix, 'apps/social-service') }}
-    runs-on: ${{ fromJSON(needs.changes.outputs.runner) }}
+    runs-on: ubuntu-24.04
     timeout-minutes: 15
     services:
       postgres:
@@ -662,6 +662,10 @@ jobs:
         env:
           SOCIAL_IT_DATABASE_URL: postgres://canari:it-probe@localhost:5432/social_it
           SOCIAL_IT_REDIS_URL: redis://localhost:6379
+          # V8's default heap scales with the machine's memory (about 2 GB at 7 GB), and the 122
+          # suites share one process (`--runInBand`): the heap reached its 2 GB limit at 245 s on a
+          # 7 GB box. Named, so every machine runs the same limit.
+          NODE_OPTIONS: --max-old-space-size=4096
         run: >-
           node --run test -- --runInBand
           --testPathPatterns '(\.integration\.spec\.ts|/lives/live-seats\.spec\.ts)$'
@@ -782,7 +786,7 @@ jobs:
     name: Test TS Backend (${{ matrix.service }})
     needs: [changes]
     if: ${{ needs.changes.outputs.ts-matrix != '[]' }}
-    runs-on: ${{ fromJSON(needs.changes.outputs.runner) }}
+    runs-on: ${{ matrix.service == 'apps/social-service' && 'ubuntu-24.04' || fromJSON(needs.changes.outputs.runner) }}
     strategy:
       fail-fast: false
       matrix:
@@ -869,7 +873,7 @@ jobs:
     name: Test Frontend (Svelte)
     needs: [changes]
     if: ${{ needs.changes.outputs.run-frontend == 'true' }}
-    runs-on: ${{ fromJSON(needs.changes.outputs.runner) }}
+    runs-on: ubuntu-24.04
     steps:
       - uses: actions/checkout@v7
         with:
@@ -909,6 +913,14 @@ jobs:
       - name: Install oxvelte
         run: sh ./scripts/install-oxvelte.sh
 
+      # `proto:gen` runs `pbts`, which spawns jsdoc, and jsdoc cannot run under bun (requizzle needs
+      # node's CommonJS loader: checked on bun 1.4.5, Linux, 2026-12-16). A hosted runner ships node;
+      # a self-hosted one does not and failed here with `posix_spawn 'node'`. So the job says it.
+      - name: Setup Node.js (protobuf generation runs jsdoc, which needs node)
+        uses: actions/setup-node@v7
+        with:
+          node-version: '24'
+
       # WHAT EACH STEP OF THE TWO FRONTEND JOBS RUNS IS A `checks.sh` SUBCOMMAND (2026-11-15), the
       # one copy the local pre-push run calls too.
       # The check and the tests import the generated MLS bindings and the generated protobuf
@@ -944,13 +956,8 @@ jobs:
       # `frontend-build` is `BUILD_WEB=1 bun run build`, then `assert-frontend-build.mjs` on it.
       # The assertion STARTS the built server under node with no node_modules, as
       # `Dockerfile.frontend-ssr` (`node:24-alpine`) runs it, so the job runs the image's node major
+      # (the `Setup Node.js` step at the top of this job, also what protobuf generation needs)
       # (v1.8.2-alpha.5: a server importing a package built green and could not start).
-      - name: Setup Node.js (the SSR image's runtime)
-        if: github.event_name == 'push' || needs.changes.outputs.run-frontend-build == 'true'
-        uses: actions/setup-node@v7
-        with:
-          node-version: '24'
-
       - name: Build the production frontend and assert what it carries
         if: github.event_name == 'push' || needs.changes.outputs.run-frontend-build == 'true'
         # A ceiling on a hang, never a verdict: the server start ends on its ready line or its exit,
@@ -970,7 +977,7 @@ jobs:
     name: Test Frontend (shard ${{ matrix.shard }}/4)
     needs: [changes]
     if: ${{ needs.changes.outputs.run-frontend == 'true' }}
-    runs-on: ${{ fromJSON(needs.changes.outputs.runner) }}
+    runs-on: ubuntu-24.04
     strategy:
       fail-fast: false
       matrix:
@@ -984,6 +991,14 @@ jobs:
         uses: oven-sh/setup-bun@0c5077e51419868618aeaa5fe8019c62421857d6 # v2.2.0
         with:
           bun-version-file: ".bun-version"
+
+      # `proto:gen` runs `pbts`, which spawns jsdoc, and jsdoc cannot run under bun (requizzle needs
+      # node's CommonJS loader: checked on bun 1.4.5, Linux, 2026-12-16). A hosted runner ships node;
+      # a self-hosted one does not and failed here with `posix_spawn 'node'`. So the job says it.
+      - name: Setup Node.js (protobuf generation runs jsdoc, which needs node)
+        uses: actions/setup-node@v7
+        with:
+          node-version: '24'
 
       - name: Prepare the frontend (dependencies, SvelteKit sync, protobuf)
         run: bash .github/scripts/checks.sh frontend-prepare
@@ -1378,7 +1393,7 @@ jobs:
   test-ci-scripts:
     name: Test CI Scripts (self-tests)
     needs: [changes]
-    runs-on: ${{ fromJSON(needs.changes.outputs.runner) }}
+    runs-on: ubuntu-24.04
     env:
       # Job-level so the archive cache below can key on it; the lint step verifies against it.
       SHELLCHECK_SHA256: 6c881ab0698e4e6ea235245f22832860544f17ba386442fe7e9d629f8cbedf87
