@@ -3156,7 +3156,7 @@ type=file>` in the app's WebView reading each pick at the pick and 10 s later:
 
 So **the WebView's `File` takes its length from what the provider STATES and reads exactly that
 many bytes**: a provider stating 0 hands the composer an empty file whatever the disk holds - the
-member's symptom, byte for byte. Today's save path (`write_staged_document`, #3028) leaves the
+member's symptom, byte for byte. The 2026-12 save path (`write_staged_document`, #3028, replaced by `save_staged_document_as` on 2026-12-16) leaves the
 provider stating the real size on this phone, in both roots; the member's phone (not identified)
 evidently did not, or he picked an export an older build had saved. Either way the read cannot be
 trusted to a provider's statement, so the bytes are taken by reading the stream to its end.

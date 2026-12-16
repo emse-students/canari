@@ -340,6 +340,32 @@ describe('the judge', () => {
       expect(keys([after(12 * HOUR)], [lost])).not.toContain('brain:2');
     });
 
+    it('an excluded game is a boundary: it caps the span of the loss before it and credits nothing itself', () => {
+      const lost = loss(OLD);
+      // The excluded win began ten minutes after the loss: the loss lasted ten minutes, not the two-hour cap.
+      const boundary = win(1, {
+        verifiedAt: new Date(OLD.getTime() + 20 * MIN),
+        durationMs: 10 * MIN,
+        excluded: true,
+      });
+      expect(keys([boundary], [lost])).not.toContain('brain:1');
+      expect(keys([boundary], [lost])).not.toContain('first_step:0');
+      // Left out altogether, the same loss would have spanned the cap and over-credited.
+      expect(keys([], [lost])).toContain('brain:1');
+    });
+
+    it('an excluded win still ends a run of losses, so a late win inside a run never merges two runs', () => {
+      const before = losses(5, OLD, 10 * MIN);
+      const after = losses(5, new Date(OLD.getTime() + 100 * MIN), 10 * MIN);
+      const inside = win(1, {
+        verifiedAt: new Date(OLD.getTime() + 95 * MIN),
+        durationMs: 5 * MIN,
+        excluded: true,
+      });
+      expect(keys([inside], [...before, ...after])).not.toContain('cheer:0');
+      expect(keys([], [...before, ...after])).toContain('cheer:0');
+    });
+
     it('wins add up to the tiers, and a hundred hours is "Boudier tier"', () => {
       const wins = [
         win(1, { durationMs: HOUR }),
@@ -477,14 +503,20 @@ function build(
         journal.push(`${session}:query`);
         await Promise.resolve();
         if (sql.includes('INSERT INTO minesweeper_achievements')) {
-          const [userId, id, tier, scoreId] = params as [string, string, number, string | null];
+          const [userId, id, tier, scoreId, at] = params as [
+            string,
+            string,
+            number,
+            string | null,
+            Date | null | undefined,
+          ];
           if (rows.has(k(userId, id, tier))) return [];
           rows.set(k(userId, id, tier), {
             userId,
             achievement: id,
             tier,
             scoreId,
-            earnedAt: new Date('2026-12-15T10:00:00Z'),
+            earnedAt: at ?? new Date('2026-12-15T10:00:00Z'),
           } as MinesweeperAchievement);
           return [{ achievement: id }];
         }
@@ -618,6 +650,72 @@ describe('the award', () => {
     const second = ids(await service.judgeNewWin('u1', 's2'));
     expect(second).toEqual(expect.arrayContaining(['kachow:1', 'kachow:2', 'kachow:3']));
     expect(second).not.toContain('first_step:0');
+  });
+
+  it('credits older wins silently: the banner of a new win names only what that win earned', async () => {
+    const { service, addScore, rows } = build();
+    // Two wins that predate the achievements: no row holds anything yet.
+    addScore(1, { guessCount: 1 });
+    addScore(2, { guessCount: 1 });
+    addScore(3, { guessCount: 0, durationMs: 100_000 });
+    const announced = ids(await service.judgeNewWin('u1', 's3'));
+    expect(announced).toEqual(expect.arrayContaining(['kachow:1', 'kachow:2', 'kachow:3']));
+    expect(announced).not.toContain('first_step:0');
+    expect(announced).not.toContain('gamble:1');
+    // The older credit is held all the same, credited to its own win.
+    expect(rows.get('u1|first_step|0')?.scoreId).toBe('s1');
+    expect(rows.has('u1|gamble|1')).toBe(true);
+  });
+
+  it('a win judged inside a run of losses over-credits nothing, so nothing is revoked after it', async () => {
+    const { service, addScore, addChallenge, rows } = build();
+    const warn = Logger.prototype.warn as unknown as jest.Mock;
+    warn.mockClear();
+    for (let i = 0; i < 5; i++) {
+      addChallenge(`b${i}`, { playedAt: new Date(Date.UTC(2026, 11, 1, 11, i * 5)) });
+      addChallenge(`a${i}`, { playedAt: new Date(Date.UTC(2026, 11, 1, 12, 10 + i * 5)) });
+    }
+    addScore(1, { durationMs: 700_000 });
+    await service.judgeNewWin('u1', 's1');
+    expect(rows.has('u1|cheer|0')).toBe(false);
+    expect(warn.mock.calls.filter((c) => String(c[0]).includes('revoked'))).toEqual([]);
+  });
+
+  it('dates a caught-up credit by the win that earned it, not by the day of the read', async () => {
+    const { service, addScore, rows } = build();
+    const october = addScore(1, { verifiedAt: new Date('2026-10-05T09:00:00Z') });
+    await service.view('u1', undefined, 'fr', true);
+    expect(rows.get('u1|first_step|0')?.earnedAt.toISOString()).toBe(
+      october.verifiedAt.toISOString()
+    );
+  });
+
+  it('a declaration announces only what its own game earned, older credits stay silent', async () => {
+    const { service, addScore, addChallenge, rows } = build();
+    addScore(1, { guessCount: 1 });
+    for (let i = 0; i < 9; i++) {
+      addChallenge(`l${i}`, { playedAt: new Date(Date.UTC(2026, 5, 1, 10 + i, 0)) });
+    }
+    // The tenth loss is the declared game: it is what earns "cheer", the older win's credits are silent.
+    addChallenge('l9', { playedAt: new Date(Date.UTC(2026, 5, 1, 19, 0)) });
+    const announced = ids(await service.declare('u1', 'tchao', 'l9'));
+    expect(announced).toContain('tchao:0');
+    expect(announced).toContain('cheer:0');
+    expect(announced).not.toContain('first_step:0');
+    expect(rows.has('u1|first_step|0')).toBe(true);
+  });
+
+  it('a read of the player own achievements credits the older wins without any game', async () => {
+    const { service, addScore } = build();
+    addScore(1, { guessCount: 1 });
+    addScore(2, { durationMs: 100_000 });
+    // A plain read changes nothing; the player's own read settles first.
+    expect((await service.view('u1')).earned).toEqual([]);
+    const own = (await service.view('u1', undefined, 'fr', true)).earned.map((e) => e.id);
+    expect(own).toEqual(expect.arrayContaining(['first_step', 'gamble', 'kachow']));
+    // And a second one finds nothing new (idempotent).
+    const again = (await service.view('u1', undefined, 'fr', true)).earned.map((e) => e.id);
+    expect(again.sort()).toEqual(own.sort());
   });
 
   it('a removed score revokes what only it justified and keeps what another still does', async () => {
