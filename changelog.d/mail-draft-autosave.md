@@ -8,4 +8,4 @@ The upload placeholder of the composer was never removed (a reactive proxy never
 
 ### Changed - a reopened draft's files are real attachments
 
-Reopening a draft shows its files as chips with their names (no download) that can be removed like any other. A save keeps every saved part when no file was removed, and otherwise sends every file again from its bytes, fetched only then, so no part id is ever mapped to a file: [mail-client](docs/wiki/mail-client.md#autosave-of-the-draft-owner-2026-12-16).
+Reopening a draft shows its files as chips with their names (no download) that can be removed like any other. A save keeps every saved part when no file was removed, and otherwise sends every file again from its bytes, fetched once before the first save that replaces the draft, so no part id is ever mapped to a file: [mail-client](docs/wiki/mail-client.md#autosave-of-the-draft-owner-2026-12-16).

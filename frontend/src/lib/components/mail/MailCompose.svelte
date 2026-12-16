@@ -473,7 +473,7 @@
   // --- The attachments of the server draft: no part is ever tied to a chip ---
   /**
    * The bytes of EVERY chip, by upload id, released with the composer: a file attached here, or a file of a
-   * reopened draft downloaded once when it opened. A save never needs to know which part of the server
+   * reopened draft fetched before its first replacement. A save never needs to know which part of the server
    * draft is which chip: it keeps ALL the parts, or it sends every chip again from these bytes.
    */
   const sources = new SvelteMap<string, FileToUpload>();
@@ -496,6 +496,8 @@
       : null;
   /** The chips the message now being saved carries (what {@link saved} becomes if its read-back works). */
   let carriedChips: string[] = [];
+  /** How many parts that message holds (files plus forwarded parts): a read-back must show as many. */
+  let carriedParts = 0;
   /** The reopened draft's files by chip id: their bytes are downloaded only when a rebuild needs them. */
   const keptRefs = new SvelteMap<string, AttachmentRef>();
   // svelte-ignore state_referenced_locally
@@ -513,12 +515,18 @@
    * The message to save or send now, or null when its files could not be sent. ONE rule, no mapping:
    * - the chips are those the last read-back saw, and none was removed: every part of the saved draft is
    *   kept by `mp` (the part ids of that read-back), and only the files added since travel as upload ids;
-   * - otherwise (a removal, no trustworthy read-back, the first save of a reopened draft) every chip is
-   *   sent again as an upload id, no `mp` part at all.
+   * - otherwise (a removal, or no trustworthy read-back) every chip is sent again as an upload id, no
+   *   `mp` part at all.
    * An upload id is used once: a chip whose id was already named in a message is uploaded afresh from
-   * its bytes. Nothing is committed to the composer: a failed upload leaves everything as it was.
+   * its bytes. `replacing` is a SAVE: it replaces the opened draft under a new id, so the reopened
+   * files' bytes are fetched first (once, while their original coordinates still exist) and never again;
+   * a send keeps the draft and fetches only what a rebuild needs. Nothing is committed to the composer: a
+   * failed fetch or upload leaves everything as it was and the next change tries again.
    */
-  async function soundOutgoing(message: OutgoingMessage): Promise<OutgoingMessage | null> {
+  async function soundOutgoing(
+    message: OutgoingMessage,
+    replacing = true
+  ): Promise<OutgoingMessage | null> {
     const chips = message.attachments;
     const known = saved;
     const reuse =
@@ -536,16 +544,44 @@
         known === null ? 'no verified read-back of the last save' : 'a file was removed';
       Log.i('MAIL-UI', `sending all ${chips.length} file(s) again (${reason})`);
     }
+    try {
+      const needed = replacing ? chips : toSend;
+      for (const chip of needed) {
+        if (keptRefs.has(chip.uploadId) && !sources.has(chip.uploadId)) {
+          await fetchKept(chip.uploadId);
+        }
+      }
+      // Every kept file still wanted has its bytes now: the original coordinates are never used again.
+      if (replacing) keptRefs.clear();
+    } catch (err) {
+      Log.w(
+        'MAIL-UI',
+        `the files of the reopened draft could not be fetched, nothing saved (${classifyMailFailure(err).kind})`
+      );
+      return null;
+    }
+    // The bytes are taken now: a chip removed while the uploads run cannot take them away.
+    const bytes = new Map(toSend.map((c) => [c.uploadId, sources.get(c.uploadId)]));
     const ready: UploadedAttachment[] = [];
+    const sentIds: string[] = [];
     try {
       for (const chip of toSend) {
         if (!spent.has(chip.uploadId)) {
           ready.push(chip);
+          sentIds.push(chip.uploadId);
           continue;
         }
-        const source = sources.get(chip.uploadId) ?? (await fetchKept(chip.uploadId));
-        if (!source) throw new Error('no bytes kept for a file already sent');
+        const source = bytes.get(chip.uploadId);
+        if (!source) {
+          if (!draft.attachments.some((a) => a.uploadId === chip.uploadId)) {
+            // Removed meanwhile: it is simply not sent, and the next save sees the removal.
+            Log.d('MAIL-UI', 'a file removed while the files were sent again is left out');
+            continue;
+          }
+          throw new Error('no bytes kept for a file already sent');
+        }
         ready.push(await api.upload(source));
+        sentIds.push(chip.uploadId);
       }
     } catch (err) {
       Log.w(
@@ -554,38 +590,42 @@
       );
       return null;
     }
-    for (const chip of toSend) spent.add(chip.uploadId);
-    carriedChips = chips.map((c) => c.uploadId);
-    return {
-      ...message,
-      attachments: ready,
-      forwardedParts: reuse
-        ? known.partIds.map((part) => ({ messageId: OWN_DRAFT, part }))
-        : message.forwardedParts,
-    };
+    for (const id of sentIds) spent.add(id);
+    const forwardedParts = reuse
+      ? known.partIds.map((part) => ({ messageId: OWN_DRAFT, part }))
+      : message.forwardedParts;
+    carriedChips = reuse ? [...known.chipIds, ...sentIds] : sentIds;
+    carriedParts = forwardedParts.length + sentIds.length;
+    return { ...message, attachments: ready, forwardedParts };
   }
 
-  /** The bytes of a file of the reopened draft, downloaded now because a rebuild needs them (kept after). */
-  async function fetchKept(uploadId: string): Promise<FileToUpload | null> {
+  /** The bytes of a file of the reopened draft, from where the draft still is (see {@link soundOutgoing}). */
+  async function fetchKept(uploadId: string): Promise<void> {
     const ref = keptRefs.get(uploadId);
-    if (!ref) return null;
-    Log.d('MAIL-UI', 'downloading a file of the reopened draft: a rebuild needs it');
+    if (!ref) return;
+    Log.d('MAIL-UI', 'downloading a file of the reopened draft before its first replacement');
     const bytes = await api.download({ messageId: ref.messageId, part: ref.part });
-    const source = { filename: ref.filename, contentType: ref.contentType, bytes };
-    sources.set(uploadId, source);
-    return source;
+    sources.set(uploadId, { filename: ref.filename, contentType: ref.contentType, bytes });
   }
 
-  /** After a save: reads the draft back and records its parts, or records that it could not (a rebuild). */
+  /**
+   * After a save: reads the draft back and records its parts, or records that it could not (a rebuild).
+   * A read-back whose part count is not what the save carried is not trusted either.
+   */
   async function readBackSaved(): Promise<void> {
     saved = null;
     const draftId = draft.draftId;
     if (!draftId) return;
     try {
       const stored = await api.message(draftId);
+      if (stored.attachments.length !== carriedParts) {
+        Log.w(
+          'MAIL-UI',
+          `the saved draft holds ${stored.attachments.length} part(s), the save carried ${carriedParts}: untrusted, the next save sends every file again`
+        );
+        return;
+      }
       saved = { draftId, partIds: stored.attachments.map((a) => a.part), chipIds: carriedChips };
-      // The saved draft's parts now cover any part named by the marker.
-      draft.forwardedParts = draft.forwardedParts.filter((p) => p.messageId !== OWN_DRAFT);
     } catch (err) {
       Log.w(
         'MAIL-UI',
@@ -639,10 +679,32 @@
     event.currentTarget.value = '';
     if (sending || closing) {
       Log.w('MAIL-UI', 'attach ignored: the message is being sent or saved');
+      showToast(m.mail_attach_busy());
       return;
     }
     Log.d('MAIL-UI', `attach ${files.length} file(s)`);
+    const run = attachAll(files);
+    inflight.add(run);
+    try {
+      await run;
+    } finally {
+      inflight.delete(run);
+    }
+  }
+
+  /** The attaches in flight: a close waits for them, so an upload that lands is never lost. */
+  const inflight = new SvelteSet<Promise<void>>();
+  async function settleUploads(): Promise<void> {
+    while (inflight.size) await Promise.allSettled(inflight);
+  }
+
+  async function attachAll(files: File[]): Promise<void> {
     for (const file of files) {
+      if (sending || closing) {
+        Log.w('MAIL-UI', 'attach stopped: the message is being sent or saved');
+        showToast(m.mail_attach_busy());
+        return;
+      }
       const pending = { name: file.name, size: file.size };
       uploading = [...uploading, pending];
       try {
@@ -670,6 +732,7 @@
       return;
     }
     sources.delete(uploadId);
+    keptRefs.delete(uploadId);
     draft.attachments = draft.attachments.filter((a) => a.uploadId !== uploadId);
   }
 
@@ -704,7 +767,7 @@
     autosave.cancel();
     await autosave.whenIdle();
     try {
-      const message = await soundOutgoing(outgoing());
+      const message = await soundOutgoing(outgoing(), false);
       if (!message) {
         Log.w('MAIL-UI', 'send refused: the files could not be sent again');
         showToast(m.mail_attachments_rebuild_failed());
@@ -737,6 +800,9 @@
       Log.d('MAIL-UI', 'composer already closing - the second close is the first');
       return;
     }
+    // A file still uploading lands first, so closing never loses it.
+    await settleUploads();
+    if (closing) return;
     if (!dirty || sending) {
       onClose();
       return;
@@ -758,6 +824,8 @@
           closing = false;
           return;
         }
+        // As the autosave does: a lost answer must not leave a record of a draft that was replaced.
+        saved = null;
         await adoptSavedId(await api.saveDraft(message));
       }
       settleLocalCopy('saved as a draft');

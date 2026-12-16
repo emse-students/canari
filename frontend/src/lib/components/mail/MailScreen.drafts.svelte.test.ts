@@ -212,7 +212,7 @@ describe('the Drafts folder', () => {
     expect(navigated).not.toHaveBeenCalled();
   });
 
-  it('closing it after an edit REPLACES the draft: the save carries the draft id and keeps its parts, with no download', async () => {
+  it('closing it after an edit REPLACES the draft: the save carries the draft id and keeps its parts, the file fetched once before', async () => {
     const { client, zimbra } = await setup('6');
     draw(client, () => {});
     await press('-9');
@@ -229,7 +229,7 @@ describe('the Drafts folder', () => {
     };
     expect(save.m.id).toBe('77');
     expect(save.m.attach.mp).toEqual([{ mid: '77', part: '2' }]);
-    expect(zimbra.requests.some((r) => r.path.startsWith('/service/home/'))).toBe(false);
+    expect(zimbra.requests.filter((r) => r.path.startsWith('/service/home/'))).toHaveLength(1);
   });
 
   it('an untouched draft closes without saving a second one', async () => {

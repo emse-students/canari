@@ -64,7 +64,8 @@ function render(
     upload: vi.fn(),
     message: vi.fn(),
     download: vi.fn(async (r: { part: string }) => {
-      if (r.part === 'bad') throw new Error('network');
+      // Once any save ran, the opened draft is gone: its coordinates answer nothing.
+      if (r.part === 'bad' || api.saveDraft.mock.calls.length > 0) throw new Error('network');
       return new Uint8Array([1, 2, 3]);
     }),
     directory: vi.fn(async () => []),
@@ -873,6 +874,8 @@ describe('MailCompose autosave of a draft with attachments', () => {
     (api.saveDraft.mock.calls as [OutgoingMessage][]).flatMap((c) =>
       c[0].attachments.map((a) => a.uploadId)
     );
+  const autosaveLine = (target: HTMLElement) =>
+    target.querySelector('[data-mail-autosave]')?.getAttribute('data-mail-autosave');
   const toasts = () => toastStore.toasts.map((t) => t.message).join('|');
   afterEach(() => vi.useRealTimers());
 
@@ -907,6 +910,121 @@ describe('MailCompose autosave of a draft with attachments', () => {
     expect(c.api.upload).toHaveBeenCalledTimes(1);
   });
 
+  it('removing a reopened file AFTER an autosave rebuilds from the bytes fetched before that save', async () => {
+    vi.useFakeTimers();
+    const c = await open();
+    c.api.message.mockResolvedValue(stored('a.pdf', 'c.pdf'));
+    type(c.target, 'one');
+    await vi.advanceTimersByTimeAsync(IDLE);
+    // Both files were fetched before the save replaced the draft; any later fetch would fail.
+    expect(c.api.download).toHaveBeenCalledTimes(2);
+    c.target.querySelector<HTMLButtonElement>('[aria-label*="a.pdf"]')!.click();
+    flushSync();
+    c.api.message.mockResolvedValue(stored('c.pdf'));
+    type(c.target, 'two');
+    await vi.advanceTimersByTimeAsync(IDLE);
+    expect(c.api.saveDraft).toHaveBeenCalledTimes(2);
+    const rebuilt = c.api.saveDraft.mock.calls[1][0];
+    expect(rebuilt.forwardedParts).toEqual([]);
+    expect(rebuilt.attachments.map((a) => a.filename)).toEqual(['c.pdf']);
+    expect(c.api.download).toHaveBeenCalledTimes(2);
+    expect(autosaveLine(c.target)).toBe('saved');
+  });
+
+  it('a fetch that fails before the first save saves nothing, says so, and is retried on the next change', async () => {
+    vi.useFakeTimers();
+    const c = await open(reopened(), [ref('2', 'a.pdf'), ref('bad', 'c.pdf')]);
+    type(c.target, 'one');
+    await vi.advanceTimersByTimeAsync(IDLE);
+    expect(c.api.saveDraft).not.toHaveBeenCalled();
+    expect(autosaveLine(c.target)).toBe('blocked');
+    // The reader drops the file that cannot be fetched: the next change saves.
+    c.target.querySelector<HTMLButtonElement>('[aria-label*="c.pdf"]')!.click();
+    flushSync();
+    type(c.target, 'two');
+    await vi.advanceTimersByTimeAsync(IDLE);
+    expect(c.api.saveDraft).toHaveBeenCalledTimes(1);
+  });
+
+  it('a read-back that shows another number of parts than the save carried is not trusted', async () => {
+    vi.useFakeTimers();
+    const c = await open();
+    c.api.saveDraft.mockResolvedValue('d-2');
+    c.api.message.mockResolvedValueOnce(stored('a.pdf'));
+    type(c.target, 'one');
+    await vi.advanceTimersByTimeAsync(IDLE);
+    c.api.message.mockResolvedValue(stored('a.pdf', 'c.pdf'));
+    type(c.target, 'two');
+    await vi.advanceTimersByTimeAsync(IDLE);
+    const second = c.api.saveDraft.mock.calls[1][0];
+    expect(second.forwardedParts).toEqual([]);
+    expect(second.attachments.map((a) => a.filename)).toEqual(['a.pdf', 'c.pdf']);
+  });
+
+  it('a close whose save answer is lost leaves no record: the next close rebuilds', async () => {
+    vi.useFakeTimers();
+    const c = await open();
+    c.api.saveDraft.mockRejectedValueOnce(new Error('network'));
+    type(c.target, 'one');
+    await c.app.close();
+    await vi.advanceTimersByTimeAsync(0);
+    expect(c.api.saveDraft).toHaveBeenCalledTimes(1);
+    c.api.saveDraft.mockResolvedValue('d-2');
+    await c.app.close();
+    const second = c.api.saveDraft.mock.calls[1][0];
+    expect(second.forwardedParts).toEqual([]);
+    expect(second.attachments.map((a) => a.filename)).toEqual(['a.pdf', 'c.pdf']);
+  });
+
+  it('a close waits for a file still uploading, so it is saved with the draft', async () => {
+    vi.useFakeTimers();
+    const c = await open(reopened(), []);
+    let release!: () => void;
+    const gate = new Promise<void>((r) => (release = r));
+    c.api.upload.mockImplementation(async (f: { filename: string }) => {
+      await gate;
+      return { uploadId: 'late', filename: f.filename, contentType: 'text/plain', size: 1 };
+    });
+    attach(c.target, 'late.txt');
+    await vi.advanceTimersByTimeAsync(0);
+    const closing = c.app.close();
+    await vi.advanceTimersByTimeAsync(0);
+    expect(c.api.saveDraft).not.toHaveBeenCalled();
+    release();
+    await vi.advanceTimersByTimeAsync(0);
+    await closing;
+    expect(c.api.saveDraft.mock.calls[0][0].attachments.map((a) => a.uploadId)).toEqual(['late']);
+  });
+
+  it('a chip removed while a rebuild uploads is left out, never a blocked save', async () => {
+    vi.useFakeTimers();
+    const c = await open(reopened(), []);
+    attach(c.target, 'b.txt');
+    await vi.advanceTimersByTimeAsync(0);
+    attach(c.target, 'd.txt');
+    await vi.advanceTimersByTimeAsync(0);
+    c.api.message.mockRejectedValueOnce(new Error('network'));
+    type(c.target, 'one');
+    await vi.advanceTimersByTimeAsync(IDLE);
+    // The read-back failed: the next save rebuilds, and its first re-upload is slow.
+    let release!: () => void;
+    const gate = new Promise<void>((r) => (release = r));
+    let calls = 0;
+    c.api.upload.mockImplementation(async (f: { filename: string }) => {
+      if (++calls === 1) await gate;
+      return { uploadId: `re${calls}`, filename: f.filename, contentType: 'text/plain', size: 1 };
+    });
+    c.api.message.mockResolvedValue(stored('d.txt'));
+    type(c.target, 'two');
+    await vi.advanceTimersByTimeAsync(IDLE);
+    c.target.querySelector<HTMLButtonElement>('[aria-label*="d.txt"]')!.click();
+    flushSync();
+    release();
+    await vi.advanceTimersByTimeAsync(0);
+    expect(c.api.saveDraft).toHaveBeenCalledTimes(2);
+    expect(autosaveLine(c.target)).toBe('saved');
+  });
+
   it('a text-only autosave after a save keeps every part by mp: no upload, no aid', async () => {
     vi.useFakeTimers();
     const c = await open();
@@ -914,13 +1032,14 @@ describe('MailCompose autosave of a draft with attachments', () => {
     c.api.message.mockResolvedValue(stored('a.pdf', 'c.pdf'));
     type(c.target, 'one');
     await vi.advanceTimersByTimeAsync(IDLE);
-    // The open read seeded what the server holds: the first save keeps its parts, no fetch, no upload.
+    // The open read seeded what the server holds: the first save keeps its parts, the files are fetched
+    // once BEFORE it (the save replaces the draft), and nothing is uploaded.
     expect(c.api.saveDraft.mock.calls[0][0].forwardedParts).toEqual([
       { messageId: OWN_DRAFT, part: '2' },
       { messageId: OWN_DRAFT, part: '3' },
     ]);
     expect(c.api.upload).not.toHaveBeenCalled();
-    expect(c.api.download).not.toHaveBeenCalled();
+    expect(c.api.download).toHaveBeenCalledTimes(2);
     type(c.target, 'two');
     await vi.advanceTimersByTimeAsync(IDLE);
     const second = c.api.saveDraft.mock.calls[1][0];
@@ -931,7 +1050,7 @@ describe('MailCompose autosave of a draft with attachments', () => {
       { messageId: OWN_DRAFT, part: '11' },
     ]);
     expect(c.api.upload).not.toHaveBeenCalled();
-    expect(c.api.download).not.toHaveBeenCalled();
+    expect(c.api.download).toHaveBeenCalledTimes(2);
     const wire = saveDraftRequest(second) as { SaveDraftRequest: { m: Record<string, any> } };
     expect(wire.SaveDraftRequest.m.id).toBe('d-2');
     expect(wire.SaveDraftRequest.m.attach.mp).toEqual([
@@ -969,9 +1088,9 @@ describe('MailCompose autosave of a draft with attachments', () => {
       { messageId: OWN_DRAFT, part: '10' },
       { messageId: OWN_DRAFT, part: '11' },
     ]);
-    // One upload in all: the new file. The kept ones were never fetched.
+    // One upload in all: the new file. The kept ones were fetched once, before the first save.
     expect(c.api.upload).toHaveBeenCalledTimes(1);
-    expect(c.api.download).not.toHaveBeenCalled();
+    expect(c.api.download).toHaveBeenCalledTimes(2);
   });
 
   it('a failed read-back is never guessed: the next save sends every file again, aids always fresh', async () => {
