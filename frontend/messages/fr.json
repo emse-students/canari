@@ -5494,6 +5494,8 @@
   "auth_pin_recovery_login_failed": "La connexion n'a pas abouti après la récupération.",
   "auth_pin_recovery_failed": "La récupération du PIN n'a pas abouti. Réessaie dans un instant.",
   "auth_pin_login_failed": "La connexion n'a pas abouti. Réessaie dans un instant.",
+  "storage_open_failed": "Le stockage de ce navigateur ne répond pas : ce n'est pas ta connexion. Ferme puis rouvre le navigateur (ou l'application), puis réessaie.",
+  "storage_open_blocked": "Le stockage de ce navigateur est occupé par un autre onglet de Canari. Ferme les autres onglets, puis réessaie.",
   "auth_pin_reset_failed": "La réinitialisation du PIN n'a pas abouti. Réessaie dans un instant.",
   "auth_device_revoked_reset": "Cet appareil a été retiré de ton compte et remis à zéro. Reconnecte-toi avec ton PIN pour le rajouter.",
   "auth_state_written_by_another_tab": "Canari est ouvert dans un autre onglet. Ferme-le, puis réessaie.",

@@ -10,12 +10,6 @@ Svelte 5 warns `derived_inert` when a derived whose owner block is `INERT` (outr
 
 **Build:** name the component from the first log that carries the frames, then fix where it reads (most likely a value captured before an `await` and read after its block went). **Check:** a test that opens the view / sends and unmounts, with no `derived_inert` line.
 
-### P3 - A browser whose storage is broken is told the connection failed (KILL-2, 2026-10-25)
-
-When the browser serves no storage (`indexedDB` and `navigator.storage.estimate()` throw `Internal error`, `localStorage` is an empty in-memory store) the page boots to the PIN gate and says the connection failed, with the pill on offline. Retrying never helps and the user cannot tell the browser's storage is the fault. Still real: no storage-failure type exists in `frontend/src/lib`.
-
-**Build:** classify a storage failure at boot as its own type where it is thrown, so the gate can name it (a distinct message is decided with the fix). **Check:** a boot test with `indexedDB` throwing shows the storage message and not the connection one.
-
 ### P3 - the console lines met during the web readings of 2026-12-04 that are neither expected nor necessary
 
 Each is the visible end of something upstream ("NOISE IS NEVER ACCEPTABLE"). Open:
@@ -31,11 +25,9 @@ Each is the visible end of something upstream ("NOISE IS NEVER ACCEPTABLE"). Ope
 Each line is deleted when it ships.
 
 1. **Android banner instants.** `SupersededLines.actionInstants` (`SupersededLines.kt:59`) uses the replayed message's instants when the newest line is a placeholder, so "Marquer comme lu" can name an older instant than the newest shown line. Use the max instants across the shown lines; extend `SupersededLinesTest`. Also check that a `notify` throw from the system server (`RemoteException`, `DeadSystemException`) is classified as kept, not FAILED.
-2. **The minesweeper page.** Escape on `/games/play` should follow the Back link (it closed the old modal) and the page needs a visually hidden `h1` (`routes/games/play/+page.svelte` has neither). A component test for each.
-3. **The post composer.** `CreatePostForm.svelte:354`: the doc comment "The events a post as an association may link to" sits above `eventNotOfAuthorSentence` and describes something else. `unlinkableSelection` (`lib/posts/postEventLink.ts:57`) logs inside a `$derived`, so the line repeats at every recompute: log at the change. `LinkPreviewCard.svelte`: the wide-cover probe duplicates the Open Graph picture's probe (one helper), and the square-to-wide swap flashes.
+3. **The link preview.** `LinkPreviewCard.svelte`: the wide-cover probe duplicates the Open Graph picture's probe (one helper), and the square-to-wide swap flashes.
 5. **A landing counted as a gesture.** `notifNav.navigate` calls `advanceSelectionTurn`, so a completed landing counts as a reader gesture; give landings their own cause. `followPendingChatOpening.svelte.test.ts` asserts by reading the source of `MainChatPage.svelte`, a weak test: replace it with a behavioural one.
 6. **The background worker's notice streak.** `MlsBackgroundWorker.kt` reads, increments and writes its failure streak (`KEY_CONSECUTIVE_FAILURES`) without a lock: two workers can both show the notice (harmless, a double notice).
-7. **A chunk-count cap in `scanPng`** (`utils/imageFormat.ts`): the walk to the first `IDAT` is bounded by the file size, not by a counter; refuse a PNG with more than a few hundred chunks before `IDAT`, with a test on a crafted file.
 8. **A `set-caches` run killed between its `.env` write and the recreate.** The `.env` then holds `AUTHENTIK_CACHE__TIMEOUT_*=0` lines no running container carries, and a rerun is REFUSED by the "nothing staged by hand rides along" check (fail-safe). Fix: `set-caches` treats those exact lines at `0` as the value it is about to write; `authentik-release.test.sh` plants a killed run and asserts the rerun recreates and passes.
 
 ### P3 - about a hundred promise rejections in the frontend end in an empty handler: triage owed, no fix yet

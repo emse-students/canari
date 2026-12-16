@@ -1,5 +1,3 @@
-import { Log } from '$lib/utils/Log';
-
 /**
  * WHICH AGENDA EVENT A POST MAY LINK, AS THE COMPOSERS KNOW IT (2026-11-26).
  *
@@ -43,8 +41,9 @@ export function linkableEventsForAuthor<E extends LinkableEvent>(
 
 /**
  * The selected event when the CURRENT author cannot link it - a list read for another author, still
- * selected after the author changed - or `null` when the selection is fine or unknown. Logged: it is
- * the visible end of a stale list.
+ * selected after the author changed - or `null` when the selection is fine or unknown. PURE: it runs in
+ * a `$derived`, so the line that accuses the stale list is written by the caller at the change
+ * (`CreatePostForm`'s effect), never at every recompute.
  */
 export function unlinkableSelection<E extends LinkableEvent>(
   events: readonly E[],
@@ -54,9 +53,5 @@ export function unlinkableSelection<E extends LinkableEvent>(
   if (!selectedId || !authorAssociationId) return null;
   const selected = events.find((ev) => ev.id === selectedId);
   if (!selected || eventLinkableBy(selected, authorAssociationId)) return null;
-  Log.d(
-    'POST_COMPOSER',
-    `selected event ${selectedId} is not organised nor co-organised by ${authorAssociationId}`
-  );
   return selected;
 }
