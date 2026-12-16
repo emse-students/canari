@@ -16,7 +16,6 @@ const ALLOWED: Record<string, number> = {
   'hooks.client.ts': 1,
   'lib/actions/preloadRouteOnView.ts': 1,
   'lib/admin/lydiaContract.ts': 1,
-  'lib/associations/cotisationTag.ts': 1,
   'lib/composables/session/sessionAuth.ts': 2,
   'lib/composables/useMessaging.svelte.ts': 1,
   'lib/db/outboxBlob.ts': 1,
@@ -57,8 +56,6 @@ const ALLOWED: Record<string, number> = {
   'lib/utils/mediaCacheLedger.ts': 1,
   'lib/utils/segmentedMediaStream.ts': 2,
   'routes/+layout.svelte': 1,
-  'routes/calendar/+page.svelte': 1,
-  'routes/forms/[id]/edit/+page.svelte': 1,
   'routes/posts/[postId]/+page.ts': 1,
   'test/adoptTransitionAnimations.ts': 1,
 };

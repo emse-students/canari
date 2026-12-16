@@ -1,3 +1,4 @@
+import { beforeEach, describe, expect, it, vi } from 'vitest';
 /**
  * THE PAGE WORKERS A WebMlsService STARTS ARE INJECTED BY THE BROWSER-WIDE MLS WORKER, AND NOWHERE
  * ELSE. With none injected, the service starts a dedicated worker exactly as before (the switch-off
@@ -20,7 +21,6 @@ vi.mock('$lib/mls-client/mlsCryptoWorkerSession', async (importOriginal) => ({
   createMlsCryptoWorkerSession,
 }));
 
-import { beforeEach, describe, expect, it, vi } from 'vitest';
 import { WebMlsService } from './WebMlsService';
 import type { MlsPageWorkers } from '$lib/mls-client/mlsInlineWorkers';
 
