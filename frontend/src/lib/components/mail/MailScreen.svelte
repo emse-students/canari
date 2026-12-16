@@ -1247,25 +1247,29 @@
 >
   {#if compose}
     {@const retakenSlot = compose.retakenSlot}
-    <MailCompose
-      bind:this={composer}
-      api={client.api}
-      unreachable={store.offline}
-      send={(message) => client.outbox.send(message, { undoWindowMs: UNDO_SEND_MS })}
-      drafts={composeMailbox ? client.draftStore(composeMailbox) : null}
-      kind={compose.kind}
-      keep={retakenSlot !== undefined || compose.keep === true}
-      onSettled={retakenSlot ? () => client.outbox.discard(retakenSlot) : undefined}
-      initial={compose.initial}
-      from={composeMailbox}
-      title={compose.title}
-      onClose={() => (compose = null)}
-      onSent={(outcome) => {
-        compose = null;
-        if (outcome.kind === 'undoable') undoPill.announce(outcome.slot);
-        void refresh();
-      }}
-    />
+    <!-- Keyed on the request: a NEW compose (a retake, an undo, a mailto) while one is open remounts the
+         composer, which reads its `initial` once - else it keeps the old draft and its uploads in flight. -->
+    {#key compose}
+      <MailCompose
+        bind:this={composer}
+        api={client.api}
+        unreachable={store.offline}
+        send={(message) => client.outbox.send(message, { undoWindowMs: UNDO_SEND_MS })}
+        drafts={composeMailbox ? client.draftStore(composeMailbox) : null}
+        kind={compose.kind}
+        keep={retakenSlot !== undefined || compose.keep === true}
+        onSettled={retakenSlot ? () => client.outbox.discard(retakenSlot) : undefined}
+        initial={compose.initial}
+        from={composeMailbox}
+        title={compose.title}
+        onClose={() => (compose = null)}
+        onSent={(outcome) => {
+          compose = null;
+          if (outcome.kind === 'undoable') undoPill.announce(outcome.slot);
+          void refresh();
+        }}
+      />
+    {/key}
   {/if}
 </ModalOverlay>
 

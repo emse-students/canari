@@ -36,7 +36,6 @@
     Type,
     X,
   } from '@lucide/svelte';
-  import { SvelteSet } from 'svelte/reactivity';
   import Button from '$lib/components/ui/Button.svelte';
   import Input from '$lib/components/ui/Input.svelte';
   import AvatarPlaceholder from '$lib/components/shared/AvatarPlaceholder.svelte';
@@ -80,7 +79,8 @@
   import { formatFileSize } from '$lib/utils/fileSize';
   import { showToast } from '$lib/stores/toast.svelte';
   import { Log } from '$lib/utils/Log';
-  import { onMount, tick } from 'svelte';
+  import { onDestroy, onMount, tick } from 'svelte';
+  import { SvelteMap } from 'svelte/reactivity';
   import {
     localDraftOf,
     mailDraftSlot,
@@ -175,8 +175,20 @@
    */
   let uploading = $state<{ id: number; name: string; size: number }[]>([]);
   let nextUploadId = 0;
-  /** The uploads the reader cancelled: their answer, whenever it comes, is dropped. */
-  const cancelledUploads = new SvelteSet<number>();
+  /**
+   * One controller per upload in flight: cancelling aborts the request itself (the connection it
+   * rides is closed, the rest of a large file is never sent), and closing the composer aborts all.
+   * An entry lives exactly as long as its upload, so none can leak.
+   */
+  const uploadAborts = new SvelteMap<number, AbortController>();
+  /** Set when the composer is gone: the files still queued are not started. */
+  let destroyed = false;
+  onDestroy(() => {
+    destroyed = true;
+    if (uploadAborts.size > 0)
+      Log.d('MAIL-UI', `composer closed: ${uploadAborts.size} upload(s) aborted`);
+    for (const abort of uploadAborts.values()) abort.abort();
+  });
   let sending = $state(false);
   /** A close is saving the draft: another close waits on it instead of saving a second one. */
   let closing = false;
@@ -379,37 +391,50 @@
     event.currentTarget.value = '';
     Log.d('MAIL-UI', `attach ${files.length} file(s)`);
     for (const file of files) {
+      if (destroyed) {
+        Log.d('MAIL-UI', 'composer closed: the remaining files are not uploaded');
+        return;
+      }
       const pending = { id: nextUploadId++, name: file.name, size: file.size };
+      const abort = new AbortController();
+      uploadAborts.set(pending.id, abort);
       uploading = [...uploading, pending];
       try {
-        const uploaded: UploadedAttachment = await api.upload({
-          filename: file.name,
-          contentType: file.type || 'application/octet-stream',
-          bytes: new Uint8Array(await file.arrayBuffer()),
-        });
-        if (cancelledUploads.has(pending.id)) {
+        const uploaded: UploadedAttachment = await api.upload(
+          {
+            filename: file.name,
+            contentType: file.type || 'application/octet-stream',
+            bytes: new Uint8Array(await file.arrayBuffer()),
+          },
+          abort.signal
+        );
+        if (abort.signal.aborted) {
           Log.d('MAIL-UI', 'an upload the reader cancelled answered - dropped');
         } else {
           draft.attachments = [...draft.attachments, uploaded];
         }
       } catch (err) {
-        const kind = classifyMailFailure(err).kind;
-        Log.w('MAIL-UI', `an attachment did not upload (${kind})`);
-        if (!cancelledUploads.has(pending.id)) showToast(mailErrorText(kind));
+        if (abort.signal.aborted) {
+          Log.d('MAIL-UI', 'an upload the reader cancelled ended - nothing attached, nothing said');
+        } else {
+          const kind = classifyMailFailure(err).kind;
+          Log.w('MAIL-UI', `an attachment did not upload (${kind})`);
+          showToast(mailErrorText(kind));
+        }
       } finally {
-        cancelledUploads.delete(pending.id);
-        uploading = uploading.filter((u) => u.id !== pending.id);
+        uploadAborts.delete(pending.id);
+        if (!destroyed) uploading = uploading.filter((u) => u.id !== pending.id);
       }
     }
   }
 
   /**
-   * The reader cancels an upload in flight: its chip goes at once and its answer is dropped when it
-   * comes (the mailbox session has no abort of a request on the wire; nothing is attached).
+   * The reader cancels an upload in flight: its chip goes at once and the request is aborted (the
+   * connection it rides is closed when it is alone on it); an answer that still comes is dropped.
    */
   function cancelUpload(id: number) {
     Log.d('MAIL-UI', 'cancel an upload in flight');
-    cancelledUploads.add(id);
+    uploadAborts.get(id)?.abort();
     uploading = uploading.filter((u) => u.id !== id);
   }
 

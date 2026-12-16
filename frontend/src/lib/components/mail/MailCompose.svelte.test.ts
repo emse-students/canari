@@ -13,7 +13,12 @@ import { flushSync, mount, unmount } from 'svelte';
 import { emptyMessage } from '$lib/mail/mailCompose';
 import type { OutgoingMessage } from '$lib/mail/mailTypes';
 import type { SendOutcome } from '$lib/mail/mailOutbox.svelte';
-import { mailDraftStoreFor, mailLocalDraftKeys } from '$lib/mail/mailLocalDraft';
+import {
+  mailDraftStoreFor,
+  mailLocalDraftKeys,
+  takenBackDraftOf,
+  takenBackSlot,
+} from '$lib/mail/mailLocalDraft';
 import MailCompose from './MailCompose.svelte';
 
 // Only the account id is read from the client: a factory with no original keeps the whole mail stack out of this suite.
@@ -686,6 +691,89 @@ describe('MailCompose header (owner, 2026-12-14: the phone header was ugly)', ()
     flushSync();
     expect(target.textContent).not.toContain('a.txt');
     expect(target.querySelector<HTMLButtonElement>('[data-mail-send]')!.disabled).toBe(false);
+  });
+
+  /** Attaches several files in ONE change, as a multi-select does. */
+  function attachMany(target: HTMLElement, names: string[]) {
+    const input = target.querySelector<HTMLInputElement>('[data-mail-attach-input]')!;
+    Object.defineProperty(input, 'files', {
+      configurable: true,
+      value: names.map((n) => new File(['x'], n, { type: 'text/plain' })),
+    });
+    input.dispatchEvent(new Event('change', { bubbles: true }));
+  }
+
+  it('cancelling aborts the request itself and the next file does not wait behind it', async () => {
+    const { target, api } = render(prefilledReply());
+    const signals: AbortSignal[] = [];
+    api.upload.mockImplementation((file: { filename: string }, signal: AbortSignal) => {
+      signals.push(signal);
+      if (file.filename === 'big.bin') {
+        // Never answers by itself: only an abort ends it, as the wire does once the stream is cut.
+        return new Promise((_, reject) =>
+          signal.addEventListener('abort', () => reject(new Error('cancelled')))
+        );
+      }
+      return Promise.resolve({
+        uploadId: 'u2',
+        filename: file.filename,
+        size: 1,
+        contentType: 'text/plain',
+      });
+    });
+    attachMany(target, ['big.bin', 'small.txt']);
+    await vi.waitFor(() => expect(target.querySelector('[data-mail-uploading]')).not.toBeNull());
+    expect(signals[0].aborted).toBe(false);
+    target.querySelector<HTMLButtonElement>('[data-mail-uploading] button')!.click();
+    flushSync();
+    expect(signals[0].aborted).toBe(true);
+    // The second file goes on its own, without a toast for the cancelled one.
+    await vi.waitFor(() => expect(target.textContent).toContain('small.txt'));
+    expect(target.textContent).not.toContain('big.bin');
+    expect(target.querySelector('[data-mail-uploading]')).toBeNull();
+    expect(target.querySelector<HTMLButtonElement>('[data-mail-send]')!.disabled).toBe(false);
+  });
+
+  it('closing the composer aborts an upload in flight and starts no further file', async () => {
+    const { target, api, stop } = render(prefilledReply());
+    const signals: AbortSignal[] = [];
+    api.upload.mockImplementation((_file: unknown, signal: AbortSignal) => {
+      signals.push(signal);
+      return new Promise((_, reject) =>
+        signal.addEventListener('abort', () => reject(new Error('cancelled')))
+      );
+    });
+    attachMany(target, ['a.bin', 'b.bin']);
+    await vi.waitFor(() => expect(signals).toHaveLength(1));
+    stop();
+    expect(signals[0].aborted).toBe(true);
+    await new Promise((r) => setTimeout(r, 0));
+    expect(api.upload).toHaveBeenCalledOnce();
+  });
+
+  it('a taken-back send reopens with its finished uploads as removable chips, never as uploading', async () => {
+    localStorage.clear();
+    const device = { userId: 'u-tb', mailbox: 'ada@etu.emse.fr' };
+    const message: OutgoingMessage = {
+      ...prefilledReply(),
+      suid: 's-1',
+      attachments: [
+        { uploadId: 'old-id', filename: 'kept.pdf', size: 9, contentType: 'application/pdf' },
+      ],
+    };
+    const store = mailDraftStoreFor(device.userId, () => KEY, device.mailbox);
+    await store.save(takenBackSlot(message), takenBackDraftOf(message));
+    const { target, restored } = render(message, { ...device, kind: 'reply' });
+    await restored();
+    expect(target.textContent).toContain('kept.pdf');
+    expect(target.querySelector('[data-mail-uploading]')).toBeNull();
+    // A stale id (Zimbra drops an upload 15 minutes after its last use) is refused at send with
+    // upload_expired and dropped by retakenMessage; the reader can also remove the chip here.
+    expect(
+      target.querySelector(
+        'button[aria-label^="Retirer kept.pdf"], button[aria-label^="Remove kept.pdf"]'
+      )
+    ).not.toBeNull();
   });
 
   it('a failed upload, the composer closed and reopened: no phantom uploading chip', async () => {

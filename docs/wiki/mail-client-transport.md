@@ -2641,8 +2641,24 @@ A send from the composer is written to the outbox with a not-before time five se
 upload's pending entry by object identity; the entries live in a `$state` array, whose items are
 read back as proxies, so the test never matched and EVERY upload (a success too: a fresh attachment
 showed twice, once as a file and once as a phantom "Uploading...") left its chip and the send button
-disabled. Entries are keyed by `id` now, and each carries a cross (the answer of a cancelled upload
-is dropped; the mailbox session has no abort of a request on the wire). The device-kept copy never
+disabled. Entries are keyed by `id` now, and each carries a cross. The device-kept copy never
 holds an upload in flight (`MailLocalDraft`: typed fields, plus a taken-back send's FINISHED
 uploads), so a reopened composer starts with none (`a failed upload, the composer closed and
-reopened`).
+reopened`). A taken-back send's finished uploads come back as removable chips, never as "uploading";
+an id Zimbra dropped (15 minutes after its last use) is refused at send as `upload_expired` and
+dropped by `retakenMessage` (`a taken-back send reopens with its finished uploads as removable chips`).
+`MailScreen` keys the composer on its request (`{#key compose}`): the composer reads `initial`
+once, so a NEW request (a retake, an undo, a `mailto:`) while one is open used to keep the old
+composer, its draft and its uploads in flight; it now remounts.
+
+**Cancelling an upload really stops it (2026-12-16).** `MailApi.upload` takes an `AbortSignal`
+down to `ZimbraSoapClient.exchange`. On abort the caller is released at once and, when the upload
+is ALONE on the connection (`Http1Connection.inFlight === 1`), the stream is closed and forgotten:
+the rest of the file is never sent and the next call opens a new connection, as for a spent one.
+Closing the composer aborts every upload it started and starts no further file; the files queued
+behind a cancelled one go on. **The limit:** a connection shared with another call (a `SendMsg`
+in flight, or one queued behind) is never cut, because that call did not cancel; the caller is
+released but the bytes still go, bounded by the 25 MB upload cap. Tests: `soapClient.test.ts`
+(`a cancelled exchange`), `MailCompose.svelte.test.ts` (cancel aborts and the next file proceeds;
+closing aborts). **A message above the 4 MiB read ceiling** still ends as a bare 1006 (no close
+code can follow a library capacity error); a correct client never reaches it, since it slices at 256 KiB.
