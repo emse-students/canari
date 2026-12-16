@@ -1,4 +1,5 @@
 <script lang="ts">
+  import Button from '$lib/components/ui/Button.svelte';
   import { Log } from '$lib/utils/Log';
   import { Trash2, LoaderCircle, CircleAlert } from '@lucide/svelte';
   import { slide } from 'svelte/transition';
@@ -77,17 +78,17 @@
         {m.profile_delete_desc()}
       </p>
       {#if !deletionDialogOpen}
-        <button
+        <Button
+          variant="danger-outline"
           onclick={() => {
             deletionDialogOpen = true;
             deletionConfirmText = '';
             deletionError = '';
           }}
-          class="inline-flex items-center gap-2 rounded-xl border border-red-500/30 bg-red-500/10 px-4 py-2.5 text-sm font-bold text-red-500 transition-all outline-none hover:bg-red-500/20 focus-visible:ring-2 focus-visible:ring-red-500 active:scale-95"
         >
           <Trash2 size={16} strokeWidth={2.5} />
           {m.profile_delete_heading()}
-        </button>
+        </Button>
       {:else}
         <div transition:slide={{ duration: 200 }} class="space-y-4">
           <p id="account-deletion-prompt" class="text-sm font-semibold text-red-400">
@@ -111,27 +112,27 @@
             </p>
           {/if}
           <div class="flex gap-3">
-            <button
+            <Button
+              variant="ghost"
               onclick={() => {
                 deletionDialogOpen = false;
                 deletionConfirmText = '';
               }}
               disabled={deleting}
-              class="text-text-muted hover:text-text-main focus-visible:ring-text-muted rounded-xl px-4 py-2.5 text-sm font-bold transition-all outline-none hover:bg-black/5 focus-visible:ring-2 disabled:opacity-50 dark:hover:bg-white/5"
             >
               {m.common_cancel_button()}
-            </button>
-            <button
+            </Button>
+            <Button
+              variant="danger"
               onclick={handleDeleteAccount}
               disabled={deleting || deletionConfirmText !== DELETION_CONFIRM_WORD}
-              class="inline-flex items-center gap-2 rounded-xl bg-red-500 px-5 py-2.5 text-sm font-bold text-white shadow-md shadow-red-500/20 transition-all outline-none hover:bg-red-600 focus-visible:ring-2 focus-visible:ring-red-500/50 active:scale-95 disabled:cursor-not-allowed disabled:opacity-40 disabled:shadow-none"
             >
               {#if deleting}
                 <LoaderCircle size={16} class="animate-spin" /> {m.profile_delete_deleting()}
               {:else}
                 <Trash2 size={16} strokeWidth={2.5} /> {m.profile_delete_confirm_btn()}
               {/if}
-            </button>
+            </Button>
           </div>
         </div>
       {/if}
