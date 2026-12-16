@@ -54,6 +54,8 @@ export interface MailComposeState {
    * already wrote that copy, and the composer keeps it current and clears it once the server holds it).
    */
   keep?: boolean;
+  /** A draft of the server being resumed: its date, so a device copy based on an older one is not restored over it. */
+  basedDate?: number;
 }
 
 /**

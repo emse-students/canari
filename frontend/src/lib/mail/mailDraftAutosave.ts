@@ -27,8 +27,14 @@ interface DraftAutosaveDeps {
   snapshot: () => OutgoingMessage | null;
   /** Saves (replaces, when the message carries a draft id) and returns the draft id. */
   save: (message: OutgoingMessage) => Promise<string>;
-  /** The draft id the server answered: the next save carries it. */
-  onSaved: (draftId: string) => void;
+  /**
+   * What the attachments of a message are, as the READER sees them (upload ids, kept parts), never as
+   * Zimbra numbers them: the part ids change on every save, so a fingerprint over them would see a change
+   * after each save and save again for ever.
+   */
+  attachedKey: () => string;
+  /** The draft id the server answered (the next save carries it); awaited, so a close waits for it. */
+  onSaved: (draftId: string, saved: OutgoingMessage) => void | Promise<void>;
   /** The line the composer shows: the last save's outcome. */
   onState: (state: DraftAutosaveState) => void;
   /** False while the mailbox is known unreachable: no attempt is made. */
@@ -36,10 +42,13 @@ interface DraftAutosaveDeps {
   idleMs?: number;
 }
 
-/** What makes two messages the same draft: every field but the id the server gave it. */
-function draftFingerprint(message: OutgoingMessage): string {
-  const { draftId: _draftId, ...content } = message;
-  return JSON.stringify(content);
+/**
+ * What makes two messages the same draft: every field but the id the server gave it and the attachments,
+ * which are the reader-level `attachedKey` (no Zimbra part id enters it).
+ */
+function draftFingerprint(message: OutgoingMessage, attachedKey: string): string {
+  const { draftId: _draftId, attachments: _a, forwardedParts: _f, ...content } = message;
+  return JSON.stringify([content, attachedKey]);
 }
 
 export class DraftAutosave {
@@ -81,7 +90,10 @@ export class DraftAutosave {
 
   /** Whether the server already holds exactly this content (an autosave carried it). */
   isSaved(message: OutgoingMessage): boolean {
-    return this.lastSaved !== null && this.lastSaved === draftFingerprint(message);
+    return (
+      this.lastSaved !== null &&
+      this.lastSaved === draftFingerprint(message, this.deps.attachedKey())
+    );
   }
 
   private async flush(): Promise<void> {
@@ -93,7 +105,7 @@ export class DraftAutosave {
     }
     const message = this.deps.snapshot();
     if (!message) return;
-    const fingerprint = draftFingerprint(message);
+    const fingerprint = draftFingerprint(message, this.deps.attachedKey());
     if (fingerprint === this.lastSaved) {
       Log.d('MAIL-DRAFT', 'autosave: nothing changed since the last save');
       return;
@@ -106,8 +118,8 @@ export class DraftAutosave {
     this.inFlight = (async () => {
       try {
         const id = await this.deps.save(message);
+        await this.deps.onSaved(id, message);
         this.lastSaved = fingerprint;
-        this.deps.onSaved(id);
         this.deps.onState('saved');
       } catch (err) {
         const kind = classifyMailFailure(err).kind;

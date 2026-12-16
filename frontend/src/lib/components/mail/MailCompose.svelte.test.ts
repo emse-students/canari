@@ -15,6 +15,8 @@ import type { OutgoingMessage } from '$lib/mail/mailTypes';
 import type { SendOutcome } from '$lib/mail/mailOutbox.svelte';
 import { mailDraftStoreFor, mailLocalDraftKeys } from '$lib/mail/mailLocalDraft';
 import { MAIL_DRAFT_AUTOSAVE_IDLE_MS } from '$lib/mail/mailDraftAutosave';
+import { saveDraftRequest, sendMsgRequest } from '$lib/mail/zimbraRequests';
+import { OWN_DRAFT } from '$lib/mail/mailTypes';
 import MailCompose from './MailCompose.svelte';
 
 // Only the account id is read from the client: a factory with no original keeps the whole mail stack out of this suite.
@@ -60,6 +62,7 @@ function render(
     send: vi.fn(async (_message: OutgoingMessage): Promise<SendOutcome> => ({ kind: 'sent' })),
     saveDraft: vi.fn(async (_message: OutgoingMessage) => 'draft-1'),
     upload: vi.fn(),
+    message: vi.fn(),
     directory: vi.fn(async () => []),
   };
   const onClose = vi.fn();
@@ -107,7 +110,7 @@ function render(
     await new Promise((r) => setTimeout(r, 0));
     flushSync();
   };
-  return { app, api, onClose, target, stop, restored };
+  return { app, api, drafts, onClose, target, stop, restored };
 }
 
 describe('MailCompose close', () => {
@@ -805,5 +808,237 @@ describe('MailCompose autosave (owner, 2026-12-16)', () => {
     type(target, 'three');
     await vi.advanceTimersByTimeAsync(IDLE);
     expect(api.saveDraft.mock.calls.map((c) => c[0].draftId)).toEqual([null, 'id-a', 'id-b']);
+  });
+});
+
+describe('MailCompose autosave of a resumed draft with an attachment', () => {
+  const type = (target: HTMLElement, text: string) => {
+    const body = target.querySelector('textarea')!;
+    body.value = text;
+    body.dispatchEvent(new Event('input', { bubbles: true }));
+    flushSync();
+  };
+  const IDLE = MAIL_DRAFT_AUTOSAVE_IDLE_MS;
+  const withFile = (): OutgoingMessage => ({
+    ...emptyMessage(),
+    to: [{ address: 'bob@etu.emse.fr', name: 'Bob' }],
+    subject: 'PO',
+    text: 'server text',
+    draftId: 'd-1',
+    forwardedParts: [{ messageId: OWN_DRAFT, part: '2' }],
+  });
+  const stored = (part: string) => ({
+    attachments: [
+      {
+        messageId: 'x',
+        part,
+        filename: 'a.pdf',
+        contentType: 'application/pdf',
+        size: 3,
+        contentId: null,
+        inline: false,
+      },
+    ],
+  });
+  afterEach(() => vi.useRealTimers());
+
+  it('keeps its attachment across two autosaves and a send: one draft, deleted by the send', async () => {
+    vi.useFakeTimers();
+    const { api, target } = render(withFile(), undefined, false, { kind: 'draft' });
+    let n = 1;
+    api.saveDraft.mockImplementation(async () => `d-${++n}`);
+    // Zimbra renumbers the parts of every save: 3, then 4.
+    api.message.mockResolvedValueOnce(stored('3')).mockResolvedValueOnce(stored('4'));
+    type(target, 'one');
+    await vi.advanceTimersByTimeAsync(IDLE);
+    type(target, 'two');
+    await vi.advanceTimersByTimeAsync(IDLE);
+    expect(api.saveDraft).toHaveBeenCalledTimes(2);
+    const [first, second] = api.saveDraft.mock.calls.map((c) => c[0]);
+    expect(first).toMatchObject({
+      draftId: 'd-1',
+      forwardedParts: [{ messageId: OWN_DRAFT, part: '2' }],
+    });
+    expect(second).toMatchObject({
+      draftId: 'd-2',
+      forwardedParts: [{ messageId: OWN_DRAFT, part: '3' }],
+    });
+    // On the wire the attachment names the CURRENT draft, and the save replaces it.
+    const wire = saveDraftRequest(second) as { SaveDraftRequest: { m: Record<string, any> } };
+    expect(wire.SaveDraftRequest.m.id).toBe('d-2');
+    expect(wire.SaveDraftRequest.m.attach.mp).toEqual([{ mid: 'd-2', part: '3' }]);
+  });
+
+  it('a close right after an autosave saves no second draft', async () => {
+    vi.useFakeTimers();
+    const { api, target, app } = render(withFile(), undefined, false, { kind: 'draft' });
+    api.saveDraft.mockResolvedValue('d-2');
+    api.message.mockResolvedValue(stored('3'));
+    type(target, 'one');
+    await vi.advanceTimersByTimeAsync(IDLE);
+    expect(api.saveDraft).toHaveBeenCalledTimes(1);
+    await app.close();
+    // Nothing changed since the autosave: the close saved no second draft.
+    expect(api.saveDraft).toHaveBeenCalledTimes(1);
+  });
+
+  it('no autosave loop when nothing changed, even though Zimbra renumbers the parts', async () => {
+    vi.useFakeTimers();
+    const { api, target } = render(withFile(), undefined, false, { kind: 'draft' });
+    let part = 2;
+    api.saveDraft.mockResolvedValue('d-2');
+    api.message.mockImplementation(async () => stored(String(++part)));
+    type(target, 'one');
+    await vi.advanceTimersByTimeAsync(IDLE);
+    await vi.advanceTimersByTimeAsync(IDLE * 10);
+    expect(api.saveDraft).toHaveBeenCalledTimes(1);
+  });
+
+  it('a file attached after the first save is sent once as an upload, then held by reference', async () => {
+    vi.useFakeTimers();
+    const { api, target } = render(withFile(), undefined, false, { kind: 'draft' });
+    api.saveDraft.mockResolvedValueOnce('d-2').mockResolvedValueOnce('d-3');
+    api.message.mockResolvedValue(stored('3'));
+    api.upload.mockResolvedValue({
+      uploadId: 'up1',
+      filename: 'b.txt',
+      contentType: 'text/plain',
+      size: 1,
+    });
+    type(target, 'one');
+    await vi.advanceTimersByTimeAsync(IDLE);
+    const input = target.querySelector<HTMLInputElement>('[data-mail-attach-input]')!;
+    Object.defineProperty(input, 'files', {
+      value: [new File(['b'], 'b.txt')],
+      configurable: true,
+    });
+    input.dispatchEvent(new Event('change', { bubbles: true }));
+    await vi.advanceTimersByTimeAsync(IDLE);
+    expect(api.saveDraft.mock.calls[1][0].attachments.map((a) => a.uploadId)).toEqual(['up1']);
+    api.message.mockResolvedValue({
+      attachments: [
+        ...stored('3').attachments,
+        { ...stored('4').attachments[0], filename: 'b.txt' },
+      ],
+    });
+    type(target, 'three');
+    await vi.advanceTimersByTimeAsync(IDLE);
+    const last = api.saveDraft.mock.calls.at(-1)![0];
+    expect(last.attachments).toEqual([]);
+    expect(last.draftId).toBe('d-3');
+  });
+
+  it('the send after an autosave deletes the draft it is saved as', async () => {
+    vi.useFakeTimers();
+    const { api, target } = render(withFile(), undefined, false, { kind: 'draft' });
+    api.saveDraft.mockResolvedValue('d-2');
+    api.message.mockResolvedValue(stored('3'));
+    type(target, 'one');
+    await vi.advanceTimersByTimeAsync(IDLE);
+    const sendButton = target.querySelector<HTMLButtonElement>('[data-mail-send]');
+    expect(sendButton).not.toBeNull();
+    sendButton!.click();
+    await vi.advanceTimersByTimeAsync(0);
+    const sent = api.send.mock.calls[0][0];
+    expect(sent).toMatchObject({
+      draftId: 'd-2',
+      forwardedParts: [{ messageId: OWN_DRAFT, part: '3' }],
+    });
+    const wire = sendMsgRequest(sent) as { SendMsgRequest: { m: Record<string, any> } };
+    expect(wire.SendMsgRequest.m.did).toBe('d-2');
+    expect(wire.SendMsgRequest.m.attach.mp).toEqual([{ mid: 'd-2', part: '3' }]);
+  });
+});
+
+describe('MailCompose on a draft of the server', () => {
+  const BOX = 'ada@etu.emse.fr';
+  const resumed = (): OutgoingMessage => ({
+    ...emptyMessage(),
+    to: [{ address: 'bob@etu.emse.fr', name: 'Bob' }],
+    subject: 'PO',
+    text: 'the server text',
+    draftId: 'd-9',
+  });
+  const kept = (over: Record<string, unknown> = {}) => ({
+    to: [{ address: 'bob@etu.emse.fr', name: 'Bob' }],
+    cc: [],
+    bcc: [],
+    subject: 'PO',
+    text: 'typed on this device',
+    origin: null,
+    draftId: 'd-9',
+    suid: 's',
+    ...over,
+  });
+  const device = { userId: 'user-r', kind: 'draft' };
+  const store = () => mailDraftStoreFor('user-r', () => KEY, BOX);
+
+  it('restores the kept copy when it is based on the draft being opened', async () => {
+    localStorage.clear();
+    await store().save('draft:d-9', kept({ basedDate: 500 }));
+    const c = render(resumed(), device, false, { basedDate: 500, keep: true });
+    await c.restored();
+    expect(c.target.querySelector('textarea')!.value).toBe('typed on this device');
+  });
+
+  it('keeps the SERVER text, says so, and drops the copy when the server draft moved on', async () => {
+    localStorage.clear();
+    await store().save('draft:d-9', kept({ basedDate: 400 }));
+    const c = render(resumed(), device, false, { basedDate: 500, keep: true });
+    await c.restored();
+    expect(c.target.querySelector('textarea')!.value).toBe('the server text');
+    expect(toastStore.toasts.map((t) => t.message).join('|')).toContain('modifié ailleurs');
+    expect(await store().load('draft:d-9')).toBeNull();
+  });
+
+  it('a save under a new id moves the kept copy to the slot of that id', async () => {
+    localStorage.clear();
+    const c = render(resumed(), device, false, { basedDate: 500, keep: true });
+    await c.restored();
+    const body = c.target.querySelector('textarea')!;
+    body.value = 'typed after the open';
+    body.dispatchEvent(new Event('input', { bubbles: true }));
+    flushSync();
+    await vi.waitFor(async () => expect(await store().load('draft:d-9')).not.toBeNull());
+    await c.app.adoptSavedId('d-10');
+    expect(await store().load('draft:d-9')).toBeNull();
+    expect(await store().load('draft:d-10')).toMatchObject({
+      draftId: 'd-10',
+      text: 'typed after the open',
+      basedDate: null,
+    });
+  });
+
+  it('a write in flight when the id is adopted lands on the OLD slot, then moves with the new base', async () => {
+    localStorage.clear();
+    const c = render(resumed(), device, false, { basedDate: 500, keep: true });
+    await c.restored();
+    const realSave = c.drafts!.save.bind(c.drafts!);
+    let release!: () => void;
+    const gate = new Promise<void>((r) => (release = r));
+    let first = true;
+    c.drafts!.save = async (slot, value) => {
+      if (first) {
+        first = false;
+        await gate;
+      }
+      return realSave(slot, value);
+    };
+    const body = c.target.querySelector('textarea')!;
+    const typeIn = (text: string) => {
+      body.value = text;
+      body.dispatchEvent(new Event('input', { bubbles: true }));
+      flushSync();
+    };
+    typeIn('one'); // the write is now in flight, held at the gate
+    typeIn('two'); // queued behind it, typed under the OLD base
+    const adopted = c.app.adoptSavedId('d-10');
+    typeIn('three'); // typed after the swap: the NEW slot and base
+    release();
+    await adopted;
+    await vi.waitFor(async () =>
+      expect(await store().load('draft:d-10')).toMatchObject({ text: 'three', basedDate: null })
+    );
+    expect(await store().load('draft:d-9')).toBeNull();
   });
 });
