@@ -14,6 +14,7 @@ import { emptyMessage } from '$lib/mail/mailCompose';
 import type { OutgoingMessage } from '$lib/mail/mailTypes';
 import type { SendOutcome } from '$lib/mail/mailOutbox.svelte';
 import { mailDraftStoreFor, mailLocalDraftKeys } from '$lib/mail/mailLocalDraft';
+import { MAIL_DRAFT_AUTOSAVE_IDLE_MS } from '$lib/mail/mailDraftAutosave';
 import MailCompose from './MailCompose.svelte';
 
 // Only the account id is read from the client: a factory with no original keeps the whole mail stack out of this suite.
@@ -141,6 +142,8 @@ describe('MailCompose close', () => {
     flushSync();
     const first = app.close();
     const second = app.close();
+    // The close first waits for any autosave in flight, so its own save starts a tick later.
+    await vi.waitFor(() => expect(api.saveDraft).toHaveBeenCalledOnce());
     saved('draft-1');
     await Promise.all([first, second]);
     expect(api.saveDraft).toHaveBeenCalledOnce();
@@ -642,5 +645,165 @@ describe('MailCompose header (owner, 2026-12-14: the phone header was ugly)', ()
   it('every header divider is the one colour', () => {
     const { target } = render(emptyMessage());
     expect(target.innerHTML).not.toContain('border-cn-border-field');
+  });
+});
+
+describe('MailCompose autosave (owner, 2026-12-16)', () => {
+  const type = (target: HTMLElement, text: string) => {
+    const body = target.querySelector('textarea')!;
+    body.value = text;
+    body.dispatchEvent(new Event('input', { bubbles: true }));
+    flushSync();
+  };
+  const IDLE = MAIL_DRAFT_AUTOSAVE_IDLE_MS;
+
+  afterEach(() => vi.useRealTimers());
+
+  it('saves once after the idle pause, not on every keystroke, and says so', async () => {
+    vi.useFakeTimers();
+    const { api, target } = render(emptyMessage());
+    type(target, 'Bon');
+    await vi.advanceTimersByTimeAsync(IDLE - 1);
+    type(target, 'Bonjour'); // typing again restarts the pause
+    await vi.advanceTimersByTimeAsync(IDLE - 1);
+    expect(api.saveDraft).not.toHaveBeenCalled();
+    await vi.advanceTimersByTimeAsync(1);
+    expect(api.saveDraft).toHaveBeenCalledOnce();
+    expect(api.saveDraft.mock.calls[0][0]).toMatchObject({ text: 'Bonjour' });
+    flushSync();
+    expect(target.querySelector('[data-mail-autosave="saved"]')).not.toBeNull();
+  });
+
+  it('skips a save when nothing changed since the last one, and reuses the draft id', async () => {
+    vi.useFakeTimers();
+    const { api, target } = render(emptyMessage());
+    type(target, 'A');
+    await vi.advanceTimersByTimeAsync(IDLE);
+    expect(api.saveDraft).toHaveBeenCalledTimes(1);
+    // The id the server answered is not an edit: it re-arms nothing that saves.
+    await vi.advanceTimersByTimeAsync(IDLE * 3);
+    expect(api.saveDraft).toHaveBeenCalledTimes(1);
+    type(target, 'AB');
+    await vi.advanceTimersByTimeAsync(IDLE);
+    expect(api.saveDraft).toHaveBeenCalledTimes(2);
+    expect(api.saveDraft.mock.calls[1][0]).toMatchObject({ text: 'AB', draftId: 'draft-1' });
+  });
+
+  it('runs one save at a time: a change during a save owes exactly one follow-up with the latest text', async () => {
+    vi.useFakeTimers();
+    const { api, target } = render(emptyMessage());
+    let finish!: (id: string) => void;
+    api.saveDraft.mockImplementationOnce(() => new Promise<string>((r) => (finish = r)));
+    type(target, 'one');
+    await vi.advanceTimersByTimeAsync(IDLE);
+    type(target, 'two');
+    await vi.advanceTimersByTimeAsync(IDLE);
+    type(target, 'three');
+    await vi.advanceTimersByTimeAsync(IDLE);
+    expect(api.saveDraft).toHaveBeenCalledOnce(); // still the first, in flight
+    finish('draft-9');
+    await vi.advanceTimersByTimeAsync(0);
+    expect(api.saveDraft).toHaveBeenCalledTimes(2);
+    expect(api.saveDraft.mock.calls[1][0]).toMatchObject({ text: 'three', draftId: 'draft-9' });
+  });
+
+  it('a failed autosave is shown discreetly, no toast, and the next change tries again', async () => {
+    vi.useFakeTimers();
+    const { api, target } = render(emptyMessage());
+    const toasts = toastStore.toasts.length;
+    api.saveDraft.mockRejectedValueOnce(new MailTransportError('unreachable', 'offline'));
+    type(target, 'x');
+    await vi.advanceTimersByTimeAsync(IDLE);
+    flushSync();
+    expect(target.querySelector('[data-mail-autosave="failed"]')).not.toBeNull();
+    expect(toastStore.toasts.length).toBe(toasts);
+    await vi.advanceTimersByTimeAsync(IDLE * 3); // no timer-driven retry
+    expect(api.saveDraft).toHaveBeenCalledOnce();
+    type(target, 'xy');
+    await vi.advanceTimersByTimeAsync(IDLE);
+    expect(api.saveDraft).toHaveBeenCalledTimes(2);
+  });
+
+  it('makes no attempt while the mailbox is unreachable', async () => {
+    vi.useFakeTimers();
+    const { api, target } = render(emptyMessage(), undefined, true);
+    type(target, 'x');
+    await vi.advanceTimersByTimeAsync(IDLE * 2);
+    expect(api.saveDraft).not.toHaveBeenCalled();
+  });
+
+  it('a close waits for the autosave in flight and does not save the same content twice', async () => {
+    vi.useFakeTimers();
+    const { app, api, onClose, target } = render(emptyMessage());
+    let finish!: (id: string) => void;
+    api.saveDraft.mockImplementationOnce(() => new Promise<string>((r) => (finish = r)));
+    type(target, 'hello');
+    await vi.advanceTimersByTimeAsync(IDLE);
+    const closing = app.close();
+    finish('draft-5');
+    await closing;
+    expect(api.saveDraft).toHaveBeenCalledOnce();
+    expect(onClose).toHaveBeenCalledOnce();
+  });
+
+  it('a close after later typing replaces the autosaved draft through its id', async () => {
+    vi.useFakeTimers();
+    const { app, api, target } = render(emptyMessage());
+    type(target, 'hello');
+    await vi.advanceTimersByTimeAsync(IDLE);
+    type(target, 'hello world');
+    await app.close();
+    expect(api.saveDraft).toHaveBeenCalledTimes(2);
+    expect(api.saveDraft.mock.calls[1][0]).toMatchObject({
+      text: 'hello world',
+      draftId: 'draft-1',
+    });
+  });
+
+  it('a send carries the autosaved draft id so the sent mail removes it, and nothing autosaves after', async () => {
+    vi.useFakeTimers();
+    const { api, target } = render({
+      ...emptyMessage(),
+      to: [{ address: 'bde@etu.emse.fr', name: 'BDE' }],
+    });
+    type(target, 'hello');
+    await vi.advanceTimersByTimeAsync(IDLE);
+    (target.querySelector('[data-mail-send]') as HTMLButtonElement).click();
+    await vi.advanceTimersByTimeAsync(0);
+    expect(api.send).toHaveBeenCalledOnce();
+    expect(api.send.mock.calls[0][0]).toMatchObject({ draftId: 'draft-1' });
+    type(target, 'hello again');
+    await vi.advanceTimersByTimeAsync(IDLE * 2);
+    expect(api.saveDraft).toHaveBeenCalledOnce();
+  });
+
+  it('a composer opened from an existing draft replaces it: autosave, close and send all carry its id', async () => {
+    vi.useFakeTimers();
+    const { app, api, target } = render({
+      ...emptyMessage(),
+      to: [{ address: 'bde@etu.emse.fr', name: 'BDE' }],
+      text: 'from the Zimbra web client',
+      draftId: 'foreign-7',
+    });
+    type(target, 'from the Zimbra web client, edited');
+    await vi.advanceTimersByTimeAsync(IDLE);
+    expect(api.saveDraft).toHaveBeenCalledOnce();
+    expect(api.saveDraft.mock.calls[0][0]).toMatchObject({ draftId: 'foreign-7' });
+    type(target, 'edited again');
+    await app.close();
+    expect(api.saveDraft.mock.calls[1][0]).toMatchObject({ draftId: 'draft-1' });
+  });
+
+  it('adopts the id each save answers, so a server that re-ids a replaced draft is followed, never doubled', async () => {
+    vi.useFakeTimers();
+    const { api, target } = render(emptyMessage());
+    api.saveDraft.mockResolvedValueOnce('id-a').mockResolvedValueOnce('id-b');
+    type(target, 'one');
+    await vi.advanceTimersByTimeAsync(IDLE);
+    type(target, 'two');
+    await vi.advanceTimersByTimeAsync(IDLE);
+    type(target, 'three');
+    await vi.advanceTimersByTimeAsync(IDLE);
+    expect(api.saveDraft.mock.calls.map((c) => c[0].draftId)).toEqual([null, 'id-a', 'id-b']);
   });
 });

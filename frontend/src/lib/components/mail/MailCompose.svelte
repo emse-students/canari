@@ -79,7 +79,8 @@
   import { formatFileSize } from '$lib/utils/fileSize';
   import { showToast } from '$lib/stores/toast.svelte';
   import { Log } from '$lib/utils/Log';
-  import { onMount, tick } from 'svelte';
+  import { onDestroy, onMount, tick } from 'svelte';
+  import { DraftAutosave, type DraftAutosaveState } from '$lib/mail/mailDraftAutosave';
   import {
     localDraftOf,
     mailDraftSlot,
@@ -352,6 +353,7 @@
   /** The server holds the message: the device copy goes, and nothing writes it again. */
   function settleLocalCopy(why: string): void {
     localSettled = true;
+    autosave.stop();
     forgetLocalCopy();
     Log.d('MAIL-UI', `the device copy of the mail is over (${why})`);
     onSettled?.();
@@ -363,6 +365,26 @@
     if (!keepable || !localChecked || localSettled) return;
     if (typed) void keepOnDevice(typed);
     else forgetLocalCopy();
+  });
+
+  // --- The server copy, saved after a pause in typing (`mailDraftAutosave.ts`, owner 2026-12-16) ---
+  /** The last autosave's outcome, shown as one discreet line; null before the first one. */
+  let autosaveState = $state<DraftAutosaveState>(null);
+  const autosave = new DraftAutosave({
+    snapshot: () => (dirty && !sending ? outgoing() : null),
+    save: (message) => api.saveDraft(message),
+    onSaved: (id) => (draft.draftId = id),
+    onState: (state) => (autosaveState = state),
+    reachable: () => !unreachable && navigator.onLine !== false,
+  });
+  onDestroy(() => autosave.stop());
+
+  $effect(() => {
+    // Tracks every typed field (the server's draft id is not one: it is an answer, not an edit) and
+    // the mailbox coming back, which retries a save the network refused.
+    const { draftId: _draftId, ...typed } = $state.snapshot(draft);
+    void [typed, quote, unreachable];
+    if (dirty && localChecked && !localSettled) autosave.notify();
   });
 
   async function attach(event: Event & { currentTarget: HTMLInputElement }) {
@@ -417,6 +439,9 @@
     Log.d('MAIL-UI', `send (${recipientCount} recipient(s), ${draft.attachments.length} file(s))`);
     sending = true;
     failure = null;
+    // An autosave in flight must land first: the send carries its draft id, so the sent mail removes it.
+    autosave.cancel();
+    await autosave.whenIdle();
     try {
       const outcome = await sendMessage(outgoing());
       // Owed or held: the outbox holds it sealed now, so the composer's own copy is over as well.
@@ -450,9 +475,14 @@
       return;
     }
     closing = true;
+    // An autosave in flight lands first (and carries its draft id), so a close replaces it, never doubles it.
+    autosave.cancel();
+    await autosave.whenIdle();
     Log.d('MAIL-UI', 'composer closed with content - saved as a draft');
     try {
-      draft.draftId = await api.saveDraft(outgoing());
+      const message = outgoing();
+      if (autosave.isSaved(message)) Log.d('MAIL-UI', 'the autosave already holds this content');
+      else draft.draftId = await api.saveDraft(message);
       settleLocalCopy('saved as a draft');
       showToast(m.mail_draft_saved(), 'info');
     } catch (err) {
@@ -505,6 +535,11 @@
     </Button>
   </header>
 
+  {#if autosaveState}
+    <p class="text-text-muted px-4 pb-1 text-xs" role="status" data-mail-autosave={autosaveState}>
+      {autosaveState === 'saved' ? m.mail_draft_saved() : m.mail_draft_not_saved()}
+    </p>
+  {/if}
   <div class="min-h-0 flex-1 overflow-y-auto">
     <div class="flex min-h-full flex-col">
       {#if senders.length > 1}
