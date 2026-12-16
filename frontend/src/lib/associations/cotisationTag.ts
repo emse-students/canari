@@ -4,6 +4,7 @@
 // association (name + logo) so the UI never surfaces the raw slug.
 
 import { getAssociation, type Association } from './api';
+import { routineFailure, swallowed } from '$lib/utils/swallowed';
 
 const COTISANT_PREFIX = /^cotisant:/i;
 // Trailing academic-year range, e.g. `-2026-2027` or a single year `-2026`.
@@ -56,7 +57,16 @@ export function resolveIssuingAssociation(id: string | null): Promise<Associatio
   if (!id) return Promise.resolve(null);
   let pending = issuingCache.get(id);
   if (!pending) {
-    pending = getAssociation(id).catch(() => null);
+    pending = getAssociation(id).catch((error: unknown) => {
+      // A VALUE for the caller (the slug stands in), and the loss is said once per association.
+      swallowed(
+        'COTISATION_TAG',
+        `reading the issuing association ${id.slice(0, 8)}`,
+        'w',
+        routineFailure
+      )(error);
+      return null;
+    });
     issuingCache.set(id, pending);
   }
   return pending;
