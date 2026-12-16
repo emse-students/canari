@@ -8,7 +8,6 @@ export {
   REVIEW_COHORT_BOUNDARY_CODE,
   TYPED_ELSEWHERE_CODES,
   WORDED_REFUSAL_CODES,
-  isContractRefusalCode,
   revokedDeviceOfRefusal,
   type RevokedDeviceIdentity,
 } from './refusalContract';
