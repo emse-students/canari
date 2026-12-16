@@ -24,6 +24,7 @@ import { MinesweeperScore } from './entities/minesweeper-score.entity';
 import { MinesweeperService } from './minesweeper.service';
 import { takeLogged } from '../common/testing/integration-log-guard.it-fixture';
 import { createModerationJournal } from '../common/testing/moderation-journal.it-fixture';
+import { noAchievements } from './minesweeper.achievements.stub';
 
 const URL = process.env.SOCIAL_IT_DATABASE_URL;
 const maybe = URL ? describe : describe.skip;
@@ -85,6 +86,7 @@ maybe('minesweeper per-promo ranking against PostgreSQL', () => {
     await q(migration('206_minesweeper_gap_tail.sql'));
     await q(migration('209_minesweeper_review_marks.sql'));
     await q(migration('210_minesweeper_play_context.sql'));
+    await q(migration('217_minesweeper_achievements.sql'));
     // A removed score, a ban and its lift journal themselves (migration 195).
     await createModerationJournal({ query: (sql) => q(sql) });
     for (const [id, promo] of PEOPLE) {
@@ -116,7 +118,8 @@ maybe('minesweeper per-promo ranking against PostgreSQL', () => {
       ds.getRepository(MinesweeperChallenge),
       ds.getRepository(MinesweeperScore),
       ds.getRepository(MinesweeperBan),
-      ds.getRepository(MinesweeperReplay)
+      ds.getRepository(MinesweeperReplay),
+      noAchievements
     );
   });
 

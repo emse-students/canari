@@ -44,7 +44,7 @@ describe('movePacking', () => {
   });
 
   it('refuses a time past the cap and a log past the move cap', () => {
-    expect(unpackMoves(packMoves([{ type: 'reveal', x: 0, y: 0, t: 7_200_001 }]))).toBeNull();
+    expect(unpackMoves(packMoves([{ type: 'reveal', x: 0, y: 0, t: 21_600_001 }]))).toBeNull();
     const many = Array.from({ length: MAX_PACKED_MOVES + 1 }, () => ({
       type: 'reveal' as const,
       x: 0,
