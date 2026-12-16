@@ -33,6 +33,12 @@ describe('pickCopyState', () => {
     expect(pickCopy.reading).toBeNull();
   });
 
+  it('forgets an unconsumed refusal when the same name starts a new copy', () => {
+    pickCopy.apply({ phase: 'refused', reason: 'too-large', name: 'big.pdf', limitMb: 200 });
+    pickCopy.apply({ phase: 'start', name: 'big.pdf' });
+    expect(pickCopy.takeRefusal('big.pdf')).toBeNull();
+  });
+
   it('remembers a size refusal by name, and says it once', () => {
     pickCopy.apply({ phase: 'refused', reason: 'too-large', name: 'big.pdf', limitMb: 200 });
     expect(pickCopy.takeRefusal('other.pdf')).toBeNull();

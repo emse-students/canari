@@ -3424,7 +3424,7 @@ FAILED `initialiser_mls` of B left them in place. The guarantee now:
   device's exit) logs at DEBUG.
 - **Open: the slot has no session generation** - a command of a destroyed client landing after the
   next `initialiser_mls` acts on the new manager, fenced only on the TypeScript side today
-  ([backlog](../backlog.d/mls-state-ownership-native-checkpoint-and-resume.md#p2---wp-checkpoint-cas-one-owner-of-the-mls-state-per-process-handed-over-by-the-platform-2026-10-27-design-reviewed-four-times-nothing-built)).
+  ([backlog](../backlog.d/mls-state-ownership-native-checkpoint-and-resume.md#p2---wp-checkpoint-cas-one-owner-of-the-mls-state-per-process-handed-over-by-the-platform-nothing-built)).
 
 The browser has no process-wide manager: the WASM client is a field of each `WebMlsService` instance,
 which the holder drops with its account, and the WASM module itself holds no manager or key.
@@ -3496,7 +3496,7 @@ has the before/after table).
   restart the browser and sign in again; meanwhile use the app or another browser, which are other
   devices and leave this one's state intact; ask support before any reset, which would erase it. The
   persistent case - what, if anything, the product offers after N starts - is an owed item
-  ([backlog](../backlog.d/mls-state-ownership-native-checkpoint-and-resume.md#p2---the-web-checkpoint-is-82--wasm-chacha20-seal---the-hardened-reader-merged-2074-the-writer-off-2026-10-12), item 5).
+  ([backlog](../backlog.d/mls-state-ownership-native-checkpoint-and-resume.md#p2---the-web-checkpoint-is-82--wasm-chacha20-seal---the-hardened-reader-merged-2074-the-writer-off), item 5).
 - **The seal runs on the calling thread, not the encrypt worker**: WebCrypto already runs the cipher
   off the JavaScript thread; what remains on it is the input copy, measured as the main thread's
   longest stall.
@@ -3521,7 +3521,7 @@ the release carrying the hardened reader ships with `MLS_STATE_SEAL_V2_WRITER_EN
 **the flip is its own later pull request, owed once BOTH floors are at or past the release tag that
 carries this reader**: production's `minClientVersion`, AND the lowest tag a web rollback is still
 allowed to reach. A tag, never a date ([durable-rules](../durable-rules.md)). Owed in
-[backlog](../backlog.d/mls-state-ownership-native-checkpoint-and-resume.md#p2---the-web-checkpoint-is-82--wasm-chacha20-seal---the-hardened-reader-merged-2074-the-writer-off-2026-10-12).
+[backlog](../backlog.d/mls-state-ownership-native-checkpoint-and-resume.md#p2---the-web-checkpoint-is-82--wasm-chacha20-seal---the-hardened-reader-merged-2074-the-writer-off).
 
 **Every reader, enumerated on `main` (2026-10-18), for the flip to rely on:** the web load
 (`loadAndInitWasm` -> `openMlsStateBlobV2`) is the ONE entry of the init, the PIN-recovery open
