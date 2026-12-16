@@ -620,6 +620,49 @@ describe('the award', () => {
     expect(second).not.toContain('first_step:0');
   });
 
+  it('credits older wins silently: the banner of a new win names only what that win earned', async () => {
+    const { service, addScore, rows } = build();
+    // Two wins that predate the achievements: no row holds anything yet.
+    addScore(1, { guessCount: 1 });
+    addScore(2, { guessCount: 1 });
+    addScore(3, { guessCount: 0, durationMs: 100_000 });
+    const announced = ids(await service.judgeNewWin('u1', 's3'));
+    expect(announced).toEqual(expect.arrayContaining(['kachow:1', 'kachow:2', 'kachow:3']));
+    expect(announced).not.toContain('first_step:0');
+    expect(announced).not.toContain('gamble:1');
+    // The older credit is held all the same, credited to its own win.
+    expect(rows.get('u1|first_step|0')?.scoreId).toBe('s1');
+    expect(rows.has('u1|gamble|1')).toBe(true);
+  });
+
+  it('a declaration announces only what its own game earned, older credits stay silent', async () => {
+    const { service, addScore, addChallenge, rows } = build();
+    addScore(1, { guessCount: 1 });
+    for (let i = 0; i < 9; i++) {
+      addChallenge(`l${i}`, { playedAt: new Date(Date.UTC(2026, 5, 1, 10 + i, 0)) });
+    }
+    // The tenth loss is the declared game: it is what earns "cheer", the older win's credits are silent.
+    addChallenge('l9', { playedAt: new Date(Date.UTC(2026, 5, 1, 19, 0)) });
+    const announced = ids(await service.declare('u1', 'tchao', 'l9'));
+    expect(announced).toContain('tchao:0');
+    expect(announced).toContain('cheer:0');
+    expect(announced).not.toContain('first_step:0');
+    expect(rows.has('u1|first_step|0')).toBe(true);
+  });
+
+  it('a read of the player own achievements credits the older wins without any game', async () => {
+    const { service, addScore } = build();
+    addScore(1, { guessCount: 1 });
+    addScore(2, { durationMs: 100_000 });
+    // A plain read changes nothing; the player's own read settles first.
+    expect((await service.view('u1')).earned).toEqual([]);
+    const own = (await service.view('u1', undefined, 'fr', true)).earned.map((e) => e.id);
+    expect(own).toEqual(expect.arrayContaining(['first_step', 'gamble', 'kachow']));
+    // And a second one finds nothing new (idempotent).
+    const again = (await service.view('u1', undefined, 'fr', true)).earned.map((e) => e.id);
+    expect(again.sort()).toEqual(own.sort());
+  });
+
   it('a removed score revokes what only it justified and keeps what another still does', async () => {
     const { service, addScore, rows, removeScore } = build();
     addScore(1, { durationMs: 100_000, flagActions: 0 });

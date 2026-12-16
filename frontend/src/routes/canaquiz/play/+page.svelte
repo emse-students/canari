@@ -4,7 +4,7 @@
   import JoinFlow from '$lib/components/canaquiz/game/JoinFlow.svelte';
   import PhoneScreen from '$lib/components/canaquiz/game/PhoneScreen.svelte';
   import { GameSession } from '$lib/canaquiz/gameSession.svelte';
-  import { joinGame, memberClient } from '$lib/canaquiz/gameApi';
+  import { joinAccess, joinGame, memberClient } from '$lib/canaquiz/gameApi';
   import { characterFor } from '$lib/canaquiz/gameCharacters';
   import { loadMyCharacter, saveMyCharacter } from '$lib/canaquiz/characterApi';
   import { DEFAULT_CHARACTER, type CanaquizCharacter } from '$lib/canaquiz/character';
@@ -66,6 +66,7 @@
       mine = await saveMyCharacter(c);
     }}
     onJoin={join}
+    needsPseudonym={async (code) => (await joinAccess(code)).pseudonyms}
   />
 {/if}
 

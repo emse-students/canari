@@ -77,7 +77,7 @@ A slide has no timer and no answer. After the last question `next` finishes the 
 
 **Events for the gateway.** Each transition commits first and then publishes through the `CanaquizEvents` port: `player.joined`, `question.opened`, `question.revealed` (per-player gained, correct, streak), `ranking.published`, `game.finished`. Slice 3 binds the Redis fan-out (below). A failing subscriber is logged and never undoes a transition.
 
-**Routes** (all under `/canaquiz`): `POST quizzes/:id/games` (host; body `mode`), `POST games/join` (`code`, `pseudonym`), `GET games/:id/state`, `POST games/:id/start|next|end`, `POST games/:id/answer` (`questionIndex`, `answer`: `{choices}`, `{value}` or `{text}`). Guests use the public routes of slice 3.
+**Routes** (all under `/canaquiz`): `POST quizzes/:id/games` (host; body `mode`), `POST games/join` (`code`, `pseudonym`), `GET games/access?code=` (peek: `{pseudonyms}`, same brake as join; the join flow skips the pseudonym step for a member when it is false, the server ignored a typed one anyway; a guest is always asked), `GET games/:id/state`, `POST games/:id/start|next|end`, `POST games/:id/answer` (`questionIndex`, `answer`: `{choices}`, `{value}` or `{text}`). Guests use the public routes of slice 3.
 
 **Specced.** Units: `canaquiz-scoring.spec.ts`, `canaquiz-ranking.spec.ts`. Integration (needs `SOCIAL_IT_DATABASE_URL`): `canaquiz-game.integration.spec.ts`, a two-player game on a fake clock covering the timer, the idempotence, the streaks across a poll and a slide, the gaps, the authority and the cascade.
 

@@ -329,6 +329,27 @@ export class CanaquizGameService {
   }
 
   /**
+   * What a member joining by `code` must be asked, answered BEFORE the join so the screen never asks for what the
+   * game ignores: whether the host switched pseudonyms on (off, the player is shown under their display name and a
+   * typed pseudonym is dropped by {@link join}). Same brake and same typed refusal as {@link join}: a wrong code is a
+   * failed guess like any other, so this route is no oracle for codes.
+   */
+  async accessOf(userId: string, code: string): Promise<{ pseudonyms: boolean }> {
+    this.logger.debug(`[CANAQUIZ] join access asked by user=${userId.slice(0, 8)}`);
+    this.checkJoinAllowance(userId, CANAQUIZ_JOIN_FAILURES_MAX);
+    const game = await this.liveGameOf(code);
+    if (!game) {
+      this.logger.log(`[CANAQUIZ] join access refused: no live game for that code`);
+      this.recordFailedJoin(userId);
+      throw new NotFoundException({
+        code: CANAQUIZ_CODE_UNKNOWN,
+        message: 'No game has this code.',
+      });
+    }
+    return { pseudonyms: game.pseudonyms };
+  }
+
+  /**
    * A member joins by code (rejoining returns the same player: points and streak kept, which is the
    * reconnect rule for a member). The name is the member's pseudonym when the host switched pseudonyms
    * on and one was typed, else their display name. A lobby the host closed refuses a NEW player only.

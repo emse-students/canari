@@ -64,6 +64,19 @@ export async function createGame(quizId: string, options: GameOptions): Promise<
   );
 }
 
+/**
+ * Whether a game asks its members for a pseudonym (the host's switch), read BEFORE the join so the screen never
+ * asks for a name the server would drop. The same brake as a join applies on the server (a wrong code is a failed guess).
+ */
+export async function joinAccess(code: string): Promise<{ pseudonyms: boolean }> {
+  Log.d('CANAQUIZ', 'asking what joining a game requires');
+  return memberJson<{ pseudonyms: boolean }>(
+    `games/access?code=${encodeURIComponent(code)}`,
+    undefined,
+    'Joining a game failed'
+  );
+}
+
 /** A member joins by code. */
 export async function joinGame(code: string, pseudonym?: string): Promise<JoinResult> {
   Log.d('CANAQUIZ', 'joining a game as a member');

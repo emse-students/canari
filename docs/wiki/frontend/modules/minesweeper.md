@@ -1295,7 +1295,7 @@ is the ONLY announcement: the end-of-game banner, fed by the submit's `achieveme
 
 **The Stats tab** (`MinesweeperStats`) leads with the personal record and what it gained since the first ranked win
 (`firstMs - bestMs`), then the rank now with the best rank ever, the rank inside the player's promo (a tile shown only with a promo and a win: `promo`, `promoRank`, SQL `/* stats:promorank */`), wins, played with the win rate, losses; the last 20 wins as a
-chart whose record bar is gold; and the strip of earned achievements ("7 sur 36"). It carries no average and no median (owner,
+chart whose record bar is gold; and the strip of earned achievements ("7 sur 35"). It carries no average and no median (owner,
 2026-12-16: they hid the progress; the server stopped computing them). `stats()` returns `firstMs` (oldest verified win) and
 `bestRank` (each personal-best-setting win ranked against the others' bests at that moment; banned players excluded; later
 removals not replayed). All three are SQL (`/* stats:first */`, `/* stats:bestrank */`, `/* stats:promorank */`) that the unit suite's fake does not run; `minesweeper.achievements.integration.spec.ts` (REAL PostgreSQL, gated on `SOCIAL_IT_DATABASE_URL`, run by CI) runs them, with migration 217 and the three `/* ach:* */` rank queries, `declare` and the revocation on a removed score.
@@ -1311,3 +1311,7 @@ posts `tutorial_done` (the whole training solved), `legacy_entry` (five taps on 
 `cell_clicks_100`, `mine_on_second_move`, `one_safe_cell_loss`, `loss_note` (decided by `achievementEvents.ts`). The server maps
 event to achievement (`DECLARE_EVENTS`), so the client bundle names no secret id. It is best effort: it never throws, and
 logs a refusal. A declaration is DURABLE: written to `canari.minesweeper.owed-declares` (`owedDeclares.ts`, validated on read, at most 8, the oldest dropped and logged) BEFORE it is sent, cleared only when the server answers (a 2xx, or a 4xx verdict other than 401, 408 and 429), and sent again at the next natural moment - the minesweeper opens, or a ranked result is delivered - with no timer. The server short-circuits an id already held, so a re-send costs one read. Loss causes keep their challenge id in the same entry.
+
+## Wins that predate the achievements, credited silently (1.11.1)
+
+The judge only ran at a game event, so an old win was credited at the player's NEXT game, and its banner then named the older credits too. Now `settle` runs a catch-up (insert-only `reconcileIn` under the per-player lock) on the owner's own read (`ownAchievements`), and `judgeNewWin` / `declare` run the same catch-up BEFORE the award, with the facts of the new game left out, so the end-of-game banner names only what that game earned. Chosen over a data migration: the judge (Paris days, speed tiers, meta achievements, rank standing) exists only in TypeScript, and a SQL copy would drift. It is idempotent (primary key), costs three reads under a lock, and `earnedAt` of a caught-up credit is the time of the read. Other players' views do not write, so they show it once the owner has opened the game or profile.
