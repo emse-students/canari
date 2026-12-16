@@ -88,8 +88,24 @@ file). Charter principle 2.
 - **An orphaned copy is swept.** A process that died between receiving the result and the end of the
   copy leaves a `copying` record: on every start, a copy this process is not itself running is
   orphaned, its bytes are deleted, a document proven new is removed and the loss is recorded.
+- **A dead pick never blocks the next save.** If the process dies after the picker called back and
+  before the copy was recorded, or a restored activity gets no result, the record stays `picking` and
+  every later save would answer `busy`. `SaveDocumentBridge.launch` therefore calls
+  `PendingSave.recoverStale(liveId, answeringId)` first: a `picking` record that is neither the save a
+  live page waits for nor the one the callback is answering is abandoned, its bytes are deleted and the
+  ending is recorded. The proof is the lifecycle, not a clock: Android delivers a restored picker
+  result before `onResume`, so once the current activity has resumed since `register` (`settled`) no
+  answer can still be on its way; before that, `launch` answers `busy`. `answeringId` is set in the
+  callback before `waiting` is cleared, and the check, `begin` and the `waiting` hand-over are one step
+  under a lock, so a launch never abandons a save that is being answered or begun.
+- **A document's size is trusted only when the provider agrees.** A cloud provider can report 0 through
+  the file descriptor for a document it has not downloaded. A 0 counts as "new and empty" only when
+  `OpenableColumns.SIZE` says 0 too (`DocumentSize.resolve`); a lone 0, or silence, is "unknown" and
+  nothing is deleted.
 - **A cloned camera track holds the camera too.** `MediaStreamTrack.prototype.clone` joins the clone to
   its original's hold, which ends only when the original and every clone has stopped.
-- **Known limits.** A 0-byte document the picker created whose result died with the process cannot be
+- **Known limits.** When the size is unknown and the copy fails, the document may be left empty or
+  partial and the notice only says the save failed (it cannot tell the member the file is incomplete
+  without a new status; the pre-existing document is never deleted). A 0-byte document the picker created whose result died with the process cannot be
   identified, so it stays. The "Compile Android app" job is the only compile of the bridge Kotlin; the
   pure logic (`PendingSave`) is unit-tested on the JVM.

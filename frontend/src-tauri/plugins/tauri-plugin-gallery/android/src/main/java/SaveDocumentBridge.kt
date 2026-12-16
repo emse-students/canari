@@ -11,6 +11,8 @@ import android.webkit.MimeTypeMap
 import androidx.activity.ComponentActivity
 import androidx.activity.result.ActivityResultLauncher
 import androidx.activity.result.contract.ActivityResultContract
+import androidx.lifecycle.Lifecycle
+import androidx.lifecycle.LifecycleEventObserver
 import app.tauri.plugin.Invoke
 import app.tauri.plugin.JSObject
 import java.io.File
@@ -44,8 +46,21 @@ object SaveDocumentBridge {
     @Volatile private var onOutcome: (() -> Unit)? = null
     @Volatile private var owner: ComponentActivity? = null
 
-    /** The save this process is copying right now (an orphan sweep must not touch it). */
-    @Volatile private var copyingId: String? = null
+    /**
+     * The save the picker just answered, from the callback until its copy ends (an orphan sweep must
+     * not touch it). Set on the main thread BEFORE `waiting` is cleared, so a launch that sees no
+     * waiting page and then reads this cannot miss it.
+     */
+    @Volatile private var answeringId: String? = null
+
+    /**
+     * True once the current activity has resumed since [register]. Android delivers a restored
+     * picker result before `onResume`, so after this a pick record nobody owns is dead for good.
+     */
+    @Volatile private var settled = false
+
+    /** Makes the stale-record check, the `begin` and the `waiting` hand-over one step across threads. */
+    private val launchLock = Any()
 
     /** The page call waiting for the picker, and the save it is for. */
     private class Waiting(val id: String, val invoke: Invoke)
@@ -72,10 +87,11 @@ object SaveDocumentBridge {
             val resolver = context.contentResolver
             val target = Uri.parse(uri)
             val own = resolver.openFileDescriptor(target, "r")?.use { it.statSize.takeIf { n -> n >= 0 } }
-            if (own != null) return own
-            return resolver.query(target, arrayOf(OpenableColumns.SIZE), null, null, null)?.use { c ->
+            val recorded = resolver.query(target, arrayOf(OpenableColumns.SIZE), null, null, null)?.use { c ->
                 if (c.moveToFirst() && !c.isNull(0)) c.getLong(0) else null
             }
+            // A 0 from one source alone is not trusted (a cloud provider may report 0 for a full document).
+            return DocumentSize.resolve(own, recorded)
         }
 
         override fun delete(uri: String) {
@@ -94,9 +110,16 @@ object SaveDocumentBridge {
     fun register(activity: ComponentActivity, freshStart: Boolean, onOutcome: () -> Unit) {
         val context = activity.applicationContext
         owner = activity
+        settled = false
+        activity.lifecycle.addObserver(LifecycleEventObserver { _, event ->
+            if (event == Lifecycle.Event.ON_RESUME && owner === activity) {
+                Log.d(TAG, "the activity resumed: restored picker results have been delivered")
+                settled = true
+            }
+        })
         this.onOutcome = onOutcome
         // Every start, fresh or not: a copy a dead process left is swept at once, a pick only on a fresh one.
-        pending(context).recoverLeftover(freshStart, copyingId, guard(context))?.let {
+        pending(context).recoverLeftover(freshStart, answeringId, guard(context))?.let {
             Log.w(TAG, "a save was left pending by a process that no longer exists, it is reported to the page")
             onOutcome()
         }
@@ -104,6 +127,7 @@ object SaveDocumentBridge {
         launcher = activity.activityResultRegistry.register(REGISTRY_KEY, Contract()) { uri ->
             Log.i(TAG, "the picker answered (document=${uri != null})")
             val answered = waiting
+            answeringId = answered?.id ?: pending(context).pendingId()
             waiting = null
             io.execute { finish(context, answered, uri?.toString()) }
         }
@@ -136,19 +160,32 @@ object SaveDocumentBridge {
             return
         }
         val safe = DownloadFile.safeName(name)
-        try {
-            pending(context).begin(id, File(path), safe, typeFor(safe, mime))
-        } catch (e: SaveBusyException) {
-            // A typed answer, never a replacement: the page queues its saves and must not get here.
-            Log.e(TAG, "launch: refused, a save is still pending")
-            invoke.resolve(JSObject().put("status", "busy"))
-            return
-        } catch (e: Exception) {
-            Log.e(TAG, "launch: the pending copy was not kept: ${e.javaClass.simpleName}")
-            invoke.reject("saveDocumentAs failed: ${e.javaClass.simpleName}")
-            return
+        synchronized(launchLock) {
+            try {
+                if (!settled) {
+                    // A restored picker result may still be on its way: never match it with a new save.
+                    Log.w(TAG, "launch: refused, the activity has not resumed yet (a picker result may be pending)")
+                    throw SaveBusyException("the activity has not resumed yet")
+                }
+                // Read `waiting` first, then `answeringId`: the callback sets them in the opposite order.
+                val live = waiting?.id
+                pending(context).recoverStale(live, answeringId, guard(context))?.let {
+                    Log.w(TAG, "launch: a pick nobody can answer any more was abandoned, it is reported to the page")
+                    onOutcome?.invoke()
+                }
+                pending(context).begin(id, File(path), safe, typeFor(safe, mime))
+            } catch (e: SaveBusyException) {
+                // A typed answer, never a replacement: the page queues its saves and must not get here.
+                Log.e(TAG, "launch: refused, a save is still pending")
+                invoke.resolve(JSObject().put("status", "busy"))
+                return
+            } catch (e: Exception) {
+                Log.e(TAG, "launch: the pending copy was not kept: ${e.javaClass.simpleName}")
+                invoke.reject("saveDocumentAs failed: ${e.javaClass.simpleName}")
+                return
+            }
+            waiting = Waiting(id, invoke)
         }
-        waiting = Waiting(id, invoke)
         activity.runOnUiThread {
             try {
                 Log.i(TAG, "launch: opening the picker")
@@ -185,7 +222,6 @@ object SaveDocumentBridge {
 
     private fun finish(context: Context, answered: Waiting?, uri: String?) {
         val id = answered?.id
-        copyingId = id ?: pending(context).pendingId()
         val end = try {
             pending(context).finish(
                 id,
@@ -197,7 +233,7 @@ object SaveDocumentBridge {
             Log.e(TAG, "finish: ${e.javaClass.simpleName}")
             SaveEnd.Failed(id, null, "unexpected ${e.javaClass.simpleName}")
         } finally {
-            copyingId = null
+            answeringId = null
         }
         deliver(context, end, answered?.invoke)
     }

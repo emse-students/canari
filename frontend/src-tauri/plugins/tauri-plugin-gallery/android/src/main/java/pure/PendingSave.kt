@@ -206,16 +206,31 @@ class PendingSave(private val dir: File, private val log: (String) -> Unit = {})
      *   removed with the picker open, so no result can ever come. It is abandoned, no clock.
      * Returns the ending recorded, or null when there was nothing to say.
      */
-    fun recoverLeftover(freshStart: Boolean, inFlightId: String?, documents: DocumentGuard): SaveEnd? {
+    fun recoverLeftover(freshStart: Boolean, inFlightId: String?, documents: DocumentGuard): SaveEnd? =
+        sweep(inFlightId, documents) { freshStart }
+
+    /**
+     * Called by a launch once the activity's picker results have all been delivered (Android delivers
+     * a restored result before `onResume`, so no answer can still be on its way): a record in state
+     * `picking` that is neither the save a live page waits for (`liveId`) nor one being answered right
+     * now (`inFlightId`) can never be answered - the process died after the picker called back and
+     * before the copy was recorded, or the restored activity got no result. It is abandoned, so the
+     * next save is not refused as busy until the task is removed. No clock: the proof is the lifecycle
+     * order plus "nobody here owns this id". An orphaned `copying` record is swept the same way.
+     */
+    fun recoverStale(liveId: String?, inFlightId: String?, documents: DocumentGuard): SaveEnd? =
+        sweep(inFlightId, documents) { it.id != liveId && it.id != inFlightId }
+
+    private fun sweep(inFlightId: String?, documents: DocumentGuard, pickIsDead: (PendingRecord) -> Boolean): SaveEnd? {
         val pending = synchronized(LOCK) {
             val r = readRecord()
             sweepStrayData(r?.id)
             r
         } ?: return null
         val orphanCopy = pending.state == COPYING && pending.id != inFlightId
-        val abandonedPick = freshStart && pending.state == PICKING
+        val abandonedPick = pending.state == PICKING && pickIsDead(pending)
         if (!orphanCopy && !abandonedPick) return null
-        log("recoverLeftover: a save was pending (state ${pending.state}), fresh start $freshStart") // log-safe: a state word and a boolean
+        log("recoverLeftover: a save was pending (state ${pending.state})") // log-safe: a state word
         val end: SaveEnd = if (orphanCopy) {
             if (pending.fresh == "true" && pending.uri.isNotEmpty()) removeDocument(pending.uri, documents)
             SaveEnd.Failed(pending.id, pending.name, "the process ended while copying", lostPrevious = pending.fresh == "false")

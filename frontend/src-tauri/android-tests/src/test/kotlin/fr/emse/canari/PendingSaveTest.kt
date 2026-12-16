@@ -3,6 +3,7 @@ package fr.emse.canari
 import app.tauri.gallery.CopyStats
 import app.tauri.gallery.DocumentCopy
 import app.tauri.gallery.DocumentGuard
+import app.tauri.gallery.DocumentSize
 import app.tauri.gallery.PendingSave
 import app.tauri.gallery.SaveBusyException
 import app.tauri.gallery.SaveEnd
@@ -330,5 +331,46 @@ class PendingSaveTest {
         pending.begin("s1", staged(), "a.txt", "text/plain")
         pending.clear("s1")
         assertEquals(emptyList<String>(), pendingFiles())
+    }
+
+    @Test
+    fun `a pick nobody owns is abandoned at launch so the next save is not refused as busy`() {
+        pending.begin("dead", staged(), "a.txt", "text/plain")
+        val end = PendingSave(dir).recoverStale(null, null, documents)
+        assertTrue(end is SaveEnd.Abandoned)
+        assertEquals(emptyList<String>(), pendingFiles().filter { it.startsWith("pending") })
+        assertEquals("abandoned", pending.takeOutcome()?.status)
+        pending.begin("next", staged(), "b.txt", "text/plain")
+        assertEquals("next", pending.pendingId())
+    }
+
+    @Test
+    fun `a pick a live page waits for, or one being answered right now, is never abandoned`() {
+        pending.begin("s1", staged(), "a.txt", "text/plain")
+        assertNull("the live page owns it", PendingSave(dir).recoverStale("s1", null, documents))
+        assertNull("the callback is answering it", PendingSave(dir).recoverStale(null, "s1", documents))
+        assertEquals("s1", pending.pendingId())
+        assertTrue(File(dir, "pending-s1.bin").isFile)
+    }
+
+    @Test
+    fun `an orphaned copy is swept at launch too and a copy in flight is not`() {
+        pending.begin("s1", staged(), "a.txt", "text/plain")
+        File(dir, "pending.txt").writeText("s1\na.txt\ntext/plain\ncopying\ncontent://x/1\ntrue\n")
+        assertNull(PendingSave(dir).recoverStale(null, "s1", documents))
+        assertTrue(PendingSave(dir).recoverStale(null, null, documents) is SaveEnd.Failed)
+        assertEquals(listOf("content://x/1"), deleted)
+    }
+
+    @Test
+    fun `a size of zero is trusted only when both provider answers say zero`() {
+        assertEquals(0L, DocumentSize.resolve(0, 0))
+        assertNull("a cloud provider may report 0 through the descriptor", DocumentSize.resolve(0, null))
+        assertNull(DocumentSize.resolve(null, 0))
+        assertEquals(1234L, DocumentSize.resolve(0, 1234))
+        assertEquals(1234L, DocumentSize.resolve(1234, 0))
+        assertEquals(77L, DocumentSize.resolve(77, null))
+        assertEquals(88L, DocumentSize.resolve(null, 88))
+        assertNull(DocumentSize.resolve(null, null))
     }
 }
