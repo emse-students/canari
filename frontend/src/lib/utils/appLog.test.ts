@@ -1208,6 +1208,8 @@ describe('the leave-screen hand-off to the native process (iPhone 12, 1.10.3-alp
     expect(hold.events.slice(0, 2)).toEqual(['spill:append', 'begin:applog']);
     const record = JSON.parse(spill.file[0]);
     expect(record.lastSeq - record.firstSeq).toBe(record.text.split('\n').length - 1);
+    // A contiguous run carries no per-line numbers.
+    expect(record).not.toHaveProperty('seqs');
     expect(record.text.split('\n').map(lineOf)).toEqual(['[API] tab one', '[API] tab two']);
     await holdsSettled();
   });
@@ -1366,6 +1368,51 @@ describe('the leave-screen hand-off to the native process (iPhone 12, 1.10.3-alp
       { length: last - first + 1 },
       (_, i) => `2026-12-15 10:00:0${i} L [API] ${session} #${first + i}`
     ).join('\n'),
+  });
+
+  it('a run with a hole (a memory-bound drop inside a re-queued batch) is handed over with its exact line numbers', async () => {
+    vi.spyOn(console, 'error').mockImplementation(() => {});
+    vi.spyOn(console, 'info').mockImplementation(() => {});
+    spill.available = false;
+    appLog.installAppLogFlushTriggers();
+    appLog.captureConsoleLine('log', ['[API] taken one']);
+    appLog.captureConsoleLine('log', ['[API] taken two']);
+    // The leave write takes the batch, then is cut short LATER (WebKit delivers the abort on resume).
+    let abort: (e: unknown) => void = () => {};
+    let first = true;
+    vi.spyOn(FakeDatabase.prototype, 'transaction').mockImplementation((() => {
+      if (first) {
+        first = false;
+        return new Promise((_resolve, reject) => {
+          abort = reject;
+        });
+      }
+      throw new DOMException('Transaction aborted', 'AbortError');
+    }) as never);
+    screen.change(false);
+    await nextTask(); // the write has opened its transaction and is waiting on it
+    // While it is in flight, more than the memory bound arrives: its own front is dropped.
+    const big = 'x'.repeat(380);
+    for (let i = 0; i < Math.ceil(appLog.MAX_PENDING_CHARS / 380) + 50; i++) {
+      appLog.captureConsoleLine('log', [`[B] ${i} ${big}`]);
+    }
+    abort(new DOMException('Transaction aborted', 'AbortError'));
+    await holdsSettled();
+    await appLog.flushAppLog();
+    // The re-queued batch now holds [taken one, taken two, ...arrived tail]: a hole between them.
+    spill.available = true;
+    appLog.captureConsoleLine('log', ['[LIFECYCLE] after the requeue']);
+    expect(spill.file).toHaveLength(1);
+    const record = JSON.parse(spill.file[0]);
+    const lines = record.text.split('\n');
+    expect(record.seqs).toHaveLength(lines.length);
+    expect(record.seqs[0]).toBe(record.firstSeq);
+    expect(record.seqs[record.seqs.length - 1]).toBe(record.lastSeq);
+    expect(record.lastSeq - record.firstSeq + 1).toBeGreaterThan(lines.length);
+    expect(lineOf(lines[0])).toBe('[API] taken one');
+    expect(lineOf(lines[lines.length - 1])).toBe('[LIFECYCLE] after the requeue');
+    // Numbers strictly increase, and the hole sits right after the taken lines.
+    expect(record.seqs[2] - record.seqs[1]).toBeGreaterThan(1);
   });
 
   it('a record with holes is trimmed by line number at the fold: no line stored twice, none lost', async () => {
