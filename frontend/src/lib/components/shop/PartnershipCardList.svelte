@@ -1,4 +1,5 @@
 <script lang="ts">
+  import Button from '$lib/components/ui/Button.svelte';
   import {
     claimPartnership,
     SocialApiError,
@@ -213,30 +214,31 @@
                     {claimedCode}
                   </p>
                 </div>
-                <button
-                  type="button"
+                <Button
+                  variant="ghost"
+                  icon
                   onclick={() => void handleCopy(claimedCode)}
-                  class="ui-icon-button text-text-muted hover:bg-accent/20 hover:text-text-main shrink-0 rounded-lg transition-colors"
                   aria-label={m.shop_partnership_copy_code()}
                   title={m.shop_partnership_copy_code()}
                 >
                   <Copy size={16} />
-                </button>
+                </Button>
               </div>
             {:else}
               {#if claimErrors[card.id]}
                 <p class="text-red-err mb-1 text-xs">{claimErrors[card.id]}</p>
               {/if}
-              <button
-                type="button"
+              <Button
+                variant="primary"
+                size="compact"
                 onclick={() => handleClaim(card)}
                 disabled={claiming === card.id}
-                class="bg-accent text-on-accent hover:bg-accent-hover w-full rounded-lg px-3 py-1.5 text-xs font-bold transition-colors disabled:opacity-50"
+                class="w-full"
               >
                 {claiming === card.id
                   ? m.shop_partnership_claiming()
                   : m.shop_partnership_claim_button()}
-              </button>
+              </Button>
             {/if}
           </div>
         </div>
