@@ -7,6 +7,7 @@ import { refusalFromResponse } from '$lib/utils/apiRefusalError';
 import { Log } from '$lib/utils/Log';
 import { LATEST_GENERATOR_VERSION, type GeneratorVersion, type MinesweeperConfig } from './game';
 import { packMoves } from './movePacking';
+import { loadOwedDeclares, oweDeclare, settleDeclare } from './owedDeclares';
 import type { ReplaySource, TimedMove } from './replay';
 import type { MinesweeperAchievementsView, UnlockedAchievement } from './achievements';
 
@@ -322,6 +323,48 @@ export async function declareMinesweeperAchievement(
   event: AchievementEvent,
   challengeId?: string
 ): Promise<UnlockedAchievement[]> {
+  const entry = { event, challengeId };
+  // DURABLE BEFORE SENT: owed until the server answers, so an offline failure is sent again later.
+  oweDeclare(entry);
+  const { settled, unlocked } = await postDeclare(event, challengeId);
+  if (settled) settleDeclare(entry);
+  return unlocked;
+}
+
+/** True for an answer that ends the debt: a 2xx, or a 4xx that is a verdict (a retry would be refused the same). */
+function declareSettled(status: number): boolean {
+  if (status >= 200 && status < 300) return true;
+  return status >= 400 && status < 500 && status !== 401 && status !== 408 && status !== 429;
+}
+
+let resending = false;
+
+/**
+ * Sends again every declaration still owed (the minesweeper opened, a ranked result was delivered): idempotent on the
+ * server, which answers at once for an id already held. Returns what they unlocked; never throws.
+ */
+export async function resendOwedDeclares(): Promise<UnlockedAchievement[]> {
+  const owed = loadOwedDeclares();
+  if (owed.length === 0 || resending) return [];
+  resending = true;
+  Log.d('minesweeper', `resending ${owed.length} owed declaration(s)`);
+  const unlocked: UnlockedAchievement[] = [];
+  try {
+    for (const entry of owed) {
+      const out = await postDeclare(entry.event, entry.challengeId);
+      if (out.settled) settleDeclare(entry);
+      unlocked.push(...out.unlocked);
+    }
+  } finally {
+    resending = false;
+  }
+  return unlocked;
+}
+
+async function postDeclare(
+  event: string,
+  challengeId?: string
+): Promise<{ settled: boolean; unlocked: UnlockedAchievement[] }> {
   Log.d('minesweeper', `declare achievement event=${event} challenge=${challengeId ?? '-'}`);
   try {
     const res = await apiFetch(`${minesweeperBase()}/achievements/declare`, {
@@ -330,14 +373,18 @@ export async function declareMinesweeperAchievement(
       body: JSON.stringify({ event, challengeId }),
     });
     if (!res.ok) {
-      Log.w('minesweeper', `declare achievement refused event=${event} status=${res.status}`);
-      return [];
+      const settled = declareSettled(res.status);
+      Log.w(
+        'minesweeper',
+        `declare achievement refused event=${event} status=${res.status} settled=${settled}`
+      );
+      return { settled, unlocked: [] };
     }
     const body = (await res.json()) as { achievements?: UnlockedAchievement[] };
-    return body.achievements ?? [];
+    return { settled: true, unlocked: body.achievements ?? [] };
   } catch (error) {
-    Log.w('minesweeper', `declare achievement failed event=${event}: ${String(error)}`);
-    return [];
+    Log.w('minesweeper', `declare achievement failed event=${event}, kept owed: ${String(error)}`);
+    return { settled: false, unlocked: [] };
   }
 }
 

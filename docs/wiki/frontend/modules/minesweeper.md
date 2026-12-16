@@ -1302,4 +1302,4 @@ removals not replayed). Both are SQL (`/* stats:first */`, `/* stats:bestrank */
 posts `tutorial_done` (the whole training solved), `legacy_entry` (five taps on the Settings header), and, in a ranked game,
 `cell_clicks_100`, `mine_on_second_move`, `one_safe_cell_loss`, `loss_note` (decided by `achievementEvents.ts`). The server maps
 event to achievement (`DECLARE_EVENTS`), so the client bundle names no secret id. It is best effort: it never throws, and
-logs a refusal.
+logs a refusal. A declaration is DURABLE: written to `canari.minesweeper.owed-declares` (`owedDeclares.ts`, validated on read, at most 8, the oldest dropped and logged) BEFORE it is sent, cleared only when the server answers (a 2xx, or a 4xx verdict other than 401, 408 and 429), and sent again at the next natural moment - the minesweeper opens, or a ranked result is delivered - with no timer. The server short-circuits an id already held, so a re-send costs one read. Loss causes keep their challenge id in the same entry.

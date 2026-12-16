@@ -98,7 +98,11 @@
     watchReveal,
   } from '$lib/minesweeper/cheat';
   import { springTrap } from '$lib/minesweeper/trap';
-  import { declareMinesweeperAchievement, type AchievementEvent } from '$lib/minesweeper/api';
+  import {
+    declareMinesweeperAchievement,
+    resendOwedDeclares,
+    type AchievementEvent,
+  } from '$lib/minesweeper/api';
   import { lossEvents, noteCellClick, safeCellsLeft } from '$lib/minesweeper/achievementEvents';
   import {
     createInputWitness,
@@ -595,6 +599,8 @@
     try {
       const outcome = await deliverPendingSubmit(userId, challengeId);
       if (outcome) applyOutcome(outcome);
+      // The server just answered: the moment to send again what an offline spell left owed.
+      if (outcome?.kind === 'accepted') void resendOwed();
     } finally {
       submitPending = false;
     }
@@ -617,6 +623,12 @@
     }
   }
 
+  /** Sends again what is still owed; what it unlocks joins the end-of-game banner. */
+  async function resendOwed() {
+    const unlocked = await resendOwedDeclares();
+    if (unlocked.length > 0) declaredAchievements = [...declaredAchievements, ...unlocked];
+  }
+
   /** Tells the server one fact only the phone saw; what it unlocks joins the end-of-game banner. Best effort: the call never throws. */
   async function declareEvent(event: AchievementEvent, withChallenge?: string) {
     const unlocked = await declareMinesweeperAchievement(event, withChallenge);
@@ -629,6 +641,8 @@
    * per visit, so the reset is the mount.
    */
   onMount(() => {
+    // A declaration the server never answered (offline) is sent again now: a natural moment, no timer.
+    void resendOwed();
     startGame();
     void afterBoardChange();
     const userId = currentUserId();

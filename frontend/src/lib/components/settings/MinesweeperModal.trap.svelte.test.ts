@@ -12,6 +12,7 @@ import { CHALLENGE, createBoard, revealCell } from '$lib/minesweeper/game';
 
 const startChallenge = vi.hoisted(() => vi.fn());
 const declare = vi.hoisted(() => vi.fn());
+const resend = vi.hoisted(() => vi.fn());
 /** Whether the browser made the events of this test: the synthetic ones of a test never are, so the test says. */
 const input = vi.hoisted(() => ({ trusted: true }));
 
@@ -26,6 +27,7 @@ vi.mock('$lib/minesweeper/api', () => ({
   submitMinesweeperChallenge: vi.fn(),
   reportMinesweeperChallengeStarted: vi.fn().mockResolvedValue(undefined),
   declareMinesweeperAchievement: declare,
+  resendOwedDeclares: resend,
   formatDurationMs: (ms: number) => `${ms}ms`,
   MinesweeperBannedError: class extends Error {},
   MinesweeperUpdateRequiredError: class extends Error {},
@@ -53,6 +55,7 @@ beforeEach(() => {
   localStorage.clear();
   startChallenge.mockReset();
   declare.mockReset().mockResolvedValue([]);
+  resend.mockReset().mockResolvedValue([]);
   startChallenge.mockResolvedValue({ challengeId: 'c1', seed: SEED, generatorVersion: 1 });
   vi.mocked(springTrap).mockClear();
   input.trusted = true;
@@ -123,6 +126,11 @@ describe('MinesweeperModal - the trap', () => {
     const banner = document.querySelector('[data-testid="minesweeper-achievement-banner"]');
     expect(banner?.textContent).toContain('Server label');
     expect(banner?.querySelector('[data-testid="server-art"]')).not.toBeNull();
+  });
+
+  it('sends again what is owed when the game opens', async () => {
+    await openAndDig(true);
+    expect(resend).toHaveBeenCalled();
   });
 
   it('wins nothing and loses nothing at a human pace: the same safe cells, 150 ms apart', async () => {

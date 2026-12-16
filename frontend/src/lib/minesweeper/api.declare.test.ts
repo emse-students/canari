@@ -1,3 +1,4 @@
+// @vitest-environment happy-dom
 /**
  * THE CLIENT'S DECLARATIONS (owner, 2026-12-16): the phone names an EVENT (never a secret id), with the challenge when
  * the game was ranked, and a failure never reaches the player: it returns nothing and logs.
@@ -11,9 +12,11 @@ vi.mock('$lib/utils/appVersion', () => ({
   withClientVersionHeader: (h: Record<string, string> = {}) => h,
 }));
 
-import { declareMinesweeperAchievement } from './api';
+import { declareMinesweeperAchievement, resendOwedDeclares } from './api';
+import { loadOwedDeclares } from './owedDeclares';
 
 beforeEach(() => {
+  localStorage.clear();
   apiFetch.mockReset();
   vi.spyOn(console, 'debug').mockImplementation(() => {});
   vi.spyOn(console, 'warn').mockImplementation(() => {});
@@ -40,5 +43,41 @@ describe('declareMinesweeperAchievement', () => {
   it('returns nothing, and does not throw, when the network fails', async () => {
     apiFetch.mockRejectedValue(new Error('offline'));
     expect(await declareMinesweeperAchievement('tutorial_done')).toEqual([]);
+  });
+
+  it('keeps a declaration owed when it was not answered, sends it again at the next open, and clears it on the 2xx', async () => {
+    apiFetch.mockRejectedValue(new Error('offline'));
+    await declareMinesweeperAchievement('tutorial_done');
+    expect(loadOwedDeclares()).toEqual([{ event: 'tutorial_done', challengeId: undefined }]);
+    // A 5xx is no answer either.
+    apiFetch.mockResolvedValue(new Response('', { status: 503 }));
+    expect(await resendOwedDeclares()).toEqual([]);
+    expect(loadOwedDeclares()).toHaveLength(1);
+    // The next open reaches the server: sent again, cleared.
+    apiFetch.mockResolvedValue(
+      new Response(JSON.stringify({ achievements: [{ id: 'pic_sings', tier: 0 }] }), {
+        status: 200,
+      })
+    );
+    expect(await resendOwedDeclares()).toEqual([{ id: 'pic_sings', tier: 0 }]);
+    expect(JSON.parse(apiFetch.mock.calls.at(-1)![1].body)).toEqual({ event: 'tutorial_done' });
+    expect(loadOwedDeclares()).toEqual([]);
+    // Nothing owed: nothing sent.
+    apiFetch.mockClear();
+    await resendOwedDeclares();
+    expect(apiFetch).not.toHaveBeenCalled();
+  });
+
+  it('keeps the challenge of a loss cause owed, and drops a declaration the server refused for good', async () => {
+    apiFetch.mockRejectedValue(new Error('offline'));
+    await declareMinesweeperAchievement('loss_note', 'c9');
+    expect(loadOwedDeclares()).toEqual([{ event: 'loss_note', challengeId: 'c9' }]);
+    apiFetch.mockResolvedValue(new Response('', { status: 400 }));
+    await resendOwedDeclares();
+    expect(loadOwedDeclares()).toEqual([]);
+    // A 401 or 429 is no verdict: still owed.
+    apiFetch.mockResolvedValue(new Response('', { status: 401 }));
+    await declareMinesweeperAchievement('legacy_entry');
+    expect(loadOwedDeclares()).toHaveLength(1);
   });
 });
