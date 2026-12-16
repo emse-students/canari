@@ -24,10 +24,10 @@ import type { MinesweeperBoard, MinesweeperMove } from './engine/game';
  *    ranked challenge, never revokes (nobody gains anything by faking these);
  *  - `meta`: a function of the other rows ("every tier at gold", "every other one").
  */
-export type AchievementKind = 'win' | 'event' | 'history' | 'declared' | 'meta';
+type AchievementKind = 'win' | 'event' | 'history' | 'declared' | 'meta';
 
 /** One catalogue entry: `tiers` is 0 for an achievement with no tiers. */
-export interface AchievementDef {
+interface AchievementDef {
   id: string;
   kind: AchievementKind;
   tiers: number;
@@ -83,7 +83,7 @@ export const CATALOGUE: readonly AchievementDef[] = [
 const BY_ID = new Map(CATALOGUE.map((d) => [d.id, d]));
 
 /** The stable ids of the achievements. A client names them through Paraglide; a renamed label never moves an id. */
-export type AchievementId = string;
+type AchievementId = string;
 
 /** The catalogue entry of `id`, or undefined for an id this build does not know. */
 export function achievementDef(id: string): AchievementDef | undefined {
@@ -100,10 +100,34 @@ export function isSecretAchievement(id: string): boolean {
   return BY_ID.get(id)?.secret === true;
 }
 
+/**
+ * The longest a ranked win is accepted at (the submit DTO's `claimedDurationMs` and `t`, `movePacking.ts`): ONE constant
+ * so that nothing judges a game "over" before a win could still arrive. Six hours: a long honest game is never refused
+ * (`docs/wiki/decisions/2026-12-16/minesweeper-long-wins-are-accepted.md`).
+ */
+export const ACCEPTED_WIN_MS = 6 * 3_600_000;
+
 /** The ids a phone may DECLARE (`kind: 'declared'`). */
 export const DECLARABLE_IDS: readonly string[] = CATALOGUE.filter((d) => d.kind === 'declared').map(
   (d) => d.id
 );
+/**
+ * The declarable ids whose cause is a LOST game (the second click was a mine, one safe cell left, the anti-cheat trap):
+ * a challenge that was already submitted, rejected or won cannot be declared for them.
+ */
+export const LOSS_CAUSE_IDS: readonly string[] = ['tchao', 'lounes', 'trap'];
+/**
+ * The events a phone sends, mapped to the achievement each declares. The wire carries the EVENT, never the id, and the
+ * trap one has a neutral name: the client source then names no secret id.
+ */
+export const DECLARE_EVENTS: Readonly<Record<string, string>> = {
+  tutorial_done: 'pic_sings',
+  legacy_entry: 'og',
+  cell_clicks_100: 'chief',
+  mine_on_second_move: 'tchao',
+  one_safe_cell_loss: 'lounes',
+  loss_note: 'trap',
+};
 /** The declarable ids that need no ranked challenge: the tutorial and the old Settings entry, played outside a game. */
 export const DECLARABLE_WITHOUT_CHALLENGE: readonly string[] = ['pic_sings', 'og'];
 
@@ -118,34 +142,34 @@ export const GAMBLE_TIERS: readonly number[] = [1, 5, 10];
 /** "Ka-tchow !": time of ONE ranked win, ms, "under" (strict): bronze 10 min, silver 5 min, gold 3 min. */
 export const SPEED_TIERS_MS: readonly number[] = [600_000, 300_000, 180_000];
 /** "Enjoy ton ban": under this, an absurd time (a hand's floor: the anti-cheat refuses above 3.5 moves a second). */
-export const BAN_UNDER_MS = 90_000;
+const BAN_UNDER_MS = 90_000;
 /** "Demineur : le film" and "Director's cut": a ranked win that lasted at least this long. */
-export const FILM_MS = 3_600_000;
-export const DIRECTOR_MS = 7_200_000;
+const FILM_MS = 3_600_000;
+const DIRECTOR_MS = 7_200_000;
 /** "Vers l'infini et au-dela" tiers: ranked wins. */
-export const INFINITY_TIERS: readonly number[] = [10, 50, 100];
+const INFINITY_TIERS: readonly number[] = [10, 50, 100];
 /** "Temps de cerveau disponible" tiers and "Boudier tier": cumulated ranked play time, hours. */
-export const BRAIN_TIERS_H: readonly number[] = [1, 10, 50];
-export const BOUDIER_H = 100;
+const BRAIN_TIERS_H: readonly number[] = [1, 10, 50];
+const BOUDIER_H = 100;
 const HOUR_MS = 3_600_000;
 /** "Un jour sans fin", "Le Retour du Roi", "Le Pic de forme": in one Paris day, games, play time, wins. */
-export const GROUNDHOG_GAMES = 10;
-export const ROTK_MS = 4 * HOUR_MS;
-export const PEAK_WINS = 3;
+const GROUNDHOG_GAMES = 10;
+const ROTK_MS = 4 * HOUR_MS;
+const PEAK_WINS = 3;
 /** The losses in a row of "Tu peux le faire", "Je crois en toi", and the one "Mine de rien" rises from. */
-export const CHEER_STREAK = 10;
-export const BELIEVE_STREAK = 20;
-export const PHOENIX_STREAK = 10;
+const CHEER_STREAK = 10;
+const BELIEVE_STREAK = 20;
+const PHOENIX_STREAK = 10;
 /** Lost ranked games in total: "On n'est pas bien la ?" and "Meme ma grand-mere peut faire mieux". */
-export const CHILL_LOSSES = 100;
-export const GRANNY_LOSSES = 1000;
-/** The longest a lost game may count as play time, and so the longest a game stays "undecided" (the challenge's window). */
-export const LOSS_SPAN_CAP_MS = 2 * HOUR_MS;
+const CHILL_LOSSES = 100;
+const GRANNY_LOSSES = 1000;
+/** The longest a lost game may count as play time (separate from when a game is judged lost: {@link ACCEPTED_WIN_MS}). */
+const LOSS_SPAN_CAP_MS = 2 * HOUR_MS;
 /** "Il est 5 heures": a win submitted from this hour (inclusive) to that one (exclusive), Paris, witnessed. */
-export const PARIS_FROM_HOUR = 3;
-export const PARIS_UNTIL_HOUR = 5;
+const PARIS_FROM_HOUR = 3;
+const PARIS_UNTIL_HOUR = 5;
 /** The zone every hour and every day of the achievements is read in. */
-export const ACHIEVEMENT_ZONE = 'Europe/Paris';
+const ACHIEVEMENT_ZONE = 'Europe/Paris';
 /** First of a promo or of the whole ranking needs at least this many ranked players: first of one is no place. */
 export const PROMO_FIRST_MIN_PLAYERS = 2;
 /** "Top Gun": a place in the first N of the general ranking. */
@@ -176,7 +200,7 @@ export interface LossFacts {
 }
 
 /** What one replay counts, move by move. */
-export interface AchievementTally {
+interface AchievementTally {
   flagActions: number;
   /** "Mission : Impossible" is "no useless click": see {@link observeAchievementMove}. */
   wastedMoves: number;
@@ -256,7 +280,7 @@ export function parisHour(at: Date): number {
 }
 
 /** The minute (0-59) of `at` in {@link ACHIEVEMENT_ZONE}. */
-export function parisMinute(at: Date): number {
+function parisMinute(at: Date): number {
   return clock(at)[1];
 }
 
@@ -289,8 +313,7 @@ interface Game {
 /**
  * THE PLAY TIME OF A LOSS (owner, 2026-12-16: "whichever can be justified", the choice is written down here and in
  * `docs/wiki/decisions/2026-12-16/`). The server never hears a loss end, so a lost or abandoned game counts the span
- * from its first dig to the first dig of the player's NEXT ranked game, never more than {@link LOSS_SPAN_CAP_MS} (the
- * challenge's window). A player plays one game at a time, so that span is the most the game can have lasted, and the
+ * from its first dig to the first dig of the player's NEXT ranked game, never more than {@link LOSS_SPAN_CAP_MS}. A player plays one game at a time, so that span is the most the game can have lasted, and the
  * sum over all games can never exceed the wall clock: starting games to farm time gains nothing.
  */
 function lossSpan(start: Date, next: Date | undefined): number {
@@ -300,7 +323,8 @@ function lossSpan(start: Date, next: Date | undefined): number {
 
 /**
  * The games of a player in the order they began. A loss is judged only once FINAL: another game began after it, or
- * the window of its challenge has passed (`now`); a game still being played is neither won nor lost.
+ * {@link ACCEPTED_WIN_MS} has passed since its first dig (`now`), the longest a win is still accepted at; a game
+ * still being played is neither won nor lost, so no badge is awarded for a loss that a later win would undo.
  */
 function gamesOf(wins: readonly WinFacts[], losses: readonly LossFacts[], now: Date): Game[] {
   const starts = [
@@ -320,7 +344,7 @@ function gamesOf(wins: readonly WinFacts[], losses: readonly LossFacts[], now: D
       return;
     }
     const next = starts[i + 1]?.at;
-    if (!next && now.getTime() - s.at.getTime() < LOSS_SPAN_CAP_MS) return;
+    if (!next && now.getTime() - s.at.getTime() < ACCEPTED_WIN_MS) return;
     games.push({
       outcome: 'loss',
       startedAt: s.at,

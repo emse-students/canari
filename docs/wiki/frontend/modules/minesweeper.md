@@ -1242,16 +1242,19 @@ others). `derivedAchievements(wins, losses, now, held)` derives the first, secon
 (`ON CONFLICT DO NOTHING`, the row count says what is NEW) and deletes what nothing justifies any more.
 
 **Losses are read, not stored.** A loss is a `minesweeper_challenges` row with a first dig (`playedAt`), no score and a status that
-is neither `submitted` nor `rejected`; it is FINAL once another game began after it or its two-hour window passed. Games are
+is neither `submitted` nor `rejected`; it is FINAL once another game began after it or `ACCEPTED_WIN_MS` (six hours, the longest accepted win) passed since its first dig. Games are
 ordered by their first dig. Play time: a win counts its duration, a loss the span to the next game, at most two hours
 ([decision](../../decisions/2026-12-16/minesweeper-achievements-loss-play-time.md)). The day is the Paris day.
 
 **Events** (`back`, `topgun`, `highlander`, `king`) are awarded in `judgeNewWin`, before the reconcile (so the meta ones see them), by
 SQL tagged `/* ach:back */`, `/* ach:overall */`, `/* ach:promo */`. They stay events on purpose (accepted: a later unban of a rival, or a
-faster rival score removed or restored, neither grants nor revokes them) and are credited to the player's best score of that moment.
+faster rival score removed or restored, neither grants nor revokes them) and are credited to the player's best score of that moment; `topgun` and `highlander` are granted only on a win that IS that best.
 
-**Declarations.** `POST minesweeper/achievements/declare { id, challengeId? }`: the id must be declarable, the challenge exist,
-be the caller's (404 otherwise) and have been started; the tutorial (`pic_sings`) and `og` need none. A banned player cannot declare.
+**Declarations.** `POST minesweeper/achievements/declare { event, challengeId? }` (`DECLARE_EVENTS` maps the event to the id; the trap's
+event is the neutral `loss_note`, [decision](../../decisions/2026-12-16/minesweeper-achievements-trap-event.md)): the event must be declarable, the
+challenge exist, be the caller's (404 otherwise) and have been started, and for a loss cause (`tchao`, `lounes`, `trap`) not be submitted, rejected or
+won; the tutorial (`pic_sings`) and `og` need none. An id already held answers `[]` before any lock; the route is throttled per user. The answer
+carries an earned secret one with its `label` and `art` (`describeUnlocked`, as a submit). A banned player cannot declare.
 
 **Serialisation.** Every writer of a player's achievements - the award after a win (ONE transaction), a declaration and a
 moderator's removal of a score - takes `pg_advisory_xact_lock(hashtext('minesweeper-ach:' || userId))` first (`lockPlayer`). The removal

@@ -10,6 +10,7 @@ import {
   CATALOGUE,
   DECLARABLE_IDS,
   DECLARABLE_WITHOUT_CHALLENGE,
+  LOSS_CAUSE_IDS,
   PROMO_FIRST_MIN_PLAYERS,
   SECRET_ACHIEVEMENT_IDS,
   TOPGUN_RANK,
@@ -330,14 +331,17 @@ export class MinesweeperAchievementsService {
     if (beaten.length > 0) await award('back', scoreId);
 
     const overall = await this.standingAt(em, userId, scoreId, 'overall');
+    // "Top Gun" and "Il ne peut en rester qu'un" reward a win that IS the player's best at that moment: a slower win
+    // after a better one is no moment of glory.
     if (overall?.best_score_id) {
-      if (Number(overall.ahead) < TOPGUN_RANK) await award('topgun', overall.best_score_id);
+      if (overall.best_score_id === scoreId && Number(overall.ahead) < TOPGUN_RANK)
+        await award('topgun', overall.best_score_id);
       if (Number(overall.players) >= PROMO_FIRST_MIN_PLAYERS && Number(overall.not_behind) === 0)
         await award('king', overall.best_score_id);
     }
     const promo = await this.standingAt(em, userId, scoreId, 'promo');
     if (
-      promo?.best_score_id &&
+      promo?.best_score_id === scoreId &&
       Number(promo.players) >= PROMO_FIRST_MIN_PLAYERS &&
       Number(promo.not_behind) === 0
     )
@@ -374,7 +378,9 @@ export class MinesweeperAchievementsService {
    * An achievement the PHONE declares: a lost game's cause (the second click was a mine, one safe cell was left, the
    * anti-cheat trap fired), a hundred taps on one cell, the old Settings entry, the tutorial. The server cannot see
    * these (only a won game reaches it), so it checks what it can: the id is declarable, and the ranked challenge named
-   * exists, is the caller's and was STARTED (the server heard its first dig). The tutorial and the Settings entry
+   * exists, is the caller's and was STARTED (the server heard its first dig); for a LOSS cause ({@link LOSS_CAUSE_IDS})
+   * it must also be undecided: a challenge already submitted, rejected or won is refused. An id already held
+   * answers at once, before any other read or any lock (a loop of declares costs one query). The tutorial and the Settings entry
    * happen outside a game and need no challenge. Nobody gains anything by faking these (a badge, no rank).
    * Returns the keys newly inserted, the meta ones included. Throws a 400 for an undeclarable id or a missing
    * challenge, a 404 for a challenge that is not the caller's (not confirmed to exist).
@@ -385,6 +391,15 @@ export class MinesweeperAchievementsService {
       this.logger.warn(`minesweeper declare refused: not declarable user=${userId} id=${id}`);
       throw new BadRequestException('Not a declarable achievement');
     }
+    const already = await this.achievements.find({
+      where: { userId, achievement: id },
+      select: { achievement: true },
+      take: 1,
+    });
+    if (already.length > 0) {
+      this.logger.debug(`minesweeper declare skipped: already held user=${userId} id=${id}`);
+      return [];
+    }
     if (!DECLARABLE_WITHOUT_CHALLENGE.includes(id)) {
       if (!challengeId) {
         this.logger.warn(`minesweeper declare refused: no challenge user=${userId} id=${id}`);
@@ -392,7 +407,7 @@ export class MinesweeperAchievementsService {
       }
       const challenge = await this.achievements.manager.findOne(MinesweeperChallenge, {
         where: { id: challengeId },
-        select: { id: true, userId: true, playedAt: true },
+        select: { id: true, userId: true, playedAt: true, status: true },
       });
       if (!challenge || challenge.userId !== userId) {
         this.logger.warn(`minesweeper declare refused: unknown challenge user=${userId} id=${id}`);
@@ -401,6 +416,16 @@ export class MinesweeperAchievementsService {
       if (challenge.playedAt === null) {
         this.logger.warn(`minesweeper declare refused: not started user=${userId} id=${id}`);
         throw new BadRequestException('Challenge was never started');
+      }
+      if (LOSS_CAUSE_IDS.includes(id)) {
+        const won = await this.achievements.manager.findOne(MinesweeperScore, {
+          where: { challengeId },
+          select: { id: true },
+        });
+        if (won || challenge.status === 'submitted' || challenge.status === 'rejected') {
+          this.logger.warn(`minesweeper declare refused: game not lost user=${userId} id=${id}`);
+          throw new BadRequestException('Challenge is not a lost game');
+        }
       }
     }
     return this.withPlayerLock(userId, undefined, async (em) => {
