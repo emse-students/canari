@@ -1150,6 +1150,92 @@ describe('MailCompose autosave of a resumed draft with an attachment', () => {
     expect(c.api.saveDraft.mock.calls[1][0].attachments.map((a) => a.uploadId)).toEqual(['up9']);
   });
 
+  it('a chip removed and a file added while the rebuild uploads: the rebuilt list follows the reader', async () => {
+    vi.useFakeTimers();
+    const c = await withUploads(['b.txt', 'c.txt'], [new Error('network')], fresh());
+    c.api.message.mockRejectedValue(new Error('network'));
+    const gates = new Map<string, (u: ReturnType<typeof upload>) => void>();
+    c.api.upload.mockImplementation(
+      (s: { filename: string }) => new Promise((r) => gates.set(s.filename, r))
+    );
+    type(c.target, 'two');
+    await vi.advanceTimersByTimeAsync(IDLE);
+    // The rebuild is uploading b.txt now: the reader drops it and attaches d.txt meanwhile.
+    c.target.querySelectorAll<HTMLButtonElement>('[aria-label*="b.txt"]')[0].click();
+    flushSync();
+    attach(c.target, 'd.txt');
+    await vi.advanceTimersByTimeAsync(0);
+    gates.get('d.txt')!(upload('up-d', 'd.txt'));
+    await vi.advanceTimersByTimeAsync(0);
+    gates.get('b.txt')!(upload('up-b2', 'b.txt'));
+    await vi.advanceTimersByTimeAsync(0);
+    gates.get('c.txt')!(upload('up-c2', 'c.txt'));
+    await vi.advanceTimersByTimeAsync(0);
+    const second = c.api.saveDraft.mock.calls[1][0];
+    expect(second.attachments.map((a) => a.uploadId).sort()).toEqual(['up-c2', 'up-d']);
+  });
+
+  it('a rebuild that fails on the second file commits nothing: the first keeps its source', async () => {
+    vi.useFakeTimers();
+    const c = await withUploads(['b.txt', 'c.txt'], [new Error('network')], fresh());
+    c.api.message.mockRejectedValue(new Error('network'));
+    c.api.upload
+      .mockResolvedValueOnce(upload('up-b2', 'b.txt'))
+      .mockRejectedValueOnce(new Error('network'));
+    type(c.target, 'two');
+    await vi.advanceTimersByTimeAsync(IDLE);
+    expect(c.api.saveDraft).toHaveBeenCalledTimes(1);
+    c.api.upload
+      .mockResolvedValueOnce(upload('up-b3', 'b.txt'))
+      .mockResolvedValueOnce(upload('up-c3', 'c.txt'));
+    type(c.target, 'three');
+    await vi.advanceTimersByTimeAsync(IDLE);
+    expect(c.api.saveDraft).toHaveBeenCalledTimes(2);
+    expect(c.api.saveDraft.mock.calls[1][0].attachments.map((a) => a.uploadId)).toEqual([
+      'up-b3',
+      'up-c3',
+    ]);
+  });
+
+  it('attaching or removing is ignored while a send is in flight', async () => {
+    vi.useFakeTimers();
+    const c = await withUploads(['b.txt'], [[part('b.txt', '4')]], fresh());
+    c.api.send.mockImplementation(() => new Promise(() => {}));
+    c.target.querySelector<HTMLButtonElement>('[data-mail-send]')!.click();
+    await vi.advanceTimersByTimeAsync(0);
+    c.target.querySelectorAll<HTMLButtonElement>('[aria-label*="b.txt"]')[0].click();
+    flushSync();
+    expect(c.target.textContent).toContain('b.txt');
+  });
+
+  it('a part kept from the opened draft has a chip with a way to remove it', async () => {
+    vi.useFakeTimers();
+    const c = render(withFile(), undefined, false, { kind: 'draft' });
+    const chip = c.target.querySelector('[data-mail-kept-part]')!;
+    expect(chip).not.toBeNull();
+    chip.querySelector('button')!.click();
+    flushSync();
+    expect(c.target.querySelector('[data-mail-kept-part]')).toBeNull();
+    type(c.target, 'one');
+    await vi.advanceTimersByTimeAsync(IDLE);
+    expect(c.api.saveDraft.mock.calls[0][0].forwardedParts).toEqual([]);
+  });
+
+  it('after a rebuilt save the attachments are sound: the next save uploads nothing again', async () => {
+    vi.useFakeTimers();
+    const c = await withUploads(['b.txt'], [new Error('network')], fresh());
+    c.api.message.mockRejectedValue(new Error('network'));
+    c.api.upload.mockResolvedValueOnce(upload('up9', 'b.txt'));
+    type(c.target, 'two');
+    await vi.advanceTimersByTimeAsync(IDLE);
+    expect(c.api.saveDraft).toHaveBeenCalledTimes(2);
+    expect(c.api.upload).toHaveBeenCalledTimes(2);
+    type(c.target, 'three');
+    await vi.advanceTimersByTimeAsync(IDLE);
+    expect(c.api.saveDraft).toHaveBeenCalledTimes(3);
+    expect(c.api.upload).toHaveBeenCalledTimes(2);
+  });
+
   it('a keystroke during a slow close save fires no second save', async () => {
     vi.useFakeTimers();
     const { api, target, app } = render(

@@ -471,6 +471,10 @@
    * nothing is guessed: no save, no close and no send until a read-back proves the mapping again.
    */
   let unverified = false;
+  /** Why the last {@link soundOutgoing} returned null, as the toast says it. */
+  let refusal = m.mail_attachments_unverified();
+  /** A rebuilt message is in flight: when its save lands, it is sound by construction. */
+  let rebuilt = false;
   /**
    * The bytes of every file attached in THIS session, by upload id, released with the composer. They are the
    * one source an unverified draft can be rebuilt from: part ids of the server draft are not stable, the
@@ -566,6 +570,7 @@
    * one case refused. A re-upload that fails throws, as any upload does.
    */
   async function soundOutgoing(): Promise<OutgoingMessage | null> {
+    refusal = m.mail_attachments_unverified();
     if (unverified) {
       Log.d('MAIL-UI', 'the attachments are unverified: reading the draft back again');
       await proveSavedParts();
@@ -575,27 +580,45 @@
       Log.w('MAIL-UI', 'unverified attachments of an opened draft cannot be rebuilt: refused');
       return null;
     }
-    const missing = draft.attachments.filter((a) => !sources.has(a.uploadId));
+    const chips = [...draft.attachments];
+    const missing = chips.filter((a) => !sources.has(a.uploadId));
     if (missing.length) {
       Log.w('MAIL-UI', `${missing.length} attachment(s) have no source of this session: refused`);
+      refusal = m.mail_attachments_unverified();
       return null;
     }
     Log.i(
       'MAIL-UI',
-      `rebuilding ${draft.attachments.length} attachment(s) from their sources (the saved draft's parts are unproven)`
+      `rebuilding ${chips.length} attachment(s) from their sources (the saved draft's parts are unproven)`
     );
-    const rebuilt: UploadedAttachment[] = [];
-    for (const chip of draft.attachments) {
-      const source = sources.get(chip.uploadId)!;
-      const fresh = await api.upload(source);
-      sources.delete(chip.uploadId);
-      sources.set(fresh.uploadId, source);
-      origins.set(fresh.uploadId, origins.get(chip.uploadId) ?? chip.uploadId);
-      origins.delete(chip.uploadId);
-      rebuilt.push(fresh);
+    // Every fresh copy first, then ONE synchronous commit: a failure on the second file leaves the first
+    // one's source and chip exactly as they were.
+    const fresh = new SvelteMap<string, UploadedAttachment>();
+    try {
+      for (const chip of chips)
+        fresh.set(chip.uploadId, await api.upload(sources.get(chip.uploadId)!));
+    } catch (err) {
+      Log.w(
+        'MAIL-UI',
+        `the rebuild failed after ${fresh.size} of ${chips.length} upload(s), nothing committed (${classifyMailFailure(err).kind})`
+      );
+      refusal = m.mail_attachments_rebuild_failed();
+      return null;
     }
-    draft.attachments = rebuilt;
+    // A per-id swap over the CURRENT list: a chip removed meanwhile stays removed, one added meanwhile stays.
+    draft.attachments = draft.attachments.flatMap((chip) => {
+      const swapped = fresh.get(chip.uploadId);
+      if (!swapped) return [chip];
+      const source = sources.get(chip.uploadId);
+      const origin = origins.get(chip.uploadId) ?? chip.uploadId;
+      sources.delete(chip.uploadId);
+      origins.delete(chip.uploadId);
+      if (source) sources.set(swapped.uploadId, source);
+      origins.set(swapped.uploadId, origin);
+      return [swapped];
+    });
     held = null;
+    rebuilt = true;
     savedUploads.clear();
     ambiguousUploads.clear();
     return outgoing();
@@ -616,6 +639,13 @@
     onSaved: async (id) => {
       await adoptSavedId(id);
       await holdSavedParts();
+      if (rebuilt) {
+        rebuilt = false;
+        // The save replaced the parts wholesale with upload ids only: sound by construction.
+        if (unverified)
+          Log.i('MAIL-UI', 'a rebuilt save landed: the attachments are sound by construction');
+        unverified = false;
+      }
     },
     onState: (state) => (autosaveState = state),
     reachable: () => !unreachable && navigator.onLine !== false,
@@ -643,6 +673,10 @@
   async function attach(event: Event & { currentTarget: HTMLInputElement }) {
     const files = [...(event.currentTarget.files ?? [])];
     event.currentTarget.value = '';
+    if (sending || closing) {
+      Log.w('MAIL-UI', 'attach ignored: the message is being sent or saved');
+      return;
+    }
     Log.d('MAIL-UI', `attach ${files.length} file(s)`);
     for (const file of files) {
       const pending = { name: file.name, size: file.size };
@@ -668,6 +702,10 @@
   }
 
   function removeAttachment(uploadId: string) {
+    if (sending || closing) {
+      Log.w('MAIL-UI', 'remove ignored: the message is being sent or saved');
+      return;
+    }
     sources.delete(uploadId);
     origins.delete(uploadId);
     if (ambiguousUploads.has(uploadId)) {
@@ -677,6 +715,16 @@
       if (at >= 0) held.splice(at, 1);
     }
     draft.attachments = draft.attachments.filter((a) => a.uploadId !== uploadId);
+  }
+
+  /** Drops a part kept from the draft that was opened: the way out of an unverified one. */
+  function removeKeptPart(part: string) {
+    if (sending || closing) return;
+    Log.i('MAIL-UI', `the reader removed the kept part ${part} of the opened draft`);
+    draft.forwardedParts = draft.forwardedParts.filter(
+      (p) => !(p.messageId === OWN_DRAFT && p.part === part)
+    );
+    if (held) held = held.filter((h) => !(h.source === null && h.part === part));
   }
 
   /**
@@ -714,7 +762,7 @@
       const message = unverified ? await soundOutgoing() : outgoing();
       if (!message) {
         Log.w('MAIL-UI', 'send refused: the attachments of the opened draft are not verified');
-        showToast(m.mail_attachments_unverified());
+        showToast(refusal);
         return;
       }
       const outcome = await sendMessage(message);
@@ -761,7 +809,7 @@
         const message = unverified ? await soundOutgoing() : built;
         if (!message) {
           Log.w('MAIL-UI', 'close refused: the attachments of the opened draft are not verified');
-          showToast(m.mail_attachments_unverified());
+          showToast(refusal);
           closing = false;
           return;
         }
@@ -1052,9 +1100,30 @@
               <span class="text-xs">{m.mail_compose_uploading()}</span>
             </li>
           {/each}
-          {#if draft.forwardedParts.length}
+          {#each draft.forwardedParts.filter((p) => p.messageId === OWN_DRAFT) as kept (kept.part)}
+            <li
+              class="border-cn-border flex items-center gap-2 rounded-lg border py-1.5 pr-1 pl-3 text-sm"
+              data-mail-kept-part
+            >
+              <span class="text-text-main text-fade max-w-48 font-bold"
+                >{m.mail_compose_kept_part({ part: kept.part })}</span
+              >
+              <Button
+                variant="ghost"
+                size="compact"
+                icon
+                aria-label={m.mail_compose_remove_kept_part({ part: kept.part })}
+                onclick={() => removeKeptPart(kept.part)}
+              >
+                <X size={16} />
+              </Button>
+            </li>
+          {/each}
+          {#if draft.forwardedParts.some((p) => p.messageId !== OWN_DRAFT)}
             <li class="text-text-muted px-1 py-1.5 text-sm">
-              {m.mail_compose_forwarded_parts({ count: draft.forwardedParts.length })}
+              {m.mail_compose_forwarded_parts({
+                count: draft.forwardedParts.filter((p) => p.messageId !== OWN_DRAFT).length,
+              })}
             </li>
           {/if}
         </ul>
