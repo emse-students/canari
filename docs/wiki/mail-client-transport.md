@@ -2671,9 +2671,50 @@ down to `ZimbraSoapClient.exchange`. On abort the caller is released at once and
 is ALONE on the connection (`Http1Connection.inFlight === 1`), the stream is closed and forgotten:
 the rest of the file is never sent and the next call opens a new connection, as for a spent one.
 Closing the composer aborts every upload it started and starts no further file; the files queued
-behind a cancelled one go on. **The limit:** a connection shared with another call (a `SendMsg`
+behind a cancelled one go on. **The limit (before the slices below):** a connection shared with another call (a `SendMsg`
 in flight, or one queued behind) is never cut, because that call did not cancel; the caller is
-released but the bytes still go, bounded by the 25 MB upload cap. Tests: `soapClient.test.ts`
+released but the bytes still go, bounded by the 25 MB upload cap - **since 2026-12-16 the upload stops itself at its next slice, shared connection or not**. Tests: `soapClient.test.ts`
 (`a cancelled exchange`), `MailCompose.svelte.test.ts` (cancel aborts and the next file proceeds;
 closing aborts). **A message above the 4 MiB read ceiling** still ends as a bare 1006 (no close
 code can follow a library capacity error); a correct client never reaches it, since it slices at 256 KiB.
+
+### An upload is sent slice by slice (owner, 2026-12-16)
+
+**Why.** The upload used to read the whole file into memory (`file.arrayBuffer()`), serialise head and body
+into one more copy, and hand that to the stream: two to three copies of the file at once, a bound that grew
+with the size. The owner asked for memory bounded whatever the size.
+
+**How.** `HttpRequest.bodyStream` (`http1.ts`, `HttpBodyStream`) replaces `body` for an upload: a `length`
+(the exact `Content-Length`), `read(offset, size)` and `onSent`. `Http1Connection.writeSliced` writes the head,
+then loops: **read ONE slice (at most `BODY_SLICE_BYTES` = 256 KiB), `await stream.write(slice)`, only then read
+the next.** The page therefore holds one slice (plus the 1.33x base64 of the native write) whatever the file.
+`MailApi.upload` builds the body with `mailUploadBody.ts` (`uploadBody`): a `Uint8Array` is sliced as a view, a
+`Blob`/`File` is read with `blob.slice(...).arrayBuffer()`, so the composer hands the `File` itself (never its
+bytes; the same `File` feeds a rebuild). A reaction's text and a downloaded file of a reopened draft are small
+or already bytes and go through the same path. `FakeZimbra` (test fakes) reassembles a request from its writes.
+
+**"Has left".** `PlaintextStream.write` settling: the slice was handed to the TLS stream and the transport accepted
+it (the native socket write returned, or the WebSocket accepted the frame). It is NOT proof the server received it
+(TCP acknowledgement is below this layer). **Progress** (`onSent`, the chip's percentage and bar in `MailCompose`) is
+the running total of settled slice writes: it never counts a slice that was only read or queued.
+
+**Cancelling** (`signal`, the chip's cross, closing the composer): checked before every slice and again after a slice
+was read; once aborted nothing further is read or written, the half-sent request makes the connection unusable, so
+the stream is closed (`closed_by_us`, debug, never a failure) and the next call opens a new connection. The slices of
+a request cancelled while it still waits behind another call are never written. **What cancelling cannot undo:**
+(1) the slice being written when the stop lands - it is already on the wire; (2) slices already sent: the server
+holds an incomplete upload and discards it by its own rules (this client neither configures nor can inspect the
+school's server); (3) an upload whose last slice had already left and whose answer comes after the cancel: Zimbra
+keeps that file in its upload store for 15 minutes with no message naming it, and this client has no way to delete it
+(it is simply never attached). Nothing is attached or sent in any of the three cases.
+
+**Other edges.** A file that cannot be read mid-way (deleted, permission) fails the upload with the cause typed as an
+untyped throw (`internal`) and the chip says which file was not attached (`mail_attach_failed`). A session renewed
+mid-upload (a 401) rebuilds the request and starts again from byte 0 (the source is random access); the progress then
+restarts, because it counts only what left in the current attempt. A source answering other than the slice's length is
+`malformed` and closes the connection. **Not bounded:** a file of a REOPENED draft is downloaded whole (the answer body
+cap is 64 MiB) when the draft is opened in the viewer or has to be replaced. Tests: `http1.test.ts` ("a body sent slice by
+slice": the next slice is read only after the previous write settled - mutating the connection to read ahead fails it -
+the stop between two slices, the stop while queued, a short source), `mailApi.test.ts` (a `File` in 256 KiB slices,
+the progress), `mailUploadBody.test.ts`, `MailCompose.svelte.test.ts` (the `File` is passed, never read whole; the
+percentage).

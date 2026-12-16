@@ -1,6 +1,6 @@
 // @vitest-environment happy-dom
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
-import { accountLocalStorageKeysIn } from '$lib/utils/accountLocalKeys';
+import { ACCOUNT_KEY, accountLocalStorageKeysIn } from '$lib/utils/accountLocalKeys';
 import { clearLocalDrafts } from '$lib/utils/localDraftErase';
 import { emptyMessage } from './mailCompose';
 import { MailError } from './mailErrors';
@@ -15,6 +15,7 @@ import {
   type OutboxEvent,
 } from './mailOutbox.svelte';
 import { owedMailSendCountOnDevice } from './mailOutboxSlots';
+import { recordSentReaction } from './mailSentReactions';
 import type { MailActionOp, OutgoingMessage } from './mailTypes';
 
 vi.mock('./mailWatchCursor', () => ({
@@ -939,7 +940,10 @@ describe('the undo window of a send (a not-before time on the durable entry)', (
       box.send({ ...reaction }, { undoWindowMs: 5000 }),
     ]);
     expect([first.kind, second.kind].sort()).toEqual(['duplicate', 'undoable']);
-    expect(await box.send({ ...reaction }, { undoWindowMs: 5000 })).toEqual({ kind: 'duplicate' });
+    expect(await box.send({ ...reaction }, { undoWindowMs: 5000 })).toEqual({
+      kind: 'duplicate',
+      already: 'queued',
+    });
     expect(mailOutboxKeys(USER)).toHaveLength(1);
     // Another emoji on the same mail is another send.
     const other = { ...reaction, suid: 'reaction-fedcba9876543210' };
@@ -947,8 +951,101 @@ describe('the undo window of a send (a not-before time on the durable entry)', (
     c.t += 5000;
     await box.drain();
     expect(server.delivered).toHaveLength(2);
-    // Once delivered, the same reaction may be sent again.
-    expect((await box.send({ ...reaction }, { undoWindowMs: 5000 })).kind).toBe('undoable');
+  });
+
+  describe('a reaction the mailbox answered is never sent twice (owner, 2026-12-16)', () => {
+    const reaction = (suid = 'reaction-0123456789abcdef'): OutgoingMessage => ({
+      ...message(),
+      suid,
+      reaction: { emoji: '\u{1F44D}', mime: 'Subject: x\r\n\r\n' },
+    });
+
+    it('once delivered it is known as sent, and the repeat is refused with nothing written or sent', async () => {
+      const server = fakeServer();
+      const { c, now } = clock();
+      const { box } = outbox(server, { now });
+      expect(box.reactionSent('reaction-0123456789abcdef')).toBe(false);
+      await box.send(reaction(), { undoWindowMs: 5000 });
+      expect(box.reactionSent('reaction-0123456789abcdef')).toBe(false);
+      c.t += 5000;
+      await box.drain();
+      expect(server.delivered).toHaveLength(1);
+      expect(box.reactionSent('reaction-0123456789abcdef')).toBe(true);
+      expect(await box.send(reaction(), { undoWindowMs: 5000 })).toEqual({
+        kind: 'duplicate',
+        already: 'sent',
+      });
+      expect(mailOutboxKeys(USER)).toEqual([]);
+      c.t += 60_000;
+      await box.drain();
+      expect(server.send).toHaveBeenCalledTimes(1);
+      // Another emoji on the same mail is another reaction.
+      expect(
+        (await box.send(reaction('reaction-fedcba9876543210'), { undoWindowMs: 5000 })).kind
+      ).toBe('undoable');
+    });
+
+    it('is still known after a restart and a reopened mail: the fact is on the device, not in a document', async () => {
+      const server = fakeServer();
+      const { c, now } = clock();
+      const first = outbox(server, { now }).box;
+      await first.send(reaction(), { undoWindowMs: 5000 });
+      c.t += 5000;
+      await first.drain();
+      const reopened = outbox(server, { now }).box;
+      expect(reopened.reactionSent('reaction-0123456789abcdef')).toBe(true);
+      expect((await reopened.send(reaction(), { undoWindowMs: 5000 })).kind).toBe('duplicate');
+      expect(server.send).toHaveBeenCalledTimes(1);
+    });
+
+    it('a send made directly (nothing can be queued) is recorded too', async () => {
+      const server = fakeServer();
+      const { box } = outbox(server, { remembered: false });
+      expect((await box.send(reaction())).kind).toBe('sent');
+      expect(box.reactionSent('reaction-0123456789abcdef')).toBe(true);
+      expect((await box.send(reaction())).kind).toBe('duplicate');
+      expect(server.send).toHaveBeenCalledTimes(1);
+    });
+
+    it('an owed reaction whose answer was recorded (a kill before its entry went) is dropped at the drain, never sent', async () => {
+      const server = fakeServer();
+      const { c, now } = clock();
+      const { box } = outbox(server, { now });
+      await box.send(reaction(), { undoWindowMs: 5000 });
+      // Another document of the same device recorded the answer; this entry is the leftover.
+      recordSentReaction(USER, 'reaction-0123456789abcdef');
+      const later = outbox(server, { now }).box;
+      c.t += 5000;
+      await later.drain();
+      expect(server.send).not.toHaveBeenCalled();
+      expect(mailOutboxKeys(USER)).toEqual([]);
+    });
+
+    it('a reaction cancelled in its window, refused or uncertain is NOT recorded: it may be sent', async () => {
+      const server = fakeServer();
+      const { c, now } = clock();
+      const { box } = outbox(server, { now });
+      const first = await box.send(reaction(), { undoWindowMs: 5000 });
+      if (first.kind !== 'undoable') throw new Error('expected undoable');
+      await box.cancelSend(first.slot);
+      expect(box.reactionSent('reaction-0123456789abcdef')).toBe(false);
+      server.send.mockRejectedValueOnce(new MailError('too_large', 'refused'));
+      await box.send(reaction('reaction-1111111111111111'), { undoWindowMs: 5000 });
+      c.t += 5000;
+      await box.drain();
+      expect(box.reactionSent('reaction-1111111111111111')).toBe(false);
+      expect((await box.send(reaction(), { undoWindowMs: 5000 })).kind).toBe('undoable');
+    });
+
+    it('the ledger is erased with the closed mailbox and holds hashes only', async () => {
+      const server = fakeServer();
+      const { box } = outbox(server, { remembered: false });
+      await box.send(reaction());
+      const key = ACCOUNT_KEY.mailSentReactions(USER);
+      expect(localStorage.getItem(key)).toBe('["reaction-0123456789abcdef"]');
+      eraseMailLocalData(USER);
+      expect(localStorage.getItem(key)).toBeNull();
+    });
   });
 
   it('a take-back whose draft cannot be written keeps the send queued: the mail is never in neither place', async () => {

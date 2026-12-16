@@ -77,21 +77,18 @@ Read on dev first if the blueprint is applied there; the production reading clos
 
 
 Owner asked 2026-12-14. The design is [mail-reactions](../mail-reactions.md) (formats, what the client
-receives, both sides). **Slice 1 is built** (receiving: RFC 9078 and the Outlook fallback folded into
-chips under the message they target, `In-Reply-To` read through `header` in the read request). What is
-left, in order:
+receives, both sides). **Receiving (slice 1) and sending (slice 2) are built, and a reaction already sent is shown as sent
+and never sent twice** (1.11.1). What is left:
 
-1. **Readings on dev with a school-mail account** (what the wiki lists as owed): Partage returns
-   `In-Reply-To` for a `header` read, `cd: reaction` for an RFC 9078 part, and its content; the French
-   Outlook fallback wording. Until then every failure shows the message as today and logs it.
-2. **Feasibility: settled 2026-12-16** - feasible through a raw RFC 822 upload sent by `aid` (`mp` has no
-   `cd`); verdict and evidence in the [design](../mail-reactions.md#the-design-sending-side-built-second-pr-1111).
-3. **Slice 2, sending: built (1.11.1).** What is left is its
-   [reading](reading-owed-mail-reaction-send-outlook-gmail.md).
-4. No new-mail notification (and no list-row count) for a reaction: today both still treat it as a new
+1. **The reads on a school mailbox, taken by the owner in production after the release** (owner, 2026-12-16: "Publie, je
+   testerai en prod": no longer a gate on a stable, [decision](../decisions/2026-12-16/mail-composer-follow-up.md)): Partage returns
+   `In-Reply-To` for a `header` read, `cd: reaction` for an RFC 9078 part and its content, the French Outlook fallback
+   wording, and the list headers the refusals depend on; the raw-message send keeps `From`, files a Sent copy and keeps the
+   RFC 9078 part first; Outlook and Gmail draw the reaction. Until then every failure shows the message as today and logs it.
+2. No new-mail notification (and no list-row count) for a reaction: today both still treat it as a new
    mail. (The chip on a collapsed message line is built: a compact emoji run on the folded row.)
 
-Delete this section when the readings above and item 4 are done.
+Delete this section when the reads above and item 2 are done.
 
 ### P3 - Mail design: the benchmark improvements that need more than styling
 
@@ -108,7 +105,7 @@ Owner feedback 2026-12-08 (flat fields, scrollable suggestions, one header) ship
 4. **Sender-grouped swipe configuration** (Spark, Apple Mail): swipe actions the member chooses (archive, trash, read/unread, flag, snooze); today they are fixed.
 5. **Date column as the day-group header** (Material 3, Outlook "Today / Yesterday"): sticky group headings instead of a date per row.
 6. **Reader**: collapse quoted text and a signature behind "..." (Gmail) - the COMPOSER does it since 2026-12-09, the reader does not yet - and a sender header with a tap-to-expand recipient list.
-7. **Compose**: an attachment strip as thumbnails with size, and send-undo for 5 s (Gmail "Annuler"), which needs the outbox to hold a send for the window.
+7. **Compose**: an attachment strip as thumbnails with size (the 5 s send-undo is built: `UNDO_SEND_MS`, [mail-client](../mail-client.md#undo-send-owner-2026-12-10)).
 8. **Snooze and "unsubscribe" affordance** for list mail (Spark, Gmail): server side work.
 
 Pick the first two together with the reading of the design pass on the Mi 9T.

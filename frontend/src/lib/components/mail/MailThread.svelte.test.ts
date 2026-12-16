@@ -16,6 +16,7 @@ vi.mock('./MailAttachmentViewer.svelte', async () => ({
   default: (await import('./MailAttachmentViewer.test-helper.svelte')).default,
 }));
 
+import { reactionSuid } from '$lib/mail/mailReactionSend';
 import MailThread from './MailThread.svelte';
 
 const mounted: (() => void)[] = [];
@@ -52,13 +53,19 @@ function message(id: string, to: number, cc = 0): MailMessage {
   };
 }
 
-async function render(messages: MailMessage[], selfAddresses: string[] = ['me@etu.emse.fr']) {
+async function render(
+  messages: MailMessage[],
+  selfAddresses: string[] = ['me@etu.emse.fr'],
+  sentReactionSuids: string[] = []
+) {
   const conversation: MailConversation = { id: 'c1', subject: 'Gala', messages };
   let acted: ((op: string, ids: string[]) => void) | undefined;
   const unsubscribeOutbox = vi.fn();
   let outboxHandler: ((event: { kind: string; origin?: string | null }) => void) | undefined;
+  const onReact = vi.fn();
   const client = {
     outbox: {
+      reactionSent: (suid: string) => sentReactionSuids.includes(suid),
       onEvent: vi.fn((handler: (event: { kind: string; origin?: string | null }) => void) => {
         outboxHandler = handler;
         return unsubscribeOutbox;
@@ -97,7 +104,7 @@ async function render(messages: MailMessage[], selfAddresses: string[] = ['me@et
       onMore: vi.fn(),
       onCompose,
       onComposeMessage: vi.fn(),
-      onReact: vi.fn(),
+      onReact,
     },
   });
   let gone = false;
@@ -114,6 +121,7 @@ async function render(messages: MailMessage[], selfAddresses: string[] = ['me@et
   return {
     target,
     onCompose,
+    onReact,
     client,
     unsubscribeOutbox,
     unmountApp: unmountOnce,
@@ -180,6 +188,68 @@ describe('MailThread reply all follows replyMessage', () => {
     expect(labels(target.querySelector('[data-mail-message-actions]')!)).toContain(
       'Répondre à tous'
     );
+  });
+});
+
+describe('MailThread shows a reaction already sent as sent (owner, 2026-12-16)', () => {
+  const thumbs = '\u{1F44D}';
+  const sentButtons = (root: Element) => [
+    ...root.querySelectorAll<HTMLButtonElement>('[data-mail-reaction-sent="true"]'),
+  ];
+  const open = (target: HTMLElement) =>
+    target.querySelector<HTMLButtonElement>('[data-mail-reaction-picker] button')!.click();
+
+  it('marks the emoji the outbox ledger holds as sent, disabled, and sends nothing when pressed', async () => {
+    const { target, onReact } = await render([message('1', 1)], undefined, [
+      reactionSuid('<1@x>', thumbs),
+    ]);
+    open(target);
+    flushSync();
+    const sent = sentButtons(target);
+    expect(sent).toHaveLength(1);
+    expect(sent[0].textContent).toContain(thumbs);
+    expect(sent[0].disabled).toBe(true);
+    expect(sent[0].getAttribute('aria-label')).toMatch(/envoy|sent/i);
+    sent[0].click();
+    expect(onReact).not.toHaveBeenCalled();
+  });
+
+  it("marks it from the account's own chip too: a reaction sent from another device, or before the ledger", async () => {
+    const mine = {
+      ...message('2', 1),
+      from: { address: 'me@etu.emse.fr', name: null },
+      date: Date.UTC(2026, 11, 9, 9, 0),
+      inReplyTo: '<1@x>',
+      reactionPart: { emojis: [thumbs], placed: true },
+      text: 'me reacted',
+    } as MailMessage;
+    const { target } = await render([message('1', 1), mine]);
+    open(target);
+    flushSync();
+    expect(sentButtons(target)).toHaveLength(1);
+  });
+
+  it('a reaction not sent yet still sends, and another emoji of a sent one is free', async () => {
+    const { target, onReact } = await render([message('1', 1)], undefined, [
+      reactionSuid('<1@x>', thumbs),
+    ]);
+    open(target);
+    flushSync();
+    const free = [
+      ...target.querySelectorAll<HTMLButtonElement>(
+        '[data-mail-reaction-picker] [role="group"] button'
+      ),
+    ].find((b) => !b.disabled)!;
+    free.click();
+    expect(onReact).toHaveBeenCalledOnce();
+    expect(onReact.mock.calls[0][1]).not.toBe(thumbs);
+  });
+
+  it('nothing is marked when nothing was sent', async () => {
+    const { target } = await render([message('1', 1)]);
+    open(target);
+    flushSync();
+    expect(sentButtons(target)).toHaveLength(0);
   });
 });
 

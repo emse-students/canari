@@ -148,9 +148,35 @@ What is built:
   back, the pill says "Reaction cancelled". A reaction the server refuses and the user retakes ("Reprendre")
   falls to the composer holding the fallback text: a degraded path, accepted.
 
-**Reading owed (dev, with school-mail accounts):** [the entry](backlog.d/reading-owed-mail-reaction-send-outlook-gmail.md)
-sends one and reads it in Outlook and Gmail. What it settles: that Partage lets the raw message through
-unchanged, and how each client draws it.
+### A reaction already sent is shown as sent and is never sent twice (owner, 2026-12-16)
+
+The old rule only stopped a double tap while the reaction was queued or in flight, so the same emoji could be sent
+again once delivered, and a reopened mail offered it again. Now **the durable fact decides, never a timer and never
+the end of a pending pill**:
+
+- **The ledger** (`mailSentReactions.ts`, `ACCOUNT_KEY.mailSentReactions`): the outbox writes the reaction's `suid` (a
+  hash of the target's Message-ID and the emoji: no address, no subject) the moment the mailbox ANSWERS its send, BEFORE
+  it removes the owed entry (`MailOutbox.recordAnswered`, in the drain and in a direct send). Capped at 2000, erased
+  with the closed mailbox (D8, `mailLocalKeys`).
+- **The guards, all on that fact:** `MailOutbox.send` answers `duplicate` with `already: 'sent'` before writing
+  anything; the drain drops an owed reaction entry whose `suid` is in the ledger (a kill between the answer and the
+  entry's removal) without sending; the thread never offers it (below). `MailScreen.react` tells the reader in a toast
+  ("Cette réaction est déjà envoyée" / "déjà en route").
+- **The picker** (`MailReactionPicker` `sent`): an emoji already sent on the message is pressed, disabled and labelled "Réaction 👍
+  envoyée" (`mail_reaction_sent`). `MailThread.sentEmojis` reads TWO durable facts: the ledger, and the account's OWN chip
+  in the folded thread (a reaction sent from another device, or before this device remembered). A pick of a sent emoji
+  is ignored and logged even if a stale picker showed it.
+- **Not recorded:** a reaction cancelled in its window, refused (held) or uncertain (answer unreadable): none is known
+  to have left, so it may be sent. **Residual:** a kill between the server's answer and the ledger write leaves the entry owed;
+  it is replayed under the same `suid`, which Zimbra de-duplicates in memory (last five), and the thread's chip, once the
+  Sent copy is read, shows it as sent.
+- Tests: `mailOutbox.svelte.test.ts` ("a reaction the mailbox answered is never sent twice", including a restart, a direct
+  send, the leftover entry and the not-recorded cases; mutating either guard or the ledger write fails four of them),
+  `MailThread.svelte.test.ts` (ledger, own chip, free emoji, nothing sent), `mailLocalData.test.ts`.
+
+**Readings (owner, 2026-12-16: "Publie, je testerai en prod").** What the former `Reading owed` entry settled (Partage lets the
+raw message through unchanged; how Outlook and Gmail draw it; the list headers Partage returns) is no longer a gate on a
+stable: the owner reads it in production after the release. A failure is a pull request, not a note.
 
 ## Principles and refusals
 
