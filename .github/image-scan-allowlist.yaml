@@ -487,3 +487,17 @@ vulnerabilities:
       - "pkg:deb/debian/login.defs@4.17.4-2+deb13u1"
       - "pkg:deb/debian/passwd@4.17.4-2+deb13u1"
     statement: "shadow 4.17.4-2+deb13u1 (login.defs, passwd) in authentik 2026.11.0's Debian base: a local privilege escalation through AccountsService and a symlink race in the prefix handling of the shadow tools. Not reachable: the container has no AccountsService, no interactive user and nobody who can run passwd or useradd inside it (no shell access, no setuid use by authentik)."
+
+  # --- krb5-libs in the identity provider's postgres, sqlite-libs in adminer (2026-12-16) ----------
+  # Both published that day. Canari's own postgres pin MOVED to the build carrying krb5 1.22.4-r0. The
+  # identity provider's pin moves by hand, in a window the owner picks (backlog: "the identity
+  # provider's PostgreSQL pin moves by hand"), so its older build is what the first entry covers.
+  # adminer's newest digest (95472ae7..., pushed that morning) still carries sqlite-libs 3.54.1-r0.
+  - id: CVE-2026-137717
+    purls:
+      - "pkg:apk/alpine/krb5-libs@1.22.2-r1"
+    statement: "krb5-libs 1.22.2-r1 in the identity provider's postgres:18-alpine (sha256:898c60cb): a denial of service by stack exhaustion in the KDC, which the image does not ship (it carries the client library only). Fixed in Alpine 1.22.4-r0; retires when that pin moves."
+  - id: CVE-2026-119586
+    purls:
+      - "pkg:apk/alpine/sqlite-libs@3.54.1-r0"
+    statement: "sqlite-libs 3.54.1-r0 in adminer:6.3.2 (sha256:95472ae7): a command injection in the `.recover` command of the sqlite3 command-line shell, which the image does not ship (no sqlite3 binary, read 2026-12-16; PHP links the library only). Fixed in Alpine 3.54.1-r1; retires when the adminer pin is rebuilt."
