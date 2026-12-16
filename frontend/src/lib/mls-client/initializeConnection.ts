@@ -29,6 +29,7 @@ import {
   type AbsentGroupVerdicts,
 } from '$lib/utils/chat/groupSweep';
 import { removeStrayLeaves } from '$lib/utils/chat/strayLeaves';
+import { inPageDocument } from '$lib/utils/pageScope';
 import {
   closeOpenSweep,
   connectionSweepDecision,
@@ -244,7 +245,7 @@ export async function openGatewayConnection(
     if (onCatchUpStarted) onCatchUpStarted(caughtUp);
     else await caughtUp;
 
-    if (typeof window !== 'undefined') {
+    if (inPageDocument()) {
       // The `disconnect` control frame is the ONLY departure signal, and it is deliberately the
       // only one. A close code was added here on 2026-08-15 to spend `1001 - going away` instead of
       // letting a dying document report `1006`, and it was measured inert the same day: the gateway

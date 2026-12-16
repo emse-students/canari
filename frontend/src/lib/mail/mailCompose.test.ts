@@ -201,6 +201,17 @@ describe('composeDirty (review of #4211, P2-4)', () => {
     text: '> quote',
   };
 
+  it('the files a reopened draft opened with are not an edit; adding or removing one is', () => {
+    const file = (uploadId: string) => ({ uploadId, filename: 'a', contentType: 'x', size: 1 });
+    const opened = { ...reply, attachments: [file('kept:2')] };
+    expect(composeDirty({ ...opened }, opened)).toBe(false);
+    expect(composeDirty({ ...opened, attachments: [] }, opened)).toBe(true);
+    expect(composeDirty({ ...opened, attachments: [file('kept:2'), file('u1')] }, opened)).toBe(
+      true
+    );
+    expect(composeDirty({ ...reply, attachments: [file('u1')] }, reply)).toBe(true);
+  });
+
   it('prefilled recipients are not writing: an untouched reply or mailto is clean', () => {
     expect(composeDirty({ ...reply }, reply)).toBe(false);
     // The same addresses, another case: still what it opened with.
@@ -412,5 +423,53 @@ describe('composeSent: the html half exists only when something asks for it', ()
       expect(sent.html).toContain('hi');
       expect(sent.html!.startsWith('<div style="font-family:Georgia')).toBe(true);
     });
+  });
+});
+
+describe('a draft reopened in the composer', () => {
+  async function draft(overrides: Partial<MailMessage> = {}): Promise<MailMessage> {
+    return { ...original(), id: '77', folderId: '6', ...overrides };
+  }
+
+  it('carries the recipients, the subject, the text and the draft itself', async () => {
+    const { draftMessage } = await import('./mailCompose');
+    const opened = draftMessage(
+      await draft({
+        bcc: [{ address: 'hidden@etu.emse.fr', name: null }],
+        text: 'Bonjour',
+        subject: 'PO10342356',
+      })
+    );
+    expect(opened).toMatchObject({
+      to: [{ address: ME }, { address: 'bob@etu.emse.fr' }],
+      bcc: [{ address: 'hidden@etu.emse.fr' }],
+      subject: 'PO10342356',
+      text: 'Bonjour',
+      draftId: '77',
+      origin: null,
+      html: null,
+    });
+  });
+
+  it('carries none of the draft files by part id: the composer downloads them into chips', async () => {
+    const { draftMessage } = await import('./mailCompose');
+    const opened = draftMessage(await draft());
+    expect(opened.attachments).toEqual([]);
+    expect(opened.forwardedParts).toEqual([]);
+  });
+
+  it('reads an html-only draft as text and recovers the font and what it answers', async () => {
+    const { draftMessage } = await import('./mailCompose');
+    const opened = draftMessage(
+      await draft({
+        text: null,
+        html: '<div style="font-family:Georgia, \'Times New Roman\', serif"><div>Salut<br>toi</div></div>',
+        inReplyTo: '<orig@x>',
+        draftOrigin: { kind: 'reply', messageId: '12' },
+      })
+    );
+    expect(opened.text).toBe('Salut\ntoi');
+    expect(opened.font).toBe('serif');
+    expect(opened.origin).toEqual({ kind: 'reply', messageId: '12', messageIdHeader: '<orig@x>' });
   });
 });

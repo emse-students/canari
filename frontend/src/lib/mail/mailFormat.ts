@@ -135,6 +135,30 @@ export function rowFaces(senders: readonly MailAddress[], self: readonly string[
   return (others.length ? others : people).slice(0, MAX_ROW_FACES);
 }
 
+/**
+ * A DRAFT ROW'S NAMES (the Drafts folder): who the draft is addressed to, never a sender - the account
+ * is the author of every draft, so "Expéditeur inconnu" said nothing. "À : <names>" with the rules of
+ * {@link sendersLine} (one person in full, several by first name, three at most and "+N"); "Sans
+ * destinataire" while nobody is addressed yet.
+ */
+export function recipientsLine(recipients: readonly MailAddress[]): string {
+  if (!recipients.length) return m.mail_draft_no_recipient();
+  const alone = recipients.length === 1;
+  const names = recipients
+    .slice(0, MAX_ROW_NAMES)
+    .map((p) => (alone ? displayNameOf(p) : mailFirstName(p)))
+    .join(', ');
+  const rest = recipients.length - MAX_ROW_NAMES;
+  return m.mail_draft_to({
+    names: rest > 0 ? `${names} ${m.mail_senders_more({ count: rest })}` : names,
+  });
+}
+
+/** The faces of a draft row: the first recipients, at most {@link MAX_ROW_FACES}. */
+export function recipientFaces(recipients: readonly MailAddress[]): MailAddress[] {
+  return recipients.slice(0, MAX_ROW_FACES);
+}
+
 /** The quick filters of a list (the pills above it): each one a Zimbra search term. */
 export type MailListFilter = 'all' | 'unread' | 'flagged' | 'attachment';
 

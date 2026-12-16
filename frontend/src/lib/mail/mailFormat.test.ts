@@ -178,3 +178,18 @@ describe('attachmentViewKind', () => {
     expect(attachmentViewKind('application/octet-stream', 'noext')).toBeNull();
   });
 });
+
+describe('a draft row names its recipients', () => {
+  it('"À : name", the first names of several, "+N" past three, and "Sans destinataire" for none', async () => {
+    const { recipientsLine, recipientFaces } = await import('./mailFormat');
+    const bob = { address: 'bob@etu.emse.fr', name: 'Bob DURAND' };
+    const ann = { address: 'ann@etu.emse.fr', name: 'Ann MARTIN' };
+    const cat = { address: 'cat@etu.emse.fr', name: null };
+    const dan = { address: 'dan@etu.emse.fr', name: null };
+    expect(recipientsLine([])).toBe('Sans destinataire');
+    expect(recipientsLine([bob])).toBe('À : Bob DURAND');
+    expect(recipientsLine([bob, ann])).toBe('À : Bob, Ann');
+    expect(recipientsLine([bob, ann, cat, dan])).toBe('À : Bob, Ann, cat +1');
+    expect(recipientFaces([bob, ann, cat])).toEqual([bob, ann]);
+  });
+});

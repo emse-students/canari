@@ -240,7 +240,7 @@ configure "$other"
 # push_hook <local sha> [remote ref] [remote sha]: what git hands .husky/pre-push.
 push_hook() {
   (cd "$p" && printf 'refs/heads/x %s %s %s\n' "$1" "${2:-refs/heads/feature}" "${3:-$ZERO}" |
-    DOCS_PRIVATE_DENYLIST_FILE=none bash .github/scripts/local-ci.sh push origin 2>&1)
+    LOCAL_CI_SELFTEST=1 LOCAL_CI_PR_STATE="${PR_STATE:-ready}" DOCS_PRIVATE_DENYLIST_FILE=none bash .github/scripts/local-ci.sh push origin 2>&1)
 }
 # shellcheck disable=SC2317,SC2329 # called through `check` (0.10 names it SC2317, 0.11 SC2329)
 ran() { grep -qE "^\[push [0-9]+/[0-9]+\] $1 ok" <<<"$2"; }
@@ -380,6 +380,64 @@ out=$(push_hook "$(git -C "$p" rev-parse v1.0.0)" refs/tags/v1.0.0) || rc=$?
 check "an annotated tag is checked as its commit, without a merge" "a tag push merged main, failed, or was refused (rc=$rc): $out" \
   test "$rc" -eq 0 -a -n "$(grep -F 'with no merge of main' <<<"$out" || true)" -a "$(git -C "$p" rev-parse HEAD)" = "$tag_head"
 
+# ── 4a. a draft pull request pushes the light tier; the full tier is owed before ready ───────────────
+# The state of the pull request is named by LOCAL_CI_PR_STATE (PR_STATE in push_hook), so no GitHub
+# is asked. The light stamp must never answer ready-check; only a full pass does.
+echo "a draft pushes the light tier, and the full tier is owed before the pull request is ready:"
+git -C "$p" fetch -q origin
+git -C "$p" switch -q -c draftflow origin/main
+echo "draft work" >"$p/draft.txt"
+git -C "$p" add draft.txt
+git -C "$p" commit -qm draft-work
+d_head=$(git -C "$p" rev-parse HEAD)
+light_stamp_file="$(dirname "$stamp_file")/verified-light-head"
+ready_check() { (cd "$p" && bash .github/scripts/local-ci.sh ready-check 2>&1); }
+rc=0
+out=$(PR_STATE=draft push_hook "$d_head") || rc=$?
+check "a push on an open draft runs the light tier and passes" "a draft push failed or was not light (rc=$rc): $out" \
+  test "$rc" -eq 0 -a -n "$(grep -F 'weight: light' <<<"$out" || true)" -a -n "$(ran control-characters "$out" && echo y)"
+check "it writes the light stamp" "the light stamp was not written" test "$(cat "$light_stamp_file" 2>/dev/null)" = "$d_head"
+check "and not the full stamp" "a light push wrote the full stamp" test "$(cat "$stamp_file" 2>/dev/null)" != "$d_head"
+rc=0
+out=$(ready_check) || rc=$?
+check "ready-check refuses a commit only the light tier verified" "ready-check accepted a light pass (rc=$rc): $out" \
+  test "$rc" -ne 0 -a -n "$(grep -F 'has NOT passed' <<<"$out" || true)"
+rc=0
+out=$(PR_STATE=draft push_hook "$d_head") || rc=$?
+check "the same commit pushed again to the draft is not re-checked" "a light-verified commit was checked again (rc=$rc): $out" \
+  test "$rc" -eq 0 -a -n "$(grep -F 'already passed every local check' <<<"$out" || true)" -a -z "$(grep -F '] control-characters' <<<"$out" || true)"
+rc=0
+out=$(PR_STATE=ready push_hook "$d_head") || rc=$?
+check "once the pull request is ready the same commit runs the full tier" "a ready push trusted a light stamp (rc=$rc): $out" \
+  test "$rc" -eq 0 -a -n "$(grep -F 'weight: full' <<<"$out" || true)" -a -n "$(ran control-characters "$out" && echo y)"
+check "which writes the full stamp" "the full stamp was not written" test "$(cat "$stamp_file" 2>/dev/null)" = "$d_head"
+rc=0
+out=$(ready_check) || rc=$?
+check "and ready-check accepts it" "ready-check refused a full pass (rc=$rc): $out" test "$rc" -eq 0
+echo "more draft work" >>"$p/draft.txt"
+git -C "$p" commit -qam draft-more
+rc=0
+out=$(PR_STATE=none push_hook "$(git -C "$p" rev-parse HEAD)") || rc=$?
+check "a branch with no pull request yet is light too" "a push with no pull request was not light (rc=$rc): $out" \
+  test "$rc" -eq 0 -a -n "$(grep -F 'weight: light' <<<"$out" || true)"
+rc=0
+out=$(ready_check) || rc=$?
+check "a new commit after a full pass is not covered by it" "ready-check accepted a later commit (rc=$rc): $out" test "$rc" -ne 0
+echo "unreadable state" >>"$p/draft.txt"
+git -C "$p" commit -qam draft-unknown
+out=$(PR_STATE=unknown push_hook "$(git -C "$p" rev-parse HEAD)") || true
+check "a state that cannot be read is full, never light" "an unreadable pull request state was read as light: $out" \
+  test -n "$(grep -F 'weight: full' <<<"$out" || true)"
+echo "forced" >>"$p/draft.txt"
+git -C "$p" commit -qam draft-forced
+out=$(LOCAL_CI_FULL=1 PR_STATE=draft push_hook "$(git -C "$p" rev-parse HEAD)") || true
+check "LOCAL_CI_FULL=1 forces the full tier on a draft" "LOCAL_CI_FULL=1 did not force full: $out" \
+  test -n "$(grep -F 'weight: full' <<<"$out" || true)"
+out=$(PR_STATE=draft push_hook "$(git -C "$p" rev-parse HEAD)" refs/heads/release/v9) || true
+check "a release ref is always full, whatever the pull request" "a release ref was pushed light: $out" \
+  test -z "$(grep -F 'weight: light' <<<"$out" || true)"
+git -C "$p" switch -q main
+
 # ── 4b. the push runs what CI would run for its range, and nothing more ─────────────────────────
 echo "the push plan follows the range, through the same scopes as CI:"
 s_origin="$scratch/scope-origin.git"
@@ -495,6 +553,80 @@ check "a change to libs/proto (generated into src) leaves the whole suite to CI"
   test -n "$(grep -F 'the test setup changed (libs/proto/canari.proto) - the whole suite is CI'"'"'s' <<<"$out" || true)"
 
 # ── 5. the hooks ────────────────────────────────────────────────────────────────────────────────
+echo "the weight decides the frontend checks a push plans:"
+tier_of() { (cd "$s" && LOCAL_CI_SELFTEST=1 LOCAL_CI_PR_STATE="$1" bash .github/scripts/local-ci.sh tier 2>&1); }
+check "an open draft is light" "draft was not light" test "$(tier_of draft)" = light
+check "no pull request is light" "none was not light" test "$(tier_of none)" = light
+check "a ready pull request is full" "ready was not full" test "$(tier_of ready)" = full
+check "an unreadable state is full" "unknown was not full" test "$(tier_of unknown)" = full
+check "a state nobody named is full" "garbage was not full" test "$(tier_of whatever)" = full
+echo "export const a = 3;" >"$s/frontend/src/lib/x/mod.ts"
+git -C "$s" add frontend/src/lib/x/mod.ts
+git -C "$s" commit -qm weight-frontend
+light_plan=$(cd "$s" && bash .github/scripts/local-ci.sh push-plan HEAD~1 light 2>&1) || true
+full_plan=$(cd "$s" && bash .github/scripts/local-ci.sh push-plan HEAD~1 full 2>&1) || true
+check "the full plan runs the WASM, svelte-check and the related vitest" "full plan lost a frontend check: $full_plan" \
+  test -n "$(grep -F 'PLAN frontend-generated:' <<<"$full_plan" || true)" -a -n "$(grep -F 'PLAN frontend-lint:' <<<"$full_plan" || true)" -a -n "$(grep -F 'PLAN frontend-test:' <<<"$full_plan" || true)"
+check "the light plan runs none of the three that wait for a machine slot" "light plan kept a slot check: $light_plan" \
+  test -z "$(grep -E 'PLAN (frontend-generated|frontend-lint|frontend-test):' <<<"$light_plan" || true)"
+check "the light plan runs the linter and formatter" "light plan has no frontend-lint-fast: $light_plan" \
+  test -n "$(grep -F 'PLAN frontend-lint-fast:' <<<"$light_plan" || true)"
+check "the light plan keeps the whole-tree scans and the ratchet" "light plan lost a cheap guard: $light_plan" \
+  test -n "$(grep -F 'PLAN control-characters:' <<<"$light_plan" || true)" -a -n "$(grep -F 'PLAN raw-controls-ratchet:' <<<"$light_plan" || true)"
+check "and names what the full tier still owes" "light plan did not name the full tier: $light_plan" \
+  test -n "$(grep -F 'FULL TIER (owed before the pull request is ready)' <<<"$light_plan" || true)"
+
+# ── 5a. WHICH pull request is asked about, and what the machine cache may serve ─────────────────
+echo "the pull request is the PUSHED branch's, from the pushed ref:"
+stubs="$scratch/gh-stub"
+mkdir -p "$stubs"
+cat >"$stubs/gh" <<'STUB'
+#!/usr/bin/env bash
+# answers what `gh pr list --head <b> --jq ...` prints: a ready pull request for feature/x only
+while [ $# -gt 0 ]; do
+  [ "$1" = "--head" ] && head="$2"
+  shift
+done
+if [ "${head:-}" = "feature/x" ]; then echo false; else echo none; fi
+STUB
+chmod +x "$stubs/gh"
+no_override() { env -u LOCAL_CI_PR_STATE -u LOCAL_CI_SELFTEST PATH="$stubs:$PATH" "$@"; }
+git -C "$p" switch -q -c rrefflow origin/main
+echo "r" >"$p/rref.txt"
+git -C "$p" add rref.txt
+git -C "$p" commit -qm rref
+rsha_head=$(git -C "$p" rev-parse HEAD)
+out=$(cd "$p" && printf 'refs/heads/rrefflow %s refs/heads/feature/x %s\n' "$rsha_head" "$ZERO" |
+  no_override env DOCS_PRIVATE_DENYLIST_FILE=none bash .github/scripts/local-ci.sh push origin 2>&1) || true
+check "a push of a local branch to feature/x asks about feature/x (ready => full)" "the pushed ref was not the branch asked about: $out" \
+  has "[push] weight: full (pull request: ready" "$out"
+out=$(cd "$p" && printf 'refs/heads/rrefflow %s refs/heads/other %s\n' "$rsha_head" "$ZERO" |
+  no_override env DOCS_PRIVATE_DENYLIST_FILE=none bash .github/scripts/local-ci.sh push origin 2>&1) || true
+check "and a push to another name, with no pull request, stays light" "other was not light: $out" \
+  has "[push] weight: light (pull request: none" "$out"
+for order in "other feature/x" "feature/x other"; do
+  lines=""
+  for br in $order; do lines+="refs/heads/rrefflow $rsha_head refs/heads/$br $ZERO"$'\n'; done
+  out=$(cd "$p" && printf '%s' "$lines" |
+    no_override env DOCS_PRIVATE_DENYLIST_FILE=none bash .github/scripts/local-ci.sh push origin 2>&1) || true
+  check "a multi-ref push ($order) is full when any branch is ready" "the last ref decided ($order): $out" \
+    has "[push] weight: full (pull request: ready" "$out"
+done
+git -C "$p" switch -q main
+check "a detached HEAD (no branch name) is unknown, so full" "detached HEAD was not unknown" \
+  test "$(cd "$p" && no_override bash .github/scripts/local-ci.sh pr-state HEAD)" = unknown
+check "an ambient LOCAL_CI_PR_STATE is ignored outside the self-test" "ambient state was honoured" \
+  test "$(cd "$p" && PATH="$stubs:$PATH" LOCAL_CI_PR_STATE=draft bash .github/scripts/local-ci.sh pr-state feature/x)" = ready
+
+echo "the machine cache never serves what the working tree changed:"
+mkdir -p "$s/frontend/mls-core"
+check "clean inputs may use the cache" "clean inputs were called dirty" \
+  bash -c "cd '$s' && ! bash .github/scripts/local-ci.sh wasm-dirty"
+echo "// edited" >"$s/frontend/mls-core/lib.rs"
+check "an uncommitted crate file bypasses it" "a dirty crate was not detected" \
+  bash -c "cd '$s' && bash .github/scripts/local-ci.sh wasm-dirty"
+rm -rf "$s/frontend/mls-core"
+
 echo "the tracked hooks call the script:"
 check ".husky/pre-commit runs the commit tier" ".husky/pre-commit does not run local-ci.sh commit" \
   grep -q 'local-ci.sh commit' "$repo_root/.husky/pre-commit"

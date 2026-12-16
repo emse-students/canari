@@ -98,3 +98,11 @@ export function threadLayout(
 export function scrollTargetId(messages: readonly MailMessage[]): string | null {
   return messages.at(-1)?.id ?? null;
 }
+
+/**
+ * Whether a send that answers message `origin` belongs to the thread holding `messages`: the thread is
+ * then read again once the server accepted the send. A new mail (`origin` null) joins no open thread.
+ */
+export function answersThread(messages: readonly MailMessage[], origin: string | null): boolean {
+  return origin !== null && messages.some((msg) => msg.id === origin);
+}

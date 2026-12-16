@@ -275,6 +275,21 @@ origin 403, the account cap closed 4006 and its place given back, an account ope
 closing with 4001, a text frame closing with 4003, the upstream closing with 4000, an idle connection
 closing with 4004, a refused connect 502.
 
+### The bound chain
+
+*(2026-12-16, production web log: every `WaitSetRequest` was cut at exactly 60 s, `1006`, `http-ended`, and the retry ladder climbed to 5 minutes, so a new mail was seen late.)* One ordering, from one constant (`HOP_IDLE_FLOOR_S` in `mailWatcher.ts`), asserted by `mailWatcher.test.ts` and, on the relay side, by `const` assertions in `mail_relay.rs`:
+
+| Bound | Value | Where |
+| --- | --- | --- |
+| Zimbra wait, asked + measured overshoot | 30 s + 3 s (`WAIT_TIMEOUT_SECONDS`, `WAIT_OVERSHOOT_S`) | `mailWatcher.ts`; the server's floor is ~30 s |
+| Smallest hop idle bound seen | 60 s (`HOP_IDLE_FLOOR_S`) | a hop outside this repository (nginx's default 60 s `proxy_read_timeout` is the match; every nginx and edge file in the repository holds 120 s or 3600 s) |
+| Relay keep-alive ping | every 20 s (`KEEPALIVE_PING_INTERVAL`), two fit in the floor | `mail_relay.rs`; not activity for the idle close |
+| Relay idle close | 90 s (`IDLE_DEADLINE`) | `mail_relay.rs` |
+| Cloudflare edge | 100 s | outside the repository |
+| nginx location | 120 s | `Dockerfile.frontend` |
+
+**Evidence.** A wait asked for 60 s answers after 63 s (measured 2026-11-27); the client saw `1006` exactly 60 s after the POST, before that answer, while the relay's own idle close (4004) never fired - so the cut is a hop below 63 s that the repository does not configure. It could not be named from here (no access to the host's front proxy); the design therefore does not depend on naming it: the server-side wait ends 27 s under the floor, and the relay's pings keep the path from ever being silent for 60 s. **A wait cut anyway after blocking 10 s or more (`NORMAL_CYCLE_MIN_BLOCK_MS`) is the NORMAL cycle**, not a server that is down: the watcher logs it at INFO, resets the failure count and reopens at once (the next attempt that cannot even connect IS a rung). A cut earlier than that stays on the ladder.
+
 ### Eligibility
 
 **D1, as the owner decided it on 2026-11-27: the mail tab is for an account MiConnect hands a SCHOOL

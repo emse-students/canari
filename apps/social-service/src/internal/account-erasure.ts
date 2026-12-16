@@ -125,6 +125,7 @@ export const ACCOUNT_ERASURE_COVERAGE: Record<string, ErasureDisposition> = {
   // statement deletes - never kept past its person.
   'post_notifications.meta': { action: 'anonymise', via: 'likedBy' },
   'minesweeper_scores.userId': { action: 'delete' },
+  'minesweeper_achievements.userId': { action: 'delete' },
   'minesweeper_challenges.userId': { action: 'delete' },
   'minesweeper_bans.userId': { action: 'delete' },
   // A won game's timed move log (migration 175): a list of digs and flags and when, naming nobody. It
@@ -815,6 +816,10 @@ export const ERASURE_ROW_STATEMENTS: readonly ErasureStatement[] = [
   {
     label: 'post_notifications',
     sql: `DELETE FROM post_notifications WHERE "recipientId" = $1 OR "actorId" = $1`,
+  },
+  {
+    label: 'minesweeper_achievements',
+    sql: `DELETE FROM minesweeper_achievements WHERE "userId" = $1`,
   },
   { label: 'minesweeper_scores', sql: `DELETE FROM minesweeper_scores WHERE "userId" = $1` },
   {
