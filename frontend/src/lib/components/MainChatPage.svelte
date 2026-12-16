@@ -1,5 +1,5 @@
 <script module lang="ts">
-  import { swallowed } from '$lib/utils/swallowed';
+  import { routineFailure, swallowed } from '$lib/utils/swallowed';
   // Last routeMode ('chat' | 'communities') that MainChatPage mounted under. Module-scoped so it
   // survives the component remount that happens when navigating between the /chat and /communities
   // routes (each is a distinct +page.svelte rendering its own MainChatPage). A component-local
@@ -1739,7 +1739,7 @@
     void channelService
       .listPinnedMessageIds(key)
       .then((ids) => setPinnedSet(key, ids))
-      .catch(swallowed('PINS', 'loading the pinned messages of a channel'));
+      .catch(swallowed('PINS', 'loading the pinned messages of a channel', 'w', routineFailure));
   });
 
   /** Sends a picked GIF as a message (its direct URL is rendered inline as a GIF). */

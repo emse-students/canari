@@ -1,4 +1,4 @@
-### Fixed - 28 swallowed promise rejections in the frontend now leave a log line, and a ratchet test holds the rest
+### Fixed - 26 swallowed promise rejections in the frontend now leave a log line, and a ratchet test holds the rest
 
 Store saves and deletes, add-lock releases, native flag writes, reaction notices, boot redirects and
 the private-browsing probe took a rejection and returned nothing; each now logs what was lost through

@@ -2782,7 +2782,7 @@ export function useChannelWorkspaces() {
       messageId,
       actorName: getName(userId),
       at,
-    }).catch(swallowed('CHANNELS', 'notifying a reaction'));
+    });
   }
 
   /** Applies a `channel.message.deleted` broadcast (the author or a moderator removed a message). */

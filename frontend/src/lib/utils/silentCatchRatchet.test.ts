@@ -1,5 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import { relativeTo, sourceFiles } from '../../test/sourceTree';
+import { countSilentCatches } from '../../test/silentCatches';
 
 /**
  * The ratchet of the silent-catch triage (backlog entry "browser storage and frontend hygiene"):
@@ -10,9 +11,10 @@ import { relativeTo, sourceFiles } from '../../test/sourceTree';
  * file may only FALL (lower it here when it does); a new shape in a file fails here, and the answer is `swallowed(...)` or, for
  * a true tail, a comment naming the other reader and a count raised by one in this table.
  */
-const SHAPE = /\.catch\(\(\) => (\{\}|undefined|null)\)/g;
 
 const ALLOWED: Record<string, number> = {
+  'hooks.client.ts': 1,
+  'lib/actions/preloadRouteOnView.ts': 1,
   'lib/admin/lydiaContract.ts': 1,
   'lib/associations/cotisationTag.ts': 1,
   'lib/composables/session/sessionAuth.ts': 2,
@@ -28,7 +30,7 @@ const ALLOWED: Record<string, number> = {
   'lib/mls-client/initializeConnection.ts': 3,
   'lib/mls-client/messagePipeline/setupMessageHandler.ts': 2,
   'lib/mls-client/mlsDeliveryApi.ts': 7,
-  'lib/mls-client/mlsStatePersister.ts': 1,
+  'lib/mls-client/mlsStatePersister.ts': 3,
   'lib/mls-client/progressDeadline.ts': 4,
   'lib/mls-client/wasmPrefetch.ts': 1,
   'lib/mobile/quickReplyDrain.ts': 1,
@@ -37,7 +39,7 @@ const ALLOWED: Record<string, number> = {
   'lib/services/authSessions.ts': 1,
   'lib/services/BaseMlsService.ts': 11,
   'lib/services/callGroupCurrent.ts': 3,
-  'lib/services/TauriMlsService.ts': 2,
+  'lib/services/TauriMlsService.ts': 6,
   'lib/utils/callKeyRollover.ts': 1,
   'lib/utils/callNoiseSuppression.ts': 1,
   'lib/utils/chat/actions.ts': 1,
@@ -54,6 +56,7 @@ const ALLOWED: Record<string, number> = {
   'lib/utils/mediaBodyReader.ts': 1,
   'lib/utils/mediaCacheLedger.ts': 1,
   'lib/utils/segmentedMediaStream.ts': 2,
+  'routes/+layout.svelte': 1,
   'routes/calendar/+page.svelte': 1,
   'routes/forms/[id]/edit/+page.svelte': 1,
   'routes/posts/[postId]/+page.ts': 1,
@@ -73,11 +76,7 @@ describe('silent catch ratchet', () => {
     expect(files.length).toBeGreaterThan(500);
     for (const { path, text } of files) {
       const rel = relativeTo(path, 'src');
-      const code = text
-        .split('\n')
-        .filter((l) => !/^\s*(\/\/|\*|\/\*)/.test(l))
-        .join('\n');
-      const n = (code.match(SHAPE) ?? []).length;
+      const n = countSilentCatches(text);
       if (n > 0) seen.add(rel);
       if (n !== (ALLOWED[rel] ?? 0)) over.push(`${rel}: ${n} vs ${ALLOWED[rel] ?? 0}`);
     }
