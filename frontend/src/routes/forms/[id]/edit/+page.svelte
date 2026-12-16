@@ -1,5 +1,6 @@
 <script lang="ts">
   import { kindHasSection } from '$lib/associations/editSections';
+  import { routineFailure, swallowed } from '$lib/utils/swallowed';
   import { providerRefusalMessage } from '$lib/associations/paymentRefusal';
   import { questionImageRefusalMessage } from '$lib/forms/questionImage';
   import { formCodeMessage, formItemsProblem } from '$lib/forms/answerBounds';
@@ -322,7 +323,15 @@
       associationId = ownAssociation ?? '';
       if (ownAssociation) {
         const [asso, options] = await Promise.all([
-          getAssociation(ownAssociation).catch(() => null),
+          getAssociation(ownAssociation).catch((error: unknown) => {
+            swallowed(
+              'FORMS_EDITOR',
+              'reading the form association - shown without it',
+              'w',
+              routineFailure
+            )(error);
+            return null;
+          }),
           cotisationOptionsFor(ownAssociation),
         ]);
         association = asso;
