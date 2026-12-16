@@ -47,6 +47,7 @@
   import { replyMessage } from '$lib/mail/mailCompose';
   import { splitQuotedHtml, splitQuotedText } from '$lib/mail/mailQuote';
   import {
+    answersThread,
     initiallyExpanded,
     scrollTargetId,
     threadLayout,
@@ -176,6 +177,37 @@
     }
   }
 
+  /**
+   * The server accepted a send that answers a message of THIS thread: the conversation is read again,
+   * so the answer (Sent) draws without closing and reopening. The server's answer is the source, no
+   * optimistic copy; a message already drawn stays folded or open as the reader left it, the new ones
+   * open. A failure is logged and leaves the thread as drawn (the next open reads it anyway).
+   */
+  async function refreshAfterSend(id: string) {
+    Log.d('MAIL-UI', 'a send answered this thread - it is read again');
+    try {
+      const opened = await client.api.conversation(id);
+      if (id !== conversationId || !conversation) return;
+      const known = new Set(conversation.messages.map((msg) => msg.id));
+      const added = opened.messages.filter((msg) => !known.has(msg.id)).map((msg) => msg.id);
+      const [wasOpen, middle, quotesWas] = [expanded, showMiddle, quotesOpen];
+      // The same path as a load (fold report included); then what the reader had open stays open
+      // and the new messages open.
+      show(opened);
+      expanded = new Set([...expanded, ...wasOpen, ...added]);
+      showMiddle = middle;
+      quotesOpen = quotesWas;
+      // A re-read scrolls to the newest message (the reply): the once-per-thread marker is lifted.
+      scrolledFor = null;
+      client.store.keepThread(opened, client.session.generation);
+    } catch (err) {
+      Log.w(
+        'MAIL-UI',
+        `the thread was not read again after a send (${classifyMailFailure(err).kind})`
+      );
+    }
+  }
+
   async function markRead(id: string) {
     try {
       await client.store.act('read', [id]);
@@ -191,6 +223,17 @@
       void load(id);
     });
   });
+
+  $effect(() =>
+    client.outbox.onEvent((event) => {
+      if (event.kind !== 'send_answered' || !conversation) return;
+      if (!answersThread(conversation.messages, event.origin)) {
+        Log.d('MAIL-UI', 'a send was answered, not of this thread - nothing read again');
+        return;
+      }
+      void refreshAfterSend(conversation.id);
+    })
+  );
 
   $effect(() =>
     client.store.onActed((op, ids) => {
