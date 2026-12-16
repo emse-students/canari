@@ -18,6 +18,8 @@ describe('the static import closure of swallowed.ts', () => {
     expect(closure).toContain('utils/swallowed.ts');
     expect(closure).toContain('utils/apiRefusalError.ts');
     expect(closure).not.toContain('utils/apiRefusal.ts');
+    // The module that imports the catalogue, so the test fails on a checkout where paraglide/ is not generated.
+    expect(closure).not.toContain('utils/refusalCodes.ts');
     expect(closure.filter((f) => f.startsWith('paraglide/'))).toEqual([]);
   });
 });

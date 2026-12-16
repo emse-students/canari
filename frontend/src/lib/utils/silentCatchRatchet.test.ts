@@ -64,6 +64,7 @@ const ALLOWED: Record<string, number> = {
 };
 
 describe('silent catch ratchet', () => {
+  // Parsing the ~1500 sources measured 2-5 s on this machine, over the 5 s default when it is loaded.
   it(
     'every file holds exactly its triaged count of empty rejection handlers',
     { timeout: 60_000 },

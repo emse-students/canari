@@ -40,6 +40,13 @@ function countInTypeScript(text: string, fileName: string): number {
     false,
     ts.ScriptKind.TS
   );
+  // createSourceFile never throws: a file it cannot parse gives a partial tree and a silent under-count.
+  const diagnostics =
+    (source as unknown as { parseDiagnostics?: readonly ts.Diagnostic[] }).parseDiagnostics ?? [];
+  if (diagnostics.length > 0) {
+    const first = ts.flattenDiagnosticMessageText(diagnostics[0].messageText, ' ');
+    throw new Error(`silentCatches: ${fileName} does not parse: ${first}`);
+  }
   let n = 0;
   const visit = (node: ts.Node): void => {
     if (

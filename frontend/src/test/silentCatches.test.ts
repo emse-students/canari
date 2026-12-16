@@ -70,3 +70,11 @@ describe('countSilentCatches (Svelte)', () => {
     expect(countSilentCatches(svelte(markup, '// y().catch(() => {})'), 'a.svelte')).toBe(0);
   });
 });
+
+describe('countSilentCatches (unparseable source)', () => {
+  it('throws, naming the file, instead of under-counting a partial tree', () => {
+    expect(() => countSilentCatches('foo().catch(() => {}); const = ;', 'broken.ts')).toThrow(
+      /broken\.ts does not parse/
+    );
+  });
+});
