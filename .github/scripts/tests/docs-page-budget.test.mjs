@@ -16,7 +16,7 @@
  *   --update lowers every ceiling to the current size and drops pages now within the budget.
  */
 import { execFileSync } from 'node:child_process';
-import { existsSync, readFileSync, writeFileSync } from 'node:fs';
+import { readFileSync, writeFileSync } from 'node:fs';
 import { dirname, join, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
 
@@ -46,16 +46,25 @@ function measure() {
     .filter((f) => f !== 'docs/wiki/plan.md');
   const sizes = {};
   for (const f of files) {
-    const abs = join(ROOT, f);
-    if (!existsSync(abs)) continue; // staged for deletion
-    const text = readFileSync(abs, 'utf8').trim();
+    let text;
+    try {
+      text = readFileSync(join(ROOT, f), 'utf8').trim();
+    } catch (e) {
+      if (e.code === 'ENOENT') continue; // staged for deletion
+      throw e;
+    }
     sizes[f] = text ? text.split(/\s+/).length : 0;
   }
   return sizes;
 }
 
 const sizes = measure();
-const listed = existsSync(EXCEPTIONS) ? JSON.parse(readFileSync(EXCEPTIONS, 'utf8')) : {};
+let listed = {};
+try {
+  listed = JSON.parse(readFileSync(EXCEPTIONS, 'utf8'));
+} catch (e) {
+  if (e.code !== 'ENOENT') throw e;
+}
 
 if (update) {
   const next = {};
