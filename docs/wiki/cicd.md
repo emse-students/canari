@@ -4063,7 +4063,7 @@ pull request of the branch (`gh pr list --head <branch> --state open`):
 | a release branch or a tag | `full` | not a pull request branch |
 
 `LOCAL_CI_FULL=1` forces `full`; `LOCAL_CI_PR_STATE=draft|ready|none|unknown` names the state without
-asking GitHub (the self-test). The push prints `[push] weight: light (pull request: draft)` and a light
+asking GitHub, but only together with `LOCAL_CI_SELFTEST=1` (the self-test): an ambient variable is ignored. The pull request asked about is the one of the PUSHED ref (`refs/heads/<name>` of the pre-push input, so `git push origin local:feature/x` asks about `feature/x`); a detached HEAD has no name and is `full`; with several open pull requests on one head, any ready one makes it `full`. The push prints `[push] weight: light (pull request: draft)` and a light
 plan prints `FULL TIER (owed before the pull request is ready)` on stderr. The commit tier is unchanged.
 
 **What the light push does not lose.** GitHub CI runs every job on every pull request, draft or not,
@@ -4071,7 +4071,7 @@ and the full tier is owed before ready, so nothing is skipped for good - only de
 where it is paid once instead of on every push. The three checks the light push leaves out are not checks CI does not
 run: `frontend-generated`, svelte-check and the vitest run are CI jobs too.
 
-**The full tier is owed once, before ready, and the lead enforces it:**
+**The full tier is owed once, before ready; running it is the lead's routine (GitHub CI still runs everything, so nothing here is a gate CI lacks):**
 
 ```sh
 bash .github/scripts/local-ci.sh ready 1234     # in the PR's worktree: full tier on HEAD, then `gh pr ready 1234`
@@ -4100,6 +4100,7 @@ then stores. The mechanism is `.github/scripts/lib/artifact-cache.mjs`:
   its copy). Each entry carries a manifest of per-file SHA-256 that a restore verifies first; a failing
   entry is reported, removed and treated as a miss, and the rebuild stores it again.
 - **A cache that cannot be read or written is a warning, never a gate:** the build runs.
+- **A dirty input is never cached:** the key hashes the committed trees but the build reads the working tree, so when `git status` shows a change under the three crates or `rust-toolchain.toml` the cache is bypassed for both read and write (said on stderr). An empty key input refuses the key and the build runs uncached.
 - **Location**, outside every repository: `CANARI_ARTIFACT_CACHE` if set, else
   `%LOCALAPPDATA%\canari\artifact-cache` on Windows (Git Bash included), `$XDG_CACHE_HOME` or `~/.cache`
   plus `canari/artifact-cache` elsewhere (`bun .github/scripts/artifact-cache.mjs root` prints it). It

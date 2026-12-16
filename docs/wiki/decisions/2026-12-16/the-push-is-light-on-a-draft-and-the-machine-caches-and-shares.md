@@ -10,7 +10,7 @@ shared. Four choices were asked (AskUserQuestion) and a fifth ("Des PR moins sou
 
 1. **A shared cache for generated artefacts.** The WASM is built once per machine and copied into
    every worktree that asks for the same inputs: keyed by a content hash of EXACTLY its inputs (the
-   three crates, the toolchain pin, the installed rustc and wasm-pack versions, the text of the
+   three crates, the toolchain pin, the installed rustc, wasm-pack, wasm-bindgen and wasm-opt versions, the text of the
    build recipe, the platform). No clock, no TTL; a store is a temp directory atomically renamed,
    every entry carries a manifest of file hashes that a restore verifies, so a partial or corrupt
    entry cannot be served and a key mismatch cannot serve stale output. Located outside every

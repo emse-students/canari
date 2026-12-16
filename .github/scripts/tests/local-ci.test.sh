@@ -240,7 +240,7 @@ configure "$other"
 # push_hook <local sha> [remote ref] [remote sha]: what git hands .husky/pre-push.
 push_hook() {
   (cd "$p" && printf 'refs/heads/x %s %s %s\n' "$1" "${2:-refs/heads/feature}" "${3:-$ZERO}" |
-    LOCAL_CI_PR_STATE="${PR_STATE:-ready}" DOCS_PRIVATE_DENYLIST_FILE=none bash .github/scripts/local-ci.sh push origin 2>&1)
+    LOCAL_CI_SELFTEST=1 LOCAL_CI_PR_STATE="${PR_STATE:-ready}" DOCS_PRIVATE_DENYLIST_FILE=none bash .github/scripts/local-ci.sh push origin 2>&1)
 }
 # shellcheck disable=SC2317,SC2329 # called through `check` (0.10 names it SC2317, 0.11 SC2329)
 ran() { grep -qE "^\[push [0-9]+/[0-9]+\] $1 ok" <<<"$2"; }
@@ -554,7 +554,7 @@ check "a change to libs/proto (generated into src) leaves the whole suite to CI"
 
 # ── 5. the hooks ────────────────────────────────────────────────────────────────────────────────
 echo "the weight decides the frontend checks a push plans:"
-tier_of() { (cd "$s" && LOCAL_CI_PR_STATE="$1" bash .github/scripts/local-ci.sh tier 2>&1); }
+tier_of() { (cd "$s" && LOCAL_CI_SELFTEST=1 LOCAL_CI_PR_STATE="$1" bash .github/scripts/local-ci.sh tier 2>&1); }
 check "an open draft is light" "draft was not light" test "$(tier_of draft)" = light
 check "no pull request is light" "none was not light" test "$(tier_of none)" = light
 check "a ready pull request is full" "ready was not full" test "$(tier_of ready)" = full
@@ -575,6 +575,49 @@ check "the light plan keeps the whole-tree scans and the ratchet" "light plan lo
   test -n "$(grep -F 'PLAN control-characters:' <<<"$light_plan" || true)" -a -n "$(grep -F 'PLAN raw-controls-ratchet:' <<<"$light_plan" || true)"
 check "and names what the full tier still owes" "light plan did not name the full tier: $light_plan" \
   test -n "$(grep -F 'FULL TIER (owed before the pull request is ready)' <<<"$light_plan" || true)"
+
+# ── 5a. WHICH pull request is asked about, and what the machine cache may serve ─────────────────
+echo "the pull request is the PUSHED branch's, from the pushed ref:"
+stubs="$scratch/gh-stub"
+mkdir -p "$stubs"
+cat >"$stubs/gh" <<'STUB'
+#!/usr/bin/env bash
+# answers what `gh pr list --head <b> --jq ...` prints: a ready pull request for feature/x only
+while [ $# -gt 0 ]; do
+  [ "$1" = "--head" ] && head="$2"
+  shift
+done
+if [ "${head:-}" = "feature/x" ]; then echo false; else echo none; fi
+STUB
+chmod +x "$stubs/gh"
+no_override() { env -u LOCAL_CI_PR_STATE -u LOCAL_CI_SELFTEST PATH="$stubs:$PATH" "$@"; }
+git -C "$p" switch -q -c rrefflow origin/main
+echo "r" >"$p/rref.txt"
+git -C "$p" add rref.txt
+git -C "$p" commit -qm rref
+rsha_head=$(git -C "$p" rev-parse HEAD)
+out=$(cd "$p" && printf 'refs/heads/rrefflow %s refs/heads/feature/x %s\n' "$rsha_head" "$ZERO" |
+  no_override env DOCS_PRIVATE_DENYLIST_FILE=none bash .github/scripts/local-ci.sh push origin 2>&1) || true
+check "a push of a local branch to feature/x asks about feature/x (ready => full)" "the pushed ref was not the branch asked about: $out" \
+  has "[push] weight: full (pull request: ready" "$out"
+out=$(cd "$p" && printf 'refs/heads/rrefflow %s refs/heads/other %s\n' "$rsha_head" "$ZERO" |
+  no_override env DOCS_PRIVATE_DENYLIST_FILE=none bash .github/scripts/local-ci.sh push origin 2>&1) || true
+check "and a push to another name, with no pull request, stays light" "other was not light: $out" \
+  has "[push] weight: light (pull request: none" "$out"
+git -C "$p" switch -q main
+check "a detached HEAD (no branch name) is unknown, so full" "detached HEAD was not unknown" \
+  test "$(cd "$p" && no_override bash .github/scripts/local-ci.sh pr-state HEAD)" = unknown
+check "an ambient LOCAL_CI_PR_STATE is ignored outside the self-test" "ambient state was honoured" \
+  test "$(cd "$p" && PATH="$stubs:$PATH" LOCAL_CI_PR_STATE=draft bash .github/scripts/local-ci.sh pr-state feature/x)" = ready
+
+echo "the machine cache never serves what the working tree changed:"
+mkdir -p "$s/frontend/mls-core"
+check "clean inputs may use the cache" "clean inputs were called dirty" \
+  bash -c "cd '$s' && ! bash .github/scripts/local-ci.sh wasm-dirty"
+echo "// edited" >"$s/frontend/mls-core/lib.rs"
+check "an uncommitted crate file bypasses it" "a dirty crate was not detected" \
+  bash -c "cd '$s' && bash .github/scripts/local-ci.sh wasm-dirty"
+rm -rf "$s/frontend/mls-core"
 
 echo "the tracked hooks call the script:"
 check ".husky/pre-commit runs the commit tier" ".husky/pre-commit does not run local-ci.sh commit" \

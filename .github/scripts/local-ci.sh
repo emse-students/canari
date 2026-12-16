@@ -266,13 +266,44 @@ wasm_inputs() {
     "rust-toolchain=$(git rev-parse HEAD:rust-toolchain.toml)" \
     "rustc=$(rustc --version 2>/dev/null || echo none)" \
     "wasm-pack=$(wasm-pack --version 2>/dev/null || echo none)" \
+    "wasm-bindgen=$(wasm_tool_version wasm-bindgen)" \
+    "wasm-opt=$(wasm_tool_version wasm-opt)" \
     "recipe=$recipe" \
     "platform=$(uname -sm)"
 }
 
+# The version of a binary wasm-pack downloads and runs (wasm-bindgen, wasm-opt = binaryen): a change
+# in either changes the output, so it is part of the key. Looked up on PATH, then in wasm-pack's own
+# cache; `none` when it is not there yet (a first build on a machine), never an empty value.
+wasm_tool_version() { # <tool>
+  local bin out cache
+  bin="$(command -v "$1" 2>/dev/null || true)"
+  if [ -z "$bin" ]; then
+    for cache in "${XDG_CACHE_HOME:-$HOME/.cache}/.wasm-pack" "${LOCALAPPDATA:-/nonexistent}/.wasm-pack" "$HOME/.cache/.wasm-pack"; do
+      bin="$(find "$cache" -type f \( -name "$1" -o -name "$1.exe" \) 2>/dev/null | sort | tail -n 1)"
+      [ -z "$bin" ] || break
+    done
+  fi
+  [ -n "$bin" ] || { echo none; return 0; }
+  out="$("$bin" --version 2>/dev/null | sed -n 1p)" || out=""
+  echo "${out:-unknown}"
+}
+
+# True when a crate the WASM build reads (or the toolchain pin) differs from what the key hashes.
+wasm_inputs_dirty() {
+  [ -n "$(git status --porcelain -- frontend/mls-wasm frontend/mls-core frontend/mail-tls rust-toolchain.toml 2>/dev/null)" ]
+}
+
+# The key, or a refusal: a failing lookup inside `mapfile` would be swallowed and leave `name=`.
 wasm_key() {
-  local inputs=()
+  local inputs=() line
   mapfile -t inputs < <(wasm_inputs)
+  for line in "${inputs[@]}"; do
+    case "$line" in
+      *=) echo "local-ci: the WASM cache key has an empty input ($line): refusing to key on it" >&2; return 1 ;;
+    esac
+  done
+  [ "${#inputs[@]}" -ge 8 ] || { echo "local-ci: the WASM cache key has only ${#inputs[@]} inputs: refusing" >&2; return 1; }
   bun .github/scripts/artifact-cache.mjs key wasm "${inputs[@]}"
 }
 
@@ -288,7 +319,21 @@ frontend_generated() {
   # checkout a HUMAN ran `bun install` in. So the install is told not to, at the source.
   CANARI_KEEP_HOOKS_PATH=1 bash .github/scripts/checks.sh frontend-prepare
   local key
-  key="$(wasm_key)"
+  key="$(wasm_key)" || { echo "the WASM cannot be keyed: building without the machine cache" >&2; key=""; }
+  # The key hashes what is COMMITTED but the build reads the WORKING TREE: a dirty crate built and
+  # stored under the clean key would be served machine-wide. So a dirty input is never stored (and
+  # never restored over): it builds, as before the cache existed.
+  if wasm_inputs_dirty; then
+    echo "the WASM inputs have uncommitted changes, so the machine cache is bypassed (read and write): building from the working tree" >&2
+    key=""
+  fi
+  if [ -z "$key" ]; then
+    bash ./scripts/install-wasm-pack.sh
+    bash .github/scripts/checks.sh mls-wasm-build
+    bash .github/scripts/checks.sh mls-wasm-verify
+    rm -f "$WASM_KEY_FILE"
+    return 0
+  fi
   if [ -s "$WASM_DIR/mls_wasm_bg.wasm" ] && [ -s "$WASM_DIR/mail-tls/mail_tls_bg.wasm" ] && [ "$(cat "$WASM_KEY_FILE" 2>/dev/null)" = "$key" ]; then
     echo "the MLS WASM in this checkout was built from these inputs (${key:0:12})"
   elif bun .github/scripts/artifact-cache.mjs restore wasm "$key" "$WASM_DIR"; then
@@ -395,11 +440,19 @@ require_tools() {
 
 # ── The weight of a push: light for a draft, full for a ready pull request ─────────────────────────
 # The state of the branch's pull request: draft | ready | none | unknown. LOCAL_CI_PR_STATE names it
-# without asking GitHub (the self-test, or a machine offline that knows better). `unknown` is a gh
-# that is missing, unauthenticated or unreachable: it is said, and read as FULL below.
+# without asking GitHub, but ONLY under LOCAL_CI_SELFTEST=1 (the self-test): an ambient variable in a
+# developer's shell must never turn the full tier into a light one. `unknown` is a gh that is
+# missing, unauthenticated or unreachable, or a branch that cannot be named (a detached HEAD): it
+# is said, and read as FULL below. With several open pull requests on one head, ANY ready one makes
+# it ready.
 pr_state() { # <branch>
-  if [ -n "${LOCAL_CI_PR_STATE:-}" ]; then
+  if [ -n "${LOCAL_CI_PR_STATE:-}" ] && [ "${LOCAL_CI_SELFTEST:-}" = "1" ]; then
     printf '%s\n' "$LOCAL_CI_PR_STATE"
+    return 0
+  fi
+  if [ -z "${1:-}" ] || [ "$1" = "HEAD" ]; then
+    say "local-ci: no branch name (a detached HEAD), so the state of the pull request is unknown" >&2
+    echo unknown
     return 0
   fi
   local out
@@ -408,7 +461,7 @@ pr_state() { # <branch>
     echo unknown
     return 0
   fi
-  if ! out="$(gh pr list --head "$1" --state open --json isDraft --jq 'if length == 0 then "none" else (.[0].isDraft | tostring) end' 2>"$STATE_DIR/pr-state.log")"; then
+  if ! out="$(gh pr list --head "$1" --state open --json isDraft --jq 'if length == 0 then "none" elif any(.[]; .isDraft | not) then "false" else "true" end' 2>"$STATE_DIR/pr-state.log")"; then
     say "local-ci: gh could not read the pull request of $1 (the end of $STATE_DIR/pr-state.log: $(tail -n 1 "$STATE_DIR/pr-state.log"))" >&2
     echo unknown
     return 0
@@ -447,7 +500,7 @@ stamp_covers() { # <commit>
 # so it is checked as it is, against its own base. main itself takes changes through a pull request
 # only (ruleset 22152902), so a push to it is refused here, by name, before minutes of checks.
 mode_push() {
-  local head lref lsha rref rsha commit pushing=0 passthrough=0 ref_base=""
+  local head lref lsha rref rsha commit pushing=0 passthrough=0 ref_base="" push_branch=""
   if [ "${LOCAL_CI_DRY_RUN:-}" = "1" ]; then
     refuse "LOCAL_CI_DRY_RUN=1 is the commit tier's switch; a push it let through would send commits nothing checked. Unset it and push again (the self-test reads the plan with local-ci.sh push-plan)."
   fi
@@ -461,7 +514,7 @@ mode_push() {
         refuse "this push goes to main ($rref). main takes changes through a pull request only: push a branch and open one (gh pr create)."
         ;;
       refs/heads/release/* | refs/tags/*) passthrough=1 ;;
-      refs/heads/*) ;;
+      refs/heads/*) push_branch="${rref#refs/heads/}" ;;
       *) passthrough=1 ;;
     esac
     # A tag names a tag object; what the checks can vouch for is the commit under it.
@@ -495,7 +548,7 @@ mode_push() {
   if [ "${LOCAL_CI_FULL:-}" = "1" ]; then
     PUSH_WEIGHT=full
   else
-    pr_now="$(pr_state "$(git rev-parse --abbrev-ref HEAD)")"
+    pr_now="$(pr_state "$push_branch")"
     PUSH_WEIGHT="$(weight_for_state "$pr_now")"
     pr_now="pull request: $pr_now"
   fi
@@ -871,6 +924,8 @@ case "$mode" in
   all) mode_all ;;
   tiers) printf '%s' "$JOB_TIERS" ;;
   generated) frontend_generated ;;
+  wasm-dirty) wasm_inputs_dirty ;;
+  pr-state) pr_state "${1:-}" ;;
   plan) mode_plan ;;
   artefacts) mode_artefacts ;;
   vitest) mode_vitest "$@" ;;
