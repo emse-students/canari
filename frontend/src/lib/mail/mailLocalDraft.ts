@@ -1,5 +1,6 @@
 import { ACCOUNT_KEY } from '$lib/utils/accountLocalKeys';
 import { sealedDraftStore } from '$lib/utils/sealedDraftStore';
+import { Log } from '$lib/utils/Log';
 import type { MailAddress, OutgoingMessage } from './mailTypes';
 
 /**
@@ -36,7 +37,49 @@ export type MailLocalDraft = Pick<
    */
   attachments?: OutgoingMessage['attachments'];
   forwardedParts?: OutgoingMessage['forwardedParts'];
+  /**
+   * The date (ms) of the SERVER draft this copy was typed on top of, written by a composer opened on a
+   * draft ({@link RESUMED_KIND}). A draft edited elsewhere is a draft with another date (and another id:
+   * every save replaces it), so a copy whose base is not the draft being opened is OLDER than the server's
+   * and loses to it. `null`: the composer saved the draft itself since, and trusts the id.
+   */
+  basedDate?: number | null;
 };
+
+/**
+ * Whether the kept copy of a resumed draft still describes the server's draft being opened: the same id
+ * (a save elsewhere replaces the id) and, when the copy knows the date it was based on, the same date
+ * (an edit in place). False: the server's draft is the newer one and the copy must not overwrite it.
+ */
+export function keptCopyIsCurrent(
+  kept: Pick<MailLocalDraft, 'draftId' | 'basedDate'>,
+  opened: { draftId: string | null; date: number | null }
+): boolean {
+  if (kept.draftId !== opened.draftId) return false;
+  return kept.basedDate == null || kept.basedDate === opened.date;
+}
+
+/**
+ * Moves the kept copy of `from` to `to` (written first, then the old slot is cleared, so a kill between
+ * the two leaves both, never neither). Returns whether a copy moved; a copy that cannot be written stays.
+ */
+export async function moveKeptCopy(
+  store: MailDraftStore,
+  from: string,
+  to: string,
+  change?: Partial<MailLocalDraft>
+): Promise<boolean> {
+  if (from === to) return false;
+  const kept = await store.load(from);
+  if (!kept) return false;
+  if (!(await store.save(to, { ...kept, ...change }))) {
+    Log.w('MAIL-DRAFT', 'a kept copy could not move to its new slot - left where it is');
+    return false;
+  }
+  store.clear(from);
+  Log.d('MAIL-DRAFT', 'a kept copy moved to its new slot');
+  return true;
+}
 
 /**
  * The slot of a composer inside its mailbox: the KIND it opened as (new, reply, reply_all, forward) and
@@ -44,9 +87,43 @@ export type MailLocalDraft = Pick<
  */
 export function mailDraftSlot(
   composerKind: string,
-  initial: Pick<OutgoingMessage, 'origin'>
+  initial: Pick<OutgoingMessage, 'origin'> & Partial<Pick<OutgoingMessage, 'draftId'>>
 ): string {
+  // A draft reopened from the Drafts folder is ONE composition per server draft, whatever it answers.
+  if (composerKind === RESUMED_KIND && initial.draftId) return `${RESUMED_KIND}:${initial.draftId}`;
   return `${composerKind}:${initial.origin?.messageId ?? 'new'}`;
+}
+
+/** The kind of a composer opened on a draft of the server (the Drafts folder): its own slot. */
+export const RESUMED_KIND = 'draft';
+
+/**
+ * ONE COMPOSITION, ONE DRAFT: when a draft is opened from the Drafts folder, a kept device copy of the
+ * SAME draft written under another slot (the composer it was first typed in: new, or a reply) is the
+ * newer text - the server's draft is only as old as its last save. It moves to the resumed draft's
+ * slot, so the composer restores it and nothing else keeps a second copy that would later be saved
+ * as a second draft. A copy of ANOTHER composition (another `draftId`, or none) is never touched.
+ * The old slot is cleared only once the new one is written. Returns whether a copy moved.
+ */
+export async function adoptKeptCopy(
+  store: MailDraftStore,
+  resumed: Pick<OutgoingMessage, 'origin'> & Partial<Pick<OutgoingMessage, 'draftId'>>
+): Promise<boolean> {
+  const draftId = resumed.draftId;
+  if (!draftId) return false;
+  const to = mailDraftSlot(RESUMED_KIND, resumed);
+  // The slots the composition could have been typed in: a new message, or an answer to its original.
+  const from = [
+    ...new Set(['new', 'reply', 'reply_all', 'forward'].map((k) => mailDraftSlot(k, resumed))),
+  ];
+  Log.d('MAIL-DRAFT', `looking for a kept copy of draft ${draftId} in ${from.length} slot(s)`);
+  for (const slot of from) {
+    if (slot === to) continue;
+    const kept = await store.load(slot);
+    if (!kept || kept.draftId !== draftId) continue;
+    return moveKeptCopy(store, slot, to);
+  }
+  return false;
 }
 
 /** The typed fields of a message, for the sealed copy. */

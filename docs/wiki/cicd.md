@@ -4046,6 +4046,84 @@ prove. Agents push with at most four developers at once (owner, same evening).
    were "main moved" ratchet drift (#3580, #3599) and dead wiki links found only by CI (#3607,
    #3608, #3599).
 
+### The push is light on a draft, and the WASM is built once per machine (2026-12-16)
+
+**The owner's decisions, 2026-12-16** ([decisions](decisions/2026-12-16/the-push-is-light-on-a-draft-and-the-machine-caches-and-shares.md)),
+which revise the two corrections above: with about ten worktrees pushing, a push waited up to two
+hours for the machine slot, and `frontend-generated` (about 360 s) was redone in every worktree.
+
+**1. The weight of a push follows the pull request.** `local-ci.sh push` asks GitHub for the open
+pull request of the branch (`gh pr list --head <branch> --state open`):
+
+| State | Weight | What it runs |
+| --- | --- | --- |
+| open **draft**, or **no pull request yet** | `light` | the path rules, whole-tree scans, ratchet, lockfile and Tauri guards, the services' `typecheck`, and `checks.sh frontend-lint-fast` (oxlint and oxfmt, seconds). NOT the three checks that wait for a machine slot: `frontend-generated`, `frontend-lint` (svelte-check), `frontend-test` |
+| open **ready** | `full` | everything the push tier ran before |
+| `gh` missing, unauthenticated, offline, or an answer that is not one | `full` | a doubt is never read as light; the reason is printed |
+| a release branch or a tag | `full` | not a pull request branch |
+
+`LOCAL_CI_FULL=1` forces `full`; `LOCAL_CI_PR_STATE=draft|ready|none|unknown` names the state without
+asking GitHub, but only together with `LOCAL_CI_SELFTEST=1` (the self-test): an ambient variable is ignored. The pull request asked about is the one of the PUSHED ref (`refs/heads/<name>` of the pre-push input, so `git push origin local:feature/x` asks about `feature/x`); a detached HEAD has no name and is `full`; with several open pull requests on one head, any ready one makes it `full`. The push prints `[push] weight: light (pull request: draft)` and a light
+plan prints `FULL TIER (owed before the pull request is ready)` on stderr. The commit tier is unchanged.
+
+**What the light push does not lose.** GitHub CI runs every job on every pull request, draft or not,
+and the full tier is owed before ready, so nothing is skipped for good - only deferred to a point
+where it is paid once instead of on every push. The three checks the light push leaves out are not checks CI does not
+run: `frontend-generated`, svelte-check and the vitest run are CI jobs too.
+
+**The full tier is owed once, before ready; running it is the lead's routine (GitHub CI still runs everything, so nothing here is a gate CI lacks):**
+
+```sh
+bash .github/scripts/local-ci.sh ready 1234     # in the PR's worktree: full tier on HEAD, then `gh pr ready 1234`
+bash .github/scripts/local-ci.sh ready-check    # exit 0 only when the full tier passed on exactly HEAD
+```
+
+`ready` refuses a dirty tree and a HEAD that is not the pull request's head on GitHub (it merges
+nothing: the commit it verifies must be the one marked ready), runs the full plan against the last
+full stamp or the merge base with `origin/main`, and only then runs `gh pr ready`. The two weights
+keep separate stamps in `.git/canari-local-ci/` (`verified-head` for full, `verified-light-head` for
+light), so a light pass can never answer `ready-check`. Agents open drafts and never mark ready; the
+lead runs `ready` (or `ready-check` before its own `gh pr ready`). Marking ready by hand is still
+possible, and still caught by CI, which merges nothing it has not passed.
+
+**2. The WASM is built once per machine.** `frontend_generated` keys the output on a SHA-256 of its
+inputs - the git tree hashes of `frontend/mls-wasm`, `mls-core` and `mail-tls` (their `Cargo.lock`
+files included), the `rust-toolchain.toml` blob, `rustc --version`, `wasm-pack --version`, the text of
+`check_mls_wasm_build` in `checks.sh` (so a changed flag changes the key) and the platform. A hit
+copies the cached files into `frontend/src/lib/wasm`; a miss builds, runs `mls-wasm-verify` and only
+then stores. The mechanism is `.github/scripts/lib/artifact-cache.mjs`:
+
+- **No clock, no TTL, no "latest".** A changed input is a different key, so a stale entry is unreachable
+  rather than expired. Entries are never rewritten.
+- **No partial or corrupt entry can be served.** A store copies into `.tmp-*` beside the entries and
+  renames it to `<key>` atomically; two worktrees storing one key race harmlessly (the loser discards
+  its copy). Each entry carries a manifest of per-file SHA-256 that a restore verifies first; a failing
+  entry is reported, removed and treated as a miss, and the rebuild stores it again.
+- **A cache that cannot be read or written is a warning, never a gate:** the build runs.
+- **A dirty input is never cached:** the key hashes the committed trees but the build reads the working tree, so when `git status` shows a change under the three crates or `rust-toolchain.toml` the cache is bypassed for both read and write (said on stderr). An empty key input refuses the key and the build runs uncached.
+- **Location**, outside every repository: `CANARI_ARTIFACT_CACHE` if set, else
+  `%LOCALAPPDATA%\canari\artifact-cache` on Windows (Git Bash included), `$XDG_CACHE_HOME` or `~/.cache`
+  plus `canari/artifact-cache` elsewhere (`bun .github/scripts/artifact-cache.mjs root` prints it). It
+  only grows, a few MB per distinct set of inputs; deleting the directory is always safe.
+- **Not cached:** the protobuf bindings (seconds, and they depend on the installed `node_modules`), and
+  `node_modules` itself - bun's own install cache is already machine-wide, so a second worktree's
+  `bun install` copies from it rather than downloading.
+
+**3. Two heavy checks at once, when the machine can take it.** `machine-slot.mjs` now has one address
+per slot (slot 0 keeps the old name, so an older checkout's script competes for slot 0 only); a waiter
+listens on every address and wakes on the FIRST holder to close. The capacity is
+`lib/slot-capacity.mjs`: `min(2, floor(logical cores / 8), floor(RAM GiB / 12))`, at least 1, a pure
+function of the hardware, overridable with `CANARI_MACHINE_SLOT_CAPACITY`. **Measured on the owner's
+workstation (2026-12-16):** AMD Ryzen 7 7800X3D, 8 cores and 16 logical processors, 33.4 GB (31.1 GiB)
+installed, about 12 GB free at the time of the measurement under the load of other sessions -> capacity
+2. Two vitest pools of 15 threads on 16 logical cores is 2x oversubscription, against the 5x that
+saturated the machine on 2026-11-22; the first reading with two holders is owed in the next push log.
+
+**4. Fewer pull requests (owner, 2026-12-16, "Des PR moins souvent ?").** Each push has a fixed
+local-CI cost, and parallel pull requests on one file conflict (`MailCompose.svelte` was edited by
+seven at once). So: batch work into fewer pull requests, one branch per area (for example one for the
+mail client) instead of one per small fix, and put the review fixes of one review round in ONE push.
+
 ### One copy of every command
 
 Three scripts, and nothing else names a check's command:
@@ -4208,11 +4286,11 @@ push `shellcheck`, `cargo`, `node` or `java` as the planned checks need them.
    a failure prints the last 40 lines of its log (`.git/canari-local-ci/<check>.log`, per worktree)
    and stops. `local-ci.sh push-plan <base>` prints that plan and runs nothing - how the self-test
    reads it; the self-test runs the push itself for real, against stub checks.
-   **The checks that use every core (`frontend-generated`, `frontend-lint`, `frontend-test`) take ONE
-   machine-wide slot** (`.github/scripts/machine-slot.mjs`), so concurrent pushes from several checkouts
+   **The checks that use every core (`frontend-generated`, `frontend-lint`, `frontend-test`) take a
+   machine-wide slot (two since 2026-12-16, [below](#the-push-is-light-on-a-draft-and-the-wasm-is-built-once-per-machine-2026-12-16))** (`.github/scripts/machine-slot.mjs`), so concurrent pushes from several checkouts
    queue instead of running several suites on the same cores - which is what failed tests that pass
    alone (measured 2026-11-22: 23-25 timeouts with three at once, 1-7 one after another;
-   [test-suite-reform](test-suite-reform.md), the sixth reading). One holder at a time, no queue (the
+   [test-suite-reform](test-suite-reform.md), the sixth reading). One holder at a time then, at most the capacity now, no queue (the
    first waiter to bind wins), no clock: a waiting check prints the holder's pid and start time, and
    `kill <pid>` (`Stop-Process -Id <pid>` on Windows) is the way out of a hung one.
 4. On success it stamps the verified commit - the ONE writer of the stamp, never reached without
@@ -4283,6 +4361,28 @@ is the tool that reads all four and records that it does not yet assert it.
 - **`softprops/action-gh-release` is no longer used in this repository, and this is why.** It can 403 with `Resource not accessible by integration` pointing at `update-a-release`, on its OWN second, `github.ref`-shaped lookup - after it has already found the release by `tag_name`. First seen for `refs/heads/main` under `workflow_dispatch` (where `github.ref` is the branch, not the tag). **The tag variant then cost Apple a whole release**: on the stable `v0.16.0` the iOS arm was refused with `Contents: write` granted and printed by the runner, on `refs/tags/v0.16.0` under a `release` event, and the re-run reproduced it - while the Android arm's identical step succeeded on the same release 24 minutes earlier, and on every stable since. The cause of that refusal is unexplained and now unanswerable, which does not matter: **attaching a file to a release needs no release UPDATE**, so both arms use `gh release upload "$TAG" ... --clobber`, one call, creating nothing when the release is absent. `release-chain.test.sh` refuses an `uses:` in either step.
 - **`github.event.pull_request.author_association` skips a real collaborator whose ORGANISATION MEMBERSHIP IS PRIVATE, silently and every time.** `arm-auto-merge.yml` used to gate on `contains(["OWNER","MEMBER","COLLABORATOR"], author_association)`. Measured on #709: `gh api repos/.../pulls/709` answered `author_association: "MEMBER"` and `gh api repos/.../collaborators/<login>/permission` answered `admin`, queried seconds apart with a token that can see private membership - while the WEBHOOK payload the `if:` reads is computed without that visibility, so it fell back to a value outside the three names and the job's `if:` was false. A private membership setting is a choice about the author's own profile, unrelated to their access to the repository, so it cannot be what decides arming. The fix asks the real question directly, in a step (not the job-level `if:`, since that cannot make an API call): `gh api repos/$REPO/collaborators/$AUTHOR/permission`, gating the merge step on `admin`/`maintain`/`write` (Dependabot still by name). `release-chain.test.sh` now refuses `author_association` to come back.
 - **A DRAFT RUN COULD CANCEL THE ARMING, BECAUSE BOTH SHARED ONE CONCURRENCY GROUP.** Measured on #1259 (2026-09-30): a push and `gh pr ready` in the same second queued a `synchronize` whose payload still read `draft: true` and a `ready_for_review`; `cancel-in-progress: true` kept one of them, and the one it kept skipped on the draft guard. The pull request sat with `CI passed` green and nothing armed, and `gh run rerun` of the cancelled run armed it. The group now ends in `-${{ github.event.pull_request.draft }}`, in all four repositories, so a draft run can only cancel another draft run; `release-chain.test.sh` asserts it.
+
+## The long Linux jobs run on a self-hosted runner when the switch is on (2026-12-16)
+
+**Why.** Measured by the owner on 2026-12-16: `main`'s CI spends most of its wall time QUEUED for a GitHub-hosted runner (mean queue 13-43 min), while the jobs themselves take 18 min at most. Two self-hosted Linux runners (label `canari-pve`; Debian, 6 shared vCPU and 7 GB each) take the longest jobs off that queue. **Each runner is its own container with its own Docker daemon and its own network namespace, and takes one job at a time**: the routed jobs publish fixed service ports (5432, 6379), and two jobs on one Docker host would collide on them.
+
+**What runs where.**
+
+| On the self-hosted runner (switch on) | Stays on GitHub |
+| --- | --- |
+| `Test Rust` for every crate but the Tauri one (chat gateway with its Redis service, the MLS crates, the mail TLS crate), `Boot the real AppModule`, the two service integration specs (PostgreSQL `services:`), `Test TS Backend`, `Test Frontend (Svelte)`, the four `Test Frontend` shards, `Test CI Scripts (self-tests)` (its PostgreSQL `services:`) | `Detect changes` and `CI passed` (they decide and judge, and must exist when the box is down), the Tauri crate of `Test Rust` (webkit2gtk and GTK, a GUI stack the box does not carry), Android unit tests and compile, iOS (macOS), the SFU e2e, harness, MLS compatibility, MiConnect blueprints, CodeQL and the audits (`code-analysis.yml`), the image scan, every release, deploy and scheduled job |
+
+**The switch is declared, and it is ONE expression.** `.github/scripts/ci-runner.sh` is called once, by `changes` (step `Choose the runner`), and writes the `runner` output; every routed job says `runs-on: ${{ fromJSON(needs.changes.outputs.runner) }}` (the Tauri entry of `Test Rust` adds `matrix.component.tauri == true && 'ubuntu-24.04' ||` in front). The output is the self-hosted label only when BOTH hold: (a) the run is not a pull request from a fork (the head repository is this one, or the event is a push or a dispatch on this repository), and (b) the repository variable `CANARI_SELF_HOSTED` is exactly `on`. Otherwise it is `ubuntu-24.04`. **Turning it off is one place: set the variable to anything else, or delete it.** This is a declared switch, NOT a silent fallback ([the fallback rule](../../CLAUDE.md)): nothing degrades by itself. **GitHub has no automatic fallback: a job routed to an offline runner WAITS** (until its timeout), so when the box is down the owner or the lead flips the variable and reruns. `ci-runner.test.mjs` (in `make test-ci-scripts`) runs the real script over every event shape and lifts the routed jobs out of `ci.yml`; a mutation that drops the fork test fails three of its assertions.
+
+**Security model.** The repository is PUBLIC, so the boxes must never run a stranger's code:
+- **What stops a fork is the APPROVAL, and only the approval.** The repository setting requires a maintainer's approval before ANY external contributor's workflow runs (`all_external_contributors`). The routing script also sends a fork to `ubuntu-24.04` whatever the variable says (the test pins a fork, an unknown head and a look-alike name), but a fork's pull request runs the fork's OWN `ci.yml`, which could name the label itself. So never approve a fork's run whose diff touches `.github/`, and never relax that setting while the runners exist. No `pull_request_target` job is routed, and `arm-auto-merge.yml` stays hosted.
+- **Every author with write access is trusted**, Dependabot's branches and a `workflow_dispatch` from any writer's branch included: their code runs on the boxes. Network isolation and the cleanup between jobs bound what a bad one could do.
+- **The label is `canari-pve` ALONE.** The runners are registered with `--no-default-labels`, because the estate's deploy and monitor jobs ask for the bare `self-hosted`: a test box carrying it would be handed a deploy with its secrets, and a test job asking for it could land on the runner that reaches production. `ci.yml` names no literal `self-hosted`.
+- **Persistent registration, cleaned between jobs, isolated.** The runners are NOT ephemeral: a hook before and after every job deletes the workspace, the temporary directory and every container, network and volume. The tool cache and the runner user's home (the Rust toolchain, the package caches) stay, so a malicious writer's job could poison a later one. The network cannot reach the estate. A routed job holds no deploy secret.
+
+**Runner-agnostic jobs.** The box is assumed to have git, curl, jq, build-essential, clang, cmake, python3, shellcheck, the PostgreSQL client, unzip and Docker with its compose and buildx plugins, and nothing else; the runner user has no sudo. The caches that hold compiled output carry `runner.environment` in their key, because the box and a hosted image have different C libraries. Bun comes from `.bun-version` and node from `setup-node` (tool cache); `Test Rust` installs its toolchain with `dtolnay/rust-toolchain` (which installs rustup when missing); `actions/cache` works unchanged. `apt-install.sh` knows the difference: under `RUNNER_ENVIRONMENT=self-hosted` it touches no apt source, accepts the packages dpkg already has, tries the missing ones with `sudo -n`, and otherwise FAILS naming them (the box is provisioned, the job does not degrade). `build-mls-wasm` asks it for `clang` when the Linux runner has none (ring needs a wasm32 C compiler). A first run on the box can still reveal a tool a script assumes (the `make test-ci-scripts` recipe calls many): install it on the box, never branch the job on the runner.
+
+**What would refute this.** Queue times that do not fall once the variable is `on` (measure with `gh run list`), or a routed job red only on the box for a tool, which the first run shows by name.
 
 ## `bun install` stalls, then fails with "Fail extracting tarball" (2026-12-03)
 

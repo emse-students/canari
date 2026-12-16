@@ -56,6 +56,9 @@ describe('gallery command contract', () => {
     expect(commandsRs).toMatch(
       /fn save_staged_download[\s\S]*?session: String,\s*name: String,\s*mime: String/
     );
+    expect(commandsRs).toMatch(
+      /fn open_download<R: Runtime>\(\s*app: AppHandle<R>,\s*uri: String,?\s*\)/
+    );
     expect(commandsRs).toMatch(/pub struct DocumentWritten \{\s*pub written: u64,/);
     expect(commandsRs).toMatch(/fn publish_share_targets[\s\S]*?targets: Vec<ShareTarget>/);
     expect(commandsRs).toMatch(

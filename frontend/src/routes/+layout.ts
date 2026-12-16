@@ -2,6 +2,7 @@
 // so we use adapter-static with a fallback to index.html to put the site in SPA mode
 // See: https://svelte.dev/docs/kit/single-page-apps
 
+import { swallowed } from '$lib/utils/swallowed';
 import type { LoadEvent } from '@sveltejs/kit';
 import { currentUserId } from '$lib/stores/user';
 import { checkSessionUserInBackground } from '$lib/utils/sessionProfileCheck';
@@ -110,7 +111,8 @@ export const load = async (event: LoadEvent) => {
   startBootSession({
     refresh: () => recoverSessionWithoutSavedUser(event.fetch),
     currentUserId,
-    goToLogin: () => goToLoginOrGuestForm().catch(() => {}),
+    goToLogin: () =>
+      goToLoginOrGuestForm().catch(swallowed('LAYOUT', 'the boot redirect to login')),
     onSessionKnown: checkSession,
   });
 };

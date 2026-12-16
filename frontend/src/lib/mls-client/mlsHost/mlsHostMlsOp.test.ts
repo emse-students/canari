@@ -213,3 +213,143 @@ describe('the port host over the real connection', () => {
     expect(ran).toEqual(['reloadStateFromDisk', 'sendMessage']);
   });
 });
+
+describe('retiring drains the service before any lock moves (gate 2)', () => {
+  it('keeps the locks while a member runs, then destroys the service and releases them', async () => {
+    let finish: (v: string) => void = () => undefined;
+    const destroy = vi.fn();
+    const { core, connection, browser } = await boot({
+      addMember: () => new Promise<string>((resolve) => (finish = resolve)),
+      destroy,
+    });
+    const call = actAs(TAB, () => connection.call('mls', { member: 'addMember', args: [] }));
+    for (let i = 0; i < 5; i++) await settle();
+    const retiring = actAs(WORKER, () =>
+      (core as unknown as { retire: () => Promise<void> }).retire()
+    );
+    for (let i = 0; i < 5; i++) await settle();
+    // The commit is still running: the state is still this worker's, nobody else may take it.
+    expect(core.currentSnapshot().phase).toBe('retiring');
+    expect(browser.isHeld()).toBe(true);
+    expect(destroy).not.toHaveBeenCalled();
+
+    finish('welcome');
+    await retiring;
+    expect(await call).toEqual({ ok: true, value: 'welcome' });
+    expect(destroy).toHaveBeenCalledTimes(1);
+    expect(core.currentSnapshot().phase).toBe('retired');
+    await settle();
+    expect(browser.isHeld()).toBe(false);
+    expect(browser.serving()).toBe(false);
+  });
+
+  it('refuses a call that arrives while it drains, and starts no second writer', async () => {
+    let finish: (v: string) => void = () => undefined;
+    const second = vi.fn(async () => 'late');
+    const { core, connection } = await boot({
+      addMember: () => new Promise<string>((resolve) => (finish = resolve)),
+      removeMember: second,
+      destroy: vi.fn(),
+    });
+    void actAs(TAB, () => connection.call('mls', { member: 'addMember', args: [] }));
+    for (let i = 0; i < 5; i++) await settle();
+    const retiring = actAs(WORKER, () =>
+      (core as unknown as { retire: () => Promise<void> }).retire()
+    );
+    const out = await actAs(TAB, () =>
+      connection.call('mls', { member: 'removeMember', args: [] })
+    );
+    expect(out).toMatchObject({ ok: false, refusal: 'not-owner' });
+    expect(second).not.toHaveBeenCalled();
+    finish('done');
+    await retiring;
+  });
+
+  it('does not hold the drain for a tab parked on a pure waiter, and answers it not-owner', async () => {
+    const destroy = vi.fn();
+    const { core, connection, browser } = await boot({
+      // destroy() would release it; the drain must not wait for destroy().
+      whenInitialDrainSettled: () => new Promise<void>(() => undefined),
+      destroy,
+    });
+    const parked = actAs(TAB, () =>
+      connection.call('mls', { member: 'whenInitialDrainSettled', args: [] })
+    );
+    for (let i = 0; i < 5; i++) await settle();
+    await actAs(WORKER, () => (core as unknown as { retire: () => Promise<void> }).retire());
+    expect(await parked).toMatchObject({ ok: false, refusal: 'not-owner' });
+    expect(destroy).toHaveBeenCalledTimes(1);
+    expect(core.currentSnapshot().phase).toBe('retired');
+    await settle();
+    expect(browser.isHeld()).toBe(false);
+    expect(browser.serving()).toBe(false);
+  });
+});
+
+describe('retiring while a mailbox barrier has a pull mid-drain', () => {
+  it('runs destroy() only after the barrier and the service writers settled', async () => {
+    const order: string[] = [];
+    let barrierDone!: () => void;
+    let writersDone!: () => void;
+    const { core, connection } = await boot({
+      waitForMessageQueueIdle: () =>
+        new Promise<void>((resolve) => {
+          barrierDone = () => {
+            order.push('barrier');
+            resolve();
+          };
+        }),
+      whenWritesSettled: () =>
+        new Promise<void>((resolve) => {
+          writersDone = () => {
+            order.push('writers');
+            resolve();
+          };
+        }),
+      destroy: () => {
+        order.push('destroy');
+      },
+    });
+    const barrier = actAs(TAB, () =>
+      connection.call('mls', { member: 'waitForMessageQueueIdle', args: ['x', null] })
+    );
+    for (let i = 0; i < 5; i++) await settle();
+    const retiring = actAs(WORKER, () =>
+      (core as unknown as { retire: () => Promise<void> }).retire()
+    );
+    for (let i = 0; i < 5; i++) await settle();
+    expect(order).toEqual([]);
+    barrierDone();
+    for (let i = 0; i < 5; i++) await settle();
+    expect(order).toEqual(['barrier']);
+    writersDone();
+    await retiring;
+    expect(await barrier).toMatchObject({ ok: true });
+    expect(order).toEqual(['barrier', 'writers', 'destroy']);
+  });
+});
+
+describe('a service that ends its own writing gives ownership up', () => {
+  it('leaves owner, tells the tabs by the phase, destroys the service and frees both locks', async () => {
+    let notify!: (reason: string) => void;
+    const destroy = vi.fn();
+    const { core, connection, browser, logs } = await boot({
+      exportSecret: async () => 1,
+      onWriterEnded: (l: (reason: string) => void) => (notify = l),
+      destroy,
+    });
+    // The service is built by the first call, which also wires the listener.
+    await actAs(TAB, () => connection.call('mls', { member: 'exportSecret', args: [] }));
+    expect(core.currentSnapshot().phase).toBe('owner');
+    notify('a state write was refused as stale');
+    for (let i = 0; i < 8; i++) await settle();
+    expect(core.currentSnapshot().phase).toBe('retired');
+    expect(destroy).toHaveBeenCalledTimes(1);
+    expect(browser.isHeld()).toBe(false);
+    expect(browser.serving()).toBe(false);
+    expect(logs.some((l) => l.includes('ERROR') && l.includes('giving up ownership'))).toBe(true);
+    expect(
+      await actAs(TAB, () => connection.call('mls', { member: 'exportSecret', args: [] }))
+    ).toMatchObject({ ok: false, refusal: 'not-owner' });
+  });
+});

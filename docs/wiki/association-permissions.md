@@ -407,9 +407,10 @@ transfer or bulk-import path (the unused `AddMembersBatchDto` was deleted).
     the platform admin's to change. A non-admin creator's entity starts inside its spaces
     (`creatorDefaultRules`). [profiles-and-access](profiles-and-access.md#audiences-policy-as-built-wp-a-2026-10-08)
     has the mechanism.
-  - **an institution's proposal** is told to the BDE validators of the spaces it targets AND to the
-    platform admins when a targeted space has no BDE, or it targets none
-    (`TARGETS_AN_UNGOVERNED_SPACE_SQL`); the WARN is left for the case nobody at all is told.
+  - **an institution's proposal** (any event's) is told to the BDE validators of the spaces it targets,
+    AND to the platform admins only when no active event manager holds it (`EVENT_HAS_MANAGER_SQL`,
+    owner 2026-12-16, [decision](decisions/2026-12-16/global-admin-agenda-badge-only-without-a-manager.md));
+    the WARN is left for the case nobody at all is told.
   - **leaving is the "Quitter" button** (owner, 2026-11-03): an institution's member leaves like
     any other, not judged by the ceiling; only the last holder of `MANAGE_MEMBERS` is refused (see
     the bullet on the button above).

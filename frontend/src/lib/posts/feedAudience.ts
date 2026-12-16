@@ -1,3 +1,4 @@
+import { swallowed } from '$lib/utils/swallowed';
 import { resolve } from '$app/paths';
 import { isGlobalAdmin } from '$lib/stores/user';
 import { feedAudienceState, setFeedAudience } from '$lib/stores/userState.svelte';
@@ -118,7 +119,9 @@ function isFeedPath(path: string): boolean {
 
 /** Sends the reader to `/chat`; a refused navigation is not an error worth surfacing. */
 async function sendToChat(): Promise<void> {
-  await goto(resolve('/chat'), { replace: true }).catch(() => {});
+  await goto(resolve('/chat'), { replace: true }).catch(
+    swallowed('FeedAudience', 'the redirect to /chat', 'd')
+  );
 }
 
 /**

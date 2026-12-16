@@ -65,6 +65,18 @@ describe('mailFrameDocument', () => {
     expect(attributeNames(doc)).not.toContain('autofocus');
   });
 
+  it('the base font is Canari (Nunito carried as a data: URL, nothing fetched), a mail keeps its own', () => {
+    const css = frame('<p>x</p>').querySelector('style')!.textContent!;
+    expect(css).toContain("font-family:'Nunito Variable',system-ui,sans-serif");
+    expect(css).toMatch(
+      /@font-face\{font-family:'Nunito Variable'[^}]*src:url\(data:font\/woff2;base64,/
+    );
+    expect(css).not.toMatch(/url\((?!data:)/);
+    expect(mailFramePolicy(false)).toContain('font-src data:');
+    const own = frame('<p style="font-family:Georgia">x</p>').querySelector('p')!;
+    expect(own.getAttribute('style')).toContain('Georgia');
+  });
+
   it("drops the mail's own base, meta and link, and puts its policy first, with no base of its own", () => {
     const doc = frame(
       `<head><base href="https://evil.test/"><meta http-equiv="refresh" content="0;url=https://evil.test">

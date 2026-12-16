@@ -11,6 +11,7 @@ import type { MinesweeperReplay } from './entities/minesweeper-replay.entity';
 import type { MinesweeperScore } from './entities/minesweeper-score.entity';
 import { packMoves } from './movePacking';
 import { MinesweeperService } from './minesweeper.service';
+import { noAchievements } from './minesweeper.achievements.stub';
 
 /** A hand-like log: ~200 ms gaps with a few long pauses, from a seeded LCG. */
 function handLog(seed: number, n = 120) {
@@ -73,7 +74,8 @@ function build(
     challenges as unknown as Repository<MinesweeperChallenge>,
     scores as unknown as Repository<MinesweeperScore>,
     {} as Repository<MinesweeperBan>,
-    {} as Repository<MinesweeperReplay>
+    {} as Repository<MinesweeperReplay>,
+    noAchievements
   );
   return service;
 }

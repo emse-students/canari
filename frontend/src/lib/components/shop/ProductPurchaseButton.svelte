@@ -179,12 +179,7 @@
   }
 </script>
 
-<button
-  type="button"
-  onclick={handlePurchase}
-  disabled={isDisabled}
-  class="bg-accent text-on-accent hover:bg-accent-hover inline-flex items-center justify-center gap-1.5 rounded-xl px-4 py-2.5 text-sm font-bold transition-opacity disabled:cursor-not-allowed disabled:opacity-50 {className}"
->
+<Button onclick={handlePurchase} disabled={isDisabled} class={className}>
   {#if checkingOut}
     <span
       class="inline-block h-4 w-4 animate-spin rounded-full border-2 border-current border-t-transparent"
@@ -192,7 +187,7 @@
   {:else}
     {buttonLabel}
   {/if}
-</button>
+</Button>
 
 {#if askingPayerEmail}
   <PayerEmailPrompt

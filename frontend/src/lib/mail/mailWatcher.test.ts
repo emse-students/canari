@@ -21,6 +21,9 @@ import {
   DELTA_PAGE_SIZE,
   EMPTY_WAIT_CAP_MS,
   MailWatcher,
+  HOP_IDLE_FLOOR_S,
+  NORMAL_CYCLE_MIN_BLOCK_MS,
+  WAIT_OVERSHOOT_S,
   WAIT_TIMEOUT_SECONDS,
   emptyWaitDelayMs,
   readNewInboxMail,
@@ -221,6 +224,8 @@ async function setup(
   const hooks: { onPause: ((count: number) => void) | null } = { onPause: null };
   /** The account's switch, as the controller reads it. */
   const switchOn = { on: true };
+  /** The watcher's clock: a test moves it instead of waiting. */
+  const clock = { t: 1_000_000 };
   const watcher = (): MailWatcher =>
     new MailWatcher({
       userId: USER,
@@ -236,6 +241,7 @@ async function setup(
         notified.push(fresh);
       },
       wanted: () => switchOn.on,
+      now: () => clock.t,
       pause: async (ms) => {
         pauses.push(ms);
         hooks.onPause?.(pauses.length);
@@ -260,6 +266,7 @@ async function setup(
     call,
     store,
     hooks,
+    clock,
     switchOn,
     live,
     notifyFails,
@@ -282,7 +289,12 @@ describe('the new-mail watcher', () => {
     const names = zimbra.soapNames.filter((n) => n !== 'AuthRequest' && n !== 'GetInfoRequest');
     expect(names).toEqual(['CreateWaitSetRequest', 'SearchRequest', 'WaitSetRequest']);
     const wait = zimbra.requests.find((r) => r.soap?.name === 'WaitSetRequest')!;
-    expect(wait.soap!.element).toMatchObject({ waitSet: 'ws1', seq: '0', block: 1, timeout: 60 });
+    expect(wait.soap!.element).toMatchObject({
+      waitSet: 'ws1',
+      seq: '0',
+      block: 1,
+      timeout: WAIT_TIMEOUT_SECONDS,
+    });
     await w.stop('test');
   });
 
@@ -880,16 +892,59 @@ describe('a connection closed while it opens (M2)', () => {
 });
 
 describe('the wait timeout', () => {
-  it('stays under the web relay idle close, with the overshoot measured on Partage', () => {
+  it('the bound chain is ordered: client wait < hop floor < relay idle < Cloudflare < nginx', () => {
     const relay = readFileSync(
       resolve(import.meta.dirname, '../../../../apps/chat-gateway/src/mail_relay.rs'),
       'utf8'
     );
-    const idle = /pub const IDLE_DEADLINE: Duration = Duration::from_secs\((\d+)\);/.exec(relay);
-    expect(idle, 'IDLE_DEADLINE in mail_relay.rs').not.toBeNull();
-    // Measured 2026-11-27: a 60 s wait answered after 63 s. Ten seconds of margin over that.
-    const MEASURED_OVERSHOOT_S = 3;
-    expect(WAIT_TIMEOUT_SECONDS + MEASURED_OVERSHOOT_S + 10).toBeLessThan(Number(idle![1]));
+    const secs = (name: string): number => {
+      const m = new RegExp(`pub const ${name}: Duration = Duration::from_secs\\((\\d+)\\);`).exec(
+        relay
+      );
+      expect(m, `${name} in mail_relay.rs`).not.toBeNull();
+      return Number(m![1]);
+    };
+    const CLOUDFLARE_S = 100;
+    const NGINX_S = 120;
+    // The answer ends the wait: asked seconds plus the server's measured overshoot, with margin.
+    expect(WAIT_TIMEOUT_SECONDS + WAIT_OVERSHOOT_S + 10).toBeLessThan(HOP_IDLE_FLOOR_S);
+    expect(HOP_IDLE_FLOOR_S).toBeLessThan(secs('IDLE_DEADLINE'));
+    expect(secs('IDLE_DEADLINE')).toBeLessThan(CLOUDFLARE_S);
+    expect(CLOUDFLARE_S).toBeLessThan(NGINX_S);
+    // The relay's keep-alive ping lands inside the floor, so a silent wait is never silent.
+    expect(secs('KEEPALIVE_PING_INTERVAL') * 2).toBeLessThanOrEqual(HOP_IDLE_FLOOR_S);
+  });
+
+  it('a wait cut by the path after blocking is the normal cycle: no rung of the ladder', async () => {
+    const { box, zimbra, watcher, pauses, clock } = await setup();
+    box.items = [{ id: 10, unread: true }];
+    const w = watcher();
+    w.start();
+    await vi.waitFor(() => expect(box.waiting).toBe(true));
+    // A wait is cut 60 s in, three times over.
+    for (let i = 0; i < 3; i++) {
+      const before = zimbra.streams.length;
+      clock.t += 60_000;
+      zimbra.streams[zimbra.streams.length - 1].finish({ kind: 'peer_closed' });
+      await vi.waitFor(() =>
+        expect(zimbra.soapNames.filter((n) => n === 'SearchRequest')).toHaveLength(i + 2)
+      );
+      expect(before).toBeGreaterThan(0);
+    }
+    expect(pauses).toEqual([]);
+    await w.stop('test');
+  });
+
+  it('a transport cut that did not block long still climbs the ladder', async () => {
+    const { box, zimbra, watcher, pauses, clock } = await setup();
+    box.items = [{ id: 10, unread: true }];
+    const w = watcher();
+    w.start();
+    await vi.waitFor(() => expect(box.waiting).toBe(true));
+    clock.t += NORMAL_CYCLE_MIN_BLOCK_MS - 1;
+    zimbra.streams[zimbra.streams.length - 1].finish({ kind: 'peer_closed' });
+    await vi.waitFor(() => expect(pauses).toEqual([retryDelayMs(1)]));
+    await w.stop('test');
   });
 
   it('the retry pause doubles from 2 s and stops growing at 5 min', () => {

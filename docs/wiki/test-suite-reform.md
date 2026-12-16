@@ -786,6 +786,7 @@ worker's `process.cpuUsage()`; wall minus CPU is time the worker was not computi
 | Is it the machine? | Run queue **69-92 threads** on 16 cores, CPU 100 %, paging 4,000-27,000 pages/s; **five `local-ci.sh push` verifying at once**, three or four of them in `frontend-test-related`, each vitest with 15 workers | yes |
 | Reproduced? | The same 79 files, three copies AT ONCE (three pushes): **23 and 25 failures** per round, `wallTime`, `scrollAnchor` and `liveStanding` among them; the same three ONE AFTER ANOTHER: **1 and 7** | the lever |
 
+**Since 2026-12-16 the slot has a capacity of 2 on a machine with 16 logical cores and 31 GiB ([cicd](cicd.md#the-push-is-light-on-a-draft-and-the-wasm-is-built-once-per-machine-2026-12-16)); the text below describes the single slot it grew from.**
 **Fixed in the hooks: one machine-wide slot for the checks that use every core** (`frontend-generated`,
 `frontend-lint`, `frontend-test`; `local-ci.sh` `uses_every_core`). A second push's heavy check waits for the
 first and says whom it waits for. **There is no queue**: on release every waiter tries to bind and the first

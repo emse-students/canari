@@ -88,11 +88,23 @@ jobs:
       run-mls-compat: ${{ steps.matrix.outputs.mls_compat }}
       run-miconnect: ${{ steps.matrix.outputs.miconnect }}
       run-call-e2e: ${{ steps.matrix.outputs.call_e2e }}
+      # WHERE THE LONG LINUX JOBS RUN - decided ONCE, here (docs/wiki/cicd.md, "The long Linux jobs
+      # run on a self-hosted runner when the switch is on"). Every routed job reads this in `runs-on`.
+      runner: ${{ steps.runner.outputs.runner }}
     steps:
       - uses: actions/checkout@v7
         with:
           ref: ${{ github.sha }}
           fetch-depth: 0
+
+      - name: Choose the runner of the long Linux jobs
+        id: runner
+        env:
+          EVENT_NAME: ${{ github.event_name }}
+          HEAD_REPO: ${{ github.event.pull_request.head.repo.full_name }}
+          REPO: ${{ github.repository }}
+          SWITCH: ${{ vars.CANARI_SELF_HOSTED }}
+        run: bash .github/scripts/ci-runner.sh >> "$GITHUB_OUTPUT"
 
       - name: Build test matrices
         id: matrix
@@ -134,7 +146,7 @@ jobs:
     name: Test Rust (${{ matrix.component.name }})
     needs: [changes]
     if: ${{ needs.changes.outputs.rust-matrix != '[]' }}
-    runs-on: ubuntu-24.04
+    runs-on: ${{ matrix.component.tauri == true && 'ubuntu-24.04' || fromJSON(needs.changes.outputs.runner) }}
     strategy:
       fail-fast: false
       matrix:
@@ -164,25 +176,33 @@ jobs:
         uses: actions/cache@v6
         with:
           path: ~/.cargo/registry
-          key: ${{ runner.os }}-cargo-registry-${{ hashFiles('**/Cargo.lock') }}
+          key: ${{ runner.os }}-${{ runner.environment }}-cargo-registry-${{ hashFiles('**/Cargo.lock') }}
           restore-keys: |
-            ${{ runner.os }}-cargo-registry-
+            ${{ runner.os }}-${{ runner.environment }}-cargo-registry-
 
       - name: Cache Cargo index
         uses: actions/cache@v6
         with:
           path: ~/.cargo/git
-          key: ${{ runner.os }}-cargo-index-${{ hashFiles('**/Cargo.lock') }}
+          key: ${{ runner.os }}-${{ runner.environment }}-cargo-index-${{ hashFiles('**/Cargo.lock') }}
           restore-keys: |
-            ${{ runner.os }}-cargo-index-
+            ${{ runner.os }}-${{ runner.environment }}-cargo-index-
 
       - name: Cache Cargo build
         uses: actions/cache@v6
         with:
           path: target
-          key: ${{ runner.os }}-cargo-build-target-${{ hashFiles('**/Cargo.lock') }}
+          key: ${{ runner.os }}-${{ runner.environment }}-cargo-build-target-${{ hashFiles('**/Cargo.lock') }}
           restore-keys: |
-            ${{ runner.os }}-cargo-build-target-
+            ${{ runner.os }}-${{ runner.environment }}-cargo-build-target-
+
+      # A hosted image ships rustup; the self-hosted runner does not, and this action installs it.
+      # The version and components are `rust-toolchain.toml`'s, named here because the action needs them.
+      - name: Setup Rust
+        uses: dtolnay/rust-toolchain@b725eda525362e7cf34af9a7243cac1e3f01a7ec # stable
+        with:
+          toolchain: 1.97.0
+          components: rustfmt, clippy
 
       - name: Install dependencies (Linux)
         run: |
@@ -272,7 +292,7 @@ jobs:
     name: Boot the real AppModule (${{ matrix.service }})
     needs: [changes]
     if: ${{ needs.changes.outputs.ts-matrix != '[]' }}
-    runs-on: ubuntu-24.04
+    runs-on: ${{ fromJSON(needs.changes.outputs.runner) }}
     # A HANG MUST BECOME A RED JOB, NOT A BURNT RUNNER. The first run of this job proved the point:
     # chat-delivery-service BOOTED - `Tests: 1 passed` - and then printed `Jest did not exit one
     # second after the test run has completed`, because its Redis client had no lifecycle hook and
@@ -579,7 +599,7 @@ jobs:
     name: Social-service integration specs (PostgreSQL)
     needs: [changes]
     if: ${{ contains(needs.changes.outputs.ts-matrix, 'apps/social-service') }}
-    runs-on: ubuntu-24.04
+    runs-on: ${{ fromJSON(needs.changes.outputs.runner) }}
     timeout-minutes: 15
     services:
       postgres:
@@ -689,7 +709,7 @@ jobs:
     name: Chat-delivery-service integration specs (PostgreSQL)
     needs: [changes]
     if: ${{ contains(needs.changes.outputs.ts-matrix, 'apps/chat-delivery-service') }}
-    runs-on: ubuntu-24.04
+    runs-on: ${{ fromJSON(needs.changes.outputs.runner) }}
     timeout-minutes: 15
     services:
       postgres:
@@ -762,7 +782,7 @@ jobs:
     name: Test TS Backend (${{ matrix.service }})
     needs: [changes]
     if: ${{ needs.changes.outputs.ts-matrix != '[]' }}
-    runs-on: ubuntu-24.04
+    runs-on: ${{ fromJSON(needs.changes.outputs.runner) }}
     strategy:
       fail-fast: false
       matrix:
@@ -849,7 +869,7 @@ jobs:
     name: Test Frontend (Svelte)
     needs: [changes]
     if: ${{ needs.changes.outputs.run-frontend == 'true' }}
-    runs-on: ubuntu-24.04
+    runs-on: ${{ fromJSON(needs.changes.outputs.runner) }}
     steps:
       - uses: actions/checkout@v7
         with:
@@ -884,7 +904,7 @@ jobs:
           # restored it, found no record, and rebuilt it: `Replaced package 'unknown'`, 1m37s on the
           # 2026-09-22 frontend job, on a cache HIT. `-records` starts a fresh cache, because a hit on
           # the old key never saves again and would keep restoring the record-less one for ever.
-          key: oxvelte-7196779a-records-${{ runner.os }}
+          key: oxvelte-7196779a-records-${{ runner.os }}-${{ runner.environment }}
 
       - name: Install oxvelte
         run: sh ./scripts/install-oxvelte.sh
@@ -950,7 +970,7 @@ jobs:
     name: Test Frontend (shard ${{ matrix.shard }}/4)
     needs: [changes]
     if: ${{ needs.changes.outputs.run-frontend == 'true' }}
-    runs-on: ubuntu-24.04
+    runs-on: ${{ fromJSON(needs.changes.outputs.runner) }}
     strategy:
       fail-fast: false
       matrix:
@@ -1357,7 +1377,8 @@ jobs:
   # The recipe is seconds long, so ask what it READS and let the answer stand: everything.
   test-ci-scripts:
     name: Test CI Scripts (self-tests)
-    runs-on: ubuntu-24.04
+    needs: [changes]
+    runs-on: ${{ fromJSON(needs.changes.outputs.runner) }}
     env:
       # Job-level so the archive cache below can key on it; the lint step verifies against it.
       SHELLCHECK_SHA256: 6c881ab0698e4e6ea235245f22832860544f17ba386442fe7e9d629f8cbedf87

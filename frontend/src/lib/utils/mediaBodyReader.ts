@@ -1,3 +1,4 @@
+import { swallowed } from '$lib/utils/swallowed';
 import { BodyInterruptedError, StalledRequestError } from '$lib/mls-client/progressDeadline';
 
 /**
@@ -60,7 +61,9 @@ export async function readBodyUnderProgressDeadline(
       heard();
     }
   } catch (err) {
-    await reader.cancel().catch(() => {});
+    await reader
+      .cancel()
+      .catch(swallowed('MEDIA', 'cancelling the body reader after a failed read', 'd'));
     if (stalled) {
       console.warn(
         `[mediaBody] no byte for ${stallMs} ms after ${bytes} byte(s) - the transfer is stopped and its slot freed`

@@ -10,7 +10,7 @@ import {
   VideoPrepareError,
   videoSpanTrim,
 } from './prepareVideoForUpload';
-import { AUDIO_BITRATE, VIDEO_BUDGET_SHARE } from './videoEncodingPlan';
+import { AUDIO_BITRATE, VIDEO_BUDGET_SHARE, VIDEO_KEY_FRAME_INTERVAL } from './videoEncodingPlan';
 import { strippedOutputTags } from './mp4Metadata';
 import { box, utf8 } from './mp4Box.test-helper';
 
@@ -310,7 +310,7 @@ describe('prepareVideoForUpload', () => {
       width: 720,
       height: 1280,
       frameRate: 30,
-      keyFrameInterval: 2,
+      keyFrameInterval: VIDEO_KEY_FRAME_INTERVAL,
       allowTransformationMetadata: false,
       forceTranscode: true,
     });
@@ -508,9 +508,12 @@ describe('prepareVideoForUpload', () => {
     // The member's 49 s AV1 + AAC-LC clip on Firefox (2026-10-13): forcing an AAC encode there
     // discarded the track as `no_encodable_target_codec` - Firefox has no AAC encoder - and the
     // whole video was refused, although the MP4 carries that AAC as it is.
-    state.script.audioCodec = 'mp4a.40.2';
-    state.script.audioBitrate = 320_000;
-    state.script.canEncodeAac = false;
+    state.script = {
+      ...state.script,
+      audioCodec: 'mp4a.40.2',
+      audioBitrate: 320_000,
+      canEncodeAac: false,
+    };
     state.script.duration = 200;
     await prepareVideoForUpload(SOURCE, { maxBytes: MAX_BYTES });
     // The codec alone: a quality, a sample rate or forceTranscode would each make it re-encode.
@@ -813,5 +816,22 @@ describe('the loudness measured at send (owner, 2026-11-11)', () => {
     const said = warn.mock.calls.flat().filter((l) => String(l).includes('cannot decode'));
     expect(said).toHaveLength(1);
     warn.mockRestore();
+  });
+});
+
+describe('the audio route line', () => {
+  it('carries the route, the measured bitrate and the AAC encoder fact that chose it', async () => {
+    const debug = vi.spyOn(console, 'debug').mockImplementation(() => {});
+    state.script = {
+      ...state.script,
+      audioCodec: 'mp4a.40.2',
+      audioBitrate: 320_000,
+      canEncodeAac: false,
+    };
+    await prepareVideoForUpload(SOURCE, {});
+    expect(state.init!.audio).toEqual({ codec: 'aac' });
+    const lines = debug.mock.calls.map((c) => String(c[0]));
+    expect(lines).toContain('[video-prep] audio: copy, 320 kb/s, AAC encoder absent');
+    debug.mockRestore();
   });
 });
