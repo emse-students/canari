@@ -440,7 +440,7 @@ export function parseUploadAnswer(text: string): { status: number; uploads: Uplo
     if (!uploadId) throw new MailError('server', 'malformed-upload-aid');
     return {
       uploadId,
-      filename: str(u.filename) ?? '',
+      filename: str(u.filename) || null,
       contentType: str(u.ct) ?? 'application/octet-stream',
       size: num(u.s),
     };
