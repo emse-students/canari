@@ -32,6 +32,20 @@ function base(partial: Partial<GameState> = {}): GameState {
   };
 }
 
+const sockets: { onclose: (() => void) | null }[] = [];
+
+/** A WebSocket stand-in that records every socket the session opens. */
+class FakeSocket {
+  onopen = null;
+  onmessage = null;
+  onerror = null;
+  onclose: (() => void) | null = null;
+  constructor() {
+    sockets.push(this);
+  }
+  close() {}
+}
+
 describe('GameSession', () => {
   beforeEach(() => {
     vi.useFakeTimers();
@@ -136,19 +150,8 @@ describe('GameSession', () => {
   });
 
   describe('the guest socket', () => {
-    const sockets: { onclose: (() => void) | null }[] = [];
     beforeEach(() => {
       sockets.length = 0;
-      class FakeSocket {
-        onopen = null;
-        onmessage = null;
-        onerror = null;
-        onclose: (() => void) | null = null;
-        constructor() {
-          sockets.push(this);
-        }
-        close() {}
-      }
       vi.stubGlobal('WebSocket', FakeSocket);
       vi.stubGlobal('location', { origin: 'http://localhost' });
     });
