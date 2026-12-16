@@ -83,6 +83,36 @@ vulnerabilities:
     paths:
       - "usr/local/bin/gosu"
     statement: "Go stdlib in gosu, which only drops privileges at container start and exec()s postgres; the vulnerable code never runs. Upstream postgres image."
+  - id: CVE-2026-97044
+    purls:
+      - "pkg:golang/stdlib@v1.24.6"
+    paths:
+      - "usr/local/bin/gosu"
+    statement: "Go stdlib in gosu, which only drops privileges at container start and exec()s postgres; the vulnerable code never runs. Upstream postgres image."
+  - id: CVE-2026-97047
+    purls:
+      - "pkg:golang/stdlib@v1.24.6"
+    paths:
+      - "usr/local/bin/gosu"
+    statement: "Go stdlib in gosu, which only drops privileges at container start and exec()s postgres; the vulnerable code never runs. Upstream postgres image."
+  - id: CVE-2026-97048
+    purls:
+      - "pkg:golang/stdlib@v1.24.6"
+    paths:
+      - "usr/local/bin/gosu"
+    statement: "Go stdlib in gosu, which only drops privileges at container start and exec()s postgres; the vulnerable code never runs. Upstream postgres image."
+  - id: CVE-2026-97049
+    purls:
+      - "pkg:golang/stdlib@v1.24.6"
+    paths:
+      - "usr/local/bin/gosu"
+    statement: "Go stdlib in gosu, which only drops privileges at container start and exec()s postgres; the vulnerable code never runs. Upstream postgres image."
+  - id: CVE-2026-97053
+    purls:
+      - "pkg:golang/stdlib@v1.24.6"
+    paths:
+      - "usr/local/bin/gosu"
+    statement: "Go stdlib in gosu, which only drops privileges at container start and exec()s postgres; the vulnerable code never runs. Upstream postgres image."
   - id: CVE-2026-33811
     purls:
       - "pkg:golang/stdlib@v1.24.6"
@@ -448,3 +478,12 @@ vulnerabilities:
       - "pkg:deb/debian/libc-bin@2.41-12+deb13u5"
       - "pkg:deb/debian/libc6@2.41-12+deb13u5"
     statement: "glibc 2.41-12+deb13u5 (libc-bin, libc6) in authentik 2026.11.0's Debian base: exploiting it needs control of a process's environment. Not reachable: the container environment comes only from the compose file of infrastructure/authentik, which we write, and nothing in the image runs setuid, so no caller hands a process a hostile environment. Fixed in Debian 2.41-12+deb13u6, which no authentik release carries (2026.11.0 is the latest, read 2026-12-09); lifted when authentik ships an image on deb13u6 - the rescan retires the entry itself."
+
+  # --- shadow 1:4.17.4-2+deb13u1 in the authentik image (CVE-2026-150246, 2026-12-16) --------------
+  # `login.defs` and `passwd`, fixed by Debian 1:4.17.5-0+deb13u1. `2026.11.0` (2026-12-03) is the
+  # latest authentik release (2026.5.10 and 2026.8.7 are older branches), so there is no digest to bump to.
+  - id: CVE-2026-150246
+    purls:
+      - "pkg:deb/debian/login.defs@4.17.4-2+deb13u1"
+      - "pkg:deb/debian/passwd@4.17.4-2+deb13u1"
+    statement: "shadow 4.17.4-2+deb13u1 (login.defs, passwd) in authentik 2026.11.0's Debian base: a local privilege escalation through AccountsService and a symlink race in the prefix handling of the shadow tools. Not reachable: the container has no AccountsService, no interactive user and nobody who can run passwd or useradd inside it (no shell access, no setuid use by authentik)."
