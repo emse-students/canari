@@ -32,7 +32,7 @@ const KEY = btoa(String.fromCharCode(...new Uint8Array(32).fill(7)));
 const ADDRESS = 'ada@etu.emse.fr';
 const USER = 'user-drafts';
 
-async function setup(folder: '2' | '6') {
+async function setup(folder: '2' | '6', olderDraft = false) {
   const zimbra = new FakeZimbra((r) => {
     const name = r.soap!.name;
     if (name === 'AuthRequest')
@@ -81,6 +81,25 @@ async function setup(folder: '2' | '6') {
               id: '-9',
               su: 'PO10342356',
               m: [
+                ...(olderDraft
+                  ? [
+                      {
+                        id: '76',
+                        l: '6',
+                        d: 3,
+                        su: 'PO10342356',
+                        e: [{ t: 't', a: 'bob@etu.emse.fr', p: 'Bob DURAND' }],
+                        mp: [
+                          {
+                            part: '1',
+                            ct: 'text/plain',
+                            body: true,
+                            content: 'Le vieux brouillon',
+                          },
+                        ],
+                      },
+                    ]
+                  : []),
                 {
                   id: '77',
                   l: '6',
@@ -221,5 +240,15 @@ describe('the Drafts folder', () => {
     expect(navigated).toHaveBeenCalledWith('-9');
     expect(document.querySelector('div[data-mail-compose]')).toBeNull();
     expect(document.querySelector('[data-mail-row-draft]')).toBeNull();
+  });
+
+  it('a conversation holding several drafts opens the NEWEST one', async () => {
+    const { client } = await setup('6', true);
+    draw(client, () => {});
+    await press('-9');
+    await vi.waitFor(() => expect(document.querySelector('[data-mail-body]')).not.toBeNull());
+    expect((document.querySelector('[data-mail-body]') as HTMLTextAreaElement).value).toBe(
+      'Le texte du brouillon'
+    );
   });
 });

@@ -1,6 +1,7 @@
 import { m } from '$lib/paraglide/messages';
 import { getLocale } from '$lib/paraglide/runtime';
 import { Log } from '$lib/utils/Log';
+import { OWN_DRAFT } from './mailTypes';
 import type { MailAccount, MailAddress, MailMessage, OutgoingMessage } from './mailTypes';
 import { fontOfHtml, mailFontStack } from './mailFont';
 import { hasMailFormatting, renderMailMarkdown } from './mailMarkdown';
@@ -408,21 +409,9 @@ export function draftMessage(draft: MailMessage): OutgoingMessage {
     subject: draft.subject,
     text: draft.text ?? (draft.html !== null ? htmlToText(draft.html) : ''),
     font: fontOfHtml(draft.html),
-    forwardedParts: draft.attachments.map((a) => ({ messageId: a.messageId, part: a.part })),
+    // The draft's own parts are named by the marker, not by an id the next save replaces.
+    forwardedParts: draft.attachments.map((a) => ({ messageId: OWN_DRAFT, part: a.part })),
     origin,
     draftId: draft.id,
   };
-}
-
-/**
- * `parts` with those that belong to the draft `from` moved to the draft `to`: a save REPLACES a draft
- * under a new id, so the parts it carried by reference must name the new one on the next save.
- */
-export function rebasedParts(
-  parts: OutgoingMessage['forwardedParts'],
-  from: string | null,
-  to: string
-): OutgoingMessage['forwardedParts'] {
-  if (!from || from === to) return parts;
-  return parts.map((p) => (p.messageId === from ? { ...p, messageId: to } : p));
 }

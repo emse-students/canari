@@ -6,7 +6,9 @@ import { eraseMailLocalData } from './mailLocalData';
 import {
   adoptKeptCopy,
   eraseMailLocalDrafts,
+  keptCopyIsCurrent,
   mailDraftSlot,
+  moveKeptCopy,
   mailDraftStoreFor,
   mailLocalDraftKeys,
   resealMailLocalDrafts,
@@ -179,5 +181,44 @@ describe('one composition, one draft', () => {
     const refusing = { ...s, save: async () => false };
     expect(await adoptKeptCopy(refusing, RESUMED)).toBe(false);
     expect(await s.load('new:new')).not.toBeNull();
+  });
+});
+
+describe('a kept copy against a server draft edited elsewhere', () => {
+  it('is current only for the same draft id, and the same base date when it has one', () => {
+    const opened = { draftId: 'd-9', date: 500 };
+    expect(keptCopyIsCurrent({ draftId: 'd-9', basedDate: 500 }, opened)).toBe(true);
+    // The composer saved it itself since: nothing to compare, the id decides.
+    expect(keptCopyIsCurrent({ draftId: 'd-9', basedDate: null }, opened)).toBe(true);
+    expect(keptCopyIsCurrent({ draftId: 'd-9' }, opened)).toBe(true);
+    // Saved elsewhere: another id. Edited in place: another date.
+    expect(keptCopyIsCurrent({ draftId: 'd-8', basedDate: 500 }, opened)).toBe(false);
+    expect(keptCopyIsCurrent({ draftId: 'd-9', basedDate: 400 }, opened)).toBe(false);
+  });
+});
+
+describe('a save re-ids the draft: its kept copy follows', () => {
+  it('moves the copy to the slot of the new id, with the new id and no base date', async () => {
+    const s = storeFor(KEY_A);
+    await s.save('draft:d-9', { ...DRAFT, draftId: 'd-9', basedDate: 500 });
+    expect(
+      await moveKeptCopy(s, 'draft:d-9', 'draft:d-10', { draftId: 'd-10', basedDate: null })
+    ).toBe(true);
+    expect(await s.load('draft:d-9')).toBeNull();
+    expect(await s.load('draft:d-10')).toMatchObject({
+      draftId: 'd-10',
+      basedDate: null,
+      text: DRAFT.text,
+    });
+  });
+
+  it('does nothing for the same slot or an empty one, and keeps the old copy when the write fails', async () => {
+    const s = storeFor(KEY_A);
+    expect(await moveKeptCopy(s, 'draft:d-9', 'draft:d-9')).toBe(false);
+    expect(await moveKeptCopy(s, 'draft:d-9', 'draft:d-10')).toBe(false);
+    await s.save('draft:d-9', { ...DRAFT, draftId: 'd-9' });
+    const refusing = { ...s, save: async () => false };
+    expect(await moveKeptCopy(refusing, 'draft:d-9', 'draft:d-10')).toBe(false);
+    expect(await s.load('draft:d-9')).not.toBeNull();
   });
 });

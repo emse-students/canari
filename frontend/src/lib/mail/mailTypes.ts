@@ -148,6 +148,14 @@ export interface UploadedAttachment {
   size: number;
 }
 
+/**
+ * The `messageId` of a part that belongs to the draft being resumed itself. A save REPLACES a draft
+ * under a NEW id, so a part named by that id would have to be renamed after every save; this marker
+ * never changes and is resolved to the CURRENT `draftId` when the request is built
+ * (`zimbraRequests.ownDraftParts`). Safe as a marker: a real message id is numeric or `uuid:number`.
+ */
+export const OWN_DRAFT = '@draft';
+
 /** An existing part of a message, carried into a forward or a draft without downloading it. */
 interface ForwardedPart {
   messageId: string;

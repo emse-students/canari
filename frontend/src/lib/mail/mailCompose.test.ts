@@ -444,7 +444,8 @@ describe('a draft reopened in the composer', () => {
     const { draftMessage } = await import('./mailCompose');
     const opened = draftMessage(await draft());
     expect(opened.attachments).toEqual([]);
-    expect(opened.forwardedParts).toEqual([{ messageId: '40', part: '2' }]);
+    // Named by the marker, not by the draft id: a save replaces the id, the marker never changes.
+    expect(opened.forwardedParts).toEqual([{ messageId: '@draft', part: '2' }]);
   });
 
   it('reads an html-only draft as text and recovers the font and what it answers', async () => {
@@ -460,19 +461,5 @@ describe('a draft reopened in the composer', () => {
     expect(opened.text).toBe('Salut\ntoi');
     expect(opened.font).toBe('serif');
     expect(opened.origin).toEqual({ kind: 'reply', messageId: '12', messageIdHeader: '<orig@x>' });
-  });
-
-  it('a new id after a save moves the parts held by reference to it, and only those', async () => {
-    const { rebasedParts } = await import('./mailCompose');
-    const parts = [
-      { messageId: '77', part: '2' },
-      { messageId: '40', part: '3' },
-    ];
-    expect(rebasedParts(parts, '77', '78')).toEqual([
-      { messageId: '78', part: '2' },
-      { messageId: '40', part: '3' },
-    ]);
-    expect(rebasedParts(parts, null, '78')).toBe(parts);
-    expect(rebasedParts(parts, '78', '78')).toBe(parts);
   });
 });

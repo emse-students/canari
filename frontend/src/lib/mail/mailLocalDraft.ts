@@ -37,7 +37,49 @@ export type MailLocalDraft = Pick<
    */
   attachments?: OutgoingMessage['attachments'];
   forwardedParts?: OutgoingMessage['forwardedParts'];
+  /**
+   * The date (ms) of the SERVER draft this copy was typed on top of, written by a composer opened on a
+   * draft ({@link RESUMED_KIND}). A draft edited elsewhere is a draft with another date (and another id:
+   * every save replaces it), so a copy whose base is not the draft being opened is OLDER than the server's
+   * and loses to it. `null`: the composer saved the draft itself since, and trusts the id.
+   */
+  basedDate?: number | null;
 };
+
+/**
+ * Whether the kept copy of a resumed draft still describes the server's draft being opened: the same id
+ * (a save elsewhere replaces the id) and, when the copy knows the date it was based on, the same date
+ * (an edit in place). False: the server's draft is the newer one and the copy must not overwrite it.
+ */
+export function keptCopyIsCurrent(
+  kept: Pick<MailLocalDraft, 'draftId' | 'basedDate'>,
+  opened: { draftId: string | null; date: number | null }
+): boolean {
+  if (kept.draftId !== opened.draftId) return false;
+  return kept.basedDate == null || kept.basedDate === opened.date;
+}
+
+/**
+ * Moves the kept copy of `from` to `to` (written first, then the old slot is cleared, so a kill between
+ * the two leaves both, never neither). Returns whether a copy moved; a copy that cannot be written stays.
+ */
+export async function moveKeptCopy(
+  store: MailDraftStore,
+  from: string,
+  to: string,
+  change?: Partial<MailLocalDraft>
+): Promise<boolean> {
+  if (from === to) return false;
+  const kept = await store.load(from);
+  if (!kept) return false;
+  if (!(await store.save(to, { ...kept, ...change }))) {
+    Log.w('MAIL-DRAFT', 'a kept copy could not move to its new slot - left where it is');
+    return false;
+  }
+  store.clear(from);
+  Log.d('MAIL-DRAFT', 'a kept copy moved to its new slot');
+  return true;
+}
 
 /**
  * The slot of a composer inside its mailbox: the KIND it opened as (new, reply, reply_all, forward) and
@@ -79,16 +121,7 @@ export async function adoptKeptCopy(
     if (slot === to) continue;
     const kept = await store.load(slot);
     if (!kept || kept.draftId !== draftId) continue;
-    if (!(await store.save(to, kept))) {
-      Log.w(
-        'MAIL-DRAFT',
-        'the kept copy of the draft could not move to its own slot - left where it is'
-      );
-      return false;
-    }
-    store.clear(slot);
-    Log.d('MAIL-DRAFT', 'a kept copy of the draft moved to the resumed draft slot');
-    return true;
+    return moveKeptCopy(store, slot, to);
   }
   return false;
 }

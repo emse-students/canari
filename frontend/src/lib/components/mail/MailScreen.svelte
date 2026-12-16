@@ -884,7 +884,14 @@
     Log.d('MAIL-UI', 'reopening a draft in the composer');
     try {
       const listed = store.currentFolderId;
-      const draft = (await client.api.conversation(id)).messages.find((x) => x.folderId === listed);
+      const held = (await client.api.conversation(id)).messages
+        .filter((x) => x.folderId === listed)
+        .sort((a, b) => b.date - a.date);
+      // A conversation can hold several drafts: the NEWEST is the one resumed, never the first listed.
+      const draft = held[0];
+      if (held.length > 1) {
+        Log.w('MAIL-UI', `the conversation holds ${held.length} drafts - the newest is reopened`);
+      }
       if (!draft) {
         Log.w('MAIL-UI', 'the conversation listed in Drafts holds no draft - not reopened');
         showToast(m.mail_draft_resume_failed());
@@ -892,7 +899,13 @@
       }
       const initial = draftMessage(draft);
       if (composeMailbox) await adoptKeptCopy(client.draftStore(composeMailbox), initial);
-      compose = { initial, title: m.mail_draft_label(), kind: RESUMED_KIND, keep: true };
+      compose = {
+        initial,
+        title: m.mail_draft_label(),
+        kind: RESUMED_KIND,
+        keep: true,
+        basedDate: draft.date,
+      };
     } catch (err) {
       const kind = classifyMailFailure(err).kind;
       Log.w('MAIL-UI', `a draft could not be reopened (${kind})`);
@@ -1294,6 +1307,7 @@
       drafts={composeMailbox ? client.draftStore(composeMailbox) : null}
       kind={compose.kind}
       keep={retakenSlot !== undefined || compose.keep === true}
+      basedDate={compose.basedDate ?? null}
       onSettled={retakenSlot ? () => client.outbox.discard(retakenSlot) : undefined}
       initial={compose.initial}
       from={composeMailbox}
