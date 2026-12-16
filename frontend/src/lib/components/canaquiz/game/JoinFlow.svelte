@@ -25,9 +25,20 @@
     character?: CanaquizCharacter;
     onCharacter?: (character: CanaquizCharacter) => Promise<void> | void;
     onJoin: (code: string, pseudonym: string, character: CanaquizCharacter) => Promise<void>;
+    /**
+     * Whether this game asks a pseudonym, read once the code is typed. Absent (a guest has no other name), the
+     * pseudonym is always asked; given and false, the pseudonym step is skipped and the join sends none.
+     */
+    needsPseudonym?: (code: string) => Promise<boolean>;
   }
 
-  let { initialCode = '', character = DEFAULT_CHARACTER, onCharacter, onJoin }: Props = $props();
+  let {
+    initialCode = '',
+    character = DEFAULT_CHARACTER,
+    onCharacter,
+    onJoin,
+    needsPseudonym,
+  }: Props = $props();
 
   let step = $state<'code' | 'pick' | 'pseudo'>('code');
   let typedCode = $state<string | null>(null);
@@ -39,15 +50,30 @@
   let spin = $state(0);
   let failure = $state<string | null>(null);
   let busy = $state(false);
+  /** False once the game said it takes no pseudonym: the name step is then never shown. */
+  let askName = $state(true);
 
-  function enter(): void {
+  async function enter(): Promise<void> {
+    if (busy) return;
     const clean = code.trim().toUpperCase();
     if (!clean) {
       Log.d('CANAQUIZ', 'join: empty code, staying on the code screen');
       return;
     }
-    typedCode = clean;
-    step = 'pick';
+    busy = true;
+    failure = null;
+    try {
+      askName = needsPseudonym ? await needsPseudonym(clean) : true;
+      Log.d('CANAQUIZ', `join: pseudonym ${askName ? 'asked' : 'not asked'}`);
+      typedCode = clean;
+      step = 'pick';
+    } catch (err) {
+      // A wrong code or a refusal is said on the code screen, before the player picks a character for nothing.
+      Log.w('CANAQUIZ', 'join: the code was refused', err);
+      failure = err instanceof Error && err.message ? err.message : m.canaquiz_game_join_failed();
+    } finally {
+      busy = false;
+    }
   }
 
   function randomise(): void {
@@ -63,16 +89,22 @@
       // The character is cosmetic: a failed save must not keep the player out of the game.
       Log.w('CANAQUIZ', 'join: the character could not be saved, playing with it anyway', err);
     }
-    step = 'pseudo';
+    if (askName) step = 'pseudo';
+    else await submit('');
   }
 
   async function go(): Promise<void> {
-    if (busy) return;
     const name = pseudonym.trim();
     if (!name) {
       Log.d('CANAQUIZ', 'join: empty pseudonym');
       return;
     }
+    await submit(name);
+  }
+
+  /** Sends the join; `name` is empty when the game takes no pseudonym. */
+  async function submit(name: string): Promise<void> {
+    if (busy) return;
     busy = true;
     failure = null;
     try {
@@ -97,7 +129,7 @@
       <form
         onsubmit={(e) => {
           e.preventDefault();
-          enter();
+          void enter();
         }}
       >
         <label for="cq-code">{m.canaquiz_game_code_label()}</label>
@@ -111,7 +143,10 @@
           inputmode="text"
           maxlength="8"
         />
-        <Button variant="bare" class="jf-btn big" type="submit">{m.canaquiz_game_enter()}</Button>
+        {#if failure}<p class="err" role="alert">{failure}</p>{/if}
+        <Button variant="bare" class="jf-btn big" type="submit" disabled={busy}
+          >{m.canaquiz_game_enter()}</Button
+        >
       </form>
       <p class="hint">{m.canaquiz_game_scan_hint()}</p>
     </div>
@@ -150,6 +185,7 @@
           </li>
         {/each}
       </ul>
+      {#if failure}<p class="err" role="alert">{failure}</p>{/if}
       <div class="row">
         <Button variant="bare" class="jf-btn ghostb" onclick={randomise}
           ><Dices size={16} /> {m.canaquiz_game_random()}</Button
