@@ -137,13 +137,34 @@ describe('an inline worker shares its thread with the other ports (gate 4)', () 
     type: 'generateKeyPackage',
     payload: { userId: 'u', deviceId: 'd', deviceKeyB64: 'k', needed: 50, state: undefined },
   };
-  /** Another port of the shared worker: a macrotask that must run while a mint is under way. */
+  /** One macrotask: resolves from a MessageChannel delivery, with no clock involved. */
+  function turn(): Promise<void> {
+    return new Promise((resolve) => {
+      const channel = new MessageChannel();
+      channel.port1.onmessage = () => {
+        channel.port1.close();
+        resolve();
+      };
+      channel.port2.postMessage(null);
+    });
+  }
+  /** Another port of the shared worker: it re-queues itself, so each delivery is a macrotask. */
   function otherPortTicks(): { count: () => number; stop: () => void } {
     let n = 0;
-    const handle = setInterval(() => {
+    let open = true;
+    const channel = new MessageChannel();
+    channel.port1.onmessage = () => {
       n++;
-    }, 0);
-    return { count: () => n, stop: () => clearInterval(handle) };
+      if (open) channel.port2.postMessage(null);
+    };
+    channel.port2.postMessage(null);
+    return {
+      count: () => n,
+      stop: () => {
+        open = false;
+        channel.port1.close();
+      },
+    };
   }
 
   it('a 50-package mint lets another port be served before it finishes', async () => {
@@ -165,31 +186,41 @@ describe('an inline worker shares its thread with the other ports (gate 4)', () 
   it('terminate() during a mint stops it: no further step runs and nothing is posted', async () => {
     let minted = 0;
     let worker: Worker;
+    let terminated!: () => void;
+    const terminatedAt = new Promise<void>((resolve) => (terminated = resolve));
     loadAndInitWasm.mockResolvedValue(
       steppedClient((n) => {
         minted += n;
-        if (minted === 10) worker.terminate();
+        if (minted === 10) {
+          worker.terminate();
+          terminated();
+        }
       })
     );
     worker = inlinePageWorkers().keyPackage();
     const seen: unknown[] = [];
     worker.addEventListener('message', ((e: MessageEvent) => seen.push(e.data)) as never);
     worker.postMessage(request as never);
-    await new Promise((resolve) => setTimeout(resolve, 50));
+    await terminatedAt;
+    // Give a mint that ignored the cancel every chance to run its remaining steps.
+    for (let i = 0; i < 8; i++) await turn();
     expect(minted).toBe(10);
     expect(seen).toEqual([]);
   });
 
   it('a request is handled on a macrotask, so a port message queued before it runs first', async () => {
     const order: string[] = [];
+    let handled!: () => void;
+    const handledAt = new Promise<void>((resolve) => (handled = resolve));
     const worker = createInlineWorker<string, string>('t', () => async () => {
       order.push('handler');
+      handled();
     });
     const channel = new MessageChannel();
     channel.port1.onmessage = () => order.push('other port');
     channel.port2.postMessage(null);
     worker.postMessage('x');
-    await new Promise((resolve) => setTimeout(resolve, 20));
+    await handledAt;
     channel.port1.close();
     expect(order).toEqual(['other port', 'handler']);
   });

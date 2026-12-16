@@ -141,7 +141,7 @@ export interface MintPacing {
 }
 
 /** How many one-time packages one step mints before the host gets a turn back. */
-export const KEY_PACKAGE_MINT_STEP = 5;
+const KEY_PACKAGE_MINT_STEP = 5;
 
 /**
  * {@link mintKeyPackages} in bounded steps, for a host whose thread is shared (the browser-wide MLS
@@ -163,7 +163,13 @@ export async function mintKeyPackagesInSteps(
     await pacing.yieldTurn();
     if (pacing.cancelled()) return null;
     const batch = Math.min(step, needed - poolPackages.length);
-    for (const dated of client.generate_key_packages(batch)) poolPackages.push(takeDated(dated));
+    const minted = client.generate_key_packages(batch);
+    // A client that answers FEWER than asked is tolerated (the loop asks again for the rest); one that
+    // answers NONE would spin for ever on a shared thread, so it ends the mint, loudly.
+    if (minted.length === 0) {
+      throw new Error(`generate_key_packages(${batch}) returned no package: the mint cannot end`);
+    }
+    for (const dated of minted) poolPackages.push(takeDated(dated));
   }
   if (pacing.cancelled()) return null;
   return { fallback, poolPackages };

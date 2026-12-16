@@ -96,6 +96,7 @@ export class MlsHostCore {
 
   constructor(private readonly deps: MlsHostCoreDeps) {
     this.aliveLock = `${MLS_HOST_ALIVE_LOCK_PREFIX}${deps.workerId}`;
+    deps.service?.onWriterEnded((reason) => void this.abandonOwnership(reason));
     this.stopped = new Promise((resolve) => {
       this.releaseLocks = resolve;
     });
@@ -309,6 +310,28 @@ export class MlsHostCore {
     this.releaseServing = null;
     // A steal that landed while draining already made this worker `lost`, for good.
     if (this.snapshot.phase === 'retiring') this.change({ kind: 'phase', phase: 'retired' });
+  }
+
+  /**
+   * The service ended its own writing (a state write the disk refused as stale: another writer
+   * exists, so this worker is no longer THE writer). In a page that ends the document by reloading
+   * it; a worker has no reload, and staying `owner` while latched would keep every tab served by a
+   * worker that persists nothing, silently, while ratchet advances never reach the disk. So it says
+   * so at error, leaves `owner` (every tab hears the phase change in this turn and every new call
+   * is refused `not-owner`), and gives the locks up through the one retirement path. Only an
+   * owner has anything to give up.
+   */
+  private async abandonOwnership(reason: string): Promise<void> {
+    if (this.snapshot.phase !== 'owner') {
+      this.deps.log(
+        `[MLS-HOST] the service ended its writing (${reason}) in phase ${this.snapshot.phase}: nothing to give up`
+      );
+      return;
+    }
+    this.deps.log(
+      `[MLS-HOST] ERROR the service ended its writing (${reason}): giving up ownership, the tabs elect a new owner`
+    );
+    await this.retire();
   }
 
   /** The second half of ownership: the lock a hand-over steal needs. */

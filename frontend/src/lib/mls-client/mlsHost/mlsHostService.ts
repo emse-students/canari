@@ -31,6 +31,24 @@ export const HAND_OFF_ENDING_MEMBERS: ReadonlySet<string> = new Set([
   'reloadStateFromDisk',
 ]);
 
+/**
+ * The members that only WAIT for a condition and write nothing: a call parked on them is released
+ * by `destroy()` (or never, when the condition can no longer come), so draining them would hold the
+ * drain - and both locks - for a wait nobody can end (gate 2, review of 2026-12-16). At close they
+ * are answered `not-owner` at once and are not part of the drain; the tab's own wait ends and it
+ * asks the new owner again. A member missing here is DRAINED, the safe side: it may keep the
+ * locks, visibly, and never writes after the successor took them.
+ */
+const MLS_HOST_PURE_WAITERS: ReadonlySet<string> = new Set([
+  'whenInitialDrainSettled',
+  'whenDistributionEpochSettled',
+  'waitForMessageQueueIdle',
+  'waitForGroupQueueIdle',
+  'whenGroupDrained',
+  'whenGroupFrameApplied',
+  'whenBulkIngestsClosed',
+]);
+
 /** Whether `member` crosses a port in this slice (pull request 2): the async ones, and the release. */
 export function crossesPort(member: string): boolean {
   if (MLS_HOST_NOT_CROSSABLE.has(member)) return false;
@@ -53,6 +71,18 @@ export interface MlsHostServiceRunner {
    * write landing after it - so the successor never meets a second writer. Never rejects.
    */
   close(): Promise<void>;
+  /**
+   * Registers the one listener told when the SERVICE ITSELF ends its own writing (a state write the
+   * disk refused as stale: another writer exists). The host answers by giving up ownership, so the
+   * state never has two writers. Optional on the service, so a service without the signal is simply
+   * never heard.
+   */
+  onWriterEnded(listener: (reason: string) => void): void;
+}
+
+/** What a service that can end its own writing offers (`BaseMlsService.onWriterEnded`). */
+interface WriterEndedSource {
+  onWriterEnded?: (listener: (reason: string) => void) => void;
 }
 
 export interface MlsHostServiceRunnerDeps {
@@ -77,12 +107,25 @@ export interface MlsHostServiceRunnerDeps {
  * ends a hold). The guard is read twice: when the call arrives, and again just before the member
  * runs - a call that passed the first read while the service was still being built must not
  * outlive a hold that failed meanwhile.
+ *
+ * CLOSING (gate 2). Once `close()` ran, EVERY new call is refused `not-owner`, the hand-off pair
+ * included: a hold taken while the worker drains would outlive the worker's ownership, and a tab
+ * that asks for one meets its refusal like any other call. That is unreachable on web today - the
+ * hand-off is a Tauri mechanism and Tauri never uses the shared worker - and is kept as the rule so
+ * the day it is reachable the answer is already the safe one. Calls that WRITE are drained; the pure
+ * waiters ({@link MLS_HOST_PURE_WAITERS}) are answered `not-owner` at close and not waited for,
+ * since only `destroy()` can release them.
  */
 export function createMlsHostServiceRunner(deps: MlsHostServiceRunnerDeps): MlsHostServiceRunner {
   let building: Promise<IMlsService> | null = null;
   const holdFailedFor = new WeakSet<object>();
-  const inflight = new Set<Promise<unknown>>();
+  /** The calls running now, by promise, with the member each one is (named when a drain is slow). */
+  const inflight = new Map<Promise<unknown>, string>();
+  /** Releases the pure waiters in flight, answered `not-owner`, at close. */
+  const waiterReleases = new Set<() => void>();
   let closed = false;
+  let writerEndedWired = false;
+  let writerEndedListener: ((reason: string) => void) | null = null;
 
   const refuse = (
     refusal: Extract<MlsHostOutcome, { ok: false }>['refusal'],
@@ -131,6 +174,14 @@ export function createMlsHostServiceRunner(deps: MlsHostServiceRunnerDeps): MlsH
       return refuse('unknown-op', `the service has no ${member}`);
     }
     deps.log(`[MLS-HOST] mls call ${member}`);
+    if (!writerEndedWired) {
+      writerEndedWired = true;
+      (service as unknown as WriterEndedSource).onWriterEnded?.((reason) => {
+        deps.log(`[MLS-HOST] ERROR the service ended its own writing: ${reason}`);
+        if (writerEndedListener) writerEndedListener(reason);
+        else deps.log('[MLS-HOST] ERROR no host is listening: the worker keeps the state latched');
+      });
+    }
     try {
       const value = await (fn as (...a: unknown[]) => unknown).apply(service, args);
       if (HAND_OFF_ENDING_MEMBERS.has(member)) holdFailedFor.delete(tab);
@@ -149,6 +200,42 @@ export function createMlsHostServiceRunner(deps: MlsHostServiceRunnerDeps): MlsH
     }
   };
 
+  /** Tracks one running call; a pure waiter also gets the way out that close() uses. */
+  const track = (
+    call: MlsHostMlsCall,
+    running: Promise<MlsHostOutcome>
+  ): Promise<MlsHostOutcome> => {
+    let result = running;
+    if (MLS_HOST_PURE_WAITERS.has(call.member)) {
+      result = new Promise<MlsHostOutcome>((resolve, reject) => {
+        const release = (): void => {
+          waiterReleases.delete(release);
+          resolve(
+            refuse('not-owner', `${call.member} refused: the worker is handing the state over`)
+          );
+        };
+        waiterReleases.add(release);
+        running.then(
+          (value) => {
+            waiterReleases.delete(release);
+            resolve(value);
+          },
+          (error) => {
+            waiterReleases.delete(release);
+            reject(error);
+          }
+        );
+      });
+    } else {
+      inflight.set(running, call.member);
+    }
+    const done = (): void => {
+      inflight.delete(running);
+    };
+    void running.then(done, done);
+    return result;
+  };
+
   return {
     run(call, tab) {
       if (closed) {
@@ -156,18 +243,35 @@ export function createMlsHostServiceRunner(deps: MlsHostServiceRunnerDeps): MlsH
           refuse('not-owner', `${call.member} refused: the worker is handing the state over`)
         );
       }
-      const running = runMember(call, tab);
-      inflight.add(running);
-      const done = (): void => {
-        inflight.delete(running);
-      };
-      void running.then(done, done);
-      return running;
+      return track(call, runMember(call, tab));
+    },
+    onWriterEnded(listener) {
+      writerEndedListener = listener;
     },
     async close() {
       closed = true;
-      deps.log(`[MLS-HOST] closing the service: ${inflight.size} call(s) in flight`);
-      await Promise.allSettled(inflight);
+      const releasing = [...waiterReleases];
+      for (const release of releasing) release();
+      deps.log(
+        `[MLS-HOST] closing the service: draining ${inflight.size} call(s) [${[...inflight.values()].join(', ')}], released ${releasing.length} waiter(s)`
+      );
+      // One line per settled call naming who is still running: a drain that never ends is read from
+      // the last line, with no clock in the decision.
+      await Promise.allSettled(
+        [...inflight].map(([running, member]) =>
+          running
+            .then(
+              () => undefined,
+              () => undefined
+            )
+            .then(() => {
+              inflight.delete(running);
+              deps.log(
+                `[MLS-HOST] drained ${member}; ${inflight.size} still running [${[...inflight.values()].join(', ')}]`
+              );
+            })
+        )
+      );
       let service: IMlsService | null = null;
       try {
         service = building ? await building : null;

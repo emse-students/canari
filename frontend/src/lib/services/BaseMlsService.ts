@@ -5646,7 +5646,10 @@ export abstract class BaseMlsService implements IMlsService {
    * clears the count too (`tearDownLiveSession`), so the next account in this tab starts at zero.
    */
   protected endDocumentAfterRefusedRotation(): void {
-    if (!inPageDocument()) return;
+    if (!inPageDocument()) {
+      this.endWorkerAfterRefusedWrite();
+      return;
+    }
     const key = REFUSED_ROTATION_RELOADS_KEY;
     let done: number;
     try {
@@ -5674,6 +5677,41 @@ export abstract class BaseMlsService implements IMlsService {
       `[MLS] refused state write: reloading (${done + 1}/${MAX_REFUSED_ROTATION_RELOADS}) to start again from the state on disk`
     );
     this.reloadDocument();
+  }
+
+  /** The one listener told that this service ended its own writing (the host of a worker). */
+  private writerEndedListener: ((reason: string) => void) | null = null;
+
+  /**
+   * Registers who answers when this service latches its writes after a refused state write and there
+   * is no page to reload: the browser-wide MLS worker's host, which gives ownership up so the state
+   * never has two writers ({@link endWorkerAfterRefusedWrite}). One listener; a later call replaces it.
+   */
+  onWriterEnded(listener: (reason: string) => void): void {
+    this.writerEndedListener = listener;
+  }
+
+  /**
+   * The worker's answer to a refused state write ({@link endDocumentAfterRefusedRotation} has no page
+   * to reload there). The write latch is already set, so this worker persists nothing; left silent it
+   * would stay the owner while every ratchet advance of every tab was lost. So: say it at `error`
+   * and hand the decision to the host, which tells the tabs and gives ownership up. With no host
+   * listening the worker stays latched and says that too.
+   */
+  protected endWorkerAfterRefusedWrite(): void {
+    console.error(
+      '[MLS] refused state write in the browser-wide worker: another document writes this account state, so this worker writes nothing and gives ownership up'
+    );
+    const listener = this.writerEndedListener;
+    if (!listener) {
+      console.error('[MLS] no host listens for the end of this worker writing: it stays latched');
+      return;
+    }
+    try {
+      listener('a state write was refused as stale');
+    } catch (e) {
+      console.error('[MLS] the host failed to give ownership up after a refused write:', e);
+    }
   }
 
   /** The reload itself, apart so a test can observe it without unloading its runner. */

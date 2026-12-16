@@ -35,6 +35,7 @@ function setup(overrides: Record<string, (...a: unknown[]) => unknown> = {}) {
   const runner = {
     run: (call: MlsHostMlsCall, tab: object = DEFAULT_TAB) => inner.run(call, tab),
     close: () => inner.close(),
+    onWriterEnded: (l: (reason: string) => void) => inner.onWriterEnded(l),
   };
   return { runner, calls, logs, create };
 }
@@ -245,6 +246,69 @@ describe('the worker side of the mls op', () => {
       await closing;
       expect(await inFlight).toMatchObject({ ok: true });
       expect(order).toEqual(['addMember:start', 'addMember:end', 'destroy']);
+    });
+
+    it('does not wait for a pure waiter: it is answered not-owner at close and the drain goes on', async () => {
+      const destroy = vi.fn();
+      const { runner, logs } = setup({
+        // Parked until destroy() in the real service; here it never settles at all.
+        whenInitialDrainSettled: () => new Promise<void>(() => undefined),
+        destroy,
+      });
+      const waiter = runner.run({ member: 'whenInitialDrainSettled', args: [] });
+      await new Promise((r) => setTimeout(r, 0));
+      await runner.close();
+      expect(await waiter).toMatchObject({ ok: false, refusal: 'not-owner' });
+      expect(destroy).toHaveBeenCalledTimes(1);
+      expect(logs.some((l) => l.includes('draining 0 call(s)') && l.includes('released 1'))).toBe(
+        true
+      );
+    });
+
+    it('still drains a writing member next to the waiter, and names it while it runs', async () => {
+      let finish!: () => void;
+      const destroy = vi.fn();
+      const { runner, logs } = setup({
+        addMember: () => new Promise<void>((resolve) => (finish = resolve)),
+        whenGroupDrained: () => new Promise<void>(() => undefined),
+        destroy,
+      });
+      void runner.run({ member: 'addMember', args: [] });
+      void runner.run({ member: 'whenGroupDrained', args: [] });
+      await new Promise((r) => setTimeout(r, 0));
+      const closing = runner.close();
+      await new Promise((r) => setTimeout(r, 0));
+      expect(destroy).not.toHaveBeenCalled();
+      expect(logs.some((l) => l.includes('draining 1 call(s) [addMember]'))).toBe(true);
+      finish();
+      await closing;
+      expect(destroy).toHaveBeenCalledTimes(1);
+      expect(logs.some((l) => l.includes('drained addMember; 0 still running'))).toBe(true);
+    });
+
+    it('refuses the hand-off pair too once closing: no hold may outlive the ownership', async () => {
+      const { runner, calls } = setup();
+      await runner.run({ member: 'exportSecret', args: [] });
+      await runner.close();
+      expect(await runner.run({ member: 'holdForHandOff', args: [] })).toMatchObject({
+        refusal: 'not-owner',
+      });
+      expect(calls.map((c) => c.name)).toEqual(['exportSecret']);
+    });
+
+    it('forwards the service ending its own writing to the host listener, at error', async () => {
+      let notify!: (reason: string) => void;
+      const { runner, logs } = setup({
+        onWriterEnded: (l: unknown) => {
+          notify = l as (reason: string) => void;
+        },
+      });
+      const heard: string[] = [];
+      runner.onWriterEnded((r) => heard.push(r));
+      await runner.run({ member: 'exportSecret', args: [] });
+      notify('stale');
+      expect(heard).toEqual(['stale']);
+      expect(logs.some((l) => l.includes('ERROR') && l.includes('stale'))).toBe(true);
     });
 
     it('destroys nothing when the service never built, and survives a destroy that throws', async () => {

@@ -41,6 +41,7 @@ describe('no page detector in the MLS service graph asks typeof window', () => {
     'mls-client/initializeConnection.ts',
     'mls-client/tabLeader.ts',
     'mls-client/mlsStatePersisterLifecycle.ts',
+    'utils/pageUnload.ts',
   ];
 
   it.each(files)('%s', (file) => {
@@ -64,5 +65,33 @@ describe('no page detector in the MLS service graph asks typeof window', () => {
       'epochDevTools.ts',
       'tabLeader.ts', // isSingleWebviewRuntime
     ]);
+  });
+});
+
+describe('the rest of services/ (gate 1)', () => {
+  it('only notificationReport asks typeof window, and it only adds a listener on the global', () => {
+    const dir = join(__dirname, '..', 'services');
+    const withBare = readdirSync(dir)
+      .filter((f) => f.endsWith('.ts') && !f.includes('.test') && !f.includes('test-helper'))
+      .filter((f) => /typeof window/.test(readFileSync(join(dir, f), 'utf8')))
+      .sort();
+    expect(withBare).toEqual(['notificationReport.ts']);
+  });
+});
+
+describe('isPageLeaving in a worker scope (gate 1)', () => {
+  afterEach(() => {
+    vi.unstubAllGlobals();
+    vi.resetModules();
+  });
+
+  it('answers "here" instead of throwing when window is only the alias of the global', async () => {
+    vi.resetModules();
+    vi.stubGlobal('window', undefined);
+    vi.stubGlobal('document', undefined);
+    aliasWindowToGlobal();
+    const { isPageLeaving } = await import('./pageUnload');
+    expect(() => isPageLeaving()).not.toThrow();
+    expect(isPageLeaving()).toBe(false);
   });
 });

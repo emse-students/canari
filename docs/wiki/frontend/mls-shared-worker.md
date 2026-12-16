@@ -389,31 +389,49 @@ Each is a draft pull request of its own, adversarially reviewed as MLS code.
         `processIncomingMessagesBatch` and `fetchHistoryBatch` are defined on the port host and
         answered `failed` by a worker without them; the production worker pass honouring
         `worker.plugins` is untested until the chunk is emitted.
-      - **GATES BEFORE THE SWITCH goes on - ALL FOUR CLOSED (2026-12-16, tests that fail without
-        each fix)** (found by the deep review of pull request 2):
-        1. **`aliasWindowToGlobal` made the page detectors take the page branch.** CLOSED: one predicate,
-           `inPageDocument()` (`utils/pageScope.ts`, a `window` AND a `document`), replaces the bare
-           `typeof window` in `WebMlsService` (`pagehide`/`pageshow`), `BaseMlsService`,
-           `initializeConnection` and `tabLeader` (`holdLeaderLockUntilUnload`, `watchPageLifecycle`). The
-           alias stays (the WASM glue needs it); `pageScope.test.ts` scans those files so a new bare
-           `typeof window` fails the build.
+      - **GATES BEFORE THE SWITCH goes on - what pull request 2b closed (2026-12-16, each with a test that
+        fails without it) and what it did NOT** (found by the deep review of pull request 2, then of 2b):
+        1. **`aliasWindowToGlobal` made the page detectors take the page branch.** CLOSED for the worker's
+           service graph: one predicate, `inPageDocument()` (`utils/pageScope.ts`, a `window` AND a
+           `document`), replaces the bare `typeof window` in `WebMlsService` (`pagehide`/`pageshow`),
+           `BaseMlsService`, `initializeConnection`, `tabLeader` and `utils/pageUnload.ts` (its `watch()`
+           threw on the first gateway socket close, through `isPageLeaving`). The alias stays (the WASM glue
+           needs it); `pageScope.test.ts` scans those files, asserts the rest of `services/` holds only
+           `notificationReport` (a listener on the global, harmless), and runs `isPageLeaving` in a worker
+           scope. NOT scanned: the other `utils/` files, which are not in the worker's graph today; a file
+           that joins it asks the helper.
+           A refused state write has its own worker answer now: `endDocumentAfterRefusedRotation` in a
+           worker logs at `error` and calls the host's `onWriterEnded` listener, and
+           `MlsHostCore.abandonOwnership` leaves `owner` (every tab hears the phase), drains and destroys
+           the service and frees both locks, so a latched worker never stays owner losing every ratchet advance.
         2. **`retire()` neither drained in-flight `mls` work nor destroyed the service.** CLOSED: the runner's
-           `close()` refuses new calls, waits for every running member, then destroys the service; `retire()`
-           awaits it BEFORE any lock moves. A drain a member never ends keeps the locks, visibly (`retiring`),
-           never on a clock. A steal during the drain leaves the worker `lost`, not `retired`.
+           `close()` refuses every new call (the hand-off pair included: a hold must not outlive the
+           ownership, unreachable on web today since Tauri never uses the shared worker), drains the members
+           that WRITE, then destroys the service; `retire()` awaits it BEFORE any lock moves. The pure
+           waiters (`MLS_HOST_PURE_WAITERS`, such as `whenInitialDrainSettled`) are NOT drained: only
+           `destroy()` releases them, so waiting for them would hold the drain and both locks for ever; they
+           are answered `not-owner` at close. The drain logs the members it waits for and, as each settles,
+           who is still running, so a stuck drain is read from the last line. A drain a writing member never
+           ends keeps the locks, visibly (`retiring`), never on a clock. A steal during the drain leaves the
+           worker `lost`, not `retired`.
         3. **`holdFailed` was per worker, and the hold guard was read only when a call arrived.** CLOSED: the
            failed-hold state is a `WeakSet` keyed by the tab's port (the core passes it to `run`), ended
            by that tab's own release, and the guard is read again after the service build is awaited.
         4. **Inline crypto and key-package work blocked every port and shared WASM memory.** CLOSED for the
-           mint: an inline worker handles a request on a MACROTASK (`yieldToMainThread`), never a
-           microtask, and the key-package handler mints in steps of five (`mintKeyPackagesInSteps`),
-           yielding between whole WASM calls; `terminate()` sets the flag the mint checks between steps and
-           nothing is saved or posted afterwards. A WASM call is atomic and is never split, which is also
-           why the three inline clients stay separate objects: nothing shares linear memory mid-call.
-      - **Still owed before pull request 3:** a `lost` worker (its owner lock stolen) does not yet close
-        and destroy its service, only a retiring one does; `save_state` (the checkpoint export) and one
-        `decryptPage` call are single WASM calls and cannot be split, so a very large state still holds
-        the thread for that one call (the persister moving into the worker, pull request 3, must bound it).
+           mint only: an inline worker handles a request on a MACROTASK (`yieldToMainThread`), never a
+           microtask, and the key-package handler mints in steps of five (`mintKeyPackagesInSteps`, which
+           fails loudly on a client that answers no package), yielding between whole WASM calls;
+           `terminate()` sets the flag the mint checks between steps and nothing is saved or posted
+           afterwards. **NOT closed:** `save_state` (the checkpoint export) and one `decryptPage` call are
+           single WASM calls that cannot be split, so a very large state still holds the thread for that one
+           call; the persister moving into the worker (pull request 3) must bound it. The 15 s WASM load
+           timeout (`mlsWasmLoader`) is a KNOWN CLOCK DECISION, kept as it is and not part of this proof.
+      - **Gates before the switch goes on, recorded for pull request 3 (NOT done in 2b):**
+        - `destroy()` latches the writes, so a checkpoint still in flight when `close()` runs resolves
+          `ended` and its state is lost. `close()` must FLUSH a final checkpoint first, then destroy.
+        - A `lost` worker (its owner lock stolen) does not close or destroy its service: only a retiring
+          or a self-abandoning one does. A `lost` worker must close or destroy it, otherwise two writers
+          exist.
    2b. **The gesture host** (`mlsGestureHost.ts`, [below](#the-gesture-host-a-step-of-slice-3-between-pull-requests-2-and-3-2026-12-06)):
       every commit-bearing gesture asks one seam which tab runs it; in-page, no behaviour change.
    3. **The socket and the persister move into the worker.**
