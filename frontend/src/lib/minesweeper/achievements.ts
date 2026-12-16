@@ -48,7 +48,7 @@ export type AchievementFamily =
   | 'defaite'
   | 'ultime'
   | 'secret';
-export const ACHIEVEMENT_FAMILIES: readonly AchievementFamily[] = [
+const ACHIEVEMENT_FAMILIES: readonly AchievementFamily[] = [
   'debut',
   'chrono',
   'doigte',
@@ -164,7 +164,7 @@ const CATALOGUE: Record<string, AchievementEntry> = {
 export const PUBLIC_ACHIEVEMENT_IDS: readonly string[] = Object.keys(ACHIEVEMENT_FAMILY);
 
 /** One tier chip: its text and whether the player holds that tier. */
-export interface TierChip {
+interface TierChip {
   tier: number;
   text: string;
   earned: boolean;
@@ -190,7 +190,7 @@ export interface AchievementCard {
 }
 
 /** Whether this client knows `id` as a public achievement. */
-export function isKnownAchievement(id: string): boolean {
+function isKnownAchievement(id: string): boolean {
   return Object.hasOwn(CATALOGUE, id) && Object.hasOwn(ACHIEVEMENT_ART, id);
 }
 

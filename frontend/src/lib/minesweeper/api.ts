@@ -338,7 +338,7 @@ export async function declareMinesweeperAchievement(
 }
 
 /** The typed code the server puts on a refusal that a later retry can lift: the first-dig ping has not landed yet. */
-export const DECLARE_NOT_STARTED_CODE = 'challenge_not_started';
+const DECLARE_NOT_STARTED_CODE = 'challenge_not_started';
 
 /**
  * True for an answer that ends the debt: a 2xx, or a 4xx that is a verdict (a retry would be refused the same). A
