@@ -1047,3 +1047,40 @@ The two OTHER full reads in the same replay (`existingById` before the batch sav
 pass) only run when the replay produced rows, and IndexedDB's `getMessagesPage` still `getAll`s the
 whole conversation to return a page (30 ms for 5000 rows in the same bench) - both are open on the
 2026-10-12 performance audit.
+
+## One owner asks for every person the list names, and the replay says where its time goes (2026-12-16)
+
+Two boot fan-outs of the owner's web logs, closed by the same pull request.
+
+**`users/batch` and `avatar-presence` in ten pairs.** Both endpoints already coalesce the asks of ONE
+turn of the event loop (`enqueueProfileFetch`, `avatarPhotoPresence`). Ten pairs at boot are ten turns:
+each conversation tile asks for its own peer when IT mounts, so a one-turn window never joins them,
+and a wider window would be a clock. The fix does not touch the coalescers: the restore, which has
+just seeded EVERY conversation row, is the one place that knows the whole list, so it asks once,
+synchronously, for all of it (`primeIdentities`, `utils/users/primeIdentities.ts`, fed by
+`directPeerIdsOf` in `utils/chat/conversations.ts`: the peer of every direct row, and the reader for
+"Mes notes"). It goes through `resolveUserDisplayName` and `avatarPhotoPresence`, so a cached name is
+not asked again, an id in flight is joined, 100 ids make one request, and a tile that mounts later
+finds the answer in or joins the request out. Nothing is stored by the owner itself, and the log line
+`[PrimeIdentities] restore: asking once for N account(s)` names it.
+
+**Measured in the model** (`primeIdentities.test.ts`: 30 people, ten surfaces mounting in ten separate
+tasks, request counting at `apiFetch`): without the owner `users/batch` x10 and `avatar-presence` x10;
+with it x1 and x1. A 150-account list is x2 and x2 (the server's 100-id cap). What this does NOT
+prove, and what is owed: the count on a real boot of a 190-conversation account (the web log's
+`[PrimeIdentities]` line, then the network panel). **Left as it was:** the members of a community's
+member list and salon authors still ask when their surface mounts; they are a second list, known only
+once the community's own load has answered, and their owner would be that load.
+
+**The history replay's cost** (the entry `boot-render-and-load-performance`, "17-112 s"). The census
+line only gave a total, which cannot tell a handful of slow conversations from many cheap ones, nor
+the network from a wait on the shared MLS client. The line after it now reads
+`[RESTORE] replay breakdown (on-screen ms): groups, batch, repair, stored, replay (queue, session,
+fetch, decrypt and writes); W walked, A with something new, N with nothing; slowest: <id> <ms>...`
+(`HistoryReplayMeter`, `utils/chat/historyReplayMeter.ts`; the three walk phases are reported from
+inside `replayConversationHistory`). Reading it: `queue` is the delivery-queue barrier every walk takes
+BEFORE it knows its first page is empty; `session` is the decrypt session, where the global MLS mutex
+is waited for; `fetch` is the network; the remainder of `replay` is decrypt and writes. A large
+`nothing` count with a large `queue` or `session` would say the lever is to skip both for a walk whose
+primed first page is empty, which the code does not do today - a candidate, not built, because no log
+has said it yet.
