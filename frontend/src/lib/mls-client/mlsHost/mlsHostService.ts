@@ -40,7 +40,19 @@ export function crossesPort(member: string): boolean {
 
 /** Runs one `mls` call on the worker's MLS service. */
 export interface MlsHostServiceRunner {
-  run(call: MlsHostMlsCall): Promise<MlsHostOutcome>;
+  /**
+   * `tab` is the calling tab's port, an opaque key: the hand-off hold's fail-closed state is kept
+   * PER TAB, as the port host keeps it (`mlsHostPort.ts`), so one tab's refused hold stops that
+   * tab's ratchet and no other's.
+   */
+  run(call: MlsHostMlsCall, tab: object): Promise<MlsHostOutcome>;
+  /**
+   * Ends the service's life for good (a hand-over to the served build, gate 2 of
+   * docs/wiki/frontend/mls-shared-worker.md): refuses every new call, waits for the ones in flight to
+   * settle (a commit is never cut in half), then destroys the service - its socket released, no state
+   * write landing after it - so the successor never meets a second writer. Never rejects.
+   */
+  close(): Promise<void>;
 }
 
 export interface MlsHostServiceRunnerDeps {
@@ -60,12 +72,17 @@ export interface MlsHostServiceRunnerDeps {
  * The hold: in process it cannot reject, but across the port it can, and the page then stops its
  * ratchet (the port host, `mlsHostPort.ts`). The worker does the same on its side, so the two agree
  * without a message between them: a throwing `holdForHandOff` here, or one whose answer never
- * arrived, leaves every ratchet-moving member refused `hold-failed` until a hold succeeds, the hold
- * is released, or the state is reloaded from disk (the return's reload, which ends a hold).
+ * arrived, leaves every ratchet-moving member of THAT TAB refused `hold-failed` until a hold
+ * succeeds, the hold is released, or the state is reloaded from disk (the return's reload, which
+ * ends a hold). The guard is read twice: when the call arrives, and again just before the member
+ * runs - a call that passed the first read while the service was still being built must not
+ * outlive a hold that failed meanwhile.
  */
 export function createMlsHostServiceRunner(deps: MlsHostServiceRunnerDeps): MlsHostServiceRunner {
   let building: Promise<IMlsService> | null = null;
-  let holdFailed = false;
+  const holdFailedFor = new WeakSet<object>();
+  const inflight = new Set<Promise<unknown>>();
+  let closed = false;
 
   const refuse = (
     refusal: Extract<MlsHostOutcome, { ok: false }>['refusal'],
@@ -75,54 +92,96 @@ export function createMlsHostServiceRunner(deps: MlsHostServiceRunnerDeps): MlsH
     return { ok: false, refusal, detail };
   };
 
+  const holdRefusal = (member: string, tab: object): MlsHostOutcome | null =>
+    holdFailedFor.has(tab) && !HAND_OFF_ENDING_MEMBERS.has(member)
+      ? refuse('hold-failed', `${member} refused: the hand-off hold failed, no reload yet`)
+      : null;
+
+  const runMember = async (call: MlsHostMlsCall, tab: object): Promise<MlsHostOutcome> => {
+    const { member, args } = call;
+    if (!(member in MLS_HOST_MEMBERS)) return refuse('unknown-op', `no member ${member}`);
+    if (!crossesPort(member)) {
+      return refuse('not-crossable', `${member} does not cross the port in this slice`);
+    }
+    if (args.some((a) => typeof a === 'function' || a instanceof AbortSignal)) {
+      return refuse('not-crossable', `${member} was given a function or a signal`);
+    }
+    const early = holdRefusal(member, tab);
+    if (early) return early;
+    let service: IMlsService;
+    try {
+      building ??= Promise.resolve().then(deps.create);
+      service = await building;
+    } catch (error) {
+      // A failed build is not cached: the next call tries again, and each failure is accused.
+      building = null;
+      deps.log(`[MLS-HOST] ERROR the worker's MLS service could not be built: ${String(error)}`);
+      return {
+        ok: false,
+        refusal: 'no-service',
+        detail: String(error),
+        errorName: (error as Error)?.name,
+      };
+    }
+    // The second read of the guard: a hold of this tab may have failed while the build was awaited.
+    const late = holdRefusal(member, tab);
+    if (late) return late;
+    const fn = (service as unknown as Record<string, unknown>)[member];
+    if (typeof fn !== 'function') {
+      return refuse('unknown-op', `the service has no ${member}`);
+    }
+    deps.log(`[MLS-HOST] mls call ${member}`);
+    try {
+      const value = await (fn as (...a: unknown[]) => unknown).apply(service, args);
+      if (HAND_OFF_ENDING_MEMBERS.has(member)) holdFailedFor.delete(tab);
+      return { ok: true, value };
+    } catch (error) {
+      if (member === HAND_OFF_MEMBER) holdFailedFor.add(tab);
+      deps.log(
+        `[MLS-HOST] ERROR mls call ${member} threw ${(error as Error)?.name}: ${String(error)}${member === HAND_OFF_MEMBER ? ' - failing closed for this tab until the hold ends' : ''}`
+      );
+      return {
+        ok: false,
+        refusal: 'failed',
+        detail: String(error),
+        errorName: error instanceof Error ? error.name : undefined,
+      };
+    }
+  };
+
   return {
-    async run(call) {
-      const { member, args } = call;
-      if (!(member in MLS_HOST_MEMBERS)) return refuse('unknown-op', `no member ${member}`);
-      if (!crossesPort(member)) {
-        return refuse('not-crossable', `${member} does not cross the port in this slice`);
-      }
-      if (args.some((a) => typeof a === 'function' || a instanceof AbortSignal)) {
-        return refuse('not-crossable', `${member} was given a function or a signal`);
-      }
-      if (holdFailed && !HAND_OFF_ENDING_MEMBERS.has(member)) {
-        return refuse('hold-failed', `${member} refused: the hand-off hold failed, no reload yet`);
-      }
-      let service: IMlsService;
-      try {
-        building ??= Promise.resolve().then(deps.create);
-        service = await building;
-      } catch (error) {
-        // A failed build is not cached: the next call tries again, and each failure is accused.
-        building = null;
-        deps.log(`[MLS-HOST] ERROR the worker's MLS service could not be built: ${String(error)}`);
-        return {
-          ok: false,
-          refusal: 'no-service',
-          detail: String(error),
-          errorName: (error as Error)?.name,
-        };
-      }
-      const fn = (service as unknown as Record<string, unknown>)[member];
-      if (typeof fn !== 'function') {
-        return refuse('unknown-op', `the service has no ${member}`);
-      }
-      deps.log(`[MLS-HOST] mls call ${member}`);
-      try {
-        const value = await (fn as (...a: unknown[]) => unknown).apply(service, args);
-        if (HAND_OFF_ENDING_MEMBERS.has(member)) holdFailed = false;
-        return { ok: true, value };
-      } catch (error) {
-        if (member === HAND_OFF_MEMBER) holdFailed = true;
-        deps.log(
-          `[MLS-HOST] ERROR mls call ${member} threw ${(error as Error)?.name}: ${String(error)}${member === HAND_OFF_MEMBER ? ' - failing closed until the hold ends' : ''}`
+    run(call, tab) {
+      if (closed) {
+        return Promise.resolve(
+          refuse('not-owner', `${call.member} refused: the worker is handing the state over`)
         );
-        return {
-          ok: false,
-          refusal: 'failed',
-          detail: String(error),
-          errorName: error instanceof Error ? error.name : undefined,
-        };
+      }
+      const running = runMember(call, tab);
+      inflight.add(running);
+      const done = (): void => {
+        inflight.delete(running);
+      };
+      void running.then(done, done);
+      return running;
+    },
+    async close() {
+      closed = true;
+      deps.log(`[MLS-HOST] closing the service: ${inflight.size} call(s) in flight`);
+      await Promise.allSettled(inflight);
+      let service: IMlsService | null = null;
+      try {
+        service = building ? await building : null;
+      } catch {
+        // A build that failed left nothing to destroy: it was accused where it failed.
+        deps.log('[MLS-HOST] close: the service never built, nothing to destroy');
+      }
+      building = null;
+      if (!service) return;
+      try {
+        service.destroy();
+        deps.log('[MLS-HOST] the service is destroyed');
+      } catch (error) {
+        deps.log(`[MLS-HOST] ERROR destroying the service threw: ${String(error)}`);
       }
     },
   };

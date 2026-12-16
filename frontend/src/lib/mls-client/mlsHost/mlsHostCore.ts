@@ -241,7 +241,7 @@ export class MlsHostCore {
           this.deps.log(`[MLS-HOST] a waiter of ${message.build}: served build unreadable, kept`);
         } else if (served === message.build && served !== this.deps.build) {
           this.deps.log(`[MLS-HOST] the served build ${served} waits: retiring`);
-          this.retire();
+          await this.retire();
         } else if (served === this.deps.build && message.build !== this.deps.build) {
           this.deps.log(`[MLS-HOST] a waiter of ${message.build}, not served: telling it`);
           this.deps.channel.postMessage({
@@ -284,20 +284,31 @@ export class MlsHostCore {
   }
 
   /**
-   * Hands ownership to the served build: nothing new starts, in-flight work settles (slice 3 drains
-   * here, before any lock moves), then both locks are released, the leader lock first. The two go
-   * in the same turn, so the serving lock is briefly free behind a free leader lock; that window is
-   * harmless only because no old build's tab can hold a granted hand-over while a worker owns (a
-   * hand-over is granted by a leader TAB, and the leader is this worker). The queued successor takes
-   * the leader lock, then the serving lock.
+   * Hands ownership to the served build: nothing new starts (the phase leaves `owner`, so every new
+   * `mls` call is refused `not-owner`), in-flight work settles and the service is DESTROYED (gate 2
+   * of docs/wiki/frontend/mls-shared-worker.md: a member still running a commit while the successor
+   * took the locks would be two writers), and only then are both locks released, the leader lock
+   * first. The two go in the same turn, so the serving lock is briefly free behind a free leader
+   * lock; that window is harmless only because no old build's tab can hold a granted hand-over while
+   * a worker owns (a hand-over is granted by a leader TAB, and the leader is this worker). The queued
+   * successor takes the leader lock, then the serving lock. A drain a member never ends keeps the
+   * locks held, visibly (`retiring`) and never a clock: no second writer is the point.
    */
-  private retire(): void {
+  private async retire(): Promise<void> {
     this.change({ kind: 'phase', phase: 'retiring' });
+    this.deps.log('[MLS-HOST] retiring: draining the service before the locks move');
+    try {
+      await this.deps.service?.close();
+    } catch (error) {
+      // `close` never rejects by contract; a custom runner that does must not pin the locks.
+      this.deps.log(`[MLS-HOST] ERROR closing the service threw: ${String(error)}`);
+    }
     this.releaseOwner?.();
     this.releaseOwner = null;
     this.releaseServing?.();
     this.releaseServing = null;
-    this.change({ kind: 'phase', phase: 'retired' });
+    // A steal that landed while draining already made this worker `lost`, for good.
+    if (this.snapshot.phase === 'retiring') this.change({ kind: 'phase', phase: 'retired' });
   }
 
   /** The second half of ownership: the lock a hand-over steal needs. */
@@ -554,6 +565,6 @@ export class MlsHostCore {
     if (typeof call?.member !== 'string' || !Array.isArray(call.args)) {
       return refuse('unknown-op', 'malformed mls call');
     }
-    answer(await this.deps.service.run({ member: call.member, args: call.args }));
+    answer(await this.deps.service.run({ member: call.member, args: call.args }, port));
   }
 }

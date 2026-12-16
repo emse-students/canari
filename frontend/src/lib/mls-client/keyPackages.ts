@@ -129,6 +129,47 @@ export function mintKeyPackages(client: KeyPackageMinter, needed: number): Minte
 }
 
 /**
+ * What a paced mint needs from its host: a turn to give back between bounded steps, and whether the
+ * work was abandoned meanwhile. Both are optional so a dedicated worker, which owns its thread,
+ * runs the unpaced path unchanged.
+ */
+export interface MintPacing {
+  /** Resolves on a LATER event-loop turn, so other ports and timers of the host run in between. */
+  yieldTurn: () => Promise<void>;
+  /** True once the host terminated the worker: the mint stops and nothing is posted. */
+  cancelled: () => boolean;
+}
+
+/** How many one-time packages one step mints before the host gets a turn back. */
+export const KEY_PACKAGE_MINT_STEP = 5;
+
+/**
+ * {@link mintKeyPackages} in bounded steps, for a host whose thread is shared (the browser-wide MLS
+ * worker, where a 50-package mint used to stall every tab waiting on its worker and a `terminate()`
+ * could not stop it). A call into the WASM client is atomic and never split; the host's turn is
+ * given back BETWEEN calls only. Returns `null` when the host cancelled mid-way: whatever was
+ * minted is dropped, and the caller must not publish or persist it.
+ */
+export async function mintKeyPackagesInSteps(
+  client: KeyPackageMinter,
+  needed: number,
+  pacing: MintPacing,
+  step: number = KEY_PACKAGE_MINT_STEP
+): Promise<MintedKeyPackages | null> {
+  const fallback =
+    heldLastResortKeyPackage(client) ?? takeDated(client.generate_last_resort_key_package());
+  const poolPackages: DatedKeyPackage[] = [];
+  while (poolPackages.length < needed) {
+    await pacing.yieldTurn();
+    if (pacing.cancelled()) return null;
+    const batch = Math.min(step, needed - poolPackages.length);
+    for (const dated of client.generate_key_packages(batch)) poolPackages.push(takeDated(dated));
+  }
+  if (pacing.cancelled()) return null;
+  return { fallback, poolPackages };
+}
+
+/**
  * A stable identity for a key package's BYTES, used to recognise one this process published.
  *
  * NOT a hash: the bytes are already a unique public artefact (they carry a fresh init key), there

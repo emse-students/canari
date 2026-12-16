@@ -213,3 +213,55 @@ describe('the port host over the real connection', () => {
     expect(ran).toEqual(['reloadStateFromDisk', 'sendMessage']);
   });
 });
+
+describe('retiring drains the service before any lock moves (gate 2)', () => {
+  it('keeps the locks while a member runs, then destroys the service and releases them', async () => {
+    let finish: (v: string) => void = () => undefined;
+    const destroy = vi.fn();
+    const { core, connection, browser } = await boot({
+      addMember: () => new Promise<string>((resolve) => (finish = resolve)),
+      destroy,
+    });
+    const call = actAs(TAB, () => connection.call('mls', { member: 'addMember', args: [] }));
+    for (let i = 0; i < 5; i++) await settle();
+    const retiring = actAs(WORKER, () =>
+      (core as unknown as { retire: () => Promise<void> }).retire()
+    );
+    for (let i = 0; i < 5; i++) await settle();
+    // The commit is still running: the state is still this worker's, nobody else may take it.
+    expect(core.currentSnapshot().phase).toBe('retiring');
+    expect(browser.isHeld()).toBe(true);
+    expect(destroy).not.toHaveBeenCalled();
+
+    finish('welcome');
+    await retiring;
+    expect(await call).toEqual({ ok: true, value: 'welcome' });
+    expect(destroy).toHaveBeenCalledTimes(1);
+    expect(core.currentSnapshot().phase).toBe('retired');
+    await settle();
+    expect(browser.isHeld()).toBe(false);
+    expect(browser.serving()).toBe(false);
+  });
+
+  it('refuses a call that arrives while it drains, and starts no second writer', async () => {
+    let finish: (v: string) => void = () => undefined;
+    const second = vi.fn(async () => 'late');
+    const { core, connection } = await boot({
+      addMember: () => new Promise<string>((resolve) => (finish = resolve)),
+      removeMember: second,
+      destroy: vi.fn(),
+    });
+    void actAs(TAB, () => connection.call('mls', { member: 'addMember', args: [] }));
+    for (let i = 0; i < 5; i++) await settle();
+    const retiring = actAs(WORKER, () =>
+      (core as unknown as { retire: () => Promise<void> }).retire()
+    );
+    const out = await actAs(TAB, () =>
+      connection.call('mls', { member: 'removeMember', args: [] })
+    );
+    expect(out).toMatchObject({ ok: false, refusal: 'not-owner' });
+    expect(second).not.toHaveBeenCalled();
+    finish('done');
+    await retiring;
+  });
+});

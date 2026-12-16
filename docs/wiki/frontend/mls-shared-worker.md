@@ -389,25 +389,31 @@ Each is a draft pull request of its own, adversarially reviewed as MLS code.
         `processIncomingMessagesBatch` and `fetchHistoryBatch` are defined on the port host and
         answered `failed` by a worker without them; the production worker pass honouring
         `worker.plugins` is untested until the chunk is emitted.
-      - **GATES BEFORE THE SWITCH goes on** (found by the deep review of pull request 2; each is a
-        scenario a later pull request must close with a test):
-        1. **`aliasWindowToGlobal` makes the page detectors take the page branch.** The worker
-           aliases `window` to its own global for the WASM glue, so code testing `typeof window` or
-           `window.addEventListener` believes it is in a page: `WebMlsService`'s `pagehide` and
-           `pageshow` handlers, `tabLeader`'s `holdLeaderLockUntilUnload`, and
-           `initializeConnection`. Scenario: the worker, as owner, takes a page-only branch (a leader
-           lock held until an unload that never comes, a lifecycle handler on a scope with no such event).
-        2. **`retire()` neither drains in-flight `mls` work nor destroys the service.** A deploy
-           hand-over in the middle of a commit leaves the old worker's member running while the new
-           one takes the locks: two writers. Scenario: retire during `addMember`.
-        3. **`holdFailed` is per worker, not per tab, and the hold guard is checked only when a call
-           arrives.** A hold refused for one tab fails every tab's ratchet until the hold ends, and a
-           call already past the check when the hold fails is not stopped. Scenario: two tabs, one
-           failed hold, a call in flight.
-        4. **Inline crypto and key-package work blocks every port and shares WASM memory.** The page
-           workers run on the shared worker's own thread: a mint or a catch-up page stalls every tab's
-           calls, and `terminate()` cannot stop a mint that is running. Scenario: a 50-package mint
-           with a tab waiting on `describe`.
+      - **GATES BEFORE THE SWITCH goes on - ALL FOUR CLOSED (2026-12-16, tests that fail without
+        each fix)** (found by the deep review of pull request 2):
+        1. **`aliasWindowToGlobal` made the page detectors take the page branch.** CLOSED: one predicate,
+           `inPageDocument()` (`utils/pageScope.ts`, a `window` AND a `document`), replaces the bare
+           `typeof window` in `WebMlsService` (`pagehide`/`pageshow`), `BaseMlsService`,
+           `initializeConnection` and `tabLeader` (`holdLeaderLockUntilUnload`, `watchPageLifecycle`). The
+           alias stays (the WASM glue needs it); `pageScope.test.ts` scans those files so a new bare
+           `typeof window` fails the build.
+        2. **`retire()` neither drained in-flight `mls` work nor destroyed the service.** CLOSED: the runner's
+           `close()` refuses new calls, waits for every running member, then destroys the service; `retire()`
+           awaits it BEFORE any lock moves. A drain a member never ends keeps the locks, visibly (`retiring`),
+           never on a clock. A steal during the drain leaves the worker `lost`, not `retired`.
+        3. **`holdFailed` was per worker, and the hold guard was read only when a call arrived.** CLOSED: the
+           failed-hold state is a `WeakSet` keyed by the tab's port (the core passes it to `run`), ended
+           by that tab's own release, and the guard is read again after the service build is awaited.
+        4. **Inline crypto and key-package work blocked every port and shared WASM memory.** CLOSED for the
+           mint: an inline worker handles a request on a MACROTASK (`yieldToMainThread`), never a
+           microtask, and the key-package handler mints in steps of five (`mintKeyPackagesInSteps`),
+           yielding between whole WASM calls; `terminate()` sets the flag the mint checks between steps and
+           nothing is saved or posted afterwards. A WASM call is atomic and is never split, which is also
+           why the three inline clients stay separate objects: nothing shares linear memory mid-call.
+      - **Still owed before pull request 3:** a `lost` worker (its owner lock stolen) does not yet close
+        and destroy its service, only a retiring one does; `save_state` (the checkpoint export) and one
+        `decryptPage` call are single WASM calls and cannot be split, so a very large state still holds
+        the thread for that one call (the persister moving into the worker, pull request 3, must bound it).
    2b. **The gesture host** (`mlsGestureHost.ts`, [below](#the-gesture-host-a-step-of-slice-3-between-pull-requests-2-and-3-2026-12-06)):
       every commit-bearing gesture asks one seam which tab runs it; in-page, no behaviour change.
    3. **The socket and the persister move into the worker.**

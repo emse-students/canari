@@ -343,6 +343,7 @@ import {
 } from '$lib/mls-client/addLockMarkers';
 import { ACCOUNT_KEY } from '$lib/utils/accountLocalKeys';
 import { publishGatewayOpen } from '$lib/mls-client/gatewayLink';
+import { inPageDocument } from '$lib/utils/pageScope';
 
 /** How a catch-up that holds the MLS mutex names itself to the scheduler - see `catchUpMutexHolder`. */
 const CATCH_UP_MUTEX_HOLDER = 'catch-up of';
@@ -5645,7 +5646,7 @@ export abstract class BaseMlsService implements IMlsService {
    * clears the count too (`tearDownLiveSession`), so the next account in this tab starts at zero.
    */
   protected endDocumentAfterRefusedRotation(): void {
-    if (typeof window === 'undefined') return;
+    if (!inPageDocument()) return;
     const key = REFUSED_ROTATION_RELOADS_KEY;
     let done: number;
     try {
