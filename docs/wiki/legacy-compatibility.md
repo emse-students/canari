@@ -557,25 +557,6 @@ historical account has nothing left to refund (its rows deleted by an admin, pay
 one pull request: a held migration dropping the table, the module and its callers back to the
 association's columns, the code, the panel, the wording, the strip and this entry.
 
-### Removal once upstream adminer ships `libpq >= 18.7-r0` - the adminer image this repository builds (owner, 2026-11-13)
-
-**Site:** `infrastructure/local/Dockerfile.adminer`, its two lines in `.github/workflows/build.yml`
-(`SERVICE_DOCKERFILE`, `ALL_SERVICES`), its line in `scheduled.yml`'s GHCR prune list, and production's
-`adminer` service (`image: ghcr.io/.../canari/adminer:${TAG}`, `build:`, `canari.deploy.replace: exclusive`).
-**What it humours:** upstream's newest image, `adminer:6.3.0` (`sha256:3a07decd...`, 2026-11-06), carries
-Alpine's `libpq 18.6-r0` and its 38 HIGH PostgreSQL advisories, fixed in Alpine 3.24's `18.7-r0`; the
-image scan failed every pull request from 2026-11-13. The owner chose a patched image over an allowlist
-and over removing the console: that same digest, `apk upgrade --no-cache libpq` (the `libpq` half left on 2026-11-27, the base carries it; only `libxml2` is moved now), back to `USER adminer`.
-The scan builds it and reads the result ([cicd](cicd.md#container-images-are-scanned-2026-10-23)).
-**The cost while it stands:** a tenth image built per release, and adminer replaced by every release (a
-gap on a console only a global admin opens) where a pinned image moved only with its digest.
-**Removal condition:** Dependabot moves the `FROM` (the `docker` ecosystem reads `infrastructure/local`)
-to an upstream build whose `libxml2` is `>= 2.13.9-r5` (the one package the `RUN` moves) - read in the scan of that pull
-request, or with `trivy image adminer:<tag>`. Then, in one pull request: production's service back to `image:
-adminer:<tag>@sha256:<digest>` with `canari.deploy.replace: pinned` and no `build:`; delete the
-Dockerfile, its `build.yml` and `scheduled.yml` lines, the image checks of `adminer-route.test.mjs`, and
-this entry. The scan then reads the upstream reference again (`image-scan-targets.sh`).
-
 ### Removal with WP6, once `[PROFILE_CURSUS_BEHIND]` is silent for 7 days - the legacy pair as a cursus view (D32, 2026-11-14)
 
 **Site:** `cursusViewsOf` (`apps/core-service/src/users/miconnect-profile.ts`), served as
