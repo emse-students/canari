@@ -1,7 +1,9 @@
 # The first batch of Minesweeper achievements, and its thresholds (owner, 2026-12-15)
 
+> Superseded on 2026-12-16 by [the catalogue of 35](../2026-12-16/minesweeper-achievements-catalogue-of-35.md); kept for its history.
+
 Four families. The French names are user-visible strings (Paraglide, fr and en). Judged by the server today are the
-ones a verified ranked win proves; the others wait for [the unranked path](../../backlog.d/minesweeper-achievements-unranked-path.md).
+ones a verified ranked win proves; the others wait for [the unranked path](../2026-12-16/minesweeper-achievements-who-judges-what.md).
 
 | Family | Achievement | Rule | Judged |
 | --- | --- | --- | --- |

@@ -15,6 +15,7 @@ import { CLIENT_VERSION_HEADER, clientVersionOf } from '../common/client-version
 import { GlobalAdminGuard } from '../common/guards/global-admin.guard';
 import { NginxAuthGuard } from '../common/guards/nginx-auth.guard';
 import { BanMinesweeperUserDto } from './dto/ban-minesweeper-user.dto';
+import { DeclareAchievementDto } from './dto/declare-achievement.dto';
 import { StartMinesweeperDto } from './dto/start-minesweeper.dto';
 import { SubmitMinesweeperDto } from './dto/submit-minesweeper.dto';
 import { unpackMoves } from './movePacking';
@@ -117,6 +118,15 @@ export class MinesweeperController {
   @Get('stats')
   stats(@Headers('x-user-id') userId: string) {
     return this.minesweeperService.stats(userId);
+  }
+
+  /**
+   * The phone declares an achievement the server cannot see (only a won game reaches it): the id must be declarable
+   * and the ranked challenge, when one is needed, the caller's and started. Returns the keys newly earned.
+   */
+  @Post('achievements/declare')
+  declareAchievement(@Headers('x-user-id') userId: string, @Body() dto: DeclareAchievementDto) {
+    return this.minesweeperService.declareAchievement(userId, dto.id, dto.challengeId);
   }
 
   /** The caller's earned achievements and the COUNT of locked secrets (never their names). */

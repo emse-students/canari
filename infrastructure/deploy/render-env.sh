@@ -140,6 +140,27 @@ compute_allow_origin() {
   fi
 }
 
+# ── Values kept from the host ────────────────────────────────────────────────
+# The previous rendered file (OUT) is the only durable home of a switch the operator flips on the
+# host: the template is regenerated on every deploy, so a key not written back is DROPPED. A value
+# is carried only when it is a single line of safe characters, so it can never smuggle a second key.
+host_value() {
+  local key="$1" line value
+  [ -f "$OUT" ] || return 0
+  line="$(grep -m1 "^${key}=" "$OUT" || true)"
+  value="${line#"${key}="}"
+  if [[ "$value" =~ ^[A-Za-z0-9._:/-]{0,64}$ ]]; then
+    # The switches read `=== '1'`: any other non-empty word (true, yes, 2) is carried but leaves
+    # the switch OFF, so the operator who typed it is told, by key, instead of believing it is on.
+    if [ -n "$value" ] && [ "$value" != "1" ]; then
+      printf '::warning::%s is "%s" on the host: a switch is ON only when it is exactly 1, so this one is OFF\n' "$key" "$value" >&2
+    fi
+    printf '%s' "$value"
+  else
+    printf '::warning::the host value of %s is not a plain word (a quote or a space?), dropped: the switch is OFF\n' "$key" >&2
+  fi
+}
+
 # ── Transforms ───────────────────────────────────────────────────────────────
 # .env is line-based, so a value carrying a newline would truncate the file at that point and every
 # key after it would be lost. Both transforms below exist for exactly that reason.
@@ -308,6 +329,12 @@ while IFS=$'\t' read -r key prod dev source note; do
       exit 2
       ;;
     esac
+    ;;
+  host:*)
+    # A value the OPERATOR sets on the host (a feature switch flipped by hand): the previous
+    # rendered file is read back, so a deploy never drops it. Absent there, the template default
+    # (empty = off) stands. Only a plain KEY=value line is carried; anything else is ignored.
+    value="$(host_value "$key")"
     ;;
   secret:*) value="$(transform_value "$key" "$(secret_value "${source#secret:}")")" ;;
   *)

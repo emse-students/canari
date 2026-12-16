@@ -24,8 +24,8 @@ describe('MinesweeperController submit', () => {
     submit.mockResolvedValueOnce({
       verified: true,
       achievements: [
-        { id: 'shadow', tier: 0 },
-        { id: 'speed', tier: 1 },
+        { id: 'ban', tier: 0 },
+        { id: 'kachow', tier: 1 },
       ],
     });
     const out = (await controller.submit(
@@ -34,8 +34,8 @@ describe('MinesweeperController submit', () => {
       { moves: [], claimedDurationMs: 0 } as unknown as SubmitMinesweeperDto,
       'en-GB,en;q=0.9'
     )) as { achievements: Array<Record<string, unknown>> };
-    expect(out.achievements[0]).toMatchObject({ id: 'shadow', label: 'Faster than the shadow' });
-    expect(out.achievements[1]).toEqual({ id: 'speed', tier: 1 });
+    expect(out.achievements[0]).toMatchObject({ id: 'ban', label: 'Enjoy your ban' });
+    expect(out.achievements[1]).toEqual({ id: 'kachow', tier: 1 });
   });
 
   it('refuses a packed log that does not unpack, without calling the service', () => {

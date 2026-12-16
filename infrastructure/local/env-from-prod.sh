@@ -122,7 +122,10 @@ TURN_USERNAME LIVE_ENABLED CANAQUIZ_ENABLED PROFILE_PHOTO_PROMPT_SPACES COMMUNIT
 # that opened sessions on it would spend production's quota and mix its sessions with real calls.
 # MICONNECT_ALUMNI_MERGE_WEBHOOK_SECRET because it is the credential a push to PRODUCTION carries:
 # a local stack has no use for it, and holding it is one more copy to leak.
+# The four MEDIA_*_APPLY switches because ON means a local stack deletes stored media: off (empty) is the
+# safe local value, and a switch is flipped by hand where it is meant.
 BLANK="LYDIA_PROVIDER_PRIVATE_TOKEN LYDIA_PROVIDER_TOKEN MICONNECT_EDITOR_TOKEN
+MEDIA_ORPHAN_RECLAIM_APPLY MEDIA_CLASSIFY_APPLY MEDIA_DELETE_OUTBOX_APPLY MEDIA_RECLAIM_APPLY
 LYDIA_RECONCILE_ENABLED MAIL_RELAY_ENABLED ANDROID_APP_LINK_SHA256 HANDOFF_SIGNING_KEY MICONNECT_READER_TOKEN
 CLOUDFLARE_SFU_APP_ID CLOUDFLARE_SFU_APP_SECRET MICONNECT_ALUMNI_MERGE_WEBHOOK_SECRET"
 

@@ -52,6 +52,8 @@ const MEDIA_META_FILE = path.join(MEDIA_DATA_DIR, 'media_metadata.json');
  * reads neither the ledger nor `pg_locks`.
  */
 const LEDGER = { ledger: true } as const;
+/** Most untracked ids the reconciler names in ONE log line; the whole list is in the response. */
+const ORPHAN_ID_LOG_CAP = 300;
 
 /** The Nest token of the booted {@link MediaIndex} the service reads and writes through. */
 export const MEDIA_INDEX = Symbol('MEDIA_INDEX');
@@ -2072,6 +2074,13 @@ export class MediaService implements OnModuleInit, OnModuleDestroy {
           );
         }
       }
+    }
+    if (plan.toRegister.length > 0) {
+      const shown = plan.toRegister.slice(0, ORPHAN_ID_LOG_CAP).map((item) => item.id);
+      const more = plan.toRegister.length - shown.length;
+      this.logger.log(
+        `[ORPHAN_RECLAIM] ${apply ? 'registering' : 'would register'} ${plan.toRegister.length} untracked object(s): ${shown.join(', ')}${more > 0 ? ` ... ${more} more in the response` : ''}`
+      );
     }
     this.logger.log(
       `[ORPHAN_RECLAIM] ${apply ? 'applied' : 'dry-run'}: untracked ${plan.untracked.count} (${plan.untracked.bytes} bytes), tombstoned ${plan.tombstoned.count} (${plan.tombstoned.bytes} bytes), deferred ${plan.deferred}, registered ${registered}, deleted ${deleted}, failed ${failed}`

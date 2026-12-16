@@ -1,17 +1,25 @@
-import { Injectable, Logger } from '@nestjs/common';
+import { BadRequestException, Injectable, Logger, NotFoundException } from '@nestjs/common';
 import { InjectRepository } from '@nestjs/typeorm';
 import type { EntityManager, Repository } from 'typeorm';
 import { sameSideOfReviewCohort } from '../review-cohort';
 import { sameSideAsSql } from './minesweeper.cohort-sql';
 import { MinesweeperAchievement } from './entities/minesweeper-achievement.entity';
+import { MinesweeperChallenge } from './entities/minesweeper-challenge.entity';
 import { MinesweeperScore } from './entities/minesweeper-score.entity';
 import {
+  CATALOGUE,
+  DECLARABLE_IDS,
+  DECLARABLE_WITHOUT_CHALLENGE,
   PROMO_FIRST_MIN_PLAYERS,
   SECRET_ACHIEVEMENT_IDS,
+  TOPGUN_RANK,
+  achievementDef,
   achievementKey,
   derivedAchievements,
   isSecretAchievement,
   type AchievementKey,
+  type LossFacts,
+  type WinFacts,
 } from './minesweeper.achievements';
 import { secretText, type AchievementLocale } from './minesweeper.achievements.texts';
 
@@ -20,37 +28,50 @@ export interface EarnedAchievement extends AchievementKey {
   earnedAt: string;
   /** True for a secret one: the client marks it "secret" once earned. */
   secret: boolean;
-  /** The name and the criterion of an EARNED secret one, in the caller's locale: they live on the server only. */
+  /** The name and the picture of an EARNED secret one: they live on the server only. */
   label?: string;
-  criterion?: string;
+  art?: string;
 }
 
 /**
  * What a client may learn of a player's achievements: the earned ones in full, and only a COUNT of the secret ones
- * still locked (owner, 2026-12-15): a locked secret's name and criterion never leave the server.
+ * still locked: a locked secret's name and art never leave the server. `total` is the size of the catalogue.
  */
 export interface AchievementsView {
   earned: EarnedAchievement[];
   lockedSecrets: number;
+  total: number;
 }
 
 /** The score columns the judge reads. */
 const FACT_COLUMNS = [
   'id',
+  'challengeId',
   'durationMs',
   'verifiedAt',
   'witnessed',
   'guessCount',
   'flagActions',
   'wastedMoves',
+  'wrongFlags',
+  'allMinesFlagged',
 ] as const;
 
+/** The standing of one player at the moment of one win, in a scope (the whole ranking, or their promo). */
+interface Standing {
+  best_score_id: string | null;
+  players: number | string;
+  ahead: number | string;
+  not_behind: number | string;
+}
+
 /**
- * THE AWARD, from durable state. Every achievement but "Premier de la promo" is a pure function of the player's
- * surviving verified wins (`derivedAchievements`), so `reconcile` can run any number of times: a missing row is
- * inserted (the primary key makes a second insert a no-op), a row no surviving win justifies is deleted. That is
- * what makes a removed score revoke exactly what only it earned, and a retry or a crash between the win and the award
- * heal on the next call. Nothing here ever refuses or fails a win: see {@link judgeNewWin}.
+ * THE AWARD, from durable state (`docs/wiki/frontend/modules/minesweeper.md`, "Achievements"). The `win`, `history`
+ * and `meta` achievements are pure functions of the player's surviving rows (`derivedAchievements`), so `reconcile`
+ * can run any number of times: a missing row is inserted (the primary key makes a second insert a no-op), a row no
+ * surviving win or game justifies is deleted. The `event` ones (a rank, a record) are awarded where the standing is
+ * known, at the win; the `declared` ones when the phone says so and the server finds the game. Nothing here ever
+ * refuses or fails a win: see {@link judgeNewWin}.
  */
 @Injectable()
 export class MinesweeperAchievementsService {
@@ -63,11 +84,11 @@ export class MinesweeperAchievementsService {
 
   /**
    * Takes the player's advisory lock for the rest of the transaction `em` runs in (`pg_advisory_xact_lock`, released
-   * at commit or rollback). EVERY writer of a player's achievements takes it first - the award after a win and a
-   * moderator's removal of a score - so two of them never interleave: without it a reconcile that read the scores
-   * before a removal committed could insert, after it, a row crediting the removed score (a foreign-key violation or a
-   * stale credit), or two concurrent reconciles could each delete what the other had just inserted. Re-taking it in the
-   * same transaction is free (Postgres counts the holds).
+   * at commit or rollback). EVERY writer of a player's achievements takes it first - the award after a win, a
+   * declaration and a moderator's removal of a score - so two of them never interleave: without it a reconcile that
+   * read the scores before a removal committed could insert, after it, a row crediting the removed score (a
+   * foreign-key violation or a stale credit), or two concurrent reconciles could each delete what the other had just
+   * inserted. Re-taking it in the same transaction is free (Postgres counts the holds).
    */
   async lockPlayer(userId: string, em: EntityManager): Promise<void> {
     this.logger.debug(`minesweeper achievements lock user=${userId}`);
@@ -94,35 +115,73 @@ export class MinesweeperAchievementsService {
   }
 
   /**
-   * Brings the player's derived achievements in line with their surviving wins, holding the player's lock and inside
-   * `manager`'s transaction when given. Returns the keys newly inserted.
+   * Brings the player's derived achievements in line with their surviving wins and games, holding the player's lock
+   * and inside `manager`'s transaction when given. Returns the keys newly inserted.
    */
   async reconcile(userId: string, manager?: EntityManager): Promise<AchievementKey[]> {
     return this.withPlayerLock(userId, manager, (em) => this.reconcileIn(userId, em));
   }
 
-  /** The body of {@link reconcile}: the caller already holds the player's lock. */
-  private async reconcileIn(userId: string, em: EntityManager): Promise<AchievementKey[]> {
-    this.logger.debug(`minesweeper achievements reconcile user=${userId}`);
+  /** The wins and the lost games of a player, as the judge reads them. */
+  private async factsOf(
+    userId: string,
+    em: EntityManager
+  ): Promise<{ wins: WinFacts[]; losses: LossFacts[] }> {
     const scores = await em.find(MinesweeperScore, {
       where: { userId },
       select: Object.fromEntries(FACT_COLUMNS.map((c) => [c, true])),
     });
-    const derived = derivedAchievements(
-      scores.map((s) => ({
-        scoreId: s.id,
-        durationMs: s.durationMs,
-        verifiedAt: s.verifiedAt,
-        witnessed: s.witnessed,
-        guessCount: s.guessCount,
-        flagActions: s.flagActions,
-        wastedMoves: s.wastedMoves,
-      }))
-    );
+    const challenges = await em.find(MinesweeperChallenge, {
+      where: { userId },
+      select: { id: true, playedAt: true, status: true },
+    });
+    const playedAt = new Map(challenges.map((c) => [c.id, c.playedAt]));
+    const wonChallenges = new Set(scores.map((s) => s.challengeId));
+    const wins: WinFacts[] = scores.map((s) => ({
+      scoreId: s.id,
+      durationMs: s.durationMs,
+      verifiedAt: s.verifiedAt,
+      // The first dig the server heard; a build that never reports it falls back to the end minus the duration.
+      startedAt: playedAt.get(s.challengeId) ?? new Date(s.verifiedAt.getTime() - s.durationMs),
+      witnessed: s.witnessed,
+      guessCount: s.guessCount,
+      flagActions: s.flagActions,
+      wastedMoves: s.wastedMoves,
+      wrongFlags: s.wrongFlags,
+      allMinesFlagged: s.allMinesFlagged,
+    }));
+    // A LOSS is a challenge whose first dig the server heard and that never became a win (abandons count); a
+    // rejected one is a refused cheat, never a loss. A build that never reports starts has no loss to count.
+    const losses: LossFacts[] = challenges
+      .filter(
+        (c) =>
+          c.playedAt !== null &&
+          c.status !== 'submitted' &&
+          c.status !== 'rejected' &&
+          !wonChallenges.has(c.id)
+      )
+      .map((c) => ({ startedAt: c.playedAt as Date }));
+    return { wins, losses };
+  }
+
+  /** The body of {@link reconcile}: the caller already holds the player's lock. */
+  private async reconcileIn(userId: string, em: EntityManager): Promise<AchievementKey[]> {
+    this.logger.debug(`minesweeper achievements reconcile user=${userId}`);
+    const { wins, losses } = await this.factsOf(userId, em);
     const held = await em.find(MinesweeperAchievement, { where: { userId } });
     const heldByKey = new Map(
-      held.map((h) => [achievementKey({ id: h.achievement as never, tier: h.tier }), h])
+      held.map((h) => [achievementKey({ id: h.achievement, tier: h.tier }), h])
     );
+    // The events and the declarations a meta achievement counts: they cannot be derived, only held.
+    const standing = new Set(
+      held
+        .filter((h) => {
+          const kind = achievementDef(h.achievement)?.kind;
+          return (kind === 'event' && h.scoreId !== null) || kind === 'declared';
+        })
+        .map((h) => achievementKey({ id: h.achievement, tier: h.tier }))
+    );
+    const derived = derivedAchievements(wins, losses, new Date(), standing);
     const wanted = new Set(derived.map(achievementKey));
 
     const unlocked: AchievementKey[] = [];
@@ -131,7 +190,7 @@ export class MinesweeperAchievementsService {
       if (have) {
         // Its credited score was removed (the foreign key set it NULL) but another win still justifies it: the
         // achievement keeps its `earnedAt`, only the credit moves to the win that now holds it up.
-        if (have.scoreId === null) {
+        if (have.scoreId === null && d.scoreId !== null) {
           await em.query(
             `UPDATE minesweeper_achievements SET "scoreId" = $4 WHERE "userId" = $1 AND achievement = $2 AND tier = $3`,
             [userId, d.id, d.tier, d.scoreId]
@@ -142,26 +201,29 @@ export class MinesweeperAchievementsService {
         }
         continue;
       }
-      const rows = (await em.query(
-        `INSERT INTO minesweeper_achievements ("userId", achievement, tier, "scoreId")
-         VALUES ($1, $2, $3, $4) ON CONFLICT ("userId", achievement, tier) DO NOTHING
-         RETURNING achievement`,
-        [userId, d.id, d.tier, d.scoreId]
-      )) as unknown[];
-      if (rows.length > 0) unlocked.push({ id: d.id, tier: d.tier });
+      if (await this.insert(em, userId, d.id, d.tier, d.scoreId)) {
+        unlocked.push({ id: d.id, tier: d.tier });
+      }
     }
     for (const h of held) {
-      // promo_first is an event of its moment: never derived, and kept only while its own score exists (the
-      // foreign key sets it NULL when that score is removed, and a NULL one is revoked here).
-      const isEvent = h.achievement === 'promo_first';
-      const key = achievementKey({ id: h.achievement as never, tier: h.tier });
-      if (isEvent ? h.scoreId !== null : wanted.has(key)) continue;
+      const kind = achievementDef(h.achievement)?.kind;
+      if (kind === undefined) {
+        this.logger.warn(
+          `minesweeper achievement unknown to this build user=${userId} id=${h.achievement}: left alone`
+        );
+        continue;
+      }
+      const key = achievementKey({ id: h.achievement, tier: h.tier });
+      // An event is the standing of its moment: kept while its own score exists (the foreign key sets it NULL when
+      // that score is removed, and a NULL one is revoked here). A declaration is never revoked.
+      if (kind === 'declared' || (kind === 'event' ? h.scoreId !== null : wanted.has(key)))
+        continue;
       await em.query(
         `DELETE FROM minesweeper_achievements WHERE "userId" = $1 AND achievement = $2 AND tier = $3`,
         [userId, h.achievement, h.tier]
       );
       this.logger.warn(
-        `minesweeper achievement revoked user=${userId} id=${h.achievement} tier=${h.tier}: no surviving win justifies it`
+        `minesweeper achievement revoked user=${userId} id=${h.achievement} tier=${h.tier}: nothing surviving justifies it`
       );
     }
     if (unlocked.length > 0) {
@@ -172,34 +234,48 @@ export class MinesweeperAchievementsService {
     return unlocked;
   }
 
-  /**
-   * "Premier de la promo": the player's BEST time at the moment of this win (its `verifiedAt`, so a resubmit that
-   * is judged later is judged on the standing of the win, not of the retry) is strictly the best of their promo,
-   * among at least {@link PROMO_FIRST_MIN_PLAYERS} ranked players (banned players and the other side of the review
-   * cohort do not count, as in every ranking). The credit goes to the player's best score of that moment, not to the
-   * newest win. A caller who is not among the ranked players (banned, other side) earns nothing. Returns whether it
-   * was newly inserted.
-   *
-   * It stays an EVENT: a later unban of a rival, or the removal or restoration of a faster rival score, does not
-   * grant or revoke it afterwards. Accepted because it records a moment ("you were first when you won"), re-deriving
-   * it would let a moderation act on someone else take a badge from a player who did nothing, and the only thing that
-   * ends it is the removal of its own score (the foreign key; `reconcile` then deletes the row).
-   */
-  private async awardPromoFirst(
+  /** Inserts one row; the primary key makes a second insert a no-op. Returns whether it was new. */
+  private async insert(
+    em: EntityManager,
     userId: string,
-    scoreId: string,
-    em: EntityManager
+    id: string,
+    tier: number,
+    scoreId: string | null
   ): Promise<boolean> {
     const rows = (await em.query(
+      `INSERT INTO minesweeper_achievements ("userId", achievement, tier, "scoreId")
+       VALUES ($1, $2, $3, $4) ON CONFLICT ("userId", achievement, tier) DO NOTHING
+       RETURNING achievement`,
+      [userId, id, tier, scoreId]
+    )) as unknown[];
+    return rows.length > 0;
+  }
+
+  /**
+   * The standing of `userId` at the moment of the win `scoreId` (its `verifiedAt`, so a resubmit judged later is
+   * judged on the standing of the win, not of the retry): every ranked player's best time up to that moment, in the
+   * whole ranking or in the player's promo (banned players and the other side of the review cohort do not count, as
+   * in every ranking). `ahead` is the players strictly faster, `not_behind` the others at least as fast. Null when
+   * the player is not among them (banned, other side, no promo for the promo scope).
+   */
+  private async standingAt(
+    em: EntityManager,
+    userId: string,
+    scoreId: string,
+    scope: 'overall' | 'promo'
+  ): Promise<Standing | null> {
+    const promo = scope === 'promo';
+    const rows = (await em.query(
       `
-      WITH me AS (SELECT promo FROM users WHERE id = $1 AND promo IS NOT NULL),
+      /* ach:${scope} */
+      WITH ${promo ? 'me AS (SELECT promo FROM users WHERE id = $1 AND promo IS NOT NULL),' : ''}
       win AS (SELECT "verifiedAt" AS at FROM minesweeper_scores WHERE id = $2 AND "userId" = $1),
       bests AS (
         SELECT s."userId" AS uid, MIN(s."durationMs") AS best
         FROM minesweeper_scores s
-        JOIN users u ON u.id = s."userId"
-        WHERE u.promo = (SELECT promo FROM me)
-          AND s."verifiedAt" <= (SELECT at FROM win)
+        ${promo ? 'JOIN users u ON u.id = s."userId"' : ''}
+        WHERE ${promo ? 'u.promo = (SELECT promo FROM me) AND' : ''}
+          s."verifiedAt" <= (SELECT at FROM win)
           AND NOT EXISTS (SELECT 1 FROM minesweeper_bans b WHERE b."userId" = s."userId")
           AND ${sameSideAsSql(userId, 's."userId"')}
         GROUP BY s."userId"
@@ -212,33 +288,64 @@ export class MinesweeperAchievementsService {
       SELECT (SELECT id FROM mine) AS best_score_id,
              (SELECT COUNT(*)::int FROM bests) AS players,
              (SELECT COUNT(*)::int FROM bests o
+               WHERE o.uid <> $1 AND o.best < (SELECT best FROM bests WHERE uid = $1)) AS ahead,
+             (SELECT COUNT(*)::int FROM bests o
                WHERE o.uid <> $1 AND o.best <= (SELECT best FROM bests WHERE uid = $1)) AS not_behind
-      WHERE EXISTS (SELECT 1 FROM me) AND EXISTS (SELECT 1 FROM win)
+      WHERE ${promo ? 'EXISTS (SELECT 1 FROM me) AND' : ''} EXISTS (SELECT 1 FROM win)
         AND EXISTS (SELECT 1 FROM bests WHERE uid = $1)
       `,
       [userId, scoreId]
-    )) as Array<{
-      best_score_id: string | null;
-      players: number | string;
-      not_behind: number | string;
-    }>;
-    const row = rows[0];
-    if (
-      !row ||
-      !row.best_score_id ||
-      Number(row.players) < PROMO_FIRST_MIN_PLAYERS ||
-      Number(row.not_behind) > 0
-    ) {
-      this.logger.debug(`minesweeper promo_first not earned user=${userId} score=${scoreId}`);
-      return false;
-    }
-    const inserted = (await em.query(
-      `INSERT INTO minesweeper_achievements ("userId", achievement, tier, "scoreId")
-       VALUES ($1, 'promo_first', 0, $2) ON CONFLICT ("userId", achievement, tier) DO NOTHING
-       RETURNING achievement`,
-      [userId, row.best_score_id]
+    )) as Standing[];
+    return rows[0] ?? null;
+  }
+
+  /**
+   * The EVENTS of one win, awarded where the standing is known: "I'll be back" (this win beats the player's own
+   * best before it), "Top Gun" (in the first {@link TOPGUN_RANK} of the general ranking), "Il ne peut en rester qu'un"
+   * (first of the promo among at least {@link PROMO_FIRST_MIN_PLAYERS}) and "Je suis le roi du monde" (first overall,
+   * same minimum). They stay EVENTS: a later unban of a rival, or the removal or restoration of a faster rival
+   * score, never grants or revokes one afterwards. Accepted because each records a moment ("you were first when you
+   * won"); re-deriving would let a moderation act on someone else take a badge from a player who did nothing. The only
+   * thing that ends one is the removal of its own score (the foreign key; `reconcile` then deletes the row).
+   * Returns the keys newly inserted.
+   */
+  private async awardEvents(
+    userId: string,
+    scoreId: string,
+    em: EntityManager
+  ): Promise<AchievementKey[]> {
+    const out: AchievementKey[] = [];
+    const award = async (id: string, credit: string): Promise<void> => {
+      if (await this.insert(em, userId, id, 0, credit)) out.push({ id, tier: 0 });
+    };
+    const beaten = (await em.query(
+      `/* ach:back */
+       SELECT s.id FROM minesweeper_scores s
+       WHERE s.id = $2 AND s."userId" = $1
+         AND EXISTS (SELECT 1 FROM minesweeper_scores p WHERE p."userId" = $1 AND p."verifiedAt" < s."verifiedAt")
+         AND s."durationMs" < (SELECT MIN(p."durationMs") FROM minesweeper_scores p
+                               WHERE p."userId" = $1 AND p."verifiedAt" < s."verifiedAt")`,
+      [userId, scoreId]
     )) as unknown[];
-    return inserted.length > 0;
+    if (beaten.length > 0) await award('back', scoreId);
+
+    const overall = await this.standingAt(em, userId, scoreId, 'overall');
+    if (overall?.best_score_id) {
+      if (Number(overall.ahead) < TOPGUN_RANK) await award('topgun', overall.best_score_id);
+      if (Number(overall.players) >= PROMO_FIRST_MIN_PLAYERS && Number(overall.not_behind) === 0)
+        await award('king', overall.best_score_id);
+    }
+    const promo = await this.standingAt(em, userId, scoreId, 'promo');
+    if (
+      promo?.best_score_id &&
+      Number(promo.players) >= PROMO_FIRST_MIN_PLAYERS &&
+      Number(promo.not_behind) === 0
+    )
+      await award('highlander', promo.best_score_id);
+    if (out.length === 0) {
+      this.logger.debug(`minesweeper rank events none user=${userId} score=${scoreId}`);
+    }
+    return out;
   }
 
   /**
@@ -248,12 +355,12 @@ export class MinesweeperAchievementsService {
    */
   async judgeNewWin(userId: string, scoreId: string): Promise<AchievementKey[]> {
     try {
-      // ONE transaction under the player's lock: a removal cannot land between the read and the write.
+      // ONE transaction under the player's lock: a removal cannot land between the read and the write. The events
+      // come first so the meta achievements (every tier at gold, every other one) see them.
       return await this.withPlayerLock(userId, undefined, async (em) => {
+        const events = await this.awardEvents(userId, scoreId, em);
         const unlocked = await this.reconcileIn(userId, em);
-        if (await this.awardPromoFirst(userId, scoreId, em))
-          unlocked.push({ id: 'promo_first', tier: 0 });
-        return unlocked;
+        return [...events, ...unlocked];
       });
     } catch (err) {
       this.logger.error(
@@ -261,6 +368,46 @@ export class MinesweeperAchievementsService {
       );
       return [];
     }
+  }
+
+  /**
+   * An achievement the PHONE declares: a lost game's cause (the second click was a mine, one safe cell was left, the
+   * anti-cheat trap fired), a hundred taps on one cell, the old Settings entry, the tutorial. The server cannot see
+   * these (only a won game reaches it), so it checks what it can: the id is declarable, and the ranked challenge named
+   * exists, is the caller's and was STARTED (the server heard its first dig). The tutorial and the Settings entry
+   * happen outside a game and need no challenge. Nobody gains anything by faking these (a badge, no rank).
+   * Returns the keys newly inserted, the meta ones included. Throws a 400 for an undeclarable id or a missing
+   * challenge, a 404 for a challenge that is not the caller's (not confirmed to exist).
+   */
+  async declare(userId: string, id: string, challengeId?: string): Promise<AchievementKey[]> {
+    this.logger.debug(`minesweeper achievement declare user=${userId} id=${id}`);
+    if (!DECLARABLE_IDS.includes(id)) {
+      this.logger.warn(`minesweeper declare refused: not declarable user=${userId} id=${id}`);
+      throw new BadRequestException('Not a declarable achievement');
+    }
+    if (!DECLARABLE_WITHOUT_CHALLENGE.includes(id)) {
+      if (!challengeId) {
+        this.logger.warn(`minesweeper declare refused: no challenge user=${userId} id=${id}`);
+        throw new BadRequestException('A ranked challenge is required');
+      }
+      const challenge = await this.achievements.manager.findOne(MinesweeperChallenge, {
+        where: { id: challengeId },
+        select: { id: true, userId: true, playedAt: true },
+      });
+      if (!challenge || challenge.userId !== userId) {
+        this.logger.warn(`minesweeper declare refused: unknown challenge user=${userId} id=${id}`);
+        throw new NotFoundException('Challenge not found');
+      }
+      if (challenge.playedAt === null) {
+        this.logger.warn(`minesweeper declare refused: not started user=${userId} id=${id}`);
+        throw new BadRequestException('Challenge was never started');
+      }
+    }
+    return this.withPlayerLock(userId, undefined, async (em) => {
+      const unlocked: AchievementKey[] = [];
+      if (await this.insert(em, userId, id, 0, null)) unlocked.push({ id, tier: 0 });
+      return [...unlocked, ...(await this.reconcileIn(userId, em))];
+    });
   }
 
   /**
@@ -273,12 +420,13 @@ export class MinesweeperAchievementsService {
     viewerId?: string,
     locale: AchievementLocale = 'fr'
   ): Promise<AchievementsView> {
+    const total = CATALOGUE.length;
     const hidden =
       (viewerId !== undefined && !sameSideOfReviewCohort(viewerId, userId)) ||
       (await this.isBanned(userId));
     if (hidden) {
       this.logger.debug(`minesweeper achievements hidden user=${userId}`);
-      return { earned: [], lockedSecrets: SECRET_ACHIEVEMENT_IDS.length };
+      return { earned: [], lockedSecrets: SECRET_ACHIEVEMENT_IDS.length, total };
     }
     const rows = await this.achievements.find({
       where: { userId },
@@ -286,18 +434,18 @@ export class MinesweeperAchievementsService {
     });
     const earned: EarnedAchievement[] = rows.map((r) => {
       const secret = isSecretAchievement(r.achievement);
-      // A secret's text leaves the server only now that it is earned (and only in the caller's locale).
+      // A secret's name and picture leave the server only now that it is earned (the name in the caller's locale).
       const text = secret ? secretText(r.achievement, locale) : null;
       return {
-        id: r.achievement as AchievementKey['id'],
+        id: r.achievement,
         tier: r.tier,
         earnedAt: r.earnedAt.toISOString(),
         secret,
         ...text,
       };
     });
-    const earnedSecrets = new Set(earned.filter((e) => e.secret).map((e) => e.id as string));
-    return { earned, lockedSecrets: SECRET_ACHIEVEMENT_IDS.length - earnedSecrets.size };
+    const earnedSecrets = new Set(earned.filter((e) => e.secret).map((e) => e.id));
+    return { earned, lockedSecrets: SECRET_ACHIEVEMENT_IDS.length - earnedSecrets.size, total };
   }
 
   private async isBanned(userId: string): Promise<boolean> {

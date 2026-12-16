@@ -4,7 +4,7 @@ import { refusalFromResponse } from '$lib/utils/apiRefusalError';
 import { Log } from '$lib/utils/Log';
 import type { CanaquizCharacter } from './character';
 import { parseGameState } from './gameWire';
-import type { AnswerBody, GameMode, GameState, GameStatus } from './gameTypes';
+import type { AnswerBody, GameMode, GameResults, GameState, GameStatus } from './gameTypes';
 
 /** How a screen talks to a game: a signed-in member, or a guest holding the token `join` gave. */
 export interface GameClient {
@@ -202,5 +202,15 @@ export async function hideTypedText(
     `games/${encodeURIComponent(gameId)}/answers/hide-text`,
     { method: 'POST', body: JSON.stringify({ questionIndex, text }) },
     'Hiding an answer failed'
+  );
+}
+
+/** The host reads the results of a finished game (a game still running answers 409). */
+export async function getGameResults(gameId: string): Promise<GameResults> {
+  Log.d('CANAQUIZ', 'host reads the results');
+  return memberJson<GameResults>(
+    `games/${encodeURIComponent(gameId)}/results`,
+    undefined,
+    'Reading the results failed'
   );
 }

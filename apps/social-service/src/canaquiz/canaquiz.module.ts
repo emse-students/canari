@@ -10,6 +10,7 @@ import { CanaquizGuestController } from './canaquiz-guest.controller';
 import { CanaquizEnabledGuard } from './canaquiz-enabled.guard';
 import { CanaquizGameController } from './canaquiz-game.controller';
 import { CanaquizGameService } from './canaquiz-game.service';
+import { CanaquizRetentionScheduler } from './canaquiz-retention.scheduler';
 import { QuizAnswer } from './entities/quiz-answer.entity';
 import { QuizGame } from './entities/quiz-game.entity';
 import { QuizPlayer } from './entities/quiz-player.entity';
@@ -26,6 +27,7 @@ import { Quiz } from './entities/quiz.entity';
   providers: [
     CanaquizService,
     CanaquizGameService,
+    CanaquizRetentionScheduler,
     CanaquizEnabledGuard,
     { provide: CanaquizClock, useClass: SystemCanaquizClock },
     { provide: CanaquizEvents, useClass: GatewayCanaquizEvents },

@@ -8,5 +8,6 @@ export const noAchievements = {
   judgeNewWin: async () => [],
   reconcile: async () => [],
   lockPlayer: async () => undefined,
-  view: async () => ({ earned: [], lockedSecrets: 0 }),
+  view: async () => ({ earned: [], lockedSecrets: 0, total: 0 }),
+  declare: async () => [],
 } as unknown as MinesweeperAchievementsService;

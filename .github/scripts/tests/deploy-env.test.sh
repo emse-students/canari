@@ -402,7 +402,7 @@ bad=""
 while IFS=$'\t' read -r key prod dev source _note; do
   case "$prod" in required | warn | silent | skip | literal | computed) ;; *) bad="$bad $key(prod=$prod)" ;; esac
   case "$dev" in required | warn | silent | skip | literal | computed) ;; *) bad="$bad $key(dev=$dev)" ;; esac
-  case "$source" in secret:* | literal:* | computed) ;; *) bad="$bad $key(source=$source)" ;; esac
+  case "$source" in secret:* | literal:* | host:* | computed) ;; *) bad="$bad $key(source=$source)" ;; esac
 done < <(manifest_rows)
 if [ -n "$bad" ]; then
   fail "rows with an unknown disposition or source:$bad"
@@ -972,6 +972,57 @@ for wf in build serve-dev serve-prod; do
     fail "$wf.yml does not declare 'cancel-in-progress: false' - a cancelled deploy leaves the estate in whatever state the kill found"
   fi
 done
+
+printf '\na media switch set on the host survives the next render\n'
+# The template is regenerated on every deploy, so a key not written back is dropped. The four media
+# switches are `host:` rows: the value of the previous rendered file is carried over.
+sw_out="$TMP/switch.env"
+# shellcheck disable=SC2046
+render prod "$sw_out" $(prod_env) >"$TMP/switch-1.log"
+if grep -q '^MEDIA_ORPHAN_RECLAIM_APPLY=$' "$sw_out"; then
+  pass "a fresh render leaves the orphan switch off (empty)"
+else
+  fail "a fresh render does not leave MEDIA_ORPHAN_RECLAIM_APPLY empty"
+fi
+sed -i 's/^MEDIA_ORPHAN_RECLAIM_APPLY=.*/MEDIA_ORPHAN_RECLAIM_APPLY=1/; s/^MEDIA_CLASSIFY_APPLY=.*/MEDIA_CLASSIFY_APPLY=1/' "$sw_out"
+# shellcheck disable=SC2046
+render prod "$sw_out" $(prod_env) >"$TMP/switch-2.log"
+if grep -q '^MEDIA_ORPHAN_RECLAIM_APPLY=1$' "$sw_out" && grep -q '^MEDIA_CLASSIFY_APPLY=1$' "$sw_out"; then
+  pass "a switch set to 1 on the host is still 1 after the next render"
+else
+  fail "a deploy dropped a media switch the operator had set on the host"
+fi
+if grep -q '^MEDIA_DELETE_OUTBOX_APPLY=$' "$sw_out" && [ "$(grep -c '^MEDIA_ORPHAN_RECLAIM_APPLY=' "$sw_out")" = 1 ]; then
+  pass "an untouched switch stays off, and no key is written twice"
+else
+  fail "an untouched media switch changed, or a key is duplicated"
+fi
+sed -i 's/^MEDIA_RECLAIM_APPLY=.*/MEDIA_RECLAIM_APPLY=1 ; rm -rf x/' "$sw_out"
+# shellcheck disable=SC2046
+render prod "$sw_out" $(prod_env) >"$TMP/switch-3.log" 2>&1
+if grep -q '^MEDIA_RECLAIM_APPLY=$' "$sw_out"; then
+  pass "a host value that is not a plain word is dropped, never carried"
+else
+  fail "a malformed host value was carried into the rendered file"
+fi
+if grep -q '^::warning::the host value of MEDIA_RECLAIM_APPLY ' "$TMP/switch-3.log"; then
+  pass "a dropped host value raises a warning that names the key"
+else
+  fail "a dropped host value was silent"
+fi
+sed -i 's/^MEDIA_CLASSIFY_APPLY=.*/MEDIA_CLASSIFY_APPLY=true/' "$sw_out"
+# shellcheck disable=SC2046
+render prod "$sw_out" $(prod_env) >"$TMP/switch-4.log" 2>&1
+if grep -q '^::warning::MEDIA_CLASSIFY_APPLY is "true"' "$TMP/switch-4.log"; then
+  pass "a switch set to a word other than 1 raises a warning that names the key"
+else
+  fail "a switch set to 'true' was carried without a warning"
+fi
+if ! grep -q '^::warning::MEDIA_ORPHAN_RECLAIM_APPLY' "$TMP/switch-4.log"; then
+  pass "a switch set to exactly 1 raises no warning"
+else
+  fail "a switch set to 1 raised a warning"
+fi
 
 printf '\n'
 if [ "$FAIL" -ne 0 ]; then
