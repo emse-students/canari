@@ -1221,19 +1221,39 @@ describe('MailCompose autosave of a resumed draft with an attachment', () => {
     expect(c.api.saveDraft.mock.calls[0][0].forwardedParts).toEqual([]);
   });
 
-  it('after a rebuilt save the attachments are sound: the next save uploads nothing again', async () => {
+  it('after a rebuilt save with unmatchable names no upload id is sent twice; only a removal rebuilds', async () => {
     vi.useFakeTimers();
-    const c = await withUploads(['b.txt'], [new Error('network')], fresh());
-    c.api.message.mockRejectedValue(new Error('network'));
-    c.api.upload.mockResolvedValueOnce(upload('up9', 'b.txt'));
+    const c = await withUploads(['b.txt', 'c.txt'], [new Error('network')], fresh());
+    c.api.upload
+      .mockResolvedValueOnce(upload('up-b9', 'b.txt'))
+      .mockResolvedValueOnce(upload('up-c9', 'c.txt'));
+    c.api.message.mockResolvedValue({ attachments: [part('B~1.txt', '4'), part('C~1.txt', '5')] });
     type(c.target, 'two');
     await vi.advanceTimersByTimeAsync(IDLE);
-    expect(c.api.saveDraft).toHaveBeenCalledTimes(2);
-    expect(c.api.upload).toHaveBeenCalledTimes(2);
+    expect(c.api.saveDraft.mock.calls[1][0].attachments.map((a) => a.uploadId)).toEqual([
+      'up-b9',
+      'up-c9',
+    ]);
+    expect(c.api.upload).toHaveBeenCalledTimes(4);
+    // A text-only save keeps every part of the draft by reference and re-sends no upload id.
     type(c.target, 'three');
     await vi.advanceTimersByTimeAsync(IDLE);
-    expect(c.api.saveDraft).toHaveBeenCalledTimes(3);
-    expect(c.api.upload).toHaveBeenCalledTimes(2);
+    const third = c.api.saveDraft.mock.calls[2][0];
+    expect(third.attachments).toEqual([]);
+    expect(third.forwardedParts).toEqual([
+      { messageId: '@draft', part: '4' },
+      { messageId: '@draft', part: '5' },
+    ]);
+    expect(c.api.upload).toHaveBeenCalledTimes(4);
+    // A removal cannot be mapped to a part: the draft is rebuilt from the remaining file.
+    c.api.upload.mockResolvedValueOnce(upload('up-c10', 'c.txt'));
+    c.target.querySelectorAll<HTMLButtonElement>('[aria-label*="b.txt"]')[0].click();
+    flushSync();
+    type(c.target, 'four');
+    await vi.advanceTimersByTimeAsync(IDLE);
+    const fourth = c.api.saveDraft.mock.calls[3][0];
+    expect(fourth.attachments.map((a) => a.uploadId)).toEqual(['up-c10']);
+    expect(fourth.forwardedParts).toEqual([]);
   });
 
   it('a keystroke during a slow close save fires no second save', async () => {

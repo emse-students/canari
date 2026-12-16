@@ -473,8 +473,22 @@
   let unverified = false;
   /** Why the last {@link soundOutgoing} returned null, as the toast says it. */
   let refusal = m.mail_attachments_unverified();
-  /** A rebuilt message is in flight: when its save lands, it is sound by construction. */
+  /** A rebuilt message was just built: the save that carries it is sound by construction. */
   let rebuilt = false;
+  /** The save now in flight carries a rebuilt message (taken from {@link rebuilt} when it starts). */
+  let savingRebuilt = false;
+  /** The last landed save carried a rebuilt message: its parts are exactly the chips, whatever their names. */
+  let carriedConstructed = false;
+  /**
+   * The draft's parts are held as ONE unmapped set: every part the read-back lists is kept by `mp`, and
+   * `unmappedSaved` lists the chips they stand for. No part is tied to a chip, so a save that changes no
+   * chip keeps them all, and an added file is just a new upload id; removing a chip needs a rebuild
+   * ({@link forceRebuild}). An upload id is NEVER sent twice: the server consumes it.
+   */
+  let unmapped = false;
+  let unmappedSaved: string[] = [];
+  /** A chip was removed while {@link unmapped}: only a rebuild can say what the draft holds now. */
+  let forceRebuild = false;
   /**
    * The bytes of every file attached in THIS session, by upload id, released with the composer. They are the
    * one source an unverified draft can be rebuilt from: part ids of the server draft are not stable, the
@@ -541,7 +555,30 @@
       return;
     }
     const present = new Set(draft.attachments.map((a) => a.uploadId));
-    const proof = proveDraftParts(carried, stored.attachments, (id) => present.has(id));
+    const proof = unmapped
+      ? null
+      : proveDraftParts(carried, stored.attachments, (id) => present.has(id));
+    if (proof === null || (!proof.ok && carriedConstructed)) {
+      // Either already unmapped, or a message built from upload ids only whose names Zimbra changed:
+      // every part of the read-back is the draft's, kept by `mp`; which chip is which is not claimed.
+      const known = proof === null ? unmappedSaved : [];
+      const sent = carried.filter((c) => c.source !== null).map((c) => c.source!);
+      unmappedSaved = [...new Set([...known, ...sent])].filter((id) => present.has(id));
+      unmapped = true;
+      unverified = false;
+      held = stored.attachments.map((p) => ({ part: p.part, filename: p.filename, source: null }));
+      savedUploads.clear();
+      ambiguousUploads.clear();
+      for (const id of unmappedSaved) {
+        savedUploads.add(id);
+        ambiguousUploads.add(id);
+      }
+      Log.i(
+        'MAIL-UI',
+        `holding the ${held.length} part(s) of the saved draft as an unmapped set (${unmappedSaved.length} file(s))`
+      );
+      return;
+    }
     if (!proof.ok) {
       markUnverified(proof.reason);
       return;
@@ -558,6 +595,8 @@
   /** After a save: it now carries `carriedByTheSave`; proves the mapping of the draft it became. */
   async function holdSavedParts(): Promise<void> {
     carried = carriedByTheSave;
+    carriedConstructed = savingRebuilt;
+    savingRebuilt = false;
     await proveSavedParts();
   }
 
@@ -571,7 +610,8 @@
    */
   async function soundOutgoing(): Promise<OutgoingMessage | null> {
     refusal = m.mail_attachments_unverified();
-    if (unverified) {
+    rebuilt = false;
+    if (unverified && !forceRebuild) {
       Log.d('MAIL-UI', 'the attachments are unverified: reading the draft back again');
       await proveSavedParts();
     }
@@ -618,6 +658,9 @@
       return [swapped];
     });
     held = null;
+    unmapped = false;
+    unmappedSaved = [];
+    forceRebuild = false;
     rebuilt = true;
     savedUploads.clear();
     ambiguousUploads.clear();
@@ -631,6 +674,8 @@
     snapshot: () => (dirty && !sending && !closing ? outgoing() : null),
     save: (message) => {
       carriedByTheSave = carriedOf(message);
+      savingRebuilt = rebuilt;
+      rebuilt = false;
       return api.saveDraft(message);
     },
     prepare: (message) => (unverified ? soundOutgoing() : Promise.resolve(message)),
@@ -639,13 +684,6 @@
     onSaved: async (id) => {
       await adoptSavedId(id);
       await holdSavedParts();
-      if (rebuilt) {
-        rebuilt = false;
-        // The save replaced the parts wholesale with upload ids only: sound by construction.
-        if (unverified)
-          Log.i('MAIL-UI', 'a rebuilt save landed: the attachments are sound by construction');
-        unverified = false;
-      }
     },
     onState: (state) => (autosaveState = state),
     reachable: () => !unreachable && navigator.onLine !== false,
@@ -708,7 +746,10 @@
     }
     sources.delete(uploadId);
     origins.delete(uploadId);
-    if (ambiguousUploads.has(uploadId)) {
+    if (unmapped && unmappedSaved.includes(uploadId)) {
+      forceRebuild = true;
+      markUnverified('a removed file is in a draft whose parts are not mapped to files');
+    } else if (ambiguousUploads.has(uploadId)) {
       markUnverified('a removed file shares its name with another');
     } else if (savedUploads.delete(uploadId) && held) {
       const at = held.findIndex((h) => h.source === uploadId);
