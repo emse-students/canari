@@ -440,7 +440,7 @@ require_tools() {
 # range is the branch's own commits since it left main; what the merged tree breaks is CI's.
 # A push to main is refused by name (ruleset 22152902 takes pull requests only), before any check.
 mode_push() {
-  local head lref lsha rref rsha commit pushing=0 passthrough=0 ref_base=""
+  local head lref lsha rref rsha commit pushing=0 ref_base=""
   if [ "${LOCAL_CI_DRY_RUN:-}" = "1" ]; then
     refuse "LOCAL_CI_DRY_RUN=1 would let a push through that nothing checked. Unset it and push again."
   fi
@@ -453,7 +453,7 @@ mode_push() {
       refs/heads/main)
         refuse "this push goes to main ($rref). main takes changes through a pull request only: push a branch and open one (gh pr create --draft)."
         ;;
-      refs/heads/release/* | refs/tags/*) passthrough=1 ;;
+      refs/heads/release/* | refs/tags/*) ;;
     esac
     # A tag names a tag object; what the checks can vouch for is the commit under it.
     commit="$(git rev-parse -q --verify "$lsha^{commit}" 2>/dev/null || echo "$lsha")"
@@ -618,7 +618,7 @@ mode_commit() {
   fe="$(grep -E '^frontend/.*\.(ts|js|mjs|svelte|css|json)$' <<<"$staged" | grep -vE '^frontend/(src-tauri|mls-|mail-tls)' | sed 's#^frontend/##' || true)"
   if [ -n "$fe" ]; then
     [ -d frontend/node_modules ] || refuse "frontend has no node_modules in this checkout: (cd frontend && bun install --frozen-lockfile)"
-    # shellcheck disable=SC2086 # one path per word: the repository's paths carry no spaces
+    # shellcheck disable=SC2046,SC2086 # one path per word: the repository's paths carry no spaces
     (cd frontend && bunx oxlint -c .oxlintrc.json --fix --threads=2 $(grep -E '\.(ts|js|mjs|svelte)$' <<<"$fe" || true) &&
       bunx oxfmt -c ../oxfmt.json --threads=2 --write $fe) || refuse "formatting or linting the staged frontend files failed (output above)."
     svelte="$(grep -E '\.svelte$' <<<"$fe" || true)"

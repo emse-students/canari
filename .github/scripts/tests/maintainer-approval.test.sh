@@ -1,4 +1,5 @@
 #!/usr/bin/env bash
+# shellcheck disable=SC2016,SC2018,SC2019,SC2015,SC2209 # sed programs are literal on purpose; logins are ASCII
 #
 # Self-tests for the `approval` job of `arm-auto-merge.yml` (owner, 2026-12-16, "Toujours"): a pull
 # request from anyone but the owner's account, Dependabot and the App's refresh needs an approval by

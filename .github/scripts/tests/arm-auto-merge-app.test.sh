@@ -1,4 +1,5 @@
 #!/usr/bin/env bash
+# shellcheck disable=SC2016,SC2018,SC2019,SC2015,SC2209 # sed programs are literal on purpose; logins are ASCII
 #
 # Self-tests for the ONE pull request from the `canari-auto-merge` App that `arm-auto-merge.yml`
 # arms: the lockfile refresh `cargo-lock-refresh.sh` opens (WP-RUST-LOCK-AUTOMERGE, 2026-10-18).
