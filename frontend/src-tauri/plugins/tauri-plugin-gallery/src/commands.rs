@@ -457,6 +457,9 @@ pub struct DownloadSaved {
     pub name: Option<String>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub written: Option<u64>,
+    /// The `content://` row MediaStore published, handed back to `open_download` for the Open action.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub uri: Option<String>,
 }
 
 /// Saves the session's staged file into the shared Downloads collection (`MediaStore.Downloads`)
@@ -500,6 +503,34 @@ pub(crate) async fn save_staged_download<R: Runtime>(
     }
     remove_staged(&staged);
     outcome
+}
+
+/// Opens a file the app saved into Downloads (`uri` is the `content://` row `save_staged_download`
+/// answered) with whichever installed app handles its type, read access granted for that one row.
+/// Android only; the page offers it as the Open action of the "saved into Downloads" notice.
+#[command]
+pub(crate) async fn open_download<R: Runtime>(
+    app: AppHandle<R>,
+    uri: String,
+) -> crate::Result<()> {
+    log::info!("[gallery] open_download");
+    if !uri.starts_with("content://") {
+        log::error!("[gallery] open_download: refused a uri that is not a content row");
+        return Err(crate::Error::BadName);
+    }
+    #[cfg(target_os = "android")]
+    {
+        let outcome = app.gallery().open_download(uri);
+        if let Err(e) = &outcome {
+            log::error!("[gallery] open_download failed: {e}");
+        }
+        outcome
+    }
+    #[cfg(not(target_os = "android"))]
+    {
+        let _ = (app, uri);
+        Err(crate::Error::AndroidOnly)
+    }
 }
 
 fn remove_staged(path: &std::path::Path) {

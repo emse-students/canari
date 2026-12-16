@@ -72,6 +72,7 @@ pub fn init<R: Runtime>() -> TauriPlugin<R> {
             commands::discard_shared_out,
             commands::write_staged_document,
             commands::save_staged_download,
+            commands::open_download,
             commands::publish_share_targets,
             commands::clear_share_targets,
             commands::clear_conversation_shortcuts,

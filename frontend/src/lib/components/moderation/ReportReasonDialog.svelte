@@ -1,4 +1,5 @@
 <script lang="ts">
+  import Button from '$lib/components/ui/Button.svelte';
   import Modal from '$lib/components/shared/Modal.svelte';
   import { m } from '$lib/paraglide/messages';
   import { reportReasons, type ReportReason } from '$lib/moderation/reasons';
@@ -36,8 +37,8 @@
 
     <div class="space-y-2">
       {#each reasons as reason (reason.value)}
-        <button
-          type="button"
+        <Button
+          variant="bare"
           class="border-cn-border text-text-main hover:border-accent-icon w-full rounded-xl border px-3 py-2.5 text-left text-sm transition-colors disabled:opacity-40 {selected ===
           reason.value
             ? 'border-accent-icon bg-accent/10'
@@ -46,27 +47,21 @@
           disabled={submitting}
         >
           {reason.label}
-        </button>
+        </Button>
       {/each}
     </div>
 
     <div class="flex justify-end gap-2 pt-1">
-      <button
-        type="button"
-        class="text-text-muted rounded-xl px-4 py-2 text-sm font-semibold transition-colors hover:bg-black/5"
-        onclick={onClose}
-        disabled={submitting}
-      >
+      <Button variant="ghost" onclick={onClose} disabled={submitting}>
         {m.common_cancel_button()}
-      </button>
-      <button
-        type="button"
-        class="rounded-xl bg-red-600 px-4 py-2 text-sm font-semibold text-white transition-colors hover:bg-red-700 disabled:opacity-40"
+      </Button>
+      <Button
+        variant="danger"
         onclick={() => selected && onSubmit(selected)}
         disabled={submitting || !selected}
       >
         {m.report_dialog_submit_button()}
-      </button>
+      </Button>
     </div>
   </div>
 </Modal>

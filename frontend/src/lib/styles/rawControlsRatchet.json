@@ -549,41 +549,6 @@
     "select": 0,
     "input": 0
   },
-  "src/lib/components/moderation/ModerationChatLineBlock.svelte": {
-    "button": 1,
-    "select": 0,
-    "input": 0
-  },
-  "src/lib/components/moderation/ModerationLiveBlock.svelte": {
-    "button": 3,
-    "select": 0,
-    "input": 0
-  },
-  "src/lib/components/moderation/ModerationLiveCutDialog.svelte": {
-    "button": 1,
-    "select": 0,
-    "input": 0
-  },
-  "src/lib/components/moderation/ModerationLiveWithdrawDialog.svelte": {
-    "button": 3,
-    "select": 0,
-    "input": 0
-  },
-  "src/lib/components/moderation/ModerationMuteDialog.svelte": {
-    "button": 3,
-    "select": 0,
-    "input": 0
-  },
-  "src/lib/components/moderation/ModerationPostPreviewModal.svelte": {
-    "button": 1,
-    "select": 0,
-    "input": 0
-  },
-  "src/lib/components/moderation/ReportReasonDialog.svelte": {
-    "button": 3,
-    "select": 0,
-    "input": 0
-  },
   "src/lib/components/navigation/EcosystemLauncher.svelte": {
     "button": 1,
     "select": 0,
@@ -744,45 +709,15 @@
     "select": 0,
     "input": 0
   },
-  "src/lib/components/settings/RepostConsentSetting.svelte": {
-    "button": 1,
-    "select": 0,
-    "input": 0
-  },
-  "src/lib/components/settings/SettingsAboutSection.svelte": {
-    "button": 2,
-    "select": 0,
-    "input": 0
-  },
   "src/lib/components/settings/SettingsBackupSection.svelte": {
-    "button": 2,
+    "button": 0,
     "select": 0,
     "input": 1
-  },
-  "src/lib/components/settings/SettingsBlockedSection.svelte": {
-    "button": 1,
-    "select": 0,
-    "input": 0
   },
   "src/lib/components/settings/SettingsDangerZone.svelte": {
-    "button": 3,
+    "button": 0,
     "select": 0,
     "input": 1
-  },
-  "src/lib/components/settings/SettingsPreferencesSection.svelte": {
-    "button": 7,
-    "select": 0,
-    "input": 0
-  },
-  "src/lib/components/settings/SettingsSecuritySection.svelte": {
-    "button": 5,
-    "select": 0,
-    "input": 0
-  },
-  "src/lib/components/settings/SettingsStorageSection.svelte": {
-    "button": 1,
-    "select": 0,
-    "input": 0
   },
   "src/lib/components/shared/CardIconEditor.svelte": {
     "button": 2,
@@ -855,21 +790,6 @@
     "input": 1
   },
   "src/lib/components/shared/VideoPreparationProgress.svelte": {
-    "button": 1,
-    "select": 0,
-    "input": 0
-  },
-  "src/lib/components/shop/AmountPicker.svelte": {
-    "button": 3,
-    "select": 0,
-    "input": 0
-  },
-  "src/lib/components/shop/PartnershipCardList.svelte": {
-    "button": 2,
-    "select": 0,
-    "input": 0
-  },
-  "src/lib/components/shop/ProductPurchaseButton.svelte": {
     "button": 1,
     "select": 0,
     "input": 0

@@ -112,8 +112,8 @@
       </p>
     {/if}
     <div class="grid grid-cols-2 gap-3">
-      <button
-        type="button"
+      <Button
+        variant="bare"
         onclick={triggerImport}
         disabled={session.isImporting}
         class="border-cn-border hover:border-accent/40 bg-cn-surface flex flex-col items-center gap-2 rounded-2xl border p-4 text-center transition-all active:scale-95 disabled:opacity-50"
@@ -121,10 +121,10 @@
         <Upload size={22} class="text-text-muted" />
         <span class="text-text-main text-sm font-bold">{m.profile_backup_import_label()}</span>
         <span class="text-text-muted text-2xs">{m.profile_backup_import_sub()}</span>
-      </button>
+      </Button>
 
-      <button
-        type="button"
+      <Button
+        variant="bare"
         onclick={handleExport}
         disabled={session.isExporting}
         class="border-cn-border hover:border-accent/40 bg-cn-surface flex flex-col items-center gap-2 rounded-2xl border p-4 text-center transition-all active:scale-95 disabled:opacity-50"
@@ -132,7 +132,7 @@
         <Download size={22} class="text-text-muted" />
         <span class="text-text-main text-sm font-bold">{m.profile_backup_export_label()}</span>
         <span class="text-text-muted text-2xs">{m.profile_backup_export_sub()}</span>
-      </button>
+      </Button>
     </div>
 
     {#if outcome}

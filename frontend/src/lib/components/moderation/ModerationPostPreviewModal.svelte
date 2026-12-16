@@ -1,4 +1,5 @@
 <script lang="ts">
+  import Button from '$lib/components/ui/Button.svelte';
   import { Log } from '$lib/utils/Log';
   import { onMount } from 'svelte';
   import Modal from '$lib/components/shared/Modal.svelte';
@@ -78,15 +79,15 @@
         the id was cut at whatever the modal happened to be wide, and the hidden half could be
         neither read nor selected; the `title` that carried it does not exist on a touch screen.
       -->
-      <button
-        type="button"
+      <Button
+        variant="bare"
         onclick={() => void copyId(postId)}
         class="text-text-muted/50 hover:text-text-muted text-2xs mt-3 flex items-center gap-1 px-1 font-mono transition-colors"
         title={m.admin_copy_id_label()}
       >
         {postId.slice(0, 8)}…
         <Copy size={10} />
-      </button>
+      </Button>
     {/if}
   </div>
 </Modal>
