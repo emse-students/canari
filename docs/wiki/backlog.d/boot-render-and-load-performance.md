@@ -44,10 +44,17 @@ and `[RESTORE] unread census`. In the owner's web log `1.8.3` (189 conversations
 `utils/visibleClock.ts`), so the next log names the time and tells a hidden tab's throttling from
 real work.
 
-**Owed:** read that line on the next web log, then find where the time goes. The
-`replayConversationHistory` calls are serial on purpose (one WASM client), so the levers are the
-number of conversations replayed on a load (most have nothing new) and the round trip each one
-costs. A replay with nothing to fetch should cost no request.
+**Built 2026-12-16** (the pull request of `perf/boot-and-load`): the total could not separate the
+causes, so the next line, `[RESTORE] replay breakdown`, splits it into groups, batch, repair, stored
+page and replay, and the replay into the delivery-queue barrier, the decrypt-session open (the shared
+MLS mutex), the network fetch and the decrypt and writes, with the count of walks that brought
+something new and the three slowest conversations
+([cold-start](../frontend/cold-start.md#one-owner-asks-for-every-person-the-list-names-and-the-replay-says-where-its-time-goes-2026-12-16)).
+
+**Owed:** read that line on the next web log with a large account, then build the lever it names. A
+candidate, not built: the barrier and the session are taken by every walk before it knows its
+primed first page is empty, so a load where most conversations have nothing new may pay both 189
+times. The `replayConversationHistory` calls are serial on purpose (one WASM client).
 
 ### P2 - the universal search's message index, kept SEALED between openings if the phone measures its rebuild too slow
 
@@ -113,29 +120,29 @@ workspace snapshot already draws the rail from storage (`[WORKSPACE-SNAPSHOT] dr
 or an etag per community), and a follower tab takes the leader's answer over the tab channel instead
 of asking again. See [frontend architecture](../frontend/architecture.md).
 
-### P3 - At boot the web client sends 10 `GET /api/users/batch` and 10 `GET /api/users/avatar-presence` in the same millisecond (owner's Firefox console, production 1.6.8, 2026-11-09)
+**Not built (2026-12-16), and what it needs.** The mechanism is not buildable without the server:
+`GET .../workspaces/:id/distribution-group` returns the community key group's reference, the latest
+GroupInfo and the device roster, and `GET .../members` the roster; neither carries a version, an epoch
+or an etag, so the client has nothing to ask "what changed since" with. It needs (1) a per-community
+monotonic version on the server, bumped by every membership change and every distribution-group
+commit, returned by the already batched `workspaces/boot-reads` (no per-community call to learn it)
+and accepted as `?since=` on both routes with a `304`-like "unchanged"; (2) the device storing the
+last answer WITH its version, sealed like the other rows. The key-group reference carries the device
+roster that is unsafe to read before MLS is ready (review of #3332), so a stale copy is a security
+question and the change needs the MLS deep review, not a frontend-only pass. The follower-tab half
+(take the leader's answer over the tab channel) shares the same stored answer and waits for it.
 
+### P3 - At boot the web client sends 10 `GET /api/users/batch` and 10 `GET /api/users/avatar-presence` in the same millisecond: the count on a real boot (owner's Firefox console, production 1.6.8, 2026-11-09)
 
-_2026-12-10: retargeted from `1.10.1`: that version holds the work in flight and the P1 entries only (owner, 2026-12-10)._
+**Built 2026-12-16, not by a wider window** (a macrotask is a clock, as the 2026-11-25 note said):
+the ten pairs are ten tiles mounting in ten turns, so the restore, which has just seeded every
+conversation row, asks ONCE for every direct peer (`primeIdentities`). In the model, ten surfaces in
+ten tasks cost 10 + 10 requests before and 1 + 1 after
+([cold-start](../frontend/cold-start.md#one-owner-asks-for-every-person-the-list-names-and-the-replay-says-where-its-time-goes-2026-12-16)).
 
-_2026-12-09: moved to 1.10.1 (was 1.10.0; 1.10.0 holds in-flight work only)._
-
-_2026-12-05: moved to 1.10.0 when 1.9.0 was cut to a weekly size (owner, 2026-12-05)._
-
-Both are already coalesced, but only within ONE microtask turn: `enqueueProfileFetch`
-(`frontend/src/lib/stores/user.ts`, `queueMicrotask`) and `avatarPhotoPresence`
-(`frontend/src/lib/utils/avatarPresence.ts`, `queueMicrotask`). Ten pairs in one millisecond means ten
-surfaces each asking in its own task, so each opens its own batch. The ids differ per surface, so a
-join on an in-flight request does not help.
-
-Candidate, not applied because the actual spread of the ten asks was not read from a trace: widen the
-window from a microtask to ONE MACROTASK (`setTimeout(0)` or a `MessageChannel` post) in both
-coalescers, exactly as the comments there already justify a window ("a window, not a clock"). It costs
-at most a few ms of latency and turns a same-millisecond burst of tasks into one pair; a burst spread
-over 450 ms (the 2026-09-15 trace in the `stores/user.ts` comment) stays several requests. Measure the
-request count of a cold boot before and after.
-
-_2026-11-25 (batch 10): not built, moved to 1.9.0. The window the entry proposes is a macrotask, which is a clock by another name, and the spread of the ten asks was never read from a trace. What settles it is a cold-boot trace of the ten asks' call sites: if they share one mount, a coalescer is the wrong layer and the surfaces should ask once together; only if they genuinely arrive in separate tasks does a wider window need a justification the event loop can give._
+**Owed:** the count on a real boot of a large account (`[PrimeIdentities]` line and the network panel
+of a cold load). Left: community member lists and salon authors still ask as their surface mounts.
+Delete this entry once that count is read.
 
 ### P3 - the thread's render window only grows, at 0.13 MB a bubble: reopen it
 

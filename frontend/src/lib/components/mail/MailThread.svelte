@@ -29,6 +29,8 @@
   import MailActionBar from './MailActionBar.svelte';
   import MailHtmlFrame from './MailHtmlFrame.svelte';
   import MailReactionChips from './MailReactionChips.svelte';
+  import MailReactionPicker from './MailReactionPicker.svelte';
+  import { reactionTarget } from '$lib/mail/mailReactionSend';
   import { foldReactions, logFoldReport } from '$lib/mail/mailReaction';
   import MailStatePanel from './MailStatePanel.svelte';
   import { m } from '$lib/paraglide/messages';
@@ -93,6 +95,8 @@
     onCompose: (kind: 'reply' | 'reply_all' | 'forward', message: MailMessage) => void;
     /** A `mailto:` link of a mail was pressed: a new message, prefilled from it. */
     onComposeMessage: (initial: OutgoingMessage) => void;
+    /** An emoji reaction to a message (sent to its sender only, through the undo window). */
+    onReact: (message: MailMessage, emoji: string) => void;
   }
 
   let {
@@ -106,6 +110,7 @@
     onMore,
     onCompose,
     onComposeMessage,
+    onReact,
   }: Props = $props();
 
   let conversation = $state<MailConversation | null>(null);
@@ -611,6 +616,9 @@
                     >
                       <Forward size={20} />
                     </Button>
+                    {#if reactionTarget(message, self).ok}
+                      <MailReactionPicker onPick={(emoji) => onReact(message, emoji)} />
+                    {/if}
                   </div>
                 </div>
 
