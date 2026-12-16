@@ -161,6 +161,11 @@ Taken by the lead on dev with a host and three member players in Chrome (screen 
 
 `GameSession` records whether its last read died on the transport (`isTransportFailure`: no answer at all). When `connectivity.onReconnect` fires (the first answered request after an unreachable spell, never a clock) it re-reads once through `refresh`, which already keeps one read in flight; a read that failed on a status (4xx, 5xx) is an answer and is left alone, and a success clears the fact. The gateway socket reopen (`onGatewayOpen`) still re-reads on every open. Both paths are pinned in `gameSession.svelte.test.ts` (the reopen is driven with `publishGatewayOpen`, since Chrome's offline emulation keeps the socket open). Mutation proof: removing the `onReconnect` subscription fails the "re-reads once" test; dropping the `readFailedOnTransport` check fails the "status is not silence" test.
 
+**Read on dev, 2026-12-16 (`1.11.1-alpha.1`, Chrome, one host and two members): PASS.** One player was offline when
+the host opened the second question; its state read failed as a transport failure, and 0.15 s after the server was
+proven reachable again the question was on its screen, before the reveal. The same game ran to the podium and the results page
+with no unexpected warning. Not covered: poll and slide questions, guests, real phones.
+
 ## Settled design choices (reversible)
 
 - MANAGE_FORMS is reused, no new permission flag.
