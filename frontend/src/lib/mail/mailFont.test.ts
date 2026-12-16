@@ -81,3 +81,22 @@ describe('the typeface of a sent mail', () => {
     }
   });
 });
+
+describe('the typeface read back from a saved draft', () => {
+  it('finds each stack the composer writes, whatever quote style the server gives back', async () => {
+    const { fontOfHtml } = await import('./mailFont');
+    for (const font of ['canari', 'sans', 'serif', 'mono'] as const) {
+      const stack = MAIL_FONT_STACKS[font];
+      expect(fontOfHtml(`<div style="font-family:${stack}"><div>x</div></div>`)).toBe(font);
+      const encoded = stack.replace(/'/g, '&#39;');
+      expect(fontOfHtml(`<div style="font-family: ${encoded};">x</div>`)).toBe(font);
+    }
+  });
+
+  it('says default for no html, no wrapper, or a stack this app did not write', async () => {
+    const { fontOfHtml } = await import('./mailFont');
+    expect(fontOfHtml(null)).toBe('default');
+    expect(fontOfHtml('<div dir="auto">x</div>')).toBe('default');
+    expect(fontOfHtml('<div style="font-family:Comic Sans MS">x</div>')).toBe('default');
+  });
+});

@@ -179,6 +179,7 @@ describe('lists', () => {
             { address: 'prof@emse.fr', name: 'Prof' },
             { address: 'me@etu.emse.fr', name: null },
           ],
+          recipients: [],
           flags: parseFlags('ua'),
         },
       ],
@@ -482,5 +483,56 @@ describe('directory and uploads', () => {
     expect(parseUploadAnswer(`413,'null'`)).toEqual({ status: 413, uploads: [] });
     expect(() => parseUploadAnswer('<html>')).toThrow(MailError);
     expect(() => parseUploadAnswer(`200,'null',not json`)).toThrow(MailError);
+  });
+
+  it('an upload the server named nothing carries a null name, never an empty one', () => {
+    const answer = parseUploadAnswer(`200,'null',[{"aid":"a1:b2","ct":"text/plain","s":3}]`);
+    expect(answer.uploads[0].filename).toBeNull();
+  });
+});
+
+describe('a draft as the server lists and returns it', () => {
+  it('a conversation row carries its To: recipients apart from its senders', () => {
+    const page = parseConversationPage(
+      {
+        SearchResponse: {
+          c: [
+            {
+              id: '-9',
+              su: 'PO10342356',
+              e: [
+                { t: 't', a: 'bob@etu.emse.fr', p: 'Bob' },
+                { t: 'c', a: 'cc@etu.emse.fr' },
+              ],
+            },
+          ],
+        },
+      },
+      0
+    );
+    expect(page.items[0].senders).toEqual([]);
+    expect(page.items[0].recipients).toEqual([{ address: 'bob@etu.emse.fr', name: 'Bob' }]);
+  });
+
+  it('GetMsg of a draft: Bcc, and what it answers (origid, rt)', () => {
+    const answer = (rt: string) =>
+      parseMessage({
+        GetMsgResponse: {
+          m: [
+            {
+              id: '77',
+              l: '6',
+              origid: '12',
+              rt,
+              e: [{ t: 'b', a: 'hidden@etu.emse.fr' }],
+              mp: [{ part: '1', ct: 'text/plain', body: true, content: 'hi' }],
+            },
+          ],
+        },
+      });
+    expect(answer('r').bcc).toEqual([{ address: 'hidden@etu.emse.fr', name: null }]);
+    expect(answer('r').draftOrigin).toEqual({ kind: 'reply', messageId: '12' });
+    expect(answer('w').draftOrigin).toEqual({ kind: 'forward', messageId: '12' });
+    expect(answer('x').draftOrigin).toBeNull();
   });
 });

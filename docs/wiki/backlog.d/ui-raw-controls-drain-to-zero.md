@@ -1,9 +1,10 @@
 ## P2 - UI homogeneity: drain the raw controls in seven zones, then the ratchet reaches zero
 
-target: 1.11.0
+target: 1.11.1
 
 _Consolidated by chantier (owner decision, 14 December 2026): each section below is a former entry of this area, its substance unchanged. Readings that carry the `Reading owed - ` title stay separate entries._
 _Zone 1/8 (posts and channels, 98 controls, 34 files) shipped on 2026-12-15: the ratchet went from 780 to 682 controls and 249 to 215 files. `ui/Button` and `ui/Input` gained a bindable `el` handle for a caller that anchors a popover or moves focus; a hand-written action on a button becomes `{@attach fromAction(action, () => params)}`. Keep the other seven zones as below._
+_Partial drain shipped on 2026-12-16 (zones 2/8 shop, 7/8 moderation and settings): ratchet 682 to 639 controls, 215 to 199 files. Done: the seven moderation components, `shop/AmountPicker`, `PartnershipCardList`, `ProductPurchaseButton`, the settings Repost/About/Backup (buttons)/Blocked/DangerZone (buttons)/Preferences/Security/Storage sections. Still raw there: the text input of `SettingsBackupSection` and `SettingsDangerZone` (a monospace field `ui/Input` does not offer yet), `MinesweeperCell` and `MinesweeperModal` (open PR). The file lists below are the 2026-12-08 measure: trust `rawControlsRatchet.json` for what remains._
 
 ### P2 - Controls drain 2/8: associations, institutions, shop (92 raw controls, 33 files)
 

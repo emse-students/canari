@@ -217,7 +217,7 @@ import {
   ASSOCIATIONS_UNDER_BDE_FLAG_SQL,
   BDE_AGENDA_RIGHT_HOLDERS_OVER_SQL,
   PLATFORM_ADMINS_SQL,
-  TARGETS_AN_UNGOVERNED_SPACE_SQL,
+  EVENT_HAS_MANAGER_SQL,
   HOLDS_BDE_AGENDA_RIGHT_OVER_SQL,
   HOLDS_BDE_FLAG_OVER_SQL,
   holdsBdeAgendaRightOverSql,
@@ -691,6 +691,25 @@ export class AssociationsService {
     // Absent only outside Nest (a spec that builds this service by hand): Nest refuses to boot
     // without it, which `admin-queue-signal.wiring.spec` holds. No production path skips it.
     await this.adminQueueSignal?.changed(change);
+  }
+
+  /**
+   * A membership row appeared, went, or gained or lost `VALIDATE_EVENTS` (owner, 2026-12-16): the
+   * accounts that may be the event manager of some event changed, so every admin badge (an admin is
+   * counted only for an unmanaged event) and the member's own recount. A change that leaves the flag
+   * as it was tells nobody. Never throws.
+   */
+  private async tellAgendaManagerChange(
+    userId: string,
+    before: number,
+    after: number
+  ): Promise<void> {
+    const flag = AssociationPermissionFlag.VALIDATE_EVENTS;
+    if ((before & flag) === (after & flag)) return;
+    this.logger.debug(
+      `[ADMIN_QUEUES] agenda managers changed (user=${sanitizeLog(userId.slice(0, 8))}): admin badges recount`
+    );
+    await this.tellAdminQueues({ queue: 'agenda-managers', userId });
   }
 
   constructor(
@@ -2130,6 +2149,7 @@ export class AssociationsService {
     );
     // A member sees the association's posts whatever their spaces (D21), so a membership is a fact
     // every cached feed page of that reader depends on.
+    await this.tellAgendaManagerChange(userId, 0, saved.permissions);
     await this.invalidatePostListCaches();
     return saved;
   }
@@ -2243,6 +2263,11 @@ export class AssociationsService {
       permissions ?? before,
       { associationId, what: 'updateMemberRole' }
     );
+    await this.tellAgendaManagerChange(
+      targetUserId,
+      membership.permissions,
+      changes.permissions ?? membership.permissions
+    );
     return { ...membership, ...changes };
   }
 
@@ -2333,6 +2358,7 @@ export class AssociationsService {
         }
       );
     }
+    await this.tellAgendaManagerChange(targetUserId, membership.permissions, 0);
     // The reverse of `addMember`'s sweep: the posts the membership opened (D21) must leave the feed.
     await this.invalidatePostListCaches();
     // A cashier of the association's Lydia Business who is no longer a member owes the removal of
@@ -4709,9 +4735,10 @@ ${rejectionReason}`
    * who MAY validate it, so the people told are exactly the people who can act on it (WP6c step 2),
    * an institution's event included (owner, 2026-11-03). A BDE of another space is not told.
    *
-   * AND THE PLATFORM ADMINS, when a targeted space has no BDE - or the association targets no space
-   * at all (`TARGETS_AN_UNGOVERNED_SPACE_SQL`): for that slice of the audience they are the only
-   * validators, and a proposal they are not told of waits on a page nobody opens. The warning stays
+   * AND THE PLATFORM ADMINS, only when NO active event manager holds the event (owner, 2026-12-16;
+   * `EVENT_HAS_MANAGER_SQL`; the recipients above are read through the same active-holder filter, so
+   * who is told and who counts as a manager agree): with no manager they are the only validators, and
+   * a proposal they are not told of waits on a page nobody opens. The warning stays
    * for the one case where nobody at all could be told.
    *
    * `parties` (a reopening only): the event's parties. A validator among them is told HERE and not as
@@ -4773,14 +4800,15 @@ ${rejectionReason}`
       BDE_AGENDA_RIGHT_HOLDERS_OVER_SQL,
       [associationId]
     );
-    const [target] = (await this.memberRepo.query(TARGETS_AN_UNGOVERNED_SPACE_SQL, [
-      associationId,
-    ])) as { ungoverned: boolean }[];
+    const [target] = (await this.memberRepo.query(EVENT_HAS_MANAGER_SQL, [associationId])) as {
+      managed: boolean;
+    }[];
+    // Owner, 2026-12-16: a platform admin is told only when no active event manager holds the event.
     const admins: { userId: string }[] =
-      target?.ungoverned === true ? await this.memberRepo.query(PLATFORM_ADMINS_SQL) : [];
+      target?.managed === true ? [] : await this.memberRepo.query(PLATFORM_ADMINS_SQL);
     const recipientIds = [...new Set([...validators, ...admins].map((r) => r.userId))];
     this.logger.debug(
-      `[notify] event proposed for asso ${sanitizeLog(associationId)}: ${validators.length} BDE validator(s), ${admins.length} platform admin(s) for an ungoverned space`
+      `[notify] event proposed for asso ${sanitizeLog(associationId)}: ${validators.length} BDE validator(s), managed=${target?.managed === true}, ${admins.length} platform admin(s) told`
     );
 
     // Two groups, one notice: the validators who are also parties carry `toldAsParty` (see the doc

@@ -1,4 +1,5 @@
 <script lang="ts">
+  import Button from '$lib/components/ui/Button.svelte';
   /**
    * "Autoriser mes abonnes a republier mes posts" (WP-F6, owner 2026-11-01): the member's
    * account-wide consent to member reposts of their personal posts, ON by default. A post's own menu
@@ -50,7 +51,8 @@
       </div>
     </div>
 
-    <button
+    <Button
+      variant="bare"
       role="switch"
       aria-checked={allowReposts}
       aria-label={m.settings_allow_reposts_label()}
@@ -63,6 +65,6 @@
         class="absolute top-0.5 left-0.5 h-5 w-5 rounded-full bg-white shadow-md transition-transform duration-200
  {allowReposts ? 'translate-x-6' : 'translate-x-0'}"
       ></span>
-    </button>
+    </Button>
   </div>
 {/if}

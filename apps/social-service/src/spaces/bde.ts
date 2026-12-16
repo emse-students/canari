@@ -174,22 +174,40 @@ export const ASSOCIATIONS_UNDER_BDE_AGENDA_RIGHT_SQL = `SELECT agenda_asso.id FR
   WHERE ${holdsBdeAgendaRightOverSql('$1', 'agenda_asso.id')} ORDER BY agenda_asso.id`;
 
 /** Every user holding the BDE agenda right over the events of association `$1` - who is told. */
-export const BDE_AGENDA_RIGHT_HOLDERS_OVER_SQL = `SELECT DISTINCT agenda_holder."userId" FROM association_members agenda_holder
-  WHERE ${holdsBdeAgendaRightOverSql('agenda_holder."userId"', '$1')} ORDER BY agenda_holder."userId"`;
+export const BDE_AGENDA_RIGHT_HOLDERS_OVER_SQL = `SELECT DISTINCT agenda_holder."userId"
+  ${activeAgendaHoldersWhereSql('agenda_holder', 'agenda_u', '$1')} ORDER BY agenda_holder."userId"`;
 
 /**
- * Does association `$1` target a space NO BDE governs - or no opened space at all? Answers
- * `ungoverned`. For that slice of its audience the platform admin is the only validator, so a
- * proposal of it is told to the platform admins too (`notifyEventValidatorsOfProposal`).
+ * THE EVENT HAS A MANAGER (owner, 2026-12-16): association `association` (an SQL expression) has an
+ * event manager when at least one ACTIVE account holds the BDE agenda right over its events
+ * (`holdsBdeAgendaRightOverSql`: `VALIDATE_EVENTS` in the BDE of a space it targets). Active means
+ * the account still exists in `users` and still holds its membership row: an erased account loses
+ * both (the account erasure deletes its memberships), and no other state - a ban, a suspension -
+ * exists on an account here. A manager who is also a platform admin counts. The platform admin is
+ * counted and told for an event only when this is false (the agenda queue's scope, the signal, the
+ * proposal's notice and the bell's gate all read it): where a manager exists the event is theirs.
  */
-export const TARGETS_AN_UNGOVERNED_SPACE_SQL = `SELECT (
-    NOT EXISTS (SELECT 1 FROM association_audiences t_rule
-      JOIN spaces t_space ON ${ruleReachesSpaceSql('t_rule', 't_space')}
-      WHERE t_rule."associationId" = $1)
-    OR EXISTS (SELECT 1 FROM association_audiences t_rule
-      JOIN spaces t_space ON ${ruleReachesSpaceSql('t_rule', 't_space')}
-      WHERE t_rule."associationId" = $1 AND t_space."bdeAssociationId" IS NULL)
-  ) AS "ungoverned"`;
+export function eventHasManagerSql(association: string): string {
+  return `EXISTS (SELECT 1 ${activeAgendaHoldersWhereSql('mgr_m', 'mgr_u', association)})`;
+}
+
+/**
+ * The FROM and WHERE of the ACTIVE holders of the agenda right over association `association`: the
+ * membership rows `member` that carry VALIDATE_EVENTS at all (a cheap filter, so the predicate is
+ * not asked of every row), whose account `user` still exists, and that hold the right over it
+ * (`holdsBdeAgendaRightOverSql`). ONE statement for who is TOLD and who COUNTS AS a manager, so the
+ * notice's recipients and `eventHasManagerSql` cannot disagree.
+ */
+function activeAgendaHoldersWhereSql(member: string, user: string, association: string): string {
+  const flag = String(AssociationPermissionFlag.VALIDATE_EVENTS);
+  return `FROM association_members ${member}
+    JOIN users ${user} ON ${user}.id = ${member}."userId"
+    WHERE (${member}.permissions & ${flag}) <> 0
+      AND ${holdsBdeAgendaRightOverSql(`${member}."userId"`, association)}`;
+}
+
+/** Does association `$1` have an event manager (`eventHasManagerSql`)? Answers `managed`. */
+export const EVENT_HAS_MANAGER_SQL = `SELECT ${eventHasManagerSql('$1::uuid')} AS "managed"`;
 
 /**
  * Every platform administrator. `users.admin` is core-service's column (the flag its sign-in signs

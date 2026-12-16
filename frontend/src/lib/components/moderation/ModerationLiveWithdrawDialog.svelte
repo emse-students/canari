@@ -1,4 +1,5 @@
 <script lang="ts">
+  import Button from '$lib/components/ui/Button.svelte';
   import Modal from '$lib/components/shared/Modal.svelte';
   import { m } from '$lib/paraglide/messages';
   import { withdrawBroadcaster, LiveRefusalError } from '$lib/live/api';
@@ -104,8 +105,8 @@
     </p>
     <div class="space-y-2">
       {#each reasons as option (option.value)}
-        <button
-          type="button"
+        <Button
+          variant="bare"
           class="border-cn-border text-text-main hover:border-accent-icon w-full rounded-xl border px-3 py-2.5 text-left text-sm transition-colors disabled:opacity-40 {reason ===
           option.value
             ? 'border-accent-icon bg-accent/10'
@@ -115,7 +116,7 @@
           data-live-withdraw-reason={option.value}
         >
           {option.label}
-        </button>
+        </Button>
       {/each}
     </div>
     <label class="block">
@@ -135,17 +136,11 @@
     {/if}
 
     <div class="flex justify-end gap-2 pt-1">
-      <button
-        type="button"
-        class="text-text-muted rounded-xl px-4 py-2 text-sm font-semibold transition-colors hover:bg-black/5 disabled:opacity-40"
-        onclick={onClose}
-        disabled={submitting}
-      >
+      <Button variant="ghost" onclick={onClose} disabled={submitting}>
         {m.common_cancel_button()}
-      </button>
-      <button
-        type="button"
-        class="rounded-xl bg-red-600 px-4 py-2 text-sm font-semibold text-white transition-colors hover:bg-red-700 disabled:opacity-40"
+      </Button>
+      <Button
+        variant="danger"
         onclick={confirm}
         disabled={!reason || detailsTooLong || submitting}
         data-live-withdraw-confirm-button
@@ -153,7 +148,7 @@
         {submitting
           ? m.moderation_live_withdraw_in_progress()
           : m.moderation_live_withdraw_confirm_button()}
-      </button>
+      </Button>
     </div>
   </div>
 </Modal>

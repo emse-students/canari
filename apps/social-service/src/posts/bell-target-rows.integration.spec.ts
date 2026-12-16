@@ -299,7 +299,9 @@ maybe('bell rows bound to something other than a post (PostgreSQL)', () => {
       audience: 'validators',
     });
     expect(await served('val1')).toEqual(['event_pending_coorganiser', 'event_proposed']);
-    expect(await served('adm')).toEqual(['event_proposed']);
+    // The platform administrator's row clears while an event manager holds the event (owner,
+    // 2026-12-16): val1 and val2 do, so it is not the administrator's work.
+    expect(await served('adm')).toEqual([]);
 
     await setFlags(B, 'val1', F.PROPOSE_EVENT);
     expect(await served('val1')).toEqual([]);
@@ -309,7 +311,7 @@ maybe('bell rows bound to something other than a post (PostgreSQL)', () => {
     await q(`UPDATE association_audiences SET campus = 'gardanne' WHERE "associationId" = $1`, [O]);
     try {
       expect(await served('val2')).toEqual([]);
-      // The platform administrator validates any event, and keeps it until the flag is gone.
+      // No manager holds the event any more, so the administrator's row shows again - until the flag is gone.
       expect(await served('adm')).toEqual(['event_proposed']);
       await q(`UPDATE users SET admin = false WHERE id = 'adm'`);
       expect(await served('adm')).toEqual([]);

@@ -33,6 +33,18 @@ state; the order is by date, stable. Input order does not matter, so a copy kept
 older build (newest first) draws right. Replying to the last message when it is the account's own
 works as before (`replyMessage` already handles an own message).
 
+**A sent reply or forward shows in the open thread (1.11.1).** The outbox tells `send_answered` (with the
+id of the message replied to or forwarded, `origin`, whatever its `origin.kind`) each time the SERVER
+answers a send: the direct path (taken when the outbox cannot queue the send: password not remembered
+or key not held), a drain, and a send
+held back for the undo window, which is told only when it really leaves, never while "Annuler" can
+still take it back. `MailThread` follows it: when `origin` is a message of the thread it reads the
+conversation again (`answersThread`, one `GetConvRequest`) through the same `show()` path as a load
+(fold report logged, the new message scrolled into view, what the reader had open kept), and draws what
+the server returns (no optimistic copy, so no duplicate; `threadMessages` still dedupes by `Message-ID`), opens the new
+messages and keeps the copy. No timer, no polling. The Inbox row is not touched: an own message does
+not bump it (C).
+
 ## C - an own message does not bump the Inbox
 
 A search `inid:"2"` returns a conversation because of ITS messages in the Inbox (so a thread is in the
@@ -46,4 +58,4 @@ across pages the server's order stands. **Owed on dev:** that the hits carry `l`
 
 ## Drafts, scrolling and the fallback warning
 
-A draft (folder 6) is not in the conversation until it is sent, so the thread leaves it out like Trash and Junk. The view scrolls to the last message once per thread id: an action (`markRead`, star, archive) updates the thread without moving it. When a conversation result's `m` hits carry no folder and no date at all, the row falls back to the conversation's own `d` and one warning says so (`MAIL`), so a dev reading can tell whether the server gives what the dating needs.
+A draft (folder 6) is not in the conversation until it is sent, so the thread leaves it out like Trash and Junk. **Decided 2026-12-16: it stays out, with no "Brouillon" row inside the thread.** A draft is reached from the Drafts folder, where a press reopens it in the composer ([mail-client](mail-client.md#resuming-a-draft-from-the-drafts-folder-2026-12-16)); a reply in progress is the device-kept copy of its composer, which the reply button reopens. The view scrolls to the last message once per thread id: an action (`markRead`, star, archive) updates the thread without moving it. When a conversation result's `m` hits carry no folder and no date at all, the row falls back to the conversation's own `d` and one warning says so (`MAIL`), so a dev reading can tell whether the server gives what the dating needs.

@@ -55,49 +55,50 @@ export class CalendarMonthsController {
     return this.service.listSpaces(caller(userId, ga));
   }
 
-  /** Every saved month of `?spaceId=`, newest first. */
+  /** Every saved month covering one of `?spaceIds=` (comma-separated), newest first. */
   @UseGuards(GlobalAdminOrBdeSuperAdminGuard)
   @Get('editor/months')
   async months(
-    @Query('spaceId') spaceId: string | undefined,
+    @Query('spaceIds') spaceIds: string | undefined,
     @Headers('x-user-id') userId: string,
     @Headers('x-global-admin') ga?: string
   ): Promise<MonthListItem[]> {
-    return this.service.listMonths(await this.service.managedSpace(spaceId, caller(userId, ga)));
+    return this.service.listMonths(await this.service.managedSpaces(spaceIds, caller(userId, ga)));
   }
 
-  /** One month of one space: `?spaceId=&month=YYYY-MM`. */
+  /** One month of the spaces `?spaceIds=a,b&month=YYYY-MM`. */
   @UseGuards(GlobalAdminOrBdeSuperAdminGuard)
   @Get('editor')
   async state(
-    @Query('spaceId') spaceId: string | undefined,
+    @Query('spaceIds') spaceIds: string | undefined,
     @Query('month') month: string | undefined,
     @Headers('x-user-id') userId: string,
     @Headers('x-global-admin') ga?: string
   ): Promise<MonthEditorState> {
-    const space = await this.service.managedSpace(spaceId, caller(userId, ga));
-    return this.service.editorState(space, parseMonthKey(month));
+    const who = caller(userId, ga);
+    const spaces = await this.service.managedSpaces(spaceIds, who);
+    return this.service.editorState(spaces, parseMonthKey(month), who);
   }
 
   /**
-   * The events the sheet of one month of `?spaceId=` draws, in `?from=&to=` (the month as the editor
-   * reckons it in its own time zone): the space's own feed, the same for every editor.
+   * The events the sheet of one month of `?spaceIds=` draws, in `?from=&to=` (the month as the editor
+   * reckons it in its own time zone): the union of the spaces' own feeds, the same for every editor.
    */
   @UseGuards(GlobalAdminOrBdeSuperAdminGuard)
   @Get('editor/events')
   async events(
-    @Query('spaceId') spaceId: string | undefined,
+    @Query('spaceIds') spaceIds: string | undefined,
     @Query('from') from: string | undefined,
     @Query('to') to: string | undefined,
     @Headers('x-user-id') userId: string,
     @Headers('x-global-admin') ga?: string
   ) {
-    const space = await this.service.managedSpace(spaceId, caller(userId, ga));
-    return this.service.spaceEvents(space, parseMonthWindow(from, to));
+    const spaces = await this.service.managedSpaces(spaceIds, caller(userId, ga));
+    return this.service.spaceEvents(spaces, parseMonthWindow(from, to));
   }
 
   /**
-   * Saves a month: `{ spaceId, month, settings, photoSource }`, the photo source being `'current'`,
+   * Saves a month: `{ spaceIds, month, settings, photoSource }`, the photo source being `'current'`,
    * `'none'`, a month key to copy from, or `{ upload: reference }` for a photo just uploaded.
    */
   @UseGuards(GlobalAdminOrBdeSuperAdminGuard)
@@ -108,9 +109,9 @@ export class CalendarMonthsController {
     @Headers('x-global-admin') ga?: string
   ): Promise<MonthEditorState> {
     const who = caller(userId, ga);
-    const space = await this.service.managedSpace(body?.spaceId, who);
+    const spaces = await this.service.managedSpaces(body?.spaceIds, who);
     return this.service.save(
-      space,
+      spaces,
       parseMonthKey(body?.month),
       sanitizeSheetSettings(body?.settings),
       parsePhotoSource(body?.photoSource),
@@ -119,7 +120,7 @@ export class CalendarMonthsController {
   }
 
   /**
-   * Publishes a SAVED month: `{ spaceId, month, pdf, png, settingsFingerprint, eventsFingerprint }`
+   * Publishes a SAVED month: `{ spaceIds, month, pdf, png, settingsFingerprint, eventsFingerprint }`
    * - the references of the two files the editor uploaded, and the fingerprints of what they were
    * rendered from, for the editor's "older than" notice.
    */
@@ -131,9 +132,9 @@ export class CalendarMonthsController {
     @Headers('x-global-admin') ga?: string
   ): Promise<MonthEditorState> {
     const who = caller(userId, ga);
-    const space = await this.service.managedSpace(body?.spaceId, who);
+    const spaces = await this.service.managedSpaces(body?.spaceIds, who);
     return this.service.publish(
-      space,
+      spaces,
       parseMonthKey(body?.month),
       { pdf: parseSheetMediaRef(body?.pdf, 'pdf'), png: parseSheetMediaRef(body?.png, 'png') },
       {
@@ -144,7 +145,7 @@ export class CalendarMonthsController {
     );
   }
 
-  /** Takes a month's sheet offline: `{ spaceId, month }`. */
+  /** Takes a month's sheet offline: `{ spaceIds, month }`. */
   @UseGuards(GlobalAdminOrBdeSuperAdminGuard)
   @Post('editor/unpublish')
   async unpublish(
@@ -153,8 +154,8 @@ export class CalendarMonthsController {
     @Headers('x-global-admin') ga?: string
   ): Promise<MonthEditorState> {
     const who = caller(userId, ga);
-    const space = await this.service.managedSpace(body?.spaceId, who);
-    return this.service.unpublish(space, parseMonthKey(body?.month), who);
+    const spaces = await this.service.managedSpaces(body?.spaceIds, who);
+    return this.service.unpublish(spaces, parseMonthKey(body?.month), who);
   }
 
   /**

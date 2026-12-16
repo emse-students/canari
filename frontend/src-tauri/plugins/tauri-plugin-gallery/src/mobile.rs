@@ -62,6 +62,12 @@ struct SaveDownloadPayload {
 
 #[derive(Serialize)]
 #[serde(rename_all = "camelCase")]
+struct OpenDownloadPayload {
+    uri: String,
+}
+
+#[derive(Serialize)]
+#[serde(rename_all = "camelCase")]
 struct PublishShareTargetsPayload {
     targets: Vec<ShareTarget>,
 }
@@ -141,6 +147,13 @@ impl<R: Runtime> Gallery<R> {
     ) -> crate::Result<DownloadSaved> {
         self.0
             .run_mobile_plugin("saveDownload", SaveDownloadPayload { path, name, mime })
+            .map_err(Into::into)
+    }
+
+    /// Android only: views the Downloads row `uri` with the app that handles its type (`open_download`).
+    pub fn open_download(&self, uri: String) -> crate::Result<()> {
+        self.0
+            .run_mobile_plugin("openDownload", OpenDownloadPayload { uri })
             .map_err(Into::into)
     }
 
