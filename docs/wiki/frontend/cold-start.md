@@ -1076,7 +1076,7 @@ once the community's own load has answered, and their owner would be that load.
 line only gave a total, which cannot tell a handful of slow conversations from many cheap ones, nor
 the network from a wait on the shared MLS client. The line after it now reads
 `[RESTORE] replay breakdown (on-screen ms): groups, batch, repair, stored, replay (queue, session,
-fetch, decrypt and writes); W walked, A with something new, N with nothing; slowest: <id> <ms>...`
+fetch, decrypt and writes); W walked, A with something new, N with nothing, F failed; slowest: #rank kind ms...` (no id: a legacy direct row is keyed by a peer account id)
 (`HistoryReplayMeter`, `utils/chat/historyReplayMeter.ts`; the three walk phases are reported from
 inside `replayConversationHistory`). Reading it: `queue` is the delivery-queue barrier every walk takes
 BEFORE it knows its first page is empty; `session` is the decrypt session, where the global MLS mutex

@@ -1072,6 +1072,10 @@ export function resolveConversationListPresentation(
  * The account ids the conversation list will draw a face and a name for: the peer of every direct
  * row and the reader's own (the Notes row). Taken through {@link resolveConversationListPresentation},
  * the function the sidebar draws its tiles with, so the two cannot name different people.
+ *
+ * BEST EFFORT, NOT A PROMISE: a direct row with no `directPeerId` yet (a legacy row awaiting the DM
+ * repair below) is derived from its name when that is enough, and otherwise still asks for itself
+ * once the repair has named its peer. Whoever is missed here costs the request it would have cost.
  */
 export function directPeerIdsOf(rows: Iterable<Conversation>, userId: string): string[] {
   const ids = new Set<string>();
@@ -2018,6 +2022,10 @@ export async function loadExistingConversations(ctx: LoadConversationsContext) {
           // A meta absent from the list is not owed to anyone's reconnect by a slice(-1).
           skipArchiveReplays(from >= 0 ? replayMetas.slice(from) : [], unreachable);
         }
+        replayMeter.noteKind(
+          meta.id,
+          ctx.conversations.get(meta.id)?.conversationType === 'direct' ? 'direct' : 'group'
+        );
         try {
           const existingConvo = ctx.conversations.get(meta.id);
           if (existingConvo && !isChannelConversationId(meta.id) && serverGroupIndex) {
@@ -2165,6 +2173,7 @@ export async function loadExistingConversations(ctx: LoadConversationsContext) {
             }
           }
         } catch (e) {
+          replayMeter.noteFailed();
           ctx.log(`[WARN] Conversation load failed ${meta.id}: ${String(e)}`);
           // The rows already held still say what is unread: a failed replay must not leave the
           // badge at the 0 every row starts at - that is the defect this count replaces.

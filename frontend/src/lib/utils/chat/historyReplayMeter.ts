@@ -33,6 +33,8 @@ export class HistoryReplayMeter {
   private readonly perConversationMs = new Map<string, number>();
   private walked = 0;
   private advanced = 0;
+  private failed = 0;
+  private readonly kinds = new Map<string, string>();
 
   constructor(private readonly stopwatch: () => VisibleStopwatch = startVisibleStopwatch) {}
 
@@ -61,6 +63,22 @@ export class HistoryReplayMeter {
     if (advanced) this.advanced += 1;
   }
 
+  /**
+   * Counts one conversation whose load threw (a stored read, the replay), so the totals never
+   * claim a walk that did not finish.
+   */
+  noteFailed(): void {
+    this.failed += 1;
+  }
+
+  /**
+   * What a conversation is (`direct`, `group`), so the slowest list can say it WITHOUT its id: a
+   * legacy direct row is keyed by the peer's user id, and a log line must not carry a partial account id.
+   */
+  noteKind(conversationId: string, kind: string): void {
+    this.kinds.set(conversationId, kind);
+  }
+
   private add(phase: ReplayPhase | WalkPhase, ms: number, conversationId?: string): void {
     const spent = Math.max(0, ms);
     this.phaseMs.set(phase, (this.phaseMs.get(phase) ?? 0) + spent);
@@ -80,14 +98,17 @@ export class HistoryReplayMeter {
     const slowest = [...this.perConversationMs.entries()]
       .sort((a, b) => b[1] - a[1])
       .slice(0, SLOWEST_SHOWN)
-      .map(([id, spent]) => `${id.slice(0, 8)} ${Math.round(spent)} ms`)
+      .map(
+        ([id, spent], rank) =>
+          `#${rank + 1} ${this.kinds.get(id) ?? 'unknown'} ${Math.round(spent)} ms`
+      )
       .join(', ');
     return (
       `[RESTORE] replay breakdown (on-screen ms): groups ${ms('groups')}, batch ${ms('batch')}, ` +
       `repair ${ms('repair')}, stored ${ms('stored')}, replay ${replay} ` +
       `(queue ${ms('queue')}, session ${ms('session')}, fetch ${ms('fetch')}, ` +
       `decrypt and writes ${Math.max(0, replay - inside)}); ` +
-      `${this.walked} walked, ${this.advanced} with something new, ${this.walked - this.advanced} with nothing` +
+      `${this.walked} walked, ${this.advanced} with something new, ${this.walked - this.advanced} with nothing, ${this.failed} failed` +
       (slowest ? `; slowest: ${slowest}` : '')
     );
   }

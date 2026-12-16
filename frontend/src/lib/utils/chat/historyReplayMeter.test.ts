@@ -27,6 +27,9 @@ describe('HistoryReplayMeter', () => {
     meter.addWalkPhase('fetch', 1500);
     meter.noteWalked(true);
     meter.noteWalked(false);
+    meter.noteFailed();
+    meter.noteKind('bbbbbbbb-2', 'direct');
+    meter.noteKind('aaaaaaaa-1', 'group');
 
     const line = meter.summary();
 
@@ -35,8 +38,9 @@ describe('HistoryReplayMeter', () => {
     expect(line).toContain(
       'replay 5040 (queue 1000, session 2000, fetch 1500, decrypt and writes 540)'
     );
-    expect(line).toContain('2 walked, 1 with something new, 1 with nothing');
-    expect(line).toContain('slowest: bbbbbbbb 5000 ms, aaaaaaaa 300 ms, cccccccc 40 ms');
+    expect(line).toContain('2 walked, 1 with something new, 1 with nothing, 1 failed');
+    expect(line).not.toMatch(/[0-9a-f]{8}-/);
+    expect(line).toContain('slowest: #1 direct 5000 ms, #2 group 300 ms, #3 unknown 40 ms');
   });
 
   it('counts a phase that throws, and rethrows', async () => {
