@@ -1379,10 +1379,15 @@ describe('the leave-screen hand-off to the native process (iPhone 12, 1.10.3-alp
     appLog.captureConsoleLine('log', ['[API] taken two']);
     // The leave write takes the batch, then is cut short LATER (WebKit delivers the abort on resume).
     let abort: (e: unknown) => void = () => {};
+    let reached: () => void = () => {};
+    const inFlight = new Promise<void>((resolve) => {
+      reached = resolve;
+    });
     let first = true;
     vi.spyOn(FakeDatabase.prototype, 'transaction').mockImplementation((() => {
       if (first) {
         first = false;
+        reached();
         return new Promise((_resolve, reject) => {
           abort = reject;
         });
@@ -1390,7 +1395,7 @@ describe('the leave-screen hand-off to the native process (iPhone 12, 1.10.3-alp
       throw new DOMException('Transaction aborted', 'AbortError');
     }) as never);
     screen.change(false);
-    await nextTask(); // the write has opened its transaction and is waiting on it
+    await inFlight; // the write has opened its transaction and is waiting on it
     // While it is in flight, more than the memory bound arrives: its own front is dropped.
     const big = 'x'.repeat(380);
     for (let i = 0; i < Math.ceil(appLog.MAX_PENDING_CHARS / 380) + 50; i++) {
@@ -1425,6 +1430,53 @@ describe('the leave-screen hand-off to the native process (iPhone 12, 1.10.3-alp
       expect(text.match(new RegExp(`old #${n}$`, 'gm')) ?? []).toHaveLength(1);
     }
     expect(text).not.toContain('old #4');
+  });
+
+  it('an inconsistent record (its numbers all stored, its claimed range not) is skipped and said, never written empty', async () => {
+    const warn = vi.spyOn(console, 'warn').mockImplementation(() => {});
+    const bad = { ...rec('old', 2, 9), seqs: [2, 3] };
+    bad.text = [2, 3].map((n) => `2026-12-15 10:00:00 L [API] old #${n}`).join('\n');
+    spill.file.push(JSON.stringify(rec('old', 1, 3)), JSON.stringify(bad));
+    await boot();
+    const { text } = await appLog.readAppLog();
+    expect(text.match(/old #2$/gm) ?? []).toHaveLength(1);
+    expect(warn.mock.calls.some((c) => String(c[0]).includes('record is inconsistent'))).toBe(true);
+  });
+
+  it('a cut-short write off screen re-queues N lines with at most ONE hand-off and no per-line debug', async () => {
+    vi.spyOn(console, 'error').mockImplementation(() => {});
+    vi.spyOn(console, 'info').mockImplementation(() => {});
+    const debug = vi.spyOn(console, 'debug').mockImplementation(() => {});
+    spill.available = false;
+    appLog.installAppLogFlushTriggers();
+    for (let i = 0; i < 20; i++) appLog.captureConsoleLine('log', [`[API] line ${i}`]);
+    let abort: (e: unknown) => void = () => {};
+    let reached: () => void = () => {};
+    const inFlight = new Promise<void>((resolve) => {
+      reached = resolve;
+    });
+    let first = true;
+    vi.spyOn(FakeDatabase.prototype, 'transaction').mockImplementation((() => {
+      if (first) {
+        first = false;
+        reached();
+        return new Promise((_resolve, reject) => {
+          abort = reject;
+        });
+      }
+      throw new DOMException('Transaction aborted', 'AbortError');
+    }) as never);
+    screen.change(false);
+    await inFlight;
+    spill.available = true;
+    debug.mockClear();
+    spill.invokes = 0;
+    abort(new DOMException('Transaction aborted', 'AbortError'));
+    await holdsSettled();
+    await appLog.flushAppLog();
+    expect(spill.invokes).toBeLessThanOrEqual(1);
+    const perLine = debug.mock.calls.filter((c) => String(c[0]).includes('nothing new'));
+    expect(perLine.length).toBeLessThanOrEqual(1);
   });
 
   it('a failed record re-offered after a later success loses no line at the fold (A fails, B lands, C carries 5..7)', async () => {
