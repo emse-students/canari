@@ -14,6 +14,7 @@
     modeLayout,
     phoneView,
     podiumHeadline,
+    rankingNote,
     rankLabel,
     remainingMs,
     standingLine,
@@ -113,6 +114,7 @@
   });
   const line = $derived(standingText(standingLine(standing)));
   const headline = $derived(podiumHeadline(standing));
+  const note = $derived(rankingNote(standing, game.index + 1 >= game.questionCount));
 
   /** Counts the score up to its true value; the final number is always written, whatever the frames did. */
   $effect(() => {
@@ -292,9 +294,13 @@
       <div class="score">{shownScore}</div>
       <div class="after">{m.canaquiz_game_points()}</div>
       <div class="pill rank">
-        {standing && standing.of != null
-          ? m.canaquiz_game_you_are({ rank: rankLabel(standing.rank), n: standing.of })
-          : m.canaquiz_game_encourage()}
+        {#if standing && note === 'rank' && standing.of != null}
+          {m.canaquiz_game_you_are({ rank: rankLabel(standing.rank), n: standing.of })}
+        {:else if note === 'last'}
+          {m.canaquiz_game_last_done()}
+        {:else}
+          {m.canaquiz_game_encourage()}
+        {/if}
       </div>
       {#if line}<p class="hint">{line}</p>{/if}
       {#if standing && standing.streak >= 2}

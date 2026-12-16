@@ -470,7 +470,7 @@ matches it - without one, a second save became `X.mp3 (1)` and lost its type. Tw
   root lists it as **"0 octet(s)"** - as it still lists three logs saved there on 15, 16 and 19
   October; the same log saved into the "Mi 9T > Download" root (external storage provider, which
   learns the size from the file system) lists 2,15 Mo. A file shared from the Downloads view
-  carries that provider's size to the receiver. `isProviderDocument(target)` now sends a
+  carries that provider's size to the receiver. (Superseded 2026-12-16: the save is now `save_staged_document_as`, see the decision of that day.) It sent a
   `content://` destination to `write_staged_document` (gallery plugin): the bytes are staged in the
   app cache like a shared file, and Kotlin copies them through `contentResolver.openOutputStream`,
   closed AFTER the copy, so the listener fires once the bytes are in. iOS and desktop return a path
@@ -6780,7 +6780,7 @@ Each line was either explained and made one honest line, or fixed where it start
   opaque under it still warns.
 - **`[download] the provider took N bytes but records 0`** (E). The Downloads provider records the
   size from a close listener on its own thread, so asked right after the close the column can still
-  be the 0 it was created with. `write_staged_document` now also answers `onDisk` (a read
+  be the 0 it was created with. `write_staged_document` (since replaced by `save_staged_document_as`, which answers the same fields) also answered `onDisk` (a read
   descriptor's own size). Whole file and lagging record: one warning; short file: the error.
   What stays unmeasured: whether the column always catches up. The save dialog is the owner's hand.
 - **`[TAURI] Couldn't find callback id`** (20, a different id each time, one page, no reload,

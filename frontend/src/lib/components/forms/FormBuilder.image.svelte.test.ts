@@ -7,6 +7,7 @@
 import { describe, it, expect, afterEach, vi } from 'vitest';
 import { flushSync, mount, tick, unmount } from 'svelte';
 import { m } from '$lib/paraglide/messages';
+import { dropFiles } from '../../../test/dropFiles';
 import FormBuilderHarness from './FormBuilderHarness.test.svelte';
 
 const URL_A = '/api/media/public/11111111-1111-4111-8111-111111111111';
@@ -82,6 +83,24 @@ describe('FormBuilder - a question image', () => {
     expect(thumb.className).toContain('object-contain');
     expect(thumb.className).not.toContain('object-cover');
     expect(affordances(target)).toContain(m.form_builder_replace_image());
+  });
+
+  it('uploads an image dropped on the question, with the same call as a pick', async () => {
+    const upload = vi.fn(() => Promise.resolve(URL_A));
+    const { target, state } = render(question(), upload);
+    const file = new File(['x'], 'menu.jpg', { type: 'image/jpeg' });
+    dropFiles(target.firstElementChild!.querySelector('[role="group"]')!, [file]);
+    await tick();
+    await Promise.resolve();
+    flushSync();
+    expect(upload).toHaveBeenCalledWith(file);
+    expect(state.item.imageUrl).toBe(URL_A);
+  });
+
+  it('ignores a drop where no upload is possible', async () => {
+    const { target } = render(question());
+    const zone = target.querySelector('[role="group"]')!;
+    expect(dropFiles(zone, [new File(['x'], 'a.jpg')]).defaultPrevented).toBe(false);
   });
 
   it('replaces the image, and removes it with its alt text', async () => {

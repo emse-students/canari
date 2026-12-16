@@ -50,6 +50,8 @@
   import MarkdownComposerField from '$lib/components/shared/MarkdownComposerField.svelte';
   import { downloadDecryptedFile } from '$lib/utils/fileDownload';
   import { m } from '$lib/paraglide/messages';
+  import { composerDropZone } from '$lib/utils/composerDropZone';
+  import DropOverlay from '$lib/components/shared/DropOverlay.svelte';
   import { formatFileSize } from '$lib/utils/fileSize';
 
   interface Props {
@@ -156,6 +158,23 @@
     const file = input.files?.[0];
     input.value = '';
     if (!file) return;
+    stageFile(file);
+  }
+
+  /** True while a file is dragged over the manager; draws the drop overlay. */
+  let dropActive = $state(false);
+
+  /** A drop takes the FIRST file: the vault upload is one document at a time, like the picker. */
+  function onDropped(files: File[]) {
+    console.log(
+      `[Vault] drop of ${files.length} file(s)${uploading ? ' ignored: an upload runs' : ''}`
+    );
+    if (uploading) return;
+    stageFile(files[0]);
+  }
+
+  /** Opens the password dialog for a picked or dropped file; the upload itself waits for its confirmation. */
+  function stageFile(file: File) {
     // Defer the actual upload: the dialog lets the user attach an optional password.
     pendingFile = file;
     uploadPassword = '';
@@ -437,7 +456,15 @@
   }
 </script>
 
-<div class="space-y-5">
+<div
+  class="relative space-y-5"
+  role="group"
+  aria-label={m.asso_doc_upload_button()}
+  use:composerDropZone={{ onFiles: onDropped, onActiveChange: (v) => (dropActive = v) }}
+>
+  {#if dropActive}
+    <DropOverlay label={m.asso_doc_drop_overlay()} />
+  {/if}
   <!-- Shared admin notepad (vault-encrypted) -->
   <div class="border-cn-border/70 bg-cn-bg space-y-2 rounded-2xl border p-4">
     <div class="flex items-center justify-between gap-2">

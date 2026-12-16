@@ -9,6 +9,7 @@
  */
 import { describe, it, expect, afterEach, vi } from 'vitest';
 import { flushSync, mount, tick, unmount } from 'svelte';
+import { dropFiles } from '../../../test/dropFiles';
 import { uploadFormAnswerFile, type FormItem } from '$lib/forms/api';
 import { UploadAbortedError, type XhrUploadOptions } from '$lib/utils/uploadXhr';
 import { m } from '$lib/paraglide/messages';
@@ -173,6 +174,27 @@ describe('FormQuestion - a file on its way', () => {
     flushSync();
     expect(state.value).toBe('file-1');
     expect(busy.at(-1)).toBe(false);
+  });
+
+  it('takes a file dropped on the file zone like a picked one, and refuses a bad one the same way', async () => {
+    vi.mocked(uploadFormAnswerFile).mockResolvedValueOnce({
+      fileId: 'file-2',
+      fileName: 'cv.pdf',
+      sizeBytes: 1,
+      contentType: '',
+    });
+    const { target, state } = render(fileItem, '');
+    const zone = target.querySelector('input[type=file]')!.closest('label')!;
+    dropFiles(zone, [new File(['x'], 'cv.pdf', { type: 'application/pdf' })]);
+    await tick();
+    await tick();
+    flushSync();
+    expect(uploadFormAnswerFile).toHaveBeenCalled();
+    expect(state.value).toBe('file-2');
+    vi.mocked(uploadFormAnswerFile).mockClear();
+    dropFiles(zone, [new File(['x'], 'run.exe', { type: 'application/x-msdownload' })]);
+    flushSync();
+    expect(uploadFormAnswerFile).not.toHaveBeenCalled();
   });
 
   it('cancels: no answer, no error, and the page is told it is free again', async () => {
