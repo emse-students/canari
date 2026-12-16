@@ -239,6 +239,7 @@ class WakeAnswerTest {
             "welcome_request_pending" to WakeAnswer.Dispatch.SILENT,
         )
         assertEquals(WakeAnswer.ENVELOPE_TYPES, expected.keys)
+        assertEquals("one table", WakeAnswer.ROUTES.keys, expected.keys)
         expected.forEach { (type, verdict) ->
             assertEquals(type, verdict, WakeAnswer.dispatchVerdict(false, false, mapOf("type" to type)))
         }

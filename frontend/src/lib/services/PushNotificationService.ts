@@ -30,6 +30,7 @@ import { m } from '$lib/paraglide/messages';
 import { getLocale } from '$lib/i18n';
 import { CALLS_NATIVE_RING_COMPILED, PUSH_WAKE_DECLARED } from '$lib/features';
 import { voipRegistrationField } from '$lib/mobile/voipRegistration';
+import { beginWakeSession, proveWakeSession } from '$lib/mobile/wakeSession';
 import { GROUP_CALL_VERSION } from '$lib/utils/callRoomToken';
 import { readApiJson } from '$lib/utils/apiJson';
 import { isTransportFailure, RefreshFailedError } from '$lib/utils/transportFailure';
@@ -612,8 +613,14 @@ export async function startPushService(
   const registerOnce = async (): Promise<PushRegistrationOutcome> => {
     wroteRow = false;
     heldMailCheck = null;
+    // The native foreground session this attempt begins in, asked BEFORE anything is sent.
+    const wakeSession = beginWakeSession();
     const outcome = await registerAttempt();
     recordPushOutcome(outcomeRecord(outcome), generation);
+    // PROOF, never a resume: only a registration the server ANSWERED (a row written, so the server
+    // swept its envelopes) lets the app settle a held visible envelope wake. A skipped, failed or
+    // superseded attempt proves nothing, and the wake stays held for its replay.
+    if (outcome.ok && wroteRow && !superseded()) proveWakeSession(wakeSession);
     // The iPhone's mail-check want lives on the registration row: a row this attempt wrote may be
     // new (unsubscribed), and a want still unacknowledged is stated again (`mailCheckSubscription.ts`).
     if (outcome.ok && platform === 'ios' && !superseded()) {

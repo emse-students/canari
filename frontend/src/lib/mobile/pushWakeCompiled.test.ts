@@ -21,7 +21,39 @@ const ANDROID_ANSWER = 'gen/android/app/src/main/java/fr/emse/canari/push/WakeAn
 const NSE = 'gen/apple/canari_NSE/NotificationService.swift';
 const IOS_APP = 'gen/apple/Sources/canari/canari_push.mm';
 
+/** The keys of `WakeAnswer.ROUTES`, the one table of envelope types. */
+function routeTypes(answer: string): string[] {
+  const start = answer.indexOf('val ROUTES: Map<String, Route> = mapOf(');
+  const table = answer.slice(start, answer.indexOf('\n    )', start));
+  return [...table.matchAll(/"([a-z_]+)" to Route/g)].map((m) => m[1]);
+}
+
 describe('the wake-up push the registration promises', () => {
+  it('a plain resume settles no held envelope: only the proven session does, and its line follows (#4963)', () => {
+    const worker = read('gen/android/app/src/main/java/fr/emse/canari/HeldFrameWorker.kt');
+    const main = read('gen/android/app/src/main/java/fr/emse/canari/MainActivity.kt');
+    const takeover = worker.slice(
+      worker.indexOf('fun takenOverByApp('),
+      worker.indexOf('fun sessionProven(')
+    );
+    // The resume cancels the jobs and settles NOTHING: an offline open or a PIN gate keeps the wake.
+    expect(takeover).not.toContain('settle(');
+    expect(takeover).not.toContain('clearedBySyncedSession');
+    // The "could not be loaded" line goes only while no envelope wake is held.
+    expect(takeover).toContain('HeldFrames.envelopeWakesHeld(held)');
+    expect(takeover).toContain('retireWakeLine(context)');
+    // The proof path clears the visible envelopes and is reachable only through the bridge's accepted proof.
+    const proven = worker.slice(worker.indexOf('fun sessionProven('));
+    expect(proven.slice(0, 1200)).toContain('HeldFrames.clearedBySyncedSession(held)');
+    const bridge = main.slice(main.indexOf('private inner class WakeSessionBridge'));
+    expect(bridge.slice(0, 2400)).toMatch(
+      /HeldFrames\.sessionProven\(begun, foregroundSession\.get\(\), isInForeground, unlocked\)/
+    );
+    expect(bridge.slice(0, 2400)).toContain('HeldFrameWorker.sessionProven(appContext)');
+    expect(main.match(/HeldFrameWorker\.sessionProven\(/g)?.length).toBe(1);
+    expect(main).toContain('foregroundSession.incrementAndGet()');
+  });
+
   it('is declared at version 2 on Android, and NOT on iOS until its notification P1 is closed (owner, 2026-11-02)', () => {
     expect(PUSH_WAKE_DECLARED).toEqual({ android: 2, ios: 0 });
   });
@@ -155,22 +187,56 @@ describe('the wake-up push the registration promises', () => {
     expect(run).toContain('WakeAnswer.ledgered(fields["type"])');
     // The branch that DRAWS claims it first and records it where the draw ENDS, given back on a failure.
     const router = service.slice(service.indexOf('private fun routePush('));
+    // The claim is taken INSIDE the work's own thread or lane task (one that never starts leaves
+    // none) and settled in a `finally`: recorded when the work ENDED, given back when it threw.
     const social = router.slice(
       router.indexOf('if (msgType == "social" || msgType == "form_reminder")')
     );
-    expect(social.indexOf('if (!claimEnvelopeDraw(data)) return')).toBeGreaterThan(0);
-    expect(social.indexOf('if (!claimEnvelopeDraw(data)) return')).toBeLessThan(
-      social.indexOf('runWithWakeLock("fcm_social")')
+    const socialBlock = social.slice(social.indexOf('runWithWakeLock("fcm_social")'), 6000);
+    expect(
+      socialBlock.indexOf('if (!claimEnvelopeDraw(data)) return@runWithWakeLock')
+    ).toBeGreaterThan(0);
+    expect(socialBlock).toMatch(
+      /ended = true\s*\} finally \{[^}]*settleEnvelopeDraw\(data, ended\)/
     );
-    expect(social.slice(0, 6000)).toMatch(
-      /shown = true\s*\} finally \{\s*settleEnvelopeDraw\(data, shown\)/
-    );
+    // Permission off is a FINAL decision (said, recorded); a throw is not (the claim is given back).
+    expect(socialBlock).toContain('areNotificationsEnabled()');
+    // A reaction is ledgered like the rest of `social`.
+    const reaction = router.slice(router.indexOf('if (isReaction) {'));
+    expect(reaction.slice(0, 1200)).toContain('claimEnvelopeDraw(data)');
+    expect(reaction.slice(0, 1200)).toMatch(/settleEnvelopeDraw\(data, ended\)/);
     const channel = router.slice(router.indexOf('if (msgType == "channel") {'));
-    expect(channel.indexOf('if (!claimEnvelopeDraw(data)) return')).toBeGreaterThan(0);
-    expect(channel.slice(0, 4000)).toMatch(
-      /handleChannelMessage\(data\)\s*done = true\s*\} finally \{/
+    const channelBlock = channel.slice(0, 2500);
+    // Nothing is claimed BEFORE the lane task (a claim ahead of a block that never starts leaks).
+    expect(
+      channelBlock.slice(0, channelBlock.indexOf('runSerializedWithWakeLock("fcm_channel")'))
+    ).not.toContain('claimEnvelopeDraw');
+    expect(channelBlock.indexOf('runSerializedWithWakeLock("fcm_channel")')).toBeLessThan(
+      channelBlock.indexOf('if (!claimEnvelopeDraw(data)) return@runSerializedWithWakeLock')
     );
-    expect(channel.slice(0, 4000)).toContain('settleEnvelopeDraw(data, done)');
+    expect(channelBlock).toMatch(
+      /end = handleChannelMessage\(data\)\s*\} finally \{\s*settleChannelEnd\(data, end\)/
+    );
+    // ONE settlement on every exit: no side set of re-queued ids; the re-queue hands the claim on only
+    // when the lane took it, and a refused submit gives it back.
+    expect(service).not.toContain('REQUEUED_ENVELOPES');
+    const requeue = service.slice(service.indexOf('OWNERSHIP OF THE CLAIM MOVES'));
+    expect(requeue.slice(0, 1600)).toContain('return ChannelEnd.NOT_ENDED');
+    expect(requeue.slice(0, 1600)).toContain('return ChannelEnd.HANDED_ON');
+    expect(service).toMatch(
+      /if \(end == ChannelEnd\.HANDED_ON\) return\s*settleEnvelopeDraw\(data, end == ChannelEnd\.ENDED\)/
+    );
+    // A generic banner posted while the seed is late is a DRAW the held frame redraws IN PLACE, so a
+    // refused redelivery adds no second banner (`supersedes = stamp`).
+    const handleChannel = service.slice(
+      service.indexOf('private fun handleChannelMessage('),
+      service.indexOf('private fun openSeedFrame(')
+    );
+    expect(handleChannel).toContain(
+      'postChannelNotification(cacheKey, data, seedHeld = true, supersedes = stamp)'
+    );
+    expect(handleChannel).toContain('return ChannelEnd.ENDED');
+    expect(handleChannel).not.toMatch(/^\s+return$/m);
     // The admission is NOT ledgered: it runs again on every redelivery and replay.
     const welcome = router.slice(
       router.indexOf('if (msgType == "welcome_request_pending")'),
@@ -208,22 +274,25 @@ describe('the wake-up push the registration promises', () => {
     const routed = new Set([...router.matchAll(/msgType == "([a-z_]+)"/g)].map((m) => m[1]));
     // The calls are the router's own, never an envelope; every other branch must be an envelope type.
     for (const own of ['call_ring', 'call_ring_end']) routed.delete(own);
-    const list = /ENVELOPE_TYPES: Set<String> =\s*setOf\(([^)]*)\)/.exec(answer)?.[1] ?? '';
-    const envelopeTypes = new Set([...list.matchAll(/"([a-z_]+)"/g)].map((m) => m[1]));
+    const envelopeTypes = new Set(routeTypes(answer));
     expect([...routed].sort()).toEqual([...envelopeTypes].sort());
-    // dispatchVerdict's silent kinds are named in the router too.
-    const verdict = answer.slice(answer.indexOf('fun dispatchVerdict('));
-    for (const silent of ['channel_read', 'welcome_request_pending']) {
-      expect(verdict).toContain(`"${silent}"`);
-      expect(routed.has(silent)).toBe(true);
-    }
+    // ONE TABLE: the verdict, the ledger and the type list all read `ROUTES`, none spells a type.
+    const verdict = answer.slice(
+      answer.indexOf('fun dispatchVerdict('),
+      answer.indexOf('fun query(')
+    );
+    expect(verdict).toContain('ROUTES[type]?.silent');
+    expect(verdict).not.toMatch(/"(channel_read|welcome_request_pending|channel)"/);
+    expect(answer).toContain(
+      'fun ledgered(type: String?): Boolean = ROUTES[type]?.ledgered == true'
+    );
+    expect(answer).toContain('val ENVELOPE_TYPES: Set<String> get() = ROUTES.keys');
   });
 
   it('every type an envelope may carry has a branch in the Android router (WP-W4)', () => {
     const service = read(ANDROID);
     const answer = read(ANDROID_ANSWER);
-    const list = /ENVELOPE_TYPES: Set<String> =\s*setOf\(([^)]*)\)/.exec(answer)?.[1] ?? '';
-    const types = [...list.matchAll(/"([a-z_]+)"/g)].map((m) => m[1]);
+    const types = routeTypes(answer);
     expect(types.sort()).toEqual(
       ['channel', 'channel_read', 'form_reminder', 'social', 'welcome_request_pending'].sort()
     );

@@ -63,8 +63,26 @@ object WakeAnswer {
      * would fall through that chain into the MLS decrypt ladder, so it is refused here instead.
      * `pushWakeCompiled.test.ts` asserts every entry has a branch in `routePush`.
      */
-    val ENVELOPE_TYPES: Set<String> =
-        setOf("social", "form_reminder", "channel", "channel_read", "welcome_request_pending")
+    val ENVELOPE_TYPES: Set<String> get() = ROUTES.keys
+
+    /**
+     * What one envelope type does once dispatched: [ledgered] (a push that DRAWS and whose second
+     * copy would be a second banner, see [ledgered]) and [silent] (handled with nothing drawn).
+     */
+    data class Route(val ledgered: Boolean, val silent: Boolean)
+
+    /**
+     * THE ONE TABLE of envelope types: [ENVELOPE_TYPES], [ledgered] and [dispatchVerdict] all read
+     * it, so they cannot disagree. `routePush`'s branches are the one side that cannot read it (a
+     * chain of `msgType ==` tests); `pushWakeCompiled.test.ts` asserts that chain names exactly these keys.
+     */
+    val ROUTES: Map<String, Route> = mapOf(
+        "social" to Route(ledgered = true, silent = false),
+        "form_reminder" to Route(ledgered = true, silent = false),
+        "channel" to Route(ledgered = true, silent = false),
+        "channel_read" to Route(ledgered = false, silent = true),
+        "welcome_request_pending" to Route(ledgered = false, silent = true),
+    )
 
     /**
      * Whether an envelope fetched for the account that owned the wake at [arrival] may still be
@@ -103,7 +121,7 @@ object WakeAnswer {
      * so a redelivery or a replay must always run it again - a death between queue and run must never
      * turn into a newcomer nobody admits. Nor a salon read, a pure cancellation.
      */
-    fun ledgered(type: String?): Boolean = type == "social" || type == "form_reminder" || type == "channel"
+    fun ledgered(type: String?): Boolean = ROUTES[type]?.ledgered == true
 
     /** What dispatching a fetched envelope's map will do, asked before it is dispatched. */
     enum class Dispatch {
@@ -127,7 +145,7 @@ object WakeAnswer {
         return when {
             signedOut -> Dispatch.DROPPED_SIGNED_OUT
             foreground && !ForegroundGuard.actsInForeground(type, isReaction) -> Dispatch.HELD_FOR_FRONT
-            type == "channel_read" || type == "welcome_request_pending" || fields["silent"] == "true" -> Dispatch.SILENT
+            ROUTES[type]?.silent == true || fields["silent"] == "true" -> Dispatch.SILENT
             else -> Dispatch.DRAWS
         }
     }

@@ -530,28 +530,44 @@ already answered `GET /mls/push/wake?envelopeId=`; this is the declaration and t
   counts of earlier MLS wakes sooner.
 - **A drawing envelope is dispatched once, by its id; the admission is not ledgered** (reviews of
   #4963). The ledger sits in the DRAWING branches of `routePush`, never in `dispatchEnvelope`, because
-  only the branch knows when the work ended: `WakeAnswer.ledgered(type)` is `social`, `form_reminder`,
-  `channel`. Such a branch claims the id before its lane work (`claimEnvelopeDraw`) and records it only
-  when the work ENDED (`settleEnvelopeDraw`, in a `finally`: a banner shown, a channel message handled);
-  a failure gives the claim back. A channel message that `handleChannelMessage` requeues on the lane
-  hands the settlement to the requeued run (`REQUEUED_ENVELOPES`). The claim is never a "done": a
-  process that dies mid-work leaves a claim another run re-takes, so the redelivery still draws.
+  only the branch knows when the work ended: `WakeAnswer.ledgered(type)` is `social` (a reaction
+  included), `form_reminder`, `channel`. The claim is taken INSIDE the work's own thread or lane task
+  (one that never starts leaves none) and settled exactly once on every exit, in a `finally`:
+  recorded when the work ENDED, given back when it threw. Social ends when the banner was posted or
+  notifications are off for the app (a final decision; a throw is not). A channel push returns a
+  `ChannelEnd`: `ENDED` (a banner, or a deliberate non-draw: foreground, read elsewhere, already
+  alerted), `NOT_ENDED` (claim given back), or `HANDED_ON` when it re-queued itself behind a Welcome
+  and the LANE TOOK the re-queue (the requeued run owns the claim; a refused submit returns
+  `NOT_ENDED`, so nothing stays BUSY). A generic banner posted while the seed is late is a draw: the
+  held frame redraws it in place (`supersedes = stamp`), so a refused redelivery adds no second banner.
+  The claim is never a "done": a process that dies mid-work leaves a claim another run re-takes.
 - **`welcome_request_pending` and `channel_read` are NOT ledgered, so a redelivery and a replay always
   run them.** The admission is idempotent by construction: the Add is staged in `mls.bin`, one Redis
   add-lock serializes it, and the server accepts one commit per epoch, so a second run finds the member
   already staged or already added and does nothing; the full push had no ledger either and already ran it
-  once per delivery. A salon read is a pure cancellation. Marking either "done" when the router merely
-  QUEUED its lane (the first fix) would have lost an admission whose process died before it ran.
+  once per delivery. A salon read is a pure cancellation.
+- **One table of types** (`WakeAnswer.ROUTES`): `ENVELOPE_TYPES`, `ledgered` and `dispatchVerdict` all
+  read it. `routePush` (a chain of `msgType ==` tests) cannot, so `pushWakeCompiled.test.ts` asserts its
+  branches name exactly the table's keys.
 - **Envelope ids have their own book** (`DrawnWakes.Book.ENVELOPES`, `envelope_draws.json`, capped at
   200) beside the message book (`wake_draws.json`, 500): a burst of envelopes can never evict a message
   id, and both caps are asserted in `HeldFramesTest`. A live success settles a held copy of the same
   envelope (`supersedeHeldWake`), so "copy A held, redelivery B succeeded, A's replay" cannot draw
   twice. The notification tag = `envelopeId` of the plan is not built: the ledger is what dedupes.
-- **The app coming to the front clears the held VISIBLE envelopes** (`HeldFrames.clearedByTakeover`,
-  applied by `takenOverByApp`): the open app then shows their content. The SILENT admission is never
-  cleared, because the app showing a salon does not admit a member. `dispatchVerdict` is asserted against
-  `routePush`'s branches in `pushWakeCompiled.test.ts` (the `msgType` set equals `ENVELOPE_TYPES`) and
-  against a decided verdict per type in `WakeAnswerTest`.
+- **A held VISIBLE envelope is cleared by a PROVEN foreground session, never by a resume** (second
+  review of #4963). A resume proves nothing: the app may open offline, or stop at the PIN gate, and a
+  settled wake would be a notice lost for good. The proof is a registration the server ANSWERED (it
+  sweeps the server's envelopes) in the SAME foreground session: the page asks `canariWakes.begin()`
+  before sending (a counter bumped at every `onResume`), and calls `canariWakes.proven(begun)` only when
+  the answer came with a row written (`PushNotificationService`, `wakeSession.ts`; a skipped, failed or
+  superseded registration proves nothing, and a registration needs the unlocked session, so the PIN gate
+  never proves). Native accepts it only if `HeldFrames.sessionProven` holds (same session, in front,
+  phone unlocked), then `HeldFrameWorker.sessionProven` settles the held envelopes that would draw
+  (`clearedBySyncedSession`). The SILENT admission is never cleared. `takenOverByApp` (the resume)
+  cancels the jobs and settles nothing; the "could not be loaded" line is withdrawn there only while no
+  envelope wake is held (`retireWakeLine`), else with the proof. No timer, no heuristic. A registration
+  skipped because nothing changed sends nothing and proves nothing: the wake then replays when the app
+  leaves the front, at worst one banner for content the app already showed.
 - **The failure line of an envelope** (`WakeAnswer.failureLine`, decided at failure time). In front: none
   (the full push was dropped silently by the foreground guard, and the open app has the content), but a
   network failure still HOLDS the wake. In the background: drawn on the SILENT channel (ANY failed background envelope line is quiet, unmuted conversations included), because an

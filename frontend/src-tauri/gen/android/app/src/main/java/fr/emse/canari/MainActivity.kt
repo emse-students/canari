@@ -31,6 +31,7 @@ import androidx.webkit.WebViewFeature
 import androidx.webkit.WebViewRenderProcess
 import androidx.webkit.WebViewRenderProcessClient
 import com.google.firebase.messaging.FirebaseMessaging
+import fr.emse.canari.push.HeldFrames
 import fr.emse.canari.deeplink.LaunchUrlClaim
 import fr.emse.canari.camera.CameraKeyAction
 import fr.emse.canari.camera.angleWorthSending
@@ -76,6 +77,12 @@ class MainActivity : TauriActivity() {
          * when the app is open (the WebSocket has already delivered them).
          */
         @Volatile var isInForeground: Boolean = false
+
+        /**
+         * Which foreground session this is: bumped at every [onResume]. A registration the page BEGAN
+         * in one session proves nothing about the next ([WakeSessionBridge], [HeldFrames.sessionProven]).
+         */
+        private val foregroundSession = java.util.concurrent.atomic.AtomicLong(0)
 
         /** What `canariTheme.setGround` accepts, compiled once. */
         private val GROUND_COLOUR = Regex("^#[0-9a-fA-F]{6}$")
@@ -424,6 +431,7 @@ class MainActivity : TauriActivity() {
         webView.addJavascriptInterface(BackBridge(), "canariBack")
         webView.addJavascriptInterface(AudioBridge(), "canariAudio")
         webView.addJavascriptInterface(DeviceLockBridge(), "canariDeviceLock")
+        webView.addJavascriptInterface(WakeSessionBridge(), "canariWakes")
         webView.addJavascriptInterface(OrientationBridge(), "canariOrientation")
         webView.addJavascriptInterface(CameraBridge(), "canariCamera")
         // The ongoing-call service (WP-C-BG-A) is declared in the main manifest since the calls flip;
@@ -832,6 +840,47 @@ class MainActivity : TauriActivity() {
     }
 
     /**
+     * WHAT LETS THE APP'S OPENING SETTLE A HELD ENVELOPE WAKE (backlog "push payloads", WP-W4).
+     *
+     * A resume alone proves nothing: the app may have opened offline, or stopped at the PIN gate, and
+     * a held wake it settled would be a notice lost for good. The proof is the page's own: its push
+     * registration, which sweeps the server's envelopes, was ANSWERED in this foreground session.
+     * [begin] is asked before the registration is sent and returns this session's number; [proven] is
+     * called only when the server answered, and settles the held visible envelopes only when
+     * [HeldFrames.sessionProven] holds (the same session, in front, the phone unlocked). Every answer
+     * is logged; a false one leaves the wake held for its replay.
+     */
+    private inner class WakeSessionBridge {
+        @JavascriptInterface
+        fun begin(): Long {
+            val sessionCount = foregroundSession.get()
+            Log.d("MainActivity", "canariWakes.begin: session=$sessionCount") // log-safe: a counter
+            return sessionCount
+        }
+
+        @JavascriptInterface
+        fun proven(begun: Long): Boolean = try {
+            val unlocked = !(getSystemService(KEYGUARD_SERVICE) as android.app.KeyguardManager).isDeviceLocked
+            val ok = HeldFrames.sessionProven(begun, foregroundSession.get(), isInForeground, unlocked)
+            Log.d("MainActivity", "canariWakes.proven: begun=$begun current=${foregroundSession.get()} foreground=$isInForeground unlocked=$unlocked -> $ok") // log-safe: a counter and three booleans
+            if (ok) {
+                val appContext = applicationContext
+                Thread({
+                    try {
+                        HeldFrameWorker.sessionProven(appContext)
+                    } catch (e: Exception) {
+                        Log.e("MainActivity", "canariWakes.proven: the held envelope wakes were not settled: ${e.javaClass.simpleName}") // log-safe: class name only
+                    }
+                }, "canari-held-frames-proven").start()
+            }
+            ok
+        } catch (e: Exception) {
+            Log.e("MainActivity", "canariWakes.proven: the proof could not be read - the held wakes stay held: ${e.javaClass.simpleName}") // log-safe: class name only
+            false
+        }
+    }
+
+    /**
      * THE STATUS AND NAVIGATION BAR ICONS FOLLOW THE PAGE'S THEME, AND THE PAGE IS THE ONLY THING
      * THAT KNOWS IT.
      *
@@ -1115,6 +1164,8 @@ class MainActivity : TauriActivity() {
     override fun onResume() {
         super.onResume()
         isInForeground = true
+        val sessionCount = foregroundSession.incrementAndGet()
+        Log.d("MainActivity", "onResume: foreground session $sessionCount") // log-safe: a counter
         // What an earlier process shared out, once per process - HERE because every door a share
         // comes in by (`onCreate`, `onNewIntent`) has been passed by the first resume, so a share
         // being taken back keeps its token and file (IncomingShare.sweepSharedOutOnce).

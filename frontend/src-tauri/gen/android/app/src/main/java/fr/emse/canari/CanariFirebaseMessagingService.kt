@@ -483,14 +483,6 @@ class CanariFirebaseMessagingService : FirebaseMessagingService() {
          */
         private val WELCOMES_ON_LANE = java.util.concurrent.ConcurrentHashMap<String, Int>()
 
-        /**
-         * The envelope ids whose salon push re-queued ITSELF behind a Welcome ([handleChannelMessage]): the
-         * run that re-queued must not record the envelope's draw - the re-queued run, which draws it,
-         * does. Added where the re-queue happens, removed (read) by the run that queued it a moment
-         * later on the same lane thread, so it is empty between pushes.
-         */
-        private val REQUEUED_ENVELOPES: MutableSet<String> = java.util.concurrent.ConcurrentHashMap.newKeySet()
-
         /** High-priority channel: DMs and group messages (sound + vibration). */
         const val CHANNEL_MESSAGES = "canari_messages_v3"
 
@@ -857,8 +849,9 @@ class CanariFirebaseMessagingService : FirebaseMessagingService() {
          * - the incoming-call RINGS (channel [CHANNEL_CALLS]): the in-app overlay rings now, and the
          *   ring's own screen must never outlive it;
          * - the notices on the messages channel that INVITE TO OPEN THE APP, which opening satisfies:
-         *   the outbox nudge, "a new device was added", the wake-up push's "could not be loaded" (the
-         *   queue it asked to drain is draining now) and the background worker's failure notice.
+         *   the outbox nudge, "a new device was added" and the background worker's failure notice.
+         *   The wake-up push's "could not be loaded" line is NOT here: it goes with [retireWakeLine],
+         *   which the held-frame takeover calls only while no held ENVELOPE wake stands behind it.
          *   None names a conversation, so no conversation event could ever retire them.
          * No missed-call notification exists, so no call banner can stay behind. The group summary
          * follows its children (`refreshBadgeSummary` at every conversation cancel).
@@ -881,12 +874,26 @@ class CanariFirebaseMessagingService : FirebaseMessagingService() {
                 }
                 CallRingAnswer.forgetAll(context)
                 // The notices that ask to open the app: it is open.
-                for (id in listOf(OUTBOX_NUDGE_NOTIF_ID, NEW_DEVICE_NOTIF_ID, WAKE_UNAVAILABLE_NOTIF_ID, FixedNotifIds.BACKGROUND_FAILURE)) {
+                for (id in listOf(OUTBOX_NUDGE_NOTIF_ID, NEW_DEVICE_NOTIF_ID, FixedNotifIds.BACKGROUND_FAILURE)) {
                     manager.cancel(id)
                 }
                 Log.d(TAG, "retireTakenOverNotifications: rings and the open-the-app notices retired - message, mention and reaction banners stay until their conversation is read or ended")
             } catch (e: Exception) {
                 Log.w(TAG, "retireTakenOverNotifications: ${e.message}") // log-safe: message of a system or native call (Exception); this try parses and names no user input
+            }
+        }
+
+        /**
+         * Withdraws the wake-up push's "could not be loaded" line ([WAKE_UNAVAILABLE_NOTIF_ID]): the
+         * queue it asked to drain is draining now. Called by [HeldFrameWorker] under the hold's
+         * lock, only when no held envelope wake stands behind the line ([HeldFrames.envelopeWakesHeld]).
+         */
+        fun retireWakeLine(context: Context) {
+            try {
+                (context.getSystemService(Context.NOTIFICATION_SERVICE) as NotificationManager).cancel(WAKE_UNAVAILABLE_NOTIF_ID)
+                Log.d(TAG, "retireWakeLine: the could-not-be-loaded line withdrawn")
+            } catch (e: Exception) {
+                Log.w(TAG, "retireWakeLine: ${e.javaClass.simpleName}")
             }
         }
 
@@ -5739,7 +5746,19 @@ class CanariFirebaseMessagingService : FirebaseMessagingService() {
         // A reaction to one of MY messages. It arrives typed `social` for the reason given at the
         // top, and leaves through the MESSAGE path, which is where everything it needs already is.
         if (isReaction) {
-            runWithWakeLock("fcm_reaction") { handleReactionNotification(data) }
+            // A reaction is ledgered like the rest of `social` ([WakeAnswer.ledgered]): a redelivered
+            // envelope would otherwise draw it twice. The claim is taken INSIDE the thread, so a thread
+            // that never starts leaves none; recorded when the draw ended, given back when it threw.
+            runWithWakeLock("fcm_reaction") {
+                if (!claimEnvelopeDraw(data)) return@runWithWakeLock
+                var ended = false
+                try {
+                    handleReactionNotification(data)
+                    ended = true
+                } finally {
+                    settleEnvelopeDraw(data, ended)
+                }
+            }
             return
         }
 
@@ -5779,14 +5798,21 @@ class CanariFirebaseMessagingService : FirebaseMessagingService() {
             // this process. The WakeLock is what [handleReactionNotification] already takes for the
             // same reason, one line below.
             // A copy of an ENVELOPE already drawn is not drawn again; the id is recorded once the banner is posted.
-            if (!claimEnvelopeDraw(data)) return
             runWithWakeLock("fcm_social") {
-                var shown = false
+                // The claim is taken INSIDE the thread: one that never starts leaves none.
+                if (!claimEnvelopeDraw(data)) return@runWithWakeLock
+                var ended = false
                 try {
-                    showSimpleNotification(title, body, deepLink, channel, socialLargeIcon(data), stableId, quiet)
-                    shown = true
+                    if (!androidx.core.app.NotificationManagerCompat.from(this).areNotificationsEnabled()) {
+                        // A FINAL decision: the OS drops every post of this app, a redelivery could not change it.
+                        Log.w(TAG, "showSimpleNotification: notifications are off for this app -> nothing posted type=$msgType")
+                    } else {
+                        showSimpleNotification(title, body, deepLink, channel, socialLargeIcon(data), stableId, quiet)
+                    }
+                    ended = true
                 } finally {
-                    settleEnvelopeDraw(data, shown)
+                    // A throw above is NOT a decision: the claim is given back and a redelivery draws.
+                    settleEnvelopeDraw(data, ended)
                 }
             }
             return
@@ -5806,17 +5832,15 @@ class CanariFirebaseMessagingService : FirebaseMessagingService() {
         if (msgType == "channel") {
             val salonId = data["channelId"]?.let { "channel_$it" }
             Log.d(TAG, "type=channel → groupId=${ConversationRef.of(salonId)} - background channel notification")
-            if (!claimEnvelopeDraw(data)) return
             runSerializedWithWakeLock("fcm_channel") {
-                var done = false
+                // The claim is taken INSIDE the lane task: a task that never starts leaves none, and the
+                // lane is serial, so two copies never claim at once in this process.
+                if (!claimEnvelopeDraw(data)) return@runSerializedWithWakeLock
+                var end = ChannelEnd.NOT_ENDED
                 try {
-                    handleChannelMessage(data)
-                    done = true
+                    end = handleChannelMessage(data)
                 } finally {
-                    // Recorded at the END of the lane work. A run that re-queued itself behind a Welcome
-                    // leaves its claim to the re-queued run, which ends it.
-                    val requeued = data[HeldFrames.ENVELOPE_KEY]?.let { REQUEUED_ENVELOPES.remove(it) } == true
-                    if (!requeued) settleEnvelopeDraw(data, done)
+                    settleChannelEnd(data, end)
                 }
             }
             return
@@ -8040,6 +8064,30 @@ class CanariFirebaseMessagingService : FirebaseMessagingService() {
         }
     }
 
+    /**
+     * How one channel push's lane task ended, which decides the envelope claim ([settleChannelEnd]).
+     * Everything that reached a decision is [ENDED]: a banner (the real one, or the generic one a
+     * late seed redraws in place), or a deliberate non-draw (foreground, read elsewhere, already
+     * alerted, nothing to announce, malformed). A throw, a refused re-queue or a task that never
+     * ended is [NOT_ENDED].
+     */
+    private enum class ChannelEnd {
+        /** Drawn, or finally decided not to be: recorded. */
+        ENDED,
+
+        /** The re-queued run owns the claim and settles it itself. */
+        HANDED_ON,
+
+        /** Did not end: the claim is given back, a redelivery draws. */
+        NOT_ENDED,
+    }
+
+    /** Ends a channel task's claim by how it [end]ed: exactly one settlement per claim on every exit. */
+    private fun settleChannelEnd(data: Map<String, String>, end: ChannelEnd) {
+        if (end == ChannelEnd.HANDED_ON) return
+        settleEnvelopeDraw(data, end == ChannelEnd.ENDED)
+    }
+
     /** What [dispatchEnvelope] came to. */
     private enum class EnvelopeRun {
         /** Handed to the router, and it draws a notification. */
@@ -9466,13 +9514,13 @@ class CanariFirebaseMessagingService : FirebaseMessagingService() {
      * and it is the only answer that still works when the ciphertext was too large to inline and
      * there is no text to scan.
      */
-    private fun handleChannelMessage(data: Map<String, String>) {
+    private fun handleChannelMessage(data: Map<String, String>): ChannelEnd {
         val channelId = data["channelId"] ?: ""
         // The salon as its log lines name it ([ConversationRef]).
         val salonId = "channel_$channelId"
         if (channelId.isEmpty()) {
             Log.e(TAG, "handleChannelMessage: channelId missing -> abort")
-            return
+            return ChannelEnd.ENDED // a final decision: a redelivery of the same push is the same push
         }
         val sessionId = data["senderSessionId"] ?: ""
         // UNWRAPPED ONCE FOR THE WHOLE PUSH: every mirror question below, the frame's seeds and the
@@ -9498,18 +9546,23 @@ class CanariFirebaseMessagingService : FirebaseMessagingService() {
             !graineSeedHeld(cacheKey, channelId, sessionId)
         ) {
             Log.d(TAG, "handleChannelMessage: the Welcome into key group ${seedGroupId.take(8)} is queued behind this push -> re-queued after it channel=${ConversationRef.of(salonId)} index=$messageIndex")
-            data[HeldFrames.ENVELOPE_KEY]?.let { REQUEUED_ENVELOPES.add(it) }
-            runSerializedWithWakeLock("fcm_channel", requeueOfThisFrame = true) {
-                var done = false
-                try {
-                    handleChannelMessage(data.toMap())
-                    done = true
-                } finally {
-                    val requeued = data[HeldFrames.ENVELOPE_KEY]?.let { REQUEUED_ENVELOPES.remove(it) } == true
-                    if (!requeued) settleEnvelopeDraw(data, done)
+            // OWNERSHIP OF THE CLAIM MOVES TO THE RE-QUEUED RUN, and only once the lane took it: a submit
+            // that threw leaves the claim here, given back by the caller (NOT_ENDED), so exactly one
+            // settlement happens on every exit.
+            try {
+                runSerializedWithWakeLock("fcm_channel", requeueOfThisFrame = true) {
+                    var end = ChannelEnd.NOT_ENDED
+                    try {
+                        end = handleChannelMessage(data.toMap())
+                    } finally {
+                        settleChannelEnd(data, end)
+                    }
                 }
+            } catch (e: Exception) {
+                Log.e(TAG, "handleChannelMessage: the re-queue was refused (${e.javaClass.simpleName}) -> the claim is given back channel=${ConversationRef.of(salonId)}")
+                return ChannelEnd.NOT_ENDED
             }
-            return
+            return ChannelEnd.HANDED_ON
         }
 
         // THE MIRROR FIRST, THEN THE FRAME THE MESSAGE CARRIES (channel-encryption §19). A seed the
@@ -9546,9 +9599,14 @@ class CanariFirebaseMessagingService : FirebaseMessagingService() {
             // process makes - the lane is the push service's single writer.
             Log.i(TAG, "handleChannelMessage: key group ${seedGroupId?.take(8)} absent -> join from the push queued channel=${ConversationRef.of(salonId)}")
             val copy = data.toMap()
-            runSerializedWithWakeLock("key_group_join", 90_000L) { joinKeyGroupFromPush(cacheKey, copy) }
+            try {
+                runSerializedWithWakeLock("key_group_join", 90_000L) { joinKeyGroupFromPush(cacheKey, copy) }
+            } catch (e: Exception) {
+                // The banner is up: this push ENDED. The app joins at its next foreground.
+                Log.e(TAG, "handleChannelMessage: the key-group join could not be queued (${e.javaClass.simpleName}) channel=${ConversationRef.of(salonId)}")
+            }
         }
-        if (!openable || seedHeld) return
+        if (!openable || seedHeld) return ChannelEnd.ENDED
 
         if (stamp == 0L) {
             // Nothing reached the shade, so there is no line for a seed to correct and the entry
@@ -9556,7 +9614,7 @@ class CanariFirebaseMessagingService : FirebaseMessagingService() {
             // disposition is the same for both: a foregrounded app, which the WebSocket already
             // served, or a message the socket already announced and the reader has since dismissed.
             synchronized(PENDING_CHANNEL_LOCK) { PENDING_CHANNEL_FRAMES.remove(pendingKey) }
-            return
+            return ChannelEnd.ENDED
         }
 
         // THE OTHER HALF OF THE OVERLAP, and the reason the entry was registered with a 0 stamp:
@@ -9573,6 +9631,10 @@ class CanariFirebaseMessagingService : FirebaseMessagingService() {
             Log.i(TAG, "handleChannelMessage: seed landed while the generic banner was going up -> redrawing channel=${ConversationRef.of(salonId)} index=$messageIndex")
             postChannelNotification(cacheKey, data, seedHeld = true, supersedes = stamp)
         }
+        // A GENERIC BANNER POSTED WHILE THE SEED IS LATE IS A DRAW: the held frame ([PENDING_CHANNEL_FRAMES])
+        // redraws it IN PLACE (`supersedes = stamp`, the line's own instant), so this push ENDED and a
+        // refused redelivery adds no second banner, where a released claim would post a second generic one.
+        return ChannelEnd.ENDED
     }
 
     /**

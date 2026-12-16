@@ -136,25 +136,44 @@ class HeldFrameWorker(context: Context, workerParams: WorkerParameters) :
 
         /**
          * The app came to the front: its engine owns the MLS state, so no replay may run beside it -
-         * every job is cancelled. THE FRAMES STAY HELD: the app may have opened offline, and a drain
-         * that never ran read nothing. A frame its drain did read is refused for good when the replay
-         * meets it, and dropped then. Called by [MainActivity.onResume], off the main thread, AFTER
+         * every job is cancelled. THE FRAMES STAY HELD, ENVELOPE WAKES TOO: a resume proves nothing
+         * (the app may have opened offline, or stopped at the PIN gate), and a drain that never ran
+         * read nothing. A frame its drain did read is refused for good when the replay meets it, and
+         * dropped then. The "could not be loaded" line is withdrawn here only while NO envelope wake is
+         * held (what a queued row stands for is drained by the app at once); with one held it waits for
+         * [sessionProven]. Called by [MainActivity.onResume], off the main thread, AFTER
          * `isInForeground = true`, under the hold's lock.
          */
         fun takenOverByApp(context: Context) {
             synchronized(HeldStore.LOCK) {
                 WorkManager.getInstance(context).cancelAllWorkByTag(HeldFrames.WORK_TAG)
                 val held = readStore(context)
-                // THE APP NOW SHOWS WHAT A HELD ENVELOPE WOULD DRAW: cleared (never the silent admission).
-                val cleared = HeldFrames.clearedByTakeover(held)
-                cleared.forEach { settle(context, it) }
-                if (cleared.isNotEmpty()) {
-                    Log.d(TAG, "takenOverByApp: ${cleared.size} held envelope wake(s) that would draw a banner cleared, the app shows their content")
-                    cancelUnmeteredWhenIdle(context)
+                if (HeldFrames.envelopeWakesHeld(held)) {
+                    Log.d(TAG, "takenOverByApp: an envelope wake is held -> its line stays until this session is proven, replays cancelled while the app is in front")
+                } else {
+                    CanariFirebaseMessagingService.retireWakeLine(context)
+                    if (held.isNotEmpty()) Log.d(TAG, "takenOverByApp: ${held.size} held frame(s) kept, replays cancelled while the app is in front")
                 }
-                val kept = held.size - cleared.size
-                if (kept > 0) Log.d(TAG, "takenOverByApp: $kept held frame(s) kept, replays cancelled while the app is in front")
             }
+        }
+
+        /**
+         * THIS FOREGROUND SESSION IS PROVEN ([HeldFrames.sessionProven], decided by the caller): its
+         * registration was answered, which swept the server's envelopes, and the app shows what they
+         * stood for. The held envelope wakes that would draw a banner are settled; the silent admission
+         * never is. The "could not be loaded" line is withdrawn unless an envelope wake is still held.
+         * Called by [MainActivity.WakeSessionBridge], off the main thread.
+         */
+        fun sessionProven(context: Context) {
+            val settled = synchronized(HeldStore.LOCK) {
+                val held = readStore(context)
+                val clearing = HeldFrames.clearedBySyncedSession(held)
+                clearing.forEach { settle(context, it) }
+                Log.d(TAG, "sessionProven: ${clearing.size} held envelope wake(s) that would draw a banner cleared, the app shows their content; ${held.size - clearing.size} kept")
+                if (!HeldFrames.envelopeWakesHeld(readStore(context))) CanariFirebaseMessagingService.retireWakeLine(context)
+                clearing.size
+            }
+            if (settled > 0) cancelUnmeteredWhenIdle(context)
         }
 
         /**

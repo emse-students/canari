@@ -176,14 +176,31 @@ object HeldFrames {
     const val ENVELOPE_KEY = "_envelopeId"
 
     /**
-     * The held envelope wakes the app's takeover clears: every one that would DRAW a banner
-     * (`silent` is not `true`), because the app now shows its content; a replay in front would only
-     * wait for the server's `gone`, and a registration that failed all session would draw it stale.
-     * NEVER a silent one - the welcome-request admission is silent, and only a member's device can
-     * admit the newcomer.
+     * The held envelope wakes a PROVEN foreground session clears: every one that would DRAW a banner
+     * (`silent` is not `true`), because the session's registration swept the server's envelopes and
+     * the open app shows their content. NEVER a silent one - the welcome-request admission is silent,
+     * and only a member's device can admit the newcomer. Not called by a plain resume: see [sessionProven].
      */
-    fun clearedByTakeover(held: List<HeldFrame>): List<HeldFrame> =
+    fun clearedBySyncedSession(held: List<HeldFrame>): List<HeldFrame> =
         wakesHeld(held).filter { isEnvelopeWake(it) && it.fields["silent"] != "true" }
+
+    /**
+     * Whether any envelope wake is still held, silent or not: the "could not be loaded" line they
+     * stand behind stays up while one is ([HeldFrameWorker.takenOverByApp]).
+     */
+    fun envelopeWakesHeld(held: List<HeldFrame>): Boolean = wakesHeld(held).any { isEnvelopeWake(it) }
+
+    /**
+     * THE PROOF that a foreground session has taken over what a held envelope wake stands for, from
+     * facts and no clock: the page began a registration in session [begun] (it asked
+     * `canariWakes.begin()` before sending), the server ANSWERED it (the page calls only then, and a
+     * registration needs the unlocked session, so a page stopped at the PIN gate never proves), the
+     * activity is still that session ([begun] equals [current], a counter bumped at every resume), in
+     * front, and the phone unlocked now. An offline resume, a registration that failed and a
+     * registration of an earlier session all fail it, and the held wake then stays held for its replay.
+     */
+    fun sessionProven(begun: Long, current: Long, foreground: Boolean, deviceUnlocked: Boolean): Boolean =
+        begun == current && foreground && deviceUnlocked
 
     /** Whether a held wake names an envelope (`envelopeId`) rather than a queued MLS row. */
     fun isEnvelopeWake(frame: HeldFrame): Boolean = WakeAnswer.refOf(frame.fields)?.source == WakeAnswer.Source.ENVELOPE

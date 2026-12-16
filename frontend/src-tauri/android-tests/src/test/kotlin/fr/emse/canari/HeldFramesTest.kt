@@ -490,13 +490,37 @@ class HeldFramesTest {
     }
 
     @Test
-    fun `the app's takeover clears the held envelopes that would draw a banner, never the admission`() {
+    fun `a proven session clears the held envelopes that would draw a banner, never the admission`() {
         val visible = HeldFrames.wake(mapOf("type" to "wake", "envelopeId" to "e1", "silent" to "false"), 5L, "u1")
         val admission = HeldFrames.wake(mapOf("type" to "wake", "envelopeId" to "e2", "silent" to "true"), null, "u1")
         val queued = HeldFrames.wake(wakeFields(), 6L, "u1")
         val frame = frame()
-        val cleared = HeldFrames.clearedByTakeover(listOf(visible, admission, queued, frame))
+        val cleared = HeldFrames.clearedBySyncedSession(listOf(visible, admission, queued, frame))
         assertEquals(listOf(visible), cleared)
         assertTrue("the admission stays held", admission !in cleared)
+    }
+
+    @Test
+    fun `the line stays while any envelope wake is held, the admission included`() {
+        val visible = HeldFrames.wake(mapOf("type" to "wake", "envelopeId" to "e1", "silent" to "false"), 5L, "u1")
+        val admission = HeldFrames.wake(mapOf("type" to "wake", "envelopeId" to "e2", "silent" to "true"), null, "u1")
+        val queued = HeldFrames.wake(wakeFields(), 6L, "u1")
+        assertTrue(HeldFrames.envelopeWakesHeld(listOf(visible)))
+        assertTrue(HeldFrames.envelopeWakesHeld(listOf(queued, admission)))
+        assertFalse(HeldFrames.envelopeWakesHeld(listOf(queued, frame())))
+        assertFalse(HeldFrames.envelopeWakesHeld(emptyList()))
+    }
+
+    /**
+     * THE PROOF, fact by fact: the session the page began in is the one now (a registration of an
+     * earlier resume proves nothing), the app is in front, the phone unlocked. A resume alone, an
+     * offline resume and a PIN gate never reach it (the page calls only once the server answered).
+     */
+    @Test
+    fun `a session is proven only by the same session, in front, on an unlocked phone`() {
+        assertTrue(HeldFrames.sessionProven(begun = 4, current = 4, foreground = true, deviceUnlocked = true))
+        assertFalse("a registration begun in an earlier resume", HeldFrames.sessionProven(3, 4, true, true))
+        assertFalse("the app left the front", HeldFrames.sessionProven(4, 4, false, true))
+        assertFalse("the phone is locked", HeldFrames.sessionProven(4, 4, true, false))
     }
 }
