@@ -60,8 +60,8 @@ maybe('minesweeper achievements against PostgreSQL', () => {
   /** One verified score at `step` (an instant), with the submitted challenge its foreign key needs. */
   async function score(label: string, userId: string, durationMs: number, step: number) {
     const challenge = await q(
-      `INSERT INTO minesweeper_challenges ("userId", seed, width, height, "mineCount", "startedAt", "expiresAt", status)
-       VALUES ($1, 's', 18, 32, 150, now(), now(), 'submitted') RETURNING id`,
+      `INSERT INTO minesweeper_challenges ("userId", seed, width, height, "mineCount", "startedAt", "expiresAt", status, "playedAt")
+       VALUES ($1, 's', 18, 32, 150, now(), now(), 'submitted', now()) RETURNING id`,
       [userId]
     );
     const row = await q(
@@ -221,14 +221,15 @@ maybe('minesweeper achievements against PostgreSQL', () => {
   });
 
   it('stats:promorank counts the ranked players of the caller own promo only', async () => {
-    const promoRank = (u: string, ms: number | null) => service['promoRankOf'](u, ms);
+    const promoRank = (u: string) => service['promoRankOf'](u);
     // Promo 2026 holds a (20 s) and b (30 s); the banned c is no one.
-    expect(await promoRank('a', 20_000)).toEqual({ promo: 2026, rank: 1 });
-    expect(await promoRank('b', 30_000)).toEqual({ promo: 2026, rank: 2 });
-    // d is alone in 2027 (the faster ones of 2026 do not count there); f has no cursus; no best, no rank.
-    expect(await promoRank('d', 10_000)).toEqual({ promo: 2027, rank: 1 });
-    expect(await promoRank('f', 35_000)).toBeNull();
-    expect(await promoRank('a', null)).toBeNull();
+    expect(await promoRank('a')).toEqual({ promo: 2026, rank: 1 });
+    expect(await promoRank('b')).toEqual({ promo: 2026, rank: 2 });
+    // d is alone in 2027 (the faster ones of 2026 do not count there); f has no cursus.
+    expect(await promoRank('d')).toEqual({ promo: 2027, rank: 1 });
+    expect(await promoRank('f')).toBeNull();
+    // g has a promo and no win: the query itself answers null.
+    expect(await promoRank('g')).toBeNull();
   });
 
   it('declare: a declaration with no game, the challenge checks, and the idempotence', async () => {
