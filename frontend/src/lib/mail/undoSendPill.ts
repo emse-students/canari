@@ -47,6 +47,11 @@ export function createUndoSendPill(deps: UndoSendDeps): UndoSendPill {
       showToast(m.mail_undo_send_too_late());
       return;
     }
+    if (message.reaction) {
+      Log.i('MAIL-UI', 'a reaction was cancelled by its undo');
+      showToast(m.mail_reaction_cancelled());
+      return;
+    }
     if (!alive) {
       // The take-back already turned the mail into a device draft (cancelSend): nothing is lost, and
       // the reader is told where it went because no composer will open for it.
