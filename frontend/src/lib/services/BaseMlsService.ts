@@ -343,6 +343,7 @@ import {
 } from '$lib/mls-client/addLockMarkers';
 import { ACCOUNT_KEY } from '$lib/utils/accountLocalKeys';
 import { publishGatewayOpen } from '$lib/mls-client/gatewayLink';
+import { inPageDocument } from '$lib/utils/pageScope';
 
 /** How a catch-up that holds the MLS mutex names itself to the scheduler - see `catchUpMutexHolder`. */
 const CATCH_UP_MUTEX_HOLDER = 'catch-up of';
@@ -3451,6 +3452,50 @@ export abstract class BaseMlsService implements IMlsService {
     settle?.reject(new MailboxListingIncompleteError(null, endedBy));
   }
 
+  /**
+   * Set by {@link whenWritesSettled}: this client pulls no more. Read by {@link mayPull}, so an ask
+   * and an owed pull being issued are both refused (the owed one is settled, as destroy() does).
+   */
+  private pullFenced = false;
+
+  /**
+   * Fences this client's pulling, then resolves when it has NO writer of its own left running. The
+   * browser-wide worker calls it between draining the calls it was asked for and `destroy()` (gate 2,
+   * `mls-shared-worker.md`), because a pull a call started keeps decrypting and persisting after the
+   * call returned, and `destroy()` latches the state writes - the frames it decrypted would be lost
+   * with the ratchet state, or drain on a destroyed client beside the successor.
+   *
+   * THE FENCE COMES FIRST, and it is what makes the wait a proof rather than a snapshot: a drain's own
+   * end issues the pull it owes (`issueOwedPull`) and a Welcome re-fetches for the groups left
+   * behind, each setting `pendingPullInFlight` before the scheduler reports idle. With pulls refused
+   * from here on, nothing can start one, so re-reading the pull and the scheduler until neither moves
+   * terminates by construction, with no clock. What a refused pull would have listed stays on the
+   * server, unacknowledged, for the successor.
+   *
+   * With no `messageCallback` nothing drains the queue (`processQueue` returns at once), so waiting for
+   * idle would hang for ever: it is answered at error and returns, as the mailbox barrier does.
+   */
+  async whenWritesSettled(): Promise<void> {
+    console.debug(
+      '[QUEUE] whenWritesSettled: pulls fenced, waiting for the pull and the scheduler'
+    );
+    this.pullFenced = true;
+    if (!this.messageCallback) {
+      console.error(
+        `[QUEUE] whenWritesSettled with no messageCallback - ${this.messageScheduler.getPendingCount()} queued message(s) can never drain here, so the wait was SKIPPED`
+      );
+      return;
+    }
+    for (;;) {
+      await this.pendingPullInFlight?.catch(() => {});
+      await this.messageScheduler.waitUntilIdle();
+      // `isIdle`, not `!draining`: a frame queued between the idle signal and this check (nothing
+      // draining yet, work waiting) is still a writer to come, and returning would leave it behind.
+      if (!this.pendingPullInFlight && this.messageScheduler.isIdle()) return;
+      console.debug('[QUEUE] whenWritesSettled: a writer moved while waiting, reading again');
+    }
+  }
+
   private async settleMailbox(): Promise<void> {
     await this.pendingPullInFlight?.catch(() => {});
     // AN OWED PULL IS PART OF THE MAILBOX this barrier speaks for: something asked for a listing
@@ -3955,6 +4000,14 @@ export abstract class BaseMlsService implements IMlsService {
 
   /** Drains per-group queues with round-robin scheduling and a global MLS mutex. */
   protected async processQueue(): Promise<void> {
+    if (this.isDestroyed()) {
+      // A drain scheduled before destroy() must not decrypt on a client the successor replaced: two
+      // writers on one ratchet. Its frames stay unacknowledged on the server.
+      console.error(
+        `[QUEUE] processQueue on a DESTROYED client - ${this.messageScheduler.getPendingCount()} queued message(s) left for the next owner`
+      );
+      return;
+    }
     if (!this.messageCallback) {
       // A frame reached the queue before the pipeline that consumes it existed. Nothing here can
       // drain it, and anything already waiting on `waitUntilIdle` is waiting for good - so this is
@@ -4276,6 +4329,12 @@ export abstract class BaseMlsService implements IMlsService {
    */
   private mayPull(when: 'asked' | 'issued'): boolean {
     if (this.userId === UNRESOLVED_USER_ID) return false;
+    if (this.pullFenced) {
+      // The fence is the worker's own close, so a refusal here is the designed end of the pulls: said
+      // at info, once per refusal, for the reader of the close.
+      console.info(`[PENDING] pull ${when} refused: this client is closing, its pulls are fenced`);
+      return false;
+    }
     if (this.socketRetired) {
       // AT A LEVEL THAT ACCUSES: the caller holds a client that was let go of, exactly as `connect`
       // says of a destroyed client - a pull from it would decrypt and ack for nobody.
@@ -4396,6 +4455,8 @@ export abstract class BaseMlsService implements IMlsService {
     let fetched = 0;
     /** Whether THIS pull listed the whole mailbox - the only kind that may settle the initial drain. */
     let emptied = false;
+    /** Set when a page landed on a client let go of: this pull listed nothing it may claim. */
+    let pageDropped = false;
 
     /**
      * ANNOUNCED WHILE IT RUNS, so the barrier can state a fact about the whole mailbox rather than
@@ -4427,12 +4488,24 @@ export abstract class BaseMlsService implements IMlsService {
         // property of that request, and a second copy here is a second number to keep true.
         await this.delivery.pullPendingMessagesJson({
           onPage: (rows) => {
+            if (this.isDestroyed() || this.pullFenced) {
+              // THE EXPECTED END OF A SIGN-OUT (or of the worker's close): the client was let go of
+              // while this pull was on the wire. Dropped HERE, before the queue, so nothing is
+              // decrypted or acknowledged on a client that no longer owns the ratchet; the rows stay
+              // on the server, unacknowledged, for the next owner. Not an error.
+              console.debug(
+                `[PENDING] pull landed on a ${this.isDestroyed() ? 'destroyed' : 'fenced'} client - ${rows.length} row(s) dropped before the queue, left on the server`
+              );
+              pageDropped = true;
+              return;
+            }
             fetched += rows.length;
             recordPendingMessagesFetched(rows.length);
             console.log(`[PENDING] Fetched ${rows.length} pending messages (${fetched} so far)`);
             this.enqueuePendingRows(rows as Record<string, unknown>[], listedAfterAck);
           },
         });
+        if (pageDropped) return;
         // Every page fetched and enqueued: the server holds nothing more for this device, which is
         // the fact the barrier is allowed to stand on - ON THE LINK IT STARTED ON. A socket that
         // opened meanwhile (`noteSocketOpened`) may have been preceded by frames queued while it was
@@ -5645,7 +5718,10 @@ export abstract class BaseMlsService implements IMlsService {
    * clears the count too (`tearDownLiveSession`), so the next account in this tab starts at zero.
    */
   protected endDocumentAfterRefusedRotation(): void {
-    if (typeof window === 'undefined') return;
+    if (!inPageDocument()) {
+      this.endWorkerAfterRefusedWrite();
+      return;
+    }
     const key = REFUSED_ROTATION_RELOADS_KEY;
     let done: number;
     try {
@@ -5673,6 +5749,41 @@ export abstract class BaseMlsService implements IMlsService {
       `[MLS] refused state write: reloading (${done + 1}/${MAX_REFUSED_ROTATION_RELOADS}) to start again from the state on disk`
     );
     this.reloadDocument();
+  }
+
+  /** The one listener told that this service ended its own writing (the host of a worker). */
+  private writerEndedListener: ((reason: string) => void) | null = null;
+
+  /**
+   * Registers who answers when this service latches its writes after a refused state write and there
+   * is no page to reload: the browser-wide MLS worker's host, which gives ownership up so the state
+   * never has two writers ({@link endWorkerAfterRefusedWrite}). One listener; a later call replaces it.
+   */
+  onWriterEnded(listener: (reason: string) => void): void {
+    this.writerEndedListener = listener;
+  }
+
+  /**
+   * The worker's answer to a refused state write ({@link endDocumentAfterRefusedRotation} has no page
+   * to reload there). The write latch is already set, so this worker persists nothing; left silent it
+   * would stay the owner while every ratchet advance of every tab was lost. So: say it at `error`
+   * and hand the decision to the host, which tells the tabs and gives ownership up. With no host
+   * listening the worker stays latched and says that too.
+   */
+  protected endWorkerAfterRefusedWrite(): void {
+    console.error(
+      '[MLS] refused state write in the browser-wide worker: another document writes this account state, so this worker writes nothing and gives ownership up'
+    );
+    const listener = this.writerEndedListener;
+    if (!listener) {
+      console.error('[MLS] no host listens for the end of this worker writing: it stays latched');
+      return;
+    }
+    try {
+      listener('a state write was refused as stale');
+    } catch (e) {
+      console.error('[MLS] the host failed to give ownership up after a refused write:', e);
+    }
   }
 
   /** The reload itself, apart so a test can observe it without unloading its runner. */

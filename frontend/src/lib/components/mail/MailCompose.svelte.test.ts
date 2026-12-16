@@ -14,6 +14,9 @@ import { emptyMessage } from '$lib/mail/mailCompose';
 import type { OutgoingMessage } from '$lib/mail/mailTypes';
 import type { SendOutcome } from '$lib/mail/mailOutbox.svelte';
 import { mailDraftStoreFor, mailLocalDraftKeys } from '$lib/mail/mailLocalDraft';
+import { MAIL_DRAFT_AUTOSAVE_IDLE_MS } from '$lib/mail/mailDraftAutosave';
+import { saveDraftRequest, sendMsgRequest } from '$lib/mail/zimbraRequests';
+import { OWN_DRAFT } from '$lib/mail/mailTypes';
 import MailCompose from './MailCompose.svelte';
 
 // Only the account id is read from the client: a factory with no original keeps the whole mail stack out of this suite.
@@ -59,6 +62,12 @@ function render(
     send: vi.fn(async (_message: OutgoingMessage): Promise<SendOutcome> => ({ kind: 'sent' })),
     saveDraft: vi.fn(async (_message: OutgoingMessage) => 'draft-1'),
     upload: vi.fn(),
+    message: vi.fn(),
+    download: vi.fn(async (r: { part: string }) => {
+      // Once any save ran, the opened draft is gone: its coordinates answer nothing.
+      if (r.part === 'bad' || api.saveDraft.mock.calls.length > 0) throw new Error('network');
+      return new Uint8Array([1, 2, 3]);
+    }),
     directory: vi.fn(async () => []),
   };
   const onClose = vi.fn();
@@ -106,7 +115,7 @@ function render(
     await new Promise((r) => setTimeout(r, 0));
     flushSync();
   };
-  return { app, api, onClose, target, stop, restored };
+  return { app, api, drafts, onClose, target, stop, restored };
 }
 
 describe('MailCompose close', () => {
@@ -141,6 +150,8 @@ describe('MailCompose close', () => {
     flushSync();
     const first = app.close();
     const second = app.close();
+    // The close first waits for any autosave in flight, so its own save starts a tick later.
+    await vi.waitFor(() => expect(api.saveDraft).toHaveBeenCalledOnce());
     saved('draft-1');
     await Promise.all([first, second]);
     expect(api.saveDraft).toHaveBeenCalledOnce();
@@ -642,5 +653,694 @@ describe('MailCompose header (owner, 2026-12-14: the phone header was ugly)', ()
   it('every header divider is the one colour', () => {
     const { target } = render(emptyMessage());
     expect(target.innerHTML).not.toContain('border-cn-border-field');
+  });
+});
+
+describe('MailCompose autosave (owner, 2026-12-16)', () => {
+  const type = (target: HTMLElement, text: string) => {
+    const body = target.querySelector('textarea')!;
+    body.value = text;
+    body.dispatchEvent(new Event('input', { bubbles: true }));
+    flushSync();
+  };
+  const IDLE = MAIL_DRAFT_AUTOSAVE_IDLE_MS;
+
+  afterEach(() => vi.useRealTimers());
+
+  it('saves once after the idle pause, not on every keystroke, and says so', async () => {
+    vi.useFakeTimers();
+    const { api, target } = render(emptyMessage());
+    type(target, 'Bon');
+    await vi.advanceTimersByTimeAsync(IDLE - 1);
+    type(target, 'Bonjour'); // typing again restarts the pause
+    await vi.advanceTimersByTimeAsync(IDLE - 1);
+    expect(api.saveDraft).not.toHaveBeenCalled();
+    await vi.advanceTimersByTimeAsync(1);
+    expect(api.saveDraft).toHaveBeenCalledOnce();
+    expect(api.saveDraft.mock.calls[0][0]).toMatchObject({ text: 'Bonjour' });
+    flushSync();
+    expect(target.querySelector('[data-mail-autosave="saved"]')).not.toBeNull();
+  });
+
+  it('skips a save when nothing changed since the last one, and reuses the draft id', async () => {
+    vi.useFakeTimers();
+    const { api, target } = render(emptyMessage());
+    type(target, 'A');
+    await vi.advanceTimersByTimeAsync(IDLE);
+    expect(api.saveDraft).toHaveBeenCalledTimes(1);
+    // The id the server answered is not an edit: it re-arms nothing that saves.
+    await vi.advanceTimersByTimeAsync(IDLE * 3);
+    expect(api.saveDraft).toHaveBeenCalledTimes(1);
+    type(target, 'AB');
+    await vi.advanceTimersByTimeAsync(IDLE);
+    expect(api.saveDraft).toHaveBeenCalledTimes(2);
+    expect(api.saveDraft.mock.calls[1][0]).toMatchObject({ text: 'AB', draftId: 'draft-1' });
+  });
+
+  it('runs one save at a time: a change during a save owes exactly one follow-up with the latest text', async () => {
+    vi.useFakeTimers();
+    const { api, target } = render(emptyMessage());
+    let finish!: (id: string) => void;
+    api.saveDraft.mockImplementationOnce(() => new Promise<string>((r) => (finish = r)));
+    type(target, 'one');
+    await vi.advanceTimersByTimeAsync(IDLE);
+    type(target, 'two');
+    await vi.advanceTimersByTimeAsync(IDLE);
+    type(target, 'three');
+    await vi.advanceTimersByTimeAsync(IDLE);
+    expect(api.saveDraft).toHaveBeenCalledOnce(); // still the first, in flight
+    finish('draft-9');
+    await vi.advanceTimersByTimeAsync(0);
+    expect(api.saveDraft).toHaveBeenCalledTimes(2);
+    expect(api.saveDraft.mock.calls[1][0]).toMatchObject({ text: 'three', draftId: 'draft-9' });
+  });
+
+  it('a failed autosave is shown discreetly, no toast, and the next change tries again', async () => {
+    vi.useFakeTimers();
+    const { api, target } = render(emptyMessage());
+    const toasts = toastStore.toasts.length;
+    api.saveDraft.mockRejectedValueOnce(new MailTransportError('unreachable', 'offline'));
+    type(target, 'x');
+    await vi.advanceTimersByTimeAsync(IDLE);
+    flushSync();
+    expect(target.querySelector('[data-mail-autosave="failed"]')).not.toBeNull();
+    expect(toastStore.toasts.length).toBe(toasts);
+    await vi.advanceTimersByTimeAsync(IDLE * 3); // no timer-driven retry
+    expect(api.saveDraft).toHaveBeenCalledOnce();
+    type(target, 'xy');
+    await vi.advanceTimersByTimeAsync(IDLE);
+    expect(api.saveDraft).toHaveBeenCalledTimes(2);
+  });
+
+  it('makes no attempt while the mailbox is unreachable', async () => {
+    vi.useFakeTimers();
+    const { api, target } = render(emptyMessage(), undefined, true);
+    type(target, 'x');
+    await vi.advanceTimersByTimeAsync(IDLE * 2);
+    expect(api.saveDraft).not.toHaveBeenCalled();
+  });
+
+  it('a close waits for the autosave in flight and does not save the same content twice', async () => {
+    vi.useFakeTimers();
+    const { app, api, onClose, target } = render(emptyMessage());
+    let finish!: (id: string) => void;
+    api.saveDraft.mockImplementationOnce(() => new Promise<string>((r) => (finish = r)));
+    type(target, 'hello');
+    await vi.advanceTimersByTimeAsync(IDLE);
+    const closing = app.close();
+    finish('draft-5');
+    await closing;
+    expect(api.saveDraft).toHaveBeenCalledOnce();
+    expect(onClose).toHaveBeenCalledOnce();
+  });
+
+  it('a close after later typing replaces the autosaved draft through its id', async () => {
+    vi.useFakeTimers();
+    const { app, api, target } = render(emptyMessage());
+    type(target, 'hello');
+    await vi.advanceTimersByTimeAsync(IDLE);
+    type(target, 'hello world');
+    await app.close();
+    expect(api.saveDraft).toHaveBeenCalledTimes(2);
+    expect(api.saveDraft.mock.calls[1][0]).toMatchObject({
+      text: 'hello world',
+      draftId: 'draft-1',
+    });
+  });
+
+  it('a send carries the autosaved draft id so the sent mail removes it, and nothing autosaves after', async () => {
+    vi.useFakeTimers();
+    const { api, target } = render({
+      ...emptyMessage(),
+      to: [{ address: 'bde@etu.emse.fr', name: 'BDE' }],
+    });
+    type(target, 'hello');
+    await vi.advanceTimersByTimeAsync(IDLE);
+    (target.querySelector('[data-mail-send]') as HTMLButtonElement).click();
+    await vi.advanceTimersByTimeAsync(0);
+    expect(api.send).toHaveBeenCalledOnce();
+    expect(api.send.mock.calls[0][0]).toMatchObject({ draftId: 'draft-1' });
+    type(target, 'hello again');
+    await vi.advanceTimersByTimeAsync(IDLE * 2);
+    expect(api.saveDraft).toHaveBeenCalledOnce();
+  });
+
+  it('a composer opened from an existing draft replaces it: autosave, close and send all carry its id', async () => {
+    vi.useFakeTimers();
+    const { app, api, target } = render({
+      ...emptyMessage(),
+      to: [{ address: 'bde@etu.emse.fr', name: 'BDE' }],
+      text: 'from the Zimbra web client',
+      draftId: 'foreign-7',
+    });
+    type(target, 'from the Zimbra web client, edited');
+    await vi.advanceTimersByTimeAsync(IDLE);
+    expect(api.saveDraft).toHaveBeenCalledOnce();
+    expect(api.saveDraft.mock.calls[0][0]).toMatchObject({ draftId: 'foreign-7' });
+    type(target, 'edited again');
+    await app.close();
+    expect(api.saveDraft.mock.calls[1][0]).toMatchObject({ draftId: 'draft-1' });
+  });
+
+  it('adopts the id each save answers, so a server that re-ids a replaced draft is followed, never doubled', async () => {
+    vi.useFakeTimers();
+    const { api, target } = render(emptyMessage());
+    api.saveDraft.mockResolvedValueOnce('id-a').mockResolvedValueOnce('id-b');
+    type(target, 'one');
+    await vi.advanceTimersByTimeAsync(IDLE);
+    type(target, 'two');
+    await vi.advanceTimersByTimeAsync(IDLE);
+    type(target, 'three');
+    await vi.advanceTimersByTimeAsync(IDLE);
+    expect(api.saveDraft.mock.calls.map((c) => c[0].draftId)).toEqual([null, 'id-a', 'id-b']);
+  });
+});
+
+describe('MailCompose autosave of a draft with attachments', () => {
+  const type = (target: HTMLElement, text: string) => {
+    const body = target.querySelector('textarea')!;
+    body.value = text;
+    body.dispatchEvent(new Event('input', { bubbles: true }));
+    flushSync();
+  };
+  const IDLE = MAIL_DRAFT_AUTOSAVE_IDLE_MS;
+  const ref = (part: string, filename: string) => ({
+    messageId: 'd-1',
+    part,
+    filename,
+    contentType: 'application/pdf',
+    size: 3,
+    contentId: null,
+    inline: false,
+  });
+  /** A draft the server holds with two files: reopened, the composer downloads them once. */
+  const reopened = (): OutgoingMessage => ({
+    ...emptyMessage(),
+    to: [{ address: 'bob@etu.emse.fr', name: 'Bob' }],
+    subject: 'PO',
+    text: 'server text',
+    draftId: 'd-1',
+  });
+  const KEPT = [ref('2', 'a.pdf'), ref('3', 'c.pdf')];
+  const stored = (...names: string[]) => ({
+    attachments: names.map((n, i) => ({ ...ref(String(10 + i), n), messageId: 'x' })),
+  });
+  const attach = (target: HTMLElement, name: string) => {
+    const input = target.querySelector<HTMLInputElement>('[data-mail-attach-input]')!;
+    Object.defineProperty(input, 'files', { value: [new File(['b'], name)], configurable: true });
+    input.dispatchEvent(new Event('change', { bubbles: true }));
+  };
+  /** Lets the sequential downloads of the reopened files finish. */
+  const settle = async () => {
+    for (let i = 0; i < 6; i++) await vi.advanceTimersByTimeAsync(0);
+  };
+  /** A composer on a draft with kept files; every upload gets a fresh id, like Zimbra's. */
+  const open = async (initial = reopened(), keptFiles = KEPT) => {
+    const c = render(initial, undefined, false, { kind: 'draft', keptFiles });
+    let k = 0;
+    c.api.upload.mockImplementation(async (f: { filename: string }) => ({
+      uploadId: `up${++k}`,
+      filename: f.filename,
+      contentType: 'text/plain',
+      size: 1,
+    }));
+    let n = 1;
+    c.api.saveDraft.mockImplementation(async () => `d-${++n}`);
+    await settle();
+    return c;
+  };
+  /** The upload ids every save carried, flattened: none may repeat. */
+  const aids = (api: { saveDraft: { mock: { calls: unknown[][] } } }) =>
+    (api.saveDraft.mock.calls as [OutgoingMessage][]).flatMap((c) =>
+      c[0].attachments.map((a) => a.uploadId)
+    );
+  const autosaveLine = (target: HTMLElement) =>
+    target.querySelector('[data-mail-autosave]')?.getAttribute('data-mail-autosave');
+  const toasts = () => toastStore.toasts.map((t) => t.message).join('|');
+  afterEach(() => vi.useRealTimers());
+
+  it('the files of a reopened draft show as chips with their names from the open read: no download, nothing dirty', async () => {
+    vi.useFakeTimers();
+    const c = await open();
+    await vi.advanceTimersByTimeAsync(0);
+    expect(c.api.download).not.toHaveBeenCalled();
+    expect(c.target.textContent).toContain('a.pdf');
+    expect(c.target.textContent).toContain('c.pdf');
+    await vi.advanceTimersByTimeAsync(IDLE * 3);
+    await c.app.close();
+    expect(c.api.saveDraft).not.toHaveBeenCalled();
+    expect(c.api.download).not.toHaveBeenCalled();
+  });
+
+  it('removing one of the reopened files rebuilds the draft from the other: a fresh id, no part id', async () => {
+    vi.useFakeTimers();
+    const c = await open();
+    await vi.advanceTimersByTimeAsync(0);
+    c.target.querySelector<HTMLButtonElement>('[aria-label*="a.pdf"]')!.click();
+    flushSync();
+    c.api.message.mockResolvedValue(stored('c.pdf'));
+    type(c.target, 'one');
+    await vi.advanceTimersByTimeAsync(IDLE);
+    const first = c.api.saveDraft.mock.calls[0][0];
+    expect(first.attachments.map((a) => a.filename)).toEqual(['c.pdf']);
+    expect(first.attachments.map((a) => a.uploadId)).toEqual(['up1']);
+    expect(first.forwardedParts).toEqual([]);
+    // Only the file that stays was fetched, and it was uploaded afresh.
+    expect(c.api.download).toHaveBeenCalledTimes(1);
+    expect(c.api.upload).toHaveBeenCalledTimes(1);
+  });
+
+  it('removing a reopened file AFTER an autosave rebuilds from the bytes fetched before that save', async () => {
+    vi.useFakeTimers();
+    const c = await open();
+    c.api.message.mockResolvedValue(stored('a.pdf', 'c.pdf'));
+    type(c.target, 'one');
+    await vi.advanceTimersByTimeAsync(IDLE);
+    // Both files were fetched before the save replaced the draft; any later fetch would fail.
+    expect(c.api.download).toHaveBeenCalledTimes(2);
+    c.target.querySelector<HTMLButtonElement>('[aria-label*="a.pdf"]')!.click();
+    flushSync();
+    c.api.message.mockResolvedValue(stored('c.pdf'));
+    type(c.target, 'two');
+    await vi.advanceTimersByTimeAsync(IDLE);
+    expect(c.api.saveDraft).toHaveBeenCalledTimes(2);
+    const rebuilt = c.api.saveDraft.mock.calls[1][0];
+    expect(rebuilt.forwardedParts).toEqual([]);
+    expect(rebuilt.attachments.map((a) => a.filename)).toEqual(['c.pdf']);
+    expect(c.api.download).toHaveBeenCalledTimes(2);
+    expect(autosaveLine(c.target)).toBe('saved');
+  });
+
+  it('a fetch that fails before the first save saves nothing, says so, and is retried on the next change', async () => {
+    vi.useFakeTimers();
+    const c = await open(reopened(), [ref('2', 'a.pdf'), ref('bad', 'c.pdf')]);
+    type(c.target, 'one');
+    await vi.advanceTimersByTimeAsync(IDLE);
+    expect(c.api.saveDraft).not.toHaveBeenCalled();
+    expect(autosaveLine(c.target)).toBe('blocked');
+    // The reader drops the file that cannot be fetched: the next change saves.
+    c.target.querySelector<HTMLButtonElement>('[aria-label*="c.pdf"]')!.click();
+    flushSync();
+    type(c.target, 'two');
+    await vi.advanceTimersByTimeAsync(IDLE);
+    expect(c.api.saveDraft).toHaveBeenCalledTimes(1);
+  });
+
+  it('a read-back that shows another number of parts than the save carried is not trusted', async () => {
+    vi.useFakeTimers();
+    const c = await open();
+    c.api.saveDraft.mockResolvedValue('d-2');
+    c.api.message.mockResolvedValueOnce(stored('a.pdf'));
+    type(c.target, 'one');
+    await vi.advanceTimersByTimeAsync(IDLE);
+    c.api.message.mockResolvedValue(stored('a.pdf', 'c.pdf'));
+    type(c.target, 'two');
+    await vi.advanceTimersByTimeAsync(IDLE);
+    const second = c.api.saveDraft.mock.calls[1][0];
+    expect(second.forwardedParts).toEqual([]);
+    expect(second.attachments.map((a) => a.filename)).toEqual(['a.pdf', 'c.pdf']);
+  });
+
+  it('a close whose save answer is lost leaves no record: the next close rebuilds', async () => {
+    vi.useFakeTimers();
+    const c = await open();
+    c.api.saveDraft.mockRejectedValueOnce(new Error('network'));
+    type(c.target, 'one');
+    await c.app.close();
+    await vi.advanceTimersByTimeAsync(0);
+    expect(c.api.saveDraft).toHaveBeenCalledTimes(1);
+    c.api.saveDraft.mockResolvedValue('d-2');
+    await c.app.close();
+    const second = c.api.saveDraft.mock.calls[1][0];
+    expect(second.forwardedParts).toEqual([]);
+    expect(second.attachments.map((a) => a.filename)).toEqual(['a.pdf', 'c.pdf']);
+  });
+
+  it('a close waits for a file still uploading, so it is saved with the draft', async () => {
+    vi.useFakeTimers();
+    const c = await open(reopened(), []);
+    let release!: () => void;
+    const gate = new Promise<void>((r) => (release = r));
+    c.api.upload.mockImplementation(async (f: { filename: string }) => {
+      await gate;
+      return { uploadId: 'late', filename: f.filename, contentType: 'text/plain', size: 1 };
+    });
+    attach(c.target, 'late.txt');
+    await vi.advanceTimersByTimeAsync(0);
+    const closing = c.app.close();
+    await vi.advanceTimersByTimeAsync(0);
+    expect(c.api.saveDraft).not.toHaveBeenCalled();
+    release();
+    await vi.advanceTimersByTimeAsync(0);
+    await closing;
+    expect(c.api.saveDraft.mock.calls[0][0].attachments.map((a) => a.uploadId)).toEqual(['late']);
+  });
+
+  it('a chip removed while a rebuild uploads is left out, never a blocked save', async () => {
+    vi.useFakeTimers();
+    const c = await open(reopened(), []);
+    attach(c.target, 'b.txt');
+    await vi.advanceTimersByTimeAsync(0);
+    attach(c.target, 'd.txt');
+    await vi.advanceTimersByTimeAsync(0);
+    c.api.message.mockRejectedValueOnce(new Error('network'));
+    type(c.target, 'one');
+    await vi.advanceTimersByTimeAsync(IDLE);
+    // The read-back failed: the next save rebuilds, and its first re-upload is slow.
+    let release!: () => void;
+    const gate = new Promise<void>((r) => (release = r));
+    let calls = 0;
+    c.api.upload.mockImplementation(async (f: { filename: string }) => {
+      if (++calls === 1) await gate;
+      return { uploadId: `re${calls}`, filename: f.filename, contentType: 'text/plain', size: 1 };
+    });
+    c.api.message.mockResolvedValue(stored('d.txt'));
+    type(c.target, 'two');
+    await vi.advanceTimersByTimeAsync(IDLE);
+    c.target.querySelector<HTMLButtonElement>('[aria-label*="d.txt"]')!.click();
+    flushSync();
+    release();
+    await vi.advanceTimersByTimeAsync(0);
+    expect(c.api.saveDraft).toHaveBeenCalledTimes(2);
+    expect(autosaveLine(c.target)).toBe('saved');
+  });
+
+  it('a text-only autosave after a save keeps every part by mp: no upload, no aid', async () => {
+    vi.useFakeTimers();
+    const c = await open();
+    await vi.advanceTimersByTimeAsync(0);
+    c.api.message.mockResolvedValue(stored('a.pdf', 'c.pdf'));
+    type(c.target, 'one');
+    await vi.advanceTimersByTimeAsync(IDLE);
+    // The open read seeded what the server holds: the first save keeps its parts, the files are fetched
+    // once BEFORE it (the save replaces the draft), and nothing is uploaded.
+    expect(c.api.saveDraft.mock.calls[0][0].forwardedParts).toEqual([
+      { messageId: OWN_DRAFT, part: '2' },
+      { messageId: OWN_DRAFT, part: '3' },
+    ]);
+    expect(c.api.upload).not.toHaveBeenCalled();
+    expect(c.api.download).toHaveBeenCalledTimes(2);
+    type(c.target, 'two');
+    await vi.advanceTimersByTimeAsync(IDLE);
+    const second = c.api.saveDraft.mock.calls[1][0];
+    expect(second.draftId).toBe('d-2');
+    expect(second.attachments).toEqual([]);
+    expect(second.forwardedParts).toEqual([
+      { messageId: OWN_DRAFT, part: '10' },
+      { messageId: OWN_DRAFT, part: '11' },
+    ]);
+    expect(c.api.upload).not.toHaveBeenCalled();
+    expect(c.api.download).toHaveBeenCalledTimes(2);
+    const wire = saveDraftRequest(second) as { SaveDraftRequest: { m: Record<string, any> } };
+    expect(wire.SaveDraftRequest.m.id).toBe('d-2');
+    expect(wire.SaveDraftRequest.m.attach.mp).toEqual([
+      { mid: 'd-2', part: '10' },
+      { mid: 'd-2', part: '11' },
+    ]);
+  });
+
+  it('no autosave loop when nothing changed, even though Zimbra renumbers the parts', async () => {
+    vi.useFakeTimers();
+    const c = await open();
+    await vi.advanceTimersByTimeAsync(0);
+    let n = 0;
+    c.api.message.mockImplementation(async () => ({
+      attachments: [ref(String(++n + 20), 'a.pdf'), ref(String(++n + 20), 'c.pdf')],
+    }));
+    type(c.target, 'one');
+    await vi.advanceTimersByTimeAsync(IDLE);
+    await vi.advanceTimersByTimeAsync(IDLE * 10);
+    expect(c.api.saveDraft).toHaveBeenCalledTimes(1);
+  });
+
+  it('a file added after a save: mp of every part plus ONE new aid', async () => {
+    vi.useFakeTimers();
+    const c = await open();
+    await vi.advanceTimersByTimeAsync(0);
+    c.api.message.mockResolvedValue(stored('a.pdf', 'c.pdf'));
+    type(c.target, 'one');
+    await vi.advanceTimersByTimeAsync(IDLE);
+    attach(c.target, 'b.txt');
+    await vi.advanceTimersByTimeAsync(IDLE);
+    const added = c.api.saveDraft.mock.calls[1][0];
+    expect(added.attachments.map((a) => a.filename)).toEqual(['b.txt']);
+    expect(added.forwardedParts).toEqual([
+      { messageId: OWN_DRAFT, part: '10' },
+      { messageId: OWN_DRAFT, part: '11' },
+    ]);
+    // One upload in all: the new file. The kept ones were fetched once, before the first save.
+    expect(c.api.upload).toHaveBeenCalledTimes(1);
+    expect(c.api.download).toHaveBeenCalledTimes(2);
+  });
+
+  it('a failed read-back is never guessed: the next save sends every file again, aids always fresh', async () => {
+    vi.useFakeTimers();
+    const c = await open();
+    // The same id each time: only the read-back, not a new id, tells what the server holds.
+    c.api.saveDraft.mockResolvedValue('d-2');
+    c.api.message.mockResolvedValueOnce(stored('a.pdf', 'c.pdf'));
+    type(c.target, 'one');
+    await vi.advanceTimersByTimeAsync(IDLE);
+    // The second save is a text-only keep, and its read-back fails: the saved parts are now unknown.
+    c.api.message.mockRejectedValueOnce(new Error('network'));
+    type(c.target, 'two');
+    await vi.advanceTimersByTimeAsync(IDLE);
+    c.api.message.mockResolvedValue(stored('a.pdf', 'c.pdf'));
+    type(c.target, 'three');
+    await vi.advanceTimersByTimeAsync(IDLE);
+    const second = c.api.saveDraft.mock.calls[2][0];
+    expect(second.forwardedParts).toEqual([]);
+    expect(second.attachments.map((a) => a.filename)).toEqual(['a.pdf', 'c.pdf']);
+    const sent = aids(c.api);
+    expect(new Set(sent).size).toBe(sent.length);
+  });
+
+  it('a file removed while a save carrying it is in flight is rebuilt away, never kept', async () => {
+    vi.useFakeTimers();
+    const c = await open(reopened(), []);
+    attach(c.target, 'b.txt');
+    await vi.advanceTimersByTimeAsync(0);
+    attach(c.target, 'd.txt');
+    await vi.advanceTimersByTimeAsync(0);
+    let release!: () => void;
+    const gate = new Promise<void>((r) => (release = r));
+    c.api.saveDraft.mockImplementation(async () => {
+      await gate;
+      return 'd-2';
+    });
+    // The read-back still lists the removed file: the server saved it before the removal.
+    c.api.message.mockResolvedValue(stored('b.txt', 'd.txt'));
+    type(c.target, 'one');
+    await vi.advanceTimersByTimeAsync(IDLE);
+    expect(c.api.saveDraft.mock.calls[0][0].attachments.map((a) => a.filename)).toEqual([
+      'b.txt',
+      'd.txt',
+    ]);
+    c.target.querySelector<HTMLButtonElement>('[aria-label*="b.txt"]')!.click();
+    flushSync();
+    release();
+    await vi.advanceTimersByTimeAsync(0);
+    c.api.saveDraft.mockImplementation(async () => 'd-3');
+    await vi.advanceTimersByTimeAsync(IDLE);
+    const second = c.api.saveDraft.mock.calls[1][0];
+    expect(second.forwardedParts).toEqual([]);
+    expect(second.attachments.map((a) => a.filename)).toEqual(['d.txt']);
+    const sent = aids(c.api);
+    expect(new Set(sent).size).toBe(sent.length);
+  });
+
+  it('two files of the same name raise no issue: removing one rebuilds with the other', async () => {
+    vi.useFakeTimers();
+    const c = await open(reopened(), []);
+    attach(c.target, 'same.txt');
+    await vi.advanceTimersByTimeAsync(0);
+    attach(c.target, 'same.txt');
+    await vi.advanceTimersByTimeAsync(0);
+    c.api.message.mockResolvedValue(stored('same.txt', 'same.txt'));
+    type(c.target, 'one');
+    await vi.advanceTimersByTimeAsync(IDLE);
+    c.target.querySelectorAll<HTMLButtonElement>('[aria-label*="same.txt"]')[0].click();
+    flushSync();
+    await vi.advanceTimersByTimeAsync(IDLE);
+    const second = c.api.saveDraft.mock.calls[1][0];
+    expect(second.forwardedParts).toEqual([]);
+    expect(second.attachments).toHaveLength(1);
+    const sent = aids(c.api);
+    expect(new Set(sent).size).toBe(sent.length);
+  });
+
+  it('a close right after an autosave saves no second draft', async () => {
+    vi.useFakeTimers();
+    const c = await open();
+    await vi.advanceTimersByTimeAsync(0);
+    c.api.message.mockResolvedValue(stored('a.pdf', 'c.pdf'));
+    type(c.target, 'one');
+    await vi.advanceTimersByTimeAsync(IDLE);
+    await c.app.close();
+    expect(c.api.saveDraft).toHaveBeenCalledTimes(1);
+  });
+
+  it('the send after an autosave names the saved draft and keeps its parts by mp', async () => {
+    vi.useFakeTimers();
+    const c = await open();
+    await vi.advanceTimersByTimeAsync(0);
+    c.api.message.mockResolvedValue(stored('a.pdf', 'c.pdf'));
+    type(c.target, 'one');
+    await vi.advanceTimersByTimeAsync(IDLE);
+    c.target.querySelector<HTMLButtonElement>('[data-mail-send]')!.click();
+    await vi.advanceTimersByTimeAsync(0);
+    const sent = c.api.send.mock.calls[0][0];
+    expect(sent).toMatchObject({ draftId: 'd-2', attachments: [] });
+    const wire = sendMsgRequest(sent) as { SendMsgRequest: { m: Record<string, any> } };
+    expect(wire.SendMsgRequest.m.did).toBe('d-2');
+    expect(wire.SendMsgRequest.m.attach.mp).toEqual([
+      { mid: 'd-2', part: '10' },
+      { mid: 'd-2', part: '11' },
+    ]);
+  });
+
+  it('a rebuild whose fetch fails commits nothing and says so', async () => {
+    vi.useFakeTimers();
+    const c = await open(reopened(), [ref('2', 'a.pdf'), ref('bad', 'c.pdf'), ref('4', 'd.pdf')]);
+    c.target.querySelector<HTMLButtonElement>('[aria-label*="d.pdf"]')!.click();
+    flushSync();
+    c.target.querySelector<HTMLButtonElement>('[data-mail-send]')!.click();
+    await settle();
+    expect(c.api.send).not.toHaveBeenCalled();
+    expect(toasts()).not.toBe('');
+    // The remaining chips are still there, and the reader can try again.
+    expect(c.target.textContent).toContain('a.pdf');
+    expect(c.target.textContent).toContain('c.pdf');
+  });
+
+  it('attaching or removing is ignored while a send is in flight', async () => {
+    vi.useFakeTimers();
+    const c = await open(reopened(), []);
+    attach(c.target, 'b.txt');
+    await vi.advanceTimersByTimeAsync(0);
+    c.api.send.mockImplementation(() => new Promise(() => {}));
+    c.target.querySelector<HTMLButtonElement>('[data-mail-send]')!.click();
+    await vi.advanceTimersByTimeAsync(0);
+    c.target.querySelectorAll<HTMLButtonElement>('[aria-label*="b.txt"]')[0].click();
+    flushSync();
+    expect(c.target.textContent).toContain('b.txt');
+  });
+
+  it('a keystroke during a slow close save fires no second save', async () => {
+    vi.useFakeTimers();
+    const { api, target, app } = render(
+      { ...emptyMessage(), text: 'first draft' },
+      undefined,
+      false,
+      { kind: 'draft' }
+    );
+    let release!: () => void;
+    const gate = new Promise<void>((r) => (release = r));
+    api.saveDraft.mockImplementation(async () => {
+      await gate;
+      return 'd-1';
+    });
+    type(target, 'typed');
+    const closing = app.close();
+    await vi.advanceTimersByTimeAsync(0);
+    expect(api.saveDraft).toHaveBeenCalledTimes(1);
+    type(target, 'typed more');
+    await vi.advanceTimersByTimeAsync(IDLE * 2);
+    expect(api.saveDraft).toHaveBeenCalledTimes(1);
+    release();
+    await closing;
+  });
+});
+
+describe('MailCompose on a draft of the server', () => {
+  const BOX = 'ada@etu.emse.fr';
+  const resumed = (): OutgoingMessage => ({
+    ...emptyMessage(),
+    to: [{ address: 'bob@etu.emse.fr', name: 'Bob' }],
+    subject: 'PO',
+    text: 'the server text',
+    draftId: 'd-9',
+  });
+  const kept = (over: Record<string, unknown> = {}) => ({
+    to: [{ address: 'bob@etu.emse.fr', name: 'Bob' }],
+    cc: [],
+    bcc: [],
+    subject: 'PO',
+    text: 'typed on this device',
+    origin: null,
+    draftId: 'd-9',
+    suid: 's',
+    ...over,
+  });
+  const device = { userId: 'user-r', kind: 'draft' };
+  const store = () => mailDraftStoreFor('user-r', () => KEY, BOX);
+
+  it('restores the kept copy when it is based on the draft being opened', async () => {
+    localStorage.clear();
+    await store().save('draft:d-9', kept({ basedDate: 500 }));
+    const c = render(resumed(), device, false, { basedDate: 500, keep: true });
+    await c.restored();
+    expect(c.target.querySelector('textarea')!.value).toBe('typed on this device');
+  });
+
+  it('keeps the SERVER text, says so, and drops the copy when the server draft moved on', async () => {
+    localStorage.clear();
+    await store().save('draft:d-9', kept({ basedDate: 400 }));
+    const c = render(resumed(), device, false, { basedDate: 500, keep: true });
+    await c.restored();
+    expect(c.target.querySelector('textarea')!.value).toBe('the server text');
+    expect(toastStore.toasts.map((t) => t.message).join('|')).toContain('modifié ailleurs');
+    expect(await store().load('draft:d-9')).toBeNull();
+  });
+
+  it('a save under a new id moves the kept copy to the slot of that id', async () => {
+    localStorage.clear();
+    const c = render(resumed(), device, false, { basedDate: 500, keep: true });
+    await c.restored();
+    const body = c.target.querySelector('textarea')!;
+    body.value = 'typed after the open';
+    body.dispatchEvent(new Event('input', { bubbles: true }));
+    flushSync();
+    await vi.waitFor(async () => expect(await store().load('draft:d-9')).not.toBeNull());
+    await c.app.adoptSavedId('d-10');
+    expect(await store().load('draft:d-9')).toBeNull();
+    expect(await store().load('draft:d-10')).toMatchObject({
+      draftId: 'd-10',
+      text: 'typed after the open',
+      basedDate: null,
+    });
+  });
+
+  it('a write in flight when the id is adopted lands on the OLD slot, then moves with the new base', async () => {
+    localStorage.clear();
+    const c = render(resumed(), device, false, { basedDate: 500, keep: true });
+    await c.restored();
+    const realSave = c.drafts!.save.bind(c.drafts!);
+    let release!: () => void;
+    const gate = new Promise<void>((r) => (release = r));
+    let first = true;
+    c.drafts!.save = async (slot, value) => {
+      if (first) {
+        first = false;
+        await gate;
+      }
+      return realSave(slot, value);
+    };
+    const body = c.target.querySelector('textarea')!;
+    const typeIn = (text: string) => {
+      body.value = text;
+      body.dispatchEvent(new Event('input', { bubbles: true }));
+      flushSync();
+    };
+    typeIn('one'); // the write is now in flight, held at the gate
+    typeIn('two'); // queued behind it, typed under the OLD base
+    const adopted = c.app.adoptSavedId('d-10');
+    typeIn('three'); // typed after the swap: the NEW slot and base
+    release();
+    await adopted;
+    await vi.waitFor(async () =>
+      expect(await store().load('draft:d-10')).toMatchObject({ text: 'three', basedDate: null })
+    );
+    expect(await store().load('draft:d-9')).toBeNull();
   });
 });

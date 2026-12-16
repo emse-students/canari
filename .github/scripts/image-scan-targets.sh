@@ -12,7 +12,7 @@
 #      EXCEPT A SHIPPED STAGE THAT UPGRADES ITS BASE'S PACKAGES (`apk upgrade`, `apt-get upgrade`):
 #      its base is precisely what it does not run, and scanning that reference would report what the
 #      upgrade fixed. Such a Dockerfile is listed as `dockerfile:<path from the root>`, and
-#      `image-scan.sh` builds it and scans the result (the patched adminer, owner 2026-11-13). The
+#      `image-scan.sh` builds it and scans the result (frontend, call-service, chat-gateway). The
 #      rule reads the file, so the next one is covered on the day it is written. (A shipped stage that
 #      only ADDS packages keeps its base reference: what it adds is not scanned - a known boundary.)
 #   2. EVERY THIRD-PARTY `image:` of the compose files an estate runs - production's, dev's and the

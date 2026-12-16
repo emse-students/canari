@@ -353,6 +353,8 @@ test-ci-scripts: lint-ci-scripts
 	@bash .github/scripts/tests/pre-commit-restage.test.sh
 	@bash .github/scripts/tests/local-ci.test.sh
 	@bash .github/scripts/tests/machine-slot.test.sh
+	@bun .github/scripts/tests/slot-capacity.test.mjs
+	@bun .github/scripts/tests/artifact-cache.test.mjs
 	@bash .github/scripts/tests/dev-reset-guards.test.sh
 	@bun test ./tools/dev-seed/
 	@bun test ./tools/play-vitals/

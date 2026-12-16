@@ -49,7 +49,15 @@ function message(id: string, to: number, cc = 0): MailMessage {
 async function render(messages: MailMessage[], selfAddresses: string[] = ['me@etu.emse.fr']) {
   const conversation: MailConversation = { id: 'c1', subject: 'Gala', messages };
   let acted: ((op: string, ids: string[]) => void) | undefined;
+  const unsubscribeOutbox = vi.fn();
+  let outboxHandler: ((event: { kind: string; origin?: string | null }) => void) | undefined;
   const client = {
+    outbox: {
+      onEvent: vi.fn((handler: (event: { kind: string; origin?: string | null }) => void) => {
+        outboxHandler = handler;
+        return unsubscribeOutbox;
+      }),
+    },
     store: {
       offline: false,
       keptThread: vi.fn(async () => null),
@@ -82,12 +90,29 @@ async function render(messages: MailMessage[], selfAddresses: string[] = ['me@et
       onComposeMessage: vi.fn(),
     },
   });
-  mounted.push(() => void unmount(app));
+  let gone = false;
+  const unmountOnce = () => {
+    if (gone) return;
+    gone = true;
+    void unmount(app);
+  };
+  mounted.push(unmountOnce);
   await vi.waitFor(() =>
     expect(target.querySelector('[data-mail-message-actions]')).not.toBeNull()
   );
   flushSync();
-  return { target, onCompose, acted: (op: string, ids: string[]) => acted?.(op, ids) };
+  return {
+    target,
+    onCompose,
+    client,
+    unsubscribeOutbox,
+    unmountApp: unmountOnce,
+    setServer: (next: MailMessage[]) => {
+      conversation.messages = next;
+    },
+    sendAnswered: (origin: string | null) => outboxHandler?.({ kind: 'send_answered', origin }),
+    acted: (op: string, ids: string[]) => acted?.(op, ids),
+  };
 }
 
 const labels = (root: Element) =>
@@ -248,5 +273,42 @@ describe('MailThread one grid for folded and open messages', () => {
       expect(row!.className).toContain('py-3');
       expect(row!.className).not.toMatch(/bg-cn-surface|rounded|\bpx-/);
     }
+  });
+});
+
+describe('MailThread after a send is accepted', () => {
+  it('reads the conversation again for an answer to one of its messages, and draws and scrolls to the reply', async () => {
+    const scroll = vi.fn();
+    Element.prototype.scrollIntoView = scroll;
+    const { target, client, setServer, sendAnswered } = await render([message('1', 2)]);
+    await vi.waitFor(() => expect(scroll).toHaveBeenCalledTimes(1));
+    expect(client.api.conversation).toHaveBeenCalledTimes(1);
+    expect(target.querySelectorAll('[data-mail-message-id]')).toHaveLength(1);
+    setServer([message('1', 2), { ...message('2', 3), date: Date.UTC(2026, 11, 9, 9, 0) }]);
+    sendAnswered('1');
+    await vi.waitFor(() => expect(client.api.conversation).toHaveBeenCalledTimes(2));
+    await vi.waitFor(() => expect(client.store.keepThread).toHaveBeenCalledTimes(2));
+    await vi.waitFor(() =>
+      expect(target.querySelectorAll('[data-mail-message-id]')).toHaveLength(2)
+    );
+    // The re-read goes through show(): the new reply is scrolled into view.
+    await vi.waitFor(() => expect(scroll).toHaveBeenCalledTimes(2));
+    expect((scroll.mock.contexts[1] as Element).getAttribute('data-mail-message-id')).toBe('2');
+  });
+
+  it('unsubscribes from the outbox when unmounted', async () => {
+    const { unsubscribeOutbox, unmountApp } = await render([message('1', 2)]);
+    expect(unsubscribeOutbox).not.toHaveBeenCalled();
+    unmountApp();
+    flushSync();
+    expect(unsubscribeOutbox).toHaveBeenCalled();
+  });
+
+  it('does not read again for a send answering another thread, or a new mail', async () => {
+    const { client, sendAnswered } = await render([message('1', 2)]);
+    sendAnswered('999');
+    sendAnswered(null);
+    flushSync();
+    expect(client.api.conversation).toHaveBeenCalledTimes(1);
   });
 });

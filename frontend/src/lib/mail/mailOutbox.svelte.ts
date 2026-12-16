@@ -131,6 +131,11 @@ export interface OutboxItem {
 /** What a drain tells the screen about an item nobody is waiting on. */
 export type OutboxEvent =
   | { kind: 'sent' }
+  /**
+   * The server ANSWERED a send, whoever waited on it (a direct send, a drain, one held back for the
+   * undo): the message it answers, so an open thread reads its conversation again.
+   */
+  | { kind: 'send_answered'; origin: string | null }
   | { kind: 'send_held'; hold: OutboxHold }
   | { kind: 'act_held'; hold: OutboxHold }
   /** Owed actions settled (applied, gone, held or discarded): the lists are read again. */
@@ -401,6 +406,7 @@ export class MailOutbox {
         'send not queueable (password not remembered, or key not held) - direct'
       );
       await this.deps.api.send(message);
+      this.tellAnswered(message);
       return { kind: 'sent' };
     }
     const slot = this.slotFor('send', message.suid);
@@ -803,6 +809,13 @@ export class MailOutbox {
     return locks.request(`canari-mail-outbox-${this.deps.userId}`, run);
   }
 
+  /** A send the server answered: the thread it belongs to is told (`send_answered`). */
+  private tellAnswered(message: OutgoingMessage): void {
+    const origin = message.origin?.messageId ?? null;
+    Log.d('MAIL-OUTBOX', `a send was answered (${origin ? 'an answer or forward' : 'new mail'})`);
+    this.tell({ kind: 'send_answered', origin });
+  }
+
   private tell(event: OutboxEvent): void {
     for (const listener of this.listeners) {
       try {
@@ -946,6 +959,7 @@ export class MailOutbox {
       // ANSWERED: nothing is owed any more.
       this.heldInMemory.delete(slot);
       store.clear(this.deps.userId, slot, this.storage);
+      if (entry.kind === 'send') this.tellAnswered(entry.message);
       if (entry.kind === 'act') settled++;
       else if (this.awaited.has(slot)) this.outcomes.set(slot, { kind: 'done' });
       else if (entry.notBefore !== undefined) {

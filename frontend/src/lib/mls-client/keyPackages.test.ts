@@ -1,4 +1,4 @@
-import { mintKeyPackages } from './keyPackages';
+import { mintKeyPackages, mintKeyPackagesInSteps } from './keyPackages';
 
 /**
  * `replenishKeyPackages` was tested here until 2026-09-06 and deleted with these tests: it wrapped
@@ -150,5 +150,34 @@ describe('the mint carries each package expiry out of WASM', () => {
     expect(
       client.existing_last_resort_key_package.mock.results[0].value.free
     ).toHaveBeenCalledTimes(1);
+  });
+});
+
+describe('mintKeyPackagesInSteps always ends (gate 4)', () => {
+  const dated = (i: number) => ({ public: new Uint8Array([i]), notAfterSecs: 1, free: () => {} });
+  const pacing = { yieldTurn: () => Promise.resolve(), cancelled: () => false };
+
+  it('asks again for what a short answer left out', async () => {
+    const client = {
+      save_state: () => new Uint8Array(),
+      existing_last_resort_key_package: () => undefined,
+      generate_last_resort_key_package: () => dated(250),
+      generate_key_packages: (n: number) =>
+        Array.from({ length: Math.max(1, n - 1) }, (_, i) => dated(i)),
+    };
+    const out = await mintKeyPackagesInSteps(client as never, 7, pacing, 5);
+    expect(out?.poolPackages.length).toBeGreaterThanOrEqual(7);
+  });
+
+  it('fails loudly on a client that answers no package, instead of spinning for ever', async () => {
+    const client = {
+      save_state: () => new Uint8Array(),
+      existing_last_resort_key_package: () => undefined,
+      generate_last_resort_key_package: () => dated(250),
+      generate_key_packages: () => [],
+    };
+    await expect(mintKeyPackagesInSteps(client as never, 3, pacing, 5)).rejects.toThrow(
+      /returned no package/
+    );
   });
 });
