@@ -1427,7 +1427,7 @@ export async function addReaction(
       messageId,
       actorName: currentUserDisplayName ?? userId,
       at,
-    }).catch(() => {});
+    });
   }
   return true;
 }

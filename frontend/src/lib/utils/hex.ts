@@ -1,3 +1,4 @@
+import { swallowed } from '$lib/utils/swallowed';
 import { invoke } from '@tauri-apps/api/core';
 import { MlsResetUnsettledError, mlsStateLoadErrorOf } from '$lib/mls-client/mlsStateLoadError';
 import { isTauriRuntime } from '$lib/utils/tauriRuntime';
@@ -884,7 +885,9 @@ async function readMlsState(userId: string): Promise<Uint8Array | null> {
     // The record travels with the bytes: a client that loads them adopts it
     // (`adoptLoadedMlsState`), and a read nobody loads adopts nothing.
     _loadedRecords.set(stored, read.record);
-    void purgeLegacyPlainMlsState(userId).catch(() => {});
+    void purgeLegacyPlainMlsState(userId).catch(
+      swallowed('MLS', 'purging the legacy plain MLS state')
+    );
     return stored;
   }
 

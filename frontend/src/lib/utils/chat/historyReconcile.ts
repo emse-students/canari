@@ -1,3 +1,4 @@
+import { swallowed } from '$lib/utils/swallowed';
 import { GroupDrainAbandonedError, type IMlsService } from '$lib/mls-client/IMlsService';
 import { canonicalIdentity } from '$lib/mls-client/leafIdentity';
 import { appendLog } from '$lib/utils/sessionLog';
@@ -950,7 +951,9 @@ export async function reconcileGroupOutcome(
   // `session.finish()`. No path into `reconcileGroup` is inside a session. A future one would hang
   // here rather than be told, which is why this paragraph names the three facts a new caller has to
   // break for that to happen.
-  await mlsService.waitForMessageQueueIdle('history ask', null).catch(() => {});
+  await mlsService
+    .waitForMessageQueueIdle('history ask', null)
+    .catch(swallowed('HISTORY', 'waiting for the delivery queue before a history ask'));
 
   // ASK THE SERVER FIRST. It elects the responder and answers `no_peer_online` immediately when
   // there is none, so electing first is what keeps the probe conditional: a state key sent before
