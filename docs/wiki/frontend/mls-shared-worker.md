@@ -414,7 +414,7 @@ Each is a draft pull request of its own, adversarially reviewed as MLS code.
            every pull refused from the fence on, re-reading the pull and the scheduler until neither moves
            ends by construction, and what a refused pull would have listed stays unacknowledged for the
            successor; with no message handler it answers at error and returns instead of hanging;
-           `processQueue` refuses on a destroyed client), then destroys it; `retire()` awaits all of it BEFORE any lock moves. The pure waiters
+           `processQueue` refuses on a destroyed client at error, because reaching it means frames were queued after destroy; a pull that LANDS on a destroyed or fenced client drops its page at the pull, before the queue, at debug: the expected end of a sign-out, rows left on the server), then destroys it; `retire()` awaits all of it BEFORE any lock moves. The pure waiters
            (`MLS_HOST_PURE_WAITERS`: `whenInitialDrainSettled`, `whenDistributionEpochSettled`,
            `whenGroupDrained`, `whenGroupFrameApplied`, `whenBulkIngestsClosed`) are NOT drained: only
            `destroy()` releases them, so they are answered `not-owner` at close. `waitForMessageQueueIdle` and
@@ -445,6 +445,8 @@ Each is a draft pull request of its own, adversarially reviewed as MLS code.
         - A self-abandoned worker of the served build has no successor: after `abandonOwnership` the
           worker is `retired`, which is terminal, and while a tab keeps it alive no same-build worker takes
           over. Pull request 3 must give the tabs a way to start one (or the worker a way to re-elect).
+        - The fence stops PULLS, not live socket frames: pull request 3 must PAUSE THE SOCKET before
+          `whenWritesSettled`, or a frame arriving mid-close is queued behind the wait.
    2b. **The gesture host** (`mlsGestureHost.ts`, [below](#the-gesture-host-a-step-of-slice-3-between-pull-requests-2-and-3-2026-12-06)):
       every commit-bearing gesture asks one seam which tab runs it; in-page, no behaviour change.
    3. **The socket and the persister move into the worker.**

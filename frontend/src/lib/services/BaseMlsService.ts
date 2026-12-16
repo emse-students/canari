@@ -3489,7 +3489,9 @@ export abstract class BaseMlsService implements IMlsService {
     for (;;) {
       await this.pendingPullInFlight?.catch(() => {});
       await this.messageScheduler.waitUntilIdle();
-      if (!this.pendingPullInFlight && !this.messageScheduler.draining) return;
+      // `isIdle`, not `!draining`: a frame queued between the idle signal and this check (nothing
+      // draining yet, work waiting) is still a writer to come, and returning would leave it behind.
+      if (!this.pendingPullInFlight && this.messageScheduler.isIdle()) return;
       console.debug('[QUEUE] whenWritesSettled: a writer moved while waiting, reading again');
     }
   }
@@ -4453,6 +4455,8 @@ export abstract class BaseMlsService implements IMlsService {
     let fetched = 0;
     /** Whether THIS pull listed the whole mailbox - the only kind that may settle the initial drain. */
     let emptied = false;
+    /** Set when a page landed on a client let go of: this pull listed nothing it may claim. */
+    let pageDropped = false;
 
     /**
      * ANNOUNCED WHILE IT RUNS, so the barrier can state a fact about the whole mailbox rather than
@@ -4484,12 +4488,24 @@ export abstract class BaseMlsService implements IMlsService {
         // property of that request, and a second copy here is a second number to keep true.
         await this.delivery.pullPendingMessagesJson({
           onPage: (rows) => {
+            if (this.isDestroyed() || this.pullFenced) {
+              // THE EXPECTED END OF A SIGN-OUT (or of the worker's close): the client was let go of
+              // while this pull was on the wire. Dropped HERE, before the queue, so nothing is
+              // decrypted or acknowledged on a client that no longer owns the ratchet; the rows stay
+              // on the server, unacknowledged, for the next owner. Not an error.
+              console.debug(
+                `[PENDING] pull landed on a ${this.isDestroyed() ? 'destroyed' : 'fenced'} client - ${rows.length} row(s) dropped before the queue, left on the server`
+              );
+              pageDropped = true;
+              return;
+            }
             fetched += rows.length;
             recordPendingMessagesFetched(rows.length);
             console.log(`[PENDING] Fetched ${rows.length} pending messages (${fetched} so far)`);
             this.enqueuePendingRows(rows as Record<string, unknown>[], listedAfterAck);
           },
         });
+        if (pageDropped) return;
         // Every page fetched and enqueued: the server holds nothing more for this device, which is
         // the fact the barrier is allowed to stand on - ON THE LINK IT STARTED ON. A socket that
         // opened meanwhile (`noteSocketOpened`) may have been preceded by frames queued while it was

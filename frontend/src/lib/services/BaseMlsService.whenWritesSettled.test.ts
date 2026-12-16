@@ -71,6 +71,7 @@ describe('BaseMlsService.whenWritesSettled', () => {
     Object.assign(svc, {
       messageScheduler: {
         draining: false,
+        isIdle: () => true,
         getPendingCount: () => 0,
         waitUntilIdle: () =>
           new Promise<void>((resolve) => {
@@ -96,6 +97,7 @@ describe('BaseMlsService.whenWritesSettled', () => {
     Object.assign(svc, {
       messageScheduler: {
         draining: false,
+        isIdle: () => true,
         getPendingCount: () => 0,
         waitUntilIdle: async () => {
           calls += 1;
@@ -123,6 +125,7 @@ describe('BaseMlsService.whenWritesSettled', () => {
     Object.assign(svc, {
       messageScheduler: {
         draining: false,
+        isIdle: () => true,
         getPendingCount: () => 0,
         hasQueuedFrom: () => false,
         waitUntilIdle: async () => undefined,
@@ -139,11 +142,29 @@ describe('BaseMlsService.whenWritesSettled', () => {
     expect(pull).not.toHaveBeenCalled();
   });
 
+  it('reads again when a frame was queued between the idle signal and the check (not draining yet)', async () => {
+    let calls = 0;
+    Object.assign(svc, {
+      messageScheduler: {
+        draining: false,
+        // First read: idle was signalled but a frame is already queued, nothing draining it yet.
+        isIdle: () => calls >= 2,
+        getPendingCount: () => 1,
+        waitUntilIdle: async () => {
+          calls += 1;
+        },
+      },
+    });
+    await svc.whenWritesSettled();
+    expect(calls).toBe(2);
+  });
+
   it('answers at error and returns when no message handler exists, instead of hanging', async () => {
     inner(svc).messageCallback = undefined;
     Object.assign(svc, {
       messageScheduler: {
         draining: false,
+        isIdle: () => true,
         getPendingCount: () => 3,
         waitUntilIdle: () => new Promise<void>(() => undefined),
       },
@@ -160,10 +181,69 @@ describe('BaseMlsService.whenWritesSettled', () => {
     inner(svc).pendingPullInFlight?.catch(() => {});
     const waitUntilIdle = vi.fn().mockResolvedValue(undefined);
     Object.assign(svc, {
-      messageScheduler: { draining: false, getPendingCount: () => 0, waitUntilIdle },
+      messageScheduler: {
+        draining: false,
+        isIdle: () => true,
+        getPendingCount: () => 0,
+        waitUntilIdle,
+      },
     });
     await svc.whenWritesSettled();
     expect(waitUntilIdle).toHaveBeenCalled();
+  });
+});
+
+describe('BaseMlsService pull landing on a client let go of', () => {
+  const landPage = async (letGo: (svc: BaseMlsService) => void) => {
+    vi.spyOn(console, 'log').mockImplementation(() => {});
+    vi.spyOn(console, 'info').mockImplementation(() => {});
+    const debug = vi.spyOn(console, 'debug').mockImplementation(() => {});
+    const error = vi.spyOn(console, 'error').mockImplementation(() => {});
+    const svc = makeService();
+    const callback = vi.fn();
+    let onPage!: (rows: unknown[]) => void;
+    let finish!: () => void;
+    Object.assign(svc, {
+      userId: 'user-a',
+      deviceId: 'dev-a',
+      isWsOpen: () => true,
+      delivery: {
+        ackMessages: vi.fn().mockResolvedValue(undefined),
+        pullPendingMessagesJson: (opts: { onPage: (rows: unknown[]) => void }) =>
+          new Promise<void>((resolve) => {
+            onPage = opts.onPage;
+            finish = resolve;
+          }),
+      },
+    });
+    inner(svc).messageCallback = callback;
+    const pulled = inner(svc).fetchPendingMessages();
+    await turn();
+    letGo(svc);
+    onPage([{ id: 'row-1', proto: 'AQID', groupId: 'g1', senderId: 'u2' }]);
+    finish();
+    await pulled;
+    await turn();
+    return { svc, callback, debug, error };
+  };
+
+  it('drops the page before the queue after destroy, with a debug line and no error', async () => {
+    const { svc, callback, debug, error } = await landPage((s) => s.destroy());
+    expect(callback).not.toHaveBeenCalled();
+    expect(
+      (
+        svc as unknown as { messageScheduler: { getPendingCount(): number } }
+      ).messageScheduler.getPendingCount()
+    ).toBe(0);
+    expect(debug).toHaveBeenCalledWith(expect.stringContaining('dropped before the queue'));
+    expect(error).not.toHaveBeenCalled();
+  });
+
+  it('drops the page before the queue once the writes wait fenced the pulls', async () => {
+    const { callback, debug, error } = await landPage((s) => void s.whenWritesSettled());
+    expect(callback).not.toHaveBeenCalled();
+    expect(debug).toHaveBeenCalledWith(expect.stringContaining('fenced client'));
+    expect(error).not.toHaveBeenCalled();
   });
 });
 
