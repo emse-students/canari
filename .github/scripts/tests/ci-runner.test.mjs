@@ -71,6 +71,17 @@ check(!/runs-on:\s*\[?\s*self-hosted/.test(ci), 'ci.yml names no literal self-ho
 const self = JSON.parse(decide({ EVENT_NAME: 'push', REPO, SWITCH: 'on' }));
 check(self.length === 1 && self[0] === 'canari-pve', 'the routed label is canari-pve alone', `the routed labels are ${JSON.stringify(self)}: the bare self-hosted label reaches the production runner`);
 
+check(!/runs-on:.*canari-pve/.test(ci), 'ci.yml never names canari-pve in a runs-on', 'a job names canari-pve directly: the switch and the fork rule would be bypassed');
+
+// A hosted image and the box have different C libraries: a binary cached on one must never be
+// restored on the other, so every cache holding compiled output names the runner's environment.
+const nativeKeys = [...ci.matchAll(/^\s*(?:key:\s*)?(\S*.*(?:cargo-(?:registry|index|build-target)|oxvelte-\w+-records)-.*)$/gm)].map((m) => m[1]);
+check(
+  nativeKeys.length >= 7 && nativeKeys.every((k) => k.includes('runner.environment')),
+  `the ${nativeKeys.length} compiled-output cache keys name the runner environment`,
+  `a compiled-output cache key is shared between hosted and self-hosted runners: ${nativeKeys.filter((k) => !k.includes('runner.environment')).join(' | ') || 'too few keys found'}`,
+);
+
 const routed = [
   'test-rust', 'boot-nest-apps', 'test-social-integration', 'test-chat-delivery-integration',
   'test-typescript-backend', 'test-frontend', 'test-frontend-shards', 'test-ci-scripts',

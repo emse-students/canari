@@ -176,25 +176,25 @@ jobs:
         uses: actions/cache@v6
         with:
           path: ~/.cargo/registry
-          key: ${{ runner.os }}-cargo-registry-${{ hashFiles('**/Cargo.lock') }}
+          key: ${{ runner.os }}-${{ runner.environment }}-cargo-registry-${{ hashFiles('**/Cargo.lock') }}
           restore-keys: |
-            ${{ runner.os }}-cargo-registry-
+            ${{ runner.os }}-${{ runner.environment }}-cargo-registry-
 
       - name: Cache Cargo index
         uses: actions/cache@v6
         with:
           path: ~/.cargo/git
-          key: ${{ runner.os }}-cargo-index-${{ hashFiles('**/Cargo.lock') }}
+          key: ${{ runner.os }}-${{ runner.environment }}-cargo-index-${{ hashFiles('**/Cargo.lock') }}
           restore-keys: |
-            ${{ runner.os }}-cargo-index-
+            ${{ runner.os }}-${{ runner.environment }}-cargo-index-
 
       - name: Cache Cargo build
         uses: actions/cache@v6
         with:
           path: target
-          key: ${{ runner.os }}-cargo-build-target-${{ hashFiles('**/Cargo.lock') }}
+          key: ${{ runner.os }}-${{ runner.environment }}-cargo-build-target-${{ hashFiles('**/Cargo.lock') }}
           restore-keys: |
-            ${{ runner.os }}-cargo-build-target-
+            ${{ runner.os }}-${{ runner.environment }}-cargo-build-target-
 
       # A hosted image ships rustup; the self-hosted runner does not, and this action installs it.
       # The version and components are `rust-toolchain.toml`'s, named here because the action needs them.
@@ -904,7 +904,7 @@ jobs:
           # restored it, found no record, and rebuilt it: `Replaced package 'unknown'`, 1m37s on the
           # 2026-09-22 frontend job, on a cache HIT. `-records` starts a fresh cache, because a hit on
           # the old key never saves again and would keep restoring the record-less one for ever.
-          key: oxvelte-7196779a-records-${{ runner.os }}
+          key: oxvelte-7196779a-records-${{ runner.os }}-${{ runner.environment }}
 
       - name: Install oxvelte
         run: sh ./scripts/install-oxvelte.sh
