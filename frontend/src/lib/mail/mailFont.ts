@@ -8,9 +8,18 @@ import type { MailFont } from './mailTypes';
  *
  * Only a `font-family` STACK is ever sent, on the outer wrapper of the HTML half, never a font file:
  * most mail clients do not load web fonts, so "canari" is the app's stack with fallbacks and the
- * composer says so. `default` sets nothing at all, the reader's client draws its own. The choice is
- * kept per account on this device and erased with the mailbox (D8, `mailLocalData.ts`).
+ * composer says so. `default` ("System") sets nothing at all, the reader's client draws its own.
+ * THE COMPOSER STARTS ON `canari` (owner, 2026-12-16: "par defaut, on peut mettre la police Canari
+ * finalement"), but an untouched default sends NO font (`mailFontPicked`): only a choice the reader
+ * made reaches the recipient. The choice is kept per account on this device and erased with the
+ * mailbox (D8, `mailLocalData.ts`).
  */
+
+/** The font a composer opens on when the account never picked one. */
+export const DEFAULT_MAIL_FONT: MailFont = 'canari';
+
+/** What the editing surface draws for `default`, which sends no stack: the system's own face. */
+const SYSTEM_EDITOR_STACK = 'system-ui, sans-serif';
 
 /** Every choice, in the order the picker lists them. */
 export const MAIL_FONTS: readonly MailFont[] = ['default', 'canari', 'sans', 'serif', 'mono'];
@@ -32,16 +41,24 @@ export function mailFontStack(font: MailFont | undefined): string | null {
   return font && font !== 'default' ? MAIL_FONT_STACKS[font] : null;
 }
 
+/**
+ * The `font-family` the EDITING SURFACE (textarea, preview) draws: the stack of the choice, the
+ * system face for `default`. A textarea draws its own font unless told, so it is set on it directly.
+ */
+export function mailEditorFontStack(font: MailFont | undefined): string {
+  return mailFontStack(font) ?? SYSTEM_EDITOR_STACK;
+}
+
 /** `value` as a choice, `null` when it is none (a stale or hand-edited storage value). */
 export function asMailFont(value: unknown): MailFont | null {
   return MAIL_FONTS.includes(value as MailFont) ? (value as MailFont) : null;
 }
 
-/** The typeface `userId` picked on this device, `default` when none or unreadable. */
+/** The typeface `userId` picked on this device, `canari` when none or unreadable. */
 export function readMailFont(userId: string, store: Storage = localStorage): MailFont {
   try {
     const raw = store.getItem(ACCOUNT_KEY.mailComposeFont(userId));
-    if (raw === null) return 'default';
+    if (raw === null) return DEFAULT_MAIL_FONT;
     const font = asMailFont(raw);
     if (font) return font;
     Log.w('MAIL-FONT', 'the stored typeface is not a known choice - using the default');
@@ -51,15 +68,24 @@ export function readMailFont(userId: string, store: Storage = localStorage): Mai
       `ERROR: the typeface could not be read - using the default (${String(err)})`
     );
   }
-  return 'default';
+  return DEFAULT_MAIL_FONT;
 }
 
-/** Keeps `font` as `userId`'s choice; `default` removes the key, so nothing stays for nothing. */
+/** Whether `userId` made a choice on this device: only then does a plain mail carry a font. */
+export function mailFontPicked(userId: string, store: Storage = localStorage): boolean {
+  try {
+    return asMailFont(store.getItem(ACCOUNT_KEY.mailComposeFont(userId))) !== null;
+  } catch (err) {
+    Log.w('MAIL-FONT', `ERROR: the typeface choice could not be read (${String(err)})`);
+    return false;
+  }
+}
+
+/** Keeps `font` as `userId`'s choice (every choice, `default` included, is a choice). */
 export function writeMailFont(userId: string, font: MailFont, store: Storage = localStorage): void {
   Log.d('MAIL-FONT', `typeface set to ${font}`);
   try {
-    if (font === 'default') store.removeItem(ACCOUNT_KEY.mailComposeFont(userId));
-    else store.setItem(ACCOUNT_KEY.mailComposeFont(userId), font);
+    store.setItem(ACCOUNT_KEY.mailComposeFont(userId), font);
   } catch (err) {
     Log.w('MAIL-FONT', `ERROR: the typeface could not be kept (${String(err)})`);
   }

@@ -77,7 +77,7 @@ A slide has no timer and no answer. After the last question `next` finishes the 
 
 **Events for the gateway.** Each transition commits first and then publishes through the `CanaquizEvents` port: `player.joined`, `question.opened`, `question.revealed` (per-player gained, correct, streak), `ranking.published`, `game.finished`. Slice 3 binds the Redis fan-out (below). A failing subscriber is logged and never undoes a transition.
 
-**Routes** (all under `/canaquiz`): `POST quizzes/:id/games` (host; body `mode`), `POST games/join` (`code`, `pseudonym`), `GET games/access?code=` (peek: `{pseudonyms}`, same brake as join; the join flow skips the pseudonym step for a member when it is false, the server ignored a typed one anyway; a guest is always asked), `GET games/:id/state`, `POST games/:id/start|next|end`, `POST games/:id/answer` (`questionIndex`, `answer`: `{choices}`, `{value}` or `{text}`). Guests use the public routes of slice 3.
+**Routes** (all under `/canaquiz`): `POST quizzes/:id/games` (host; body `mode`), `POST games/join` (`code`, `pseudonym`), `GET games/access?code=` (peek: `{pseudonyms}`, same brake as join; the join flow skips the pseudonym step for a member when it is false, the server ignored a typed one anyway; a guest is always asked; a server without the route answers a 404 with no `code`, which `joinAccess` reads by type and answers `pseudonyms: true`, so an app newer than its server asks as before and `join` decides, while the typed `CANAQUIZ_CODE_UNKNOWN` 404 stays a refusal), `GET games/:id/state`, `POST games/:id/start|next|end`, `POST games/:id/answer` (`questionIndex`, `answer`: `{choices}`, `{value}` or `{text}`). Guests use the public routes of slice 3.
 
 **Specced.** Units: `canaquiz-scoring.spec.ts`, `canaquiz-ranking.spec.ts`. Integration (needs `SOCIAL_IT_DATABASE_URL`): `canaquiz-game.integration.spec.ts`, a two-player game on a fake clock covering the timer, the idempotence, the streaks across a poll and a slide, the gaps, the authority and the cascade.
 
@@ -160,6 +160,11 @@ Taken by the lead on dev with a host and three member players in Chrome (screen 
 ## A failed state read is read again when the server answers again
 
 `GameSession` records whether its last read died on the transport (`isTransportFailure`: no answer at all). When `connectivity.onReconnect` fires (the first answered request after an unreachable spell, never a clock) it re-reads once through `refresh`, which already keeps one read in flight; a read that failed on a status (4xx, 5xx) is an answer and is left alone, and a success clears the fact. The gateway socket reopen (`onGatewayOpen`) still re-reads on every open. Both paths are pinned in `gameSession.svelte.test.ts` (the reopen is driven with `publishGatewayOpen`, since Chrome's offline emulation keeps the socket open). Mutation proof: removing the `onReconnect` subscription fails the "re-reads once" test; dropping the `readFailedOnTransport` check fails the "status is not silence" test.
+
+**Read on dev, 2026-12-16 (`1.11.1-alpha.1`, Chrome, one host and two members): PASS.** One player was offline when
+the host opened the second question; its state read failed as a transport failure, and 0.15 s after the server was
+proven reachable again the question was on its screen, before the reveal. The same game ran to the podium and the results page
+with no unexpected warning. Not covered: poll and slide questions, guests, real phones.
 
 ## Settled design choices (reversible)
 

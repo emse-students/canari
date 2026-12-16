@@ -1228,6 +1228,11 @@ plain member a 404. The scrubber both ways and the refit on a stage change are `
 
 ## Achievements (owner, 2026-12-15)
 
+**Read on the Mi 9T, 2026-12-16 (`1.11.1-alpha.1`, dev): PASS.** One ranked win named its six achievements on the end
+screen and nowhere else; the stats strip, the Minesweeper profile, the locked secrets, the main profile's badge and
+a second account's view match the design, in light and dark; removing the score removed the cards it had earned. Not read: a
+ban, the banner in dark.
+
 Decisions: [public and earned only](../../decisions/2026-12-15/minesweeper-achievements-are-public-and-earned-only.md), [verified by the server](../../decisions/2026-12-15/minesweeper-achievements-are-verified-by-the-server.md), [announced on the end screen only](../../decisions/2026-12-15/minesweeper-achievements-are-announced-on-the-end-screen-only.md), [moderation](../../decisions/2026-12-15/minesweeper-achievements-moderation.md), [secret text on the server](../../decisions/2026-12-15/minesweeper-achievements-secret-text-lives-on-the-server.md); of 2026-12-16: [the catalogue of 35](../../decisions/2026-12-16/minesweeper-achievements-catalogue-of-35.md), [who judges what](../../decisions/2026-12-16/minesweeper-achievements-who-judges-what.md), [where the list lives](../../decisions/2026-12-16/minesweeper-achievements-where-the-list-lives.md), [what a loss counts as play time](../../decisions/2026-12-16/minesweeper-achievements-loss-play-time.md), [long wins](../../decisions/2026-12-16/minesweeper-long-wins-are-accepted.md). Charter principle 3: nothing here brings a player back.
 
 **Where the judging lives.** `apps/social-service/src/minesweeper/minesweeper.achievements.ts` (pure: the `CATALOGUE` of 35, the thresholds,
@@ -1315,3 +1320,5 @@ logs a refusal. A declaration is DURABLE: written to `canari.minesweeper.owed-de
 ## Wins that predate the achievements, credited silently (1.11.1)
 
 The judge only ran at a game event, so an old win was credited at the player's NEXT game, and its banner then named the older credits too. Now `settle` runs a catch-up (insert-only `reconcileIn` under the per-player lock) on the owner's own read (`ownAchievements`), and `judgeNewWin` / `declare` run the same catch-up BEFORE the award, with the facts of the new game left out, so the end-of-game banner names only what that game earned. Chosen over a data migration: the judge (Paris days, speed tiers, meta achievements, rank standing) exists only in TypeScript, and a SQL copy would drift. It is idempotent (primary key), costs three reads under a lock, and `earnedAt` of a caught-up credit is the time of the read. Other players' views do not write, so they show it once the owner has opened the game or profile.
+
+Two details of the catch-up. **The judged game stays in the facts as a boundary** (`excluded` on `WinFacts` / `LossFacts`): it ends a run of losses and caps the span of the loss before it, but credits and counts nothing, so the catch-up never over-credits what the full reconcile of the same transaction would revoke. **A credit that comes from a score is dated by that score's `verifiedAt`**, not by the day of the read (history and meta ones have no score and read the day they are credited). **Event achievements (ranks, records) cannot be credited to past wins**: they are the standing of a moment, written when that win was judged, and a standing cannot be rebuilt for a past date, so only the derived ones are caught up.

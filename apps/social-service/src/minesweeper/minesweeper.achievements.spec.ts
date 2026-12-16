@@ -340,6 +340,32 @@ describe('the judge', () => {
       expect(keys([after(12 * HOUR)], [lost])).not.toContain('brain:2');
     });
 
+    it('an excluded game is a boundary: it caps the span of the loss before it and credits nothing itself', () => {
+      const lost = loss(OLD);
+      // The excluded win began ten minutes after the loss: the loss lasted ten minutes, not the two-hour cap.
+      const boundary = win(1, {
+        verifiedAt: new Date(OLD.getTime() + 20 * MIN),
+        durationMs: 10 * MIN,
+        excluded: true,
+      });
+      expect(keys([boundary], [lost])).not.toContain('brain:1');
+      expect(keys([boundary], [lost])).not.toContain('first_step:0');
+      // Left out altogether, the same loss would have spanned the cap and over-credited.
+      expect(keys([], [lost])).toContain('brain:1');
+    });
+
+    it('an excluded win still ends a run of losses, so a late win inside a run never merges two runs', () => {
+      const before = losses(5, OLD, 10 * MIN);
+      const after = losses(5, new Date(OLD.getTime() + 100 * MIN), 10 * MIN);
+      const inside = win(1, {
+        verifiedAt: new Date(OLD.getTime() + 95 * MIN),
+        durationMs: 5 * MIN,
+        excluded: true,
+      });
+      expect(keys([inside], [...before, ...after])).not.toContain('cheer:0');
+      expect(keys([], [...before, ...after])).toContain('cheer:0');
+    });
+
     it('wins add up to the tiers, and a hundred hours is "Boudier tier"', () => {
       const wins = [
         win(1, { durationMs: HOUR }),
@@ -477,14 +503,20 @@ function build(
         journal.push(`${session}:query`);
         await Promise.resolve();
         if (sql.includes('INSERT INTO minesweeper_achievements')) {
-          const [userId, id, tier, scoreId] = params as [string, string, number, string | null];
+          const [userId, id, tier, scoreId, at] = params as [
+            string,
+            string,
+            number,
+            string | null,
+            Date | null | undefined,
+          ];
           if (rows.has(k(userId, id, tier))) return [];
           rows.set(k(userId, id, tier), {
             userId,
             achievement: id,
             tier,
             scoreId,
-            earnedAt: new Date('2026-12-15T10:00:00Z'),
+            earnedAt: at ?? new Date('2026-12-15T10:00:00Z'),
           } as MinesweeperAchievement);
           return [{ achievement: id }];
         }
@@ -633,6 +665,29 @@ describe('the award', () => {
     // The older credit is held all the same, credited to its own win.
     expect(rows.get('u1|first_step|0')?.scoreId).toBe('s1');
     expect(rows.has('u1|gamble|1')).toBe(true);
+  });
+
+  it('a win judged inside a run of losses over-credits nothing, so nothing is revoked after it', async () => {
+    const { service, addScore, addChallenge, rows } = build();
+    const warn = Logger.prototype.warn as unknown as jest.Mock;
+    warn.mockClear();
+    for (let i = 0; i < 5; i++) {
+      addChallenge(`b${i}`, { playedAt: new Date(Date.UTC(2026, 11, 1, 11, i * 5)) });
+      addChallenge(`a${i}`, { playedAt: new Date(Date.UTC(2026, 11, 1, 12, 10 + i * 5)) });
+    }
+    addScore(1, { durationMs: 700_000 });
+    await service.judgeNewWin('u1', 's1');
+    expect(rows.has('u1|cheer|0')).toBe(false);
+    expect(warn.mock.calls.filter((c) => String(c[0]).includes('revoked'))).toEqual([]);
+  });
+
+  it('dates a caught-up credit by the win that earned it, not by the day of the read', async () => {
+    const { service, addScore, rows } = build();
+    const october = addScore(1, { verifiedAt: new Date('2026-10-05T09:00:00Z') });
+    await service.view('u1', undefined, 'fr', true);
+    expect(rows.get('u1|first_step|0')?.earnedAt.toISOString()).toBe(
+      october.verifiedAt.toISOString()
+    );
   });
 
   it('a declaration announces only what its own game earned, older credits stay silent', async () => {

@@ -1,6 +1,6 @@
 import { apiFetch, type ApiFetchOptions } from '$lib/utils/apiFetch';
 import { socialUrl } from '$lib/utils/apiUrl';
-import { refusalFromResponse } from '$lib/utils/apiRefusalError';
+import { ApiRefusalError, refusalFromResponse } from '$lib/utils/apiRefusalError';
 import { Log } from '$lib/utils/Log';
 import type { CanaquizCharacter } from './character';
 import { parseGameState } from './gameWire';
@@ -67,14 +67,29 @@ export async function createGame(quizId: string, options: GameOptions): Promise<
 /**
  * Whether a game asks its members for a pseudonym (the host's switch), read BEFORE the join so the screen never
  * asks for a name the server would drop. The same brake as a join applies on the server (a wrong code is a failed guess).
+ *
+ * A SERVER THAT DOES NOT HAVE THE ROUTE YET (a store build newer than the server) answers a 404 with NO `code`, while
+ * the typed "no such game" refusal carries one: the missing route is told apart by type, then the name is asked as
+ * before and `join` decides. Any other refusal or a transport failure throws, as it always did.
  */
 export async function joinAccess(code: string): Promise<{ pseudonyms: boolean }> {
   Log.d('CANAQUIZ', 'asking what joining a game requires');
-  return memberJson<{ pseudonyms: boolean }>(
-    `games/access?code=${encodeURIComponent(code)}`,
-    undefined,
-    'Joining a game failed'
-  );
+  try {
+    return await memberJson<{ pseudonyms: boolean }>(
+      `games/access?code=${encodeURIComponent(code)}`,
+      undefined,
+      'Joining a game failed'
+    );
+  } catch (err) {
+    if (err instanceof ApiRefusalError && err.status === 404 && err.code === null) {
+      Log.w(
+        'CANAQUIZ',
+        'join: this server has no access route yet, asking for a pseudonym as before'
+      );
+      return { pseudonyms: true };
+    }
+    throw err;
+  }
 }
 
 /** A member joins by code. */

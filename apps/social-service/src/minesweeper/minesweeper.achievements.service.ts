@@ -64,7 +64,7 @@ const FACT_COLUMNS = [
   'allMinesFlagged',
 ] as const;
 
-/** One game the catch-up leaves out: the award that follows it announces what that game alone earned. */
+/** One game the catch-up leaves out of what it credits (it stays a boundary): the award that follows announces what that game alone earned. */
 interface GameScope {
   scoreId?: string;
   challengeId?: string;
@@ -175,12 +175,12 @@ export class MinesweeperAchievementsService {
       where: { userId },
       select: Object.fromEntries(FACT_COLUMNS.map((c) => [c, true])),
     });
-    const scores = allScores.filter((s) => s.id !== game.scoreId);
+    const scores = allScores;
     const allChallenges = await em.find(MinesweeperChallenge, {
       where: { userId },
       select: { id: true, playedAt: true, status: true },
     });
-    const challenges = allChallenges.filter((c) => c.id !== game.challengeId);
+    const challenges = allChallenges;
     const playedAt = new Map(challenges.map((c) => [c.id, c.playedAt]));
     const wonChallenges = new Set(scores.map((s) => s.challengeId));
     const wins: WinFacts[] = scores.map((s) => ({
@@ -195,6 +195,8 @@ export class MinesweeperAchievementsService {
       wastedMoves: s.wastedMoves,
       wrongFlags: s.wrongFlags,
       allMinesFlagged: s.allMinesFlagged,
+      // Left out of what it credits, kept as a boundary of the spans and runs (see `WinFacts.excluded`).
+      excluded: s.id === game.scoreId,
     }));
     // A LOSS is a challenge whose first dig the server heard and that never became a win (abandons count); a
     // rejected one is a refused cheat, never a loss. A build that never reports starts has no loss to count.
@@ -206,7 +208,7 @@ export class MinesweeperAchievementsService {
           c.status !== 'rejected' &&
           !wonChallenges.has(c.id)
       )
-      .map((c) => ({ startedAt: c.playedAt as Date }));
+      .map((c) => ({ startedAt: c.playedAt as Date, excluded: c.id === game.challengeId }));
     return { wins, losses };
   }
 
@@ -256,7 +258,10 @@ export class MinesweeperAchievementsService {
         }
         continue;
       }
-      if (await this.insert(em, userId, d.id, d.tier, d.scoreId)) {
+      // A credit that comes from a score is dated by that score: a win of October credited today reads October.
+      const at =
+        d.scoreId === null ? null : (wins.find((w) => w.scoreId === d.scoreId)?.verifiedAt ?? null);
+      if (await this.insert(em, userId, d.id, d.tier, d.scoreId, at)) {
         unlocked.push({ id: d.id, tier: d.tier });
       }
     }
@@ -295,13 +300,14 @@ export class MinesweeperAchievementsService {
     userId: string,
     id: string,
     tier: number,
-    scoreId: string | null
+    scoreId: string | null,
+    earnedAt: Date | null = null
   ): Promise<boolean> {
     const rows = (await em.query(
-      `INSERT INTO minesweeper_achievements ("userId", achievement, tier, "scoreId")
-       VALUES ($1, $2, $3, $4) ON CONFLICT ("userId", achievement, tier) DO NOTHING
+      `INSERT INTO minesweeper_achievements ("userId", achievement, tier, "scoreId", "earnedAt")
+       VALUES ($1, $2, $3, $4, COALESCE($5, now())) ON CONFLICT ("userId", achievement, tier) DO NOTHING
        RETURNING achievement`,
-      [userId, id, tier, scoreId]
+      [userId, id, tier, scoreId, earnedAt]
     )) as unknown[];
     return rows.length > 0;
   }
