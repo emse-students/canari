@@ -55,7 +55,9 @@ describe('gallery command contract', () => {
     expect(commandsRs).toMatch(
       /fn save_staged_document_as[\s\S]*?session: String,\s*name: String,\s*mime: Option<String>/
     );
-    expect(commandsRs).toMatch(/fn take_save_outcome<R: Runtime>\(app: AppHandle<R>\)/);
+    expect(commandsRs).toMatch(
+      /fn take_save_outcome<R: Runtime>\(\s*app: AppHandle<R>,\s*id: Option<String>,?\s*\)/
+    );
     expect(commandsRs).toMatch(
       /fn save_staged_download[\s\S]*?session: String,\s*name: String,\s*mime: String/
     );
