@@ -1,11 +1,20 @@
 import type { DeviceClass, DominantPointer } from './playContext';
+import { getLocale } from '$lib/paraglide/runtime';
 import { apiFetch } from '$lib/utils/apiFetch';
 import { socialUrl } from '$lib/utils/apiUrl';
 import { withClientVersionHeader } from '$lib/utils/appVersion';
 import { refusalFromResponse } from '$lib/utils/apiRefusalError';
+import { Log } from '$lib/utils/Log';
 import { LATEST_GENERATOR_VERSION, type GeneratorVersion, type MinesweeperConfig } from './game';
 import { packMoves } from './movePacking';
+import { loadOwedDeclares, oweDeclare, settleDeclare, type OwedDeclare } from './owedDeclares';
 import type { ReplaySource, TimedMove } from './replay';
+import type { MinesweeperAchievementsView, UnlockedAchievement } from './achievements';
+
+/** The language a secret achievement's text is sent in: it lives on the server only (`achievements.ts`). */
+function languageHeader(): Record<string, string> {
+  return { 'Accept-Language': getLocale() };
+}
 
 export interface MinesweeperChallengeResponse {
   challengeId: string;
@@ -35,6 +44,8 @@ export interface MinesweeperSubmitResponse {
   previousRank: number | null;
   /** How many places the player climbed (0 if unchanged / first / worse). */
   ranksGained: number;
+  /** What this win unlocked (server-judged); absent from an older server. Announced on the end screen only. */
+  achievements?: UnlockedAchievement[];
 }
 
 /** Standing used on profile badges and the /me endpoint. */
@@ -96,9 +107,15 @@ export interface MinesweeperStats {
   /** 0..1, null before the first ranked game. */
   winRate: number | null;
   bestMs: number | null;
-  averageMs: number | null;
-  medianMs: number | null;
   rank: number | null;
+  /** The duration of the first ranked win, null before one: the stats screen shows the gain since it. */
+  firstMs: number | null;
+  /** The best overall rank ever held, null before a win. */
+  bestRank: number | null;
+  /** The player's class year, null without one or without a win. */
+  promo: number | null;
+  /** Rank among that class's verified bests, null when `promo` is. */
+  promoRank: number | null;
   /** Latest wins, newest first. */
   recent: MinesweeperRecentWin[];
 }
@@ -194,6 +211,7 @@ export async function submitMinesweeperChallenge(
   const { domTampered, pointerType, deviceClass } = context;
   const res = await apiFetch(`${minesweeperBase()}/challenges/${challengeId}/submit`, {
     method: 'POST',
+    headers: languageHeader(),
     body: JSON.stringify({
       // Packed (`movePacking.ts`): the JSON log was 20-40 KB and a filter in front of the service refused it.
       packedMoves: packMoves(moves),
@@ -281,6 +299,140 @@ export async function fetchMinesweeperMe(): Promise<MinesweeperStanding> {
   if (!res.ok) {
     throw await refusalFromResponse(res, 'Failed to load minesweeper standing');
   }
+  return res.json();
+}
+
+/** The caller's own achievements: earned ones in full, a COUNT of the secret ones still locked. */
+export async function fetchMyMinesweeperAchievements(): Promise<MinesweeperAchievementsView> {
+  const res = await apiFetch(`${minesweeperBase()}/achievements`, { headers: languageHeader() });
+  if (!res.ok) throw await refusalFromResponse(res, 'Failed to load minesweeper achievements');
+  return res.json();
+}
+
+/** A fact the phone saw that the server cannot (it names the fact, never the achievement it settles). */
+export type AchievementEvent =
+  | 'tutorial_done'
+  | 'legacy_entry'
+  | 'cell_clicks_100'
+  | 'mine_on_second_move'
+  | 'one_safe_cell_loss'
+  | 'loss_note';
+
+/**
+ * Reports an `AchievementEvent` (with the ranked challenge it happened in, when it belongs to a game). BEST EFFORT:
+ * it never throws - a failure is logged and the fact is simply not credited, the game is never blocked on it.
+ * Returns what it unlocked (none for a refusal).
+ */
+export async function declareMinesweeperAchievement(
+  event: AchievementEvent,
+  challengeId?: string,
+  until?: number
+): Promise<UnlockedAchievement[]> {
+  const entry: OwedDeclare = { event, challengeId };
+  if (until !== undefined) entry.until = until;
+  // DURABLE BEFORE SENT: owed until the server answers, so an offline failure is sent again later.
+  oweDeclare(entry);
+  const { settled, unlocked } = await postDeclare(entry);
+  if (settled) settleDeclare(entry);
+  return unlocked;
+}
+
+/** The typed code the server puts on a refusal that a later retry can lift: the first-dig ping has not landed yet. */
+const DECLARE_NOT_STARTED_CODE = 'challenge_not_started';
+
+/**
+ * True for an answer that ends the debt: a 2xx, or a 4xx that is a verdict (a retry would be refused the same). A
+ * refusal carrying the typed `challenge_not_started` code is NOT a verdict: the declaration can overtake the fire-and-
+ * forget ping that tells the server the game began. Classified by the code the server throws, never by its message.
+ */
+function declareSettled(status: number, code: string | null): boolean {
+  if (status >= 200 && status < 300) return true;
+  if (code === DECLARE_NOT_STARTED_CODE) return false;
+  return status >= 400 && status < 500 && status !== 401 && status !== 408 && status !== 429;
+}
+
+/** The typed `code` of a refusal's JSON body, null when there is none or it cannot be read (logged by the caller's line). */
+async function refusalCode(res: Response): Promise<string | null> {
+  try {
+    const body = (await res.clone().json()) as { code?: unknown };
+    return typeof body.code === 'string' ? body.code : null;
+  } catch {
+    console.debug('[minesweeper] a declaration refusal carried no readable code');
+    return null;
+  }
+}
+
+let resending = false;
+
+/**
+ * Sends again every declaration still owed (the minesweeper opened, a ranked result was delivered): idempotent on the
+ * server, which answers at once for an id already held. Returns what they unlocked; never throws.
+ */
+export async function resendOwedDeclares(): Promise<UnlockedAchievement[]> {
+  const owed = loadOwedDeclares();
+  if (owed.length === 0 || resending) return [];
+  resending = true;
+  Log.d('minesweeper', `resending ${owed.length} owed declaration(s)`);
+  const unlocked: UnlockedAchievement[] = [];
+  try {
+    for (const entry of owed) {
+      const out = await postDeclare(entry);
+      if (out.settled) settleDeclare(entry);
+      unlocked.push(...out.unlocked);
+    }
+  } finally {
+    resending = false;
+  }
+  return unlocked;
+}
+
+async function postDeclare(
+  entry: OwedDeclare
+): Promise<{ settled: boolean; unlocked: UnlockedAchievement[] }> {
+  const { event, challengeId } = entry;
+  Log.d('minesweeper', `declare achievement event=${event} challenge=${challengeId ?? '-'}`);
+  try {
+    const res = await apiFetch(`${minesweeperBase()}/achievements/declare`, {
+      method: 'POST',
+      headers: languageHeader(),
+      body: JSON.stringify({ event, challengeId }),
+    });
+    if (!res.ok) {
+      const code = await refusalCode(res);
+      if (code === DECLARE_NOT_STARTED_CODE) {
+        // THE ONE REFUSAL THAT IS EXPECTED: the first-dig ping may be late. It ends with the challenge's own date (a fact
+        // the phone holds, no counter): past it the game can no longer start, so the debt is settled, not owed forever.
+        const expired = entry.until !== undefined && Date.now() > entry.until;
+        Log.d(
+          'minesweeper',
+          `declare achievement not started yet event=${event} settled=${expired} (challenge expired=${expired})`
+        );
+        return { settled: expired, unlocked: [] };
+      }
+      const settled = declareSettled(res.status, code);
+      Log.w(
+        'minesweeper',
+        `declare achievement refused event=${event} status=${res.status} code=${code ?? '-'} settled=${settled}`
+      );
+      return { settled, unlocked: [] };
+    }
+    const body = (await res.json()) as { achievements?: UnlockedAchievement[] };
+    return { settled: true, unlocked: body.achievements ?? [] };
+  } catch (error) {
+    Log.w('minesweeper', `declare achievement failed event=${event}, kept owed: ${String(error)}`);
+    return { settled: false, unlocked: [] };
+  }
+}
+
+/** Another player's achievements, as the server lets any member read them (earned only, never a loss). */
+export async function fetchMinesweeperUserAchievements(
+  userId: string
+): Promise<MinesweeperAchievementsView> {
+  const res = await apiFetch(
+    `${minesweeperBase()}/users/${encodeURIComponent(userId)}/achievements`,
+    { headers: languageHeader() }
+  );
+  if (!res.ok) throw await refusalFromResponse(res, 'Failed to load minesweeper achievements');
   return res.json();
 }
 

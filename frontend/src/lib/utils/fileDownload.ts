@@ -15,11 +15,14 @@
  * and `dialog:allow-save` must both be in `capabilities/default.json`, or this rejects on the
  * device with `fs.write_file not allowed` while building and shipping perfectly.
  *
- * ANDROID FIRST TRIES NO DIALOG AT ALL: the file goes into the shared Downloads collection through
- * `MediaStore.Downloads` ({@link saveIntoDownloads}, Android 10+, no picker, no permission). The
- * save dialog is another activity, and Android ends the process of an app that holds a microphone
- * or camera grant "only this time" the moment it leaves the foreground (Mi 9T, 2026-12-13). Below
- * Android 10 the device says `unsupported` and the dialog below is kept.
+ * THE MEMBER CHOOSES THE LOCATION wherever the platform offers a picker (owner, 2026-12-16): desktop and
+ * iOS always, Android EXCEPT while the microphone is in use. The picker is another activity, and
+ * Android ends the process of an app that holds a microphone or camera grant "only this time" the
+ * moment it leaves the foreground (Mi 9T, 2026-12-13). So on Android, while a call or a recording
+ * holds the microphone ({@link mediaCaptureInUse}, the app's own durable state, never a timer and never
+ * a failure), the file goes silently into `MediaStore.Downloads` ({@link saveIntoDownloads}, Android
+ * 10+, no picker, no permission) and the notice carries an Open action. The 2026-12-13 rule is
+ * narrowed to that case, not replaced. Where Downloads is unavailable (Android 9) the picker is used.
  *
  * Where the dialog is used on Android the destination is a `content://` document, and it is NOT written through
  * `plugin-fs`: that write left the Downloads provider recording a size of 0 (see
@@ -29,6 +32,7 @@
 import { invoke } from '@tauri-apps/api/core';
 import { isTauriRuntime } from './openExternal';
 import { isAndroidTauriRuntime } from './appVersion';
+import { mediaCaptureInUse } from './audioSession';
 import { showToast } from '$lib/stores/toast.svelte';
 import { m } from '$lib/paraglide/messages';
 import { toPortablePicture } from './portablePicture';
@@ -145,18 +149,21 @@ async function writeIntoDocument(bytes: Uint8Array, target: string): Promise<voi
 }
 
 /** What a save came to: nothing (cancelled), or written - `downloadsName` set when it went to Downloads. */
-type SaveOutcome = { saved: false } | { saved: true; downloadsName?: string };
+type SaveOutcome =
+  | { saved: false }
+  | { saved: true; downloadsName?: string; downloadsUri?: string };
 
 /**
  * Android 10+: writes the bytes into the shared Downloads collection under their own name, with no
  * dialog. Returns the name MediaStore kept (a second file of the same name becomes `name (1).ext`),
- * or `null` when the device has no such collection (Android 9), which sends the caller to the dialog.
+ * and the `content://` row it published (for the Open action), or `null` when the device has no such
+ * collection (Android 9), where the caller falls back to the picker.
  */
 async function saveIntoDownloads(
   bytes: Uint8Array,
   fileName: string,
   mime: string
-): Promise<string | null> {
+): Promise<{ name: string; uri?: string } | null> {
   const [{ stageBlob, saveStagedDownload }, { galleryCommand }] = await Promise.all([
     import('$lib/reels/gallery'),
     import('$lib/services/galleryCommands'),
@@ -171,11 +178,11 @@ async function saveIntoDownloads(
     await stageBlob(session, new Blob([bytes as BlobPart]));
     const outcome = await saveStagedDownload(session, fileName, mime);
     if (outcome.status === 'unsupported') {
-      console.debug('[download] no Downloads collection on this Android, using the save dialog');
+      console.debug('[download] no Downloads collection on this Android either');
       return null;
     }
     console.debug(`[download] saved into Downloads, ${bytes.byteLength} bytes`);
-    return outcome.name;
+    return { name: outcome.name, uri: outcome.uri };
   } catch (err) {
     // The command removes the staged copy on every path it runs; a rejection before it ran (staging,
     // IPC, permission) would leave it behind, so discard it here - a no-op otherwise.
@@ -185,32 +192,55 @@ async function saveIntoDownloads(
   }
 }
 
-/** The Tauri path: Downloads on Android 10+, else pick a destination and write the bytes there. */
+/**
+ * The Tauri path: ASK the member where the file goes (the platform's own save picker: SAF
+ * `ACTION_CREATE_DOCUMENT` on Android, the document picker on iOS, the OS save panel on desktop -
+ * `plugin-dialog`'s `save`, owner 2026-12-16), then write the bytes there.
+ *
+ * The one exception is Android while the microphone is in use ({@link mediaCaptureInUse}): the
+ * picker would take the app out of the foreground and kill a one-time grant, so the file goes into
+ * Downloads with no dialog. The branch is decided from the app's durable state, logged with its
+ * reason, and a picker that fails to open is an error, never a reason to switch.
+ */
 async function writeThroughSaveDialog(
   bytes: Uint8Array,
   fileName: string,
   mime = 'application/octet-stream'
 ): Promise<SaveOutcome> {
   if (isAndroidTauriRuntime()) {
-    const downloadsName = await saveIntoDownloads(bytes, fileName, mime);
-    if (downloadsName !== null) return { saved: true, downloadsName };
+    const capture = mediaCaptureInUse();
+    if (capture.active) {
+      console.info(
+        `[download] Downloads, no picker: ${capture.reason} (a one-time grant would not survive the picker)`
+      );
+      const saved = await saveIntoDownloads(bytes, fileName, mime);
+      if (saved !== null) {
+        return { saved: true, downloadsName: saved.name, downloadsUri: saved.uri };
+      }
+      console.warn('[download] no Downloads collection on this Android, the picker is used');
+    } else {
+      console.info(`[download] picker: ${capture.reason}`);
+    }
+  } else {
+    console.info('[download] picker: not Android');
   }
   const { save } = await import('@tauri-apps/plugin-dialog');
   const filters = saveDialogFilters(fileName);
-  console.debug(`[download] save dialog for "${fileName}", filters=${JSON.stringify(filters)}`);
+  console.info(`[download] asking where to save "${fileName}", ${bytes.byteLength} bytes`);
   const target = await save({ defaultPath: fileName, filters });
   if (!target) {
-    console.debug('[download] save dialog cancelled');
+    console.info('[download] save picker cancelled, nothing written');
     return { saved: false };
   }
 
   if (isProviderDocument(target)) {
     await writeIntoDocument(bytes, target);
+    console.info(`[download] wrote ${bytes.byteLength} bytes into the picked document`);
     return { saved: true };
   }
   const { writeFile } = await import('@tauri-apps/plugin-fs');
   await writeFile(target, bytes);
-  console.debug(`[download] wrote ${bytes.byteLength} bytes to ${target}`);
+  console.info(`[download] wrote ${bytes.byteLength} bytes to the picked location`);
   return { saved: true };
 }
 
@@ -281,6 +311,18 @@ async function saveBlobOutcome(blob: Blob, fileName: string): Promise<SaveOutcom
   );
 }
 
+/** The Open action of the "saved into Downloads" notice: a refusal (no app for the type) is said. */
+async function openSavedDownload(uri: string): Promise<void> {
+  console.info('[download] open requested from the Downloads notice');
+  try {
+    const { openDownload } = await import('$lib/reels/gallery');
+    await openDownload(uri);
+  } catch (err) {
+    console.error('[download] the saved file did not open', err);
+    showToast(m.common_download_open_failed(), 'error');
+  }
+}
+
 /**
  * The reporting wrapper every UI download goes through: a confirmation toast on Tauri (where
  * nothing else signals success - there is no download shelf) and an error toast on failure. A
@@ -297,6 +339,7 @@ export async function downloadDecryptedFile(
   fileName: string,
   options: { photo?: boolean } = {}
 ): Promise<void> {
+  console.info(`[download] start "${fileName}" photo=${options.photo === true}`);
   try {
     let name = fileName;
     let bytes: string | Blob = source;
@@ -308,13 +351,18 @@ export async function downloadDecryptedFile(
       typeof bytes === 'string'
         ? await saveObjectUrlOutcome(bytes, name)
         : await saveBlobOutcome(bytes, name);
+    console.info(`[download] outcome saved=${outcome.saved}`);
     if (outcome.saved && isTauriRuntime()) {
       // Downloads is a place the member cannot see being written: say where, and under what name.
+      const uri = outcome.downloadsUri;
       showToast(
         outcome.downloadsName
           ? m.common_download_saved_to_downloads({ name: outcome.downloadsName })
           : m.common_download_saved(),
-        'info'
+        'info',
+        uri
+          ? { action: { label: m.common_download_open(), run: () => void openSavedDownload(uri) } }
+          : {}
       );
     }
   } catch (err) {
