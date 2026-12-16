@@ -1,12 +1,12 @@
-version: 1.11.0
+version: 1.11.1
 Nouveau :
-- Payer avec Lydia sans quitter l'application
-- Mails mis en forme, police au choix
-- Un lien montre son adresse et la page qu'il ouvre
-- La recherche répond pendant la frappe
+- Des succès à débloquer au démineur
+- Vos mails en cours d'écriture s'enregistrent seuls
+- Choisir où enregistrer un fichier reçu
+- Les pièces jointes d'un mail s'ouvrent dans l'app
+- Une affiche du mois pour plusieurs espaces
 Corrigé :
-- Les longues vidéos sont compressées avant publication
-- Un envoi de plusieurs photos les montre toutes
-- Une réponse rapide refusée est dite non envoyée
-- Un appel n'apparaît plus en cours à tort
-- Un rechargement de solde parvient toujours au Cercle
+- Un brouillon se rouvre avec ses destinataires
+- Les pièces jointes de plus de 1 Mo partent
+- Votre réponse apparaît dans le fil du mail
+- Toutes les photos d'un envoi avec légende se voient
