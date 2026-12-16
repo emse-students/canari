@@ -264,6 +264,33 @@ describe('MessageMediaRenderer - a stack of one send', () => {
     expect(document.querySelectorAll('[data-media-stack-count]')).toHaveLength(1);
   });
 
+  it('under a caption each folder tab shows its own photo, requested once the front one is loaded', async () => {
+    requested.length = 0;
+    const { lead, stack } = stackOf(4);
+    render({ mediaRef: lead, mediaStack: stack, bleed: true, textContent: "J'ai ca perso" });
+    await vi.waitFor(() => {
+      flushSync();
+      expect(
+        document.querySelectorAll('[data-media-stack-tab] [data-media-stack-thumb]')
+      ).toHaveLength(2);
+    });
+    const tabs = [...document.querySelectorAll<HTMLElement>('[data-media-stack-tab]')];
+    expect(tabs.map((t) => t.querySelector('img')?.getAttribute('src'))).toEqual([
+      'blob:test/media-2',
+      'blob:test/media-1',
+    ]);
+    expect(tabs.every((t) => t.className.includes('overflow-hidden'))).toBe(true);
+  });
+
+  it('under a caption no tab fetches while the front photo has not loaded', async () => {
+    requested.length = 0;
+    const { lead, stack } = stackOf(3);
+    render({ mediaRef: lead, mediaStack: stack, bleed: true, textContent: 'x', blobUrl: null });
+    await Promise.resolve();
+    flushSync();
+    expect(requested).toEqual([]);
+  });
+
   it('the folder tabs lift on hover and press without taking the pointer, and not under reduced motion', () => {
     const { lead, stack } = stackOf(4);
     render({ mediaRef: lead, mediaStack: stack, bleed: true, textContent: 'From A to B' });
