@@ -404,16 +404,22 @@ Each is a draft pull request of its own, adversarially reviewed as MLS code.
            worker logs at `error` and calls the host's `onWriterEnded` listener, and
            `MlsHostCore.abandonOwnership` leaves `owner` (every tab hears the phase), drains and destroys
            the service and frees both locks, so a latched worker never stays owner losing every ratchet advance.
-        2. **`retire()` neither drained in-flight `mls` work nor destroyed the service.** CLOSED: the runner's
-           `close()` refuses every new call (the hand-off pair included: a hold must not outlive the
-           ownership, unreachable on web today since Tauri never uses the shared worker), drains the members
-           that WRITE, then destroys the service; `retire()` awaits it BEFORE any lock moves. The pure
-           waiters (`MLS_HOST_PURE_WAITERS`, such as `whenInitialDrainSettled`) are NOT drained: only
-           `destroy()` releases them, so waiting for them would hold the drain and both locks for ever; they
-           are answered `not-owner` at close. The drain logs the members it waits for and, as each settles,
-           who is still running, so a stuck drain is read from the last line. A drain a writing member never
-           ends keeps the locks, visibly (`retiring`), never on a clock. A steal during the drain leaves the
-           worker `lost`, not `retired`.
+        2. **`retire()` neither drained in-flight `mls` work nor destroyed the service.** CLOSED for the
+           calls and for the service's own writers, and for nothing more. The runner's `close()` refuses every
+           new call (the hand-off pair included: a hold must not outlive the ownership, unreachable on web
+           today since Tauri never uses the shared worker), drains every member EXCEPT the pure waiters, then
+           waits for the service's own pull and scheduler to go idle (`BaseMlsService.whenWritesSettled`: a
+           pull a call started keeps decrypting and persisting after the call returned, and `destroy()` latches
+           the writes), then destroys it; `retire()` awaits all of it BEFORE any lock moves. The pure waiters
+           (`MLS_HOST_PURE_WAITERS`: `whenInitialDrainSettled`, `whenDistributionEpochSettled`,
+           `whenGroupDrained`, `whenGroupFrameApplied`, `whenBulkIngestsClosed`) are NOT drained: only
+           `destroy()` releases them, so they are answered `not-owner` at close. `waitForMessageQueueIdle` and
+           `waitForGroupQueueIdle` are NOT pure waiters (they start or join a pull and wait for a drain that
+           writes): they are drained like any writer. The drain logs the members it waits for and, as each
+           settles, who is still running, so a stuck drain is read from the last line. A drain that never ends
+           keeps the locks, visibly (`retiring`), never on a clock. A steal during the drain leaves the worker
+           `lost`, not `retired`. **NOT closed:** a checkpoint in flight (see the gates below) and a `lost`
+           worker's service.
         3. **`holdFailed` was per worker, and the hold guard was read only when a call arrived.** CLOSED: the
            failed-hold state is a `WeakSet` keyed by the tab's port (the core passes it to `run`), ended
            by that tab's own release, and the guard is read again after the service build is awaited.
@@ -432,6 +438,9 @@ Each is a draft pull request of its own, adversarially reviewed as MLS code.
         - A `lost` worker (its owner lock stolen) does not close or destroy its service: only a retiring
           or a self-abandoning one does. A `lost` worker must close or destroy it, otherwise two writers
           exist.
+        - A self-abandoned worker of the served build has no successor: after `abandonOwnership` the
+          worker is `retired`, which is terminal, and while a tab keeps it alive no same-build worker takes
+          over. Pull request 3 must give the tabs a way to start one (or the worker a way to re-elect).
    2b. **The gesture host** (`mlsGestureHost.ts`, [below](#the-gesture-host-a-step-of-slice-3-between-pull-requests-2-and-3-2026-12-06)):
       every commit-bearing gesture asks one seam which tab runs it; in-page, no behaviour change.
    3. **The socket and the persister move into the worker.**

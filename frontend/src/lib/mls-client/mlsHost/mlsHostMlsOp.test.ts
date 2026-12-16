@@ -286,6 +286,49 @@ describe('retiring drains the service before any lock moves (gate 2)', () => {
   });
 });
 
+describe('retiring while a mailbox barrier has a pull mid-drain', () => {
+  it('runs destroy() only after the barrier and the service writers settled', async () => {
+    const order: string[] = [];
+    let barrierDone!: () => void;
+    let writersDone!: () => void;
+    const { core, connection } = await boot({
+      waitForMessageQueueIdle: () =>
+        new Promise<void>((resolve) => {
+          barrierDone = () => {
+            order.push('barrier');
+            resolve();
+          };
+        }),
+      whenWritesSettled: () =>
+        new Promise<void>((resolve) => {
+          writersDone = () => {
+            order.push('writers');
+            resolve();
+          };
+        }),
+      destroy: () => {
+        order.push('destroy');
+      },
+    });
+    const barrier = actAs(TAB, () =>
+      connection.call('mls', { member: 'waitForMessageQueueIdle', args: ['x', null] })
+    );
+    for (let i = 0; i < 5; i++) await settle();
+    const retiring = actAs(WORKER, () =>
+      (core as unknown as { retire: () => Promise<void> }).retire()
+    );
+    for (let i = 0; i < 5; i++) await settle();
+    expect(order).toEqual([]);
+    barrierDone();
+    for (let i = 0; i < 5; i++) await settle();
+    expect(order).toEqual(['barrier']);
+    writersDone();
+    await retiring;
+    expect(await barrier).toMatchObject({ ok: true });
+    expect(order).toEqual(['barrier', 'writers', 'destroy']);
+  });
+});
+
 describe('a service that ends its own writing gives ownership up', () => {
   it('leaves owner, tells the tabs by the phase, destroys the service and frees both locks', async () => {
     let notify!: (reason: string) => void;

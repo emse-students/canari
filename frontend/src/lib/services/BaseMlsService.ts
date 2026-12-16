@@ -3452,6 +3452,20 @@ export abstract class BaseMlsService implements IMlsService {
     settle?.reject(new MailboxListingIncompleteError(null, endedBy));
   }
 
+  /**
+   * Resolves when this service has NO writer of its own left running: the pull in flight has landed
+   * and the scheduler has applied every frame it queued. The browser-wide worker waits for it between
+   * draining the calls it was asked for and `destroy()` (gate 2, `mls-shared-worker.md`), because a
+   * pull a call started keeps decrypting and persisting after the call returned, and `destroy()`
+   * latches the state writes - the frames it decrypted would be lost with the ratchet state. Unlike
+   * the barrier it starts no pull and does not wait for an OWED one (destroy() abandons that).
+   */
+  async whenWritesSettled(): Promise<void> {
+    console.debug('[QUEUE] whenWritesSettled: waiting for the pull in flight and the scheduler');
+    await this.pendingPullInFlight?.catch(() => {});
+    await this.messageScheduler.waitUntilIdle();
+  }
+
   private async settleMailbox(): Promise<void> {
     await this.pendingPullInFlight?.catch(() => {});
     // AN OWED PULL IS PART OF THE MAILBOX this barrier speaks for: something asked for a listing

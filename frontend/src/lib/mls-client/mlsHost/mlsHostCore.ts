@@ -319,7 +319,8 @@ export class MlsHostCore {
    * worker that persists nothing, silently, while ratchet advances never reach the disk. So it says
    * so at error, leaves `owner` (every tab hears the phase change in this turn and every new call
    * is refused `not-owner`), and gives the locks up through the one retirement path. Only an
-   * owner has anything to give up.
+   * owner has anything to give up. A retired worker of the served build is terminal: nothing here
+   * elects a successor of the same build (a gate before the switch, `mls-shared-worker.md`).
    */
   private async abandonOwnership(reason: string): Promise<void> {
     if (this.snapshot.phase !== 'owner') {
@@ -329,7 +330,7 @@ export class MlsHostCore {
       return;
     }
     this.deps.log(
-      `[MLS-HOST] ERROR the service ended its writing (${reason}): giving up ownership, the tabs elect a new owner`
+      `[MLS-HOST] ERROR the service ended its writing (${reason}): giving up ownership, the tabs hear it by the phase (a retired worker of the served build has no same-build successor)`
     );
     await this.retire();
   }

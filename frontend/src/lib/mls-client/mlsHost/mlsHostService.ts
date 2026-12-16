@@ -32,9 +32,12 @@ export const HAND_OFF_ENDING_MEMBERS: ReadonlySet<string> = new Set([
 ]);
 
 /**
- * The members that only WAIT for a condition and write nothing: a call parked on them is released
- * by `destroy()` (or never, when the condition can no longer come), so draining them would hold the
- * drain - and both locks - for a wait nobody can end (gate 2, review of 2026-12-16). At close they
+ * The members that only WAIT for a condition and write nothing, and that START nothing: a call parked
+ * on them is released by `destroy()` (or never, when the condition can no longer come), so draining
+ * them would hold the drain - and both locks - for a wait nobody can end (gate 2, review of
+ * 2026-12-16). `waitForMessageQueueIdle` and `waitForGroupQueueIdle` are NOT here: they start or join
+ * a PULL and wait for a drain that decrypts and writes, so they are drained like any writer (and the
+ * service's own pull and scheduler are waited for too, see `close()`). At close they
  * are answered `not-owner` at once and are not part of the drain; the tab's own wait ends and it
  * asks the new owner again. A member missing here is DRAINED, the safe side: it may keep the
  * locks, visibly, and never writes after the successor took them.
@@ -42,8 +45,6 @@ export const HAND_OFF_ENDING_MEMBERS: ReadonlySet<string> = new Set([
 const MLS_HOST_PURE_WAITERS: ReadonlySet<string> = new Set([
   'whenInitialDrainSettled',
   'whenDistributionEpochSettled',
-  'waitForMessageQueueIdle',
-  'waitForGroupQueueIdle',
   'whenGroupDrained',
   'whenGroupFrameApplied',
   'whenBulkIngestsClosed',
@@ -83,6 +84,15 @@ export interface MlsHostServiceRunner {
 /** What a service that can end its own writing offers (`BaseMlsService.onWriterEnded`). */
 interface WriterEndedSource {
   onWriterEnded?: (listener: (reason: string) => void) => void;
+}
+
+/**
+ * What a service offers so close() can wait for ITS OWN writers: the pull it started and the
+ * scheduler draining the frames (`BaseMlsService.whenWritesSettled`). They are not port members, so
+ * the drain of the members alone does not see them.
+ */
+interface WritesSettledSource {
+  whenWritesSettled?: () => Promise<void>;
 }
 
 export interface MlsHostServiceRunnerDeps {
@@ -281,6 +291,24 @@ export function createMlsHostServiceRunner(deps: MlsHostServiceRunnerDeps): MlsH
       }
       building = null;
       if (!service) return;
+      // THE SERVICE'S OWN WRITERS: a pull a member started or joined keeps decrypting and persisting
+      // after the member's call returned, and destroy() latches `ended` on those writes - frames
+      // decrypted in memory and lost with the ratchet state, acked or not. Wait for them first.
+      const settled = (service as unknown as WritesSettledSource).whenWritesSettled;
+      if (typeof settled === 'function') {
+        deps.log('[MLS-HOST] closing the service: waiting for its own pull and drain to settle');
+        try {
+          await settled.call(service);
+        } catch (error) {
+          deps.log(
+            `[MLS-HOST] ERROR the service's own writers ended with an error: ${String(error)}`
+          );
+        }
+      } else {
+        deps.log(
+          '[MLS-HOST] closing the service: it exposes no writer barrier, nothing more to wait for'
+        );
+      }
       try {
         service.destroy();
         deps.log('[MLS-HOST] the service is destroyed');

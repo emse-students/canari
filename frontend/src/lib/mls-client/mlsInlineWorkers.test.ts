@@ -10,7 +10,20 @@ vi.mock('$lib/utils/sessionLog', () => ({ appendLog: vi.fn() }));
 import { createInlineWorker, inlinePageWorkers } from './mlsInlineWorkers';
 import { createMlsCryptoWorkerSession } from './mlsCryptoWorkerSession';
 
-const flush = (): Promise<void> => new Promise((resolve) => setTimeout(resolve, 0));
+/**
+ * One macrotask, resolved from a MessageChannel delivery with no clock involved: the handler these
+ * tests wait for is itself delivered by a MessageChannel, and a timer's order against one is not
+ * guaranteed.
+ */
+const flush = (): Promise<void> =>
+  new Promise((resolve) => {
+    const channel = new MessageChannel();
+    channel.port1.onmessage = () => {
+      channel.port1.close();
+      resolve();
+    };
+    channel.port2.postMessage(null);
+  });
 
 describe('createInlineWorker', () => {
   beforeEach(() => {
@@ -137,17 +150,6 @@ describe('an inline worker shares its thread with the other ports (gate 4)', () 
     type: 'generateKeyPackage',
     payload: { userId: 'u', deviceId: 'd', deviceKeyB64: 'k', needed: 50, state: undefined },
   };
-  /** One macrotask: resolves from a MessageChannel delivery, with no clock involved. */
-  function turn(): Promise<void> {
-    return new Promise((resolve) => {
-      const channel = new MessageChannel();
-      channel.port1.onmessage = () => {
-        channel.port1.close();
-        resolve();
-      };
-      channel.port2.postMessage(null);
-    });
-  }
   /** Another port of the shared worker: it re-queues itself, so each delivery is a macrotask. */
   function otherPortTicks(): { count: () => number; stop: () => void } {
     let n = 0;
@@ -203,7 +205,7 @@ describe('an inline worker shares its thread with the other ports (gate 4)', () 
     worker.postMessage(request as never);
     await terminatedAt;
     // Give a mint that ignored the cancel every chance to run its remaining steps.
-    for (let i = 0; i < 8; i++) await turn();
+    for (let i = 0; i < 8; i++) await flush();
     expect(minted).toBe(10);
     expect(seen).toEqual([]);
   });

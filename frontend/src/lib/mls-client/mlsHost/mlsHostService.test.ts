@@ -286,7 +286,60 @@ describe('the worker side of the mls op', () => {
       expect(logs.some((l) => l.includes('drained addMember; 0 still running'))).toBe(true);
     });
 
-    it('refuses the hand-off pair too once closing: no hold may outlive the ownership', async () => {
+    it('drains a mailbox barrier (it starts a pull) and the service writers before destroy()', async () => {
+      const order: string[] = [];
+      let barrierDone!: () => void;
+      let writersDone!: () => void;
+      const { runner } = setup({
+        waitForMessageQueueIdle: () =>
+          new Promise<void>((resolve) => {
+            barrierDone = () => {
+              order.push('barrier');
+              resolve();
+            };
+          }),
+        waitForGroupQueueIdle: async () => undefined,
+        whenWritesSettled: () =>
+          new Promise<void>((resolve) => {
+            writersDone = () => {
+              order.push('writers');
+              resolve();
+            };
+          }),
+        destroy: () => {
+          order.push('destroy');
+        },
+      });
+      const barrier = runner.run({ member: 'waitForMessageQueueIdle', args: ['x', null] });
+      await new Promise((r) => setTimeout(r, 0));
+      const closing = runner.close();
+      await new Promise((r) => setTimeout(r, 0));
+      expect(order).toEqual([]);
+      barrierDone();
+      await new Promise((r) => setTimeout(r, 0));
+      // The call returned, the pull it started is still decrypting: destroy() must still wait.
+      expect(order).toEqual(['barrier']);
+      writersDone();
+      await closing;
+      expect(await barrier).toMatchObject({ ok: true });
+      expect(order).toEqual(['barrier', 'writers', 'destroy']);
+    });
+
+    it('destroys anyway, at error, when the service writers end with an error', async () => {
+      const destroy = vi.fn();
+      const { runner, logs } = setup({
+        whenWritesSettled: async () => {
+          throw new Error('pull failed');
+        },
+        destroy,
+      });
+      await runner.run({ member: 'exportSecret', args: [] });
+      await runner.close();
+      expect(destroy).toHaveBeenCalledTimes(1);
+      expect(logs.some((l) => l.includes('ERROR') && l.includes('pull failed'))).toBe(true);
+    });
+
+    it('refuses the hand-off pair too once closing (pins the existing refusal, not a new rule)', async () => {
       const { runner, calls } = setup();
       await runner.run({ member: 'exportSecret', args: [] });
       await runner.close();
