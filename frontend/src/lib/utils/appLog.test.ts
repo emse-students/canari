@@ -1368,6 +1368,18 @@ describe('the leave-screen hand-off to the native process (iPhone 12, 1.10.3-alp
     ).join('\n'),
   });
 
+  it('a record with holes is trimmed by line number at the fold: no line stored twice, none lost', async () => {
+    const holed = { ...rec('old', 2, 6), seqs: [2, 3, 5, 6] };
+    holed.text = [2, 3, 5, 6].map((n) => `2026-12-15 10:00:00 L [API] old #${n}`).join('\n');
+    spill.file.push(JSON.stringify(rec('old', 1, 3)), JSON.stringify(holed));
+    await boot();
+    const { text } = await appLog.readAppLog();
+    for (const n of [1, 2, 3, 5, 6]) {
+      expect(text.match(new RegExp(`old #${n}$`, 'gm')) ?? []).toHaveLength(1);
+    }
+    expect(text).not.toContain('old #4');
+  });
+
   it('a failed record re-offered after a later success loses no line at the fold (A fails, B lands, C carries 5..7)', async () => {
     spill.file.push(JSON.stringify(rec('old', 6, 6)), JSON.stringify(rec('old', 5, 7)));
     await boot();
