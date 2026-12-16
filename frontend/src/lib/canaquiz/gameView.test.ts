@@ -26,6 +26,7 @@ import {
   phoneView,
   podiumColumns,
   podiumHeadline,
+  rankingNote,
   standingText,
   remainingMs,
   ringColor,
@@ -241,6 +242,33 @@ describe('which screen a state calls for', () => {
     expect(hostNext(state({ status: 'ranking', index: 1, questionCount: 3 })).label).toBe('next');
     expect(hostNext(state({ status: 'ranking', index: 2, questionCount: 3 })).label).toBe('finish');
     expect(hostNext(state({ status: 'question', question })).label).toBe('reveal');
+  });
+});
+
+describe('the note under the score of the phone ranking', () => {
+  const standing = (of: number | null): PlayerStanding => ({
+    rank: 5,
+    points: 100,
+    streak: 0,
+    gapUp: null,
+    leadOver: null,
+    of,
+    onPodium: false,
+  });
+
+  it('shows the rank whenever the server sends the field size', () => {
+    expect(rankingNote(standing(12), false)).toBe('rank');
+    expect(rankingNote(standing(12), true)).toBe('rank');
+  });
+
+  it('encourages a player the server keeps back while the game goes on', () => {
+    expect(rankingNote(standing(null), false)).toBe('encourage');
+    expect(rankingNote(null, false)).toBe('encourage');
+  });
+
+  it('says something true of a finished game after the LAST question, never "everything is still open"', () => {
+    expect(rankingNote(standing(null), true)).toBe('last');
+    expect(rankingNote(null, true)).toBe('last');
   });
 });
 

@@ -7,6 +7,7 @@ import {
   HttpCode,
   Param,
   Post,
+  Query,
   UseGuards,
 } from '@nestjs/common';
 import { NginxAuthGuard } from '../common/guards/nginx-auth.guard';
@@ -44,6 +45,12 @@ export class CanaquizGameController {
       guestsAllowed: dto.guestsAllowed === true,
       pseudonyms: dto.pseudonyms === true,
     });
+  }
+
+  /** What joining a game asks of a member (the pseudonym or not), before the join itself. */
+  @Get('games/access')
+  access(@Headers('x-user-id') userId: string, @Query('code') code: string) {
+    return this.games.accessOf(userId, code ?? '');
   }
 
   /** A member joins by the 6-digit code. */

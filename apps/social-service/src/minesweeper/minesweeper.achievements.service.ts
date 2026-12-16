@@ -64,6 +64,12 @@ const FACT_COLUMNS = [
   'allMinesFlagged',
 ] as const;
 
+/** One game the catch-up leaves out of what it credits (it stays a boundary): the award that follows announces what that game alone earned. */
+interface GameScope {
+  scoreId?: string;
+  challengeId?: string;
+}
+
 /** The standing of one player at the moment of one win, in a scope (the whole ranking, or their promo). */
 interface Standing {
   best_score_id: string | null;
@@ -129,19 +135,52 @@ export class MinesweeperAchievementsService {
     return this.withPlayerLock(userId, manager, (em) => this.reconcileIn(userId, em));
   }
 
-  /** The wins and the lost games of a player, as the judge reads them. */
+  /**
+   * Credits, SILENTLY, what the player's earlier games already justified and no row holds yet (a win that predates
+   * the achievements, the first read after the release). Called before a game's own award, with that game left out
+   * of the facts, so the award that follows announces only what THAT game earned. Inserts only: a revocation waits
+   * for a real reconcile. Idempotent (the primary key), and the keys it inserts are never returned.
+   */
+  private async catchUpIn(userId: string, em: EntityManager, game: GameScope): Promise<void> {
+    const caught = await this.reconcileIn(userId, em, { game, insertOnly: true });
+    if (caught.length > 0) {
+      this.logger.log(
+        `minesweeper achievements caught up silently user=${userId} ${caught.map(achievementKey).join(',')}`
+      );
+    }
+  }
+
+  /**
+   * Settles a player's derived achievements on their own read, under their lock, so a win that predates the
+   * achievements is credited the first time the player opens the game or the profile, whatever they play next.
+   * NEVER throws: a failure is logged at error and the read answers with what is stored.
+   */
+  async settle(userId: string): Promise<void> {
+    try {
+      await this.withPlayerLock(userId, undefined, (em) => this.catchUpIn(userId, em, {}));
+    } catch (err) {
+      this.logger.error(
+        `minesweeper achievements settle failed user=${userId}: ${err instanceof Error ? err.message : String(err)}`
+      );
+    }
+  }
+
+  /** The wins and the lost games of a player, as the judge reads them (`game`: one game left out). */
   private async factsOf(
     userId: string,
-    em: EntityManager
+    em: EntityManager,
+    game: GameScope = {}
   ): Promise<{ wins: WinFacts[]; losses: LossFacts[] }> {
-    const scores = await em.find(MinesweeperScore, {
+    const allScores = await em.find(MinesweeperScore, {
       where: { userId },
       select: Object.fromEntries(FACT_COLUMNS.map((c) => [c, true])),
     });
-    const challenges = await em.find(MinesweeperChallenge, {
+    const scores = allScores;
+    const allChallenges = await em.find(MinesweeperChallenge, {
       where: { userId },
       select: { id: true, playedAt: true, status: true },
     });
+    const challenges = allChallenges;
     const playedAt = new Map(challenges.map((c) => [c.id, c.playedAt]));
     const wonChallenges = new Set(scores.map((s) => s.challengeId));
     const wins: WinFacts[] = scores.map((s) => ({
@@ -156,6 +195,8 @@ export class MinesweeperAchievementsService {
       wastedMoves: s.wastedMoves,
       wrongFlags: s.wrongFlags,
       allMinesFlagged: s.allMinesFlagged,
+      // Left out of what it credits, kept as a boundary of the spans and runs (see `WinFacts.excluded`).
+      excluded: s.id === game.scoreId,
     }));
     // A LOSS is a challenge whose first dig the server heard and that never became a win (abandons count); a
     // rejected one is a refused cheat, never a loss. A build that never reports starts has no loss to count.
@@ -167,14 +208,23 @@ export class MinesweeperAchievementsService {
           c.status !== 'rejected' &&
           !wonChallenges.has(c.id)
       )
-      .map((c) => ({ startedAt: c.playedAt as Date }));
+      .map((c) => ({ startedAt: c.playedAt as Date, excluded: c.id === game.challengeId }));
     return { wins, losses };
   }
 
-  /** The body of {@link reconcile}: the caller already holds the player's lock. */
-  private async reconcileIn(userId: string, em: EntityManager): Promise<AchievementKey[]> {
-    this.logger.debug(`minesweeper achievements reconcile user=${userId}`);
-    const { wins, losses } = await this.factsOf(userId, em);
+  /**
+   * The body of {@link reconcile}: the caller already holds the player's lock. `game` leaves one game out of the
+   * facts and `insertOnly` skips the revocations: together they are the silent catch-up of {@link catchUpIn}.
+   */
+  private async reconcileIn(
+    userId: string,
+    em: EntityManager,
+    opts: { game?: GameScope; insertOnly?: boolean } = {}
+  ): Promise<AchievementKey[]> {
+    this.logger.debug(
+      `minesweeper achievements reconcile user=${userId}${opts.insertOnly ? ' (insert only)' : ''}`
+    );
+    const { wins, losses } = await this.factsOf(userId, em, opts.game);
     const held = await em.find(MinesweeperAchievement, { where: { userId } });
     const heldByKey = new Map(
       held.map((h) => [achievementKey({ id: h.achievement, tier: h.tier }), h])
@@ -208,11 +258,14 @@ export class MinesweeperAchievementsService {
         }
         continue;
       }
-      if (await this.insert(em, userId, d.id, d.tier, d.scoreId)) {
+      // A credit that comes from a score is dated by that score: a win of October credited today reads October.
+      const at =
+        d.scoreId === null ? null : (wins.find((w) => w.scoreId === d.scoreId)?.verifiedAt ?? null);
+      if (await this.insert(em, userId, d.id, d.tier, d.scoreId, at)) {
         unlocked.push({ id: d.id, tier: d.tier });
       }
     }
-    for (const h of held) {
+    for (const h of opts.insertOnly ? [] : held) {
       const kind = achievementDef(h.achievement)?.kind;
       if (kind === undefined) {
         this.logger.warn(
@@ -247,13 +300,14 @@ export class MinesweeperAchievementsService {
     userId: string,
     id: string,
     tier: number,
-    scoreId: string | null
+    scoreId: string | null,
+    earnedAt: Date | null = null
   ): Promise<boolean> {
     const rows = (await em.query(
-      `INSERT INTO minesweeper_achievements ("userId", achievement, tier, "scoreId")
-       VALUES ($1, $2, $3, $4) ON CONFLICT ("userId", achievement, tier) DO NOTHING
+      `INSERT INTO minesweeper_achievements ("userId", achievement, tier, "scoreId", "earnedAt")
+       VALUES ($1, $2, $3, $4, COALESCE($5, now())) ON CONFLICT ("userId", achievement, tier) DO NOTHING
        RETURNING achievement`,
-      [userId, id, tier, scoreId]
+      [userId, id, tier, scoreId, earnedAt]
     )) as unknown[];
     return rows.length > 0;
   }
@@ -368,6 +422,9 @@ export class MinesweeperAchievementsService {
       // ONE transaction under the player's lock: a removal cannot land between the read and the write. The events
       // come first so the meta achievements (every tier at gold, every other one) see them.
       return await this.withPlayerLock(userId, undefined, async (em) => {
+        // What the player's EARLIER games already justified is credited first and silently: the banner names only
+        // what this game earned.
+        await this.catchUpIn(userId, em, { scoreId });
         const events = await this.awardEvents(userId, scoreId, em);
         const unlocked = await this.reconcileIn(userId, em);
         return [...events, ...unlocked];
@@ -440,6 +497,8 @@ export class MinesweeperAchievementsService {
       }
     }
     return this.withPlayerLock(userId, undefined, async (em) => {
+      // Older credits first, silently, with the declared game left out (it may be the tenth loss it announces).
+      await this.catchUpIn(userId, em, { challengeId });
       const unlocked: AchievementKey[] = [];
       if (await this.insert(em, userId, id, 0, null)) unlocked.push({ id, tier: 0 });
       return [...unlocked, ...(await this.reconcileIn(userId, em))];
@@ -454,7 +513,8 @@ export class MinesweeperAchievementsService {
   async view(
     userId: string,
     viewerId?: string,
-    locale: AchievementLocale = 'fr'
+    locale: AchievementLocale = 'fr',
+    settle = false
   ): Promise<AchievementsView> {
     const total = CATALOGUE.length;
     const hidden =
@@ -464,6 +524,8 @@ export class MinesweeperAchievementsService {
       this.logger.debug(`minesweeper achievements hidden user=${userId}`);
       return { earned: [], lockedSecrets: SECRET_ACHIEVEMENT_IDS.length, total };
     }
+    // The player's OWN read credits what their older wins justify before it answers (see `settle`).
+    if (settle) await this.settle(userId);
     const rows = await this.achievements.find({
       where: { userId },
       order: { earnedAt: 'ASC' },

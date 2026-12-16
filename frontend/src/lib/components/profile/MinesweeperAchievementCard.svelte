@@ -50,7 +50,7 @@
               <span
                 class="text-2xs rounded-full px-2 py-0.5 font-bold"
                 class:bg-accent={chip.earned}
-                class:text-white={chip.earned}
+                class:text-on-accent={chip.earned}
                 class:bg-cn-surface={!chip.earned}
                 class:text-text-muted={!chip.earned}
                 data-earned={chip.earned}

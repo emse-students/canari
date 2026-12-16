@@ -744,6 +744,15 @@ maybe('CanaQuiz live game against PostgreSQL (migration 211)', () => {
       expect((await games.stateFor(masked.gameId, 'm1')).me?.name).toBe('Typed');
     });
 
+    it('tells a member, before the join, whether the game asks a pseudonym, and a wrong code is a failed guess', async () => {
+      const plain = await open();
+      const masked = await open({ pseudonyms: true });
+      expect(await games.accessOf('m2', plain.code)).toEqual({ pseudonyms: false });
+      expect(await games.accessOf('m2', masked.code)).toEqual({ pseudonyms: true });
+      await expect(games.accessOf('m2', '000000')).rejects.toMatchObject({ status: 404 });
+      expect(games.failedJoinMembers()).toBeGreaterThan(0);
+    });
+
     it('lets a guest in only when the host allowed guests, and always under a typed pseudonym', async () => {
       const closed = await open();
       await expect(games.joinGuest(closed.code, 'Zed', '1.2.3.4')).rejects.toMatchObject({

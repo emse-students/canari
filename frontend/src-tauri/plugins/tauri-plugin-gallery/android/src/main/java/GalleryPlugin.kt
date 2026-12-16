@@ -10,7 +10,6 @@ import android.net.Uri
 import android.os.Build
 import android.os.Environment
 import android.provider.MediaStore
-import android.provider.OpenableColumns
 import android.provider.Settings
 import android.util.Log
 import app.tauri.PermissionState
@@ -190,65 +189,6 @@ class GalleryPlugin(private val activity: Activity) : Plugin(activity) {
     }
 
     @InvokeArg
-    class WriteDocumentArgs {
-        lateinit var path: String
-        lateinit var uri: String
-    }
-
-    /**
-     * Copies the staged file at `path` into the document `uri` that the save dialog's
-     * `ACTION_CREATE_DOCUMENT` just created, and answers the bytes written.
-     *
-     * THE STREAM IS THE PROVIDER'S, AND IT IS CLOSED HERE, AFTER THE COPY. The `plugin-fs` write
-     * this replaces took the descriptor out of its `ParcelFileDescriptor` (`detachFd()`), which
-     * tells the provider's close listener "closed" before the first byte: the Downloads provider
-     * recorded the size then - 0 - and kept it. Mode `wt`, as the `plugin-fs` write it replaces
-     * (`truncate: true`): since API 29 a bare `w` is not guaranteed to truncate, and a provider may
-     * hand back an existing document, so an overwrite with `w` could keep stale trailing bytes.
-     */
-    @Command
-    fun writeDocument(invoke: Invoke) {
-        val args = invoke.parseArgs(WriteDocumentArgs::class.java)
-        val source = File(args.path)
-        // Not the URI: it ends with the file's name.
-        Log.d(TAG, "writeDocument: ${source.length()} bytes")
-        offMainThread {
-            try {
-                val uri = Uri.parse(args.uri)
-                val resolver = activity.contentResolver
-                val out = resolver.openOutputStream(uri, "wt")
-                    ?: throw IllegalStateException("the provider gave no output stream")
-                val written = out.use { stream ->
-                    val copied = source.inputStream().use { it.copyTo(stream) }
-                    // Flushed BEFORE the close, so the provider's close listener measures every byte.
-                    stream.flush()
-                    copied
-                }
-                // WHAT THE PROVIDER NOW STATES, asked after the close: a picker's `File` takes its
-                // length from this column, so a document recorded shorter than it is reads back
-                // short (or empty) when it is picked again - in Canari's own composer included.
-                val recordedBytes = recordedSize(uri)
-                // WHAT THE FILE HOLDS, asked of the document itself (an fstat of a read descriptor),
-                // which no provider cache stands between: the column above is the provider's record,
-                // updated by its close listener on its own thread, so asked this soon after the close
-                // it may still be the 0 it was created with (Mi 9T, 2026-12-08). The pair tells a
-                // lagging record from a short file.
-                val onDiskBytes = onDiskSize(uri)
-                // ONE FACT, ONE ACCUSING LINE: this is the origin and says it at debug; the page is the
-                // layer that knows what the member saved and accuses once (`fileDownload.ts`).
-                Log.d(TAG, "writeDocument: $written bytes written, stream closed, provider records $recordedBytes, file holds $onDiskBytes")
-                val answer = JSObject().put("written", written)
-                if (recordedBytes != null) answer.put("recorded", recordedBytes)
-                if (onDiskBytes != null) answer.put("onDisk", onDiskBytes)
-                invoke.resolve(answer)
-            } catch (e: Exception) {
-                Log.e(TAG, "writeDocument failed: ${e.javaClass.simpleName}")
-                invoke.reject("writeDocument failed: ${e.message}")
-            }
-        }
-    }
-
-    @InvokeArg
     class SaveDownloadArgs {
         lateinit var path: String
         lateinit var name: String
@@ -332,14 +272,27 @@ class GalleryPlugin(private val activity: Activity) : Plugin(activity) {
 
     /**
      * Opens a file this app saved into Downloads with the app that handles its type: the Open action
-     * of the "saved into Downloads" notice. The row is ours, so read access is granted for it alone.
-     * No handler installed is a rejection the page reports, never a silent nothing.
+     * of the "saved into Downloads" notice. ONLY a row THIS app inserted into `MediaStore.Downloads`
+     * opens: the address must have that shape ([DownloadRow]) and the row's owner package must be this
+     * app's. Anything else answers `{status: "refused"}` (a typed refusal, never an attempt), so the
+     * page cannot launch a viewer on an arbitrary content address. Read access is granted for the one
+     * row. No handler installed is a rejection the page reports, never a silent nothing.
      */
     @Command
     fun openDownload(invoke: Invoke) {
         val args = invoke.parseArgs(OpenDownloadArgs::class.java)
         try {
+            if (!DownloadRow.isDownloadsRowShape(args.uri)) {
+                Log.w(TAG, "openDownload: refused, not a Downloads row address")
+                invoke.resolve(JSObject().put("status", "refused"))
+                return
+            }
             val row = Uri.parse(args.uri)
+            if (!isOwnDownload(row)) {
+                Log.w(TAG, "openDownload: refused, the row is not this app's")
+                invoke.resolve(JSObject().put("status", "refused"))
+                return
+            }
             // The type MediaStore recorded for the row (set from the file name when it was saved).
             val type = activity.contentResolver.getType(row) ?: "*/*"
             Log.i(TAG, "openDownload: $type")
@@ -347,11 +300,71 @@ class GalleryPlugin(private val activity: Activity) : Plugin(activity) {
                 .setDataAndType(row, type)
                 .addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION or Intent.FLAG_ACTIVITY_NEW_TASK)
             activity.startActivity(intent)
-            invoke.resolve()
+            invoke.resolve(JSObject().put("status", "opened"))
         } catch (e: Exception) {
             Log.e(TAG, "openDownload failed: ${e.javaClass.simpleName}")
             invoke.reject("openDownload failed: ${e.javaClass.simpleName}")
         }
+    }
+
+    /** Whether the MediaStore row `row` was inserted by this app (its `OWNER_PACKAGE_NAME`); false and logged when unreadable. */
+    private fun isOwnDownload(row: Uri): Boolean {
+        if (Build.VERSION.SDK_INT < Build.VERSION_CODES.Q) return false
+        return try {
+            activity.contentResolver
+                .query(row, arrayOf(MediaStore.MediaColumns.OWNER_PACKAGE_NAME), null, null, null)
+                ?.use { c -> c.moveToFirst() && c.getString(0) == activity.packageName }
+                ?: false
+        } catch (e: Exception) {
+            Log.w(TAG, "openDownload: the row's owner could not be read: ${e.javaClass.simpleName}")
+            false
+        }
+    }
+
+    @InvokeArg
+    class SaveDocumentAsArgs {
+        /** The save's id (the page's staging session): it names the parked file and matches the answer. */
+        lateinit var id: String
+        lateinit var path: String
+        lateinit var name: String
+        var mime: String? = null
+    }
+
+    /**
+     * Opens the system save picker (`ACTION_CREATE_DOCUMENT`) for the staged file at `path` and
+     * copies it into the document the member picks - the save that SURVIVES THE PROCESS: the bytes
+     * are kept in the app-private cache before the picker opens, and the result is received by the
+     * activity's own launcher ([SaveDocumentBridge]), so a recreated activity still finishes the copy
+     * (or removes the empty document and records what to tell the member).
+     *
+     * Answers `{status: "saved", name, written, recorded?, onDisk?}`, `{status: "cancelled"}`,
+     * `{status: "failed"}` (a document proven new and empty is removed), `{status: "overwrite_lost"}`
+     * (the member picked a document that held data and the overwrite failed half-way) or
+     * `{status: "busy"}` (another save is still pending: refused, never replaced). The ending is also
+     * recorded, and the page acknowledges it with `takeSaveOutcome`.
+     */
+    @Command
+    fun saveDocumentAs(invoke: Invoke) {
+        val args = invoke.parseArgs(SaveDocumentAsArgs::class.java)
+        Log.d(TAG, "saveDocumentAs: ${File(args.path).length()} bytes staged")
+        SaveDocumentBridge.launch(activity, invoke, args.id, args.path, args.name, args.mime ?: DownloadFile.FALLBACK_MIME)
+    }
+
+    @InvokeArg
+    class TakeSaveOutcomeArgs {
+        /** Set by a live page acknowledging its own save: only that save's outcome is taken. */
+        var id: String? = null
+    }
+
+    /**
+     * What became of a save the member must be told about: `{status}` is `saved`, `failed`,
+     * `overwrite_lost`, `abandoned` or `none`, with the `name` and the save's `id` when known.
+     * Taken once, so whoever takes it first says it.
+     */
+    @Command
+    fun takeSaveOutcome(invoke: Invoke) {
+        val args = invoke.parseArgs(TakeSaveOutcomeArgs::class.java)
+        invoke.resolve(SaveDocumentBridge.takeOutcome(activity.applicationContext, args.id))
     }
 
     /** The name MediaStore kept for `uri` (`DISPLAY_NAME`), or null when it cannot be read (logged). */
@@ -361,30 +374,6 @@ class GalleryPlugin(private val activity: Activity) : Plugin(activity) {
         }
     } catch (e: Exception) {
         Log.w(TAG, "saveDownload: the kept name could not be read: ${e.javaClass.simpleName}")
-        null
-    }
-
-    /**
-     * The size the provider of `uri` states (`OpenableColumns.SIZE`), or null when it states none or
-     * the query fails (logged): what a reader that trusts the provider - a picker - will take.
-     */
-    private fun recordedSize(uri: Uri): Long? = try {
-        activity.contentResolver.query(uri, arrayOf(OpenableColumns.SIZE), null, null, null)?.use { c ->
-            if (c.moveToFirst() && !c.isNull(0)) c.getLong(0) else null
-        }
-    } catch (e: Exception) {
-        Log.w(TAG, "writeDocument: the provider's size could not be read: ${e.javaClass.simpleName}")
-        null
-    }
-
-    /**
-     * The bytes the document of `uri` holds, from a read descriptor's own size (not the provider's
-     * column), or null when it cannot be opened (logged).
-     */
-    private fun onDiskSize(uri: Uri): Long? = try {
-        activity.contentResolver.openFileDescriptor(uri, "r")?.use { it.statSize.takeIf { n -> n >= 0 } }
-    } catch (e: Exception) {
-        Log.w(TAG, "writeDocument: the document's own size could not be read: ${e.javaClass.simpleName}")
         null
     }
 

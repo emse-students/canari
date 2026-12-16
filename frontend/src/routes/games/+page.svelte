@@ -85,7 +85,22 @@
     }
   }
 
-  /** Runs one admin action, then reads the board and the bans again; a failure is logged and shown. */
+  /**
+   * The reader's own record, read again. A moderator's removal may be the reader's own time (an admin playing
+   * too), so the record card is refreshed with the board; a failed read keeps what is shown, and logs.
+   */
+  async function loadStanding() {
+    try {
+      standing = await fetchMinesweeperMe();
+    } catch (e) {
+      Log.d('games', `own record failed: ${String(e)}`);
+    }
+  }
+
+  /**
+   * Runs one admin action, then reads again everything that depends on a score: the board, the bans and the
+   * reader's own record. A failure is logged and shown.
+   */
   async function moderate(action: () => Promise<void>) {
     moderationFailed = false;
     try {
@@ -94,7 +109,8 @@
       Log.d('games', `moderation action failed: ${String(e)}`);
       moderationFailed = true;
     }
-    await loadBoard();
+    Log.d('games', 'moderation done: refreshing the board and the own record');
+    await Promise.all([loadBoard(), loadStanding()]);
   }
 
   /** What a moderator reads for one reason the server gave. */
