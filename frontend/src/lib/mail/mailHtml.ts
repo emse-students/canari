@@ -186,7 +186,7 @@ export function neutraliseViewportUnits(css: string): string {
  * INSIDE the srcdoc as a `data:` URL - the one source `font-src` allows, nothing fetched. A mail that
  * declares its own font keeps it: this is only the `html,body` default.
  */
-export const MAIL_FRAME_FONT_STACK = "'Nunito Variable',system-ui,sans-serif";
+const MAIL_FRAME_FONT_STACK = "'Nunito Variable',system-ui,sans-serif";
 const MAIL_FRAME_FONT_FACE = `@font-face{font-family:'Nunito Variable';font-style:normal;font-weight:200 1000;font-display:swap;src:url(${nunitoLatin}) format('woff2')}`;
 
 /** The base sheet of every frame, built ONCE at module level so open frames share one string. */

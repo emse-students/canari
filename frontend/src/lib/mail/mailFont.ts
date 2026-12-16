@@ -19,7 +19,7 @@ import type { MailFont } from './mailTypes';
 export const DEFAULT_MAIL_FONT: MailFont = 'canari';
 
 /** What the editing surface draws for `default`, which sends no stack: the system's own face. */
-export const SYSTEM_EDITOR_STACK = 'system-ui, sans-serif';
+const SYSTEM_EDITOR_STACK = 'system-ui, sans-serif';
 
 /** Every choice, in the order the picker lists them. */
 export const MAIL_FONTS: readonly MailFont[] = ['default', 'canari', 'sans', 'serif', 'mono'];
