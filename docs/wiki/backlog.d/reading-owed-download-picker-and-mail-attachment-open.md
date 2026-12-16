@@ -1,6 +1,6 @@
 ## P2 - Reading owed - the save picker survives a one-time grant, a save during a call goes to Downloads, a mail attachment opens in the app
 
-target: 1.11.0
+target: 1.11.1
 reading-bucket: D
 reading-when: next-alpha
 reading-fixtures: Mi 9T signed in on dev, a second dev account to call, a mail account holding one PDF, one image, one video and one audio attachment
