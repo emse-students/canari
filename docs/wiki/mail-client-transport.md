@@ -2636,3 +2636,13 @@ the text on send): that design is untouched, this adds the formatting on top of 
 ### The undo window of a send (2026-12-10)
 
 A send from the composer is written to the outbox with a not-before time five seconds ahead and leaves at the first drain after it, under the same suid as every replay; nothing in the transport changes. A send queued just before the app is backgrounded leaves at the next drain (the page may be frozen, so the wake-up timer is only a nudge). The mechanism, the cancel rule and its tests are in [mail-client](mail-client.md#undo-send-owner-2026-12-10).
+
+**The "Uploading..." chip that never went (2026-12-16).** `MailCompose` removed a finished or failed
+upload's pending entry by object identity; the entries live in a `$state` array, whose items are
+read back as proxies, so the test never matched and EVERY upload (a success too: a fresh attachment
+showed twice, once as a file and once as a phantom "Uploading...") left its chip and the send button
+disabled. Entries are keyed by `id` now, and each carries a cross (the answer of a cancelled upload
+is dropped; the mailbox session has no abort of a request on the wire). The device-kept copy never
+holds an upload in flight (`MailLocalDraft`: typed fields, plus a taken-back send's FINISHED
+uploads), so a reopened composer starts with none (`a failed upload, the composer closed and
+reopened`).

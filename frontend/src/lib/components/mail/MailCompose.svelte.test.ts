@@ -688,6 +688,27 @@ describe('MailCompose header (owner, 2026-12-14: the phone header was ugly)', ()
     expect(target.querySelector<HTMLButtonElement>('[data-mail-send]')!.disabled).toBe(false);
   });
 
+  it('a failed upload, the composer closed and reopened: no phantom uploading chip', async () => {
+    localStorage.clear();
+    const device = { userId: 'u-up', mailbox: 'ada@etu.emse.fr' };
+    const first = render(prefilledReply(), device);
+    await first.restored();
+    first.api.upload.mockRejectedValue(new Error('relay socket closed'));
+    attachOne(first.target);
+    await vi.waitFor(() => expect(first.api.upload).toHaveBeenCalled());
+    await vi.waitFor(() => expect(first.target.querySelector('[data-mail-uploading]')).toBeNull());
+    await first.app.close();
+    first.stop();
+    // The kept copy never holds an upload in flight (only the typed fields, and a taken-back
+    // send's finished uploads), so a reopened composer has nothing to restore as uploading.
+    const second = render(prefilledReply(), device);
+    await second.restored();
+    expect(second.target.querySelector('[data-mail-uploading]')).toBeNull();
+    expect(second.target.querySelector<HTMLButtonElement>('[data-mail-send]')!.disabled).toBe(
+      false
+    );
+  });
+
   it('the forwarded attachments carry a remove control', () => {
     const { target } = render({
       ...prefilledReply(),
