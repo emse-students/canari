@@ -1,5 +1,5 @@
 import { andSearchTerm } from './mailFormat';
-import type { OutgoingMessage } from './mailTypes';
+import type { AttachmentRef, OutgoingMessage } from './mailTypes';
 
 /**
  * What a mail list shows: one folder by id, or the "Suivis" view - every flagged conversation of the
@@ -56,6 +56,8 @@ export interface MailComposeState {
   keep?: boolean;
   /** A draft of the server being resumed: its date, so a device copy based on an older one is not restored over it. */
   basedDate?: number;
+  /** The files of that draft: downloaded once when the composer opens, then ordinary attachments. */
+  keptFiles?: AttachmentRef[];
 }
 
 /**

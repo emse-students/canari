@@ -201,6 +201,17 @@ describe('composeDirty (review of #4211, P2-4)', () => {
     text: '> quote',
   };
 
+  it('the files a reopened draft opened with are not an edit; adding or removing one is', () => {
+    const file = (uploadId: string) => ({ uploadId, filename: 'a', contentType: 'x', size: 1 });
+    const opened = { ...reply, attachments: [file('kept:2')] };
+    expect(composeDirty({ ...opened }, opened)).toBe(false);
+    expect(composeDirty({ ...opened, attachments: [] }, opened)).toBe(true);
+    expect(composeDirty({ ...opened, attachments: [file('kept:2'), file('u1')] }, opened)).toBe(
+      true
+    );
+    expect(composeDirty({ ...reply, attachments: [file('u1')] }, reply)).toBe(true);
+  });
+
   it('prefilled recipients are not writing: an untouched reply or mailto is clean', () => {
     expect(composeDirty({ ...reply }, reply)).toBe(false);
     // The same addresses, another case: still what it opened with.
@@ -440,12 +451,11 @@ describe('a draft reopened in the composer', () => {
     });
   });
 
-  it('holds the parts the server already has by reference, never uploads', async () => {
+  it('carries none of the draft files by part id: the composer downloads them into chips', async () => {
     const { draftMessage } = await import('./mailCompose');
     const opened = draftMessage(await draft());
     expect(opened.attachments).toEqual([]);
-    // Named by the marker, not by the draft id: a save replaces the id, the marker never changes.
-    expect(opened.forwardedParts).toEqual([{ messageId: '@draft', part: '2' }]);
+    expect(opened.forwardedParts).toEqual([]);
   });
 
   it('reads an html-only draft as text and recovers the font and what it answers', async () => {

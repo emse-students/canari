@@ -905,6 +905,7 @@
         kind: RESUMED_KIND,
         keep: true,
         basedDate: draft.date,
+        keptFiles: draft.attachments,
       };
     } catch (err) {
       const kind = classifyMailFailure(err).kind;
@@ -1308,6 +1309,7 @@
       kind={compose.kind}
       keep={retakenSlot !== undefined || compose.keep === true}
       basedDate={compose.basedDate ?? null}
+      keptFiles={compose.keptFiles ?? []}
       onSettled={retakenSlot ? () => client.outbox.discard(retakenSlot) : undefined}
       initial={compose.initial}
       from={composeMailbox}
