@@ -34,7 +34,19 @@ function editor(): HTMLElement {
 const badgeShown = () => document.querySelector('.chat-composer-panel.is-dragover') !== null;
 
 function drag(type: string, target: EventTarget, relatedTarget: EventTarget | null = null): void {
-  target.dispatchEvent(new MouseEvent(type, { bubbles: true, cancelable: true, relatedTarget }));
+  const event = new MouseEvent(type, { bubbles: true, cancelable: true, relatedTarget });
+  // A file drag, as the shared `composerDropZone` only claims a drag that carries something droppable.
+  Object.defineProperty(event, 'dataTransfer', {
+    value: {
+      files: [],
+      items: [],
+      types: ['Files'],
+      effectAllowed: 'all',
+      dropEffect: 'none',
+      getData: () => '',
+    },
+  });
+  target.dispatchEvent(event);
   flushSync();
 }
 
