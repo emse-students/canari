@@ -1,10 +1,13 @@
 import { describe, expect, it } from 'vitest';
 import { DEFAULT_EXPORT_OPTIONS } from '$lib/utils/calendarExport';
-import type { AssociationCalendarFeedEvent } from '$lib/associations/api';
+import { SocialApiError, type AssociationCalendarFeedEvent } from '$lib/associations/api';
+import { m } from '$lib/paraglide/messages';
 import {
   dateOfMonthKey,
   eventsFingerprint,
+  keyOfSpaces,
   monthKeyOf,
+  monthWriteFailureText,
   photoSourceOf,
   publicationStaleness,
   sameSettings,
@@ -96,5 +99,30 @@ describe('photoSourceOf', () => {
     expect(photoSourceOf({ mediaId: 'p', fromMonth: null })).toBe('current');
     expect(photoSourceOf({ mediaId: null, fromMonth: '2026-11' })).toBe('none');
     expect(photoSourceOf({ mediaId: 'p', fromMonth: '2026-11' })).toBe('2026-11');
+  });
+});
+
+describe('keyOfSpaces', () => {
+  it('is the same key for any order and any duplicate of one set', () => {
+    expect(keyOfSpaces(['b', 'a', 'b'])).toBe('a,b');
+    expect(keyOfSpaces(['a', 'b'])).toBe(keyOfSpaces(['b', 'a']));
+    expect(keyOfSpaces(['a'])).not.toBe(keyOfSpaces(['a', 'b']));
+    expect(keyOfSpaces([])).toBe('');
+  });
+});
+
+describe('monthWriteFailureText', () => {
+  it('words the two multi-space refusals by their code and leaves the rest generic', () => {
+    const refused = (code: string) => new SocialApiError('x', code, 409);
+    expect(monthWriteFailureText(refused('CALENDAR_MONTH_SPACE_TAKEN'), 'generic')).toBe(
+      m.calendar_month_space_taken()
+    );
+    expect(monthWriteFailureText(refused('CALENDAR_MONTH_SPACES_NOT_SAVED'), 'generic')).toBe(
+      m.calendar_month_spaces_not_saved()
+    );
+    expect(monthWriteFailureText(refused('OTHER'), 'generic')).toBe('generic');
+    expect(monthWriteFailureText(new Error('CALENDAR_MONTH_SPACE_TAKEN'), 'generic')).toBe(
+      'generic'
+    );
   });
 });

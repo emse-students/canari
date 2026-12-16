@@ -16,8 +16,11 @@ import { CALENDAR_MONTH_ERROR } from './calendar-month-rules';
 const internalHeaders = () => ({ 'x-internal-secret': process.env.INTERNAL_SECRET ?? '' });
 
 /**
- * The binding a month's objects are claimed for at the media service: the SPACE, so a photo copied
- * from one month to the next is the same claim, and a month of another space can never cite it.
+ * The binding a month's objects are claimed for at the media service: A SPACE - the lowest id of
+ * the spaces the sheet covers when it is written (migration 217: a sheet covers several) - so a
+ * photo copied from one month to the next is the same claim, and a sheet of unrelated spaces never
+ * cites it by accident. The binding is a claim's label, never a statement of who cites the object:
+ * the database says that.
  */
 export function calendarSheetBinding(spaceId: string): string {
   return `calendar:${spaceId}`;
@@ -221,6 +224,18 @@ export class CalendarMonthMedia {
    * its lock. Returns how many were handed to the release.
    */
   async reconcileOnce(): Promise<number> {
+    // A project whose every space was deleted covers nothing and no reader can reach it (migration
+    // 217 keeps no trigger): it goes first, so its objects are orphans in THIS run, not the next.
+    const emptied = (await this.db.query(
+      `DELETE FROM calendar_month_projects p
+        WHERE NOT EXISTS (SELECT 1 FROM calendar_month_project_spaces l WHERE l."projectId" = p.id)
+        RETURNING p.id`
+    )) as unknown[];
+    if (emptied.length > 0) {
+      this.logger.log(
+        `[AGENDA_MONTH] ${emptied.length} saved project(s) covering no space (all deleted) - removed`
+      );
+    }
     const res = await firstValueFrom(
       this.http.get<{ sheets: Array<{ mediaId: string; spaceId: string | null }> }>(
         mediaUrl('media/internal/calendar-sheet-list'),

@@ -11,6 +11,8 @@ import { BadRequestException } from '@nestjs/common';
 export const CALENDAR_MONTH_ERROR = {
   /** A space the caller does not manage, or that does not exist: one answer, a 404. */
   SPACE_UNKNOWN: 'CALENDAR_MONTH_SPACE_UNKNOWN',
+  /** The spaces of a request are missing, malformed or too many: a 400, before any lookup. */
+  SPACE_IDS_INVALID: 'CALENDAR_MONTH_SPACE_IDS_INVALID',
   /** A month that is not `YYYY-MM`. */
   MONTH_INVALID: 'CALENDAR_MONTH_INVALID',
   /** A setting missing, of the wrong type, or outside the bounds of `calendar-sheet-settings.json`. */
@@ -19,6 +21,17 @@ export const CALENDAR_MONTH_ERROR = {
   PHOTO_SOURCE_INVALID: 'CALENDAR_MONTH_PHOTO_SOURCE_INVALID',
   /** A publish or an unpublish of a month that was never saved: what goes live is what was saved. */
   NOT_SAVED: 'CALENDAR_MONTH_NOT_SAVED',
+  /**
+   * A publish or an unpublish whose ticked spaces are not the spaces the saved project covers (or
+   * that would still merge several saved projects): save first, then publish - what goes live is
+   * what was saved, for exactly the spaces it was saved for.
+   */
+  SPACES_NOT_SAVED: 'CALENDAR_MONTH_SPACES_NOT_SAVED',
+  /**
+   * A save that would take over a saved project covering a space the caller does not manage: the
+   * month of another BDE's space is not theirs to merge or shrink (the platform admin may).
+   */
+  SPACE_TAKEN: 'CALENDAR_MONTH_SPACE_TAKEN',
   /** A media reference that is malformed, or of a type its slot does not take. */
   MEDIA_REF_INVALID: 'CALENDAR_MONTH_MEDIA_REF_INVALID',
   /**
@@ -246,4 +259,24 @@ export function parseMonthWindow(from: unknown, to: unknown): { from: string; to
     refuse(CALENDAR_MONTH_ERROR.WINDOW_INVALID, 'from and to must name one month');
   }
   return { from: a.toISOString(), to: b.toISOString() };
+}
+
+/** The most spaces one sheet may cover: far above the real vocabulary, far below abuse. */
+export const SHEET_MAX_SPACES = 64;
+
+/**
+ * The ids of the spaces a sheet covers, from a JSON array (a body) or a comma-separated string (a
+ * query), de-duplicated and sorted. A typed 400 when none is named, one is not a uuid, or there
+ * are more than {@link SHEET_MAX_SPACES}: the sheet of NO space is not a sheet.
+ */
+export function parseSpaceIds(raw: unknown): string[] {
+  const list = Array.isArray(raw) ? raw : typeof raw === 'string' ? raw.split(',') : [];
+  const ids = [...new Set(list.map((v) => (typeof v === 'string' ? v.trim() : '')))];
+  if (ids.length === 0 || ids.length > SHEET_MAX_SPACES || ids.some((id) => !UUID.test(id))) {
+    refuse(
+      CALENDAR_MONTH_ERROR.SPACE_IDS_INVALID,
+      `spaceIds must name 1 to ${SHEET_MAX_SPACES} space ids`
+    );
+  }
+  return ids.sort();
 }

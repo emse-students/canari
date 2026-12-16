@@ -4104,15 +4104,24 @@ export interface MonthProject<S = Record<string, unknown>> {
   settings: S;
   photo: SheetMediaRef | null;
   updatedAt: string;
+  /** Every space the sheet covers (sorted ids). */
+  spaceIds: string[];
 }
 
-/** One month of one space, as the editor draws it. */
+/** One month of one or several spaces, as the editor draws it. */
 export interface MonthEditorState<S = Record<string, unknown>> {
-  space: MonthSpace;
+  spaces: MonthSpace[];
   month: string;
   project: MonthProject<S> | null;
+  /** Other saved projects of the month a save of these spaces would merge in and delete. */
+  absorbs: number;
   /** The latest earlier saved month, for a month never saved. */
-  prefill: { month: string; settings: S; photo: SheetMediaRef | null } | null;
+  prefill: {
+    month: string;
+    settings: S;
+    photo: SheetMediaRef | null;
+    spaceIds: string[];
+  } | null;
   publication: MonthPublication | null;
 }
 
@@ -4126,6 +4135,8 @@ export interface MonthListItem {
 export interface PublishedMonthSheet {
   id: string;
   month: string;
+  /** Every space the one sheet is attached to. */
+  spaces: { formation: string; campus: string }[];
   formation: string;
   campus: string;
   publishedAt: string;
@@ -4146,43 +4157,45 @@ export async function listMonthSpaces(): Promise<MonthSpace[]> {
   return request<MonthSpace[]>(`${MONTHS}/editor/spaces`);
 }
 
-/** Every saved month of `spaceId`, newest first. */
-export async function listSavedMonths(spaceId: string): Promise<MonthListItem[]> {
-  return request<MonthListItem[]>(`${MONTHS}/editor/months?spaceId=${encodeURIComponent(spaceId)}`);
+/** Every saved month of the spaces `spaceIds`, newest first. */
+export async function listSavedMonths(spaceIds: string[]): Promise<MonthListItem[]> {
+  return request<MonthListItem[]>(
+    `${MONTHS}/editor/months?spaceIds=${encodeURIComponent(spaceIds.join(','))}`
+  );
 }
 
-/** One month of one space: its project, its pre-fill and its publication. */
+/** One month of the spaces `spaceIds`: its project, its pre-fill and its publication. */
 export async function getMonthEditorState<S>(
-  spaceId: string,
+  spaceIds: string[],
   month: string
 ): Promise<MonthEditorState<S>> {
   return request<MonthEditorState<S>>(
-    `${MONTHS}/editor?spaceId=${encodeURIComponent(spaceId)}&month=${encodeURIComponent(month)}`
+    `${MONTHS}/editor?spaceIds=${encodeURIComponent(spaceIds.join(','))}&month=${encodeURIComponent(month)}`
   );
 }
 
 /**
- * The events a month's sheet of `spaceId` draws, in `[from, to]`: the SPACE's own feed - what a
- * student of it is shown - the same for every editor, never the editor's own agenda.
+ * The events a month's sheet of `spaceIds` draws, in `[from, to]`: the UNION of each space's own
+ * feed - what a student of it is shown - the same for every editor, never the editor's own agenda.
  */
 export async function listMonthSheetEvents(
-  spaceId: string,
+  spaceIds: string[],
   window: { from: string; to: string }
 ): Promise<AssociationCalendarFeedEvent[]> {
-  const q = new URLSearchParams({ spaceId, from: window.from, to: window.to });
+  const q = new URLSearchParams({ spaceIds: spaceIds.join(','), from: window.from, to: window.to });
   return request<AssociationCalendarFeedEvent[]>(`${MONTHS}/editor/events?${q.toString()}`);
 }
 
-/** Saves a month: its settings and its photo, as `photoSource` names it. */
+/** Saves a month for exactly `spaceIds`: its settings and its photo, as `photoSource` names it. */
 export async function saveMonthProject<S>(
-  spaceId: string,
+  spaceIds: string[],
   month: string,
   settings: S,
   photoSource: MonthPhotoSource
 ): Promise<MonthEditorState<S>> {
   return request<MonthEditorState<S>>(`${MONTHS}/editor`, {
     method: 'PUT',
-    body: JSON.stringify({ spaceId, month, settings, photoSource }),
+    body: JSON.stringify({ spaceIds, month, settings, photoSource }),
   });
 }
 
@@ -4191,25 +4204,25 @@ export async function saveMonthProject<S>(
  * that swaps both references at once, so a reader gets the old pair or the new one.
  */
 export async function publishMonth<S>(
-  spaceId: string,
+  spaceIds: string[],
   month: string,
   files: { pdf: SheetMediaRef; png: SheetMediaRef },
   fingerprints: { settingsFingerprint: string; eventsFingerprint: string }
 ): Promise<MonthEditorState<S>> {
   return request<MonthEditorState<S>>(`${MONTHS}/editor/publish`, {
     method: 'POST',
-    body: JSON.stringify({ spaceId, month, ...files, ...fingerprints }),
+    body: JSON.stringify({ spaceIds, month, ...files, ...fingerprints }),
   });
 }
 
 /** Takes a month's sheet offline; the saved month stays. */
 export async function unpublishMonth<S>(
-  spaceId: string,
+  spaceIds: string[],
   month: string
 ): Promise<MonthEditorState<S>> {
   return request<MonthEditorState<S>>(`${MONTHS}/editor/unpublish`, {
     method: 'POST',
-    body: JSON.stringify({ spaceId, month }),
+    body: JSON.stringify({ spaceIds, month }),
   });
 }
 

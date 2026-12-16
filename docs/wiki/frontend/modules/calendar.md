@@ -740,24 +740,42 @@ a reload: the BDE rebuilt the month from nothing every time, and only officers c
 
 ### What the owner decided (not to be re-asked)
 
-- **Saved**: one project per (space, month), its photo and every setting, PRE-FILLED from the
-  space's latest earlier month. A past month reopens as it was saved.
+- **Saved**: one project per month, covering ONE OR SEVERAL spaces (see Ownership), its photo and
+  every setting, PRE-FILLED from the latest earlier month covering a ticked space. A past month
+  reopens as it was saved.
 - **Published**: the readers download a PDF and a PNG. **No button exists before publication**; it
   appears after.
 - **Frozen**: what is published is exactly what was validated, republished by hand. The editor says
   when the published files are older than the saved settings or the live events.
-- **Ownership**: a month belongs to ONE space (the BDE's). Whoever holds that space's agenda-export
-  right - the BDE `MANAGE_ASSO` standing, the carte's predicate (`MANAGED_CARTE_SPACES_SQL`,
-  `poster-scope.ts`), or a platform admin - edits and publishes.
+- **Ownership (owner, 2026-12-16, replacing the 2026-12-01 "a month belongs to ONE space")**: a
+  month's sheet covers the spaces its editor ticks, every space they may edit ticked by default,
+  and is published ONCE: one PDF and one PNG attached to every ticked space, never the same file
+  once per space ([decision](../../decisions/2026-12-16/one-month-sheet-for-several-spaces.md)). A
+  space belongs to at most ONE project per month (the schema says so). The sheet draws the UNION of
+  the ticked spaces' events ("tous ceux des espaces coches"). Whoever holds the agenda-export right
+  of EVERY ticked space - the BDE `MANAGE_ASSO` standing, the carte's predicate
+  (`MANAGED_CARTE_SPACES_SQL`, `poster-scope.ts`), or a platform admin - edits and publishes.
 
-### Storage (migration 190, additive)
+### Storage (migration 190, then 217 - additive)
 
 | Table | Holds | Why |
 | --- | --- | --- |
-| `calendar_month_projects` | `(spaceId, month)` unique, `settings` jsonb, `photo` jsonb (a media reference, or null) | the saved project |
-| `calendar_month_publications` | one row per project: `pdf`, `png` (media references), two fingerprints, `publishedAt` | the frozen files |
+| `calendar_month_projects` | `id`, `month`, `settings` jsonb, `photo` jsonb (a media reference, or null); `(id, month)` is unique so a link can carry the month | the saved project |
+| `calendar_month_project_spaces` (217) | `(projectId, spaceId, month)`, PK `(projectId, spaceId)`, **`UNIQUE (spaceId, month)`**, FK `(projectId, month)` to the project, FK `spaceId` to `spaces` | which spaces a project covers; the unique key is the rule "a space has at most ONE project per month" |
+| `calendar_month_publications` | one row per project: `pdf`, `png` (media references), two fingerprints, `publishedAt` | the frozen files, attached to every space the project covers |
 
-Both cascade from `spaces`; **no account id is stored**, so nothing joins account erasure. A media
+**Migration 217** copies every 190 row 1:1 (one project, one link), non-destructively. The legacy
+`calendar_month_projects."spaceId"` stays, nullable and unused, so the migration holds no DROP
+COLUMN and needs no owner approval; the backlog entry `calendar-month-spaceid-column-drop` removes
+it once 217 has shipped. The rollback is the commented `DOWN` block of the file: it copies a shared
+project once per space (publication included), so the 190 shape comes back with no data lost.
+`calendar-month-project-spaces.integration.spec.ts` applies 190 then 217 on a real database and
+proves both ways. **There is no trigger**: a project whose every space was deleted (the link rows
+cascade away from `spaces`) covers nothing and no reader reaches it; the hourly reconcile removes
+it, and so releases its files.
+
+The tables cascade from `spaces` and `projects`; **no account id is stored**, so nothing joins
+account erasure. A media
 reference is `{mediaId, key, iv, mimeType, size}`, rebuilt field by field by `parseSheetMediaRef`
 (`calendar-month-rules.ts`), its type checked against its slot (`SHEET_MEDIA_TYPES`: a JPEG, PNG or
 WebP photo, a PDF, a PNG) and its size against 64 MiB.
@@ -787,8 +805,8 @@ admits them must be able to give them the key.
 **Ownership is a claim, on the booking poster's model** (`calendar-month-media.ts`, and the media
 service's `CLAIM_FAMILIES`): a save citing a new photo, or a publish citing a new PDF and PNG, claims
 them INSIDE its transaction under advisory locks on `calendar-sheet:<mediaId>`; the media service
-moves the caller's own fresh pending upload to `calendar-sheet`, bound to `calendar:<spaceId>`, and
-refuses anything else (400 `MEDIA_NOT_YOURS`; an unreachable media service is 503 `TRY_AGAIN`, the
+moves the caller's own fresh pending upload to `calendar-sheet`, bound to `calendar:<spaceId>` (the LOWEST
+ticked space id: a label, never the statement of who cites the object), and refuses anything else (400 `MEDIA_NOT_YOURS`; an unreachable media service is 503 `TRY_AGAIN`, the
 write rolled back). Separate classes from the posters, deliberately: the poster reconcile releases
 every claimed poster no booking cites, and would release a month's files. The class survives the
 uploader's account erasure - the month is the space's.
@@ -808,18 +826,30 @@ space is read out of the claim's binding (`spaceOfBinding`).
 
 **The client never names a photo by id except the one it just uploaded.** A save names its photo by
 SOURCE (`photoSource`: `current` keeps the month's own, `none` drops it, `YYYY-MM` takes the photo
-of that saved month of the same space - the pre-fill - and `{upload: ref}` cites a fresh upload,
-which the save claims); the server resolves it under the space lock.
+of that saved month covering a ticked space - the pre-fill - and `{upload: ref}` cites a fresh
+upload, which the save claims); the server resolves it under the locks of the ticked spaces.
+
+**A save sets the SET of spaces, and merges (owner, 2026-12-16).** It makes the project cover exactly
+the ticked spaces: an unticked space is freed (it may join another project of the month), and the
+projects of the month already covering a ticked space are MERGED into one - the most recently
+updated stays, the others and their publications are deleted and their objects released, because a
+space has one project per month. The editor says how many a save would absorb (`absorbs`) before it
+does. A project covering a space the caller does not manage is never merged or shrunk by them (409
+`SPACE_TAKEN`); the platform admin may.
 
 **Publishing is one small JSON commit.** The editor renders the PDF and the PNG, uploads both, then
 `POST editor/publish` with the two references and the fingerprints; the server locks the space,
-requires a saved project (409 `NOT_SAVED`), claims both and swaps the pair in one upsert. Readers
+requires a saved project (409 `NOT_SAVED`) covering EXACTLY the ticked spaces and alone on them (409
+`SPACES_NOT_SAVED`: save first), claims both and swaps the pair in one upsert, attached to every
+covered space through the project. Readers
 therefore see the old files or the new pair, never a PDF of one publish and a PNG of another.
 
-### The sheet is the SPACE's, not the editor's (review of #4342)
+### The sheet is the SPACES', not the editor's (review of #4342)
 
-The events a month's sheet draws come from `GET editor/events?spaceId&from&to`:
-`listAggregatedCalendarFeed` with the space as the selection, NO viewer, and `spaceReader: true` -
+The events a month's sheet draws come from `GET editor/events?spaceIds&from&to` (`spaceIds`
+comma-separated, a JSON array in a body): the UNION of each ticked space's feed, an event reaching
+two of them counted once (`spaceEvents`). Each feed is `listAggregatedCalendarFeed` with the space
+as the selection, NO viewer, and `spaceReader: true` -
 what a student of that space is shown, identical for every editor. `eventReachesSpaceMatchingSql`
 still withholds the events reaching only the space's staff; `spaceReader` keeps those whose reach is
 its students, which the anonymous selection drops. A staff member whose own agenda reaches the space
@@ -838,12 +868,12 @@ students' events (`associations.space-reader-feed.spec.ts`).
 - **A publish is a snapshot**: the space, the month, the events, the options and the photo source
   are read at the click, and nothing after an await reads the page again - the render and the two
   uploads take seconds.
-- **Nothing moves while a write is in flight**: the month arrows, the saved-month chips and the space
-  picker are disabled while `busy`, and their handlers return.
+- **Nothing moves while a write is in flight**: the month arrows, the saved-month chips and the spaces
+  checklist are disabled while `busy`, and their handlers return.
 - **A late answer never lands in another month**: a load is dropped unless it is still the one asked
-  (`loadSeq`) AND for the month and space on screen; a write's answer updates the saved-months list
+  (`loadSeq`) AND for the month and the set of ticked spaces on screen; a write's answer updates the saved-months list
   but the controls only when it IS the month on screen (`applyWrittenState`). Save and Publish are
-  offered only when the loaded state is the month and space shown (`onTarget`).
+  offered only when the loaded state is the month and the ticked spaces shown (`onTarget`, keyed by `keyOfSpaces`). Ticking or unticking a space reloads the state; a ticked set that differs from the saved project's makes the draft dirty, so a publish saves first.
 - **A photo that could not be decrypted refuses the publish**: the month still cites it, the sheet
   on screen draws without it, so publishing would freeze a sheet missing its photo. The editor logs
   at ERROR, shows a toast and a line in the panel, and disables Publish until the photo is chosen
@@ -863,8 +893,8 @@ no event is served to an anonymous reader, and a sheet is a list of events).
 
 | Route | Who |
 | --- | --- |
-| `GET editor/spaces`, `GET editor/months`, `GET editor`, `GET editor/events`, `PUT editor`, `POST editor/publish`, `POST editor/unpublish` | `GlobalAdminOrBdeSuperAdminGuard`, then the space must be one the caller manages - **an unmanaged space answers 404 `SPACE_UNKNOWN`, never 403** (the carte's rule: no existence oracle) |
-| `GET published?month` | a signed-in reader whose agenda reaches the space (`AGENDA_REACHED_SPACES_SQL`), the space's managers, a platform admin: the month's sheets with their two references, keys included; anything else gets none |
+| `GET editor/spaces`, `GET editor/months`, `GET editor`, `GET editor/events`, `PUT editor`, `POST editor/publish`, `POST editor/unpublish` | `GlobalAdminOrBdeSuperAdminGuard`, then EVERY named space (`spaceIds`) must be one the caller manages - **an unmanaged one answers 404 `SPACE_UNKNOWN`, never 403** (the carte's rule: no existence oracle); none or a malformed id is 400 `SPACE_IDS_INVALID` |
+| `GET published?month` | a signed-in reader whose agenda reaches ANY space the sheet covers (`AGENDA_REACHED_SPACES_SQL`), a manager of one, a platform admin: the month's sheets (ONE per publication, with its `spaces`) and their two references, keys included; anything else gets none |
 
 Writes take `SELECT ... FROM spaces ... FOR NO KEY UPDATE` first, like the carte. Refusals are typed
 (`CALENDAR_MONTH_ERROR`, `calendar-month-rules.ts`). Settings are checked against ONE contract,
