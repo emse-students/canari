@@ -80,6 +80,7 @@
   import { formatFileSize } from '$lib/utils/fileSize';
   import { showToast } from '$lib/stores/toast.svelte';
   import { Log } from '$lib/utils/Log';
+  import { proveDraftParts, type CarriedPart } from '$lib/mail/mailDraftParts';
   import { onDestroy, onMount, tick } from 'svelte';
   import { SvelteSet } from 'svelte/reactivity';
   import { DraftAutosave, type DraftAutosaveState } from '$lib/mail/mailDraftAutosave';
@@ -181,7 +182,8 @@
   let bodyEl = $state<HTMLTextAreaElement | null>(null);
   // svelte-ignore state_referenced_locally
   let showCopies = $state(initial.cc.length > 0 || initial.bcc.length > 0);
-  let uploading = $state<{ name: string; size: number }[]>([]);
+  // Raw: the entries are compared by identity when an upload ends (a proxied one never equals its source).
+  let uploading = $state.raw<{ name: string; size: number }[]>([]);
   let sending = $state(false);
   /** A close is saving the draft: another close waits on it instead of saving a second one. */
   let closing = false;
@@ -447,15 +449,28 @@
   });
 
   // --- What the server draft already holds of the attachments ---
+  /** A part of the saved draft; `source` is the upload it is PROVEN to be (null: not one the reader can remove). */
+  type HeldPart = { part: string; filename: string; source: string | null };
   /**
    * The parts of the draft the server holds, once a save carried attachments: from then on the message
    * names them by the stable {@link OWN_DRAFT} marker (a re-save keeps them, it never re-sends their
-   * uploads) and `savedUploads` marks the chips they stand for. `null` before any such save.
+   * uploads) and `savedUploads` marks the chips they stand for. `null` before any such save, and again
+   * whenever the mapping is not proven ({@link unverified}).
    */
-  /** A part of the saved draft; `source` is the upload it came from (`null`: a part that was never an upload). */
-  type HeldPart = { part: string; filename: string; source: string | null };
   let held: HeldPart[] | null = null;
   const savedUploads = new SvelteSet<string>();
+  /** Uploads whose part cannot be told from another of the same name: removing one is unprovable. */
+  const ambiguousUploads = new SvelteSet<string>();
+  /** What the last save was asked to hold, kept so the mapping can be proven again by a later read-back. */
+  let carried: CarriedPart[] = [];
+  /** The carried list of the save now in flight (taken when it starts, before anything can change). */
+  let carriedByTheSave: CarriedPart[] = [];
+  /**
+   * True while the parts of the server draft are NOT proven (read-back failed, a name did not match, a file
+   * of an ambiguous name was removed). Part ids are renumbered by every save and no id is ours per part, so
+   * nothing is guessed: no save, no close and no send until a read-back proves the mapping again.
+   */
+  let unverified = false;
 
   /** The attachments of the message as the server must receive them now (see {@link held}). */
   function carriedByTheDraft(snapshot: Pick<OutgoingMessage, 'attachments'>) {
@@ -466,18 +481,38 @@
     };
   }
 
+  /** What a message about to be saved asks the server to hold, as the composer knows it. */
+  function carriedOf(message: OutgoingMessage): CarriedPart[] {
+    return [
+      ...message.attachments.map((a) => ({ name: a.filename, source: a.uploadId })),
+      ...message.forwardedParts.map((p) => {
+        const known = p.messageId === OWN_DRAFT ? held?.find((h) => h.part === p.part) : undefined;
+        return { name: known?.filename ?? null, source: known?.source ?? null };
+      }),
+    ];
+  }
+
+  /** Drops every belief about the server draft's parts; the next proof decides again. */
+  function markUnverified(reason: string) {
+    Log.w(
+      'MAIL-UI',
+      `the draft's attachments are unverified (${reason}) - nothing is saved or sent until read back`
+    );
+    unverified = true;
+    held = null;
+    savedUploads.clear();
+    ambiguousUploads.clear();
+  }
+
   /**
-   * After a save that carried attachments: reads the saved draft back for the part ids it now gives them
-   * (they are renumbered by every save, so none is trusted from before). Each read-back part is matched,
-   * by file name and in order, to the source that made it: the parts held so far, then the uploads this
-   * save carried. A part whose upload the reader REMOVED while the save was in flight is dropped (the next
-   * save, armed by that removal, deletes it from the draft). When the read-back fails the draft IS saved,
-   * so the save is reported as such, but nothing about its parts is trusted: `held` is dropped and the next
-   * save sends the attachments again from their original sources.
+   * Reads the saved draft back and proves which part is which chip (`proveDraftParts`: names and counts
+   * only, never a guess). A part whose upload the reader removed since is dropped. A read-back that fails,
+   * or does not prove, leaves the draft SAVED but its attachments {@link unverified}.
    */
-  async function holdSavedParts(saved: OutgoingMessage): Promise<void> {
-    if (!saved.attachments.length && !saved.forwardedParts.length) {
+  async function proveSavedParts(): Promise<void> {
+    if (!carried.length) {
       Log.d('MAIL-UI', 'the saved draft holds no attachment');
+      unverified = false;
       if (held) held = [];
       return;
     }
@@ -486,45 +521,53 @@
     try {
       stored = await api.message(draft.draftId!);
     } catch (err) {
-      Log.w(
-        'MAIL-UI',
-        `the saved draft's attachments are unverified (${classifyMailFailure(err).kind}) - they are sent again from their sources`
-      );
-      held = null;
-      savedUploads.clear();
+      markUnverified(`read-back failed: ${classifyMailFailure(err).kind}`);
       return;
     }
     const present = new Set(draft.attachments.map((a) => a.uploadId));
-    const pool: { filename: string; source: string | null; live: boolean }[] = [
-      ...(held ?? []).map((h) => ({ filename: h.filename, source: h.source, live: true })),
-      ...saved.attachments.map((a) => ({
-        filename: a.filename,
-        source: a.uploadId,
-        live: present.has(a.uploadId),
-      })),
-    ];
-    const next: HeldPart[] = [];
-    for (const a of stored.attachments) {
-      const at = pool.findIndex((p) => p.filename === a.filename);
-      const match = at >= 0 ? pool.splice(at, 1)[0] : null;
-      if (match && !match.live) continue;
-      next.push({ part: a.part, filename: a.filename, source: match?.source ?? null });
+    const proof = proveDraftParts(carried, stored.attachments, (id) => present.has(id));
+    if (!proof.ok) {
+      markUnverified(proof.reason);
+      return;
     }
-    held = next;
-    for (const a of saved.attachments) if (present.has(a.uploadId)) savedUploads.add(a.uploadId);
+    unverified = false;
+    held = proof.proven.parts.filter((p) => p.source === null || present.has(p.source));
+    savedUploads.clear();
+    for (const c of carried)
+      if (c.source !== null && present.has(c.source)) savedUploads.add(c.source);
+    ambiguousUploads.clear();
+    for (const id of proof.proven.ambiguous) ambiguousUploads.add(id);
+  }
+
+  /** After a save: it now carries `carriedByTheSave`; proves the mapping of the draft it became. */
+  async function holdSavedParts(): Promise<void> {
+    carried = carriedByTheSave;
+    await proveSavedParts();
+  }
+
+  /** Before a save, a close or a send: proves again what is unproven. True when the attachments are sound. */
+  async function attachmentsSound(): Promise<boolean> {
+    if (!unverified) return true;
+    Log.d('MAIL-UI', 'the attachments are unverified: reading the draft back again');
+    await proveSavedParts();
+    return !unverified;
   }
 
   // --- The server copy, saved after a pause in typing (`mailDraftAutosave.ts`, owner 2026-12-16) ---
   /** The last autosave's outcome, shown as one discreet line; null before the first one. */
   let autosaveState = $state<DraftAutosaveState>(null);
   const autosave = new DraftAutosave({
-    snapshot: () => (dirty && !sending && !closing ? outgoing() : null),
-    save: (message) => api.saveDraft(message),
+    snapshot: () => (dirty && !sending && !closing && !unverified ? outgoing() : null),
+    save: (message) => {
+      carriedByTheSave = carriedOf(message);
+      return api.saveDraft(message);
+    },
+    beforeSave: attachmentsSound,
     attachedKey: () =>
       `${draft.attachments.map((a) => a.uploadId).join()}|${draft.forwardedParts.map((p) => p.messageId).join()}`,
-    onSaved: async (id, saved) => {
+    onSaved: async (id) => {
       await adoptSavedId(id);
-      await holdSavedParts(saved);
+      await holdSavedParts();
     },
     onState: (state) => (autosaveState = state),
     reachable: () => !unreachable && navigator.onLine !== false,
@@ -574,7 +617,9 @@
   }
 
   function removeAttachment(uploadId: string) {
-    if (savedUploads.delete(uploadId) && held) {
+    if (ambiguousUploads.has(uploadId)) {
+      markUnverified('a removed file shares its name with another');
+    } else if (savedUploads.delete(uploadId) && held) {
       const at = held.findIndex((h) => h.source === uploadId);
       if (at >= 0) held.splice(at, 1);
     }
@@ -612,6 +657,12 @@
     // An autosave in flight must land first: the send carries its draft id, so the sent mail removes it.
     autosave.cancel();
     await autosave.whenIdle();
+    if (!(await attachmentsSound())) {
+      Log.w('MAIL-UI', 'send refused: the draft attachments are not verified');
+      showToast(m.mail_attachments_unverified());
+      sending = false;
+      return;
+    }
     try {
       const outcome = await sendMessage(outgoing());
       // Owed or held: the outbox holds it sealed now, so the composer's own copy is over as well.
@@ -648,6 +699,12 @@
     // An autosave in flight lands first (and carries its draft id), so a close replaces it, never doubles it.
     autosave.cancel();
     await autosave.whenIdle();
+    if (!(await attachmentsSound())) {
+      Log.w('MAIL-UI', 'close refused: the draft attachments are not verified');
+      showToast(m.mail_attachments_unverified());
+      closing = false;
+      return;
+    }
     Log.d('MAIL-UI', 'composer closed with content - saved as a draft');
     try {
       const message = outgoing();

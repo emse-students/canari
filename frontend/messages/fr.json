@@ -8176,6 +8176,7 @@
   "mail_undo_send_too_late": "Trop tard : le mail est déjà parti",
   "mail_undo_send_kept_as_draft": "Mail gardé en brouillon",
   "mail_draft_saved": "Brouillon enregistré",
+  "mail_attachments_unverified": "Les pièces jointes du brouillon ne sont pas vérifiées : rien n'est enregistré ni envoyé tant que le serveur ne les confirme pas. Réessayez, ou retirez-les.",
   "mail_draft_not_saved": "Brouillon non enregistré",
   "mail_draft_label": "Brouillon",
   "mail_draft_to": "À : {names}",

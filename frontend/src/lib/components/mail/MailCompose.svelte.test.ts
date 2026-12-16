@@ -995,58 +995,105 @@ describe('MailCompose autosave of a resumed draft with an attachment', () => {
     expect(second.attachments).toEqual([]);
   });
 
-  it('a failed read-back is not a failed save, and the next save sends the files again', async () => {
+  /** Saves once with the resumed part, attaches `names` and saves again: the draft then holds them. */
+  const withUploads = async (names: string[], readBack: (ReturnType<typeof part>[] | Error)[]) => {
+    const c = render(withFile(), undefined, false, { kind: 'draft' });
+    names.forEach((n, i) => c.api.upload.mockResolvedValueOnce(upload(`up${i + 1}`, n)));
+    let n = 1;
+    c.api.saveDraft.mockImplementation(async () => `d-${++n}`);
+    readBack.forEach((r) =>
+      r instanceof Error
+        ? c.api.message.mockRejectedValueOnce(r)
+        : c.api.message.mockResolvedValueOnce({ attachments: r })
+    );
+    for (const name of names) {
+      attach(c.target, name);
+      await vi.advanceTimersByTimeAsync(0);
+    }
+    type(c.target, 'one');
+    await vi.advanceTimersByTimeAsync(IDLE);
+    return c;
+  };
+  const toasts = () => toastStore.toasts.map((t) => t.message).join('|');
+
+  it('a failed read-back is read again before the next save, never guessed', async () => {
     vi.useFakeTimers();
-    const { api, target } = render(withFile(), undefined, false, { kind: 'draft' });
-    api.upload.mockResolvedValue(upload('up1', 'b.txt'));
-    api.saveDraft
-      .mockResolvedValueOnce('d-2')
-      .mockResolvedValueOnce('d-3')
-      .mockResolvedValueOnce('d-4');
-    api.message.mockResolvedValueOnce(stored('3')).mockRejectedValue(new Error('network'));
-    type(target, 'zero');
+    const c = await withUploads(['b.txt'], [new Error('network')]);
+    expect(c.api.saveDraft).toHaveBeenCalledTimes(1);
+    c.api.message.mockRejectedValueOnce(new Error('network'));
+    type(c.target, 'two');
     await vi.advanceTimersByTimeAsync(IDLE);
-    attach(target, 'b.txt');
-    await vi.advanceTimersByTimeAsync(0);
-    type(target, 'one');
+    // Still unproven: no second save carrying a stale part id, and the user is told the line is not saved.
+    expect(c.api.saveDraft).toHaveBeenCalledTimes(1);
+    c.api.message.mockResolvedValue({ attachments: [part('a.pdf', '7'), part('b.txt', '8')] });
+    type(c.target, 'three');
     await vi.advanceTimersByTimeAsync(IDLE);
-    // The draft IS saved: no "not saved" toast.
-    expect(toastStore.toasts.map((t) => t.message).join('|')).not.toContain('non enregistr');
-    type(target, 'two');
-    await vi.advanceTimersByTimeAsync(IDLE);
-    const third = api.saveDraft.mock.calls[2][0];
-    // No part id of an earlier save is trusted: the upload goes again, the original part stays.
-    expect(third.attachments.map((a) => a.uploadId)).toEqual(['up1']);
-    expect(third.forwardedParts).toEqual([{ messageId: OWN_DRAFT, part: '2' }]);
+    expect(c.api.saveDraft).toHaveBeenCalledTimes(2);
+    const second = c.api.saveDraft.mock.calls[1][0];
+    expect(second.forwardedParts).toEqual([
+      { messageId: OWN_DRAFT, part: '7' },
+      { messageId: OWN_DRAFT, part: '8' },
+    ]);
+    expect(second.attachments).toEqual([]);
   });
 
-  it('removing one of two files of the same name removes the right one', async () => {
+  it('a name Zimbra changed is unproven: the file is neither guessed nor sent, and send says so', async () => {
     vi.useFakeTimers();
-    const { api, target } = render(withFile(), undefined, false, { kind: 'draft' });
-    api.upload
-      .mockResolvedValueOnce(upload('up1', 'same.txt'))
-      .mockResolvedValueOnce(upload('up2', 'same.txt'));
-    api.saveDraft.mockResolvedValue('d-2');
-    api.message.mockResolvedValue({
-      attachments: [part('a.pdf', '3'), part('same.txt', '4'), part('same.txt', '5')],
-    });
-    attach(target, 'same.txt');
-    await vi.advanceTimersByTimeAsync(0);
-    attach(target, 'same.txt');
-    await vi.advanceTimersByTimeAsync(0);
-    type(target, 'one');
-    await vi.advanceTimersByTimeAsync(IDLE);
-    // up1 is part 4, up2 part 5 (the order of the save): removing up2 must leave part 4.
-    target.querySelectorAll<HTMLButtonElement>('[aria-label*="same.txt"]')[1].click();
+    const c = await withUploads(['b.txt'], [[part('a.pdf', '3'), part('b (1).txt', '4')]]);
+    expect(c.api.saveDraft).toHaveBeenCalledTimes(1);
+    c.target.querySelector<HTMLButtonElement>('[aria-label*="b.txt"]')!.click();
     flushSync();
-    api.message.mockResolvedValue({ attachments: [part('a.pdf', '6'), part('same.txt', '7')] });
-    type(target, 'two');
+    type(c.target, 'two');
+    c.api.message.mockResolvedValue({ attachments: [part('a.pdf', '5'), part('b (1).txt', '6')] });
     await vi.advanceTimersByTimeAsync(IDLE);
-    const second = api.saveDraft.mock.calls[1][0];
-    expect(second.forwardedParts).toEqual([
-      { messageId: OWN_DRAFT, part: '3' },
-      { messageId: OWN_DRAFT, part: '4' },
-    ]);
+    expect(c.api.saveDraft).toHaveBeenCalledTimes(1);
+    c.target.querySelector<HTMLButtonElement>('[data-mail-send]')!.click();
+    await vi.advanceTimersByTimeAsync(0);
+    expect(c.api.send).not.toHaveBeenCalled();
+    expect(toasts()).toContain('pièces jointes');
+  });
+
+  it('a close with unproven attachments stays open and says so', async () => {
+    vi.useFakeTimers();
+    const c = await withUploads(['b.txt'], [[part('a.pdf', '3'), part('zz.txt', '4')]]);
+    type(c.target, 'two');
+    c.api.message.mockResolvedValue({ attachments: [part('a.pdf', '5'), part('zz.txt', '6')] });
+    await c.app.close();
+    expect(c.api.saveDraft).toHaveBeenCalledTimes(1);
+    expect(toasts()).toContain('pièces jointes');
+  });
+
+  it('two files of the same name: removing one is unprovable, so nothing is guessed', async () => {
+    vi.useFakeTimers();
+    const c = await withUploads(
+      ['same.txt', 'same.txt'],
+      [[part('a.pdf', '3'), part('same.txt', '4'), part('same.txt', '5')]]
+    );
+    expect(c.api.saveDraft).toHaveBeenCalledTimes(1);
+    c.target.querySelectorAll<HTMLButtonElement>('[aria-label*="same.txt"]')[1].click();
+    flushSync();
+    c.api.message.mockResolvedValue({
+      attachments: [part('a.pdf', '6'), part('same.txt', '7'), part('same.txt', '8')],
+    });
+    type(c.target, 'two');
+    await vi.advanceTimersByTimeAsync(IDLE);
+    // The part that stands for the removed file cannot be named: no save keeps or drops one by position.
+    expect(c.api.saveDraft).toHaveBeenCalledTimes(1);
+  });
+
+  it('files of different names are tied to their chips by name, whatever order the server lists them', async () => {
+    vi.useFakeTimers();
+    const c = await withUploads(
+      ['b.txt', 'c.txt'],
+      [[part('c.txt', '4'), part('a.pdf', '3'), part('b.txt', '5')]]
+    );
+    c.target.querySelector<HTMLButtonElement>('[aria-label*="b.txt"]')!.click();
+    flushSync();
+    c.api.message.mockResolvedValue({ attachments: [part('c.txt', '6'), part('a.pdf', '7')] });
+    type(c.target, 'two');
+    await vi.advanceTimersByTimeAsync(IDLE);
+    const second = c.api.saveDraft.mock.calls[1][0];
+    expect(second.forwardedParts.map((p) => p.part).sort()).toEqual(['3', '4']);
   });
 
   it('a keystroke during a slow close save fires no second save', async () => {

@@ -39,6 +39,11 @@ interface DraftAutosaveDeps {
   onState: (state: DraftAutosaveState) => void;
   /** False while the mailbox is known unreachable: no attempt is made. */
   reachable: () => boolean;
+  /**
+   * Runs before each save, inside the in-flight slot: false means the message cannot be saved soundly
+   * yet (its attachments are unverified), so nothing is saved and the next change asks again.
+   */
+  beforeSave?: () => Promise<boolean>;
   idleMs?: number;
 }
 
@@ -103,30 +108,7 @@ export class DraftAutosave {
       this.followUp = true;
       return;
     }
-    const message = this.deps.snapshot();
-    if (!message) return;
-    const fingerprint = draftFingerprint(message, this.deps.attachedKey());
-    if (fingerprint === this.lastSaved) {
-      Log.d('MAIL-DRAFT', 'autosave: nothing changed since the last save');
-      return;
-    }
-    if (!this.deps.reachable()) {
-      Log.d('MAIL-DRAFT', 'autosave: mailbox unreachable, no attempt (the next change retries)');
-      return;
-    }
-    Log.d('MAIL-DRAFT', `autosave: saving (draft id ${message.draftId ?? 'none yet'})`);
-    this.inFlight = (async () => {
-      try {
-        const id = await this.deps.save(message);
-        await this.deps.onSaved(id, message);
-        this.lastSaved = fingerprint;
-        this.deps.onState('saved');
-      } catch (err) {
-        const kind = classifyMailFailure(err).kind;
-        Log.w('MAIL-DRAFT', `autosave: the draft was not saved (${kind})`);
-        this.deps.onState('failed');
-      }
-    })();
+    this.inFlight = this.attempt();
     try {
       await this.inFlight;
     } finally {
@@ -135,6 +117,37 @@ export class DraftAutosave {
     if (this.followUp && !this.stopped) {
       this.followUp = false;
       await this.flush();
+    }
+  }
+
+  /** One look at the message and, when it changed, one save; never throws (a failure is the state). */
+  private async attempt(): Promise<void> {
+    try {
+      if (this.deps.beforeSave && !(await this.deps.beforeSave())) {
+        Log.w('MAIL-DRAFT', 'autosave: skipped, the message cannot be saved soundly yet');
+        this.deps.onState('failed');
+        return;
+      }
+      const message = this.deps.snapshot();
+      if (!message) return;
+      const fingerprint = draftFingerprint(message, this.deps.attachedKey());
+      if (fingerprint === this.lastSaved) {
+        Log.d('MAIL-DRAFT', 'autosave: nothing changed since the last save');
+        return;
+      }
+      if (!this.deps.reachable()) {
+        Log.d('MAIL-DRAFT', 'autosave: mailbox unreachable, no attempt (the next change retries)');
+        return;
+      }
+      Log.d('MAIL-DRAFT', `autosave: saving (draft id ${message.draftId ?? 'none yet'})`);
+      const id = await this.deps.save(message);
+      await this.deps.onSaved(id, message);
+      this.lastSaved = fingerprint;
+      this.deps.onState('saved');
+    } catch (err) {
+      const kind = classifyMailFailure(err).kind;
+      Log.w('MAIL-DRAFT', `autosave: the draft was not saved (${kind})`);
+      this.deps.onState('failed');
     }
   }
 }
