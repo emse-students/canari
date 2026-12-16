@@ -13,6 +13,7 @@
  * the device was away), and that logs the user out. A transport failure says nothing, and leaves
  * the session offline for the next attempt.
  */
+import { swallowed } from '$lib/utils/swallowed';
 import { getToken, SessionExpiredError, SignOutInProgressError } from '$lib/stores/auth';
 import { IdentitySplitError } from '$lib/stores/tokenIdentity.svelte';
 import { bindCurrentSessionDevice, DeviceBindingRefusedError } from '$lib/services/authSessions';
@@ -180,7 +181,9 @@ async function runPromotion(
   //    `isOffline` clearing - fires it three steps early, against a connection that does not exist
   //    yet, and burns an attempt and a longer backoff on every entry.
   flushOutbox();
-  await applyOutboxPendingStatuses().catch(() => {});
+  await applyOutboxPendingStatuses().catch(
+    swallowed('AUTH', 'marking the queued sends after the offline session was promoted')
+  );
 
   // 5. Background upkeep that login skips on an offline session. Starting the connection watchdog
   //    earlier would have burnt the reconnect budget against a network that was not there and left

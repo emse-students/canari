@@ -241,7 +241,7 @@ never the reason text; `the_close_codes_are_distinct_and_in_the_private_range` h
 equal): 4000 the upstream closed, 4001 the byte cap, 4002 the upstream failed, 4003 a non-binary
 frame, 4004 the connection was idle for `IDLE_DEADLINE`, 4005 the account is not eligible, 4006 a cap
 of the account or of the relay (above), 4007 the account's eligibility could not be established, 4008
-a new-mail watcher refused because the watchers hold their share ([the reserve](#the-screens-reserve-2026-12-01)). The
+a new-mail watcher refused because the watchers hold their share ([the reserve](#the-screens-reserve-2026-12-01)), 4009 a client message above the size bound ([below](#the-message-bound-2026-12-16)). The
 page reads 4005-4008 as `TransportEnd` `refused` with its `RelayRefusal` (`not_eligible`, `cap`,
 `unavailable`; 4008 is a `cap` too, with `cap: 'watch_share'` set for the log only), and a handshake that meets it rejects with `MailTransportError` `refused`, its
 `refusal` set: "do not offer the tab", "later" and "our fault" are three types, never one 1006.
@@ -256,6 +256,23 @@ An ordinary end (the client or the upstream closed, or idle) is INFO; a cap or a
 level depends on how the socket ended, as for `/api/ws`
 ([chat-gateway](services/chat-gateway.md#how-a-socket-ended-and-why-the-level-of-the-line-depends-on-it)).
 A repeated refusal is counted rather than repeated.
+
+### The message bound (2026-12-16)
+
+The relay refuses a client WebSocket message above `MAX_CLIENT_MESSAGE_BYTES` (1 MiB). A request body
+is ONE write to the TLS engine, so attaching a 1.44 MB file produced one message of more than the
+bound and the socket was cut: the page saw a bare 1006 (60 ms after the POST), "HTTP ended: inside
+a line", then "an attachment did not upload (transport)"; a 52 KB file passed. **The client now
+never sends a message above `RELAY_MAX_MESSAGE_BYTES` (256 KiB, `relayTransport.ts`)**: `send()` cuts
+every write into slices, which is sound because the relay is a byte pipe and TCP carries no record
+boundary. The same number is `CLIENT_SEND_SLICE_BYTES` in `mail_relay.rs`; `the_client_slice_is_below_the_relays_bound`
+reads the client source and fails if the two differ or the slice exceeds half the bound.
+A message above the bound is no longer a bare reset: the socket library is given a ceiling of
+4 MiB (a library capacity error leaves no way to send a close code, measured), the relay checks the
+bound itself and closes with 4009, which the client reads as a named `failed`. Only the Tauri
+build is out of scope: its socket is raw TCP (`tauriSocketTransport`), with no message bound.
+Test: `a_message_above_the_bound_ends_with_its_own_code_and_one_at_the_slice_passes` (a 1.4 MB message
+read as a bare end before the change) and the 1.4 MB case of `relayTransport.test.ts`.
 
 **`mail_mode` on while the relay is still off (the window before this ships in a stable), 2026-12-08.** `platformTransport` (`frontend/src/lib/mail/connect.ts`) picks the transport by platform alone: a Tauri app (Android, iOS, desktop) uses `tauriSocketTransport`, a direct TLS socket to the school server, and never touches the relay, so native Mail works with the relay off. The web opens `wss://.../api/mail/relay`, which answers 404 while off; `relayTransport` turns that into `MailTransportError('unreachable')`, mapped to a typed `not_sent` MailError. So the Mail tab (shown from `mail_mode`, `appVersionCheck.svelte.ts`) is present on web but cannot connect or send: a BROKEN web tab. `mail_mode` therefore must not be switched on in production before the relay is on there, unless web users may see that failing tab.
 
@@ -274,6 +291,21 @@ origin 403, the account cap closed 4006 and its place given back, an account ope
 4006, the byte budget closing a connection mid-way and refusing the next with 4006, the byte cap
 closing with 4001, a text frame closing with 4003, the upstream closing with 4000, an idle connection
 closing with 4004, a refused connect 502.
+
+### The bound chain
+
+*(2026-12-16, production web log: every `WaitSetRequest` was cut at exactly 60 s, `1006`, `http-ended`, and the retry ladder climbed to 5 minutes, so a new mail was seen late.)* One ordering, from one constant (`HOP_IDLE_FLOOR_S` in `mailWatcher.ts`), asserted by `mailWatcher.test.ts` and, on the relay side, by `const` assertions in `mail_relay.rs`:
+
+| Bound | Value | Where |
+| --- | --- | --- |
+| Zimbra wait, asked + measured overshoot | 30 s + 3 s (`WAIT_TIMEOUT_SECONDS`, `WAIT_OVERSHOOT_S`) | `mailWatcher.ts`; the server's floor is ~30 s |
+| Smallest hop idle bound seen | 60 s (`HOP_IDLE_FLOOR_S`) | a hop outside this repository (nginx's default 60 s `proxy_read_timeout` is the match; every nginx and edge file in the repository holds 120 s or 3600 s) |
+| Relay keep-alive ping | every 20 s (`KEEPALIVE_PING_INTERVAL`), two fit in the floor | `mail_relay.rs`; not activity for the idle close |
+| Relay idle close | 90 s (`IDLE_DEADLINE`) | `mail_relay.rs` |
+| Cloudflare edge | 100 s | outside the repository |
+| nginx location | 120 s | `Dockerfile.frontend` |
+
+**Evidence.** A wait asked for 60 s answers after 63 s (measured 2026-11-27); the client saw `1006` exactly 60 s after the POST, before that answer, while the relay's own idle close (4004) never fired - so the cut is a hop below 63 s that the repository does not configure. It could not be named from here (no access to the host's front proxy); the design therefore does not depend on naming it: the server-side wait ends 27 s under the floor, and the relay's pings keep the path from ever being silent for 60 s. **A wait cut anyway after blocking 10 s or more (`NORMAL_CYCLE_MIN_BLOCK_MS`) is the NORMAL cycle**, not a server that is down: the watcher logs it at INFO, resets the failure count and reopens at once (the next attempt that cannot even connect IS a rung). A cut earlier than that stays on the ladder.
 
 ### Eligibility
 
@@ -1112,7 +1144,7 @@ Settings pages, fixed in one pull request:
 | `MailList`, `MailRow` | search, filter pills (`all`, `unread`, `flagged`, `attachment` - Zimbra terms, `mailFormat.ts`), pull to refresh, paging on `nearViewport`, the row's avatar (a tap selects), long-press to select, swipes |
 | `MailActionBar` | the selection bar (archive, trash, read or unread, more) and the conversation's bar |
 | `MailFolderList` | system folders with unread counts, "Suivis" (`is:flagged` over the whole mailbox, the reader's search in its own parentheses so an `or` cannot escape it - `viewSearch`), "Archives", the user's folders; never a half list - no row before the tree first loads (a failed mailbox says so there), the last known tree kept when a refresh fails |
-| `MailThread` | the conversation, oldest first (2026-12-10, [mail-thread](mail-thread.md)): the first folded, a "N messages" block for two or more read ones between, the last open at the bottom, Sent included, quotes behind a toggle; marked read as it opens (through the store, so the badge follows); its read and flag state follow every action the server applied to it, whoever pressed it (`MailStore.onActed`); attachments downloaded with `saveBlobAs`; reply, reply all, forward |
+| `MailThread` | the conversation, oldest first (2026-12-10, [mail-thread](mail-thread.md)): the first folded, a "N messages" block for two or more read ones between, the last open at the bottom, Sent included, quotes behind a toggle; marked read as it opens (through the store, so the badge follows); its read and flag state follow every action the server applied to it, whoever pressed it (`MailStore.onActed`); attachments opened in the app's own viewers when they have one (pdf, image, video, audio: `MailAttachmentViewer`, 2026-12-16) and saved through `downloadDecryptedFile`, the one reporting path (the save picker, a toast with the outcome, an error toast); reply, reply all, forward |
 | `MailCompose`, `MailRecipientField` | to/cc/bcc chips with the directory's suggestions (`MailApi.directory`, a request counter so a late answer never replaces a newer one), attachments uploaded as attached, sent as plain text through lot 2's `mailCompose.ts`; closing with something the reader WROTE saves a draft (`composeDirty`: a reply's or a `mailto:`'s prefilled recipients do not count), and every way out - the X, the scrim, Escape, system Back - goes through the composer's own `close`. **Below `sm` it is the whole screen** (owner, 2026-11-29): no scrim margin, no corners, the safe areas and `--keyboard-occlusion-bottom` padded inside it; from `sm` up the centred sheet. Done by `ModalOverlay`'s `phoneFullScreen` flag rather than a layer of the composer's own: the portal, the overlay stack's z-order, the history entry for Back and the double Escape binding stay ONE implementation, and only the plate's and the panel's classes vary |
 | `MailHtmlFrame` | D9, below |
 | `MailStatePanel` | every state: an error is an `alert` with "Réessayer" only when `mailErrorRetryable`, anything else a `status` |
@@ -1248,7 +1280,7 @@ so the frame stays light in the dark theme.
 **An attachment is saved under a bare basename** (`attachmentFileName`, review I4 and M-3):
 directory parts, `:`, the characters Windows reserves (`<>"|?*`), control characters, the
 bidirectional controls (U+202A-202E, U+2066-2069, U+200E/F - `exe.pdf` drawn as `fdp.exe`), leading
-dots and trailing dots or spaces are removed before `saveBlobAs`.
+dots and trailing dots or spaces are removed before `downloadDecryptedFile`.
 
 ### The sign-out
 
@@ -2619,3 +2651,29 @@ the text on send): that design is untouched, this adds the formatting on top of 
 ### The undo window of a send (2026-12-10)
 
 A send from the composer is written to the outbox with a not-before time five seconds ahead and leaves at the first drain after it, under the same suid as every replay; nothing in the transport changes. A send queued just before the app is backgrounded leaves at the next drain (the page may be frozen, so the wake-up timer is only a nudge). The mechanism, the cancel rule and its tests are in [mail-client](mail-client.md#undo-send-owner-2026-12-10).
+
+**The "Uploading..." chip that never went (2026-12-16).** `MailCompose` removed a finished or failed
+upload's pending entry by object identity; the entries live in a `$state` array, whose items are
+read back as proxies, so the test never matched and EVERY upload (a success too: a fresh attachment
+showed twice, once as a file and once as a phantom "Uploading...") left its chip and the send button
+disabled. Entries are keyed by `id` now, and each carries a cross. The device-kept copy never
+holds an upload in flight (`MailLocalDraft`: typed fields, plus a taken-back send's FINISHED
+uploads), so a reopened composer starts with none (`a failed upload, the composer closed and
+reopened`). A taken-back send's finished uploads come back as removable chips, never as "uploading";
+an id Zimbra dropped (15 minutes after its last use) is refused at send as `upload_expired` and
+dropped by `retakenMessage` (`a taken-back send reopens with its finished uploads as removable chips`).
+`MailScreen` keys the composer on its request (`{#key compose}`): the composer reads `initial`
+once, so a NEW request (a retake, an undo, a `mailto:`) while one is open used to keep the old
+composer, its draft and its uploads in flight; it now remounts.
+
+**Cancelling an upload really stops it (2026-12-16).** `MailApi.upload` takes an `AbortSignal`
+down to `ZimbraSoapClient.exchange`. On abort the caller is released at once and, when the upload
+is ALONE on the connection (`Http1Connection.inFlight === 1`), the stream is closed and forgotten:
+the rest of the file is never sent and the next call opens a new connection, as for a spent one.
+Closing the composer aborts every upload it started and starts no further file; the files queued
+behind a cancelled one go on. **The limit:** a connection shared with another call (a `SendMsg`
+in flight, or one queued behind) is never cut, because that call did not cancel; the caller is
+released but the bytes still go, bounded by the 25 MB upload cap. Tests: `soapClient.test.ts`
+(`a cancelled exchange`), `MailCompose.svelte.test.ts` (cancel aborts and the next file proceeds;
+closing aborts). **A message above the 4 MiB read ceiling** still ends as a bare 1006 (no close
+code can follow a library capacity error); a correct client never reaches it, since it slices at 256 KiB.

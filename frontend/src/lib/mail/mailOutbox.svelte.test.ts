@@ -369,6 +369,29 @@ describe('a send through the outbox', () => {
     expect(mailOutboxKeys(USER)).toHaveLength(1);
   });
 
+  it('a refused and an uncertain send never tell the thread (no send_answered)', async () => {
+    const server = fakeServer();
+    server.send.mockRejectedValueOnce(transport());
+    const before = outbox(server);
+    await before.box.send(message('Refuse'));
+    server.send.mockRejectedValueOnce(new MailError('quota_exceeded', 'mail.QUOTA_EXCEEDED'));
+    const after = outbox(server);
+    const events: OutboxEvent[] = [];
+    after.box.onEvent((e) => events.push(e));
+    await after.box.drain();
+    expect(events.map((e) => e.kind)).toEqual(['send_held']);
+
+    const uncertainServer = fakeServer();
+    uncertainServer.send.mockRejectedValueOnce(
+      new MailError('answer_unreadable', 'unreadable-502')
+    );
+    const { box } = outbox(uncertainServer);
+    const uncertainEvents: OutboxEvent[] = [];
+    box.onEvent((e) => uncertainEvents.push(e));
+    expect(await box.send(message('Incertain'))).toEqual({ kind: 'uncertain' });
+    expect(uncertainEvents.map((e) => e.kind)).not.toContain('send_answered');
+  });
+
   it('a send still pending at the server (TRY_AGAIN) stays owed, and is sent once after', async () => {
     const server = fakeServer();
     server.send.mockRejectedValueOnce(
@@ -788,7 +811,27 @@ describe('the undo window of a send (a not-before time on the durable entry)', (
     await box.drain();
     expect(server.delivered).toHaveLength(1);
     expect(mailOutboxKeys(USER)).toEqual([]);
+    // Silent for the reader (no toast), yet the thread is told, once, at the real send.
+    expect(events).toEqual([{ kind: 'send_answered', origin: null }]);
+  });
+
+  it('a reply tells its thread only when the send really leaves, never inside the undo window', async () => {
+    const server = fakeServer();
+    const { c, now } = clock();
+    const { box } = outbox(server, { now });
+    const events: OutboxEvent[] = [];
+    box.onEvent((e) => events.push(e));
+    const reply: OutgoingMessage = {
+      ...message('Re: Gala'),
+      origin: { kind: 'reply', messageId: '77', messageIdHeader: '<a@b>' },
+    };
+    await box.send(reply, { undoWindowMs: 5000 });
+    c.t += 4999;
+    await box.drain();
     expect(events).toEqual([]);
+    c.t += 1;
+    await box.drain();
+    expect(events).toEqual([{ kind: 'send_answered', origin: '77' }]);
   });
 
   it('a KILL during the window still sends it exactly once at the next run, never doubled', async () => {

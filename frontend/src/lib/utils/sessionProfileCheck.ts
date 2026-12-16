@@ -1,3 +1,4 @@
+import { swallowed } from '$lib/utils/swallowed';
 import { fetchUserProfile, isAbsentUserError } from '$lib/stores/user';
 
 /**
@@ -30,7 +31,9 @@ export function checkSessionUserInBackground(
         console.warn(
           `[LAYOUT] User ${userId.slice(0, 8)} does not exist (404) - to the login page`
         );
-        await Promise.resolve(redirectToLogin()).catch(() => {});
+        await Promise.resolve(redirectToLogin()).catch(
+          swallowed('LAYOUT', 'the redirect to login')
+        );
         return;
       }
       console.warn(`[LAYOUT] Profile check did not answer, staying on the page: ${String(error)}`);

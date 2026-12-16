@@ -1,6 +1,6 @@
 ## P1 - Push payloads: nothing for Google and Apple, and the production week
 
-target: 1.11.0
+target: 1.11.1
 
 _Consolidated by chantier (owner decision, 14 December 2026): each section below is a former entry of this area, its substance unchanged. Readings that carry the `Reading owed - ` title stay separate entries._
 
@@ -8,6 +8,29 @@ _Consolidated by chantier (owner decision, 14 December 2026): each section below
 
 
 _2026-12-14: SPLIT (owner): this entry keeps G6, the 7-day measure, read around 2026-12-22; step 2 (the internal pushes) is [its own entry](push-payloads-1-10-4-internal-pushes-and-android-wakes.md#p1---content-free-push-step-2-the-internal-pushes-sendpushtouser-salons-social-forms-the-call-ring), `1.11.1`._
+
+_2026-12-16 (owner: "keep production on `wake` and measure better"; built, `1.11.1`): the 2.65 % /
+2.9 % gap cannot yet be attributed - the devices run `1.6.12` to `1.11.0`, and some have notifications
+off or never asked, but `push_delivery_daily` has no such key and an envelope is deleted once served.
+`push_wake_daily` (chat-delivery migration `065`) counts the `woken` sends and the `wake_fetch` answers
+per app version band (`major.minor`) and notification state, read from the same device's `key_package`
+row on both sides, aggregate only ([chat-delivery](../services/chat-delivery.md#push-delivery-records---daily-totals-and-the-last-delivery-per-device-2026-11-21)).
+It counts only from the day it is deployed to production, so the attribution starts there and G6's
+7 days stay judged on `push_delivery_daily`. THE G6 QUERY, per band and state (it replaces the by-day
+query of G2 for the attribution; the day totals stay on G2):_
+
+```sql
+SELECT app_version, notification_state,
+       SUM(count) FILTER (WHERE outcome = 'woken')                       AS woken,
+       SUM(count) FILTER (WHERE outcome IN ('served', 'gone'))          AS answered,
+       ROUND(100.0 * (SUM(count) FILTER (WHERE outcome = 'woken')
+         - SUM(count) FILTER (WHERE outcome IN ('served', 'gone')))
+         / NULLIF(SUM(count) FILTER (WHERE outcome = 'woken'), 0), 2)   AS unfetched_pct
+  FROM push_wake_daily
+ WHERE platform = 'android' AND code = 'message/visible'
+   AND day >= (now() AT TIME ZONE 'UTC')::date - 6
+ GROUP BY 1, 2 ORDER BY woken DESC;
+```
 
 _2026-12-15 (interim reading by the lead, read-only, ~16:10 UTC, counts only; NOT concluded): only 1.5 days have passed since the 2026-12-14 11:32 UTC switch, all wakes are android. `message/visible`: 2026-12-14 227 woken, 224 served (1.32 %); 2026-12-15 so far 147 woken, 138 served (6.1 %, the day is incomplete); cumulative 374 woken, 362 served, so **3.2 % unfetched, above the 1 % threshold**. `message/silent`: 762 woken, 736 served, 4 gone. The 7-day window continues to about 2026-12-21; the rule "above 1 % over the week, the switch goes back to `full`" applies at its end. Trending above the threshold ([decisions](../decisions/2026-12-15/timed-production-readings-may-conclude-early.md))._
 

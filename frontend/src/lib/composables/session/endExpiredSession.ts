@@ -1,3 +1,4 @@
+import { swallowed } from '$lib/utils/swallowed';
 import type { SignOutCause } from '$lib/stores/signOutCause';
 import type { SessionExpiredOutcome } from './sessionTypes';
 
@@ -42,7 +43,9 @@ export async function endExpiredSession(deps: EndExpiredSessionDeps): Promise<bo
     return false;
   }
   deps.log(`[AUTH] Session expired - logging out and redirecting to ${deps.loginPath}.`);
-  await deps.signOut('session-expired').catch(() => {});
+  await deps
+    .signOut('session-expired')
+    .catch(swallowed('AUTH', 'signing out of an expired session'));
   return true;
 }
 

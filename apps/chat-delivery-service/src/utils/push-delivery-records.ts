@@ -130,6 +130,21 @@ export const APNS_VOIP_REFUSED = 'apns-voip/refused';
 export interface PushDestination {
   id: string;
   platform: string;
+  /** The registration's account and device: the key its wake's dimensions are read by (migration 065). */
+  userId?: string;
+  deviceId?: string;
+}
+
+/** The device a wake count is attributed to, for its app version band and notification state. */
+export interface WakeDevice {
+  userId: string;
+  deviceId: string;
+}
+
+/** One wake counter row before its dimensions are resolved (they are read at flush, from key_package). */
+export interface PushWakeCount extends PushDeliveryCount {
+  userId: string;
+  deviceId: string;
 }
 
 /** One counter row of a flush. */
@@ -155,6 +170,8 @@ export function pushFailureCode(error: unknown): string {
 export class PushDeliveryTally {
   private readonly counts = new Map<string, PushDeliveryCount>();
   private readonly acceptedIds = new Set<string>();
+  /** Wake counts per device, for `push_wake_daily` (migration 065); the dimensions are joined at flush. */
+  private readonly wakeCounts = new Map<string, PushWakeCount>();
 
   constructor(readonly kind: PushDeliveryKind) {}
 
@@ -185,14 +202,21 @@ export class PushDeliveryTally {
   /** The push the provider accepted was a content-free wake ({@link WakeCode}); call after `accepted`. */
   woken(pt: PushDestination, code: WakeCode): void {
     this.bump(pt.platform, 'woken', code);
+    this.bumpWake(pt.platform, 'woken', code, pt);
   }
 
   /**
    * A device fetched what a wake pointed at, and this is what it was answered (a `wake_fetch` tally).
    * `platform` is its registration's, `unknown` when it has none any more.
    */
-  wakeFetched(platform: string, outcome: WakeFetchOutcome, code: WakeCode): void {
+  wakeFetched(
+    platform: string,
+    outcome: WakeFetchOutcome,
+    code: WakeCode,
+    device?: WakeDevice
+  ): void {
     this.bump(platform, outcome, code);
+    this.bumpWake(platform, outcome, code, device);
   }
 
   /**
@@ -211,6 +235,12 @@ export class PushDeliveryTally {
       const mine = this.counts.get(key);
       if (mine) mine.count += row.count;
       else this.counts.set(key, { ...row });
+    }
+    for (const row of other.wakeCounts.values()) {
+      const key = PushDeliveryTally.wakeKeyOf(row, row.userId, row.deviceId);
+      const mine = this.wakeCounts.get(key);
+      if (mine) mine.count += row.count;
+      else this.wakeCounts.set(key, { ...row });
     }
     for (const id of other.acceptedIds) this.acceptedIds.add(id);
   }
@@ -233,6 +263,18 @@ export class PushDeliveryTally {
     );
   }
 
+  /** The wake counts per device, in ONE order, for {@link WAKE_INCREMENT_SQL}. */
+  wakeRows(): PushWakeCount[] {
+    return [...this.wakeCounts.values()].sort(
+      (a, b) =>
+        a.platform.localeCompare(b.platform) ||
+        a.outcome.localeCompare(b.outcome) ||
+        a.code.localeCompare(b.code) ||
+        a.userId.localeCompare(b.userId) ||
+        a.deviceId.localeCompare(b.deviceId)
+    );
+  }
+
   /** The registration rows a provider accepted a push for, sorted. */
   acceptedTokenIds(): string[] {
     return [...this.acceptedIds].sort();
@@ -240,6 +282,32 @@ export class PushDeliveryTally {
 
   private static keyOf(platform: string, outcome: PushDeliveryOutcome, code: string): string {
     return `${platform}\u0000${outcome}\u0000${code}`;
+  }
+
+  private static wakeKeyOf(
+    row: { platform: string; outcome: PushDeliveryOutcome; code: string },
+    userId: string,
+    deviceId: string
+  ): string {
+    return `${PushDeliveryTally.keyOf(row.platform, row.outcome, row.code)}\u0000${userId}\u0000${deviceId}`;
+  }
+
+  /**
+   * Counts one wake for `push_wake_daily`. A wake whose device is unknown still counts, under
+   * `unknown` dimensions (empty ids join no key_package row), so the two sides always add up.
+   */
+  private bumpWake(
+    platform: string,
+    outcome: PushDeliveryOutcome,
+    code: WakeCode,
+    device?: { userId?: string; deviceId?: string }
+  ): void {
+    const userId = device?.userId ?? '';
+    const deviceId = device?.deviceId ?? '';
+    const key = PushDeliveryTally.wakeKeyOf({ platform, outcome, code }, userId, deviceId);
+    const row = this.wakeCounts.get(key);
+    if (row) row.count += 1;
+    else this.wakeCounts.set(key, { platform, outcome, code, count: 1, userId, deviceId });
   }
 
   private bump(platform: string, outcome: PushDeliveryOutcome, code: string, n = 1): void {
@@ -264,6 +332,31 @@ const INCREMENT_SQL = `
    ORDER BY r.ord
   ON CONFLICT ("day", "kind", "platform", "outcome", "code")
   DO UPDATE SET "count" = push_delivery_daily."count" + EXCLUDED."count"`;
+
+/**
+ * Adds a batch's wake counts to `push_wake_daily` (migration 065), each attributed to its device's
+ * app version band (major.minor of `key_package."deviceAppVersion"`) and `notificationState`, read
+ * HERE at flush for both the send side and the fetch side, so the two join on identical dimensions.
+ * A device with no key_package row, or a version that is not `major.minor...`, is `unknown`. Grouped
+ * and ordered by the key so two concurrent writes lock rows in one order.
+ */
+const WAKE_INCREMENT_SQL = `
+  INSERT INTO push_wake_daily
+         ("day", "kind", "platform", "outcome", "code", "app_version", "notification_state", "count")
+  SELECT (now() AT TIME ZONE 'UTC')::date, $1::varchar, w.platform, w.outcome, w.code,
+         COALESCE(
+           (regexp_match(k."deviceAppVersion", '^v?(\\d+)\\.(\\d+)'))[1] || '.' ||
+           (regexp_match(k."deviceAppVersion", '^v?(\\d+)\\.(\\d+)'))[2],
+           'unknown') AS app_version,
+         COALESCE(k."notificationState", 'unknown') AS notification_state,
+         SUM(w.n)
+    FROM unnest($2::varchar[], $3::varchar[], $4::varchar[], $5::varchar[], $6::varchar[], $7::bigint[])
+         AS w("userId", "deviceId", platform, outcome, code, n)
+    LEFT JOIN key_package k ON k."userId" = w."userId" AND k."deviceId" = w."deviceId"
+   GROUP BY 1, 2, 3, 4, 5, 6, 7
+   ORDER BY 1, 2, 3, 4, 5, 6, 7
+  ON CONFLICT ("day", "kind", "platform", "outcome", "code", "app_version", "notification_state")
+  DO UPDATE SET "count" = push_wake_daily."count" + EXCLUDED."count"`;
 
 /**
  * Stamps `lastPushSentAt` on every accepted registration of a batch, in ONE statement.
@@ -332,6 +425,26 @@ export async function recordPushDeliveries(
           .join(' ') +
         `: ${String(e)}`
     );
+  }
+  const wakes = tally.wakeRows();
+  if (wakes.length > 0) {
+    logger.debug(`[PUSH_RECORD][${traceId}] kind=${tally.kind} ${wakes.length} wake row(s)`);
+    try {
+      await manager.query(WAKE_INCREMENT_SQL, [
+        tally.kind,
+        wakes.map((r) => r.userId),
+        wakes.map((r) => r.deviceId),
+        wakes.map((r) => r.platform),
+        wakes.map((r) => r.outcome),
+        wakes.map((r) => r.code),
+        wakes.map((r) => r.count),
+      ]);
+    } catch (e) {
+      logger.warn(
+        `[PUSH_RECORD][${traceId}] wake counts by version and notification state NOT recorded ` +
+          `kind=${tally.kind} ${wakes.length} row(s): ${String(e)}`
+      );
+    }
   }
   const accepted = tally.acceptedTokenIds();
   if (accepted.length === 0) return;

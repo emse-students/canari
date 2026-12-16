@@ -1,4 +1,6 @@
 import { MailError } from './mailErrors';
+import { Log } from '$lib/utils/Log';
+import { OWN_DRAFT } from './mailTypes';
 import type { MailActionOp, MailAddress, OutgoingMessage } from './mailTypes';
 
 /**
@@ -265,6 +267,20 @@ function addressElement(type: 't' | 'c' | 'b', address: MailAddress): Record<str
     : { t: type, a: address.address };
 }
 
+/**
+ * The parts a message carries by reference, with the draft's own named by its CURRENT id
+ * ({@link OWN_DRAFT}). A part of the draft with no draft id to name cannot be fetched: it is dropped,
+ * and said, never sent with a wrong id.
+ */
+export function ownDraftParts(message: OutgoingMessage): OutgoingMessage['forwardedParts'] {
+  return message.forwardedParts.flatMap((p) => {
+    if (p.messageId !== OWN_DRAFT) return [p];
+    if (message.draftId) return [{ ...p, messageId: message.draftId }];
+    Log.w('MAIL-REQ', 'a part of the draft itself has no draft id to name - dropped');
+    return [];
+  });
+}
+
 /** The `m` element shared by `SendMsg` and `SaveDraft`. */
 function messageElement(message: OutgoingMessage): Record<string, unknown> {
   const m: Record<string, unknown> = {
@@ -291,9 +307,8 @@ function messageElement(message: OutgoingMessage): Record<string, unknown> {
     if (message.attachments.length) {
       attach.aid = message.attachments.map((a) => a.uploadId).join(',');
     }
-    if (message.forwardedParts.length) {
-      attach.mp = message.forwardedParts.map((p) => ({ mid: p.messageId, part: p.part }));
-    }
+    const held = ownDraftParts(message);
+    if (held.length) attach.mp = held.map((p) => ({ mid: p.messageId, part: p.part }));
     m.attach = attach;
   }
   if (message.origin) {

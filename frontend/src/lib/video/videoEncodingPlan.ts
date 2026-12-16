@@ -57,7 +57,7 @@ export const VIDEO_FRAME_RATE = 30;
  * Seconds between key frames. Every fragment of the fragmented MP4 starts on one, so this is also
  * the granularity a seek lands on and the shortest piece the streaming reader can start from.
  */
-export const VIDEO_KEY_FRAME_INTERVAL = 2;
+export const VIDEO_KEY_FRAME_INTERVAL = 5;
 
 /**
  * The share of a byte budget the encoder is ASKED for. The rest absorbs what a bitrate does not

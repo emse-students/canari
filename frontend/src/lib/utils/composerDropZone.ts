@@ -1,3 +1,4 @@
+import { Log } from '$lib/utils/Log';
 import { dropEffectFor } from '$lib/utils/composerTransfer';
 import { handleComposerDrop, type ComposerDropHandlers } from '$lib/utils/composerDrop';
 
@@ -7,12 +8,28 @@ export interface ComposerDropZoneOptions extends ComposerDropHandlers {
   onActiveChange?: (active: boolean) => void;
   /** Disables the zone (a phone has no pointer drag). */
   disabled?: boolean;
+  /**
+   * The zone takes an image dragged from a web page (its address or markup) and fetches it: it then
+   * claims url and markup drags like a zone with a text handler (the post sheet).
+   */
+  webImages?: boolean;
 }
 
-/** A drag of a file, an image or a URL; a text-selection drag is the editor's own business. */
-function isDroppable(dt: DataTransfer | null): boolean {
+/** True when the drag carries real files (the only thing a browser would OPEN in the window). */
+function carriesFiles(dt: DataTransfer | null | undefined): boolean {
+  return Array.from(dt?.types ?? []).includes('Files');
+}
+
+/**
+ * A drag this zone claims. Files always; an image or a URL (and the `text/html` a selection also
+ * carries) ONLY when the zone has a text handler or fetches web images: without one, claiming it would swallow a
+ * selection dragged into a plain textarea, which the browser inserts natively when left alone.
+ */
+function isDroppable(dt: DataTransfer | null, options: ComposerDropZoneOptions): boolean {
+  if (carriesFiles(dt)) return true;
+  if (!options.onText && !options.webImages) return false;
   const types = Array.from(dt?.types ?? []);
-  return types.includes('Files') || types.includes('text/uri-list') || types.includes('text/html');
+  return types.includes('text/uri-list') || types.includes('text/html');
 }
 
 /**
@@ -45,12 +62,12 @@ export function composerDropZone(node: HTMLElement, initial: ComposerDropZoneOpt
   };
 
   const onEnter = (event: DragEvent) => {
-    if (options.disabled || !isDroppable(event.dataTransfer)) return;
+    if (options.disabled || !isDroppable(event.dataTransfer, options)) return;
     depth++;
     setActive(true);
   };
   const onOver = (event: DragEvent) => {
-    if (options.disabled || !isDroppable(event.dataTransfer)) return;
+    if (options.disabled || !isDroppable(event.dataTransfer, options)) return;
     event.preventDefault();
     if (event.dataTransfer) event.dataTransfer.dropEffect = dropEffectFor(event.dataTransfer);
     setActive(true);
@@ -64,9 +81,22 @@ export function composerDropZone(node: HTMLElement, initial: ComposerDropZoneOpt
   const onDrop = (event: DragEvent) => {
     if (options.disabled) return;
     end();
-    if (!isDroppable(event.dataTransfer)) return;
+    if (!isDroppable(event.dataTransfer, options)) return;
     event.preventDefault();
     handleComposerDrop(event.dataTransfer, options);
+  };
+  // A file dropped OUTSIDE every zone would be opened by the browser, leaving the app (web build).
+  // Runs in the bubble phase, so a zone or editor that claimed the event is respected; a native
+  // file input keeps its own drop.
+  const onWindowFileGuard = (event: DragEvent) => {
+    if (options.disabled || event.defaultPrevented || !carriesFiles(event.dataTransfer)) return;
+    const target = event.target as Element | null;
+    if (target?.closest?.('input[type="file"]')) return;
+    Log.d(
+      'COMPOSER',
+      `file ${event.type} outside any zone: prevented so the browser does not open it`
+    );
+    event.preventDefault();
   };
   const onWindowLeave = (event: DragEvent) => {
     if (event.relatedTarget === null) end();
@@ -79,6 +109,8 @@ export function composerDropZone(node: HTMLElement, initial: ComposerDropZoneOpt
   window.addEventListener('drop', end, true);
   window.addEventListener('dragend', end);
   window.addEventListener('dragleave', onWindowLeave);
+  window.addEventListener('dragover', onWindowFileGuard);
+  window.addEventListener('drop', onWindowFileGuard);
 
   return {
     update(next: ComposerDropZoneOptions) {
@@ -93,6 +125,8 @@ export function composerDropZone(node: HTMLElement, initial: ComposerDropZoneOpt
       window.removeEventListener('drop', end, true);
       window.removeEventListener('dragend', end);
       window.removeEventListener('dragleave', onWindowLeave);
+      window.removeEventListener('dragover', onWindowFileGuard);
+      window.removeEventListener('drop', onWindowFileGuard);
     },
   };
 }

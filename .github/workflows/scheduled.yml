@@ -739,15 +739,14 @@ jobs:
             frontend
             frontend-ssr
             media-service
-            adminer
           )
           KEEP=30
 
           for service in "${SERVICES[@]}"; do
             package="canari%2F${service}"
             echo "=== ${service} ==="
-            # A NAME NO RELEASE HAS PUSHED YET (`adminer`, added 2026-11-13, exists from the first
-            # release that builds it) is a package that does not exist. The package's own route
+            # A NAME NO RELEASE HAS PUSHED YET (a service added to the list is a package that does
+            # not exist until the first release that builds it). The package's own route
             # answers that with its status: 404 is "not published", 200 goes on, and anything else
             # stops the job. (The org listing is no witness: it answered `[]` to a token that reads
             # every one of these packages, measured 2026-11-13.)

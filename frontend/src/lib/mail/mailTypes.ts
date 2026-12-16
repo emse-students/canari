@@ -54,6 +54,11 @@ export interface ConversationSummary {
   unreadCount: number;
   /** The senders, OLDEST first, as Zimbra lists them (`rowParticipants` reverses them for the row). */
   senders: MailAddress[];
+  /**
+   * The To: recipients Zimbra lists for the conversation (`e` of type `t`): what a Drafts row names
+   * instead of a sender. Absent on a copy kept before this field existed.
+   */
+  recipients?: MailAddress[];
   flags: ItemFlags;
 }
 
@@ -94,6 +99,10 @@ export interface AttachmentRef {
 /** A whole message, as the reader shows it. */
 export interface MailMessage extends MessageSummary {
   cc: MailAddress[];
+  /** The Bcc: recipients, which only the sender's own copy (a draft, a sent mail) carries. */
+  bcc?: MailAddress[];
+  /** What a DRAFT answers (`origid` and `rt` of `GetMsg`): the original's id and how it is answered. */
+  draftOrigin?: { kind: 'reply' | 'forward'; messageId: string } | null;
   replyTo: MailAddress[];
   /** The `Message-ID` header, which a reply names in `In-Reply-To`. */
   messageIdHeader: string | null;
@@ -148,10 +157,19 @@ export interface MailAccount {
 /** A file uploaded to Zimbra, attached by its upload id when the message is sent or saved. */
 export interface UploadedAttachment {
   uploadId: string;
-  filename: string;
+  /** The name the server answered; null when it named none (never an empty string, which could match). */
+  filename: string | null;
   contentType: string;
   size: number;
 }
+
+/**
+ * The `messageId` of a part that belongs to the draft being resumed itself. A save REPLACES a draft
+ * under a NEW id, so a part named by that id would have to be renamed after every save; this marker
+ * never changes and is resolved to the CURRENT `draftId` when the request is built
+ * (`zimbraRequests.ownDraftParts`). Safe as a marker: a real message id is numeric or `uuid:number`.
+ */
+export const OWN_DRAFT = '@draft';
 
 /** An existing part of a message, carried into a forward or a draft without downloading it. */
 interface ForwardedPart {

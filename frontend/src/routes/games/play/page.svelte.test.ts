@@ -10,6 +10,7 @@ import { flushSync, mount, tick, unmount } from 'svelte';
 import { adoptTransitionAnimations } from '../../../test/adoptTransitionAnimations';
 
 vi.mock('$lib/minesweeper/api', () => ({
+  resendOwedDeclares: vi.fn().mockResolvedValue([]),
   startMinesweeperChallenge: vi.fn(),
   submitMinesweeperChallenge: vi.fn(),
   reportMinesweeperChallengeStarted: vi.fn().mockResolvedValue(undefined),

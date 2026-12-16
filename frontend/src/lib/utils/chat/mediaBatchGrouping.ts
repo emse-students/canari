@@ -265,10 +265,10 @@ const FOLDER_TAB_LIFT = [
 /** At most this many tabs peek above the front media of a captioned stack. */
 const FOLDER_TAB_MAX = 2;
 
-/** One folder tab behind the front media of a captioned stack. */
 /** Extra rise in rem a tilted tab's corner reaches beyond its straight lift. */
 const FOLDER_TILT_ALLOWANCE_REM = 0.25;
 
+/** One folder tab behind the front media of a captioned stack. */
 interface StackFolderTab {
   /** 1 = just behind the front media; the deepest tab has the highest depth. */
   depth: number;

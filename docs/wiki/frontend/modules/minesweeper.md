@@ -304,7 +304,7 @@ The lesson's mini-grid cells are as big as the mockup's (up to 3.75rem, fitted t
 
 The owner asked for the whole minesweeper in the language of the mockups ("bien style"): **raised and sunk tiles, thick outlines, panels with a hard bottom edge, the display face for numbers**. It lives in ONE set of tokens in `app.css` (`--ms-hidden`, `--ms-hidden-hi`, `--ms-hidden-edge`, `--ms-open`, `--ms-dash`, `--ms-panel`, `--ms-panel-edge`, `--ms-tile`, `--ms-tile-edge`, `--ms-ring`, `--ms-border-w`), a dark value (the mockup's own navy) and a light one (the same relief on light surfaces), and no component carries a hex. A hidden cell is a raised face with a lit top edge and a shaded bottom edge (a gradient and a `border-bottom`, NOT a box-shadow, so the hint's ring and glow keep working and the board's geometry is untouched), a dug cell is flat and sunk, a cell the picture only suggests is dashed, and the cell a lesson reads wears the `--ms-ring` ring (white in dark, ink in light). It covers the board, the lesson's grid, the bubble, the bar, the path's tiles, banners and sheet, and the mode modal's cards. The success button has its 3-D edge. Thick outlines (3 px) are `--ms-border-w` through `border-(length:--ms-border-w)`.
 
-**THE RESTYLE NEVER GETS IN THE WAY OF PLAY (owner, 2026-11-28).** The play loop (`/games/play`: a dig, a flag, a chord, any board update) takes no transition, no animation and no delay, and the relief is static paint. This keeps and finishes the earlier decision: the animation setting of 2026-11-18 ("The dig no longer fades when animations are off", #3845, below) made the cell's crossfade follow `--ms-anim`, but its NORMAL speed still left the base layer's 180 ms colour fade on every cell; the owner's rule removes it at every speed (`MinesweeperCell`: `button { transition: none }`, pinned by the rule and by the computed duration at "off", "fast" and "normal"). The relief is a gradient and a `border-bottom` INSIDE a `box-border` cell: the cell's box and touch area stay the `--ms-cell` size, unchanged (asserted), there is no hover or pressed state (a state is a repaint, and a hover sticks on a touch screen) and no per-cell filter or blur (the hint's glow is the one filter, on the lit cell only). The tutorial and solved-screen decoration (halo, confetti, the lamp's pulse) stays: it is not in the play loop. **Measured** (Chrome, 576 cells, an rAF probe, the old look re-injected for comparison): at normal speed both looks sit on the two-frame floor of the probe (33 ms median, dig and full repaint), at 4x CPU throttle the noise (10 to 300 ms) exceeds any difference, so no regression is measurable; a phone reading (the Mi 9T, an expert board) stays owed. **Overflow, every level** (360 and 390 wide, at rest and after a dig and a flag; the three levels share ONE 18 x 32 board, only the generation differs): the document is exactly the window wide (`scrollWidth` = `innerWidth`), no element under `overflow` hidden holds wider content and none sits outside the window, cell 18.5 px at 360 and 19 px at 390 (unchanged).
+**THE RESTYLE NEVER GETS IN THE WAY OF PLAY (owner, 2026-11-28).** The play loop (`/games/play`: a dig, a flag, a chord, any board update) takes no transition, no animation and no delay, and the relief is static paint. This keeps and finishes the earlier decision: the animation setting of 2026-11-18 ("The dig no longer fades when animations are off", #3845, below) made the cell's crossfade follow `--ms-anim`, but its NORMAL speed still left the base layer's 180 ms colour fade on every cell; the owner's rule removes it at every speed (`MinesweeperCell`: `button { transition: none }`, pinned by the rule and by the computed duration at "off", "fast" and "normal"). The relief is a gradient and a `border-bottom` INSIDE a `box-border` cell: the cell's box and touch area stay the `--ms-cell` size, unchanged (asserted), there is no hover or pressed state (a state is a repaint, and a hover sticks on a touch screen) and no per-cell filter or blur (no filter at all since 2026-12-16: the hint is a static ring). The tutorial and solved-screen decoration (halo, confetti, the lamp's pulse) stays: it is not in the play loop. **Measured** (Chrome, 576 cells, an rAF probe, the old look re-injected for comparison): at normal speed both looks sit on the two-frame floor of the probe (33 ms median, dig and full repaint), at 4x CPU throttle the noise (10 to 300 ms) exceeds any difference, so no regression is measurable; a phone reading (the Mi 9T, an expert board) stays owed. **Overflow, every level** (360 and 390 wide, at rest and after a dig and a flag; the three levels share ONE 18 x 32 board, only the generation differs): the document is exactly the window wide (`scrollWidth` = `innerWidth`), no element under `overflow` hidden holds wider content and none sits outside the window, cell 18.5 px at 360 and 19 px at 390 (unchanged).
 
 **The lamp's black glass was a Tailwind purge, not a drawing.** The lamp was already the mockup's drawing, point for point; the glass was black because `MinerLamp` built the token name with a template string (`--color-pic-${lit ? 'glass-lit' : 'glass'}`), and Tailwind emits a theme variable only when it finds its name written out in a source file. The variable did not exist, the `fill` fell back to black, and the flame burned on a black pane. Both names are now spelled out in full, and `LePic.svelte.test.ts` reads the source and refuses a name assembled by a template. **The general rule: a `--color-*` theme variable read through `var()` must appear in full somewhere in the source.**
 
@@ -536,9 +536,11 @@ over the visible state (a depth-first search that cuts a branch as soon as one n
 combined across groups and "the sea" exactly as `globalTier` does) and imports only the board's TYPE. Nothing in
 it can change a board, a replay or a fingerprint.
 
-**The render.** A lit cell gets a ring in a token colour (`accent`, `red-err` for a wrong flag) and a glow that
-breathes at `--ms-anim` - a `filter`, since Tailwind draws the ring with `box-shadow`; at "Aucune" only the ring
-stays. Each cell reads `highlight` as a primitive, so a hint re-renders the few cells it lights, as `pending`
+**The render.** A lit cell gets a ring in a token colour (`accent`, `red-err` for a wrong flag), **static: no glow, no animation, no filter** (owner,
+2026-12-16: *"juste les cases en surbrillance, ou comme le tuto, pas plus"*; the breathing `filter: drop-shadow` glow
+was removed - on Android it read as a big black shadow, a drop-shadow colour that does not resolve falls back to
+`currentcolor`, the dark text colour, and an infinite animated filter is the costly path on a WebView). The tutorial's
+`read` ring is the same shape (`ring-2 ring-inset`). Each cell reads `highlight` as a primitive, so a hint re-renders the few cells it lights, as `pending`
 does, and the 576 views are untouched. One ring per cell: the hint wins over the replay viewer's `marked` ring. For a screen reader a lit cell is labelled ("2, indice", "Drapeau mal place" through Paraglide), the ringed counter carries a hidden "(indice)", and the message line is a `role="status"` region that stays mounted, empty, so its first message is announced. **Fixed on the way:** the Classe / Libre toggle was still live while the first dig waited for its challenge; it is locked then too.
 
 **Charter.** Principle 3 (your attention is not for sale): the bulb is asked for, never offered by a prompt, and
@@ -1223,3 +1225,94 @@ plain member a 404. The scrubber both ways and the refit on a stage change are `
 **A failed ranked start is told.** Any failure of the start other than a ban or an update-required sets `minesweeper_start_failed`; it is logged at debug when the transport failed (offline play is expected) and at WARN otherwise.
 
 **Tests.** Client: `pendingSubmits.test.ts`, `spareChallenge.test.ts` (offline start on the spare, one held, older generator dropped), `pendingResend.test.ts` (session, online, foreground), the modal's stats-settings test (a lost answer resent on the next mount, a terminal refusal dropped, the failed start told, a ranked start offline on the spare). Server: `minesweeper.replay.spec.ts` (a late, a superseded and a spare-long-held challenge accepted at the claimed time; an unverifiable one still refused and stored `rejected`; the minimum on the claim; the pace warning; the idempotent answer) and `minesweeper.timings.spec.ts`.
+
+## Achievements (owner, 2026-12-15)
+
+**Read on the Mi 9T, 2026-12-16 (`1.11.1-alpha.1`, dev): PASS.** One ranked win named its six achievements on the end
+screen and nowhere else; the stats strip, the Minesweeper profile, the locked secrets, the main profile's badge and
+a second account's view match the design, in light and dark; removing the score removed the cards it had earned. Not read: a
+ban, the banner in dark.
+
+Decisions: [public and earned only](../../decisions/2026-12-15/minesweeper-achievements-are-public-and-earned-only.md), [verified by the server](../../decisions/2026-12-15/minesweeper-achievements-are-verified-by-the-server.md), [announced on the end screen only](../../decisions/2026-12-15/minesweeper-achievements-are-announced-on-the-end-screen-only.md), [moderation](../../decisions/2026-12-15/minesweeper-achievements-moderation.md), [secret text on the server](../../decisions/2026-12-15/minesweeper-achievements-secret-text-lives-on-the-server.md); of 2026-12-16: [the catalogue of 35](../../decisions/2026-12-16/minesweeper-achievements-catalogue-of-35.md), [who judges what](../../decisions/2026-12-16/minesweeper-achievements-who-judges-what.md), [where the list lives](../../decisions/2026-12-16/minesweeper-achievements-where-the-list-lives.md), [what a loss counts as play time](../../decisions/2026-12-16/minesweeper-achievements-loss-play-time.md), [long wins](../../decisions/2026-12-16/minesweeper-long-wins-are-accepted.md). Charter principle 3: nothing here brings a player back.
+
+**Where the judging lives.** `apps/social-service/src/minesweeper/minesweeper.achievements.ts` (pure: the `CATALOGUE` of 35, the thresholds,
+the per-move tally and `derivedAchievements`) and `minesweeper.achievements.service.ts` (storage, `reconcile`, `awardEvents`, `declare`, the read).
+The replay of a ranked win already runs `verifySolve` with an `observe` hook on the board BEFORE each move; the achievement
+tally rides on it and the score row keeps five nullable facts (migration 217): `guessCount`, `flagActions`, `wastedMoves`,
+`wrongFlags`, `allMinesFlagged` (read on the board BEFORE the last move: the engine flags the rest at the win). NULL (a score
+written before) never earns the achievement that reads it.
+
+**Five kinds.** `win` (credited to the win that justifies it, re-credited when that score is removed), `history` (a function of
+every ranked game, wins AND losses: play time, streaks, same-day counts), `event` (rank and record at the moment of a win,
+kept by the foreign key to its score), `declared` (by the phone, never revoked) and `meta` (Mine d'or, Any%: a function of the
+others). `derivedAchievements(wins, losses, now, held)` derives the first, second and fifth; `reconcile` inserts what is missing
+(`ON CONFLICT DO NOTHING`, the row count says what is NEW) and deletes what nothing justifies any more.
+
+**Losses are read, not stored.** A loss is a `minesweeper_challenges` row with a first dig (`playedAt`), no score and a status that
+is neither `submitted` nor `rejected`; it is FINAL once another game began after it or `ACCEPTED_WIN_MS` (six hours, the longest accepted win) passed since its first dig. Games are
+ordered by their first dig. Play time: a win counts its duration, a loss the span to the next game, at most two hours
+([decision](../../decisions/2026-12-16/minesweeper-achievements-loss-play-time.md)). The day is the Paris day.
+
+**Events** (`back`, `topgun`, `highlander`, `king`) are awarded in `judgeNewWin`, before the reconcile (so the meta ones see them), by
+SQL tagged `/* ach:back */`, `/* ach:overall */`, `/* ach:promo */`. They stay events on purpose (accepted: a later unban of a rival, or a
+faster rival score removed or restored, neither grants nor revokes them) and are credited to the player's best score of that moment; `topgun` and `highlander` are granted only on a win that IS that best.
+
+**Declarations.** `POST minesweeper/achievements/declare { event, challengeId? }` (`DECLARE_EVENTS` maps the event to the id; the trap's
+event is the neutral `loss_note`, [decision](../../decisions/2026-12-16/minesweeper-achievements-trap-event.md)): the event must be declarable, the
+challenge exist, be the caller's (404 otherwise) and have been started, and for a loss cause (`tchao`, `lounes`, `trap`) not be submitted, rejected or
+won; the tutorial (`pic_sings`) and `og` need none. An id already held answers `[]` before any lock; the route is throttled per user. The answer
+carries an earned secret one with its `label` and `art` (`describeUnlocked`, as a submit). A banned player cannot declare.
+
+**Serialisation.** Every writer of a player's achievements - the award after a win (ONE transaction), a declaration and a
+moderator's removal of a score - takes `pg_advisory_xact_lock(hashtext('minesweeper-ach:' || userId))` first (`lockPlayer`). The removal
+runs the reconcile in a savepoint: a failure there is logged at error and never undoes the removal.
+
+**The name and the art of a secret one are on the server only**: `minesweeper.achievements.texts.ts` and `.art.ts`, sent as `label`
+and `art` once earned, in the language of `Accept-Language`; the client carries no secret id, name or art (a test fails otherwise).
+
+**API.** `GET minesweeper/achievements` (own) and `GET minesweeper/users/:userId/achievements` (public) return
+`{ earned: [{ id, tier, earnedAt, secret, label?, art? }], lockedSecrets, total }`: earned only; for the secret ones not yet earned only
+their COUNT. A banned player, or one across the review cohort's boundary, returns nothing earned (rows kept). The submit answer
+carries `achievements: [{ id, tier, label?, art? }]`, what THIS win unlocked, for the end-of-game banner.
+
+**Long wins.** The submit DTO and both `movePacking.ts` accept a move time up to six hours (they stopped at two: a "Director's cut"
+was refused).
+
+**Moderation and erasure.** A removed score revokes in its transaction; a ban hides; an account's erasure deletes the rows
+(`minesweeper_achievements.userId` in `account-erasure.ts`). Register of processing: C28.
+
+**Tests.** `minesweeper.achievements.spec.ts` (every kind, the thresholds' edges, Paris hours and days, losses and streaks, the loss
+span, idempotence, revocation, declarations, events, the secrets' count, ban, the lock), `movePacking.spec.ts`. The SQL needs a real
+PostgreSQL and is not covered by the suite.
+
+**The screens.** `achievements.ts` is the 27 PUBLIC achievements' catalogue (name, condition, tier chips; Paraglide) and the
+list builder: every public one is drawn, earned in colour and the others greyed with their condition, by family in the owner's
+order (Debut, Chrono, Doigte, Podium, Endurance, Defaite, Ultime), then a "Secret" section holding the earned secret ones and a
+generic placeholder per locked one (the server sends a COUNT). The 8 secret ones (id, name, art) live on the server only:
+they arrive as `label` and `art` once earned, and `achievementsSecretText.test.ts` fails if an id, a name or a picture
+reaches the messages, the catalogue or `achievementArt.ts`, or if a colour token of the server art is missing from `app.css`.
+`MinesweeperAchievementBadge` is the ONE art component (a medal gradient from the family's `--color-ach-fam-*` tokens, the
+flat-polygon art by id from `achievementArt.ts` or the server's SVG). `MinesweeperAchievementCard`: image, name, condition,
+tier chips; a tap shows the date; an earned secret one shows image and name only. The full list lives on the MINESWEEPER profile,
+`/games/player/[id]` (`ProfileMinesweeperAchievements`, own route for one's own id, the public one otherwise); the main
+profile only shows the small "N succes" counter (`ProfileMinesweeperAchievementCount`) linking to it. `MinesweeperAchievementBanner`
+is the ONLY announcement: the end-of-game banner, fed by the submit's `achievements` and by what the phone declared.
+
+**The Stats tab** (`MinesweeperStats`) leads with the personal record and what it gained since the first ranked win
+(`firstMs - bestMs`), then the rank now with the best rank ever, the rank inside the player's promo (a tile shown only with a promo and a win: `promo`, `promoRank`, SQL `/* stats:promorank */`), wins, played with the win rate, losses; the last 20 wins as a
+chart whose record bar is gold; and the strip of earned achievements ("7 sur 36"). It carries no average and no median (owner,
+2026-12-16: they hid the progress; the server stopped computing them). `stats()` returns `firstMs` (oldest verified win) and
+`bestRank` (each personal-best-setting win ranked against the others' bests at that moment; banned players excluded; later
+removals not replayed). All three are SQL (`/* stats:first */`, `/* stats:bestrank */`, `/* stats:promorank */`) that the unit suite's fake does not run; `minesweeper.achievements.integration.spec.ts` (REAL PostgreSQL, gated on `SOCIAL_IT_DATABASE_URL`, run by CI) runs them, with migration 217 and the three `/* ach:* */` rank queries, `declare` and the revocation on a removed score.
+
+**Declaration ordering and ownership.** A declaration that reaches the server before the first-dig ping set `playedAt` is answered with a typed 409 (`code: challenge_not_started`), which the client keeps owed (`declareSettled` in `api.ts`, by the code, never the message); every other 4xx is a verdict. The owed list is stored per account (`owedDeclaresKey`), so one account's debt is never sent as another's after a re-login. With no signed-in account there is no bucket: `oweDeclare` logs a warning and drops the declaration (an `.anonymous` bucket was never resent, so it would be owed for ever). **A game that never starts settles by its own date:** the owed entry carries `until` (the challenge's `expiresAt`, a fact the phone holds), and the expected `challenge_not_started` refusal is logged at debug, never warned; once `until` has passed the game can no longer start and the debt is settled. No counter: the date is the proof of termination. The settings page posts `legacy_entry` only when the account does not already hold `og`.
+
+**Known and accepted** (reviewed 2026-12-16): one started challenge can declare several loss causes, each earning its badge (badge-only, no ranking effect); `reconcileIn` can flip a loss to a win when challenges overlap in time (a streak of losses judged from overlapping games may change at a later reconcile; accepted); the stats' `promoRankOf` now runs inside the `Promise.all` with the other reads and reads the player's own best in SQL.
+
+**Every tap counts for `cell_clicks_100`, the one that starts the game included**: the count is made before the challenge exists and the declaration waits for the tap that reaches it. A secret unlocked by the resend at open (the owed declarations) is announced by one info toast (`minesweeper_ach_toast_one/many`), as the end screen's banner does after a submit.
+
+**What only the phone sees is declared as an EVENT, never as an achievement id.** `declareMinesweeperAchievement(event, challengeId?)`
+posts `tutorial_done` (the whole training solved), `legacy_entry` (five taps on the Settings header), and, in a ranked game,
+`cell_clicks_100`, `mine_on_second_move`, `one_safe_cell_loss`, `loss_note` (decided by `achievementEvents.ts`). The server maps
+event to achievement (`DECLARE_EVENTS`), so the client bundle names no secret id. It is best effort: it never throws, and
+logs a refusal. A declaration is DURABLE: written to `canari.minesweeper.owed-declares` (`owedDeclares.ts`, validated on read, at most 8, the oldest dropped and logged) BEFORE it is sent, cleared only when the server answers (a 2xx, or a 4xx verdict other than 401, 408 and 429), and sent again at the next natural moment - the minesweeper opens, or a ranked result is delivered - with no timer. The server short-circuits an id already held, so a re-send costs one read. Loss causes keep their challenge id in the same entry.

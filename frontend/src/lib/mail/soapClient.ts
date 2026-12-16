@@ -203,7 +203,61 @@ export class ZimbraSoapClient {
    * left: queued behind an answer that spent the connection) is sent exactly once more, on a fresh
    * connection; one that failed `ended` (it left) never is.
    */
-  async exchange(request: HttpRequest): Promise<HttpResponse> {
+  async exchange(request: HttpRequest, signal?: AbortSignal): Promise<HttpResponse> {
+    if (!signal) return this.exchangeOnce(request);
+    if (signal.aborted) {
+      Log.d('MAIL-SOAP', `${request.method} ${request.path} cancelled before it was sent`);
+      throw new HttpProtocolError('closed_by_us', 'cancelled before it was sent');
+    }
+    // The caller is released AT ONCE; what happens to the connection is `cancelOn`'s, in `exchangeOnce`.
+    let release: () => void = () => {};
+    const cancelled = new Promise<never>((_, reject) => {
+      release = () => {
+        Log.d('MAIL-SOAP', `${request.method} ${request.path} cancelled by the caller`);
+        reject(new HttpProtocolError('closed_by_us', 'cancelled by the caller'));
+      };
+      signal.addEventListener('abort', release, { once: true });
+    });
+    try {
+      return await Promise.race([this.exchangeOnce(request, signal), cancelled]);
+    } finally {
+      signal.removeEventListener('abort', release);
+    }
+  }
+
+  /**
+   * Ends the connection `request` rides when the caller cancelled it, so the rest of a large upload
+   * is never sent: the stream is closed and forgotten (the next call opens a new one, as for a spent
+   * connection). ONLY when the request is alone on it - one queued behind, or ahead of it, belongs to
+   * a call that did not cancel (a `SendMsg` is never cut): the caller is then released but the bytes
+   * still go (the documented limit, mail-client-transport.md).
+   */
+  private cancelOn(connection: Http1Connection, request: HttpRequest): void {
+    if (connection !== this.connection || !this.stream) {
+      Log.d(
+        'MAIL-SOAP',
+        `${request.method} ${request.path} cancelled: its connection is no longer current - left`
+      );
+      return;
+    }
+    if (connection.inFlight !== 1) {
+      Log.w(
+        'MAIL-SOAP',
+        `${request.method} ${request.path} cancelled but the connection is shared (${connection.inFlight} in flight) - not cut`
+      );
+      return;
+    }
+    Log.d(
+      'MAIL-SOAP',
+      `${request.method} ${request.path} cancelled - its connection is closed, the next call opens a new one`
+    );
+    const stream = this.stream;
+    this.connection = null;
+    this.stream = null;
+    stream.close();
+  }
+
+  private async exchangeOnce(request: HttpRequest, signal?: AbortSignal): Promise<HttpResponse> {
     // An open held or refused is thrown from here as it is: recorded once, where it happened.
     let connection: Http1Connection;
     try {
@@ -216,9 +270,14 @@ export class ZimbraSoapClient {
       );
       connection = await this.usableConnection();
     }
+    if (signal?.aborted)
+      throw new HttpProtocolError('closed_by_us', 'cancelled before it was sent');
+    const onAbort = () => this.cancelOn(connection, request);
+    signal?.addEventListener('abort', onAbort, { once: true });
     try {
       return await connection.request(request);
     } catch (err) {
+      if (signal?.aborted) throw err;
       // A budget can refuse the account mid-connection too: the next open is held all the same.
       if (this.refusals.record(err)) throw err;
       // Typed at the throw (http1.ts): `not_sent` is the one failure that PROVES no byte of the
@@ -229,6 +288,8 @@ export class ZimbraSoapClient {
         `${request.method} ${request.path} was never sent (connection spent) - sending it once on a new one`
       );
       return (await this.usableConnection()).request(request);
+    } finally {
+      signal?.removeEventListener('abort', onAbort);
     }
   }
 

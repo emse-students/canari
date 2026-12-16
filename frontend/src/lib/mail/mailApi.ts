@@ -246,7 +246,7 @@ export class MailApi {
   }
 
   /** Uploads a file to attach to the next send or save. */
-  async upload(file: FileToUpload): Promise<UploadedAttachment> {
+  async upload(file: FileToUpload, signal?: AbortSignal): Promise<UploadedAttachment> {
     Log.d('MAIL-API', `upload (${file.bytes.length} bytes)`);
     const contentType = SAFE_CONTENT_TYPE.test(file.contentType)
       ? file.contentType
@@ -262,7 +262,8 @@ export class MailApi {
         },
         body: file.bytes,
       }),
-      readUpload
+      readUpload,
+      signal
     );
   }
 

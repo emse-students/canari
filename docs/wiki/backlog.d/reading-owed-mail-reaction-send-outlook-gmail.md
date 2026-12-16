@@ -1,6 +1,6 @@
 ## P3 - Reading owed - sending a mail reaction, read in Outlook and Gmail
 
-target: 1.11.0
+target: 1.11.1
 
 reading-bucket: C
 reading-when: next-alpha

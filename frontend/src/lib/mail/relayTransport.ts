@@ -21,7 +21,17 @@ export const RELAY_CLOSE = {
   CAP: 4006,
   UNAVAILABLE: 4007,
   WATCH_SHARE: 4008,
+  TOO_LARGE: 4009,
 } as const;
+
+/**
+ * The largest WebSocket message this client sends. The relay is a byte pipe and refuses a message
+ * above 1 MiB (`MAX_CLIENT_MESSAGE_BYTES`); a request body is ONE write to the TLS engine, so a
+ * 1.4 MB attachment arrived as one message and was cut (seen as a bare 1006). Every send is cut
+ * into slices of this size, whatever its length. Equal to `CLIENT_SEND_SLICE_BYTES` in
+ * apps/chat-gateway/src/mail_relay.rs (a Rust test reads the next line).
+ */
+export const RELAY_MAX_MESSAGE_BYTES = 256 * 1024;
 
 /**
  * What a relay connection is FOR (`RelayPurpose` in apps/chat-gateway/src/mail_relay.rs). The relay
@@ -68,6 +78,8 @@ export function relayEnd(code: number, ours: boolean): TransportEnd {
       return { kind: 'failed', detail: 'the relay lost the upstream' };
     case RELAY_CLOSE.PROTOCOL:
       return { kind: 'failed', detail: 'the relay refused a frame' };
+    case RELAY_CLOSE.TOO_LARGE:
+      return { kind: 'failed', detail: 'the relay refused a message above its size bound' };
     // The relay's refusals: it upgrades, then closes with one of these, because a browser cannot
     // read the status of a refused upgrade (every refusal would read as the same 1006).
     case RELAY_CLOSE.NOT_ELIGIBLE:
@@ -117,7 +129,10 @@ export function relayTransport(
             }
             // Never a SharedArrayBuffer view: the TLS engine's output is copied out of WASM
             // memory into a fresh ArrayBuffer by wasm-bindgen.
-            ws.send(bytes as Uint8Array<ArrayBuffer>);
+            // Sliced below the relay's message bound, whatever the length of one write.
+            for (let at = 0; at < bytes.length; at += RELAY_MAX_MESSAGE_BYTES) {
+              ws.send(bytes.subarray(at, at + RELAY_MAX_MESSAGE_BYTES) as Uint8Array<ArrayBuffer>);
+            }
             return Promise.resolve();
           },
           close() {

@@ -1,10 +1,12 @@
 ## P2 - MLS state ownership: shared worker, native checkpoint, resume, pin recovery and sealing
 
-target: 1.11.0
+target: 1.11.1
 
 _Consolidated by chantier (owner decision, 14 December 2026): each section below is a former entry of this area, its substance unchanged. Readings that carry the `Reading owed - ` title stay separate entries._
 
 ### P2 - A browser-wide worker holds the MLS state, instead of a leader tab
+
+_2026-12-16: the four gates of the switch (page detectors, retire drain, per-tab hold, paced inline mint) are closed behind the switch ([page](../frontend/mls-shared-worker.md)); PR 3 (socket and persister into the worker) is next, retargeted to 1.11.1 (owner, 2026-12-16)._
 
 
 _2026-12-09: moved to 1.10.1 (was 1.9.1; 1.10.0 holds in-flight work only)._

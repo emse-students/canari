@@ -71,8 +71,8 @@ describe('every sign-out exit names itself', () => {
   });
 
   it("a dead session signs out as 'session-expired', through the shell's clearAuth", () => {
-    expect(read('lib/composables/session/endExpiredSession.ts')).toContain(
-      "deps.signOut('session-expired')"
+    expect(read('lib/composables/session/endExpiredSession.ts')).toMatch(
+      /deps\s*\.signOut\('session-expired'\)/
     );
     expect(
       fnBody(read('lib/components/layout/ChatBackgroundService.svelte'), 'handleSessionExpired')
