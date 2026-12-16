@@ -8154,7 +8154,7 @@
   "mail_compose_preview_show": "Aperçu de la mise en forme",
   "mail_compose_preview_hide": "Revenir à l'édition",
   "mail_compose_font": "Police",
-  "mail_compose_font_default": "Par défaut",
+  "mail_compose_font_default": "Système",
   "mail_compose_font_canari": "Canari",
   "mail_compose_font_sans": "Sans empattement",
   "mail_compose_font_serif": "Avec empattement",

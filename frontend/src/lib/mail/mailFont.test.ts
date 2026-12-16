@@ -8,6 +8,8 @@ import {
   asMailFont,
   MAIL_FONT_STACKS,
   MAIL_FONTS,
+  mailEditorFontStack,
+  mailFontPicked,
   mailFontStack,
   readMailFont,
   writeMailFont,
@@ -36,19 +38,27 @@ describe('the typeface of a sent mail', () => {
     expect(MAIL_FONT_STACKS.canari.startsWith(lead)).toBe(true);
   });
 
-  it('persists per account, and default clears the key', () => {
-    expect(readMailFont('u1')).toBe('default');
+  it('persists per account; an account that never chose opens on canari and has not picked', () => {
+    expect(readMailFont('u1')).toBe('canari');
+    expect(mailFontPicked('u1')).toBe(false);
     writeMailFont('u1', 'serif');
     expect(localStorage.getItem(ACCOUNT_KEY.mailComposeFont('u1'))).toBe('serif');
     expect(readMailFont('u1')).toBe('serif');
-    expect(readMailFont('u2')).toBe('default');
+    expect(mailFontPicked('u1')).toBe(true);
+    expect(readMailFont('u2')).toBe('canari');
     writeMailFont('u1', 'default');
-    expect(localStorage.getItem(ACCOUNT_KEY.mailComposeFont('u1'))).toBeNull();
+    expect(readMailFont('u1')).toBe('default');
+  });
+
+  it('the editing surface always has a stack: the choice, or the system face for default', () => {
+    expect(mailEditorFontStack('serif')).toBe(MAIL_FONT_STACKS.serif);
+    expect(mailEditorFontStack('canari')).toBe(MAIL_FONT_STACKS.canari);
+    expect(mailEditorFontStack('default')).toBe('system-ui, sans-serif');
   });
 
   it('a stale or hand-edited value reads as the default', () => {
     localStorage.setItem(ACCOUNT_KEY.mailComposeFont('u1'), 'comic-sans');
-    expect(readMailFont('u1')).toBe('default');
+    expect(readMailFont('u1')).toBe('canari');
     expect(asMailFont('comic-sans')).toBeNull();
   });
 
@@ -56,20 +66,18 @@ describe('the typeface of a sent mail', () => {
     const warn = vi.spyOn(Log, 'w').mockImplementation(() => {});
     localStorage.setItem(ACCOUNT_KEY.mailComposeFont('u1'), 'x;background:url(//e.example)');
     const font = readMailFont('u1');
-    expect(font).toBe('default');
-    expect(mailFontStack(font)).toBeNull();
+    expect(font).toBe('canari');
+    expect(mailFontPicked('u1')).toBe(false);
     expect(warn).toHaveBeenCalledOnce();
     expect(String(warn.mock.calls[0][1])).not.toContain('e.example');
     warn.mockRestore();
   });
 
-  it('every choice survives a write then a read, and only default leaves no key', () => {
+  it('every choice survives a write then a read, and every choice leaves its key', () => {
     for (const font of MAIL_FONTS) {
       writeMailFont('u1', font);
       expect(readMailFont('u1')).toBe(font);
-      expect(localStorage.getItem(ACCOUNT_KEY.mailComposeFont('u1')) === null).toBe(
-        font === 'default'
-      );
+      expect(localStorage.getItem(ACCOUNT_KEY.mailComposeFont('u1'))).toBe(font);
     }
   });
 });

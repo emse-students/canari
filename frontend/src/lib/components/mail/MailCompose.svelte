@@ -63,8 +63,10 @@
   import { currentMailClient } from '$lib/mail/mailClient.svelte';
   import {
     asMailFont,
+    DEFAULT_MAIL_FONT,
     MAIL_FONTS,
-    mailFontStack,
+    mailEditorFontStack,
+    mailFontPicked,
     readMailFont,
     writeMailFont,
   } from '$lib/mail/mailFont';
@@ -159,8 +161,10 @@
   const accountId = currentMailClient()?.userId ?? null;
   let draft = $state<OutgoingMessage>({
     ...base,
-    font: accountId ? readMailFont(accountId) : 'default',
+    font: accountId ? readMailFont(accountId) : DEFAULT_MAIL_FONT,
   });
+  /** Whether the reader chose a font: an untouched default sends none (`mailFont.ts`). */
+  let fontPicked = $state(accountId ? mailFontPicked(accountId) : false);
   /** The quoted original (text, `> ` lines), shown below the field and joined to it on send. */
   let quote = $state(initialSplit.quote);
   let quoteOpen = $state(false);
@@ -204,7 +208,7 @@
       items: fontOptions.map((option) => ({
         key: option.value,
         label: option.label,
-        selected: option.value === (draft.font ?? 'default'),
+        selected: option.value === (draft.font ?? DEFAULT_MAIL_FONT),
       })),
     },
   ]);
@@ -266,6 +270,7 @@
     const font = asMailFont(value) ?? 'default';
     Log.d('MAIL-UI', `composer typeface chosen: ${font}`);
     draft.font = font;
+    fontPicked = true;
     if (accountId) writeMailFont(accountId, font);
   }
 
@@ -400,7 +405,10 @@
   function outgoing(): OutgoingMessage {
     const { font, ...snapshot } = $state.snapshot(draft);
     const kindOfQuote = initial.origin?.kind === 'forward' ? 'forward' : 'reply';
-    return { ...snapshot, ...composeSent(snapshot.text, quote, kindOfQuote, font) };
+    return {
+      ...snapshot,
+      ...composeSent(snapshot.text, quote, kindOfQuote, fontPicked ? font : undefined),
+    };
   }
 
   /**
@@ -651,7 +659,7 @@
       {#if previewing}
         <div
           class="text-text-main min-h-40 w-full shrink-0 px-4 py-3 text-base break-words"
-          style:font-family={mailFontStack(draft.font)}
+          style:font-family={mailEditorFontStack(draft.font)}
           data-mail-preview
           {@attach followNoLink}
         >
@@ -665,6 +673,7 @@
           aria-label={m.mail_compose_body()}
           placeholder={m.mail_compose_body_placeholder()}
           data-mail-body
+          style:font-family={mailEditorFontStack(draft.font)}
           class="text-text-main placeholder:text-text-muted block min-h-40 w-full shrink-0 resize-none overflow-hidden bg-transparent px-4 py-3 text-base outline-none"
         ></textarea>
       {/if}
