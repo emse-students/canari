@@ -14,6 +14,231 @@ folded under its version by the stable release that ships it.
 
 ## [Unreleased]
 
+## [1.11.0] - 2026-12-16
+
+### Fixed - a row the phone had already acknowledged is no longer listed again by the pull
+
+The pull cursor carries milliseconds while the queue's `createdAt` holds microseconds, so the last row of each capped page came back at the head of the next ([wiki](docs/wiki/frontend/modules/chat.md#the-pull-cursor-is-milliseconds-the-column-is-microseconds-2026-12-14)).
+
+### Fixed - the iOS log fold trims a record with holes exactly
+
+A hand-off record whose lines have holes now carries their numbers, so the boot fold stores each line once instead of duplicating the overlap ([wiki](docs/wiki/frontend/mobile.md#the-in-app-log)).
+
+A re-queued batch is handed over once, not per line, and a corrupt record is skipped and said.
+
+### Fixed - the iOS in-app log keeps the leave sequence's own lines
+
+While the app is off screen every line is handed to the native process as it is captured, so the background, WS paused and MLS hand-off lines survive a termination ([wiki](docs/wiki/frontend/mobile.md#the-in-app-log)).
+
+A refused hand-off is said once per off-screen stretch and stops the per-line hand-off until the next screen edge, so it cannot loop on its own error line.
+
+A failure is tied to its off-screen stretch, and the boot fold orders records by sequence number so a re-offered record loses no line.
+
+### Fixed - the iPhone log reader no longer hides the first line of a chunk or doubles its last
+
+`tools/ios-device/applog.mjs` dropped the first line of every stored chunk (so a one-line chunk, such as the last line handed over on leave, vanished) and left key bytes on the last one, so the spill merge added it twice. The app's fold was right; the decode moved to a tested module ([readme](tools/ios-device/README.md)).
+
+### Fixed - the in-app log's last lines before leaving the app are no longer lost on iPhone
+
+The leave-screen write was cut by the iOS suspension before it committed, so lines up to a home press sat in memory until the app was killed. It now runs under an iOS background task, ended when the write settles. Also fixed, a real defect found on the way: one failed write on screen ended the writer for the session; it now keeps the lines, retries and says when a writer stopped ([wiki](docs/wiki/frontend/mobile.md#the-in-app-log)).
+
+### Changed - the backlog is grouped by chantier: 275 entries became 52
+
+Entries of one area are now one file with a section per former entry, nothing dropped, every link repointed; readings owed stay separate ([roadmap](docs/wiki/roadmap.md)).
+
+### Fixed - the bookings week grid no longer floats a second "03:00 - 05:00" pill away from the selected block
+
+The drag reading was a viewport-fixed chip duplicating the block label; it is now drawn only in the block and announced through a screen-reader live region ([wiki](docs/wiki/bookings-chantier.md)).
+
+### Fixed - CanaQuiz: the host's counter says "1 réponse"
+
+The projector's live answer counter took the plural for one answer; it now agrees in number like the lobby's player count ([wiki](docs/wiki/frontend/modules/canaquiz.md#the-dev-readings-2026-12-16)).
+
+### Fixed - launching a CanaQuiz game works again, CanaQuiz is reachable from the Menu, the quiz card fits a phone
+
+The client parsed the create-game answer as a game state; it is now read as the three facts the server sends, and both sides share one wire contract ([canaquiz](docs/wiki/frontend/modules/canaquiz.md#the-game-screens-slice-3-ui)). The Menu lists CanaQuiz where the server switch is on, and the quiz card stacks its buttons under the title on a phone.
+
+### Added - the CanaQuiz game screens: projector, phones, join, podium
+
+The live game now has its screens, drawn as the mock-up the owner and the team settled (light and dark), behind the same server switch. The server gains the 3-2-1 count, the host kick, answer times, a poll's chosen answer, the typed-spelling list and a guest's character (additive migration 215) ([canaquiz](docs/wiki/frontend/modules/canaquiz.md#the-game-screens-slice-3-ui)).
+
+The game screens now fill the display like the mock-up (no app shell, projector letterboxed 16:9), the character colours and the QR show, a kicked guest can come back without using up the guest bound, and a guest screen stops reconnecting once the game is over.
+
+### Fixed - CanaQuiz: the host's ranking and podium list a lone guest, and the join address is the public origin
+
+With one guest the host saw an empty ranking and an empty podium (the "never list the last player" rule hid the only player), and the native app's lobby said "Rejoins sur tauri.localhost" and encoded that origin in the QR ([CanaQuiz](docs/wiki/frontend/modules/canaquiz.md)).
+
+### Added - CanaQuiz moderation: hide a pseudonym or a typed answer, remove a player mid-game
+
+The host can hide a pseudonym (reversible) or one typed spelling (final): hidden text reaches no ranking, reveal or other client, and the host sees only a count. A removed player now leaves the ranking at any point of the game. Additive migration 216, still behind the server switch ([canaquiz](docs/wiki/frontend/modules/canaquiz.md#moderation-slice-4-first-half)).
+
+### Changed - CanaQuiz is switched on for the dev estate only
+
+Dev's compose pins `CANAQUIZ_ENABLED` true so the live game can be read there; production stays off ([canaquiz](docs/wiki/frontend/modules/canaquiz.md)).
+
+### Fixed - CanaQuiz: standing gap, podium headline, mid-game removal, member resync and the host's live answer counter
+
+The standing line no longer subtracts the gap twice, the last player is no longer told they are on the podium (the server says `onPodium`), the host can remove a player mid-game, a member's screen refetches when its socket reopens, and the host's answer counter moves while players answer ([wiki](docs/wiki/frontend/modules/canaquiz.md#results-and-the-30-day-sweep-slice-4-second-half)).
+
+### Added - CanaQuiz results, summary PDF and 30-day retention
+
+The host reads a finished game's results (per question, ranking with nobody shown last, hidden text left out) and downloads a summary PDF. Games are deleted 30 days after they end by a daily sweep; the Art. 30 register and the privacy policy say so. Still behind the server switch ([canaquiz](docs/wiki/frontend/modules/canaquiz.md#results-and-the-30-day-sweep-slice-4-second-half)).
+
+### Added - CanaQuiz players and realtime, server and gateway (slice 3, off by default)
+Guests join a game by code with a signed guest token, the gateway carries a receive-only guest socket and signal frames, the host can close the lobby, guest tokens are signed with a derived key so they can never pass as a member, and guest joins and sockets have abuse bounds. See [CanaQuiz](docs/wiki/frontend/modules/canaquiz.md#players-and-realtime-slice-3-server-and-gateway-built).
+
+### Added - CanaReels: pinch a video to look closer, like a photo
+
+Two fingers on a reel's video now enlarge it under the fingers, it follows them and goes back on release, while the clip keeps playing; a second finger landing on a swipe already begun gives the page back ([posts](docs/wiki/frontend/modules/posts.md#pinch-to-peek-on-a-photo-owner-2026-12-13)).
+
+### Changed - the images the CI workflows start must carry the digest production runs
+
+`image-digest-pins.test.mjs` now reads `.github/workflows/`: a service container or `docker run` image without a digest, or whose digest differs from the deployed compose pin, fails the gate. No deployed image changes ([wiki](docs/wiki/cicd.md#container-images-are-scanned-2026-10-23)).
+
+### Changed - `submissions.email`, empty on every production row and unmapped since 1.10.1, is dropped
+
+Migration 213 drops the column nothing reads or writes any more; approved 2026-12-14 (lead, 2026-11-03 delegation), applied from the next pre-release. See [register of processing](docs/wiki/compliance/register-of-processing.md) and [account-erasure](docs/wiki/account-erasure.md).
+
+### Fixed - answering a call after switching accounts in the same session
+
+A sign-out then a sign-in as another account without restarting the app left the session holding the previous account's call service, so answering a group call failed; the session now brings the call service of the account that signs in ([calls](docs/wiki/frontend/modules/calls.md#the-answer-joins-on-its-own-group-184-2026-11-28)).
+
+### Fixed - the Rust dependency audit is green again (ecdsa 0.17.1, serde 1.0.230, pin-project-lite 0.2.19)
+
+RUSTSEC-2026-0675 (`ecdsa` 0.17.0, P-521 prehash nonce reuse, reached through jsonwebtoken in call-service and chat-gateway) is fixed by a lockfile bump, and the yanked serde, serde_core, serde_derive and pin-project-lite are moved in all five Rust trees. See [cicd](docs/wiki/cicd.md#the-rust-ignores-live-in-cargoaudittoml-and-retire-themselves-too-2026-10-24).
+
+### Fixed - the photo fan back cards load like the front photo (foreground, ranked by the row distance) instead of waiting behind every other photo, so a visible back card no longer stays an empty white card ([media-batch-stack](docs/wiki/frontend/modules/media-batch-stack.md))
+
+### Fixed - a group message notification showed the sender's photo where the group's picture belongs
+
+The conversation shortcut behind a group notification was published with the last sender's face; it now carries the group's own picture (stated for every group, whatever the share suggestions hold) or its initials, and no single Person, the sender's face staying on the message line ([wiki](docs/wiki/frontend/sharing.md)).
+
+### Fixed - the share sheet's search field shows its magnifier again
+
+`ui/Input` now draws a `leading` icon and a `trailing` control inside its own wrapper, so an absolute sibling no longer hides behind the field; four call sites converted and a guard forbids the old shape. The icon centres moved 1-2 px and the text start 4 px, a deliberate unification ([controls](docs/wiki/frontend/controls.md)).
+
+### Fixed - the iPhone in-app log keeps the lines logged just before the app is sent to the background
+
+The leave-screen write was frozen with the WebView and reached disk only at the next launch; the page now hands the pending lines to the native process at the leave, and the next boot folds them into the log ([wiki](docs/wiki/frontend/mobile.md#the-in-app-log)).
+
+### Fixed - the two diagnostic audits of the 1.10.1 log now report, and three noisy lines say their fact once
+
+The `[TAURI]` callback and Svelte `derived_inert` audits wrapped `console.warn` a second time and never wrote their line in the field; they now observe the one wrapper that feeds the in-app log, with a test over the real install order. The `[ChatArea]` boxless row, the unreadable attached form and the `[GroupMembers]` failure are logged once per row or form, and a weak network no longer empties the member list ([notes](docs/wiki/frontend/mobile.md#the-lines-of-the-1100-log-owners-mi-9t-2026-12-10)).
+
+### Fixed - the mail composer header looks like Gmail's on a phone
+
+Rows De / A / Cc / Objet share one 48px height and one divider colour, the recipient input shares the chips' line, "Cc / Cci" is a chevron on the "A" row, the typeface is one icon in a single-line format bar (its hint is removed), and send is an icon in the accent colour. See [design-reference](docs/wiki/frontend/design-reference.md#the-mail-composer-follows-gmail-androids-compose-screen-owner-2026-12-14).
+
+### Added - mail reactions (RFC 9078 and Outlook's fallback mail) show as a small chip under the message they react to, instead of a full message in the thread ([design](docs/wiki/mail-reactions.md))
+
+### Fixed - the mail composer shows a person's Canari photo in recipient chips and directory suggestions
+
+The recipient field drew initials only; it now draws the same face as the rest of Mail (a member's Canari photo, else Gravatar for an outside address, else initials), with one batched lookup per burst of suggestions. See [mail-client](docs/wiki/mail-client.md#d13---a-senders-canari-face-lead-2026-11-30).
+
+### Fixed - the mail thread draws folded and open messages on one grid
+
+Folded and open messages now share the inset, the 40 px avatar and the name column, separated by dividers instead of a card on one and a bare row on the next ([design reference](docs/wiki/frontend/design-reference.md)).
+
+### Fixed - the mail watch's own stop is no longer logged as a failed SOAP POST
+
+A stop ordered on a connection that had already ended another way was not recorded as ours, so the cut long-poll was warned as `HTTP ended: inside a line` (51 times in one phone log). The order is now its own fact and types the cut as ours. See [mail transport](docs/wiki/mail-client-transport.md).
+
+### Changed - the upload ceiling is a platform setting, 200 MB by default
+
+The largest file (posts, messages, documents) is `media_max_mb` in `/admin/platform`, journaled and read at every request; the `MEDIA_MAX_SIZE_MB` environment variable is gone. It is a ceiling, not a target ([decision](docs/wiki/decisions/2026-12-14/the-upload-ceiling-is-a-platform-setting.md)).
+
+### Fixed - the media reconciler and classification pass are safe to switch on, and the switches survive a deploy
+
+The reference scan reads every column type, the dry runs return and log the ids they would classify or register (so the safety net can be built), a failing outbox chunk keeps its error, the pass reports unknown sizes as unmeasured instead of 0 bytes, and the four media switches are persisted by `render-env.sh`. See the [runbook](docs/wiki/runbooks/media-reclaim-switch-on.md).
+
+### Fixed - the edge swipe no longer leaves the minesweeper while you play
+
+Android's edge Back gesture is excluded over the board only, through one reusable opt-out; the Back button still leaves ([minesweeper](docs/wiki/frontend/modules/minesweeper.md#no-edge-swipe-back-over-the-board-user-2026-12-15)).
+
+### Fixed - a long video picked natively now warns once that it will be sent at a lower resolution
+
+The iOS/Android picker encoded a long video at pick time without the lower-quality toast the web pick shows, and the conversation composer vetted no pick at all; every pick now goes through `warnLowerQuality` and the duration check, once per pick. See [video-preparation](docs/wiki/frontend/video-preparation.md).
+
+### Fixed - picking a long 4K video on iPhone no longer loses the page: the picked file is read by 8 MiB ranges through a handle and encoded from them, never returned whole to the WebView; the composer says "Preparation de la selection..." meanwhile ([mobile](docs/wiki/frontend/mobile.md#a-picked-file-never-crosses-into-the-webview-whole-ios-2026-12-14))
+
+### Fixed - a file attached to a post downloads on the first tap
+
+A compact file row used to fetch the file and then ask for a second tap ("ready - tap to save"); the save now runs by itself as soon as the file arrives ([wiki](docs/wiki/frontend/modules/posts.md)).
+
+### Fixed - the CanaQuiz host ranking shows the points just won, and the directory's clear cross is grey
+
+The server never sent the per-question gain with the ranking, so the host read "+0" beside every row; it is now carried on each row and pinned in the wire contract. The directory search field draws the same muted clear cross as /search instead of the engine's blue one; its search still runs on submit only, by design.
+
+### Changed - the CanaReels viewer's controls fit a turned phone
+
+The action column is the heart, the comments, the share and a "..." menu (download, information, report); the sound is a small toggle. Turned sideways, the order tabs go and Android hides the status bar (on a notched iPhone the OS itself hides it in landscape, to be confirmed on a phone), the controls sit in the side margins and the seek line follows the picture's bottom edge ([reels](docs/wiki/frontend/modules/reels.md)).
+
+### Changed - the next stable is `1.11.0`, every plan tier shifts
+
+CanaQuiz makes the next stable a new minor: `1.10.3` becomes `1.11.0`, `1.10.4` and `1.10.5` become `1.11.1` and `1.11.2`, the former `1.11.0` becomes `1.12.0` ([decisions](docs/wiki/decisions/2026-12-15/the-next-stable-is-1-11-0.md)).
+
+### Fixed - a route chunk that failed on a transient network error is retried once instead of showing the 500 page
+
+A failed route import on the build still served is classified at the throw, probed, and retried once from `sessionStorage` state; a real 404 is never retried ([wiki](docs/wiki/frontend/architecture.md#the-same-build-and-the-chunk-still-fails-a-transport-failure-retried-once-2026-12-15)).
+
+### Changed - sealed names slice D is closed, and the backlog is replanned
+
+A read-only measure on 2026-12-14 found nothing left to null (`would_null=0`: 85 names already nulled on production, 293 on dev), so the slice-D entry is deleted. Slice E, the push payloads and the content-free push entries are split per step, with the tiers `1.10.4` and `1.10.5` opened ([sealed names](docs/wiki/protocols/sealed-names.md), [roadmap](docs/wiki/roadmap.md)). The group-call mesh readings of 2026-12-14 are recorded ([device-verification](docs/wiki/device-verification.md#the-group-call-mesh-readings-of-2026-12-14-on-dev)).
+
+### Changed - the directory and the conversation filter's member rows search while you type
+
+A server search now leaves once typing pauses for 400 ms (Enter still asks at once, a slower older answer never replaces a newer one, a one-letter name asks nothing); one shared helper paces them with the universal search ([decision](docs/wiki/profiles-and-access.md)).
+
+### Security - `semver` 7.8.6 in the four NestJS lockfiles
+
+GHSA-rfgr-cjwv-66j6 (a ReDoS in range parsing, published 2026-12-16) turned the dependency audit red on every pull request; `bun audit fix` moved the four services' lockfiles to the patched release.
+
+### Changed - a session now stays signed in for 30 days of idleness instead of 7
+
+Owner decision of 2026-12-14: the idle lifetime of a session, its refresh cookie and its retention all follow `SESSION_TTL_SECONDS`, now one month; the passing-computer 12 h is unchanged ([decision](docs/wiki/decisions/2026-12-14/session-idle-lifetime-one-month.md)).
+
+### Fixed - five social-service request arrays now have a size cap
+
+Reordering members, adding partnership codes, voting on a poll and tagging a product refuse an oversized array with a 400 instead of passing it on; the WAF guard's debt list shrank by five ([request-body-ceiling](docs/wiki/infrastructure/request-body-ceiling.md)).
+
+### Changed - the plan moves to `1.10.3` after the `1.10.2` stable
+
+`1.10.2` shipped on 2026-12-14 from `1.10.2-alpha.7`, read on both phones; its open entries now target `1.10.3` ([roadmap](docs/wiki/roadmap.md#log-of-replannings-and-milestones)).
+
+### Fixed - a stale member name stored on a group is erased from the store, so its warning stops coming back
+
+The erase repaired only the in-memory row; it now also repairs the stored copy that the next page load reads ([wiki](docs/wiki/frontend/modules/chat.md#a-stale-member-name-stored-by-an-older-build-2026-12-08)).
+
+### Fixed - a failed group read is no longer taken for "group not found"
+
+`getGroupMeta` answered `null` for a dropped connection as well as for a missing group, so a welcome request was refused as "not found" on a network blip. It now answers `null` only when the server says the group does not exist and throws (typed) otherwise; every reader logs it. Five swallowed rejections in the chat actions also leave a line now ([backlog](docs/wiki/backlog.d/browser-storage-and-frontend-hygiene.md)).
+
+### Changed - the posts and channels screens draw their buttons and fields with the shared components
+
+The feed, the post card, comments, polls and the share sheets no longer hand-build a button or a text field: they use `ui/Button` and `ui/Input`, and the raw-controls ratchet drops by 98 ([entry](docs/wiki/backlog.d/ui-raw-controls-drain-to-zero.md)).
+
+### Fixed - the "long video, lower quality" notice is no longer styled as an error
+
+The informational warning shown when a picked video will be encoded at a lower resolution used the red error toast; it now uses the info style, while a refused video stays an error.
+
+### Fixed - the "Envoye · Annuler" pill, and every notice, now fades out instead of vanishing
+
+The pill's exit transition was local to a nested block and was skipped when its stay ended, so it vanished at once; it is now global, and an "Annuler" tapped during the fade no longer acts ([decision](docs/wiki/decisions/2026-12-10/every-notice-is-a-small-pill-and-a-sent-mail-can-be-taken-back.md)).
+
+### Fixed - a long video is sent in a lower resolution instead of a starved 720p, and the composer says so before sending ([why](docs/wiki/decisions/2026-12-13/a-large-video-is-compressed-before-it-is-queued.md))
+
+### Changed - full-screen viewers scale a small picture or clip up to the screen, never cropped
+
+A photo or video smaller than the screen now fills the viewer (contain with upscaling, at most two bars), in the conversation viewer, the post viewers and CanaReels, which no longer crops. See [media-frame](docs/wiki/frontend/media-frame.md#8-full-screen-viewers-contain-and-upscale-never-crop-owner-2026-12-14-agrandir-partout).
+
+### Added - Android reports why a wake was not fetched
+
+The Android wake handler now counts the visible wakes it received, those it skipped with the app in front, those held for lack of a network and those recovered, and reports the counts (no ids) on its next wake fetch; the server records them under `wake_device`, so G6's `unfetched` has causes ([chat-delivery](docs/wiki/services/chat-delivery.md#push-delivery-records---daily-totals-and-the-last-delivery-per-device-2026-11-21)).
+
+### Added - the 1.11.0 what's-new: react to a mail with an emoji, stay signed in for a month
+
+The in-app "Quoi de neuf" for 1.11.0 replaces 1.10.2's ([guided help](docs/wiki/frontend/guided-help.md#whats-new-in-1110)).
+
 ## [1.10.2] - 2026-12-14
 
 ### Changed - a wipe refused for a letter-case collision is reported once to the server

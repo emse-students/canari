@@ -1,1 +1,0 @@
-### Fixed - picking a long 4K video on iPhone no longer loses the page: the picked file is read by 8 MiB ranges through a handle and encoded from them, never returned whole to the WebView; the composer says "Preparation de la selection..." meanwhile ([mobile](docs/wiki/frontend/mobile.md#a-picked-file-never-crosses-into-the-webview-whole-ios-2026-12-14))

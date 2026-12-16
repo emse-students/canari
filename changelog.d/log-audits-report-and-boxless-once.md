@@ -1,3 +1,0 @@
-### Fixed - the two diagnostic audits of the 1.10.1 log now report, and three noisy lines say their fact once
-
-The `[TAURI]` callback and Svelte `derived_inert` audits wrapped `console.warn` a second time and never wrote their line in the field; they now observe the one wrapper that feeds the in-app log, with a test over the real install order. The `[ChatArea]` boxless row, the unreadable attached form and the `[GroupMembers]` failure are logged once per row or form, and a weak network no longer empties the member list ([notes](docs/wiki/frontend/mobile.md#the-lines-of-the-1100-log-owners-mi-9t-2026-12-10)).

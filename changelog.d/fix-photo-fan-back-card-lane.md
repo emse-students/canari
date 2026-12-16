@@ -1,1 +1,0 @@
-### Fixed - the photo fan back cards load like the front photo (foreground, ranked by the row distance) instead of waiting behind every other photo, so a visible back card no longer stays an empty white card ([media-batch-stack](docs/wiki/frontend/modules/media-batch-stack.md))
