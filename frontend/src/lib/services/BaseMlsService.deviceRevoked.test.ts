@@ -31,6 +31,7 @@ import { m } from '$lib/paraglide/messages';
 function makeCtx(overrides: Record<string, unknown> = {}) {
   return {
     userId: 'u',
+    parkWhileHandedOff: async () => {},
     deviceId: 'd-revoked',
     delivery: { userId: 'u', deviceId: 'd-revoked' },
     generateDeviceId: vi.fn().mockReturnValue('d-fresh'),

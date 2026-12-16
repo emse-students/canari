@@ -1301,6 +1301,9 @@ export class TauriMlsService extends BaseMlsService {
         deviceId: this.deviceId,
         deviceKeyB64: this._deviceKeyB64,
       });
+      // THE PAGE OWNS THE STATE AGAIN from here: the listed forgets go in before anything reads it.
+      this.markHandOffAnswered();
+      await this.applyPendingForgets();
       if (outcome === 'reloaded') {
         // The installed manager may be AHEAD of the live one (a background engine advanced the
         // file), so the epochs are re-read with the groups - a stale-low epoch reads as "behind".
@@ -1331,6 +1334,8 @@ export class TauriMlsService extends BaseMlsService {
         // an operation the hand-off parks while the checkpoint waits on that mark: the reload has
         // answered, so the parked work runs against the live state, and the checkpoint takes it too.
         this.releaseHandOff(`resume reload: ${outcome}`);
+        // The persist below covers whatever was owed.
+        this.takeCheckpointOwedAfterHandOff();
         await this.persistCheckpoint().catch((e) => {
           // REFUSED KEEPS ITS MEANING: a refusal at `rows` leaves the file behind the frames whose
           // rows are not stored, which the server still lists - the next checkpoint writes the rest.
@@ -1349,6 +1354,8 @@ export class TauriMlsService extends BaseMlsService {
       }
       // The reload answered: the state the background engines left is the current one.
       this.releaseHandOff(`resume reload: ${outcome}`);
+      // A checkpoint refused during the absence, or owed by a listed forget, is written now.
+      this.settleOwedCheckpoint();
     } catch (e) {
       if (isMlsManagerAbsent(e)) {
         // NO NATIVE SESSION UNDER A RESUMING ONE: a teardown ran (a sign-out, a failed install or
@@ -1515,6 +1522,11 @@ export class TauriMlsService extends BaseMlsService {
    */
   override async pointUnattendedUnlockAt(newDeviceKeyB64: string): Promise<boolean> {
     if (!isTauriRuntime()) return false;
+    // PARKED BEFORE THE KEY MOVES: the keystore key is what a background engine opens the state with, so
+    // a change that started here and was handed off half way would leave the engines a state they cannot
+    // open (`SendProspect::Never`: a queued send is given up). Once it HAS moved, the re-seal finishes
+    // through the hold ({@link BaseMlsService.keystoreMovedAwaitingReseal}).
+    await this.parkWhileHandedOff('keystore key move');
     try {
       await this.native('actualiser_cle_keystore_avec_devicekey', {
         deviceKeyB64: newDeviceKeyB64,
@@ -1532,6 +1544,7 @@ export class TauriMlsService extends BaseMlsService {
       );
       throw e;
     }
+    this.keystoreMovedAwaitingReseal = true;
     console.log('[MLS][Tauri] Keystore now holds the new device key (unattended unlock moved).');
     return true;
   }
@@ -2316,17 +2329,53 @@ export class TauriMlsService extends BaseMlsService {
     this._epochByGroupId.delete(groupId);
     // Keep `_knownGroups` in sync synchronously (Web reads WASM live via get_groups()).
     this._knownGroups.delete(groupId);
-    // HANDED OFF: the native forget waits for the return reload, and is NOT tracked while it waits -
-    // `persistState` awaits every tracked mutation, so a parked one would make the export wait for
-    // the reload that waits for the export. The caches above are already updated; the manager drops
-    // the group once the page owns the state again.
+    // HANDED OFF: the native forget is LISTED, not parked and not tracked. `persistState` awaits every
+    // tracked mutation, so a parked one would make the export wait for the reload that waits for the
+    // export; and a forget applied AFTER the reload's cache sync would delete a group the page already
+    // believes held (a join answering "already held"). The reload applies the list right after the
+    // swap, before the cache sync and the release ({@link applyPendingForgets}), then owes a checkpoint.
+    // WHAT IS DURABLE, AND WHEN: the caches now; the manager and `mls.bin` at the return. A kill
+    // before the return restores the group from the engine's state, with no `minEpoch` - the server
+    // already holds the leave, and the next cold start reconciles it as it did before the gate.
     if (this.isHandedOff) {
-      void this.parkWhileHandedOff('oublier_groupe').then(() =>
-        this.forgetGroupNatively(groupId, minEpoch)
+      this.pendingForgets.set(groupId, Math.max(minEpoch, this.pendingForgets.get(groupId) ?? 0));
+      console.log(
+        `[MLS] forgetGroup ${groupId.slice(0, 8)}... listed: the state is handed off, the native forget follows the reload`
       );
       return;
     }
     this.forgetGroupNatively(groupId, minEpoch);
+  }
+
+  /** The forgets asked while the state was handed off, applied by the reload after the swap. */
+  private pendingForgets = new Map<string, number>();
+
+  /**
+   * Applies the forgets listed during the hand-off to the manager the reload just installed (or kept),
+   * BEFORE the caches are re-read from it and before the hold is released, so the page and the manager
+   * agree when the parked work runs. A checkpoint is owed afterwards.
+   */
+  private async applyPendingForgets(): Promise<void> {
+    if (this.pendingForgets.size === 0) return;
+    const listed = [...this.pendingForgets];
+    this.pendingForgets.clear();
+    console.log(`[MLS][Tauri] applying ${listed.length} forget(s) listed during the hand-off`);
+    for (const [groupId, minEpoch] of listed) {
+      try {
+        await this.native('oublier_groupe', { groupId, minEpoch });
+      } catch (e) {
+        console.warn(`[MLS] deferred forget of ${groupId.slice(0, 8)}... failed:`, e);
+      }
+    }
+    this.oweCheckpointAfterHandOff();
+  }
+
+  /** Writes the checkpoint a deferral or a forget owes, once the page owns the state again. */
+  private settleOwedCheckpoint(): void {
+    if (!this.takeCheckpointOwedAfterHandOff()) return;
+    void this.persistCheckpoint().catch((e: unknown) =>
+      console.error('[MLS][Tauri] the checkpoint owed after the hand-off failed:', e)
+    );
   }
 
   /** The native half of {@link forgetGroup}, tracked so a checkpoint waits for it. */

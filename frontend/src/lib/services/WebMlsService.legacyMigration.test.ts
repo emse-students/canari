@@ -81,6 +81,7 @@ function makeCtx(overrides: Record<string, unknown> = {}) {
     // Real implementations, not mocks: the fresh-start assertions below (new id persisted, old
     // device deleted) are assertions ABOUT the rotation, so stubbing it would test nothing.
     rotateDeviceIdentity: WebMlsService.prototype['rotateDeviceIdentity'],
+    parkWhileHandedOff: async () => {},
     loadFreshStateReplacingUnopened: WebMlsService.prototype['loadFreshStateReplacingUnopened'],
     persistResealedLegacyState: WebMlsService.prototype['persistResealedLegacyState'],
     // The rotation's socket seams (`BaseMlsService.socketRotation.test.ts` owns them): no socket here.

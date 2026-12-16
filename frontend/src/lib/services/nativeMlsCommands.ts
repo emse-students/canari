@@ -12,7 +12,7 @@
  * here nor declared unused, and on a listed command that Rust does not register. The class is what
  * `native` does about the hand-off, and it is decided HERE, once, so a new op cannot forget the gate.
  *
- * See docs/wiki/protocols/mls-desync-prevention.md (the hand-off gate) for the deadlock argument.
+ * See docs/wiki/frontend/offline-and-weak-network.md (the hand-off gate) for the deadlock argument.
  */
 
 /**

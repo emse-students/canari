@@ -1193,6 +1193,13 @@ export interface IMlsService {
    */
   holdForHandOff(): Promise<void>;
   /**
+   * The leave CLOSES the export it took under the hold, whether its checkpoint wrote, had nothing to
+   * write or failed, BEFORE it releases the native guard: from then until the reload no page write
+   * reaches the state (a checkpoint asked meanwhile is refused as not written and owed). A no-op when
+   * no hand-off is held.
+   */
+  closeHandOffExport(): Promise<void>;
+  /**
    * Ends {@link holdForHandOff}; a no-op when nothing is held. The resume reload ends it once the
    * state is reloaded, and a destroyed client ends it too. `why` goes to the log line.
    */

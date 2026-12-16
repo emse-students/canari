@@ -70,6 +70,7 @@ function makeCtx(overrides: Record<string, unknown> = {}) {
     checkpointBody: BaseMlsService.prototype['checkpointBody'],
     checkpointTurns: new CheckpointTurns(),
     parkWhileHandedOff: async () => {},
+    withinHandOffGate: async (_op: string, fn: () => Promise<unknown>) => fn(),
     rowsOwed: new RowsOwedLedger(),
     bulkIngestObservers: [],
     ...overrides,

@@ -9,6 +9,7 @@ vi.mock('@tauri-apps/plugin-websocket', () => ({ default: { connect: vi.fn() } }
 vi.mock('$lib/mls-client/mlsSessionLoss', () => ({ reportMlsSessionLost: vi.fn() }));
 
 import { TauriMlsService } from './TauriMlsService';
+import { createMlsStatePersister } from '$lib/mls-client/mlsStatePersister';
 import { NATIVE_MLS_COMMANDS, type NativeMlsCommand } from './nativeMlsCommands';
 
 /**
@@ -29,6 +30,7 @@ interface Internals {
   holdForHandOff(): Promise<void>;
   releaseHandOff(why: string): void;
   persistCheckpoint(): Promise<void>;
+  closeHandOffExport(): Promise<void>;
   reloadStateFromDisk(): Promise<void>;
   changeDeviceKey(key: string): Promise<void>;
   forgetKeyPackages(kps: Uint8Array[]): Promise<number>;
@@ -118,7 +120,7 @@ describe('TauriMlsService - the hand-off gate', () => {
     expect(count('sauvegarder_mls_et_persister')).toBe(2);
   });
 
-  it('a forget of a group is deferred, and NOT tracked while it waits: the export does not wait for it', async () => {
+  it('a forget of a group is LISTED while handed off, not tracked: the export never waits for it', async () => {
     const svc = makeService();
     svc._knownGroups.add('g1');
     svc._epochByGroupId.set('g1', 4);
@@ -133,41 +135,158 @@ describe('TauriMlsService - the hand-off gate', () => {
     // A tracked, parked forget would hang this export on the reload that waits for the export.
     await svc.persistCheckpoint();
     expect(count('sauvegarder_mls_et_persister')).toBe(1);
-
+    // Releasing WITHOUT a reload applies nothing: the list is the reload's, never the release's.
     svc.releaseHandOff('test');
     await settle();
-    expect(count('oublier_groupe')).toBe(1);
+    expect(count('oublier_groupe')).toBe(0);
   });
 
-  it('the first checkpoint under the hold IS the export, and the later ones are covered by it', async () => {
+  it('the checkpoint the leave takes writes; the CLOSE then refuses every later one as not written', async () => {
     const svc = makeService();
     await svc.holdForHandOff();
 
     await svc.persistCheckpoint();
-    await svc.persistCheckpoint();
-    await svc.persistCheckpoint();
+    await svc.closeHandOffExport();
+    await expect(svc.persistCheckpoint()).rejects.toMatchObject({
+      name: 'MlsCheckpointNotWrittenError',
+      step: 'handed-off',
+    });
+    await expect(svc.persistCheckpoint()).rejects.toMatchObject({ step: 'handed-off' });
 
     expect(count('sauvegarder_mls_et_persister')).toBe(1);
-    // The export is not a leak.
     expect(svc.handOffLeakCount).toBe(0);
     expect(errors).not.toHaveBeenCalled();
   });
 
-  it('a checkpoint that FAILED is not the export: the next one writes', async () => {
+  it('a leave whose export FAILED still closes it: a later checkpoint cannot be taken for the export', async () => {
     const svc = makeService();
     await svc.holdForHandOff();
     invoke.mockRejectedValueOnce(new Error('disk full'));
 
     await expect(svc.persistCheckpoint()).rejects.toThrow('disk full');
-    await svc.persistCheckpoint();
+    await svc.closeHandOffExport();
+    await expect(svc.persistCheckpoint()).rejects.toMatchObject({ step: 'handed-off' });
 
-    expect(count('sauvegarder_mls_et_persister')).toBe(2);
+    expect(count('sauvegarder_mls_et_persister')).toBe(1);
+  });
+
+  it('a leave with a CLEAN persister exports nothing, yet a late checkpoint writes NOTHING over the engines', async () => {
+    const svc = makeService();
+    const persister = createMlsStatePersister({
+      mlsService: svc as unknown as Parameters<typeof createMlsStatePersister>[0]['mlsService'],
+    });
+    await svc.holdForHandOff();
+
+    // The leave: a clean persister does not even reach the service, then the leave closes the export.
+    await persister.flushEncrypted();
+    expect(count('sauvegarder_mls_et_persister')).toBe(0);
+    await svc.closeHandOffExport();
+
+    // A late answer reaching dropGroupState: it marks the persister dirty and asks for a write.
+    persister.persistNow();
+    // Awaited for real (the flight yields to the main thread first): the deferral rejects it.
+    await expect(persister.flushEncrypted()).rejects.toMatchObject({ step: 'handed-off' });
+    expect(count('sauvegarder_mls_et_persister')).toBe(0);
+    // The persister stayed dirty: once the page owns the state again it writes.
+    svc.releaseHandOff('test');
+    await persister.flushEncrypted();
+    expect(count('sauvegarder_mls_et_persister')).toBe(1);
+  });
+
+  it('a refused checkpoint is owed and written by the reload, after the swap', async () => {
+    const svc = makeService();
+    await svc.holdForHandOff();
+    await svc.closeHandOffExport();
+    await expect(svc.persistCheckpoint()).rejects.toMatchObject({ step: 'handed-off' });
+    invoke.mockImplementation(async (cmd: string) =>
+      cmd === 'recharger_mls_au_resume' ? 'nothing-on-disk' : 3
+    );
+
+    await svc.reloadStateFromDisk();
+    await settle();
+
+    expect(commands()).toEqual(['recharger_mls_au_resume', 'sauvegarder_mls_et_persister']);
+  });
+
+  it('a device identity rotation is parked BEFORE it changes anything: it never meets the refusal', async () => {
+    const svc = makeService();
+    await svc.holdForHandOff();
+    const rotated = (
+      svc as unknown as { rotateDeviceIdentity(k: string, why: string): Promise<unknown> }
+    ).rotateDeviceIdentity('a'.repeat(44), 'test');
+    rotated.catch(() => {});
+    await settle();
+    // Nothing was written, initialised or deleted while it waits.
+    expect(commands()).toEqual([]);
+    svc.destroy();
+  });
+
+  it('a group forgotten under the hold is gone natively and in the caches BEFORE the reload releases, and a checkpoint is owed', async () => {
+    const svc = makeService();
+    svc._knownGroups.add('g1');
+    svc._epochByGroupId.set('g1', 4);
+    const held = new Set(['g1']);
+    invoke.mockImplementation(async (cmd: string, args?: { groupId?: string }) => {
+      if (cmd === 'oublier_groupe') held.delete(args?.groupId ?? '');
+      if (cmd === 'lister_groupes') return [...held];
+      return cmd === 'recharger_mls_au_resume' ? 'reloaded' : 3;
+    });
+    await svc.holdForHandOff();
+    svc.forgetGroup('g1');
+    // A join waiting on the hold is parked like any writer, and runs after the reload.
+    const waitingWrite = svc.setAdmissionPolicy('g1', 'open');
+    await settle();
+
+    await svc.reloadStateFromDisk();
+    await waitingWrite;
+    await settle();
+
+    const order = commands();
+    expect(order.indexOf('oublier_groupe')).toBeGreaterThan(
+      order.indexOf('recharger_mls_au_resume')
+    );
+    expect(order.indexOf('oublier_groupe')).toBeLessThan(order.indexOf('lister_groupes'));
+    expect(order.indexOf('lister_groupes')).toBeLessThan(
+      order.indexOf('definir_politique_admission')
+    );
+    // The reload's cache sync does NOT put the group back, and the structural change is written.
+    expect(svc._knownGroups.has('g1')).toBe(false);
+    expect(order).toContain('sauvegarder_mls_et_persister');
+    expect(order.indexOf('sauvegarder_mls_et_persister')).toBeGreaterThan(
+      order.indexOf('oublier_groupe')
+    );
+  });
+
+  it('a mint already past the gate delays the hold: the export never runs under a running mint', async () => {
+    const svc = makeService();
+    let finishMint: () => void = () => {};
+    invoke.mockImplementation(async (cmd: string) => {
+      if (cmd === 'oublier_key_packages') await new Promise<void>((r) => (finishMint = r));
+      return 8;
+    });
+    const minting = svc.forgetKeyPackages([new Uint8Array([1])]);
+    await settle();
+    expect(count('oublier_key_packages')).toBe(1);
+
+    let held = false;
+    const hold = svc.holdForHandOff().then(() => {
+      held = true;
+    });
+    await settle();
+    expect(held).toBe(false);
+
+    finishMint();
+    await minting;
+    await hold;
+    expect(held).toBe(true);
+    svc.releaseHandOff('test');
   });
 
   it('a checkpoint is a plain write again once the hand-off is taken back', async () => {
     const svc = makeService();
     await svc.holdForHandOff();
     await svc.persistCheckpoint();
+    await svc.closeHandOffExport();
     svc.releaseHandOff('test');
 
     await svc.persistCheckpoint();
@@ -195,9 +314,10 @@ describe('TauriMlsService - the hand-off gate', () => {
     expect(errors).not.toHaveBeenCalled();
   });
 
-  it('a state write that is not the export (a bare save under the hold) is accused', async () => {
+  it('a bare state write after the export is closed is accused', async () => {
     const svc = makeService();
     await svc.holdForHandOff();
+    await svc.closeHandOffExport();
 
     await (svc as unknown as { persistState(k: string): Promise<number> }).persistState(
       'a'.repeat(44)

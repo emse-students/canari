@@ -2758,14 +2758,37 @@ export abstract class BaseMlsService implements IMlsService {
     takenBack: Promise<void>;
     /** The acquisition finished: every op in flight settled, so from here the state is FINAL. */
     held: boolean;
-    /** A checkpoint that started while `held` wrote it: any later one is covered by it. */
+    /**
+     * The leave CLOSED the export ({@link closeHandOffExport}), whether it wrote, had nothing to write
+     * or failed: from here a background engine may own the file, so nothing of this page writes it.
+     */
     exported: boolean;
+    /** The resume reload answered: the page owns the state again, though the hold is not released yet. */
+    answered: boolean;
     /** Ratchet-advancing ops that reached the port while `held`, by name (a leak, accused). */
     leaks: Map<string, number>;
   } | null = null;
 
-  /** Checkpoint writes under way that ARE the hand-off's export (see {@link persistCheckpoint}). */
-  private handOffExportsInFlight = 0;
+  /**
+   * Writers (the key-package mint and forget, the re-seal) that passed the hand-off gate and have not
+   * finished: the hold WAITS for them, as it waits for the sends past its gate, so none runs after the
+   * export. They only await the checkpoint turns, the row holds and native calls - never the hand-off -
+   * and none of them calls another gated writer, so the wait cannot be waited on in turn.
+   */
+  private writersPastHandOffGate = 0;
+  private writersPastHandOffGateDrained: Array<() => void> = [];
+
+  /** A checkpoint was refused because the export was closed: owed to the page once it owns the state again. */
+  private checkpointOwedAfterHandOff = false;
+
+  /**
+   * The device key is moved in the keystore and the state is not re-sealed yet (a PIN change in
+   * progress). A background engine reads the keystore key, so a state still sealed under the old one
+   * would be unopenable to it (`SendProspect::Never`: a queued send is given up): the re-seal is the
+   * one writer that passes a held hand-off, accused by name, rather than leave that mismatch for the
+   * whole absence.
+   */
+  protected keystoreMovedAwaitingReseal = false;
 
   /** The acquisition in progress, so two leaves share one ({@link holdForHandOff} is idempotent). */
   private handOffAcquiring: Promise<void> | null = null;
@@ -2832,6 +2855,11 @@ export abstract class BaseMlsService implements IMlsService {
         // one open in between and advance a receive ratchet after the checkpoint.
         const takenBack = this.installHandOff(releaseMutex);
         await this.beginCatchUpAfterSends(HAND_OFF_SESSION, true);
+        // THE WRITERS PAST THE GATE FINISH FIRST: a mint that passed it a turn before the hold would
+        // otherwise run after the export.
+        if (this.writersPastHandOffGate > 0) {
+          await new Promise<void>((resolve) => this.writersPastHandOffGateDrained.push(resolve));
+        }
         // Ended meanwhile (the client destroyed): nothing is handed off, and nothing is said.
         if (this.handOff?.takenBack !== takenBack) return;
         // FROM HERE THE STATE IS FINAL: every op in flight settled and every later one is parked.
@@ -2855,6 +2883,7 @@ export abstract class BaseMlsService implements IMlsService {
       takenBack,
       held: false,
       exported: false,
+      answered: false,
       leaks: new Map(),
       release: () => {
         this.endCatchUp(HAND_OFF_SESSION);
@@ -2914,7 +2943,7 @@ export abstract class BaseMlsService implements IMlsService {
    */
   protected noteAdvanceWhileHandedOff(op: string): void {
     const held = this.handOff;
-    if (!held?.held) return;
+    if (!held?.held || held.answered) return;
     held.leaks.set(op, (held.leaks.get(op) ?? 0) + 1);
     console.error(
       `[MLS] UNGATED ${op} ran while the state is handed off to the background engines: it advances a ratchet or the key store after the export (the return will report live-ahead)`
@@ -2927,8 +2956,70 @@ export abstract class BaseMlsService implements IMlsService {
    * `mls.bin` from the live manager (a re-seal, a bare save) lands after it.
    */
   protected noteStateWriteWhileHandedOff(op: string): void {
-    if (this.handOffExportsInFlight > 0) return;
+    if (!this.handOff?.exported) return;
     this.noteAdvanceWhileHandedOff(op);
+  }
+
+  /**
+   * THE LEAVE CLOSES THE EXPORT, explicitly, whether its checkpoint wrote, had nothing to write (a clean
+   * persister writes nothing) or failed. From here until the reload no page write may reach `mls.bin`:
+   * a late checkpoint (an answer reaching `dropGroupState`, a drain closing) would write the OLD live
+   * state over what a background engine wrote, and the file has no compare-and-swap. A checkpoint asked
+   * meanwhile is refused as not written ({@link MlsCheckpointNotWrittenError}, step `handed-off`), stays
+   * owed, and is written after the return. A no-op when no hand-off is held.
+   */
+  async closeHandOffExport(): Promise<void> {
+    const held = this.handOff;
+    if (!held?.held) {
+      console.log('[MLS] hand-off export not closed: no hand-off is held');
+      return;
+    }
+    held.exported = true;
+    console.log(
+      '[MLS] hand-off export closed: no page write reaches the state until the return reload'
+    );
+  }
+
+  /** The reload answered: the page owns the state again, before the hold is released. */
+  protected markHandOffAnswered(): void {
+    if (this.handOff) this.handOff.answered = true;
+  }
+
+  /** Marks a checkpoint owed once the page owns the state again. */
+  protected oweCheckpointAfterHandOff(): void {
+    this.checkpointOwedAfterHandOff = true;
+  }
+
+  /** Takes (and clears) the owed checkpoint; true when one is owed. */
+  protected takeCheckpointOwedAfterHandOff(): boolean {
+    const owed = this.checkpointOwedAfterHandOff;
+    this.checkpointOwedAfterHandOff = false;
+    return owed;
+  }
+
+  /**
+   * Passes the hand-off gate for a WRITER (the mint, the forget, the re-seal) and counts it as past it
+   * until `fn` settles, so the hold waits for it. The wait for the return and the count are in ONE turn:
+   * the loop's last read of `handOff` and the increment have nothing awaited between them.
+   */
+  protected async withinHandOffGate<T>(op: string, fn: () => Promise<T>): Promise<T> {
+    if (this.handOff) {
+      console.log(
+        `[MLS] ${op} parked: the state is handed off to the background engines - it runs after the return reload`
+      );
+      while (this.handOff) await this.handOff.takenBack;
+    }
+    this.writersPastHandOffGate += 1;
+    try {
+      return await fn();
+    } finally {
+      this.writersPastHandOffGate -= 1;
+      if (this.writersPastHandOffGate === 0) {
+        const waiting = this.writersPastHandOffGateDrained;
+        this.writersPastHandOffGateDrained = [];
+        for (const wake of waiting) wake();
+      }
+    }
   }
 
   /** The ungated ops accused in the hand-off held now (tests, the log). */
@@ -5671,6 +5762,9 @@ export abstract class BaseMlsService implements IMlsService {
     reason: string,
     replacing?: Uint8Array
   ): Promise<string> {
+    // PARKED BEFORE ANYTHING CHANGES: the new id, the fresh state (`initialiser_mls`) and the old
+    // device's deletion on the server all follow the identity, and none may run behind an export.
+    await this.parkWhileHandedOff('device identity rotation');
     const oldDeviceId = this.deviceId;
     console.warn(`[MLS] Rotating device identity (${reason}), abandoning ${oldDeviceId}`);
     this.deviceId = this.generateDeviceId(this.userId);
@@ -6681,36 +6775,29 @@ export abstract class BaseMlsService implements IMlsService {
    * so this does not reload it.
    */
   async persistCheckpoint(options?: { endsDocumentOnRefusal?: boolean }): Promise<void> {
-    // WHILE THE STATE IS HANDED OFF, THE FIRST CHECKPOINT IS THE EXPORT AND THE REST ARE COVERED BY
-    // IT. Every op is parked from the hold on, so what a checkpoint would write now is what the export
-    // wrote; writing it again would only refresh the native foreground guard (a write does) over an
-    // engine that owns the file. Skipped, not parked: a final checkpoint of a sign-out awaits this, and
-    // nothing ends the hand-off but a reload or the client's destruction. Read with nothing awaited
-    // before the turn, so a hold landing meanwhile is met by the next checkpoint.
-    const handedOff = this.handOff?.held ? this.handOff : null;
-    if (handedOff?.exported) {
+    // AFTER THE LEAVE CLOSED ITS EXPORT, NOTHING WRITES until the reload ({@link closeHandOffExport}): the
+    // refusal is typed, so every awaiter treats it as a checkpoint that did not land (a rotation does not
+    // delete the old device, a mint does not publish, the persister stays dirty), and one is owed to the
+    // page once it owns the state again. Parking would hang a sign-out's final checkpoint.
+    if (this.handOff?.exported && !this.handOff.answered) {
+      this.checkpointOwedAfterHandOff = true;
       console.log(
-        '[MLS] checkpoint skipped: the state is handed off and its export is already written - nothing advanced since'
+        '[MLS] checkpoint not written: the state is handed off to the background engines - it is written after the return'
       );
-      return;
+      throw new MlsCheckpointNotWrittenError(
+        'handed-off',
+        new Error('the MLS state is handed off to the background engines')
+      );
     }
     // A TURN BEFORE ANYTHING IS READ: a re-seal asked earlier runs first, and the key read below is
     // the one it left ({@link CheckpointTurns}).
     const endTurn = await this.checkpointTurns.shared();
     try {
-      if (handedOff) this.handOffExportsInFlight += 1;
-      try {
-        await this.checkpointBody(
-          'checkpoint',
-          // Read INSIDE the turn, at the write: a re-seal cannot move it until this checkpoint settled.
-          (latch, ledgers) => this.writeCheckpoint(this.currentDeviceKeyB64, latch, ledgers)
-        );
-      } finally {
-        if (handedOff) this.handOffExportsInFlight -= 1;
-      }
-      // ONLY A WRITE THAT LANDED UNDER THIS HOLD IS ITS EXPORT: one started before the hold, or one
-      // that failed, is not, and the next checkpoint exports.
-      if (handedOff && this.handOff === handedOff) handedOff.exported = true;
+      await this.checkpointBody(
+        'checkpoint',
+        // Read INSIDE the turn, at the write: a re-seal cannot move it until this checkpoint settled.
+        (latch, ledgers) => this.writeCheckpoint(this.currentDeviceKeyB64, latch, ledgers)
+      );
     } catch (e) {
       // A STALE REFUSAL IS PERMANENT: the stored state is not one this client descends from (another
       // document wrote after this one loaded, a restore, a late put of a former leader), and no later
@@ -6773,16 +6860,17 @@ export abstract class BaseMlsService implements IMlsService {
     what: 'key-package mint' | 'key-package forget',
     write: (ledgers?: StateLedgerChanges) => Promise<T>
   ): Promise<T> {
-    // PARKED BEFORE ANY HOLD, never inside one: the mint and the forget change the key store and
-    // write `mls.bin`, so they run after the return reload, not after the export. Taken here, the
-    // turn and the row holds below are not held while parked, so the export is not made to wait.
-    await this.parkWhileHandedOff(what);
-    const endTurn = await this.checkpointTurns.shared();
-    try {
-      return await this.checkpointBody(what, (_latch, ledgers) => write(ledgers));
-    } finally {
-      endTurn();
-    }
+    // PARKED BEFORE ANY HOLD, never inside one, and COUNTED PAST THE GATE until it settles: the mint and
+    // the forget change the key store and write `mls.bin`, so they run after the return reload, never
+    // after the export, and a hold that lands while one is under way waits for it.
+    return this.withinHandOffGate(what, async () => {
+      const endTurn = await this.checkpointTurns.shared();
+      try {
+        return await this.checkpointBody(what, (_latch, ledgers) => write(ledgers));
+      } finally {
+        endTurn();
+      }
+    });
   }
 
   /**
@@ -7082,21 +7170,35 @@ export abstract class BaseMlsService implements IMlsService {
    */
   async changeDeviceKey(newDeviceKeyB64: string): Promise<void> {
     if (this.stateWritesEnded === true) throw new MlsStateWriteRefusedError('ended');
-    // PARKED BEFORE THE EXCLUSIVE TURN: a re-seal queued behind a holder of a shared turn would make
-    // the export's own shared turn wait behind it. The re-seal runs after the return.
-    await this.parkWhileHandedOff('re-seal');
-    // AN EXCLUSIVE TURN: every checkpoint in flight settles under the old key first, and none starts
-    // until the key below has moved - a checkpoint landing after the re-seal under the old key left
-    // the state sealed under a key the vault no longer holds (review of #4375).
-    const endTurn = await this.checkpointTurns.exclusiveTurn();
-    try {
-      await this.checkpointBody('re-seal', (latch, ledgers) =>
-        this.changeDeviceKeyImpl(newDeviceKeyB64, latch, ledgers)
-      );
-      this.currentDeviceKeyB64 = newDeviceKeyB64;
-    } finally {
-      endTurn();
+    // PARKED BEFORE THE EXCLUSIVE TURN, and counted past the gate (a re-seal queued behind a holder of a
+    // shared turn would make the export's own shared turn wait behind it). The one exception: a change
+    // whose keystore step already ran ({@link keystoreMovedAwaitingReseal}) finishes, accused if a hold
+    // is held, because an unopenable state is worse for the engines than a re-seal after the export.
+    const run = async (): Promise<void> => {
+      // AN EXCLUSIVE TURN: every checkpoint in flight settles under the old key first, and none starts
+      // until the key below has moved - a checkpoint landing after the re-seal under the old key left
+      // the state sealed under a key the vault no longer holds (review of #4375).
+      const endTurn = await this.checkpointTurns.exclusiveTurn();
+      try {
+        await this.checkpointBody('re-seal', (latch, ledgers) =>
+          this.changeDeviceKeyImpl(newDeviceKeyB64, latch, ledgers)
+        );
+        this.currentDeviceKeyB64 = newDeviceKeyB64;
+        this.keystoreMovedAwaitingReseal = false;
+      } finally {
+        endTurn();
+      }
+    };
+    if (this.keystoreMovedAwaitingReseal) {
+      if (this.handOff) {
+        console.error(
+          '[MLS] re-seal runs while the state is handed off: the keystore already holds the new key, and a state sealed under the old one cannot be opened by a background engine'
+        );
+      }
+      await run();
+      return;
     }
+    await this.withinHandOffGate('re-seal', run);
   }
 
   /**

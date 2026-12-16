@@ -57,6 +57,7 @@ function makeCtx(overrides: Record<string, unknown> = {}) {
     owedBurnInFlight: new Map(),
     sendRatchetsNotDurable: WebMlsService.prototype['sendRatchetsNotDurable'],
     rotateDeviceIdentity: WebMlsService.prototype['rotateDeviceIdentity'],
+    parkWhileHandedOff: async () => {},
     reopenGatewaySocketAfterRotation: vi.fn(),
     retireAbandonedIds: WebMlsService.prototype['retireAbandonedIds'],
     deleteAbandonedDevice: WebMlsService.prototype['deleteAbandonedDevice'],

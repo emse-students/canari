@@ -294,6 +294,12 @@ fn advances_while_handed_off() -> &'static Mutex<std::collections::BTreeMap<&'st
 /// would ever clear the flag there, since no resume reload runs).
 #[cfg(any(target_os = "android", target_os = "ios", test))]
 pub(crate) fn mark_handed_off() {
+    // ONLY OVER A LIVE MANAGER: a page at the PIN gate holds nothing to hand off, and a mark set there
+    // would accuse the login that follows.
+    if !live_manager_flag().load(Ordering::SeqCst) {
+        log::debug!("[MLS] the foreground paused with no manager loaded - nothing handed off");
+        return;
+    }
     log::debug!("[MLS] the foreground handed the state to the background engines");
     handed_off_flag().store(true, Ordering::SeqCst);
 }
@@ -380,6 +386,8 @@ pub(crate) fn forget_live_manager_for_test() {
 /// Marks the foreground active and this process warm - the half of [`foreground_load_mls_bin`] a
 /// login whose caller SUPPLIED the bytes (old-PIN recovery) can still do before installing them.
 pub(crate) fn mark_foreground_manager_loading() {
+    // A manager installed by a login is the page owning the state: no hand-off outlives it.
+    end_hand_off("a manager was loaded");
     live_manager_flag().store(true, Ordering::SeqCst);
     mark_foreground_active();
 }
@@ -1040,6 +1048,7 @@ mod tests {
     fn a_command_that_advances_state_while_handed_off_is_named_at_the_resume() {
         let _s = serialise();
         end_hand_off("test setup");
+        live_manager_flag().store(true, Ordering::SeqCst);
 
         mark_handed_off();
         note_foreground_advance("creer_groupe");
@@ -1072,10 +1081,24 @@ mod tests {
         assert!(end_hand_off("resume reload").is_empty());
     }
 
+    /// A pause with no manager loaded (the PIN gate) hands nothing off, so the login that follows is not accused.
+    #[test]
+    fn a_pause_with_no_manager_loaded_hands_nothing_off() {
+        let _s = serialise();
+        end_hand_off("test setup");
+        forget_live_manager_for_test();
+
+        mark_handed_off();
+        note_foreground_advance("trailer_welcome");
+
+        assert!(end_hand_off("resume reload").is_empty());
+    }
+
     /// A session that ends owes no report: the hand-off it belonged to went with it.
     #[test]
     fn ending_a_hand_off_without_a_reload_drops_the_count() {
         let _s = serialise();
+        live_manager_flag().store(true, Ordering::SeqCst);
         mark_handed_off();
         note_foreground_advance("trailer_welcome");
 
