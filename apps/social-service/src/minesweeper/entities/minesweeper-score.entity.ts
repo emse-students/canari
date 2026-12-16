@@ -109,4 +109,12 @@ export class MinesweeperScore {
   /** Moves that changed nothing useful (migration 217, `minesweeper.achievements.ts`). NULL before. */
   @Column({ type: 'int', nullable: true })
   wastedMoves!: number | null;
+
+  /** Flags set on a cell that was not a mine, at the end of the win (migration 217). NULL before. */
+  @Column({ type: 'int', nullable: true })
+  wrongFlags!: number | null;
+
+  /** True when every mine was flagged BEFORE the last move (the engine auto-flags at the win). NULL before. */
+  @Column({ type: 'boolean', nullable: true })
+  allMinesFlagged!: boolean | null;
 }

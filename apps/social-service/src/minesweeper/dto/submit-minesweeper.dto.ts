@@ -50,7 +50,7 @@ export class MinesweeperMoveDto {
    */
   @IsInt()
   @Min(0)
-  @Max(7_200_000)
+  @Max(21_600_000)
   t!: number;
 }
 
@@ -81,7 +81,7 @@ export class SubmitMinesweeperDto {
   @Transform(({ value }) => Math.round(Number(value)))
   @IsInt()
   @Min(0)
-  @Max(7_200_000)
+  @Max(21_600_000)
   claimedDurationMs!: number;
 
   /**

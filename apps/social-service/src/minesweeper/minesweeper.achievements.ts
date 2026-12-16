@@ -1,51 +1,111 @@
 /**
- * MINESWEEPER ACHIEVEMENTS, THE JUDGE (owner, 2026-12-15, charter principle 3: your attention is not for sale).
+ * MINESWEEPER ACHIEVEMENTS, THE JUDGE (owner, 2026-12-15 and 2026-12-16, charter principle 3: your attention is not
+ * for sale; `docs/wiki/decisions/2026-12-16/`).
  *
  * Pure: no Nest, no SQL. Three jobs, each reading what the SERVER saw and nothing the client said:
  *  1. {@link observeAchievementMove} tallies a game's move log while `verifySolve` replays it (the board as the
  *     player saw it, before each move), giving the {@link WinFacts} stored on the score row;
- *  2. {@link derivedAchievements} folds the facts of a player's SURVIVING ranked wins into the set of
- *     achievements they hold. It is a function of durable rows only, so the award is idempotent and a removed
- *     score revokes exactly what only it justified (`MinesweeperAchievementsService.reconcile`);
- *  3. the catalogue of ids and thresholds, one place, tunable.
- *
- * Only the ranked game reaches the server today (an unranked game submits nothing), so the achievements here are the
- * ones a verified win can prove. The rest is `backlog.d/minesweeper-achievements-unranked-path.md`.
- * docs/wiki/frontend/modules/minesweeper.md, "Achievements".
+ *  2. {@link derivedAchievements} folds the facts of a player's SURVIVING ranked wins and of their started-and-lost
+ *     ranked games into the set of achievements they hold. A function of durable rows only, so the award is
+ *     idempotent and a removed score revokes exactly what only it justified (`MinesweeperAchievementsService.reconcile`);
+ *  3. the catalogue of ids, kinds and thresholds, one place, tunable.
  */
 import { chordEffect } from './cheat';
 import type { MinesweeperBoard, MinesweeperMove } from './engine/game';
 
-/** The stable ids of the achievements. A client names them through Paraglide; a renamed label never moves an id. */
-const ACHIEVEMENT_IDS = [
-  'gamble',
-  'speed',
-  'shadow',
-  'pacifist',
-  'centurion',
-  'flawless',
-  'insomniac',
-  'promo_first',
-] as const;
-export type AchievementId = (typeof ACHIEVEMENT_IDS)[number];
-
 /**
- * The SECRET achievements (owner, 2026-12-15, as on Steam): until earned, a client learns only HOW MANY are still
- * locked, never a name or a criterion. `kamikaze` and `one_cell_left` are reserved ids: they need the log of a LOST
- * game, which the server never receives yet (`backlog.d/minesweeper-achievements-unranked-path.md`), but they
- * count as locked secrets now so the profile does not change shape when they ship.
+ * HOW A ROW IS JUSTIFIED, which decides how it is kept and revoked:
+ *  - `win`: a pure function of the surviving verified wins; credited to the win that crossed it (its `scoreId`, which
+ *    moves to another win when the first is removed);
+ *  - `event`: the standing of a moment (a rank, a record), awarded where it is known and kept by its win's foreign key;
+ *  - `history`: a pure function of the whole record of games, wins and losses (no single win holds it up, `scoreId`
+ *    NULL), revoked when what justified it is gone;
+ *  - `declared`: the phone says it happened (a lost game's cause, a tutorial); the server checks the referenced
+ *    ranked challenge, never revokes (nobody gains anything by faking these);
+ *  - `meta`: a function of the other rows ("every tier at gold", "every other one").
  */
-export const SECRET_ACHIEVEMENT_IDS: readonly string[] = [
-  'kamikaze',
-  'one_cell_left',
-  'shadow',
-  'insomniac',
+export type AchievementKind = 'win' | 'event' | 'history' | 'declared' | 'meta';
+
+/** One catalogue entry: `tiers` is 0 for an achievement with no tiers. */
+export interface AchievementDef {
+  id: string;
+  kind: AchievementKind;
+  tiers: number;
+  secret: boolean;
+}
+
+const def = (id: string, kind: AchievementKind, tiers = 0, secret = false): AchievementDef => ({
+  id,
+  kind,
+  tiers,
+  secret,
+});
+
+/** The whole catalogue, in the order of the families of the app (the owner's list of 2026-12-16). */
+export const CATALOGUE: readonly AchievementDef[] = [
+  def('pic_sings', 'declared'),
+  def('first_step', 'win'),
+  def('kachow', 'win', 3),
+  def('ban', 'win', 0, true),
+  def('film', 'win'),
+  def('director', 'win'),
+  def('paris', 'win', 0, true),
+  def('gamble', 'win', 3),
+  def('force', 'win'),
+  def('mission', 'win'),
+  def('eyes', 'win'),
+  def('magritte', 'win'),
+  def('infinity', 'win', 3),
+  def('back', 'event'),
+  def('topgun', 'event'),
+  def('highlander', 'event'),
+  def('king', 'event'),
+  def('brain', 'history', 3),
+  def('boudier', 'history'),
+  def('groundhog', 'history'),
+  def('rotk', 'history'),
+  def('peak', 'history'),
+  def('chief', 'declared', 0, true),
+  def('midi', 'win', 0, true),
+  def('og', 'declared', 0, true),
+  def('tchao', 'declared', 0, true),
+  def('lounes', 'declared', 0, true),
+  def('trap', 'declared', 0, true),
+  def('cheer', 'history'),
+  def('believe', 'history'),
+  def('phoenix', 'history'),
+  def('chill', 'history'),
+  def('granny', 'history'),
+  def('goldmine', 'meta'),
+  def('anypct', 'meta'),
 ];
+
+const BY_ID = new Map(CATALOGUE.map((d) => [d.id, d]));
+
+/** The stable ids of the achievements. A client names them through Paraglide; a renamed label never moves an id. */
+export type AchievementId = string;
+
+/** The catalogue entry of `id`, or undefined for an id this build does not know. */
+export function achievementDef(id: string): AchievementDef | undefined {
+  return BY_ID.get(id);
+}
+
+/** The SECRET achievements: until earned, a client learns only HOW MANY are still locked, never a name. */
+export const SECRET_ACHIEVEMENT_IDS: readonly string[] = CATALOGUE.filter((d) => d.secret).map(
+  (d) => d.id
+);
 
 /** Whether `id` is secret until earned. */
 export function isSecretAchievement(id: string): boolean {
-  return SECRET_ACHIEVEMENT_IDS.includes(id);
+  return BY_ID.get(id)?.secret === true;
 }
+
+/** The ids a phone may DECLARE (`kind: 'declared'`). */
+export const DECLARABLE_IDS: readonly string[] = CATALOGUE.filter((d) => d.kind === 'declared').map(
+  (d) => d.id
+);
+/** The declarable ids that need no ranked challenge: the tutorial and the old Settings entry, played outside a game. */
+export const DECLARABLE_WITHOUT_CHALLENGE: readonly string[] = ['pic_sings', 'og'];
 
 /** One earned achievement: the id and its tier (0 for an achievement with no tiers). */
 export interface AchievementKey {
@@ -53,78 +113,109 @@ export interface AchievementKey {
   tier: number;
 }
 
-/**
- * "Gamble !": moves that opened a cell the numbers could not tell safe (`cheat.ts`'s `analyse`: a guess), counted
- * ACROSS games. Tier 1, 2, 3 at these totals. A judgement, tunable: the ranked board is generated to be cleared
- * without guessing, so an honest win holds few.
- */
-export const GAMBLE_TIERS: readonly number[] = [1, 10, 50];
-
-/**
- * Time tiers of one ranked win, in ms, "under" (strict): bronze, silver, gold. NO DATA ACCESS when they were chosen
- * (no database from the sitting), so they come from the floor the anti-cheat sets: a whole game above 3.5 moves a
- * second is refused and the fastest of 448 ranked wins ran at 2.74, a clear of the 18 x 32 board needs a few hundred
- * moves, so about 90 s is the quickest a hand can be and 10 minutes is an unhurried game. TUNABLE, and re-read with
- * the stored scores once a month of them exists. Raising a threshold grants more at the next reconcile; LOWERING one
- * (a stricter bar) revokes, at the next reconcile, what the surviving wins no longer justify under the new bar: the
- * rows are a function of the thresholds in force, so change them with that in mind.
- */
+/** "Gamble !": guesses survived (`cheat.ts`'s `analyse`), counted ACROSS games. Tiers 1, 2, 3 at these totals. */
+export const GAMBLE_TIERS: readonly number[] = [1, 5, 10];
+/** "Ka-tchow !": time of ONE ranked win, ms, "under" (strict): bronze 10 min, silver 5 min, gold 3 min. */
 export const SPEED_TIERS_MS: readonly number[] = [600_000, 300_000, 180_000];
-/** "Plus vite que l'ombre": under this, an absurd record (a hand's floor, see {@link SPEED_TIERS_MS}). */
-export const SHADOW_UNDER_MS = 90_000;
-/** "Centurion": this many ranked wins. */
-export const CENTURION_WINS = 100;
-/** "Insomniaque": a win submitted, on the server clock at the time of the submit, from this hour (inclusive) to that one (exclusive), Paris. */
-export const INSOMNIAC_FROM_HOUR = 3;
-export const INSOMNIAC_UNTIL_HOUR = 5;
-/** The zone the hour of "Insomniaque" is read in. */
-export const INSOMNIAC_ZONE = 'Europe/Paris';
-/** "Premier de la promo" needs at least this many ranked players in the promo: first of one is no place. */
+/** "Enjoy ton ban": under this, an absurd time (a hand's floor: the anti-cheat refuses above 3.5 moves a second). */
+export const BAN_UNDER_MS = 90_000;
+/** "Demineur : le film" and "Director's cut": a ranked win that lasted at least this long. */
+export const FILM_MS = 3_600_000;
+export const DIRECTOR_MS = 7_200_000;
+/** "Vers l'infini et au-dela" tiers: ranked wins. */
+export const INFINITY_TIERS: readonly number[] = [10, 50, 100];
+/** "Temps de cerveau disponible" tiers and "Boudier tier": cumulated ranked play time, hours. */
+export const BRAIN_TIERS_H: readonly number[] = [1, 10, 50];
+export const BOUDIER_H = 100;
+const HOUR_MS = 3_600_000;
+/** "Un jour sans fin", "Le Retour du Roi", "Le Pic de forme": in one Paris day, games, play time, wins. */
+export const GROUNDHOG_GAMES = 10;
+export const ROTK_MS = 4 * HOUR_MS;
+export const PEAK_WINS = 3;
+/** The losses in a row of "Tu peux le faire", "Je crois en toi", and the one "Mine de rien" rises from. */
+export const CHEER_STREAK = 10;
+export const BELIEVE_STREAK = 20;
+export const PHOENIX_STREAK = 10;
+/** Lost ranked games in total: "On n'est pas bien la ?" and "Meme ma grand-mere peut faire mieux". */
+export const CHILL_LOSSES = 100;
+export const GRANNY_LOSSES = 1000;
+/** The longest a lost game may count as play time, and so the longest a game stays "undecided" (the challenge's window). */
+export const LOSS_SPAN_CAP_MS = 2 * HOUR_MS;
+/** "Il est 5 heures": a win submitted from this hour (inclusive) to that one (exclusive), Paris, witnessed. */
+export const PARIS_FROM_HOUR = 3;
+export const PARIS_UNTIL_HOUR = 5;
+/** The zone every hour and every day of the achievements is read in. */
+export const ACHIEVEMENT_ZONE = 'Europe/Paris';
+/** First of a promo or of the whole ranking needs at least this many ranked players: first of one is no place. */
 export const PROMO_FIRST_MIN_PLAYERS = 2;
+/** "Top Gun": a place in the first N of the general ranking. */
+export const TOPGUN_RANK = 10;
 
 /** What the server saw of one verified ranked win; the columns of `minesweeper_scores` the judge reads. */
 export interface WinFacts {
   scoreId: string;
   durationMs: number;
   verifiedAt: Date;
-  /** Whether the server saw the game begin; "Insomniaque" is judged only then, at the time of the submit (`verifiedAt`). */
+  /** When the game began: the first dig the server heard, else the end minus the duration. Orders games. */
+  startedAt: Date;
+  /** Whether the server saw the game begin; the time-of-day ones are judged only then, at the time of the submit. */
   witnessed: boolean | null;
-  /** Guesses survived (`CheatWatch.guesses`); null for a score written before the columns. */
   guessCount: number | null;
-  /** Flags set or lifted, and mines a chord flagged; null for a score written before the columns. */
   flagActions: number | null;
-  /** Moves that changed nothing useful ({@link observeAchievementMove}); null for a score written before. */
   wastedMoves: number | null;
+  /** Flags the player set on a cell that was not a mine; null for a score written before the column. */
+  wrongFlags: number | null;
+  /** Whether every mine was flagged by the player before the winning move; null before the column. */
+  allMinesFlagged: boolean | null;
+}
+
+/** A ranked challenge the player started and never won. */
+export interface LossFacts {
+  /** The first dig the server heard (`playedAt`). */
+  startedAt: Date;
 }
 
 /** What one replay counts, move by move. */
 export interface AchievementTally {
-  /** Flags set or lifted by a flag move, plus the mines a chord on a satisfiable number flagged. */
   flagActions: number;
-  /**
-   * "SANS FAUTE" IS "NO USELESS CLICK": a move that is useless is a tap on an open cell that opens and flags
-   * nothing (a blank, a number not yet satisfied), a dig on a flagged cell, a flag on an open cell, a flag LIFTED, and
-   * a flag set on a cell that is not a mine. Every other move (a dig on a hidden cell, a chord that opens or flags,
-   * a flag on a mine) changed what the player knows or the board, so it is useful whether or not the numbers had
-   * already told it.
-   */
+  /** "Mission : Impossible" is "no useless click": see {@link observeAchievementMove}. */
   wastedMoves: number;
+  /** Flags set on a hidden cell that is not a mine. */
+  wrongFlags: number;
+  /** Mines flagged and mines on the board, as of the last move's board (before it): see {@link allMinesFlagged}. */
+  flaggedMines: number;
+  mineCount: number;
 }
 
 /** An empty tally, for one replay. */
 export function createAchievementTally(): AchievementTally {
-  return { flagActions: 0, wastedMoves: 0 };
+  return { flagActions: 0, wastedMoves: 0, wrongFlags: 0, flaggedMines: 0, mineCount: 0 };
+}
+
+/**
+ * Whether the player flagged every mine. The engine flags the rest by itself at the win, so the answer is read on the
+ * board BEFORE the last move (the winning reveal places no flag): `observeAchievementMove` keeps the count current.
+ */
+export function allMinesFlagged(tally: AchievementTally): boolean {
+  return tally.mineCount > 0 && tally.flaggedMines === tally.mineCount;
 }
 
 /**
  * Counts one move, on `board` as it was BEFORE the move (the `observe` of `verifySolve`). Logs nothing: it runs a
  * few hundred times a game; the verdict is logged once, where the facts are stored.
+ *
+ * "Useless click": a tap on an open cell that opens and flags nothing (a blank, a number not yet satisfied), a dig on
+ * a flagged cell, a flag on an open cell, a flag LIFTED, and a flag set on a cell that is not a mine.
  */
 export function observeAchievementMove(
   tally: AchievementTally,
   board: MinesweeperBoard,
   move: MinesweeperMove
 ): void {
+  let flagged = 0;
+  for (const c of board.cells) if (c.mine && c.state === 'flagged') flagged++;
+  tally.flaggedMines = flagged;
+  tally.mineCount = board.mineCount;
   const index = move.y * board.width + move.x;
   const cell = board.cells[index];
   if (!cell) return;
@@ -132,7 +223,10 @@ export function observeAchievementMove(
     tally.flagActions++;
     if (cell.state === 'revealed') tally.wastedMoves++;
     else if (cell.state === 'flagged') tally.wastedMoves++;
-    else if (board.minesPlaced && !cell.mine) tally.wastedMoves++;
+    else if (board.minesPlaced && !cell.mine) {
+      tally.wastedMoves++;
+      tally.wrongFlags++;
+    }
     return;
   }
   if (cell.state === 'flagged') {
@@ -145,59 +239,194 @@ export function observeAchievementMove(
   else if (chord?.kind !== 'opens') tally.wastedMoves++;
 }
 
-/** The hour (0-23) of `at` in {@link INSOMNIAC_ZONE}. */
-export function parisHour(at: Date): number {
-  const hour = new Intl.DateTimeFormat('en-GB', {
-    timeZone: INSOMNIAC_ZONE,
+const clock = (at: Date) =>
+  new Intl.DateTimeFormat('en-GB', {
+    timeZone: ACHIEVEMENT_ZONE,
     hour: '2-digit',
+    minute: '2-digit',
     hourCycle: 'h23',
-  }).format(at);
-  return Number.parseInt(hour, 10);
+  })
+    .format(at)
+    .split(':')
+    .map((n) => Number.parseInt(n, 10));
+
+/** The hour (0-23) of `at` in {@link ACHIEVEMENT_ZONE}. */
+export function parisHour(at: Date): number {
+  return clock(at)[0];
 }
 
-/** An earned achievement and the score whose win earned it (the one that crossed its threshold). */
+/** The minute (0-59) of `at` in {@link ACHIEVEMENT_ZONE}. */
+export function parisMinute(at: Date): number {
+  return clock(at)[1];
+}
+
+/** The calendar day of `at` in {@link ACHIEVEMENT_ZONE}, `YYYY-MM-DD`. */
+export function parisDay(at: Date): string {
+  return new Intl.DateTimeFormat('en-CA', {
+    timeZone: ACHIEVEMENT_ZONE,
+    year: 'numeric',
+    month: '2-digit',
+    day: '2-digit',
+  }).format(at);
+}
+
+/** An earned achievement and the score whose win earned it (null for one no single win holds up). */
 export interface Derived extends AchievementKey {
-  scoreId: string;
+  scoreId: string | null;
+}
+
+/** One ranked game in the order it began: a win, or a loss judged final. */
+interface Game {
+  outcome: 'win' | 'loss';
+  startedAt: Date;
+  /** The play time it counts: a win's duration, a loss's {@link lossSpan}. */
+  spanMs: number;
+  /** The Paris day it counts on: the day a win was verified, the day a loss began. */
+  day: string;
+  scoreId: string | null;
 }
 
 /**
- * The achievements a player's SURVIVING ranked wins justify, each with the score that earned it. A function of the
- * rows alone: call it again after a score is removed and it answers what the rest still holds. `promo_first` is an
- * EVENT (the standing of a moment) and cannot be derived: it is awarded where the rank is known, and kept only by
- * its score's foreign key.
+ * THE PLAY TIME OF A LOSS (owner, 2026-12-16: "whichever can be justified", the choice is written down here and in
+ * `docs/wiki/decisions/2026-12-16/`). The server never hears a loss end, so a lost or abandoned game counts the span
+ * from its first dig to the first dig of the player's NEXT ranked game, never more than {@link LOSS_SPAN_CAP_MS} (the
+ * challenge's window). A player plays one game at a time, so that span is the most the game can have lasted, and the
+ * sum over all games can never exceed the wall clock: starting games to farm time gains nothing.
+ */
+function lossSpan(start: Date, next: Date | undefined): number {
+  const gap = next ? next.getTime() - start.getTime() : LOSS_SPAN_CAP_MS;
+  return Math.max(0, Math.min(gap, LOSS_SPAN_CAP_MS));
+}
+
+/**
+ * The games of a player in the order they began. A loss is judged only once FINAL: another game began after it, or
+ * the window of its challenge has passed (`now`); a game still being played is neither won nor lost.
+ */
+function gamesOf(wins: readonly WinFacts[], losses: readonly LossFacts[], now: Date): Game[] {
+  const starts = [
+    ...wins.map((w) => ({ at: w.startedAt, win: w })),
+    ...losses.map((l) => ({ at: l.startedAt, win: null as WinFacts | null })),
+  ].sort((a, b) => a.at.getTime() - b.at.getTime());
+  const games: Game[] = [];
+  starts.forEach((s, i) => {
+    if (s.win) {
+      games.push({
+        outcome: 'win',
+        startedAt: s.at,
+        spanMs: s.win.durationMs,
+        day: parisDay(s.win.verifiedAt),
+        scoreId: s.win.scoreId,
+      });
+      return;
+    }
+    const next = starts[i + 1]?.at;
+    if (!next && now.getTime() - s.at.getTime() < LOSS_SPAN_CAP_MS) return;
+    games.push({
+      outcome: 'loss',
+      startedAt: s.at,
+      spanMs: lossSpan(s.at, next),
+      day: parisDay(s.at),
+      scoreId: null,
+    });
+  });
+  return games;
+}
+
+/**
+ * The achievements a player's SURVIVING ranked wins and final losses justify, each with the score that earned it
+ * (null for a `history` or `meta` one). A function of the rows alone: call it again after a score is removed and it
+ * answers what the rest still holds. `event` and `declared` rows cannot be derived: `held` names the ones the player
+ * holds (as `id:tier`) so the `meta` achievements see them.
  *
  * `wins` in any order; the earliest win to justify an achievement is its source, so a removal moves the credit to
  * the next one that justifies it rather than revoking it.
  */
-export function derivedAchievements(wins: readonly WinFacts[]): Derived[] {
+export function derivedAchievements(
+  wins: readonly WinFacts[],
+  losses: readonly LossFacts[] = [],
+  now: Date = new Date(),
+  held: ReadonlySet<string> = new Set()
+): Derived[] {
   const ordered = [...wins].sort((a, b) => a.verifiedAt.getTime() - b.verifiedAt.getTime());
   const out = new Map<string, Derived>();
-  const grant = (id: AchievementId, tier: number, scoreId: string): void => {
+  const grant = (id: string, tier: number, scoreId: string | null): void => {
     const key = `${id}:${tier}`;
     if (!out.has(key)) out.set(key, { id, tier, scoreId });
   };
 
   let guesses = 0;
   ordered.forEach((win, n) => {
-    // Time: each tier is its own row, so a gold win also holds the bronze and the silver it beat.
+    if (n === 0) grant('first_step', 0, win.scoreId);
     SPEED_TIERS_MS.forEach((limit, i) => {
-      if (win.durationMs < limit) grant('speed', i + 1, win.scoreId);
+      if (win.durationMs < limit) grant('kachow', i + 1, win.scoreId);
     });
-    if (win.durationMs < SHADOW_UNDER_MS) grant('shadow', 0, win.scoreId);
-    // Win without a flag: known only when the facts were recorded (null is unknown, never "none").
-    if (win.flagActions === 0) grant('pacifist', 0, win.scoreId);
-    if (win.wastedMoves === 0) grant('flawless', 0, win.scoreId);
+    if (win.durationMs < BAN_UNDER_MS) grant('ban', 0, win.scoreId);
+    if (win.durationMs >= FILM_MS) grant('film', 0, win.scoreId);
+    if (win.durationMs >= DIRECTOR_MS) grant('director', 0, win.scoreId);
+    // Known only when the facts were recorded (null is unknown, never "none").
+    if (win.flagActions === 0) grant('force', 0, win.scoreId);
+    if (win.wastedMoves === 0) grant('mission', 0, win.scoreId);
+    if (win.allMinesFlagged === true) grant('eyes', 0, win.scoreId);
+    if (win.wrongFlags !== null && win.wrongFlags > 0) grant('magritte', 0, win.scoreId);
     if (win.witnessed === true) {
       const hour = parisHour(win.verifiedAt);
-      if (hour >= INSOMNIAC_FROM_HOUR && hour < INSOMNIAC_UNTIL_HOUR)
-        grant('insomniac', 0, win.scoreId);
+      if (hour >= PARIS_FROM_HOUR && hour < PARIS_UNTIL_HOUR) grant('paris', 0, win.scoreId);
+      if (hour === 12 && parisMinute(win.verifiedAt) === 0) grant('midi', 0, win.scoreId);
     }
     guesses += win.guessCount ?? 0;
     GAMBLE_TIERS.forEach((need, i) => {
       if (guesses >= need) grant('gamble', i + 1, win.scoreId);
     });
-    if (n + 1 >= CENTURION_WINS) grant('centurion', 0, win.scoreId);
+    INFINITY_TIERS.forEach((need, i) => {
+      if (n + 1 >= need) grant('infinity', i + 1, win.scoreId);
+    });
   });
+
+  // History: the record of every game, in the order they began.
+  const games = gamesOf(wins, losses, now);
+  let playMs = 0;
+  let lossesTotal = 0;
+  let streak = 0;
+  const perDay = new Map<string, { games: number; wins: number; ms: number }>();
+  for (const g of games) {
+    playMs += g.spanMs;
+    const d = perDay.get(g.day) ?? { games: 0, wins: 0, ms: 0 };
+    d.games++;
+    d.ms += g.spanMs;
+    if (g.outcome === 'win') d.wins++;
+    perDay.set(g.day, d);
+    if (g.outcome === 'loss') {
+      lossesTotal++;
+      streak++;
+      if (streak >= CHEER_STREAK) grant('cheer', 0, null);
+      if (streak >= BELIEVE_STREAK) grant('believe', 0, null);
+    } else {
+      if (streak >= PHOENIX_STREAK) grant('phoenix', 0, g.scoreId);
+      streak = 0;
+    }
+  }
+  BRAIN_TIERS_H.forEach((h, i) => {
+    if (playMs >= h * HOUR_MS) grant('brain', i + 1, null);
+  });
+  if (playMs >= BOUDIER_H * HOUR_MS) grant('boudier', 0, null);
+  if (lossesTotal >= CHILL_LOSSES) grant('chill', 0, null);
+  if (lossesTotal >= GRANNY_LOSSES) grant('granny', 0, null);
+  for (const d of perDay.values()) {
+    if (d.games >= GROUNDHOG_GAMES) grant('groundhog', 0, null);
+    if (d.ms >= ROTK_MS) grant('rotk', 0, null);
+    if (d.wins >= PEAK_WINS) grant('peak', 0, null);
+  }
+
+  // Meta: a function of everything above and of the events and declarations held.
+  const have = new Set([...out.keys(), ...held]);
+  const tiered = CATALOGUE.filter((d) => d.tiers > 0);
+  if (tiered.every((d) => have.has(`${d.id}:${d.tiers}`))) grant('goldmine', 0, null);
+  const everyOther = CATALOGUE.filter((d) => d.id !== 'anypct').every((d) =>
+    d.tiers > 0
+      ? have.has(`${d.id}:${d.tiers}`)
+      : have.has(`${d.id}:0`) || (d.id === 'goldmine' && out.has('goldmine:0'))
+  );
+  if (everyOther) grant('anypct', 0, null);
   return [...out.values()];
 }
 

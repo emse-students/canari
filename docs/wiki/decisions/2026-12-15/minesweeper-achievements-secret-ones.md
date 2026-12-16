@@ -1,5 +1,7 @@
 # Some achievements are SECRET, as on Steam (owner, 2026-12-15)
 
+> Superseded on 2026-12-16 by [the catalogue of 35](../2026-12-16/minesweeper-achievements-catalogue-of-35.md); kept for its history.
+
 1. **Locked.** Until earned, a secret achievement shows as "Succès secret · Continue à jouer pour le découvrir",
    with a lock icon, no name and no description, on the player's own list and on their public profile.
 2. **Earned.** Once earned it shows normally, marked "secret".

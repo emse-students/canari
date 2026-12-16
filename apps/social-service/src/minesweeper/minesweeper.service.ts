@@ -22,7 +22,11 @@ import { MinesweeperReplay } from './entities/minesweeper-replay.entity';
 import { MinesweeperScore } from './entities/minesweeper-score.entity';
 import { MinesweeperAchievementsService } from './minesweeper.achievements.service';
 import type { AchievementLocale } from './minesweeper.achievements.texts';
-import { createAchievementTally, observeAchievementMove } from './minesweeper.achievements';
+import {
+  allMinesFlagged,
+  createAchievementTally,
+  observeAchievementMove,
+} from './minesweeper.achievements';
 import { packMoves, unpackMoves } from './movePacking';
 import {
   PROFILE_MIN_MOVES,
@@ -522,6 +526,8 @@ export class MinesweeperService {
       guessCount: watch.guesses,
       flagActions: achievementTally.flagActions,
       wastedMoves: achievementTally.wastedMoves,
+      wrongFlags: achievementTally.wrongFlags,
+      allMinesFlagged: allMinesFlagged(achievementTally),
     });
     // ONE TRANSACTION: the status and the score land together or not at all, so a failed save leaves
     // the challenge submittable for the retry instead of `submitted` with no score.
@@ -933,6 +939,16 @@ export class MinesweeperService {
   /** The caller's own achievements: earned ones, and the count of locked secrets. */
   ownAchievements(userId: string, locale?: AchievementLocale) {
     return this.achievements.view(userId, undefined, locale);
+  }
+
+  /**
+   * An achievement the phone declares (a lost game's cause, the tutorial...): see
+   * `MinesweeperAchievementsService.declare`. A banned player cannot earn one.
+   */
+  async declareAchievement(userId: string, id: string, challengeId?: string) {
+    await this.assertNotBanned(userId);
+    const unlocked = await this.achievements.declare(userId, id, challengeId);
+    return { achievements: unlocked };
   }
 
   /** A player's achievements as a viewer sees them (hidden for a banned player or across the review cohort). */

@@ -1,3 +1,3 @@
-### Added - Minesweeper achievements, judged by the server
+### Added - Minesweeper achievements, judged by the server (target 1.11.1)
 
-A verified ranked win now earns achievements (time tiers, "Gamble !", "Démineur pacifiste", "Sans faute", "Centurion", "Premier de la promo", and the secret "Plus vite que l'ombre" and "Insomniaque"), stored with an idempotent award, revoked with a removed score, hidden for a banned player and exposed by two read routes that return only what is earned and a count of locked secrets ([minesweeper](docs/wiki/frontend/modules/minesweeper.md#achievements-owner-2026-12-15)); the text of a secret one is sent by the server only once earned, and two writers of a player never interleave (an advisory lock).
+A ranked game now earns up to 35 achievements: times, flags, rankings, endurance, streaks of defeats, and a few the phone declares (a loss's cause, the tutorial); the server judges what it sees and checks the challenge behind what is declared. A win longer than two hours, which was refused, is now accepted up to six hours ([minesweeper](docs/wiki/frontend/modules/minesweeper.md#achievements-owner-2026-12-15)).
