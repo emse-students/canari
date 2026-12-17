@@ -1,10 +1,35 @@
 import { BadRequestException, Logger } from '@nestjs/common';
+import { readFileSync } from 'node:fs';
+import { join } from 'node:path';
 import {
   assertMintableUserId,
   InvalidUserIdError,
   USER_ID_INVALID,
+  USER_ID_SHAPE,
   userIdRuleBroken,
 } from './user-id';
+
+const CONTRACTS = join(__dirname, '..', '..', '..', '..', 'libs', 'contracts');
+
+describe('the user id contract', () => {
+  it('is the shape the mint rule enforces', () => {
+    const contract = JSON.parse(readFileSync(join(CONTRACTS, 'user-id.json'), 'utf8')) as {
+      pattern: string;
+    };
+    expect(USER_ID_SHAPE.source).toBe(contract.pattern);
+  });
+
+  it('keeps the device id that embeds the longest user id inside both device validators', () => {
+    const device = JSON.parse(readFileSync(join(CONTRACTS, 'device-id.json'), 'utf8')) as {
+      pattern: string;
+    };
+    // `<platform>-<user>-<base36 time>-<base36 rand>`, the widest platform and generous suffixes.
+    const worst = `android-${'a'.repeat(64)}-${'z'.repeat(12)}-${'z'.repeat(12)}`;
+    expect(new RegExp(device.pattern).test(worst)).toBe(true);
+    // social-service's alphabet (`DEVICE_ID_SHAPE`): no '.', ':' or '@' - a minted user id has none.
+    expect(/^[A-Za-z0-9_-]{1,128}$/.test(worst)).toBe(true);
+  });
+});
 
 /**
  * A USER ID IS PRINTABLE ASCII WITH NO ':' BY CONSTRUCTION. Every comparison downstream lowercases
@@ -14,8 +39,9 @@ import {
 describe('a user id', () => {
   it.each([
     ['the identity provider hashed subject', 'a'.repeat(64)],
-    ['a plain ASCII id an administrator made', 'alice.b-1_2'],
-    ['ASCII with uppercase letters', 'Alice.B'],
+    ['a plain ASCII id an administrator made', 'alice-b_1_2'],
+    ['the longest id the contract allows', 'a'.repeat(64)],
+    ['ASCII with uppercase letters', 'Alice_B'],
   ])('is mintable: %s', (_what, id) => {
     expect(userIdRuleBroken(id)).toBeNull();
   });
@@ -31,6 +57,10 @@ describe('a user id', () => {
     ['not-visible-ascii', ' alice'],
     ['not-visible-ascii', 'alice '],
     ['colon', 'alice:dev-a'],
+    // Visible ASCII but outside the contract (user-id.json): '.', '@', and more than 64 characters.
+    ['shape', 'alice.b'],
+    ['shape', 'alice@x'],
+    ['shape', 'a'.repeat(65)],
   ])('breaks the rule %s', (rule, id) => {
     expect(userIdRuleBroken(id)).toBe(rule);
   });

@@ -80,7 +80,7 @@ questions the first draft of this page left open, the same day.
 7. **An association's live is ended and moderated (chat lines, viewers) by its other `POST_AS_ASSO`
    holders**, not only by the broadcaster. Built 2026-12-02 (`LivesService.speaksFor`, the one
    predicate; L2, L4, L5); the bureau's own queue is the part left
-   ([WP](backlog.d/lives-replay-chat-cap-and-polling.md#p2---a-bureau-holder-who-is-not-a-content-moderator-sees-no-live_chat-report-of-its-lives)).
+   ([the bureau's queue and screen, built](#the-bureaus-queue-of-reported-live-chat-lines)).
 8. **Agenda: a BDE validates, rejects or deletes an event, but never rewrites another body's event
    text.** The same rule for **forms**, which the platform admin and the parent BDE's super-admin edit
    today. **Built 2026-11-30** ([what it is](#validate-never-rewrite-built-2026-11-30)).
@@ -447,7 +447,7 @@ moderation read (`allowHidden` passes it, `SS/posts/post-openable.ts`). Unchange
 
 | Tag | Gap | Closed by | Target |
 | --- | --- | --- | --- |
-| `LIVE` | built 2026-12-02 but for the bureau's queue: its holders do not see the `live_chat` reports of their lives | [the live's moderators](backlog.d/lives-replay-chat-cap-and-polling.md#p2---a-bureau-holder-who-is-not-a-content-moderator-sees-no-live_chat-report-of-its-lives) | `1.8.6` |
+| `LIVE` | built 2026-12-02; the bureau's queue of reported chat lines and its screen built 2026-12-17 | [the bureau's queue](#the-bureaus-queue-of-reported-live-chat-lines) | `1.11.1` |
 | `JOURNAL` | built 2026-12-02, the co-holder acts of the `LIVE` entry included | [the journal](moderation-and-blocking.md#the-moderation-journal-decision-13) | `1.8.6` |
 | `NOTICE` | built 2026-12-06, the bio erasure's included | [the notice](moderation-and-blocking.md#the-notice-of-a-moderation-act-decision-14-built-2026-12-06), [the bio's](moderation-and-blocking.md#the-person-is-told-of-an-erased-bio-decision-16-built-2026-12-06) | `1.9.0` |
 | `BIO` | built, recorded and told; no peer reads the row | [the reading, closed 2026-12-12](decisions/2026-12-12/readings-the-owner-counts-as-done.md), [journal](moderation-and-blocking.md#the-moderation-journal-decision-13) | `1.8.4` |
@@ -495,3 +495,9 @@ or dash) and fails when a row has no `{ grid, action }` row in a spec, or the re
 method or lives in another service carries a `delegated` pointer instead of cells: the file that
 asserts it and a string that file must still hold. The communities grid is out of scope (its own
 channel specs). A bio, a mute or a nickname row is a real assertion, not a todo.
+
+## The bureau's queue of reported live chat lines
+
+`GET /api/moderation/reports/bureau-live-chat` (`ModerationController.bureauLiveChatReports`): no moderator door, the scope is the filter. The caller's associations are the candidates (`associationsWithReportedLiveChat`) answered by `mayActOnAny(POST_AS_ASSO)`, the predicate `LivesService.speaksFor` asks; `listLiveChatReportsOfAssociations` then reads only the reported lines of those lives that are STILL VISIBLE (`live_chat_messages.hiddenAt IS NULL`) and have a pending report: a bureau hide after the end closes no report (they stay open for the moderators, decision 18), so "waiting" is read from the line and a hidden line leaves the queue and the dashboard badge. ONE ROW PER LINE, never per report (several reporters of one line must not be countable); the rows carry the kept line, its author and its integrity verdict at day precision for every time, never the reporter, their words, the report time or the review columns. A platform admin is not widened (they have the moderators' queue). Hiding a line stays on the lives route, with the same predicate. Proven in `bureau-live-chat-reports.spec.ts` (another association's holder reads none; one row per line; day precision; the SQL waits on `hiddenAt`).
+
+**The screen** is `/live-reports` (`BureauLiveChatReports.svelte`), a standalone route and NOT a tab of the moderation page: `/admin` admits content moderators and tiers only (`ensureMayOpenAdmin`), and widening that door would have shown a bureau holder the admin shell. A content moderator's moderation page is unchanged. The page holds only this section: each line with its integrity verdict, the hide (the lives route, which closes the report) and an empty state; no reporter and no other data. **The entry point** is a row of the dashboard (`bureauLiveReports`, `dashboardSections.ts`), drawn ONLY while the queue holds a pending report, with the count as its badge; the dashboard asks the same route as its probe, so the server stays the gate (a non-holder is answered `[]` and never sees the row). Proven in `BureauLiveChatReports.svelte.test.ts` and `dashboardSections.test.ts`.

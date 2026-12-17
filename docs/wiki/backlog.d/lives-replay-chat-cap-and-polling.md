@@ -99,17 +99,6 @@ Charter: principles 4 and 7.
 
 **Check:** the swarm figures before and after each step; no viewer ever sees `live complet`.
 
-### P2 - a bureau holder who is not a content moderator sees no `live_chat` report of its lives
-
-**Wrong:** the moderation page's door is `isContentModerator`, so a `POST_AS_ASSO` holder who is not one
-sees no `live_chat` report of its lives and can hide a line after the end only through the route, with no
-queue to find it in ([moderation-authority](../moderation-authority.md)). The rest of the decisions of
-2026-11-15 is built (#4378, `LivesService.speaksFor`).
-
-**Build:** the bureau's queue for its lives' `live_chat` reports.
-
-**Check (bench phones and dev):** a co-holder ends a live and hides a line on a phone; a moderator hides a
-reported line after the end from the queue.
 
 ### P3 - a replay's card length is short by about 6 s and a saved replay is indexed at about 2 s by the Gallery
 

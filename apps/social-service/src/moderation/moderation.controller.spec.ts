@@ -18,6 +18,8 @@ describe('ModerationController - admin paths refuse a non-moderator', () => {
   const OPEN_BY_INTENT: Record<string, string> = {
     createReport: 'any member may report; the reporter id comes from the x-user-id header',
     myMuteStatus: 'a caller reads only their own mute status',
+    bureauLiveChatReports:
+      "any member may ask: the scope IS the filter (POST_AS_ASSO on the lives' association, `bureau-live-chat-reports.spec.ts`), so a non-holder reads an empty list",
     journal:
       'any member reads the journal: the scope IS the filter (journalVisibleSql), so a member who is no peer reads only their own acts',
   };

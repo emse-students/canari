@@ -57,6 +57,8 @@ export const PRIVATE_PREFIXES = [
   '/institutions',
   '/lists',
   '/login',
+  // The bureau's queue of reported live chat lines.
+  '/live-reports',
   // The school mailbox (D10): a signed-in reader's own mail.
   '/mail',
   '/notifications',
@@ -132,6 +134,7 @@ function adminTitle(section: string): string {
 const PAGE_TITLES: Record<string, () => string> = {
   '/help/lydia-pro': () => m.help_lydia_pro_title(),
   '/account/purchases': () => m.purchases_heading(),
+  '/live-reports': () => m.bureau_live_reports_title(),
   '/admin': () => m.admin_title(),
   '/admin/agenda': () => adminTitle(m.admin_pending_agenda_label()),
   '/admin/app-logs': () => adminTitle(m.admin_app_logs_label()),
