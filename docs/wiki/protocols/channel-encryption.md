@@ -5303,7 +5303,7 @@ that is not well formed matches no device, as `same_identity` answers; a user ha
 `canonical_identity` and the user half), on a commit bringing 120 leaves of every kind the loop
 tells apart, under a bound of 20 per leaf; the shape with only the first scan removed still
 counted 134 524. The rule is in
-[durable-rules](../durable-rules.md#mls-state-and-keys---mls-protocol-auth).
+[durable-rules](../durable-rules-mls-state-writes.md).
 
 **Why a commit costs more the further behind the device is.** In the bench the key group GROWS by one
 device per commit behind (206 to 606), and every term rises with it in proportion: instrumented over

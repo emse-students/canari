@@ -42,7 +42,7 @@ pense que ce serait bien que call-service puisse fonctionner, au cas où on l'a 
   call is neither refused nor stripped of its video. The E2E frame transforms stay in the path
   throughout, with NO window where media flows around them: every sender and transceiver the SFU
   leg creates gets its transform in the task that created it
-  ([durable-rules](../durable-rules.md#calls-and-their-record---call-service)), so the SFU leg never
+  ([durable-rules](../durable-rules-services-calls-presence-sessions.md)), so the SFU leg never
   carries a clear frame, and a mesh leg is closed only once the SFU leg is proven - frames its
   transforms encrypted and decrypted, the same evidence the 1:1 call's "chiffre de bout en bout" is
   earned from.

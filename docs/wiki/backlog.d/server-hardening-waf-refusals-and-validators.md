@@ -51,7 +51,7 @@ _2026-12-10: retargeted from `1.10.1`: that version holds the work in flight and
 
 _2026-12-09: moved to 1.10.1 (was 1.9.1; 1.10.0 holds in-flight work only)._
 
-- Audited after the revoked-leaves 400 ([durable-rules](../durable-rules.md#a-validators-bound-is-derived-from-the-generator-of-the-value-and-its-spec-uses-a-value-of-real-length)):
+- Audited after the revoked-leaves 400 ([durable-rules](../durable-rules-contracts-seams.md)):
   every other `sanitizeQueryValue` field in chat-delivery fits its generator today (UUIDs, 64-hex
   user ids, device ids of at most ~87 characters).
 - The latent gap: a user id is minted under "visible ASCII, no ':'" with NO length bound

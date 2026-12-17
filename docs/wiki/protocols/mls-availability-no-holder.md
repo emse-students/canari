@@ -417,7 +417,7 @@ A read-only query that would measure the population F1 threatens, to run on prod
 whose `active` device rows belong to a device with a `key_package` row created in the last 30 days,
 and list the groups where that count is zero while a `pending` row created after the newest such
 KeyPackage exists. Counts only, never ids
-([durable-rules](../durable-rules.md#a-measurement-taken-from-production-names-roles-and-counts-never-people---this-repository-is-public)).
+([durable-rules](../durable-rules-contracts-public-repo.md)).
 
 ## 9. Decisions only the owner can take
 

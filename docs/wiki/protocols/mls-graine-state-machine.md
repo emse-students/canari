@@ -589,7 +589,7 @@ across every commit on every branch: the only line those eleven numbers have eve
 backlog row that listed them. The audit that assigned them lived outside the repo and only its
 numbering was carried in, so nobody holding the repo could act on them - which is exactly what
 `CLAUDE.md`'s "this repository is the only reference" exists to prevent. The rule that cost is in
-[durable-rules](../durable-rules.md#an-open-item-whose-substance-has-never-been-in-the-repository-is-not-an-open-item).
+[durable-rules](../durable-rules-contracts-claims-and-gates.md).
 
 Deleting eleven numbers is not the same as answering them, so the QUESTION they named - *"Graine
 entry points, 2 each"* - was measured instead, and it is closed:

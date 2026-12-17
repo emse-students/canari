@@ -6,7 +6,7 @@ Reference in English for maintainers and AI agents. **New here, or not a develop
 [the documentation standard](documentation-standard.md): how it works today, rules in force with their
 reason, no history (the changelog and git keep that).
 
-**Before touching an area, read its section of [durable-rules](durable-rules.md).** What is planned:
+**Before touching an area, read the pages of its area in [durable-rules](durable-rules.md).** What is planned:
 [plan](plan.md) (generated) and [backlog.d](backlog.d/README.md); the charter: [principes](../principes.md).
 
 ## System

@@ -401,7 +401,7 @@ empty field, four unlabelled icons, and "Publier" ABOVE them. The measurement it
 - **Who publishes, and the linked event, are the app's own `Picker`** - a bottom sheet with avatars
   on a phone, a popover on a wide window - never a native `<select>`, which on Android opens the
   system's dialog of bare names (user: *"il ne vaut mieux pas sortir de l'experience de
-  l'application"*). The rule is app-wide, in [durable-rules](../../durable-rules.md#ui-and-i18n---frontendarchitecture-auth-native-prompts).
+  l'application"*). The rule is app-wide, in [durable-rules](../../durable-rules-ui-components-and-text.md).
 - **So is every date**: the schedule chip, a poll's deadline, a form's opening, an event's start
   and end are `ui/DateTimeField` - a month grid with hour and minute columns, a draft until
   "Valider". The schedule chip's minimum used to be `toISOString().slice(0, 16)`, a UTC time read
@@ -421,7 +421,7 @@ empty field, four unlabelled icons, and "Publier" ABOVE them. The measurement it
   bytes - and until it exists the box is the neutral `bg-cn-surface` under the usual poster. A reel
   goes through the SAME box (`singleMedia`), with a 9:16 fallback when it carries no dimensions. The
   square gallery cell still crops (`videoFit="cover"`, its shape being the point). It plays muted on its own (`VideoPlayer` `feed`, rule in
-  [durable-rules](../../durable-rules.md#ui-and-i18n---frontendarchitecture-auth-native-prompts)).
+  [durable-rules](../../durable-rules-ui-components-and-text.md)).
   The download lives in the viewer. A video posted before this carries no dimensions and keeps the
   4:3 box, contained the same way. Measured on the Mi 9T: a 1080 x 2340 clip in a 402 x 567 box,
   playing, looping, silent at every start until its button is pressed, then audible on every video

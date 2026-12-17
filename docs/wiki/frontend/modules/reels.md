@@ -301,7 +301,7 @@ the change on the input, and picks from a denied camera. **Not covered: Android 
 process while the picker is open** (memory pressure; `configChanges` in the manifest covers rotation,
 not that). The relaunched app starts on a fresh page with no input waiting, so the pick is lost - an
 answer delivered to a process that no longer exists, which no WebView page can take back. The rule is in
-[durable-rules](../../durable-rules.md#ui-and-i18n---frontendarchitecture-auth-native-prompts).
+[durable-rules](../../durable-rules-ui-components-and-text.md).
 
 ### One shutter, and a capture that IS the preview (2026-10-05)
 

@@ -189,7 +189,7 @@ record shows `ice connected` and an audio `track published` for all five.
   or fails on speed; a run where nothing happens is bounded only by the job's `timeout-minutes`.
 - **The transform is assigned in the task that created the sender**, and in `ontrack` for a transceiver
   the SFU's offer created, because Chromium short-circuits a transform assigned one task late
-  ([durable-rules](../durable-rules.md#calls-and-their-record---call-service)).
+  ([durable-rules](../durable-rules-services-calls-presence-sessions.md)).
 - **A leg's proof is per sender** because a total would hide one dead leg behind the others.
 - **The TURN password is masked and coturn's log is printed `always()`** because a run cancelled by the
   timeout needs it most.

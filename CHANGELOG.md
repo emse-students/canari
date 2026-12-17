@@ -864,7 +864,7 @@ The generated plan page now always carries its `Readings owed` heading ("None ow
 
 ### Changed - every reading owed carries its bucket and its procedure, and the count has a ceiling
 
-The third triage of the readings closes the two stale or owner-only ones (116 -> 114), writes the bucket and the procedure of each remaining reading in its own entry, and adds a test that refuses a reading without them, more readings than a ceiling, and a stable version that still owes one ([campaign](docs/wiki/readings-campaign-1-10-1.md), [durable-rules](docs/wiki/durable-rules.md#release-and-ci---cicd)).
+The third triage of the readings closes the two stale or owner-only ones (116 -> 114), writes the bucket and the procedure of each remaining reading in its own entry, and adds a test that refuses a reading without them, more readings than a ceiling, and a stable version that still owes one ([campaign](docs/wiki/readings-campaign-1-10-1.md), [durable-rules](docs/wiki/durable-rules-release-deploy.md)).
 
 ### Changed - readings may be taken on the Android emulator or closed by a provoking test, and the school-mail and Lydia halves are counted passed
 
@@ -1078,7 +1078,7 @@ Chaque événement choisi par le propriétaire a son son maison, dans l'app (ré
 
 ### Fixed - the notifications-off card is one short line and follows the permission
 
-Settings > Notifications says "Notifications désactivées sur cet appareil." with an "Activer" button under it (no paragraph squeezed beside the button), and re-reads the permission when the app returns to the foreground, so the card goes away once it is granted from the system settings. See [durable-rules](docs/wiki/durable-rules.md#ui-and-i18n---frontendarchitecture-auth-native-prompts).
+Settings > Notifications says "Notifications désactivées sur cet appareil." with an "Activer" button under it (no paragraph squeezed beside the button), and re-reads the permission when the app returns to the foreground, so the card goes away once it is granted from the system settings. See [durable-rules](docs/wiki/durable-rules-ui-components-and-text.md).
 
 ### Fixed - the agenda and your own profile open from the device when the server cannot be reached
 
@@ -2518,7 +2518,7 @@ The success card no longer replaces the grid the instant the answer is found: th
 
 ### Changed - no long dash and no bullet glyph anywhere, `-` and `·` only
 
-Every en dash, em dash and bullet of the messages, native strings, store texts, code and docs became `-` or the middle dot `·`, and a test (`no-long-dashes.test.mjs`) keeps them out ([durable-rules](docs/wiki/durable-rules.md#ui-and-i18n---frontendarchitecture-auth-native-prompts)).
+Every en dash, em dash and bullet of the messages, native strings, store texts, code and docs became `-` or the middle dot `·`, and a test (`no-long-dashes.test.mjs`) keeps them out ([durable-rules](docs/wiki/durable-rules-ui-components-and-text.md)).
 
 ### Fixed - an Android app paused off screen closes its socket and stops polling, even while its page still says `visible`
 
@@ -5194,7 +5194,7 @@ Seven reading entries are deleted with their reason and fourteen are merged into
 The owner's rule of 2026-11-14 - no new alpha while a reading is owed, and none is left waiting - applied
 to 34 entries: twenty read or deleted, eight turned into the defects or work they measured, two new
 defects filed, the rest reduced to their phone halves; and the readings of code not yet in a stable dropped,
-to be written again when that code ships ([durable-rules](docs/wiki/durable-rules.md#release-and-ci---cicd)).
+to be written again when that code ships ([durable-rules](docs/wiki/durable-rules-release-deploy.md)).
 
 ### Fixed - editing a CanaReel's caption no longer answers 400
 
@@ -7335,7 +7335,7 @@ extension's log lines are readable on a store build ([mobile](docs/wiki/frontend
 
 ### Fixed - the dev deploy of `v1.6.4-alpha.1` failed on a `grep -q` under pipefail
 
-`rolling.sh` matched the large `nginx -T` dump with `printf | grep -q`, which fails under `pipefail` exactly when the line is found. That pipeline, and every other one ending in `grep -q`, `head`, `sed q` or an `awk` that exits, now reads its input to the end, and `pipefail-early-reader.test.mjs` refuses a new one. The frozen `rolling-fixture/` copies of older releases' libraries still carry the defect, so a rollback to those releases would run it ([durable-rules](docs/wiki/durable-rules.md#release-and-ci---cicd), [cicd](docs/wiki/cicd.md)).
+`rolling.sh` matched the large `nginx -T` dump with `printf | grep -q`, which fails under `pipefail` exactly when the line is found. That pipeline, and every other one ending in `grep -q`, `head`, `sed q` or an `awk` that exits, now reads its input to the end, and `pipefail-early-reader.test.mjs` refuses a new one. The frozen `rolling-fixture/` copies of older releases' libraries still carry the defect, so a rollback to those releases would run it ([durable-rules](docs/wiki/durable-rules-release-deploy.md), [cicd](docs/wiki/cicd.md)).
 
 ### Changed - `posts.pinned`, the retired global pin, is no longer mapped by the post entity
 
@@ -7379,7 +7379,7 @@ The group management panel (and members, media, channel settings) left about 70 
 
 ### Changed - there is no `1.6.4` stable, and production goes from `1.6.3` to `1.6.5`
 
-`1.6.4-alpha.4` passed every reading, but its tree still carried the `1.6.3` store notes, and the `1.6.5` work had already merged. The store notes now name `1.6.5` ([durable-rules](docs/wiki/durable-rules.md#release-and-ci---cicd)).
+`1.6.4-alpha.4` passed every reading, but its tree still carried the `1.6.3` store notes, and the `1.6.5` work had already merged. The store notes now name `1.6.5` ([durable-rules](docs/wiki/durable-rules-release-deploy.md)).
 
 ### Fixed - a repost proposal's bell row no longer shows the text of a post later made "Entre étudiants"
 
@@ -8703,12 +8703,12 @@ legacy GET stays, counted, for installed clients
 
 Documentation keeps the verdicts about the hosting and drops the details of machines this project
 does not own; the guard now also reads env templates, shell scripts and source comments
-([durable-rules](docs/wiki/durable-rules.md#no-path-of-one-workstation-enters-the-repository---a-path-is-relative-to-it-or-it-is-local-configuration)).
+([durable-rules](docs/wiki/durable-rules-contracts-public-repo.md)).
 
 ### Security - personal data removed from documentation and test fixtures
 
 Documentation and fixtures name roles and fictional people only, and the deploy template no longer
-carries an account id as a default ([durable-rules](docs/wiki/durable-rules.md#a-measurement-taken-from-production-names-roles-and-counts-never-people---this-repository-is-public)).
+carries an account id as a default ([durable-rules](docs/wiki/durable-rules-contracts-public-repo.md)).
 
 ### Fixed - the camera and microphone no longer switch on for a moment after leaving the reel camera
 
@@ -11430,7 +11430,7 @@ The outbox asked whether the group still existed before every send (a reply reac
 
 ### Session state of 2026-10-12, and three release rules
 
-The queue and backlog now name what `v1.2.5` does not carry, the user's decisions of the day and the open pull requests; three release rules were added ([durable-rules](docs/wiki/durable-rules.md#release-and-ci---cicd)).
+The queue and backlog now name what `v1.2.5` does not carry, the user's decisions of the day and the open pull requests; three release rules were added ([durable-rules](docs/wiki/durable-rules-release-deploy.md)).
 
 ### Fixed - the typing bubble stands clear of the composer instead of sitting on its edge
 
@@ -11555,7 +11555,7 @@ The delegation state and its approval still tested the Stripe account columns, s
 
 ### Changed - the user's 2026-10-11 decisions recorded
 
-Standing release authority for the lead agent, the Docker prune above 75 % (images and build cache only), no native camera, CanaReels in chats starting with RC-0, the Pixel 6a as observation only, and Apple's submission order ([durable-rules](docs/wiki/durable-rules.md#release-and-ci---cicd)).
+Standing release authority for the lead agent, the Docker prune above 75 % (images and build cache only), no native camera, CanaReels in chats starting with RC-0, the Pixel 6a as observation only, and Apple's submission order ([durable-rules](docs/wiki/durable-rules-release-deploy.md)).
 
 ### Changed - release notes of 1.2.4
 
@@ -12205,7 +12205,7 @@ A 404 avatar is remembered for the server's own 10 minutes (it was re-asked 11-1
 
 ### Changed - the backlog is trimmed to what is still owed
 
-Twelve sections proven shipped or stale are gone, three durable rules were added (a new read path needs its old data repaired first, an uninstallable artifact is no delivery path, a floor is raised against the recorded population), and one CI item was filed ([backlog](docs/wiki/backlog.md), [durable-rules](docs/wiki/durable-rules.md#release-and-ci---cicd)).
+Twelve sections proven shipped or stale are gone, three durable rules were added (a new read path needs its old data repaired first, an uninstallable artifact is no delivery path, a floor is raised against the recorded population), and one CI item was filed ([backlog](docs/wiki/backlog.md), [durable-rules](docs/wiki/durable-rules-release-deploy.md)).
 
 ### Changed - the backlog sheds what shipped, and the evidence moves to the wiki
 
@@ -12334,7 +12334,7 @@ a row never moves when its name arrives ([chat](docs/wiki/frontend/modules/chat-
 
 ### Fixed - messages and Graine seeds received after an in-session PIN change are sealed under the new key
 
-The message pipeline and the Graine runtime captured the device key at login and kept sealing under it after a PIN change, leaving data unreadable at the next launch; they now read the key at each write ([durable-rules](docs/wiki/durable-rules.md#mls-state-and-keys---mls-protocol-auth)).
+The message pipeline and the Graine runtime captured the device key at login and kept sealing under it after a PIN change, leaving data unreadable at the next launch; they now read the key at each write ([durable-rules](docs/wiki/durable-rules-mls-state-writes.md)).
 
 ### Documented - the Mi 9T reading campaign on v1.0.4-alpha.3: what passed, and five defects it found
 
@@ -13194,7 +13194,7 @@ Every client now reads a video sealed in 1 MiB authenticated segments (STREAM), 
 
 ### Changed - the session state and the backlog match the repository of 2026-10-01
 
-What `v0.18.32` and `0.18.33-alpha.1` carry, the `301`, today's owed readings and four new durable rules, each re-derived from a tag or a measurement ([backlog](docs/wiki/plan.md#readings-owed), [durable-rules](docs/wiki/durable-rules.md#release-and-ci---cicd)).
+What `v0.18.32` and `0.18.33-alpha.1` carry, the `301`, today's owed readings and four new durable rules, each re-derived from a tag or a measurement ([backlog](docs/wiki/plan.md#readings-owed), [durable-rules](docs/wiki/durable-rules-release-deploy.md)).
 
 ### Fixed - a message answered from the notification shade no longer comes back as a new notification
 
@@ -13561,7 +13561,7 @@ Color now transitions on its own 200ms/no-delay timing, matching the row
 ### Changed - no path of one workstation is written in the repository any more
 
 Fourteen drive-letter, home-directory and worktree paths are replaced by repo-relative forms or
-placeholders ([durable-rules](docs/wiki/durable-rules.md#no-path-of-one-workstation-enters-the-repository---a-path-is-relative-to-it-or-it-is-local-configuration)).
+placeholders ([durable-rules](docs/wiki/durable-rules-contracts-public-repo.md)).
 
 ### Fixed - a post's notification showed its Markdown (`**`, `##`) and mentions as raw ids
 

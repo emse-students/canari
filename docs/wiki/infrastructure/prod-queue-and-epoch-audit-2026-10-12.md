@@ -23,7 +23,7 @@ person who added the members (median 6.7 KB, section 20 of
 
 Measured on production with read-only `SELECT`s and `docker logs`, 2026-10-12 08:53-09:10 UTC.
 People are named by role only
-([durable-rules](../durable-rules.md#a-measurement-taken-from-production-names-roles-and-counts-never-people---this-repository-is-public)).
+([durable-rules](../durable-rules-contracts-public-repo.md)).
 Group ids are cut to 8 hex characters. Nothing was written to production.
 
 ## 1. The queue, measured

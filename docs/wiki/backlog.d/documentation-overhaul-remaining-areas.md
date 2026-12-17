@@ -28,7 +28,7 @@ sides. One pull request per area (fewer, larger pull requests).
 | 5 | `frontend/` top level (35) | 380k | `mobile.md` (97k), `design-reference` (46k), `offline-and-weak-network` (39k), `architecture` |
 | 6 | Product pages at `docs/wiki/` (about 40) | 420k | `profiles-and-access` (57k), `legacy-compatibility` (31k), `mail-client*`, `cotisations`, `engagement`, `bookings-chantier`, `sessions`, `spaces-and-audiences-reform`, `moderation-*` |
 | 7 | `infrastructure/` (24) and `runbooks/` | 100k | `authentik.md` (26k) first; keep operations steps, drop incident chapters |
-| 8 | CI and quality: `cicd.md` (63k), `testing-methodology` (49k), `test-suite-reform`, `workflow-migration`, `ecosystem-convergence`, `development`, `durable-rules` | 330k | `cicd.md` only after the open pull requests editing it merge. `durable-rules.md` (122k) last: each rule one line plus its link |
+| 8 | CI and quality: `cicd.md` (63k), `testing-methodology` (49k), `test-suite-reform`, `workflow-migration`, `ecosystem-convergence`, `development`, `durable-rules` | 330k | `cicd.md` only after the open pull requests editing it merge. `durable-rules.md` (DONE: an index plus 49 `durable-rules-<area>.md` pages, each rule one bullet) |
 | 9 | `compliance/` (5) | 32k | Register of processing (24k) is a legal table: restructure, do not summarise away rows |
 | 10 | `backlog.d/` (55 entries) | 116k | Each entry shrinks to what is not done; shipped detail goes |
 | 11 | French plain-language pages per area | new | One short page per area in `docs/user-guide/` |

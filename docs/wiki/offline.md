@@ -4,7 +4,7 @@
 > faire hors ligne. L'app hors ligne doit être parfaitement utilisable, sauf que tout ce qui a besoin
 > d'internet est mis en attente."* Recorded as decision 12 of
 > [owner-decisions-of-2026-11-30](decisions/owner-decisions-of-2026-11-30.md); the durable form is in
-> [durable-rules](durable-rules.md#offline---offline): **every user action that can be queued is queued durably,
+> [durable-rules](durable-rules-mobile-offline-and-mail.md): **every user action that can be queued is queued durably,
 > every action that cannot be queued says so BEFORE the tap, and a screen opens on what the device has.**
 > The charter principle it serves is the second, *the essential is never lost* ([principes](../principes.md)).
 

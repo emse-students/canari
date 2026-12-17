@@ -4,7 +4,7 @@ Requested by the user on 2026-10-08, after reading both existing patterns on a p
 
 ## CLOSED 2026-10-14 - the final shape, do not reopen
 
-Every menu of the app was inventoried on 2026-10-14 (every route under `frontend/src/routes`, every `$state` holding a tab, every `role="tablist"`, every `overflow-x-auto`) and each one now has ONE of two shapes. A change that adds a third shape is a regression, and `lib/styles/sectionMenus.test.ts` fails on it; the rule is in [durable-rules](../durable-rules.md#ui-and-i18n---frontendarchitecture-auth-native-prompts).
+Every menu of the app was inventoried on 2026-10-14 (every route under `frontend/src/routes`, every `$state` holding a tab, every `role="tablist"`, every `overflow-x-auto`) and each one now has ONE of two shapes. A change that adds a third shape is a regression, and `lib/styles/sectionMenus.test.ts` fails on it; the rule is in [durable-rules](../durable-rules-ui-components-and-text.md).
 
 | Shape | When | Where |
 | --- | --- | --- |

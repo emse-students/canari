@@ -115,4 +115,4 @@ accuses because the network went.
 ## See also
 
 - [call-service](call-service.md), [call-service-p2p](call-service-p2p.md)
-- [chat-delivery calls](chat-delivery-internal.md), [durable-rules](../durable-rules.md#calls-and-their-record---call-service)
+- [chat-delivery calls](chat-delivery-internal.md), [durable-rules](../durable-rules-services-calls-presence-sessions.md)

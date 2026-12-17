@@ -34,4 +34,4 @@ Recorded so no question answered here is asked again.
 13. **MiConnect's in-app-browser `gate` is our own stack, not an install on the school's host** (owner, 2026-11-25): a
     service inside MiConnect's own compose project, built from this repository, needs no agreement from the school's IT
     department; the lead deploys it once the sibling sites have shipped theirs (item 11). It went live in production on
-    2026-11-26. Recorded as a rule in [durable-rules](../durable-rules.md#the-shared-host-and-what-it-does-to-every-operation---estate-migration).
+    2026-11-26. Recorded as a rule in [durable-rules](../durable-rules-shared-host.md).

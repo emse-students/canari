@@ -1055,7 +1055,7 @@ F4, question 3 is F5, question 4 is F6 (section 0).
   the owner's hand-merge; run on both estates by `v1.6.3`, its one flagged post carried).
   `posts.pinned` was read by nothing, then unmapped from the entity (2026-11-04), then dropped by
   134 (held: a DROP) in a LATER release, since an older image still named it in every INSERT
-  ([durable-rules](durable-rules.md#release-and-ci---cicd)). 128 NOTICEs every pin it does not carry: each
+  ([durable-rules](durable-rules-release-deploy.md)). 128 NOTICEs every pin it does not carry: each
   governed space where the post is visible but that had no room, and each flagged post pinned
   nowhere (visible in no governed space, or not live at run time - hidden, scheduled, an expired
   reel); nothing re-runs it, so the run's log is the re-pin-by-hand list.

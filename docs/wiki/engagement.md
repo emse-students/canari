@@ -726,7 +726,7 @@ production-SHAPED fixture: 3,000 users on two campuses (80/20), six formations, 
 `user_follows` rows (109,746 accepted, median 29 accepted follows per user, a 5 % tail at ~200);
 150 entities; 24,000 entity follows; 6,000 memberships; 100 blocks; 3,000 dismissals; the indexes
 production carries (`followerUserId`, `followedUserId`, the unique pair). The fixture is a SHAPE, not
-production ([durable-rules](durable-rules.md#a-proportion-measured-in-another-browser-on-another-route-without-the-session-is-a-shape---and-a-shape-can-invert)):
+production ([durable-rules](durable-rules-contracts-claims-and-gates.md)):
 
 | Statement | Viewer | Execution | Buffers |
 | --- | --- | --- | --- |
@@ -1505,7 +1505,7 @@ one claim statement and the GC statement.
 
 Decision 14: the lead runs them, read-only, on production. Each runs inside a read-only transaction
 with a timeout, `EXPLAIN` first, and reports counts per campus and percentiles only - never an id
-([durable-rules](durable-rules.md#a-measurement-taken-from-production-names-roles-and-counts-never-people---this-repository-is-public)).
+([durable-rules](durable-rules-contracts-public-repo.md)).
 
 ```sql
 BEGIN TRANSACTION READ ONLY;

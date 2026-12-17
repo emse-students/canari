@@ -9,7 +9,7 @@ real community existed, and three of them have since turned out wrong.
 
 Measured on production with read-only `SELECT`s (`default_transaction_read_only = on`) on
 2026-10-21. Counts only, no person and no group id
-([durable-rules](../durable-rules.md#a-measurement-taken-from-production-names-roles-and-counts-never-people---this-repository-is-public)).
+([durable-rules](../durable-rules-contracts-public-repo.md)).
 
 ## The model in one paragraph
 

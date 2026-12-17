@@ -19,7 +19,7 @@ The unread COUNT a device shows is the server's (`listUnreadCounts`: newer than 
 marks, the membership and `UNREAD_TRACKED_SINCE_MS`) plus what landed live after it counted
 ([chat](frontend/modules/chat-unread-counts.md)).
 
-**The rule** ([durable-rules](durable-rules.md#community-channels---chat-social-service)):
+**The rule** ([durable-rules](durable-rules-channels-lifecycle.md)):
 the receipt moves only where the reader SAW the message - a salon on screen, the window focused and
 visible AND, on web and desktop, touched by a person in the last two minutes (since 2026-11-11), the
 app in the foreground - or a notification banner that shows the message's text. Clearing
@@ -196,7 +196,7 @@ keeps its banner on the reader's phone while the PC sits idle.
 **This chantier is closed. Do not re-open it on a report that a salon "was marked read" without
 first finding a NEW path that writes `readMarks`** - the two doors above are the only ones, and each
 row of the census carries its evidence. A new door is added to this table in the commit that adds
-it ([durable-rules](durable-rules.md#community-channels---chat-social-service)).
+it ([durable-rules](durable-rules-channels-lifecycle.md)).
 
 What is NOT part of it, and stays where it lives:
 

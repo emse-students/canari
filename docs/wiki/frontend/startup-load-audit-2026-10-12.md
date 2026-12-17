@@ -5,7 +5,7 @@ charger tout ce qui est charge a chaque fois"* and *"un message que j'envoie met
 apparaitre"*. Two exported Firefox consoles of the production web client (`canari.emse.fr`,
 `v1.2.5`, the user's account), read with the method of the
 [first console audit](web-console-log-audit-2026-10-12.md). Identities are roles, never people
-([durable-rules](../durable-rules.md#a-measurement-taken-from-production-names-roles-and-counts-never-people---this-repository-is-public)).
+([durable-rules](../durable-rules-contracts-public-repo.md)).
 Companions: the heavy-state performance audit (PR #1776, read from
 code) and [notification-to-conversation-latency](notification-to-conversation-latency.md) (the tap
 path on the Mi 9T).
