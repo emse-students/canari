@@ -98,15 +98,16 @@ Answer: `{state, used_ease_of_payment[, signature]}` - **no amount, no expiry da
 key, so `postForm` is told the answer key (`state`): a body carrying it is logged once at LOG as
 `-> state 6 (fields: ...)`, and only a body without it is dumped, redacted, as an unrecognised answer.
 
-**The `signature`** (doc, read 2026-10-27; **the composition is not measured**): MD5, built like every
+**The `signature`** (doc, read 2026-10-27; **measured 2026-12-17 on 28 real requests: the documented composition holds by `request_uuid`, and fails by `order_ref`, [section 7](#7-reconciliation---the-sweep-lydias-documentation-asks-for)**): MD5, built like every
 Lydia signature (pairs sorted by key, `&`, then `&` and the key), over **`amount`** and **the id the call
 named** (`request_id`, `request_uuid` or `order_ref`), with the **Business private token**. So
 `md5("amount=<amount>&request_uuid=<uuid>&<key>")` for a read by uuid. Two consequences:
 
 - The answer carries no amount, so the signature can only be recomputed over the amount the CALLER
   expects - which makes one comparison prove both the origin and the amount the request was issued for.
-  Canari writes the amount exactly as `request/do` sent it (`"12.50"`, `lydiaAmountString`); whether
-  Lydia signs that same string, or `"12.5"`, is the unmeasured part, and a wrong guess fails closed.
+  Canari writes the amount exactly as `request/do` sent it (`"12.50"`, `lydiaAmountString`); Lydia
+  signs that same string (measured: 28/28 verify, one cent more is a mismatch). By order_ref the
+  composition is unknown, so core answers `unprovable` and nothing is settled on it.
 - **The `state` is not in the signed set.** The signature proves which request and which amount the
   answer is about, not what it says about them: the state still rests on the TLS read from Lydia's host.
 
@@ -366,31 +367,35 @@ sweep** (`LydiaReconciliationService`, social-service, since 2026-10-27) is the 
   lock removed, the boutique case wrote more than one. Two replicas sweeping in one tick (a deploy's
   overlap) take the same locks, so the same argument covers them - but what was MEASURED is one sweep
   against seven returns, not two sweeps.
-- **The switch: OFF in production until the amount format is measured** (decided 2026-10-27).
+- **The switch: ON on both estates** (dev since 2026-10-27, production since the measurement below, 2026-12-17).
   `LYDIA_RECONCILE_ENABLED`, social-service, COMPUTED by `render-env.sh`
-  (`compute_lydia_reconcile_enabled`), as `LIVE_ENABLED` was until 2026-10-30: `true` on dev, `false` on production, `true`
-  on a local estate. Anything but exactly `true` is OFF: no row is selected, Lydia is not called, and the
-  only trace is ONE startup line (`[RECONCILE] Lydia reconciliation sweep OFF ...`); the hourly line is
-  not written. Production is turned on by a commit changing that function, after the measurement below.
-- **What is owed before production is switched on** (the user's, one-off; the probe command is in the
-  pull request that built the sweep, #2595):
-  1. On a VALIDATED sandbox Business: which amount string the `request/state` `signature` is computed
-     over (`0.50`, `0.5`, `50`, `0,50`), read by `request_uuid` AND by `order_ref`, and on a PAID and on a
-     CANCELLED request. The probe runs inside the dev core container (it holds the sandbox Provider
-     token); the Business key and vendor token come from a `chmod 600` file on the host, never from the
-     command line. Anything but `0.50` everywhere: fix `lydiaStateSignedFields` first.
-  2. One full dev sweep read in its logs (a `verified` line per row, the hourly line), then one clean day
-     of dev logs: no `does NOT verify`, no `still unproven` close that a callback later contradicts.
-  3. A READ-ONLY count on production of what the first tick will read and then close:
-     `SELECT count(*), min("expiresAt") FROM product_checkouts c WHERE c.status = 'open' AND
-     c."expiresAt" <= now() - interval '5 minutes' AND EXISTS (SELECT 1 FROM associations a WHERE
-     a."lydiaAccountId" = c."vendorToken" AND a."lydiaBusinessKeyCiphertext" IS NOT NULL)`. Every one of
-     them is read, oldest first, 50 per tick, and settled, cancelled at Lydia or closed `expired` on its answer.
-  4. On the sandbox: which Lydia refusal codes are PERMANENT, for `request/state` and for `request/cancel`,
-     on a request Lydia ISSUED - above all error `2` on an issued-then-expired uuid (measured only on a
-     never-issued one), then a Business blocked then unblocked, a revoked then restored token, a uuid under
-     another vendor token. Only a code measured final joins its allowlist; until then such rows are retried
-     every tick.
+  (`compute_lydia_reconcile_enabled`, `true` whatever the estate). Anything but exactly `true` is OFF: no
+  row is selected, Lydia is not called, and the only trace is ONE startup line (`[RECONCILE] Lydia
+  reconciliation sweep OFF ...`); the hourly line is not written. The off path is a commit reverting that
+  function. **The switch is kept** because one reader still needs `false`: a LOCAL stack restored from a
+  production dump (`env-from-prod.sh` blanks it), which must never reconcile against the real Lydia; and
+  the integration specs flip it.
+- **What was measured before production was switched on** (2026-12-17, READ-ONLY, on 28 REAL production
+  requests, through core's own `request-state` with `expectedAmountCents`; verdicts only, no key handled):
+  1. **By `request_uuid`: 28/28 `verified`** - 9 paid (2.00 to 50.00 euros), 3 cancelled, 3 expired, 13
+     ended-but-open (12 state 6, 1 state 5). A control with one cent more answered `mismatch`. So
+     `lydiaStateSignedFields` is right: the amount written as `request/do` sent it (`12.34`) and the uuid.
+  2. **By `order_ref`: 28/28 `mismatch`** on the same requests, the state identical. What Lydia signs on
+     an order_ref read is NOT `amount` + `order_ref`, and the right composition is UNKNOWN (not measured).
+     Core therefore answers **`unprovable`** to every signed order_ref read - never `verified`, and no
+     longer a `mismatch` (an ERROR accusing another key or amount of a good answer). In the sweep, an
+     attempt with no uuid (its `request/do` never answered one: rare, none among the 28) is handled
+     fail-closed: a `paid` answer settles nothing and the attempt stays open (accused once while it
+     lasts; its confirm callback or the payer's return, which read by order_ref without verifying, still
+     record the payment - no payer loses money to this); `declined` or ended releases it (no money can
+     move); `open` waits. The "not found" order_ref answer (unsigned) still closes `cancelled`. Forms
+     are always read by uuid. Obtaining the uuid another way is not built: the confirm callback carries
+     `request_id` (the numeric id), whose signed composition is unmeasured too.
+  3. **What the first tick reads:** the 13 ended boutique attempts, all unpaid; the first tick closes
+     them and nobody loses money. 0 pending Lydia form answers.
+  4. **Still unmeasured:** which Lydia refusal codes are PERMANENT for `request/state` and `request/cancel`
+     on a request Lydia ISSUED (error `2` on an issued-then-expired uuid above all). Both allowlists stay
+     EMPTY, so every refusal is retried and accused - safe, not final.
 - **What it reports.** One line per row it reads, and once an hour
   `[RECONCILE] last hour - forms: examined= settled= released= unchanged= skipped-unverified= refused=
   unavailable= errors=; boutique: ...; boutique attempts left open on an answer not final: M; ended
