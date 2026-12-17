@@ -1560,8 +1560,25 @@ here:** a request/do that reaches Lydia after core's 60 s bound (Lydia's own pro
 Canari's wait) may still create a request after the 3-minute window; if that attempt was meanwhile
 read `not-found` and closed, a payment for it is still recorded by its callback (paid over a closed
 row, at ERROR). What a confirmed callback answered `open` leaves is still open
-([backlog](../../backlog.d/forms-payments-and-shop.md#p2---a-confirmed-lydia-callback-answered-open-leaves-a-top-up-unrecorded-or-id-less-left-from-2218-2026-10-21)).
+([backlog](../../backlog.d/forms-payments-and-shop.md#p2---a-confirmed-lydia-callback-answered-open-built-dormant-on-production-until-the-sweep-switch-is-on)).
 Concurrent attempts of DIFFERENT buyers can still oversell `maxPurchasesTotal`, as before this lot.
+
+## A confirm callback Lydia's state lags behind (migration 219)
+
+Lydia can answer `open` to a state read of a request whose callback already said confirmed. The callback
+is never the payment (a payout manager who knows the key they typed can sign a confirm for an unpaid
+checkout), so a verified confirm that still reads `open` changes no money:
+
+- `handlePurchaseCompleted` re-reads the attempt from the database (the payer's return may have settled
+  it meanwhile: the record then takes the callback's request id) and, if still `open`, stamps
+  `product_checkouts."confirmCallbackAt"` once (`keepConfirmEvidence`).
+- `LydiaReconciliationService.sweepConfirmedCallbacks` (5-minute tick, behind `LYDIA_RECONCILE_ENABLED`
+  like the rest of the sweep) reads each such attempt at Lydia again once the evidence is a minute old,
+  with the signature verified over the row's amount, and settles ONLY on a verified `paid` through
+  `applyRequestState`. `open`, unsigned, mismatched or refused answers leave the attempt untouched; the
+  end-of-life sweep still owns the cancel and the close.
+- Proven in `lydia-confirmed-callback.spec.ts` (a forged confirm that Lydia keeps answering `open` grants
+  nothing; a verified paid records once, the one writer being `settlePaidCheckout` under its row lock).
 
 ## A form answer sends one order_ref per request (2026-10-27)
 
