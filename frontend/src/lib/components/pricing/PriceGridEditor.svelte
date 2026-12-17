@@ -229,7 +229,7 @@
     if (refocus) menuAnchor?.focus();
   }}
 >
-  <div class="flex flex-col p-1" data-testid="criterion-menu">
+  <div class="flex flex-col" data-testid="criterion-menu">
     {#each menu as item (item.kind)}
       <button
         type="button"

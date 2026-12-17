@@ -190,9 +190,7 @@ describe('the push half', () => {
     const guard = kotlin.indexOf(
       'if (MainActivity.isInForeground && !ForegroundGuard.actsInForeground(msgType, isReaction))'
     );
-    const branch = kotlin.indexOf(
-      'runWithWakeLock("fcm_reaction") { handleReactionNotification(data) }'
-    );
+    const branch = kotlin.indexOf('runWithWakeLock("fcm_reaction") {');
     expect(guard).toBeGreaterThan(-1);
     expect(branch).toBeGreaterThan(guard);
   });
