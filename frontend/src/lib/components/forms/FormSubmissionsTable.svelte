@@ -209,6 +209,8 @@
             ? m.form_responses_method_cash()
             : m.form_responses_method_online(),
       })}
+    {:else if sub.paidTwinOverCapacity}
+      {m.form_responses_waiting_refund_owed({ status: statusLabel(sub.paymentStatus) })}
     {:else}
       {statusLabel(sub.paymentStatus)}
     {/if}

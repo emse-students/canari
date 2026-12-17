@@ -16,8 +16,27 @@ describe('paymentMethodOf', () => {
       paymentMethodOf(row({ paymentStatus: 'paid', totalPaid: 1500, paymentRequestId: 'r1' }))
     ).toBe('online');
     expect(
-      paymentMethodOf(row({ paymentStatus: 'pending', totalPaid: 1500, stripeSessionId: 'u1' }))
+      paymentMethodOf(
+        row({ paymentStatus: 'paid_over_capacity', totalPaid: 1500, stripeSessionId: 'u1' })
+      )
     ).toBe('online');
+  });
+
+  it('says nothing where no money landed, whatever request or method the row still names', () => {
+    for (const paymentStatus of [
+      'pending',
+      'payment_due',
+      'cancelled',
+      'expired',
+      'pending_cash',
+    ]) {
+      expect(
+        paymentMethodOf(row({ paymentStatus, totalPaid: 1500, paymentRequestId: 'r1' }))
+      ).toBeNull();
+      expect(
+        paymentMethodOf(row({ paymentStatus, totalPaid: 800, paymentMethod: 'cash' }))
+      ).toBeNull();
+    }
   });
 
   it('reads money landed with no request recorded as online', () => {
@@ -26,10 +45,7 @@ describe('paymentMethodOf', () => {
   });
 
   it('reads cash from the one value the column ever holds', () => {
-    expect(
-      paymentMethodOf(row({ paymentMethod: 'cash', paymentStatus: 'pending_cash', totalPaid: 800 }))
-    ).toBe('cash');
-    // A cash answer later paid in person keeps being cash.
+    // A cash answer paid in person is cash.
     expect(
       paymentMethodOf(row({ paymentMethod: 'cash', paymentStatus: 'paid', totalPaid: 800 }))
     ).toBe('cash');

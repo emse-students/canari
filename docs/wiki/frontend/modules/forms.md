@@ -4528,7 +4528,8 @@ the form. The rule is `apps/social-service/src/forms/option-quota.ts`; the clien
   correction and not a refusal.
 - **Which answers hold a place of an option** (`QUOTA_COUNTED_SQL`): the rows that hold a seat (`seatHoldingWhere`:
   paid, free, cash waiting, an online payment within its hold, a promoted one within its hold) AND the rows on the
-  waiting list (they are promised a seat, so a pick of a limited option is theirs). A `paid_over_capacity`,
+  waiting list (they are promised a seat, so a pick of a limited option is theirs) - EXCEPT a waiting answer whose
+  person also has a `paid_over_capacity` answer on the form (below), which holds no phantom place. A `paid_over_capacity`,
   cancelled, expired or refunded row frees its pick. The hold's own clock (`PENDING_HOLD_CUTOFF_SQL`) is read in the
   statement, so a lapsed hold frees its place with no job. Single choices and multiple choices are both counted
   (`jsonb_array_elements_text`, one pick per element).
@@ -4561,15 +4562,29 @@ the form. The rule is `apps/social-service/src/forms/option-quota.ts`; the clien
   toward a quota (they are promised a seat); and a `paid_over_capacity` answer whose option filled stays over
   capacity when its turn comes (a refund stays owed) instead of overbooking. **Its waiting twin then STAYS
   waiting** (`planPromotion` answers null): promoting it to `payment_due` would ask the person to pay twice, and
-  `resumePayment` would refuse it as an answer already given while its seat sat held for nothing. The automatic
-  promotion passes to the NEXT in line (the list is read again past the answers that stayed, so the head never
-  blocks it); the promotion by hand answers 409 `WAITLIST_PAID_TWIN_FULL` (the client shows its generic refusal) and
-  moves nothing; nobody is told, since the notice follows a promotion. The twin leaves the list when its refund is
-  made (or when the option has a place again and a later promotion converts it).
+  `resumePayment` would refuse it as an answer already given while its seat sat held for nothing. It keeps its rank,
+  but it holds NO place of any option while its twin is over capacity (`QUOTA_COUNTED_SQL`): it only converts when a
+  place exists, and `planPromotion` asks the one door for the twin's picks (the waiting row and the twin left out)
+  before it converts, so the conversion cannot overbook. The same check guards a plain waiting answer: one whose own
+  option filled meanwhile (a quota lowered, a refunded twin whose pick counts again) stays waiting too. The
+  automatic promotion passes to the NEXT in line (the list is read again past the answers that stayed, so the head
+  never blocks it); the promotion by hand answers 409 `WAITLIST_PAID_TWIN_FULL` (the client shows its generic
+  refusal) and moves nothing; nobody is told, since the notice follows a promotion. **The state is accused ONCE, where
+  it is entered**: `markPaid` logs the refund owed at ERROR when the payment lands over capacity; each promotion
+  pass only logs at debug that the answer stays. **The manager's list says it**: `getSubmissions` marks such an
+  answer `paidTwinOverCapacity` and the status pill reads "En attente · a deja paye, remboursement du".
+  It leaves the list when the refund is made (the twin becomes `refunded`, the waiting answer counts again) or
+  when a place exists and a later promotion converts it.
   **The pre-settle checks** of `resumePayment` and `switchToCash` skip a row that holds its own seat (a quota lowered
-  by a manager after the pick was taken never locks that person out of paying). A known cost: a payer whose open
-  request was in fact PAID, on a full option, is told `OPTION_FULL` before the settle reads the payment; the
-  callback or the sweep records it as `paid_over_capacity` (refund owed), as any late payment. The person and the managers are told
+  by a manager after the pick was taken never locks that person out of paying). **The settle speaks first**: a `FORM_FULL` or
+  `OPTION_FULL` raised before the settle of a row that names a request first READS that request (read-only,
+  `paidBeforeFullRefusal`): read paid, it is recorded like a callback (`markPaid`, over capacity when nothing is
+  left: a refund is owed) and the payer is answered `alreadyPaid`; read open, declined or cancelled, the refusal
+  stands; a read that fails or answers `unknown` is `PREVIOUS_PAYMENT_OPEN`, as the settle itself answers an unknown
+  state - never "no place left" over money that may have left the account. **The hold is judged again under the
+  lock** (`resumePayment`, database clock): one that lapsed during the call to Lydia asks for the form's capacity
+  AND the option's places again, so it cannot re-enter over a full quota (the old "decided once" rule, which
+  let it, is gone; a refusal then comes after the request was cancelled, nothing charged, the answer retryable). The person and the managers are told
   of a `paid_over_capacity` by the same channels whatever its cause (return page, responses list, organiser bell,
   guest receipt), and since #5002 those texts name "the form or an option" instead of "the form".
 - **Not on an anonymous form**: its answers wait in `form_answer_held` for their batch, outside the rows counted.
@@ -4602,9 +4617,9 @@ A paid form's sheet gains two columns after "Statut": **how it was paid** and **
 treasurer reconciles the sheet with the statement row by row. A free form has neither column. **The method is
 DERIVED from the row** (`payment-method.ts`, review of #5002), because the database stores `'cash'` for cash alone:
 an online payment leaves `paymentMethod` NULL and names `paymentRequestId` / `stripeSessionId`, a free or fully
-discounted row names nothing. So: `cash` -> cash; status `free` -> blank (nothing was paid); a request id on the
-row, or a paid / over-capacity / refunded row with `totalPaid > 0` -> `online`; anything else (an unpaid pending
-row, a charge never issued) -> blank. The reference is the Lydia request id, written for an online row only. The
+discounted row names nothing. So: ONLY where money landed (`paid`, `paid_over_capacity`, `refunded`): `cash` -> cash; a request id on the row, or
+`totalPaid > 0` -> `online`. Every other status (pending, expired, cancelled, cash expected, free) is blank, even when
+the row still names a request: nobody paid by it. The reference is the Lydia request id, written for an online row only. The
 words travel as every other (the server owns none): `ExportLabels.method`, `.reference` and `.methods` (derived
 method to word), built by `exportLabels()`. A build older than the columns sends none, and the export is then
 written without them, with a `[LEGACY]` debug line (never a refusal). A method with no word is written as its key

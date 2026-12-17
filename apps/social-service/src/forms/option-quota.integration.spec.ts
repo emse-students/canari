@@ -396,6 +396,92 @@ maybe('a quota per option, against PostgreSQL', () => {
       expect(await statusOf(gone)).toBe('pending');
     });
 
+    // The row a payer holds mid-payment, as a real submit leaves it: live `pending`, naming its request
+    // (and the Business it was issued to). `lapse` moves its hold past the 30 minutes.
+    const lapse = (id: string) =>
+      ds.query(
+        `UPDATE submissions SET "paymentRequestedAt" = now() - interval '31 minutes' WHERE id = $1`,
+        [id]
+      );
+
+    it('resumePayment: a hold that lapses DURING the settle asks for the option and the form again', async () => {
+      // The option: the quota is taken by somebody else while the call to Lydia lasts.
+      const formId = await paidForm();
+      const sent: any = await send(formId, U(1), 'o-yes', { payerEmail: 'a@example.org' });
+      (axios.post as jest.Mock).mockImplementationOnce(async () => {
+        await lapse(sent.submissionId);
+        await row(formId, U(2), 'paid', { totalPaid: 500 });
+        return { data: { outcome: 'cancelled' } };
+      });
+      expect(
+        await refusal(
+          service.resumePayment(sent.submissionId, U(1), { payerEmail: 'a@example.org' })
+        )
+      ).toEqual({ status: 400, code: 'OPTION_FULL' });
+      // The form: the last place goes the same way.
+      const capped = await makeForm({
+        requiresPayment: true,
+        basePrice: 500,
+        maxSubmissions: 1,
+        items: [{ ...BUS[0], options: options(undefined) }] as any,
+      });
+      const first: any = await send(capped, U(3), 'o-yes', { payerEmail: 'a@example.org' });
+      (axios.post as jest.Mock).mockImplementationOnce(async () => {
+        await lapse(first.submissionId);
+        await row(capped, U(4), 'paid', { totalPaid: 500 });
+        return { data: { outcome: 'cancelled' } };
+      });
+      expect(
+        await refusal(
+          service.resumePayment(first.submissionId, U(3), { payerEmail: 'a@example.org' })
+        )
+      ).toEqual({ status: 400, code: 'FORM_FULL' });
+    });
+
+    describe('the settle speaks first over a full option', () => {
+      const expiredWithRequest = async (formId: string, userId: string) => {
+        const sent: any = await send(formId, userId, 'o-yes', { payerEmail: 'a@example.org' });
+        await ds.query(`UPDATE submissions SET "paymentStatus" = 'expired' WHERE id = $1`, [
+          sent.submissionId,
+        ]);
+        return sent.submissionId as string;
+      };
+
+      it('a request read PAID is recorded (over capacity), never refused as full', async () => {
+        const formId = await paidForm();
+        const gone = await expiredWithRequest(formId, U(1));
+        await row(formId, U(2), 'paid', { totalPaid: 500 });
+        (axios.post as jest.Mock).mockImplementationOnce(async () => ({ data: { state: 'paid' } }));
+        const out: any = await service.resumePayment(gone, U(1), { payerEmail: 'a@example.org' });
+        expect(out).toEqual({ submissionId: gone, alreadyPaid: true });
+        expect(await statusOf(gone)).toBe('paid_over_capacity');
+        takeLogged(
+          'error',
+          /^\[Forms\] Late payment on submission .* is full \(quota 1\) - paid over capacity, refund owed$/
+        );
+        takeLogged('warn', /^\[Forms\] Payment on submission .* landed OVER CAPACITY .*$/);
+      });
+
+      it('a request read open still refuses OPTION_FULL, and an unreadable one is PREVIOUS_PAYMENT_OPEN', async () => {
+        const formId = await paidForm();
+        const gone = await expiredWithRequest(formId, U(1));
+        await row(formId, U(2), 'paid', { totalPaid: 500 });
+        (axios.post as jest.Mock).mockImplementationOnce(async () => ({ data: { state: 'open' } }));
+        expect(
+          await refusal(service.resumePayment(gone, U(1), { payerEmail: 'a@example.org' }))
+        ).toEqual({ status: 400, code: 'OPTION_FULL' });
+        (axios.post as jest.Mock).mockRejectedValueOnce(new Error('core is down'));
+        expect(
+          await refusal(service.resumePayment(gone, U(1), { payerEmail: 'a@example.org' }))
+        ).toEqual({ status: 409, code: 'PREVIOUS_PAYMENT_OPEN' });
+        takeLogged(
+          'warn',
+          /^\[Forms\] submission .*: previous payment request still open \(core is down\) - refused$/
+        );
+        expect(await statusOf(gone)).toBe('expired');
+      });
+    });
+
     it('switchToCash: a lapsed seat re-taken is refused over a full option, on an uncapped form', async () => {
       const formId = await paidForm();
       const gone = await released(formId, U(1));
@@ -438,7 +524,9 @@ maybe('a quota per option, against PostgreSQL', () => {
       expect(await statusOf(waiting)).toBe('waiting');
       expect(await statusOf(over)).toBe('paid_over_capacity');
       expect(await statusOf(next)).toBe('free');
-      expect(logger.warn).toHaveBeenCalledWith(expect.stringMatching(/STAYS waiting/));
+      // Said at debug on each pass, never accused again: the refund is accused once, where it landed.
+      expect(logger.debug).toHaveBeenCalledWith(expect.stringMatching(/STAYS waiting/));
+      expect(logger.warn).not.toHaveBeenCalled();
       // By hand, the manager is refused with a typed answer, nothing moves.
       const waitingRow = await ds.getRepository(Submission).findOneByOrFail({ id: waiting });
       expect(await ds.transaction((m) => planPromotion(m, waitingRow, logger))).toBeNull();
@@ -448,6 +536,47 @@ maybe('a quota per option, against PostgreSQL', () => {
         status: 'paid',
         paidRowId: over,
       });
+    });
+
+    it('a waiting answer holds no place of an option while its twin is paid over capacity', async () => {
+      const formId = await makeForm({
+        maxSubmissions: 5,
+        waitlistEnabled: true,
+        items: [{ ...BUS[0], options: options(1) }] as any,
+      });
+      await row(formId, U(1), 'paid_over_capacity', { totalPaid: 500 });
+      const waiting = await row(formId, U(1), 'waiting', { waitlistOrder: '1' });
+      // Nobody else holds "Oui": the waiting pick is not a phantom place ...
+      expect((await service.hasSubmission(formId, U(9))).fullOptions).toEqual([]);
+      // The manager's list says it: this waiting answer cannot be seated, a refund is owed.
+      const listed = (await service.getSubmissions(formId)) as any[];
+      expect(listed.find((s) => s.id === waiting)?.paidTwinOverCapacity).toBe(true);
+      // ... and it counts again once it has no twin that owes a refund.
+      await ds.query(
+        `UPDATE submissions SET "paymentStatus" = 'refunded' WHERE "formId" = $1 AND "paymentStatus" = 'paid_over_capacity'`,
+        [formId]
+      );
+      expect((await service.hasSubmission(formId, U(9))).fullOptions).toEqual([
+        { itemId: 'q-bus', optionId: 'o-yes' },
+      ]);
+      expect(
+        ((await service.getSubmissions(formId)) as any[]).find((s) => s.id === waiting)
+          ?.paidTwinOverCapacity
+      ).toBe(false);
+      expect(await statusOf(waiting)).toBe('waiting');
+    });
+
+    it('a waiting answer whose own option filled while it waited stays waiting, twin or not', async () => {
+      const formId = await makeForm({
+        maxSubmissions: 5,
+        waitlistEnabled: true,
+        items: [{ ...BUS[0], options: options(1) }] as any,
+      });
+      await row(formId, U(2), 'paid', { totalPaid: 500 });
+      const waiting = await row(formId, U(1), 'waiting', { waitlistOrder: '1' });
+      const waitingRow = await ds.getRepository(Submission).findOneByOrFail({ id: waiting });
+      const logger = { warn: jest.fn(), debug: jest.fn() };
+      expect(await ds.transaction((m) => planPromotion(m, waitingRow, logger))).toBeNull();
     });
 
     it('a row that already holds its seat is never refused by a quota lowered afterwards', async () => {

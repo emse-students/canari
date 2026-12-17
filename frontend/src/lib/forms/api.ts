@@ -800,6 +800,11 @@ export interface Submission {
    * uses (the pending hold's clock included). Absent from a server that predates it.
    */
   holdsSeat?: boolean;
+  /**
+   * A waiting answer whose person ALSO paid over capacity: a refund is owed and the answer cannot be
+   * seated meanwhile. Absent from a server that predates it.
+   */
+  paidTwinOverCapacity?: boolean;
   /** How the answer pays - online (Lydia) or cash; null on a free answer. */
   paymentMethod?: 'online' | 'cash' | null;
   /** What each ordered cell of a priced grid was CHARGED (migration 137); null without a grid. */

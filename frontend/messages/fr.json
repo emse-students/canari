@@ -3520,6 +3520,7 @@
   "form_responses_held_notice": "Réponses en attente : {count}. Sur un formulaire anonyme, elles s'affichent par groupes de {size}, et les dernières à la clôture du formulaire.",
   "form_responses_no_match": "Aucune réponse ne correspond.",
   "form_responses_status_with_method": "{status} · {method}",
+  "form_responses_waiting_refund_owed": "{status} · a déjà payé, remboursement dû",
   "form_responses_method_online": "Lydia",
   "form_responses_method_cash": "sur place",
   "form_responses_mark_paid": "Marquer payé",

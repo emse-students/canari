@@ -3492,6 +3492,7 @@
   "form_responses_held_notice": "Answers waiting: {count}. On an anonymous form they appear in groups of {size}, and the last ones once the form is closed.",
   "form_responses_no_match": "No response matches.",
   "form_responses_status_with_method": "{status} · {method}",
+  "form_responses_waiting_refund_owed": "{status} · already paid, refund owed",
   "form_responses_method_online": "Lydia",
   "form_responses_method_cash": "on site",
   "form_responses_mark_paid": "Mark as paid",

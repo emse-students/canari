@@ -132,7 +132,7 @@ describe('FormsService.exportSubmissions', () => {
       ...LABELS,
       method: 'Moyen',
       reference: 'Reference',
-      statuses: { ...LABELS.statuses, pending_cash: 'Cash attendu' },
+      statuses: { ...LABELS.statuses, pending_cash: 'Cash attendu', expired: 'Expire' },
       methods: { online: 'Lydia', cash: 'Sur place' },
     };
 
@@ -182,6 +182,15 @@ describe('FormsService.exportSubmissions', () => {
         createdAt: new Date(2026, 8, 20, 15, 3),
       }),
       submission({
+        id: 's-expired',
+        paymentStatus: 'expired',
+        totalPaid: 1500,
+        paymentMethod: null,
+        paymentRequestId: 'req_44',
+        stripeSessionId: 'sess_44',
+        createdAt: new Date(2026, 8, 20, 15, 5),
+      }),
+      submission({
         id: 's-unpaid',
         paymentStatus: 'pending',
         totalPaid: 1500,
@@ -211,9 +220,10 @@ describe('FormsService.exportSubmissions', () => {
       expect(await accounting(service)).toEqual(
         [
           ['Paye', 'Lydia', 'req_42'],
-          ['Cash attendu', 'Sur place', ''],
+          ['Cash attendu', '', ''],
           ['Gratuit', '', ''],
-          ['En attente', 'Lydia', 'req_43'],
+          ['En attente', '', ''],
+          ['Expire', '', ''],
         ].sort(byRow)
       );
     });

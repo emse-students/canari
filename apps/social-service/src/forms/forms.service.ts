@@ -4178,39 +4178,43 @@ export class FormsService {
     // have spent the payer's open request for nothing. An answer that holds its OWN seat (a live
     // pending one, a promoted one within its hold) needs no free one. Advisory here; repeated under
     // the lock below, which stays the decision.
-    // DECIDED ONCE, here: the settle below can outlast the hold, and a fact read again after it
-    // would flip (own seat before, none after) and refuse FORM_FULL once the request is cancelled.
-    // The locked decision reuses this value; a seat lapsing during the settle stays this retry's.
+    // Read here for the advisory refusals; the locked decision READS IT AGAIN on the database clock (a
+    // hold that lapsed during the settle re-enters the count, quota and capacity).
     // Read for EVERY form (the option's places need it too, not only the cap).
     const holdsOwnSeat =
       (await this.submissionRepo.count({ where: holdLive })) > 0 ||
       (await this.submissionRepo.count({
         where: livePaymentDueWhere(form.id, { id: submissionId }),
       })) > 0;
-    if (form.maxSubmissions && !holdsOwnSeat) {
-      const taken = await this.submissionRepo.manager.transaction('READ COMMITTED', (m) =>
-        countSeatsTaken(m, form.id, callerId)
-      );
-      if (taken >= form.maxSubmissions) {
-        this.logger.log(
-          `[Forms] resumePayment ${submissionId} refused before settling: ${formTag(form)} is full (${taken}/${form.maxSubmissions})`
+    // Both refusals below yield to a payment the open request may already hold
+    // (`paidBeforeFullRefusal`): the settle speaks first, never "no place left" over money paid.
+    try {
+      if (form.maxSubmissions && !holdsOwnSeat) {
+        const taken = await this.submissionRepo.manager.transaction('READ COMMITTED', (m) =>
+          countSeatsTaken(m, form.id, callerId)
         );
-        throw formRefusal(FORM_FULL, 'Form is full');
+        if (taken >= form.maxSubmissions) {
+          this.logger.log(
+            `[Forms] resumePayment ${submissionId} refused before settling: ${formTag(form)} is full (${taken}/${form.maxSubmissions})`
+          );
+          throw formRefusal(FORM_FULL, 'Form is full');
+        }
       }
-    }
-    // The option's places, judged BEFORE the settle too (the one door, `option-quota.ts`). A row that
-    // holds its own seat already counts: a quota lowered since is no refusal of it, as under the lock.
-    // Known cost: an open request that was in fact PAID is read by the settle AFTER this refusal, so
-    // its payer is told OPTION_FULL first; the callback or the sweep then records the payment as
-    // `paid_over_capacity` (a refund is owed), as for any late payment.
-    if (!holdsOwnSeat) {
-      await assertRowReenters(
-        this.submissionRepo.manager,
-        form.id,
-        form.items ?? [],
-        row,
-        'resume'
-      );
+      // The option's places, judged BEFORE the settle too (the one door, `option-quota.ts`). A row that
+      // holds its own seat already counts: a quota lowered since is no refusal of it.
+      if (!holdsOwnSeat) {
+        await assertRowReenters(
+          this.submissionRepo.manager,
+          form.id,
+          form.items ?? [],
+          row,
+          'resume'
+        );
+      }
+    } catch (refusal: unknown) {
+      if (await this.paidBeforeFullRefusal(row, form, refusal)) {
+        return { submissionId, alreadyPaid: true };
+      }
     }
     // The old request, settled at Lydia before anything new exists. A row naming none (its request
     // was never issued, `releaseUnissuedRow`) has nothing payable to settle - unless it holds an
@@ -4241,7 +4245,20 @@ export class FormsService {
         // A promoted answer still within its hold, or a pending one whose request is retried within
         // its hold, holds its OWN seat: it needs no free one (counting it would refuse the row
         // against itself).
-        const ownSeat = holdsOwnSeat;
+        // The hold judged AGAIN, on the database's clock and under the lock: the settle above can
+        // outlast it, and a seat that lapsed during the call to Lydia re-enters the count like any
+        // released row - the form's capacity AND the option's places are asked again below. A hold
+        // read once before the call and reused here would let it re-enter over a full quota.
+        const ownSeat =
+          (await manager.count(Submission, { where: holdLive })) > 0 ||
+          (await manager.count(Submission, {
+            where: livePaymentDueWhere(form.id, { id: submissionId }),
+          })) > 0;
+        if (holdsOwnSeat && !ownSeat) {
+          this.logger.log(
+            `[Forms] resumePayment ${submissionId}: its hold lapsed during the settle - it asks for a place again`
+          );
+        }
         // As in `submit`: the first in line takes every free place BEFORE this answer counts one.
         if (form.maxSubmissions && !ownSeat) {
           promotedHere = await promoteFromWaitlist(
@@ -4463,19 +4480,26 @@ export class FormsService {
     }
 
     // The option's places too, judged BEFORE the irreversible cancel at Lydia and again under the lock;
-    // a row holding its seat already counts and is never refused by a quota lowered since.
+    // a row holding its seat already counts and is never refused by a quota lowered since. A refusal
+    // yields to a payment the open request may already hold (`paidBeforeFullRefusal`).
     if (
       (await this.submissionRepo.count({
         where: seatHoldingWhere(form.id, { id: submissionId }),
       })) === 0
     ) {
-      await assertRowReenters(
-        this.submissionRepo.manager,
-        form.id,
-        form.items ?? [],
-        row,
-        'cash-switch'
-      );
+      try {
+        await assertRowReenters(
+          this.submissionRepo.manager,
+          form.id,
+          form.items ?? [],
+          row,
+          'cash-switch'
+        );
+      } catch (refusal: unknown) {
+        if (await this.paidBeforeFullRefusal(row, form, refusal)) {
+          return { submissionId, alreadyPaid: true };
+        }
+      }
     }
 
     // The claim THIS press created, the only one its refusal may clear (an adopted one is another
@@ -6043,6 +6067,68 @@ export class FormsService {
     });
   }
 
+  /**
+   * A refusal for want of a place (`FORM_FULL`, `OPTION_FULL`) raised BEFORE the row's open payment
+   * request is settled must not speak first: the payer may have PAID that request (a lost callback),
+   * and would read "no place left" for money that left their account - and might pay again. So the
+   * request is READ (read-only, never cancelled) before the refusal is answered:
+   * - read PAID: recorded as a callback would record it (`markPaid`: over capacity, a refund owed)
+   *   and `true` is answered, the caller answers `alreadyPaid`;
+   * - read open, declined or cancelled: the refusal stands (rethrown, nothing was paid);
+   * - the read FAILS, cannot be made (no uuid, no Business) or answers `unknown`: the state is UNKNOWN, answered as
+   *   `settleRequestAtProvider` answers one - `PREVIOUS_PAYMENT_OPEN`, never "full".
+   * A row naming no request has nothing to read: the refusal stands.
+   */
+  private async paidBeforeFullRefusal(
+    row: Submission,
+    form: Form,
+    refusal: unknown
+  ): Promise<boolean> {
+    const code =
+      refusal instanceof BadRequestException
+        ? (refusal.getResponse() as { code?: string })?.code
+        : undefined;
+    if (
+      (code !== OPTION_FULL && code !== FORM_FULL) ||
+      (!row.paymentRequestId && !row.stripeSessionId)
+    ) {
+      throw refusal;
+    }
+    this.logger.log(
+      `[Forms] ${row.id}: refused ${code} before settling, but the row names a request: reading it first`
+    );
+    let state: RequestState;
+    try {
+      const connectAccountId = form.associationId
+        ? await requestAccountOf(this.submissionRepo, row.id, 'refusalRead')
+        : null;
+      if (!connectAccountId) throw new Error('the row records no Business to read it with');
+      if (!row.stripeSessionId) throw new Error('no request_uuid to read the state by');
+      ({ state } = await this.readRequestState(row.stripeSessionId, connectAccountId));
+    } catch (err: unknown) {
+      throw this.previousPaymentOpen(row.id, err instanceof Error ? err.message : String(err));
+    }
+    if (state === 'unknown') {
+      throw this.previousPaymentOpen(
+        row.id,
+        `request ${row.stripeSessionId} is in an unknown state`
+      );
+    }
+    if (state !== 'paid') throw refusal;
+    this.logger.log(
+      `[Forms] submission ${row.id}: request ${row.stripeSessionId} was PAID - recorded, never refused as ${code}`
+    );
+    try {
+      await this.markPaid(row.id, row.paymentRequestId ?? row.stripeSessionId ?? undefined);
+    } catch (err: unknown) {
+      throw this.previousPaymentOpen(
+        row.id,
+        `recording the paid request failed: ${err instanceof Error ? err.message : String(err)}`
+      );
+    }
+    return true;
+  }
+
   /** The typed refusal of `settleOpenRequest`, logged at WARN with its reason. */
   private previousPaymentOpen(submissionId: string, reason: string): ConflictException {
     this.logger.warn(
@@ -7544,11 +7630,12 @@ export class FormsService {
       const plan = await planPromotion(m, row, this.logger);
       if (!plan) {
         this.logger.log(
-          `[WAITLIST] by-hand promotion of ${submissionId.slice(0, 8)} refused: the same person's payment is over capacity and its option is full`
+          `[WAITLIST] by-hand promotion of ${submissionId.slice(0, 8)} refused: its option is full (or the same person's payment is over capacity and cannot convert)`
         );
         throw new ConflictException({
           code: WAITLIST_PAID_TWIN_FULL,
-          message: 'This person already paid and their option is full: a refund is owed.',
+          message:
+            "No place is left on this answer's option, or its person already paid over capacity: nobody can be seated yet.",
         });
       }
       const status = plan.status;
@@ -8080,6 +8167,9 @@ export class FormsService {
         await this.submissionRepo.find({ select: { id: true }, where: seatHoldingWhere(formId) })
       ).map((row) => row.id)
     );
+    const overCapacityUsers = new Set(
+      subs.filter((r) => r.paymentStatus === 'paid_over_capacity' && r.userId).map((r) => r.userId)
+    );
     this.logger.debug(
       `getSubmissions: form ${formId.slice(0, 8)} ${subs.length} answer(s), ${seatHolders.size} hold a seat`
     );
@@ -8098,6 +8188,10 @@ export class FormsService {
       return {
         ...toManagerView(s),
         holdsSeat: seatHolders.has(s.id),
+        // A waiting answer whose person ALSO paid over capacity: a refund is owed and the answer
+        // cannot be seated meanwhile (`planPromotion`) - the manager's list says so.
+        paidTwinOverCapacity:
+          s.paymentStatus === 'waiting' && !!s.userId && overCapacityUsers.has(s.userId),
         firstName: names.firstName,
         lastName: names.lastName,
         deletedFileIds: cited.filter((id) => files.get(id)!.purged),

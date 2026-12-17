@@ -17,7 +17,9 @@ import { PENDING_HOLD_CUTOFF_SQL } from './seat-hold';
  * rows on the waiting list. A waiting answer holds no seat of the form but it is promised one, and
  * if it picked a place of a limited option that place is its own: counting it is what stops the
  * promotion from overbooking the option. A `paid_over_capacity`, cancelled, expired or refunded row
- * says the person is not in, so its pick is free again. Like the seat count, the rule lives in the
+ * says the person is not in, so its pick is free again. A waiting answer whose person ALSO has a
+ * `paid_over_capacity` answer on the form is not counted: it stays waiting (nobody pays twice) and only
+ * converts when a place exists, which `planPromotion` checks before it does. Like the seat count, the rule lives in the
  * rows' own status and the hold's own clock, so a lapsed hold frees its place with no job running.
  *
  * A FULL OPTION REFUSES; IT NEVER JOINS THE WAITING LIST. The list queues for places of the FORM; an
@@ -136,7 +138,11 @@ export function pickedLimited(
  * count's own predicate (`seatHoldingWhere`) plus the waiting list - see the header.
  */
 export const QUOTA_COUNTED_SQL = `(
-  s."paymentStatus" IN ('paid', 'free', 'pending_cash', 'waiting')
+  s."paymentStatus" IN ('paid', 'free', 'pending_cash')
+  OR (s."paymentStatus" = 'waiting' AND NOT EXISTS (
+        SELECT 1 FROM submissions t
+         WHERE t."formId" = s."formId" AND t."userId" = s."userId"
+           AND t."paymentStatus" = 'paid_over_capacity'))
   OR (s."paymentStatus" IN ('pending', 'payment_due')
       AND s."paymentRequestedAt" > ${PENDING_HOLD_CUTOFF_SQL})
 )`;

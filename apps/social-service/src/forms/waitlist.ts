@@ -107,8 +107,8 @@ export interface PromotionPlan {
  */
 export async function planPromotion(
   manager: EntityManager,
-  row: Pick<Submission, 'id' | 'formId' | 'userId' | 'totalPaid' | 'paymentMethod'>,
-  logger: Pick<Logger, 'warn'>
+  row: Pick<Submission, 'id' | 'formId' | 'userId' | 'totalPaid' | 'paymentMethod' | 'answers'>,
+  logger: Pick<Logger, 'debug'>
 ): Promise<PromotionPlan | null> {
   const paid = row.userId
     ? await manager.findOne(Submission, {
@@ -118,31 +118,34 @@ export async function planPromotion(
         lock: { mode: 'pessimistic_write' },
       })
     : null;
-  if (paid) {
-    // Converting it makes it a registration again, so it re-enters the count of an option's places
-    // (`option-quota.ts`, the one door) while the waiting twin, deleted in the same step, leaves it.
-    // An option filled meanwhile makes the conversion refuse ITSELF - the payment stays over capacity
-    // (a refund is owed) and the waiting answer is promoted as any other - rather than overbook.
-    const form = await manager.findOne(Form, {
-      where: { id: row.formId },
-      select: { id: true, items: true },
-    });
-    const full = await optionsOverbookedByRow(
-      manager,
-      row.formId,
-      form?.items ?? [],
-      paid,
-      'promotion',
-      [row.id]
-    );
-    if (full.length === 0) return { status: 'paid', paidRowId: paid.id };
-    logger.warn(
-      `[WAITLIST] paid-over-capacity answer ${paid.id.slice(0, 8)} not converted: option ${full[0].optionId} ` +
-        `is full (quota ${full[0].quota}); the waiting answer ${row.id.slice(0, 8)} STAYS waiting ` +
-        `(a refund is owed, nobody is asked to pay twice)`
+  // Whatever takes the place - the paid twin converted, or this answer promoted - re-enters the count
+  // of an option's places (`option-quota.ts`, the one door), the waiting row itself (and its twin,
+  // deleted in the same step) left out. A waiting answer is not counted while its twin is over
+  // capacity, nor after a quota was lowered: it is a place that may no longer exist.
+  const form = await manager.findOne(Form, {
+    where: { id: row.formId },
+    select: { id: true, items: true },
+  });
+  const full = await optionsOverbookedByRow(
+    manager,
+    row.formId,
+    form?.items ?? [],
+    paid ?? { id: row.id, answers: row.answers },
+    'promotion',
+    [row.id]
+  );
+  if (full.length > 0) {
+    // NOT accused at WARN here: this runs at EVERY promotion event while the state lasts. The state
+    // is entered where the refund is owed - `markPaid` accuses it at ERROR once, when the payment
+    // lands over capacity - and the manager's list says it (`paidTwinOverCapacity`).
+    logger.debug(
+      `[WAITLIST] answer ${row.id.slice(0, 8)} STAYS waiting: option ${full[0].optionId} is full ` +
+        `(quota ${full[0].quota})` +
+        (paid ? `, its paid twin ${paid.id.slice(0, 8)} is over capacity (a refund is owed)` : '')
     );
     return null;
   }
+  if (paid) return { status: 'paid', paidRowId: paid.id };
   return { status: promotedStatusOf(row), paidRowId: null };
 }
 
