@@ -566,8 +566,18 @@ already answered `GET /mls/push/wake?envelopeId=`; this is the declaration and t
   (`clearedBySyncedSession`). The SILENT admission is never cleared. `takenOverByApp` (the resume)
   cancels the jobs and settles nothing; the "could not be loaded" line is withdrawn there only while no
   envelope wake is held (`retireWakeLine`), else with the proof. No timer, no heuristic. A registration
-  skipped because nothing changed sends nothing and proves nothing: the wake then replays when the app
-  leaves the front, at worst one banner for content the app already showed.
+  skipped because nothing changed (a WARM resume) sends nothing and proves nothing: the wake then
+  replays when the app leaves the front, at worst one banner for content the app already showed. No
+  safe second proof exists today: the one authoritative read the page makes in that session, the
+  notification bell's list (`postNotifStore.load`), has no row for every social push (a live start, a
+  join request have none) and none for a salon message, so clearing on it could lose a notice. Left
+  documented, not guessed.
+- **What the proof settles, and what keeps the line** (third review of #4963): only the wakes held
+  BEFORE the session's `begin()`, by a durable hold sequence (`HeldFrame.seq`, bumped at every hold,
+  recorded by `canariWakes.begin()`, compared as `seq <= beforeSeq`; a redelivery takes the newer
+  number), never a clock. The "could not be loaded" line stays only while a held VISIBLE envelope
+  wake is (`HeldFrames.visibleEnvelopeWakesHeld`): a held silent admission draws nothing, so it never
+  keeps the line up.
 - **The failure line of an envelope** (`WakeAnswer.failureLine`, decided at failure time). In front: none
   (the full push was dropped silently by the foreground guard, and the open app has the content), but a
   network failure still HOLDS the wake. In the background: drawn on the SILENT channel (ANY failed background envelope line is quiet, unmuted conversations included), because an

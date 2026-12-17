@@ -90,7 +90,7 @@ class HeldFrameWorker(context: Context, workerParams: WorkerParameters) :
                     Log.d(TAG, "hold: the app is in front, its drain reads the frame -> not held group=${ConversationRef.of(frame.groupId)}")
                     return
                 }
-                val (held, dropped) = HeldFrames.boundWakes(HeldFrames.hold(readStore(context), frame))
+                val (held, dropped) = HeldFrames.boundWakes(HeldFrames.hold(readStore(context), frame.copy(seq = nextHoldSeq(context))))
                 if (dropped.isNotEmpty()) {
                     // THE SERVER'S QUEUE BOUNDS THE WAKES; reaching the cap means it did not - accused.
                     Log.e(TAG, "hold: ${dropped.size} oldest held wake(s) dropped at the cap of ${HeldFrames.WAKE_CAP} - the app's next open drains their rows")
@@ -148,8 +148,8 @@ class HeldFrameWorker(context: Context, workerParams: WorkerParameters) :
             synchronized(HeldStore.LOCK) {
                 WorkManager.getInstance(context).cancelAllWorkByTag(HeldFrames.WORK_TAG)
                 val held = readStore(context)
-                if (HeldFrames.envelopeWakesHeld(held)) {
-                    Log.d(TAG, "takenOverByApp: an envelope wake is held -> its line stays until this session is proven, replays cancelled while the app is in front")
+                if (HeldFrames.visibleEnvelopeWakesHeld(held)) {
+                    Log.d(TAG, "takenOverByApp: a visible envelope wake is held -> its line stays until this session is proven, replays cancelled while the app is in front")
                 } else {
                     CanariFirebaseMessagingService.retireWakeLine(context)
                     if (held.isNotEmpty()) Log.d(TAG, "takenOverByApp: ${held.size} held frame(s) kept, replays cancelled while the app is in front")
@@ -164,13 +164,13 @@ class HeldFrameWorker(context: Context, workerParams: WorkerParameters) :
          * never is. The "could not be loaded" line is withdrawn unless an envelope wake is still held.
          * Called by [MainActivity.WakeSessionBridge], off the main thread.
          */
-        fun sessionProven(context: Context) {
+        fun sessionProven(context: Context, beforeSeq: Long) {
             val settled = synchronized(HeldStore.LOCK) {
                 val held = readStore(context)
-                val clearing = HeldFrames.clearedBySyncedSession(held)
+                val clearing = HeldFrames.clearedBySyncedSession(held, beforeSeq)
                 clearing.forEach { settle(context, it) }
                 Log.d(TAG, "sessionProven: ${clearing.size} held envelope wake(s) that would draw a banner cleared, the app shows their content; ${held.size - clearing.size} kept")
-                if (!HeldFrames.envelopeWakesHeld(readStore(context))) CanariFirebaseMessagingService.retireWakeLine(context)
+                if (!HeldFrames.visibleEnvelopeWakesHeld(readStore(context))) CanariFirebaseMessagingService.retireWakeLine(context)
                 clearing.size
             }
             if (settled > 0) cancelUnmeteredWhenIdle(context)
@@ -322,6 +322,24 @@ class HeldFrameWorker(context: Context, workerParams: WorkerParameters) :
             Log.d(TAG, "cancelUnmeteredWhenIdle: no wake held -> the unmetered job is cancelled")
         }
 
+        private const val SEQ_PREFS = "held_frames_seq"
+
+        /**
+         * The hold sequence: a durable counter bumped under the store's lock at every hold, so a
+         * proof can ask which wakes were held BEFORE a moment ([holdSeq]) by comparison, never by a clock.
+         */
+        private fun nextHoldSeq(context: Context): Long {
+            val prefs = context.getSharedPreferences(SEQ_PREFS, Context.MODE_PRIVATE)
+            val next = prefs.getLong("n", 0L) + 1
+            if (!prefs.edit().putLong("n", next).commit()) Log.e(TAG, "nextHoldSeq: the counter could not be written")
+            return next
+        }
+
+        /** The hold sequence now: every wake held so far has a `seq` at or below it. Under the store's lock. */
+        fun holdSeq(context: Context): Long = synchronized(HeldStore.LOCK) {
+            context.getSharedPreferences(SEQ_PREFS, Context.MODE_PRIVATE).getLong("n", 0L)
+        }
+
         private fun storeFile(context: Context) = File(context.noBackupFilesDir, STORE_FILE)
 
         /** The store, or empty when there is none. An unreadable one is said, and read as empty. */
@@ -339,6 +357,7 @@ class HeldFrameWorker(context: Context, workerParams: WorkerParameters) :
                         frameKey = o.getString("frameKey"),
                         placeholderStamps = (0 until stamps.length()).mapTo(LinkedHashSet()) { stamps.getLong(it) },
                         fields = fields.keys().asSequence().associateWith { fields.getString(it) },
+                        seq = o.optLong("seq", 0L),
                     )
                 }
             } catch (e: Exception) {
@@ -361,6 +380,7 @@ class HeldFrameWorker(context: Context, workerParams: WorkerParameters) :
                             put("frameKey", frame.frameKey)
                             put("stamps", JSONArray(frame.placeholderStamps.toList()))
                             put("fields", JSONObject(frame.fields))
+                            put("seq", frame.seq)
                         })
                     }
                     val tmp = File(file.parentFile, "$STORE_FILE.tmp")

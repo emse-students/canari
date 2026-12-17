@@ -886,7 +886,7 @@ class CanariFirebaseMessagingService : FirebaseMessagingService() {
         /**
          * Withdraws the wake-up push's "could not be loaded" line ([WAKE_UNAVAILABLE_NOTIF_ID]): the
          * queue it asked to drain is draining now. Called by [HeldFrameWorker] under the hold's
-         * lock, only when no held envelope wake stands behind the line ([HeldFrames.envelopeWakesHeld]).
+         * lock, only when no held VISIBLE envelope wake stands behind the line ([HeldFrames.visibleEnvelopeWakesHeld]): a held silent admission draws nothing.
          */
         fun retireWakeLine(context: Context) {
             try {

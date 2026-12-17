@@ -851,10 +851,20 @@ class MainActivity : TauriActivity() {
      * is logged; a false one leaves the wake held for its replay.
      */
     private inner class WakeSessionBridge {
+        /**
+         * The hold sequence at the FIRST `begin()` of a session ([HeldFrameWorker.holdSeq]): only wakes
+         * held at or before it can be settled by that session's proof (a wake held later is content the
+         * registration could not have swept). The first, so a later registration of the same session
+         * never widens it. One entry per session, the latest kept.
+         */
+        private val begunHold = java.util.concurrent.atomic.AtomicReference<Pair<Long, Long>?>(null)
+
         @JavascriptInterface
         fun begin(): Long {
             val sessionCount = foregroundSession.get()
-            Log.d("MainActivity", "canariWakes.begin: session=$sessionCount") // log-safe: a counter
+            val seqCount = HeldFrameWorker.holdSeq(applicationContext)
+            begunHold.updateAndGet { it?.takeIf { (session, _) -> session == sessionCount } ?: (sessionCount to seqCount) }
+            Log.d("MainActivity", "canariWakes.begin: session=$sessionCount holdSeq=$seqCount") // log-safe: two counters
             return sessionCount
         }
 
@@ -862,12 +872,16 @@ class MainActivity : TauriActivity() {
         fun proven(begun: Long): Boolean = try {
             val unlocked = !(getSystemService(KEYGUARD_SERVICE) as android.app.KeyguardManager).isDeviceLocked
             val ok = HeldFrames.sessionProven(begun, foregroundSession.get(), isInForeground, unlocked)
-            Log.d("MainActivity", "canariWakes.proven: begun=$begun current=${foregroundSession.get()} foreground=$isInForeground unlocked=$unlocked -> $ok") // log-safe: a counter and three booleans
-            if (ok) {
+            val beforeSeq = begunHold.get()?.takeIf { (session, _) -> session == begun }?.second
+            Log.d("MainActivity", "canariWakes.proven: begun=$begun current=${foregroundSession.get()} foreground=$isInForeground unlocked=$unlocked beforeSeq=$beforeSeq -> $ok") // log-safe: counters and booleans
+            if (ok && beforeSeq == null) {
+                Log.e("MainActivity", "canariWakes.proven: no begin() recorded for this session - the held wakes stay held")
+            }
+            if (ok && beforeSeq != null) {
                 val appContext = applicationContext
                 Thread({
                     try {
-                        HeldFrameWorker.sessionProven(appContext)
+                        HeldFrameWorker.sessionProven(appContext, beforeSeq)
                     } catch (e: Exception) {
                         Log.e("MainActivity", "canariWakes.proven: the held envelope wakes were not settled: ${e.javaClass.simpleName}") // log-safe: class name only
                     }

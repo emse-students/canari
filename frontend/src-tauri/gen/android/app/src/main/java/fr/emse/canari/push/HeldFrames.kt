@@ -10,12 +10,15 @@ package fr.emse.canari.push
  *   identity `showMessageNotification` handed back for each, which the replay's real line
  *   SUPERSEDES ([SupersededLines]). More than one only when the same frame was pushed twice.
  * @param fields the push's data map, replayed as it arrived: nothing is re-derived
+ * @param seq the hold sequence ([HeldFrameWorker.hold]): a durable counter bumped at every hold, so
+ *   "held before this moment" is a comparison and never a clock. 0 for a frame held before it existed.
  */
 data class HeldFrame(
     val groupId: String,
     val frameKey: String,
     val placeholderStamps: Set<Long>,
     val fields: Map<String, String>,
+    val seq: Long = 0,
 )
 
 /**
@@ -73,6 +76,8 @@ object HeldFrames {
         val merged = existing.copy(
             placeholderStamps = existing.placeholderStamps + frame.placeholderStamps,
             fields = frame.fields,
+            // The newest arrival of the same envelope is the one a proof must not have seen.
+            seq = maxOf(existing.seq, frame.seq),
         )
         return held.map { if (it === existing) merged else it }
     }
@@ -177,18 +182,21 @@ object HeldFrames {
 
     /**
      * The held envelope wakes a PROVEN foreground session clears: every one that would DRAW a banner
-     * (`silent` is not `true`), because the session's registration swept the server's envelopes and
+     * (`silent` is not `true`) and was held at or before [beforeSeq] (the hold sequence the page's
+     * `begin()` recorded: a wake held after it is content the registration could not have swept), because the session's registration swept the server's envelopes and
      * the open app shows their content. NEVER a silent one - the welcome-request admission is silent,
      * and only a member's device can admit the newcomer. Not called by a plain resume: see [sessionProven].
      */
-    fun clearedBySyncedSession(held: List<HeldFrame>): List<HeldFrame> =
-        wakesHeld(held).filter { isEnvelopeWake(it) && it.fields["silent"] != "true" }
+    fun clearedBySyncedSession(held: List<HeldFrame>, beforeSeq: Long): List<HeldFrame> =
+        wakesHeld(held).filter { isEnvelopeWake(it) && it.fields["silent"] != "true" && it.seq <= beforeSeq }
 
     /**
-     * Whether any envelope wake is still held, silent or not: the "could not be loaded" line they
-     * stand behind stays up while one is ([HeldFrameWorker.takenOverByApp]).
+     * Whether a held envelope wake that would DRAW a banner is still held: the "could not be loaded"
+     * line stands behind exactly those. A held silent admission draws nothing and must not keep the
+     * line up ([HeldFrameWorker.takenOverByApp]).
      */
-    fun envelopeWakesHeld(held: List<HeldFrame>): Boolean = wakesHeld(held).any { isEnvelopeWake(it) }
+    fun visibleEnvelopeWakesHeld(held: List<HeldFrame>): Boolean =
+        wakesHeld(held).any { isEnvelopeWake(it) && it.fields["silent"] != "true" }
 
     /**
      * THE PROOF that a foreground session has taken over what a held envelope wake stands for, from

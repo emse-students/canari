@@ -491,24 +491,40 @@ class HeldFramesTest {
 
     @Test
     fun `a proven session clears the held envelopes that would draw a banner, never the admission`() {
-        val visible = HeldFrames.wake(mapOf("type" to "wake", "envelopeId" to "e1", "silent" to "false"), 5L, "u1")
-        val admission = HeldFrames.wake(mapOf("type" to "wake", "envelopeId" to "e2", "silent" to "true"), null, "u1")
-        val queued = HeldFrames.wake(wakeFields(), 6L, "u1")
+        val visible = HeldFrames.wake(mapOf("type" to "wake", "envelopeId" to "e1", "silent" to "false"), 5L, "u1").copy(seq = 3)
+        val admission = HeldFrames.wake(mapOf("type" to "wake", "envelopeId" to "e2", "silent" to "true"), null, "u1").copy(seq = 2)
+        val queued = HeldFrames.wake(wakeFields(), 6L, "u1").copy(seq = 1)
         val frame = frame()
-        val cleared = HeldFrames.clearedBySyncedSession(listOf(visible, admission, queued, frame))
+        val cleared = HeldFrames.clearedBySyncedSession(listOf(visible, admission, queued, frame), beforeSeq = 10)
         assertEquals(listOf(visible), cleared)
         assertTrue("the admission stays held", admission !in cleared)
     }
 
+    /** A wake held AFTER the session's begin() is content its registration could not have swept. */
     @Test
-    fun `the line stays while any envelope wake is held, the admission included`() {
+    fun `a proof settles only the wakes held before begin, by the hold sequence`() {
+        fun visible(id: String, seq: Long) =
+            HeldFrames.wake(mapOf("type" to "wake", "envelopeId" to id, "silent" to "false"), null, "u1").copy(seq = seq)
+        val before = visible("e1", 4)
+        val atBegin = visible("e2", 5)
+        val after = visible("e3", 6)
+        val legacy = visible("e4", 0)
+        assertEquals(listOf(before, atBegin, legacy), HeldFrames.clearedBySyncedSession(listOf(before, atBegin, after, legacy), beforeSeq = 5))
+        // A redelivery of the same envelope after begin() takes the newer sequence: not settled by that proof.
+        val redelivered = HeldFrames.hold(listOf(before), visible("e1", 7))
+        assertEquals(7L, redelivered.single().seq)
+        assertTrue(HeldFrames.clearedBySyncedSession(redelivered, beforeSeq = 5).isEmpty())
+    }
+
+    @Test
+    fun `the line stays only while a VISIBLE envelope wake is held, a silent admission does not keep it`() {
         val visible = HeldFrames.wake(mapOf("type" to "wake", "envelopeId" to "e1", "silent" to "false"), 5L, "u1")
         val admission = HeldFrames.wake(mapOf("type" to "wake", "envelopeId" to "e2", "silent" to "true"), null, "u1")
         val queued = HeldFrames.wake(wakeFields(), 6L, "u1")
-        assertTrue(HeldFrames.envelopeWakesHeld(listOf(visible)))
-        assertTrue(HeldFrames.envelopeWakesHeld(listOf(queued, admission)))
-        assertFalse(HeldFrames.envelopeWakesHeld(listOf(queued, frame())))
-        assertFalse(HeldFrames.envelopeWakesHeld(emptyList()))
+        assertTrue(HeldFrames.visibleEnvelopeWakesHeld(listOf(visible)))
+        assertFalse("a held admission draws nothing", HeldFrames.visibleEnvelopeWakesHeld(listOf(admission)))
+        assertFalse(HeldFrames.visibleEnvelopeWakesHeld(listOf(queued, frame())))
+        assertFalse(HeldFrames.visibleEnvelopeWakesHeld(emptyList()))
     }
 
     /**

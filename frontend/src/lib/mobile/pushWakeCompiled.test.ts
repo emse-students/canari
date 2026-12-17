@@ -28,6 +28,12 @@ function routeTypes(answer: string): string[] {
   return [...table.matchAll(/"([a-z_]+)" to Route/g)].map((m) => m[1]);
 }
 
+/** The text of `MainActivity.WakeSessionBridge`. */
+function bridgeText(main: string): string {
+  const at = main.indexOf('private inner class WakeSessionBridge');
+  return main.slice(at, at + 4200);
+}
+
 describe('the wake-up push the registration promises', () => {
   it('a plain resume settles no held envelope: only the proven session does, and its line follows (#4963)', () => {
     const worker = read('gen/android/app/src/main/java/fr/emse/canari/HeldFrameWorker.kt');
@@ -40,16 +46,22 @@ describe('the wake-up push the registration promises', () => {
     expect(takeover).not.toContain('settle(');
     expect(takeover).not.toContain('clearedBySyncedSession');
     // The "could not be loaded" line goes only while no envelope wake is held.
-    expect(takeover).toContain('HeldFrames.envelopeWakesHeld(held)');
+    expect(takeover).toContain('HeldFrames.visibleEnvelopeWakesHeld(held)');
     expect(takeover).toContain('retireWakeLine(context)');
     // The proof path clears the visible envelopes and is reachable only through the bridge's accepted proof.
     const proven = worker.slice(worker.indexOf('fun sessionProven('));
-    expect(proven.slice(0, 1200)).toContain('HeldFrames.clearedBySyncedSession(held)');
+    expect(proven.slice(0, 1400)).toContain('HeldFrames.clearedBySyncedSession(held, beforeSeq)');
+    // A silent admission never keeps the line up.
+    expect(proven.slice(0, 1400)).toContain('visibleEnvelopeWakesHeld(readStore(context))');
+    // The hold sequence: stamped at every hold, recorded at begin(), compared at the proof.
+    expect(worker).toContain('frame.copy(seq = nextHoldSeq(context))');
+    expect(bridgeText(main)).toContain('HeldFrameWorker.holdSeq(applicationContext)');
+    expect(bridgeText(main)).toContain('HeldFrameWorker.sessionProven(appContext, beforeSeq)');
     const bridge = main.slice(main.indexOf('private inner class WakeSessionBridge'));
-    expect(bridge.slice(0, 2400)).toMatch(
+    expect(bridge.slice(0, 4200)).toMatch(
       /HeldFrames\.sessionProven\(begun, foregroundSession\.get\(\), isInForeground, unlocked\)/
     );
-    expect(bridge.slice(0, 2400)).toContain('HeldFrameWorker.sessionProven(appContext)');
+    expect(bridge.slice(0, 4200)).toContain('HeldFrameWorker.sessionProven(appContext, beforeSeq)');
     expect(main.match(/HeldFrameWorker\.sessionProven\(/g)?.length).toBe(1);
     expect(main).toContain('foregroundSession.incrementAndGet()');
   });
