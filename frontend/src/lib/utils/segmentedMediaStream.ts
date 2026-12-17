@@ -783,6 +783,8 @@ function openConsumer(
    * plays once, to the end, instead of a second at a time.
    */
   const held: Blob[] = [];
+  /** The segment index of each held blob, so a jump that drops them can un-count them. */
+  const heldIndex: number[] = [];
   let heldBytes = 0;
   /** Every append, in order, whoever releases it - the fetch loop or an element's event. */
   let appendChain: Promise<void> = Promise.resolve();
@@ -968,6 +970,7 @@ function openConsumer(
       if (closed) throw new DOMException('stream closed', 'AbortError');
       await appendSegmentEvicting(buffer, part, () => element, ref.mediaId, progress);
       held.shift();
+      heldIndex.shift();
       heldBytes -= segment.size;
       progress.appended += 1;
       progress.bytes += part.byteLength;
@@ -1076,14 +1079,25 @@ function openConsumer(
     // The seek may have landed meanwhile (the in-order fetch reached it): nothing to jump to.
     if (isTimeBuffered(el.buffered, el.currentTime)) return;
     const target = el.currentTime;
-    const offset = seekOffsetFor(found.index, target);
-    if (offset === null) {
-      console.debug(
-        `[media-seg] ${label} ${ref.mediaId}: seek to ${target.toFixed(1)} s is before the first indexed fragment - in order`
+    // Before the first indexed fragment the target is in the HEAD: segment 0, whose init segment
+    // the parser reads again after an `abort()`. It is served in order while nothing was appended
+    // behind the cursor, and by a jump once the head left the buffer (an evicted
+    // `ManagedMediaSource` head, a quota trim).
+    const offset = seekOffsetFor(found.index, target) ?? 0;
+    const count = progress.segmentCount ?? 0;
+    const index = Math.floor(offset / found.segmentBytes);
+    if (
+      !Number.isFinite(offset) ||
+      offset < 0 ||
+      index >= count ||
+      (ref.size > 0 && offset >= ref.size)
+    ) {
+      // A FALLBACK, SO IT ACCUSES: an index naming bytes the file does not have is corrupt.
+      console.warn(
+        `[media-seg] ${label} ${ref.mediaId}: the seek index names byte ${offset} of a ${ref.size}-byte, ${count}-segment file for ${target.toFixed(1)} s - a seek reads in order`
       );
       return;
     }
-    const index = Math.floor(offset / found.segmentBytes);
     // Segments held (fetched, not appended) and the next few are about to be appended anyway: the
     // index read costs about as much as skipping fewer than JUMP_MIN_SKIP_SEGMENTS segments.
     if (index >= cursor - held.length && index < cursor + JUMP_MIN_SKIP_SEGMENTS) {
@@ -1127,8 +1141,13 @@ function openConsumer(
     const to = jump;
     jump = null;
     if (!to || closed) return;
+    // Dropped, never appended: they are no longer FETCHED for the element's sake, so the gap check
+    // sees them and the loop stays alive to serve a seek into them.
+    for (const index of heldIndex) fetched.delete(index);
+    heldIndex.length = 0;
     held.length = 0;
     heldBytes = 0;
+    fetchedAll = false;
     if (buffer) {
       await settled(buffer);
       if (source.readyState === 'open') buffer.abort();
@@ -1239,7 +1258,26 @@ function openConsumer(
     }
   }
 
-  const done = (async () => {
+  let resolveDone!: (blob: Blob) => void;
+  let rejectDone!: (error: unknown) => void;
+  /** Every segment has been taken once and `done` settled: what is left is serving seeks. */
+  let finished = false;
+  const done = new Promise<Blob>((resolve, reject) => {
+    resolveDone = resolve;
+    rejectDone = reject;
+  });
+
+  /** Nothing is left to fetch: what is held goes in (`fetchedAll`), the source ends, the copy is built. */
+  async function finish(segmentCount: number): Promise<Blob> {
+    console.debug(`[media-seg] ${label} ${ref.mediaId}: ${segmentCount} segment(s) appended`);
+    // The whole file, from the feed's blobs: every one is in it by now, a seek's gap included.
+    const parts = await Promise.all(
+      Array.from({ length: segmentCount }, (_, i) => feed.segment(i))
+    );
+    return wholeFile(ref, parts, playedSeconds(source, ref));
+  }
+
+  const run = (async () => {
     await new Promise<void>((resolve) =>
       source.addEventListener('sourceopen', () => resolve(), { once: true })
     );
@@ -1256,11 +1294,14 @@ function openConsumer(
       await appendChain;
       if (closed) throw new DOMException('stream closed', 'AbortError');
       if (cursor >= segmentCount) {
-        if (fetched.size >= segmentCount) break;
-        // A jump left a GAP: the element is let to finish what it has, seeks back into the gap are
-        // served by a jump, and only the whole copy (`fetchAll`) pays for the gap.
+        // The sweep reached the end: what is held goes in whatever the arithmetic says, and the
+        // element is let to finish what it has.
+        fetchedAll = true;
+        release();
+        await appendChain;
         if (source.readyState === 'open') source.endOfStream();
-        if (!paced) {
+        if (fetched.size < segmentCount && !paced) {
+          // A jump left a GAP, and only the whole copy (`fetchAll`) pays for it.
           console.debug(
             `[media-seg] ${label} ${ref.mediaId}: ${segmentCount - fetched.size} segment(s) skipped by a seek are fetched for the whole copy`
           );
@@ -1269,8 +1310,13 @@ function openConsumer(
             await feed.segment(i);
             fetched.add(i);
           }
-          break;
         }
+        if (fetched.size >= segmentCount && !finished) {
+          finished = true;
+          resolveDone(await finish(segmentCount));
+        }
+        // An indexed, paced stream stays to serve a seek into what the engine evicted or a gap.
+        if (fetched.size >= segmentCount && !(jumpable && paced)) break;
         await new Promise<void>((resolve) => (wake = resolve));
         wake = null;
         continue;
@@ -1288,6 +1334,7 @@ function openConsumer(
       const skip = takeSkip(i);
       const segment = skip > 0 ? got.slice(skip) : got;
       held.push(segment);
+      heldIndex.push(i);
       heldBytes += segment.size;
       // Appended at once - unless a starved element on a slow link is being held, in which case
       // the loop fetches on and the segment waits with the others (`holdShortfall`).
@@ -1295,27 +1342,22 @@ function openConsumer(
       await appendChain;
       maybeLearnLength();
     }
-    // Nothing is left to fetch: what is held goes in, whatever the arithmetic says (`fetchedAll`).
-    fetchedAll = true;
-    release();
-    await appendChain;
-    if (source.readyState === 'open') source.endOfStream();
-    console.debug(`[media-seg] ${label} ${ref.mediaId}: ${segmentCount} segment(s) appended`);
-    // The whole file, from the feed's blobs: every one is in it by now, a seek's gap included.
-    const parts = await Promise.all(
-      Array.from({ length: segmentCount }, (_, i) => feed.segment(i))
-    );
-    return wholeFile(ref, parts, playedSeconds(source, ref));
   })();
-
-  // NOT LOGGED HERE: `done` is handed to the consumer, which logs the failure by its cause - a range
-  // that got no answer is the expected state of an absent link, not an error. Logging here too
-  // printed every failure twice, once at `error` whatever its cause (production 1.5.1).
-  done.catch(() => {
+  run.catch((e: unknown) => {
+    rejectDone(e);
+    // After `done` settled the consumer no longer listens: a failure serving a seek is said here.
+    if (finished && !closed) {
+      console.warn(`[media-seg] ${label} ${ref.mediaId}: serving a seek failed`, e);
+    }
     if (closed) return;
     // Tells the element the stream is broken rather than leaving it waiting for bytes for ever.
     if (source.readyState === 'open') source.endOfStream('decode');
   });
+
+  // NOT LOGGED HERE: `done` is handed to the consumer, which logs the failure by its cause - a range
+  // that got no answer is the expected state of an absent link, not an error. Logging here too
+  // printed every failure twice, once at `error` whatever its cause (production 1.5.1).
+  done.catch(() => {});
 
   return {
     url,

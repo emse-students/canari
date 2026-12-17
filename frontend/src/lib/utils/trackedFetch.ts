@@ -9,8 +9,8 @@
  *   (`tracked.unproven`). Not marked unreachable either: a route that answers non-JSON on purpose
  *   (media, files) looks the same from the header, and the reader that knows which it asked for
  *   throws `NotFromApiError` itself. EXCEPT on a route that ALWAYS answers JSON
- *   ({@link speaksJsonOnly}: the version probe, the MLS send and commit): there a non-JSON answer is
- *   a portal or an edge page standing in for the server, so the server is marked unreachable and its
+ *   ({@link speaksJsonOnly}: the version probe, the MLS send and commit): there a non-JSON 2xx is
+ *   a portal standing in for the server (an HTML 401, 403 or 413 is nginx's own and is an answer), so the server is marked unreachable and its
  *   return - the first JSON answer - is the reconnect edge the held sends wait for. A poll answered
  *   by the same portal stays unproven, so it can neither mark the server up again nor fire a resume.
  * - A transport failure marks the server unreachable - unless the request STRADDLED a suspension
@@ -36,6 +36,16 @@ import {
   fetchUnderDeadline,
   type RequestClass,
 } from '$lib/utils/requestDeadline';
+
+/**
+ * Whether `status` is a success no layer of OURS writes with a non-JSON body: a 2xx (a redirect the
+ * engine followed lands here) that is not a body-less 204/205. A 401, 403 or 413 with an HTML body is
+ * nginx's own (`auth_request` and the body limit have no JSON `error_page` for every status): a STATUS
+ * CODE IS AN ANSWER, so it proves the server is there and moves nothing.
+ */
+function isForeignSuccess(status: number): boolean {
+  return status >= 200 && status < 300 && status !== 204 && status !== 205;
+}
 
 /** Bodies above this are mostly upload time, so their head latency says nothing about the link's RTT. */
 const LATENCY_BODY_CEILING_BYTES = 16 * 1024;
@@ -86,8 +96,8 @@ export async function trackRequestOutcome(
     if (responseOrigin(res) === 'gateway') {
       noteAnswerAfterEdge();
       tracked.answered(bytes < LATENCY_BODY_CEILING_BYTES, stackOfAnswer(res));
-    } else if (speaksJsonOnly(url) && res.status !== 204 && res.status !== 205) {
-      // A FOREIGN ANSWER ON A JSON-ONLY ROUTE IS NO ANSWER: the server is not there, a portal is.
+    } else if (speaksJsonOnly(url) && isForeignSuccess(res.status)) {
+      // A FOREIGN SUCCESS ON A JSON-ONLY ROUTE IS NO ANSWER: the server is not there, a portal is.
       const path = url.split('?')[0];
       const type = res.headers.get('content-type');
       console.debug(

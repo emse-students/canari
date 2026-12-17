@@ -372,6 +372,8 @@ before the target. A fragmented MP4 (every video Canari uploads) now carries its
   is another jump; the whole copy (`done`, the lightbox and the download) is the only thing that fills
   it, once `fetchAll` lifts the pacing, from the feed's blobs. At the end of the file with a gap the
   source is ended, so the element finishes cleanly.
+- **Bounds and the head.** An index naming a byte the file does not have (or a segment past its count) is corrupt: a warning, and the seek reads in order. A target before the first indexed fragment is the HEAD (offset 0): in order while nothing was appended behind the cursor, otherwise (an evicted `ManagedMediaSource` head, a quota trim) a jump back to segment 0, whose init segment the parser reads again.
+- **The loop outlives `done`.** Once every segment is fetched `done` settles, but an indexed paced stream keeps its loop idle to serve a later seek into evicted or skipped ranges; it stops at `fetchAll` or at the close. A jump un-counts the segments it drops from `held` (fetched, never appended), so none is left as a hole that no loop serves.
 - **No floor**: an indexed stream sets `StreamProgress.indexedSeek`, and `streamSeekFloor` is then 0 -
   the player's clamp to what is still buffered would otherwise refuse the seek back into the gap.
 - **Without an index** (a WebM, an MP4 with no readable `mfra`, an index that did not arrive) the

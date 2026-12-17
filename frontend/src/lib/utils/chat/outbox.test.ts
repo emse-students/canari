@@ -4962,11 +4962,12 @@ describe('outbox uploads run OUTSIDE the lane - a text written after a big file 
   });
 
   /**
-   * A CHAT FILE OVER ONE REQUEST BODY RESUMES ITS SESSION AFTER A KILL (2026-11-16, gate of the
-   * resumable chat path): the first life records the session in the row before its first part, dies
-   * mid-upload; the relaunch hands that SAME state to the uploader and the file is delivered once.
+   * THE OUTBOX'S HALF OF A CHAT FILE'S RESUME (2026-11-16): the first life's uploader records its
+   * session through `persist` into the row and dies mid-upload; the relaunch hands that SAME state to
+   * the uploader and the file is delivered once. The uploader is a stand-in: that the state really
+   * resumes the parts is `media.queuedAttachment.test.ts` (the route) and `resumableUpload.test.ts`.
    */
-  it('a kill mid-upload resumes the session its row recorded, and the file is delivered once', async () => {
+  it('a kill mid-upload: the next life hands the uploader the session state the row recorded, and the file is delivered once', async () => {
     const storage = makeStorage();
     const state = {
       uploadId: 'session-1',

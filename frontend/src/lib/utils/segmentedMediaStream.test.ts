@@ -1044,13 +1044,32 @@ describe('openSegmentedStream', () => {
       }
     }
 
-    async function spreadServed(mediaId: string) {
+    /** Rewrites entry `k` of the file's one `tfra`: its time (raw ticks) and/or its `moof` offset. */
+    function patchTfra(plain: Uint8Array, k: number, to: { time?: number; moof?: number }) {
+      const view = new DataView(plain.buffer);
+      const mfra = childBoxes(view, 0, plain.byteLength).find((b) => b.type === 'mfra')!;
+      const tfra = childBoxes(view, mfra.body, mfra.end).find((b) => b.type === 'tfra')!;
+      const wide = plain[tfra.body] === 1;
+      const sizes = view.getUint32(tfra.body + 8);
+      const stride =
+        (wide ? 16 : 8) + ((sizes >> 4) & 3) + 1 + (((sizes >> 2) & 3) + 1) + ((sizes & 3) + 1);
+      const at = tfra.body + 16 + k * stride;
+      const put = (offset: number, value: number) =>
+        wide ? view.setBigUint64(offset, BigInt(value)) : view.setUint32(offset, value);
+      if (to.time !== undefined) put(at, to.time);
+      if (to.moof !== undefined) put(at + (wide ? 8 : 4), to.moof);
+    }
+
+    async function spreadServed(mediaId: string, mutate?: (plain: Uint8Array) => void) {
       const movie = await fragmentedMp4(300);
       const plain = spreadFragments(movie, SEG);
       const view = new DataView(plain.buffer);
-      const moofs = childBoxes(view, 0, plain.byteLength)
+      const moofsBefore = childBoxes(view, 0, plain.byteLength)
         .filter((b) => b.type === 'moof')
         .map((b) => b.start);
+      expect(moofsBefore).toHaveLength(10);
+      mutate?.(plain);
+      const moofs = moofsBefore;
       const { ciphertext, keyHex, ivHex } = await encryptSegmentedMedia(plain.buffer);
       const sealed = new Uint8Array(ciphertext);
       const requests: number[] = [];
@@ -1162,6 +1181,43 @@ describe('openSegmentedStream', () => {
       await vi.waitFor(() => expect(requests.slice(before)).toContain(target));
       expect(requests.slice(before).filter((r) => r > 1 && r < target)).toEqual([]);
       expect(buffer.aborts, 'ended source: the parser is at a box boundary, no abort').toBe(1);
+      viewer.close();
+    });
+
+    it('warns and stays in order when the index names bytes the file does not have', async () => {
+      const { ref, requests } = await spreadServed('corrupt', (plain) =>
+        patchTfra(plain, 8, { moof: 0x7fffffff })
+      );
+      const warn = vi.spyOn(console, 'warn').mockImplementation(() => {});
+      const { viewer, buffer, element } = await viewerWithHead(ref);
+      element.seekTo(8.5);
+      await vi.waitFor(() =>
+        expect(warn.mock.calls.map((c) => String(c[0])).join(' ')).toContain('names byte')
+      );
+      // No jump: the in-order fetch goes on from segment 2.
+      await vi.waitFor(() => expect(requests).toContain(2));
+      expect(buffer.aborts).toBe(0);
+      viewer.close();
+    });
+
+    it('a seek before the first indexed fragment, once the head left the buffer, jumps back to segment 0', async () => {
+      // The first fragment is moved to 86 s: the first one BY TIME is the second, at 1 s.
+      const { ref, plain } = await spreadServed('evicted', (p) =>
+        patchTfra(p, 0, { time: 5_000_000 })
+      );
+      const { viewer, buffer, element } = await viewerWithHead(ref);
+      element.seekTo(8.5);
+      await vi.waitFor(() => expect(FakeMediaSource.last!.readyState).toBe('ended'));
+      // The engine evicted the head: only the end is buffered.
+      element.ranges = [[8, 10]];
+      element.seeking = false;
+      const before = buffer.appended.length;
+      element.seekTo(0.5);
+      await vi.waitFor(() => expect(buffer.appended.length).toBeGreaterThan(before));
+      expect(
+        Buffer.from(buffer.appended[before]).equals(Buffer.from(plain.subarray(0, SEG))),
+        'segment 0 is appended whole, its init segment included'
+      ).toBe(true);
       viewer.close();
     });
 

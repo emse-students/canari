@@ -177,6 +177,21 @@ describe('a non-JSON answer on a JSON-only route marks the server down', () => {
     }
   );
 
+  it.each([
+    ['an HTML 401 (nginx auth_request)', 401],
+    ['an HTML 403', 403],
+    ['an HTML 413', 413],
+  ])('%s is an answer: it does not flip the store', async (_n, status) => {
+    const debug = vi.spyOn(console, 'debug').mockImplementation(() => {});
+    await trackedFetch(
+      fetching(() => html(status, '<html>nginx</html>')()),
+      'https://api.test/api/mls/send',
+      { method: 'POST' }
+    );
+    expect(connectivity.isOffline).toBe(false);
+    debug.mockRestore();
+  });
+
   it('keeps a 204 on such a route unproven, and an unlisted route unproven', async () => {
     const debug = vi.spyOn(console, 'debug').mockImplementation(() => {});
     await trackedFetch(
