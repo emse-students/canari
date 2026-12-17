@@ -5449,6 +5449,11 @@ maybe('lives against PostgreSQL (migrations 091, 094, 097, 098, 099, 110, 139)',
         await reportLine(EVE, second.id, 'deuxieme', live.id);
         store.failPurge = true;
         await lives.end(ALICE, live.id);
+        // The store refuses the purge on purpose (the rows stay for the queue): the warning is provoked.
+        takeLogged(
+          'warn',
+          /^\[LIVE\] [0-9a-f-]{36}: purge at end failed, the sweep retries: ECONNREFUSED store down$/
+        );
         const queued = async () =>
           (await reports().listLiveChatReportsOfAssociations([ASSO]))
             .map((r) => r.liveChat?.messageId)
