@@ -65,17 +65,31 @@ describe('notificationHref', () => {
     expect(notificationHref({ type: 'event_proposed', postId: 'assoc-1' })).toBe('/admin/agenda');
   });
 
-  it('sends the proposer to the agenda, where the answer is already applied', () => {
+  it('sends the proposer to the agenda, at the event the row names while it still exists', () => {
+    // `postId` is the ASSOCIATION here: only `meta.eventId` names the event.
     for (const type of [
       'event_validated',
-      'event_rejected',
       'event_updated',
-      'event_deleted',
       'event_pending',
       'event_pending_coorganiser',
       'event_coorganiser_accepted',
     ]) {
+      expect(notificationHref({ type, postId: 'assoc-1', meta: { eventId: 'ev 1' } }), type).toBe(
+        '/calendar?event=ev%201'
+      );
+      // A row stored before the id was written keeps the agenda, never a guess by title.
       expect(notificationHref({ type, postId: 'assoc-1' }), type).toBe('/calendar');
+      expect(notificationHref({ type, postId: 'assoc-1', meta: { eventId: 7 } }), type).toBe(
+        '/calendar'
+      );
+    }
+  });
+
+  it('keeps the plain agenda for a refusal or a deletion: no event is left to open', () => {
+    for (const type of ['event_rejected', 'event_deleted']) {
+      expect(notificationHref({ type, postId: 'assoc-1', meta: { eventId: 'ev1' } }), type).toBe(
+        '/calendar'
+      );
     }
   });
 
@@ -94,6 +108,13 @@ describe('notificationHref', () => {
         meta: { reason: 'coorganiser_joined' },
       })
     ).toBe('/calendar');
+    expect(
+      notificationHref({
+        type: 'event_pending_coorganiser',
+        postId: 'assoc-1',
+        meta: { reason: 'coorganiser_joined', eventId: 'ev1' },
+      })
+    ).toBe('/calendar?event=ev1');
   });
 
   it('sends the answer to a profile correction request to the profile, never to a post of that id', () => {
@@ -212,7 +233,9 @@ describe('notificationHref', () => {
     expect(isKnownNotificationType('booking_open')).toBe(true);
     expect(isKnownNotificationType('event_open')).toBe(true);
     expect(notificationHref({ type: 'booking_open', postId: 'space-1' })).toBe('/bookings');
-    expect(notificationHref({ type: 'event_open', postId: 'event-1' })).toBe('/calendar');
+    expect(notificationHref({ type: 'event_open', postId: 'event-1' })).toBe(
+      '/calendar?event=event-1'
+    );
   });
 
   it('sends a follow request to the inbox and an acceptance to the person who said yes (WP-F4)', () => {

@@ -39,6 +39,25 @@ export const LYDIA_PRO_HELP_ROUTE = '/help/lydia-pro' satisfies AppPath;
  */
 export const POST_COMMENT_PARAM = 'comment';
 
+/** The query parameter naming the EVENT the agenda opens at, written into a notice or push link. */
+export const CALENDAR_EVENT_PARAM = 'event';
+
+/**
+ * The agenda, opened at one event when one is named - the one spelling shared by the bell
+ * (`notificationHref`) and a notification tap (`appRouteForDeepLink`). The page asks the server for
+ * the event (its visibility is the server's, never the link's), moves to its month and opens its
+ * detail; an event the reader cannot see or that is gone leaves the agenda with a short message.
+ */
+export function calendarHref(eventId?: string | null): AppPath {
+  return eventId ? `/calendar?${CALENDAR_EVENT_PARAM}=${encodeURIComponent(eventId)}` : '/calendar';
+}
+
+/** The event id a stored notice names in its `meta` (written by the server), or null for an older row. */
+function metaEventId(meta: PostNotification['meta']): string | null {
+  const id = meta?.eventId;
+  return typeof id === 'string' && id !== '' ? id : null;
+}
+
 /**
  * Whether a navigation reached a post page that was ALREADY on screen: it left from and arrived at
  * the same path (the same post, the same URL pushed again included). The navigation that MOUNTS the
@@ -73,8 +92,11 @@ export function postHref(postId: string, commentId?: string | null): AppPath {
  * WHAT `postId` HOLDS DEPENDS ON THE TYPE, which is why this is a switch and not a template. For a
  * post notification it is a post; for a form reminder it is a form; for the agenda's six it is the
  * ASSOCIATION the event belongs to, because a pending event has no page of its own until it is
- * validated. That is also why an event notification lands on a list rather than on the event: the
- * thing the reader has to do is act on it, and the queue is where acting happens.
+ * validated. The event itself is named in `meta.eventId` (and in `postId` for `event_open`), so a
+ * notice about an event that still exists opens THAT event in the agenda (`calendarHref`); a refusal
+ * or a deletion has no detail to open and a row stored before the id was written names none - both
+ * keep the plain agenda, never a guess by title. The validators' rows open the queue, where acting
+ * happens. Whether the reader may see the event is decided by the server when the agenda asks.
  */
 export function notificationHref(
   notif: Pick<PostNotification, 'type' | 'postId' | 'meta' | 'commentId'>
@@ -101,22 +123,25 @@ export function notificationHref(
     // the month view where a pending event is a grey square among thirty.
     case 'event_proposed':
       return '/admin/agenda';
-    // The proposer was told what happened to theirs. The answer is already applied, so the agenda
-    // is the page that shows it - or shows it gone, for a refusal, a deletion, or a date change
-    // that sent a validated event back into the queue.
-    case 'event_validated':
+    // The proposer was told what happened to theirs. A refusal or a deletion leaves no event to
+    // open: the agenda shows it gone.
     case 'event_rejected':
-    case 'event_updated':
     case 'event_deleted':
-    case 'event_pending':
-    // A partner accepted an event still waiting for validation: the organiser sees it on the agenda.
-    case 'event_coorganiser_accepted':
       return '/calendar';
+    // A validated or updated event, one sent back to the queue by a date change, and a partner's
+    // acceptance of an event still waiting: the event is still there, and the row names it.
+    case 'event_validated':
+    case 'event_updated':
+    case 'event_pending':
+    case 'event_coorganiser_accepted':
+      return calendarHref(metaEventId(notif.meta));
     // The same type reaches the organiser, the partners AND the validators; the validators' row
     // (meta.audience, written with the push's 'proposed' action) opens the validation queue like
-    // an event proposal, everybody else the agenda.
+    // an event proposal, everybody else the event.
     case 'event_pending_coorganiser':
-      return notif.meta?.audience === 'validators' ? '/admin/agenda' : '/calendar';
+      return notif.meta?.audience === 'validators'
+        ? '/admin/agenda'
+        : calendarHref(metaEventId(notif.meta));
     // The answer to a profile correction request: `postId` holds the REQUEST's id, which has no page
     // of its own - the profile is where the corrected data, or the request's state, is shown.
     case 'profile_correction_applied':
@@ -212,7 +237,7 @@ export function notificationHref(
     case 'booking_open':
       return BOOKINGS_HREF;
     case 'event_open':
-      return '/calendar';
+      return calendarHref(notif.postId);
     // A new item in a global admin's queue (owner, 2026-11-18): `postId` is the REQUEST or the
     // REPORT, which has no page of its own - the queue is where it is handled. The row is served only
     // while the item waits, so a tap never lands on an item already handled by another admin.

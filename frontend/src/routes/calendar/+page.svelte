@@ -88,7 +88,12 @@
   } from '@lucide/svelte';
   import { createEventPoster } from '$lib/calendar/eventPoster.svelte';
   import { eventReachOffered } from '$lib/calendar/eventReach';
-  import { fromPostOf, openEventLinkedToPost } from '$lib/calendar/postEventLink';
+  import {
+    eventParamOf,
+    fromPostOf,
+    openEventById,
+    openEventLinkedToPost,
+  } from '$lib/calendar/postEventLink';
   import { Log } from '$lib/utils/Log';
   import { m } from '$lib/paraglide/messages';
 
@@ -252,6 +257,13 @@
     }
   }
 
+  /** Opens the event a link names; the server shows nothing it may not, and then the reader is told. */
+  async function openNamedEvent(eventId: string) {
+    if (await openEventById(agenda, eventId, { showItsMonth: true })) return;
+    showToast(m.calendar_event_link_unavailable(), 'info');
+    void agenda.reload();
+  }
+
   onMount(() => {
     filterAssociationId = page.url.searchParams.get('association')?.trim() ?? '';
     /**
@@ -268,7 +280,12 @@
     // A post's event chip names the POST: resolve it first so the first load is the event's month
     // (one load, no race), and fall back to the plain agenda when it opens nothing.
     const fromPost = fromPostOf(page.url);
-    if (fromPost) {
+    // A notification or a push names its event (`?event=`): same first-load rule, plus a sentence
+    // when the server shows the reader nothing (deleted, refused, or not theirs to see).
+    const eventId = eventParamOf(page.url);
+    if (eventId) {
+      void openNamedEvent(eventId);
+    } else if (fromPost) {
       void openEventLinkedToPost(agenda, fromPost, { showItsMonth: true }).then((opened) => {
         if (!opened) void agenda.reload();
       });
@@ -287,6 +304,13 @@
     const path = n.to.url.pathname;
     if (!path.startsWith('/calendar')) return;
     const next = n.to.url.searchParams.get('association')?.trim() ?? '';
+    // A tap on a notice while the agenda is already open: the mount above handled a first arrival.
+    const namedEvent = eventParamOf(n.to.url);
+    if (n.type !== 'enter' && namedEvent) {
+      filterAssociationId = next;
+      void openNamedEvent(namedEvent);
+      return;
+    }
     if (next !== filterAssociationId) {
       filterAssociationId = next;
       void agenda.reload();

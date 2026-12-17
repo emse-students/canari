@@ -1,6 +1,8 @@
 import { MOBILE_APP_PROTOCOL } from './appSiteAssociation';
 import type { OwnLink } from './ownSchemeLink';
 import {
+  CALENDAR_EVENT_PARAM,
+  calendarHref,
   ADMIN_ALUMNI_DUPLICATES_ROUTE,
   ADMIN_MODERATION_ROUTE,
   ADMIN_PROFILE_CORRECTIONS_ROUTE,
@@ -44,8 +46,10 @@ export function appRouteForDeepLink(u: OwnLink): AppPath | null {
       return id ? formResponsesRoute(id) : null;
     case 'posts':
       return '/posts';
+    // An event notice names its event (`?event=`): the agenda opens it. A build that predates the
+    // query lands on the agenda, which is what the host always meant.
     case 'calendar':
-      return '/calendar';
+      return calendarHref(u.searchParams.get(CALENDAR_EVENT_PARAM));
     case 'admin-agenda':
       return '/admin/agenda';
     // "X est en live" (WP-L7): the live's own page, `/lives/<id>` - the same route its share link

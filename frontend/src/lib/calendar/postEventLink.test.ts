@@ -2,12 +2,21 @@ import { beforeEach, describe, expect, it, vi } from 'vitest';
 
 type Lookup = (id: string) => Promise<unknown>;
 let lookup: Lookup = async () => ({ linkedEvent: null });
+let byId: Lookup = async () => event;
 vi.mock('$lib/associations/api', () => ({
   getCalendarEventLinkedToPost: (id: string) => lookup(id),
+  getCalendarEventById: (id: string) => byId(id),
 }));
 vi.mock('$lib/utils/Log', () => ({ Log: { d: vi.fn(), w: vi.fn() } }));
 
-import { fromPostOf, openEventLinkedToPost, postEventHref } from './postEventLink';
+import { ApiRefusalError } from '$lib/utils/apiRefusal';
+import {
+  eventParamOf,
+  fromPostOf,
+  openEventById,
+  openEventLinkedToPost,
+  postEventHref,
+} from './postEventLink';
 
 function fakeAgenda(scheduleLayout = false) {
   const calls: string[] = [];
@@ -77,5 +86,43 @@ describe('postEventLink', () => {
     const a = fakeAgenda();
     expect(await openEventLinkedToPost(a as never, 'p1')).toBe(false);
     expect(a.openDetail).not.toHaveBeenCalled();
+  });
+
+  it('reads ?event= from a URL, trimmed', () => {
+    expect(eventParamOf(new URL('http://x/calendar?event=%20e1 '))).toBe('e1');
+    expect(eventParamOf(new URL('http://x/calendar'))).toBe('');
+  });
+
+  describe('openEventById (an event notice or push)', () => {
+    beforeEach(() => {
+      byId = async () => event;
+    });
+
+    it('moves the grid to the event month, reloads, then opens its detail', async () => {
+      const a = fakeAgenda();
+      expect(await openEventById(a as never, 'e1', { showItsMonth: true })).toBe(true);
+      expect(a.focusDate.getMonth()).toBe(11);
+      expect(a.calls).toEqual(['reload', 'open']);
+      expect(a.openDetail).toHaveBeenCalledWith(event);
+    });
+
+    it('opens nothing for an event the server does not show (deleted or unseen)', async () => {
+      byId = async () => {
+        throw new ApiRefusalError(404, null, 'event not found');
+      };
+      const a = fakeAgenda();
+      expect(await openEventById(a as never, 'e1', { showItsMonth: true })).toBe(false);
+      expect(a.openDetail).not.toHaveBeenCalled();
+      expect(a.reload).not.toHaveBeenCalled();
+    });
+
+    it('opens nothing when the read fails for another reason', async () => {
+      byId = async () => {
+        throw new Error('offline');
+      };
+      const a = fakeAgenda();
+      expect(await openEventById(a as never, 'e1')).toBe(false);
+      expect(a.openDetail).not.toHaveBeenCalled();
+    });
   });
 });
