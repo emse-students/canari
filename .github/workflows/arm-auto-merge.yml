@@ -1,8 +1,5 @@
 name: Arm auto-merge
 on:
-  pull_request_target:
-    branches: [main]
-    types: [opened, synchronize]
   pull_request_review:
     types: [submitted, dismissed]
 permissions:
