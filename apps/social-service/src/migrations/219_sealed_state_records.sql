@@ -19,20 +19,21 @@
 SET lock_timeout = '5s';
 
 CREATE TABLE IF NOT EXISTS sealed_state_records (
-  "id" uuid PRIMARY KEY DEFAULT gen_random_uuid(),
+  "id" uuid NOT NULL DEFAULT uuid_generate_v4(),
   "kind" varchar(16) NOT NULL,
   "workspaceId" uuid NOT NULL,
   "channelId" uuid,
   "counter" bigint NOT NULL,
   "sessionId" varchar(64) NOT NULL,
   "minterUserId" varchar(255) NOT NULL,
-  "basedOnPlainRev" bigint NOT NULL DEFAULT 0,
+  "basedOnPlainRev" bigint NOT NULL DEFAULT '0',
   "originHint" varchar(16) NOT NULL,
   "nonce" bytea NOT NULL,
   "ciphertext" bytea NOT NULL,
   "signature" bytea NOT NULL,
   "status" varchar(16) NOT NULL DEFAULT 'current',
   "updatedAt" timestamp NOT NULL DEFAULT now(),
+  CONSTRAINT "PK_fa5177ee56532f5c44abe5938ce" PRIMARY KEY ("id"),
   CONSTRAINT "CK_sealed_state_kind" CHECK ("kind" IN ('community', 'salon', 'roles')),
   CONSTRAINT "CK_sealed_state_status" CHECK ("status" IN ('current', 'pending')),
   CONSTRAINT "CK_sealed_state_origin" CHECK ("originHint" IN ('authored', 'mirrored')),
