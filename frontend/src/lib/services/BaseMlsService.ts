@@ -118,6 +118,7 @@ import type {
   DecryptedApplication,
   DeliveredWelcome,
   ServerCallRing,
+  ServerCallRingEnd,
   IncomingDeliveryMeta,
   OneDeviceAddResult,
   OwnCommitState,
@@ -725,7 +726,7 @@ export abstract class BaseMlsService implements IMlsService {
   /** Called on a `pin_reset_elsewhere` frame - see `IMlsService.onPinResetElsewhere`. */
   protected pinResetElsewhereCallback: (() => void) | null = null;
   /** Called on a `call_ring` frame - see `IMlsService.onCallRing`. */
-  protected callRingCallback: ((ring: ServerCallRing) => void) | null = null;
+  protected callRingCallback: ((ring: ServerCallRing | ServerCallRingEnd) => void) | null = null;
   /** Called on a `key_packages_low` frame - see `IMlsService.onKeyPackagesLow`. */
   protected keyPackagesLowCallback: ((usable: number | null) => void) | null = null;
 
@@ -2141,7 +2142,7 @@ export abstract class BaseMlsService implements IMlsService {
   }
 
   /** @see callRingCallback */
-  onCallRing(callback: (ring: ServerCallRing) => void): void {
+  onCallRing(callback: (ring: ServerCallRing | ServerCallRingEnd) => void): void {
     this.callRingCallback = callback;
   }
 
@@ -2178,6 +2179,28 @@ export abstract class BaseMlsService implements IMlsService {
       hasVideo: frame.hasVideo === true,
       ringTimeoutMs,
     });
+  }
+
+  /**
+   * Routes a `call_ring_end` control frame - the ONE copy for the web and the native dispatcher. The
+   * delivery service sends it, on the relay's statement that a group room is empty, to every device
+   * of the conversation: the ring that device shows is over. It reaches the session through the same
+   * callback as the ring itself ({@link routeCallRing}). Only the reason this build understands is
+   * accepted; a frame with another reason, or no call id, is dropped and said so.
+   */
+  protected routeCallRingEnd(frame: Record<string, unknown>): void {
+    const { callId, reason } = frame;
+    if (typeof callId !== 'string' || !callId || reason !== 'room-empty') {
+      console.warn(
+        '[WS RCV] call_ring_end dropped - a field is missing or names an unknown reason'
+      );
+      return;
+    }
+    if (!this.callRingCallback) {
+      console.warn('[WS RCV] call_ring_end arrived before the session registered its handler');
+      return;
+    }
+    this.callRingCallback({ ended: true, callId, reason });
   }
 
   /** @see keyPackagesLowCallback */
