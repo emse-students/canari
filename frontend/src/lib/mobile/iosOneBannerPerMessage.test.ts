@@ -166,7 +166,7 @@ describe('iOS: one notification per message, whichever process draws it', () => 
     expect(nseFfi).toContain('char *canari_announced_row_key(const char *frame_id);');
     // The page: the row id it already sends as `frameId` reaches the ledger claim.
     expect(commands).toContain('.map(|m| (m.sender_id, m.at, m.frame_id))');
-    expect(announcedRs).toContain('adopt_announced_rows(ledger, &keyed);');
+    expect(announcedRs).toContain('wake_noticed(ledger, &keyed)');
   });
 
   it('the removal by conversation is keyed on the thread the page now files under', () => {

@@ -6972,15 +6972,22 @@ for every size, and nothing whole in the page above what the server could take a
 - **iOS share sheet.** The notification extension's sender `INPerson` carries `suggestionType: .none`
   (as a group's stand-in already did), so a donated message never makes its sender a share-sheet
   contact: a suggestion that outlived every delete (reads of 2026-11-26 and 2026-12-11) is never made.
-- **iOS factory wipe.** `wipe_app_group` ends with `wipe_group_remainder`: the App Group container is
-  emptied but for a named survivors list (`graine_seeds.lock`, the container metadata plist,
-  `Library/Preferences`); a file an extension starts keeping later is covered without a second list.
+- **iOS factory wipe.** `wipe_app_group` ends with `wipe_group_remainder`: the App Group STORE
+  (`app_group_dir`, not the container root) is emptied but for `graine_seeds.lock`, the seed writers'
+  lock; a file an extension starts keeping later is covered without a second list. The store's backup
+  flag is an attribute of the directory and the sign-out mark lives in the app data directory, so the
+  store opening needs nothing else.
 - **iOS wake notice.** A wake whose fetch is refused claims `row:<queuedMessageId>` in the announced
-  ledger (`announced::row_key`); the page's claim adopts a message whose `frameId` row was claimed
-  (`adopt_announced_rows`), so the notice and the page alert once.
+  ledger (`announced::row_key`). The page sends the row it decrypted as `frameId`; a message whose row
+  was claimed is raised QUIETLY (`PageClaim::quiet`, a silent notification): the notice said only "not
+  loaded", so the real text still reaches the reader (principle 2) and nothing alerts twice. The
+  notice itself stays beside it: the app cannot know the extension's request identifier, and
+  replacing it needs the delivered-notification match on `canariAnnounceKey`, a native step not built.
 - **Android quick reply.** The native handler records the reply (`InFlightReplyStore`) before the
-  enqueue and clears it after its decision; every record found at the start of a process is a dead
-  handler's and ends its banner's spinner (`InFlightReplies.decide`: delivered log, else pending).
+  enqueue and clears it after its decision. Each record names its writing process and account: the
+  start-of-process sweep takes only ANOTHER process's records of the signed-in account
+  (`InFlightReplies.plan`, so a reply that starts the process is never swept by its own sweep), drops
+  the rest unread, and a sign-out clears them all (`clearAccountNotifications`).
 - **Android shortcut at sign-out.** `ConversationShortcuts.push` reads the signed-in account before and
   after the platform took the shortcut, under the lock the erase takes (`ShortcutPublishGuard`), and
   withdraws what an overtaking sign-out would leave behind.

@@ -708,6 +708,8 @@ pub(crate) struct MessageAnnouncement {
     fresh: usize,
     by_extension: usize,
     by_page: usize,
+    /// Whether the banner is raised without an alert (a wake notice already alerted for it).
+    quiet: bool,
     /// The keys the banner covers, stamped on it so the extension can replace it.
     keys: Vec<String>,
 }
@@ -763,6 +765,7 @@ pub(crate) fn claim_message_announcement(
             fresh: claim.fresh,
             by_extension: claim.by_extension,
             by_page: claim.by_page,
+            quiet: claim.quiet(),
             keys,
         })
     }

@@ -1080,35 +1080,32 @@ pub(crate) fn wipe_app_group(group: &std::path::Path) -> Result<(), String> {
     }
 }
 
-/// What a factory wipe leaves in the App Group container: the lock the seed mirror's writers take
-/// (deleting it under a writer would let two of them hold "the" lock), the metadata plist iOS keeps
-/// at the container's root, and `Library` (the preferences daemon's and the system's own files).
+/// What a factory wipe leaves in the App Group STORE (`app_group::app_group_dir`, the `store`
+/// directory the app and its extensions share - not the container root, which holds the OS's own
+/// files): the lock the seed mirror's writers take (deleting it under a writer would let two of them
+/// hold "the" lock). The store's backup flag is an attribute of the directory itself, and the
+/// sign-out mark the opening reads lives in the app's data directory, so neither is an entry here.
 /// A total wipe names what SURVIVES and deletes the rest ([durable rules](docs/wiki/durable-rules.md)):
 /// every file an extension starts keeping later is then covered without a second list to forget.
 #[cfg(any(target_os = "ios", test))]
-const GROUP_KEPT_AT_TOP_LEVEL: [&str; 3] = [
-    "graine_seeds.lock",
-    ".com.apple.mobile_container_manager.metadata.plist",
-    "Library",
-];
+const GROUP_KEPT_AT_TOP_LEVEL: [&str; 1] = ["graine_seeds.lock"];
 
-/// The remainder of the App Group wipe: every top-level entry of the container that is not in
+/// The remainder of the App Group store wipe: every top-level entry of `group` that is not in
 /// [`GROUP_KEPT_AT_TOP_LEVEL`] (the account files `push_context.json` with its bearer, the wake
-/// cache, the outbox and watermark files, the device-notice ledger, the donation ledger...), and
-/// everything under `Library` but its `Preferences`. Every entry is attempted; a failure is logged
-/// and counted.
+/// cache, the outbox and watermark files, the device-notice ledger, the donation ledger...). Every
+/// entry is attempted; a failure is logged and counted.
 #[cfg(any(target_os = "ios", test))]
 pub(crate) fn wipe_group_remainder(group: &std::path::Path) -> Result<(), String> {
     log::debug!(
-        "[RESET] App Group remainder: sweeping what the container holds beyond the named copies"
+        "[RESET] App Group remainder: sweeping what the store holds beyond the named copies"
     );
     let (mut removed, mut failures) = (0usize, 0usize);
     let entries = match std::fs::read_dir(group) {
         Ok(e) => e,
         Err(e) if e.kind() == std::io::ErrorKind::NotFound => return Ok(()),
         Err(e) => {
-            log::error!("[RESET] the App Group container could not be read: {e}");
-            return Err("the App Group container could not be read".to_string());
+            log::error!("[RESET] the App Group store could not be read: {e}");
+            return Err("the App Group store could not be read".to_string());
         }
     };
     for entry in entries {
@@ -1125,9 +1122,7 @@ pub(crate) fn wipe_group_remainder(group: &std::path::Path) -> Result<(), String
             .and_then(|n| n.to_str())
             .unwrap_or_default()
             .to_string();
-        if name == "Library" {
-            wipe_group_library(&path, &mut removed, &mut failures);
-        } else if GROUP_KEPT_AT_TOP_LEVEL.contains(&name.as_str()) {
+        if GROUP_KEPT_AT_TOP_LEVEL.contains(&name.as_str()) {
             log::debug!("[RESET] App Group: leaving {name} to its owner");
         } else {
             remove_entry(&path, &mut removed, &mut failures);
@@ -1138,30 +1133,6 @@ pub(crate) fn wipe_group_remainder(group: &std::path::Path) -> Result<(), String
         Ok(())
     } else {
         Err("the App Group remainder could not be entirely removed".to_string())
-    }
-}
-
-/// `Library` of the App Group: the caches and anything else an extension left go, `Preferences`
-/// (owned by the preferences daemon, which holds it in memory) stays.
-#[cfg(any(target_os = "ios", test))]
-fn wipe_group_library(library: &std::path::Path, removed: &mut usize, failures: &mut usize) {
-    let entries = match std::fs::read_dir(library) {
-        Ok(e) => e,
-        Err(e) => {
-            log::error!("[RESET] the App Group Library could not be read: {e}");
-            *failures += 1;
-            return;
-        }
-    };
-    for entry in entries {
-        match entry {
-            Ok(e) if e.file_name() == "Preferences" => {}
-            Ok(e) => remove_entry(&e.path(), removed, failures),
-            Err(e) => {
-                log::error!("[RESET] an App Group Library entry was unreadable: {e}");
-                *failures += 1;
-            }
-        }
     }
 }
 
@@ -2393,8 +2364,7 @@ mod tests {
 
     /// The factory wipe empties the App Group container but for what it names as surviving: the
     /// account files the deletion sweeps there (the bearer-carrying context, the wake cache, the
-    /// outbox), the device-notice ledger and a file nobody listed all go; the seed mirror's lock, the
-    /// container metadata plist and `Library/Preferences` stay. Mutation: drop the call to
+    /// outbox), the device-notice ledger and a file nobody listed all go; the seed mirror's lock stays. Mutation: drop the call to
     /// `wipe_group_remainder` and the first assertions fail.
     #[test]
     fn the_wipe_empties_the_app_group_but_for_what_it_names() {
@@ -2411,15 +2381,6 @@ mod tests {
         std::fs::create_dir_all(group.join("device_notices/acct")).unwrap();
         std::fs::write(group.join("device_notices/acct/n"), b"x").unwrap();
         std::fs::write(group.join("graine_seeds.lock"), b"").unwrap();
-        std::fs::write(
-            group.join(".com.apple.mobile_container_manager.metadata.plist"),
-            b"p",
-        )
-        .unwrap();
-        std::fs::create_dir_all(group.join("Library/Preferences")).unwrap();
-        std::fs::write(group.join("Library/Preferences/g.plist"), b"p").unwrap();
-        std::fs::create_dir_all(group.join("Library/Caches")).unwrap();
-        std::fs::write(group.join("Library/Caches/c"), b"x").unwrap();
 
         wipe_app_group(&group).unwrap();
 
@@ -2430,17 +2391,13 @@ mod tests {
             "message_donations_owner",
             "a_file_added_after_this_wipe_was_written",
             "device_notices",
-            "Library/Caches",
         ] {
             assert!(!group.join(gone).exists(), "{gone} survived the wipe");
         }
-        for kept in [
-            "graine_seeds.lock",
-            ".com.apple.mobile_container_manager.metadata.plist",
-            "Library/Preferences/g.plist",
-        ] {
-            assert!(group.join(kept).exists(), "{kept} was wrongly removed");
-        }
+        assert!(
+            group.join("graine_seeds.lock").exists(),
+            "the seed lock was wrongly removed"
+        );
         wipe_app_group(&group).unwrap();
         std::fs::remove_dir_all(&group).ok();
     }

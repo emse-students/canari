@@ -26,7 +26,29 @@ object InFlightReplies {
         val repliedAt: Long,
         val notifiedAt: Long,
         val notifiedServerAt: Long,
+        /** The account that typed it: a record never outlives it (its text must not reach the next). */
+        val accountId: String,
+        /** The identity of the PROCESS whose handler wrote it ([InFlightReplyStore.PROCESS_ID]). */
+        val ownerProcess: String,
     )
+
+    /** What a start-of-process sweep does with the records it found. */
+    data class Plan(val decide: List<Entry>, val drop: List<Entry>)
+
+    /**
+     * Splits [records] for the sweep of process [thisProcess] whose signed-in account is
+     * [signedInAccount] (null: nobody). A record written by THIS process belongs to a LIVE handler
+     * (the process a reply starts runs its handler and its sweep side by side) and is never touched:
+     * impossible by construction, not by timing. A record of another process is a dead handler's:
+     * decided when it is the signed-in account's, dropped (its text never re-posted) when it is not.
+     */
+    fun plan(records: List<Entry>, thisProcess: String, signedInAccount: String?): Plan {
+        val dead = records.filter { it.ownerProcess != thisProcess }
+        return Plan(
+            decide = dead.filter { it.accountId == signedInAccount },
+            drop = dead.filter { it.accountId != signedInAccount },
+        )
+    }
 
     /** What the next process draws for a record. */
     sealed interface Decision {

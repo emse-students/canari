@@ -7,7 +7,7 @@ import org.junit.Test
 
 /** A quick reply whose process died before its decision: the next process ends the spinner. */
 class InFlightRepliesTest {
-    private val entry = InFlightReplies.Entry("reply-1", "group-a", "hello", 10L, 5L, 6L)
+    private val entry = InFlightReplies.Entry("reply-1", "group-a", "hello", 10L, 5L, 6L, "alice", "dead-process")
 
     @Test
     fun aReplyInTheDeliveredLogIsAnsweredWithItsReceiveTime() {
@@ -29,5 +29,31 @@ class InFlightRepliesTest {
     fun theLogParsesBothLineShapesAndSkipsBlanks() {
         val parsed = InFlightReplies.parseDelivered("a\n\nb\t123\n c \t x\n")
         assertEquals(mapOf("a" to 0L, "b" to 123L, "c" to 0L), parsed)
+    }
+
+    private fun rec(id: String, account: String, process: String) =
+        InFlightReplies.Entry(id, "g", "t", 1L, 1L, 1L, account, process)
+
+    /** The process a reply starts runs its handler and its sweep side by side: never the sweep's. */
+    @Test
+    fun aRecordOfThisProcessIsALiveHandlersAndIsNeverSwept() {
+        val plan = InFlightReplies.plan(listOf(rec("live", "alice", "me")), "me", "alice")
+        assertEquals(emptyList<InFlightReplies.Entry>(), plan.decide)
+        assertEquals(emptyList<InFlightReplies.Entry>(), plan.drop)
+    }
+
+    @Test
+    fun aDeadProcessesRecordOfTheSignedInAccountIsDecided() {
+        val dead = rec("dead", "alice", "old")
+        val plan = InFlightReplies.plan(listOf(dead, rec("live", "alice", "me")), "me", "alice")
+        assertEquals(listOf(dead), plan.decide)
+    }
+
+    @Test
+    fun aRecordOfAnotherAccountOrNobodyIsDroppedNeverRePosted() {
+        val other = rec("other", "alice", "old")
+        assertEquals(listOf(other), InFlightReplies.plan(listOf(other), "me", "bob").drop)
+        assertEquals(listOf(other), InFlightReplies.plan(listOf(other), "me", null).drop)
+        assertEquals(emptyList<InFlightReplies.Entry>(), InFlightReplies.plan(listOf(other), "me", "bob").decide)
     }
 }

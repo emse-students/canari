@@ -134,7 +134,10 @@ class CanariNotificationActionReceiver : BroadcastReceiver() {
         // ([InFlightReplyStore.sweepAtStart]).
         InFlightReplyStore.record(
             context,
-            InFlightReplies.Entry(messageId, groupId, text, sentAt, notifiedAt, notifiedServerAt),
+            InFlightReplies.Entry(
+                messageId, groupId, text, sentAt, notifiedAt, notifiedServerAt,
+                accountId = pushCtx.userId, ownerProcess = InFlightReplyStore.PROCESS_ID,
+            ),
         )
         try {
             val queued = CanariFirebaseMessagingService.enqueueOutboxMirror(

@@ -1833,6 +1833,8 @@ class CanariFirebaseMessagingService : FirebaseMessagingService() {
             }
             synchronized(GENERIC_BANNERS_LOCK) { GENERIC_BANNERS.allCleared() }
             manager.cancel(GROUP_SUMMARY_ID)
+            // A native quick reply still in flight carries the previous account's TEXT: it goes with it.
+            InFlightReplyStore.clearAll(context)
             // The school mail's notices too (mail lot 4): a subject and a sender of the account that
             // left must not stay in the shade for the next one, nor open its Mail tab.
             // The mail watch's shown lists go in the same locked step: no list keeps the id of a

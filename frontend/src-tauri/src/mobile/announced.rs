@@ -129,12 +129,20 @@ pub struct PageClaim {
     pub by_extension: usize,
     /// Keys this app had announced already (the same frame delivered twice).
     pub by_page: usize,
+    /// Of the `fresh` keys, those whose queue row a wake notice already alerted for.
+    pub by_wake_notice: usize,
 }
 
 impl PageClaim {
     /// Whether the page raises its banner: one message of it nobody announced is enough.
     pub fn raise(&self) -> bool {
         self.fresh > 0
+    }
+
+    /// Whether the banner is raised WITHOUT an alert: every fresh message already alerted through a
+    /// wake notice, so the banner only carries the text the notice could not.
+    pub fn quiet(&self) -> bool {
+        self.fresh > 0 && self.by_wake_notice == self.fresh
     }
 }
 
@@ -313,35 +321,34 @@ pub fn page_claim_in(
     }
     let keys: Vec<String> = keyed.iter().map(|(k, _)| k.clone()).collect();
     let claim = with_ledger(dir, key, |ledger| {
-        adopt_announced_rows(ledger, &keyed);
-        claim_by_page(ledger, &keys)
+        let by_wake = wake_noticed(ledger, &keyed);
+        let mut claim = claim_by_page(ledger, &keys);
+        // Only the messages the claim found fresh can be the wake notice's.
+        claim.by_wake_notice = by_wake.min(claim.fresh);
+        claim
     })?;
     Ok((claim, keys))
 }
 
-/// A message whose queue row a wake notice already announced ([`row_key`] recorded by the
-/// extension) becomes, in the ledger, a message the EXTENSION announced under its own key: the page's
-/// claim then finds it announced and stands down, instead of alerting a second time for the same
-/// message. A row the page itself recorded, or no row, adopts nothing.
-fn adopt_announced_rows(ledger: &mut Vec<Announced>, keyed: &[(String, Option<String>)]) {
-    for (key, row) in keyed {
-        let Some(row) = row else { continue };
-        let by_wake = ledger
-            .iter()
-            .any(|a| &a.key == row && a.by == Announcer::Extension);
-        if !by_wake || ledger.iter().any(|a| &a.key == key) {
-            continue;
-        }
-        log::info!("[ANNOUNCED] the wake notice announced this message by its queue row - the page stands down");
-        push_bounded(
-            ledger,
-            Announced {
-                key: key.clone(),
-                by: Announcer::Extension,
-                wanted: false,
-            },
-        );
+/// How many messages of `keyed` (key, [`row_key`]) the extension's "not loaded" wake notice already
+/// ALERTED for, by their queue row, and that no sender-and-instant key records yet. The page still
+/// raises its banner for them - the notice says only "could not be loaded", and the real text must
+/// reach the reader (principle 2) - but QUIETLY ([`PageClaim::quiet`]): one alert per message.
+fn wake_noticed(ledger: &[Announced], keyed: &[(String, Option<String>)]) -> usize {
+    let n = keyed
+        .iter()
+        .filter(|(key, row)| {
+            let Some(row) = row else { return false };
+            ledger
+                .iter()
+                .any(|a| &a.key == row && a.by == Announcer::Extension)
+                && !ledger.iter().any(|a| &a.key == key)
+        })
+        .count();
+    if n > 0 {
+        log::info!("[ANNOUNCED] {n} message(s) were announced by a wake notice, by their queue row - the page shows the text quietly");
     }
+    n
 }
 
 #[cfg(test)]
@@ -372,10 +379,10 @@ mod tests {
     }
 
     /// A wake whose fetch was refused recorded its queue row; the page then decrypts that row's
-    /// message and asks with the row id: it stands down (one alert, not two). Mutation: delete the
-    /// `adopt_announced_rows` call and the first assertion fails.
+    /// message and asks with the row id: it raises, QUIETLY (the notice said only "not loaded").
+    /// Mutation: ignore the row in `wake_noticed` and `quiet()` is false.
     #[test]
-    fn a_message_whose_row_a_wake_notice_announced_is_not_alerted_again() {
+    fn a_message_whose_row_a_wake_notice_announced_is_shown_quietly() {
         let dir = temp_dir("row");
         let row = row_key("queue-row-1").expect("a row key");
         with_ledger(&dir, &K, |l| claim_by_extension(l, &row)).unwrap();
@@ -386,8 +393,8 @@ mod tests {
             &[msg_from_row("alice", 7, "queue-row-1")],
         )
         .unwrap();
-        assert!(!claim.raise(), "the notice already alerted for this row");
-        assert_eq!(claim.by_extension, 1);
+        assert!(claim.raise(), "the real text must reach the reader");
+        assert!(claim.quiet(), "the notice already alerted for this row");
     }
 
     #[test]
@@ -402,21 +409,20 @@ mod tests {
             &[msg_from_row("alice", 7, "queue-row-2")],
         )
         .unwrap();
-        assert!(other.raise());
+        assert!(other.raise() && !other.quiet());
         let (none, _) = page_claim_in(&dir, &K, "group-a", &[msg("alice", 9)]).unwrap();
-        assert!(none.raise());
+        assert!(none.raise() && !none.quiet());
     }
 
     #[test]
-    fn a_row_the_page_recorded_adopts_nothing_and_an_empty_row_has_no_key() {
+    fn a_row_the_page_recorded_and_an_empty_row_are_not_a_wake_notice() {
         assert_eq!(row_key(""), None);
-        let mut ledger = vec![Announced {
+        let ledger = vec![Announced {
             key: "row:r".into(),
             by: Announcer::Page,
             wanted: false,
         }];
-        adopt_announced_rows(&mut ledger, &[(key(7), Some("row:r".into()))]);
-        assert_eq!(ledger.len(), 1);
+        assert_eq!(wake_noticed(&ledger, &[(key(7), Some("row:r".into()))]), 0);
     }
 
     #[test]
