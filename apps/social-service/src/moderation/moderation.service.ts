@@ -22,7 +22,7 @@ import { commentMediaIds } from '../posts/post-media-retention.service';
 import { applyMediaRetentionClass } from '../internal/media-retention-class';
 import { HttpService } from '@nestjs/axios';
 import { InjectRepository } from '@nestjs/typeorm';
-import { EntityManager, Not, QueryFailedError, Repository } from 'typeorm';
+import { EntityManager, In, Not, QueryFailedError, Repository } from 'typeorm';
 import { DELETED_ACCOUNT } from '../internal/account-erasure';
 import type { LiveChatReportedLine } from '../lives/entities/live-chat-reported-line.entity';
 import { openLiveChatLine } from '../lives/live-chat-seal';
@@ -908,6 +908,75 @@ export class ModerationService {
       live: r.contentType === 'live' ? (lives.get(r.contentId) ?? null) : null,
       liveChat: r.contentType === 'live_chat' ? (chatLines.get(r.id) ?? null) : null,
     }));
+  }
+
+  /**
+   * The associations that own a live with at least one reported chat line kept: the candidates the
+   * controller asks `mayActOnAny(POST_AS_ASSO)` about, so the paged read below filters by what the
+   * caller actually holds. A set of association ids only, nothing about the reports.
+   */
+  async associationsWithReportedLiveChat(): Promise<string[]> {
+    const rows: { associationId: string }[] = await this.reportRepo.manager.query(
+      `SELECT DISTINCT l."associationId"::text AS "associationId"
+         FROM live_chat_reported_lines k JOIN lives l ON l.id = k."liveId"
+        WHERE l."associationId" IS NOT NULL`
+    );
+    return rows.map((r) => r.associationId);
+  }
+
+  /**
+   * THE BUREAU'S QUEUE of reported live chat lines: the `live_chat` reports of lives spoken in the name
+   * of one of `associationIds` (the caller's, as the controller proved with `POST_AS_ASSO`), pending
+   * first. A bureau holder may hide such a line after the end (decision 18); this is where it finds the
+   * line. It carries NO reporter: the reporter's id, their words and the review columns stay with the
+   * moderators' queue. The kept line, its author and its integrity verdict are the ones a moderator reads.
+   */
+  async listLiveChatReportsOfAssociations(
+    associationIds: string[],
+    limit = 50,
+    offset = 0
+  ): Promise<
+    Array<{
+      id: string;
+      status: string;
+      reason: string;
+      createdAt: Date;
+      associationId: string;
+      liveChat: LiveChatLineState | null;
+    }>
+  > {
+    if (associationIds.length === 0) return [];
+    this.logger.debug(
+      `[REPORT] bureau queue read for ${associationIds.length} association(s), limit=${limit} offset=${offset}`
+    );
+    const rows: { id: string; associationId: string }[] = await this.reportRepo.manager.query(
+      `SELECT r.id::text AS id, l."associationId"::text AS "associationId"
+         FROM content_reports r
+         JOIN live_chat_reported_lines k ON k."reportId" = r.id
+         JOIN lives l ON l.id = k."liveId"
+        WHERE r."contentType" = 'live_chat' AND l."associationId"::text = ANY($1::text[])
+        ORDER BY CASE WHEN r.status = 'pending' THEN 0 ELSE 1 END, r."createdAt" DESC
+        LIMIT $2 OFFSET $3`,
+      [associationIds, Math.min(limit, 200), offset]
+    );
+    if (rows.length === 0) return [];
+    const reports = await this.reportRepo.find({ where: { id: In(rows.map((r) => r.id)) } });
+    const byId = new Map(reports.map((r) => [r.id, r]));
+    const lines = await this.chatLineStates(reports);
+    return rows.flatMap((row) => {
+      const report = byId.get(row.id);
+      if (!report) return [];
+      return [
+        {
+          id: report.id,
+          status: report.status,
+          reason: report.reason,
+          createdAt: report.createdAt,
+          associationId: row.associationId,
+          liveChat: lines.get(report.id) ?? null,
+        },
+      ];
+    });
   }
 
   /** The text of each reported nickname version still shown, by report subject. */

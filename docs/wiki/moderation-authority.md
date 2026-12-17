@@ -495,3 +495,7 @@ or dash) and fails when a row has no `{ grid, action }` row in a spec, or the re
 method or lives in another service carries a `delegated` pointer instead of cells: the file that
 asserts it and a string that file must still hold. The communities grid is out of scope (its own
 channel specs). A bio, a mute or a nickname row is a real assertion, not a todo.
+
+## The bureau's queue of reported live chat lines
+
+`GET /api/moderation/reports/bureau-live-chat` (`ModerationController.bureauLiveChatReports`): no moderator door, the scope is the filter. The caller's associations are the candidates (`associationsWithReportedLiveChat`) answered by `mayActOnAny(POST_AS_ASSO)`, the predicate `LivesService.speaksFor` asks; `listLiveChatReportsOfAssociations` then reads only the `live_chat` reports whose live belongs to one of them. A platform admin is not widened (they have the moderators' queue). The rows carry the kept line, its author and its integrity verdict, never the reporter, their words or the review columns. Hiding a line stays on the lives route, with the same predicate. Proven in `bureau-live-chat-reports.spec.ts` (another association's holder reads none).

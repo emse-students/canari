@@ -1,3 +1,4 @@
+import { AssociationPermissionFlag } from '../associations/entities/association-member.entity';
 import {
   Body,
   Controller,
@@ -122,6 +123,36 @@ export class ModerationController {
         limit: limit ? parseInt(limit, 10) || 50 : 50,
         offset: offset ? parseInt(offset, 10) || 0 : 0,
       }
+    );
+  }
+
+  /**
+   * THE BUREAU'S QUEUE of reported live chat lines (backlog "a bureau holder ... sees no live_chat
+   * report"): the reports on lives spoken in the name of an association where the caller holds
+   * `POST_AS_ASSO` (`mayActOnAny`, the one predicate of `LivesService.speaksFor`), and nothing else.
+   * No moderator door: the scope IS the filter, so a caller holding it nowhere reads an empty list.
+   * A platform admin is not widened here (they have the moderators' queue). The rows carry no reporter.
+   * Acting on a line stays where it is: the lives route that hides it, which asks the same predicate.
+   */
+  @UseGuards(NginxAuthGuard)
+  @Get('reports/bureau-live-chat')
+  async bureauLiveChatReports(
+    @Headers('x-user-id') userId: string,
+    @Query('limit') limit?: string,
+    @Query('offset') offset?: string
+  ) {
+    const candidates = await this.service.associationsWithReportedLiveChat();
+    const mine = [
+      ...(await this.assocService.mayActOnAny(
+        userId,
+        candidates,
+        AssociationPermissionFlag.POST_AS_ASSO
+      )),
+    ];
+    return this.service.listLiveChatReportsOfAssociations(
+      mine,
+      limit ? Math.min(parseInt(limit, 10) || 50, 200) : 50,
+      offset ? parseInt(offset, 10) || 0 : 0
     );
   }
 
