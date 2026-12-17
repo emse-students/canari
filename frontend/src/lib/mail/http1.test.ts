@@ -1,7 +1,14 @@
 import { describe, expect, it, vi } from 'vitest';
 import { Log } from '$lib/utils/Log';
 import { FakeStream } from '../../test/mailFakes';
-import { Http1Connection, HttpProtocolError, MAX_BODY_BYTES, serializeRequest } from './http1';
+import {
+  BODY_SLICE_BYTES,
+  Http1Connection,
+  HttpProtocolError,
+  MAX_BODY_BYTES,
+  serializeRequest,
+  type HttpBodyStream,
+} from './http1';
 
 const text = (b: Uint8Array) => new TextDecoder().decode(b);
 const utf8 = (s: string) => new TextEncoder().encode(s);
@@ -313,5 +320,199 @@ describe('Http1Connection, a stop ordered after the stream already ended', () =>
     await settled;
     expect(warn).toHaveBeenCalledTimes(1);
     warn.mockRestore();
+  });
+});
+
+describe('Http1Connection, a body sent slice by slice', () => {
+  const SLICE = BODY_SLICE_BYTES;
+  /** Lets every already-resolved promise run: what a pending read would have done by now. */
+  const flush = async () => {
+    for (let i = 0; i < 50; i++) await Promise.resolve();
+  };
+  const answered = () => 'HTTP/1.1 200 OK\r\nContent-Length: 2\r\n\r\nok';
+
+  /** A source of `length` bytes (byte i is i % 251) that records every read, in order. */
+  function source(length: number) {
+    const reads: { offset: number; size: number }[] = [];
+    const body: HttpBodyStream & { sent: number[] } = {
+      length,
+      sent: [],
+      read: async (offset, size) => {
+        reads.push({ offset, size });
+        return Uint8Array.from({ length: size }, (_, i) => (offset + i) % 251);
+      },
+      onSent: (sent) => body.sent.push(sent),
+    };
+    return { body, reads };
+  }
+
+  /** A write the test holds "on the wire" until it releases it. */
+  function held(stream: FakeStream) {
+    const releases: (() => void)[] = [];
+    stream.writeGate = () => new Promise<void>((resolve) => releases.push(resolve));
+    return {
+      /** Lets the oldest held write settle. */
+      release: () => releases.shift()?.(),
+      get pending() {
+        return releases.length;
+      },
+    };
+  }
+
+  it('writes the head with the exact Content-Length, then the slices, in order', async () => {
+    const stream = new FakeStream();
+    const http = new Http1Connection(stream, 'h');
+    const { body, reads } = source(SLICE * 2 + 5);
+    stream.push(answered());
+    const response = await http.request({
+      method: 'POST',
+      path: '/service/upload',
+      bodyStream: body,
+    });
+    expect(response.status).toBe(200);
+    expect(stream.written[0]).toContain(`Content-Length: ${SLICE * 2 + 5}`);
+    expect(stream.written[0].endsWith('\r\n\r\n')).toBe(true);
+    expect(stream.written.slice(1).map((s) => s.length)).toEqual([SLICE, SLICE, 5]);
+    expect(reads).toEqual([
+      { offset: 0, size: SLICE },
+      { offset: SLICE, size: SLICE },
+      { offset: SLICE * 2, size: 5 },
+    ]);
+    expect(http.usable).toBe(true);
+  });
+
+  it('sends an empty body as a head alone', async () => {
+    const stream = new FakeStream();
+    const http = new Http1Connection(stream, 'h');
+    stream.push(answered());
+    await http.request({ method: 'POST', path: '/u', bodyStream: source(0).body });
+    expect(stream.written).toHaveLength(1);
+    expect(stream.written[0]).toContain('Content-Length: 0');
+  });
+
+  it('reads the NEXT slice only after the previous one has left (the memory bound)', async () => {
+    const stream = new FakeStream();
+    const wire = held(stream);
+    const http = new Http1Connection(stream, 'h');
+    const { body, reads } = source(SLICE * 3);
+    stream.push(answered());
+    const sending = http.request({ method: 'POST', path: '/u', bodyStream: body });
+    // The head is on the wire (held): no slice has been read yet.
+    await vi.waitFor(() => expect(wire.pending).toBe(1));
+    expect(reads).toHaveLength(0);
+    wire.release();
+    // Slice 1 is read and written, and held: slice 2 must NOT be read while it has not left.
+    await vi.waitFor(() => expect(wire.pending).toBe(1));
+    await flush();
+    expect(reads).toEqual([{ offset: 0, size: SLICE }]);
+    expect(body.sent).toEqual([]);
+    wire.release();
+    await vi.waitFor(() => expect(wire.pending).toBe(1));
+    await flush();
+    expect(reads).toHaveLength(2);
+    expect(body.sent).toEqual([SLICE]);
+    wire.release();
+    await vi.waitFor(() => expect(wire.pending).toBe(1));
+    wire.release();
+    await sending;
+    expect(body.sent).toEqual([SLICE, SLICE * 2, SLICE * 3]);
+  });
+
+  it('a stop is honoured between two slices: nothing further is read or written, the connection is closed', async () => {
+    const stream = new FakeStream();
+    const wire = held(stream);
+    const http = new Http1Connection(stream, 'h');
+    const { body, reads } = source(SLICE * 3);
+    const abort = new AbortController();
+    const sending = http.request({ method: 'POST', path: '/u', bodyStream: body }, abort.signal);
+    const settled = expect(sending).rejects.toMatchObject({ kind: 'closed_by_us' });
+    await vi.waitFor(() => expect(wire.pending).toBe(1));
+    wire.release();
+    await vi.waitFor(() => expect(wire.pending).toBe(1));
+    // The first slice is on the wire; the stop lands while it is held.
+    abort.abort();
+    wire.release();
+    await settled;
+    expect(reads).toEqual([{ offset: 0, size: SLICE }]);
+    expect(stream.written).toHaveLength(2);
+    expect(stream.closeOrdered).toBe(true);
+    expect(http.usable).toBe(false);
+    expect(body.sent).toEqual([SLICE]);
+  });
+
+  it('a stop that came while a slice was being read drops that slice, never writes it', async () => {
+    const stream = new FakeStream();
+    const http = new Http1Connection(stream, 'h');
+    const abort = new AbortController();
+    const { body } = source(SLICE * 2);
+    const inner = body.read;
+    body.read = async (offset, size) => {
+      const slice = await inner(offset, size);
+      if (offset === SLICE) abort.abort();
+      return slice;
+    };
+    await expect(
+      http.request({ method: 'POST', path: '/u', bodyStream: body }, abort.signal)
+    ).rejects.toMatchObject({ kind: 'closed_by_us' });
+    expect(stream.written).toHaveLength(2);
+  });
+
+  it('a stop while the request still waits behind another writes nothing and leaves the connection usable', async () => {
+    const stream = new FakeStream();
+    const http = new Http1Connection(stream, 'h');
+    const first = http.request({ method: 'POST', path: '/soap', body: utf8('x') });
+    const abort = new AbortController();
+    const queued = http.request(
+      { method: 'POST', path: '/u', bodyStream: source(10).body },
+      abort.signal
+    );
+    const settled = expect(queued).rejects.toMatchObject({ kind: 'closed_by_us' });
+    abort.abort();
+    stream.push(answered());
+    await first;
+    await settled;
+    expect(stream.written).toHaveLength(1);
+    expect(http.usable).toBe(true);
+  });
+
+  it('a source that answers a length other than the slice is refused and the connection closed', async () => {
+    const stream = new FakeStream();
+    const http = new Http1Connection(stream, 'h');
+    const body: HttpBodyStream = { length: 100, read: async () => new Uint8Array(3) };
+    await expect(
+      http.request({ method: 'POST', path: '/u', bodyStream: body })
+    ).rejects.toMatchObject({
+      kind: 'malformed',
+    });
+    expect(stream.closeOrdered).toBe(true);
+  });
+
+  it('a progress callback that throws is logged and never stops the upload', async () => {
+    const warn = vi.spyOn(Log, 'w').mockImplementation(() => {});
+    const stream = new FakeStream();
+    const http = new Http1Connection(stream, 'h');
+    const { body } = source(10);
+    body.onSent = () => {
+      throw new Error('ui');
+    };
+    stream.push(answered());
+    await expect(
+      http.request({ method: 'POST', path: '/u', bodyStream: body })
+    ).resolves.toMatchObject({
+      status: 200,
+    });
+    expect(warn).toHaveBeenCalled();
+    warn.mockRestore();
+  });
+
+  it('refuses a request that carries both a body and a sliced body, and serializeRequest refuses a sliced one', async () => {
+    const stream = new FakeStream();
+    const http = new Http1Connection(stream, 'h');
+    await expect(
+      http.request({ method: 'POST', path: '/u', body: utf8('x'), bodyStream: source(1).body })
+    ).rejects.toMatchObject({ kind: 'malformed' });
+    expect(() =>
+      serializeRequest('h', { method: 'POST', path: '/u', bodyStream: source(1).body })
+    ).toThrow(HttpProtocolError);
   });
 });
