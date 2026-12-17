@@ -10,6 +10,20 @@ export const rowRead = (name) => `(()=>{
   return !!row && !row.innerText.split('\\n').some((l)=>/^\\d+$/.test(l.trim()));
 })()`;
 
+import { readFileSync } from 'node:fs';
+
+/** The French catalogue the shooter pins the app to (`session.mjs`): the one source of every UI text a shot waits for. */
+const FR = JSON.parse(readFileSync(new URL('../../frontend/messages/fr.json', import.meta.url), 'utf8'));
+
+/**
+ * The French text of message `key`: a screen waits for the TEXT THE APP DRAWS, read from the catalogue, so
+ * renaming a heading renames the proof with it, and deleting the key fails `screens.test.mjs`, not the job.
+ */
+export const fr = (key) => {
+  if (typeof FR[key] !== 'string') throw new Error(`demo-shots: message ${key} is not in messages/fr.json`);
+  return FR[key];
+};
+
 /**
  * The screens the shooter opens, in one list: a path of the demo build and, when the screen is a
  * selection inside a page, the text of the row to click. `ready` is a CSS selector or a text the page
@@ -22,11 +36,11 @@ export const SCREENS = [
   // answer true first (an open conversation is marked read a moment AFTER it shows: the badge goes).
   { name: 'chat-open', path: '/chat', click: 'Alex Exemple', ready: 'Tu as vu le sujet du TP', proof: rowRead('Alex Exemple') },
   { name: 'community', path: '/communities', ready: 'entraide-cours', frames: 8 },
-  { name: 'agenda', path: '/calendar', ready: 'Agenda des associations' },
+  { name: 'agenda', path: '/calendar', ready: fr('calendar_heading') },
   { name: 'association', path: '/associations/bde-fictif', ready: 'Bureau des Élèves Fictif' },
   { name: 'forms', path: '/forms', ready: 'Sortie du Club Photo Exemple' },
-  { name: 'mail', path: '/mail', ready: 'boîte mail' },
-  { name: 'settings', path: '/settings', ready: 'Préférences' },
+  { name: 'mail', path: '/mail', ready: fr('mail_not_open_yet') },
+  { name: 'settings', path: '/settings', ready: fr('profile_preferences_title') },
   { name: 'games', path: '/games', ready: 'Camille Fictif' },
 ];
 

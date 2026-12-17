@@ -100,3 +100,7 @@ the job and is said in the comment.
 - Run it by hand: `cd frontend && bun run demo:build`, then
   `bun tools/demo-screenshots/shoot.mjs --build frontend/build --out shots/after`, the same on a checkout
   of the base into `shots/before`, then `bun tools/demo-screenshots/compare.mjs --before shots/before --after shots/after --out visual`.
+
+### The language is pinned, and the proofs come from the catalogue (2026-12-17)
+
+The shooter writes `PARAGLIDE_LOCALE=fr` into the profile before the page runs (`session.mjs`). Paraglide reads localStorage, then the browser's language, and the CDP locale override does not reach `navigator.language`: a Linux runner's Chrome answered English, so agenda, mail and settings (the three screens whose proof is a UI label; the others wait for fixture data) timed out on BOTH sides while a French Windows machine passed. Each such proof is now read from `messages/fr.json` by key (`fr('calendar_heading')` in `screens.mjs`), so renaming a heading renames the proof and a deleted key fails `screens.test.mjs`. The PIN gate can also draw after the page text is already in the DOM (it overlays it): the shooter unlocks it and opens the screen again rather than photographing it.

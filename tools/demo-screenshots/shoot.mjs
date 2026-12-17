@@ -70,6 +70,15 @@ export async function shootAll({ base, out, theme, viewport, profileDir, only })
           await realClick(side.cdp, spot);
         }
         await until(() => side.cdp.eval(textShown(s.ready)), `text "${s.ready}"`, 30_000);
+        // The PIN gate may draw AFTER the page's text is in the DOM (it overlays it): a shot taken then is
+        // a picture of the gate. A late gate is unlocked and the screen opened again, never photographed.
+        if (await side.cdp.eval('!!document.querySelector("#encryption-pin")')) {
+          console.log(`demo-shots: ${s.name} ${theme} ${viewport}: the PIN gate came late, unlocking`);
+          await unlockIfGated(side);
+          await visit(side, base, s.path);
+          if (s.click) await realClick(side.cdp, await until(() => side.cdp.eval(centerOfText(s.click)), `find ${s.click}`, 30_000));
+          await until(() => side.cdp.eval(textShown(s.ready)), `text "${s.ready}"`, 30_000);
+        }
         if (s.proof) await until(() => side.cdp.eval(s.proof), `proof of ${s.name}`, 30_000);
         // Every font the page asked for is loaded: line boxes (the header's height, so the rail's) depend on
         // the font that drew them, to a fraction of a pixel.

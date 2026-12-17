@@ -66,6 +66,10 @@ export async function openDemo({ url, profileDir, theme, viewport, live, log = c
   const { cdp } = side;
   await cdp.send('Emulation.setTimezoneOverride', { timezoneId: 'Europe/Paris' });
   await cdp.send('Emulation.setLocaleOverride', { locale: 'fr-FR' });
+  // THE APP'S LANGUAGE IS PINNED, NOT INHERITED: Paraglide reads localStorage, then the browser's language,
+  // and a Linux runner's Chrome answers English (the locale override above does not reach `navigator.language`),
+  // so every shot waiting for a French label timed out in CI while a French Windows machine passed. The
+  // language is written with the theme below, before the page's own script runs.
   await cdp.send('Emulation.setDeviceMetricsOverride', {
     width: vp.width,
     height: vp.height,
@@ -88,7 +92,7 @@ export async function openDemo({ url, profileDir, theme, viewport, live, log = c
   await cdp.send('Runtime.enable');
   await cdp.send('Page.enable');
   await cdp.send('Page.addScriptToEvaluateOnNewDocument', {
-    source: `try{localStorage.setItem('canari-theme',${JSON.stringify(theme)})}catch(e){};document.addEventListener('DOMContentLoaded',()=>{const s=document.createElement('style');s.textContent=${JSON.stringify(STILL_CSS)};document.head.appendChild(s)})`,
+    source: `try{localStorage.setItem('canari-theme',${JSON.stringify(theme)});localStorage.setItem('PARAGLIDE_LOCALE','fr')}catch(e){};document.addEventListener('DOMContentLoaded',()=>{const s=document.createElement('style');s.textContent=${JSON.stringify(STILL_CSS)};document.head.appendChild(s)})`,
   });
   return side;
 }
