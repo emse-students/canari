@@ -2586,7 +2586,7 @@ on `push: main`, so a merge that breaks the trunk turns `CI passed` RED on `main
 the release, which is the only place it changes anything.
 
 **Nobody is assigned to any of it.** `.github/CODEOWNERS` requested a review from two humans on every
-pull request in a repository whose written model is that no approval is required (user, 2026-08-31:
+pull request, in a repository that asked for no human review on the owner's and Dependabot's pull requests (user, 2026-08-31:
 _"Je prefere blinder de test et faire les choses automatiquement qu'avoir une review humaine qui
 n'arrive jamais"_). It was deleted on 2026-09-04 with the sweep, for the same reason: a notification
 about a decision nobody makes.
@@ -4026,7 +4026,7 @@ Every check dropped from the hooks is covered by the CI job named for it in the 
 
 **The push merges nothing any more.** It used to merge `origin/main` into the branch so the run tested what CI tests, which rewrote the contributor's history and made every push after a main move fail once ("push again"). CI tests the pull request MERGED onto the current main anyway (GitHub's merge ref) and shows a conflict on the page, so the merge earned nothing the hook needed: the range is the branch's own commits since it left main (`git merge-base HEAD origin/main`), or, for a release branch or a tag, since what the remote holds under that name. A push to `main` is refused by name.
 
-**The denylist half of the private-data scan is local and optional.** `DOCS_PRIVATE_DENYLIST_FILE` names the out-of-repo list of infrastructure names; unset or `none`, `docs-private-guard.test.mjs` runs its pattern half only and says on stderr that the named half DID NOT RUN (a missing FILE is still refused). The push prints the same notice. A maintainer who holds the list sets the variable once; CI declares `none`. Before 2026-12-16 an unset variable refused the push, which stopped every first push of a contributor; the maintainer's protection is now the notice, not a refusal.
+**The denylist half of the private-data scan is local and optional.** `DOCS_PRIVATE_DENYLIST_FILE` names the out-of-repo list of infrastructure names; `none`, `docs-private-guard.test.mjs` runs its pattern half only and says on stderr that the named half DID NOT RUN (a missing FILE is still refused). **Unset is refused only on a machine that holds the private notes** - a fact read locally, the folder `../../canari-private-docs` (relative to the repository) exists, and only a maintainer has it: the refusal gives the exact line, `export DOCS_PRIVATE_DENYLIST_FILE=none`, or the path of the list. Any other machine (a contributor's first push) is told the named half did not run and goes on. The push prints the same notice beforehand. A maintainer who holds the list sets the variable once; CI declares `none`. Before 2026-12-16 an unset variable refused every push, which stopped every first push of a contributor.
 
 **The complete local plan is a command, not a hook:** `bash .github/scripts/local-ci.sh all` (`make run-ci`) runs everything a workstation can (the WASM through the machine cache, `frontend-lint`, the related vitest run, the services, the crates), for whoever wants it before a risky change. No hook calls it, and the `ready` / `ready-check` commands and the draft/ready weights are gone: a pull request is made ready with `gh pr ready`, and `CI passed` is the verdict.
 
@@ -4086,13 +4086,15 @@ A hook that runs but lacks its toolchain says what to install: `bun` not on PATH
 
 Sky, MiGallery, Portail-etu and Le Cercle keep their hooks for now. The convergence will want the same shape - one scope script, one command script, tracked hooks - once it has run here for a release ([ecosystem-convergence](ecosystem-convergence.md#6-the-gates-and-whether-anything-runs-them)).
 
-### Who arms a pull request: the maintainer and Dependabot by themselves, everyone else by label (2026-12-16)
+### Who arms a pull request: the maintainer and Dependabot by themselves, everyone else by label AND a maintainer's approval (2026-12-16)
 
 **The owner's decision** ([decisions](decisions/2026-12-16/contributors-arm-their-own-pull-request-and-the-hooks-are-light.md)): a pull
 request whose author is neither the repository owner's account nor Dependabot is NOT armed on opening.
-Its AUTHOR triggers the merge, when happy with the result, by putting the `ready-to-merge` label on
-it; nobody else's approval is required. A colleague with write access whose AI-written visual change
-was merged before anyone looked is what asked for it.
+It needs TWO things, both on its current head commit: **the `ready-to-merge` label**, put on by somebody
+with write access (its author, when happy with the result), AND **an approval by a maintainer** (a
+repository role in `MAINTAINER_ROLES`) who is neither its author nor somebody who pushed to its branch.
+A colleague with write access whose AI-written visual change was merged before anyone looked is what asked
+for it. The owner's and Dependabot's pull requests are as before: automatic, no label, no approval.
 
 Both names live ONCE, in the workflow's top-level `env` (`MAINTAINER_LOGIN`, `READY_LABEL`), inside a
 `canari-only` region; the concurrency group cannot read `env`, so it spells the label too, and
@@ -4100,39 +4102,55 @@ Both names live ONCE, in the workflow's top-level `env` (`MAINTAINER_LOGIN`, `RE
 
 | Author | Event | Armed? |
 | --- | --- | --- |
-| the maintainer's account, Dependabot, the App's lockfile refresh | opened, ready, push | as before: yes, no label needed. A label event on their pull request does nothing, and taking the label off never undoes it |
+| the maintainer's account, Dependabot, the App's lockfile refresh | opened, ready, push | as before: yes, no label and no approval needed. A label or a review on their pull request does nothing, and taking the label off never undoes it |
 | anyone else with write access | opened or push, **no label** | no; the run summary says "waits for the `ready-to-merge` label" |
-| same | label put (`labeled`) by a login with write access | yes |
+| same | label, **no approval of the current head** | no; the summary says a maintainer has not approved the current commit yet |
+| same | label put by a login with write access, then a maintainer approves (`pull_request_review`) | yes, armed by the review: the arming is judged again whichever of the two came first |
+| same | approval first, then the label | yes, armed by the label |
 | same | label put by a login with only triage or read access | no, said in the summary: the LATEST label event decides, so a triage relabel after the author's label is not believed |
 | same | label removed (`unlabeled`) | disarmed, if armed |
-| same | push AFTER the label | stays armed, on the new head. **The label is a standing yes, not a yes to one commit**: the guide tells the author to take it off before touching the branch again |
-| same | draft, label or not | never (the job's own `if`); taking the draft out of draft arms it when the label is there |
-| same | someone with write access enables auto-merge by hand | allowed: their own explicit gesture (the `auto_merge_enabled` event leaves it alone; taking the label off does disarm it) |
+| same | push AFTER label and approval | **disarmed**: the approval belongs to a commit, the new head has none, and a maintainer must look again (the label stays a standing yes) |
+| same | approval dismissed, or a change requested after it | disarmed, if armed |
+| same | the approval verdict cannot be read (API error) | fails closed: not armed, disarmed, the run goes red |
+| same | draft, label or not | never (the job's own `if`); taking the draft out of draft arms it when the label and the approval are there |
+| same | someone with write access enables auto-merge by hand | allowed: their own explicit gesture (the `auto_merge_enabled` event leaves it alone) |
 | anyone but the three automatic authors | any, merge button included | needs the `Maintainer approval` status (below), once the ruleset requires it |
-| a fork | any | never: the job's own `if`, unchanged |
-| anyone | the pull request touches the owner's files | never, label or not |
+| a fork | any | never armed (the job's own `if`); a maintainer merges it by hand with the admin role. A review on a fork's pull request skips the job: no red run |
+| anyone | the pull request touches the owner's files | never, label and approval or not |
 | an author with triage or read access | any | never: the author check refuses them first |
-| any other label | `labeled` / `unlabeled` | the mint and guard steps are skipped, and the event has its own concurrency group so it cannot cancel a run that arms |
+| any other label | `labeled` / `unlabeled` | the approval, mint and guard steps are skipped, and the event has its own concurrency group so it cannot cancel a run that arms |
 
-**What a triage user can cause: nothing more than before.** Triage access can label any pull request.
-The label is therefore believed only when its latest `labeled` event was made by a login with write,
-maintain or admin access (read from `issues/<n>/events` and `collaborators/<login>/permission`), so a
-triage user can neither arm someone's pull request nor their own. Taking the label off is allowed to
-them, and only disarms. An unreadable label history fails the run, arms nothing and disarms.
+**Who may put the label on.** The author, or anybody else with write access to the repository (the same
+people who could enable auto-merge by hand): the label is believed only when its latest `labeled` event
+was made by a login with write, maintain or admin access (`issues/<n>/events` and
+`collaborators/<login>/permission`). **Write access is a trust granted by the maintainers**, one by one
+(see [CONTRIBUTING](../../CONTRIBUTING.md)); the label and the status below guard against an accident, and
+they are not a defence against somebody the maintainers trusted with write access.
 
-**The approval gate ("Toujours", same day).** A contributor's pull request also needs an approval by a
-MAINTAINER, other than its author, on its CURRENT head commit. It is the job `approval` of this same
-workflow (not a fifth visible workflow, no checkout), which posts the commit status **`Maintainer
-approval`** on the head: `success` for the owner's account, Dependabot and the App's refresh ("not
-needed") and for a pull request with a valid approval; `pending`, never red, otherwise. A review raises
-`pull_request_review`, which has its own concurrency group so it cannot cancel an arming. The rules:
-the latest review of each login that says something counts (a comment changes nothing); it must be
-`APPROVED`, on the head commit as read NOW (a later push asks again), by a login other than the author
-whose repository `role_name` is in `MAINTAINER_ROLES` (`admin maintain`, the roles, not a list of
-logins: the yearly handover is a settings change); a dismissed approval, a later change request, a
-reader's or a plain write account's approval do not count; an unreadable answer fails the run and posts
-no success. The job's own name differs from the status context on purpose, so a green job can never
-satisfy the required check. `maintainer-approval.test.sh` pins each case and a mutation of each gate.
+**What a triage user can cause: nothing more than before.** Triage access can label any pull request, and
+the rule above makes that label worthless: a triage user can neither arm someone's pull request nor their
+own. Taking the label off is allowed to them, and only disarms. An unreadable label history fails the
+run, arms nothing and disarms.
+
+**The approval, judged once and used twice ("Toujours", same day).** The step `Judge the approval of the
+current head` is the FIRST step of the arming job (not a fifth visible workflow, no checkout). It reads
+the REVIEWS THEMSELVES, never the status it posts, and does two things with the one verdict: it posts the
+commit status **`Maintainer approval`** on the head (`success` for the three automatic authors - "not
+needed" - and for a valid approval; `pending`, never red, otherwise), and it hands the verdict and the
+head it judged to the arming step through its outputs. That step arms only on `true` for the SAME head it
+arms, and the direct merge of an already mergeable pull request is inside that step, so **the arming and
+the direct merge wait for the one function**. A review raises `pull_request_review`, which runs the same
+job in the same concurrency group, so an approval arrives as an arming when the label was already there. The
+rules: the latest review of each login that says something counts (a comment changes nothing); it must be
+`APPROVED`, on the head commit as read NOW; by a login other than the author and other than anybody who
+authored or committed a commit of the branch (a maintainer who pushed reviews their own work); whose
+repository `role_name` is in `MAINTAINER_ROLES` (`admin maintain`, the roles, not a list of logins: the
+yearly handover is a settings change). A dismissed approval, a later change request, a reader's or a plain
+write account's approval do not count. An approver whose role cannot be read is skipped and said, and does
+not hide another valid one; if no valid one exists the verdict is `unknown`, which fails closed. The step
+is not named like the context it posts, so a green job can never satisfy the required check.
+`maintainer-approval.test.sh` and `arm-auto-merge-app.test.sh` (B39) pin each case and a mutation of each
+gate. The review runs of Dependabot's pull requests and of forks are skipped (no secrets, read-only token).
 
 **The exact ruleset change (the owner makes it, after this merges and after one pull request showed the
 status on its head).** Ruleset `22152902`, rule "Require status checks to pass": ADD the context
@@ -4144,15 +4162,17 @@ gh api repos/emse-students/canari/rulesets/22152902 --jq '.rules[] | select(.typ
 # then PUT the same ruleset with required_status_checks += {"context": "Maintainer approval"}
 ```
 
-Do NOT turn on "Require approvals" there: it would block the owner's own pull requests. **Pull requests
-already open at that moment** carry no such status on their head, so the ruleset would hold them at
-"Expected": close and reopen each (the `reopened` event posts it), or post it by hand for an exempt
-author (`gh api repos/emse-students/canari/statuses/<head sha> -f state=success -f context="Maintainer approval"
--f description="Not needed: an automatic author"`). A fork's pull request gets its status from its
-opening run but not from a review (a fork's review run has a read-only token): its maintainer merges it
-by hand with the admin role, as today. Pull requests opened by a workflow with `GITHUB_TOKEN` raise no
-event and would never get the status: none exists (the lockfile refresh opens its own with the App token,
-which raises it).
+Do NOT turn on "Require approvals" there: it would block the owner's own pull requests. **Until that
+change is made**, the arming is the only gate: a contributor's pull request is armed only with the label
+AND the approval, but nothing stops a person with write access from pressing the merge button, and the
+App's direct merge reads the same verdict as the arming, not the ruleset. **Pull requests already open at
+that moment** carry no such status on their head, so the ruleset would hold them at "Expected": close and
+reopen each (the `reopened` event posts it), or post it by hand for an exempt author
+(`gh api repos/emse-students/canari/statuses/<head sha> -f state=success -f context="Maintainer approval"
+-f description="Not needed: an automatic author"`). A fork's pull request gets no status from its
+reviews (the job is skipped): its maintainer merges it by hand with the admin role, as today. Pull
+requests opened by a workflow with `GITHUB_TOKEN` raise no event and would never get the status: none
+exists (the lockfile refresh opens its own with the App token, which raises it).
 
 The file has no checkout, as before. For the sibling repositories (the workflow is shared through the
 `canari-only` markers that `tools/ecosystem-shape` cuts before comparing) the gate stays Canari's until

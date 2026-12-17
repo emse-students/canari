@@ -19,8 +19,9 @@ s'applique a tout le monde.
    brouillon, la CI dit si c'est bon. Tu n'as rien a installer pour une page de `docs/`.
 
 Pas de droits d'ecriture sur le depot ? Fais un *fork* et ouvre la pull request depuis lui : la CI
-d'un fork attend le feu vert d'un mainteneur, qui la relit et la fusionne (une pull request d'un fork
-n'est jamais fusionnee toute seule).
+d'un fork attend le feu vert d'un mainteneur. Une pull request d'un fork n'est jamais fusionnee toute
+seule : un mainteneur la relit, puis la fusionne **lui-meme** (avec son role d'administrateur, qui
+passe la regle de la branche), et tu n'as rien d'autre a faire que repondre a ses commentaires.
 
 ## Le chemin d'un changement
 
@@ -41,9 +42,12 @@ gh pr create --draft                       # brouillon : la CI tourne, rien ne s
    depot, pas toi) sur le **dernier commit** : une poussee apres l'approbation en redemande une ;
    (c) `CI passed` vert. Alors GitHub fusionne tout seul (squash) et supprime la branche. Retire le
    label et la fusion est annulee. Le statut "Maintainer approval" de la pull request dit si
-   l'approbation manque ; il vaut aussi contre le bouton de fusion de GitHub. **Attention : le label vaut pour la branche, pas pour un commit.** Si tu
-   pousses encore apres l'avoir pose, la nouvelle version part aussi : retire le label avant de
-   retoucher, remets-le apres. Un label pose par quelqu'un qui n'a pas les droits d'ecriture ne compte pas.
+   l'approbation manque ; il vaut aussi contre le bouton de fusion de GitHub. L'approbation vaut pour
+   **un commit** : si tu pousses apres, la fusion est retiree et un mainteneur doit relire (le label,
+   lui, reste). Un mainteneur qui a lui-meme pousse sur ta branche ne peut pas l'approuver. Le label
+   peut etre pose par toi ou par quelqu'un qui a les droits d'ecriture ; un compte sans ces droits
+   (lecture, triage) ne compte pas. Les droits d'ecriture sont donnes un par un par les mainteneurs,
+   sur demande, a quelqu'un qu'ils connaissent : au debut, passe par un fork.
 5. **Alpha sur `dev`.** Une fusion ne deploie rien. Un mainteneur publie une pre-release
    `vX.Y.Z-alpha.N` qui part sur `dev.canari-emse.fr` et chez les testeurs des stores.
 6. **Stable.** Une release `vX.Y.Z` (production et stores) n'est publiee que pour une alpha deja lue
@@ -78,7 +82,9 @@ cd frontend && bun install --frozen-lockfile    # installe les dependances ET re
 Les hooks sont **legers, pour tout le monde** : le commit formate et lint **les fichiers indexes**,
 quelques secondes, deux fils d'execution ; le push lance les controles qui prennent des secondes et
 ne fusionne rien. La CI fait tout le reste, et c'est elle qui decide. Aucune variable d'environnement
-n'est necessaire. Ce que dit chaque refus :
+n'est necessaire (sans `DOCS_PRIVATE_DENYLIST_FILE`, le push dit qu'une moitie du scan des noms prives
+n'a pas tourne, et passe ; sur la machine d'un mainteneur, qui a les notes privees, il refuse et donne la
+ligne a taper : `export DOCS_PRIVATE_DENYLIST_FILE=none`). Ce que dit chaque refus :
 
 | Message | Que faire |
 |---|---|

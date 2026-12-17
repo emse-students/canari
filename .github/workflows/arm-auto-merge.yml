@@ -7,8 +7,11 @@
 # squash-merge the pull request the moment `CI passed` goes green, and then gets out of the way.
 #
 # CONTRIBUTORS (Canari only, owner, 2026-12-16): THE GESTURE IS OPENING THE PULL REQUEST FOR THE
-# MAINTAINER'S ACCOUNT AND DEPENDABOT, AND THE `ready-to-merge` LABEL FOR EVERY OTHER AUTHOR WHO CAN
-# PUSH HERE - the author puts it on when happy with the result, nobody else's approval is needed.
+# MAINTAINER'S ACCOUNT AND DEPENDABOT. EVERY OTHER AUTHOR WHO CAN PUSH HERE NEEDS TWO THINGS - the
+# `ready-to-merge` label, put on by somebody with write access (the author, when happy with the
+# result), AND an approval by a MAINTAINER (not the author, not somebody who pushed to the branch) on
+# the CURRENT head commit. Arming and the direct merge below both wait for the two, and a review
+# re-evaluates the arming, whichever of the label and the approval came first.
 # Truth table in docs/wiki/cicd.md (arming); the cases are pinned in arm-auto-merge-app.test.sh.
 #
 # WHY IT IS ITS OWN FILE, AND WHY `pull_request_target`. Until 2026-09-04 arming was split in two -
@@ -63,7 +66,8 @@ on:
     # canari-only:shared types: [opened, reopened, synchronize, ready_for_review]
     types: [opened, reopened, synchronize, ready_for_review, auto_merge_enabled, labeled, unlabeled]
   # canari-only:begin
-  # A review changes whether a pull request has the maintainer's approval (job `approval`, below).
+  # A review changes whether a pull request has the maintainer's approval (step `approval`, below),
+  # and the arming is judged again when it does.
   pull_request_review:
     types: [submitted, dismissed]
   # canari-only:end
@@ -104,9 +108,13 @@ concurrency:
   # The `auto_merge_enabled` run (Canari only, see `types:`) has a group of its own: the arming this
   # workflow makes raises that event, and a shared group would let the guard run it starts cancel the
   # very run that armed - a red "cancelled" row on every pull request.
+  # A review, a label and a push share ONE group on purpose: each of them judges the live state of the
+  # pull request (label, approval, head), so the newest supersedes the older, and an unlabel can never
+  # race a review that arms. Every one of them also posts the approval status, so the run that
+  # survives is the one that posts it.
   # canari-only:end
   # canari-only:shared group: arm-auto-merge-${{ github.event.pull_request.number }}-${{ github.event.pull_request.draft }}
-  group: arm-auto-merge-${{ github.event.pull_request.number }}-${{ github.event.pull_request.draft }}-${{ github.event.action == 'auto_merge_enabled' }}-${{ (github.event.action == 'labeled' || github.event.action == 'unlabeled') && github.event.label.name != 'ready-to-merge' }}-${{ github.event_name == 'pull_request_review' }}
+  group: arm-auto-merge-${{ github.event.pull_request.number }}-${{ github.event.pull_request.draft }}-${{ github.event.action == 'auto_merge_enabled' }}-${{ (github.event.action == 'labeled' || github.event.action == 'unlabeled') && github.event.label.name != 'ready-to-merge' }}
   cancel-in-progress: true
 
 jobs:
@@ -126,13 +134,132 @@ jobs:
       github.event.pull_request.draft == false &&
       github.event.pull_request.head.repo.full_name == github.repository
     runs-on: ubuntu-24.04
+    # canari-only:begin
+    # The `approval` step posts a commit status with the workflow's own token (the App is not asked
+    # for a permission it may not have); everything else below uses the App token.
+    permissions:
+      contents: read
+      pull-requests: read
+      statuses: write
+    # canari-only:end
     steps:
+      # canari-only:begin
+      # THE MAINTAINER'S APPROVAL, JUDGED ONCE AND USED TWICE (owner, 2026-12-16, "Toujours"). A pull
+      # request from anyone but the owner's account, Dependabot and the App's refresh needs an approval
+      # by a MAINTAINER (repository role in MAINTAINER_ROLES), who is not its author and did not push
+      # to its branch, on its CURRENT head commit. This step reads the REVIEWS THEMSELVES - never the
+      # status it posts, which is a display - and
+      #   * posts the verdict as the commit status "Maintainer approval", which the ruleset requires,
+      #     so it holds against a person pressing GitHub's merge button (a global "1 approval" would
+      #     block the owner's own pull requests, which nobody else can approve);
+      #   * hands the same verdict to the arming step below through its outputs, so the arming and the
+      #     direct merge it may make wait for the very same function.
+      # A PENDING status, never a red one: an unapproved pull request is waiting, not broken. An
+      # unreadable answer (reviews, commits, a role) is verdict UNKNOWN: pending, loud, and the arming
+      # fails closed on it. One unreadable approver does not hide another valid one.
+      # NO CHECKOUT, as everywhere in this file: the step reads the API and runs nothing of the pull
+      # request. A review from a fork has a read-only token and is skipped by the job's condition (a
+      # maintainer merges a fork's pull request by hand); Dependabot's reviews likewise have no
+      # secrets, and its pull requests need no approval, so they are skipped here too.
+      - name: Judge the approval of the current head and post it as a status
+        id: approval
+        if: (github.event_name == 'pull_request_target' || github.event_name == 'pull_request_review' && github.event.pull_request.user.login != 'dependabot[bot]') && (github.event.action != 'labeled' && github.event.action != 'unlabeled' || github.event.label.name == env.READY_LABEL)
+        env:
+          GH_TOKEN: ${{ github.token }}
+          REPO: ${{ github.repository }}
+          PR: ${{ github.event.pull_request.number }}
+          AUTHOR: ${{ github.event.pull_request.user.login }}
+        run: |
+          set -euo pipefail
+          context='Maintainer approval'
+          summary() { echo "$1" >> "${GITHUB_STEP_SUMMARY:-/dev/null}"; }
+          out() { echo "$1" >> "${GITHUB_OUTPUT:-/dev/null}"; }
+          post() { # <state> <description>: a status that cannot be posted is said, and never hides the verdict
+            if ! gh api "repos/$REPO/statuses/$head" -f state="$1" -f context="$context" -f description="$2" >/dev/null; then
+              echo "::error::#$PR: the status '$1' could not be posted on ${head:0:7}."
+            fi
+          }
+          echo "approval: #$PR by $AUTHOR"
+          if ! head="$(gh api "repos/$REPO/pulls/$PR" --jq '.head.sha')" || ! [[ "$head" =~ ^[0-9a-f]{40}$ ]]; then
+            echo "::error::#$PR: its head could not be read - no verdict, nothing is armed on it."
+            out "approved=unknown"
+            exit 0
+          fi
+          out "head=$head"
+          if [ "$AUTHOR" = 'dependabot[bot]' ] || [ "$AUTHOR" = 'canari-auto-merge[bot]' ] || [ "${AUTHOR,,}" = "${MAINTAINER_LOGIN,,}" ]; then
+            echo "$AUTHOR's pull requests arm themselves: no approval is asked."
+            out "approved=exempt"
+            post success "Not needed: an automatic author"
+            exit 0
+          fi
+          if ! reviews="$(gh api "repos/$REPO/pulls/$PR/reviews?per_page=100" --paginate --jq '.[] | select(.state == "APPROVED" or .state == "CHANGES_REQUESTED" or .state == "DISMISSED") | [.user.login, .state, .commit_id] | @tsv')"; then
+            echo "::error::#$PR: its reviews could not be read - verdict UNKNOWN (pending)."
+            out "approved=unknown"
+            post pending "Reviews unreadable: waiting"
+            exit 0
+          fi
+          # Who pushed to the branch cannot be its approver: a maintainer who added commits reviews
+          # their own work. Author and committer logins of every commit count.
+          if ! pushers="$(gh api "repos/$REPO/pulls/$PR/commits?per_page=100" --paginate --jq '.[] | (.author.login // empty), (.committer.login // empty)')"; then
+            echo "::error::#$PR: its commits could not be read - verdict UNKNOWN (pending)."
+            out "approved=unknown"
+            post pending "Commits unreadable: waiting"
+            exit 0
+          fi
+          # The LATEST review of each login that says something (a comment changes nothing); the list
+          # is in time order. An approval counts only on the CURRENT head, from a login other than the
+          # author and the pushers, whose repository role is one of MAINTAINER_ROLES. A role that
+          # cannot be read skips THAT login (said, and remembered) and never ends the search.
+          approver=''
+          unreadable=''
+          while IFS=$'\t' read -r login state commit; do
+            [ -n "$login" ] || continue
+            [ "$state" = 'APPROVED' ] || continue
+            [ "$commit" = "$head" ] || { echo "#$PR: $login approved $commit, not the current head - not counted."; continue; }
+            [ "${login,,}" != "${AUTHOR,,}" ] || continue
+            pushed=''
+            while IFS= read -r pusher; do
+              if [ -n "$pusher" ] && [ "${pusher,,}" = "${login,,}" ]; then pushed=1; break; fi
+            done <<<"$pushers"
+            if [ -n "$pushed" ]; then
+              echo "#$PR: $login pushed to this branch - not counted as its approver."
+              continue
+            fi
+            if ! role="$(gh api "repos/$REPO/collaborators/$login/permission" --jq '.role_name')"; then
+              echo "::error::#$PR: the role of $login could not be read - this approval is not counted."
+              unreadable="$login"
+              continue
+            fi
+            for allowed in $MAINTAINER_ROLES; do
+              if [ "$role" = "$allowed" ]; then approver="$login"; break; fi
+            done
+            [ -z "$approver" ] || break
+          done < <(awk -F'\t' '{ last[$1] = $0 } END { for (l in last) print last[l] }' <<<"$reviews" | sort)
+          if [ -n "$approver" ]; then
+            echo "#$PR: approved by $approver on ${head:0:7}."
+            out "approved=true"
+            post success "Approved by $approver on ${head:0:7}"
+            summary "Approved by a maintainer ($approver) on ${head:0:7}."
+          elif [ -n "$unreadable" ]; then
+            echo "::error::#$PR: no readable maintainer approval on ${head:0:7} and the role of $unreadable could not be read - verdict UNKNOWN (pending)."
+            out "approved=unknown"
+            post pending "A role was unreadable: waiting"
+          else
+            echo "#$PR: no maintainer approval on ${head:0:7} - pending."
+            out "approved=false"
+            post pending "Waits for a maintainer's approval of ${head:0:7}"
+            summary "Waits for an approval by a maintainer (not the author, nobody who pushed to the branch) of the CURRENT commit ${head:0:7}. A later push asks again."
+          fi
+      # canari-only:end
+
       - name: Mint the identity whose merge raises a push event
         id: app-token
         # canari-only:begin
         # A label event for any label but READY_LABEL does nothing here (and its group, above, keeps
         # it from cancelling a run that does). The `if:` of the job cannot say so: it is shared.
-        if: github.event_name == 'pull_request_target' && (github.event.action != 'labeled' && github.event.action != 'unlabeled' || github.event.label.name == env.READY_LABEL)
+        # A review arms too (the approval may be what the label was waiting for), but not Dependabot's
+        # (no secrets on its review events; its pull requests arm themselves at `opened`).
+        if: (github.event_name == 'pull_request_target' || github.event_name == 'pull_request_review' && github.event.pull_request.user.login != 'dependabot[bot]') && (github.event.action != 'labeled' && github.event.action != 'unlabeled' || github.event.label.name == env.READY_LABEL)
         # canari-only:end
         uses: actions/create-github-app-token@v3
         with:
@@ -162,7 +289,7 @@ jobs:
       - name: Decide whether this author may be armed
         id: authz
         # canari-only:begin
-        if: github.event_name == 'pull_request_target' && (github.event.action != 'labeled' && github.event.action != 'unlabeled' || github.event.label.name == env.READY_LABEL)
+        if: (github.event_name == 'pull_request_target' || github.event_name == 'pull_request_review' && github.event.pull_request.user.login != 'dependabot[bot]') && (github.event.action != 'labeled' && github.event.action != 'unlabeled' || github.event.label.name == env.READY_LABEL)
         # canari-only:end
         env:
           GH_TOKEN: ${{ steps.app-token.outputs.token }}
@@ -174,6 +301,9 @@ jobs:
           HEAD_REF: ${{ github.event.pull_request.head.ref }}
           HEAD_SHA: ${{ github.event.pull_request.head.sha }}
           EVENT_ACTION: ${{ github.event.action }}
+          # The verdict of the `approval` step above and the head it judged (see there).
+          APPROVED: ${{ steps.approval.outputs.approved }}
+          APPROVED_HEAD: ${{ steps.approval.outputs.head }}
           # canari-only:end
         run: |
           set -euo pipefail
@@ -183,6 +313,18 @@ jobs:
           # the App's refresh): their arming never waits for it and taking it off must not undo it.
           # Written before any API read, because there is nothing to judge.
           summary() { echo "$1" >> "${GITHUB_STEP_SUMMARY:-/dev/null}"; }
+          # Disarm what is armed (a failure to disarm is loud and fails the run).
+          disarm_if_armed() { # <why>
+            armed_now="$(gh pr view "$PR" --repo "$REPO" --json autoMergeRequest --jq '.autoMergeRequest != null')" || armed_now=unknown
+            if [ "$armed_now" != 'false' ]; then
+              if ! gh pr merge "$PR" --disable-auto --repo "$REPO"; then
+                echo "::error::#$PR: auto-merge could NOT be disabled - check it by hand."
+                exit 1
+              fi
+              echo "::warning::#$PR: $1 - auto-merge is disabled."
+              summary "Disarmed: $1."
+            fi
+          }
           case "$EVENT_ACTION" in
             labeled | unlabeled)
               if [ "$IS_DEPENDABOT" = 'true' ] || [ "$AUTHOR" = 'canari-auto-merge[bot]' ] || [ "${AUTHOR,,}" = "${MAINTAINER_LOGIN,,}" ]; then
@@ -499,9 +641,26 @@ jobs:
                     fi
                     case "$lperm" in
                       admin | maintain | write)
-                        echo "#$PR carries $READY_LABEL, put by $labeler ($lperm access) - armed."
-                        echo "armable=true" >> "$GITHUB_OUTPUT"
-                        exit 0
+                        # THE SECOND CONDITION: a maintainer's approval of THIS head, judged by the
+                        # `approval` step above from the reviews themselves. Anything but a clear yes
+                        # arms nothing; an unreadable verdict also disarms and fails the run (closed).
+                        if [ "$APPROVED" = 'true' ] && [ "$APPROVED_HEAD" = "$HEAD_SHA" ]; then
+                          echo "#$PR carries $READY_LABEL, put by $labeler ($lperm access), and a maintainer approved $HEAD_SHA - armed."
+                          echo "armable=true" >> "$GITHUB_OUTPUT"
+                          exit 0
+                        fi
+                        echo "armable=false" >> "$GITHUB_OUTPUT"
+                        if [ "$APPROVED" = 'true' ] || [ "$APPROVED" = 'false' ]; then
+                          echo "#$PR carries $READY_LABEL but has no maintainer approval of $HEAD_SHA - not armed (a review arms it)."
+                          summary "Not armed: the $READY_LABEL label is there, but a maintainer (not the author, nobody who pushed to the branch) has not approved the CURRENT commit yet. The approval arms it as soon as it is given."
+                          case "$EVENT_ACTION" in
+                            synchronize | submitted | dismissed) disarm_if_armed "its approval does not cover the current commit" ;;
+                          esac
+                          exit 0
+                        fi
+                        echo "::error::#$PR: the approval verdict is '${APPROVED:-missing}' - failing closed: not armed, and disarmed."
+                        disarm_if_armed "its approval could not be judged"
+                        exit 1
                         ;;
                       *)
                         echo "::warning::#$PR: the $READY_LABEL label was put by $labeler, who has '$lperm' access - only write access counts - not armed."
@@ -708,84 +867,3 @@ jobs:
           echo "::error::If GitHub's refusal above names no cause either, check that the canari-auto-merge App is installed with Pull requests write, and that"
           echo "::error::auto-merge is still allowed on the repository."
           exit 1
-
-  # canari-only:begin
-  # THE MAINTAINER'S APPROVAL, A STATUS THE RULESET REQUIRES (owner, 2026-12-16, "Toujours"): a pull
-  # request from anyone but the owner's account, Dependabot and the App's refresh needs an approval by
-  # a MAINTAINER, other than its author, on its CURRENT head commit. It is a required status and not
-  # only a condition of the arming above, so it also holds against a person with write access pressing
-  # GitHub's merge button. A global "1 approval" in the ruleset would block the owner's own pull
-  # requests (nobody else can approve them), hence a check that passes by itself for those.
-  # NOT A SECOND WORKFLOW (four are visible, on purpose): a job of this file. NO CHECKOUT, as above:
-  # the job reads the API and posts a commit status, and runs nothing from the pull request.
-  # A PENDING status, never a red one: an unapproved pull request is waiting, not broken.
-  # A review raises `pull_request_review` (a fork's gets a read-only token and cannot post: the
-  # maintainer merges a fork's pull request by hand, as today).
-  approval:
-    # The JOB's name is NOT the status's context ("Maintainer approval", posted below): a required check
-    # named like a job that always ends green would be satisfied by that job, whatever it judged.
-    name: Judge the maintainer approval
-    if: github.event_name == 'pull_request_review' || github.event.action == 'opened' || github.event.action == 'reopened' || github.event.action == 'synchronize' || github.event.action == 'ready_for_review'
-    runs-on: ubuntu-24.04
-    permissions:
-      contents: read
-      pull-requests: read
-      statuses: write
-    steps:
-      - name: Judge the approval of the current head and post it as a status
-        env:
-          GH_TOKEN: ${{ github.token }}
-          REPO: ${{ github.repository }}
-          PR: ${{ github.event.pull_request.number }}
-          AUTHOR: ${{ github.event.pull_request.user.login }}
-        run: |
-          set -euo pipefail
-          context='Maintainer approval'
-          summary() { echo "$1" >> "${GITHUB_STEP_SUMMARY:-/dev/null}"; }
-          post() { # <state> <description>
-            gh api "repos/$REPO/statuses/$head" -f state="$1" -f context="$context" -f description="$2" >/dev/null
-          }
-          echo "approval: #$PR by $AUTHOR"
-          if ! head="$(gh api "repos/$REPO/pulls/$PR" --jq '.head.sha')" || ! [[ "$head" =~ ^[0-9a-f]{40}$ ]]; then
-            echo "::error::#$PR: its head could not be read - no status posted."
-            exit 1
-          fi
-          if [ "$AUTHOR" = 'dependabot[bot]' ] || [ "$AUTHOR" = 'canari-auto-merge[bot]' ] || [ "${AUTHOR,,}" = "${MAINTAINER_LOGIN,,}" ]; then
-            echo "$AUTHOR's pull requests arm themselves: no approval is asked."
-            post success "Not needed: an automatic author"
-            exit 0
-          fi
-          if ! reviews="$(gh api "repos/$REPO/pulls/$PR/reviews?per_page=100" --paginate --jq '.[] | select(.state == "APPROVED" or .state == "CHANGES_REQUESTED" or .state == "DISMISSED") | [.user.login, .state, .commit_id] | @tsv')"; then
-            echo "::error::#$PR: its reviews could not be read - the status stays as it was."
-            post pending "Reviews unreadable: waiting" || true
-            exit 1
-          fi
-          # The LATEST review of each login that says something (a comment changes nothing); the list
-          # is in time order. An approval counts only on the CURRENT head, from a login other than the
-          # author whose repository role is one of MAINTAINER_ROLES.
-          approver=''
-          while IFS=$'\t' read -r login state commit; do
-            [ -n "$login" ] || continue
-            [ "$state" = 'APPROVED' ] || continue
-            [ "$commit" = "$head" ] || continue
-            [ "${login,,}" != "${AUTHOR,,}" ] || continue
-            if ! role="$(gh api "repos/$REPO/collaborators/$login/permission" --jq '.role_name')"; then
-              echo "::error::#$PR: the role of $login could not be read - not counted."
-              post pending "A role was unreadable: waiting" || true
-              exit 1
-            fi
-            for allowed in $MAINTAINER_ROLES; do
-              if [ "$role" = "$allowed" ]; then approver="$login"; break; fi
-            done
-            [ -z "$approver" ] || break
-          done < <(awk -F'\t' '{ last[$1] = $0 } END { for (l in last) print last[l] }' <<<"$reviews")
-          if [ -n "$approver" ]; then
-            echo "#$PR: approved by $approver on ${head:0:7}."
-            post success "Approved by $approver on ${head:0:7}"
-            summary "Approved by a maintainer ($approver) on ${head:0:7}."
-          else
-            echo "#$PR: no maintainer approval on ${head:0:7} - pending."
-            post pending "Waits for a maintainer's approval of ${head:0:7}"
-            summary "Waits for an approval by a maintainer (other than the author) of the CURRENT commit ${head:0:7}. A later push asks again."
-          fi
-  # canari-only:end

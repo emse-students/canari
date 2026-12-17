@@ -446,6 +446,16 @@ git init -q -b main "$gs"
 rc=0
 out=$(cd "$gs" && env -u DOCS_PRIVATE_DENYLIST_FILE bun "$guard" "$gs" 2>&1) || rc=$?
 check "variable unset: passes, saying the names half did not run" "an unset variable was refused (rc=$rc): $out" test "$rc" -eq 0 -a -n "$(grep -F 'DID NOT RUN' <<<"$out" || true)"
+# THE MAINTAINER'S MACHINE KEEPS THE REFUSAL: where the private notes folder exists (../../canari-private-docs,
+# relative to the repository), an unset variable is refused with the exact line to type, and `none` passes.
+mkdir -p "$scratch/maint/work/guard" "$scratch/maint/canari-private-docs"
+git init -q -b main "$scratch/maint/work/guard"
+rc=0
+out=$(cd "$scratch/maint/work/guard" && env -u DOCS_PRIVATE_DENYLIST_FILE bun "$guard" "$scratch/maint/work/guard" 2>&1) || rc=$?
+check "a machine holding the private notes is refused when the variable is unset, with the exact none line" "an unset variable passed on a maintainer machine (rc=$rc): $out" test "$rc" -ne 0 -a -n "$(grep -F 'export DOCS_PRIVATE_DENYLIST_FILE=none' <<<"$out" || true)"
+rc=0
+out=$(cd "$scratch/maint/work/guard" && DOCS_PRIVATE_DENYLIST_FILE=none bun "$guard" "$scratch/maint/work/guard" 2>&1) || rc=$?
+check "and the same machine passes when it says none on purpose" "none was refused on a maintainer machine (rc=$rc): $out" test "$rc" -eq 0
 rc=0
 out=$(cd "$gs" && DOCS_PRIVATE_DENYLIST_FILE="$scratch/missing-list" bun "$guard" "$gs" 2>&1) || rc=$?
 check "a variable naming a missing file is still refused" "a missing denylist file was accepted (rc=$rc): $out" test "$rc" -ne 0

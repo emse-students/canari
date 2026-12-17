@@ -393,8 +393,9 @@ if [ -r "$AM" ]; then
     fail 'arm-auto-merge.yml no longer mints an App token - a GITHUB_TOKEN merge raises no push, so main gets no CI run and every release is then refused'
   fi
 
-  # The status-only `approval` job (no arming, no merge) legitimately uses github.token; only the arming job may not.
-  AM_ARM_CODE="$(sed '/^  approval:/,$d' <<<"$AM_CODE")"
+  # The status-only `approval` STEP (no arming, no merge: it reads reviews and posts a commit status)
+  # legitimately uses github.token; every other step, the arming ones, may not.
+  AM_ARM_CODE="$(awk '/^      - name: Judge the approval/ { skip = 1; next } skip && /^      - name:/ { skip = 0 } !skip' <<<"$AM_CODE")"
   if grep -qE 'GH_TOKEN: \$\{\{ (secrets\.)?GITHUB_TOKEN \}\}|GH_TOKEN: \$\{\{ github\.token \}\}' <<<"$AM_ARM_CODE"; then
     fail 'it arms with GITHUB_TOKEN - see above, this silently refuses every later release'
   else
@@ -485,8 +486,10 @@ fi
 
 # NOBODY IS ASSIGNED TO A PULL REQUEST HERE (user, 2026-09-04: *"je ne veux plus etre assigne aux
 # PR etc, je ne veux plus recevoir les mails"*). CODEOWNERS requested a review from two humans on
-# every pull request, in a repository whose written model is that no approval is required - a
-# mention per pull request, per push, for a queue nobody was ever meant to drain.
+# every pull request, for the owner's and Dependabot's pull requests that were never meant to wait for
+# anyone - a mention per pull request, per push, for a queue nobody was ever meant to drain. (A
+# contributor's pull request does wait for a maintainer's approval, 2026-12-16: given through the
+# required `Maintainer approval` status, never through a requested reviewer.)
 # GitHub reads the file from THREE places - `.github/`, the root and `docs/` - so all three are
 # checked (final review of #2873): a ban on one name is a ban the other two walk past.
 codeowners_found=""
@@ -494,7 +497,7 @@ for codeowners in "$HERE/../../CODEOWNERS" "$HERE/../../../CODEOWNERS" "$HERE/..
   [ -e "$codeowners" ] && codeowners_found="$codeowners_found $codeowners"
 done
 if [ -n "$codeowners_found" ]; then
-  fail "CODEOWNERS is back ($codeowners_found) - it requests a review from a human on every pull request, and this repository requires no approval, so every one of those is a notification about a decision nobody makes"
+  fail "CODEOWNERS is back ($codeowners_found) - it requests a review from a human on every pull request, and no approval is requested from a named person here (a maintainer's approval is given through a status, not a requested review), so every one of those is a notification about a decision nobody makes"
 else
   pass 'no CODEOWNERS in any of the three places GitHub reads one - nobody is assigned to a pull request that merges itself'
 fi

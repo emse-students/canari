@@ -96,11 +96,11 @@ Portail-etu since 2026-09-04, minus the bump and the two stores.
 ```
 
 **Before every commit**: `bun run check` (0 errors), `bun run lint`, `bun run format` in `frontend/`.
-**ONE LIGHT HOOK FOR EVERYONE** (owner, 2026-12-16: *"Le minimum, la CI fait le reste"*): the commit formats and lints the STAGED files only (seconds); the push runs the seconds-long checks of its range, merges nothing, and needs no private denylist (unset, it says the named half of the scan did not run); `CI passed` is what merges. The complete local plan is the command `bash .github/scripts/local-ci.sh all` (`make run-ci`), run by hand, never by a hook ([tiers](docs/wiki/cicd.md#checks-at-commit-at-push-and-in-ci-only)).
+**ONE LIGHT HOOK FOR EVERYONE** (owner, 2026-12-16: *"Le minimum, la CI fait le reste"*): the commit formats and lints the STAGED files only (seconds); the push runs the seconds-long checks of its range, merges nothing, and needs no private denylist from a contributor (unset, it says the named half of the scan did not run; on a machine holding the private notes it refuses and gives the `none` line); `CI passed` is what merges. The complete local plan is the command `bash .github/scripts/local-ci.sh all` (`make run-ci`), run by hand, never by a hook ([tiers](docs/wiki/cicd.md#checks-at-commit-at-push-and-in-ci-only)).
 
-**GESTURE ONE, and the whole of it.** `git switch -c`, commit, `gh pr create --draft`, `gh pr ready` - then, for the owner's account and Dependabot, **nothing**: they arm themselves. **Any other author arms their own pull request with the `ready-to-merge` label** (a standing yes: a push after it stays armed; [who arms what](docs/wiki/cicd.md#who-arms-a-pull-request-the-maintainer-and-dependabot-by-themselves-everyone-else-by-label-2026-12-16)).
-No approval is required, the merge and the branch deletion are automatic, and `main` carries ruleset
-`22152902`: no direct push, no force-push, one required check, `CI passed`. **A merged fix is not a
+**GESTURE ONE, and the whole of it.** `git switch -c`, commit, `gh pr create --draft`, `gh pr ready` - then, for the owner's account and Dependabot, **nothing**: they arm themselves. **Any other author needs the `ready-to-merge` label AND a maintainer's approval of the last commit** (the approval belongs to a commit: a push asks again; [who arms what](docs/wiki/cicd.md#who-arms-a-pull-request-the-maintainer-and-dependabot-by-themselves-everyone-else-by-label-and-a-maintainers-approval-2026-12-16)).
+The owner's and Dependabot's pull requests need no approval; the merge and the branch deletion are automatic, and `main` carries ruleset
+`22152902`: no direct push, no force-push, one required check, `CI passed` (plus `Maintainer approval` once the ruleset names it). **A merged fix is not a
 shipped fix.**
 
 **GESTURE TWO, and what it owes.** A STABLE `vX.Y.Z` deploys production and ships both stores; a

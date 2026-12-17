@@ -282,8 +282,10 @@ from the source.
   `'oxlint' n'est pas reconnu` means `bun install` has not been run in that app directory.
 - **Work lands through a pull request; `main` is protected and refuses a direct push** (ruleset
   `22152902`, since 2026-09-03). `git switch -c`, commit, `gh pr create`, wait for the one required
-  check - `CI passed` - then `gh pr merge --squash --delete-branch`. No approval is required, so the
-  whole loop costs a minute; what it buys is a readable diff and a CI run on the MERGED result
+  check - `CI passed` - then `gh pr merge --squash --delete-branch`. The owner's and Dependabot's
+  pull requests need no approval, so the whole loop costs a minute; any OTHER author's needs the
+  `ready-to-merge` label AND a maintainer's approval of its last commit
+  ([who arms what](cicd.md#who-arms-a-pull-request-the-maintainer-and-dependabot-by-themselves-everyone-else-by-label-and-a-maintainers-approval-2026-12-16)). What the loop buys is a readable diff and a CI run on the MERGED result
   rather than on the branch alone. The admin role can bypass, and that is the emergency path only.
 - Before pushing, nothing by hand: the pre-push hook runs the seconds-long checks of the pushed
   range (CI's own filters and commands), merges nothing, and refuses a dirty tree and a push to main;

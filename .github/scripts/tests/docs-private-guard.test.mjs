@@ -98,12 +98,22 @@ function refuse(message) {
  *
  * THE ABSENCE IS ALWAYS SAID (2026-11-15, relaxed 2026-12-16). A run with no list returns null, which
  * the caller reports on stderr, so a machine that never configured one cannot pass unnoticed. Unset
- * used to REFUSE; that stopped the first push of every contributor, who holds no private notes, so
- * unset now declares the absence like `none` does (CI, owner 2026-10-28: CI holds no copy).
+ * used to REFUSE; that stopped the first push of every contributor, who holds no private notes.
+ * UNSET NOW REFUSES ONLY ON A MACHINE THAT HOLDS THE PRIVATE NOTES, a fact readable locally: the
+ * folder `../../canari-private-docs` (relative to the repository, CLAUDE.md) exists there, and only a
+ * maintainer has it. Such a machine must name the list, or say `none` on purpose; any other machine
+ * declares the absence like `none` does (CI, owner 2026-10-28: CI holds no copy).
  */
+/** The folder that marks a machine as holding the private operations notes (a maintainer's). */
+export const PRIVATE_NOTES_DIR = resolve(ROOT, '..', '..', 'canari-private-docs');
 function loadDenylist() {
   const file = process.env.DOCS_PRIVATE_DENYLIST_FILE;
   if (!file) {
+    if (existsSync(PRIVATE_NOTES_DIR)) {
+      refuse(
+        'DOCS_PRIVATE_DENYLIST_FILE is not set, and this machine holds the private notes, so the named-infrastructure half of the scan must run: set it to the out-of-repo list, or say you mean to skip it with: export DOCS_PRIVATE_DENYLIST_FILE=none'
+      );
+    }
     // Unset is declared absent, loudly, never a refusal: a first push from a machine that holds no
     // private list must work (2026-12-16). The pattern half still runs; CI declares `none` too.
     console.error(

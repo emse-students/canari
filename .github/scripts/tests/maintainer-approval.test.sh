@@ -1,11 +1,13 @@
 #!/usr/bin/env bash
 # shellcheck disable=SC2016,SC2018,SC2019,SC2015,SC2209 # sed programs are literal on purpose; logins are ASCII
 #
-# Self-tests for the `approval` job of `arm-auto-merge.yml` (owner, 2026-12-16, "Toujours"): a pull
+# Self-tests for the `approval` step of `arm-auto-merge.yml` (owner, 2026-12-16, "Toujours"): a pull
 # request from anyone but the owner's account, Dependabot and the App's refresh needs an approval by
 # a MAINTAINER, other than its author, on its CURRENT head commit - posted as the commit status
 # "Maintainer approval" that the ruleset requires, so it holds against a person pressing the merge
-# button too. The status is `pending` (waiting), never red.
+# button too. The status is `pending` (waiting), never red. The SAME step hands its verdict (`approved=`
+# true / false / exempt / unknown, and the head it judged) to the arming step, so arming and status are
+# one function; an unreadable answer is verdict unknown (fail closed), not a red run of its own.
 #
 # The workflow checks nothing out, so its logic is not a script in the tree: this EXTRACTS the `run:`
 # block of the judging step and runs that very text against a fake `gh` serving JSON fixtures, every
@@ -18,6 +20,9 @@ set -uo pipefail
 here="$(cd "$(dirname "$0")" && pwd)"
 wf="$here/../../workflows/arm-auto-merge.yml"
 work="$(mktemp -d)"
+# A drive-style path where the shell has one (Git Bash on Windows): a native jq or bash child cannot
+# read a /tmp path when the MSYS conversion layer is off (MSYS_NO_PATHCONV=1).
+work="$(cd "$work" && { pwd -W 2>/dev/null || pwd; })"
 trap 'rm -rf "$work"' EXIT
 failures=0
 passes=0
@@ -36,6 +41,7 @@ MAINT="$(sed -n 's/^  MAINTAINER_LOGIN: *//p' "$wf")"
 ROLES="$(sed -n 's/^  MAINTAINER_ROLES: *//p' "$wf")"
 
 mkdir -p "$work/bin"
+wbin="$(cd "$work/bin" && pwd)" # the POSIX form: a drive letter would split PATH at its colon
 cat >"$work/bin/gh" <<'SH'
 #!/usr/bin/env bash
 echo "$*" >>"$FAKE_GH_LOG"
@@ -47,6 +53,10 @@ serve() { if [ -n "$jqexpr" ]; then jq -r "$jqexpr" "$1"; else cat "$1"; fi; }
 case "$2" in
   repos/o/r/pulls/5) serve "$FIX/pull.json" ;;
   repos/o/r/pulls/5/reviews*) serve "$FIX/reviews.json" ;;
+  repos/o/r/pulls/5/commits*)
+    [ "${FAKE_COMMITS_FAIL:-}" = 1 ] && { echo "HTTP 502" >&2; exit 1; }
+    serve "$FIX/commits.json"
+    ;;
   repos/o/r/collaborators/*/permission)
     login="$(sed 's#.*/collaborators/\(.*\)/permission#\1#' <<<"$2")"
     [ "${FAKE_ROLE_FAIL:-}" = "$login" ] && { echo "HTTP 502" >&2; exit 1; }
@@ -59,7 +69,18 @@ esac
 SH
 chmod +x "$work/bin/gh"
 real_jq="$(command -v jq)"
-printf '#!/usr/bin/env bash\nset -o pipefail\n"%s" "$@" | tr -d '"'"'\\r'"'"'\n' "$real_jq" >"$work/bin/jq"
+# A native jq cannot open a /tmp path the MSYS layer did not convert (MSYS_NO_PATHCONV=1, or a step that
+# makes its own `mktemp -d`): file arguments are mapped to the drive form where `cygpath` exists.
+cat >"$work/bin/jq" <<SH
+#!/usr/bin/env bash
+set -o pipefail
+args=()
+for a in "\$@"; do
+  case "\$a" in /*) if [ -e "\$a" ] && command -v cygpath >/dev/null 2>&1; then a="\$(cygpath -m "\$a")"; fi ;; esac
+  args+=("\$a")
+done
+"$real_jq" "\${args[@]}" | tr -d '\\r'
+SH
 chmod +x "$work/bin/jq"
 
 HEAD="$(printf 'a%.0s' {1..40})"
@@ -71,14 +92,19 @@ fixtures() { # <review lines...>
   rm -rf "$work/fix"; mkdir -p "$work/fix"
   echo "{\"head\": {\"sha\": \"$HEAD\"}}" >"$work/fix/pull.json"
   if [ $# -gt 0 ]; then printf '%s\n' "$@" | jq -s . >"$work/fix/reviews.json"; else echo '[]' >"$work/fix/reviews.json"; fi
+  echo '[{"author": {"login": "alice"}, "committer": {"login": "web-flow"}}]' >"$work/fix/commits.json"
+  if [ -n "${FAKE_COMMITS_JSON:-}" ]; then echo "$FAKE_COMMITS_JSON" >"$work/fix/commits.json"; fi
 }
 run_case() { # <author> [<dependabot true|false>]  (FAKE_ROLES etc. in the environment; STEP_RAW to mutate)
   cp "${STEP_RAW:-$work/step.raw}" "$work/step.sh"
   : >"$work/gh.log"
-  out="$(cd "$work" && PATH="$work/bin:$PATH" GITHUB_STEP_SUMMARY="$work/summary" REPO=o/r PR=5 AUTHOR="$1" \
+  : >"$work/output"
+  out="$(cd "$work" && PATH="$wbin:$PATH" GITHUB_STEP_SUMMARY="$work/summary" GITHUB_OUTPUT="$work/output" REPO=o/r PR=5 AUTHOR="$1" \
     MAINTAINER_LOGIN="$MAINT" MAINTAINER_ROLES="$ROLES" GH_TOKEN=x FIX="$work/fix" FAKE_GH_LOG="$work/gh.log" bash "$work/step.sh" 2>&1)"
   st=$?
   state="$(sed -n 's/^api repos\/o\/r\/statuses\/[0-9a-f]* .*-f state=\([a-z]*\) .*/\1/p' "$work/gh.log" | tail -n 1)"
+  verdict="$(sed -n 's/^approved=//p' "$work/output" | tail -n 1)"
+  judged="$(sed -n 's/^head=//p' "$work/output" | tail -n 1)"
   posted_to="$(sed -n 's/^api repos\/o\/r\/statuses\/\([0-9a-f]*\) .*/\1/p' "$work/gh.log" | tail -n 1)"
 }
 expect() { # <name> <state> [<exit>]
@@ -115,21 +141,55 @@ fixtures "$(review peer APPROVED "$HEAD")"; FAKE_ROLES="alice=write peer=write" 
 expect "an approval by another contributor with only write access does not count" pending
 fixtures "$(review reader APPROVED "$HEAD")" "$(review boss APPROVED "$HEAD")"; FAKE_ROLES="alice=write reader=read boss=admin" run_case alice
 expect "a reader's approval beside a maintainer's: the maintainer's counts" success
-# ── unreadable answers never pass ─────────────────────────────────────────────────────────────────
+# ── the verdict handed to the arming step ─────────────────────────────────────────────────────────
+verdict_is() { # <name> <wanted verdict>
+  if [ "$verdict" = "$2" ] && [ "$judged" = "$HEAD" ]; then pass "$1"; else fail "$1 (verdict '$verdict', judged '$judged', wanted '$2')" "$out"; fi
+}
+fixtures "$(review boss APPROVED "$HEAD")"; FAKE_ROLES="alice=write boss=admin" run_case alice
+verdict_is "an approved pull request hands 'true' and the head it judged to the arming step" true
+fixtures; FAKE_ROLES="alice=write" run_case alice
+verdict_is "an unapproved one hands 'false'" false
+fixtures; run_case "$MAINT"
+verdict_is "the owner's pull request hands 'exempt'" exempt
+# ── unreadable answers never pass: verdict unknown, status pending, the step itself does not go red ──
 fixtures "$(review boss APPROVED "$HEAD")"; FAKE_API_FAIL=1 FAKE_ROLES="boss=admin" run_case alice
-if [ "$st" != 0 ] && [ "$state" != success ]; then pass "an unreadable answer fails the run and posts no success"; else fail "an unreadable answer passed (state '$state', exit $st)" "$out"; fi
+if [ "$verdict" = unknown ] && [ "$state" != success ]; then pass "an unreadable API answer is verdict unknown and posts no success"; else fail "an unreadable answer passed (verdict '$verdict', state '$state')" "$out"; fi
 fixtures "$(review boss APPROVED "$HEAD")"; FAKE_ROLE_FAIL=boss run_case alice
-if [ "$st" != 0 ] && [ "$state" = pending ]; then pass "an unreadable role fails the run and leaves the status pending"; else fail "an unreadable role passed (state '$state', exit $st)" "$out"; fi
+if [ "$verdict" = unknown ] && [ "$state" = pending ]; then pass "an unreadable role is verdict unknown and leaves the status pending"; else fail "an unreadable role passed (verdict '$verdict', state '$state')" "$out"; fi
+fixtures "$(review boss APPROVED "$HEAD")"; FAKE_COMMITS_FAIL=1 FAKE_ROLES="alice=write boss=admin" run_case alice
+if [ "$verdict" = unknown ] && [ "$state" = pending ]; then pass "unreadable commits (who pushed) are verdict unknown, pending"; else fail "unreadable commits passed (verdict '$verdict', state '$state')" "$out"; fi
+# One unreadable approver must not hide another valid one (reviews are read in login order).
+fixtures "$(review aflaky APPROVED "$HEAD")" "$(review boss APPROVED "$HEAD")"; FAKE_ROLE_FAIL=aflaky FAKE_ROLES="alice=write boss=admin" run_case alice
+if [ "$verdict" = true ] && [ "$state" = success ]; then pass "an approver whose role cannot be read does not block another valid approver"; else fail "one unreadable approver blocked a valid one (verdict '$verdict', state '$state')" "$out"; fi
+# A maintainer who pushed to the branch is not its approver (author and committer of every commit).
+fixtures "$(review boss APPROVED "$HEAD")"; echo '[{"author": {"login": "alice"}, "committer": {"login": "web-flow"}}, {"author": {"login": "Boss"}, "committer": {"login": "web-flow"}}]' >"$work/fix/commits.json"
+FAKE_ROLES="alice=write boss=admin" run_case alice
+expect "a maintainer who pushed commits to the branch does not count as its approver (case-insensitive)" pending
+fixtures "$(review boss APPROVED "$HEAD")"; echo '[{"author": {"login": "alice"}, "committer": {"login": "boss"}}]' >"$work/fix/commits.json"
+FAKE_ROLES="alice=write boss=admin" run_case alice
+expect "and neither does one who only committed them" pending
+fixtures "$(review boss APPROVED "$HEAD")" "$(review other APPROVED "$HEAD")"; echo '[{"author": {"login": "alice"}, "committer": {"login": "boss"}}]' >"$work/fix/commits.json"
+FAKE_ROLES="alice=write boss=admin other=maintain" run_case alice
+expect "another maintainer's approval still counts when the pusher's does not" success
 # ── the roles are configuration, written once ─────────────────────────────────────────────────────
 if [ "$ROLES" = "admin maintain" ] && [ "$(grep -c '^  MAINTAINER_ROLES:' "$wf")" = 1 ]; then pass "the maintainer roles are 'admin maintain', written once in the workflow env"; else fail "MAINTAINER_ROLES is '$ROLES' or repeated"; fi
-# The job's name must differ from the status context: a green job named like the required check would satisfy it.
-job_name="$(sed -n '/^  approval:/,/^    runs-on/{s/^    name: //p}' "$wf")"
-if [ -n "$job_name" ] && [ "$job_name" != 'Maintainer approval' ]; then pass "the job is not named like the status it posts"; else fail "the job is named '$job_name'"; fi
-# Never a checkout under pull_request_target.
-if sed -n '/^  approval:/,$p' "$wf" | grep -E '^\s*-?\s*uses:\s*actions/checkout' >/dev/null; then fail "the approval job checks out code"; else pass "the approval job checks nothing out"; fi
-# The arming steps skip a review event, so a review never runs the arming guard.
-if [ "$(grep -c "github.event_name == 'pull_request_target' && (github.event.action" "$wf")" = 2 ]; then pass "a review event skips the mint and arming-guard steps"; else fail "a review event may reach the arming steps"; fi
-if grep -qF "github.event_name == 'pull_request_review' }}" "$wf"; then pass "a review has a concurrency group of its own: it cannot cancel an arming"; else fail "a review shares the arming group"; fi
+# The only job is the arming one, named unlike the status it posts (a green job named like a required
+# check would satisfy it, whatever it judged), and the approval step comes BEFORE the guard that reads it.
+jobs="$(grep -cE '^  [a-z-]+:$' <(sed -n '/^jobs:/,$p' "$wf"))"
+job_name="$(sed -n '/^jobs:/,/^    runs-on/{s/^    name: //p}' "$wf")"
+if [ "$jobs" = 1 ] && [ "$job_name" != 'Maintainer approval' ]; then pass "one job, not named like the status it posts"; else fail "the jobs are $jobs, named '$job_name'"; fi
+first_step="$(grep -nE '^      - name: ' "$wf" | sed -n 1p)"
+if grep -q 'Judge the approval' <<<"$first_step" && grep -q 'steps.approval.outputs.approved' "$wf" && grep -q 'steps.approval.outputs.head' "$wf"; then pass "the approval step comes first and the guard reads its two outputs"; else fail "the approval step is not first or the guard does not read it"; fi
+if grep -E '^\s*-?\s*uses:\s*actions/checkout' "$wf" >/dev/null; then fail "the workflow checks out code"; else pass "the workflow checks nothing out"; fi
+# A review runs the guard too (the approval may be what the label waited for), except Dependabot's
+# (no secrets on its review events): the approval step, the mint step and the guard all say so.
+if [ "$(grep -c "github.event_name == 'pull_request_review' && github.event.pull_request.user.login != 'dependabot\[bot\]'" "$wf")" = 3 ]; then pass "a review reaches the approval step, the mint step and the guard, but not Dependabot's"; else fail "the review conditions of the steps are not the three expected"; fi
+# A review and a label share the push's concurrency group: the newest judges the live state and an
+# unlabel cannot race a review that arms.
+if grep -E '^  group: arm-auto-merge' "$wf" | grep "pull_request_review" >/dev/null; then fail "a review has a concurrency group of its own: it could race an unlabel"; else pass "a review shares the arming group, so it cannot race an unlabel"; fi
+# The approval step has the permissions it needs, and the App token does not post the status.
+approval_block="$(sed -n '/Judge the approval/,/^      - name: Mint/p' "$wf")"
+if grep -qE '^      statuses: write' "$wf" && grep -q 'GH_TOKEN: ${{ github.token }}' <<<"$approval_block"; then pass "the status is posted with the workflow's own token (statuses: write)"; else fail "the approval step's token or permission is not the workflow's own"; fi
 
 # ── a MUTATION for every gate: the gate removed, the case that depends on it must flip ────────────
 flips() { # <name> <sed expression> <expected state once removed> <author> <roles> <review lines...>
@@ -141,11 +201,13 @@ flips() { # <name> <sed expression> <expected state once removed> <author> <role
   STEP_RAW="$work/mutant.raw" FAKE_ROLES="$roles" run_case "$author"
   if [ "$state" = "$want" ]; then pass "mutation: without the $name gate the case flips to $want"; else fail "mutation '$name' did not flip (state '$state', wanted $want)" "$out"; fi
 }
-flips "current-head" 's/\[ "\$commit" = "\$head" \] \|\| continue/true/' success alice "alice=write boss=admin" "$(review boss APPROVED "$OLD")"
-flips "not-the-author" 's/\[ "\$\{login,,\} " != "\$\{AUTHOR,,\}" \] \|\| continue/true/; s/\[ "\$\{login,,\}" != "\$\{AUTHOR,,\}" \] \|\| continue/true/' success alice "alice=admin" "$(review alice APPROVED "$HEAD")"
+flips "current-head" 's/\[ "\$commit" = "\$head" \]/true/' success alice "alice=write boss=admin" "$(review boss APPROVED "$OLD")"
+FAKE_COMMITS_JSON='[{"author": {"login": "zed"}, "committer": {"login": "web-flow"}}]' flips "not-the-author" 's/\[ "\$\{login,,\} " != "\$\{AUTHOR,,\}" \] \|\| continue/true/; s/\[ "\$\{login,,\}" != "\$\{AUTHOR,,\}" \] \|\| continue/true/' success alice "alice=admin" "$(review alice APPROVED "$HEAD")"
 flips "maintainer-role" 's/\[ "\$role" = "\$allowed" \]/true/' success alice "alice=write reader=read" "$(review reader APPROVED "$HEAD")"
 flips "latest-review" 's/last\[\$1\] = \$0/last[NR] = $0/' success alice "alice=write boss=admin" "$(review boss APPROVED "$HEAD")" "$(review boss DISMISSED "$HEAD")"
 flips "exempt-author" 's/\[ "\$\{AUTHOR,,\}" = "\$\{MAINTAINER_LOGIN,,\}" \]/false/' pending "$MAINT" "$MAINT=admin"
+FAKE_COMMITS_JSON='[{"author": {"login": "boss"}, "committer": {"login": "web-flow"}}]' flips "not-a-pusher" 's/if \[ -n "\$pushed" \]; then/if false; then/' success alice "alice=write boss=admin" "$(review boss APPROVED "$HEAD")"
+FAKE_ROLE_FAIL=aflaky flips "unreadable-approver-skips" 's/unreadable="\$login"/unreadable="$login"; break/' pending alice "alice=write boss=admin" "$(review aflaky APPROVED "$HEAD")" "$(review boss APPROVED "$HEAD")"
 flips "approved-state" 's/\[ "\$state" = .APPROVED. \] \|\| continue/true/' success alice "alice=write boss=admin" "$(review boss CHANGES_REQUESTED "$HEAD")"
 
 echo
