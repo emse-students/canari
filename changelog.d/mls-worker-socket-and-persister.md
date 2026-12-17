@@ -1,0 +1,3 @@
+### Changed - the browser-wide MLS worker closes its socket and persister correctly, and its signals reach every tab (switch still off)
+
+A worker closing pauses its gateway socket, takes a final checkpoint, then destroys the service; a worker that lost its lock destroys it at once without writing; one whose writer ended re-elects itself at the next tab; the last tab leaving flushes the checkpoint; a tab no longer shows a call that could not be posted as busy for ever. Gateway signals (CanaQuiz) get a transport seam: unchanged on the tab model, over the worker's ports otherwise ([mls-shared-worker](docs/wiki/frontend/mls-shared-worker.md#pull-request-3-the-socket-and-the-persister-in-the-worker-2026-12-17)).

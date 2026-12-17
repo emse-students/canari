@@ -1,7 +1,8 @@
 # The browser-wide MLS worker
 
-**Status (2026-12-09): designed, feasibility measured, slice 1 built and the worker hosts the MLS
-service interface (slice 3, pull requests 1 and 2), behind a compiled switch that is OFF.** The entry and its plan: [backlog](../backlog.d/mls-state-ownership-native-checkpoint-and-resume.md#p2---a-browser-wide-worker-holds-the-mls-state-instead-of-a-leader-tab).
+**Status (2026-12-17): designed, feasibility measured, slice 1 built, the worker hosts the MLS
+service interface (slice 3, pull requests 1, 2 and 3: the close discipline of a worker that holds a
+socket and a persister, the gateway signals over the ports), behind a compiled switch that is OFF.** The entry and its plan: [backlog](../backlog.d/mls-state-ownership-native-checkpoint-and-resume.md#p2---a-browser-wide-worker-holds-the-mls-state-instead-of-a-leader-tab).
 The model it replaces: [multi-tab leadership](../protocols/mls-protocol.md#multi-tab-leadership) and
 [chat](modules/chat.md#a-follower-tabs-commits-are-run-by-the-leader-2026-11-08).
 
@@ -159,6 +160,8 @@ is a defect, accused at `error`, and never a quiet switch to the tab model.
     shell the server keeps serving old cannot loop); slice 2 publishes the phase. Until that reload,
     a `retired` worker's tabs have no owner of their own build, and if the worker it retired to dies,
     nobody owns until a tab of the served build starts the next one.
+- **A worker that retires because its own writer ended** (not to a served build) is the other
+  `retired`: it re-elects itself at the next tab that attaches ([pull request 3](#pull-request-3-the-socket-and-the-persister-in-the-worker-2026-12-17)).
 - **The FIRST deploy (an old build with no worker) has no such order**, and its cost is stated
   rather than hidden. An old leader tab hears nothing on `canari-mls-host`, so the new worker waits
   until that tab closes or reloads. Meanwhile (slice 3): a new-build tab whose worker is
@@ -203,6 +206,8 @@ Every message carries the protocol number (`MLS_HOST_PROTOCOL`); a mismatch is a
   current version if a change touching its subject landed after `basedOn`; the tab redraws from the
   updates it already has and the member decides again. Never a clock: the version says whether the
   view was current.
+- **`signal`** (worker to every tab, protocol 4): a gateway signal the worker's socket received
+  (`gateway-open`, a CanaQuiz game frame), unversioned and carrying no state ([pull request 3](#pull-request-3-the-socket-and-the-persister-in-the-worker-2026-12-17)).
 - **`accepted { id }`** is posted the instant the worker's handler starts, and **`result { id, ok,
   value | error, version }`** when it ends. A tab knows, at every moment, which of its calls are sent,
   which are running, and which finished.
@@ -436,22 +441,24 @@ Each is a draft pull request of its own, adversarially reviewed as MLS code.
            single WASM calls that cannot be split, so a very large state still holds the thread for that one
            call; the persister moving into the worker (pull request 3) must bound it. The 15 s WASM load
            timeout (`mlsWasmLoader`) is a KNOWN CLOCK DECISION, kept as it is and not part of this proof.
-      - **Gates before the switch goes on, recorded for pull request 3 (NOT done in 2b):**
-        - `destroy()` latches the writes, so a checkpoint still in flight when `close()` runs resolves
-          `ended` and its state is lost. `close()` must FLUSH a final checkpoint first, then destroy.
-        - A `lost` worker (its owner lock stolen) does not close or destroy its service: only a retiring
-          or a self-abandoning one does. A `lost` worker must close or destroy it, otherwise two writers
-          exist.
-        - A self-abandoned worker of the served build has no successor: after `abandonOwnership` the
-          worker is `retired`, which is terminal, and while a tab keeps it alive no same-build worker takes
-          over. Pull request 3 must give the tabs a way to start one (or the worker a way to re-elect).
-        - The fence stops PULLS, not live socket frames: pull request 3 must PAUSE THE SOCKET before
-          `whenWritesSettled`, or a frame arriving mid-close is queued behind the wait.
+      - **The four gates recorded for pull request 3: CLOSED by pull request 3** (2026-12-17, each with a
+        test that fails without it, `mlsHostWorkerSocket.test.ts`; the section below says how).
    2b. **The gesture host** (`mlsGestureHost.ts`, [below](#the-gesture-host-a-step-of-slice-3-between-pull-requests-2-and-3-2026-12-06)):
       every commit-bearing gesture asks one seam which tab runs it; in-page, no behaviour change.
-   3. **The socket and the persister move into the worker.**
+   3. **The socket and the persister move into the worker** (built 2026-12-17, [below](#pull-request-3-the-socket-and-the-persister-in-the-worker-2026-12-17)):
+      what the worker does with a socket and a persister it holds, and the gateway signals over the
+      ports. What it could NOT do - run the service in a real worker scope - is pinned, with its work
+      list, for pull request 4.
    4. **The boot is wired**, with the gate review's three items: "a gesture" is any `pointerdown` or
       `keydown`; an immediate re-attach once the dead worker PROVED progress; an `onConnection` hook.
+      **Plus what pull request 3 hands it:** the 22 page modules the service's graph reaches
+      ([the work list](#pull-request-3-the-socket-and-the-persister-in-the-worker-2026-12-17), the facts
+      handed over, the UI effects reported, the barrel narrowed) so that the service RUNS in a worker
+      scope and the `it.fails` of `workerMlsService.test.ts` flips; `connect` with a mirrored fence and the
+      token; the reconnect owner and the registrations as worker events; the typed-error allowlist (gate
+      5); the tab installing `portSignalTransport` at each attach; the flush at "every tab hidden"; and the
+      `hello` that makes a `retired` (`writer-ended`) worker re-elect, which every gesture without a view
+      already sends.
    5. **Only then `SHARED_WORKER_MLS_COMPILED` goes on for DEV**, together with the deletion of the
       leader-tab model on engines that have the worker.
 
@@ -486,6 +493,113 @@ Each is a draft pull request of its own, adversarially reviewed as MLS code.
    release, eligibility, `stateAuthority`'s load fact, the follower boot, `tabCommitDelegation`'s
    executors and the `emit-frame` / `seal-salon-message` handovers. In the same change as slice 3's
    switch-on for production: removing the reload-on-lead-change and the follower boot is one change.
+
+### Pull request 3: the socket and the persister in the worker (2026-12-17)
+
+The service already owns its gateway socket (`WebMlsService`) and its checkpoints (`persistCheckpoint`,
+the persister of the inbound pipeline), so "moving them" is not a transplant: it is what a worker that
+HOLDS them must do, and what the page's lifecycle did for them from a document. Built here:
+
+- **The close order** (`mlsHostService.ts`, `close(reason)`): refuse every new call, drain the members
+  in flight, PAUSE THE GATEWAY SOCKET (the fence stops pulls, not live frames, so a frame arriving
+  mid-close would queue behind the wait for ever), wait for the service's own pull and drain
+  (`whenWritesSettled`), FLUSH THE FINAL CHECKPOINT (`flushActiveMlsStateEncrypted`, the persister
+  registry's flush: nothing when nothing is dirty), then `destroy()`. `destroy()` latches the writes,
+  so a checkpoint still owed afterwards would resolve `ended` and its state be lost: the flush comes
+  first. A failed flush is accused at error and the close goes on (the disk keeps the last landed
+  checkpoint, the server every frame no checkpoint covers); a runner built with no flusher says so at
+  error at every close, so a wiring that forgets it is not silent (the worker entry wires it).
+- **Three reasons to close, three closes.** `handed-over` (a waiter of the served build): all of the
+  above. `writer-ended` (the service's own write was refused as stale): the same without the flush,
+  its writes being latched already. `lost` (the owner lock was STOLEN, so another writer may exist):
+  NO drain, NO pause, NO flush - the service is destroyed at once, which latches every write and
+  releases the socket, and a `lost` close also cuts short a drain a retirement had started. A lost
+  worker that kept its service was the second-writer case; it now closes it (`closeLostService`).
+- **A worker whose writer ended has a successor: itself, at the next tab that attaches.** After
+  `abandonOwnership` the worker used to be `retired`, terminal, with no same-build successor (a
+  `SharedWorker` with clients is never re-created, so a tab cannot start one). It now remembers WHY it
+  retired (`retiredAs`): a `served-build` retirement stays terminal, a `writer-ended` one RE-ELECTS at a
+  `hello` - the phase goes back to `waiting-for-lock`, the owner and serving locks are queued like a new
+  worker's, and the runner is reopened so the next call builds a FRESH service that loads from disk. If
+  the other writer still holds the locks it simply waits behind it. The trigger is a member's act (a
+  tab attaching, which every gesture without a view does, `mlsHostAttach.ts`), never a timer: a worker
+  that re-queued by itself would loop on a cause that persists. The decision taken (reversible): the
+  alternative, a tab-started successor, cannot exist.
+- **The persister's lifecycle.** `installMlsStatePersisterLifecycle` needs a `document`
+  (`visibilitychange`, `pagehide`) and installs nothing in a worker, by design. The worker's counterpart
+  of `pagehide` is THE LAST TAB LEAVING, a fact (the lock grant of `watchTab`, never a goodbye): the
+  core asks the runner to flush then (`flush('the last tab left')`, best effort, as the page's flush
+  is). **Not built, pull request 4:** the flush at "every attached tab is hidden" (the page's
+  `visibilitychange`), which needs a tab-to-worker message the tab triggers send; until then a worker
+  Chrome Android kills while every tab is backgrounded has only the checkpoints its writes took.
+  `persistCheckpoint`'s other triggers (a send, a commit, `persistNow` after a Welcome) are in the
+  service's own paths and move with it.
+- **The gateway signals - how every tab hears a worker-owned socket** (the `tabSignalRelay.ts` question,
+  decided 2026-12-17). The relay repeats two signals of the LEADER tab's socket (`gateway-open`, a
+  CanaQuiz game frame) on the `canari-tab-signals` BroadcastChannel because only the leader holds the
+  socket ([canaquiz](modules/canaquiz.md)). In the worker model NO tab holds it, so the answer is a
+  transport, not a second mechanism: `tabSignalRelay.ts` now has a seam (`TabSignalTransport`,
+  `setTabSignalTransport`), BroadcastChannel by default (the tab model, byte for byte what it was). The
+  worker installs a sender that posts a `signal` message (protocol 4, unversioned: a signal is an event
+  that means "ask the server again", carries no state, and a tab that attaches later has nothing to catch
+  up on) to every attached port (`MlsHostCore.broadcastSignal`); a tab installs
+  `portSignalTransport(connection)`, which listens to `MlsHostConnection.onSignal`. `onGatewayOpen` and
+  `onGameSignal` do not change. Why not keep the channel: one ordered port per tab, bound to ONE
+  account by the worker's name, replaces an origin-wide channel that carries no account stamp; a signal
+  and the `update`s that follow it arrive in order; and the channel then carries nothing, so the relay
+  is unnecessary in the worker model and deleted with the tab model in pull request 5. A tab that
+  publishes in the worker model is accused at warn (`portSignalTransport.send`): it holds no socket.
+  **Owed by pull request 4:** the tab installs its transport at attach (and again at each re-attach, the
+  connection being a new one) - the seam keeps handlers across `setTabSignalTransport`, tested.
+- **Signals are NOT the open of a socket a tab missed.** A tab attaching to a worker whose socket opened
+  before hears no `gateway-open`; its screens refetch at their own mount, as a follower tab's do today.
+
+**The gates recorded for pull request 3, and the seven of the entry, one by one** (each re-checked
+against the code on 2026-12-17):
+
+| Gate | State | Test or reason |
+| --- | --- | --- |
+| `close()` FLUSHES a final checkpoint, then destroys (2b, recorded for 3) | CLOSED here | `drains the calls, pauses the socket, settles the writers, flushes the final checkpoint, THEN destroys`; failure accused, `no checkpoint flusher` accused |
+| A `lost` worker closes or destroys its service (2b) | CLOSED here | `destroys it at once with no drain and no checkpoint, and stays lost`; `cuts short a retirement that was draining when the lock was stolen` |
+| A self-abandoned worker has no successor (2b) | CLOSED here | `re-elects on a hello, builds a FRESH service, and serves it`; `does NOT re-elect after a retirement to the served build` |
+| PAUSE THE SOCKET before `whenWritesSettled` (2b) | CLOSED here | the order test above (`pause` before `writers`); mutation: removing the pause fails it |
+| 1. `retire()` drains or destroys the service before releasing the locks | closed in 2b | `keeps the locks while a member runs, then destroys the service and releases them` (`mlsHostMlsOp.test.ts`) |
+| 2. `runMlsCall` re-checks the owner after the service build | CLOSED here (by drain) | a call parked on the build is IN the runner's in-flight set, so `close()` drains it before the destroy and the locks, never after: `a call parked on the service build when the close starts is drained, never run after the destroy`; a call arriving after `close()` is refused `not-owner` (`refuses a call that arrives while it drains`) |
+| 3. a `service.run` that rejects answers `failed` | CLOSED here (core) | the runner already answered `failed`; the CORE did not catch a runner that rejects (an unhandled rejection and a tab waiting for ever): `a service runner that rejects still answers the call` |
+| 4. a `DataCloneError` at `postMessage` leaves nothing pending | CLOSED here | `MlsHostConnection.call` left the pending entry (a tab showing "busy" for ever): `an unclonable argument leaves nothing pending`; mutation fails it |
+| 5. `errorName` re-raised as typed classes from one allowlist | LEFT TO PULL REQUEST 4 | the allowlist must be derived from the CONSUMERS of the port host (every `instanceof` on a member's error), and those consumers exist only once the boot routes callers through it; an allowlist written now would list the classes the service throws, not the ones a caller matches, which is the audit the rule forbids |
+| 6. the worker stand-ins apply to worker BUILDS only; under `vite dev` the worker loads the real `stores/auth` | LEFT TO PULL REQUEST 5 | `worker.plugins` (`vite.config.js`) is the only place the swap is linked, so a dev-server worker would load the page's auth. The switch is a compile-time constant, OFF, and the dev estate runs the production build, so no dev-server worker is requested until pull request 5 flips it; the check then is "request the worker module from a dev server and read its auth import" |
+| 7. `WebMlsService` runs in a real worker scope | PARTLY: a KNOWN GAP, pinned | the PERSISTER runs in a real thread (`workerMlsService.test.ts`). The SERVICE does not: its graph reaches 22 page modules (below) and dies at load with `rune_outside_svelte`. Pinned as an inventory plus an `it.fails` run that FAILS the day it passes |
+
+**What pull request 3 found, and why the service does not run in a worker yet.** `workerScope.test.ts`
+proves the worker ENTRY loads; the service is imported lazily, so its graph was never evaluated. Evaluated
+in a worker thread (`workers/fixtures/mlsServiceInWorker.fixture.ts`) it reaches 22 page modules that a
+worker pass cannot run - Svelte rune stores (`*.svelte.ts`, which the worker pass does not compile) and
+three orchestration modules - by two roads: (1) `WebMlsService` and `BaseMlsService` import the
+`$lib/mls-client` BARREL, which also exports the page's pipeline (`setupMessageHandler`,
+`initializeConnection`, `tabLeader`) and so drags the whole UI-coupled inbound pipeline, with its stores
+(`pinStore`, `pollStore`, `reactionStore`, `typingStore`, `notificationPreferences`, `outboxActivity`,
+`uploadProgress`, `salonTailLedger`, `controlRefusals`, `newPersonAsk`...), into the service's graph; (2) the
+service itself reaches `toast.svelte` (`showToast`), `connectivity.svelte` (`isOffline`,
+`notifyServerUnreachable`), `noHolder.svelte`, and through `displayName` and `history` the user, pin and
+nickname stores and `apiFetch`'s `tokenIdentity`. The list is `EXPECTED_REACH` in
+`workers/workerMlsService.test.ts`, READ OFF the bundle's module graph, so a store joining the service's
+graph fails that file. **This is pull request 4's first work list, and it is a design question, not
+plumbing:** each reach is either a FACT the tab hands the worker over the port (the user id and device
+key, connectivity, the token), a UI EFFECT the worker reports to a tab as an event (a toast, a pin,
+a poll or a reaction applied to a conversation), or a module the service should not import at all (the
+barrel: narrowing `WebMlsService`'s and `BaseMlsService`'s imports to the files they use removes the
+pipeline from the graph, but ten test files mock the barrel, so that is its own change). Compiling
+the runes into the worker pass would make the graph LOAD and give every store a worker-local, EMPTY value
+(`userState` reads `localStorage`, which the worker lacks), a silent wrong answer: refused here.
+
+**What `connect` still needs (kept `not-crossable`, pull request 4).** `connect(token, fence)` takes the
+socket FENCE the caller read BEFORE its token fetch, which is how a pause that lands during the fetch
+leaves no socket open; a tab cannot read the worker's fence in the same turn, so it is a snapshot field
+the tab mirrors (an update, like the phase), with the token hand-over. The reconnect loop (`scheduleReconnect`,
+`openGatewayConnection`'s retries, the scope's `online` event, the tab's visibility) is a set of
+registrations (`onDisconnect`, ...) that become worker events, with the callbacks list above. The pipeline's
+UI effects need the same event channel. None of that has a caller before the boot, so it moves with it.
 
 ### The gesture host, a step of slice 3 between pull requests 2 and 3 (2026-12-06)
 
