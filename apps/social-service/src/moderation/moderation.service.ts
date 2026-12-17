@@ -973,7 +973,7 @@ export class ModerationService {
               AND l."associationId"::text = ANY($1::text[])
             ORDER BY k."messageId", r."createdAt" ASC
          ) q
-        ORDER BY q."createdAt" DESC
+        ORDER BY q."createdAt" DESC, q.id
         LIMIT $2 OFFSET $3`,
       [associationIds, take, skip]
     );
