@@ -39,7 +39,7 @@ post<{ statuses: Record<string, never> }>('/api/posts/me/follow-statuses', () =>
 /** The student is a member of the BDE and of the photo club. */
 const MINE: Association[] = DEMO_ASSOCIATIONS.slice(0, 2).map((a, i) => ({
   ...a,
-  role: i === 0 ? 'member' : 'member',
+  role: 'member',
   permissions: 0,
   isAdmin: false,
 }));

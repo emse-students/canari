@@ -48,8 +48,8 @@ export function isDemoBuild(env = process.env) {
  * import, file that answers it]`. The patterns match the RESOLVED path, whatever spelling asked.
  *
  * - the MLS service of the platform seam, replaced by a fictional one (no keys, no crypto);
- * - the generated WASM bindings (`bun run generate` needs Rust and wasm-pack), replaced by stubs that
- *   say, when called, that the demo has no cryptography.
+ * - the generated WASM bindings of the MLS core and of the mail TLS client (`bun run generate` needs
+ *   Rust and wasm-pack), replaced by stubs that say, when called, that the demo has no cryptography.
  *
  * The generated protobuf module is NOT here: `pbjs` is plain JavaScript, so `bun run demo` generates
  * it for real and the demo speaks the app's own wire format.

@@ -122,3 +122,10 @@ describe('no real host can be reached from a demo build', () => {
     expect([...named].filter((n) => !DEMO_URL_ENV.includes(n))).toEqual([]);
   }, 120_000);
 });
+
+describe('the demo dev server', () => {
+  it('has no proxy to a local backend: the fixtures answer, a real service must never be reached', () => {
+    const config = readFileSync(join(FRONTEND, 'vite.config.js'), 'utf8');
+    expect(config).toMatch(/proxy:\s*isDemoBuild\(\)\s*\?\s*undefined/);
+  });
+});
