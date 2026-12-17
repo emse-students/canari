@@ -273,3 +273,12 @@ export const COMMIT_RATE_WARN_PER_DEVICE_HOUR = 8;
 
 /** How many groups each commit-log report line names - one line per cause, never one per row. */
 export const COMMIT_LOG_REPORT_TOP_N = 10;
+
+/**
+ * How many pages of NOTHING BUT DROPPED ROWS one pull request reads past before it answers with an
+ * empty page and the cursor (`X-Pull-End: 0`). The read goes on past a page whose every row was
+ * undeliverable (a tombstoned group) so that an empty body means an end, but work per request must be
+ * bounded - the client gives up after ten silent seconds and halves its page - so the bound is a
+ * COUNT of turns, never a clock, and the client simply follows the cursor it is handed.
+ */
+export const PULL_MAX_EMPTY_TURNS = 10;

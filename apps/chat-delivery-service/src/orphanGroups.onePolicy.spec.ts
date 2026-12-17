@@ -1,5 +1,6 @@
 /// <reference types="jest" />
 
+import { pullQueryBuilder, queuedRowId } from './testing/pullQueryBuilder';
 import { Test, TestingModule } from '@nestjs/testing';
 import { getRepositoryToken } from '@nestjs/typeorm';
 import { FindOperator } from 'typeorm';
@@ -151,26 +152,7 @@ describe('an orphan group - one repair, three paths', () => {
     create: jest.fn().mockImplementation((e: unknown) => e),
   });
 
-  const queryBuilder = () => {
-    const state = { skip: 0, take: 0 };
-    const qb = {
-      leftJoinAndSelect: () => qb,
-      where: () => qb,
-      andWhere: () => qb,
-      orderBy: () => qb,
-      addOrderBy: () => qb,
-      offset: (n: number) => {
-        state.skip = n;
-        return qb;
-      },
-      limit: (n: number) => {
-        state.take = n;
-        return qb;
-      },
-      getMany: async () => queue.slice(state.skip, state.skip + state.take),
-    };
-    return qb;
-  };
+  const queryBuilder = () => pullQueryBuilder(() => queue);
 
   beforeEach(async () => {
     jest.clearAllMocks();
@@ -283,7 +265,9 @@ describe('an orphan group - one repair, three paths', () => {
       {
         name: 'a frame fetch',
         feed: (groupId) => {
-          queue = [{ id: 'm1', groupId, proto: 'x'.repeat(64), createdAt: new Date(0) }];
+          queue = [
+            { id: queuedRowId('m1'), groupId, proto: 'x'.repeat(64), createdAt: new Date(0) },
+          ];
         },
         run: () => service.fetchMessages('u1', 'd1', 'u1', 500, undefined),
       },
