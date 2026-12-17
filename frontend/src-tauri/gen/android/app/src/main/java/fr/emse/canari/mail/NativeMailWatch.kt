@@ -265,6 +265,8 @@ data class NativeInboxItem(
     val senderAddress: String?,
     val subject: String?,
     val unread: Boolean,
+    /** The start of the body (`fr`), only ever READ by [nativeIsReactionFragment]; never shown, never logged. */
+    val fragment: String? = null,
 )
 
 /** One page of the inbox, and whether the server holds more below it. */
@@ -285,9 +287,42 @@ fun inboxPageOf(envelope: JSONObject): NativeInboxPage {
             senderAddress = from?.optString("a", "")?.takeIf { it.isNotBlank() },
             subject = msg.optString("su", "").takeIf { it.isNotBlank() },
             unread = msg.optString("f", "").contains('u'),
+            fragment = msg.optString("fr", "").takeIf { it.isNotBlank() },
         )
     }
     return NativeInboxPage(items, r.optBoolean("more", false))
+}
+
+/**
+ * ONE explicit class of blank characters, spelled out because Java's `\s` is ASCII only and JS's takes in NBSP:
+ * the page's `BLANK` (mailReaction.ts) is the same class.
+ */
+private const val BLANK = "[ \\t\\r\\n\\u00a0\\u2007\\u202f]"
+private const val EMOJI_RUN = "\\p{So}\\p{Sk}\\p{Mn}\\u200d\\ufe0f"
+
+/**
+ * The page's `REACTION_FRAGMENT`, rule for rule: only emoji and blanks may lead (a `>` or a digit means a quoted
+ * or forwarded text), then a name-shaped run and the sentence, at most one final punctuation mark, then THE END or
+ * the marker that starts the quoted message (`>`, "..." or the ellipsis).
+ */
+private val REACTION_FRAGMENT = Regex(
+    "^[$EMOJI_RUN\\u00a0\\u2007\\u202f \\t\\r\\n]*(\\p{L}[\\p{L}\\p{M}.'\\u2019 -]{0,80}?)$BLANK+" +
+        "(?:(?:reacted to your message|a r\u00e9agi \u00e0 votre message|a r\u00e9agi \u00e0 ton message)$BLANK*:" +
+        "|(?:reacted|a r\u00e9agi)$BLANK+(?:via$BLANK+\\p{L}+|(?:avec|with)$BLANK+[$EMOJI_RUN]+))" +
+        "$BLANK*[.!]?$BLANK*(?:\\z|>|\\.{3}|\\u2026)",
+)
+
+private const val REACTION_MAX_NAME_WORDS = 6
+
+/**
+ * Whether the start of a new mail's body is a reaction's fallback sentence (Outlook's, Gmail's or
+ * Canari's own): its notice is not posted (principle 3) - the page's `isReactionNotice`, the same rules
+ * and the same cases (`NativeMailWatchTest`). A doubtful case (prose after the sentence, a cut fragment)
+ * is a mail. Only the fragment is read; it is never logged.
+ */
+fun nativeIsReactionFragment(fragment: String?): Boolean {
+    val match = REACTION_FRAGMENT.find(fragment ?: "") ?: return false
+    return match.groupValues[1].split(Regex(BLANK + "+")).count { it.isNotEmpty() } <= REACTION_MAX_NAME_WORDS
 }
 
 /**

@@ -1,5 +1,6 @@
 /// <reference types="jest" />
 
+import { pullQueryBuilder, queuedRowId, queuedRowName } from '../testing/pullQueryBuilder';
 import { Test, TestingModule } from '@nestjs/testing';
 import type { FindOperator } from 'typeorm';
 import { getRepositoryToken } from '@nestjs/typeorm';
@@ -60,34 +61,13 @@ describe('MessagingService - a tombstone is not a destination', () => {
   const BASE = Date.UTC(2026, 0, 1, 0, 0, 0);
 
   const row = (id: string, groupId: string, atMs: number): Partial<QueuedMessage> => ({
-    id,
+    id: queuedRowId(id),
     groupId,
     proto: 'x'.repeat(64),
     createdAt: new Date(BASE + atMs),
   });
 
-  const queryBuilder = () => {
-    const state = { skip: 0, take: 0 };
-    const qb = {
-      leftJoinAndSelect: () => qb,
-      where: () => qb,
-      andWhere: () => qb,
-      orderBy: () => qb,
-      addOrderBy: () => qb,
-      // `offset`/`limit`, the SQL ones: the payload join is many-to-one, so it cannot multiply rows
-      // and TypeORM's two-query `skip`/`take` pagination would only double the read.
-      offset: (n: number) => {
-        state.skip = n;
-        return qb;
-      },
-      limit: (n: number) => {
-        state.take = n;
-        return qb;
-      },
-      getMany: async () => table.slice(state.skip, state.skip + state.take),
-    };
-    return qb;
-  };
+  const queryBuilder = () => pullQueryBuilder(() => table);
 
   const emptyRepo = () => ({
     find: jest.fn().mockResolvedValue([]),
@@ -173,7 +153,7 @@ describe('MessagingService - a tombstone is not a destination', () => {
 
     const page = await fetch();
 
-    expect(page.map((m) => m.id)).toEqual(['m1', 'm2']);
+    expect(page.map((m) => queuedRowName(m.id))).toEqual(['m1', 'm2']);
     expect(purged).toEqual([]);
   });
 
@@ -263,7 +243,7 @@ describe('MessagingService - a tombstone is not a destination', () => {
 
     const page = await fetch();
 
-    expect(page.map((m) => m.id)).toEqual(['m1']);
+    expect(page.map((m) => queuedRowName(m.id))).toEqual(['m1']);
     // Only the absent one is swept, and the tombstone is named in the drop line.
     expect(purged).toContain(QueuedMessage);
     const line = warnings.find((w) => w.includes('undeliverable'));

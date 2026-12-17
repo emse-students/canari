@@ -42,24 +42,21 @@ export const LIVE_CLOSED_KEY = `{${LIVE_SEATS_KEY}}:closed`;
  */
 export const LIVE_BARRED_KEY = `{${LIVE_SEATS_KEY}}:barred`;
 
-/** The three keys the take is given, in this order. */
-const TAKE_KEYS = [LIVE_SEATS_KEY, LIVE_OPEN_KEY, LIVE_BARRED_KEY] as const;
-
 /**
- * A Lua function counting the members of a list that start with a prefix - how many seats ONE live
- * holds in the one set every live shares. Spliced into the two scripts below that answer a viewer
- * count, so the count is written once. Linear in the set, which the host's cap bounds (24); what has
- * to change when the cap goes is in lives.md, "The viewer count".
+ * THE SEATS OF ONE LIVE, as a second sorted set beside {@link LIVE_SEATS_KEY} (the host's set, which
+ * keeps the cap): same member, same score (the Redis clock of the last renewal), written and
+ * removed by the same scripts. It exists so that a live's viewer count is `ZCOUNT` on ITS OWN set,
+ * O(log n), instead of a walk of every seat of every live per poll (live-scaling F1: the walk made
+ * N viewers polling once a second cost N x S member reads). The hash tag is the seats key, so on a
+ * Redis Cluster the keys of one script share a slot as the arrival keys do; on the single node this
+ * estate runs the braces are ordinary characters. The live id is lower-cased as in {@link seatMember}.
+ * The set carries a `PEXPIRE` of one lease renewed with every seat, so a live nobody polls leaves no key.
  */
-const COUNT_PREFIX_LUA = `
-local function countPrefix(members, prefix)
-  local n = 0
-  for _, m in ipairs(members) do
-    if string.sub(m, 1, #prefix) == prefix then n = n + 1 end
-  end
-  return n
-end
-`;
+export const liveSeatsKey = (liveId: string): string =>
+  `{${LIVE_SEATS_KEY}}:live:${liveId.toLowerCase()}`;
+
+/** The three keys the take is given, in this order, then the live's own set ({@link liveSeatsKey}). */
+const TAKE_KEYS = [LIVE_SEATS_KEY, LIVE_OPEN_KEY, LIVE_BARRED_KEY] as const;
 
 /**
  * TAKE OR RENEW ONE SEAT, ATOMICALLY - the check and the write are one script, so two instances
@@ -67,8 +64,9 @@ end
  * never be granted on a live that has closed or to a viewer that was removed: the two facts are
  * read in the evaluation that grants.
  *
- * KEYS as `TAKE_KEYS` (seats, open lives, barred viewers); ARGV[1] the member; ARGV[2] the cap;
- * ARGV[3] the lease in ms; ARGV[4] the live's member prefix `<liveId>:`; ARGV[5] the live id.
+ * KEYS as `TAKE_KEYS` (seats, open lives, barred viewers) then the live's own set
+ * ({@link liveSeatsKey}); ARGV[1] the member; ARGV[2] the cap; ARGV[3] the lease in ms; ARGV[4] the
+ * live id.
  * Reply `{2}` when the live is not open, `{3}` when the viewer is barred - nothing is written for
  * either; `{0, seated}` on a full host; `{1, seated, watching}` on a grant, `watching` being the
  * seats THAT live holds with this one counted - the viewer count the manifest carries, read in the
@@ -76,8 +74,8 @@ end
  * read once here, so every renewal and every expiry is compared on one clock whatever instance
  * wrote it.
  */
-export const TAKE_SEAT_LUA = `${COUNT_PREFIX_LUA}
-if redis.call('SISMEMBER', KEYS[2], ARGV[5]) == 0 then return {2} end
+export const TAKE_SEAT_LUA = `
+if redis.call('SISMEMBER', KEYS[2], ARGV[4]) == 0 then return {2} end
 if redis.call('SISMEMBER', KEYS[3], ARGV[1]) == 1 then return {3} end
 local t = redis.call('TIME')
 local now = tonumber(t[1]) * 1000 + math.floor(tonumber(t[2]) / 1000)
@@ -90,7 +88,10 @@ if (not held) and seated >= tonumber(ARGV[2]) then
 end
 redis.call('ZADD', KEYS[1], now, ARGV[1])
 redis.call('PEXPIRE', KEYS[1], lease)
-local watching = countPrefix(redis.call('ZRANGE', KEYS[1], 0, -1), ARGV[4])
+redis.call('ZREMRANGEBYSCORE', KEYS[4], '-inf', now - lease)
+redis.call('ZADD', KEYS[4], now, ARGV[1])
+redis.call('PEXPIRE', KEYS[4], lease)
+local watching = redis.call('ZCARD', KEYS[4])
 if held then return {1, seated, watching} end
 return {1, seated + 1, watching}
 `;
@@ -111,23 +112,24 @@ return 1
 
 /**
  * BARS ONE VIEWER FROM ONE LIVE AND GIVES ITS SEAT BACK, the bar FIRST and both in one evaluation:
- * no take can run between them. KEYS[1] the seats set, KEYS[2] the barred viewers; ARGV[1] the
- * member. Reply: 1 if a seat was held.
+ * no take can run between them. KEYS[1] the seats set, KEYS[2] the barred viewers, KEYS[3] the live's
+ * own set; ARGV[1] the member. Reply: 1 if a seat was held.
  */
 export const BAR_VIEWER_LUA = `
 redis.call('SADD', KEYS[2], ARGV[1])
+redis.call('ZREM', KEYS[3], ARGV[1])
 return redis.call('ZREM', KEYS[1], ARGV[1])
 `;
 
 /**
  * CLOSES A LIVE TO SEATS, the tombstone FIRST, in one evaluation: after it no take is granted on
  * that live and no open reopens it, whatever a request read before. KEYS[1] the seats, KEYS[2] the
- * open lives, KEYS[3] the barred viewers, KEYS[4] the closed lives; ARGV[1] the live id; ARGV[2]
- * its member prefix `<liveId>:`; ARGV[3] `1` to give every seat of the live back too (a cut, an
- * erasure, a row-less folder), `0` to keep them (an ordinary end: its purge waits for them). The
- * live's barred entries go either way - a closed live refuses everybody. Reply: how many seats went.
- * Both sets are read whole: the seats are bounded by the cap, the bars by the viewers removed from
- * the lives now open.
+ * open lives, KEYS[3] the barred viewers, KEYS[4] the closed lives, KEYS[5] the live's own set;
+ * ARGV[1] the live id; ARGV[2] its member prefix `<liveId>:`; ARGV[3] `1` to give every seat of the
+ * live back too (a cut, an erasure, a row-less folder), `0` to keep them (an ordinary end: its purge
+ * waits for them). The live's barred entries go either way - a closed live refuses everybody. Reply:
+ * how many seats went. The seats given back are the live's OWN set's members (no walk of the host's
+ * set); the bars are read whole, bounded by the viewers removed from the lives now open.
  */
 export const CLOSE_LIVE_LUA = `
 redis.call('SADD', KEYS[4], ARGV[1])
@@ -137,11 +139,14 @@ for _, m in ipairs(redis.call('SMEMBERS', KEYS[3])) do
 end
 local n = 0
 if ARGV[3] == '1' then
+  for _, m in ipairs(redis.call('ZRANGE', KEYS[5], 0, -1)) do
+    n = n + redis.call('ZREM', KEYS[1], m)
+  end
+  redis.call('DEL', KEYS[5])
+  -- The host's set too, by prefix: a seat taken by a replica that predates the per-live set (a
+  -- rolling deploy) is only there. A close runs once per live, so the walk costs nothing per poll.
   for _, m in ipairs(redis.call('ZRANGE', KEYS[1], 0, -1)) do
-    if string.sub(m, 1, #ARGV[2]) == ARGV[2] then
-      redis.call('ZREM', KEYS[1], m)
-      n = n + 1
-    end
+    if string.sub(m, 1, #ARGV[2]) == ARGV[2] then n = n + redis.call('ZREM', KEYS[1], m) end
   end
 end
 return n
@@ -150,10 +155,11 @@ return n
 /**
  * Forgets a PURGED live: its tombstone, and whatever an open that crossed the end left of it in the
  * open lives and the barred viewers. KEYS[1] the open lives, KEYS[2] the barred viewers, KEYS[3] the
- * closed lives; ARGV[1] the live id, ARGV[2] its member prefix. The row is gone by then, so the
- * watch rule refuses the live in PostgreSQL before any take is asked.
+ * closed lives, KEYS[4] the live's own seat set; ARGV[1] the live id, ARGV[2] its member prefix. The
+ * row is gone by then, so the watch rule refuses the live in PostgreSQL before any take is asked.
  */
 export const FORGET_LIVE_LUA = `
+redis.call('DEL', KEYS[4])
 redis.call('SREM', KEYS[1], ARGV[1])
 for _, m in ipairs(redis.call('SMEMBERS', KEYS[2])) do
   if string.sub(m, 1, #ARGV[2]) == ARGV[2] then redis.call('SREM', KEYS[2], m) end
@@ -163,36 +169,62 @@ return redis.call('SREM', KEYS[3], ARGV[1])
 
 /**
  * HOW MANY SEATS ONE LIVE HOLDS, READ ONLY - the broadcaster's viewer count (it takes no seat, so
- * the take above never answers it). KEYS[1] the seats set; ARGV[1] the lease in ms; ARGV[2] the
- * live's member prefix. Counts the seats renewed within the lease on Redis's clock - exactly the
- * ones the take's sweep keeps - and writes nothing.
+ * the take above never answers it). KEYS[1] the live's own set ({@link liveSeatsKey}); ARGV[1] the
+ * lease in ms. Counts the seats renewed within the lease on Redis's clock - exactly the ones the
+ * take's sweep keeps - with one `ZCOUNT`, and writes nothing.
  */
-export const COUNT_LIVE_SEATS_LUA = `${COUNT_PREFIX_LUA}
+export const COUNT_LIVE_SEATS_LUA = `
 local t = redis.call('TIME')
 local now = tonumber(t[1]) * 1000 + math.floor(tonumber(t[2]) / 1000)
 local after = string.format('(%.0f', now - tonumber(ARGV[1]))
-local fresh = redis.call('ZRANGEBYSCORE', KEYS[1], after, '+inf')
-return countPrefix(fresh, ARGV[2])
+return redis.call('ZCOUNT', KEYS[1], after, '+inf')
+`;
+
+/**
+ * THE PURGE'S COUNT of an ended live's seats, read only: the larger of the live's own set and the host's
+ * set counted by prefix (`<liveId>:`). The own set is the whole truth once every replica writes it; for
+ * the rolling deploy that brings it, a replica that predates it writes only the host's set, and the
+ * purge must not read 0 watchers while such a replica still serves viewers (it would delete the
+ * segments under them). The walk is of the host's set, bounded by the cap, once per ended live per
+ * sweep - never per poll. KEYS[1] the live's own set, KEYS[2] the host's set; ARGV[1] the lease in ms;
+ * ARGV[2] the member prefix.
+ */
+export const COUNT_LIVE_SEATS_PURGE_LUA = `
+local t = redis.call('TIME')
+local now = tonumber(t[1]) * 1000 + math.floor(tonumber(t[2]) / 1000)
+local after = string.format('(%.0f', now - tonumber(ARGV[1]))
+local own = redis.call('ZCOUNT', KEYS[1], after, '+inf')
+local walked = 0
+for _, m in ipairs(redis.call('ZRANGEBYSCORE', KEYS[2], after, '+inf')) do
+  if string.sub(m, 1, #ARGV[2]) == ARGV[2] then walked = walked + 1 end
+end
+if walked > own then return walked end
+return own
 `;
 
 /**
  * HOW MANY SEATS EACH OF SEVERAL LIVES HOLDS, READ ONLY, IN ONE CALL - the feed card's viewer counts
- * (owner, 2026-11-07), one script for the whole list instead of one per live. KEYS[1] the seats set;
- * ARGV[1] the lease in ms; ARGV[2..] one member prefix per live. Reply: one count per prefix, in the
- * order asked. The fresh members are read ONCE, so every count is of the same instant.
+ * (owner, 2026-11-07), one script for the whole list instead of one per live. KEYS one live's own
+ * set each ({@link liveSeatsKey}), in the order asked; ARGV[1] the lease in ms. Reply: one count per
+ * key, in order. The clock is read ONCE, so every count is of the same instant.
  */
-export const COUNT_MANY_LIVE_SEATS_LUA = `${COUNT_PREFIX_LUA}
+export const COUNT_MANY_LIVE_SEATS_LUA = `
 local t = redis.call('TIME')
 local now = tonumber(t[1]) * 1000 + math.floor(tonumber(t[2]) / 1000)
 local after = string.format('(%.0f', now - tonumber(ARGV[1]))
-local fresh = redis.call('ZRANGEBYSCORE', KEYS[1], after, '+inf')
 local reply = {}
-for i = 2, #ARGV do reply[#reply + 1] = countPrefix(fresh, ARGV[i]) end
+for i = 1, #KEYS do reply[#reply + 1] = redis.call('ZCOUNT', KEYS[i], after, '+inf') end
 return reply
 `;
 
-/** Gives one seat back. KEYS[1] the seats set; ARGV[1] the member. Reply: 1 if it was held. */
-export const RELEASE_SEAT_LUA = `return redis.call('ZREM', KEYS[1], ARGV[1])`;
+/**
+ * Gives one seat back. KEYS[1] the seats set, KEYS[2] the live's own set; ARGV[1] the member. Reply:
+ * 1 if it was held in the host's set.
+ */
+export const RELEASE_SEAT_LUA = `
+redis.call('ZREM', KEYS[2], ARGV[1])
+return redis.call('ZREM', KEYS[1], ARGV[1])
+`;
 
 /**
  * The three Redis keys of one live's arrivals: who arrived (dedupe), the counter, the ordered log.
@@ -294,14 +326,8 @@ export class LiveSeats {
     try {
       reply = await this.redis.evalScript(
         TAKE_SEAT_LUA,
-        [...TAKE_KEYS],
-        [
-          seatMember(liveId, viewerId),
-          LIVE_VIEWER_CAP,
-          LIVE_SEAT_LEASE_MS,
-          seatMember(liveId, ''),
-          liveId.toLowerCase(),
-        ]
+        [...TAKE_KEYS, liveSeatsKey(liveId)],
+        [seatMember(liveId, viewerId), LIVE_VIEWER_CAP, LIVE_SEAT_LEASE_MS, liveId.toLowerCase()]
       );
     } catch (e) {
       this.logger.error(`[LIVE_SEAT] ${liveId}: the seat count did not answer: ${String(e)}`);
@@ -349,11 +375,18 @@ export class LiveSeats {
     const what = reader === 'purge' ? "the ended live's seat count (purge)" : 'the viewer count';
     let reply: unknown;
     try {
-      reply = await this.redis.evalScript(
-        COUNT_LIVE_SEATS_LUA,
-        [LIVE_SEATS_KEY],
-        [LIVE_SEAT_LEASE_MS, seatMember(liveId, '')]
-      );
+      reply =
+        reader === 'purge'
+          ? await this.redis.evalScript(
+              COUNT_LIVE_SEATS_PURGE_LUA,
+              [liveSeatsKey(liveId), LIVE_SEATS_KEY],
+              [LIVE_SEAT_LEASE_MS, seatMember(liveId, '')]
+            )
+          : await this.redis.evalScript(
+              COUNT_LIVE_SEATS_LUA,
+              [liveSeatsKey(liveId)],
+              [LIVE_SEAT_LEASE_MS]
+            );
     } catch (e) {
       this.logger.error(`[LIVE_SEAT] ${liveId}: ${what} did not answer: ${String(e)}`);
       return null;
@@ -386,8 +419,8 @@ export class LiveSeats {
     try {
       reply = await this.redis.evalScript(
         COUNT_MANY_LIVE_SEATS_LUA,
-        [LIVE_SEATS_KEY],
-        [LIVE_SEAT_LEASE_MS, ...liveIds.map((id) => seatMember(id, ''))]
+        liveIds.map((id) => liveSeatsKey(id)),
+        [LIVE_SEAT_LEASE_MS]
       );
     } catch (e) {
       this.logger.error(
@@ -457,7 +490,7 @@ export class LiveSeats {
     try {
       const was = await this.redis.evalScript(
         RELEASE_SEAT_LUA,
-        [LIVE_SEATS_KEY],
+        [LIVE_SEATS_KEY, liveSeatsKey(liveId)],
         [seatMember(liveId, viewerId)]
       );
       this.logger.debug(`[LIVE_SEAT] ${liveId}: seat released (held=${String(was)})`);
@@ -500,7 +533,7 @@ export class LiveSeats {
   async bar(liveId: string, viewerId: string): Promise<void> {
     const was = await this.redis.evalScript(
       BAR_VIEWER_LUA,
-      [LIVE_SEATS_KEY, LIVE_BARRED_KEY],
+      [LIVE_SEATS_KEY, LIVE_BARRED_KEY, liveSeatsKey(liveId)],
       [seatMember(liveId, viewerId)]
     );
     this.logger.debug(`[LIVE_SEAT] ${liveId}: viewer barred (seat held=${String(was)})`);
@@ -519,7 +552,7 @@ export class LiveSeats {
     const freed = Number(
       await this.redis.evalScript(
         CLOSE_LIVE_LUA,
-        [LIVE_SEATS_KEY, LIVE_OPEN_KEY, LIVE_BARRED_KEY, LIVE_CLOSED_KEY],
+        [LIVE_SEATS_KEY, LIVE_OPEN_KEY, LIVE_BARRED_KEY, LIVE_CLOSED_KEY, liveSeatsKey(liveId)],
         [liveId.toLowerCase(), seatMember(liveId, ''), releaseSeats ? '1' : '0']
       )
     );
@@ -530,13 +563,13 @@ export class LiveSeats {
   }
 
   /**
-   * Forgets a purged live in the three sets ({@link FORGET_LIVE_LUA}), with its other keys.
+   * Forgets a purged live in the three sets and its own seat set ({@link FORGET_LIVE_LUA}), with its other keys.
    * Idempotent; throws on a Redis failure.
    */
   async forget(liveId: string): Promise<void> {
     await this.redis.evalScript(
       FORGET_LIVE_LUA,
-      [LIVE_OPEN_KEY, LIVE_BARRED_KEY, LIVE_CLOSED_KEY],
+      [LIVE_OPEN_KEY, LIVE_BARRED_KEY, LIVE_CLOSED_KEY, liveSeatsKey(liveId)],
       [liveId.toLowerCase(), seatMember(liveId, '')]
     );
   }

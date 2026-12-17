@@ -10,8 +10,8 @@ import { encryptSegmentedMedia, SEGMENTED_MEDIA_SEGMENT_BYTES } from '$lib/media
 import type { MediaRef } from '$lib/media';
 import type { MediaSourceConstructor } from './segmentedMediaStream';
 import { flushMacrotask } from '../../test/flush';
-import { readMp4Duration } from './mp4Duration';
-import { fragmentedMp4 } from './mp4Fixture.test-helper';
+import { childBoxes, readMp4Duration } from './mp4Duration';
+import { fragmentedMp4, spreadFragments } from './mp4Fixture.test-helper';
 import { GateRank, mediaRequestGate } from './requestGate';
 
 vi.mock('$lib/stores/auth', () => ({ getToken: () => Promise.resolve('token') }));
@@ -143,7 +143,13 @@ describe('openSegmentedStream', () => {
     expect(handle.url).toBe('blob:stream');
     // The progress a reel view's outcome line reads: nothing known before the header is read.
     const progress = streamProgressOf('blob:stream')!;
-    expect(progress).toEqual({ segmentCount: null, appended: 0, bytes: 0, trimmedBefore: 0 });
+    expect(progress).toEqual({
+      segmentCount: null,
+      appended: 0,
+      bytes: 0,
+      trimmedBefore: 0,
+      indexedSeek: false,
+    });
 
     const blob = await handle.done;
     // Byte-compared rather than deep-equalled: two megabytes element by element take seconds.
@@ -157,7 +163,13 @@ describe('openSegmentedStream', () => {
     expect(FakeMediaSource.last!.ended).toBeUndefined();
     expect(ranges).toHaveLength(3);
     expect(ranges[0].startsWith('bytes=0-')).toBe(true);
-    expect(progress).toEqual({ segmentCount: 3, appended: 3, bytes: n, trimmedBefore: 0 });
+    expect(progress).toEqual({
+      segmentCount: 3,
+      appended: 3,
+      bytes: n,
+      trimmedBefore: 0,
+      indexedSeek: false,
+    });
     handle.close();
     // A closed stream owns no URL; the object a caller kept still says where it got to.
     expect(streamProgressOf('blob:stream')).toBeUndefined();
@@ -539,9 +551,17 @@ describe('openSegmentedStream', () => {
       length: ranges.length,
       start: (i: number) => ranges[i][0],
     };
-    expect(streamSeekFloor(cut === undefined ? undefined : { trimmedBefore: cut }, buffered)).toBe(
-      floor
-    );
+    expect(
+      streamSeekFloor(
+        cut === undefined ? undefined : { trimmedBefore: cut, indexedSeek: false },
+        buffered
+      )
+    ).toBe(floor);
+  });
+
+  it('has no seek floor once the stream can read any fragment by its time', () => {
+    const buffered = { length: 1, start: () => 30 };
+    expect(streamSeekFloor({ trimmedBefore: 32, indexedSeek: true }, buffered)).toBe(0);
   });
 
   /**
@@ -977,5 +997,281 @@ describe('openSegmentedStream', () => {
     element.dispatchEvent(new Event('seeking'));
     await vi.waitFor(() => expect(source.buffer.appended.length).toBeGreaterThanOrEqual(7));
     viewer.close();
+  });
+
+  /**
+   * A SEEK AHEAD OF THE DOWNLOAD READS ITS OWN FRAGMENT (backlog: a seek to 90 % of a 60 MB video
+   * downloaded 54 MB first). A 10 s MP4 whose ten fragments sit one per segment: the index is the
+   * file's `mfra`, in the last segment.
+   */
+  describe('a seek past the buffer of a streamed MP4', () => {
+    const SEG = SEGMENTED_MEDIA_SEGMENT_BYTES;
+
+    class JumpBuffer extends FakeSourceBuffer {
+      aborts = 0;
+      abort() {
+        this.aborts += 1;
+      }
+    }
+    class JumpSource extends FakeMediaSource {
+      constructor() {
+        super();
+        this.buffer = new JumpBuffer();
+      }
+    }
+    const JUMP_STREAM = {
+      kind: 'stream' as const,
+      MediaSourceCtor: JumpSource as unknown as MediaSourceConstructor,
+      managed: false,
+    };
+
+    /** An element whose buffered ranges the test sets, as the engine reports them. */
+    class RangedElement extends FakeElement {
+      seeking = false;
+      ranges: Array<[number, number]> = [];
+      get buffered() {
+        const ranges = this.ranges;
+        return {
+          length: ranges.length,
+          start: (i: number) => ranges[i][0],
+          end: (i: number) => ranges[i][1],
+        } as unknown as TimeRanges;
+      }
+      seekTo(seconds: number) {
+        this.currentTime = seconds;
+        this.seeking = true;
+        this.dispatchEvent(new Event('seeking'));
+      }
+    }
+
+    /** Rewrites entry `k` of the file's one `tfra`: its time (raw ticks) and/or its `moof` offset. */
+    function patchTfra(plain: Uint8Array, k: number, to: { time?: number; moof?: number }) {
+      const view = new DataView(plain.buffer);
+      const mfra = childBoxes(view, 0, plain.byteLength).find((b) => b.type === 'mfra')!;
+      const tfra = childBoxes(view, mfra.body, mfra.end).find((b) => b.type === 'tfra')!;
+      const wide = plain[tfra.body] === 1;
+      const sizes = view.getUint32(tfra.body + 8);
+      const stride =
+        (wide ? 16 : 8) + ((sizes >> 4) & 3) + 1 + (((sizes >> 2) & 3) + 1) + ((sizes & 3) + 1);
+      const at = tfra.body + 16 + k * stride;
+      const put = (offset: number, value: number) =>
+        wide ? view.setBigUint64(offset, BigInt(value)) : view.setUint32(offset, value);
+      if (to.time !== undefined) put(at, to.time);
+      if (to.moof !== undefined) put(at + (wide ? 8 : 4), to.moof);
+    }
+
+    async function spreadServed(mediaId: string, mutate?: (plain: Uint8Array) => void) {
+      const movie = await fragmentedMp4(300);
+      const plain = spreadFragments(movie, SEG);
+      const view = new DataView(plain.buffer);
+      const moofsBefore = childBoxes(view, 0, plain.byteLength)
+        .filter((b) => b.type === 'moof')
+        .map((b) => b.start);
+      expect(moofsBefore).toHaveLength(10);
+      mutate?.(plain);
+      const moofs = moofsBefore;
+      const { ciphertext, keyHex, ivHex } = await encryptSegmentedMedia(plain.buffer);
+      const sealed = new Uint8Array(ciphertext);
+      const requests: number[] = [];
+      vi.stubGlobal(
+        'fetch',
+        vi.fn((_url: string, init: RequestInit) => {
+          const [, a, b] = RANGE.exec((init.headers as Record<string, string>).Range)!;
+          requests.push(Math.max(0, Math.floor((Number(a) - 20) / (SEG + 16))));
+          return Promise.resolve(
+            new Response(sealed.slice(Number(a), Math.min(Number(b) + 1, sealed.byteLength)), {
+              status: 206,
+            })
+          );
+        })
+      );
+      vi.spyOn(URL, 'createObjectURL').mockReturnValue('blob:jump');
+      vi.spyOn(URL, 'revokeObjectURL').mockImplementation(() => {});
+      vi.spyOn(console, 'info').mockImplementation(() => {});
+      const ref: MediaRef = {
+        type: 'video',
+        mediaId,
+        key: keyHex,
+        iv: ivHex,
+        mimeType: MP4,
+        size: plain.byteLength,
+        encoding: 'segmented-v1',
+      };
+      return { ref, plain, moofs, requests, count: Math.ceil(plain.byteLength / SEG) };
+    }
+
+    /** A viewer attached to an element that holds the head, seeking nowhere yet. */
+    async function viewerWithHead(ref: MediaRef) {
+      const viewer = openSegmentedStream(
+        ref,
+        'https://media.test',
+        JUMP_STREAM,
+        VIEWER_STREAM_PACING
+      );
+      const buffer = (FakeMediaSource.last as JumpSource).buffer as JumpBuffer;
+      const element = new RangedElement();
+      element.ranges = [[0, 2]];
+      viewer.attach(element);
+      await vi.waitFor(() => expect(buffer.appended).toHaveLength(2));
+      await settle();
+      return { viewer, buffer, element };
+    }
+
+    it('fetches the segment of the target fragment, not every segment before it', async () => {
+      const { ref, plain, moofs, requests, count } = await spreadServed('jump');
+      const { viewer, buffer, element } = await viewerWithHead(ref);
+      expect(requests).toEqual([0, 1]);
+
+      element.seekTo(8.5);
+      // The target is fragment 8: its moof's segment, and the index in the LAST segment - none between.
+      const target = Math.floor(moofs[8] / SEG);
+      await vi.waitFor(() => expect(buffer.appended.length).toBeGreaterThanOrEqual(3));
+      expect(new Set(requests)).toEqual(new Set([0, 1, count - 1, target]));
+      expect(requests.filter((r) => r > 1 && r < target)).toEqual([]);
+      // The parser is reset, and the first append after it starts AT the moof, not at the segment.
+      expect(buffer.aborts).toBe(1);
+      const from = moofs[8];
+      const first = buffer.appended[2];
+      expect(Buffer.from(first).equals(Buffer.from(plain.subarray(from, (target + 1) * SEG)))).toBe(
+        true
+      );
+      viewer.close();
+    });
+
+    it('fills the gap a jump left only for the whole copy', async () => {
+      const { ref, plain, moofs, requests } = await spreadServed('gap');
+      const { viewer, buffer, element } = await viewerWithHead(ref);
+      element.seekTo(8.5);
+      await vi.waitFor(() => expect(buffer.appended.length).toBeGreaterThanOrEqual(3));
+      await settle();
+      const target = Math.floor(moofs[8] / SEG);
+      // Played to the end of the file: the source ends, the gap is still not fetched, `done` waits.
+      await vi.waitFor(() => expect(FakeMediaSource.last!.readyState).toBe('ended'));
+      expect(requests.filter((r) => r > 1 && r < target)).toEqual([]);
+      let settled = false;
+      void viewer.done.then(() => (settled = true));
+      await settle();
+      expect(settled, 'a gap is not paid for by playing').toBe(false);
+
+      viewer.fetchAll();
+      const blob = await viewer.done;
+      expect(Buffer.from(await blob.arrayBuffer()).equals(Buffer.from(plain))).toBe(true);
+      viewer.close();
+    });
+
+    it('serves a seek back into the gap by a jump too, and clears the clamp', async () => {
+      const { ref, moofs, requests } = await spreadServed('back');
+      const { viewer, buffer, element } = await viewerWithHead(ref);
+      const url = 'blob:jump';
+      expect(streamProgressOf(url)!.indexedSeek).toBe(false);
+      element.seekTo(8.5);
+      await vi.waitFor(() => expect(streamProgressOf(url)!.indexedSeek).toBe(true));
+      await vi.waitFor(() => expect(FakeMediaSource.last!.readyState).toBe('ended'));
+      // The engine now buffers the head and the end, with a hole between.
+      element.ranges = [
+        [0, 2],
+        [8, 10],
+      ];
+      element.seeking = false;
+      expect(streamSeekFloor(streamProgressOf(url), element.buffered), 'no clamp at 8 s').toBe(0);
+
+      const before = requests.length;
+      element.seekTo(4.5);
+      const target = Math.floor(moofs[4] / SEG);
+      await vi.waitFor(() => expect(requests.slice(before)).toContain(target));
+      expect(requests.slice(before).filter((r) => r > 1 && r < target)).toEqual([]);
+      expect(buffer.aborts, 'ended source: the parser is at a box boundary, no abort').toBe(1);
+      viewer.close();
+    });
+
+    it('warns and stays in order when the index names bytes the file does not have', async () => {
+      const { ref, requests } = await spreadServed('corrupt', (plain) =>
+        patchTfra(plain, 8, { moof: 0x7fffffff })
+      );
+      const warn = vi.spyOn(console, 'warn').mockImplementation(() => {});
+      const { viewer, buffer, element } = await viewerWithHead(ref);
+      element.seekTo(8.5);
+      await vi.waitFor(() =>
+        expect(warn.mock.calls.map((c) => String(c[0])).join(' ')).toContain('names byte')
+      );
+      // No jump: the in-order fetch goes on from segment 2.
+      await vi.waitFor(() => expect(requests).toContain(2));
+      expect(buffer.aborts).toBe(0);
+      viewer.close();
+    });
+
+    it('a seek before the first indexed fragment, once the head left the buffer, jumps back to segment 0', async () => {
+      // The first fragment is moved to 86 s: the first one BY TIME is the second, at 1 s.
+      const { ref, plain } = await spreadServed('evicted', (p) =>
+        patchTfra(p, 0, { time: 5_000_000 })
+      );
+      const { viewer, buffer, element } = await viewerWithHead(ref);
+      element.seekTo(8.5);
+      await vi.waitFor(() => expect(FakeMediaSource.last!.readyState).toBe('ended'));
+      // The engine evicted the head: only the end is buffered.
+      element.ranges = [[8, 10]];
+      element.seeking = false;
+      const before = buffer.appended.length;
+      element.seekTo(0.5);
+      await vi.waitFor(() => expect(buffer.appended.length).toBeGreaterThan(before));
+      expect(
+        Buffer.from(buffer.appended[before]).equals(Buffer.from(plain.subarray(0, SEG))),
+        'segment 0 is appended whole, its init segment included'
+      ).toBe(true);
+      viewer.close();
+    });
+
+    it('does not jump for a target a segment or two ahead: the index would cost as much', async () => {
+      const { ref, moofs, requests } = await spreadServed('near');
+      const { viewer, buffer, element } = await viewerWithHead(ref);
+      element.seekTo(2.5);
+      await vi.waitFor(() => expect(buffer.appended.length).toBeGreaterThanOrEqual(3));
+      expect(Math.floor(moofs[2] / SEG)).toBeLessThanOrEqual(3);
+      expect(buffer.aborts).toBe(0);
+      // The index read (the last segment) may come first; the in-order fetch takes segment 2 next.
+      expect(requests.filter((r) => r !== 10).slice(0, 3)).toEqual([0, 1, 2]);
+      viewer.close();
+    });
+
+    it('a seek inside the buffer asks for nothing', async () => {
+      const {
+        ref,
+        buffer: _unused,
+        requests,
+      } = await spreadServed('inside').then((r) => ({
+        ...r,
+        buffer: null,
+      }));
+      const { viewer, element } = await viewerWithHead(ref);
+      element.seekTo(1);
+      // The engine answers an in-buffer seek at once: the seek is over.
+      element.seeking = false;
+      await settle();
+      expect(requests).toEqual([0, 1]);
+      viewer.close();
+    });
+
+    it('stays in order, and says so, when the file has no readable index', async () => {
+      const { ref, requests } = await spreadServed('noindex');
+      // The same bytes with the mfro's tag destroyed: no index.
+      const warn = vi.spyOn(console, 'warn').mockImplementation(() => {});
+      const real = globalThis.fetch;
+      vi.stubGlobal('fetch', (url: string, init: RequestInit) => {
+        const [, a] = RANGE.exec((init.headers as Record<string, string>).Range)!;
+        const segment = Math.floor((Number(a) - 20) / (SEG + 16));
+        // The last segment is served as zeros: not a valid segment, so say it did not arrive.
+        if (segment === Math.ceil(ref.size / SEG) - 1)
+          return Promise.reject(new TypeError('Failed to fetch'));
+        return (real as typeof fetch)(url, init);
+      });
+      const { viewer, buffer, element } = await viewerWithHead(ref);
+      element.seekTo(8.5);
+      await settle();
+      await settle();
+      expect(requests.length).toBeGreaterThan(0);
+      expect(buffer.aborts).toBe(0);
+      expect(warn.mock.calls.map((c) => String(c[0])).join(' ')).toContain('seek index');
+      viewer.close();
+    });
   });
 });

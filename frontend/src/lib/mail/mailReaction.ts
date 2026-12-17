@@ -267,3 +267,37 @@ export function foldReactions(messages: readonly MailMessage[]): FoldedThread {
   }
   return { messages: kept, chips, report };
 }
+
+/**
+ * ONE explicit class of blank characters for the notice rule: JS's `\s` takes in NBSP and Java's is ASCII
+ * only, so the page and the Android watcher (`nativeIsReactionFragment`) both spell the class out.
+ */
+const BLANK = '[ \\t\\r\\n\\u00a0\\u2007\\u202f]';
+
+/**
+ * The start of a reaction mail's body, as a LIST READ carries it (the message's `fragment`): ONLY
+ * optional emoji and blanks, then a name-shaped run, then Outlook's fallback sentence ("<name> reacted to
+ * your message:"), or Gmail's and Canari's own ("<name> reacted via Gmail", "<name> a reagi avec
+ * <emoji>"). Nothing else may lead: a `>` or a digit means a quoted or forwarded text. After the sentence,
+ * at most one final punctuation mark, then THE END or the marker that starts the quoted message (`>`, "..." or
+ * the ellipsis): prose after it is a mail, and a fragment the server cut is a doubtful case, which notifies.
+ */
+const REACTION_FRAGMENT = new RegExp(
+  `^[\\p{So}\\p{Sk}\\p{Mn}\\u200d\\ufe0f\\u00a0\\u2007\\u202f \\t\\r\\n]*([\\p{L}][\\p{L}\\p{M}.'\\u2019 -]{0,80}?)${BLANK}+(?:${OUTLOOK_PHRASE}${BLANK}*:|(?:reacted|a réagi)${BLANK}+(?:via${BLANK}+\\p{L}+|(?:avec|with)${BLANK}+[\\p{So}\\p{Sk}\\p{Mn}\\u200d\\ufe0f]+))${BLANK}*[.!]?${BLANK}*(?:$|>|\\.{3}|\\u2026)`,
+  'u'
+);
+
+/**
+ * Whether the preview of a NEW mail is a reaction's fallback sentence - the new-mail notice of such a
+ * mail is not posted (charter principle 3, your attention is not for sale: a reaction is a nod, not a
+ * mail to open). The decision rests on the fragment only, since the notice is made from a list read
+ * with no body: it holds only when the whole fragment is the sentence, optionally followed by a final
+ * punctuation mark and then the end or a quote marker (">", "..."), with a name-shaped name of at most six words ("FYI, Ana reacted ..." and
+ * "Ana reacted to your message: she liked the plan" stay mails). A false negative notifies as today;
+ * a false positive costs one banner for a mail that is still in the list, unread. Pure.
+ */
+export function isReactionNotice(fragment: string): boolean {
+  const match = REACTION_FRAGMENT.exec(fragment);
+  if (match === null) return false;
+  return (match[1] ?? '').split(new RegExp(`${BLANK}+`)).filter(Boolean).length <= MAX_NAME_WORDS;
+}
