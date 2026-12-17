@@ -15,6 +15,7 @@ describe('the D8 erasure', () => {
       ACCOUNT_KEY.mailNotifications('u1'),
       ACCOUNT_KEY.mailNotifPrompt('u1'),
       ACCOUNT_KEY.mailComposeFont('u1'),
+      ACCOUNT_KEY.mailSentReactions('u1'),
     ]);
   });
 

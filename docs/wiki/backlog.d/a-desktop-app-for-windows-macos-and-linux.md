@@ -2,12 +2,8 @@
 
 target: 1.11.1
 
-_2026-12-10: retargeted from `1.10.1`: that version holds the work in flight and the P1 entries only (owner, 2026-12-10)._
-
-_2026-12-09: moved to 1.10.1 (was 1.10.0; 1.10.0 holds in-flight work only)._
-
 **macOS is not urgent at all (owner, 2026-11-27: *"Mac ça ne presse pas du tout du tout"*)**: Windows
-and Linux are the `1.10.0` scope; the macOS build may follow later without holding the version. Windows
+and Linux are the first scope; the macOS build may follow later without holding the version. Windows
 is read on the lead's Windows machine, Linux by a CI build and launch (no Linux desktop on the bench).
 
 **Decided by the owner on 2026-11-27:** build it after the reliability tiers, on all three desktop

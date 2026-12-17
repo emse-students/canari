@@ -24,6 +24,7 @@
     Bold,
     ChevronDown,
     Code,
+    Download,
     Ellipsis,
     Eye,
     Italic,
@@ -40,7 +41,7 @@
   import Button from '$lib/components/ui/Button.svelte';
   import Input from '$lib/components/ui/Input.svelte';
   import AvatarPlaceholder from '$lib/components/shared/AvatarPlaceholder.svelte';
-  import { displayNameOf } from '$lib/mail/mailFormat';
+  import { attachmentViewKind, displayNameOf } from '$lib/mail/mailFormat';
   import { getInitials } from '$lib/utils/avatar';
   import MailRecipientField from './MailRecipientField.svelte';
   import { m } from '$lib/paraglide/messages';
@@ -82,6 +83,8 @@
     AttachmentRef,
   } from '$lib/mail/mailTypes';
   import { formatFileSize } from '$lib/utils/fileSize';
+  import MailAttachmentViewer from './MailAttachmentViewer.svelte';
+  import { AttachmentViewer, attachmentBlob } from '$lib/mail/mailAttachmentView.svelte';
   import { showToast } from '$lib/stores/toast.svelte';
   import { composerDropZone } from '$lib/utils/composerDropZone';
   import { Log } from '$lib/utils/Log';
@@ -219,7 +222,7 @@
    * identity test against the object that was pushed never matches (the chip of a failed or a
    * finished upload would stay forever, and "Envoyer" disabled with it).
    */
-  let uploading = $state<{ id: number; name: string; size: number }[]>([]);
+  let uploading = $state<{ id: number; name: string; size: number; sent: number }[]>([]);
   let nextUploadId = 0;
   /**
    * One controller per upload in flight: cancelling aborts the request itself (the connection it
@@ -643,13 +646,27 @@
   }
 
   /** The bytes of a file of the reopened draft, from where the draft still is (see {@link soundOutgoing}). */
-  async function fetchKept(uploadId: string): Promise<void> {
+  function fetchKept(uploadId: string): Promise<void> {
+    // ONE download per chip, shared by an open and by a save's rebuild.
+    const running = keptFetches.get(uploadId);
+    if (running) return running;
     const ref = keptRefs.get(uploadId);
-    if (!ref) return;
-    Log.d('MAIL-UI', 'downloading a file of the reopened draft before its first replacement');
-    const bytes = await api.download({ messageId: ref.messageId, part: ref.part });
-    sources.set(uploadId, { filename: ref.filename, contentType: ref.contentType, bytes });
+    if (!ref) return Promise.resolve();
+    Log.d('MAIL-UI', 'downloading a file of the reopened draft (open or first replacement)');
+    const run = (async () => {
+      const bytes = await api.download({ messageId: ref.messageId, part: ref.part });
+      // A chip removed while the download ran must not get its bytes back.
+      if (!keptRefs.has(uploadId)) {
+        Log.d('MAIL-UI', 'a file removed while it was fetched: its bytes are dropped');
+        return;
+      }
+      sources.set(uploadId, { filename: ref.filename, contentType: ref.contentType, bytes });
+    })().finally(() => keptFetches.delete(uploadId));
+    keptFetches.set(uploadId, run);
+    return run;
   }
+  /** The downloads of reopened files in flight, by chip id. */
+  const keptFetches = new SvelteMap<string, Promise<void>>();
 
   /**
    * After a save: reads the draft back and records its parts, or records that it could not (a rebuild).
@@ -767,17 +784,21 @@
         showToast(m.mail_attach_busy());
         return;
       }
-      const pending = { id: nextUploadId++, name: file.name, size: file.size };
+      const pending = { id: nextUploadId++, name: file.name, size: file.size, sent: 0 };
       const abort = new AbortController();
       uploadAborts.set(pending.id, abort);
       uploading = [...uploading, pending];
       try {
+        // The file itself, never its bytes: the upload reads it a slice at a time, so memory stays
+        // bounded whatever its size, and the same file feeds a rebuild without being held twice.
         const source: FileToUpload = {
           filename: file.name,
           contentType: file.type || 'application/octet-stream',
-          bytes: new Uint8Array(await file.arrayBuffer()),
+          bytes: file,
         };
-        const uploaded: UploadedAttachment = await api.upload(source, abort.signal);
+        const uploaded: UploadedAttachment = await api.upload(source, abort.signal, (sent) =>
+          reportSent(pending.id, sent)
+        );
         if (abort.signal.aborted) {
           Log.d('MAIL-UI', 'an upload the reader cancelled answered - dropped');
         } else {
@@ -790,13 +811,24 @@
         } else {
           const kind = classifyMailFailure(err).kind;
           Log.w('MAIL-UI', `an attachment did not upload (${kind})`);
-          showToast(mailErrorText(kind));
+          showToast(m.mail_attach_failed({ name: file.name, reason: mailErrorText(kind) }));
         }
       } finally {
         uploadAborts.delete(pending.id);
         if (!destroyed) uploading = uploading.filter((u) => u.id !== pending.id);
       }
     }
+  }
+
+  /** How much of an upload has really left, in whole percent (0 before the first slice has gone). */
+  function uploadPercent(pending: { size: number; sent: number }): number {
+    return pending.size > 0 ? Math.min(100, Math.floor((pending.sent / pending.size) * 100)) : 0;
+  }
+
+  /** The bytes of upload `id` that really left, as the connection counted them after each slice. */
+  function reportSent(id: number, sent: number) {
+    if (destroyed) return;
+    uploading = uploading.map((u) => (u.id === id ? { ...u, sent } : u));
   }
 
   /**
@@ -813,6 +845,61 @@
   function removeForwardedParts() {
     Log.d('MAIL-UI', `remove ${draft.forwardedParts.length} forwarded attachment(s)`);
     draft.forwardedParts = [];
+  }
+
+  // --- Opening and saving an attachment of the message being written (or of a reopened draft) ---
+  /** The viewer and the save path of the reader (`mailAttachmentView.svelte.ts`): the same ones, not a copy. */
+  const attachmentViewer = new AttachmentViewer();
+  onDestroy(() => attachmentViewer.close());
+
+  /**
+   * The bytes of a chip as a typed blob: from the file attached here, or - for a file of a reopened
+   * draft nobody has fetched yet - downloaded now from the draft that still holds it (the same fetch
+   * the first replacing save would make, kept for it). A failure is told and logged, never thrown.
+   */
+  async function chipBlob(attachment: UploadedAttachment): Promise<Blob | null> {
+    const id = attachment.uploadId;
+    if (!sources.has(id) && keptRefs.has(id)) {
+      try {
+        await fetchKept(id);
+      } catch (err) {
+        const kind = classifyMailFailure(err).kind;
+        Log.w('MAIL-UI', `a file of the reopened draft could not be fetched to open (${kind})`);
+        showToast(
+          m.mail_attach_failed({ name: attachment.filename ?? '', reason: mailErrorText(kind) })
+        );
+        return null;
+      }
+    }
+    const source = sources.get(id);
+    if (!source) {
+      Log.w(
+        'MAIL-UI',
+        'ERROR: an attachment chip has no bytes to open (neither attached here nor kept)'
+      );
+      showToast(mailErrorText('internal'));
+      return null;
+    }
+    return attachmentBlob(source.bytes, source.contentType);
+  }
+
+  /** The name a chip shows (the server's, else the one it was attached under). */
+  function chipName(attachment: UploadedAttachment): string {
+    return attachment.filename ?? sources.get(attachment.uploadId)?.filename ?? '';
+  }
+
+  async function openChip(attachment: UploadedAttachment) {
+    Log.i('MAIL-UI', 'open an attachment of the message being written');
+    const blob = await chipBlob(attachment);
+    if (!blob) return;
+    await attachmentViewer.open(blob, chipName(attachment), attachment.contentType);
+  }
+
+  async function saveChip(attachment: UploadedAttachment) {
+    Log.i('MAIL-UI', 'save an attachment of the message being written');
+    const blob = await chipBlob(attachment);
+    if (!blob) return;
+    await attachmentViewer.save(blob, chipName(attachment));
   }
 
   function removeAttachment(uploadId: string) {
@@ -1184,13 +1271,37 @@
       {#if draft.attachments.length || uploading.length || draft.forwardedParts.length}
         <ul class="flex flex-wrap gap-2 px-4 pb-3">
           {#each draft.attachments as attachment (attachment.uploadId)}
+            {@const openable =
+              attachmentViewKind(attachment.contentType, chipName(attachment)) !== null}
             <li
               class="border-cn-border flex items-center gap-2 rounded-lg border py-1.5 pr-1 pl-3 text-sm"
             >
-              <span class="text-text-main text-fade max-w-48 font-bold"
-                >{attachment.filename ?? sources.get(attachment.uploadId)?.filename ?? ''}</span
+              <Button
+                variant="bare"
+                class="flex min-w-0 items-center gap-2 text-left"
+                onclick={() => void (openable ? openChip(attachment) : saveChip(attachment))}
+                aria-label={openable
+                  ? m.mail_attachment_open({ name: chipName(attachment) })
+                  : m.mail_attachment_download({ name: chipName(attachment) })}
+                data-mail-chip={openable ? 'open' : 'save'}
               >
-              <span class="text-text-muted text-xs">{formatFileSize(attachment.size)}</span>
+                <span class="text-text-main text-fade max-w-48 font-bold"
+                  >{chipName(attachment)}</span
+                >
+                <span class="text-text-muted text-xs">{formatFileSize(attachment.size)}</span>
+              </Button>
+              {#if openable}
+                <Button
+                  variant="ghost"
+                  size="compact"
+                  icon
+                  aria-label={m.mail_attachment_download({ name: chipName(attachment) })}
+                  onclick={() => void saveChip(attachment)}
+                  data-mail-chip="save"
+                >
+                  <Download size={16} />
+                </Button>
+              {/if}
               <Button
                 variant="ghost"
                 size="compact"
@@ -1211,7 +1322,22 @@
               data-mail-uploading
             >
               <span class="text-fade max-w-48 font-bold">{pending.name}</span>
-              <span class="text-xs">{m.mail_compose_uploading()}</span>
+              <span class="text-xs" aria-live="polite"
+                >{m.mail_compose_uploading_progress({ percent: uploadPercent(pending) })}</span
+              >
+              <div
+                class="bg-cn-border h-1.5 w-16 overflow-hidden rounded-full"
+                role="progressbar"
+                aria-valuemin={0}
+                aria-valuemax={100}
+                aria-valuenow={uploadPercent(pending)}
+                data-mail-upload-progress
+              >
+                <div
+                  class="bg-accent h-full rounded-full"
+                  style:width="{uploadPercent(pending)}%"
+                ></div>
+              </div>
               <Button
                 variant="ghost"
                 size="compact"
@@ -1253,3 +1379,12 @@
     </div>
   </div>
 </div>
+
+{#if attachmentViewer.viewing}
+  <MailAttachmentViewer
+    url={attachmentViewer.viewing.url}
+    fileName={attachmentViewer.viewing.fileName}
+    kind={attachmentViewer.viewing.kind}
+    onClose={attachmentViewer.close}
+  />
+{/if}

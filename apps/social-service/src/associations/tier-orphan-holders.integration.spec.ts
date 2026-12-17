@@ -115,6 +115,7 @@ maybe('a tier deleted while people still hold it (PostgreSQL)', () => {
     // later waits on an advisory lock.
     for (const name of [
       '112_product_checkouts_held_tier.sql',
+      '219_product_checkout_confirm_callback_at.sql',
       '113_purchase_record_closings.sql',
     ]) {
       await admin.query(readFileSync(join(__dirname, '../migrations', name), 'utf8'));

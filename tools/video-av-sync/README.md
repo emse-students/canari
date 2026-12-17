@@ -25,3 +25,5 @@ does not complete.
 
 **It needs an engine with an AAC encoder** to make its sources: Chrome on Windows or macOS. Chrome
 on Linux has none, which is why no CI job runs it yet.
+
+The video-switch and video-off-on fps rows are load-sensitive (4 PASS and 2 FAIL in one build, 25.7-26.3 fps against a threshold of 27): they need a quiet host to gate, so they do not fail a run on a busy one.

@@ -56,6 +56,7 @@ export class LydiaReconciliationScheduler implements OnModuleInit {
     this.running = true;
     try {
       await this.reconciliation.sweepProductCheckouts();
+      await this.reconciliation.sweepConfirmedCallbacks();
     } catch (err: unknown) {
       // The selection itself failed (the database): no row was examined.
       this.logger.error(
