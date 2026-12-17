@@ -14,7 +14,11 @@ import { PushToken } from '../entities/push-token.entity';
 import { MlsCommitLog } from '../entities/mls-commit-log.entity';
 import { MlsGroupInfo } from '../entities/mls-group-info.entity';
 import { RevokedDevice } from '../entities/revoked-device.entity';
-import { PENDING_FETCH_CHUNK_ROWS, PENDING_PAGE_MAX_BYTES } from '../retention.constants';
+import {
+  PENDING_FETCH_CHUNK_ROWS,
+  PENDING_PAGE_MAX_BYTES,
+  PULL_MAX_EMPTY_TURNS,
+} from '../retention.constants';
 
 /**
  * A PAGE IS A UNIT OF TRANSFER, SO IT MUST BE BOUNDED IN BYTES.
@@ -555,6 +559,46 @@ describe('MessagingService.fetchMessages - the page is bounded in bytes', () => 
       expect(names(page.rows)).toEqual(['good']);
       expect(page.end).toBe(true);
       expect(purge).toHaveBeenCalledTimes(2);
+      warnSpy.mockRestore();
+      purge.mockRestore();
+    });
+
+    it('bounds the work of one request: past the turn cap it answers empty WITH the cursor and end: false', async () => {
+      // Pages of nothing but dropped rows (limit 2 cuts every two), more than the cap allows in one
+      // request, then a good row. A request must not read them all: the client gives up on ten
+      // silent seconds. The answer is empty, carries the cursor, and says more follows.
+      const gone = (n: number) => ({
+        ...row(`g${String(n).padStart(3, '0')}`, 10, n),
+        groupId: 'g-gone',
+      });
+      table = [
+        ...Array.from({ length: 2 * (PULL_MAX_EMPTY_TURNS + 3) }, (_, i) => gone(i)),
+        row('good', 10, 999),
+      ];
+      const warnSpy = jest.spyOn(service['logger'], 'warn').mockImplementation(() => undefined);
+      const purge = jest
+        .spyOn(
+          service as unknown as { purgeOrphanGroups: (ids: string[]) => Promise<unknown> },
+          'purgeOrphanGroups'
+        )
+        .mockImplementation(async (ids: string[]) => ({
+          deliverable: new Set(ids.filter((id) => id !== 'g-gone')),
+          tombstoned: new Set<string>(),
+        }));
+
+      const first = await start(2);
+
+      expect(first.rows).toEqual([]);
+      expect(first.end).toBe(false);
+      expect(first.next).not.toBeNull();
+      // One request read exactly the cap's worth of pages.
+      expect(purge).toHaveBeenCalledTimes(PULL_MAX_EMPTY_TURNS);
+      // And following the cursor, as a client does, reaches the good row.
+      let page = first;
+      for (let guard = 0; guard < 20 && page.rows.length === 0 && !page.end; guard++) {
+        page = await pull(2, page.next as string);
+      }
+      expect(names(page.rows)).toEqual(['good']);
       warnSpy.mockRestore();
       purge.mockRestore();
     });

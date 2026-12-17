@@ -185,6 +185,18 @@ const PULL_CURSOR_START = 'start';
 const PULL_CURSOR_HEADER = 'X-Pull-Cursor';
 const PULL_END_HEADER = 'X-Pull-End';
 
+/** A JSON date one millisecond earlier; an unreadable one is returned as it was (and the page logs). */
+function oneMillisecondBefore(createdAt: string): string {
+  const t = Date.parse(createdAt);
+  if (!Number.isFinite(t)) {
+    console.warn(
+      `[PENDING] unreadable createdAt "${createdAt.slice(0, 40)}" - not relisting its millisecond`
+    );
+    return createdAt;
+  }
+  return new Date(t - 1).toISOString();
+}
+
 /**
  * The largest number of groups `POST /api/mls/history/batch` will accept in one request.
  *
@@ -1502,16 +1514,31 @@ export class MlsDeliveryApi {
      * page), the last row's `createdAt` as the older servers want it.
      */
     let cursor: string | undefined = PULL_CURSOR_START;
-    let afterCreatedAt: string | undefined;
+    /** The `createdAt` of the last row of the previous page, as the server wrote it. */
+    let lastSeen: string | undefined;
+    /** The ids of the previous page's rows that share its last millisecond: what a relist may repeat. */
+    let lastMsIds = new Set<string>();
+    /** The next date-form request starts one millisecond EARLY (after a keyset page, see below). */
+    let relistNext = false;
 
     while (true) {
+      // THE DATE FORM CAN NAME A MILLISECOND, NEVER A ROW. A keyset page may end between two rows
+      // of one millisecond T, and an older replica (a rolling deploy) that ignores `cursor` and
+      // applies `after=T` STRICTLY would skip the rest of T, which then arrives behind newer frames.
+      // So whenever the date form could be the one that answers, it is sent ONE MILLISECOND EARLY:
+      // the older replica relists T, and the rows of T this pull already has are dropped by id below
+      // (before the drain, so no "arrived twice" accusation is spent on a known relist).
+      const relisting = cursor !== undefined || relistNext;
+      const sentAfter =
+        lastSeen === undefined ? undefined : relisting ? oneMillisecondBefore(lastSeen) : lastSeen;
+      if (cursor === undefined) relistNext = false;
       const url = new URL(`${this.historyUrl}/api/mls/messages/${this.userId}/${this.deviceId}`);
       url.searchParams.set('limit', String(pageLimit));
       // BOTH FORMS, WHEN BOTH ARE KNOWN: the server lets `cursor` win, and a page asked of an older
       // replica during a rolling deploy (it ignores `cursor`) then resumes from `after` instead of
       // restarting from the top of the queue.
       if (cursor) url.searchParams.set(PULL_CURSOR_PARAM, cursor);
-      if (afterCreatedAt) url.searchParams.set('after', afterCreatedAt);
+      if (sentAfter) url.searchParams.set('after', sentAfter);
       // The same declaration the socket makes: the server hands an ADDRESSED row only to a session
       // that applies rule 5 (history-answer-addressing, rule 6), and withholds it from any other.
       url.searchParams.set('caps', ADDRESSED_HISTORY_CAPABILITY);
@@ -1524,8 +1551,8 @@ export class MlsDeliveryApi {
       // the stall timer - a slow refresh is not a silent page, and must not halve one.
       const fetchPage = (
         bearer: string
-      ): Promise<ProgressDeadlineResult<Array<{ createdAt?: string }>>> =>
-        fetchJsonUnderProgressDeadline<Array<{ createdAt?: string }>>(
+      ): Promise<ProgressDeadlineResult<Array<{ id?: string; createdAt?: string }>>> =>
+        fetchJsonUnderProgressDeadline<Array<{ id?: string; createdAt?: string }>>(
           this.rawF,
           url.toString(),
           // `no-store`: the paging answer rides in HEADERS, which a conditional request (304) does not
@@ -1568,7 +1595,7 @@ export class MlsDeliveryApi {
         // never an unclassified failure read by its message (`BaseMlsService.fetchPendingMessages`).
         throw new PendingPageNeverArrivedError(e);
       };
-      let page: ProgressDeadlineResult<Array<{ createdAt?: string }>>;
+      let page: ProgressDeadlineResult<Array<{ id?: string; createdAt?: string }>>;
       try {
         page = await fetchPage(token);
       } catch (e) {
@@ -1633,16 +1660,34 @@ export class MlsDeliveryApi {
       const endHeader = page.headers.get(PULL_END_HEADER);
       if (!Array.isArray(batch)) break;
 
-      if (batch.length > 0) {
-        if (opts?.onPage) await opts.onPage(batch);
-        else all.push(...batch);
-      }
       const lastCreatedAt = batch[batch.length - 1]?.createdAt;
+      // THE RELIST'S REPEATS, dropped by id before anything sees them: rows of the previous page's
+      // last millisecond. A page full of one millisecond cannot loop on this: the page is dropped
+      // whole, the cursor or `after` still moves (below), and a relisting date request is followed
+      // by a STRICT one.
+      const fresh =
+        relisting && lastMsIds.size > 0
+          ? batch.filter((r) => !(r.id && lastMsIds.has(r.id)))
+          : batch;
+      if (fresh.length !== batch.length) {
+        console.log(
+          `[PENDING] ${batch.length - fresh.length} row(s) of the last millisecond relisted by a date-form answer, dropped by id`
+        );
+      }
+      if (fresh.length > 0) {
+        if (opts?.onPage) await opts.onPage(fresh);
+        else all.push(...fresh);
+      }
+      lastMsIds = new Set(
+        batch.filter((r) => r.createdAt === lastCreatedAt && r.id).map((r) => r.id as string)
+      );
+      let transitioned = false;
 
       // THE KEYSET FORM: the server's own end marker terminates (a read that came up short with no
-      // cap cut in), and the token it hands back is the whole resume point. An EMPTY body is an end
-      // too, and proof of one: the server never answers a page with every row withheld, it reads on.
-      // (An empty page used to be the only proof; `X-Pull-End` saves the confirming request.)
+      // cap cut in), and the token it hands back is the whole resume point. An EMPTY body with no
+      // header is an end too: the server reads past a page with every row withheld, and only when it
+      // gives up after a count of turns does it answer empty - with the cursor and `X-Pull-End: 0`,
+      // which is followed above. (`X-Pull-End` saves the confirming request an empty page cost.)
       if (cursor !== undefined) {
         const advance = (token: string): void => {
           // A token that does not move would repeat the same page for ever: the server's defect.
@@ -1653,7 +1698,7 @@ export class MlsDeliveryApi {
             throw new PendingPullIncompleteError(page.status, 'gateway');
           }
           cursor = token;
-          if (lastCreatedAt) afterCreatedAt = lastCreatedAt;
+          if (lastCreatedAt) lastSeen = lastCreatedAt;
         };
         if (endHeader === '1') break;
         if (endHeader === '0') {
@@ -1687,11 +1732,18 @@ export class MlsDeliveryApi {
           );
         }
         cursor = undefined;
+        // This page may have been a keyset page cut inside a millisecond whose headers were
+        // stripped, so the next date request relists that millisecond too.
+        transitioned = true;
+        relistNext = true;
       }
       if (batch.length === 0) break;
 
-      if (!lastCreatedAt || lastCreatedAt === afterCreatedAt) break;
-      afterCreatedAt = lastCreatedAt;
+      // NO PROGRESS: a STRICT date request answered with the very instant it was cut at. A relisting
+      // one legitimately ends at the same millisecond (a page of one millisecond) and is followed by
+      // a strict request, which cannot.
+      if (!lastCreatedAt || (!relisting && !transitioned && lastCreatedAt === lastSeen)) break;
+      lastSeen = lastCreatedAt;
     }
 
     return all;

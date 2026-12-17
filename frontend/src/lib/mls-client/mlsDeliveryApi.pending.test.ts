@@ -116,7 +116,7 @@ describe('MlsDeliveryApi.pullPendingMessagesJson', () => {
     expect(pages).toEqual([2]);
   });
 
-  it('hands every page to onPage as it lands, and follows the createdAt cursor', async () => {
+  it('hands every page to onPage as it lands, and follows the createdAt cursor one millisecond early', async () => {
     const fetchFn = vi
       .fn()
       .mockResolvedValueOnce(json(page(500, '2026-01-01T00:00:00.000Z')))
@@ -128,7 +128,7 @@ describe('MlsDeliveryApi.pullPendingMessagesJson', () => {
 
     expect(pages).toEqual([500, 2]);
     expect(String(fetchFn.mock.calls[1][0])).toContain(
-      `after=${encodeURIComponent('2026-01-01T00:00:00.000Z')}`
+      `after=${encodeURIComponent('2025-12-31T23:59:59.999Z')}`
     );
   });
 
@@ -313,7 +313,13 @@ describe('MlsDeliveryApi.pullPendingMessagesJson', () => {
             const t = setTimeout(
               () =>
                 resolve(
-                  json(page(fetchFn.mock.calls.length === 1 ? 500 : 1, '2026-01-01T00:00:00.000Z'))
+                  json(
+                    fetchFn.mock.calls.length === 1
+                      ? page(500, '2026-01-01T00:00:00.000Z')
+                      : fetchFn.mock.calls.length === 2
+                        ? page(1, '2026-01-01T00:00:00.500Z')
+                        : []
+                  )
                 ),
               900
             );
@@ -325,9 +331,9 @@ describe('MlsDeliveryApi.pullPendingMessagesJson', () => {
       );
 
       const pending = api(fetchFn).pullPendingMessagesJson({ stallTimeoutMs: 1_000 });
-      await vi.advanceTimersByTimeAsync(2_000);
+      await vi.advanceTimersByTimeAsync(3_000);
       await expect(pending).resolves.toHaveLength(501);
-      expect(fetchFn).toHaveBeenCalledTimes(2);
+      expect(fetchFn).toHaveBeenCalledTimes(3);
     } finally {
       vi.useRealTimers();
     }
@@ -494,6 +500,117 @@ describe('MlsDeliveryApi.pullPendingMessagesJson', () => {
       error.mockRestore();
     });
 
+    /**
+     * MIXED VERSIONS IN ONE PULL (rolling deploy): a keyset page may end between two rows of ONE
+     * millisecond, and an older replica answering the next request ignores `cursor` and applies
+     * `after` STRICTLY - which would skip the rest of that millisecond, to be delivered behind newer
+     * frames. The client therefore sends `after` one millisecond early whenever the date form could
+     * be the one answering, and drops the relisted rows by id. Both servers below are faithful.
+     */
+    describe('a pull answered by two versions', () => {
+      type Row = { id: string; createdAt: string };
+      const MS = '2026-01-01T00:00:00.123Z';
+      const ROWS: Row[] = Array.from({ length: 5 }, (_, i) => ({ id: `r${i}`, createdAt: MS }));
+
+      /** The older server: date form only, `createdAt > after` at millisecond resolution, the tie rule. */
+      const oldServer = (rows: Row[], url: string): Row[] => {
+        const q = new URL(url).searchParams;
+        const limit = Number(q.get('limit'));
+        const after = q.get('after');
+        const rest = rows.filter(
+          (r) => after === null || Date.parse(r.createdAt) > Date.parse(after)
+        );
+        const page = rest.slice(0, limit);
+        // A page never ends inside a group sharing one instant.
+        while (
+          page.length < rest.length &&
+          rest[page.length].createdAt === page[page.length - 1]?.createdAt
+        ) {
+          page.push(rest[page.length]);
+        }
+        return page;
+      };
+
+      /** The current server: a keyset over (createdAt, id), cut after `cap` rows. */
+      const newServer = (
+        rows: Row[],
+        url: string,
+        cap: number,
+        stripHeaders: boolean
+      ): Response => {
+        const q = new URL(url).searchParams;
+        const from = q.get('cursor');
+        const after = from && from !== 'start' ? from.slice('k1.'.length) : null;
+        const key = (r: Row) => `${r.createdAt}|${r.id}`;
+        const rest = rows.filter((r) => after === null || key(r) > after);
+        const page = rest.slice(0, Math.min(cap, Number(q.get('limit'))));
+        const headers: Record<string, string> = stripHeaders
+          ? {}
+          : {
+              'X-Pull-End': page.length === rest.length ? '1' : '0',
+              ...(page.length > 0 ? { 'X-Pull-Cursor': `k1.${key(page[page.length - 1])}` } : {}),
+            };
+        return withHeaders(page, headers);
+      };
+
+      const run = async (serve: (url: string, call: number) => Response | Row[]) => {
+        const seen: string[] = [];
+        let call = 0;
+        const fetchFn = vi.fn().mockImplementation(async (url: string) => {
+          const out = serve(String(url), call++);
+          return out instanceof Response ? out : json(out);
+        });
+        const warn = vi.spyOn(console, 'warn').mockImplementation(() => undefined);
+        const error = vi.spyOn(console, 'error').mockImplementation(() => undefined);
+        const log = vi.spyOn(console, 'log').mockImplementation(() => undefined);
+        await api(fetchFn).pullPendingMessagesJson({
+          onPage: (rows) => void seen.push(...(rows as Row[]).map((r) => r.id)),
+        });
+        warn.mockRestore();
+        error.mockRestore();
+        log.mockRestore();
+        return { seen, calls: fetchFn.mock.calls.map((c) => new URL(String(c[0])).searchParams) };
+      };
+
+      it('page 1 from the new server (cut inside a millisecond), page 2 from an older replica: no row skipped, none twice', async () => {
+        const { seen, calls } = await run((url, call) =>
+          call === 0 ? newServer(ROWS, url, 2, false) : oldServer(ROWS, url)
+        );
+
+        expect(seen).toEqual(['r0', 'r1', 'r2', 'r3', 'r4']);
+        // The older replica was asked one millisecond early, and so relisted the cut millisecond.
+        expect(calls[1].get('after')).toBe('2026-01-01T00:00:00.122Z');
+      });
+
+      it('a page that is nothing but one millisecond cannot loop: the relist is dropped, then the request is strict', async () => {
+        const { seen, calls } = await run((url, call) =>
+          call === 0 ? newServer(ROWS, url, 2, false) : oldServer(ROWS, url)
+        );
+
+        expect(seen).toHaveLength(new Set(seen).size);
+        // keyset page, older replica's whole millisecond, the relist (all repeats), the strict end.
+        expect(calls.length).toBeLessThanOrEqual(4);
+        expect(calls[calls.length - 1].get('after')).toBe(MS);
+      });
+
+      it('headers stripped from a keyset page: the fallback relists the cut millisecond, so no row is skipped', async () => {
+        const { seen } = await run((url, call) =>
+          call === 0 ? newServer(ROWS, url, 2, true) : oldServer(ROWS, url)
+        );
+
+        expect(seen).toEqual(['r0', 'r1', 'r2', 'r3', 'r4']);
+      });
+
+      it('drops the relisted rows before the drain, not by the delivery memory', async () => {
+        const { seen } = await run((url, call) =>
+          call === 0 ? newServer(ROWS, url, 3, false) : oldServer(ROWS, url)
+        );
+
+        // Each row reached `onPage` once: nothing was left for `admitDelivery` to call a repeat.
+        expect(seen.filter((id) => id === 'r0')).toHaveLength(1);
+      });
+    });
+
     it('falls back to the date form against a server that sends no token, and says so ONCE', async () => {
       const warn = vi.spyOn(console, 'warn').mockImplementation(() => undefined);
       const fetchFn = vi
@@ -504,8 +621,11 @@ describe('MlsDeliveryApi.pullPendingMessagesJson', () => {
 
       await api(fetchFn).pullPendingMessagesJson();
 
-      expect(params(fetchFn.mock.calls[1]).get('after')).toBe('2026-01-01T00:00:00.000Z');
+      // One millisecond EARLY, once: this page may have been a keyset page cut inside it.
+      expect(params(fetchFn.mock.calls[1]).get('after')).toBe('2025-12-31T23:59:59.999Z');
       expect(params(fetchFn.mock.calls[1]).has('cursor')).toBe(false);
+      // ...and strict from then on.
+      expect(params(fetchFn.mock.calls[2]).get('after')).toBe('2026-01-01T00:01:00.000Z');
       expect(
         warn.mock.calls.filter(([m]) => String(m).includes('predates the keyset form'))
       ).toHaveLength(1);

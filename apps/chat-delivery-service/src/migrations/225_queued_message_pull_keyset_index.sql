@@ -2,7 +2,7 @@
 --
 -- `GET /mls/messages/:userId/:deviceId` pages by a keyset cursor, `(createdAt, id)` strictly after
 -- the last row served (`messaging.service.ts` `pullMessages`, docs/wiki/frontend/modules/chat.md,
--- docs/wiki/backlog.d/a-keyset-pull-cursor-replaces-offset-paging.md). The filter and the
+-- docs/wiki/frontend/modules/chat.md#the-pull-cursor-is-a-keyset-2026-12-17). The filter and the
 -- ORDER BY createdAt, id both walk this one index: with the equality on (recipientId, deviceId) in
 -- front, a page is an index range scan of `limit` rows, not a sort of the device's whole queue.
 --

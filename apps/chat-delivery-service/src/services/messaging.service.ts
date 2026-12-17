@@ -210,6 +210,7 @@ import {
   HISTORY_STREAM_MAXLEN,
   PENDING_FETCH_CHUNK_ROWS,
   PENDING_PAGE_MAX_BYTES,
+  PULL_MAX_EMPTY_TURNS,
   RETENTION_WINDOW_MS,
 } from '../retention.constants';
 import { assertCommitListCeiling } from '../commit-ceiling';
@@ -9336,7 +9337,7 @@ export class MessagingService {
     cursor?: string
   ): Promise<PullPage> {
     let resume = cursor;
-    for (;;) {
+    for (let turn = 1; ; turn++) {
       const page = await this.pullOnePage(
         userId,
         deviceId,
@@ -9346,11 +9347,19 @@ export class MessagingService {
         caps,
         resume
       );
-      // A KEYSET PAGE IS NEVER EMPTY UNLESS THE QUEUE IS: when every row read was dropped as
+      // A KEYSET PAGE IS EMPTY ONLY AT AN END, EXCEPT PAST A CAP: when every row read was dropped as
       // undeliverable (a tombstoned group), the read goes on from where it stopped, so an empty body
-      // is itself the proof of an end, whatever happens to the paging headers on the way. Each turn
-      // moves the cursor past at least one row, so it ends.
+      // is an end whatever happens to the paging headers on the way. Each turn moves the cursor past
+      // at least one row, so it ends; and the turns are COUNTED (below) so one request stays bounded.
       if (resume?.trim() && page.rows.length === 0 && !page.end && page.next) {
+        // BOUNDED BY A COUNT: past PULL_MAX_EMPTY_TURNS the empty page goes out WITH its cursor and
+        // `end: false` (`X-Pull-End: 0`), which a client follows by design.
+        if (turn >= PULL_MAX_EMPTY_TURNS) {
+          this.logger.warn(
+            `[MSG_FETCH] ${turn} consecutive pages of only undeliverable rows for ${userId} - answering empty with the cursor`
+          );
+          return page;
+        }
         resume = page.next;
         continue;
       }
