@@ -4968,7 +4968,13 @@ describe('outbox uploads run OUTSIDE the lane - a text written after a big file 
    */
   it('a kill mid-upload resumes the session its row recorded, and the file is delivered once', async () => {
     const storage = makeStorage();
-    const state = { uploadId: 'session-1', keyHex: 'aa', ivHex: 'bb', plaintextBytes: BIG };
+    const state = {
+      uploadId: 'session-1',
+      keyHex: 'aa',
+      ivHex: 'bb',
+      plaintextSha256: 'cc',
+      plaintextBytes: BIG,
+    };
     const first = createOutbox(
       makeDeps({
         mlsService: makeMls(),

@@ -8,7 +8,7 @@ _Consolidated by chantier (owner decision, 14 December 2026): each section below
 
 The server is not the cost (110 `POST /api/media/upload` at 0.08 s on average); the time is the client's uplink and the encoding and encryption before it. Nothing lets a send outlive the webview. Owner's answers (2026-11-06): publish closes the composer at once with a progress line and a Retry; backgrounding resumes automatically (no native code in step 1); files go one by one in resumable parts; measure before changing any quality.
 
-**Built:** the durable publish queue (composer closed at once, one file at a time through media-service's resumable sessions, client-minted post id as idempotency key, Pause and Delete; [posts](../frontend/modules/posts.md#the-background-publish-queue)); the edit and the comment on the same queue (2026-12-06, [posts](../frontend/modules/posts.md#the-other-composers-on-the-same-queue)); the CanaReels publish. Chat media do NOT join it (see the chat photo entry below).
+**Built:** the durable publish queue (composer closed at once, one file at a time through media-service's resumable sessions, client-minted post id as idempotency key, Pause and Delete; [posts](../frontend/modules/posts.md#the-background-publish-queue)); the edit and the comment on the same queue (2026-12-06, [posts](../frontend/modules/posts.md#the-other-composers-on-the-same-queue)); the CanaReels publish. Chat media do NOT join it: they have their own resumable path in the outbox, built since 2026-11-16 above one request body ([offline-and-weak-network 13.9](../frontend/offline-and-weak-network.md#139-a-queued-file-over-one-request-body-resumes-and-its-figure-never-goes-back-2026-11-16), [decision](../decisions/2026-12-17/chat-media-resume-threshold-stays-one-request-body.md)).
 
 **Left:**
 
@@ -28,8 +28,7 @@ Goal: on a slow link no screen waits for the network to draw; every screen rende
 1. **Readings** on the Mi 9T / iPhone and DevTools-throttled dev: first paint with the network answering nothing for the feed, the bell and profiles; the boot's request count on a real account (nine communities: 19 requests, was 27; batched `workspaces/boot-reads` on dev); the salon poll queued offline on both phones; a cold `/` on a throttled real phone; delivery at the peer and the Android / iPhone send-kill-relaunch rows ([section 8](../frontend/offline-and-weak-network.md#8-not-measured-and-owed)).
 2. **A lower-bitrate rendition** for video on a link slower than the media (not built).
 3. **The conversation list waits for the WASM by ORDER, not by data** (WP-W3, diagnosed, not built: [section 10.3](../frontend/offline-and-weak-network.md#103-wp-w3-the-first-list-render-depends-on-the-wasm-only-by-order-and-the-order-is-the-session)); then a bundle budget (WP-W5) and on-demand features.
-4. **A CHAT attachment restarts at byte 0 after a failure** (only a chat reel and a feed post resume; the general writer is S2 of [media-streaming-upload](../services/media-streaming-upload.md)): see the chat photo entry below.
-5. **Today's celebrants** stay network-only (memory-only by the birthdays decision).
+4. **Today's celebrants** stay network-only (memory-only by the birthdays decision).
 
 **The community-open 200 ms budget** (goal, user 2026-10-14: rail, salons and a salon open <= 200 ms from local state, 0 request on the path). F1-F7 built; the last Mi 9T reading (`1.7.0-alpha.8`, cold medians) is tap to rail and salons 915 ms, salon to pane 433, salon to messages 865, cached reopen 354, 49 API calls, so no row meets it ([readings](../device-verification.md#the-phone-readings-of-2026-11-17-170-alpha8-both-phones-one-sitting)). Steps, in order:
 
@@ -49,18 +48,6 @@ The weak-network audit ([weak-network-audit-2026-11-10](../frontend/weak-network
 - **C7 is not built as written:** the audit's "`users/batch` answers `hasPhoto`" contradicts a standing decision of [core-service](../services/core-service.md) ("Not on `users/batch`, deliberately": names would wait on MiGallery's health). Reopen that decision, or remove the avatar-presence/profile-batch pair on the client alone (a presence request waiting for the profile batch has nothing to wait FOR without the server carrying the fact).
 - The designed items, in the page's ranked order: C5 (one bulk read for the per-community key-group triplet), the encrypted thumbnail variant (WP-W7; waits for a measurement of what a feed screen weighs now that a photo is ~150-250 KB), C4 (the key-package path reads its device list once), and the server halves (C3's slug-keyed sub-reads, C4 `register-device` answering the published count).
 - **Readings:** the probe re-run on dev after a pre-release (boot level count 15 -> ~11, a profile at 2 RTT, no repeated `avatar-presence`); one production read of `[THROTTLE] REFUSED` on `registerPushToken` and the owner's next Android log free of the push `429`; one phone reading of the bandwidth share between media and API reads.
-
-### P3 - a chat photo or video resumes on the outbox's own resumable path, as a reel does
-
-Chat media do not join the publish queue ([why](../frontend/modules/posts.md#the-other-composers-on-the-same-queue)), so a photo or video in a conversation still uploads in one request, while a chat reel resumes part by part (RC-5: a durable session recorded before the first part, resumed from the server's list of received parts).
-
-**Build** INSIDE the chat outbox: widen the resumable path from a reel's take to the other media of an entry, keep the per-conversation lanes and the MLS sealing at send time, and measure first what a chat photo and video send on a weak link. **Gate:** a test that a photo queued in the outbox, killed mid-upload and resumed, is delivered once and in the conversation's order.
-
-### P3 - Connectivity stays "reachable" through a captive portal, so the send waits for the ladder (review of #2428, 2026-10-25)
-
-`trackedFetch` no longer counts the portal's page as an answer ([offline-and-weak-network section 22](../frontend/offline-and-weak-network.md#22-only-our-apis-answer-proves-the-server-is-there-2026-11-01)), but nothing MARKS the server down either: the store never leaves "reachable", so when the portal ends there is no transition for the reconnect resume, and a kept send goes on its backoff ladder, up to 60 s later. Reporting `tracked.failed` on the send alone would flip the store and the next poll answered by the same portal would flip it back and fire a resume into the portal.
-
-**Build:** `trackedFetch` knows which routes speak JSON (the version probe included), so a non-API answer marks the server down. **Test:** a portal answer marks it down, its end fires the resume once, and a portal-answered poll does not flip it back.
 
 ### P3 - the phone polls presence every ten seconds over a live WebSocket (2026-09-02)
 

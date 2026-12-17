@@ -1095,6 +1095,14 @@ function openConsumer(
     requestJump({ index, skip: offset - index * found.segmentBytes }, target);
   }
 
+  /** The bytes of segment `index` to skip: the jump's offset into it, once - 0 for any other. */
+  function takeSkip(index: number): number {
+    const at = skipAt;
+    if (!at || at.index !== index) return 0;
+    skipAt = null;
+    return at.bytes;
+  }
+
   /** Moves the fetch loop to a fragment, in the append chain (no append is cut in half). */
   function requestJump(to: { index: number; skip: number }, target: number): void {
     epoch += 1;
@@ -1277,11 +1285,8 @@ function openConsumer(
       fetched.add(i);
       cursor = i + 1;
       // The first segment after a jump starts at the target fragment's `moof`.
-      let segment: Blob = got;
-      if (skipAt && skipAt.index === i) {
-        segment = got.slice(skipAt.bytes);
-        skipAt = null;
-      }
+      const skip = takeSkip(i);
+      const segment = skip > 0 ? got.slice(skip) : got;
       held.push(segment);
       heldBytes += segment.size;
       // Appended at once - unless a starved element on a slow link is being held, in which case

@@ -330,8 +330,7 @@ It hands the length to `MediaSource.duration` **inside the append chain**: the s
   target.** The segments are byte ranges, not fragments, so one cannot be appended alone. A
   `seeking` element with nothing buffered at its new time is a demand (`wanted`), and the loop runs
   up to the target. A seek to 90 % of a 60 MB video downloads 54 MB first: minutes on a weak link.
-  The `mfra` this reader now parses is the time-to-byte index a direct seek needs, which is
-  [its own entry](../../backlog.d/video-sound-sync-and-playback.md#p2---a-seek-ahead-in-a-streamed-video-fetches-every-segment-before-its-target).
+  The `mfra` this reader parses is also the time-to-byte index a direct seek reads ([a seek ahead reads its own fragment](#a-seek-ahead-of-the-download-reads-its-own-fragment-2026-12-17)).
 - **A stream that cannot learn its length** says why, once, at WARN (a fallback is a signal): `[media-seg] <label> <id>: no
   declared length, and none read from its tail - <why>` (`no mfro at the end of the file`, `no moov in
   the head`, its last segments did not arrive, ...). Its line stays at an UNKNOWN length
