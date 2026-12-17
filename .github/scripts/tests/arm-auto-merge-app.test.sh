@@ -1141,7 +1141,16 @@ for act in opened synchronize ready_for_review reopened; do
 done
 fixtures; events labeled boss
 CASE_ACTION=labeled CASE_APPROVED=true FAKE_PERMS="boss=admin" fork_case
-if [ "$st" = 0 ] && ! armed && grep -q "label does nothing on a pull request from a fork" "$work/summary" && grep -q 'tests and scripts included' "$work/summary" && ! grep -q '::warning::\|::error::' <<<"$out"; then pass "B41 the label on a fork says so plainly in the summary, and makes no noise (no warning, exit 0)"; else fail "B41 the label on a fork was armed, silent or noisy (exit $st)" "$out"; fi
+if [ "$st" = 0 ] && ! armed && grep -q "refreshed the approval status (it merges nothing on a fork)" "$work/summary" && grep -q 'Maintainer approval is green. You can merge now' "$work/summary" && ! grep -q '::warning::\|::error::' <<<"$out"; then pass "B41 the label on an approved fork says the approval was found and it can be merged now, with no noise (no warning, exit 0)"; else fail "B41 the label on an approved fork was armed, mis-said or noisy (exit $st)" "$out"; fi
+fixtures; events labeled boss
+CASE_ACTION=labeled CASE_APPROVED=false FAKE_PERMS="boss=admin" fork_case
+if [ "$st" = 0 ] && ! armed && grep -q 'no maintainer approval of the last commit' "$work/summary" && grep -q 'put the label on again' "$work/summary" && ! grep -q '::warning::\|::error::' <<<"$out"; then pass "B41 the label on an unapproved fork says to approve, then label again, with no noise"; else fail "B41 the label on an unapproved fork was mis-said (exit $st)" "$out"; fi
+fixtures; events labeled boss
+CASE_ACTION=labeled CASE_APPROVED=true CASE_APPROVED_HEAD="$M1" FAKE_PERMS="boss=admin" fork_case
+if [ "$st" = 0 ] && ! armed && grep -q 'no maintainer approval of the last commit' "$work/summary"; then pass "B41 the verdict of another commit than the head is read as no approval"; else fail "B41 a stale verdict was read as an approval (exit $st)" "$out"; fi
+fixtures; events labeled boss
+CASE_ACTION=labeled CASE_APPROVED=unknown FAKE_PERMS="boss=admin" fork_case
+if [ "$st" = 0 ] && ! armed && grep -q 'could not refresh the approval status' "$work/summary"; then pass "B41 an unreadable verdict is said, and arms nothing"; else fail "B41 an unreadable verdict was mis-said (exit $st)" "$out"; fi
 # A fork whose author has write access and carries the label is still not armed (the case that tells the gate apart).
 fixtures; events labeled alice
 CASE_ACTION=labeled CASE_APPROVED=true FAKE_PERMS="alice=write" fork_case alice
@@ -1149,7 +1158,7 @@ not_armed "B41 a fork by an author with write access, labeled and approved, is n
 # The owner's login is no exemption for a fork, and its label is answered, not ignored.
 fixtures; events labeled boss
 CASE_ACTION=labeled CASE_APPROVED=true FAKE_PERMS="boss=admin" fork_case "$MAINT"
-if [ "$st" = 0 ] && ! armed && grep -q "label does nothing on a pull request from a fork" "$work/summary"; then pass "B41 a fork carrying the owner's login is judged like any other (its label is answered)"; else fail "B41 the owner's login made a fork exempt (exit $st)" "$out"; fi
+if [ "$st" = 0 ] && ! armed && grep -q "refreshed the approval status (it merges nothing on a fork)" "$work/summary"; then pass "B41 a fork carrying the owner's login is judged like any other (its label is answered)"; else fail "B41 the owner's login made a fork exempt (exit $st)" "$out"; fi
 # A maintainer's own auto-merge on a fork is left alone, and so is a push to it: the approval status, not
 # this run, holds it (the new head has no approving status).
 fixtures; echo '{"autoMergeRequest": {"mergeMethod": "SQUASH"}}' >"$work/fix/armed.json"

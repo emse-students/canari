@@ -23,16 +23,25 @@ choses a savoir :
 
 - **La premiere** pull request d'un nouveau contributeur attend qu'un mainteneur clique "Approve and
   run workflows" avant que la CI ne demarre : c'est normal, ca prend le temps qu'il passe.
-- **Une pull request d'un fork n'est jamais fusionnee toute seule** : le label `ready-to-merge` ne
-  fait rien (tu ne peux d'ailleurs pas le poser). Un mainteneur la relit, l'approuve, puis la fusionne
-  avec le bouton de GitHub. Le statut "Maintainer approval" dit si son approbation couvre ton **dernier**
-  commit : si tu pousses apres, il doit relire. Tu n'as rien d'autre a faire que repondre a ses
-  commentaires.
+- **Une pull request d'un fork n'est jamais fusionnee toute seule** : un mainteneur la relit,
+  l'approuve, puis la fusionne avec le bouton de GitHub. Tu ne peux pas poser le label
+  `ready-to-merge` ; c'est le mainteneur qui le pose, et il ne fusionne rien (il rafraichit le statut
+  "Maintainer approval"). Ce statut dit si l'approbation couvre ton **dernier** commit : si tu
+  pousses apres, il doit relire. Tu n'as rien d'autre a faire que repondre a ses commentaires.
 
-**Mainteneur** : approuver une pull request d'un fork, c'est avoir relu **aussi les tests et les
-scripts**, parce qu'ils tournent en CI puis sur nos machines. Pour retirer une approbation, ecarte la
-revue **puis** relance le dernier run "Arm auto-merge" de la pull request (Actions, "Re-run all jobs") :
-le statut repasse en attente ; avant cela, ne fusionne pas.
+**Mainteneur**, pour une pull request d'un fork, dans cet ordre :
+
+1. relis-la, **tests et scripts compris** (ils tournent en CI puis sur nos machines), et
+   **approuve son dernier commit** ;
+2. **pose le label `ready-to-merge`** (retire-le puis remets-le s'il y est deja) : une revue d'un fork
+   ne peut pas mettre le statut a jour, le label le peut ;
+3. attends que `Maintainer approval` passe au vert (le resume du run dit "approbation trouvee" ou
+   "pas encore d'approbation de ce commit") ;
+4. fusionne avec **Squash**, ou "Enable auto-merge" (il attend `CI passed`).
+
+Pour retirer une approbation : ecarte la revue (ou demande des changements), **puis** retire et remets
+le label ; avant cela, ne fusionne pas. La pull request du proprietaire depuis un fork a aussi besoin de
+l'approbation d'un autre mainteneur.
 
 ## Le chemin d'un changement
 

@@ -217,6 +217,18 @@ fixtures "$(review boss APPROVED "$HEAD")"; CASE_FORK=true FAKE_API_FAIL=1 FAKE_
 expect "a fork with an unreadable API is never a success (no status: the ruleset keeps it blocked)" '' 0
 if [ "$verdict" = unknown ]; then pass "a fork with an unreadable API has the verdict unknown"; else fail "a fork's unreadable API gave '$verdict'"; fi
 
+# The label gesture (a fork's review cannot post; the `labeled` run is the one that re-reads the reviews):
+# approval of the head -> success; none -> pending; an older commit -> pending; and after a dismissal or a
+# change request the same run puts it back to pending.
+fixtures; CASE_FORK=true FAKE_ROLES="stranger=read boss=admin" run_case stranger; expect "a fork with no review at all: the label run leaves it pending" pending
+fixtures "$(review boss APPROVED "$HEAD")" "$(review boss DISMISSED "$HEAD")"; CASE_FORK=true FAKE_ROLES="stranger=read boss=admin" run_case stranger
+expect "a fork whose approval was dismissed: the label run puts it back to pending" pending
+fixtures "$(review boss APPROVED "$HEAD")" "$(review boss CHANGES_REQUESTED "$HEAD")"; CASE_FORK=true FAKE_ROLES="stranger=read boss=admin" run_case stranger
+expect "a fork with changes requested after the approval: the label run puts it back to pending" pending
+fixtures "$(review boss APPROVED "$HEAD")" "$(review other APPROVED "$OLD")"; CASE_FORK=true FAKE_ROLES="stranger=read boss=admin other=admin" run_case stranger
+expect "a fork approved on its head by one maintainer (another's older approval ignored): success" success
+if grep -q "^approved=true" "$work/output"; then pass "a fork's label run hands the verdict 'true' to the guard, which says 'you can merge now'"; else fail "a fork's approved verdict was not handed out"; fi
+
 # ── a MUTATION for every gate: the gate removed, the case that depends on it must flip ────────────
 flips() { # <name> <sed expression> <expected state once removed> <author> <roles> <review lines...>
   local name="$1" expr="$2" want="$3" author="$4" roles="$5"

@@ -17,7 +17,10 @@ read of the ruleset: [cicd](../../cicd.md#a-forks-pull-request-is-never-armed-th
 4. **The owner's-files guard stays for every author**; a maintainer's own auto-merge on a fork is left
    alone unless it refuses.
 5. **The maintainer's duty**: approving means having read the tests and the scripts too, because they run
-   in CI and later on our machines. Withdrawing an approval on a fork: dismiss it, then re-run the
-   latest `Arm auto-merge` run.
+   in CI and later on our machines. **The gesture** (a fork's review event cannot post, the `labeled` event
+   can): approve the last commit, THEN add the `ready-to-merge` label (off and on if present), wait for
+   the status to turn green, merge with Squash or "Enable auto-merge". The label refreshes the status, it
+   does not merge. Withdrawing: dismiss the review, then remove and re-add the label. The owner's own
+   pull request from a fork needs another maintainer's approval.
 6. **Unproven without a real fork**: the base token posting a status on a fork's head; the first fork pull
    request is the test.

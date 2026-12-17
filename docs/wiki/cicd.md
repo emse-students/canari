@@ -4205,8 +4205,8 @@ follows the approval of its LAST commit, and a maintainer merges it with GitHub'
   posts `Maintainer approval` on the head it read: `success` only for an approval of that very head by a
   maintainer who is neither the author nor a pusher, `pending` otherwise. A fork is never exempt (the
   owner's login included). A `pull_request_review` event from a fork carries a read-only token and no
-  secrets, so the job is skipped for it: the status is refreshed by the next `synchronize`, `labeled` or
-  `reopened` run, or by a maintainer re-running the latest `Arm auto-merge` run of the pull request.
+  secrets, so the job is skipped for it: the status is refreshed by the next `synchronize`, `labeled`,
+  `unlabeled` or `reopened` run, which is why the maintainer labels after approving (steps below).
 - **A push after the approval drops it.** The `synchronize` run posts `pending` on the new head and the
   old head's `success` stays on the old commit: the new head has no approving status, so GitHub's merge
   button, or an auto-merge enabled by hand, WAITS for a new approval. (`maintainer-approval.test.sh`
@@ -4214,9 +4214,16 @@ follows the approval of its LAST commit, and a maintainer merges it with GitHub'
 - **The guard.** For a fork the guard step reads the owner's files first, for every author (refuses and
   disarms), then stops: `armable=false`, nothing is armed or disarmed. A maintainer's own
   `Enable auto-merge` on a fork is therefore left alone unless the owner's-files guard refuses.
-- **The label does nothing on a fork**, and the run says so plainly in its summary (not a warning, the
-  run is green): a fork's author cannot label, a maintainer's approval is already required, and GitHub's own
-  "Enable auto-merge" or "Squash and merge" is the same one click as the label.
+- **The label refreshes the status on a fork; it merges nothing.** A review event from a fork cannot run
+  the job (read-only token, no secrets), but the `labeled` event can, and it runs the `approval` step.
+  Hence ONE gesture, the same as for a contributor's branch, as numbered steps for the maintainer:
+  1. read the pull request, tests and scripts included, and **approve its LAST commit**;
+  2. **add the `ready-to-merge` label** (remove it and add it back if it is already there);
+  3. wait for `Maintainer approval` to turn green: the run summary says "approval found, you can merge
+     now", or "no approval of this commit yet, approve and put the label again";
+  4. merge with **Squash**, or "Enable auto-merge" (it waits for `CI passed`).
+  The owner's own pull request from a fork needs another maintainer's approval too (nobody approves
+  their own, and a fork is never exempt).
 - **Why not an allowlist of paths** (tried on #4986, dropped the same day). Three reviews each found a
   path that weakens a gate through an allowed prefix (guard helpers such as `lib/styles/markupTree.ts`, an
   added test rewriting a shared snapshot); a list of "safe" paths can never be complete, and a human who
@@ -4225,10 +4232,10 @@ follows the approval of its LAST commit, and a maintainer merges it with GitHub'
   CI and later on our machines (the self-hosted runner tests `main` after the merge, and `scripts/`,
   `tools/` and workflows run with the owner's reach). A fork's workflow changes need the owner's hand, as
   the owner's files always did.
-- **Withdrawing an approval on a fork**: dismiss the review, THEN re-run the latest `Arm auto-merge`
-  run of the pull request (Actions, "Re-run all jobs"): a review event from a fork cannot refresh the
-  status, the re-run re-reads the live reviews and posts `pending`. Until then the status still says
-  `success` on that commit, so do not click merge. The label is no way to withdraw anything on a fork.
+- **Withdrawing an approval on a fork**: dismiss the review (or request changes), THEN remove and add
+  the label back: the `labeled` run re-reads the live reviews and posts `pending`. Until then the status
+  still says `success` on that commit, so do not merge. (Re-running the latest run does not work: after a
+  review it is the skipped `pull_request_review` run.)
 - **First-time contributors** need a maintainer's click on "Approve and run workflows" before `ci.yml`
   starts on their first pull request; that click is the CI's, and no part of the arming.
 - **Who can enable auto-merge or merge** (read from the ruleset on 2026-12-17, nothing changed): the
