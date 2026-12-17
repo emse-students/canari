@@ -130,6 +130,7 @@ import {
   promoteFromWaitlist,
   onlineCollectsThrough,
   planPromotion,
+  staysWaiting,
   promotionPayable,
   promoteWaitingRow,
   waitingLast,
@@ -680,6 +681,8 @@ export const WAITLIST_ANSWER_NOT_WAITING = 'WAITLIST_ANSWER_NOT_WAITING';
 export const WAITLIST_NO_PAYMENT_PATH = 'WAITLIST_NO_PAYMENT_PATH';
 /** A by-hand promotion of an answer whose person already paid over capacity and whose option is full. */
 export const WAITLIST_PAID_TWIN_FULL = 'WAITLIST_PAID_TWIN_FULL';
+/** A by-hand promotion of an answer whose option has no place left (nothing was paid). */
+export const WAITLIST_OPTION_FULL = 'WAITLIST_OPTION_FULL';
 
 /**
  * Forms `summaries` reads at once. One form costs about seven queries (`get` plus `hasSubmission`), so
@@ -6131,10 +6134,15 @@ export class FormsService {
     // CAN NEVER BE READ (a request with no uuid to read it by - written before migration 084 - or
     // no recorded Business): retrying changes nothing, so no "try again in 30 minutes". Answered as
     // the older-unverified rows elsewhere are (`paymentUnverified`): a typed 409 that promises no
-    // wait and sends the payer to the organisers, accused at WARN.
-    const connectAccountId = form.associationId
-      ? await requestAccountOf(this.submissionRepo, row.id, 'refusalRead')
+    // wait and sends the payer to the organisers. ONE WARN, ours: the Business is read here without
+    // `requestAccountOf`, whose own warning would say the same thing twice.
+    const business = form.associationId
+      ? await this.submissionRepo.findOne({
+          where: { id: row.id },
+          select: { id: true, lydiaVendorToken: true },
+        })
       : null;
+    const connectAccountId = business?.lydiaVendorToken ?? null;
     if (!connectAccountId || !row.stripeSessionId) {
       this.logger.warn(
         `[Forms] submission ${row.id}: refused ${code}, but its request can NEVER be read ` +
@@ -7673,15 +7681,25 @@ export class FormsService {
         });
       }
       const plan = await planPromotion(m, row, this.logger);
-      if (!plan) {
+      if (staysWaiting(plan)) {
+        const twin = plan.stay === 'paid-twin-full';
         this.logger.log(
-          `[WAITLIST] by-hand promotion of ${submissionId.slice(0, 8)} refused: its option is full (or the same person's payment is over capacity and cannot convert)`
+          `[WAITLIST] by-hand promotion of ${submissionId.slice(0, 8)} refused: ` +
+            (twin
+              ? "the same person's payment is over capacity and its option is full"
+              : 'no place is left on its option')
         );
-        throw new ConflictException({
-          code: WAITLIST_PAID_TWIN_FULL,
-          message:
-            "No place is left on this answer's option, or its person already paid over capacity: nobody can be seated yet.",
-        });
+        throw new ConflictException(
+          twin
+            ? {
+                code: WAITLIST_PAID_TWIN_FULL,
+                message: 'This person already paid when their option was full: a refund is owed.',
+              }
+            : {
+                code: WAITLIST_OPTION_FULL,
+                message: 'No place is left on the option this answer picked.',
+              }
+        );
       }
       const status = plan.status;
       if (!(await promotionPayable(status, form, this.onlineCollects, m))) {

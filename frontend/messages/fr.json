@@ -3450,6 +3450,7 @@
   "form_refusal_waitlist_not_waiting": "Cette réponse n'est plus sur la liste d'attente.",
   "form_refusal_waitlist_no_payment_path": "Cette personne devrait payer par un moyen que le formulaire n'accepte plus. Réactivez-le, ou retirez sa réponse.",
   "form_refusal_waitlist_paid_twin_full": "Cette personne a déjà payé alors que son option était complète : son remboursement est dû, et sa réponse ne peut pas être placée tant qu'il n'y a pas de place sur cette option. Remboursez-la, ou attendez qu'une place se libère.",
+  "form_refusal_waitlist_option_full": "Il n'y a plus de place sur l'option choisie par cette personne : elle reste en liste d'attente jusqu'à ce qu'une place se libère.",
   "form_waitlist_join_button": "Rejoindre la liste d'attente",
   "form_waitlist_join_note": "Le formulaire est complet. Rejoignez la liste d'attente : si une place se libère, vous serez inscrit automatiquement et prévenu.",
   "form_waitlist_joined": "Vous êtes sur la liste d'attente.",

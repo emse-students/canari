@@ -4569,7 +4569,7 @@ the form. The rule is `apps/social-service/src/forms/option-quota.ts`; the clien
   before it converts, so the conversion cannot overbook. The same check guards a plain waiting answer: one whose own
   option filled meanwhile (a quota lowered, a refunded twin whose pick counts again) stays waiting too. The
   automatic promotion passes to the NEXT in line (the list is read again past the answers that stayed, so the head
-  never blocks it); the promotion by hand answers 409 `WAITLIST_PAID_TWIN_FULL` (the client words it: `form_refusal_waitlist_paid_twin_full`) and moves nothing; nobody is told, since the notice follows a promotion. **The state is accused ONCE, where
+  never blocks it); the promotion by hand answers 409, in two words: `WAITLIST_PAID_TWIN_FULL` (the person already paid, a refund is owed) or `WAITLIST_OPTION_FULL` (no place is left on its option, nothing was paid) - `planPromotion` returns which (`PromotionStay`), the client words each (`form_refusal_waitlist_paid_twin_full`, `form_refusal_waitlist_option_full`) and moves nothing; nobody is told, since the notice follows a promotion. **The state is accused ONCE, where
   it is entered**: `markPaid` logs the refund owed at ERROR when the payment lands over capacity; each promotion
   pass only logs at debug that the answer stays. **The manager's list says it**: `getSubmissions` marks such an
   answer `paidTwinOverCapacity` and the status pill reads "En attente · a deja paye, remboursement du".

@@ -544,7 +544,15 @@ maybe('a quota per option, against PostgreSQL', () => {
       expect(logger.warn).not.toHaveBeenCalled();
       // By hand, the manager is refused with a typed answer, nothing moves.
       const waitingRow = await ds.getRepository(Submission).findOneByOrFail({ id: waiting });
-      expect(await ds.transaction((m) => planPromotion(m, waitingRow, logger))).toBeNull();
+      expect(await ds.transaction((m) => planPromotion(m, waitingRow, logger))).toEqual({
+        stay: 'paid-twin-full',
+      });
+      // By hand, the manager is told why: this person paid, a refund is owed.
+      expect(await refusal(service.promoteByHand(formId, waiting, OWNER, false))).toEqual({
+        status: 409,
+        code: 'WAITLIST_PAID_TWIN_FULL',
+      });
+      expect(await statusOf(waiting)).toBe('waiting');
       // A place left on the option: the conversion goes through, the waiting twin leaves with it.
       await ds.query(`UPDATE submissions SET "paymentStatus" = 'cancelled' WHERE id = $1`, [taker]);
       expect(await ds.transaction((m) => planPromotion(m, waitingRow, logger))).toEqual({
@@ -591,7 +599,14 @@ maybe('a quota per option, against PostgreSQL', () => {
       const waiting = await row(formId, U(1), 'waiting', { waitlistOrder: '1' });
       const waitingRow = await ds.getRepository(Submission).findOneByOrFail({ id: waiting });
       const logger = { warn: jest.fn(), debug: jest.fn() };
-      expect(await ds.transaction((m) => planPromotion(m, waitingRow, logger))).toBeNull();
+      expect(await ds.transaction((m) => planPromotion(m, waitingRow, logger))).toEqual({
+        stay: 'option-full',
+      });
+      // By hand, the same plain refusal: nothing was paid, so no refund is claimed.
+      expect(await refusal(service.promoteByHand(formId, waiting, OWNER, false))).toEqual({
+        status: 409,
+        code: 'WAITLIST_OPTION_FULL',
+      });
     });
 
     it('an answer change that frees a limited option promotes the waiting list in the same step', async () => {

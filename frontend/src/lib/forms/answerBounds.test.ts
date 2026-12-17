@@ -41,6 +41,13 @@ describe('form answer bounds', () => {
     );
   });
 
+  it('words the by-hand promotion refused for an option with no place left (nothing paid)', () => {
+    expect(formCodeMessage('WAITLIST_OPTION_FULL')).toBe(m.form_refusal_waitlist_option_full());
+    expect(formCodeMessage('WAITLIST_OPTION_FULL')).not.toBe(
+      formCodeMessage('WAITLIST_PAID_TWIN_FULL')
+    );
+  });
+
   it('names the multiple-choice split of a price grid in the editor, never in the server prose', () => {
     expect(formCodeMessage(bounds.FORM_GRID_MULTIPLE_CHOICE_SPLIT)).toBe(
       m.form_refusal_grid_multiple_choice_split()

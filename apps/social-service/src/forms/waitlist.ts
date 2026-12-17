@@ -106,11 +106,25 @@ export interface PromotionPlan {
  * twice, and `resumePayment` would refuse it as an answer already given), locking the same person's
  * `paid_over_capacity` answer when there is one. THE CALLER HOLDS THE FORM'S SEAT LOCK.
  */
+/**
+ * A waiting answer that cannot be promoted now and STAYS waiting, with the reason the by-hand
+ * refusal words: `paid-twin-full` (the person already paid over capacity and its option is full: a
+ * refund is owed) or `option-full` (no place is left on its option, nothing was paid).
+ */
+export interface PromotionStay {
+  stay: 'paid-twin-full' | 'option-full';
+}
+
+/** Whether `planPromotion` kept the answer waiting. */
+export function staysWaiting(plan: PromotionPlan | PromotionStay): plan is PromotionStay {
+  return 'stay' in plan;
+}
+
 export async function planPromotion(
   manager: EntityManager,
   row: Pick<Submission, 'id' | 'formId' | 'userId' | 'totalPaid' | 'paymentMethod' | 'answers'>,
   logger: Pick<Logger, 'debug'>
-): Promise<PromotionPlan | null> {
+): Promise<PromotionPlan | PromotionStay> {
   const paid = row.userId
     ? await manager.findOne(Submission, {
         where: { formId: row.formId, userId: row.userId, paymentStatus: 'paid_over_capacity' },
@@ -144,7 +158,7 @@ export async function planPromotion(
         `(quota ${full[0].quota})` +
         (paid ? `, its paid twin ${paid.id.slice(0, 8)} is over capacity (a refund is owed)` : '')
     );
-    return null;
+    return { stay: paid ? 'paid-twin-full' : 'option-full' };
   }
   if (paid) return { status: 'paid', paidRowId: paid.id };
   return { status: promotedStatusOf(row), paidRowId: null };
@@ -348,7 +362,7 @@ export async function promoteFromWaitlist(
     }
   }
   const promoted: PromotedAnswer[] = [];
-  // An answer that STAYS waiting (`planPromotion` answers null) takes no place, so the next in line
+  // An answer that STAYS waiting (`planPromotion` answers a `PromotionStay`) takes no place, so the next in line
   // is read in its stead: the head of the list never blocks it. Read again, never past those seen.
   const stayed: string[] = [];
   let frozen = false;
@@ -366,7 +380,7 @@ export async function promoteFromWaitlist(
     if (batch.length === 0) break;
     for (const row of batch) {
       const plan = await planPromotion(manager, row, logger);
-      if (!plan) {
+      if (staysWaiting(plan)) {
         stayed.push(row.id);
         continue;
       }

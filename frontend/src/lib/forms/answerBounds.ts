@@ -123,6 +123,12 @@ const WAITLIST_NO_PAYMENT_PATH = 'WAITLIST_NO_PAYMENT_PATH';
 const WAITLIST_PAID_TWIN_FULL = 'WAITLIST_PAID_TWIN_FULL';
 
 /**
+ * A promotion by hand refused: no place is left on the option the answer picked, and nothing was
+ * paid (`forms.service.ts`, `WAITLIST_OPTION_FULL`).
+ */
+const WAITLIST_OPTION_FULL = 'WAITLIST_OPTION_FULL';
+
+/**
  * The sentence for a form's CODED refusal, or `null` when the code is none of a form's (the
  * caller then tries the next mapper, and ends on its own generic line). Classified by the code,
  * never by the message.
@@ -196,6 +202,8 @@ export function formCodeMessage(code: string | null): string | null {
       return m.form_refusal_waitlist_no_payment_path();
     case WAITLIST_PAID_TWIN_FULL:
       return m.form_refusal_waitlist_paid_twin_full();
+    case WAITLIST_OPTION_FULL:
+      return m.form_refusal_waitlist_option_full();
     default:
       // A priced grid's coded refusal (`PRODUCT_GRID_*`): an answer's, else a definition's at save.
       return productGridRefusalMessage(code) ?? productGridDefinitionMessage(code);
