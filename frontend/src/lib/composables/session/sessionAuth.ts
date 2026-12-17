@@ -3063,6 +3063,11 @@ export async function loginImpl(
     // A group call rings in a group this device was just admitted to: its MLS invite predates this
     // device's leaf, so the server says so (ids only) and the ring is raised from that.
     mlsService.onCallRing((ring) => {
+      if ('ended' in ring) {
+        cb.log(`[Call] server ring-end call=${ring.callId} reason=${ring.reason}`);
+        ctx.getCallService()?.endRingFromServer(ring.callId, ring.reason);
+        return;
+      }
       cb.log(
         `[Call] server ring call=${ring.callId} group=${ring.groupId.slice(0, 8)}... - admitted while it rings`
       );

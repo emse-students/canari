@@ -7468,6 +7468,50 @@ describe('a group call, client side (WP-GC2)', () => {
     );
   });
 
+  it("the relay's room-empty statement stops a ring no participant could stop, and only that ring", async () => {
+    const chat = { onCallStarted: vi.fn(), onCallEnded: vi.fn() };
+    const rung = new CallService(fakeMls);
+    rung.setChatNotifier(chat);
+    await rung.handleCallSignal(
+      'bob',
+      'group-1',
+      mkCallInvite('room-1', false, 'device-b', 60_000).call!,
+      'carol',
+      'device-c',
+      true
+    );
+    expect(get(rung.callState)).toBe('incoming');
+
+    // Another call's end leaves this ring alone.
+    rung.endRingFromServer('room-other', 'room-empty');
+    expect(get(rung.callState)).toBe('incoming');
+    expect(chat.onCallEnded).not.toHaveBeenCalled();
+
+    // The last two participants left together: neither said roomEmpty, the relay does.
+    rung.endRingFromServer('room-1', 'room-empty');
+    expect(get(rung.callState)).toBe('idle');
+    expect(chat.onCallEnded).toHaveBeenCalledWith(
+      'group-1',
+      'room-1',
+      ENDED_AT,
+      'not-answered',
+      'bob'
+    );
+  });
+
+  it("the relay's room-empty statement never touches a call this device answered", async () => {
+    const service = new CallService(fakeMls);
+    const ws = await answeredMember(service, { others: 1 });
+    ws.deliver({ type: 'PeerReady', initiator: false, peer: 'bob' });
+    await settle();
+    const before = get(service.callState);
+
+    service.endRingFromServer('room-1', 'room-empty');
+
+    expect(get(service.callState)).toBe(before);
+    expect(before).not.toBe('idle');
+  });
+
   it('refuses an answer whose token says 1:1 for an invite that rang as a group call', async () => {
     const service = new CallService(fakeMls);
     await service.handleCallSignal(

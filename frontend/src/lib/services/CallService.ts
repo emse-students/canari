@@ -32,7 +32,11 @@ import { flushAppLogAtMilestone } from '$lib/utils/appLog';
 import { resolveMlsPublicUrls } from '$lib/mls-client/mlsDeliveryHttp';
 import { apiFetch } from '$lib/utils/apiFetch';
 import { countVideoInputs } from '$lib/reels/cameraAccess';
-import { takePendingCallAccept, whenNextCatchUp } from '$lib/stores/pendingCallAccept';
+import {
+  takePendingCallAccept,
+  whenNextCatchUp,
+  type PendingCallAccept,
+} from '$lib/stores/pendingCallAccept';
 import {
   MlsSessionEndedError,
   mlsReadyClient,
@@ -153,6 +157,16 @@ import {
   type E2eWorkerReport,
   type RtpPacketCounts,
 } from '$lib/utils/callE2eReport';
+
+/**
+ * A group call the server lists as joinable in a conversation (`GET /api/calls/ongoing`): ids and
+ * the kind only. Not a statement that anyone is in the room - the join's `others` count is that.
+ */
+export interface OngoingGroupCall {
+  callId: string;
+  callerId: string;
+  hasVideo: boolean;
+}
 
 export type CallState = 'idle' | 'calling' | 'incoming' | 'incall' | 'ended';
 
@@ -1226,6 +1240,27 @@ export class CallService {
   }
 
   /**
+   * THE RELAY SAYS THE ROOM OF A GROUP CALL IS EMPTY (`call_ring_end`, reason `room-empty`): the
+   * ring this device shows for it is over. Two last participants hanging up together each read the
+   * other as seated, so neither hangup said `roomEmpty`; call-service saw the true occupancy at the
+   * last `Leave` and said it. Stops only a GROUP ring still sounding for THAT call on this device,
+   * as the CALLER's end does here, and writes the missed record this device owes
+   * ({@link missIncomingGroupCall}). A call this device holds, answered or connecting, or another
+   * call's ring, is untouched: its own hangups end it.
+   */
+  public endRingFromServer(callId: string, reason: 'room-empty'): void {
+    const ringing =
+      get(this.callState) === 'incoming' &&
+      this.currentCallId === callId &&
+      this.incomingKind === 'group';
+    appendLog(
+      `[Call] server ring-end call=${callId} reason=${reason} - ${ringing ? 'the ring stops here' : 'no such ring on this device, ignored'}`
+    );
+    if (!ringing) return;
+    this.missIncomingGroupCall(callId, 'stopped ringing: the relay states the room is empty');
+  }
+
+  /**
    * JOINS A CALL THE USER ANSWERED ON A SYSTEM SURFACE (the Android ring, iOS CallKit), from the
    * facts that answer carries - never from the caller's MLS `call_invite`.
    *
@@ -1262,6 +1297,15 @@ export class CallService {
       void this.endServerRing(intent.groupId, intent.callId, 'ended');
       return;
     }
+    this.joinFromFacts(intent, why);
+  }
+
+  /**
+   * Joins a call from the facts of a ring or of the server's own list, with no invite awaited: the
+   * ONE tail of {@link answerFromSystemSurface} and {@link joinOngoingGroupCall}. The call screen
+   * shows at once, connecting; only the room token waits (and the call's group being current).
+   */
+  private joinFromFacts(intent: PendingCallAccept, why: string): void {
     const state = get(this.callState);
     if (state !== 'idle' && state !== 'incoming' && this.currentCallId === intent.callId) {
       // This answer's call is already being joined, held, or just ended here: a second answer of
@@ -1298,6 +1342,64 @@ export class CallService {
       `[Call] joining call=${intent.callId} from the system-surface answer - no invite awaited`
     );
     void this.acceptCall(intent.groupId, intent.callId, undefined, { awaitCallGroup: true });
+  }
+
+  /**
+   * THE GROUP CALL OF `groupId` THIS MEMBER MAY JOIN RIGHT NOW, or `null` (`GET /api/calls/ongoing`):
+   * asked when a conversation opens, never on a clock. A call that rang here and was missed, or
+   * declined, stays joinable while it lasts - the ring's window is not the call's life. A failed
+   * read is logged and reads as none: the bar is an offer, and never offered on a guess.
+   */
+  public async findOngoingGroupCall(groupId: string): Promise<OngoingGroupCall | null> {
+    appendLog(`[Call] ongoing group call asked for group=${groupId}`);
+    try {
+      const { historyUrl } = resolveMlsPublicUrls();
+      const url = new URL('/api/calls/ongoing', historyUrl);
+      url.searchParams.set('groupId', groupId);
+      url.searchParams.set('groupCallVersion', String(GROUP_CALL_VERSION));
+      const res = await apiFetch(url.toString(), { method: 'GET', credentials: 'include' });
+      if (!res.ok) {
+        appendLog(`[Call] ongoing group call of group=${groupId}: answered ${res.status} - none`);
+        return null;
+      }
+      const data = (await res.json()) as { ongoing?: Partial<OngoingGroupCall> | null };
+      const o = data.ongoing;
+      if (!o || typeof o.callId !== 'string' || typeof o.callerId !== 'string') {
+        appendLog(`[Call] ongoing group call of group=${groupId}: none`);
+        return null;
+      }
+      appendLog(`[Call] ongoing group call of group=${groupId}: call=${o.callId}`);
+      return { callId: o.callId, callerId: o.callerId, hasVideo: o.hasVideo === true };
+    } catch (e) {
+      appendLog(`[Call] ERROR ongoing group call of group=${groupId} not read: ${String(e)}`);
+      return null;
+    }
+  }
+
+  /**
+   * JOINS A GROUP CALL ALREADY UNDER WAY from the bar of its conversation ({@link
+   * findOngoingGroupCall}): the same join as an answer from the system ring, on the facts the
+   * server listed. The relay's `others` count at the join is the proof the call is still there - a
+   * room that emptied unstated is ended at once ({@link endIfAnsweredIntoEmptyRoom}).
+   */
+  public joinOngoingGroupCall(groupId: string, ongoing: OngoingGroupCall): void {
+    if (!CALLS_ENABLED) return;
+    appendLog(`[Call] joining the ongoing group call=${ongoing.callId} of group=${groupId}`);
+    if (getTabLeadership() === 'follower') {
+      appendLog(`[Call] ongoing call=${ongoing.callId}: this tab is a follower - not joined`);
+      showToast(m.call_answer_not_joinable_here(), 'error');
+      return;
+    }
+    this.joinFromFacts(
+      {
+        groupId,
+        callId: ongoing.callId,
+        hasVideo: ongoing.hasVideo,
+        callerId: ongoing.callerId,
+        acceptedAt: Date.now(),
+      },
+      'the ongoing-call bar'
+    );
   }
 
   /**

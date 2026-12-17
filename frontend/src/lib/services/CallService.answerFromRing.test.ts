@@ -34,6 +34,13 @@ vi.mock('$lib/utils/chat/callSystemMessages', () => ({
   recordCallMissed: vi.fn(),
 }));
 vi.mock('$lib/stores/auth', () => ({ getToken: () => 'token' }));
+vi.mock('$lib/mls-client/mlsDeliveryHttp', () => ({
+  resolveMlsPublicUrls: () => ({ baseUrl: 'https://dev.test', historyUrl: 'https://dev.test' }),
+}));
+const fetched = vi.hoisted(() => ({
+  answer: { ok: true, status: 200, json: async () => ({}) } as unknown,
+}));
+vi.mock('$lib/utils/apiFetch', () => ({ apiFetch: vi.fn(async () => fetched.answer) }));
 
 const fakeMls = { getDeviceId: () => 'device-1' } as unknown as IMlsService;
 
@@ -163,5 +170,61 @@ describe('an answer given on the ring', () => {
     service.answerFromSystemSurface('the socket connected');
     expect(accept).not.toHaveBeenCalled();
     expect(get(service.callState)).toBe('idle');
+  });
+});
+
+/**
+ * A group call goes on after its ring: the conversation's bar lists it (`GET /api/calls/ongoing`)
+ * and joins it on the facts the server gave, through the same tail as an answer on the ring.
+ */
+describe('an ongoing group call', () => {
+  it('is read from the server, and a failed read is none, never a guess', async () => {
+    const { service } = serviceObservingTheJoin();
+    fetched.answer = {
+      ok: true,
+      status: 200,
+      json: async () => ({ ongoing: { callId: 'room-9', callerId: 'bob', hasVideo: true } }),
+    };
+    expect(await service.findOngoingGroupCall('group-1')).toEqual({
+      callId: 'room-9',
+      callerId: 'bob',
+      hasVideo: true,
+    });
+    const { apiFetch } = await import('$lib/utils/apiFetch');
+    const url = String(vi.mocked(apiFetch).mock.lastCall![0]);
+    expect(url).toContain('/api/calls/ongoing');
+    expect(url).toContain('groupId=group-1');
+
+    fetched.answer = { ok: true, status: 200, json: async () => ({ ongoing: null }) };
+    expect(await service.findOngoingGroupCall('group-1')).toBeNull();
+    fetched.answer = { ok: false, status: 500, json: async () => ({}) };
+    expect(await service.findOngoingGroupCall('group-1')).toBeNull();
+  });
+
+  it('is joined on the listed facts, with no invite', () => {
+    const { service, accept } = serviceObservingTheJoin();
+
+    service.joinOngoingGroupCall('group-1', { callId: 'room-9', callerId: 'Bob', hasVideo: false });
+
+    expect(accept).toHaveBeenCalledWith('group-1', 'room-9', undefined, { awaitCallGroup: true });
+    expect(service.currentCallId).toBe('room-9');
+    expect(service.incomingCallerId).toBe('bob');
+    expect(get(service.callState)).toBe('incoming');
+  });
+
+  it('is not joined over a call this device is in', () => {
+    const { service, accept } = serviceObservingTheJoin();
+    service.joinOngoingGroupCall('group-1', { callId: 'room-9', callerId: 'bob', hasVideo: false });
+    accept.mockClear();
+    get(service.callState);
+
+    service.joinOngoingGroupCall('group-2', {
+      callId: 'room-10',
+      callerId: 'eve',
+      hasVideo: false,
+    });
+
+    expect(accept).not.toHaveBeenCalled();
+    expect(service.currentCallId).toBe('room-9');
   });
 });

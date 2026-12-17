@@ -22,6 +22,7 @@
   import { createEditSession } from '$lib/utils/chat/editSession.svelte';
   import { slide } from 'svelte/transition';
   import ChatHeader from './ChatHeader.svelte';
+  import OngoingCallBar from './OngoingCallBar.svelte';
   import SelfConversationLossNotice from './SelfConversationLossNotice.svelte';
   import ChatMessageGroups from './ChatMessageGroups.svelte';
   import ChatTypingBubble from './ChatTypingBubble.svelte';
@@ -2432,6 +2433,11 @@
         searchActive={showSearch}
         {onOpenMedia}
       />
+
+      <!-- A group call that goes on after its ring: the way in. Only where this build can place a group call (`onStartAudioCall`), and for a group conversation. -->
+      {#if onStartAudioCall && chatView?.isGroup}
+        <OngoingCallBar groupId={chatView.conversation.id} />
+      {/if}
 
       {#if showSearch}
         <div class="px-3 pt-2 pb-0.5 md:px-6" transition:slide={{ duration: 180 }}>

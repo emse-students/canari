@@ -135,7 +135,22 @@ async fn start_listing(
     keepalive_ms: Option<u64>,
     origins: Option<&str>,
 ) -> Service {
+    start_full(grace_secs, keepalive_ms, origins, None).await
+}
+
+/// [`start_listing`], plus `CHAT_DELIVERY_URL` when `delivery` is given: where the service states
+/// that a group room emptied. Without it nothing is stated, as on an estate that sets none.
+async fn start_full(
+    grace_secs: Option<u64>,
+    keepalive_ms: Option<u64>,
+    origins: Option<&str>,
+    delivery: Option<&str>,
+) -> Service {
     let mut command = Command::new(env!("CARGO_BIN_EXE_call-service"));
+    match delivery {
+        Some(url) => command.env("CHAT_DELIVERY_URL", url),
+        None => command.env_remove("CHAT_DELIVERY_URL"),
+    };
     match origins {
         Some(list) => command.env("ALLOW_ORIGIN", list),
         None => command.env_remove("ALLOW_ORIGIN"),
@@ -1877,4 +1892,130 @@ async fn a_join_after_the_sweep_hands_its_room_off_at_once() {
     bob.close(None).await.expect("close bob's socket");
     svc.logged(&["Drained"]).await;
     exits_cleanly(&mut svc).await;
+}
+
+// ---- The relay states an emptied group room (2026-12-17) ----
+
+/// A one-shot HTTP receiver: every request it gets is parsed as (request line, authorization
+/// header) and sent down the channel, and answered `200`. Stands for chat-delivery-service.
+async fn delivery_stub() -> (
+    String,
+    tokio::sync::mpsc::UnboundedReceiver<(String, String)>,
+) {
+    use tokio::io::{AsyncReadExt, AsyncWriteExt};
+    let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let url = format!("http://{}", listener.local_addr().unwrap());
+    let (tx, rx) = tokio::sync::mpsc::unbounded_channel();
+    tokio::spawn(async move {
+        loop {
+            let Ok((mut sock, _)) = listener.accept().await else {
+                return;
+            };
+            let tx = tx.clone();
+            tokio::spawn(async move {
+                let mut buf = vec![0u8; 8192];
+                let n = sock.read(&mut buf).await.unwrap_or(0);
+                let text = String::from_utf8_lossy(&buf[..n]).to_string();
+                let line = text.lines().next().unwrap_or("").to_string();
+                let auth = text
+                    .lines()
+                    .find_map(|l| {
+                        l.to_ascii_lowercase()
+                            .starts_with("authorization:")
+                            .then(|| l.split_once(':').unwrap().1.trim().to_string())
+                    })
+                    .unwrap_or_default();
+                let _ = tx.send((line, auth));
+                let _ = sock
+                    .write_all(b"HTTP/1.1 200 OK\r\ncontent-length: 0\r\nconnection: close\r\n\r\n")
+                    .await;
+            });
+        }
+    });
+    (url, rx)
+}
+
+/// THE TWO LAST PARTICIPANTS HANG UP AT THE SAME INSTANT: neither client could say the room was
+/// empty (each read the other as seated), so the relay says it - once, at the last `Leave`, signed
+/// with the room secret for that room. While a participant still holds a seat it says nothing.
+#[tokio::test]
+async fn the_last_leave_of_a_group_room_is_stated_and_an_occupied_room_states_nothing() {
+    let (url, mut stated) = delivery_stub().await;
+    let svc = start_full(None, None, None, Some(&url)).await;
+    let room = "room-stated";
+    let (mut alice, mut bob, mut carol) = mesh_of_three(&svc, room).await;
+
+    // Carol leaves, then bob: two seats remain after the first, one after the second - the room is
+    // occupied each time, so nothing is stated.
+    carol.close(None).await.unwrap();
+    assert_eq!(recv_raw(&mut alice).await["type"], "PeerLeft");
+    bob.close(None).await.unwrap();
+    assert_eq!(recv_raw(&mut alice).await["type"], "PeerLeft");
+    assert!(
+        timeout(Duration::from_millis(300), stated.recv())
+            .await
+            .is_err(),
+        "an occupied room must state nothing"
+    );
+
+    // The last seat leaves: the room is empty, the relay states it.
+    alice.close(None).await.unwrap();
+    let (line, auth) = timeout(LIVENESS, stated.recv())
+        .await
+        .expect("the emptied room was never stated")
+        .unwrap();
+    assert_eq!(
+        line,
+        format!("POST /api/internal/calls/{room}/room-empty HTTP/1.1")
+    );
+    let token = auth.strip_prefix("Bearer ").expect("a bearer token");
+    let mut v = jsonwebtoken::Validation::new(jsonwebtoken::Algorithm::HS256);
+    v.set_required_spec_claims(&["exp"]);
+    let claims = jsonwebtoken::decode::<Value>(
+        token,
+        &jsonwebtoken::DecodingKey::from_secret(ROOM_SECRET.as_bytes()).unwrap(),
+        &v,
+    )
+    .expect("signed with the room secret")
+    .claims;
+    assert_eq!(claims["room_id"], room);
+    assert_eq!(claims["purpose"], "room-empty");
+    svc.logged(&["room-empty stated", room]).await;
+}
+
+/// A 1:1 room, and a group room whose last seat expired from away, are told apart: the 1:1 states
+/// nothing (its ring-end is the caller's own), the expiry of the last away seat states the room.
+#[tokio::test]
+async fn a_one_to_one_room_states_nothing_and_an_expired_last_seat_states_its_group_room() {
+    let (url, mut stated) = delivery_stub().await;
+    let svc = start_full(Some(0), None, None, Some(&url)).await;
+
+    // 1:1: two users, both hang up.
+    let mut a = connect(&svc, "alice").await;
+    send(&mut a, json!({ "type": "Join", "room_id": "room-11", "room_token": room_token("alice", "room-11"), "mode": "p2p" })).await;
+    joined(&mut a, "room-11").await;
+    let mut b = connect(&svc, "bob").await;
+    send(&mut b, json!({ "type": "Join", "room_id": "room-11", "room_token": room_token("bob", "room-11"), "mode": "p2p" })).await;
+    joined(&mut b, "room-11").await;
+    a.close(None).await.unwrap();
+    b.close(None).await.unwrap();
+    svc.logged(&["room-11", "no peers remaining"]).await;
+    assert!(
+        timeout(Duration::from_millis(300), stated.recv())
+            .await
+            .is_err(),
+        "a 1:1 room states nothing"
+    );
+
+    // Group, alone in it: the socket dies with no Close (an away seat, grace 0): the expiry
+    // empties the room, which is stated.
+    let room = "room-group-expiry";
+    let mut g = join_mesh(&svc, "alice", room, 3).await;
+    joined(&mut g, room).await;
+    drop(g);
+    let (line, _) = timeout(LIVENESS, stated.recv())
+        .await
+        .expect("the expired last seat was never stated")
+        .unwrap();
+    assert!(line.contains(room), "{line}");
 }

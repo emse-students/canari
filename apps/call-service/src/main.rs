@@ -44,6 +44,7 @@ mod drain;
 mod log_repeat;
 mod origin;
 mod p2p;
+mod room_end;
 mod sfu_seats;
 
 use p2p::{
@@ -297,6 +298,9 @@ struct AppState {
     /// still be on the way. Counted in the drain, so the process never leaves before them - a
     /// seat out of the room table is not a socket that has been told ([`p2p_hand_off`]).
     handing_off: Arc<std::sync::atomic::AtomicUsize>,
+    /// Where the emptied-room statement of a GROUP call goes ([`room_end`]); `None` when
+    /// `CHAT_DELIVERY_URL` is not set, which the boot says.
+    room_end: Option<room_end::RoomEndSink>,
 }
 
 struct Room {
@@ -1084,6 +1088,14 @@ async fn main() -> anyhow::Result<()> {
         );
     }
 
+    let room_end_sink = room_end::RoomEndSink::from_env(std::env::var("CHAT_DELIVERY_URL").ok());
+    if room_end_sink.is_none() {
+        info!(
+            "CHAT_DELIVERY_URL is unset: an emptied group room is not stated to chat-delivery, so a \
+             member's ring runs to its own window when the last two participants leave together"
+        );
+    }
+
     let state = Arc::new(AppState {
         rooms: DashMap::new(),
         p2p_rooms: DashMap::new(),
@@ -1095,6 +1107,7 @@ async fn main() -> anyhow::Result<()> {
         refused_origins: log_repeat::RepeatCounter::new(256),
         draining: std::sync::RwLock::new(false),
         handing_off: Arc::new(std::sync::atomic::AtomicUsize::new(0)),
+        room_end: room_end_sink,
     });
 
     // Background task: evict rooms idle for more than 30 minutes.
@@ -2931,8 +2944,10 @@ fn p2p_go_away(state: &Arc<AppState>, room_id: &str, peer_id: &str, disposition:
 /// that user left, and drops the room once empty - under the map's shard lock, as [`p2p_leave`].
 fn p2p_expire(state: &Arc<AppState>, room_id: &str, peer_id: &str) {
     let mut outcome: Option<Departure> = None;
+    let mut group = false;
     let removed = state.p2p_rooms.remove_if(room_id, |_, room| {
         outcome = room.expire(peer_id);
+        group = room.is_group();
         room.is_empty()
     });
     let Some(departure) = outcome else {
@@ -2947,8 +2962,33 @@ fn p2p_expire(state: &Arc<AppState>, room_id: &str, peer_id: &str) {
     );
     if removed.is_some() {
         info!("[call] p2p room {} removed - no peers remaining", room_id);
+        state_group_room_empty(state, room_id, group);
     }
     p2p_tell_departure(room_id, &departure, |peer| SignalMessage::PeerLeft { peer });
+}
+
+/// States to chat-delivery that a GROUP room just emptied - its last seat left or expired - so the
+/// rings of every member that never joined stop on the relay's fact, not on a participant's view of
+/// the room ([`room_end`]). Called only where the room was REMOVED, so a hand-off (which removes a
+/// room without ending the call) never states it. A 1:1 room, and an estate with no
+/// `CHAT_DELIVERY_URL`, state nothing.
+fn state_group_room_empty(state: &Arc<AppState>, room_id: &str, group: bool) {
+    if !group {
+        debug!("[call] p2p room {room_id} emptied: not a group call, nothing to state");
+        return;
+    }
+    if state.room_end.is_none() {
+        warn!("[call] group room {room_id} emptied but CHAT_DELIVERY_URL is unset - not stated");
+        return;
+    }
+    let state = state.clone();
+    let room_id = room_id.to_string();
+    tokio::spawn(async move {
+        if let Some(sink) = state.room_end.as_ref() {
+            sink.state_room_empty(&room_id, &state.call_room_secret)
+                .await;
+        }
+    });
 }
 
 /// Sends one server-originated p2p frame through [`p2p::deliver`] - never awaiting a queue - and
@@ -3154,12 +3194,19 @@ fn p2p_relay(
 /// racing the last leave either lands before the removal or creates a fresh room after it.
 fn p2p_leave(state: &Arc<AppState>, room_id: &str, peer_id: &str) {
     let mut departure: Option<Departure> = None;
+    let mut group = false;
     let removed = state.p2p_rooms.remove_if(room_id, |_, room| {
         departure = room.leave(peer_id);
+        group = room.is_group();
         room.is_empty()
     });
     if removed.is_some() {
         info!("[call] p2p room {} removed - no peers remaining", room_id);
+        // Only a leave that REMOVED a seat empties a room: a socket of an evicted sibling that
+        // closes later finds no seat and a room that may already be gone, and states nothing.
+        if departure.is_some() {
+            state_group_room_empty(state, room_id, group);
+        }
     }
     if let Some(departure) = departure {
         // Through `deliver`: this runs on the LEAVING peer's task, which must not hang on a
@@ -4090,6 +4137,7 @@ mod tests {
             refused_origins: log_repeat::RepeatCounter::new(4),
             draining: std::sync::RwLock::new(true),
             handing_off: Arc::new(std::sync::atomic::AtomicUsize::new(0)),
+            room_end: None,
         })
     }
 

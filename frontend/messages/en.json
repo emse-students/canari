@@ -619,6 +619,8 @@
   "call_room_full": "This group call is full.",
   "call_group_relay_unavailable": "Group calls are unavailable for now. Try again later.",
   "call_group_already_over": "This group call has already ended.",
+  "call_ongoing_bar_text": "A group call is under way here",
+  "call_ongoing_bar_join": "Join",
   "call_group_client_too_old": "Update the app to join this group call.",
   "call_setup_failed": "The call could not start. Try again in a moment.",
   "call_group_send_held": "Your microphone and camera are paused in this call: the group changed and the call's encryption could not follow yet. It resumes by itself, or hang up and call again.",
