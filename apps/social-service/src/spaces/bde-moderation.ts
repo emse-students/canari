@@ -95,6 +95,8 @@ export const COMMENT_EDIT_AUTHOR_ONLY = 'COMMENT_EDIT_AUTHOR_ONLY';
  * never a 401: only a 401 may log a user out, and this caller's session is fine.
  */
 export const COMMENT_DELETE_FORBIDDEN = 'COMMENT_DELETE_FORBIDDEN';
+/** An owed delete found more replies under the comment than its writer saw: refused 409, nothing written. */
+export const COMMENT_CHANGED = 'COMMENT_CHANGED';
 
 /** 403 `code`: the caller may not hide this comment (it is not the publisher of the post, or the comment is its own). */
 export const COMMENT_HIDE_FORBIDDEN = 'COMMENT_HIDE_FORBIDDEN';
