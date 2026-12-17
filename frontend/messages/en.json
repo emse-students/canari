@@ -7798,7 +7798,6 @@
   "admin_person_tab_moderation": "Moderation",
   "admin_person_alumni_title": "Alumni identity",
   "admin_person_alumni_hint": "The Alumni duplicates that touch this account, with the Alumni e-mail and the last sign-in.",
-  "admin_person_alumni_empty": "No Alumni duplicate touches this account.",
   "admin_person_moderation_title": "Account restriction",
   "admin_person_moderation_hint": "A restriction (mute) lets the person read but no longer post, comment or react. Reports and the journal stay in moderation.",
   "admin_person_moderation_free": "This account is not restricted.",

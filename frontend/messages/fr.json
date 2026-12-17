@@ -7798,7 +7798,6 @@
   "admin_person_tab_moderation": "Modération",
   "admin_person_alumni_title": "Identité Alumni",
   "admin_person_alumni_hint": "Les doublons Alumni qui touchent ce compte, avec l'e-mail Alumni et la dernière connexion.",
-  "admin_person_alumni_empty": "Aucun doublon Alumni ne touche ce compte.",
   "admin_person_moderation_title": "Restriction du compte",
   "admin_person_moderation_hint": "Une restriction (sourdine) laisse la personne lire mais plus publier, commenter ni réagir. Les signalements et le journal restent dans la modération.",
   "admin_person_moderation_free": "Ce compte n'est pas restreint.",
