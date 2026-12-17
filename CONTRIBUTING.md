@@ -26,13 +26,16 @@ apres son approbation, il doit relire et reposer le label. Deux regles de plus p
 **premiere** pull request d'un nouveau contributeur attend qu'un mainteneur clique "Approve and run
 workflows" avant que la CI ne demarre (c'est normal, ca prend le temps qu'il passe) ; (b) une
 pull request d'un fork ne se fusionne toute seule que si elle ne touche que : le code de
-`frontend/src/` (`.ts`, `.svelte`, `.css`, `.json`, images, sauf `lib/security/`), les textes
-`frontend/messages/*.json`, le code des services `apps/*/src/*.ts` (ni tests, ni migrations), la
-documentation `docs/` (`.md`, images, sauf `docs/wiki/backlog.d/`) et `changelog.d/*.md`. Tout le reste
-(`.github/`, `infrastructure/`, `scripts/`, `tools/`, `Makefile`, `package.json`, `.husky/`, les
-Dockerfiles, les migrations, les fichiers inconnus, les liens symboliques) n'est pas arme : un
-mainteneur qui l'a lue la fusionne avec le bouton. Ca reste une approbation, pas un refus.
-**Mainteneur** : approuver une telle pull request autorise du code qui tournera sur des machines de
+`frontend/src/` (`.ts`, `.svelte`, `.css`, `.json`, images png/jpg/webp), les textes
+`frontend/messages/*.json`, le code des services `apps/*/src/*.ts` (hors migrations), la documentation
+`docs/` (`.md`, images) et `changelog.d/*.md`. **Tu peux ajouter des tests** (`*.test.ts`, `*.spec.ts` :
+seulement des fichiers *nouveaux* ; en modifier ou en supprimer un n'est pas arme). Tout le reste n'est
+pas arme : `.github/`, `infrastructure/`, `scripts/`, `tools/`, `Makefile`, `package.json`,
+`tsconfig*.json`, `.husky/`, les Dockerfiles, les migrations, `frontend/src/test/`, les fichiers de
+garde (nom contenant `ratchet`, `allowlist`, `baseline`), les fichiers que des outils importent, les
+decisions et regles du wiki (`docs/wiki/decisions/`, `durable-rules.md`, `backlog.d/`), les fichiers
+inconnus, les liens symboliques. Un mainteneur qui l'a lue la fusionne alors avec le bouton : ca reste
+une approbation, pas un refus. **Mainteneur** : approuver une telle pull request autorise du code qui tournera sur des machines de
 confiance (runners de CI, deploiements, builds avec secrets) : relis-la comme telle. Pour retirer une
 approbation sur un fork, retire le label (c'est le seul moyen : une relecture d'un fork ne declenche
 rien).

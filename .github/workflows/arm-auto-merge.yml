@@ -431,43 +431,87 @@ jobs:
           # Written ONCE, here. Why a fork's pull request is judged by paths at all: after the merge,
           # code runs where a fork author never was - workflows, `scripts/`, `tools/`,
           # `infrastructure/`, the Makefile, `.husky`, Dockerfiles, `package.json` lifecycle scripts and
-          # `build.rs` run on the owner's runners and deploy hosts; a maintainer's approval authorizes
-          # what the approver READ, so the arming only waits for it where nothing outside the app
-          # itself can run. A refused path is not a refusal of the pull request: the status still
-          # follows the approval, and a maintainer who has read the change merges it with the button.
-          #   frontend/src/        .ts .svelte .css .json and images, NOT `lib/security/` (its `.js` is
-          #                        imported by `kit.config.js` at build time), NOT `lib/wasm/` and
-          #                        `lib/proto/` (generated, never committed) and NOT any `.js`, `.mjs`,
-          #                        `.cjs` or `.sh` (config and scripts run at build)
+          # `build.rs` run on the owner's runners and deploy hosts, and the GATES themselves (tests,
+          # ratchets, baselines, allowlists, lint and compiler config) decide what merges later; a
+          # maintainer's approval authorizes what the approver READ. A refused path is not a refusal
+          # of the pull request: the status still follows the approval, and a maintainer who has read
+          # the change merges it with the button. EVERY exclusion is matched on the LOWERCASED path
+          # (a case-insensitive checkout must not walk round it); an inclusion is exact.
+          #   frontend/src/        .ts .svelte .css .json and png/jpg/webp (no svg), NOT any `.js`, `.mjs`,
+          #                        `.cjs`, `.sh` (config and scripts run at build), NOT `test/` (the
+          #                        vitest setup and the source walk), NOT `lib/security/`, `lib/wasm/`,
+          #                        `lib/proto/`, `lib/styles/markupSources.ts`, and NOT any file a tool
+          #                        imports DIRECTLY (the list below; B42 of
+          #                        `arm-auto-merge-app.test.sh` recomputes it from the tools and fails if
+          #                        one imports another file this function accepts). What THOSE files
+          #                        import in turn is not followed: it is the same app code the
+          #                        maintainer's approval reads
           #   frontend/messages/   `*.json` (Paraglide compiles them into the app)
-          #   apps/<name>/src/     `.ts`, NOT a test or spec file and NOT anything under `migrations/`
-          #                        (the deploy applies it). The app's own code runs on the CI runner
-          #                        when `main` is tested (`boot-nest-apps`): the approver reads it
-          #   docs/                `.md` and images, NOT `docs/wiki/backlog.d/` and `docs/wiki/backlog.md`
-          #                        (a release gate reads which readings are owed)
+          #   apps/<name>/src/     `.ts`, NOT anything under `migrations/` (the deploy applies it)
+          #   docs/                `.md` and png/jpg/webp, NOT `docs/wiki/backlog.d/`, `backlog.md` (a
+          #                        release gate reads which readings are owed), `docs/wiki/decisions/`
+          #                        and `docs/wiki/durable-rules.md` (agents read them as authority)
           #   changelog.d/         `<name>.md`, NOT its README
+          # EVERYWHERE: not a `package.json`, a `tsconfig*.json` or an `.oxlintrc*`, and not a file whose
+          # path says `ratchet`, `allowlist` or `baseline` (they are the gates' own numbers).
+          # A TEST (`*.test.*`, `*.spec.*`, `*-spec.*`) MAY ONLY BE ADDED: a contributor must be able to
+          # bring one, and a modified, deleted or renamed test is a gate weakened. An added test under
+          # `apps/` runs on the self-hosted CI runner only AFTER the merge, i.e. after the maintainer's
+          # approval of it, so the approver reads it as code that will run there.
           # A path counts only when it is plain ASCII (no space, backslash or quote) and BOTH its
-          # `filename` and its `previous_filename` are on the list, so a rename in or out is judged by
-          # either end. A file that is not a regular file (a symlink, a submodule, anything but mode
-          # 100644 or 100755 in the head's tree) is never armed, and a tree that cannot be read or is
-          # truncated fails closed. Unmatched names, `src-tauri`, `docs.sh`, `frontend/src2/`: refused.
-          fork_allowed() { # <path>
-            local p="$1"
+          # `filename` and its `previous_filename` are judged (the old name of a rename as a removal), so
+          # a rename in or out is judged by either end. A file that is not a regular file (a symlink, a
+          # submodule, anything but mode 100644 or 100755 in the head's tree) is never armed, and a tree
+          # that cannot be read or is truncated fails closed. Unmatched names, `src-tauri`, `docs.sh`,
+          # `frontend/src2/`: refused.
+          fork_tool_imports='
+          frontend/src/lib/live/constants.ts
+          frontend/src/lib/mediacrypto.ts
+          frontend/src/lib/mls-client/mlsstateseal.ts
+          frontend/src/lib/security/csppolicy.js
+          frontend/src/lib/services/callsfuleg.ts
+          frontend/src/lib/styles/markupsources.ts
+          frontend/src/lib/utils/callaudio.ts
+          frontend/src/lib/utils/calle2ereport.ts
+          frontend/src/lib/utils/callkeys.ts
+          frontend/src/lib/utils/callnoisesuppression.ts
+          frontend/src/lib/utils/callvideo.ts
+          frontend/src/lib/utils/callvideoframe.ts
+          frontend/src/lib/utils/callvideoquality.ts
+          frontend/src/lib/utils/emojisvg.ts
+          frontend/src/lib/utils/soundpalette.ts
+          frontend/src/lib/utils/useravatarcache.ts
+          frontend/src/lib/utils/users/displayname.ts
+          frontend/src/lib/video/preparevideoforupload.ts
+          frontend/src/lib/video/videoencodertuning.ts
+          frontend/src/lib/video/videoencodingplan.ts
+          '
+          fork_why='changes or renames'
+          fork_allowed() { # <path> <status of that path: added, modified, removed, renamed ...>
+            local p="$1" st="$2" lp="${1,,}" base
+            fork_why='changes or renames'
             [[ "$p" =~ ^[][A-Za-z0-9_./@+()=,~-]+$ ]] || return 1
             [[ "$p" == *..* ]] && return 1
-            case "$p" in
-              frontend/src/lib/security/* | frontend/src/lib/wasm/* | frontend/src/lib/proto/*) return 1 ;;
-              frontend/src/*) [[ "$p" =~ \.(ts|svelte|css|json|svg|png|jpg|jpeg|webp)$ ]] ;;
-              frontend/messages/*) [[ "$p" =~ ^frontend/messages/[^/]+\.json$ ]] ;;
-              apps/*/src/*)
-                [[ "$p" =~ ^apps/[^/]+/src/.+\.ts$ ]] || return 1
-                [[ "$p" =~ (^|/)migrations/ ]] && return 1
-                [[ "$p" =~ \.(spec|test|e2e-spec)\.ts$ ]] && return 1
-                return 0
+            base="${lp##*/}"
+            case "$base" in package.json | tsconfig*.json | .oxlintrc*) return 1 ;; esac
+            case "$lp" in
+              *ratchet* | *allowlist* | *baseline*) return 1 ;;
+              frontend/src/test/* | frontend/src/lib/security/* | frontend/src/lib/wasm/* | frontend/src/lib/proto/* | frontend/src/lib/styles/markupsources.ts) return 1 ;;
+              docs/wiki/backlog.d/* | docs/wiki/backlog.md | docs/wiki/decisions/* | docs/wiki/durable-rules.md | changelog.d/readme.md) return 1 ;;
+              */migrations/* | migrations/*) return 1 ;;
+            esac
+            grep -qxF -- "$lp" <<<"$fork_tool_imports" && return 1
+            # An existing test is a gate: only an ADDED one is armed.
+            case "$base" in
+              *.test.* | *.spec.* | *-spec.*)
+                if [ "$st" != 'added' ]; then fork_why='modifies, deletes or renames the existing test'; return 1; fi
                 ;;
-              docs/wiki/backlog.d/* | docs/wiki/backlog.md) return 1 ;;
+            esac
+            case "$p" in
+              frontend/src/*) [[ "$p" =~ \.(ts|svelte|css|json|png|jpg|jpeg|webp)$ ]] ;;
+              frontend/messages/*) [[ "$p" =~ ^frontend/messages/[^/]+\.json$ ]] ;;
+              apps/*/src/*) [[ "$p" =~ ^apps/[^/]+/src/.+\.ts$ ]] ;;
               docs/*) [[ "$p" =~ \.(md|png|jpg|jpeg|webp)$ ]] ;;
-              changelog.d/README.md) return 1 ;;
               changelog.d/*) [[ "$p" =~ ^changelog.d/[^/]+\.md$ ]] ;;
               *) return 1 ;;
             esac
@@ -481,12 +525,10 @@ jobs:
             exit 0
           }
           if [ "${IS_FORK:?}" = 'true' ]; then
-            while IFS= read -r path; do
-              [ -n "$path" ] || continue
-              fork_allowed "$path" || fork_refusal "$path" "changes or renames"
-            done <<<"$touched"
-            if ! changed="$(gh api "repos/$REPO/pulls/$PR/files?per_page=100" --paginate --jq '.[] | select(.status != "removed") | .filename')"; then
-              echo "::error::#$PR: its changed files could not be read again for their modes - not armed."
+            # `|` between the three fields, and a row that is not exactly three fields is refused: a
+            # path holding the separator cannot shift one field into the next.
+            if ! rows="$(gh api "repos/$REPO/pulls/$PR/files?per_page=100" --paginate --jq '.[] | [.filename, (.previous_filename // ""), (.status // "")] | join("|")')"; then
+              echo "::error::#$PR: its changed files could not be read again for their status and modes - not armed."
               echo "armable=false" >> "$GITHUB_OUTPUT"
               disarm_if_armed "the file modes could not be read"
               exit 1
@@ -497,6 +539,13 @@ jobs:
               disarm_if_armed "the tree could not be read"
               exit 1
             fi
+            while IFS='|' read -r f prev st rest; do
+              [ -n "$f$prev$st$rest" ] || continue
+              if [ -n "$rest" ] || [[ ! "$st" =~ ^[a-z]+$ ]]; then fork_refusal "$f|$prev|$st" "has a file row that cannot be read:"; fi
+              fork_allowed "$f" "$st" || fork_refusal "$f" "$fork_why"
+              if [ -n "$prev" ]; then fork_allowed "$prev" removed || fork_refusal "$prev" "$fork_why"; fi
+            done <<<"$rows"
+            changed="$(awk -F'|' '$3 != "removed" { print $1 }' <<<"$rows")"
             names="$(jq -Rn '[inputs | select(length > 0)]' <<<"$changed")"
             irregular="$(jq -r --argjson names "$names" 'if .truncated then "TRUNCATED" else ([.tree[] | select(.path as $p | $names | index($p))]) as $t
               | if ($t | length) != ($names | length) then "MISSING"

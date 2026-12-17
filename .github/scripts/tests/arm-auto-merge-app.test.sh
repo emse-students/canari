@@ -21,6 +21,7 @@ set -uo pipefail
 
 here="$(cd "$(dirname "$0")" && pwd)"
 wf="$here/../../workflows/arm-auto-merge.yml"
+ROOT="$(cd "$here/../../.." && pwd)"
 work="$(mktemp -d)"
 # A drive-style path where the shell has one (Git Bash on Windows): a native jq or bash child cannot
 # read a /tmp path the MSYS layer would otherwise have to convert for it.
@@ -1132,7 +1133,8 @@ fi
 # is never armed. CASE_FORK=true is what the workflow binds IS_FORK to (head repo is not this repo).
 # The fork's files: `ffix` is the well-formed fork (one allowed file), `ffiles` replaces its list, and
 # `fork_case` serves the head's tree for it (every changed file a regular one) before the run.
-ffiles() { jq -n '$ARGS.positional | map({filename: .})' --args "$@" >"$work/fix/pulls_5_files_per_page_100.json"; }
+# An argument is `path` (status modified) or `path#status` (`#` is not a path character).
+ffiles() { jq -n '$ARGS.positional | map(split("#") | {filename: .[0], status: (.[1] // "modified")})' --args "$@" >"$work/fix/pulls_5_files_per_page_100.json"; }
 ffix() { fixtures; ffiles frontend/src/lib/a.ts; }
 fork_case() {
   if [ -z "${CASE_NO_TREE:-}" ]; then
@@ -1200,7 +1202,7 @@ refused_fork() { # <name> <file>... : the same, but outside the list -> not arme
 }
 allowed_fork "frontend/src .ts" frontend/src/lib/utils/a.ts
 allowed_fork "frontend/src .svelte route with brackets and parentheses" 'frontend/src/routes/(app)/[id]/+page.svelte'
-allowed_fork "frontend/src .css, .json and an image" frontend/src/app.css frontend/src/lib/utils/emojiSvgNames.json frontend/src/lib/a.svg
+allowed_fork "frontend/src .css, .json and an image" frontend/src/app.css frontend/src/lib/utils/emojiSvgNames.json frontend/src/lib/a.png
 allowed_fork "frontend/messages json" frontend/messages/fr.json
 allowed_fork "apps/<name>/src .ts" apps/core-service/src/auth/x.ts
 allowed_fork "docs markdown and an image" docs/wiki/cicd.md docs/user-guide/a.png
@@ -1219,7 +1221,6 @@ refused_fork "build.rs" frontend/src-tauri/build.rs
 refused_fork "a migration" apps/core-service/src/migrations/1700000000000-x.ts
 refused_fork "a migration directory deeper" apps/core-service/src/db/migrations/x.ts
 refused_fork "an unknown top-level file" SOMETHING.md
-refused_fork "a test of an app" apps/core-service/src/auth/x.spec.ts
 refused_fork "an app Rust file" apps/core-service/src/main.rs
 refused_fork "a security module of the frontend (imported by the build config)" frontend/src/lib/security/cspPolicy.js
 refused_fork "a .js under frontend/src" frontend/src/lib/a.js
@@ -1235,22 +1236,59 @@ refused_fork "a path with a space" 'frontend/src/lib/a b.ts'
 refused_fork "a path with a dot-dot" 'frontend/src/../../x.ts'
 refused_fork "an uppercase extension" frontend/src/lib/A.TS
 refused_fork "one refused file among allowed ones" frontend/src/lib/a.ts docs/a.md infrastructure/x.yml
+# THE SECOND SECURITY REVIEW (2026-12-17): the gates themselves, tests only ADDED, lowercase, tool imports.
+allowed_fork "an ADDED frontend test" 'frontend/src/lib/utils/x.test.ts#added'
+allowed_fork "an ADDED frontend spec" 'frontend/src/lib/utils/x.spec.ts#added'
+allowed_fork "an ADDED app spec (it runs on the self-hosted runner only after the merge, so after the approval)" 'apps/core-service/src/auth/x.spec.ts#added'
+allowed_fork "an ADDED app e2e spec" 'apps/core-service/src/auth/x.e2e-spec.ts#added'
+refused_fork "a MODIFIED frontend test" 'frontend/src/lib/utils/x.test.ts#modified'
+refused_fork "a DELETED frontend test" 'frontend/src/lib/utils/x.test.ts#removed'
+refused_fork "a RENAMED frontend test" 'frontend/src/lib/utils/y.test.ts#renamed'
+refused_fork "a MODIFIED app spec" 'apps/core-service/src/auth/x.spec.ts#modified'
+refused_fork "a modified app e2e spec" 'apps/core-service/src/auth/x.e2e-spec.ts#modified'
+refused_fork "a test with no status at all" 'frontend/src/lib/utils/x.test.ts#'
+refused_fork "an added test inside frontend/src/test/ (the vitest setup and the source walk)" 'frontend/src/test/setup.ts#added'
+refused_fork "an added test deeper in frontend/src/test/" 'frontend/src/test/guards/x.test.ts#added'
+refused_fork "a ratchet file" frontend/src/lib/utils/ratchet.json
+refused_fork "a file named for a ratchet" frontend/src/lib/utils/zratchetz.ts
+refused_fork "an allowlist file" frontend/src/lib/utils/dead-code-allowlist.json
+refused_fork "a baseline file" frontend/src/lib/utils/baseline.json
+refused_fork "markupSources.ts (imported by the harness and a guard)" frontend/src/lib/styles/markupSources.ts
+refused_fork "a package.json under frontend/src" frontend/src/lib/package.json
+refused_fork "a tsconfig.json under frontend/src" frontend/src/lib/tsconfig.json
+refused_fork "a tsconfig.app.json under frontend/src" frontend/src/lib/tsconfig.app.json
+refused_fork "an .oxlintrc.json under frontend/src" frontend/src/.oxlintrc.json
+refused_fork "docs/wiki/decisions" docs/wiki/decisions/2026-12-17/x.md
+refused_fork "docs/wiki/durable-rules.md" docs/wiki/durable-rules.md
+refused_fork "an svg" frontend/src/lib/a.svg
+refused_fork "a tool-imported file: lib/live/constants.ts" frontend/src/lib/live/constants.ts
+refused_fork "a tool-imported file: lib/utils/soundPalette.ts" frontend/src/lib/utils/soundPalette.ts
+refused_fork "a row with no status" frontend/src/lib/utils/x.ts#
+# Every exclusion is matched on the LOWERCASED path: another spelling of an excluded path is refused.
+refused_fork "Security in another case" frontend/src/lib/Security/x.ts
+refused_fork "Test in another case" frontend/src/Test/setup.ts
+refused_fork "Decisions in another case" docs/Wiki/Decisions/x.md
+refused_fork "Migrations in another case" apps/core-service/src/Migrations/x.ts
+refused_fork "SoundPalette in another case" frontend/src/lib/utils/SoundPalette.ts
+refused_fork "MarkupSources in another case" frontend/src/lib/styles/MarkupSources.ts
+refused_fork "a RATCHET in capitals" frontend/src/lib/utils/RATCHET.json
+refused_fork "a Package.json in another case" frontend/src/lib/Package.json
 # Renames: BOTH names are judged.
 ffix; events labeled boss
-edit pulls_5_files_per_page_100 '. = [{filename: "frontend/src/lib/new.ts", previous_filename: "infrastructure/old.sh"}]'
+edit pulls_5_files_per_page_100 '. = [{filename: "frontend/src/lib/new.ts", previous_filename: "infrastructure/old.sh", status: "renamed"}]'
 CASE_ACTION=labeled CASE_APPROVED=true FAKE_PERMS="boss=admin" fork_case
 if [ "$st" = 0 ] && ! armed && grep -q 'infrastructure/old.sh' <<<"$out"; then pass "B41 refused: a rename from a refused path to an allowed one"; else fail "B41 a rename out of infrastructure/ passed (exit $st)" "$out"; fi
 ffix; events labeled boss
-edit pulls_5_files_per_page_100 '. = [{filename: "scripts/new.sh", previous_filename: "frontend/src/lib/old.ts"}]'
+edit pulls_5_files_per_page_100 '. = [{filename: "scripts/new.sh", previous_filename: "frontend/src/lib/old.ts", status: "renamed"}]'
 CASE_ACTION=labeled CASE_APPROVED=true FAKE_PERMS="boss=admin" fork_case
 if [ "$st" = 0 ] && ! armed && grep -q 'scripts/new.sh' <<<"$out"; then pass "B41 refused: a rename from an allowed path to a refused one"; else fail "B41 a rename into scripts/ passed (exit $st)" "$out"; fi
 ffix; events labeled boss
-edit pulls_5_files_per_page_100 '. = [{filename: "frontend/src/lib/new.ts", previous_filename: "frontend/src/lib/old.ts"}]'
+edit pulls_5_files_per_page_100 '. = [{filename: "frontend/src/lib/new.ts", previous_filename: "frontend/src/lib/old.ts", status: "renamed"}]'
 CASE_ACTION=labeled CASE_APPROVED=true FAKE_PERMS="boss=admin" fork_case
 if [ "$st" = 0 ] && armed_on_label; then pass "B41 allowed: a rename inside the allowlist"; else fail "B41 an allowed rename was refused (exit $st)" "$out"; fi
 # A deleted file is not in the head's tree, and is not asked to be.
 ffix; events labeled boss
-edit pulls_5_files_per_page_100 '. = [{filename: "frontend/src/lib/gone.ts", status: "removed"}, {filename: "frontend/src/lib/a.ts"}]'
+edit pulls_5_files_per_page_100 '. = [{filename: "frontend/src/lib/gone.ts", status: "removed"}, {filename: "frontend/src/lib/a.ts", status: "modified"}]'
 CASE_ACTION=labeled CASE_APPROVED=true FAKE_PERMS="boss=admin" fork_case
 if [ "$st" = 0 ] && armed_on_label; then pass "B41 allowed: a deleted file under an allowed prefix (no mode to read)"; else fail "B41 a deletion was refused (exit $st)" "$out"; fi
 # A refused path disarms an armed pull request, except on a maintainer's own hand-made arming event.
@@ -1304,15 +1342,58 @@ case_refused_migration() { ffix; events labeled boss; ffiles apps/core-service/s
 case_refused_lookalike() { ffix; events labeled boss; ffiles frontend/src-tauri/src/x.ts; CASE_ACTION=labeled CASE_APPROVED=true FAKE_PERMS="boss=admin" fork_case; }
 case_refused_rename_out() {
   ffix; events labeled boss
-  edit pulls_5_files_per_page_100 '. = [{filename: "frontend/src/lib/new.ts", previous_filename: "infrastructure/old.sh"}]'
+  edit pulls_5_files_per_page_100 '. = [{filename: "frontend/src/lib/new.ts", previous_filename: "infrastructure/old.sh", status: "renamed"}]'
   CASE_ACTION=labeled CASE_APPROVED=true FAKE_PERMS="boss=admin" fork_case
 }
 case_symlink() { ffix; events labeled boss; CASE_MODE="frontend/src/lib/a.ts=120000" CASE_ACTION=labeled CASE_APPROVED=true FAKE_PERMS="boss=admin" fork_case; }
-mutant_flips "fork-allowlist" 's#fork_allowed "\$path" \|\| fork_refusal#true || fork_refusal#' case_refused_infra armed
-mutant_flips "fork-migrations" 's#\[\[ "\$p" =~ \(\^\|/\)migrations/ \]\] && return 1#true#' case_refused_migration armed
+mutant_flips "fork-allowlist" 's#fork_allowed "\$f" "\$st" \|\| fork_refusal#true || fork_refusal#' case_refused_infra armed
+mutant_flips "fork-migrations" 's#\*/migrations/\* \| migrations/\*\) return 1 ;;#NEVER) return 1 ;;#' case_refused_migration armed
 mutant_flips "fork-prefix-anchor" 's#frontend/src/\*\) \[\[#frontend/src*) [[#' case_refused_lookalike armed
-mutant_flips "fork-previous-name" 's#done <<<"\$touched"#done < <(cut -f1 <<<"$listing")#' case_refused_rename_out armed
+mutant_flips "fork-previous-name" 's#if \[ -n "\$prev" \]; then fork_allowed#if false; then fork_allowed#' case_refused_rename_out armed
 mutant_flips "fork-file-mode" 's#select\(\.mode != "100644" and \.mode != "100755"\)#select(false)#' case_symlink armed
+
+# The new gates, each cut out must flip its case (a case that still passes without its gate proves nothing).
+case_files() { ffix; events labeled boss; ffiles "${FILES[@]}"; CASE_ACTION=labeled CASE_APPROVED=true FAKE_PERMS="boss=admin" fork_case; }
+FILES=('frontend/src/lib/x.test.ts#modified'); mutant_flips "fork-tests-added-only" 's#if \[ "\$st" != .added. \]; then fork_why=#if false; then fork_why=#' case_files armed
+FILES=('frontend/src/test/setup.ts#added'); mutant_flips "fork-test-directory" 's#frontend/src/test/\* \| ##' case_files armed
+FILES=(frontend/src/lib/ratchet.json); mutant_flips "fork-ratchet" 's#\*ratchet\* \| ##' case_files armed
+FILES=(frontend/src/lib/y-allowlist.json); mutant_flips "fork-allowlist-name" 's#\*allowlist\* \| ##' case_files armed
+FILES=(frontend/src/lib/baseline.json); mutant_flips "fork-baseline" 's#\| \*baseline\*\) return 1#) return 1#' case_files armed
+FILES=(frontend/src/lib/styles/markupSources.ts); mutant_flips "fork-markup-sources" 's# \| frontend/src/lib/styles/markupsources\.ts##; /^frontend\/src\/lib\/styles\/markupsources\.ts$/d' case_files armed
+FILES=(frontend/src/lib/package.json); mutant_flips "fork-package-json" 's#package\.json \| ##' case_files armed
+FILES=(frontend/src/lib/tsconfig.json); mutant_flips "fork-tsconfig" 's#tsconfig\*\.json \| ##' case_files armed
+FILES=(frontend/src/.oxlintrc.json); mutant_flips "fork-oxlintrc" 's# \| \.oxlintrc\*##' case_files armed
+FILES=(docs/wiki/decisions/x.md); mutant_flips "fork-decisions" 's#docs/wiki/decisions/\* \| ##' case_files armed
+FILES=(docs/wiki/durable-rules.md); mutant_flips "fork-durable-rules" 's# \| docs/wiki/durable-rules\.md##' case_files armed
+FILES=(frontend/src/lib/a.svg); mutant_flips "fork-no-svg" 's#css\|json\|png#css|json|svg|png#' case_files armed
+FILES=(frontend/src/lib/Security/x.ts); mutant_flips "fork-lowercase" 's#lp="\$\{1,,\}"#lp="$1"#' case_files armed
+FILES=(frontend/src/lib/live/constants.ts); mutant_flips "fork-tool-imports" 's#grep -qxF -- "\$lp" <<<"\$fork_tool_imports" && return 1#false#' case_files armed
+FILES=(frontend/src/lib/utils/x.ts#); mutant_flips "fork-row-status" 's#\|\| \[\[ ! "\$st" =~ \^\[a-z\]\+\$ \]\]; then#|| false; then#' case_files armed
+
+# ── B42: NO FILE A TOOL IMPORTS CAN BE ARMED FROM A FORK (second security review of #4986) ─────────
+# fork-tool-imports.mjs recomputes, from the tracked tools, scripts, e2e pages and build configs, every
+# frontend/src file they import; the allowlist function (extracted from the workflow, the very text that
+# ships) must refuse each of them whatever its status. A tool that starts importing another file fails here,
+# and the fix is to add it to `fork_tool_imports` in arm-auto-merge.yml.
+sed -n "/^fork_tool_imports='/,/^fork_refusal() {/p" "$work/step.raw" | sed '$d' >"$work/fork-allowed.sh"
+imported_gaps() { # <script defining fork_allowed> -> the imported files it would accept
+  local f gaps=''
+  while IFS= read -r f; do
+    [ -n "$f" ] || continue
+    # shellcheck source=/dev/null
+    if (. "$1"; fork_allowed "$f" added); then gaps="$gaps $f"; fi
+  done < <(cd "$ROOT" && bun .github/scripts/tests/fork-tool-imports.mjs)
+  echo "$gaps"
+}
+gaps="$(imported_gaps "$work/fork-allowed.sh")"
+if [ -z "${gaps// /}" ]; then pass "B42 every frontend/src file a tool imports is refused for a fork"; else fail "B42 an allowlist entry is missing for:$gaps"; fi
+n_imports="$(cd "$ROOT" && bun .github/scripts/tests/fork-tool-imports.mjs | grep -c .)"
+if [ "$n_imports" -ge 15 ]; then pass "B42 the scan finds the tools' imports ($n_imports files), so an empty result cannot pass for a clean one"; else fail "B42 the scan found only $n_imports files"; fi
+sed '/^frontend\/src\/lib\/utils\/soundpalette\.ts$/d' "$work/fork-allowed.sh" >"$work/fork-allowed-mutant.sh"
+if cmp -s "$work/fork-allowed.sh" "$work/fork-allowed-mutant.sh"; then fail "B42 mutation changed nothing"; else
+  gaps="$(imported_gaps "$work/fork-allowed-mutant.sh")"
+  if grep -q soundPalette <<<"$gaps"; then pass "B42 without its list entry a tool-imported file is accepted, and the check says which"; else fail "B42 the missing entry was not noticed" "$gaps"; fi
+fi
 
 # ── B20: `pull_request_target` runs with the base repository's secrets: it never checks out ───────
 if grep -qE '^\s*-?\s*uses:\s*actions/checkout' "$wf"; then

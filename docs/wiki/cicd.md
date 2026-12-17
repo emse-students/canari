@@ -4231,11 +4231,18 @@ left their pull requests without it, mergeable only by an admin bypass. The job 
 
   | Allowed | Why it is narrower than the prefix |
   | --- | --- |
-  | `frontend/src/**` as `.ts .svelte .css .json` and images | not `lib/security/` (its `.js` is imported by `kit.config.js` at build); not `lib/wasm/`, `lib/proto/` (generated, never committed); no `.js .mjs .cjs .sh` (config and scripts run at build). `src-tauri/` is a different directory |
+  | `frontend/src/**` as `.ts .svelte .css .json` and png/jpg/webp (no svg) | not `test/` (the vitest setup and the source walk are gates); not `lib/security/` (its `.js` is imported by `kit.config.js` at build); not `lib/wasm/`, `lib/proto/` (generated, never committed); not `lib/styles/markupSources.ts`; no `.js .mjs .cjs .sh` (config and scripts run at build); **not any file a tool, script, e2e page or build config imports DIRECTLY** (`fork_tool_imports`, 20 files today, among them `lib/live/constants.ts` and `lib/utils/soundPalette.ts`: B42 recomputes the list with `.github/scripts/tests/fork-tool-imports.mjs` and fails when a tool imports another accepted file). What those files import in turn is not followed (it is the app code the approval reads). `src-tauri/` is a different directory |
   | `frontend/messages/*.json` | Paraglide compiles them into the app |
-  | `apps/<name>/src/**/*.ts` | not a test or spec file, not `migrations/` (the deploy applies it), no Rust. The app's own code runs on the self-hosted CI runner when `main` is tested (`boot-nest-apps`): the approver reads it as such |
-  | `docs/**` as `.md` and images | not `docs/wiki/backlog.d/` nor `docs/wiki/backlog.md`: a release gate reads which readings are owed, and deleting an entry would lift it |
+  | `apps/<name>/src/**/*.ts` | not `migrations/` (the deploy applies it), no Rust. The app's own code runs on the self-hosted CI runner when `main` is tested (`boot-nest-apps`), and **a test ADDED there runs on it only after the merge, i.e. after the approval of it**: the approver reads it as code that will run there |
+  | `docs/**` as `.md` and png/jpg/webp | not `docs/wiki/backlog.d/` nor `backlog.md` (a release gate reads which readings are owed), not `docs/wiki/decisions/` nor `docs/wiki/durable-rules.md` (agents read them as authority) |
   | `changelog.d/<name>.md` | not its README |
+
+  **Everywhere**: not a `package.json`, `tsconfig*.json` or `.oxlintrc*`; not a file whose path contains
+  `ratchet`, `allowlist` or `baseline` (the gates' own numbers). **A test (`*.test.*`, `*.spec.*`,
+  `*-spec.*`) is armed only when its status is `added`**: a contributor must be able to bring one, while a
+  modified, deleted or renamed one is a gate weakened (the old name of a rename counts as a deletion).
+  **Every exclusion is matched on the lowercased path**, so `Security/` or `Test/` is refused as well; an
+  inclusion is exact.
 
   Everything else is refused, including `infrastructure/`, `scripts/`, `tools/`, `.github/`, `.husky/`,
   the Makefile, Dockerfiles, any `package.json`, `build.rs`, a migration and an unknown top-level file.
