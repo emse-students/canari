@@ -59,20 +59,12 @@ superseded by decision 12 of [owner-decisions-of-2026-11-30](../decisions/owner-
 
 The durable base exists (`owedWrites.ts`, #4334). **Shipped on it:** the post reaction (rows 18, 25 for the reel double tap) and the poll vote (row 19), kinds `post-reaction` and `post-vote` in `posts/postSetWritesOwed.ts` ([offline-and-weak-network](../frontend/offline-and-weak-network.md#post-reactions-and-poll-votes-are-owed-2026-12-08)); and the comment like, edit and delete (row 21), kinds `comment-like`, `comment-edit`, `comment-delete` in `posts/commentWritesOwed.ts` ([offline](../offline.md#the-comment-writes-the-screen-copies-and-the-admin-pre-flight-1111)). **Remains, one kind and one handler each:** follow, unfollow and follow request (22), block, mute and unblock (55; a block that cannot reach the server must be TOLD, a safety act), notification preferences (41), joining an association (36), bell mark-read (44).
 
-### P3 - creating a conversation or adding a member offline is told after the tap, and the reaction notice to the author is dropped (2026-11-30)
+### P3 - the reaction notice to the author is dropped when the reaction is made offline (2026-11-30)
 
-
-_2026-12-10: retargeted from `1.10.1`: that version holds the work in flight and the P1 entries only (owner, 2026-12-10)._
-
-_2026-12-09: moved to 1.10.1 (was 1.9.1; 1.10.0 holds in-flight work only)._
-
-**Found** by the offline audit of 2026-11-30 ([offline](../offline.md) rows 6 and 7). Creating a DM or a
-group and adding a member need the peer's KeyPackage and a server-ordered commit, so they cannot be
-queued as a frame; the INTENT ("create a DM with X", "add Y") could be held and run at reconnect, value
-moderate, and until then the pre-flight message of
-[the pre-flight of the screens that need the server](../offline.md#the-comment-writes-the-screen-copies-and-the-admin-pre-flight-1111)
-covers it. `notifyReaction` is fire-and-forget: a reaction made offline is durable, but the push to the
-author is dropped; it could ride on the reaction's control entry.
+**Found** by the offline audit of 2026-11-30 ([offline](../offline.md) row 7). `notifyReaction` is
+fire-and-forget: a reaction made offline is durable, but the push to the author is dropped; it could
+ride on the reaction's control entry. (Telling the member BEFORE the tap that a conversation or a
+member add needs a connection was judged not worth building, 2026-12-17.)
 
 ### P3 - A leave made while the link is down loses its `memberLeft` notice for good (RM-8, 2026-10-25)
 
@@ -113,7 +105,7 @@ still queued that name it (the same byte match `dependsOnAny` already makes). A 
 target never came also needs a bound decided from durable state, not from a clock. Mechanism:
 [chat](../frontend/modules/chat.md#a-media-messages-edit-is-a-caption-edit-2026-11-11).
 
-### P3 - offline polish: composer images, comment media, the forms builder's reconnect trigger, the reels and the leaderboard caches (2026-11-30)
+### P3 - offline polish: composer images, comment media and the forms builder's reconnect trigger (2026-11-30)
 
 
 _2026-12-10: retargeted from `1.10.1`: that version holds the work in flight and the P1 entries only (owner, 2026-12-10)._
@@ -124,17 +116,7 @@ _2026-12-09: moved to 1.10.1 (was 1.9.1; 1.10.0 holds in-flight work only)._
 and none loses what a member typed: the post composer's images before "Publier" are not in its draft
 (held in memory, `postComposerDraft.ts`), nor is a GIF or an image of a comment; the forms builder's
 autosave resends on the raw `window` `online` event rather than `connectivity.onReconnect` (a trigger to
-try, fine, but not the shared signal); CanaReels keep no cache beyond what was already played (a "last N
-reels" copy is the only gain, low value); the Minesweeper leaderboard and replay are not stored.
-
-### P3 - offline, the profile page shows only "Impossible de charger le profil"
-
-
-_2026-12-10: retargeted from `1.10.1`: that version holds the work in flight and the P1 entries only (owner, 2026-12-10)._
-
-_2026-12-09: moved to 1.10.1 (was 1.9.1; 1.10.0 holds in-flight work only)._
-
-Seen on the Mi 9T, `1.9.0-alpha.7`, 2026-12-07, network off: the avatar button (top right) opens a page that says only "Erreur - Impossible de charger le profil", with no cached profile. The profile the app already holds (name, avatar) should draw from the device and say it is the kept copy, as the mail does ([offline](../offline.md)).
+try, fine, but not the shared signal).
 
 ### P3 - what the offline cold start fix still leaves open (Mi 9T, `v1.2.9-alpha.1`, 2026-10-15; re-read 2026-11-11)
 

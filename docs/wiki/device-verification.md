@@ -51,7 +51,7 @@ mechanism page. One run of the foreground series was discarded: the emoji was al
 the click removed it (a removal notifies nobody).
 
 **Code and measurement agree; no new defect.** The one gap that stays is the reactor's own offline case,
-already filed: [the p3 entry](backlog.d/owed-writes-and-offline-copies.md#p3---creating-a-conversation-or-adding-a-member-offline-is-told-after-the-tap-and-the-reaction-notice-to-the-author-is-dropped-2026-11-30)
+already filed: [the p3 entry](backlog.d/owed-writes-and-offline-copies.md#p3---the-reaction-notice-to-the-author-is-dropped-when-the-reaction-is-made-offline-2026-11-30)
 (`notifyReaction` is fire-and-forget, so the push of a reaction made offline is dropped).
 
 Left on dev: markers `RNz6ccv-*` and their reactions in the alpha/beta DM and the "SBXNGA" group, all test
