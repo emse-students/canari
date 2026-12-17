@@ -117,4 +117,8 @@ export class MinesweeperScore {
   /** True when every mine was flagged BEFORE the last move (the engine auto-flags at the win). NULL before. */
   @Column({ type: 'boolean', nullable: true })
   allMinesFlagged!: boolean | null;
+
+  /** True when the board held a safe cell showing 8 ("Super 8"). NULL before. */
+  @Column({ type: 'boolean', nullable: true })
+  hasEight!: boolean | null;
 }
