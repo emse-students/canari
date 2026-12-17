@@ -103,6 +103,7 @@ interface Row {
   cancelledBy?: string | null;
   mode: 'auto' | 'manual';
   reason: string | null;
+  targetUserId: string | null;
   duplicateSubject: string | null;
   targetSubject: string | null;
   completedBy?: string | null;
@@ -143,6 +144,7 @@ describe('AlumniMergeService', () => {
       duplicateUuid: DUP_UUID,
       duplicateUsername: 'alumni-0001',
       targetUuid: TARGET_UUID,
+      targetUserId: 'target-canari-id',
       held: {},
       requestedAt: new Date(),
       markedAt: null,
@@ -588,7 +590,12 @@ describe('AlumniMergeService', () => {
     it('lists a marked merge waiting for the sign-in', async () => {
       const { service } = make({ accounts: world(), rows: [{ markedAt: new Date() }] });
       expect(await service.listOpenMerges()).toEqual([
-        expect.objectContaining({ duplicateUuid: DUP_UUID, status: 'marked' }),
+        expect.objectContaining({
+          duplicateUuid: DUP_UUID,
+          status: 'marked',
+          // The page names the target from its Canari account, never from a uuid.
+          targetUserId: 'target-canari-id',
+        }),
       ]);
       expect(log.error).not.toHaveBeenCalled();
     });
