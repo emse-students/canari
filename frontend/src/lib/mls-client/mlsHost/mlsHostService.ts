@@ -122,6 +122,17 @@ interface WritesSettledSource {
   whenWritesSettled?: () => Promise<void>;
 }
 
+/**
+ * The commit fence (`BaseMlsService.fenceCommits`): refuses every NEW commit, external join and group
+ * creation, but not the checkpoints of those already running. Raised BEFORE waiting for the service's
+ * own commits, so the wait reads a zero that nothing can raise again (a loop such as
+ * `drainOwedInvitationsOnce` re-plans several commits; without the fence the second was granted after
+ * the barrier read zero, while the final checkpoint was written).
+ */
+interface CommitFenceSource {
+  fenceCommits?: () => void;
+}
+
 export interface MlsHostServiceRunnerDeps {
   /**
    * Builds the worker's MLS service (it may import it lazily). Called at the FIRST call, which the
@@ -185,6 +196,21 @@ export function createMlsHostServiceRunner(deps: MlsHostServiceRunnerDeps): MlsH
   /** The service built in this generation, set the moment its build resolves; `null` before and after. */
   let built: IMlsService | null = null;
   const destroyed = new WeakSet<IMlsService>();
+  const fenced = new WeakSet<IMlsService>();
+  /** Fences a service's commits once (`CommitFenceSource`); false when it exposes no fence. */
+  const fenceOnce = (service: IMlsService): boolean => {
+    const fence = (service as unknown as CommitFenceSource).fenceCommits;
+    if (typeof fence !== 'function') return false;
+    if (fenced.has(service)) return true;
+    fenced.add(service);
+    try {
+      fence.call(service);
+      deps.log('[MLS-HOST] the commits of the service are fenced');
+    } catch (error) {
+      deps.log(`[MLS-HOST] ERROR fencing the commits of the service threw: ${String(error)}`);
+    }
+    return true;
+  };
   let writerEndedWired = false;
   let writerEndedListener: ((reason: string) => void) | null = null;
 
@@ -337,6 +363,11 @@ export function createMlsHostServiceRunner(deps: MlsHostServiceRunnerDeps): MlsH
     if (destroyed.has(service)) return;
     destroyed.add(service);
     if (built === service) built = null;
+    // THE COMMITS ARE FENCED BEFORE THE DESTROY, HERE AND NOT IN `destroy()` (N2): after `lost` a member
+    // already running could post its second commit, since the entry read `refusesCommitsHere()`, never
+    // true in the worker. Done by the runner so a tab's own `destroy()` (a sign-out, a failed login)
+    // behaves exactly as it always did with the switch off.
+    fenceOnce(service);
     try {
       service.destroy();
       deps.log(`[MLS-HOST] the service is destroyed (${why})`);
@@ -415,6 +446,15 @@ export function createMlsHostServiceRunner(deps: MlsHostServiceRunnerDeps): MlsH
         deps.log('[MLS-HOST] closing the service: the gateway socket is paused');
       } catch (error) {
         deps.log(`[MLS-HOST] ERROR pausing the gateway socket threw: ${String(error)}`);
+      }
+      // NO NEW COMMIT FROM HERE ON, set BEFORE any wait below: the commits the service starts itself
+      // are waited for as a count (`settleLeadHolds`), and a count only terminates if nothing can
+      // raise it again. The members are drained, so none still needs to commit. A service with no
+      // fence is accused: the wait below would be a snapshot, not a proof.
+      if (!fenceOnce(service)) {
+        deps.log(
+          '[MLS-HOST] ERROR the service exposes no commit fence: the wait for its commits is a snapshot'
+        );
       }
       // THE SERVICE'S OWN WRITERS: a pull a member started or joined keeps decrypting and persisting
       // after the member's call returned, and destroy() latches `ended` on those writes - frames

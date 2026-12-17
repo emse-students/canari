@@ -29,7 +29,9 @@ export async function flushWorkerCheckpoint(): Promise<void> {
 }
 
 /**
- * Forgets the persister of the service that was just destroyed: the registry is module-global, and
+ * Forgets the persister of the service that was just destroyed, UNCONDITIONALLY (no owner is passed:
+ * the worker runs one service at a time and registers its persister itself, so whatever is
+ * registered when a destroy finishes is that service's). The registry is module-global, and
  * a re-elected worker's second service would otherwise checkpoint through the first one's persister,
  * which writes into a latched client (a join accepted by the server and never durable).
  */

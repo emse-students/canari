@@ -362,8 +362,8 @@ export class MlsHostCore {
    * (`hello`), or a tab's `mls` call on a worker that is not the owner. NEVER a timer - a worker that
    * re-queued by itself would loop on a cause that persists.
    *
-   * It reads the served build FRESH (an unreadable answer decides nothing, as everywhere here), and
-   * only if its build is still not served does it stay where it is. Then, once its previous service
+   * It reads the served build FRESH (an unreadable answer keeps a `retired` or `superseded` worker
+   * where it is: unknown is not served), and only if its build is still not served does it stay. Then, once its previous service
    * is DESTROYED (the runner refuses while a close still runs), it goes back to `waiting-for-lock`,
    * queues like a new worker - behind any writer still holding the locks - and builds a FRESH
    * service, loaded from disk, when it owns them.
@@ -377,6 +377,13 @@ export class MlsHostCore {
       const served = await this.deps.readServedBuild();
       // The phase may have moved while the server answered.
       if (this.snapshot.phase !== phase) return;
+      // AN UNREADABLE ANSWER (null) KEEPS A `retired` OR `superseded` WORKER OUT: both were put there
+      // because this build is not the one served, and "unknown" is not "served again" - the next
+      // member's act asks again. A `lost` worker lost a LOCK, not its build, so it re-queues anyway.
+      if (served === null && phase !== 'lost') {
+        this.deps.log(`[MLS-HOST] not re-electing (${why}): the served build could not be read`);
+        return;
+      }
       if (served !== null && served !== this.deps.build) {
         this.deps.log(
           `[MLS-HOST] not re-electing (${why}): the server serves ${served}, not this build`

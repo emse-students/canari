@@ -294,6 +294,48 @@ describe('the close of a worker that holds a socket and a persister', () => {
     expect(order).toEqual(['holds', 'flush', 'destroy']);
   });
 
+  it('fences the service commits BEFORE it waits for them, so the wait reads a zero nothing can raise (N1)', async () => {
+    const order: string[] = [];
+    let granted = 0;
+    let fenced = false;
+    const { core, connection } = await boot(
+      {
+        exportSecret: async () => 1,
+        pauseSocket: () => undefined,
+        fenceCommits: () => {
+          fenced = true;
+          order.push('fence');
+        },
+        destroy: () => order.push('destroy'),
+      },
+      {
+        // The loop of the service's own commits: one more is asked while the barrier is read.
+        settleLeadHolds: async () => {
+          order.push('holds');
+          if (!fenced) granted += 1;
+        },
+        flushCheckpoint: async () => {
+          order.push('flush');
+        },
+      }
+    );
+    await callMember(connection, 'exportSecret');
+    await retire(core);
+    expect(order).toEqual(['fence', 'holds', 'flush', 'destroy']);
+    expect(granted).toBe(0);
+  });
+
+  it('accuses a service with no commit fence at error, and still closes it (N1)', async () => {
+    const { core, connection, logs } = await boot({
+      exportSecret: async () => 1,
+      pauseSocket: () => undefined,
+      destroy: () => undefined,
+    });
+    await callMember(connection, 'exportSecret');
+    await retire(core);
+    expect(logs.some((l) => l.includes('ERROR the service exposes no commit fence'))).toBe(true);
+  });
+
   it("forgets the service's persister after the destroy, so a later service never checkpoints through it (B4)", async () => {
     const order: string[] = [];
     const { core, connection } = await boot(
@@ -440,6 +482,25 @@ describe('a lost lock destroys the service at once, at whatever step the close i
   });
 });
 
+describe('close(lost) fences the commits, then destroys, in the same turn (N2, at the runner)', () => {
+  it('a member running after the lock was lost can post no second commit', async () => {
+    const order: string[] = [];
+    const service = {
+      exportSecret: async () => 1,
+      pauseSocket: () => undefined,
+      fenceCommits: () => order.push('fence'),
+      destroy: () => order.push('destroy'),
+    };
+    const runner = createMlsHostServiceRunner({
+      create: async () => service as unknown as IMlsService,
+      log: () => undefined,
+    });
+    await runner.run({ member: 'exportSecret', args: [] }, {});
+    runner.close('lost');
+    expect(order).toEqual(['fence', 'destroy']);
+  });
+});
+
 describe('close(lost) destroys the built service SYNCHRONOUSLY (B1, at the runner)', () => {
   it('in the same turn as the call, while a final checkpoint is still being written', async () => {
     const order: string[] = [];
@@ -522,7 +583,9 @@ describe('a worker out of the race re-elects at a member act, with a fresh read 
 
   it('ONE open tab: its next mls call is the event, the call is refused, and the worker owns again with a FRESH service (B6)', async () => {
     const { services, notify } = twoServices();
-    const { core, connection, create } = await boot(services[0]);
+    const { core, connection, create } = await boot(services[0], {
+      readServedBuild: async () => '1.9.1',
+    });
     let n = 0;
     create.mockImplementation(async () => services[n++] as unknown as IMlsService);
     await callMember(connection, 'exportSecret');
@@ -548,7 +611,9 @@ describe('a worker out of the race re-elects at a member act, with a fresh read 
 
   it("a new tab's hello re-elects too", async () => {
     const { services, notify } = twoServices();
-    const { core, attach, connection, create } = await boot(services[0]);
+    const { core, attach, connection, create } = await boot(services[0], {
+      readServedBuild: async () => '1.9.1',
+    });
     let n = 0;
     create.mockImplementation(async () => services[n++] as unknown as IMlsService);
     await callMember(connection, 'exportSecret');
@@ -573,6 +638,46 @@ describe('a worker out of the race re-elects at a member act, with a fresh read 
     expect(core.currentSnapshot().phase).toBe('retired');
     // The server was rolled back to this build.
     served = '1.9.1';
+    await callMember(connection, 'exportSecret');
+    for (let i = 0; i < 8; i++) await settle();
+    expect(core.currentSnapshot().phase).toBe('owner');
+  });
+
+  it('an UNREADABLE served build keeps a retired worker out, and the next act with a readable one re-elects it (nit)', async () => {
+    let served: string | null = null;
+    const { core, connection, attach } = await boot(
+      { exportSecret: async () => 1, pauseSocket: () => undefined, destroy: () => undefined },
+      { readServedBuild: async () => served }
+    );
+    await retire(core, 'handed-over');
+    await attach(TAB_B, 'tab-2');
+    for (let i = 0; i < 8; i++) await settle();
+    expect(core.currentSnapshot().phase).toBe('retired');
+    served = '1.9.1';
+    await callMember(connection, 'exportSecret');
+    for (let i = 0; i < 8; i++) await settle();
+    expect(core.currentSnapshot().phase).toBe('owner');
+  });
+
+  it('a re-election asked while the previous service is not destroyed yet is declined, and the next act succeeds (reopen false)', async () => {
+    const { core, connection, attach } = await boot(
+      { exportSecret: async () => 1, pauseSocket: () => undefined, destroy: () => undefined },
+      { readServedBuild: async () => '1.9.1' }
+    );
+    await retire(core, 'handed-over');
+    const runner = (core as unknown as { deps: { service: { reopen: () => boolean } } }).deps
+      .service;
+    const real = runner.reopen.bind(runner);
+    let answers = [false, true];
+    const spy = vi.spyOn(runner, 'reopen').mockImplementation(() => {
+      const next = answers.shift() ?? true;
+      return next ? real() : false;
+    });
+    await attach(TAB_B, 'tab-2');
+    for (let i = 0; i < 8; i++) await settle();
+    // Declined: nothing queued, nothing built, the phase is where it was.
+    expect(spy).toHaveBeenCalledTimes(1);
+    expect(core.currentSnapshot().phase).toBe('retired');
     await callMember(connection, 'exportSecret');
     for (let i = 0; i < 8; i++) await settle();
     expect(core.currentSnapshot().phase).toBe('owner');
@@ -606,7 +711,9 @@ describe('a worker out of the race re-elects at a member act, with a fresh read 
 
   it("a stale service's late writer-ended signal is ignored after a re-election (generation)", async () => {
     const { services, notify, listeners } = twoServices();
-    const { core, connection, create } = await boot(services[0]);
+    const { core, connection, create } = await boot(services[0], {
+      readServedBuild: async () => '1.9.1',
+    });
     let n = 0;
     create.mockImplementation(async () => services[n++] as unknown as IMlsService);
     await callMember(connection, 'exportSecret');

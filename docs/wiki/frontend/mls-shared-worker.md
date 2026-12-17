@@ -504,20 +504,46 @@ HOLDS them must do, and what the page's lifecycle did for them from a document. 
 
 - **The close order** (`mlsHostService.ts`, `close(reason)`): refuse every new call, drain the members
   in flight, PAUSE THE GATEWAY SOCKET (the fence stops pulls, not live frames, so a frame arriving
-  mid-close would queue behind the wait for ever), wait for the service's own pull and drain
-  (`whenWritesSettled`), WAIT FOR THE COMMITS THE SERVICE STARTED ITSELF (`replanOwedInvitations`,
+  mid-close would queue behind the wait for ever), FENCE THE SERVICE'S COMMITS (`fenceCommits`, below), wait
+  for the service's own pull and drain (`whenWritesSettled`), WAIT FOR THE COMMITS THE SERVICE STARTED ITSELF (`replanOwedInvitations`,
   `settleUnresolvedCommits`, `startCommitBatch` take a lead hold, not an `mls` call, so the member drain
   never saw them: the same barrier the tab model waits on before it gives the lead up,
   `leadHoldsInFlight`, `settleWorkerLeadHolds`), AWAIT THE FINAL CHECKPOINT, then `destroy()`, then forget
-  the service's persister. `destroy()` latches the writes, so a checkpoint still owed afterwards would
+  the service's persister (unconditionally: the worker runs one service at a time and no owner is passed). `destroy()` latches the writes, so a checkpoint still owed afterwards would
   resolve `ended` and its state be lost: the flush comes first and the destroy, the phase and both locks
   wait for it (test: a deferred flush keeps `retiring`, both locks held, no destroy). A failed flush is
   accused at error and the close goes on (the disk keeps the last landed checkpoint, the server every
   frame no checkpoint covers). A flush that finds NO persister registered is a typed refusal
   (`MlsHostNoPersisterError`) accused at error, never a logged success; a runner built with no flusher
-  says so at error at every close. **Not paused before the member drain** (decided, reversible): a member
-  waiting on the socket would never end, and a live frame arriving during the drain is processed by the
-  scheduler and settled by `whenWritesSettled`.
+  says so at error at every close. **Not paused before the member drain** (decided, reversible): no member waits on the socket, so
+  pausing early would not hang the drain. The real cost is the other way round: while the socket stays
+  open, sustained traffic keeps feeding the scheduler and can PROLONG the drain; a live frame arriving
+  during it is processed and settled by `whenWritesSettled`. Left as is because the drain is raced
+  with the lock loss, so a long one costs time, never correctness, and the pause that follows it is what
+  stops the traffic for the waits that need an end.
+- **THE COMMIT FENCE (N1 and N2 of the delta review, closed here).** The barrier on lead holds waits for
+  a first zero, and nothing stopped the NEXT commit: `drainOwedInvitationsOnce` re-plans several, so a
+  second commit was granted while the final checkpoint was written, `destroy()` latched, and the
+  successor loaded a state without that epoch (reproduced). `BaseMlsService.fenceCommits()` refuses
+  every NEW commit transaction (`runCommitTransaction`, so each add, remove, replace and leaf refresh,
+  batched or not), external join and group creation, with the typed `CommitsFencedError` - NOT
+  `FollowerTabCommitError`, whose consumer tells the user to use the main tab. The checkpoints of
+  commits already running are NOT refused, so what a started commit owes still lands. The close raises
+  it right after the pause and BEFORE the waits, so the count the barrier reads cannot be raised
+  again: the wait terminates by construction, like `whenWritesSettled` for pulls (a service with no
+  fence is accused at error). The runner fences before EVERY destroy it performs (`destroyNow`), which closes N2: after `lost` a member already
+  running used to post its second commit, because the entry read `refusesCommitsHere()`, never true in
+  the worker. **It is the runner that fences, NOT `destroy()` itself** (tried first, refused by the suite:
+  `BaseMlsService.joinAfterRegistration.test.ts` runs an external join after a `destroy()`, and a tab's
+  own destroy must behave as it always did). **With the switch off nothing changes:** the field is
+  false for the life of a client nothing fences, and `fenceCommits` has one caller family (the worker's
+  runner); the whole frontend suite and the `twoTabCommit` gestures run unchanged, and a test pins that
+  a commit after `destroy()` still reaches the commit. A commit batch queued BEFORE the fence is not refused (it passed the entry):
+  the member drain awaits the batches a member enqueued (that promise IS the call), and the lead-hold
+  barrier that follows covers the ones the service enqueued itself. A real-worker reading of that last
+  claim is owed to 4b. Tests: `BaseMlsService.commitFence.test.ts` (each
+  gesture, an external join, a creation, a commit already running is not cut, `destroy()` alone does not fence), and the
+  close order `fence, holds, flush, destroy` in `mlsHostWorkerSocket.test.ts`.
   **OPEN GATE, belongs to pull request 4a/4b:** the worker has NO persister today - the persister is
   created by `setupMessageHandler`, which runs where the pipeline runs - so until the pipeline (or an
   equivalent registration) runs in the worker, every final checkpoint is accused at error and none is
@@ -583,7 +609,8 @@ against the code on 2026-12-17):
 
 | Gate | State | Test or reason |
 | --- | --- | --- |
-| `close()` FLUSHES a final checkpoint, then destroys (2b, recorded for 3) | CLOSED here, the persister's EXISTENCE is an open gate (4a/4b) | `drains the calls, pauses the socket, settles the writers, flushes the final checkpoint, THEN destroys`; `AWAITS the final checkpoint` (a deferred flush holds `retiring` and both locks); `waits for the commits the service started itself`; a flush with no persister is accused (`mlsHostCheckpoint.test.ts`); the persister is forgotten at the destroy; no persister exists in the worker until the pipeline does |
+| `close()` FLUSHES a final checkpoint, then destroys (2b, recorded for 3) | CLOSED here, the persister's EXISTENCE is an open gate (4a/4b) | `drains the calls, pauses the socket, settles the writers, flushes the final checkpoint, THEN destroys`; `AWAITS the final checkpoint` (a deferred flush holds `retiring` and both locks); `waits for the commits the service started itself`; `fences the service commits BEFORE it waits for them` (N1: the barrier alone waited for a first zero, the next commit of a loop was granted while the final checkpoint was written); `BaseMlsService.commitFence.test.ts` (a fenced client grants no new commit, a running one is not cut, `destroy()` alone does NOT fence); `close(lost) fences the commits, then destroys, in the same turn` (N2); a flush with no persister is accused (`mlsHostCheckpoint.test.ts`); the persister is forgotten at the destroy; no persister exists in the worker until the pipeline does |
+| No commit is granted once the close began (N1, N2 of the delta review) | CLOSED here | `fenceCommits()` before the waits, and before every destroy the runner performs; typed `CommitsFencedError`; mutation-checked (no fence call, no entry check). Nothing changes with the switch off: see the fence paragraph above |
 | A `lost` worker closes or destroys its service (2b) | CLOSED here | `destroys it at once...`; `cuts short a retirement...`; `close(lost) destroys the built service SYNCHRONOUSLY` (runner level, mutation-checked); `while the final checkpoint is still being written`; `while the service writers are settling`; `a call parked on the build when the lock is stolen is refused` |
 | A self-abandoned worker has no successor (2b) | CLOSED here, generalised to `lost` and `superseded` | `ONE open tab: its next mls call is the event...`; `a new tab's hello re-elects too`; `a retirement to a build the server still serves stays terminal; once the server serves THIS build again it re-elects`; `a lost worker re-elects once the thief is gone, behind it while it stays`; `a stale service's late writer-ended signal is ignored (generation)` |
 | PAUSE THE SOCKET before `whenWritesSettled` (2b) | CLOSED here | the order test above (`pause` before `writers`); mutation: removing the pause fails it |
