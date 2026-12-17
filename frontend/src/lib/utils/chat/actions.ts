@@ -734,14 +734,23 @@ export async function processPendingInvitations(params: {
 
   let totalWelcomes = 0;
 
-  // A DEVICE THIS SWEEP LEARNED CANNOT BE ADDED IS NOT ASKED ABOUT AGAIN. The answer - a `revoked`,
-  // `expired` or
+  // A DEVICE THIS SWEEP LEARNED CANNOT BE ADDED IS NOT ASKED ABOUT AGAIN. The answer - a `revoked` or
   // `unregistered` key package, or a commit gate that did not admit it - is about the DEVICE, not the
   // group, and the rows read at the sweep's start can name it in many groups: one revoked device
   // cost one 404 and one line per group (DEV-3, 2026-10-25, six). Each further row is retired from
   // the same answer, counted, and said once at the end (`reportAnsweredAgain`).
   const cannotBeAdded = new Map<string, string>();
   const answeredAgain = new Map<string, number>();
+  // `EXPIRED` IS CARRIED TOO, BUT LATER IN THE ROW, NOT AT ITS TOP. It is about the device, and a
+  // sweep meets one device pending in many groups (344 asks for ONE device from five clients in a
+  // production day). But unlike the three above it does not decide the row: a device whose pool
+  // expired may STILL HAVE ITS LEAF in this group's tree, and that row is to be vouched `active`, not
+  // deleted with its queued Welcome. So it is read only where the key package would have been
+  // fetched - after the admission, refused-device and already-a-leaf branches, before the lock.
+  // THE WINDOW is the sweep: a device that publishes a package while later groups are processed is
+  // retired from them on the earlier answer, and its rows come back when it registers (every
+  // `registerDevice` re-creates them), so nothing is lost, only delayed to that registration.
+  const expiredThisSweep = new Set<string>();
 
   for (const [groupId, invitations] of byGroup) {
     // "Ready to invite" = conversation active AND group present in local WASM.
@@ -912,6 +921,15 @@ export async function processPendingInvitations(params: {
             continue;
           }
 
+          // AN EXPIRED DEVICE ALREADY ANSWERED THIS SWEEP (see `expiredThisSweep`): this row has no
+          // leaf and needs a package the device does not have. Retired from that answer, with no
+          // request and no lock taken for an Add that cannot be built.
+          if (expiredThisSweep.has(deviceKey)) {
+            answeredAgain.set(deviceKey, (answeredAgain.get(deviceKey) ?? 0) + 1);
+            retirePendingInvitation(mlsService, inv, groupId, log);
+            continue;
+          }
+
           // THIS ROW NEEDS A COMMIT, so the lock is taken now - before the package is claimed. The
           // tree read above is as good as one read under the lock: the lock never made the local
           // tree current (a holder's commit may still be in this device's queue when it releases),
@@ -970,11 +988,10 @@ export async function processPendingInvitations(params: {
                     `-> cleanup; it returns by itself when it next connects`
                 : `[PENDING] Device ${inv.deviceId} cannot be added (${answer.reason}) -> cleanup`
             );
-            // The rest of the SWEEP knows it, whatever the reason: `expired` is temporary for the
-            // device but identical within one sweep, so each further group retires its row from this
-            // answer instead of asking again (production, one day: 344 asks for ONE device from 5
-            // clients, half of them refusals).
-            cannotBeAdded.set(deviceKey, answer.reason);
+            // Final for this id (`revoked`, `unregistered`): the rest of the sweep knows it, at the top
+            // of the row. `expired` is carried only to the fetch point of later rows (above).
+            if (refusalIsTemporary(answer.reason)) expiredThisSweep.add(deviceKey);
+            else cannotBeAdded.set(deviceKey, answer.reason);
             mlsService
               .deleteDeviceMembership(inv.userId, inv.deviceId, groupId)
               .catch(
@@ -1201,7 +1218,7 @@ export async function processPendingInvitations(params: {
   }
   for (const [deviceKey, count] of answeredAgain) {
     log(
-      `[PENDING] Device ${deviceKey.split(':')[1]} cannot be added (${cannotBeAdded.get(deviceKey)}): ` +
+      `[PENDING] Device ${deviceKey.split(':')[1]} cannot be added (${cannotBeAdded.get(deviceKey) ?? 'expired'}): ` +
         `${count} more invitation(s) of it retired this sweep from that answer, not asked again`
     );
   }

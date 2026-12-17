@@ -141,7 +141,50 @@ describe('a pending device the gate did not admit', () => {
 
     expect(mlsService.fetchDeviceKeyPackage).toHaveBeenCalledTimes(1);
     expect(mlsService.deleteDeviceMembership).toHaveBeenCalledTimes(3);
+    // ONE lock for the one ask: the later groups need no Add, so none is taken for them.
+    expect(mlsService.acquireAddLock).toHaveBeenCalledTimes(1);
     expect(lines).toContain('2 more invitation(s) of it retired this sweep from that answer');
+  });
+
+  it("an `expired` answer from one group does NOT retire a row whose leaf is already in another group's tree", async () => {
+    // g1 has no leaf of the device and is told `expired`. g2's tree ALREADY holds it: that row is
+    // vouched `active` (its queued Welcome is kept), never deleted from the answer of g1.
+    const mlsService = makeMls({
+      fetchDeviceKeyPackage: vi.fn().mockResolvedValue({ kind: 'none', reason: 'expired' }),
+      getGroupMemberIdentities: vi.fn(async (g: string) =>
+        g === 'g2'
+          ? ['self:self-device', 'peer:old-phone', 'peer:peer-dev']
+          : ['self:self-device', 'peer:old-phone']
+      ),
+    } as Partial<IMlsService>);
+
+    await sweep(mlsService);
+
+    expect(mlsService.updateInvitationStatus).toHaveBeenCalledWith(
+      'peer-dev',
+      'peer',
+      'g2',
+      'active'
+    );
+    expect(mlsService.deleteDeviceMembership).not.toHaveBeenCalledWith('peer', 'peer-dev', 'g2');
+    expect(mlsService.deleteDeviceMembership).toHaveBeenCalledWith('peer', 'peer-dev', 'g1');
+    expect(mlsService.deleteDeviceMembership).toHaveBeenCalledWith('peer', 'peer-dev', 'g3');
+    expect(mlsService.fetchDeviceKeyPackage).toHaveBeenCalledTimes(1);
+  });
+
+  it('an `expired` answer does not skip the admission of a later row: a newcomer is still an ask', async () => {
+    const mlsService = makeMls({
+      fetchDeviceKeyPackage: vi.fn().mockResolvedValue({ kind: 'none', reason: 'expired' }),
+      getGroupMemberIdentities: vi.fn(async (g: string) =>
+        g === 'g2' ? ['self:self-device'] : ['self:self-device', 'peer:old-phone']
+      ),
+    } as Partial<IMlsService>);
+
+    await sweep(mlsService);
+
+    // g2's peer holds no leaf there: that row is a person's ask for a member, not a device of one
+    // of theirs, and the first group's answer about a package does not delete it.
+    expect(mlsService.deleteDeviceMembership).not.toHaveBeenCalledWith('peer', 'peer-dev', 'g2');
   });
 
   it('an admitted device is welcomed in every group, as before', async () => {
