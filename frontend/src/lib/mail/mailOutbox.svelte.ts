@@ -433,7 +433,11 @@ export class MailOutbox {
 
   /** Whether the mailbox already answered the reaction named by `suid` (reactive: the pickers read it). */
   reactionSent(suid: string): boolean {
-    return this.sentReactions.includes(suid);
+    // The state makes a template re-run; the STORAGE decides, so another tab's answer is seen too.
+    return (
+      this.sentReactions.includes(suid) ||
+      readSentReactions(this.deps.userId, this.storage).includes(suid)
+    );
   }
 
   /** Writes the reaction `message` carries to the ledger: its send was ANSWERED. No-op for a mail. */
@@ -457,6 +461,9 @@ export class MailOutbox {
         'MAIL-OUTBOX',
         'send not queueable (password not remembered, or key not held) - direct'
       );
+      // Direct path (nothing can be queued: no remembered password or no device key, so there is no sealed
+      // place to write an intent in). A kill between the answer and the ledger write can let a second tap send
+      // again; Zimbra's suid memory is the only net (documented in mail-reactions.md).
       await this.deps.api.send(message);
       this.recordAnswered(message);
       this.tellAnswered(message);

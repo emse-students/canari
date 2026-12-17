@@ -1095,3 +1095,13 @@ function usedOf(storage: Storage): number {
   for (let i = 0; i < storage.length; i++) used += storage.getItem(storage.key(i)!)!.length;
   return used;
 }
+
+describe('a reaction answered in another tab is seen at once (owner, 2026-12-17)', () => {
+  it('reactionSent reads the storage, not only its own memory', () => {
+    const server = fakeServer();
+    const { box } = outbox(server);
+    expect(box.reactionSent('reaction-aaaaaaaaaaaaaaaa')).toBe(false);
+    recordSentReaction(USER, 'reaction-aaaaaaaaaaaaaaaa');
+    expect(box.reactionSent('reaction-aaaaaaaaaaaaaaaa')).toBe(true);
+  });
+});

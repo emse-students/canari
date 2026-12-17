@@ -19,8 +19,8 @@ the durable fact and never by a timer. And, to the question of the two readings 
    drain refuse a second send ([mail-reactions](../../mail-reactions.md#a-reaction-already-sent-is-shown-as-sent-and-is-never-sent-twice-owner-2026-12-16)).
 4. **The two school-mailbox readings are no longer gates.** The `Reading owed` entry for sending a reaction (Outlook and
    Gmail) and the download-picker one are deleted (the lead's instruction, 2026-12-17: the Mi 9T parts passed, the
-   school-mailbox parts are the owner's, read in production after the release; a failure is a pull request). Its safety half
-   is built instead of read: **the reaction refusals now fail closed while the headers are unproven**
+   school-mailbox parts are the owner's, read in production after the release; a failure is a pull request).
+   **The owner tests in production what only a school mailbox shows: the `From` header of the raw-message send and how Outlook and Gmail render the reaction.** The safety half: **the reaction refusals now fail closed while the headers are unproven**
    ([mail-reactions](../../mail-reactions.md)).
 
 Charter: principle 2 (the essential is never lost: a failed or cancelled upload says which file was not attached, a

@@ -646,13 +646,27 @@
   }
 
   /** The bytes of a file of the reopened draft, from where the draft still is (see {@link soundOutgoing}). */
-  async function fetchKept(uploadId: string): Promise<void> {
+  function fetchKept(uploadId: string): Promise<void> {
+    // ONE download per chip, shared by an open and by a save's rebuild.
+    const running = keptFetches.get(uploadId);
+    if (running) return running;
     const ref = keptRefs.get(uploadId);
-    if (!ref) return;
-    Log.d('MAIL-UI', 'downloading a file of the reopened draft before its first replacement');
-    const bytes = await api.download({ messageId: ref.messageId, part: ref.part });
-    sources.set(uploadId, { filename: ref.filename, contentType: ref.contentType, bytes });
+    if (!ref) return Promise.resolve();
+    Log.d('MAIL-UI', 'downloading a file of the reopened draft (open or first replacement)');
+    const run = (async () => {
+      const bytes = await api.download({ messageId: ref.messageId, part: ref.part });
+      // A chip removed while the download ran must not get its bytes back.
+      if (!keptRefs.has(uploadId)) {
+        Log.d('MAIL-UI', 'a file removed while it was fetched: its bytes are dropped');
+        return;
+      }
+      sources.set(uploadId, { filename: ref.filename, contentType: ref.contentType, bytes });
+    })().finally(() => keptFetches.delete(uploadId));
+    keptFetches.set(uploadId, run);
+    return run;
   }
+  /** The downloads of reopened files in flight, by chip id. */
+  const keptFetches = new SvelteMap<string, Promise<void>>();
 
   /**
    * After a save: reads the draft back and records its parts, or records that it could not (a rebuild).

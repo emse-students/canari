@@ -136,7 +136,8 @@ What is built:
   return read the same, so `reactionTarget` refuses everything (`headers-unproven`) until a read of this document has
   SEEN the mailbox return a requested header on some message (a reply carries `In-Reply-To`/`References`):
   `mailHeaderProof.svelte.ts`, set by `messageOf` in `zimbraParse.ts`. Cost: a reaction is offered only after one reply
-  (or any message carrying one of the eight requested headers) was read in the session; in memory, so a new document
+  (or any message carrying one of the eight requested headers) was read in the session. **The proof is session-wide** (one
+  message proves it for every message) **and no reaction is offered until one message proves it**; in memory, so a new document
   proves it again. Tests: `mailReactionSend.test.ts`, `zimbraParse.test.ts`, `MailThread.svelte.test.ts`.
 - **Documented limit:** the reaction is sent from the account's main address; send-as identities (an alias the
   original was addressed to) are not offered.
@@ -171,7 +172,8 @@ the end of a pending pill**:
   is ignored and logged even if a stale picker showed it.
 - **Not recorded:** a reaction cancelled in its window, refused (held) or uncertain (answer unreadable): none is known
   to have left, so it may be sent. **Residual:** a kill between the server's answer and the ledger write leaves the entry owed;
-  it is replayed under the same `suid`, which Zimbra de-duplicates in memory (last five), and the thread's chip, once the
+  (the DIRECT path, used only when nothing can be queued - no remembered password or no device key - has no sealed place to write
+  an intent before the send, so there the window exists and Zimbra's suid memory is the only net;) it is replayed under the same `suid`, which Zimbra de-duplicates in memory (last five), and the thread's chip, once the
   Sent copy is read, shows it as sent.
 - Tests: `mailOutbox.svelte.test.ts` ("a reaction the mailbox answered is never sent twice", including a restart, a direct
   send, the leftover entry and the not-recorded cases; mutating either guard or the ledger write fails four of them),
@@ -179,7 +181,7 @@ the end of a pending pill**:
 
 **Readings (owner, 2026-12-16: "Publie, je testerai en prod").** What the former `Reading owed` entry settled (Partage lets the
 raw message through unchanged; how Outlook and Gmail draw it) is no longer a gate on a
-stable: the owner reads it in production after the release. A failure is a pull request, not a note.
+stable: the owner reads it in production after the release. A failure is a pull request, not a note. **The `From` of the raw-message send and how Outlook and Gmail draw the reaction are tested by the owner in production.**
 
 ## Principles and refusals
 

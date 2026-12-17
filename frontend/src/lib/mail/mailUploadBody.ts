@@ -22,10 +22,13 @@ export function uploadBody(
   bytes: UploadBytes,
   onSent?: (sent: number, total: number) => void
 ): HttpBodyStream {
+  const length = uploadByteLength(bytes);
   return {
-    length: uploadByteLength(bytes),
+    length,
     read: async (offset, size) => {
-      Log.d('MAIL-UPLOAD', `slice of ${size} bytes read at ${offset}`);
+      // One line at the start and one at the end, never one per slice.
+      if (offset === 0) Log.d('MAIL-UPLOAD', `body of ${length} bytes: reading it slice by slice`);
+      if (offset + size >= length) Log.d('MAIL-UPLOAD', `body of ${length} bytes: last slice read`);
       if (bytes instanceof Uint8Array) return bytes.subarray(offset, offset + size);
       return new Uint8Array(await bytes.slice(offset, offset + size).arrayBuffer());
     },

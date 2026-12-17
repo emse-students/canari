@@ -1888,3 +1888,46 @@ describe('MailCompose attachments: opened, saved and sent slice by slice', () =>
     });
   });
 });
+
+describe('MailCompose: one download per reopened file, and a removed chip gets nothing back', () => {
+  it('a chip removed while its fetch runs does not get its bytes, and an open and a save share the download', async () => {
+    const kept = {
+      messageId: 'd-1',
+      part: '2',
+      filename: 'a.pdf',
+      contentType: 'application/pdf',
+      size: 3,
+      contentId: null,
+      inline: false,
+    };
+    const { target, api } = render(
+      {
+        ...emptyMessage(),
+        to: [{ address: 'bob@etu.emse.fr', name: 'Bob' }],
+        subject: 'PO',
+        draftId: 'd-1',
+      },
+      undefined,
+      false,
+      { kind: 'draft', keptFiles: [kept] }
+    );
+    let finish!: (b: Uint8Array) => void;
+    api.download.mockImplementation(() => new Promise<Uint8Array>((r) => (finish = r)));
+    downloadDecryptedFile.mockClear();
+    await vi.waitFor(() => expect(target.querySelector('[data-mail-chip="open"]')).not.toBeNull());
+    target.querySelector<HTMLButtonElement>('[data-mail-chip="open"]')!.click();
+    target.querySelector<HTMLButtonElement>('[data-mail-chip="save"]')!.click();
+    await vi.waitFor(() => expect(api.download).toHaveBeenCalled());
+    expect(api.download).toHaveBeenCalledOnce();
+    target
+      .querySelector<HTMLButtonElement>(
+        'button[aria-label^="Retirer a.pdf"], button[aria-label^="Remove a.pdf"]'
+      )!
+      .click();
+    flushSync();
+    finish(new Uint8Array([1]));
+    await new Promise((r) => setTimeout(r, 0));
+    // The removed chip's bytes were not stored: no viewer, no save came out of the late answer.
+    expect(downloadDecryptedFile).not.toHaveBeenCalled();
+  });
+});
