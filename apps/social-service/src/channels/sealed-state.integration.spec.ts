@@ -57,13 +57,11 @@ maybe('sealed state records against PostgreSQL (migration 220)', () => {
       url: URL,
       entities: [SealedStateRecord],
       synchronize: false,
-      uuidExtension: 'pgcrypto',
       installExtensions: false,
-      extra: { options: `-c search_path=${schema}`, application_name: schema, max: 6 },
+      extra: { options: `-c search_path=${schema},public`, application_name: schema, max: 6 },
     });
     await ds.initialize();
     // The table as production holds it BEFORE 220 (none), then the migration - twice, as a deploy may.
-    await q(`CREATE EXTENSION IF NOT EXISTS pgcrypto`);
     await q(migration);
     await q(migration);
   });
