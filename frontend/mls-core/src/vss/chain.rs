@@ -10,7 +10,7 @@
 use std::collections::{BTreeSet, HashMap};
 
 use super::codec::{Bytes32, Reader, is_canonical_account, labelled, put_lp, put_u32, sha256};
-use super::keys::{VssKeys, verifies};
+use super::keys::{VssKeys, is_dead, verifies};
 use super::{Verdict, VoidReason, VssError};
 
 /// The version of the format AND of the rules.
@@ -50,7 +50,7 @@ pub struct DeviceCard {
 }
 
 impl DeviceCard {
-    fn consent_bytes(
+    pub(super) fn consent_bytes(
         dispositif: &DispositifId,
         account: &str,
         id: &Bytes32,
@@ -663,9 +663,13 @@ impl Chain {
         Ok(())
     }
 
-    /// A device joins only with its own consent, under an id never seen in this chain.
+    /// A device joins only with its own consent, under an id never seen in this chain, and with a key
+    /// something can be sealed to.
     fn check_new_device(&self, account: &str, device: &DeviceCard) -> Result<(), VoidReason> {
-        if self.by_id.contains_key(&device.id) || !device.consents(&self.dispositif, account) {
+        if self.by_id.contains_key(&device.id)
+            || is_dead(&device.hpke)
+            || !device.consents(&self.dispositif, account)
+        {
             return Err(VoidReason::Device);
         }
         Ok(())

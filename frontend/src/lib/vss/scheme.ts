@@ -36,14 +36,17 @@ export interface Scheme {
 /**
  * Reads a scheme and judges its signed chain.
  *
+ * @param held the same scheme as this screen read it before: the new chain must go on from it, or a server
+ *   could bring back somebody who left.
  * @throws VssError when the chain is broken or not the pinned one, when no pin vouches for a scheme
  *   that is no demonstration, or when the document is not the one signed.
  */
-export async function loadScheme(id: string): Promise<Scheme> {
+export async function loadScheme(id: string, held?: Scheme | null): Promise<Scheme> {
   const [engine, answer] = await Promise.all([vssEngine(), readScheme(id)]);
   const referents = judged(() => engine.VssReferents.replay(dispositifHex(id), answer.chain));
   const demonstration = referents.is_demonstration();
-  const pin = SCHEME_PINS[id];
+  if (held) judged(() => referents.check_continues(held.referents));
+  const pin = SCHEME_PINS[id.toLowerCase()];
   if (pin) judged(() => referents.check_pin(pin.genesis, pin.length, pin.hash));
   else if (!demonstration) throw new VssError('untrusted');
   const hash = referents.form();

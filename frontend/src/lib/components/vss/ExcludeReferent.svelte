@@ -3,6 +3,7 @@
   import { m } from '$lib/paraglide/messages';
   import type { OwnDossier } from '$lib/vss/ownDossier.svelte';
   import { peopleReading, phonesBlocked } from '$lib/vss/scheme';
+  import { signedName } from '$lib/vss/wording';
   import PhoneTrust from './PhoneTrust.svelte';
   import ReaderList from './ReaderList.svelte';
 
@@ -34,12 +35,14 @@
           own.readersWithout(chosen, [])
         ).filter((phone) => own.readers.includes(phone.id))
   );
+  /** The list may have moved since a phone was switched on: only one still in question counts. */
+  const trusted = $derived(kept.filter((id) => blocked.some((phone) => phone.id === id)));
   const after = $derived(
-    chosen === null ? [] : peopleReading(own.scheme.people, own.readersWithout(chosen, kept))
+    chosen === null ? [] : peopleReading(own.scheme.people, own.readersWithout(chosen, trusted))
   );
 
   async function exclude(account: string): Promise<void> {
-    if (await act(() => own.exclude(account, kept))) chosen = null;
+    if (await act(() => own.exclude(account, trusted))) chosen = null;
   }
 </script>
 
@@ -50,6 +53,8 @@
         <p class="text-text-main text-sm font-semibold">{nameOf(person.account)}</p>
         {#if person.root}
           <p class="text-text-muted text-xs">{m.vss_role_root_always()}</p>
+        {:else if !signedName(person.account, own.scheme.form?.document, own.document)}
+          <p class="text-text-muted text-xs">{m.vss_unnamed_hint()}</p>
         {/if}
       </div>
       {#if !person.root}

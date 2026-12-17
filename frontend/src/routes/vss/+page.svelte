@@ -5,6 +5,7 @@
   import { resolve } from '$app/paths';
   import PageContainer from '$lib/components/layout/PageContainer.svelte';
   import PageHeader from '$lib/components/layout/PageHeader.svelte';
+  import EmptyState from '$lib/components/shared/EmptyState.svelte';
   import Button from '$lib/components/ui/Button.svelte';
   import { m } from '$lib/paraglide/messages';
   import { ApiRefusalError } from '$lib/utils/apiRefusalError';
@@ -51,7 +52,7 @@
   {:else if schemes === null}
     <p class="text-text-muted py-16 text-center text-sm" role="status">{m.common_loading()}</p>
   {:else if schemes.length === 0}
-    <p class="text-text-muted py-16 text-center text-sm">{m.vss_none()}</p>
+    <EmptyState title={m.vss_none()} titleLevel="p" layout="inline" announce />
   {:else}
     <ul class="space-y-3">
       {#each schemes as scheme (scheme.id)}

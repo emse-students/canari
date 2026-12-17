@@ -1,7 +1,8 @@
 <script lang="ts">
   import Toggle from '$lib/components/ui/Toggle.svelte';
   import { m } from '$lib/paraglide/messages';
-  import { peopleReading, phonesBlocked, type Scheme } from '$lib/vss/scheme';
+  import { peopleReading, phonesBlocked, type Referent, type Scheme } from '$lib/vss/scheme';
+  import { signedName } from '$lib/vss/wording';
   import PhoneTrust from './PhoneTrust.svelte';
   import ReaderList from './ReaderList.svelte';
 
@@ -32,6 +33,11 @@
   );
   const reading = $derived(peopleReading(scheme.people, scheme.referents.readers(excluded, kept)));
 
+  function hintOf({ account, root }: Referent): string | undefined {
+    if (root) return m.vss_role_root_always();
+    return signedName(account, scheme.form?.document) ? undefined : m.vss_unnamed_hint();
+  }
+
   function setReads(account: string, reads: boolean): void {
     const next = reads ? excluded.filter((other) => other !== account) : [...excluded, account];
     const asked = phonesBlocked(scheme.people, next, scheme.referents.readers(next, []));
@@ -46,7 +52,7 @@
     <Toggle
       checked={!excluded.includes(person.account)}
       label={nameOf(person.account)}
-      hint={person.root ? m.vss_role_root_always() : undefined}
+      hint={hintOf(person)}
       layout="row"
       disabled={disabled || person.root}
       onchange={(reads) => setReads(person.account, reads)}

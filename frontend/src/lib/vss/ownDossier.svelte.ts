@@ -2,12 +2,11 @@ import type { VssCode, VssDossier } from '$lib/wasm/mls_wasm.js';
 import type { Selections } from '$lib/forms/fillAnswers';
 import { ApiRefusalError } from '$lib/utils/apiRefusalError';
 import { Log } from '$lib/utils/Log';
-import { isTransportFailure } from '$lib/utils/transportFailure';
-import { appendEntry, readDocument, readLog, type DepositorAccess } from './anonymousApi';
+import { accessOf, appendEntry, readDocument, readLog } from './anonymousApi';
 import { decodeMessage, decodeReport, encodeMessage, type ReportIdentity } from './content';
-import { isStale } from './deposit';
+import { isStale, mayHaveLanded } from './deposit';
 import { readSignedDocument, type SchemeDocument } from './document';
-import { judged, vssEngine } from './engine';
+import { judged, vssEngine, VssError } from './engine';
 import { loadScheme, type Scheme } from './scheme';
 
 /** One line of the talk: a message, or somebody who began to read. */
@@ -25,11 +24,6 @@ export type TalkLine =
 /** The server moved on since the entry was written: read again, and decide again. */
 const isRace = isStale;
 
-const accessOf = (code: VssCode): DepositorAccess => ({
-  locator: code.locator(),
-  token: code.access_token(),
-});
-
 /**
  * ONE'S OWN REPORT, opened with the follow-up code: what was answered, the talk, who reads it, and the
  * four things a depositor does with it. The code lives here and in the core's memory while the screen
@@ -42,16 +36,19 @@ export class OwnDossier {
   document = $state.raw<SchemeDocument>(null!);
   talk = $state.raw<TalkLine[]>([]);
   excluded = $state.raw<string[]>([]);
+  /** The phones anything written next may be sealed to, those still waiting for the key included. */
   readers = $state.raw<string[]>([]);
   /** The log was written under another list of referents than the one served: say so, loudly. */
   forked = $state(false);
+  /** A new code was sent and no answer settles whether it took over: BOTH codes must be kept. */
+  codeInDoubt = $state(false);
 
   #code: VssCode;
   #entries: string[] = [];
   #dossier: VssDossier | null = null;
   #documentHash = '';
-  /** A message sent whose answer never came. */
-  #unsure: { text: string; entry: string } | null = null;
+  /** Every entry written for a message not yet known to be in the log: any of them may have arrived. */
+  #attempts: { text: string; entries: string[] } | null = null;
 
   private constructor(code: VssCode) {
     this.#code = code;
@@ -72,15 +69,18 @@ export class OwnDossier {
   }
 
   /** Reads what is new, and the list of referents it is judged against. */
-  async refresh(): Promise<void> {
-    const log = await readLog(accessOf(this.#code), this.#entries.length);
+  refresh(): Promise<void> {
+    return this.#read(this.#code);
+  }
+
+  /** Reads the log under `code`, which must be its depositor's, and changes nothing here if it fails. */
+  async #read(code: VssCode): Promise<void> {
+    const log = await readLog(accessOf(code), this.#entries.length);
     // After the log: the list is then at least as long as the one its last entry quotes.
-    const scheme = await loadScheme(log.dispositif);
+    const scheme = await loadScheme(log.dispositif, this.scheme);
     const engine = await vssEngine();
     const entries = [...this.#entries, ...log.entries];
-    const dossier = judged(() =>
-      engine.VssDossier.replay(scheme.referents, this.#code, log.id, entries)
-    );
+    const dossier = judged(() => engine.VssDossier.replay(scheme.referents, code, log.id, entries));
     if (dossier.form() !== this.#documentHash) {
       const text = await readDocument(scheme.id, dossier.form());
       this.document = await readSignedDocument(text, dossier.form());
@@ -90,6 +90,10 @@ export class OwnDossier {
     this.#dossier = dossier;
     this.#entries = entries;
     this.scheme = scheme;
+    if (code !== this.#code) {
+      this.#code.free();
+      this.#code = code;
+    }
     this.#draw(dossier);
     Log.d('VSS', `own report read: ${entries.length} entries`);
   }
@@ -112,7 +116,7 @@ export class OwnDossier {
       ...arrivals.map((arrival): TalkLine => ({ kind: 'arrival', ...arrival })),
     ].sort((a, b) => a.seq - b.seq);
     this.excluded = dossier.excluded();
-    this.readers = dossier.readers();
+    this.readers = dossier.owed(this.scheme.referents);
     this.forked = dossier.is_forked();
   }
 
@@ -120,11 +124,16 @@ export class OwnDossier {
    * Adds what `write` decides, reading again whenever somebody wrote first. Each turn but the last is
    * caused by an entry of somebody else that landed, so this ends when they stop; a refusal with
    * nothing new behind it is thrown, and so is a lost answer. `write` gives null when there is nothing left to do.
+   *
+   * @param shown the phones the screen listed when the depositor decided. One more stops everything: they
+   *   are SHOWN who would read before it is sealed to them.
+   * @throws VssError `dropped` when the server said yes and serves a log without the entry.
    */
-  async #append(write: (dossier: VssDossier) => string | null): Promise<void> {
+  async #append(shown: string[], write: (dossier: VssDossier) => string | null): Promise<void> {
     for (;;) {
       const entry = judged(() => write(this.#dossier!));
       if (entry === null) return;
+      this.#checkShown(shown);
       const before = this.#position();
       try {
         await appendEntry(accessOf(this.#code), entry);
@@ -136,8 +145,13 @@ export class OwnDossier {
         continue;
       }
       await this.refresh();
+      if (!this.#entries.includes(entry)) throw new VssError('dropped');
       return;
     }
+  }
+
+  #checkShown(shown: string[]): void {
+    if (this.readers.some((id) => !shown.includes(id))) throw new VssError('readers-changed');
   }
 
   #position(): string {
@@ -145,24 +159,28 @@ export class OwnDossier {
   }
 
   /**
-   * Writes to the referents, after taking the key away from anybody who left. When the answer is lost
-   * it throws, and the same text sent again is looked for in the log first: it may have arrived.
+   * Writes to the referents, after taking the key away from anybody who left, and making another when the
+   * one in use does not open here. When the answer is lost it throws, and the same text sent again is
+   * looked for in the log first: it may have arrived.
    */
   async send(text: string): Promise<void> {
-    await this.#append((dossier) =>
-      dossier.needs_rekey(this.scheme.referents)
+    const shown = this.readers;
+    await this.#tellFaults();
+    await this.#append(shown, (dossier) =>
+      dossier.needs_rekey(this.scheme.referents) || !dossier.holds_key(this.#code)
         ? dossier.write_rekey(this.scheme.referents, this.#code)
         : null
     );
-    let sent = this.#unsure?.text === text ? this.#unsure.entry : null;
-    if (sent !== null) await this.refresh();
-    await this.#append((dossier) => {
-      if (sent !== null && this.#entries.includes(sent)) return null;
-      sent = dossier.write_message(this.scheme.referents, this.#code, encodeMessage(text));
-      this.#unsure = { text, entry: sent };
-      return sent;
+    if (this.#attempts?.text === text) await this.refresh();
+    else this.#attempts = { text, entries: [] };
+    const { entries } = this.#attempts;
+    await this.#append(shown, (dossier) => {
+      if (entries.some((sent) => this.#entries.includes(sent))) return null;
+      const entry = dossier.write_message(this.scheme.referents, this.#code, encodeMessage(text));
+      entries.push(entry);
+      return entry;
     });
-    this.#unsure = null;
+    this.#attempts = null;
   }
 
   /** The devices that would read on without `account`, with the phones `kept`. */
@@ -172,7 +190,7 @@ export class OwnDossier {
 
   /** Keeps somebody out of everything that comes next, for ever. */
   async exclude(account: string, kept: string[]): Promise<void> {
-    await this.#append((dossier) =>
+    await this.#append(this.readers, (dossier) =>
       this.excluded.includes(account)
         ? null
         : dossier.write_exclude(this.scheme.referents, this.#code, account, kept)
@@ -188,52 +206,61 @@ export class OwnDossier {
   /**
    * Replaces the code: the old one opens nothing more. `next` was shown and kept BEFORE this, since a
    * lost answer would leave a report nobody's code opens.
+   *
+   * It is done when the log, read under `next`, names it as its depositor, and on no other word of the
+   * server. Until then {@link codeInDoubt} says whether `next` may already be the one that opens.
    */
   async replaceCode(next: VssCode): Promise<void> {
+    try {
+      await this.#rotate(next);
+    } catch (e) {
+      // The old code opening nothing is also what a change that landed looks like.
+      if (!this.codeInDoubt || !(mayHaveLanded(e) || isGone(e))) throw e;
+      if (!(await this.#adopt(next))) throw e;
+      return;
+    }
+    if (!(await this.#adopt(next))) throw new VssError('dropped');
+  }
+
+  async #rotate(next: VssCode): Promise<void> {
+    const shown = this.readers;
     for (;;) {
+      this.#checkShown(shown);
       const entry = judged(() =>
         this.#dossier!.write_rotation(this.scheme.referents, this.#code, next)
       );
       const before = this.#position();
+      const doubted = this.codeInDoubt;
+      this.codeInDoubt = true;
       try {
         await appendEntry(accessOf(this.#code), entry);
-        break;
+        return;
       } catch (e) {
-        if (isTransportFailure(e) || isGone(e)) {
-          if (await this.#opens(next)) break;
-          throw e;
-        }
+        if (!mayHaveLanded(e)) this.codeInDoubt = doubted;
         if (!isRace(e)) throw e;
         await this.refresh();
         if (this.#position() === before) throw e;
       }
     }
-    this.#code.free();
-    this.#code = next;
-    try {
-      await this.refresh();
-    } catch (e) {
-      // The code IS replaced: what is new is read at the next refresh, under the new one.
-      Log.d('VSS', 'the report was not read again after its code changed', e);
-    }
   }
 
-  /** Whether the server already knows a code. */
-  async #opens(code: VssCode): Promise<boolean> {
+  /** Goes on under `next` if the log says it is the depositor's code; false when it opens nothing. */
+  async #adopt(next: VssCode): Promise<boolean> {
     try {
-      await readLog(accessOf(code), this.#entries.length);
-      return true;
+      await this.#read(next);
     } catch (e) {
       if (isGone(e)) return false;
       throw e;
     }
+    this.codeInDoubt = false;
+    return true;
   }
 
   /** Says that a key sealed to this report does not open, so that a referent hands it over again. */
   async #tellFaults(): Promise<void> {
     try {
       for (const generation of this.#dossier!.untold_faults(this.#code)) {
-        await this.#append((dossier) =>
+        await this.#append(this.readers, (dossier) =>
           dossier.untold_faults(this.#code).includes(generation)
             ? dossier.write_seal_fault(this.scheme.referents, this.#code, generation)
             : null

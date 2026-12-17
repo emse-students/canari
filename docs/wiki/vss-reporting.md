@@ -197,12 +197,19 @@ with the code). By address only: no menu entry leads there yet.
   written on the device, so leaving asks first.
 - **The referents changing meanwhile is shown, never absorbed**: the server refuses, the page
   goes back to the list (to the form when its questions changed), and only the depositor sends again.
+  Somebody kept out stays so after leaving; one who became the salaried referent no longer can be, and
+  the page says it. On an open report the list shows everybody the NEXT entry would be sealed to, and an
+  entry about to reach one more is stopped and shown. A referent with no signed name yet is marked.
+- **The server's word is never enough.** A report, a message, an exclusion or a new code counts once it is
+  read back from the log. A lost answer or a 5xx leaves a DOUBT that only an answer about that very entry
+  lifts: meanwhile the same sealed report is sent again, and both codes are kept. The page says so.
 - **Signing with one's Canari identity** goes through the same anonymous route; the signature is inside
-  the seal. It needs an open session in the app, else the choice says how to get one.
+  the seal. It needs an open session in the app, else the choice says how to get one. If the session closes
+  before sending, nothing leaves until the page has said that the report is now anonymous.
 - **What is new is read when the page comes back to the front, or on demand.** No timer: a steady beat
   would draw somebody sitting at that page.
-- **The referents' texts load nothing.** A picture or HTML in the signed document is refused
-  (`lib/vss/document.ts`): one referent alone could otherwise learn the address of every visitor.
+- **The referents' texts load nothing.** A picture, HTML or a mention in the signed document is refused
+  (`lib/vss/prose.ts`): one referent alone could otherwise learn the address, or the account, of every visitor.
 - **The form takes** short and long texts, single and multiple choices, lists, scales and text blocks.
 
 ## Open

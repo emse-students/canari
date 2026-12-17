@@ -18,11 +18,11 @@
     sending: boolean;
     /** Why nothing may be written any more, when nothing may. */
     closed?: string;
+    /** What is typed and not sent, bound: leaving would lose it. */
+    text: string;
   }
 
-  let { lines, nameOf, onSend, sending, closed }: Props = $props();
-
-  let text = $state('');
+  let { lines, nameOf, onSend, sending, closed, text = $bindable() }: Props = $props();
 
   async function send(event: SubmitEvent): Promise<void> {
     event.preventDefault();

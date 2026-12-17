@@ -87,6 +87,16 @@ impl VssReferents {
             .map_err(refused)
     }
 
+    /// Refuses a list that does not go on from `held`, read earlier: a signed list only grows, so a
+    /// shorter or another one hides somebody's departure or arrival.
+    pub fn check_continues(&self, held: &VssReferents) -> Result<(), JsValue> {
+        match self.0.contains(&held.0.head()) {
+            Some(true) => Ok(()),
+            Some(false) => Err(refused(VssError::BrokenChain)),
+            None => Err(refused(VssError::ChainBehind)),
+        }
+    }
+
     pub fn name(&self) -> String {
         self.0.name().to_string()
     }
@@ -276,12 +286,18 @@ impl VssDossier {
         self.0.excluded().accounts.iter().cloned().collect()
     }
 
-    /// The devices that hold the current key, the depositor's own left out.
-    pub fn readers(&self) -> Vec<String> {
-        let me = self.0.depositor().copied();
-        let readers = self.0.readers();
-        let others = readers.iter().filter(|id| Some(**id) != me);
-        others.map(|id| hex(id)).collect()
+    /// The devices the dossier is owed to now, whether or not they were handed the key yet: anything
+    /// written next may be sealed to all of them.
+    pub fn owed(&self, referents: &VssReferents) -> Vec<String> {
+        let chain = &referents.0;
+        let owed = chain.owed(chain.length(), self.0.excluded());
+        owed.iter().map(|r| hex(&r.id)).collect()
+    }
+
+    /// Whether this code opens the current key. A colleague may have sealed a wrong one: the depositor
+    /// then makes another before writing.
+    pub fn holds_key(&self, code: &VssCode) -> bool {
+        self.0.holds_key(&code.secrets.keys)
     }
 
     /// The devices that would read on if `account` were excluded too, with `kept` trusted.

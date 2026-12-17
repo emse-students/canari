@@ -1,8 +1,19 @@
 import { m } from '$lib/paraglide/messages';
 import { ApiRefusalError } from '$lib/utils/apiRefusalError';
 import { isTransportFailure } from '$lib/utils/transportFailure';
-import { VssError } from './engine';
+import { VssError, type VssRefusalCode } from './engine';
 import type { SchemeDocument } from './document';
+
+/** What says that the server did not serve what the referents signed. */
+const UNTRUSTED: ReadonlySet<VssRefusalCode> = new Set([
+  'malformed',
+  'broken-chain',
+  'pin-mismatch',
+  'chain-behind',
+  'refused',
+  'untrusted',
+  'document',
+]);
 
 /** Why something did not work, in words somebody can act on. */
 export function failureMessage(e: unknown): string {
@@ -10,8 +21,9 @@ export function failureMessage(e: unknown): string {
   if (e instanceof VssError) {
     if (e.code === 'update-required') return m.vss_error_update();
     if (e.code === 'bad-code') return m.vss_error_bad_code();
-    // Every other refusal of the core says that what was served is not what the referents signed.
-    return m.vss_error_untrusted();
+    if (e.code === 'dropped') return m.vss_error_dropped();
+    if (e.code === 'readers-changed') return m.vss_error_readers_changed();
+    return UNTRUSTED.has(e.code) ? m.vss_error_untrusted() : m.vss_error_generic();
   }
   if (e instanceof ApiRefusalError) {
     if (e.code === 'full') return m.vss_error_full();
@@ -21,13 +33,23 @@ export function failureMessage(e: unknown): string {
   return m.vss_error_generic();
 }
 
-/** A referent's signed name: the document published now first, then the one a report was filed under. */
-export function referentName(
-  account: string,
-  ...documents: (SchemeDocument | null | undefined)[]
-): string {
+type Documents = (SchemeDocument | null | undefined)[];
+
+/** The name their colleagues signed for a referent, or null: one who just joined has none yet. */
+export function signedName(account: string, ...documents: Documents): string | null {
   for (const document of documents) {
-    if (document && Object.hasOwn(document.names, account)) return document.names[account];
+    if (document && Object.hasOwn(document.names, account)) {
+      const name = document.names[account].trim();
+      if (name) return name;
+    }
   }
-  return m.vss_referent_unnamed();
+  return null;
+}
+
+/**
+ * How a referent is called: their signed name in the document published now, then in the one a report was
+ * filed under. Without any, the start of their account tells two of them apart.
+ */
+export function referentName(account: string, ...documents: Documents): string {
+  return signedName(account, ...documents) ?? m.vss_referent_unnamed({ ref: account.slice(0, 6) });
 }

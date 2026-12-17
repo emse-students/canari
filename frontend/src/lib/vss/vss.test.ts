@@ -10,7 +10,7 @@ import { TransportFailureError } from '$lib/utils/transportFailure';
 import * as wasm from '$lib/wasm/mls_wasm.js';
 import * as api from './anonymousApi';
 import { decodeMessage, decodeReport } from './content';
-import { fileReport, isStale, sealReport } from './deposit';
+import { fileReport, isStale, sealReport, type Filing } from './deposit';
 import { readSignedDocument } from './document';
 import { VssError } from './engine';
 import { sha256Hex } from './hash';
@@ -20,7 +20,15 @@ import { loadScheme, peopleReading, phonesBlocked } from './scheme';
 vi.mock('$lib/mls-client/mlsWasmLoader', async () => ({
   loadMlsWasmModule: async () => import('$lib/wasm/mls_wasm.js'),
 }));
-vi.mock('./anonymousApi');
+vi.mock('./anonymousApi', async (original) => ({
+  ...(await original<typeof import('./anonymousApi')>()),
+  readScheme: vi.fn(),
+  readDocument: vi.fn(),
+  readLog: vi.fn(),
+  appendEntry: vi.fn(),
+  fileEntry: vi.fn(),
+  askChallenge: vi.fn(),
+}));
 
 const read = (path: string) => readFileSync(fileURLToPath(new URL(path, import.meta.url)));
 const CASE: {
@@ -32,6 +40,7 @@ const CASE: {
   dossier: string;
 } = JSON.parse(read('../../../mls-core/tests/fixtures/vss-depositor.json').toString());
 const ID = '07070707-0707-0707-0707-070707070707';
+const MEMBER = 'd82cd226'.repeat(8);
 /** The chain when the report was filed: Cleo came after. */
 const BEFORE_CLEO = CASE.chain.slice(0, 4);
 
@@ -118,10 +127,26 @@ describe('the signed document', () => {
     ['a file question', { type: 'file' }],
     ['a picture', { imageUrl: '/api/media/public/x' }],
     ['a picture in a text', { description: 'Lis ![](https://elsewhere.test/x.png)' }],
+    ['a picture by reference', { description: 'Lis ![x][a]\n\n[a]: https://elsewhere.test/x.png' }],
+    ['HTML in a text', { description: 'Lis <img src="https://elsewhere.test/x.png">' }],
+    ['a mention, asked for under the account', { description: `Voir @[${MEMBER}]` }],
+    ['a mention as a link', { description: `[Ana](#mention-${MEMBER})` }],
+    ['a mention in disguise', { description: `[Ana](&#35;mention-${MEMBER})` }],
+    ['a scale that never ends', { type: 'linear_scale', scale: { min: 0, max: 1e9 } }],
     ['a condition on the profile', { showIf: { promo: { values: [2024] } } }],
   ])('refuses %s, which a server would learn of', async (_what, change) => {
     const asked = signed((document) => Object.assign((document.questions as object[])[0], change));
     await expect(asked).rejects.toEqual(new VssError('document'));
+  });
+
+  it('takes ordinary prose and links', async () => {
+    const text =
+      'Un **texte**, une [page](https://ailleurs.test), #metoo, ecrire a a@b.test ou 3 < 4.';
+    await expect(
+      signed((document) =>
+        Object.assign((document.questions as object[])[0], { description: text })
+      )
+    ).resolves.toBeTruthy();
   });
 
   it('says to update for a later version', async () => {
@@ -132,8 +157,16 @@ describe('the signed document', () => {
 });
 
 describe('filing a report', () => {
+  let kept: string[];
+
   beforeEach(() => {
+    kept = [];
+    vi.mocked(api.readLog).mockImplementation(async () => {
+      if (kept.length === 0) throw refusal(404, null);
+      return { dispositif: ID, id: CASE.dossier, entries: kept };
+    });
     vi.mocked(api.fileEntry).mockReset();
+    vi.mocked(api.fileEntry).mockImplementation(async (_id, { entry }) => void (kept = [entry]));
     vi.mocked(api.askChallenge).mockReset();
     vi.mocked(api.askChallenge).mockResolvedValue({ challenge: btoa('terms'), bits: 8 });
   });
@@ -143,13 +176,14 @@ describe('filing a report', () => {
     const scheme = await loadScheme(ID);
     const report = { answers: { q1: 'talk', q2: 'Une phrase.' } };
     const entry = await sealReport(scheme, code, report, { excluded: ['bob'], kept: [] });
-    return { code, scheme, entry };
+    const filing: Filing = { entry, inDoubt: false };
+    return { code, entry, filing };
   };
 
   it('seals to everybody but those kept out, and its author reads it back', async () => {
-    const { code, scheme, entry } = await seal();
-    vi.mocked(api.fileEntry).mockResolvedValue();
-    await fileReport(ID, entry);
+    const { code, entry, filing } = await seal();
+    await fileReport(ID, filing, code);
+    expect(filing.inDoubt).toBe(false);
     const [, sent] = vi.mocked(api.fileEntry).mock.calls[0];
     expect(sent.entry).toBe(entry);
     expect(sent.nonce).toMatch(/^[0-9a-f]{16}$/);
@@ -158,34 +192,87 @@ describe('filing a report', () => {
       ID,
       await sha256Hex(fromBase64(entry) as Uint8Array<ArrayBuffer>)
     );
-    void code;
-    void scheme;
   });
 
   it('pays again for the same entry when the price rose', async () => {
-    const { entry } = await seal();
+    const { code, entry, filing } = await seal();
     vi.mocked(api.fileEntry).mockRejectedValueOnce(refusal(409, 'price-rose'));
-    await fileReport(ID, entry);
+    await fileReport(ID, filing, code);
     expect(api.askChallenge).toHaveBeenCalledTimes(2);
     expect(vi.mocked(api.fileEntry).mock.calls.map(([, d]) => d.entry)).toEqual([entry, entry]);
   });
 
   it('never seals again on its own when the list of referents changed', async () => {
-    const { entry } = await seal();
+    const { code, filing } = await seal();
     vi.mocked(api.fileEntry).mockRejectedValue(refusal(409, 'broken-chain'));
-    const e = await fileReport(ID, entry).catch((e) => e);
+    const e = await fileReport(ID, filing, code).catch((e) => e);
     expect(isStale(e)).toBe(true);
+    expect(filing.inDoubt).toBe(false);
     expect(api.fileEntry).toHaveBeenCalledOnce();
   });
 
   it('stops working when the screen is left', async () => {
-    const { entry } = await seal();
-    vi.mocked(api.askChallenge).mockResolvedValue({ challenge: btoa('terms'), bits: 60 });
+    const { code, filing } = await seal();
+    vi.mocked(api.askChallenge).mockResolvedValue({ challenge: btoa('terms'), bits: 24 });
     const left = new AbortController();
-    const filing = fileReport(ID, entry, left.signal);
+    const sending = fileReport(ID, filing, code, left.signal);
     left.abort();
-    await expect(filing).rejects.toMatchObject({ name: 'AbortError' });
+    await expect(sending).rejects.toMatchObject({ name: 'AbortError' });
     expect(api.fileEntry).not.toHaveBeenCalled();
+  });
+});
+
+describe('a report that may have arrived', () => {
+  const entry = btoa('sealed');
+  const code = () => wasm.VssCode.generate();
+
+  beforeEach(() => {
+    vi.mocked(api.askChallenge).mockReset();
+    vi.mocked(api.askChallenge).mockResolvedValue({ challenge: btoa('terms'), bits: 1 });
+    vi.mocked(api.fileEntry).mockReset();
+  });
+
+  it.each([
+    ['a lost answer', new TransportFailureError('cut')],
+    ['a service that died after writing', refusal(503, 'unavailable')],
+  ])('stays in doubt after %s, whatever a busy service says next', async (_what, failure) => {
+    const filing: Filing = { entry, inDoubt: false };
+    vi.mocked(api.fileEntry).mockRejectedValueOnce(failure);
+    await expect(fileReport(ID, filing, code())).rejects.toBe(failure);
+    expect(filing.inDoubt).toBe(true);
+    vi.mocked(api.fileEntry).mockRejectedValueOnce(refusal(429, 'too-many'));
+    await expect(fileReport(ID, filing, code())).rejects.toMatchObject({ status: 429 });
+    expect(filing.inDoubt).toBe(true);
+    vi.mocked(api.askChallenge).mockRejectedValueOnce(refusal(503, 'unavailable'));
+    await expect(fileReport(ID, filing, code())).rejects.toMatchObject({ status: 503 });
+    expect(filing.inDoubt).toBe(true);
+    // The server looked for it, and would never take it any more.
+    vi.mocked(api.fileEntry).mockRejectedValueOnce(refusal(409, 'broken-chain'));
+    await expect(fileReport(ID, filing, code())).rejects.toMatchObject({ status: 409 });
+    expect(filing.inDoubt).toBe(false);
+  });
+
+  it('is in no doubt when it was never sent', async () => {
+    const filing: Filing = { entry, inDoubt: false };
+    vi.mocked(api.askChallenge).mockRejectedValueOnce(refusal(503, 'unavailable'));
+    await expect(fileReport(ID, filing, code())).rejects.toMatchObject({ status: 503 });
+    vi.mocked(api.fileEntry).mockRejectedValueOnce(refusal(429, 'too-many'));
+    await expect(fileReport(ID, filing, code())).rejects.toMatchObject({ status: 429 });
+    expect(filing.inDoubt).toBe(false);
+  });
+
+  it('does not believe a yes it cannot read back', async () => {
+    const filing: Filing = { entry, inDoubt: false };
+    vi.mocked(api.fileEntry).mockResolvedValue();
+    await expect(fileReport(ID, filing, code())).rejects.toEqual(new VssError('dropped'));
+    expect(filing.inDoubt).toBe(true);
+  });
+
+  it('refuses a price no honest server asks', async () => {
+    vi.mocked(api.askChallenge).mockResolvedValue({ challenge: btoa('terms'), bits: 25 });
+    await expect(fileReport(ID, { entry, inDoubt: false }, code())).rejects.toEqual(
+      new VssError('refused')
+    );
   });
 });
 
@@ -269,24 +356,109 @@ describe('coming back with the code', () => {
     expect(log).toHaveLength(sent);
   });
 
-  it('finds its report under the new code when the answer of the change was lost', async () => {
+  it('seals nothing to somebody the screen did not show', async () => {
+    // Cleo is in post and was not handed the key yet: she is listed all the same.
+    log = CASE.entries.slice(0, 2);
+    const listed = await OwnDossier.open(CASE.code);
+    expect(peopleReading(listed.scheme.people, listed.readers)).toHaveLength(4);
+
+    // She joins between two looks at the list.
+    chain = [...BEFORE_CLEO];
     const own = await OwnDossier.open(CASE.code);
-    const next = await own.drawCode();
-    const [old, fresh] = [wasm.VssCode.parse(CASE.code).locator(), next.locator()];
-    let known = old;
-    vi.mocked(api.readLog).mockImplementation(async (access, from = 0) => {
-      if (access.locator !== known) throw refusal(404, null);
-      return { dispositif: ID, id: CASE.dossier, entries: log.slice(from) };
+    expect(peopleReading(own.scheme.people, own.readers)).toHaveLength(3);
+    chain = [...CASE.chain];
+    vi.mocked(api.appendEntry).mockRejectedValueOnce(refusal(409, 'broken-chain'));
+    const sent = log.length;
+    await expect(own.send('Un mot.')).rejects.toEqual(new VssError('readers-changed'));
+    expect(log).toHaveLength(sent);
+    expect(peopleReading(own.scheme.people, own.readers)).toHaveLength(4);
+    await own.send('Un mot.');
+    expect(own.talk.at(-1)).toMatchObject({ text: 'Un mot.' });
+  });
+
+  it('does not believe a yes that the log denies', async () => {
+    const own = await OwnDossier.open(CASE.code);
+    vi.mocked(api.appendEntry).mockResolvedValue();
+    await expect(own.exclude('cleo', [])).rejects.toEqual(new VssError('dropped'));
+    expect(own.excluded).toEqual([]);
+    await expect(own.send('Perdu.')).rejects.toEqual(new VssError('dropped'));
+  });
+
+  it('refuses a list of referents shorter than the one it holds', async () => {
+    log = CASE.entries.slice(0, 2);
+    const own = await OwnDossier.open(CASE.code);
+    chain = [...BEFORE_CLEO];
+    await expect(own.refresh()).rejects.toEqual(new VssError('chain-behind'));
+    expect(peopleReading(own.scheme.people, own.readers)).toHaveLength(4);
+  });
+
+  describe('replacing the code', () => {
+    let known: string;
+    const open = async () => {
+      known = wasm.VssCode.parse(CASE.code).locator();
+      vi.mocked(api.readLog).mockImplementation(async (access, from = 0) => {
+        if (access.locator !== known) throw refusal(404, null);
+        return { dispositif: ID, id: CASE.dossier, entries: log.slice(from) };
+      });
+      const own = await OwnDossier.open(CASE.code);
+      const next = await own.drawCode();
+      const fresh = next.locator();
+      return { own, next, land: (entry: string) => (log.push(entry), (known = fresh)) };
+    };
+
+    it.each([
+      ['the answer was lost', new TransportFailureError('cut')],
+      ['the service died after writing', refusal(503, 'unavailable')],
+    ])('finds its report under the new code when %s', async (_what, failure) => {
+      const { own, next, land } = await open();
+      vi.mocked(api.appendEntry).mockImplementationOnce(async (_access, entry) => {
+        land(entry);
+        throw failure;
+      });
+      await own.replaceCode(next);
+      expect(own.codeInDoubt).toBe(false);
+      expect(own.report?.answers).toEqual({ q1: 'talk', q2: 'Une blague de trop.' });
+      await own.send('Avec le nouveau code.');
+      expect(own.talk.at(-1)).toMatchObject({ text: 'Avec le nouveau code.' });
     });
-    vi.mocked(api.appendEntry).mockImplementationOnce(async (_access, entry) => {
-      log.push(entry);
-      known = fresh;
-      throw new TransportFailureError('cut');
+
+    it('keeps both codes in play until one is known to open', async () => {
+      const { own, next, land } = await open();
+      const busy = refusal(503, 'unavailable');
+      vi.mocked(api.appendEntry).mockImplementationOnce(async (_access, entry) => {
+        land(entry);
+        // The service is gone for the question that would settle it, too.
+        vi.mocked(api.readLog).mockRejectedValueOnce(busy);
+        throw busy;
+      });
+      await expect(own.replaceCode(next)).rejects.toBe(busy);
+      expect(own.codeInDoubt).toBe(true);
+      // Nothing is refused for good until the new code was tried.
+      vi.mocked(api.appendEntry).mockRejectedValueOnce(refusal(429, 'too-many'));
+      await expect(own.replaceCode(next)).rejects.toMatchObject({ status: 429 });
+      expect(own.codeInDoubt).toBe(true);
+      vi.mocked(api.appendEntry).mockRejectedValueOnce(refusal(404, null));
+      await own.replaceCode(next);
+      expect(own.codeInDoubt).toBe(false);
+      expect(own.report).not.toBeNull();
     });
-    await own.replaceCode(next);
-    expect(own.report?.answers).toEqual({ q1: 'talk', q2: 'Une blague de trop.' });
-    await own.send('Avec le nouveau code.');
-    expect(own.talk.at(-1)).toMatchObject({ text: 'Avec le nouveau code.' });
+
+    it('never calls done a change the log does not show', async () => {
+      const { own, next } = await open();
+      vi.mocked(api.appendEntry).mockResolvedValue();
+      await expect(own.replaceCode(next)).rejects.toEqual(new VssError('dropped'));
+      // Serving the report under the new code proves nothing without the change in it.
+      known = next.locator();
+      await expect(own.replaceCode(next)).rejects.toEqual(new VssError('refused'));
+      expect(own.codeInDoubt).toBe(true);
+    });
+
+    it('is in no doubt when the server refused at once', async () => {
+      const { own, next } = await open();
+      vi.mocked(api.appendEntry).mockRejectedValueOnce(refusal(429, 'too-many'));
+      await expect(own.replaceCode(next)).rejects.toMatchObject({ status: 429 });
+      expect(own.codeInDoubt).toBe(false);
+    });
   });
 });
 

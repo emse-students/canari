@@ -11,8 +11,8 @@ use zeroize::Zeroizing;
 use super::chain::{Chain, DispositifId, Exclusions, Head, ReaderKey};
 use super::codec::{Bytes32, Reader, is_canonical_account, labelled, put_lp, put_u32, sha256};
 use super::keys::{
-    DepositorSecrets, KeyPlace, NONCE_BYTES, SEAL_BYTES, Seal, Secret32, VssKeys, open_content,
-    random, seal_content, verifies,
+    DepositorSecrets, KeyPlace, NONCE_BYTES, SEAL_BYTES, Seal, Secret32, VssKeys, is_dead,
+    open_content, random, seal_content, verifies,
 };
 use super::{Verdict, VoidReason, VssError};
 
@@ -533,6 +533,9 @@ impl Dossier {
             if seq != 0 {
                 return Err(VoidReason::Subject);
             }
+            if is_dead(&hpke) {
+                return Err(VoidReason::Device);
+            }
             let root = chain.root_at(at);
             if root.is_none_or(|root| excluded.accounts.contains(root))
                 || !chain.may_keep(at, &excluded.kept, &excluded)
@@ -629,7 +632,7 @@ impl Dossier {
                     return Err(VoidReason::Authority);
                 }
                 let message = rotation_bytes(&self.dispositif, &self.id, &id, &hpke);
-                if id == depositor.id || !verifies(&id, &message, &accepted) {
+                if id == depositor.id || is_dead(&hpke) || !verifies(&id, &message, &accepted) {
                     return Err(VoidReason::Device);
                 }
                 if !history.covers(current) {
@@ -835,6 +838,11 @@ impl Dossier {
     /// `(reader, generation)` of every seal reported faulty.
     pub fn faults(&self) -> &[(Bytes32, u32)] {
         &self.faults
+    }
+
+    /// Whether `reader` opens the current key, without which they can write no message.
+    pub fn holds_key(&self, reader: &VssKeys) -> bool {
+        self.open_key(self.current_generation(), reader).is_ok()
     }
 
     /// The keys sealed to `reader` that do not open and that they have not told of yet.

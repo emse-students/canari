@@ -94,6 +94,11 @@ effect since it was made - its own included. Without that, an old approval would
 signature over `lp("canari-vss-device-v1") || dispositif || lp(account) || sign key || HPKE key || platform`.
 An id seen before in the chain is void, and so is adding an account already in post.
 
+**A sealing key must take a seal.** The seven low-order X25519 points (top bit ignored) make every HPKE seal
+fail, so one such device in the list would stop every report. A device, an `open` or a `rotate-depositor`
+bringing one is void. `vss-dead-keys.txt` holds both copies to it; it was added under the same label because no
+chain existed yet (2026-12-17).
+
 | Action | Authority |
 | --- | --- |
 | `genesis` (name, demonstration flag, creating administrator, root account, root device) | the root device, entry 0 |
@@ -127,7 +132,8 @@ scan it, the approver included.
 
 **Memory.** A client keeps the signed chain, not only its head: it refuses a shorter or diverging one,
 and hands the missing entries back to a server restored from a backup. Dossier logs are kept the same
-way, by the referents' apps and by the depositor's if they keep the dossier on their phone.
+way, by the referents' apps and by the depositor's if they keep the dossier on their phone. A depositor who
+keeps nothing still holds the chain while the page is open, and refuses one that does not go on from it.
 
 ## A dossier is one signed log
 

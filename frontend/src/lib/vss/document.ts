@@ -6,6 +6,7 @@
 import type { FormItem } from '$lib/forms/api';
 import { sha256Hex } from './hash';
 import { VssError } from './engine';
+import { isQuietProse } from './prose';
 
 /** Somebody to call before, or instead of, filing a report. */
 export interface EmergencyContact {
@@ -49,12 +50,24 @@ const isFields = (value: unknown): value is Fields =>
 const isText = (value: unknown): value is string => typeof value === 'string';
 const isOptionalText = (value: unknown) => value === undefined || isText(value);
 
-/**
- * A Markdown text that loads nothing: a picture is fetched from wherever it points, so one slipped in by
- * a single referent would hand them the address of everybody who opens the form.
- */
-const isQuietProse = (value: unknown): value is string =>
-  isText(value) && !/!\[|<[a-z!/]/i.test(value);
+const isProse = (value: unknown): value is string => isText(value) && isQuietProse(value);
+
+/** The widest scale a question draws, one button per step. */
+const SCALE_STEPS = 11;
+
+function isScale(value: unknown): boolean {
+  if (value === undefined || value === null) return true;
+  if (!isFields(value)) return false;
+  const { min, max, minLabel, maxLabel } = value;
+  return (
+    Number.isInteger(min) &&
+    Number.isInteger(max) &&
+    (min as number) < (max as number) &&
+    (max as number) - (min as number) < SCALE_STEPS &&
+    isOptionalText(minLabel) &&
+    isOptionalText(maxLabel)
+  );
+}
 
 function isContact(value: unknown): boolean {
   return (
@@ -91,9 +104,8 @@ function isQuestion(value: unknown): boolean {
     // A picture would be asked from a server by whoever reads the form, and a condition on the
     // profile needs one that knows who answers.
     value.imageUrl === undefined &&
-    (value.description === undefined ||
-      value.description === null ||
-      isQuietProse(value.description)) &&
+    (value.description === undefined || value.description === null || isProse(value.description)) &&
+    isScale(value.scale) &&
     isAnswerCondition(value.showIf) &&
     optionsFit
   );
@@ -120,8 +132,8 @@ export async function readSignedDocument(text: string, hash: string): Promise<Sc
   const reads =
     isFields(names) &&
     Object.values(names).every(isText) &&
-    isQuietProse(welcome) &&
-    isQuietProse(acknowledgement) &&
+    isProse(welcome) &&
+    isProse(acknowledgement) &&
     Array.isArray(emergency) &&
     emergency.every(isContact) &&
     Array.isArray(questions) &&

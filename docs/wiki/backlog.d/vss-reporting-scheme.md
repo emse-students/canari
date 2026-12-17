@@ -34,4 +34,5 @@ Found while reviewing slice 1, for the slices that can act on them:
 - **Slice 3**: tell the referents when a colleague's account is deleted: the chain keeps them in post
   until somebody removes them.
 - **Before the switch is flipped**: check that nothing in front of our nginx writes an access line for
-  `/api/public/vss/`, and that PostgreSQL logs no statement.
+  `/api/public/vss/`, and that PostgreSQL logs no statement. Check too that the pages and these routes answer
+  on the one name the protocol allows: the image serves them on whatever name reaches it.

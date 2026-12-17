@@ -9,8 +9,8 @@ use std::collections::BTreeSet;
 use std::fmt::Write as _;
 
 use super::chain::{Chain, ChainAction, DeviceCard};
-use super::dossier::{Access, Dossier, DossierAction, History, dossier_id};
-use super::keys::VssKeys;
+use super::dossier::{Access, Dossier, DossierAction, History, dossier_id, rotation_bytes};
+use super::keys::{DEAD_POINTS, KeyPlace, VssKeys, is_dead};
 use super::tests::{
     Case, DISPOSITIF, FORM, World, card, code, keeping, keys, keys_from, lax_signature, names,
     nobodys_card, phone_for, reader, remove, succeed,
@@ -21,6 +21,10 @@ use super::{Verdict, VssError};
 const FILE: &str = concat!(
     env!("CARGO_MANIFEST_DIR"),
     "/tests/fixtures/vss-vectors.txt"
+);
+const DEAD_KEYS: &str = concat!(
+    env!("CARGO_MANIFEST_DIR"),
+    "/tests/fixtures/vss-dead-keys.txt"
 );
 const EXCLUSIONS: [&[&str]; 5] = [
     &[],
@@ -97,9 +101,9 @@ fn describe(chain_entries: &[Vec<u8>], dossiers: &[(Vec<u8>, Vec<Vec<u8>>)]) -> 
     out
 }
 
-#[test]
-fn the_shared_vectors_still_get_their_verdicts() {
-    let text = std::fs::read_to_string(FILE).unwrap().replace("\r\n", "\n");
+/// Reads a file of vectors, and checks that its entries still get the same verdicts.
+fn replays(file: &str) -> (usize, usize) {
+    let text = std::fs::read_to_string(file).unwrap().replace("\r\n", "\n");
     let (mut chain, mut dossiers) = (Vec::new(), Vec::<(Vec<u8>, Vec<Vec<u8>>)>::new());
     for line in text.lines() {
         let words: Vec<&str> = line.split(' ').collect();
@@ -110,12 +114,116 @@ fn the_shared_vectors_still_get_their_verdicts() {
             _ => {}
         }
     }
-    assert!(chain.len() > 30 && dossiers.len() == 5);
     let again = describe(&chain, &dossiers);
     for (now, was) in again.lines().zip(text.lines()) {
         assert_eq!(now, was);
     }
     assert_eq!(again.len(), text.len());
+    (chain.len(), dossiers.len())
+}
+
+#[test]
+fn the_shared_vectors_still_get_their_verdicts() {
+    let (chain, dossiers) = replays(FILE);
+    assert!(chain > 30 && dossiers == 5);
+    assert_eq!(replays(DEAD_KEYS), (2 + 2 * DEAD_POINTS.len(), 2));
+}
+
+/// Every key nothing can be sealed to, brought by a referent, by a new report and by a new code: a file of
+/// its own, since the first one is never rewritten.
+#[test]
+#[ignore = "rewrites the shared vectors"]
+fn write_dead_keys() {
+    let root = keys();
+    let mut w = World::new(&root);
+    let ana = w.add(&root, "ana");
+    let dead: Vec<[u8; 32]> = DEAD_POINTS
+        .iter()
+        .map(|point| unhex(point).try_into().unwrap())
+        .flat_map(|point: [u8; 32]| {
+            let mut other = point;
+            other[31] |= 0x80;
+            [point, other]
+        })
+        .collect();
+    for hpke in &dead {
+        let new = keys();
+        let message = DeviceCard::consent_bytes(&DISPOSITIF, "bob", &new.id(), hpke, 1);
+        let device = DeviceCard {
+            id: new.id(),
+            hpke: *hpke,
+            platform: 1,
+            consent: new.sign(&message),
+        };
+        let account = "bob".into();
+        send_void(&mut w, &ana, &ChainAction::AddReferent { account, device });
+    }
+
+    let me = code();
+    let id = dossier_id(&me.keys.id());
+    let empty = Dossier::empty(&w.chain, id);
+    let (secret, key) = empty
+        .new_key(&w.chain, &reader(&me.keys), &names(&[]))
+        .unwrap();
+    let action = DossierAction::Open {
+        hpke: dead[0],
+        access: Access {
+            locator: me.locator,
+            token_hash: me.token_hash(),
+        },
+        form: FORM,
+        excluded: names(&[]),
+        key,
+    };
+    let text = Some((&secret, &b"never"[..]));
+    let refused = empty.sign_entry(&w.chain, &me.keys, 0, &action, text);
+
+    let mut case = Case::open(&w, &[]);
+    let (mine, newer) = (case.me.clone(), code());
+    let id_new = newer.keys.id();
+    let made = case
+        .dossier
+        .new_key(&w.chain, &reader(&newer.keys), &names(&[]));
+    let consent = rotation_bytes(&DISPOSITIF, case.dossier.id(), &id_new, &dead[1]);
+    let rotate = DossierAction::RotateDepositor {
+        id: id_new,
+        hpke: dead[1],
+        access: Access {
+            locator: newer.locator,
+            token_hash: newer.token_hash(),
+        },
+        accepted: newer.keys.sign(&consent),
+        key: made.unwrap().1,
+        history: History {
+            seals: vec![],
+            missing: vec![0],
+        },
+    };
+    send(&w, &mut case, &mine.keys, 1, &rotate);
+    let dossiers = [
+        (id.to_vec(), vec![refused.unwrap()]),
+        (case.dossier.id().to_vec(), case.entries),
+    ];
+    std::fs::write(DEAD_KEYS, describe(&w.entries, &dossiers)).unwrap();
+}
+
+#[test]
+fn a_dead_key_is_one_nothing_can_be_sealed_to() {
+    let place = KeyPlace {
+        log_label: b"test",
+        dossier: &[0; 32],
+        generation: 0,
+    };
+    let key = super::keys::random().unwrap().into();
+    for point in DEAD_POINTS {
+        let mut point: [u8; 32] = unhex(point).try_into().unwrap();
+        for _ in 0..2 {
+            assert!(is_dead(&point));
+            assert!(place.seal(&[1; 32], &point, &key).is_err());
+            point[31] ^= 0x80;
+        }
+    }
+    assert!(!is_dead(&keys().hpke_public()));
 }
 
 #[test]

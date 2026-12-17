@@ -29,11 +29,11 @@
   import { isFormBlock, questionNumbers } from '$lib/forms/formBlocks';
   import { guardUnsavedChanges } from '$lib/navigation/unsavedChanges';
   import { m } from '$lib/paraglide/messages';
+  import { ApiRefusalError } from '$lib/utils/apiRefusalError';
   import { Log } from '$lib/utils/Log';
   import { isTauriRuntime } from '$lib/utils/tauriRuntime';
-  import { isTransportFailure } from '$lib/utils/transportFailure';
-  import { fileReport, isStale, sealReport } from '$lib/vss/deposit';
-  import { judged, vssEngine } from '$lib/vss/engine';
+  import { fileReport, isStale, sealReport, type Filing } from '$lib/vss/deposit';
+  import { judged, vssEngine, VssError } from '$lib/vss/engine';
   import { canSignAsMember, signAsMember } from '$lib/vss/identity';
   import { loadScheme, type Scheme } from '$lib/vss/scheme';
   import { failureMessage, referentName } from '$lib/vss/wording';
@@ -63,11 +63,17 @@
   let sending = $state(false);
   /** The referents changed while the report was written: it went back to an earlier step. */
   let changed = $state(false);
+  /** Somebody kept out became the salaried referent meanwhile, and can no longer be. */
+  let nowRoot = $state<string | null>(null);
+  /** The session closed on somebody who had asked to sign. */
+  let sessionLost = $state(false);
   /**
    * The sealed report, from the first send on. The same one is sent again when the answer is lost, so
    * that it is filed once; while it may have arrived, nothing of it can be changed.
    */
-  let sealed = $state<string | null>(null);
+  let filing = $state<Filing | null>(null);
+  /** Another report is on the server under this very code. */
+  let taken = $state(false);
 
   let code: VssCode | null = null;
   const left = new AbortController();
@@ -80,7 +86,7 @@
 
   guardUnsavedChanges(
     () => step !== 'welcome' && step !== 'filed',
-    () => m.vss_leave_confirm()
+    () => (sending || taken || filing?.inDoubt ? m.vss_leave_in_doubt() : m.vss_leave_confirm())
   );
 
   onDestroy(() => {
@@ -133,6 +139,10 @@
 
   async function finishReaders(): Promise<void> {
     changed = false;
+    nowRoot = null;
+    sessionLost = false;
+    // What this screen said is what is sent: without a session it said anonymous.
+    signed &&= memberHere;
     try {
       const engine = await vssEngine();
       // Drawn once: going back to change something does not make a code already written down wrong.
@@ -149,9 +159,11 @@
   /** The referents changed: shows the list again, and the form when its questions are others. */
   async function readAgain(): Promise<void> {
     const before = form?.hash;
-    scheme = await loadScheme(schemeId);
-    const present = scheme.people.map(({ account }) => account);
-    excluded = excluded.filter((account) => present.includes(account));
+    scheme = await loadScheme(schemeId, scheme);
+    // Somebody who left stays kept out, in case they come back; only the salaried referent cannot be.
+    const root = scheme.people.find((person) => person.root)?.account ?? null;
+    nowRoot = root !== null && excluded.includes(root) ? root : null;
+    excluded = excluded.filter((account) => account !== nowRoot);
     kept = [];
     changed = true;
     const fresh = scheme.form;
@@ -168,27 +180,32 @@
     sending = true;
     failure = '';
     try {
-      if (sealed === null) {
+      if (filing === null) {
         const answers = visibleAnswers(items, selections);
         const identity = signed ? await signAsMember(scheme.id, code) : undefined;
-        sealed = await sealReport(
+        const entry = await sealReport(
           scheme,
           code,
           { answers, ...(identity ? { identity } : {}) },
           { excluded, kept }
         );
+        filing = { entry, inDoubt: false };
       }
-      await fileReport(scheme.id, sealed, left.signal);
+      await fileReport(scheme.id, filing, code, left.signal);
       selections = {};
       await go('filed');
     } catch (e) {
       if (left.signal.aborted) return;
       Log.d('VSS', 'the report was not filed', e);
-      // Only a lost answer leaves a doubt; any refusal says that nothing was filed.
-      if (!isTransportFailure(e)) sealed = null;
+      if (!filing?.inDoubt) filing = null;
+      taken ||= e instanceof ApiRefusalError && e.code === 'taken';
       try {
         if (isStale(e)) await readAgain();
-        else failure = failureMessage(e);
+        else if (e instanceof VssError && e.code === 'no-session') {
+          signed = false;
+          sessionLost = true;
+          await go('readers');
+        } else failure = failureMessage(e);
       } catch (again) {
         failure = failureMessage(again);
       }
@@ -210,15 +227,18 @@
   {/if}
 {/snippet}
 
+{#snippet notice(text: string)}
+  <p
+    class="border-accent/40 bg-accent/20 text-accent-text mb-4 rounded-2xl border px-4 py-3 text-sm font-semibold"
+    role="alert"
+  >
+    {text}
+  </p>
+{/snippet}
+
 {#snippet listChanged()}
-  {#if changed}
-    <p
-      class="border-accent/40 bg-accent/20 text-accent-text mb-4 rounded-2xl border px-4 py-3 text-sm font-semibold"
-      role="alert"
-    >
-      {m.vss_list_changed()}
-    </p>
-  {/if}
+  {#if changed}{@render notice(m.vss_list_changed())}{/if}
+  {#if nowRoot}{@render notice(m.vss_now_root({ name: nameOf(nowRoot) }))}{/if}
 {/snippet}
 
 <PageContainer width="reading">
@@ -305,6 +325,9 @@
       </section>
       <section class="border-cn-border bg-cn-surface mt-4 rounded-2xl border p-5">
         <h3 class="text-text-main mb-3 text-lg font-bold">{m.vss_author_title()}</h3>
+        {#if sessionLost || (signed && !memberHere)}
+          {@render notice(m.vss_author_session_lost())}
+        {/if}
         {#if memberHere}
           <Toggle bind:checked={signed} label={m.vss_author_member()} layout="row" />
           <p class="text-text-muted mt-3 text-sm">
@@ -332,18 +355,24 @@
         <div class="border-cn-border mt-5 border-t pt-4">
           <Toggle bind:checked={codeKept} label={m.vss_code_kept()} disabled={sending} />
         </div>
+        <p class="text-text-muted mt-4 text-sm">
+          {signed ? m.vss_author_member_hint() : m.vss_author_anonymous_hint()}
+        </p>
       </section>
       {@render problem()}
+      {#if filing?.inDoubt && !sending}
+        <p class="text-text-main mt-2 text-sm">{m.vss_in_doubt()}</p>
+      {/if}
       <div class="mt-6 flex flex-wrap justify-between gap-3">
         <Button
           variant="secondary"
-          disabled={sending || sealed !== null}
+          disabled={sending || filing !== null}
           onclick={() => void go('readers')}
         >
           <ArrowLeft size={16} class="mr-1.5" />{m.vss_previous()}
         </Button>
         <Button disabled={!codeKept} loading={sending} onclick={() => void send()}>
-          <Send size={16} class="mr-1.5" />{sealed !== null && !sending
+          <Send size={16} class="mr-1.5" />{filing !== null && !sending
             ? m.common_retry_button()
             : m.vss_send()}
         </Button>

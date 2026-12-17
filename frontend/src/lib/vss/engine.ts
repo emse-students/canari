@@ -1,9 +1,12 @@
 import { loadMlsWasmModule, type MlsWasmBindings } from '$lib/mls-client/mlsWasmLoader';
 
 /**
- * The refusals of the rules' core (`mls-core/src/vss/mod.rs`, `VssError::code`), and two of this side:
- * `untrusted`, a scheme no pin vouches for that is no demonstration, and `document`, a text that is
- * not the one the referents signed.
+ * The refusals of the rules' core (`mls-core/src/vss/mod.rs`, `VssError::code`), and those of this side:
+ * - `untrusted`: a scheme no pin vouches for that is no demonstration;
+ * - `document`: a text that is not the one the referents signed;
+ * - `dropped`: the server said yes, and what was sent is not in the log it serves;
+ * - `readers-changed`: somebody the screen did not show would read what is about to be sent;
+ * - `no-session`: the member who asked to sign is no longer signed in.
  */
 export type VssRefusalCode =
   | 'malformed'
@@ -18,7 +21,10 @@ export type VssRefusalCode =
   | 'would-be-void'
   | 'randomness'
   | 'untrusted'
-  | 'document';
+  | 'document'
+  | 'dropped'
+  | 'readers-changed'
+  | 'no-session';
 
 /** A refusal decided on this device, carried as a code. */
 export class VssError extends Error {

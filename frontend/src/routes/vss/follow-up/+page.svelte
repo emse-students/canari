@@ -11,7 +11,9 @@
   import ReplaceCode from '$lib/components/vss/ReplaceCode.svelte';
   import ReportAnswers from '$lib/components/vss/ReportAnswers.svelte';
   import Talk from '$lib/components/vss/Talk.svelte';
+  import { guardUnsavedChanges } from '$lib/navigation/unsavedChanges';
   import { m } from '$lib/paraglide/messages';
+  import { showConfirm } from '$lib/stores/confirm.svelte';
   import { Log } from '$lib/utils/Log';
   import { isGone, OwnDossier } from '$lib/vss/ownDossier.svelte';
   import { failureMessage, referentName } from '$lib/vss/wording';
@@ -25,7 +27,15 @@
   let own = $state.raw<OwnDossier | null>(null);
   let busy = $state(false);
   let failure = $state('');
+  let draft = $state('');
+  let codePending = $state(false);
   let gone = false;
+
+  const unsent = $derived(own !== null && (draft.trim() !== '' || codePending));
+  const leaveMessage = () =>
+    own?.codeInDoubt ? m.vss_replace_in_doubt() : m.vss_follow_leave_confirm();
+
+  guardUnsavedChanges(() => unsent, leaveMessage);
 
   const nameOf = (account: string) =>
     referentName(account, own?.scheme.form?.document, own?.document);
@@ -39,10 +49,13 @@
     if (busy) return false;
     busy = true;
     failure = '';
+    const before = own;
     try {
       await change();
       return true;
     } catch (e) {
+      // Closed under a reading the page started by itself: there is nobody left to tell.
+      if (own !== before) return false;
       Log.d('VSS', 'nothing changed on the report', e);
       failure = isGone(e) ? m.vss_error_unknown_code() : failureMessage(e);
       return false;
@@ -64,9 +77,12 @@
 
   const refresh = () => void act(async () => own?.refresh());
 
-  function close(): void {
+  async function close(): Promise<void> {
+    if (unsent && !(await showConfirm(leaveMessage(), { danger: true }))) return;
     own?.close();
     own = null;
+    draft = '';
+    codePending = false;
     failure = '';
   }
 
@@ -118,7 +134,7 @@
       <Button variant="secondary" loading={busy} onclick={refresh}>
         <RefreshCw size={16} class="mr-1.5" />{m.common_refresh_button()}
       </Button>
-      <Button variant="secondary" disabled={busy} onclick={close}>
+      <Button variant="secondary" disabled={busy} onclick={() => void close()}>
         <LogOut size={16} class="mr-1.5" />{m.vss_follow_close()}
       </Button>
     </div>
@@ -134,6 +150,7 @@
           {nameOf}
           sending={busy}
           closed={dossier.forked ? m.vss_talk_closed_forked() : undefined}
+          bind:text={draft}
           onSend={(text) => act(() => dossier.send(text))}
         />
       </section>
@@ -155,10 +172,12 @@
           <h2 class="text-text-main mb-4 text-lg font-bold">{m.vss_readers_now()}</h2>
           <ExcludeReferent own={dossier} {nameOf} {act} {busy} />
         </section>
+      {/if}
 
+      {#if !dossier.forked || codePending}
         <section class="border-cn-border bg-cn-surface rounded-2xl border p-5">
           <h2 class="text-text-main mb-2 text-lg font-bold">{m.vss_replace_title()}</h2>
-          <ReplaceCode own={dossier} {act} {busy} />
+          <ReplaceCode own={dossier} {act} {busy} bind:pending={codePending} />
         </section>
       {/if}
 

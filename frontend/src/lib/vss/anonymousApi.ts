@@ -10,6 +10,7 @@
  * NOTHING HERE WRITES ABOVE DEBUG. The in-app log keeps the rest and its owner may hand it to
  * somebody; a line saying a report was filed would travel with it.
  */
+import type { VssCode } from '$lib/wasm/mls_wasm.js';
 import { socialUrl } from '$lib/utils/apiUrl';
 import { refusalFromResponse } from '$lib/utils/apiRefusalError';
 import { Log } from '$lib/utils/Log';
@@ -42,6 +43,12 @@ export interface DepositorAccess {
   locator: string;
   token: string;
 }
+
+/** What a code gives the server. */
+export const accessOf = (code: VssCode): DepositorAccess => ({
+  locator: code.locator(),
+  token: code.access_token(),
+});
 
 async function transport(): Promise<typeof fetch> {
   if (!isTauriRuntime()) return (input, init) => fetch(input, init);
