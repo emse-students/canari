@@ -78,6 +78,18 @@ pub fn announce_key(conversation: &str, sender: &str, at: i64) -> Option<String>
     Some(format!("{conversation}:{}:{at}", sender.to_lowercase()))
 }
 
+/// The ledger key of a QUEUE ROW the extension's "not loaded" wake notice announced: `row:<id>`. A
+/// wake whose fetch the network refused knows only the row it was sent for, never the message's
+/// conversation, sender or instant ([`announce_key`]), so it records the row; the page then
+/// recognises the message it later decrypts from that row (`frameId`, [`page_claim_in`]) and does not
+/// alert a second time. `None` for an empty row id (nothing was announced by row).
+pub fn row_key(frame_id: &str) -> Option<String> {
+    if frame_id.is_empty() {
+        return None;
+    }
+    Some(format!("row:{frame_id}"))
+}
+
 /// What the extension's claim found.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum ExtensionClaim {
@@ -117,12 +129,20 @@ pub struct PageClaim {
     pub by_extension: usize,
     /// Keys this app had announced already (the same frame delivered twice).
     pub by_page: usize,
+    /// Of the `fresh` keys, those whose queue row a wake notice already alerted for.
+    pub by_wake_notice: usize,
 }
 
 impl PageClaim {
     /// Whether the page raises its banner: one message of it nobody announced is enough.
     pub fn raise(&self) -> bool {
         self.fresh > 0
+    }
+
+    /// Whether the banner is raised WITHOUT an alert: every fresh message already alerted through a
+    /// wake notice, so the banner only carries the text the notice could not.
+    pub fn quiet(&self) -> bool {
+        self.fresh > 0 && self.by_wake_notice == self.fresh
     }
 }
 
@@ -288,17 +308,47 @@ pub fn page_claim_in(
     dir: &Path,
     key: &CacheKey,
     conversation: &str,
-    messages: &[(String, i64)],
+    messages: &[(String, i64, String)],
 ) -> Result<(PageClaim, Vec<String>), String> {
-    let keys: Vec<String> = messages
+    let keyed: Vec<(String, Option<String>)> = messages
         .iter()
-        .filter_map(|(sender, at)| announce_key(conversation, sender, *at))
+        .filter_map(|(sender, at, frame_id)| {
+            announce_key(conversation, sender, *at).map(|k| (k, row_key(frame_id)))
+        })
         .collect();
-    if keys.is_empty() {
+    if keyed.is_empty() {
         return Err("no message of this banner carries a sender and an instant".to_string());
     }
-    let claim = with_ledger(dir, key, |ledger| claim_by_page(ledger, &keys))?;
+    let keys: Vec<String> = keyed.iter().map(|(k, _)| k.clone()).collect();
+    let claim = with_ledger(dir, key, |ledger| {
+        let by_wake = wake_noticed(ledger, &keyed);
+        let mut claim = claim_by_page(ledger, &keys);
+        // Only the messages the claim found fresh can be the wake notice's.
+        claim.by_wake_notice = by_wake.min(claim.fresh);
+        claim
+    })?;
     Ok((claim, keys))
+}
+
+/// How many messages of `keyed` (key, [`row_key`]) the extension's "not loaded" wake notice already
+/// ALERTED for, by their queue row, and that no sender-and-instant key records yet. The page still
+/// raises its banner for them - the notice says only "could not be loaded", and the real text must
+/// reach the reader (principle 2) - but QUIETLY ([`PageClaim::quiet`]): one alert per message.
+fn wake_noticed(ledger: &[Announced], keyed: &[(String, Option<String>)]) -> usize {
+    let n = keyed
+        .iter()
+        .filter(|(key, row)| {
+            let Some(row) = row else { return false };
+            ledger
+                .iter()
+                .any(|a| &a.key == row && a.by == Announcer::Extension)
+                && !ledger.iter().any(|a| &a.key == key)
+        })
+        .count();
+    if n > 0 {
+        log::info!("[ANNOUNCED] {n} message(s) were announced by a wake notice, by their queue row - the page shows the text quietly");
+    }
+    n
 }
 
 #[cfg(test)]
@@ -320,8 +370,59 @@ mod tests {
         announce_key("group-a", "alice", at).expect("keyable")
     }
 
-    fn msg(sender: &str, at: i64) -> (String, i64) {
-        (sender.to_string(), at)
+    fn msg(sender: &str, at: i64) -> (String, i64, String) {
+        (sender.to_string(), at, String::new())
+    }
+
+    fn msg_from_row(sender: &str, at: i64, row: &str) -> (String, i64, String) {
+        (sender.to_string(), at, row.to_string())
+    }
+
+    /// A wake whose fetch was refused recorded its queue row; the page then decrypts that row's
+    /// message and asks with the row id: it raises, QUIETLY (the notice said only "not loaded").
+    /// Mutation: ignore the row in `wake_noticed` and `quiet()` is false.
+    #[test]
+    fn a_message_whose_row_a_wake_notice_announced_is_shown_quietly() {
+        let dir = temp_dir("row");
+        let row = row_key("queue-row-1").expect("a row key");
+        with_ledger(&dir, &K, |l| claim_by_extension(l, &row)).unwrap();
+        let (claim, _) = page_claim_in(
+            &dir,
+            &K,
+            "group-a",
+            &[msg_from_row("alice", 7, "queue-row-1")],
+        )
+        .unwrap();
+        assert!(claim.raise(), "the real text must reach the reader");
+        assert!(claim.quiet(), "the notice already alerted for this row");
+    }
+
+    #[test]
+    fn another_row_or_no_row_still_alerts() {
+        let dir = temp_dir("other-row");
+        let row = row_key("queue-row-1").expect("a row key");
+        with_ledger(&dir, &K, |l| claim_by_extension(l, &row)).unwrap();
+        let (other, _) = page_claim_in(
+            &dir,
+            &K,
+            "group-a",
+            &[msg_from_row("alice", 7, "queue-row-2")],
+        )
+        .unwrap();
+        assert!(other.raise() && !other.quiet());
+        let (none, _) = page_claim_in(&dir, &K, "group-a", &[msg("alice", 9)]).unwrap();
+        assert!(none.raise() && !none.quiet());
+    }
+
+    #[test]
+    fn a_row_the_page_recorded_and_an_empty_row_are_not_a_wake_notice() {
+        assert_eq!(row_key(""), None);
+        let ledger = vec![Announced {
+            key: "row:r".into(),
+            by: Announcer::Page,
+            wanted: false,
+        }];
+        assert_eq!(wake_noticed(&ledger, &[(key(7), Some("row:r".into()))]), 0);
     }
 
     #[test]

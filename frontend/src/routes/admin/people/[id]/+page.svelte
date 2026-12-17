@@ -184,7 +184,12 @@
           </Button>
         {/snippet}
         {#snippet actions()}
-          <Button variant="secondary" class="min-h-11" onclick={() => (editing = true)}>
+          <Button
+            requiresServer
+            variant="secondary"
+            class="min-h-11"
+            onclick={() => (editing = true)}
+          >
             <UserPen size={16} class="shrink-0" />
             <span class="whitespace-nowrap">{m.admin_person_edit_profile_label()}</span>
           </Button>
@@ -236,7 +241,12 @@
           {/each}
         </ul>
         {#if changesNext}
-          <Button variant="secondary" onclick={loadMoreChanges} loading={changesMoreBusy}>
+          <Button
+            requiresServer
+            variant="secondary"
+            onclick={loadMoreChanges}
+            loading={changesMoreBusy}
+          >
             {m.admin_person_changes_more()}
           </Button>
         {/if}

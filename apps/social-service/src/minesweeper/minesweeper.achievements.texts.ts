@@ -38,6 +38,10 @@ const SECRET_TEXTS: Record<string, Record<AchievementLocale, { label: string }>>
     fr: { label: 'Le Pic du Midi' },
     en: { label: 'Le Pic du Midi' },
   },
+  super8: {
+    fr: { label: 'Super 8' },
+    en: { label: 'Super 8' },
+  },
   og: {
     fr: { label: 'OG' },
     en: { label: 'OG' },

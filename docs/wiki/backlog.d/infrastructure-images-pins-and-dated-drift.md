@@ -13,12 +13,6 @@ Left:
 
 Check: a merged digest bump on `main` produces a server-only release with no store build, and a failing health check rolls back.
 
-### P3 - Bump the four Alpine pins when upstream rebuilds with brotli 1.2.1 (2026-10-24)
-
-`.github/image-scan-allowlist.yaml` still carries `CVE-2026-111497` (`brotli-libs` 1.2.0-r1), `CVE-2026-92392` (curl 8.22.0-r0, fixed in 8.23.0-r0) and `CVE-2026-86144` (`libxml2` 2.13.9-r2, fixed in r3), because the official `adminer`, `postgres:18-alpine` (and, for libxml2, edge `nginx:1.31.8-alpine`) builds still carry them. The nginx pin already moved past the libexpat entries.
-
-Done when the digest pins (production and dev compose, the local compose for postgres, adminer) move to a rebuild carrying brotli 1.2.1-r0, curl 8.23.0-r0 and libxml2 2.13.9-r3 (postgres within major 18), and the allowlist entries are deleted in the same pull request: the scan's retirement check fails until they are ([cicd](../cicd.md#container-images-are-scanned-2026-10-23)). The `apk upgrade` lines in `Dockerfile.adminer` and `Dockerfile.frontend` go the day the upstream image carries r3. The scheduled image scan names the day a rebuild exists.
-
 ### P3 - the Debian trixie base for the two Rust runtimes, and one MiConnect hardening still to do
 
 (1) `Dockerfile.chat-gateway` and `Dockerfile.call-service` still build `FROM debian:bookworm-slim`; the target is the trixie base. (2) Under MiConnect, impersonation is to be disabled; it is not set anywhere in `infrastructure/authentik/`, so the first step is to state where it is set ([decisions](../decisions/decided-by-the-user-on-2026-10-23-bookings-redesign-sharing-reels-calls.md)).

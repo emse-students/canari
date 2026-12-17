@@ -234,16 +234,15 @@ pre-release, read that way by CD and by `scripts/bump-app-version.sh`. For serve
 
 ## Contributing
 
-See [`CONTRIBUTING.md`](CONTRIBUTING.md) for the full guide: workflow, coding standards, pre-commit hooks, testing, and architecture constraints.
-
-Quick reference:
+[`CONTRIBUTING.md`](CONTRIBUTING.md) (in French) is the guide: what to do in five minutes, the path of a change, what to check when an AI wrote it, what each hook refusal means. Quick reference:
 
 ```bash
 git switch -c fix/short-description    # `main` is protected - no direct push
-# Pre-commit hooks: oxlint + oxvelte + oxfmt on commit
-git commit -m "fix: description"       # conventional commits
-git push -u origin HEAD && gh pr create
-gh pr merge --squash --delete-branch   # once `CI passed` is green; no approval is required
+git commit -m "fix: description"       # conventional commits; the hook formats the staged files
+git push -u origin HEAD && gh pr create --draft
+gh pr ready                            # when CI passed is green and you are happy with it
+# the owner's account and Dependabot arm themselves; every other author puts the `ready-to-merge`
+# label on; with a maintainer's approval of the last commit and `CI passed` green, GitHub squash-merges.
 ```
 
 Release history is in [`CHANGELOG.md`](CHANGELOG.md), condensed. The full account behind each entry,

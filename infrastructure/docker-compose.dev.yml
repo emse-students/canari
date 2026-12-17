@@ -663,6 +663,9 @@ services:
       # above, because the manifest row is `literal:false` for both estates and nothing in .env counts.
       # Production's compose reads the .env value, false.
       CANAQUIZ_ENABLED: "true"
+      # The VSS reporting scheme's routes: ON in dev, a LITERAL for the same reason, and read here
+      # before production, whose compose reads the .env value, false (docs/wiki/vss-reporting.md).
+      VSS_ENABLED: "true"
       # THE LYDIA RECONCILIATION SWITCH (docs/wiki/lydia-api.md section 7): the sweep asks Lydia
       # nothing unless this is exactly `true`. render-env.sh computes it - `true` on dev, `false` on
       # production until the amount format Lydia signs is measured.

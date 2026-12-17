@@ -14,6 +14,7 @@ import { IdentitySplitError } from '$lib/stores/tokenIdentity.svelte';
 import { playAppSound } from '$lib/utils/appSound';
 import {
   flushOwedWrites,
+  oweAndSend,
   forgetOwedWrite,
   forgetOwedWritesFor,
   isWriteOwed,
@@ -283,5 +284,133 @@ describe('the durable owed writes', () => {
     document.dispatchEvent(new Event('visibilitychange'));
     await vi.waitFor(() => expect(handler).toHaveBeenCalledTimes(3));
     stop();
+  });
+});
+
+describe('one sender per account across tabs', () => {
+  it('sends under the account lock, and skips an entry another tab replaced while it waited', async () => {
+    const grants: (() => void)[] = [];
+    const names: string[] = [];
+    Object.defineProperty(navigator, 'locks', {
+      configurable: true,
+      value: {
+        request: (name: string, work: () => Promise<unknown>) =>
+          new Promise((resolve) => {
+            names.push(name);
+            // The lock is granted later, as when another tab still holds it.
+            grants.push(() => resolve(work()));
+          }),
+      },
+    });
+    try {
+      const sent: string[] = [];
+      registerOwedHandler('lock-kind', async (entry) => {
+        sent.push(String((entry.payload as { v: string }).v));
+      });
+      oweWrite('lock-user', { kind: 'lock-kind', target: 't', payload: { v: 'older' } });
+      const flushing = flushOwedWrites('lock-user', 'reconnect');
+      await vi.waitFor(() => expect(grants).toHaveLength(1));
+      // Another tab owes a newer write under the same key before this tab is granted the lock.
+      oweWrite('lock-user', { kind: 'lock-kind', target: 't', payload: { v: 'newer' } });
+      grants[0]();
+      await flushing;
+      expect(names[0]).toBe('canari-owed-writes:lock-user:lock-kind:t');
+      expect(sent).not.toContain('older');
+    } finally {
+      Reflect.deleteProperty(navigator, 'locks');
+    }
+  });
+});
+
+/** A FIFO lock double per name: a request waits while an earlier one on the same name runs. */
+function installFifoLocks(): { requested: string[] } {
+  const tails = new Map<string, Promise<unknown>>();
+  const requested: string[] = [];
+  Object.defineProperty(navigator, 'locks', {
+    configurable: true,
+    value: {
+      request: (name: string, work: () => Promise<unknown>) => {
+        requested.push(name);
+        const run = (tails.get(name) ?? Promise.resolve()).then(work, work);
+        tails.set(
+          name,
+          run.catch(() => {})
+        );
+        return run;
+      },
+    },
+  });
+  return { requested };
+}
+
+describe('nothing waits while holding a lock', () => {
+  afterEach(() => Reflect.deleteProperty(navigator, 'locks'));
+
+  it('a salon that never becomes sendable does not delay a block, and takes no lock while it waits', async () => {
+    const { requested } = installFifoLocks();
+    const never = new Promise<void>(() => {});
+    registerOwedHandler('salon-like', vi.fn().mockResolvedValue(undefined), () => never);
+    const block = vi.fn().mockResolvedValue(undefined);
+    registerOwedHandler('block-like', block);
+    oweWrite('lk-user', { kind: 'salon-like', target: 's1', payload: null });
+    oweWrite('lk-user', { kind: 'block-like', target: 'u1', payload: null });
+
+    void flushOwedWrites('lk-user', 'reconnect');
+    await vi.waitFor(() => expect(block).toHaveBeenCalledTimes(1));
+    // A tap of a block in the same tab is answered while the salon still waits.
+    const result = await oweAndSend('lk-user', { kind: 'block-like', target: 'u2', payload: null });
+    expect(result).toBe('sent');
+    // The waiting salon holds no lock at all: another tab's sender of the same account is free.
+    expect(requested.some((n) => n.includes('salon-like'))).toBe(false);
+    expect(listOwedWrites('lk-user').map((e) => e.key)).toEqual(['salon-like:s1']);
+  });
+});
+
+describe('a tap whose entry another tab took', () => {
+  afterEach(() => Reflect.deleteProperty(navigator, 'locks'));
+
+  async function tapWhileOtherTabTakes(refused: boolean): Promise<string> {
+    const grants: (() => void)[] = [];
+    Object.defineProperty(navigator, 'locks', {
+      configurable: true,
+      value: {
+        request: (_n: string, work: () => Promise<unknown>) =>
+          new Promise((resolve) => grants.push(() => resolve(work()))),
+      },
+    });
+    const handler = vi.fn().mockResolvedValue(undefined);
+    registerOwedHandler('xt', handler);
+    const tap = oweAndSend('xt-user', { kind: 'xt', target: 't', payload: null, clientId: 'mine' });
+    await vi.waitFor(() => expect(grants).toHaveLength(1));
+    // THE OTHER TAB: it sent the entry, so it left the ledger; a refusal is also recorded.
+    localStorage.removeItem(ACCOUNT_KEY.owedWrites('xt-user'));
+    if (refused) {
+      localStorage.setItem(
+        `${ACCOUNT_KEY.owedWrites('xt-user')}:refused`,
+        JSON.stringify(['mine'])
+      );
+    }
+    grants[0]();
+    const result = await tap;
+    expect(handler).not.toHaveBeenCalled();
+    return result;
+  }
+
+  it('is told DROPPED when the other tab got a refusal, so it rolls back', async () => {
+    expect(await tapWhileOtherTabTakes(true)).toBe('dropped');
+  });
+
+  it('is told sent when the other tab delivered it', async () => {
+    expect(await tapWhileOtherTabTakes(false)).toBe('sent');
+  });
+
+  it('a refusal in THIS tab is recorded for the other tabs', async () => {
+    registerOwedHandler('xr', () => Promise.reject(new ApiRefusalError(409, 'X', 'no')));
+    expect(
+      await oweAndSend('xr-user', { kind: 'xr', target: 't', payload: null, clientId: 'c9' })
+    ).toBe('dropped');
+    expect(
+      JSON.parse(localStorage.getItem(`${ACCOUNT_KEY.owedWrites('xr-user')}:refused`) ?? '[]')
+    ).toEqual(['c9']);
   });
 });

@@ -142,12 +142,13 @@ export const BDE_SPACE_STANDINGS_SQL = `SELECT bde_space.formation, bde_space.ca
 
 /**
  * Every opened space, with whether THE BDE GOVERNING association `$1` (`governingBdeJoinSql`: its
- * parent, or itself when it is a BDE) governs it AND user `$2` holds flag `$3` there. Answers
+ * parent, or itself when it is a BDE) may write there AND user `$2` holds flag `$3` in it. Answers
  * `formation`, `campus`, `governed`.
  *
- * THE WRITE BORDER OF A BDE STAR'S AUDIENCE POWERS (WP-D2, G8 "modifier dans ses espaces", D1 "Oui
- * pour le parent"): a parent writes its child's audience inside the parent's OWN spaces - never
- * inside the spaces of another BDE the same person also holds MANAGE_ASSO in. Every opened space is
+ * THE WRITE BORDER OF A BDE STAR'S AUDIENCE POWERS (WP-D2, G8, D1 "Oui pour le parent"; widened for
+ * children, owner 2026-12-17): the spaces the BDE governs and, for a CHILD, the spaces the BDE's own
+ * audience reaches - the audience the child was created with. A BDE's own audience stays bounded by
+ * what it governs, so it never widens itself. Never the spaces of another BDE the same person also holds MANAGE_ASSO in. Every opened space is
  * listed, governed or not, because a whole-campus rule is judged against all of its campus
  * (`ruleInsideGovernedSpaces`).
  */
@@ -156,7 +157,11 @@ export const ENTITY_GOVERNOR_SPACE_STANDINGS_SQL = `SELECT eg_space.formation, e
       ${governingBdeJoinSql('eg_child', 'eg_bde')}
       JOIN association_members eg_m ON eg_m."associationId" = eg_bde.id
       WHERE eg_child.id = $1
-        AND ${bdeStandingInSpaceSql('eg_m', 'eg_space', '$2', '$3')}) AS "governed"
+        AND eg_m."userId" = $2 AND (eg_m.permissions & $3) <> 0
+        AND (eg_space."bdeAssociationId" = eg_bde.id
+          OR (eg_bde.id <> eg_child.id AND EXISTS (SELECT 1 FROM association_audiences eg_reach
+            WHERE eg_reach."associationId" = eg_bde.id
+              AND ${ruleReachesSpaceSql('eg_reach', 'eg_space')})))) AS "governed"
   FROM spaces eg_space ORDER BY eg_space.campus, eg_space.formation`;
 
 /** Does user `$1` hold flag `$3` in a BDE governing association `$2`? Answers `holds`. */

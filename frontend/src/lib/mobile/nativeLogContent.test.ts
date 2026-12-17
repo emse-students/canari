@@ -478,7 +478,7 @@ const REVIEWED_GROUPS: [string, string[]][] = [
       'storage.rs|loggable_path(dir)',
       'storage.rs|file_name',
       '2x storage.rs|key',
-      'storage.rs|name',
+      '2x storage.rs|name',
       'storage.rs|loggable_path(path)',
       '3x lib.rs|binary_name',
       'background.rs|name',

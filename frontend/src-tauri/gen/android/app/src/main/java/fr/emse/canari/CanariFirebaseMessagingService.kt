@@ -46,6 +46,7 @@ import fr.emse.canari.push.AlertedMessage
 import fr.emse.canari.push.ConversationShortcutIcon
 import fr.emse.canari.sound.SocialSoundKinds
 import fr.emse.canari.push.AwaitedReplies
+import fr.emse.canari.push.InFlightReplies
 import fr.emse.canari.push.NameLesson
 import fr.emse.canari.push.BackgroundJoinAnswer
 import fr.emse.canari.push.BackgroundWelcomeAnswer
@@ -1007,7 +1008,7 @@ class CanariFirebaseMessagingService : FirebaseMessagingService() {
                     .apply { person?.let { setPerson(it) } }
                     .setCategories(setOf("androidx.core.content.pm.SHORTCUT_CATEGORY_CONVERSATION"))
                     .build()
-                if (ConversationShortcuts.push(context, info)) id else null
+                if (ConversationShortcuts.push(context, info) { MlsContextLoader.signedInUserId(context) }) id else null
             } catch (e: Exception) {
                 Log.e(TAG, "publishConversationShortcut: refused for group=${ConversationRef.of(groupId)}: ${e.javaClass.simpleName}")
                 null
@@ -1847,6 +1848,8 @@ class CanariFirebaseMessagingService : FirebaseMessagingService() {
             }
             synchronized(GENERIC_BANNERS_LOCK) { GENERIC_BANNERS.allCleared() }
             manager.cancel(GROUP_SUMMARY_ID)
+            // A native quick reply still in flight carries the previous account's TEXT: it goes with it.
+            InFlightReplyStore.clearAll(context)
             // The school mail's notices too (mail lot 4): a subject and a sender of the account that
             // left must not stay in the shade for the next one, nor open its Mail tab.
             // The mail watch's shown lists go in the same locked step: no list keeps the id of a
@@ -3554,6 +3557,20 @@ class CanariFirebaseMessagingService : FirebaseMessagingService() {
             } catch (e: Exception) {
                 Log.w(TAG, "refreshTokenOnBackend: exception: ${e.javaClass.simpleName}")
             }
+        }
+
+        /**
+         * The replies the native drains delivered and the page has not yet reconciled
+         * (`outbox_sent.ndjson`): id to the server's receive time (0 when unknown), or null when the
+         * file exists and could not be read (said). No file is an empty map. Read by the start-of-process
+         * sweep of a quick reply whose handler died ([InFlightReplyStore.sweepAtStart]).
+         */
+        internal fun readDeliveredReplies(context: Context): Map<String, Long>? = try {
+            val file = File(MlsContextLoader.tauriDataDir(context), OUTBOX_SENT_FILE)
+            if (file.exists()) InFlightReplies.parseDelivered(file.readText()) else emptyMap()
+        } catch (e: Exception) {
+            Log.w(TAG, "readDeliveredReplies: ${e.javaClass.simpleName}")
+            null
         }
 
         /** One delivered entry: its id and the server's receive time (`receivedAt`, 0 when unknown). */

@@ -417,7 +417,8 @@ function leaveSteps(
     handOff: step('handOff'),
     ownsMlsState: () => ownsState,
     checkpoint: step('checkpoint'),
-    release: () => events.push('release'),
+    closeExport: async () => void events.push('close-export'),
+    release: () => void events.push('release'),
     stopHeartbeat: () => events.push('stop-heartbeat'),
     log: (line) => events.push(`log ${line}`),
     error: (line) => events.push(`error ${line}`),
@@ -439,6 +440,7 @@ describe('runLeave', () => {
       'deliverLeaving',
       'handOff',
       'checkpoint',
+      'close-export',
       'release',
       'stop-heartbeat',
     ]);
@@ -452,6 +454,7 @@ describe('runLeave', () => {
       'deliverLeaving',
       'handOff',
       'log [MLS] Checkpoint before backgrounding skipped: this tab does not own the MLS state.',
+      'close-export',
       'release',
       'stop-heartbeat',
     ]);
@@ -465,6 +468,22 @@ describe('runLeave', () => {
       'handOff',
       'checkpoint',
       'error [MLS] Checkpoint before backgrounding failed:',
+      'close-export',
+      'release',
+      'stop-heartbeat',
+    ]);
+  });
+
+  it('a close of the export that throws is said, and the leave still releases', async () => {
+    const l = leaveSteps();
+    l.steps.closeExport = async () => {
+      l.events.push('close-export');
+      throw new Error('boom');
+    };
+    await runLeave(l.steps, () => true);
+    expect(l.events.slice(-4)).toEqual([
+      'close-export',
+      expect.stringContaining('error '),
       'release',
       'stop-heartbeat',
     ]);
@@ -494,6 +513,7 @@ describe('runLeave', () => {
       'error [MLS] A leaving delivery failed - the hand-off still runs:',
       'handOff',
       'checkpoint',
+      'close-export',
       'release',
       'stop-heartbeat',
     ]);
@@ -502,6 +522,12 @@ describe('runLeave', () => {
   it('a leave a later edge superseded releases, and leaves the heartbeat to the newest leave', async () => {
     const l = leaveSteps();
     await runLeave(l.steps, () => false);
-    expect(l.events).toEqual(['deliverLeaving', 'handOff', 'checkpoint', 'release']);
+    expect(l.events).toEqual([
+      'deliverLeaving',
+      'handOff',
+      'checkpoint',
+      'close-export',
+      'release',
+    ]);
   });
 });

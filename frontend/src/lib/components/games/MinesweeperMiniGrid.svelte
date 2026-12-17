@@ -10,6 +10,7 @@
     type MinesweeperBoard,
   } from '$lib/minesweeper/game';
   import { LongPress } from '$lib/minesweeper/longPress';
+  import { cellKeyTarget, createPointerTrail } from '$lib/minesweeper/controls';
   import { EMPTY_CELL_VIEWS, syncCellViews } from '$lib/minesweeper/cellViews';
   import { loadMinesweeperSettings } from '$lib/minesweeper/settings';
   import { boardFromLayout, pictureOf } from '$lib/minesweeper/tutorial/layout';
@@ -170,6 +171,24 @@
     commit();
   }
 
+  /**
+   * THE KEYS (controls.ts): A digs and Z flags the cell under the mouse, whatever the short press does, through
+   * the same act() as the clicks. A flag on a number does nothing (a click would chord it, a key named "flag" must not).
+   */
+  function onKey(e: KeyboardEvent) {
+    if (finished) return;
+    const target = cellKeyTarget(e, pointerTrail, gridEl);
+    if (!target) return;
+    e.preventDefault();
+    if (target.action === 'flag' && board.cells[target.index]?.state === 'revealed') return;
+    // long !== flagPrimary flags: so a dig is long === flagPrimary, a flag the opposite.
+    act(target.index, target.action === 'dig' ? flagPrimary : !flagPrimary);
+  }
+
+  const pointerTrail = createPointerTrail();
+  let gridEl: HTMLElement | null = $state(null);
+  $effect(() => pointerTrail.attach());
+
   function clearLongPress() {
     longPress.cancel();
   }
@@ -216,6 +235,8 @@
 
 <!-- THE ROOT IS A COLUMN: the counter above and the gestures below take the height their text needs, at any text size
      (they wrap), and the BOARD SLOT between them takes exactly what is left. -->
+<svelte:window onkeydown={onKey} />
+
 <div class="flex h-full w-full flex-col items-center justify-center-safe gap-2">
   <!-- THE MINE COUNTER, ONLY WHEN THE LESSON GIVES A COUNT (owner, 2026-11-28: "le nombre de bombes est parfois important").
        An open grid is a window on a larger board whose total is unknown, so it shows nothing instead of a "?";
@@ -250,6 +271,7 @@
     >
       <div
         role="presentation"
+        bind:this={gridEl}
         class="grid w-max gap-px"
         style="grid-template-columns: repeat({board.width}, var(--ms-cell));"
         aria-label={m.minesweeper_tutorial_grid_label()}

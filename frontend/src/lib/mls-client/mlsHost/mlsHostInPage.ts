@@ -66,6 +66,7 @@ export const MLS_HOST_MEMBERS: MlsHostMemberKinds = {
   addRowBuffer: 'sync',
   reloadStateFromDisk: 'async',
   holdForHandOff: 'async',
+  closeHandOffExport: 'async',
   releaseHandOff: 'sync',
   resolveSessionDeviceKey: 'async',
   changeDeviceKey: 'async',

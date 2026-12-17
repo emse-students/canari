@@ -67,6 +67,7 @@ export const CATALOGUE: readonly AchievementDef[] = [
   def('peak', 'history'),
   def('chief', 'declared', 0, true),
   def('midi', 'win', 0, true),
+  def('super8', 'win', 0, true),
   def('og', 'declared', 0, true),
   def('tchao', 'declared', 0, true),
   def('lounes', 'declared', 0, true),
@@ -138,11 +139,15 @@ export interface AchievementKey {
 }
 
 /** "Gamble !": guesses survived (`cheat.ts`'s `analyse`), counted ACROSS games. Tiers 1, 2, 3 at these totals. */
-export const GAMBLE_TIERS: readonly number[] = [1, 5, 10];
+export const GAMBLE_TIERS: readonly number[] = [1, 5, 15];
 /** "Ka-tchow !": time of ONE ranked win, ms, "under" (strict): bronze 10 min, silver 5 min, gold 3 min. */
 export const SPEED_TIERS_MS: readonly number[] = [600_000, 300_000, 180_000];
-/** "Enjoy ton ban": under this, an absurd time (a hand's floor: the anti-cheat refuses above 3.5 moves a second). */
-const BAN_UNDER_MS = 90_000;
+/**
+ * "Enjoy ton ban": under this (strict), a time no hand reaches. The fewest moves of 662 ranked wins was 327 and the
+ * anti-cheat refuses above 3.5 moves a second, so under 90 s at most 315 moves fit: unreachable, and it blocked "Any%".
+ * 120 s allows 420 (owner, 2026-12-17; the fastest win then was 145 s).
+ */
+export const BAN_UNDER_MS = 120_000;
 /** "Demineur : le film" and "Director's cut": a ranked win that lasted at least this long. */
 const FILM_MS = 3_600_000;
 const DIRECTOR_MS = 7_200_000;
@@ -191,6 +196,8 @@ export interface WinFacts {
   wrongFlags: number | null;
   /** Whether every mine was flagged by the player before the winning move; null before the column. */
   allMinesFlagged: boolean | null;
+  /** Whether the board held a safe cell showing 8 ("Super 8"); null for a score written before the column (unknown). */
+  hasEight: boolean | null;
   /**
    * The silent catch-up of a game's own award leaves THAT game out of what it credits: it stays a boundary of the
    * runs and spans (it began, and a win breaks a streak) but earns nothing and counts for nothing.
@@ -216,11 +223,20 @@ interface AchievementTally {
   /** Mines flagged and mines on the board, as of the last move's board (before it): see {@link allMinesFlagged}. */
   flaggedMines: number;
   mineCount: number;
+  /** A safe cell with eight mine neighbours was on the board ("Super 8"): sticky, the layout is fixed once placed. */
+  hasEight: boolean;
 }
 
 /** An empty tally, for one replay. */
 export function createAchievementTally(): AchievementTally {
-  return { flagActions: 0, wastedMoves: 0, wrongFlags: 0, flaggedMines: 0, mineCount: 0 };
+  return {
+    flagActions: 0,
+    wastedMoves: 0,
+    wrongFlags: 0,
+    flaggedMines: 0,
+    mineCount: 0,
+    hasEight: false,
+  };
 }
 
 /**
@@ -244,7 +260,11 @@ export function observeAchievementMove(
   move: MinesweeperMove
 ): void {
   let flagged = 0;
-  for (const c of board.cells) if (c.mine && c.state === 'flagged') flagged++;
+  for (const c of board.cells) {
+    if (c.mine && c.state === 'flagged') flagged++;
+    // Mines are placed by the first move, so every later board carries the final numbers, hidden cells included.
+    if (board.minesPlaced && !c.mine && c.adjacent === 8) tally.hasEight = true;
+  }
   tally.flaggedMines = flagged;
   tally.mineCount = board.mineCount;
   const index = move.y * board.width + move.x;
@@ -409,6 +429,7 @@ export function derivedAchievements(
     if (win.wastedMoves === 0) grant('mission', 0, win.scoreId);
     if (win.allMinesFlagged === true) grant('eyes', 0, win.scoreId);
     if (win.wrongFlags !== null && win.wrongFlags > 0) grant('magritte', 0, win.scoreId);
+    if (win.hasEight === true) grant('super8', 0, win.scoreId);
     if (win.witnessed === true) {
       const hour = parisHour(win.verifiedAt);
       if (hour >= PARIS_FROM_HOUR && hour < PARIS_UNTIL_HOUR) grant('paris', 0, win.scoreId);

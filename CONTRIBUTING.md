@@ -1,126 +1,136 @@
-# Contributing to Canari
+# Contribuer a Canari
 
-Thank you for contributing to Canari! This document outlines our workflow, coding standards, and how to get started.
+*English: this guide is in French because Canari is built by students of a French school. The
+commands are the same in any language, and every page of [`docs/wiki/`](docs/wiki/index.md) is in
+English.*
 
-## Workflow
+## En 5 minutes
 
-Canari uses a **trunk-based development** model:
+Canari est fait par des eleves d'abord, et ouvert a tous. Un [code de conduite](CODE_OF_CONDUCT.md) court
+s'applique a tout le monde.
 
-- Work directly on `main` - no feature branches, no pull requests.
-- Commit small, incremental changes.
-- Push frequently to avoid large merge conflicts.
-- Use [conventional commits](https://www.conventionalcommits.org/) for clear history.
+1. Cherche un ticket [`good first issue`](https://github.com/emse-students/canari/labels/good%20first%20issue)
+   ou [`help wanted`](https://github.com/emse-students/canari/labels/help%20wanted), et dis dans un
+   commentaire que tu t'en occupes (un ticket sans commentaire est libre).
+2. Un bug ou une idee a toi : ouvre un [ticket](https://github.com/emse-students/canari/issues/new/choose)
+   (bug, idee ou question). Une faille de securite ne va **jamais** dans un ticket public : voir
+   [`SECURITY.md`](SECURITY.md).
+3. Un changement de texte, de doc ou un petit correctif : modifie, ouvre une pull request en
+   brouillon, la CI dit si c'est bon. Tu n'as rien a installer pour une page de `docs/`.
 
-### Commit messages
+Pas de droits d'ecriture sur le depot ? Fais un *fork* et ouvre la pull request depuis lui. Deux
+choses a savoir :
 
+- **La premiere** pull request d'un nouveau contributeur attend qu'un mainteneur clique "Approve and
+  run workflows" avant que la CI ne demarre : c'est normal, ca prend le temps qu'il passe.
+- **Une pull request d'un fork n'est jamais fusionnee toute seule** : un mainteneur la relit,
+  l'approuve, puis la fusionne avec le bouton de GitHub. Tu ne peux pas poser le label
+  `ready-to-merge` ; c'est le mainteneur qui le pose, et il ne fusionne rien (il rafraichit le statut
+  "Maintainer approval"). Ce statut dit si l'approbation couvre ton **dernier** commit : si tu
+  pousses apres, il doit relire. Tu n'as rien d'autre a faire que repondre a ses commentaires.
+
+**Mainteneur**, pour une pull request d'un fork, dans cet ordre :
+
+1. relis-la, **tests et scripts compris** (ils tournent en CI puis sur nos machines), et
+   **approuve son dernier commit** ;
+2. **pose le label `ready-to-merge`** (retire-le puis remets-le s'il y est deja) : une revue d'un fork
+   ne peut pas mettre le statut a jour, le label le peut ;
+3. attends que `Maintainer approval` passe au vert (le resume du run dit "approbation trouvee" ou
+   "pas encore d'approbation de ce commit") ;
+4. fusionne avec **Squash**, ou "Enable auto-merge" (il attend `CI passed`).
+
+Pour retirer une approbation : ecarte la revue (ou demande des changements), **puis** retire et remets
+le label ; avant cela, ne fusionne pas. La pull request du proprietaire depuis un fork a aussi besoin de
+l'approbation d'un autre mainteneur.
+
+## Le chemin d'un changement
+
+```bash
+git clone https://github.com/emse-students/canari.git && cd canari
+git switch -c fix/ce-que-ca-corrige        # `main` est protegee : pas de push direct
+# ... modifie, puis
+git commit -am "fix: ce que ca corrige"    # messages "conventional commits" (feat, fix, docs, chore)
+git push -u origin HEAD
+gh pr create --draft                       # brouillon : la CI tourne, rien ne se fusionne
 ```
-feat: add biometric auth support
-fix: resolve race condition in MLS epoch commit
-refactor: extract presence manager to shared module
-docs: update wiki architecture diagram
-chore: bump dependencies
+
+1. **Brouillon.** Tant que la pull request est un brouillon, elle ne se fusionne pas, quoi qu'il arrive.
+2. **CI.** Le job `CI passed` regroupe tous les controles. Il faut qu'il soit vert.
+3. **Prete.** Quand tu es satisfait du resultat : `gh pr ready` (ou le bouton "Ready for review").
+4. **Trois conditions, toutes necessaires.** (a) **ton** label `ready-to-merge` : c'est ton geste, il
+   dit "je suis satisfait" ; (b) **l'approbation d'un mainteneur** (un compte "admin" ou "maintain" du
+   depot, pas toi) sur le **dernier commit** : une poussee apres l'approbation en redemande une ;
+   (c) `CI passed` vert. Alors GitHub fusionne tout seul (squash) et supprime la branche. Retire le
+   label et la fusion est annulee. Le statut "Maintainer approval" de la pull request dit si
+   l'approbation manque ; il vaut aussi contre le bouton de fusion de GitHub. L'approbation vaut pour
+   **un commit** : si tu pousses apres, la fusion est retiree et un mainteneur doit relire (le label,
+   lui, reste). Un mainteneur qui a lui-meme pousse sur ta branche ne peut pas l'approuver. Le label
+   peut etre pose par toi ou par quelqu'un qui a les droits d'ecriture ; un compte sans ces droits
+   (lecture, triage) ne compte pas. Les droits d'ecriture sont donnes un par un par les mainteneurs,
+   sur demande, a quelqu'un qu'ils connaissent : au debut, passe par un fork.
+5. **Alpha sur `dev`.** Une fusion ne deploie rien. Un mainteneur publie une pre-release
+   `vX.Y.Z-alpha.N` qui part sur `dev.canari-emse.fr` et chez les testeurs des stores.
+6. **Stable.** Une release `vX.Y.Z` (production et stores) n'est publiee que pour une alpha deja lue
+   sur telephone, par un mainteneur. Details : [workflow-developpement](docs/user-guide/workflow-developpement.md).
+
+Les pull requests du proprietaire du depot et de Dependabot s'arment seules, sans label ni approbation. Une pull
+request qui touche aux fichiers reserves au proprietaire (migrations approuvees, workflow d'armement,
+garde de release) n'est jamais armee : un mainteneur la fusionne. Un mainteneur peut relire ta pull
+request sur demande, avec un resume en francais de ce qu'elle change : demande-le en commentaire.
+*Bientot :* des captures avant/apres postees sur les pull requests, et un mode demo qui lance
+l'interface sans Docker ni Rust.
+
+## "Je l'ai fait ecrire par une IA"
+
+C'est bienvenu, mais **tu** signes la pull request. Avant de poser `ready-to-merge` :
+
+- relis le diff **ligne par ligne**, comme si un inconnu l'avait ecrit ; supprime ce que tu ne comprends pas ;
+- lance le changement, au moins une fois, et regarde-le fonctionner (pas seulement les tests) ;
+- un changement visuel : colle une capture avant/apres dans la pull request ;
+- un texte visible par l'utilisateur passe par Paraglide (`frontend/messages/fr.json` et `en.json`), jamais en dur ;
+- un changement de logique change un test ; une correction se prouve par un test qui echoue sans elle ;
+- aucun secret, adresse privee, vrai nom ou identifiant d'utilisateur dans le depot (il est **public**) ;
+- coche la ligne "IA" du modele de pull request : ce n'est pas un aveu, c'est pour bien relire.
+
+## Les hooks (a installer une fois)
+
+```bash
+cd frontend && bun install --frozen-lockfile    # installe les dependances ET relie git aux hooks suivis de .husky/
+# (equivalent: `make install-hooks`, qui demande make)
 ```
 
-Common scopes: `gateway`, `mls`, `push`, `frontend`, `mobile`, `payments`, `associations`, `forms`, `channels`, `infra`.
+Les hooks sont **legers, pour tout le monde** : le commit formate et lint **les fichiers indexes**,
+quelques secondes, deux fils d'execution ; le push lance les controles qui prennent des secondes et
+ne fusionne rien. La CI fait tout le reste, et c'est elle qui decide. Aucune variable d'environnement
+n'est necessaire (sans `DOCS_PRIVATE_DENYLIST_FILE`, le push dit qu'une moitie du scan des noms prives
+n'a pas tourne, et passe ; sur la machine d'un mainteneur, qui a les notes privees, il refuse et donne la
+ligne a taper : `export DOCS_PRIVATE_DENYLIST_FILE=none`). Ce que dit chaque refus :
 
-## Pre-commit hooks
-
-We use [Husky](https://typicode.github.io/husky/) + [pre-commit](https://pre-commit.com/) to enforce quality on every commit:
-
-| Hook | Purpose |
+| Message | Que faire |
 |---|---|
-| `oxlint` | JavaScript/TypeScript linting (frontend, zero warnings) |
-| `oxvelte` | Svelte-specific linting rules |
-| `oxfmt` | Opinionated code formatter |
-| `cargo fmt --check` | Rust formatting check |
-| `cargo clippy` | Rust linting |
+| `frontend has no node_modules` | `cd frontend && bun install --frozen-lockfile`, puis recommence |
+| `formatting or linting ... failed` | l'erreur est affichee juste au-dessus : corrige-la, `git add`, recommence |
+| GitHub signale un conflit avec `main` | `git fetch && git merge origin/main`, resous, commit, repousse |
+| un controle `FAILED` au push | la fin de son journal est affichee et son chemin aussi ; corrige la cause |
 
-All hooks must pass before a commit is accepted.
+Ne contourne jamais un hook (`--no-verify`) : la CI dira la meme chose, plus tard. La chaine
+complete reste une commande a lancer soi-meme avant un changement risque (`make run-ci`, installation
+complete requise) : [cicd](docs/wiki/cicd.md#checks-at-commit-at-push-and-in-ci-only).
 
-To install hooks:
-
-```bash
-make install-hooks
-```
-
-## Code quality (frontend)
+## Avant de demander la fusion
 
 ```bash
-cd frontend
-bun run check          # svelte-check (0 errors required)
-bun run lint           # oxlint + oxvelte
-bun run lint:fix       # the same, auto-fixing what can be
-bun run format         # oxfmt (NOT prettier - this repo has no prettier config)
+cd frontend && bun run lint && bun run format      # il suffit du `bun install` ci-dessus
+cd frontend && bun run check                       # demande l'installation complete (`make install`, avec Rust)
 ```
 
-## Code quality (Rust)
+Ajoute un fichier `changelog.d/<nom-unique>.md` (une ou deux phrases, voir
+[`changelog.d/README.md`](changelog.d/README.md)). Les regles de code, d'architecture et de
+documentation sont dans le wiki : [development](docs/wiki/development.md),
+[durable-rules](docs/wiki/durable-rules.md), [architecture](docs/wiki/architecture.md), et la charte
+[`docs/principes.md`](docs/principes.md). Pas de doublon ici : on lie.
 
-From any Rust crate (`apps/chat-gateway/`, `apps/call-service/`, `frontend/mls-core/`):
+## Poser une question
 
-```bash
-cargo clippy --all-targets --all-features
-cargo fmt --check
-cargo test
-```
-
-## Testing
-
-```bash
-make test              # All tests (Rust + NestJS + Vitest)
-make test-gateway      # chat-gateway only
-make test-frontend     # Frontend (Vitest)
-make run-ci            # Full CI pipeline locally
-```
-
-Aim for tests on new features and bug fixes. No strict coverage threshold, but critical paths (auth, MLS, payments) should be well-tested.
-
-## CI/CD
-
-Every push to `main` triggers:
-
-1. **CI** - lint, type-check, test (Rust + NestJS + frontend)
-2. **Build** - WASM + SvelteKit + 6 Docker images → `ghcr.io/emse-students/canari/*`
-3. **Deploy** - pull images on the production server via self-hosted runner, restart Docker Compose
-
-The pipeline must be green before deploying. See [`docs/wiki/cicd.md`](docs/wiki/cicd.md) for details.
-
-## Code style
-
-- **TypeScript**: strict mode, prefer explicit types over inference for public API surfaces.
-- **Rust**: follow [Rust API Guidelines](https://rust-lang.github.io/api-guidelines/), use `anyhow` for application-level errors.
-- **Svelte 5**: use runes (`$state`, `$derived`, `$effect`), avoid legacy stores.
-- **Naming**: descriptive, avoid abbreviations (e.g., `peerConnection` not `pc`). Exceptions: well-known acronyms (MLS, JWT, OIDC).
-- **Comments**: explain *why*, not *what*. The code should be self-documenting for the *what*.
-
-## Architecture constraints
-
-Before contributing, read the architecture overview:
-
-- [Architecture](docs/wiki/architecture.md) - service topology, Nginx routing, auth flow
-- [MLS protocol](docs/wiki/protocols/mls-protocol.md) - RFC 9420 integration
-- [Development workflow](docs/wiki/development.md) - local setup, Docker Compose
-
-Key rules:
-
-- **No direct database access across services** - each service owns its database. Use HTTP APIs or Redis pub/sub for cross-service communication.
-- **Nginx is the single entry point** - all client traffic goes through Nginx. Do not expose service ports directly in production.
-- **Auth via `auth_request`** - Nginx validates every request through `core-service` before it reaches backend services.
-- **MLS state is client-owned** - the server never decrypts MLS messages. It only routes opaque ciphertexts.
-
-## Documentation
-
-- **Technical documentation** lives in [`docs/wiki/`](docs/wiki/index.md) - English, LLM-oriented, organized by feature and module.
-- **User-facing documentation** lives in [`docs/user-guide/`](docs/user-guide/index.md) - French, role-based (member, association manager, admin).
-- Update the relevant wiki page when changing a service's behavior or adding a feature.
-
-## Questions?
-
-If you're unsure about something:
-
-1. Search the [wiki](docs/wiki/index.md) first.
-2. Check [`CLAUDE.md`](CLAUDE.md) for durable architectural gotchas.
-3. Reach out to the maintainers directly.
-
----
-
-**Thank you for contributing to Canari!** 🐤
+Un [ticket "question"](https://github.com/emse-students/canari/issues/new/choose), ou un commentaire
+sur la pull request. Cherche d'abord dans le [wiki](docs/wiki/index.md) (il est en anglais).

@@ -3,6 +3,7 @@
  * "Achievements"). The unit spec runs the judge on fakes; this one runs the SQL the fakes only emulate:
  *
  * - migration 217 (the table, its composite key, the five nullable facts on the scores, and that it runs twice);
+ * - migration 221 (the "Super 8" fact, and the one-time silent catch-up of "Top Gun");
  * - the rank queries `/* ach:overall *\/` and `/* ach:promo *\/` (a standing at the moment of one win, the promo
  *   minimum of two players, a banned player and a player with no promo standing nowhere) and `/* ach:back *\/`;
  * - the foreign key's `ON DELETE SET NULL` and the revoke a moderator's removal of a score triggers;
@@ -104,6 +105,7 @@ maybe('minesweeper achievements against PostgreSQL', () => {
     await q(migration('210_minesweeper_play_context.sql'));
     // The migration under test, applied for real (the table needs `minesweeper_scores` first).
     await q(migration('217_minesweeper_achievements.sql'));
+    await q(migration('221_minesweeper_super8_topgun_catchup.sql'));
     await createModerationJournal({ query: (sql) => q(sql) });
     for (const [id, promo] of PEOPLE) {
       await q(`INSERT INTO users (id, "displayName", promo) VALUES ($1, $2, $3)`, [
@@ -150,9 +152,9 @@ maybe('minesweeper achievements against PostgreSQL', () => {
       `SELECT column_name FROM information_schema.columns
        WHERE table_schema = current_schema() AND table_name = 'minesweeper_scores'
          AND column_name = ANY($1)`,
-      [['guessCount', 'flagActions', 'wastedMoves', 'wrongFlags', 'allMinesFlagged']]
+      [['guessCount', 'flagActions', 'wastedMoves', 'wrongFlags', 'allMinesFlagged', 'hasEight']]
     );
-    expect(cols.rows).toHaveLength(5);
+    expect(cols.rows).toHaveLength(6);
     const key = await q(
       `SELECT a.attname FROM pg_index i
        JOIN pg_attribute a ON a.attrelid = i.indrelid AND a.attnum = ANY(i.indkey)
@@ -287,5 +289,46 @@ maybe('minesweeper achievements against PostgreSQL', () => {
          AND achievement IN ('back', 'king', 'highlander')`
     );
     expect(orphans.rows).toHaveLength(0);
+  });
+
+  it('migration 221 gives "Top Gun" once, silently, to the top ten NOW: ties share a place, a ban is no one, the row sits on the best score', async () => {
+    // Twelve fresh players faster than everyone above: t1..t9 at 1..9 s, t10 and t11 TIED at 10 s (both tenth),
+    // t12 at 11 s (twelfth: nothing), tb banned at 0.5 s (no one, and no place taken). t1 also has a slower score.
+    const label = (n: number) => 't' + n;
+    await q(`INSERT INTO minesweeper_bans ("userId", "bannedBy") VALUES ('tb', 'admin')`);
+    await score('tb', 'tb', 500, 20);
+    await score('t1slow', 't1', 9_000, 21);
+    for (let n = 1; n <= 12; n++)
+      await score('t' + n, label(n), Math.min(n, 10) * 1000 + (n === 12 ? 1000 : 0), 22 + n);
+    const topgun = async () =>
+      (
+        await q(
+          `SELECT "userId", "scoreId", "earnedAt" FROM minesweeper_achievements WHERE achievement = 'topgun' AND "userId" LIKE 't%' ORDER BY "userId"`
+        )
+      ).rows;
+    expect(await topgun()).toEqual([]);
+
+    await q(migration('221_minesweeper_super8_topgun_catchup.sql'));
+    const rows = await topgun();
+    expect(rows.map((r) => r.userId).sort()).toEqual(
+      ['t1', 't10', 't11', 't2', 't3', 't4', 't5', 't6', 't7', 't8', 't9'].sort()
+    );
+    // Credited to the player's OWN best score, dated by it.
+    const t1 = rows.find((r) => r.userId === 't1');
+    expect(t1.scoreId).toBe(scoreIds.get('t1'));
+    expect(t1.earnedAt.toISOString()).toBe(at(23).toISOString());
+    // The older players are pushed out of the top ten by these eleven: nothing is taken from them.
+    // A second run changes nothing (the primary key).
+    await q(migration('221_minesweeper_super8_topgun_catchup.sql'));
+    expect(await topgun()).toHaveLength(11);
+
+    // Silent: nothing is announced, and the next win of t1 announces no "Top Gun" again.
+    const next = await score('t1next', 't1', 800, 40);
+    expect(ids(await achievements.judgeNewWin('t1', next.scoreId))).not.toContain('topgun');
+    // Removing the best score revokes the catch-up row as it revokes a live one.
+    await service.removeScore(scoreIds.get('t2')!, 'admin');
+    takeLogged('warn', /^minesweeper score removed id=[0-9a-f-]{36} user=t2 /);
+    takeEvery('warn', /^minesweeper achievement revoked user=t2 /);
+    expect(await held('t2')).not.toContain('topgun');
   });
 });

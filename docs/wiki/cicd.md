@@ -464,8 +464,7 @@ or the file is reverted. That is the design: the yes is asked where it can no lo
   owner's file). And the arming itself names that commit (`expectedHeadOid` on the
   `enablePullRequestAutoMerge` mutation; `--match-head-commit` on the explicit merge), so a push between the guard and the arming call makes GitHub
   refuse it: that run fails, and the run the push raised judges the new head.
-- **An arming made by hand is undone too, except on a fork's pull request** (which the job skips by
-  its `if:`). The workflow listens to `auto_merge_enabled` (Canari only; `tools/ecosystem-shape` reads
+- **An arming made by hand is undone too** (a fork's pull request is judged by the owner's-files guard as well, and a maintainer's own arming of one is otherwise left alone, 2026-12-17). The workflow listens to `auto_merge_enabled` (Canari only; `tools/ecosystem-shape` reads
   it as a declared `# canari-only:shared` line), so a writer's own `gh pr merge --auto` on such a pull
   request is disarmed again; elsewhere that event does nothing. Its concurrency group is its own, so
   the event the workflow's own arming raises cannot cancel the run that armed.
@@ -478,8 +477,8 @@ or the file is reverted. That is the design: the yes is asked where it can no lo
   owner". A CODEOWNERS file with the ruleset's "Require review from Code Owners" would close it, and
   was refused that day: agents open pull requests under the owner's account, GitHub never counts an
   author's own review, so every such merge would need his admin bypass - reserved for emergencies -
-  and it would bring back the review requests he asked to be rid of on 2026-09-04 (below). A pull
-  request from a fork is skipped by the job and merged by a human anyway.
+  and it would bring back the review requests he asked to be rid of on 2026-09-04 (below). A fork's
+  pull request is never armed by the workflow and is merged by a maintainer's button (2026-12-17, below).
 
 **Where it is asked, twice.**
 - **Gate 6 of the release preflight** (`held_migrations_since` in `release-preconditions.sh`): every
@@ -2591,7 +2590,7 @@ on `push: main`, so a merge that breaks the trunk turns `CI passed` RED on `main
 the release, which is the only place it changes anything.
 
 **Nobody is assigned to any of it.** `.github/CODEOWNERS` requested a review from two humans on every
-pull request in a repository whose written model is that no approval is required (user, 2026-08-31:
+pull request, in a repository that asked for no human review on the owner's and Dependabot's pull requests (user, 2026-08-31:
 _"Je prefere blinder de test et faire les choses automatiquement qu'avoir une review humaine qui
 n'arrive jamais"_). It was deleted on 2026-09-04 with the sweep, for the same reason: a notification
 about a decision nobody makes.
@@ -3679,7 +3678,7 @@ asserted per target, never assumed from the file name.
   `brotli-libs@1.2.0-r1` so a later build is not covered: the inventory shows only libcurl (all four)
   and freetype (nginx) depend on it, which decode brotli in fetched HTTP responses and WOFF2 fonts, not
   in request bodies - runtime use was not verified. The rescan retires the entry when the pins move
-  ([backlog](backlog.d/infrastructure-images-pins-and-dated-drift.md#p3---bump-the-four-alpine-pins-when-upstream-rebuilds-with-brotli-121-2026-10-24)).
+  (retired on 2026-12-17, when the last old pin moved).
 - Later the same day, two more on every pull request. **`CVE-2026-109869`**, `undici` 6.28.0 in
   `node:24-alpine`, is npm's own copy (`usr/local/lib/node_modules/npm/node_modules/undici`) and the
   tag was already the newest Node 24 (24.22.1, npm 11.19.1): **allowlisted** by path with the other
@@ -3698,7 +3697,7 @@ asserted per target, never assumed from the file name.
 - **2026-11-10, the image scan red on krb5-libs 1.22.2-r1 (16 CVEs) and libxslt 1.1.43-r3 (2)**, HIGH, fixed in Alpine (1.22.3-r0, 1.1.43-r4) but in no official `postgres:18-alpine` or `nginx` image yet (each newest digest pulled and read that day), and no Dockerfile of ours between compose and them. The krb5 advisories are in the KDC and kadmind, which the image does not ship, and postgres answers `scram-sha-256` only; libxslt is reached only through nginx's xslt module, which no configuration loads (`nginx -T` on the production frontend and edge). **Allowlisted by purl** with the owner's approval, retiring with the pins.
 - **2026-11-03, the image scan red on `CVE-2026-117610` and `CVE-2026-118370`**, libexpat 2.9.0-r0 (HIGH, fixed in Alpine's 2.10.0-r0), in `nginx:1.31.8-alpine` and `nginx:stable-alpine`. The pinned digest (built 2026-10-28) is still the newest plain `1.31-alpine`; the `-perl` rebuild of 2026-10-31 and the floating heads carry 2.9.0-r0 too, so there was no digest to move to: **allowlisted by purl** (`pkg:apk/alpine/libexpat@2.9.0-r0`), reached only through fontconfig (the optional `image_filter` module), retiring with the pins.
 - **2026-10-28, main's CI red again: `CVE-2026-109383` and `CVE-2026-87018`**, two more advisories on npm's bundled `undici` 6.28.0 (fixed in 6.29.1). `node:24-alpine` was re-pulled that day (24.22.1, npm 11.19.1) and still carries 6.28.0, so there was no digest to move to: **allowlisted by purl** (`pkg:npm/undici@6.28.0`), retiring with the image.
-- **2026-11-20, the image scan red on every pull request from 20:10Z: `CVE-2026-86144`**, libxml2 2.13.9-r2 (HIGH, fixed in Alpine 3.24's 2.13.9-r3), in adminer, `nginx:stable-alpine` (the frontend base), the `nginx:1.31.8-alpine` edge and both `postgres:18-alpine` pins. Read from Docker Hub's layers that evening, no upstream build carried r3: the newest `postgres:18-alpine` (`ff64c9e3`, 2026-11-18), `nginx:1.31.8-alpine` (still `fed7e14b`), `nginx:1.31-alpine` and `stable-alpine` (2026-11-18) all ship r2. **The two images we build ship the fix**: `Dockerfile.adminer` upgrades `libxml2` beside `libpq`, and `Dockerfile.frontend` gained `apk upgrade --no-cache libxml2`, each asserting `libxml2>=2.13.9-r3`, so the scan now builds both (the frontend through the staged context above) and the release builds both uncached. **The upstream pins are allowlisted by purl** (`pkg:apk/alpine/libxml2@2.13.9-r2`): nginx reaches libxml2 only through the unloaded xslt module, and postgres parses XML only for the `xml` type, which no schema or service query uses. The rescan retires the entry when the pins move ([backlog](backlog.d/infrastructure-images-pins-and-dated-drift.md#p3---bump-the-four-alpine-pins-when-upstream-rebuilds-with-brotli-121-2026-10-24)).
+- **2026-11-20, the image scan red on every pull request from 20:10Z: `CVE-2026-86144`**, libxml2 2.13.9-r2 (HIGH, fixed in Alpine 3.24's 2.13.9-r3), in adminer, `nginx:stable-alpine` (the frontend base), the `nginx:1.31.8-alpine` edge and both `postgres:18-alpine` pins. Read from Docker Hub's layers that evening, no upstream build carried r3: the newest `postgres:18-alpine` (`ff64c9e3`, 2026-11-18), `nginx:1.31.8-alpine` (still `fed7e14b`), `nginx:1.31-alpine` and `stable-alpine` (2026-11-18) all ship r2. **The two images we build ship the fix**: `Dockerfile.adminer` upgrades `libxml2` beside `libpq`, and `Dockerfile.frontend` gained `apk upgrade --no-cache libxml2`, each asserting `libxml2>=2.13.9-r3`, so the scan now builds both (the frontend through the staged context above) and the release builds both uncached. **The upstream pins are allowlisted by purl** (`pkg:apk/alpine/libxml2@2.13.9-r2`): nginx reaches libxml2 only through the unloaded xslt module, and postgres parses XML only for the `xml` type, which no schema or service query uses. The rescan retires the entry when the pins move (retired on 2026-12-17, when the last old pin moved).
 - **2026-11-27, the image scan red on every pull request: `libxml2` 2.13.9-r2 (`CVE-2026-11979`, `CVE-2026-86138..86143`, fixed in Alpine 3.24's 2.13.9-r4/r5) and Debian `libpam-modules 1.5.2-6+deb12u2` (`CVE-2025-6020`, fixed in deb12u3)**. The two Alpine images we build take r5 from the repository (`Dockerfile.frontend`, `Dockerfile.adminer`); the two Rust runtimes (`FROM debian:bookworm-slim`) now run `apt-get upgrade` plus a `dpkg --compare-versions` assertion, and so are built `no-cache` by `build.yml` like the others. Adminer's `libpq` upgrade was deleted: the scan warned it was a no-op, and the base carries 18.7-r0. No upstream `postgres:18-alpine` or `nginx` digest carried r4 or r5 that day (`nginx:1.31-alpine` and `stable-alpine`: r3), so those upstream images are the open half.
 - **2026-11-20, authentik 2026.8.6 (#3877) retired 65 allowlist entries at once**: the Python libraries (aiohttp, dnspython, msgpack, oauthlib, pyasn1), Debian apt, libbrotli1 and libpq5, and 13 entries scoped by id alone. The image-scan retirement check named them from the failed run; they were deleted in the bump's own commit. One entry (`CVE-2025-47273`) still reports and remains.
 - **2026-11-23, the image scan red on every pull request from ~02:00Z: 14 HIGH krb5 advisories on Debian `1.21.3-5+deb13u1`**, each reported on the six binary packages of source krb5 in `goauthentik/server:2026.8.6` (84 findings), fixed by Debian `1.21.3-5+deb13u2`. Read from ghcr.io that day, no authentik tag is newer than 2026.8.6 and its digest is still the 2026-11-20 build, so there was no pin to move to. The libraries are there for authentik's optional Kerberos source (`gssapi`, `python-kadmin-rs`), and no Kerberos source, LDAP source or LDAP provider is configured (counted read-only in both estates' authentik databases that day: 0 each); nine advisories are in kadmind and two in the KDC, neither shipped in the image, one in ticket authdata a Kerberos service verifies, and two in the ASN.1 decoder a client shares, reachable only if authentik speaks Kerberos. **Allowlisted by purl** (14 entries, the six Debian purls each, separate from the Alpine `krb5-libs` entries with the same ids), retiring with the next authentik release that ships deb13u2, or an in-place rebuild of the 2026.8.6 tag (the pin is a tag, not a digest). The pin did not move, so gate 8 and the dev pass are not newly owed.
@@ -3708,7 +3707,9 @@ asserted per target, never assumed from the file name.
 
 **2026-12-16, the image scan red on every pull request: Go stdlib CVE-2026-97044, -97047, -97048, -97049, -97053** (HIGH, fixed in Go 1.26.12 and 1.27.5) in `gosu`, in both postgres pins (`postgres:18-alpine`), and shadow `CVE-2026-150246` (`login.defs`, `passwd`, fixed in Debian 1:4.17.5-0+deb13u1) in `ghcr.io/goauthentik/server:2026.11.0`. No digest to bump to: the newest `18-alpine` still ships gosu 1.20 (the latest gosu release) on Go 1.24.6, and 2026.11.0 is the latest authentik (2026.5.10 and 2026.8.7 are older branches). **Allowlisted by purl, with their reasons** (gosu runs once and `exec`s postgres; the shadow tools need AccountsService or a shell nobody has in the container); each retires with its pin. **The patched adminer image is gone** (the same day): the scan's no-op warning named every upgrade of `Dockerfile.adminer` (libxml2, OpenSSL, busybox, ssl_client, sqlite-libs), so the file was deleted and production's `adminer` service is `adminer:6.3.2@sha256:e015fdd6...` again, `pinned`, moved by Dependabot's docker-compose ecosystem. The next release replaces the `canari/adminer` container with upstream's (a short gap on a console only a global admin opens, once).
 
-**2026-12-16, later the same day, red again on every pull request: krb5 `CVE-2026-137717`** (a KDC denial of service, fixed in Alpine's 1.22.4-r0) in both postgres pins, and **`CVE-2026-119586`** (the `sqlite3` shell's `.recover`, fixed in 3.54.1-r1) in adminer. Both images had been rebuilt that morning, each read with `apk list -I`. **Canari's postgres pin moved** (production, dev, local and the CI services) to `sha256:5a7b763f...`: krb5 1.22.4-r0, the same PostgreSQL 18.7, on Alpine 3.25 instead of 3.24. That base change was checked against the stored indexes before it was taken: the cluster sorts through musl's libc (provider `c`, no recorded collation version, no column on an ICU collation), so no index needs a rebuild. **Adminer's pin moved too**, but its new build still carries sqlite-libs 3.54.1-r0: allowlisted by purl, since the image has the library and no `sqlite3` shell. The identity provider's postgres stays on its digest, allowlisted by purl, because it moves by hand in the owner's window ([backlog](backlog.d/authentik-and-identity-provider-operations.md#p3---the-identity-providers-postgresql-pin-moves-by-hand-in-its-own-window)).
+**2026-12-16, later the same day, red again on every pull request: krb5 `CVE-2026-137717`** (a KDC denial of service, fixed in Alpine's 1.22.4-r0) in both postgres pins, and **`CVE-2026-119586`** (the `sqlite3` shell's `.recover`, fixed in 3.54.1-r1) in adminer. Both images had been rebuilt that morning, each read with `apk list -I`. **Canari's postgres pin moved** (production, dev, local and the CI services) to `sha256:5a7b763f...`: krb5 1.22.4-r0, the same PostgreSQL 18.7, on Alpine 3.25 instead of 3.24. That base change was checked against the stored indexes before it was taken: the cluster sorts through musl's libc (provider `c`, no recorded collation version, no column on an ICU collation), so no index needs a rebuild. **Adminer's pin moved too**, but its new build still carries sqlite-libs 3.54.1-r0: allowlisted by purl, since the image has the library and no `sqlite3` shell. The identity provider's postgres stays on its digest, allowlisted by purl, because it moves by hand in the owner's window ([how](infrastructure/authentik.md#moving-the-postgresql-build-same-major)); it moved on 2026-12-17.
+
+**2026-12-17, red on every pull request: busybox `CVE-2026-38754`** (a crash of the ash shell on a crafted input, fixed in 1.37.0-r33). No newer digest of the nginx and bun pins exists: allowlisted by purl, since these images run ash only on scripts we or the image wrote.
 
 **2026-11-13, the image scan red on every pull request: 38 HIGH PostgreSQL advisories in `libpq
 18.6-r0`**, fixed in Alpine 3.24's `18.7-r0`, in `adminer@sha256:3a07decd...` - which was `adminer:6.3.0`,
@@ -3718,7 +3719,7 @@ digest plus `apk upgrade --no-cache libpq`, built and pushed by every release li
 (`build.yml`), run by production as `canari/adminer:v<version>` and replaced `exclusive`ly; the scan
 builds it and reads the result. It went on 2026-12-16 (above).
 
-**2026-10-26, the nightly `Scheduled` run red again: `CVE-2026-92392`**, curl 8.22.0-r0 (fixed in Alpine's 8.23.0-r0), in `adminer`, both nginx pins and `postgres:18-alpine`. The four floating heads were rescanned that day: `postgres:18-alpine` had a newer digest than the pin and `nginx:stable-alpine` had moved, but both still carried 8.22.0-r0, so there was no patched digest. **Allowlisted by purl** (`curl` and `libcurl`, 8.22.0-r0); it retires with the pins, and the backlog item for the brotli pins now owes both fixes ([backlog](backlog.d/infrastructure-images-pins-and-dated-drift.md#p3---bump-the-four-alpine-pins-when-upstream-rebuilds-with-brotli-121-2026-10-24)).
+**2026-10-26, the nightly `Scheduled` run red again: `CVE-2026-92392`**, curl 8.22.0-r0 (fixed in Alpine's 8.23.0-r0), in `adminer`, both nginx pins and `postgres:18-alpine`. The four floating heads were rescanned that day: `postgres:18-alpine` had a newer digest than the pin and `nginx:stable-alpine` had moved, but both still carried 8.22.0-r0, so there was no patched digest. **Allowlisted by purl** (`curl` and `libcurl`, 8.22.0-r0); it retires with the pins, and the backlog item for the brotli pins now owes both fixes (retired on 2026-12-17, when the last old pin moved).
 
 **Trivy's Dockerfile misconfiguration scan is not run; its two findings are asserted instead.**
 Measured the same day, it found `DS-0002` (no non-root `USER`) in all eight Dockerfiles and `DS-0029`
@@ -4019,117 +4020,21 @@ any other reader's. No workflow file changed.
 
 ## Checks at commit, at push, and in CI only
 
-**The owner's decision, 2026-11-15:** *"tout ce qui est vérifié à la PR devrait être vérifié au
-commit, la fusion de PR devrait être une formalité"*. Four choices came with it:
+**One light behaviour for everyone** (owner, 2026-12-16: *"Le minimum, la CI fait le reste"*, then *"Nos machines ne sont meme pas obligees de garder les controles complets si c'est inutile"*; [decisions](decisions/2026-12-16/contributors-arm-their-own-pull-request-and-the-hooks-are-light.md)). It replaces the owner's 2026-11-15 decision (everything the pull request checks is checked at commit), its 2026-11-16 corrections, and the draft/ready weights of 2026-12-16 morning: a commit that touched one line swept every package on every core (measured on 16 cores, commit tier about 11 s, the full push tier 60-90 s of which `frontend-lint` 60-88 s), and a newcomer's first push was refused for a variable only the maintainer holds.
 
-1. **At commit**, fast checks scoped to the touched files: doc links, the plan regeneration, the
-   log guards, the ratchets and allowlists, the touched modules' unit tests. Seconds, not minutes.
-2. **At push**, what the pushed files touch - see the owner's correction below.
-3. **CI only**, what a Windows workstation cannot run, and the full suites a range does not touch.
-
-**The owner's correction, 2026-11-16 - *alléger le push*:** a push of "everything a workstation can
-run" measured about an hour on this workstation, `make test-ci-scripts` alone about 56 minutes, and
-that is not a formality. The push tier therefore runs ONLY what the changed files touch: the same
-path filters as CI's `changes` job (`ci-scopes.sh`), applied to the diff since the last verified
-commit (the stamp, or the merged `origin/main` on a branch's first push). The full suites -
-`test-ci-scripts` included - stay in CI only (the evening correction below removed the exception
-for a CI-script range). The commit tier stays fast.
-
-**The owner's second correction, 2026-11-16 evening - *la rapidité*:** even scoped, a push still ran
-a service's whole jest suite, a crate's `cargo test`, `make test-ci-scripts` on any CI-script change
-and the whole vitest suite on any deleted `frontend/src` file - 40 min to 2 h each here, and with
-several agents pushing at once the workstation saturated (90% RAM, vitest workers timing out, pushes
-refused for load, not code). The owner: *"Je veux que ce soit le plus rapide possible. La raison pour
-laquelle on a fait du pre-push sur le PC, c'est que la PR échouait souvent au bout de 20 minutes pour
-des raisons futiles. Si on ne gagne pas de temps, ça ne sert à rien."* So the push keeps ONLY what
-catches those futile failures in minutes - the path rules and whole-tree scans, the ratchet, the
-lockfile and Tauri-parity guards, `frontend-generated`, `frontend-lint` (lint + `svelte-check`), the
-per-service `typecheck` of each NestJS app the range touches (2026-11-23: 3-12 s, the only gate that
-types the specs) and the
-vitest run of the tests the range reaches. Everything else in `JOB_TIERS` is `ci-only` or
-`split`, and the push names each on stderr (`CI only: ...`), so the reader knows what it did not
-prove. Agents push with at most four developers at once (owner, same evening).
-4. **The pre-push hook merges the latest `origin/main` before its checks.** The failures that day
-   were "main moved" ratchet drift (#3580, #3599) and dead wiki links found only by CI (#3607,
-   #3608, #3599).
-
-### The push is light on a draft, and the WASM is built once per machine (2026-12-16)
-
-**The owner's decisions, 2026-12-16** ([decisions](decisions/2026-12-16/the-push-is-light-on-a-draft-and-the-machine-caches-and-shares.md)),
-which revise the two corrections above: with about ten worktrees pushing, a push waited up to two
-hours for the machine slot, and `frontend-generated` (about 360 s) was redone in every worktree.
-
-**1. The weight of a push follows the pull request.** `local-ci.sh push` asks GitHub for the open
-pull request of the branch (`gh pr list --head <branch> --state open`):
-
-| State | Weight | What it runs |
+| When | What runs | Costs |
 | --- | --- | --- |
-| open **draft**, or **no pull request yet** | `light` | the path rules, whole-tree scans, ratchet, lockfile and Tauri guards, the services' `typecheck`, and `checks.sh frontend-lint-fast` (oxlint and oxfmt, seconds). NOT the three checks that wait for a machine slot: `frontend-generated`, `frontend-lint` (svelte-check), `frontend-test` |
-| open **ready** | `full` | everything the push tier ran before |
-| `gh` missing, unauthenticated, offline, or an answer that is not one | `full` | a doubt is never read as light; the reason is printed |
-| a release branch or a tag | `full` | not a pull request branch |
+| **commit** (`local-ci.sh commit`) | oxlint and oxfmt on the STAGED frontend and service files (two threads), `cargo fmt` only for a crate that stages Rust; re-stages only what it rewrote | seconds |
+| **push** (`local-ci.sh push`) | the path rules over the pushed range (doc links, plan, private-data guard, ratchet, ci-definition guards, shellcheck when installed), the whole-tree scans, the lockfile and Tauri-parity guards, each touched service's `typecheck`, `frontend-lint-changed` | seconds |
+| **CI** | everything, on every pull request; `CI passed` is what merges | minutes |
 
-`LOCAL_CI_FULL=1` forces `full`; `LOCAL_CI_PR_STATE=draft|ready|none|unknown` names the state without
-asking GitHub, but only together with `LOCAL_CI_SELFTEST=1` (the self-test): an ambient variable is ignored. The pull request asked about is the one of the PUSHED ref (`refs/heads/<name>` of the pre-push input, so `git push origin local:feature/x` asks about `feature/x`); a detached HEAD has no name and is `full`; with several open pull requests on one head, any ready one makes it `full`. The push prints `[push] weight: light (pull request: draft)` and a light
-plan prints `FULL TIER (owed before the pull request is ready)` on stderr. The commit tier is unchanged.
+Every check dropped from the hooks is covered by the CI job named for it in the inventory below: the module tests of a commit (`vitest` of the touched modules, jest of the touched services) by `test-frontend-shards` and `test-typescript-backend`; the whole-tree lint, `svelte-check` and the related vitest run of a ready push by `test-frontend` and `test-frontend-shards`; the path rules a commit used to run by the same rules at push and by `test-ci-scripts`. Nothing is unchecked: a check that no CI job covered would have moved to CI first, and none was found.
 
-**What the light push does not lose.** GitHub CI runs every job on every pull request, draft or not,
-and the full tier is owed before ready, so nothing is skipped for good - only deferred to a point
-where it is paid once instead of on every push. The three checks the light push leaves out are not checks CI does not
-run: `frontend-generated`, svelte-check and the vitest run are CI jobs too.
+**The push merges nothing any more.** It used to merge `origin/main` into the branch so the run tested what CI tests, which rewrote the contributor's history and made every push after a main move fail once ("push again"). CI tests the pull request MERGED onto the current main anyway (GitHub's merge ref) and shows a conflict on the page, so the merge earned nothing the hook needed: the range is the branch's own commits since it left main (`git merge-base HEAD origin/main`), or, for a release branch or a tag, since what the remote holds under that name. A push to `main` is refused by name.
 
-**The full tier is owed once, before ready; running it is the lead's routine (GitHub CI still runs everything, so nothing here is a gate CI lacks):**
+**The denylist half of the private-data scan is local and optional.** `DOCS_PRIVATE_DENYLIST_FILE` names the out-of-repo list of infrastructure names; `none`, `docs-private-guard.test.mjs` runs its pattern half only and says on stderr that the named half DID NOT RUN (a missing FILE is still refused). **Unset is refused only on a machine that holds the private notes** - a fact read locally, the folder `../../canari-private-docs` (relative to the MAIN checkout, found through `git rev-parse --git-common-dir`, so a worktree at any depth counts) exists, and only a maintainer has it: the refusal gives the exact line, `export DOCS_PRIVATE_DENYLIST_FILE=none`, or the path of the list. Any other machine (a contributor's first push) is told the named half did not run and goes on. The push prints the same notice beforehand. A maintainer who holds the list sets the variable once; CI declares `none`. Before 2026-12-16 an unset variable refused every push, which stopped every first push of a contributor.
 
-```sh
-bash .github/scripts/local-ci.sh ready 1234     # in the PR's worktree: full tier on HEAD, then `gh pr ready 1234`
-bash .github/scripts/local-ci.sh ready-check    # exit 0 only when the full tier passed on exactly HEAD
-```
-
-`ready` refuses a dirty tree and a HEAD that is not the pull request's head on GitHub (it merges
-nothing: the commit it verifies must be the one marked ready), runs the full plan against the last
-full stamp or the merge base with `origin/main`, and only then runs `gh pr ready`. The two weights
-keep separate stamps in `.git/canari-local-ci/` (`verified-head` for full, `verified-light-head` for
-light), so a light pass can never answer `ready-check`. Agents open drafts and never mark ready; the
-lead runs `ready` (or `ready-check` before its own `gh pr ready`). Marking ready by hand is still
-possible, and still caught by CI, which merges nothing it has not passed.
-
-**2. The WASM is built once per machine.** `frontend_generated` keys the output on a SHA-256 of its
-inputs - the git tree hashes of `frontend/mls-wasm`, `mls-core` and `mail-tls` (their `Cargo.lock`
-files included), the `rust-toolchain.toml` blob, `rustc --version`, `wasm-pack --version`, the text of
-`check_mls_wasm_build` in `checks.sh` (so a changed flag changes the key) and the platform. A hit
-copies the cached files into `frontend/src/lib/wasm`; a miss builds, runs `mls-wasm-verify` and only
-then stores. The mechanism is `.github/scripts/lib/artifact-cache.mjs`:
-
-- **No clock, no TTL, no "latest".** A changed input is a different key, so a stale entry is unreachable
-  rather than expired. Entries are never rewritten.
-- **No partial or corrupt entry can be served.** A store copies into `.tmp-*` beside the entries and
-  renames it to `<key>` atomically; two worktrees storing one key race harmlessly (the loser discards
-  its copy). Each entry carries a manifest of per-file SHA-256 that a restore verifies first; a failing
-  entry is reported, removed and treated as a miss, and the rebuild stores it again.
-- **A cache that cannot be read or written is a warning, never a gate:** the build runs.
-- **A dirty input is never cached:** the key hashes the committed trees but the build reads the working tree, so when `git status` shows a change under the three crates or `rust-toolchain.toml` the cache is bypassed for both read and write (said on stderr). An empty key input refuses the key and the build runs uncached.
-- **Location**, outside every repository: `CANARI_ARTIFACT_CACHE` if set, else
-  `%LOCALAPPDATA%\canari\artifact-cache` on Windows (Git Bash included), `$XDG_CACHE_HOME` or `~/.cache`
-  plus `canari/artifact-cache` elsewhere (`bun .github/scripts/artifact-cache.mjs root` prints it). It
-  only grows, a few MB per distinct set of inputs; deleting the directory is always safe.
-- **Not cached:** the protobuf bindings (seconds, and they depend on the installed `node_modules`), and
-  `node_modules` itself - bun's own install cache is already machine-wide, so a second worktree's
-  `bun install` copies from it rather than downloading.
-
-**3. Two heavy checks at once, when the machine can take it.** `machine-slot.mjs` now has one address
-per slot (slot 0 keeps the old name, so an older checkout's script competes for slot 0 only); a waiter
-listens on every address and wakes on the FIRST holder to close. The capacity is
-`lib/slot-capacity.mjs`: `min(2, floor(logical cores / 8), floor(RAM GiB / 12))`, at least 1, a pure
-function of the hardware, overridable with `CANARI_MACHINE_SLOT_CAPACITY`. **Measured on the owner's
-workstation (2026-12-16):** AMD Ryzen 7 7800X3D, 8 cores and 16 logical processors, 33.4 GB (31.1 GiB)
-installed, about 12 GB free at the time of the measurement under the load of other sessions -> capacity
-2. Two vitest pools of 15 threads on 16 logical cores is 2x oversubscription, against the 5x that
-saturated the machine on 2026-11-22; the first reading with two holders is owed in the next push log.
-
-**4. Fewer pull requests (owner, 2026-12-16, "Des PR moins souvent ?").** Each push has a fixed
-local-CI cost, and parallel pull requests on one file conflict (`MailCompose.svelte` was edited by
-seven at once). So: batch work into fewer pull requests, one branch per area (for example one for the
-mail client) instead of one per small fix, and put the review fixes of one review round in ONE push.
+**The complete local plan is a command, not a hook:** `bash .github/scripts/local-ci.sh all` (`make run-ci`) runs everything a workstation can (the WASM through the machine cache, `frontend-lint`, the related vitest run, the services, the crates), for whoever wants it before a risky change. No hook calls it, and the `ready` / `ready-check` commands and the draft/ready weights are gone: a pull request is made ready with `gh pr ready`, and `CI passed` is the verdict.
 
 ### One copy of every command
 
@@ -4138,32 +4043,22 @@ Three scripts, and nothing else names a check's command:
 | Script | Answers | Called by |
 | --- | --- | --- |
 | `.github/scripts/ci-scopes.sh` | WHICH areas a range touches (`frontend=true`, the rust matrix...) | the `changes` job of `ci.yml`, and the pre-push |
-| `.github/scripts/checks.sh` | HOW a check runs (`rust <crate> [step]`, `ts <svc> [step]`, `frontend-lint`, `dead-code`, `frontend-test`, `frontend-build`, `mls-wasm-build`/`verify`, `lockfile-version`, `tauri-parity`) | `ci.yml`, `code-analysis.yml`, the `build-mls-wasm` action, and the push tier |
+| `.github/scripts/checks.sh` | HOW a check runs (`rust <crate> [step]`, `ts <svc> [step]`, `frontend-lint`, `frontend-lint-changed`, `dead-code`, `frontend-test`, `frontend-build`, `mls-wasm-build`/`verify`, `lockfile-version`, `tauri-parity`) | `ci.yml`, the hooks, `local-ci.sh` |
 | `.github/scripts/local-ci.sh` | WHEN a check runs locally: `commit`, `push`, `all` (`make run-ci`), and `JOB_TIERS`, the tier of every `ci.yml` job | `.husky/pre-commit`, `.husky/pre-push`, the Makefile |
 
-A Make target (`test-ci-scripts`, `test-harness`, `lint-ci-scripts`) is the fourth kind of copy,
-called by name from both sides. `local-ci.test.sh` (in `make test-ci-scripts`) fails when a job of
-`ci.yml` has no tier in `JOB_TIERS`, when `JOB_TIERS` names a job that is gone, and when this
-section does not name every job - so a new CI job cannot arrive without deciding where it runs
-before the pull request.
+`local-ci.test.sh` (in `make test-ci-scripts`) fails when a job of `ci.yml` has no tier in `JOB_TIERS`, when `JOB_TIERS` names a job that is gone, and when this section does not name every job.
 
 ### The inventory - every job of `ci.yml`
 
-Durations measured on the Windows workstation (OXYGEN, 2026-11-15, under the load of other
-sessions - a Linux runner is faster). "Push" means the pre-push runs it when `ci-scopes.sh` says the
-pushed range (the merged `origin/main` to HEAD) touches its area. **Since the evening correction of
-2026-11-16 only the minutes-long checks keep that tier** (the path rules, the whole-tree scans, the
-ratchet, the lockfile and Tauri-parity guards, `frontend-generated`, `frontend-lint`, the related
-vitest run); every other row below is `ci-only` or `split`, and the push names it on stderr. A
-docs-only push runs the path rules and the whole-tree scans, in seconds.
+"Push" means `local-ci.sh push` runs it when `ci-scopes.sh` says the pushed range touches its area; every other row is `ci-only` or `split`, and the push names it on stderr (`CI only: ...`) so nobody reads a green push as a green pull request. Durations were measured on the Windows workstation (2026-11-15, under load; a Linux runner is faster).
 
 | Job | Tier | Runs locally as | Measured | Why |
 | --- | --- | --- | --- | --- |
 | `changes` | push | `ci-scopes.sh <merge-base> HEAD` | < 1 s | the same filters, read from the same script |
 | `test-rust` | CI only since 2026-11-16 evening (was push) | `checks.sh rust <crate>` per crate in scope: lockfile, fmt, clippy, task | cold, from an empty target: mls-core 165 s, call-service 117 s, chat-gateway 119 s, mls-wasm 39 s; src-tauri not measured | the gateway's Redis-backed half needs a Redis service: CI only |
 | `test-typescript-backend` | split since 2026-11-23: `typecheck` at push, the rest CI only (was CI only since 2026-11-16 evening) | `checks.sh ts <svc> install typecheck` per service in scope, specs included; CI runs install, lint, format, typecheck, build, unit specs | typecheck alone, cold then warm: core 4.3 s / 4.4 s, social 11.4 s / 5.4 s, chat-delivery 11.5 s / 7.8 s, media 3.4 s / 6.3 s; whole job: core 29 s, media 28 s, chat-delivery 80 s, social 208 s | Jest runs ts-jest with `isolatedModules` (`tsconfig.json` of the services), which transpiles without types: a spec never sees a type error, and #3989 shipped TS2345/TS2493 in a scheduler and its spec. `tsc --noEmit` is the only local gate that types them, and is cheap because `incremental` is already on (a gitignored `tsbuildinfo`). The jest suites, lint and build stay CI's, named on stderr |
-| `test-frontend` | split since 2026-11-16 evening: generated and lint at push, dead-code and build CI only | `local-ci.sh generated` (install, sync, proto, wasm), `checks.sh frontend-lint`, `dead-code`, `frontend-build` | lint 13 s, `svelte-check` 53 s (peak heap 3.5-4 GB since 2026-12, pinned at 6 GB in the `check` script; 23.8k files, 57% of them the generated paraglide messages), format 4 s, dead-code 24 s, wasm build 1 min 55 s when its source changed (0 s otherwise), install 24 s | - |
-| `test-frontend-shards` | split since 2026-11-16 evening: the related tests at push; the whole suite (the cases below) is CI's, said by a named line | `checks.sh frontend-test-related <base>`: `vitest related` over the range's changed `frontend/src` files, plus every source-tree scan (`src/test/sourceTree`) and every test naming a changed file - what the import graph cannot see. **A change to the test setup** (the top-level configs of it are ALSO in `ci-scopes.sh`'s `frontend=true`, asserted alone by `local-ci.test.sh` since 2026-11-16, or the whole-suite rule below would never be reached; `vite.config.js`, `vitest.config.ts`, `kit.config.js`, `tsconfig.json`, `package.json`, `bun.lock`, `src/test/`, `messages/`, `project.inlang/`, `static/`, the two MLS crates and `libs/proto` - generated into `src` - and `libs/contracts`), **or a deletion under `frontend/src`** (no import graph is left to ask), owes the whole suite, which the push does NOT run since the evening correction: it says by a named line that the suite is CI's (owner, 2026-11-16) | the whole suite 12-15 min here (1786 files, 19165 tests; ~6-7 min per shard on a CI runner) | the whole suite with coverage is CI's |
+| `test-frontend` | split since 2026-12-16: `frontend-lint-changed` at push, the rest CI only | `checks.sh frontend-lint-changed <base>`: oxlint, oxvelte and oxfmt on the files of the range, two threads | seconds | the whole-tree lint, `svelte-check`, `dead-code` and `frontend-build` run in CI on every pull request |
+| `test-frontend-shards` | CI only since 2026-12-16 (was the related tests at push) | - | - | the whole vitest suite in shards; `local-ci.sh all` still runs the related tests by hand |
 | `test-android` | CI only since 2026-11-16 evening (was push) | `android-unit-tests.sh` (a JDK) | 75 s (272 tests) | - |
 | `test-harness` | CI only since 2026-11-16 evening (was push) | `make test-harness` | 41 s | - |
 | `test-ci-scripts` | split since 2026-11-16 evening: the whole-tree scans and path rules at push, `make test-ci-scripts` CI only (was push, by range) | until 2026-11-16 evening, `make test-ci-scripts` when the range touched a CI script; now on every push only its whole-tree scans (`control-characters`, `no-nul-in-source`, `line-endings`) and the path rules over the range; then `ratchet-not-raised.mjs` against the merge base | `make test-ci-scripts`: 43 min here without `deploy-rolling.test.sh` (the push of 2026-11-15), 46 min with it (6 min on a CI runner) | CI runs this suite on every pull request, and the push leaves it to CI, said by name on stderr (one of several places the push proves less since the evening correction). Needs `shellcheck`. **`deploy-rolling.test.sh` does not run under Docker Desktop** (the recipe reads `docker info`, prints a named line, and runs it on any other engine): it measures a Linux engine's reload timing, and here it failed twice in two runs on two different cases - its own control saw no failure from DNS-name calls, then one `ConnectionRefused` in 44502 POSTs across 450 reloads. CI, on a Linux engine, is green on it. Not diagnosed further; open in [backlog.d](backlog.d/cross-client-rig-and-test-tooling.md#p3---the-checks-at-commit-shape-is-carried-to-the-four-other-repos-and-the-ci-only-list-shrinks-2026-11-15) |
@@ -4181,152 +4076,177 @@ docs-only push runs the path rules and the whole-tree scans, in seconds.
 | `upstream-monitor-freshness` | CI only | - | - | a push to `main` only; reads GitHub |
 | `ci-passed` | CI only | - | - | the aggregation of the jobs above |
 
-The pre-push prints the CI-only jobs its range will trigger, so nobody reads a green push as a
-green pull request. Three of them could run on a workstation with Docker or an SDK and were not
-measured there; that is open in
-[backlog.d](backlog.d/cross-client-rig-and-test-tooling.md#p3---the-checks-at-commit-shape-is-carried-to-the-four-other-repos-and-the-ci-only-list-shrinks-2026-11-15).
+### Generated artefacts, and the WASM built once per machine
 
-### The commit tier - what fires on which staged path
-
-`local-ci.sh commit` runs after the pre-commit fixers. Each rule fires only when a staged path
-matches it; a commit touching none of them pays nothing.
-
-| Staged path | Check | Measured |
-| --- | --- | --- |
-| a `.md`, or any deletion or rename | `wiki-links.test.mjs` (reads `git ls-files`, no disk walk) | 0.4 s |
-| a `.md` | `docs-merge-artefacts.test.mjs` | 0.3 s |
-| `docs/wiki/backlog.d/`, `backlog.md`, `tools/backlog-plan/` | `plan.mjs` re-run (the checkout's `plan.md`, gitignored, [never staged](#the-plan-page-is-generated-where-it-is-read-2026-11-21)), then `backlog-plan.test.mjs`; `backlog-fragments`, `backlog-closed` | 0.5 s, 0.1 s, 0.2 s |
-| `docs/wiki/decisions/` | `decisions-one-file-each.test.mjs` | 0.05 s |
-| `CLAUDE.md` | `claude-md-cap.test.mjs` | 0.05 s |
-| `.md`, `.sh`, `.yml`, `.ts`, `.mjs`, `.env.example` | `docs-private-guard.test.mjs` | 3.3 s |
-| a `.sh` or `.husky/` | `executable-bit`; `pipefail-early-reader`; shellcheck on the staged scripts of the set CI lints (`make lint-ci-scripts FILES=...`, `-x` follows what they source) | 0.15 s, 0.16 s, ~1 s (the whole set, 15-37 s, is the push's) |
-| `.github/` or the Makefile | the CI-definition guards: `changes-outputs`, `ios-compile-job`, `ci-passed-gate`, `action-pins`, `secret-levels`, `codeql-category`, `shellcheck-scope`, `recipe-covers-tests`, `workflow-expressions` | 2.7 s together (`local-ci.test.sh`, 43 s, is the push's) |
-| a `.ts` under `frontend/src` or `apps/*/src` | `declared-duplicates`, `undeclared-duplicates` | 0.8 s |
-| a migration | `migration-numbers.test.mjs` | 0.06 s |
-| `infrastructure/` or a Dockerfile | `image-scan-allowlist.test.mjs` | 1.2 s |
-| `rawControlsRatchet.json` | `ratchet-not-raised.mjs` | < 1 s |
-| a native source under `src-tauri` | vitest `nativeLogContent.test.ts` | ~2.5 s |
-| a `.svelte` file or the ratchet | vitest `controlsGuard.test.ts` | ~2.5 s |
-| a frontend module | its sibling tests (`x.test.ts`, `x.*.test.ts`) in one vitest run | ~2.5 s per file |
-| a service module | its sibling unit specs under jest (integration specs are CI's) | ~9 s for one spec (ts-jest start-up) |
-
-**What is NOT at commit, and why**: `vitest related` (65-114 s for one file - it walks the whole
-import graph) and the dead-code ratchet (24 s, a whole-program scan) are at push. A merge commit
-skips the module tests (the push runs `vitest related` over the merged range). The whole-tree scans of
-`make test-ci-scripts` (`control-characters` 24 s, `no-nul-in-source` 7 s) stay at push: they read
-every file whatever was staged.
-
-### Generated artefacts are built, never assumed
-
-The commit tier's vitest step first runs `local-ci.sh artefacts`: `svelte-kit sync` when
-`.svelte-kit` is missing or a route is staged, Paraglide when its output is missing or a message
-file is staged, `proto:gen` when the protobuf output is missing or `libs/proto` is staged. A
-missing wasm is REFUSED with the command that builds it (`cd frontend && bun run wasm:build`) -
-two minutes is not a commit's to spend silently. The push tier's `local-ci.sh generated` builds
-everything: install, sync, protobuf, and the wasm when its source key changed. The key is the git
-tree ids of `frontend/mls-wasm`, `frontend/mls-core` and `rust-toolchain.toml` plus the `wasm-pack`
-version, written to `frontend/src/lib/wasm/.canari-source-key` - the same inputs as the CI cache
-key. It installs the pinned `wasm-pack` through `scripts/install-wasm-pack.sh` and always ends with
-`checks.sh mls-wasm-verify`, CI's own verification.
-
-### The denylist: unset fails, `none` declares
-
-`docs-private-guard.test.mjs` reads infrastructure names from `DOCS_PRIVATE_DENYLIST_FILE`, a file
-outside the public repository. It used to pass silently when the variable was unset - a gate that
-skips reads exactly like a gate that passed. Now:
-
-- **unset**: refused, pointing here. The push refuses before its first check, not minutes in.
-- **`none`**: the run prints `DENYLIST DECLARED ABSENT` and checks only the built-in patterns. CI
-  sets it, since the runners have no copy.
-- **a path that does not exist**: refused.
-
-Each workstation sets the variable once, to its local copy (or to `none`, said out loud).
+Only `local-ci.sh all` builds them now. `frontend_generated` keys the WASM output on a SHA-256 of its inputs (the git trees of `frontend/mls-wasm`, `mls-core`, `mail-tls`, `rust-toolchain.toml`, the installed `rustc`, `wasm-pack`, `wasm-bindgen` and `wasm-opt`, the text of `check_mls_wasm_build`, the platform); a hit copies from the machine cache (`.github/scripts/lib/artifact-cache.mjs`: no clock, atomic stores, a per-file SHA-256 manifest verified on restore, a dirty input never cached, a cache that cannot be read is a warning), a miss builds, verifies and stores. `machine-slot.mjs` bounds the checks that use every core to the capacity `lib/slot-capacity.mjs` computes from the hardware, so several sessions running `all` do not saturate one machine.
 
 ### Hooks that cannot be skipped without anyone knowing
 
-On #3611 a commit made in a fresh `git worktree` ran NO hook: `core.hooksPath` pointed at
-`.husky/_`, a directory `husky install` generates inside `node_modules`'s reach, and a worktree
-without it makes git skip the hook silently. **`core.hooksPath` is now `.husky`, the tracked
-directory itself** - `pre-commit` and `pre-push` are committed with mode 100755 and git calls them
-directly, so every worktree of the clone has them. `frontend/scripts/install-husky.js` (run by the
-frontend `bun install`) sets and asserts that value; it no longer runs the husky binary.
-`husky-hookspath.test.mjs` asserts the value and the tracked modes. **And both tiers refuse any
-`core.hooksPath` but `.husky` or `.husky/_`** (`assert_hooks_path` in `local-ci.sh`): the same day
-the shared value was found UNSET (no hook ran in any worktree). `.husky/_` is what an older
-branch's `bun install` writes, and stays the expected state until every branch carries the new
-install script, so it is SAID (one line naming what a fresh worktree loses), not refused - the hook
-running at all proves this checkout has the wrappers. **The shared config is never written by hand
-or by a hook**: it follows the install script of whatever branch a HUMAN ran `bun install` in last,
-so it converges on `.husky` as branches take main. The push tier's own `bun install` sets
-`CANARI_KEEP_HOOKS_PATH=1`, and `install-husky.js` then writes nothing - stopped at the source, not
-written and restored (`husky-hookspath.test.mjs` runs the installer both ways). `local-ci.test.sh` refuses an unset and an absolute
-value at both tiers, and accepts `.husky/_` with its line.
+`core.hooksPath` is `.husky`, the tracked directory itself: `pre-commit` and `pre-push` are committed with mode 100755 and git calls them directly, so every worktree has them. `frontend/scripts/install-husky.js` (run by the frontend `bun install`) sets and asserts it; `husky-hookspath.test.mjs` asserts the value and the modes, and `assert_hooks_path` in `local-ci.sh` refuses any value but `.husky` or `.husky/_` (an older install's, said, not refused). The shared config is never written by a check: the push's own `bun install` sets `CANARI_KEEP_HOOKS_PATH=1`.
 
-A hook that runs but lacks its toolchain FAILS, naming what to install: `bun` not on PATH, a
-package's `node_modules` missing (with its `bun install` line), `cargo` for a staged crate, and at
-push `shellcheck`, `cargo`, `node` or `java` as the planned checks need them.
-`local-ci.test.sh` covers the tracked hooks and the refusals.
+**A hook's environment is not CI's.** Git hands a hook `GIT_DIR` (and, at commit, `GIT_INDEX_FILE`), and every check inherits it: a self-test's `git -C "$scratch"` once wrote into the REAL repository (2026-11-15). `local-ci.sh` unsets `git rev-parse --local-env-vars` first, keeping only the commit's index, and `local-ci.test.sh` asserts it with a decoy and compares the real repository's config before and after.
 
-### The push: merge, check, and push again
-
-`local-ci.sh push`, from `.husky/pre-push`:
-
-1. It refuses a push of anything but the checked-out commit (the checks run on the working tree;
-   an annotated tag is read as the commit under it), a dirty tree, and `LOCAL_CI_DRY_RUN=1` - the
-   commit tier's switch, which at push would send commits nothing checked. A push of deletions only
-   passes.
-2. **The destination decides the merge.** A push to `refs/heads/main` is refused by name (main
-   takes changes through a pull request). A release branch (`refs/heads/release/*`), a tag, or any
-   ref outside `refs/heads/` is NOT headed for main: merging main into a release fix would ship
-   main's unreleased work with it, so it is checked as it is, against what the remote already holds
-   under that name (or, for a new ref, where it leaves `origin/main`), and never merged. Any other
-   branch is a feature branch: `git fetch origin main`, and when `origin/main` is not already in
-   HEAD, `git merge --no-edit origin/main`. **A conflict aborts the merge and refuses the push**,
-   listing the files; a check failing after a merge says *"HEAD now includes a merge of
-   origin/main (<sha>)"*, since the branch is no longer what was committed.
-3. The plan for the range `origin/main..HEAD` - or, when a commit already verified here (the
-   stamp) is in HEAD, for `stamp..HEAD`: its tree passed what its range owed, so only what came in
-   since is checked. Without that a branch whose plan outlasts main's merge rate never converges
-   (measured 2026-11-15: an hour-long plan, main moved twice during it). The plan is the path rules over every file of the range (the
-   commit tier's, re-proved for the whole branch), the whole-tree scans, and each job whose
-   `ci-scopes.sh` scope the range triggers - with a progress line each (`[push 3/9] frontend-lint ... ok (13s)`);
-   a failure prints the last 40 lines of its log (`.git/canari-local-ci/<check>.log`, per worktree)
-   and stops. `local-ci.sh push-plan <base>` prints that plan and runs nothing - how the self-test
-   reads it; the self-test runs the push itself for real, against stub checks.
-   **The checks that use every core (`frontend-generated`, `frontend-lint`, `frontend-test`) take a
-   machine-wide slot (two since 2026-12-16, [below](#the-push-is-light-on-a-draft-and-the-wasm-is-built-once-per-machine-2026-12-16))** (`.github/scripts/machine-slot.mjs`), so concurrent pushes from several checkouts
-   queue instead of running several suites on the same cores - which is what failed tests that pass
-   alone (measured 2026-11-22: 23-25 timeouts with three at once, 1-7 one after another;
-   [test-suite-reform](test-suite-reform.md), the sixth reading). One holder at a time then, at most the capacity now, no queue (the
-   first waiter to bind wins), no clock: a waiting check prints the holder's pid and start time, and
-   `kill <pid>` (`Stop-Process -Id <pid>` on Windows) is the way out of a hung one.
-4. On success it stamps the verified commit - the ONE writer of the stamp, never reached without
-   the checks running. **If it merged, it refuses once**: git chose the
-   pushed commits before the hook ran, so the merge cannot ride this push - *"Run the same git push
-   again"*. The second push finds HEAD is the merge it asked for (`resend-head`, beside the stamp) and
-   passes at once - **before any fetch**, so main moving during the run does not start a third: CI
-   tests the pull request merged onto the current main regardless (measured 2026-11-15: with that
-   check after the fetch, three runs in a row were each refused because main had moved meanwhile).
-   A stamped commit the hook did NOT just merge is still fetched and merged when main moved.
-
-**A hook's environment is not CI's.** Git hands a hook `GIT_DIR` (and, at commit, `GIT_INDEX_FILE`),
-and every check inherits it. The first push run on 2026-11-15 ran `local-ci.test.sh`, whose
-`git -C "$scratch" ...` then wrote into the REAL repository: two `base` commits on the pushed branch
-and a test identity with signing off in the shared `.git/config`, and `core.bare=true` (from `git init`
-re-initialising a `GIT_DIR` with no work tree), which broke the main checkout - all undone by hand.
-The keys the leak could touch are what the test's `configure` and `git init` write: `user.name`,
-`user.email`, `commit.gpgsign`, `core.hooksPath`, `core.autocrlf` and `core.bare`. `local-ci.sh`
-now unsets `git rev-parse --local-env-vars` first, keeping only the commit's index for the one read
-of what is staged, and `local-ci.test.sh` asserts it with a decoy `GIT_DIR`, then compares the real repository's `core.bare`, `core.hooksPath`, `user.*` and `commit.gpgsign` with what they were before its run.
-
-A push that needs CI's verdict on an unmerged range is not possible from here on; that is the
-point. The emergency path is unchanged: a human with admin rights, written into `CHANGELOG.md`.
+A hook that runs but lacks its toolchain says what to install: `bun` not on PATH, a package's `node_modules` missing (with its `bun install` line). `cargo` is needed only by a commit that stages Rust, and is said, not refused, when absent (`test-rust` checks `cargo fmt`); `shellcheck` is skipped with a line when absent (`test-ci-scripts` runs it).
 
 ### The other repositories
 
-Sky, MiGallery, Portail-etu and Le Cercle keep their hooks for now. The convergence will want the
-same shape - one scope script, one command script, tracked hooks - once it has run here for a
-release ([ecosystem-convergence](ecosystem-convergence.md#6-the-gates-and-whether-anything-runs-them)).
+Sky, MiGallery, Portail-etu and Le Cercle keep their hooks for now. The convergence will want the same shape - one scope script, one command script, tracked hooks - once it has run here for a release ([ecosystem-convergence](ecosystem-convergence.md#6-the-gates-and-whether-anything-runs-them)).
+
+### Who arms a pull request: the maintainer and Dependabot by themselves, everyone else by label AND a maintainer's approval (2026-12-16)
+
+**The owner's decision** ([decisions](decisions/2026-12-16/contributors-arm-their-own-pull-request-and-the-hooks-are-light.md)): a pull
+request whose author is neither the repository owner's account nor Dependabot is NOT armed on opening.
+It needs TWO things, both on its current head commit: **the `ready-to-merge` label**, put on by somebody
+with write access (its author, when happy with the result), AND **an approval by a maintainer** (a
+repository role in `MAINTAINER_ROLES`) who is neither its author nor somebody who pushed to its branch.
+A colleague with write access whose AI-written visual change was merged before anyone looked is what asked
+for it. The owner's and Dependabot's pull requests are as before: automatic, no label, no approval.
+
+Both names live ONCE, in the workflow's top-level `env` (`MAINTAINER_LOGIN`, `READY_LABEL`), inside a
+`canari-only` region; the concurrency group cannot read `env`, so it spells the label too, and
+`arm-auto-merge-app.test.sh` B37a-c asserts that the login is written once and the two spellings agree.
+
+| Author | Event | Armed? |
+| --- | --- | --- |
+| the maintainer's account, Dependabot, the App's lockfile refresh | opened, ready, push | as before: yes, no label and no approval needed. A label or a review on their pull request does nothing, and taking the label off never undoes it |
+| anyone else with write access | opened or push, **no label** | no; the run summary says "waits for the `ready-to-merge` label" |
+| same | label, **no approval of the current head** | no; the summary says a maintainer has not approved the current commit yet |
+| same | label put by a login with write access, then a maintainer approves (`pull_request_review`) | yes, armed by the review: the arming is judged again whichever of the two came first |
+| same | approval first, then the label | yes, armed by the label |
+| same | label put by a login with only triage or read access | no, said in the summary: the LATEST label event decides, so a triage relabel after the author's label is not believed |
+| same | label removed (`unlabeled`) | disarmed, if armed |
+| same | push AFTER label and approval | **disarmed**: the approval belongs to a commit, the new head has none, and a maintainer must look again (the label stays a standing yes) |
+| same | approval dismissed, or a change requested after it | disarmed, if armed |
+| same | the approval verdict cannot be read (API error) | fails closed: not armed, disarmed, the run goes red |
+| same | draft, label or not | never (the job's own `if`); taking the draft out of draft arms it when the label and the approval are there |
+| same | someone with write access enables auto-merge by hand | allowed: their own explicit gesture (the `auto_merge_enabled` event leaves it alone) |
+| anyone but the three automatic authors | any, merge button included | needs the `Maintainer approval` status (below), once the ruleset requires it |
+| a fork | any event, label or not, approval or not | **never armed by the workflow** (2026-12-17, [below](#a-forks-pull-request-is-never-armed-the-approval-status-is-what-works-2026-12-17)); the `Maintainer approval` status follows the approval of its LAST commit and a maintainer merges it with GitHub's button. A review event from a fork skips the job (read-only token): no red run |
+| anyone | the pull request touches the owner's files | never, label and approval or not |
+| an author with triage or read access | any | never: the author check refuses them first |
+| any other label | `labeled` / `unlabeled` | the approval, mint and guard steps are skipped (and nothing is cancelled anyway) |
+
+**Who may put the label on.** The author, or anybody else with write access to the repository (the same
+people who could enable auto-merge by hand): the label is believed only when its latest `labeled` event
+was made by a login with write, maintain or admin access (`issues/<n>/events` and
+`collaborators/<login>/permission`). **Write access is a trust granted by the maintainers**, one by one
+(see [CONTRIBUTING](../../CONTRIBUTING.md)); the label and the status below guard against an accident, and
+they are not a defence against somebody the maintainers trusted with write access.
+
+**What a triage user can cause: nothing more than before.** Triage access can label any pull request, and
+the rule above makes that label worthless: a triage user can neither arm someone's pull request nor their
+own. Taking the label off is allowed to them, and only disarms. An unreadable label history fails the
+run, arms nothing and disarms.
+
+**The approval, judged once and used twice ("Toujours", same day).** The step `Judge the approval of the
+current head` is the FIRST step of the arming job (not a fifth visible workflow, no checkout). It reads
+the REVIEWS THEMSELVES, never the status it posts, and does two things with the one verdict: it posts the
+commit status **`Maintainer approval`** on the head (`success` for the three automatic authors - "not
+needed" - and for a valid approval; `pending`, never red, otherwise), and it hands the verdict and the
+head it judged to the arming step through its outputs. That step arms only on `true` for the SAME head it
+arms, and the direct merge of an already mergeable pull request is inside that step, so **the arming and
+the direct merge wait for the one function**. A review raises `pull_request_review`, which runs the same
+job in the same concurrency group, so an approval arrives as an arming when the label was already there.
+**The decision is a function of the STATE, never of the event**: last label event `unlabeled`, or a verdict that is not `true`
+(or a label put by a triage account) = disarm if armed; never labelled = a writer's own arming is left alone. And **nothing is
+cancelled** (`cancel-in-progress: false`; GitHub keeps the newest pending run, which reads the state after every older one):
+a cancelled run could be the one about to disarm, and its successor, seeing the label already gone, would do nothing. That
+queued run is also the re-check after an arming: any label, review or push that lands after the verdict raises its own run,
+which runs after the current one and disarms if the state changed. It also removes the case of an old head's review run
+cancelling the owner's push run. The
+rules: the latest review of each login that says something counts (a comment changes nothing); it must be
+`APPROVED`, on the head commit as read NOW; by a login other than the author and other than anybody who
+authored or committed a commit of the branch (a maintainer who pushed reviews their own work); whose
+repository `role_name` is in `MAINTAINER_ROLES` (`admin maintain`, the roles, not a list of logins: the
+yearly handover is a settings change). A dismissed approval, the same maintainer's later change request, a reader's or a plain
+write account's approval do not count. **A change request by ANOTHER maintainer does not cancel an approval**: only the
+approval of the head is read, so the second maintainer must dismiss or review again (a known limit, stated rather than hidden). An approver whose role cannot be read is skipped and said, and does
+not hide another valid one; if no valid one exists the verdict is `unknown`, which fails closed. The step
+is not named like the context it posts, so a green job can never satisfy the required check.
+`maintainer-approval.test.sh` and `arm-auto-merge-app.test.sh` (B39) pin each case and a mutation of each
+gate. The review runs of Dependabot's pull requests and of forks are skipped (no secrets, read-only token).
+
+**The exact ruleset change (the owner makes it, after this merges and after one pull request showed the
+status on its head).** Ruleset `22152902`, rule "Require status checks to pass": ADD the context
+`Maintainer approval` beside `CI passed`, with no integration restriction (a commit status carries
+none):
+
+```
+gh api repos/emse-students/canari/rulesets/22152902 --jq '.rules[] | select(.type=="required_status_checks")'   # read first
+# then PUT the same ruleset with required_status_checks += {"context": "Maintainer approval"}
+```
+
+Do NOT turn on "Require approvals" there: it would block the owner's own pull requests. **Until that
+change is made**, the arming is the only gate: a contributor's pull request is armed only with the label
+AND the approval, but nothing stops a person with write access from pressing the merge button, and the
+App's direct merge reads the same verdict as the arming, not the ruleset. **Pull requests already open at
+that moment** carry no such status on their head, so the ruleset would hold them at "Expected": close and
+reopen each (the `reopened` event posts it), or post it by hand for an exempt author
+(`gh api repos/emse-students/canari/statuses/<head sha> -f state=success -f context="Maintainer approval"
+-f description="Not needed: an automatic author"`). A fork's pull request gets the status from its `opened`, `synchronize`, `reopened` and `labeled` runs like any other (see below). Pull
+requests opened by a workflow with `GITHUB_TOKEN` raise no event and would never get the status: none
+exists (the lockfile refresh opens its own with the App token, which raises it).
+
+The file has no checkout, as before. For the sibling repositories (the workflow is shared through the
+`canari-only` markers that `tools/ecosystem-shape` cuts before comparing) the gate stays Canari's until
+they adopt it: [ecosystem-convergence](ecosystem-convergence.md).
+
+### A fork's pull request is never armed; the approval status is what works (2026-12-17)
+
+**Decision**: [decisions](decisions/2026-12-17/a-forks-pull-request-is-never-armed-the-approval-status-follows-the-last-commit.md).
+Since `Maintainer approval` became a required status, a fork's pull request (a student without write
+access) needed an admin bypass, because the job skipped forks and never posted it. **The rule, in one
+sentence: a fork's pull request is never armed by the workflow, whatever its files or labels; the status
+follows the approval of its LAST commit, and a maintainer merges it with GitHub's button.**
+
+- **What runs.** The job runs on a fork's `pull_request_target` events (base context: secrets, a
+  write-capable token) with NO checkout and nothing from the pull request interpolated (`IS_FORK` is a
+  boolean comparison of two repository names). The `approval` step reads the reviews through the API and
+  posts `Maintainer approval` on the head it read: `success` only for an approval of that very head by a
+  maintainer who is neither the author nor a pusher, `pending` otherwise. A fork is never exempt (the
+  owner's login included). A `pull_request_review` event from a fork carries a read-only token and no
+  secrets, so the job is skipped for it: the status is refreshed by the next `synchronize`, `labeled`,
+  `unlabeled` or `reopened` run, which is why the maintainer labels after approving (steps below).
+- **A push after the approval drops it.** The `synchronize` run posts `pending` on the new head and the
+  old head's `success` stays on the old commit: the new head has no approving status, so GitHub's merge
+  button, or an auto-merge enabled by hand, WAITS for a new approval. (`maintainer-approval.test.sh`
+  pins that a review of another commit counts for nothing and that the status is bound to the head read.)
+- **The guard.** For a fork the guard step reads the owner's files first, for every author (refuses and
+  disarms), then stops: `armable=false`, nothing is armed or disarmed. A maintainer's own
+  `Enable auto-merge` on a fork is therefore left alone unless the owner's-files guard refuses.
+- **The label refreshes the status on a fork; it merges nothing.** A review event from a fork cannot run
+  the job (read-only token, no secrets), but the `labeled` event can, and it runs the `approval` step.
+  Hence ONE gesture, the same as for a contributor's branch, as numbered steps for the maintainer:
+  1. read the pull request, tests and scripts included, and **approve its LAST commit**;
+  2. **add the `ready-to-merge` label** (remove it and add it back if it is already there);
+  3. wait for `Maintainer approval` to turn green: the run summary says "approval found, you can merge
+     now", or "no approval of this commit yet, approve and put the label again";
+  4. merge with **Squash**, or "Enable auto-merge" (it waits for `CI passed`).
+  The owner's own pull request from a fork needs another maintainer's approval too (nobody approves
+  their own, and a fork is never exempt).
+- **Why not an allowlist of paths** (tried on #4986, dropped the same day). Three reviews each found a
+  path that weakens a gate through an allowed prefix (guard helpers such as `lib/styles/markupTree.ts`, an
+  added test rewriting a shared snapshot); a list of "safe" paths can never be complete, and a human who
+  reads the diff is the only complete check.
+- **For the maintainer: approving means having read the tests and the scripts too**, because they run in
+  CI and later on our machines (the self-hosted runner tests `main` after the merge, and `scripts/`,
+  `tools/` and workflows run with the owner's reach). A fork's workflow changes need the owner's hand, as
+  the owner's files always did.
+- **Withdrawing an approval on a fork**: dismiss the review (or request changes), THEN remove and add
+  the label back: the `labeled` run re-reads the live reviews and posts `pending`. Until then the status
+  still says `success` on that commit, so do not merge. (Re-running the latest run does not work: after a
+  review it is the skipped `pull_request_review` run.)
+- **First-time contributors** need a maintainer's click on "Approve and run workflows" before `ci.yml`
+  starts on their first pull request; that click is the CI's, and no part of the arming.
+- **Who can enable auto-merge or merge** (read from the ruleset on 2026-12-17, nothing changed): the
+  repository allows auto-merge (`allow_auto_merge: true`); ruleset `22152902` has no restriction on who
+  enables it, so any account with write access or more may click "Enable auto-merge" on a fork's pull
+  request, and it merges (squash is not forced: the three methods are allowed, so say "Squash") when `CI passed`
+  and `Maintainer approval` are both green on the head. The "Squash and merge" button itself is available at
+  once only to the bypass actors (the admin role, and the arming App): a maintainer who is not an admin
+  gets "Enable auto-merge" and waits for the checks, which is the intended gesture.
+- **Not provable without a real fork**: that the base token can post a status on a fork's head SHA (it
+  is documented to work: statuses attach to the commit); the first fork pull request is the test.
 
 ### The repository policy that lets `pull_request_target` run (2026-12-02)
 
@@ -4362,7 +4282,7 @@ is the tool that reads all four and records that it does not yet assert it.
 - iOS `altool` can exit 0 while output says `UPLOAD FAILED` - the workflow greps for failure markers in the transcript.
 - Android Play API rejects `changesNotSentForReview` post-launch - never include this flag.
 - `workflow_run` triggered off a release-triggered workflow must NOT have a `branches` filter (GitHub silently drops them).
-- Pre-commit hooks sweep the whole frontend and re-stage - isolate unrelated dirty files before committing (`git stash` them). The pre-push refuses a dirty tree outright ([the tiers](#checks-at-commit-at-push-and-in-ci-only)).
+- The pre-commit hook formats the STAGED files only and re-stages what it rewrote; the pre-push refuses a dirty tree outright ([the tiers](#checks-at-commit-at-push-and-in-ci-only)).
 - Never assert a wall clock in a test. An unseeded generator with rejection sampling once drew 31s against a 15s budget on a runner and took CD down: seed the input, and let the `it` timeout guard non-termination.
 - **`gh run rerun` replays the workflow FILE as it existed at that run's ORIGINAL trigger, never the current one on `main`.** Fixing a workflow bug and re-running the failed run will silently re-run the old, broken definition - confirmed on the v0.14.5 iOS recovery, where the rerun's step list was missing a step added by the fix. Only a fresh trigger (`workflow_dispatch`, or a new event) resolves the current file.
 - **`softprops/action-gh-release` is no longer used in this repository, and this is why.** It can 403 with `Resource not accessible by integration` pointing at `update-a-release`, on its OWN second, `github.ref`-shaped lookup - after it has already found the release by `tag_name`. First seen for `refs/heads/main` under `workflow_dispatch` (where `github.ref` is the branch, not the tag). **The tag variant then cost Apple a whole release**: on the stable `v0.16.0` the iOS arm was refused with `Contents: write` granted and printed by the runner, on `refs/tags/v0.16.0` under a `release` event, and the re-run reproduced it - while the Android arm's identical step succeeded on the same release 24 minutes earlier, and on every stable since. The cause of that refusal is unexplained and now unanswerable, which does not matter: **attaching a file to a release needs no release UPDATE**, so both arms use `gh release upload "$TAG" ... --clobber`, one call, creating nothing when the release is absent. `release-chain.test.sh` refuses an `uses:` in either step.

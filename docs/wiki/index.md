@@ -53,6 +53,7 @@
 - [Account erasure](account-erasure.md) - `DELETE /users/me` as a durable, retried, journalled queue; every service's delete set asserted against its schema; what is NOT covered
 - [Moderation authority](moderation-authority.md) - the ONE grid of who may do what to whom: every role, every content kind, the owner's target of 2026-11-15 and the gaps with their work packages
 - [Reporting and blocking](moderation-and-blocking.md) - the one report store, and what a block does and does not close
+- [VSS reporting](vss-reporting.md) - the HVSSD scheme hosted in Canari: dossiers end-to-end encrypted to named referents only, anonymous or identified deposit with a chat, a signed referent chain, handover by cooptation, multi-campus dispositifs (designed 2026-12-15, not built); how a dossier is sealed: [vss-dossiers](protocols/vss-dossiers.md)
 - [Mail reactions](mail-reactions.md) - RFC 9078 and Outlook fallback reactions folded into chips under their target; what the client receives, the sending design (2026-12-14)
 - [The mail client](mail-client.md) - the school mailbox (RENATER Partage) inside Canari: TLS in the client, a blind relay for the web, the twelve decisions and the measurements (2026-11-27)
 - [Read receipt privacy](read-receipt-privacy.md) - every path that can move a salon's "Lu par", its evidence, and the closed chantier (2026-10-14)
@@ -68,6 +69,7 @@
 - [Controls](frontend/controls.md) - one 40 px height, one grey edge, three mandatory components (Button, Input, Select) and the ratchet test that fails a screen drawing its own
 - [SEO and link previews](frontend/seo.md) - why a login-gated SPA needs server-rendered heads, the sitemap and robots routes, and what each decision follows from
 - [Local store rebuild](frontend/local-store-rebuild.md) - how the v23 rebuild of 1.8.1 lost a device's message history (a stale pooled connection, then concurrent opens), the single-flight open and the self-proving swap, tables set aside rather than dropped, and the history records bound to the store's incarnation
+- [Demo mode](frontend/demo-mode.md) - `bun run demo`: the interface with fictional data and no Docker or Rust, chosen at build time, how production is proven to carry none of it, how to add a fixture
 - [Local-first UI](frontend/local-first-ui.md) - the rule that no interaction servable from local state may await the network, what a shaped link measured on the phone, and the ledger of what is fixed
 - [Offline, audited against the owner's rule](offline.md) - 'everything that can be done offline must be doable offline': the queues that exist, every screen's open/queue/failure behaviour, what is fixed and the versions that carry the rest
 - [Offline and weak network](frontend/offline-and-weak-network.md) - what each send and load path does offline and on Slow 3G / 2G, measured on the sandbox pair, the root causes with file:line, and the ordered work packages (salon outbox, deadlines, boot chain)

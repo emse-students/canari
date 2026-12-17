@@ -114,6 +114,10 @@ void canari_free_bytes(unsigned char *ptr, size_t len);
 /// conversation, sender and instant. NULL when it cannot be keyed. Free with canari_free_string.
 char *canari_announce_key(const char *conversation, const char *sender, long long at);
 
+/// The key of a queue row in the announced-messages ledger, for a wake notice that knows only the
+/// row. NULL for an empty id. Free with canari_free_string.
+char *canari_announced_row_key(const char *frame_id);
+
 /// The extension draws the message `key`: 1 first, 0 after the page, -1 ledger failure. The
 /// ledger is sealed under `cache_key_b64`, the install's native cache key.
 int32_t canari_announced_by_extension(const char *data_dir, const char *cache_key_b64,
