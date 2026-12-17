@@ -934,13 +934,13 @@ for the conversation, i.e. a fresh process whose banner an earlier one left.
   what is known, at WARN in every case (`mirrorPresence`, round-11 review): still QUEUED (the send
   failed); ABSENT, meaning adopted by the app's outbox or erased by `store_outbox_mirror`'s whole
   rewrite outside the outbox lock, which cannot be told apart here and leaves a pending line no
-  native path clears ([backlog](../backlog.d/android-native-and-the-tauri-shell.md#p3---a-quick-reply-whose-process-died-before-its-decision-leaves-its-banner-spinning));
+  native path clears ([backlog](../backlog.d/android-native-and-the-tauri-shell.md#p3---a-quick-reply-whose-process-died-before-its-decision-the-line-no-native-path-can-resolve));
   or UNREADABLE, a failed mirror read told apart by type (`readOutboxMirrorOrNull`) and not read as
   an empty queue. The map holds only replies whose handler is running (removed in a
   `finally`), so it needs no cap. The in-memory record decides rather than the outbox files: both
   are rewritten whole, not atomically, and `outbox_sent` is emptied by the app at login. A process
   that dies between the enqueue and the decision cannot be resolved in-process
-  ([backlog](../backlog.d/android-native-and-the-tauri-shell.md#p3---a-quick-reply-whose-process-died-before-its-decision-leaves-its-banner-spinning)).
+  ([backlog](../backlog.d/android-native-and-the-tauri-shell.md#p3---a-quick-reply-whose-process-died-before-its-decision-the-line-no-native-path-can-resolve)).
 - **A banner the platform holds after an inline answer is never cancelled by the app** (rounds
   11-12; `holdsDirectReply`, `ReadElsewhereMarks.cancelUnlessHeldLocked`). Android 15+ keeps a banner
   answered inline with `FLAG_LIFETIME_EXTENDED_BY_DIRECT_REPLY` (`@hide`, `0x00010000`). Read on a Mi

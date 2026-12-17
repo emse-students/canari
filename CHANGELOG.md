@@ -11779,7 +11779,7 @@ The report reads the Portail-etu host, where the runner lives; one check cannot 
 
 ### Changed - the lockfile-superseding mechanism for Dependabot is recorded, parked on one decision
 
-Designed and tested on 2026-10-09; arming a bot-opened pull request is the user's call ([backlog](docs/wiki/backlog.d/android-native-and-the-tauri-shell.md#p3---frontend-holds-three-cargo-lockfiles-that-one-mls-core-bump-must-all-move-one-workspace)).
+Designed and tested on 2026-10-09; arming a bot-opened pull request is the user's call (backlog).
 
 ### Fixed - the native app no longer reads its key groups as epoch 0 and re-joins them all, and a refused seal names its cause
 
