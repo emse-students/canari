@@ -127,6 +127,8 @@ the script trims against it and refuses a minute more than one interval from it 
 at WARN), and reads are bounded to Redis's now. A minute nobody sampled is a gap (`null`); nothing is
 interpolated, and an unreadable Redis answers 503, never an empty census.
 
+**The phone polls presence every 10 s and that stands**: a push needs a presence TRANSITION event, and the gateway emits none (the key is set on connect, refreshed elsewhere, deleted in three places and expires by TTL with no event). Replacing the poll needs an event on every online/offline edge of a USER (a device leaving while another stays is no edge), a per-connection watch set checked against the same audience, and a client that keeps polling until the gateway proves it pushes; none is built. There is no time-based cache in front of the audience lookups: a 10 s poll behind a 5-10 s cache would be a clock deciding what a member sees after leaving.
+
 **The admin page** polls live (10 s) and history (60 s) only while the tab is visible. Version line colours
 take the slot of their place counted from the OLDEST shown version (`buildSeries`), so a new release repaints
 no older line.

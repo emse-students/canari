@@ -36,7 +36,7 @@ and not the call ring.
   uncoverable. The outcome (`ReadOutcome`: `CANCELLED`, `HELD`, `PENDING_ONLY`, `NO_BANNER`,
   `UNREAD`) decides the conversation's reaction notification: only `UNREAD` keeps it.
 - The banner is what THIS process posted (the record, `bannerOf`), not what the shade answers; the
-  shade (`shadeBannerOf`) answers only for a fresh process. One lock (`READ_ELSEWHERE.lock`) covers a
+  shade (`shadeBannerOf`) answers only for a fresh process. A banner this process removed is not asked of the shade again (`ReadElsewhereMarks.withdrawn`): the shade lags a `cancel`, so its copy is stale until the process posts that conversation again. One lock (`READ_ELSEWHERE.lock`) covers a
   post from reading its base banner to recording what it posted, and a read across record, weigh and
   cancel. `postUnlessRead` runs every side effect of a post only when the message is not covered.
 - Android 15+ keeps a banner answered inline (`FLAG_LIFETIME_EXTENDED_BY_DIRECT_REPLY`) and drops an

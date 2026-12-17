@@ -4,10 +4,11 @@ Deux gestes humains, et entre les deux tout est automatique.
 
 ## Geste un : proposer un changement
 
-1. On travaille sur une branche, puis on ouvre une *pull request*.
+1. On travaille sur une branche, puis on ouvre une *pull request* en **brouillon** : tant qu'elle l'est, rien ne se fusionne.
 2. La CI lance les tests et les contrôles de sécurité. Un seul contrôle est obligatoire : `CI passed`.
-3. Un mainteneur **relit et approuve le dernier commit** (une poussée après l'approbation en redemande une) : aucune modification de contributeur ne fusionne sans. Les modifications du propriétaire du dépôt et de Dependabot s'arment seules.
-4. Une fois approuvée et verte, la PR fusionne, la branche disparaît. **Fusionner ne déploie rien.**
+3. Quand l'auteur est satisfait, il passe la PR en "prête" et pose le label `ready-to-merge` : c'est son geste, il dit "je suis satisfait".
+4. Un mainteneur **relit et approuve le dernier commit** (une poussée après l'approbation en redemande une, le label reste). Aucune modification de contributeur ne fusionne sans. Les modifications du propriétaire du dépôt et de Dependabot s'arment seules, sans label ni approbation.
+5. Label, approbation sur le dernier commit et `CI passed` vert : GitHub fusionne tout seul et la branche disparaît. **Fusionner ne déploie rien.** Une PR venue d'un *fork* est relue puis fusionnée par un mainteneur lui-même.
 
 Le détail pratique est dans [CONTRIBUTING.md](../../../CONTRIBUTING.md).
 

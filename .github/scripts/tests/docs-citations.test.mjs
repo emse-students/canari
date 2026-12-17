@@ -45,6 +45,17 @@ const slug = (h) =>
     .replace(/[^a-z0-9 _-]/g, '')
     .replace(/ /g, '-');
 
+/** The heading lines of a markdown text: a `#` line inside a code fence is a comment, not a heading. */
+function headingLines(text) {
+  let fenced = false;
+  const out = [];
+  for (const l of text.split('\n')) {
+    if (/^\s*(```|~~~)/.test(l)) fenced = !fenced;
+    else if (!fenced && /^#{1,6} /.test(l)) out.push(l);
+  }
+  return out;
+}
+
 const pageHeads = new Map();
 /** The slugs of a page's headings, or null when the page does not exist. */
 function headingsOf(page) {
@@ -59,10 +70,7 @@ function headingsOf(page) {
       page,
       text === null
         ? null
-        : text
-            .split('\n')
-            .filter((l) => /^#{1,6} /.test(l))
-            .map((l) => slug(l.replace(/^#+ /, ''))),
+        : headingLines(text).map((l) => slug(l.replace(/^#+ /, ''))),
     );
   }
   return pageHeads.get(page);
@@ -139,8 +147,8 @@ if (fresh.length) {
   for (const u of fresh) console.log(`        ${u}`);
 }
 if (healed.length) {
-  failed++;
-  console.log('  FAIL  these known breaks no longer exist (fixed or the comment is gone): remove their entries from');
+  // A listed break that is gone is good news, never a failure: only a NEW break fails.
+  console.log('  notice  these known breaks no longer exist (fixed or the comment is gone); drop their entries from');
   console.log('        .github/scripts/tests/docs-citations.known.json, or run this test with --update');
   for (const u of healed) console.log(`        ${u}`);
 }

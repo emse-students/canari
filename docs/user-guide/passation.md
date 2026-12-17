@@ -82,8 +82,8 @@ Pour chaque compte, toujours dans cet ordre :
 
 1. **Semaine 1 : comprendre.** Lire [prendre Canari en main](prise-en-main/index.md) et [Nos principes](../principes.md).
    Se connecter à tous les accès reçus. Lire [CONTRIBUTING.md](../../CONTRIBUTING.md).
-2. **Semaine 2 : voir la chaîne tourner.** Ouvrir une petite PR, regarder la CI, la relire, la
-   fusionner ; lire un journal de la production avec un ancien responsable à côté.
+2. **Semaine 2 : voir la chaîne tourner.** Ouvrir une petite PR en brouillon, regarder la CI, poser le label
+   `ready-to-merge`, la faire approuver par un mainteneur (elle fusionne alors toute seule) ; lire un journal de la production avec un ancien responsable à côté.
 3. **Semaine 3 : publier.** Avec un ancien responsable, publier une pré-version puis constater son
    arrivée sur le site de test et chez les testeurs.
 4. **Semaine 4 : l'urgence.** Faire une restauration d'essai de sauvegarde, répéter un retour en

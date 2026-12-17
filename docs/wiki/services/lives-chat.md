@@ -80,6 +80,8 @@ adversarial review of the seal found it sound. What it does NOT give, stated:
 - Reactions are plaintext (kind counts per member per 2 s window).
 - Declared mentions are not bound to the sealed text, and who wrote a line is the server's word (the authenticated `x-user-id` it stores); one key seals segments and chat, so
   only server write authorisation separates them. Each is accepted by design because the server cannot read the line.
+- The report route answers `LIVE_CHAT_REPORT_MISMATCH` against `201`, so it confirms a guessed plaintext, with no bound on mismatches. Accepted: whoever may report holds the live key and can open the line anyway, so the guess gains nothing a viewer lacks; each mismatch is logged once (`logMismatchOnce`).
+- A broadcaster's client that reused a key across lives would let an earlier audience read a later one. Accepted: `generateMediaCek` draws 32 fresh bytes per live, and the live id in every AAD stops a line or a segment moving between lives.
 - An erased account's lines are deleted (no copy stays, a joiner never sees them) but no tombstone is emitted, so a viewer who already drew one keeps it until the viewer
   closes.
 

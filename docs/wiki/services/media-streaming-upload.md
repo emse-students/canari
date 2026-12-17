@@ -95,6 +95,8 @@ Concurrent `complete`s, claims and takeovers are described on [state](media-stat
   decrypted as one block, which reads as "corrupt".
 - The erasure ends a member's open sessions first, because no device of a deleted account holds a token to release them.
 
+Parts leave through `uploadXhr`, never the Tauri-patched `window.fetch` (`hooks.client.ts`): the plugin path buffers a body several times over, so two 4 MiB parts in flight would double that footprint on a phone.
+
 ## How to verify
 
 - `upload-session.service.spec.ts` (two replicas over one store, caps, claims, expiry, chunk routes, erasure),
