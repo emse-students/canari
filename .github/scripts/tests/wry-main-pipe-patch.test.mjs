@@ -201,7 +201,7 @@ const PREDICATES = [
     // Not a main-pipe fix, but the same risk: a Kotlin hunk Android-only, compiled and never run in
     // CI. Dropped by a rebase, the WebView reads a pick's STATED length again and a provider stating
     // 0 hands the composer an empty file (P1 of 1.8.1,
-    // docs/wiki/frontend/modules/chat.md#a-picked-file-is-read-at-the-pick-p1-of-181-2026-11-26).
+    // docs/wiki/frontend/modules/chat-outbox-sending.md).
     file: 'kotlin/RustWebChromeClient.kt',
     what: 'the file chooser hands the page PickedFiles copies, never the picker URIs',
     holds: (s) => {

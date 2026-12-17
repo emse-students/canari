@@ -17,7 +17,7 @@ Recorded so no question answered here is asked again. Each line names where its 
 9. **There is no server re-touch before eviction** (afternoon answer d): the client never asks the server to refresh an object's idle stamp to make an eviction safe; the sole-copy rule of decision 8 is decided from what the device knows. Charter principle 4, independence, and the rule that durable state answers only the question it was written for ([CLAUDE.md](../../../CLAUDE.md)).
 10. **The personal notepad moves into `/chat` as "Mes notes", a conversation with oneself.** It
    carries text, photos, files and voice notes through the existing encrypted paths
-   ([chat](../frontend/modules/chat.md#mes-notes---the-conversation-with-oneself-2026-11-22),
+   ([chat](../frontend/modules/chat-new-conversations.md),
    [chat-delivery](../services/chat-delivery-conversations.md#mes-notes-the-self-conversation)).
 11. **It is end-to-end MLS, like every conversation.** Charter principle 1 (*vos messages sont a
    vous*) comes before principle 2 (*l'essentiel ne se perd pas*) ([principes](../../principes.md)):
@@ -26,7 +26,7 @@ Recorded so no question answered here is asked again. Each line names where its 
    backup ([backup](../frontend/backup.md)).
 12. **The existing notepads are migrated into the conversation, then deleted from the server.** Today
    they sit in `users.notesCiphertext` under a key the server holds (`users.notesKey`), which
-   principle 1 refuses ([the entry](../frontend/modules/chat.md#mes-notes---the-conversation-with-oneself-2026-11-22)).
+   principle 1 refuses ([the entry](../frontend/modules/chat-new-conversations.md)).
 13. **Media keep the normal 90-day idle retention**, and the conversation says so.
 14. **Section navigation stays a CLOSED chantier**: this work only REMOVES the notepad entry point,
    it adds no new section ([section-navigation](../frontend/section-navigation.md)).

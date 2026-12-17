@@ -1,7 +1,7 @@
 /**
  * An unnamed group is drawn by its members' first names on every surface that names a conversation
  * - the list and its search, the header, a notification, the share sheet - because all of them read
- * `resolveConversationListPresentation` (docs/wiki/frontend/modules/chat.md#one-new-discussion-panel).
+ * `resolveConversationListPresentation` (docs/wiki/frontend/modules/chat-new-conversations.md).
  */
 import { afterEach, describe, expect, it, vi } from 'vitest';
 

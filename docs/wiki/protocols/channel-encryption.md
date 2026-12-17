@@ -4078,7 +4078,7 @@ hold). `channelPushFields.test.ts` now expects `signature` in the inline group o
 ### 21.5b What a salon EDIT trusts (2026-10-05)
 
 A salon edit is a silent row whose authorship every reader checks against the row's sender
-(`applyChannelEdit`, [chat](../frontend/modules/chat.md#editing-your-own-message-in-a-salon-2026-10-05)).
+(`applyChannelEdit`, [chat](../frontend/modules/chat-composer.md)).
 **That sender is PROVEN only for a row under a v2 session** (signature and minter checked by
 `openChannelMessage`). A row still opened under a v1 session carries a server-supplied, unsigned
 `senderId`, so a malicious server, or a v1 row from before G2-5, could forge an edit "from" the
@@ -4557,7 +4557,7 @@ per fact, in place of "Échec de l'envoi" or "pas encore prêt".
 
 **Since 2026-10-13 a salon TEXT no longer reaches `unknown-channel`.** It waits for its salon to be
 entered (`salonSendGate.ts`) and is sealed and signed only when released. It is never queued
-unsealed. See [chat](../frontend/modules/chat.md#a-salon-not-yet-loaded-holds-the-send-it-does-not-refuse-it-2026-10-13).
+unsealed. See [chat](../frontend/modules/chat-outbox-sending.md).
 
 **Old clients (1.0.3 to 1.1.2) carry the same cache and keep re-joining until they update.** No
 server change can stop the loop without making it worse. The re-join FORGETS the tree before it

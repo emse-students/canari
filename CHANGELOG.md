@@ -18,7 +18,7 @@ folded under its version by the stable release that ships it.
 
 ### Fixed - a row the phone had already acknowledged is no longer listed again by the pull
 
-The pull cursor carries milliseconds while the queue's `createdAt` holds microseconds, so the last row of each capped page came back at the head of the next ([wiki](docs/wiki/frontend/modules/chat.md#the-pull-cursor-is-milliseconds-the-column-is-microseconds-2026-12-14)).
+The pull cursor carries milliseconds while the queue's `createdAt` holds microseconds, so the last row of each capped page came back at the head of the next ([wiki](docs/wiki/frontend/modules/chat-inbound-pipeline.md)).
 
 ### Fixed - the iOS log fold trims a record with holes exactly
 
@@ -207,7 +207,7 @@ Reordering members, adding partnership codes, voting on a poll and tagging a pro
 
 ### Fixed - a stale member name stored on a group is erased from the store, so its warning stops coming back
 
-The erase repaired only the in-memory row; it now also repairs the stored copy that the next page load reads ([wiki](docs/wiki/frontend/modules/chat.md#a-stale-member-name-stored-by-an-older-build-2026-12-08)).
+The erase repaired only the in-memory row; it now also repairs the stored copy that the next page load reads ([wiki](docs/wiki/frontend/modules/chat-new-conversations.md)).
 
 ### Fixed - a failed group read is no longer taken for "group not found"
 
@@ -476,7 +476,7 @@ The notes said "sur Android", which both stores read as metadata about another p
 
 ### Fixed - the Android background answer to a welcome request asks for the add lock once
 
-A phone answering a `welcome_request` from the background no longer retries the add lock three times with a 2-second sleep between: one request, and a refusal (lock held, HTTP answer, unreachable) is logged as the typed answer it is and leaves the request to the foreground ([chat](docs/wiki/frontend/modules/chat.md#nothing-takes-the-add-lock-it-does-not-commit-under-2026-11-17)).
+A phone answering a `welcome_request` from the background no longer retries the add lock three times with a 2-second sleep between: one request, and a refusal (lock held, HTTP answer, unreachable) is logged as the typed answer it is and leaves the request to the foreground ([chat](docs/wiki/frontend/modules/chat-new-conversations.md)).
 
 ### Added - the daily backup report reads the hypervisor's dump mirror, and every backup now has a map
 
@@ -567,7 +567,7 @@ On a WebView older than Chromium 125 (the Android 15 emulator image) `new URL()`
 
 ### Fixed - a new device no longer throws `state_unsafe_mutation` when it first draws an unnamed group
 
-The first read of a group's member tree was started from the `$derived` that draws the group label, and for a group a brand-new device does not hold yet it cleared a reactive map entry before its first await, which Svelte refuses (19 exceptions on a new device). The read is now queued a microtask after the draw ([chat](docs/wiki/frontend/modules/chat.md#one-new-discussion-panel)).
+The first read of a group's member tree was started from the `$derived` that draws the group label, and for a group a brand-new device does not hold yet it cleared a reactive map entry before its first await, which Svelte refuses (19 exceptions on a new device). The read is now queued a microtask after the draw ([chat](docs/wiki/frontend/modules/chat-new-conversations.md)).
 
 ### Changed - sending the log to the team validates its body with a typed DTO
 
@@ -575,7 +575,7 @@ The first read of a group's member tree was started from the `$derived` that dra
 
 ### Changed - tapping an item of the attachments tab shows the message that carried it, even an old one
 
-The tab's tap used to open the file or link directly. It now closes the panel and jumps to the message through the search hit's own path (older history paged in first), with the file, link and fullscreen as a secondary button on each item ([chat](docs/wiki/frontend/modules/chat.md#an-attachments-tab-item-opens-its-message-2026-12-11)).
+The tab's tap used to open the file or link directly. It now closes the panel and jumps to the message through the search hit's own path (older history paged in first), with the file, link and fullscreen as a secondary button on each item ([chat](docs/wiki/frontend/modules/chat-search.md)).
 
 ### Fixed - the bottom bar no longer blinks when swiping between pages
 
@@ -644,7 +644,7 @@ The FCM cache take, the sign-out without a push deregistration, the notification
 
 ### Fixed - searching inside a group no longer counts "X a ajouté Y" lines as hits
 
-The in-conversation search of a group filtered stored rows on deletion only, so membership lines matched "ajouté" or "retiré". One predicate, `isSearchHit`, now serves every in-thread search ([chat](docs/wiki/frontend/modules/chat.md#in-thread-search-never-returns-a-system-line-2026-12-10)).
+The in-conversation search of a group filtered stored rows on deletion only, so membership lines matched "ajouté" or "retiré". One predicate, `isSearchHit`, now serves every in-thread search ([chat](docs/wiki/frontend/modules/chat-search.md)).
 
 ### Docs - three web-seat click traps are written down
 
@@ -712,7 +712,7 @@ The opened conversation is chronological (first message folded, a "N messages" b
 
 ### Fixed - "Tout marquer comme lu" is a header icon, so a new unread message no longer pushes the list down
 
-The full-width row under the search field is now a compact check icon beside the "+" (and in the community header), always present and disabled while nothing is unread. See [chat](docs/wiki/frontend/modules/chat.md#mark-all-as-read-on-the-discussions-and-communities-lists-owner-2026-12-09).
+The full-width row under the search field is now a compact check icon beside the "+" (and in the community header), always present and disabled while nothing is unread. See [chat](docs/wiki/frontend/modules/chat-unread-counts.md).
 
 ### Docs - the group panel's two badges are read on the Mi 9T
 
@@ -972,7 +972,7 @@ The sealed-mail-password test no longer fails by chance when random ciphertext h
 
 ### Fixed - the home "Discussions" card shows a salon's last message instead of "Open to read the messages"
 
-The row reads the copy of the salon's last page this device keeps, with no history request and no open, and draws a stored row only while the server proves it is the salon's current last message (`lastId` of the unread counts): a deleted or edited message is never a preview (the proof is withdrawn by a live delete or edit and by a lost stream). See [the card](docs/wiki/frontend/modules/chat.md#the-home-discussions-card-lists-recent-salons-beside-the-conversations-2026-12-05).
+The row reads the copy of the salon's last page this device keeps, with no history request and no open, and draws a stored row only while the server proves it is the salon's current last message (`lastId` of the unread counts): a deleted or edited message is never a preview (the proof is withdrawn by a live delete or edit and by a lost stream). See [the card](docs/wiki/frontend/modules/chat-new-conversations.md).
 
 ### Changed - an owner decision is its own file, no longer a numbered item
 
@@ -1015,7 +1015,7 @@ After "Tout selectionner" a banner offers all the conversations of the folder; a
 
 ### Added - "Tout marquer comme lu" on Discussions and Communautes
 
-A discreet link at the top of each list, like Mail's, clears your own badges and sends no "Vu" to anyone ([chat](docs/wiki/frontend/modules/chat.md#mark-all-as-read-on-the-discussions-and-communities-lists-owner-2026-12-09)).
+A discreet link at the top of each list, like Mail's, clears your own badges and sends no "Vu" to anyone ([chat](docs/wiki/frontend/modules/chat-unread-counts.md)).
 
 ### Changed - the photos and videos of one send show as one stack, and the thumbnail download button is gone
 
@@ -1130,7 +1130,7 @@ The swipe read the four ungated places, so it jumped from Chats to the Dashboard
 
 ### Changed - an unnamed group shows its members' faces in the conversation header, the group panel and the share pickers
 
-The stack of member faces already drawn in the list and the search now also leads the open conversation's header (phone pill included), its side panel and both share pickers, from the one resolved flag. See [chat](docs/wiki/frontend/modules/chat.md#an-unnamed-group-no-name-stored-the-members-first-names-drawn).
+The stack of member faces already drawn in the list and the search now also leads the open conversation's header (phone pill included), its side panel and both share pickers, from the one resolved flag. See [chat](docs/wiki/frontend/modules/chat-new-conversations.md).
 
 ### Fixed - a new school mail shows in the open inbox and on the Mail badge without a reload
 
@@ -1156,11 +1156,11 @@ See [cicd](docs/wiki/cicd.md#container-images-are-scanned-2026-10-23).
 
 ### Changed - an unnamed group's avatar shows two member faces
 
-In the chat list and the global search, a group with no name and no image draws two overlapping member faces (the first two of the names its title spells) instead of the generic icon; each face keeps its initials fallback and the birthday ring. See [chat](docs/wiki/frontend/modules/chat.md#an-unnamed-group-no-name-stored-the-members-first-names-drawn).
+In the chat list and the global search, a group with no name and no image draws two overlapping member faces (the first two of the names its title spells) instead of the generic icon; each face keeps its initials fallback and the birthday ring. See [chat](docs/wiki/frontend/modules/chat-new-conversations.md).
 
 ### Fixed - an unnamed group restored from an older build is no longer titled by one member's name
 
-Before 1.9.0-alpha.7 a Welcome stored the inviter's id or full name on the group row; a phone that restored such a row kept drawing it (one member's full name instead of "Alice, Bob" for a group of two others). An UNDATED stored name that is a member's is now ignored and the title is drawn from the tree, as on the web. The six `[DISCOVERY] ... awaiting a manual deletion` lines are one. See [chat](docs/wiki/frontend/modules/chat.md#a-stale-member-name-stored-by-an-older-build-2026-12-08).
+Before 1.9.0-alpha.7 a Welcome stored the inviter's id or full name on the group row; a phone that restored such a row kept drawing it (one member's full name instead of "Alice, Bob" for a group of two others). An UNDATED stored name that is a member's is now ignored and the title is drawn from the tree, as on the web. The six `[DISCOVERY] ... awaiting a manual deletion` lines are one. See [chat](docs/wiki/frontend/modules/chat-new-conversations.md).
 
 ### Fixed - the cached server info is read after the version module exists
 
@@ -1346,7 +1346,7 @@ The mail relay is switched on in production (`MAIL_RELAY_ENABLED` computed `true
 
 ### Fixed - a direct badge held by a push preview stored undated is cleared by the next open
 
-A row already stored without a server time (an iOS banner opened before the dating fix) kept its badge through every boot: the read mark is bounded by dated rows. Opening the conversation now covers such a row locally (the count-only read seed, never a mark), so the next boot derives 0 while a message not yet seen still counts ([the rule](docs/wiki/frontend/modules/chat.md#an-undated-push-preview-held-a-badge-through-every-open-2026-12-07)).
+A row already stored without a server time (an iOS banner opened before the dating fix) kept its badge through every boot: the read mark is bounded by dated rows. Opening the conversation now covers such a row locally (the count-only read seed, never a mark), so the next boot derives 0 while a message not yet seen still counts ([the rule](docs/wiki/frontend/modules/chat-read-state.md)).
 
 ### Changed - a capped form takes the seat hold at the first answer input, the "Réserver ma place" button is gone
 
@@ -1366,7 +1366,7 @@ The notice is the moderation bell row (the place and the reason the moderator ga
 
 ### Fixed - a direct conversation's red badge no longer comes back at every launch on iOS
 
-A message that reached the iPhone as a banner was stored undated, and the frame that later replaced it with the real body did not give it its server time. An undated row can never be covered by a read mark, so opening the conversation cleared the badge only until the next launch. The upgrading frame now dates the row, and the boot census names the conversations that carry a badge ([the mechanism](docs/wiki/frontend/modules/chat.md#an-undated-push-preview-held-a-badge-through-every-open-2026-12-07)).
+A message that reached the iPhone as a banner was stored undated, and the frame that later replaced it with the real body did not give it its server time. An undated row can never be covered by a read mark, so opening the conversation cleared the badge only until the next launch. The upgrading frame now dates the row, and the boot census names the conversations that carry a badge ([the mechanism](docs/wiki/frontend/modules/chat-read-state.md)).
 
 ### Fixed - a reinstall no longer leaves a second push row naming the same token
 
@@ -1422,7 +1422,7 @@ The first is the system's audio service starting its audio-control ops with an e
 
 ### Fixed - an animated WebP or APNG leaves without its EXIF, XMP and text chunks
 
-Both were sent as they were, because a canvas keeps one frame. An allowlist rewriter now keeps only the chunks that draw them (frames and timing intact) and refuses a cut or hostile file ([the rule](docs/wiki/frontend/modules/chat.md#a-picture-is-always-re-encoded-and-one-that-cannot-be-is-refused-2026-11-29)).
+Both were sent as they were, because a canvas keeps one frame. An allowlist rewriter now keeps only the chunks that draw them (frames and timing intact) and refuses a cut or hostile file ([the rule](docs/wiki/frontend/modules/chat-composer.md)).
 
 ### Fixed - the shop tiles of an association are wider
 
@@ -1533,7 +1533,7 @@ own walk ([history-reconciliation](docs/wiki/protocols/history-reconciliation.md
 
 ### Added - the home "Discussions" card lists recent salons beside the conversations
 
-One list, newest first: a salon shows its community's avatar, `# salon · community` and its time, and a salon you muted never appears ([chat](docs/wiki/frontend/modules/chat.md#the-home-discussions-card-lists-recent-salons-beside-the-conversations-2026-12-05)). The server's unread-counts answer now carries the time of each salon's newest message.
+One list, newest first: a salon shows its community's avatar, `# salon · community` and its time, and a salon you muted never appears ([chat](docs/wiki/frontend/modules/chat-new-conversations.md)). The server's unread-counts answer now carries the time of each salon's newest message.
 
 ### Fixed - the iPhone no longer logs `unknown tab id: mail` at every start
 
@@ -1707,7 +1707,7 @@ The post-login community listing waits until a DM or group landing is on screen,
 
 ### Fixed - a queued message follows its conversation when a DM is re-keyed or removed
 
-A message queued for a DM whose group was replaced by a Welcome now moves to the new group with the conversation, by the leader tab alone and from a per-group durable record the next flush redoes if the move failed (no wait on the send lane, the reel take's sends and the native mirror included), and a removed conversation withdraws its queued messages, on SQLite and on the web, instead of asking for its re-add for ever ([chat](docs/wiki/frontend/modules/chat.md#outbox-outbound-delivery)).
+A message queued for a DM whose group was replaced by a Welcome now moves to the new group with the conversation, by the leader tab alone and from a per-group durable record the next flush redoes if the move failed (no wait on the send lane, the reel take's sends and the native mirror included), and a removed conversation withdraws its queued messages, on SQLite and on the web, instead of asking for its re-add for ever ([chat](docs/wiki/frontend/modules/chat-outbox-leader.md)).
 
 ### Changed - three owed readings closed and the Cloudflare gestures dropped
 
@@ -1751,11 +1751,11 @@ Migration 034's `CREATE INDEX CONCURRENTLY` waits for every older transaction of
 
 ### Fixed - an archive walk decrypting in place stores its notices, nicknames and bundles before any checkpoint claims their advance
 
-On Tauri and the web fallback, a replayed membership notice, nickname, invitation or history bundle was applied after its page's row mark, so a kill right after a checkpoint could lose it on this device. None of them awaits a request any more - a notice names its people from what the device holds, and a bundle's withheld windows are read before the mark - so every replayed event lands under the mark ([chat](docs/wiki/frontend/modules/chat.md#rows-before-ratchet-the-walk-decrypting-in-place-2026-12-06)).
+On Tauri and the web fallback, a replayed membership notice, nickname, invitation or history bundle was applied after its page's row mark, so a kill right after a checkpoint could lose it on this device. None of them awaits a request any more - a notice names its people from what the device holds, and a bundle's withheld windows are read before the mark - so every replayed event lands under the mark ([chat](docs/wiki/frontend/modules/chat-rows-before-ratchet.md)).
 
 ### Fixed - an archive walk decrypting in place stores its rows before any checkpoint claims their advance
 
-On Tauri and the web fallback, a checkpoint taken during a history catch-up could make durable a ratchet advance whose rows were still in memory. Each page is now marked owed, the walk's buffers - its replayed edits, deletions, reactions and read state included - are stored by every checkpoint first, a write that fails for a while is retried before any checkpoint lands, and a row the store refuses for what it is (SQLite now says so too) is dropped and reported instead of holding every checkpoint ([chat](docs/wiki/frontend/modules/chat.md#rows-before-ratchet-the-walk-decrypting-in-place-2026-12-06)).
+On Tauri and the web fallback, a checkpoint taken during a history catch-up could make durable a ratchet advance whose rows were still in memory. Each page is now marked owed, the walk's buffers - its replayed edits, deletions, reactions and read state included - are stored by every checkpoint first, a write that fails for a while is retried before any checkpoint lands, and a row the store refuses for what it is (SQLite now says so too) is dropped and reported instead of holding every checkpoint ([chat](docs/wiki/frontend/modules/chat-rows-before-ratchet.md)).
 
 ### Changed - a photo you save leaves as a JPEG or PNG, not a WebP
 
@@ -1881,7 +1881,7 @@ A hold on a reaction badge (or Shift+Enter) opens a bottom sheet on a phone and 
 
 ### Fixed - a group the list showed as a 1:1 is a group again
 
-A row an older build typed as a 1:1 from a push (an unnamed group, titled with its first sender) is re-typed from the server's `isGroup` at the next sync, and the boot merge no longer takes it for a duplicate 1:1 to delete ([chat](docs/wiki/frontend/modules/chat.md#a-group-held-as-a-11-is-re-typed-from-the-servers-isgroup-2026-12-03)).
+A row an older build typed as a 1:1 from a push (an unnamed group, titled with its first sender) is re-typed from the server's `isGroup` at the next sync, and the boot merge no longer takes it for a duplicate 1:1 to delete ([chat](docs/wiki/frontend/modules/chat-new-conversations.md)).
 
 ### Fixed - a salon message that arrives while its seed is still being applied is drawn at once, not refused until a refetch
 
@@ -2018,11 +2018,11 @@ Every notification row now keeps the unread dot's slot (invisible when read), an
 
 ### Fixed - a frame whose handling failed, and a catch-up cut short, no longer count as read
 
-A reaction or event whose handling threw is now repaired when the server delivers it again, instead of being dropped as a duplicate. A history catch-up marks its frames as read only once their messages are stored and its keys are live. The acks withheld on unstored messages, and the rows the store refuses, are now counted on the server ([chat](docs/wiki/frontend/modules/chat.md#rows-before-ratchet-the-redelivered-dispatch-the-walks-marks-and-the-rate-2026-12-02)).
+A reaction or event whose handling threw is now repaired when the server delivers it again, instead of being dropped as a duplicate. A history catch-up marks its frames as read only once their messages are stored and its keys are live. The acks withheld on unstored messages, and the rows the store refuses, are now counted on the server ([chat](docs/wiki/frontend/modules/chat-rows-before-ratchet.md)).
 
 ### Fixed - a PIN change and a phone's resume no longer save a message's key step before the message itself
 
-The device-key re-seal and the native resume's `live-ahead` write exported the MLS state outside the two rows-before-ratchet holds, so a kill right after could lose a message being stored; both now wait for those rows (the resume write is a full checkpoint, ledgers included) ([chat](docs/wiki/frontend/modules/chat.md#rows-before-ratchet-the-re-seal-and-the-resume-write-2026-12-02)).
+The device-key re-seal and the native resume's `live-ahead` write exported the MLS state outside the two rows-before-ratchet holds, so a kill right after could lose a message being stored; both now wait for those rows (the resume write is a full checkpoint, ledgers included) ([chat](docs/wiki/frontend/modules/chat-rows-before-ratchet.md)).
 
 ### Fixed - a "forgot PIN" reset whose answer was lost can no longer land after it was put back
 
@@ -2312,23 +2312,23 @@ The 5.0.0 copies move to 5.1.0 in the four lockfiles; the 4.1.3 copy has no fix 
 
 ### Fixed - a leader-tab reload no longer replaces the conversation you opened after it
 
-After a tab reload on the web, the conversation open before it came back up to a minute later, over the one you had picked and were typing in. Your own choice - a tap, a notification click, a link - now cancels it, as it cancels a profile's pending "Message" and a creation still running; the restore is put back as soon as its row is drawn, in that load only. See [chat](docs/wiki/frontend/modules/chat.md#a-carried-selection-never-overrides-the-readers-own-fixed-2026-11-28).
+After a tab reload on the web, the conversation open before it came back up to a minute later, over the one you had picked and were typing in. Your own choice - a tap, a notification click, a link - now cancels it, as it cancels a profile's pending "Message" and a creation still running; the restore is put back as soon as its row is drawn, in that load only. See [chat](docs/wiki/frontend/modules/chat-channels-and-membership.md).
 
 ### Changed - a catch-up writes the reactions and the peer's read marks once per conversation, not once per frame
 
-During a drain the store was written once per reaction (~75 ms) and once per peer read mark (~65 ms), about 4 s of a 10 s catch-up on a phone. They are now held until the drain's window closes and written in one merge and one save per conversation, in the same order and to the same final rows; a frame's ack still waits for its write ([chat](docs/wiki/frontend/modules/chat.md#the-reactions-and-read-marks-of-a-catch-up-are-written-once-2026-11-28)).
+During a drain the store was written once per reaction (~75 ms) and once per peer read mark (~65 ms), about 4 s of a 10 s catch-up on a phone. They are now held until the drain's window closes and written in one merge and one save per conversation, in the same order and to the same final rows; a frame's ack still waits for its write ([chat](docs/wiki/frontend/modules/chat-thread-scroll.md)).
 
 ### Changed - chat photos leave at 1600 px by default, with an HD switch before sending
 
-A photo sent in a conversation is now resized to 1600 px at quality 0.85 (a 12 MP phone photo goes from about 1.1 MB to about 0.35 MB), like WhatsApp and Signal; an "HD" switch in the attachment preview keeps the 2560 px format for that send ([chat](docs/wiki/frontend/modules/chat.md#chat-photos-are-sent-at-1600-px-with-an-hd-switch-2026-11-29)).
+A photo sent in a conversation is now resized to 1600 px at quality 0.85 (a 12 MP phone photo goes from about 1.1 MB to about 0.35 MB), like WhatsApp and Signal; an "HD" switch in the attachment preview keeps the 2560 px format for that send ([chat](docs/wiki/frontend/modules/chat-composer.md)).
 
 ### Fixed - a photo never leaves with its GPS position: it is always re-encoded, or refused
 
-A photo small enough to be sent unchanged went out with its EXIF (location, device, time). Every picture is now re-encoded through the canvas (WebP, or the smaller of WebP and JPEG), which keeps no metadata; a format this phone cannot re-encode (HEIC on Android) is refused with a notice instead of being sent whole; GIFs are kept as they are ([chat](docs/wiki/frontend/modules/chat.md#a-picture-is-always-re-encoded-and-one-that-cannot-be-is-refused-2026-11-29)).
+A photo small enough to be sent unchanged went out with its EXIF (location, device, time). Every picture is now re-encoded through the canvas (WebP, or the smaller of WebP and JPEG), which keeps no metadata; a format this phone cannot re-encode (HEIC on Android) is refused with a notice instead of being sent whole; GIFs are kept as they are ([chat](docs/wiki/frontend/modules/chat-composer.md)).
 
 ### Fixed - iPhone photos could not be encoded as WebP, and the picture format is read from its bytes
 
-WebKit (iOS) answers a PNG when asked for a WebP, so a photo the old code judged "smaller" could leave as a PNG labelled WebP (a 24 MP camera photo resized to 1600 px is 3.9 MB as a PNG, against 0.35 MB as a WebP); a candidate now counts as WebP only if the engine really produced one, and JPEG is tried otherwise. Pictures are recognised by their bytes, not their label, GIFs are cleaned of their XMP and comments, and a video still carries its metadata until the 720p work ([chat](docs/wiki/frontend/modules/chat.md#a-picture-is-always-re-encoded-and-one-that-cannot-be-is-refused-2026-11-29)).
+WebKit (iOS) answers a PNG when asked for a WebP, so a photo the old code judged "smaller" could leave as a PNG labelled WebP (a 24 MP camera photo resized to 1600 px is 3.9 MB as a PNG, against 0.35 MB as a WebP); a candidate now counts as WebP only if the engine really produced one, and JPEG is tried otherwise. Pictures are recognised by their bytes, not their label, GIFs are cleaned of their XMP and comments, and a video still carries its metadata until the 720p work ([chat](docs/wiki/frontend/modules/chat-composer.md)).
 
 ### Fixed - the fresh MiConnect blueprints leg no longer runs into its CI budget
 
@@ -2413,7 +2413,7 @@ The test treated the first answered `SELECT 1` as ready, but the image first ser
 
 The connection's history pass stops on a pause or an unreachable server, "nobody online" and "roster
 pass skipped" are counted or said once per version, a resume asks the admin queues once, and a
-superseded video play is no longer a warning. See [chat](docs/wiki/frontend/modules/chat.md#the-connection-pass-stops-on-a-fact-and-counts-instead-of-listing-owners-log-of-2026-11-27-184).
+superseded video play is no longer a warning. See [chat](docs/wiki/frontend/modules/chat-search.md).
 
 ### Fixed - on Android, a mail watch that could not start no longer leaves its notification up
 
@@ -2576,11 +2576,11 @@ The sign-out sent its own push deregistration with a stale access token; the ser
 The leader tab let go of its lock, and told the gateway it was leaving, on `beforeunload`, which an
 unsaved-changes prompt or a `mailto:` link fires without the page leaving; both now happen at the
 `pagehide` that confirms the departure, and a reload's page waits for its predecessor's lock
-([chat](docs/wiki/frontend/modules/chat.md#the-lead-is-released-when-the-page-leaves-never-at-beforeunload-2026-11-29)).
+([chat](docs/wiki/frontend/modules/chat-outbox-leader.md)).
 
 ### Fixed - the home "Discussions" widget draws the notes conversation with your own photo, like the conversations view
 
-Before the live list is ready the widget typed the stored notes row as a group and drew group initials; it now goes through the same derivation as the live rows ([chat](docs/wiki/frontend/modules/chat.md#mes-notes---the-conversation-with-oneself-2026-11-22)).
+Before the live list is ready the widget typed the stored notes row as a group and drew group initials; it now goes through the same derivation as the live rows ([chat](docs/wiki/frontend/modules/chat-new-conversations.md)).
 
 ### Fixed - MiConnect's in-app-browser gate logged `/interstitial.html` as the route of every page it served
 
@@ -2688,11 +2688,11 @@ The notification extension now erases its own message donations on its next run 
 
 ### Fixed - a message reached by a jump or a search is outlined along its own bubble, not boxed in a rectangle
 
-The accent outline used to wrap the whole row (reply header, quoted chip and bubble); it now sits on the bubble element and follows its rounded and grouped corners ([chat](docs/wiki/frontend/modules/chat.md#the-jump-outline-follows-the-bubble-2026-11-26)).
+The accent outline used to wrap the whole row (reply header, quoted chip and bubble); it now sits on the bubble element and follows its rounded and grouped corners ([chat](docs/wiki/frontend/modules/chat-thread-gestures.md)).
 
 ### Changed - the profile notepad moves into "Mes notes", which states its retention and can be deleted
 
-A device holding a profile notepad posts it into "Mes notes" once, then has the server delete it; the old routes answer `410 NOTEPAD_MOVED`, the notepad section leaves the profile, the conversation says its media follow the 90-day retention, and its header offers its delete ([chat](docs/wiki/frontend/modules/chat.md#mes-notes---the-conversation-with-oneself-2026-11-22)).
+A device holding a profile notepad posts it into "Mes notes" once, then has the server delete it; the old routes answer `410 NOTEPAD_MOVED`, the notepad section leaves the profile, the conversation says its media follow the 90-day retention, and its header offers its delete ([chat](docs/wiki/frontend/modules/chat-new-conversations.md)).
 
 ### Fixed - the daily drift report no longer goes red on MiConnect's in-app browser gate, which is put in by hand later by design
 
@@ -2748,7 +2748,7 @@ A post's own page shows its whole text, the moderation preview opens the reel vi
 
 ### Changed - a photo sent as a reply has no yellow frame, and a quoted photo shows as a small thumbnail
 
-An own image or video answering a message is drawn like a plain one with its quote stacked above, and the quote of a photo or video draws it small and dimmed from what the phone already holds instead of the word "Photo" ([chat](docs/wiki/frontend/modules/chat.md#a-quoted-photo-is-drawn-not-named-2026-11-27)).
+An own image or video answering a message is drawn like a plain one with its quote stacked above, and the quote of a photo or video draws it small and dimmed from what the phone already holds instead of the word "Photo" ([chat](docs/wiki/frontend/modules/chat-composer.md)).
 
 ### Fixed - a reply never changes how its own message is framed
 
@@ -2756,7 +2756,7 @@ A lone emoji, a link, a GIF, a voice note, a file or a captioned photo sent as a
 
 ### Fixed - a photo sent as a reply keeps its quote after a restart (and for the peer), the reload leaves no callback line, the replay shows the whole grid
 
-A file sent as a reply lost its quote when its upload ended in the same page life: the frame, the stored row and the peer's copy were built without it, and only the sender's screen kept drawing it until the app was killed ([chat](docs/wiki/frontend/modules/chat.md#a-reply-keeps-its-quote-after-a-restart-2026-11-27)); a restored row also lost its quote thumbnail. A leaving page now closes its socket with the "going away" code and the plugin forwards nothing after it, which removes the last `[TAURI] Couldn't find callback id` of a reload ([mobile](docs/wiki/frontend/mobile.md)). The minesweeper replay fitted 14 px cells where the iPhone's room allowed 13, so the bottom row sat under the controls; cells now go down to 8 px with their digit and icon scaled ([minesweeper](docs/wiki/frontend/modules/minesweeper.md)).
+A file sent as a reply lost its quote when its upload ended in the same page life: the frame, the stored row and the peer's copy were built without it, and only the sender's screen kept drawing it until the app was killed ([chat](docs/wiki/frontend/modules/chat-composer.md)); a restored row also lost its quote thumbnail. A leaving page now closes its socket with the "going away" code and the plugin forwards nothing after it, which removes the last `[TAURI] Couldn't find callback id` of a reload ([mobile](docs/wiki/frontend/mobile.md)). The minesweeper replay fitted 14 px cells where the iPhone's room allowed 13, so the bottom row sat under the controls; cells now go down to 8 px with their digit and icon scaled ([minesweeper](docs/wiki/frontend/modules/minesweeper.md)).
 
 ### Changed - a salon history load says why it started, and every stale declaration is logged
 
@@ -2772,17 +2772,17 @@ The conversation comes back as a removed one holding the reply as not sent, with
 
 ### Fixed - the Android copy of a picked file shows its progress and says "too large" when it is
 
-A pick over the 200 MB ceiling is now reported as too large instead of "could not be read", the composer draws the copy's progress, and a provider stating no size or a recorded-size mismatch no longer floods the log ([chat](docs/wiki/frontend/modules/chat.md#what-the-picked-files-copy-tells-the-page-2026-11-26)).
+A pick over the 200 MB ceiling is now reported as too large instead of "could not be read", the composer draws the copy's progress, and a provider stating no size or a recorded-size mismatch no longer floods the log ([chat](docs/wiki/frontend/modules/chat-outbox-sending.md)).
 
 ### Fixed - the jump outline shows on a photo that arrived live, and the Alumni banner clears the status bar on a game
 
-A captioned photo reached by a jump now shows its outline even when it arrived during the session (its arrival fade no longer replaces the outline), and a banner on `/games/play` is padded by the status-bar inset instead of being drawn over the clock ([chat](docs/wiki/frontend/modules/chat.md#the-jump-outline-follows-the-bubble-2026-11-26)).
+A captioned photo reached by a jump now shows its outline even when it arrived during the session (its arrival fade no longer replaces the outline), and a banner on `/games/play` is padded by the status-bar inset instead of being drawn over the clock ([chat](docs/wiki/frontend/modules/chat-thread-gestures.md)).
 
 ### Added - a push for an unnamed group, app closed, is titled by its members' first names
 
 The phone composes the title itself from the group's tree and the names it already holds, through
 one Rust rule shared with the app by a contract file; nothing about it rides the push
-([chat](docs/wiki/frontend/modules/chat.md#an-unnamed-group-no-name-stored-the-members-first-names-drawn)).
+([chat](docs/wiki/frontend/modules/chat-new-conversations.md)).
 
 ### Fixed - a salon `@tous` the server did not vouch for is drawn as plain text, not as a call
 
@@ -2794,13 +2794,13 @@ The earlier admin line charts (a smoothed line per platform and per version, wit
 
 ### Fixed - a reaction no longer restarts a voice note, and its waveform seeks
 
-A reaction replaced the message object and re-ran the bubble's media download through a tracked `messageId` read, rebuilding the player; and a press on the waveform was read by the bubble as a long press or reply swipe, so it is now a real scrubber ([chat](docs/wiki/frontend/modules/chat.md#a-voice-notes-waveform-is-its-scrubber)).
+A reaction replaced the message object and re-ran the bubble's media download through a tracked `messageId` read, rebuilding the player; and a press on the waveform was read by the bubble as a long press or reply swipe, so it is now a real scrubber ([chat](docs/wiki/frontend/modules/chat-envelope-and-events.md)).
 
 ## [1.8.2] - 2026-11-26
 
 ### Fixed - a conversation opens at its end without being yanked up and slid back, and the arrow and a stale day pill no longer stay
 
-The entry's widen of older rows was glided as if it were an arrival, and wrote the scroll position a second time; only an arrival glides now, and a glide's end re-measures the pane ([chat](docs/wiki/frontend/modules/chat.md#an-open-lands-once-a-change-above-the-reader-never-glides-2026-11-25)).
+The entry's widen of older rows was glided as if it were an arrival, and wrote the scroll position a second time; only an arrival glides now, and a glide's end re-measures the pane ([chat](docs/wiki/frontend/modules/chat-thread-scroll.md)).
 
 ### Added - "Créer un groupe" on a named, internal form's responses fills the new-discussion panel with everyone who answered
 
@@ -2817,7 +2817,7 @@ The stale counter that decides whether a second load joins the one in flight is 
 
 ### Fixed - a file picked in the Android app is no longer queued with zero bytes
 
-The Android file chooser hands the page a copy read to its end, never trusting the size a provider states (a log export saved in Downloads was stated as 0 bytes); the log save checks the size it leaves recorded; the composer reads a picked file's bytes at the pick and refuses one it cannot read, said on the banner; an attachment queued with no bytes now fails at once with a line in the thread instead of retrying ([chat](docs/wiki/frontend/modules/chat.md#a-picked-file-is-read-at-the-pick-p1-of-181-2026-11-26)).
+The Android file chooser hands the page a copy read to its end, never trusting the size a provider states (a log export saved in Downloads was stated as 0 bytes); the log save checks the size it leaves recorded; the composer reads a picked file's bytes at the pick and refuses one it cannot read, said on the banner; an attachment queued with no bytes now fails at once with a line in the thread instead of retrying ([chat](docs/wiki/frontend/modules/chat-outbox-sending.md)).
 
 ### Fixed - the organiser is told when a partner accepts to co-organise an event still waiting for validation
 
@@ -2829,14 +2829,14 @@ The announced-message key and the shade's own line match now carry the sender, a
 
 ### Changed - a fall of a pinned DM inside a glide now carries the glide's buffered passes, to name what drops it on the iPhone when an image arrives
 
-Nothing is written per pass: the follow passes and the scroll moves after them wait in memory and print at INFO only with the fall line, from numbers read at layout-clean points; no behaviour changes ([chat](docs/wiki/frontend/modules/chat.md#the-trace-of-the-passes-inside-a-glide-2026-11-25)).
+Nothing is written per pass: the follow passes and the scroll moves after them wait in memory and print at INFO only with the fall line, from numbers read at layout-clean points; no behaviour changes ([chat](docs/wiki/frontend/modules/chat-thread-scroll.md)).
 
 ### Fixed - an image arriving at a pinned DM no longer drops the pane on the iPhone
 
 The new-message effect pinned the end a second time inside the arrival's glide, read the glide's
 overflow and wrote past the end; the engine's clamp then read as a fall. Every pin of the pane now
 takes the glide off and writes the layout end (`pinThreadToEnd`)
-([chat](docs/wiki/frontend/modules/chat.md#the-cause-a-second-writer-pinned-inside-the-glide-2026-11-25)).
+([chat](docs/wiki/frontend/modules/chat-thread-scroll.md)).
 
 ### Fixed - an inline reply from the Android shade keeps the message it answered
 
@@ -2874,7 +2874,7 @@ The link arrived before SvelteKit's first navigation had settled and its `goto` 
 
 ### Fixed - a text restored during an edit is no longer lost, the @mention list closes on a conversation switch, and a conversation that leaves the list drops its draft
 
-The restored text joins the edit's saved draft, the picker is dismissed when the composer changes conversation, and drafts follow their conversation out of the list ([chat](docs/wiki/frontend/modules/chat.md#each-conversation-keeps-its-own-draft-2026-10-27)).
+The restored text joins the edit's saved draft, the picker is dismissed when the composer changes conversation, and drafts follow their conversation out of the list ([chat](docs/wiki/frontend/modules/chat-composer.md)).
 
 ### Changed - ecosystem-shape compares the vendored Meta in-app browser gate in Sky, MiGallery and Portail-etu
 
@@ -2909,7 +2909,7 @@ The marker's random suffix collided on a same-millisecond pair about once in 466
 
 ### Fixed - the history rule an admin saves stays on the card, and a rename or role change heard during a listing is no longer overwritten by its older answer
 
-The `workspace.updated` frame now forwards `historyVisibility`, and the listing ledger is keyed per (row, field) so a demoted administrator does not get their controls back from an older listing ([chat](docs/wiki/frontend/modules/chat.md#a-live-fact-heard-during-a-listing-is-newer-than-its-answer-2026-10-26)).
+The `workspace.updated` frame now forwards `historyVisibility`, and the listing ledger is keyed per (row, field) so a demoted administrator does not get their controls back from an older listing ([chat](docs/wiki/frontend/modules/chat-conversation-list.md)).
 
 ### Fixed - the in-app log says when a session's last lines may be missing
 
@@ -2941,11 +2941,11 @@ It is a mention like any other: picked from the list it calls everyone, typed by
 
 ### Changed - "Mes notes" sits in the conversation list by its last activity instead of above it
 
-Like any conversation it is above older ones and below newer ones; a device that holds none yet shows the entry at the end of the list ([chat](docs/wiki/frontend/modules/chat.md#mes-notes---the-conversation-with-oneself-2026-11-22)).
+Like any conversation it is above older ones and below newer ones; a device that holds none yet shows the entry at the end of the list ([chat](docs/wiki/frontend/modules/chat-new-conversations.md)).
 
 ### Fixed - the held "Mes notes" conversation is listed again
 
-Since 1.8.2-alpha.3 a device holding its Notes conversation showed no Notes entry at all: the list compared the row's key with the conversation's own name, which a Notes conversation leaves empty ([chat](docs/wiki/frontend/modules/chat.md#mes-notes---the-conversation-with-oneself-2026-11-22)).
+Since 1.8.2-alpha.3 a device holding its Notes conversation showed no Notes entry at all: the list compared the row's key with the conversation's own name, which a Notes conversation leaves empty ([chat](docs/wiki/frontend/modules/chat-new-conversations.md)).
 
 ### Fixed - MiConnect no longer asks an Alumni sign-in twice
 
@@ -3043,7 +3043,7 @@ Only the native side's event says a reply waits before a session exists, and one
 
 ### Fixed - the "read" trill no longer plays when the conversation is not on screen
 
-It asked whether the conversation was selected, which stays true after the reader leaves the chat page; it now asks the same on-screen predicate as the arrival tone ([chat](docs/wiki/frontend/modules/chat.md#a-selection-is-not-a-screen-2026-10-10)).
+It asked whether the conversation was selected, which stays true after the reader leaves the chat page; it now asks the same on-screen predicate as the arrival tone ([chat](docs/wiki/frontend/modules/chat-unread-counts.md)).
 
 ### Fixed - a member registration that got no answer is a warning, not an error
 
@@ -3073,7 +3073,7 @@ The Android background sweep counted every deferral to the open app as a failed 
 
 ### Fixed - the thread's last-visible measure no longer loses the newest row behind a system line
 
-A system row (call, device notice) had no `msg-` id, and the binary search read it as "below", so a DM ending after one reported its newest row out of view (the entry line, the unread pill's anchor). Every row now has one box and the search skips a boxless one and names it ([chat](docs/wiki/frontend/modules/chat.md#reading-the-add_msg-selected-flag-against-chat_view)).
+A system row (call, device notice) had no `msg-` id, and the binary search read it as "below", so a DM ending after one reported its newest row out of view (the entry line, the unread pill's anchor). Every row now has one box and the search skips a boxless one and names it ([chat](docs/wiki/frontend/modules/chat-thread-scroll.md)).
 
 ### Fixed - the strip under the Android tab bar no longer stays a conversation's grey
 
@@ -3085,7 +3085,7 @@ Two filters under the search field, alone or with the words; they only narrow wh
 
 ### Fixed - the scroll-to-bottom arrow carries its number after a catch-up into a scrolled-up thread
 
-The open window marked the catch-up read as it landed, so the arrow counted 0; it now counts against the marks held when the reader left the end of the thread ([chat](docs/wiki/frontend/modules/chat.md#the-scroll-to-bottom-badge-counts-only-what-lies-below-the-viewport-2026-11-01)).
+The open window marked the catch-up read as it landed, so the arrow counted 0; it now counts against the marks held when the reader left the end of the thread ([chat](docs/wiki/frontend/modules/chat-unread-counts.md)).
 
 ### Added - an integration case for a sweeper-settled tier the buyer no longer rises to
 
@@ -3170,7 +3170,7 @@ On the iPhone, Home pressed about a second after "Publish" stopped the hardware 
 
 ### Changed - "Mes notes" shows your own avatar and name
 
-The conversation with yourself is now named "Prenom NOM (Notes)" and drawn with your avatar everywhere (list, header, pickers, notifications); search still finds it by "notes" or "mes notes" ([chat](docs/wiki/frontend/modules/chat.md#mes-notes---the-conversation-with-oneself-2026-11-22)).
+The conversation with yourself is now named "Prenom NOM (Notes)" and drawn with your avatar everywhere (list, header, pickers, notifications); search still finds it by "notes" or "mes notes" ([chat](docs/wiki/frontend/modules/chat-new-conversations.md)).
 
 ### Changed - the store notes for 1.8.1 are written, and the 1.8.1-alpha.3 Mi 9T readings folded
 
@@ -3213,13 +3213,13 @@ holds enough, and each drain logs its frame count and total time once. A buffere
 (a reset during group creation, or a Welcome re-keying the conversation mid-window, used to drop the
 window's rows, which were then acknowledged), other tabs receive the upgraded rows, and a catch-up ending with a message from the
 other device no longer pulls a reader who had scrolled up
-([chat](docs/wiki/frontend/modules/chat.md#a-catch-up-lands-in-one-render-2026-11-24)).
+([chat](docs/wiki/frontend/modules/chat-thread-scroll.md)).
 
 ### Fixed - a DM thread keeps its end when the app returns with the keyboard up (iPhone)
 
 The iOS shell's keyboard will-show now starts a keyboard transition the page could not see (the app
 returns at the size it left with), so WebKit's reveal at the return is put back like a rise's instead of read as the reader leaving; the pane logs its geometry at
-every foreground and keyboard edge ([chat](docs/wiki/frontend/modules/chat.md#the-keyboard-comes-back-with-the-app-2026-11-23)).
+every foreground and keyboard edge ([chat](docs/wiki/frontend/modules/chat-thread-scroll.md)).
 
 ### Fixed - a group creation is logged once
 
@@ -3236,7 +3236,7 @@ Creating or editing a product with no fixed amount, no free amount and no grid a
 
 ### Fixed - two browser tabs promoted one after the other could take the lead from a tab already serving it
 
-The page a promotion reload starts no longer steals the leader lock: it waits in the queue while no tab serves the lead and follows the tab that does, and a hidden leader hands the lead over only once its MLS work has settled ([chat](docs/wiki/frontend/modules/chat.md#a-leader-whose-own-session-ended-gives-the-lead-up-2026-11-24)).
+The page a promotion reload starts no longer steals the leader lock: it waits in the queue while no tab serves the lead and follows the tab that does, and a hidden leader hands the lead over only once its MLS work has settled ([chat](docs/wiki/frontend/modules/chat-outbox-leader.md)).
 
 ### Fixed - a CanaReel publish no longer dies when the phone stops the app
 
@@ -3253,7 +3253,7 @@ events carry the new call's id and a cellular call ending during it gives the mi
 
 ### Fixed - a second tab was refused "Nouvelle discussion" while the main tab sat locked or signed out
 
-The leader tab kept the lead after its own session ended (keypad, sign-out, expired session); it now gives it up once the MLS work it has in flight settles (an external join included, so it cannot fork a group), a tab that can serve takes it, and a gesture asked by the tab that is promoted survives its reload ([chat](docs/wiki/frontend/modules/chat.md#a-leader-whose-own-session-ended-gives-the-lead-up-2026-11-24)).
+The leader tab kept the lead after its own session ended (keypad, sign-out, expired session); it now gives it up once the MLS work it has in flight settles (an external join included, so it cannot fork a group), a tab that can serve takes it, and a gesture asked by the tab that is promoted survives its reload ([chat](docs/wiki/frontend/modules/chat-outbox-leader.md)).
 
 ### Changed - MiConnect's Alumni sign-in is live behind a direct link
 
@@ -3354,7 +3354,7 @@ The post card now reacts to a new `?comment=` on the post already on screen: the
 The server now keeps the receive time of each conversation's newest visible message (migration 057,
 no content, said to the admitted members only), and the list uses it as a floor until the restored
 history reaches it. A conversation already quiet when this ships keeps its old place until its next
-visible message ([chat](docs/wiki/frontend/modules/chat.md#the-conversation-list-has-one-ordering-key-2026-10-06)).
+visible message ([chat](docs/wiki/frontend/modules/chat-conversation-list.md)).
 
 ### Fixed - the Rust dependency audit is green again on `cookie` 0.18.3
 
@@ -3366,11 +3366,11 @@ A bench APK installed by hand (upload key) can now register a restore key on dev
 
 ### Fixed - a DM ending in photos stays at its last message when the iPhone keyboard opens
 
-WebKit's own scroll of the thread as the composer takes focus - no reader input, a keyboard transition under way, the reach unchanged - is now put back at the end, once per transition; any other unexplained move, a screen reader's included, still leaves the end ([chat](docs/wiki/frontend/modules/chat.md#the-engines-keyboard-move-is-put-back-and-only-it-2026-11-23)).
+WebKit's own scroll of the thread as the composer takes focus - no reader input, a keyboard transition under way, the reach unchanged - is now put back at the end, once per transition; any other unexplained move, a screen reader's included, still leaves the end ([chat](docs/wiki/frontend/modules/chat-thread-scroll.md)).
 
 ### Fixed - the push cache merge refuses a salon id
 
-`fcmMemoryMerge.ts` guards its own seam against a `channel_` conversation id; the two-ids-for-one-row case is an accepted risk recorded on the wiki ([chat](docs/wiki/frontend/modules/chat.md#a-visible-system-notice-needs-an-identity-the-sender-minted)).
+`fcmMemoryMerge.ts` guards its own seam against a `channel_` conversation id; the two-ids-for-one-row case is an accepted risk recorded on the wiki ([chat](docs/wiki/frontend/modules/chat-envelope-and-events.md)).
 
 ### Added - a form left open with no answer is asked about once, and the editor offers a closing date
 
@@ -3452,7 +3452,7 @@ The specs' doubles now implement what the code under test calls (`incr`, `incrEa
 
 ### Fixed - iPhone: a DM thread keeps its end when the keyboard comes back with the app, and the keyboard is taken off the page once
 
-The keyboard's rest now waits for the WebView's frame on both sides of the bridge, and WebKit's own keyboard inset is detached so the shell's frame is the only one ([chat](docs/wiki/frontend/modules/chat.md#a-rest-is-two-facts-the-keyboard-at-rest-and-its-frame-landed-2026-11-24), [keyboard](docs/wiki/frontend/keyboard-and-send-motion.md#the-shell-is-the-one-authority-over-the-keyboards-room-2026-11-24)).
+The keyboard's rest now waits for the WebView's frame on both sides of the bridge, and WebKit's own keyboard inset is detached so the shell's frame is the only one ([chat](docs/wiki/frontend/modules/chat-thread-scroll.md), [keyboard](docs/wiki/frontend/keyboard-and-send-motion.md#the-shell-is-the-one-authority-over-the-keyboards-room-2026-11-24)).
 
 ### Fixed - the iPhone share sheet no longer offers the previous account's sender after a sign-out
 
@@ -3481,7 +3481,7 @@ answer of a process) ([lives](docs/wiki/services/lives.md#the-two-switches)).
 
 ### Added - "Mes notes", a conversation with oneself
 
-A pinned row at the top of the conversation list opens an end-to-end encrypted conversation whose only members are your own devices. While the account has one device, it says that losing it loses the notes and links the backup. The server refuses to add anyone else, to call in it, or to hand it to a build that does not know it ([chat](docs/wiki/frontend/modules/chat.md#mes-notes---the-conversation-with-oneself-2026-11-22)).
+A pinned row at the top of the conversation list opens an end-to-end encrypted conversation whose only members are your own devices. While the account has one device, it says that losing it loses the notes and links the backup. The server refuses to add anyone else, to call in it, or to hand it to a build that does not know it ([chat](docs/wiki/frontend/modules/chat-new-conversations.md)).
 
 ### Fixed - the MiConnect terms and first-sign-in checkboxes read as one left-aligned row
 
@@ -3525,7 +3525,7 @@ The removal cleared the store before taking the conversation out of the map, so 
 already asked the map inserted after the clear. A removal now leaves the map first and waits for the
 writes in flight before clearing the store. A message sent into a conversation removed meanwhile is
 refused and the member told, rather than queued
-([chat](docs/wiki/frontend/modules/chat.md#adds-to-one-conversation-are-not-serialized-so-an-add-renders-onto-the-row-as-it-is-now-2026-11-23)).
+([chat](docs/wiki/frontend/modules/chat-inbound-pipeline.md)).
 
 ### Fixed - a failed push is one explained WARN, an association with no logo is silent
 
@@ -3586,7 +3586,7 @@ The `1.8.0-alpha.1` reading showed the community key-group passes skipped on res
 
 ### Fixed - a salon's "member added" notice carries a minted id
 
-The salon invitation notice goes through `mkVisibleSystem` like every group notice, so a replay or a re-fetch can deduplicate it ([chat](docs/wiki/frontend/modules/chat.md#a-visible-system-notice-needs-an-identity-the-sender-minted)).
+The salon invitation notice goes through `mkVisibleSystem` like every group notice, so a replay or a re-fetch can deduplicate it ([chat](docs/wiki/frontend/modules/chat-envelope-and-events.md)).
 
 ### Fixed - a flaky salon read test no longer polls a wall clock
 
@@ -3613,7 +3613,7 @@ An arriving message rendered onto the copy of its conversation read before its s
 message sent or received in that gap vanished from memory until the next load; an edit did the same
 across its send. Both now write onto the row as it stands, and an arrival whose id was shown meanwhile
 (or whose conversation was removed) is decided again instead of being counted and announced twice
-([chat](docs/wiki/frontend/modules/chat.md#adds-to-one-conversation-are-not-serialized-so-an-add-renders-onto-the-row-as-it-is-now-2026-11-23)).
+([chat](docs/wiki/frontend/modules/chat-inbound-pipeline.md)).
 
 ### Fixed - social-service race specs assumed an outcome the race decides
 
@@ -3683,7 +3683,7 @@ answered only once the page holds it - and never "retype it" over a reply the pa
 
 ### Fixed - a GIF from the Android keyboard reaches the conversation again
 
-Gboard said "GIF non disponibles ici" because the WebView's input-connection hook, written into a generated file, was erased by a regeneration in July; it now lives in the vendored wry template and a gate test fails if it goes again. One dispatcher hands the GIF to the focused composer (chat, comment, post) and says out loud where it cannot go ([chat](docs/wiki/frontend/modules/chat.md#android-keyboard-media-commitcontent)).
+Gboard said "GIF non disponibles ici" because the WebView's input-connection hook, written into a generated file, was erased by a regeneration in July; it now lives in the vendored wry template and a gate test fails if it goes again. One dispatcher hands the GIF to the focused composer (chat, comment, post) and says out loud where it cannot go ([chat](docs/wiki/frontend/modules/chat-thread-gestures.md)).
 
 ### Changed - Android: the pre-1.7.3 outbox nudge guard is gone, because an update already clears it
 
@@ -3801,7 +3801,7 @@ For each image this repository builds, the scan now also reads the bare base and
 
 ### Fixed - iPhone: a voice note is mono, the first press through the permission prompt no longer sticks, the form editor no longer drops a box
 
-On the iPhone a voice note was recorded in two channels and is now downmixed to one; the capture line names the settings the engine does not support; a hold whose finger the permission prompt took ends instead of recording for ever; and on an anonymous form the "lues sur le compte" box ticks "Promo et formation" with it instead of being dropped at save ([sounds](docs/wiki/frontend/sounds.md#a-voice-note-is-a-recording-not-a-call-owner-2026-11-20), [forms](docs/wiki/frontend/modules/forms.md#an-anonymous-form-may-read-the-cursus-from-the-account-owner-2026-11-21)). The photo DM that ends under the composer on the iPhone now reports the thread geometry that separates its two candidate causes ([chat](docs/wiki/frontend/modules/chat.md#the-flag-is-only-ever-the-readers-2026-11-21)).
+On the iPhone a voice note was recorded in two channels and is now downmixed to one; the capture line names the settings the engine does not support; a hold whose finger the permission prompt took ends instead of recording for ever; and on an anonymous form the "lues sur le compte" box ticks "Promo et formation" with it instead of being dropped at save ([sounds](docs/wiki/frontend/sounds.md#a-voice-note-is-a-recording-not-a-call-owner-2026-11-20), [forms](docs/wiki/frontend/modules/forms.md#an-anonymous-form-may-read-the-cursus-from-the-account-owner-2026-11-21)). The photo DM that ends under the composer on the iPhone now reports the thread geometry that separates its two candidate causes ([chat](docs/wiki/frontend/modules/chat-thread-scroll.md)).
 
 ### Added - iPhone message banners become communication notifications
 
@@ -3852,7 +3852,7 @@ A thread that shrank in one frame and grew back in the next (photos under a chan
 made the scroll measurement read the thread's own move as the reader going up: the stick-to-bottom
 flag fell and the reader stayed screens above the newest rows. The pane's own placements are now the
 baseline of that measurement
-([chat](docs/wiki/frontend/modules/chat.md#the-flag-is-only-ever-the-readers-2026-11-21)).
+([chat](docs/wiki/frontend/modules/chat-thread-scroll.md)).
 
 ### Fixed - a device removed from the account, then its PIN typed at the gate, no longer reads "server unreachable"
 
@@ -3909,7 +3909,7 @@ A backward drag of the bar out of the buffered window landed on the window's sta
 
 ### Fixed - a salon keeps the order its texts were written in across a server outage
 
-Texts written while the server was down used to reach it in the order their retries ended (`T1 T6 T7 T8 T2 T3 T4 T5` on the iPhone). Each salon now sends through one ordered lane (texts, files, polls and forwards), so no later message overtakes an earlier one still waiting, and the repeat proof that made an unsent text step aside is retired ([chat](docs/wiki/frontend/modules/chat.md#a-salon-is-received-in-the-order-it-was-written-one-lane-per-salon-2026-11-22)).
+Texts written while the server was down used to reach it in the order their retries ended (`T1 T6 T7 T8 T2 T3 T4 T5` on the iPhone). Each salon now sends through one ordered lane (texts, files, polls and forwards), so no later message overtakes an earlier one still waiting, and the repeat proof that made an unsent text step aside is retired ([chat](docs/wiki/frontend/modules/chat-outbox-sending.md)).
 
 ### Changed - a group invite link carries the group's name in its fragment, and its preview names no group
 
@@ -3993,7 +3993,7 @@ With the client floor at `1.7.0` on both estates, a payout manager is told in th
 
 ### Fixed - a media message says what it is, the same everywhere
 
-A last message that is a photo, video, voice note, file or CanaReel read `[Média]`; the conversation list, the reply quotes, the in-app notification and the push banner now say `📷 Photo`, `🎥 Vidéo`, `🎤 Message vocal`, `📎 Fichier : nom`... with the caption after it ([chat](docs/wiki/frontend/modules/chat.md#a-media-message-is-previewed-by-what-it-is-2026-11-20)).
+A last message that is a photo, video, voice note, file or CanaReel read `[Média]`; the conversation list, the reply quotes, the in-app notification and the push banner now say `📷 Photo`, `🎥 Vidéo`, `🎤 Message vocal`, `📎 Fichier : nom`... with the caption after it ([chat](docs/wiki/frontend/modules/chat-composer.md)).
 
 ### Fixed - the MiConnect deploy: authentik upgraded first, a rollback that sees system migrations, copies kept 30 days at most
 
@@ -4042,7 +4042,7 @@ The last window of "rows before ratchet": a decrypted message whose conversation
 now stored or dropped by the checkpoint's hold before the export, and its frame's ack waits for it; a
 row a store is retrying or replaying stays counted until its write lands, and a backup import no
 longer empties the conversation list
-([chat](docs/wiki/frontend/modules/chat.md#rows-before-ratchet-the-orphan-buffer-2026-11-20)).
+([chat](docs/wiki/frontend/modules/chat-rows-before-ratchet.md)).
 
 ### Fixed - a post that is not published yet takes no comment
 
@@ -4296,7 +4296,7 @@ The trim kept only the next 60 s of media time and dropped what lay just after a
 
 ### Fixed - a message decrypted but not yet stored can no longer be lost to a checkpoint or an early acknowledgement
 
-A checkpoint now waits for every frame between its decrypt and its row before it exports, a failed live row write (an upgrade of a notification's caption, an edit, a deletion included) is kept and retried, and an application frame is acknowledged only once ITS rows are stored - every row a decrypted frame writes carries that frame's id, so one unstorable row no longer withholds every acknowledgement; a row the store itself refuses at its request (`RowRefusedError` with `DataError`/`DataCloneError`) is dropped at ERROR instead of stalling the device, a message is written before its tone or notification can throw, a message whose dispatch throws after its decrypt is kept for the next checkpoint instead of being taken for a decrypt failure, and an edit, deletion or reaction parked against a stored row is retried at every checkpoint ([chat](docs/wiki/frontend/modules/chat.md#rows-before-ratchet-the-decrypt-half-and-the-ack-2026-11-19)).
+A checkpoint now waits for every frame between its decrypt and its row before it exports, a failed live row write (an upgrade of a notification's caption, an edit, a deletion included) is kept and retried, and an application frame is acknowledged only once ITS rows are stored - every row a decrypted frame writes carries that frame's id, so one unstorable row no longer withholds every acknowledgement; a row the store itself refuses at its request (`RowRefusedError` with `DataError`/`DataCloneError`) is dropped at ERROR instead of stalling the device, a message is written before its tone or notification can throw, a message whose dispatch throws after its decrypt is kept for the next checkpoint instead of being taken for a decrypt failure, and an edit, deletion or reaction parked against a stored row is retried at every checkpoint ([chat](docs/wiki/frontend/modules/chat-rows-before-ratchet.md)).
 
 ### Fixed - a revoked device's reset no longer logs a `[seenHelps]` read failure at error level
 
@@ -4308,7 +4308,7 @@ A first sync republished them 23 times: each provisional state of the conversati
 
 ### Fixed - an opaque error toast, a Theme control that fits a doubled font, a chips row that holds its place, a named remove control
 
-The error and warning toasts no longer let a dialog's text read through them; the Thème segments share the row's width; the chips of "Nouvelle discussion" keep one height so the list does not move under the finger; a community member's remove control is announced with their name ([chat](docs/wiki/frontend/modules/chat.md#a-removal-names-its-member-and-no-remove-control-is-live-while-the-order-is-settling-2026-11-17)).
+The error and warning toasts no longer let a dialog's text read through them; the Thème segments share the row's width; the chips of "Nouvelle discussion" keep one height so the list does not move under the finger; a community member's remove control is announced with their name ([chat](docs/wiki/frontend/modules/chat-channels-and-membership.md)).
 
 ### Fixed - the dev deploy's smoke sign-in accepts MiConnect's terms instead of failing on them
 
@@ -4403,7 +4403,7 @@ reads "Ouvert · BDE" instead of "Ouvert" (`frontend/src/lib/utils/canariLinkPre
 
 ### Fixed - a group being created is no longer discovered as a placeholder, recovered or history-audited by the device creating it
 
-The connection sweeps read the creation's own mark instead of taking the listed, still-rowless group for one this device lost, the history pass skips it the same way, and a successful creation records it audited; the window predates `1.7.0-alpha.3` ([chat](docs/wiki/frontend/modules/chat.md#between-the-registration-and-the-row-a-creating-group-looked-lost-to-the-connection-sweeps-2026-11-16)).
+The connection sweeps read the creation's own mark instead of taking the listed, still-rowless group for one this device lost, the history pass skips it the same way, and a successful creation records it audited; the window predates `1.7.0-alpha.3` ([chat](docs/wiki/frontend/modules/chat-group-lifecycle.md)).
 
 ### Fixed - a group's name is the newest one its members stated, not the last rename a device read
 
@@ -4487,17 +4487,17 @@ members. A publication never carries an account that no public roster may carry
 
 A member given a salon long after joining the community saw its whole past counted as unread. A grant
 (or a salon made public) now starts that member's unread count at the grant, without touching the "Lu
-par" receipt; the past stays readable ([chat](docs/wiki/frontend/modules/chat.md#a-salons-badge-starts-at-the-grant-owner-2026-11-16)).
+par" receipt; the past stays readable ([chat](docs/wiki/frontend/modules/chat-unread-counts.md)).
 
 ### Fixed - a salon invitation's notice can carry ids, drawn live in each reader's language
 
-Every reader now draws a salon `memberAdded` notice from `{ newUsers: [id] }` as well as from the legacy sentence; the inviter keeps sending the sentence until `minClientVersion` passes the reader, so no supported build shows raw JSON. An unparseable archive frame is skipped with one line. See [chat](docs/wiki/frontend/modules/chat.md#a-salons-membership-notice-carries-ids-2026-11-16).
+Every reader now draws a salon `memberAdded` notice from `{ newUsers: [id] }` as well as from the legacy sentence; the inviter keeps sending the sentence until `minClientVersion` passes the reader, so no supported build shows raw JSON. An unparseable archive frame is skipped with one line. See [chat](docs/wiki/frontend/modules/chat-envelope-and-events.md).
 
 ### Fixed - a salon message that arrives before its seed raises its badge
 
 A private salon granted, or a community joined, a moment ago showed no badge for the messages sent
 before its key landed, until it was opened once. Such a message now takes its badge from the
-server's count ([chat](docs/wiki/frontend/modules/chat.md#a-salon-message-that-arrives-before-its-seed-still-raises-its-badge-2026-11-16)).
+server's count ([chat](docs/wiki/frontend/modules/chat-unread-counts.md)).
 
 ### Fixed - a shut phone's salon push no longer spends seconds per key-group commit it replays
 
@@ -4666,7 +4666,7 @@ The guard of social-service is provided in both: a session, announcement or corr
 
 ### Fixed - a new group's invitation is no longer refused by the creator's own other device
 
-The pending-invitation sweep took a group's add lock before reading its rows, so the creator's other device, vouching for its siblings after the creation's Welcome, refused the creator's invitation and the group was created holding its creator alone; it now takes the lock only for an Add, a first invitation that still meets another device's lock is owed and finishes when that lock ends, and one that adds nobody names everyone it invited ([chat](docs/wiki/frontend/modules/chat.md#nothing-takes-the-add-lock-it-does-not-commit-under-2026-11-17)).
+The pending-invitation sweep took a group's add lock before reading its rows, so the creator's other device, vouching for its siblings after the creation's Welcome, refused the creator's invitation and the group was created holding its creator alone; it now takes the lock only for an Add, a first invitation that still meets another device's lock is owed and finishes when that lock ends, and one that adds nobody names everyone it invited ([chat](docs/wiki/frontend/modules/chat-new-conversations.md)).
 
 ### Changed - dead code is measured in CI and may only go down
 
@@ -4749,7 +4749,7 @@ An organiser ticks, per form, the name, the promo and formation, the student / s
 
 ### Fixed - a photo sent from a second tab stayed a placeholder until the hidden leader tab was shown
 
-A hidden leader tab kept the lead and did not finish the send (Firefox), and a stored page then erased the photo's `pending`, so it drew the bare image placeholder. A visible tab with a queued message now asks a hidden leader for the lead and takes it, a Chromium-frozen leader releases it, a send resumed in a tab that stopped leading is refused at the encrypt and a checkpoint sealed there stores nothing and a commit is acknowledged only once a landed checkpoint holds it, and a queued attachment says "queued" ([chat](docs/wiki/frontend/modules/chat.md#the-lead-goes-to-a-tab-that-can-serve-a-hidden-leader-hands-it-over-2026-11-10)).
+A hidden leader tab kept the lead and did not finish the send (Firefox), and a stored page then erased the photo's `pending`, so it drew the bare image placeholder. A visible tab with a queued message now asks a hidden leader for the lead and takes it, a Chromium-frozen leader releases it, a send resumed in a tab that stopped leading is refused at the encrypt and a checkpoint sealed there stores nothing and a commit is acknowledged only once a landed checkpoint holds it, and a queued attachment says "queued" ([chat](docs/wiki/frontend/modules/chat-outbox-leader.md)).
 
 ### Security - a socket to the gateway sends frames of at most 4096 bytes, at most 240 frames of any kind a minute
 
@@ -4842,7 +4842,7 @@ The inviter's join push was refused `addressed_unsupported` for every offline or
 
 ### Fixed - a group joined while the chat list is open is listed at once, at the top
 
-A Welcome now seeds the joined conversation's sort key with the server time of the admission, so it no longer sorts as the last row (below a phone's screen) until the next reconnect ([chat](docs/wiki/frontend/modules/chat.md#a-joined-conversation-is-ordered-by-its-admission-2026-11-16)).
+A Welcome now seeds the joined conversation's sort key with the server time of the admission, so it no longer sorts as the last row (below a phone's screen) until the next reconnect ([chat](docs/wiki/frontend/modules/chat-conversation-list.md)).
 
 ### Fixed - a private salon granted right after joining a community could stay unreadable
 
@@ -4988,7 +4988,7 @@ visible to peers and a notice telling a moderated person which place acted
 Owner, 2026-11-14 ("comme sur Messenger, tous les pseudos"): the device composes every notification
 name - DMs, groups, salons, reactions, the call ring - from the nickname set in that conversation, under
 the screen's block rule, from a per-account native copy (`conversation_nicknames.json`); no push
-carries a nickname ([chat](docs/wiki/frontend/modules/chat.md#per-conversation-nicknames-modifier-les-pseudos-2026-11-08)).
+carries a nickname ([chat](docs/wiki/frontend/modules/chat-new-conversations.md)).
 
 ### Fixed - community names, slugs and role names no longer reach the server logs
 
@@ -5005,7 +5005,7 @@ The pass that names hex ids in stored system rows also rewrote the ids a notice 
 ### Fixed - an older-history page loaded while the keyboard rose no longer sends the reader a keyboard height up
 
 The store's page put the scroll back where it was before the store answered, undoing the keyboard's
-move; the thread's row anchor now keeps the reader's place alone ([chat](docs/wiki/frontend/modules/chat.md#a-short-thread-sits-at-the-bottom-and-asks-for-its-past-at-entry-2026-11-14)).
+move; the thread's row anchor now keeps the reader's place alone ([chat](docs/wiki/frontend/modules/chat-thread-scroll.md)).
 
 ### Fixed
 
@@ -5015,7 +5015,7 @@ move; the thread's row anchor now keeps the reader's place alone ([chat](docs/wi
 
 People are chosen first: one opens the 1:1, several open a name step whose suggestion is their first
 names. Keeping it creates a group that stores no name and is drawn on every device by its current
-members' first names ([chat](docs/wiki/frontend/modules/chat.md#one-new-discussion-panel)).
+members' first names ([chat](docs/wiki/frontend/modules/chat-new-conversations.md)).
 
 ### Changed - a reply to your comment, or a mention of you, on your own post rings of its own
 
@@ -5214,7 +5214,7 @@ Owner, 2026-11-14: _"La stable devrait toujours etre build depuis la derniere al
 
 ### Fixed - removing a member removes the member tapped, and the confirmation names them
 
-A removal could land on another member when the roster inserted a late row under the pointer (a removal aimed at one member removed another on the 1.7.0-alpha.9 bench). Remove controls stay inactive until the roster's order is final, and every removal dialog (group, community, salon access, association) names the member. The inviter's offline-newcomer join push line is now a debug line naming the newcomer's own ask. [chat](docs/wiki/frontend/modules/chat.md#a-removal-names-its-member-and-no-remove-control-is-live-while-the-order-is-settling-2026-11-17)
+A removal could land on another member when the roster inserted a late row under the pointer (a removal aimed at one member removed another on the 1.7.0-alpha.9 bench). Remove controls stay inactive until the roster's order is final, and every removal dialog (group, community, salon access, association) names the member. The inviter's offline-newcomer join push line is now a debug line naming the newcomer's own ask. [chat](docs/wiki/frontend/modules/chat-channels-and-membership.md)
 
 ### Fixed - removing a login whose device the server no longer lists now erases that machine
 
@@ -5260,7 +5260,7 @@ On Android and iOS a turn of the screen (a landscape CanaReel, the video viewer,
 
 A checkpoint landing while a live drain's window was open could make a message's ratchet advance durable
 while its row was still only in memory, so a kill there lost the message for good; the checkpoint now
-stores the buffered rows first ([chat](docs/wiki/frontend/modules/chat.md#rows-before-ratchet-a-checkpoint-stores-the-buffered-rows-first-2026-11-17)).
+stores the buffered rows first ([chat](docs/wiki/frontend/modules/chat-rows-before-ratchet.md)).
 
 ### Fixed - a salon opened on a cold start no longer warns "missing seed" for seeds its key group was still draining
 
@@ -5297,7 +5297,7 @@ The caption of a shared post or CanaReel kept its line breaks, hashtags, emphasi
 
 A DM shorter than the screen drew its rows at the top. On the first stray scroll it also started its
 older-history load, and a keyboard close was such a scroll: the spinner showed and the thread jumped
-twice ([chat](docs/wiki/frontend/modules/chat.md#a-short-thread-sits-at-the-bottom-and-asks-for-its-past-at-entry-2026-11-14)).
+twice ([chat](docs/wiki/frontend/modules/chat-thread-scroll.md)).
 
 ### Changed - a push registration naming no session is refused, and the device panel's removal messages are tested
 
@@ -5481,7 +5481,7 @@ The call worker's "undecryptable" counting tests no longer run 249 real AES-GCM 
 
 ### Fixed - a deleted private conversation is no longer carried into a new one with the same person
 
-The Welcome of a new DM adopted the retired one the peer had deleted and moved its messages over, where they read "non verifie"; the retired conversation now keeps its own entry and the new one starts empty, one rule shared with the startup merge ([chat](docs/wiki/frontend/modules/chat.md#a-deleted-dm-is-not-carried-into-the-next-one)).
+The Welcome of a new DM adopted the retired one the peer had deleted and moved its messages over, where they read "non verifie"; the retired conversation now keeps its own entry and the new one starts empty, one rule shared with the startup merge ([chat](docs/wiki/frontend/modules/chat-group-lifecycle.md)).
 
 ### Fixed - a quick reply resent after a lost answer reaches nobody twice
 
@@ -5504,11 +5504,11 @@ to `backlog.d/`, four of them closed with evidence ([roadmap log](docs/wiki/road
 
 ### Added - the viewer of a conversation's image or video moves to the previous and next one
 
-Left and right (arrows on a wide screen, a swipe on a phone, the keyboard) walk the conversation's images and videos already on the device, oldest to newest, without closing the viewer ([chat](docs/wiki/frontend/modules/chat.md#the-media-viewer-of-a-conversation-walks-its-images-and-videos-2026-11-13)).
+Left and right (arrows on a wide screen, a swipe on a phone, the keyboard) walk the conversation's images and videos already on the device, oldest to newest, without closing the viewer ([chat](docs/wiki/frontend/modules/chat-thread-gestures.md)).
 
 ### Fixed - a picture in a message no longer shrinks and crops when the keyboard opens
 
-In the app the keyboard shrinks the WebView, so the `60svh` media ceiling fell from 567 to 353 px on the Mi 9T and a tall screenshot lost its top and bottom; the ceiling now holds the keyboard-free height while a keyboard is up ([chat](docs/wiki/frontend/modules/chat.md#a-picture-keeps-its-height-when-the-keyboard-opens-2026-11-13)).
+In the app the keyboard shrinks the WebView, so the `60svh` media ceiling fell from 567 to 353 px on the Mi 9T and a tall screenshot lost its top and bottom; the ceiling now holds the keyboard-free height while a keyboard is up ([chat](docs/wiki/frontend/modules/chat-thread-scroll.md)).
 
 ### Fixed - an iOS release build died on a lint level the Rust setup action exported
 
@@ -5854,7 +5854,7 @@ field to an empty square; the picker now has its own width ([carte](docs/wiki/ca
 ### Changed - a conversation keeps its place when you come back from a profile
 
 Opening a profile from a sender, the members list or a direct header and coming back now lands on the
-message you were reading, not the bottom ([chat](docs/wiki/frontend/modules/chat.md#the-position-of-a-reader-across-a-profile-2026-11-13)).
+message you were reading, not the bottom ([chat](docs/wiki/frontend/modules/chat-thread-gestures.md)).
 The position lives in memory for the session only and is dropped at sign-out.
 
 ### Fixed - the Linux CI dependency install survives an unreachable Ubuntu mirror, and one outbox test no longer reads a row mid-write
@@ -5933,7 +5933,7 @@ The move of a duplicate 1:1's rows now carries the deletions, edits and reaction
 
 ### Fixed - a DM or group message never opened keeps its unread badge across cold starts
 
-The load counted only what its own replay added, so a message a push had stored in an earlier session lost its badge at the next start; the count is now derived from the saved read point at every load, and a one-time local seed keeps the upgrade from lighting up old conversations ([chat](docs/wiki/frontend/modules/chat.md#a-dms-unread-count-is-derived-from-its-read-point-at-every-load-2026-11-11)).
+The load counted only what its own replay added, so a message a push had stored in an earlier session lost its badge at the next start; the count is now derived from the saved read point at every load, and a one-time local seed keeps the upgrade from lighting up old conversations ([chat](docs/wiki/frontend/modules/chat-read-state.md)).
 
 ### Fixed - a 1:1 joined by Welcome takes every stored message of the duplicate it replaces
 
@@ -6038,7 +6038,7 @@ CommonMark case in `composerFormatFuzz.test.ts` passes on a release (`.github/de
 
 "Modifier" is now offered on your own media message: the caption changes (or is removed), the media
 stays, and the bubble shows "modifié". A CanaReel's caption is editable too; a voice note is not. It travels in the existing edit frame, so older builds keep
-the media too ([chat](docs/wiki/frontend/modules/chat.md#a-media-messages-edit-is-a-caption-edit-2026-11-11)).
+the media too ([chat](docs/wiki/frontend/modules/chat-composer.md)).
 
 ### Changed - media-service accepts an access token only, with an expiry
 
@@ -6106,7 +6106,7 @@ The grid drew its stored server path as is, which only the web could load; it no
 
 It handed the chat page the person's id as if it were a conversation, so nothing opened; it now opens
 the existing conversation, or starts a new one, once the conversations are loaded
-([chat](docs/wiki/frontend/modules/chat.md#opening-from-another-page-a-conversation-or-the-dm-with-a-person-fixed-2026-11-11)).
+([chat](docs/wiki/frontend/modules/chat-channels-and-membership.md)).
 
 ### Fixed - "Voir plus" under a CanaReel no longer grabs the seek line
 
@@ -6174,7 +6174,7 @@ Association officers and authors see their scheduled posts as real cards (edit, 
 
 ### Changed - the in-conversation search lands on the first match as you type, and the magnifier focuses the field
 
-The view now moves to match 1 once the list for the typed term is known, Enter and Shift+Enter step, the tap puts the keyboard in the field in the same gesture (iOS included), and Escape returns the focus to the magnifier ([chat](docs/wiki/frontend/modules/chat.md#the-search-bar-opens-on-the-field-and-lands-on-the-first-match-2026-11-11)).
+The view now moves to match 1 once the list for the typed term is known, Enter and Shift+Enter step, the tap puts the keyboard in the field in the same gesture (iOS included), and Escape returns the focus to the magnifier ([chat](docs/wiki/frontend/modules/chat-search.md)).
 
 ### Changed - a cold start on a slow link no longer waits for the session refresh to draw
 
@@ -6266,7 +6266,7 @@ The sheet name is made acceptable to Excel before the workbook is written, for f
 
 ### Fixed - a reply kept when a photo or a file is attached
 
-Replying to a message and attaching a photo sent the photo as a plain message: the reply was consumed at the tap and only the text path read it, and a file message had no place on the wire for it. The first file now carries the reply (`MediaMsg.reply_to`) in direct messages, groups and salons, and the reply is given back if that file is refused ([chat](docs/wiki/frontend/modules/chat.md#a-reply-survives-attaching-a-file-2026-11-10)).
+Replying to a message and attaching a photo sent the photo as a plain message: the reply was consumed at the tap and only the text path read it, and a file message had no place on the wire for it. The first file now carries the reply (`MediaMsg.reply_to`) in direct messages, groups and salons, and the reply is given back if that file is refused ([chat](docs/wiki/frontend/modules/chat-composer.md)).
 
 ### Fixed - a tap on a full-screen video no longer cuts its sound
 
@@ -6392,7 +6392,7 @@ RUSTSEC-2026-0441 (status warning only) arrives through webrtc 0.17 -> nix 0.26 
 
 ### Changed - a channel's access is a Public / Restreint choice, no longer a switch that read "off" for a public channel
 
-The Accès tab of the channel settings now offers two explained options with the current one selected, instead of a toggle drawn off beside "Canal public". See [chat](docs/wiki/frontend/modules/chat.md#channel-access-is-a-choice-not-a-switch-2026-11-10).
+The Accès tab of the channel settings now offers two explained options with the current one selected, instead of a toggle drawn off beside "Canal public". See [chat](docs/wiki/frontend/modules/chat-channels-and-membership.md).
 
 ### Fixed - the conversation title pill in the phone apps uses the free width of the header
 
@@ -6432,7 +6432,7 @@ The time label advances on its own every minute through one shared tick (`minute
 
 Any member names any member in a DM or group (a silent MLS frame); in a community a moderator does,
 checked by the server (migration 149). Never in a notification, refused across a block, reportable in a
-community ([chat](docs/wiki/frontend/modules/chat.md#per-conversation-nicknames-modifier-les-pseudos-2026-11-08)).
+community ([chat](docs/wiki/frontend/modules/chat-new-conversations.md)).
 
 ### Changed - feed media runs edge to edge in the card, and the dark post card is a step lighter instead of outlined
 
@@ -6440,7 +6440,7 @@ Photos and videos in a post fill the card's width with square corners, 8 px unde
 
 ### Fixed - a message sent while production deploys waits for the server instead of failing
 
-A `502`, `503` or `504` is now typed at the throw as "not now" and is never a refusal: a DM or group text is held on the plain retry ladder and resumed by a reconnect (it used to count toward the five 5xx that show "Echec"), a salon text is held and re-sent under its client id instead of turning "non confirme", and the bubble says "En attente du serveur" meanwhile; only twelve "not now" in a row with no success between - a route that stays dead - hand the message back to the member ([chat](docs/wiki/frontend/modules/chat.md#a-deploys-not-now-is-not-a-send-failure-r05-2026-11-09)).
+A `502`, `503` or `504` is now typed at the throw as "not now" and is never a refusal: a DM or group text is held on the plain retry ladder and resumed by a reconnect (it used to count toward the five 5xx that show "Echec"), a salon text is held and re-sent under its client id instead of turning "non confirme", and the bubble says "En attente du serveur" meanwhile; only twelve "not now" in a row with no success between - a route that stays dead - hand the message back to the member ([chat](docs/wiki/frontend/modules/chat-outbox-sending.md)).
 
 ### Fixed - the new-device notification row, the notification badge, the comment thumbnail and the profile ring
 
@@ -6641,11 +6641,11 @@ On a phone the last action (delete) wrapped alone onto a second row; the actions
 
 ### Fixed - a member added to a group receives the nicknames set before them, whichever path delivered their Welcome
 
-"Ajouter" and the owed-Welcome drain delivered Welcomes and sent no join push, the one bundle a nickname register is taken from; the push now follows every delivered Welcome, once, addressed and carrying none of the past - to a device connected at that moment only: a newcomer offline at the delivery still gets nothing, and that is its own entry (entry deleted 2026-11-18, every half read) ([defect](docs/wiki/frontend/modules/chat.md#per-conversation-nicknames-modifier-les-pseudos-2026-11-08), [chat](docs/wiki/frontend/modules/chat.md#per-conversation-nicknames-modifier-les-pseudos-2026-11-08)).
+"Ajouter" and the owed-Welcome drain delivered Welcomes and sent no join push, the one bundle a nickname register is taken from; the push now follows every delivered Welcome, once, addressed and carrying none of the past - to a device connected at that moment only: a newcomer offline at the delivery still gets nothing, and that is its own entry (entry deleted 2026-11-18, every half read) ([defect](docs/wiki/frontend/modules/chat-new-conversations.md), [chat](docs/wiki/frontend/modules/chat-new-conversations.md)).
 
 ### Fixed - messages received as notifications now show at the first open of the conversation
 
-An entry follows every change of the thread's extent, the follow of a new message is instant, the entry's timed re-pins are gone, a preview upgrade no longer writes a stale conversation back (nor over the stored copy of the preview), a growth measured before the observer followed it no longer drops the stick-to-bottom flag, a switch retires an older-history load in flight, and each entry writes one `[CHAT_VIEW] entry settled` line to the exported log ([chat](docs/wiki/frontend/modules/chat.md#rows-received-as-notifications-appeared-only-at-the-second-open-2026-11-09)).
+An entry follows every change of the thread's extent, the follow of a new message is instant, the entry's timed re-pins are gone, a preview upgrade no longer writes a stale conversation back (nor over the stored copy of the preview), a growth measured before the observer followed it no longer drops the stick-to-bottom flag, a switch retires an older-history load in flight, and each entry writes one `[CHAT_VIEW] entry settled` line to the exported log ([chat](docs/wiki/frontend/modules/chat-read-state.md)).
 
 ### Changed - one yellow accent for bars, tabs, buttons and selected states, and a darker shade of it for links and counters
 
@@ -6823,7 +6823,7 @@ A BDE's managers make and publish the maps of their own spaces, one live map per
 
 A GitHub release-download outage failed every pull request on 2026-11-08; the digest is still checked on each run ([cicd](docs/wiki/cicd.md)).
 
-### Changed - the "Messagerie chiffrée active dans un autre onglet" banner and its "Prendre la main" button are gone: a second tab now hands creating a conversation, inviting, removing and entering a community or a salon to the main tab, which runs it once and answers, a main tab closed mid-way being reported and never run twice, and a main tab locked or signed out answering at once ([chat](docs/wiki/frontend/modules/chat.md#a-follower-tabs-commits-are-run-by-the-leader-2026-11-08)).
+### Changed - the "Messagerie chiffrée active dans un autre onglet" banner and its "Prendre la main" button are gone: a second tab now hands creating a conversation, inviting, removing and entering a community or a salon to the main tab, which runs it once and answers, a main tab closed mid-way being reported and never run twice, and a main tab locked or signed out answering at once ([chat](docs/wiki/frontend/modules/chat-outbox-leader.md)).
 
 ### Added - a form's edits are saved as they are typed, into an unpublished revision (debounced, at once when the page is hidden, left or navigated away from), kept on the device until the server holds them and sent again after a restart, with "Enregistré / Enregistrement... / Non enregistré - hors ligne" under the editor, and published or discarded as one ([forms](docs/wiki/frontend/modules/forms.md#edits-are-saved-as-they-are-typed-and-published-together-owner-2026-11-08)).
 
@@ -7243,7 +7243,7 @@ withholds it from that device ([chat-delivery](docs/wiki/services/chat-delivery-
 
 ### Changed - a group conversation and a community no longer share words
 
-"New group" creates a group conversation ("Create group conversation"), the rail's "+" opens "New community"; English no longer calls a community a "club" ([chat](docs/wiki/frontend/modules/chat.md#a-group-conversation-and-a-community-are-two-entry-points-with-two-names-owner-2026-11-04)).
+"New group" creates a group conversation ("Create group conversation"), the rail's "+" opens "New community"; English no longer calls a community a "club" ([chat](docs/wiki/frontend/modules/chat-new-conversations.md)).
 
 ### Added - guided help, batch 2: chats, CanaReels and the feed tabs
 
@@ -7359,7 +7359,7 @@ Every blind salon banner ("Quelqu'un" / "Nouveau message dans #salon") is now re
 Two pulls ran side by side at boot, and the second listed rows the first's drain had applied but not
 yet acknowledged, accused as an ack the server forgot (`[QUEUE] delivery ... arrived twice`, twice per
 launch on the Mi 9T); a pull asked meanwhile is now owed and runs once, behind the drain's ack
-([chat](docs/wiki/frontend/modules/chat.md#one-pull-at-a-time-and-the-one-asked-meanwhile-is-owed-2026-11-04)).
+([chat](docs/wiki/frontend/modules/chat-inbound-pipeline.md)).
 
 ### Fixed - a CanaReel that did not start by itself until it was tapped
 
@@ -7471,7 +7471,7 @@ The viewer opened from a reel message drew a placeholder avatar with the initial
 
 ### Fixed - A device is no longer handed the acceptance time of a commit made before it was admitted
 
-The commit-time floor was read from an arrival record that could predate the admission (a group's enrolment, a re-added device's first row), so it answered one commit, or the stretch a device was out for, from before it. The commit gate now records the admitting commit on the seat (migration 044, every existing seat backfilled to what the server can prove) and the floor is read from it alone ([chat](docs/wiki/frontend/modules/chat.md#a-visible-notice-is-dated-by-its-frame-never-by-when-this-device-learnt-of-it)).
+The commit-time floor was read from an arrival record that could predate the admission (a group's enrolment, a re-added device's first row), so it answered one commit, or the stretch a device was out for, from before it. The commit gate now records the admitting commit on the seat (migration 044, every existing seat backfilled to what the server can prove) and the floor is read from it alone ([chat](docs/wiki/frontend/modules/chat-envelope-and-events.md)).
 
 ### Fixed - the post composer's action chips wrap instead of being clipped
 
@@ -7501,7 +7501,7 @@ Plain-ASCII post text no longer goes through `Intl.Segmenter`, and the first ove
 
 ### Fixed - a DM read while both devices are online shows as read again
 
-The gateway dropped the server time of every live frame, so since `v1.6.0` each live read mark was refused and the sender kept one check ([chat](docs/wiki/frontend/modules/chat.md#conversations-are-ordered-by-the-servers-clock-decided-by-the-owner-2026-10-31)).
+The gateway dropped the server time of every live frame, so since `v1.6.0` each live read mark was refused and the sender kept one check ([chat](docs/wiki/frontend/modules/chat-conversation-list.md)).
 
 ### Fixed - the GIF picker of a comment box opens above the comments sheet, not under it
 
@@ -7521,7 +7521,7 @@ A BDE whose space an institution's audience reaches no longer administers, archi
 
 ### Fixed - an iPhone no longer counts as reading while it leaves, and a read made just before leaving reaches the other devices at once
 
-The iOS shell now tells the page when the app goes to the background and comes back, as Android does, and the last read before leaving is sent under a background task instead of waiting for the next open ([chat](docs/wiki/frontend/modules/chat.md#read-state-between-devices---the-census-2026-11-02)).
+The iOS shell now tells the page when the app goes to the background and comes back, as Android does, and the last read before leaving is sent under a background task instead of waiting for the next open ([chat](docs/wiki/frontend/modules/chat-read-state.md)).
 
 ### Fixed - the lint warning on the test ResizeObserver stub
 
@@ -7616,7 +7616,7 @@ After a video on the CanaReels camera, the review offers a sheet - "Publier sur 
 
 ### Fixed - read state now reaches every device and tab without a reload
 
-An Android app resumed on an open conversation marks it read again - but not when the resume is a notification tap for another conversation -, a follower browser tab receives the read state and salon counts its leader received, a read in one tab moves the other tab's watermark with its badge, and a salon left selected but unread takes the server's count on reconnect ([chat](docs/wiki/frontend/modules/chat.md#read-state-between-devices---the-census-2026-11-02)).
+An Android app resumed on an open conversation marks it read again - but not when the resume is a notification tap for another conversation -, a follower browser tab receives the read state and salon counts its leader received, a read in one tab moves the other tab's watermark with its badge, and a salon left selected but unread takes the server's count on reconnect ([chat](docs/wiki/frontend/modules/chat-read-state.md)).
 
 ### Added - a conversation reel whose file is gone reads "CanaReel supprimé" (RC-6)
 
@@ -7636,7 +7636,7 @@ Every take-out and restore renamed a `resolve` server in an `upstream` list, and
 
 ### Fixed - a file sent in a community salon no longer disappears until the server has it
 
-A salon attachment is drawn in the thread at the tap and its row shows the real upload progress, with a cancel and a Retry; it used to be uploaded with no row at all, so a heavy file vanished for the whole upload ([chat](docs/wiki/frontend/modules/chat.md#a-salon-attachment-is-drawn-at-the-tap-and-its-row-carries-its-upload-2026-11-02)).
+A salon attachment is drawn in the thread at the tap and its row shows the real upload progress, with a cancel and a Retry; it used to be uploaded with no row at all, so a heavy file vanished for the whole upload ([chat](docs/wiki/frontend/modules/chat-outbox-sending.md)).
 
 ### Changed - Opening a salon mounts only the rows its pane is missing, then widens in small steps
 
@@ -7718,7 +7718,7 @@ Every camera (chat, CanaReels tab, new post, live) opens on the lens last used o
 
 ### Fixed - Device lines, removal notices and call records are dated by their event, not by when the phone learnt of it
 
-A device line takes the commit log instant of the commit that admitted the device (new members-only `GET /api/mls/commits/:groupId/accepted-at`), a removal notice the Remove commit's or the server's record of the seat's removal (new `GET /api/mls/groups/:groupId/own-removal`), a call record its frame's, with its duration on one clock; the acting device's notice and the archive replay now carry the server time too. With no durable instant the row is refused at ERROR, or kept owed until the server answers, never clock-dated ([chat](docs/wiki/frontend/modules/chat.md#a-visible-notice-is-dated-by-its-frame-never-by-when-this-device-learnt-of-it)).
+A device line takes the commit log instant of the commit that admitted the device (new members-only `GET /api/mls/commits/:groupId/accepted-at`), a removal notice the Remove commit's or the server's record of the seat's removal (new `GET /api/mls/groups/:groupId/own-removal`), a call record its frame's, with its duration on one clock; the acting device's notice and the archive replay now carry the server time too. With no durable instant the row is refused at ERROR, or kept owed until the server answers, never clock-dated ([chat](docs/wiki/frontend/modules/chat-envelope-and-events.md)).
 
 ### Fixed - a migration the owner must approve is held until the owner's own merge approves it
 
@@ -7824,7 +7824,7 @@ author the open proved (a v2 session) from the phone's own copy of names, as And
 
 A file sent while a duplicate DM group was merged now follows the conversation to its new key; one
 whose conversation was deleted or left is no longer dropped with only a log line - the member is
-told, and the caption goes back to the draft ([chat](docs/wiki/frontend/modules/chat.md#a-file-is-queued-at-the-tap-like-a-text-2026-11-01)).
+told, and the caption goes back to the draft ([chat](docs/wiki/frontend/modules/chat-outbox-sending.md)).
 
 ### Changed - a DM or group file shows its bubble at the tap and is queued like a text
 
@@ -7832,11 +7832,11 @@ The pre-send wait for the inbound queue and the membership check (18 s on a stal
 on screen) is gone: the placeholder and its outbox entry are written together at the tap, and the
 outbox's own gates hold, retire or send it. A file its group will never take (deleted, or this
 device no longer a member) now says so in its bubble instead of "refused by the server", and a
-refused file takes its caption back instead of sending it alone ([chat](docs/wiki/frontend/modules/chat.md#a-file-is-queued-at-the-tap-like-a-text-2026-11-01)).
+refused file takes its caption back instead of sending it alone ([chat](docs/wiki/frontend/modules/chat-outbox-sending.md)).
 
 ### Fixed - a group notice received late no longer sinks below the conversation that followed it
 
-A device that drained "X added A, B" hours after the event dated it with its own clock, so a phone opening a group for the first time drew it at the bottom; every notice a received frame draws is now dated by the frame's `sentAt` and the server's acceptance ([chat](docs/wiki/frontend/modules/chat.md#a-visible-notice-is-dated-by-its-frame-never-by-when-this-device-learnt-of-it)).
+A device that drained "X added A, B" hours after the event dated it with its own clock, so a phone opening a group for the first time drew it at the bottom; every notice a received frame draws is now dated by the frame's `sentAt` and the server's acceptance ([chat](docs/wiki/frontend/modules/chat-envelope-and-events.md)).
 
 ### Fixed - an edge page no longer proves the server is reachable, and five writes no longer trust a portal's 200
 
@@ -7875,7 +7875,7 @@ The philosophy is a section of `docs/wiki/durable-rules.md`; the push minimisati
 
 ### Fixed - the "scroll to bottom" button no longer shows a "1" with nothing new below
 
-The badge counted every unread row of the conversation, wherever it was; it now counts only the unread incoming messages beneath the viewport ([chat](docs/wiki/frontend/modules/chat.md#the-scroll-to-bottom-badge-counts-only-what-lies-below-the-viewport-2026-11-01)).
+The badge counted every unread row of the conversation, wherever it was; it now counts only the unread incoming messages beneath the viewport ([chat](docs/wiki/frontend/modules/chat-unread-counts.md)).
 
 ## [1.6.0] - 2026-11-01
 
@@ -7919,7 +7919,7 @@ The caller now hears a soft canary phrase, looping, from the invite until the ot
 
 ### Added - a person seen in a conversation opens their profile
 
-The sender's avatar and name on a message, the avatar of each row in a group's or a salon's members list, and the avatar and name in a direct conversation's header are links to that person's profile; a deleted account gets none. On the phone's glass header the centre pill of a direct conversation opens the profile and the settings stay in the "..." menu; groups and salons are unchanged ([chat](docs/wiki/frontend/modules/chat.md#a-person-in-a-conversation-opens-their-profile-2026-11-01)).
+The sender's avatar and name on a message, the avatar of each row in a group's or a salon's members list, and the avatar and name in a direct conversation's header are links to that person's profile; a deleted account gets none. On the phone's glass header the centre pill of a direct conversation opens the profile and the settings stay in the "..." menu; groups and salons are unchanged ([chat](docs/wiki/frontend/modules/chat-thread-gestures.md)).
 
 ### Changed - a chat reel is prepared at the chat profile and capped at 60 s
 
@@ -8026,7 +8026,7 @@ Le Cercle is left untouched until a clean re-enrolment, and Les Rootz is re-enro
 A media send in a DM or group now takes the staged files before it waits for the membership check
 (18 s on a stalled link), so a second tap finds nothing to send; 13 taps had sent 13 copies of one
 video. The follow-up, queuing the file at the tap, is
-[chat](docs/wiki/frontend/modules/chat.md#a-file-is-queued-at-the-tap-like-a-text-2026-11-01).
+[chat](docs/wiki/frontend/modules/chat-outbox-sending.md).
 
 ### Fixed - a refused attachment send gives the caption and the file back, in place, and says so where it was made
 
@@ -8035,7 +8035,7 @@ the tap returns to its draft (a send that threw does too). The file returns to i
 staging. A voice note or chat-reel take, which is not re-staged, is reported rather than dropped
 in silence. The banner shows only if the member is still in the conversation the send was made in.
 A missing MLS service no longer loses the claimed files. Follow-up to #2821
-([chat](docs/wiki/frontend/modules/chat.md#a-file-is-queued-at-the-tap-like-a-text-2026-11-01)).
+([chat](docs/wiki/frontend/modules/chat-outbox-sending.md)).
 
 ### Added - a member reposts a post to their own followers, with the author's consent
 
@@ -8051,7 +8051,7 @@ The members-only rule is asked only on a transition into it, not on every save t
 
 ### Fixed - a conversation restored over a group the device is out of waits on the server, and a group becoming ready is announced only into its own session
 
-A kill could leave a conversation `active` over the state of a Remove that was the first half of a re-admission, and the next send retired it; the restore now drops that state and lets the server's answer decide. A Welcome or a join landing after a sign-out could resume the next session's outbox ([chat](docs/wiki/frontend/modules/chat.md#a-group-becoming-ready-resumes-what-was-held-for-it-and-a-re-admission-holds-2026-10-31)).
+A kill could leave a conversation `active` over the state of a Remove that was the first half of a re-admission, and the next send retired it; the restore now drops that state and lets the server's answer decide. A Welcome or a join landing after a sign-out could resume the next session's outbox ([chat](docs/wiki/frontend/modules/chat-outbox-sending.md)).
 
 ### Fixed - a loading CanaReel shows its first frame instead of a yellow play button, and the next reel preloads behind the one being watched
 
@@ -8065,7 +8065,7 @@ local history is paged on the same key - counts as unread and notifies. Older re
 are honoured beside the new ones; the Android notification actions mark on the server's clock too.
 Messages stored before the change are re-keyed behind the first page, never before it, and a time
 relayed by a peer's history bundle is bounded by the server's own
-([chat](docs/wiki/frontend/modules/chat.md#conversations-are-ordered-by-the-servers-clock-decided-by-the-owner-2026-10-31),
+([chat](docs/wiki/frontend/modules/chat-conversation-list.md),
 [legacy-compatibility](docs/wiki/legacy-compatibility.md)).
 
 ### Fixed - the slow-connection indicator is legible
@@ -8190,7 +8190,7 @@ The notice says in plain words what to do; and the rule that user-visible text n
 
 ### Fixed - a message sent while this device is being re-admitted to a group is held, not lost
 
-A send in the seconds between the Remove and the Welcome of the device's own re-admission was failed as an eviction, which retired the conversation; it is now held and sent the moment the Welcome or an external join makes the group ready, and failed visibly if the server proves the seat is gone ([chat](docs/wiki/frontend/modules/chat.md#a-group-becoming-ready-resumes-what-was-held-for-it-and-a-re-admission-holds-2026-10-31)).
+A send in the seconds between the Remove and the Welcome of the device's own re-admission was failed as an eviction, which retired the conversation; it is now held and sent the moment the Welcome or an external join makes the group ready, and failed visibly if the server proves the seat is gone ([chat](docs/wiki/frontend/modules/chat-outbox-sending.md)).
 
 ### Changed - who voted on a poll
 
@@ -8395,7 +8395,7 @@ The reel "KILL MID-UPLOAD" test raced its own first life, and two others paid a 
 
 The keyboard shrinks every photo capped at the screen's height, and the thread used to keep the row
 at its top in place rather than its bottom: a reader at the bottom now stays there whichever way the
-thread's height moves ([chat](docs/wiki/frontend/modules/chat.md#a-reader-at-the-bottom-is-anchored-to-the-bottom-in-both-directions-2026-10-30)).
+thread's height moves ([chat](docs/wiki/frontend/modules/chat-thread-scroll.md)).
 
 ### Changed - a lost link is said once, by class, and no longer as an error
 
@@ -8415,7 +8415,7 @@ A rise between tiers is a fill-in sentence with a preview, tiers are listed chea
 
 A text field stays focused when the Android keyboard is put away: raising it again now takes the
 thread to its last message, and "+" no longer raises the keyboard instead of its menu
-([chat](docs/wiki/frontend/modules/chat.md#a-field-that-stays-focused-with-the-keyboard-down-the-rise-that-covered-the-thread-and-the--that-raised-the-keyboard-2026-10-29)).
+([chat](docs/wiki/frontend/modules/chat-thread-scroll.md)).
 
 ### Changed - an association's slug is no longer shown or typed
 
@@ -8513,7 +8513,7 @@ The device that kicks now commits the Remove in the community's key group and in
 
 ### Fixed - a draft stays in the conversation it was written in
 
-The composer's text was one field for every conversation, so a draft or a shared link left in one followed the reader into the next and its Send posted it there; each conversation now keeps its own draft, forgotten at sign-out ([chat](docs/wiki/frontend/modules/chat.md#each-conversation-keeps-its-own-draft-2026-10-27)).
+The composer's text was one field for every conversation, so a draft or a shared link left in one followed the reader into the next and its Send posted it there; each conversation now keeps its own draft, forgotten at sign-out ([chat](docs/wiki/frontend/modules/chat-composer.md)).
 
 ### Fixed - a paid form refuses a tier that is not a rise, and every undelivered payment is marked
 
@@ -8792,7 +8792,7 @@ The association page prints the preferential price and hides the button for a me
 
 ### Fixed - a system notice no longer moves a conversation up the list
 
-A notice such as "a device was added" is not activity (a call record still is): the sidebar order and the stored last-message time follow real messages only ([chat](docs/wiki/frontend/modules/chat.md#a-system-notice-is-not-conversation-activity-user-2026-10-27)).
+A notice such as "a device was added" is not activity (a call record still is): the sidebar order and the stored last-message time follow real messages only ([chat](docs/wiki/frontend/modules/chat-history-pooling.md)).
 
 ### Fixed - a tag counts only for the association that issued it
 
@@ -9081,7 +9081,7 @@ A login that re-enrolled a lost state kept its socket under the abandoned device
 
 ### Fixed - the GIF picker no longer shifts, loads in order, and a comment GIF shows its progress
 
-Thumbnails are lighter and download six at a time instead of all at once (no more blank tiles from a saturated relay), the grid keeps its width, reopening is instant, and a GIF attached to a comment arrives in its small rendition with a progress bar, a clear error and a retry. See [chat](docs/wiki/frontend/modules/chat.md#the-gif-picker-loads-in-a-controlled-way-and-a-comment-gif-says-what-it-is-doing-2026-10-22).
+Thumbnails are lighter and download six at a time instead of all at once (no more blank tiles from a saturated relay), the grid keeps its width, reopening is instant, and a GIF attached to a comment arrives in its small rendition with a progress bar, a clear error and a retry. See [chat](docs/wiki/frontend/modules/chat-gif.md).
 
 ### Fixed - Graine answers carry only the seeds of salons the asker may read
 
@@ -9101,7 +9101,7 @@ A key group's clean run is kept in the MLS state by `mls-core`, ended by any Rem
 
 ### Fixed - leaving or deleting a group no longer leaves a frame of it queued for the server to refuse
 
-The exit sends what the group still has queued before its server step, withdraws only what cannot go (logged by kind), and refuses any later frame for it, even after an app kill mid-leave; a lost leave or delete notice is now logged ([chat](docs/wiki/frontend/modules/chat.md#an-exit-takes-the-groups-queue-with-it-before-its-server-step-grp-6-2026-10-22)).
+The exit sends what the group still has queued before its server step, withdraws only what cannot go (logged by kind), and refuses any later frame for it, even after an app kill mid-leave; a lost leave or delete notice is now logged ([chat](docs/wiki/frontend/modules/chat-group-lifecycle.md)).
 
 ### Changed - a group history answer goes to the device that asked
 
@@ -9109,7 +9109,7 @@ A history answer in a group conversation, the inviter's push included, is now ad
 
 ### Fixed - the group panel lists everyone an Add admitted
 
-It read the active devices, which an invitee's own client activates later, so a bulk Add could leave one invitee unlisted and unremovable; it now reads the group's roster ([chat](docs/wiki/frontend/modules/chat.md#every-member-list-reads-by-family-name-and-a-row-never-moves-because-its-name-arrived-2026-10-05)).
+It read the active devices, which an invitee's own client activates later, so a bulk Add could leave one invitee unlisted and unremovable; it now reads the group's roster ([chat](docs/wiki/frontend/modules/chat-channels-and-membership.md)).
 
 ### Security - the group routes enforce membership
 
@@ -9211,7 +9211,7 @@ The staff preview of a reported chat line is shown only when its integrity is ve
 
 ### Fixed - a salon heard of while the communities were being listed no longer vanishes
 
-A salon announced live during a community listing was deleted by that listing's clean-up, and one removed live came back; both are now dated against the listing, and every prune is logged per id ([chat](docs/wiki/frontend/modules/chat.md#a-live-fact-heard-during-a-listing-is-newer-than-its-answer-2026-10-26)).
+A salon announced live during a community listing was deleted by that listing's clean-up, and one removed live came back; both are now dated against the listing, and every prune is logged per id ([chat](docs/wiki/frontend/modules/chat-conversation-list.md)).
 
 ### Changed - a live's key is stored encrypted at rest
 
@@ -9675,7 +9675,7 @@ A demotion only updates the seat it read and never creates one; in a key-distrib
 
 ### Fixed - a message sent under a captive portal is no longer lost
 
-A `200` that is not the API's JSON (a portal's login page) is now no answer: the message stays pending and goes once the portal ends, and the commit, ACK and Welcome paths read it the same way ([chat](docs/wiki/frontend/modules/chat.md#a-2xx-a-captive-portal-answered-is-no-answer-2026-10-25)).
+A `200` that is not the API's JSON (a portal's login page) is now no answer: the message stays pending and goes once the portal ends, and the commit, ACK and Welcome paths read it the same way ([chat](docs/wiki/frontend/modules/chat-outbox-sending.md)).
 
 ### Fixed - a reload after a commit no longer re-uses generations its peers already consumed
 
@@ -10486,7 +10486,7 @@ A KLIPY GIF - in a chat, in the picker, in a comment - now goes through chat-del
 (`/api/mls/gifs/media`: KLIPY's CDN only, 12 MiB, streamed, cached, throttled), so KLIPY no longer
 sees a reader's address; a GIF from another host still loads directly, and a sent GIF keeps its
 original URL for older clients
-([chat](docs/wiki/frontend/modules/chat.md#the-gif-relay-no-readers-browser-asks-klipy-for-a-gif-2026-10-18)).
+([chat](docs/wiki/frontend/modules/chat-gif.md)).
 
 ### Changed - the rig's sign-in answers the MiConnect terms page
 
@@ -10594,7 +10594,7 @@ The owner check and the removal now hold one lock with every writer of `push_con
 
 ### Changed - push sentences follow the app language, and a voice note says so
 
-The sentences the native push scanner composes (a reaction, a photo, a call, a group event) are now written in Rust in French or English from the app language, and a declared voice note is announced as a voice message rather than an audio file ([chat](docs/wiki/frontend/modules/chat.md#a-voice-note-declares-itself-because-nothing-downstream-can-tell)).
+The sentences the native push scanner composes (a reaction, a photo, a call, a group event) are now written in Rust in French or English from the app language, and a declared voice note is announced as a voice message rather than an audio file ([chat](docs/wiki/frontend/modules/chat-envelope-and-events.md)).
 
 ### Added - the chat encoding profile (540p, 1.2 Mb/s) and the 60 s chat cap served by `reel-limits`
 
@@ -10645,7 +10645,7 @@ A daily purge drops tombstones 30 days after the delete (decision 2026-10-18), a
 
 ### Fixed - a salon's unread badge ignores "X joined" notices and muted salons
 
-The notice is now sent silent, a salon set to "none" counts nothing on the server, and the live tally follows ([chat](docs/wiki/frontend/modules/chat.md#a-muted-salon-and-a-membership-notice-raise-no-badge-2026-10-18)).
+The notice is now sent silent, a salon set to "none" counts nothing on the server, and the live tally follows ([chat](docs/wiki/frontend/modules/chat-unread-counts.md)).
 
 ### Fixed - a sign-out during a login in progress now stops that login
 
@@ -10709,7 +10709,7 @@ An answer from `GET /api/users/batch` with no `deleted` field is read the old wa
 
 ### Fixed - a voice note shown as "Format non supporte" logs why
 
-The audio element's refusal now logs its media error code, the declared type and the engine's `canPlayType` answer, so the Mi 9T report can be read ([chat](docs/wiki/frontend/modules/chat.md#format-non-supporte-names-its-cause-in-the-log-2026-10-18)).
+The audio element's refusal now logs its media error code, the declared type and the engine's `canPlayType` answer, so the Mi 9T report can be read ([chat](docs/wiki/frontend/modules/chat-envelope-and-events.md)).
 
 ### Fixed - a burst of Welcomes no longer restores every conversation once per Welcome
 
@@ -10845,7 +10845,7 @@ The privacy policy is rewritten (hosting on the school's shared server, every re
 
 ### Changed - the GIF search goes through Canari, never from the browser to KLIPY
 
-The picker now asks chat-delivery's `GET /api/mls/gifs`, so KLIPY no longer receives a reader's query alongside their IP or a per-install id; the `klipy_cid` id is deleted at startup and the key left the bundles ([chat](docs/wiki/frontend/modules/chat.md#the-gif-search-goes-through-canari-2026-10-16)).
+The picker now asks chat-delivery's `GET /api/mls/gifs`, so KLIPY no longer receives a reader's query alongside their IP or a per-install id; the `klipy_cid` id is deleted at startup and the key left the bundles ([chat](docs/wiki/frontend/modules/chat-gif.md)).
 
 ### Fixed - three guards that failed open now fail closed
 
@@ -11042,7 +11042,7 @@ The row is neutral and inert, logged once, and an unknown deep-link host opens t
 
 ### Changed - two log lines settle a message that reaches the list but not the open pane
 
-`[ADD_MSG] Batch into` now says `selected=<bool>` and the pane logs `[CHAT_VIEW] <id> messages N` once per count change; how to read the pair is in [chat](docs/wiki/frontend/modules/chat.md#reading-the-add_msg-selected-flag-against-chat_view).
+`[ADD_MSG] Batch into` now says `selected=<bool>` and the pane logs `[CHAT_VIEW] <id> messages N` once per count change; how to read the pair is in [chat](docs/wiki/frontend/modules/chat-thread-scroll.md).
 
 ### Added - the community open, measured on the Mi 9T, and its budget
 
@@ -11156,7 +11156,7 @@ The MLS state is released as soon as a checkpoint has copied it, and checkpoints
 
 ### Added - "Marquer tout comme lu" on a community, by a long press or a right click on its icon
 
-One request clears every salon's badge up to what the screen counted, through a private mark (migration 082): no "Lu par" receipt is sent for messages nobody opened ([chat](docs/wiki/frontend/modules/chat.md#mark-a-whole-community-as-read-2026-10-13)).
+One request clears every salon's badge up to what the screen counted, through a private mark (migration 082): no "Lu par" receipt is sent for messages nobody opened ([chat](docs/wiki/frontend/modules/chat-unread-counts.md)).
 
 ### Fixed - the co-organiser picker offers suggestions again after a pick
 
@@ -11200,7 +11200,7 @@ Since `v1.2.0` (tauri 2.12), "Ouvrir dans l'application", a Universal Link or a 
 
 ### Fixed - a short keyboard no longer moves the composer for a frame on Android
 
-The WebView's double report of a keyboard rise is now recognised by its shape, not by a 160 px threshold, so a 90 px keyboard is absorbed like a tall one ([chat](docs/wiki/frontend/modules/chat.md#every-keyboard-rise-moves-the-composer-for-a-moment-on-both-phones-measured-2026-10-02-fixed-2026-10-09-reading-owed)).
+The WebView's double report of a keyboard rise is now recognised by its shape, not by a 160 px threshold, so a 90 px keyboard is absorbed like a tall one ([chat](docs/wiki/frontend/modules/chat-thread-scroll.md)).
 
 ### Fixed - a one-word message no longer reaches the exported log
 
@@ -11256,7 +11256,7 @@ The reorderable salon list let its drag library take Enter and Space for a keybo
 
 ### Fixed - a salon message sent before its salon is loaded waits for it instead of being refused
 
-The row stays pending and goes, sealed and signed, once the community listing enters the salon. It turns failed with Retry only if the salon cannot load. The send banner is now opaque and sits in the composer instead of over the thread ([chat](docs/wiki/frontend/modules/chat.md#a-salon-not-yet-loaded-holds-the-send-it-does-not-refuse-it-2026-10-13)).
+The row stays pending and goes, sealed and signed, once the community listing enters the salon. It turns failed with Retry only if the salon cannot load. The send banner is now opaque and sits in the composer instead of over the thread ([chat](docs/wiki/frontend/modules/chat-outbox-sending.md)).
 
 ### Fixed - a tap on a salon no longer also activates the message it puts under the finger
 
@@ -11284,7 +11284,7 @@ Tauri's HTTP client rejects with a bare string, which was read as a final answer
 
 ### Fixed - the typing bubble no longer slides under the composer when the bottom inset changes
 
-The composer's height is re-published when its safe-area padding changes, not only its content, so the thread reserves the room it really takes ([chat](docs/wiki/frontend/modules/chat.md#the-typing-indicator-is-a-row-of-the-thread-not-a-band-over-it-2026-09-22)).
+The composer's height is re-published when its safe-area padding changes, not only its content, so the thread reserves the room it really takes ([chat](docs/wiki/frontend/modules/chat-thread-gestures.md)).
 
 ### Security - the server refuses a salon message that carries no Graine v2 signature
 
@@ -11316,7 +11316,7 @@ The brand takes no verdict in a room that is not laid out, so a salon tap on a d
 
 Seven communities were loaded one after another (21+ requests in a row, 2.9 s); they now load
 together and the list costs the slowest one
-([chat](docs/wiki/frontend/modules/chat.md#the-communities-are-loaded-side-by-side-not-one-after-another-2026-10-12)).
+([chat](docs/wiki/frontend/modules/chat-conversation-list.md)).
 
 ### Removed - sixteen exports nothing called
 
@@ -11324,7 +11324,7 @@ Ten TypeScript helpers (deprecated aliases and wrappers among them), five WASM b
 
 ### Fixed - a double tap on a message likes it without also opening its info panel
 
-The single tap now waits out the double-tap window, and a tap on a link or a poll option inside the bubble never counts towards a heart ([chat](docs/wiki/frontend/modules/chat.md#a-double-tap-likes-and-does-nothing-else-the-single-tap-waits-out-the-window-2026-10-12)).
+The single tap now waits out the double-tap window, and a tap on a link or a poll option inside the bubble never counts towards a heart ([chat](docs/wiki/frontend/modules/chat-thread-gestures.md)).
 
 ### Changed - 43 abandoned device generations revoked on production
 
@@ -11344,7 +11344,7 @@ The extension's copy of the secret followed the app's lifecycle while `/register
 
 ### Changed - a batch of received messages is merged into a conversation with one sort
 
-It used to re-sort the whole conversation once per message; 200 messages into 5000 went from ~20 ms to 0.1 ms on a desktop ([chat](docs/wiki/frontend/modules/chat.md#a-catch-up-batch-is-merged-with-one-sort-2026-10-12)).
+It used to re-sort the whole conversation once per message; 200 messages into 5000 went from ~20 ms to 0.1 ms on a desktop ([chat](docs/wiki/frontend/modules/chat-conversation-list.md)).
 
 ### Changed - a tapped notification opens its conversation from the local store before the session is up
 
@@ -11372,11 +11372,11 @@ The salt is asked while the keypad is up, and the device key is derived during t
 
 ### Changed - the pinned and polls bars of a conversation are glass pills in the phone apps
 
-They were opaque white full-width bars floating in the middle of the glass header; they are now centred glass pills under the title pill, and the list they open a glass panel. The website keeps its bars ([chat](docs/wiki/frontend/modules/chat.md#the-conversations-chrome-in-the-phone-apps---glass-floating-over-the-thread-2026-09-30)).
+They were opaque white full-width bars floating in the middle of the glass header; they are now centred glass pills under the title pill, and the list they open a glass panel. The website keeps its bars ([chat](docs/wiki/frontend/modules/chat-thread-gestures.md)).
 
 ### Fixed - the poll and pinned shortcuts reach their message in the phone apps, and a moderator can close a poll
 
-A jump to a message is now instant: the smooth one was aborted by the anchor correction the closing dropdown triggered under the floating chrome. "Clore le sondage" is offered to moderators as the server already allowed, and closed or ended polls leave the "N sondage actif" bar ([chat](docs/wiki/frontend/modules/chat.md#the-jump-is-instant-because-a-smooth-one-was-cancelled-by-the-tap-that-asked-for-it-2026-10-12), [social-service](docs/wiki/services/social-service-channels.md#moderation-pins-polls)).
+A jump to a message is now instant: the smooth one was aborted by the anchor correction the closing dropdown triggered under the floating chrome. "Clore le sondage" is offered to moderators as the server already allowed, and closed or ended polls leave the "N sondage actif" bar ([chat](docs/wiki/frontend/modules/chat-thread-gestures.md), [social-service](docs/wiki/services/social-service-channels.md#moderation-pins-polls)).
 
 ### Security - quinn-proto 0.11.18 in the three crates that carry it
 
@@ -11388,15 +11388,15 @@ The restore asked "is this conversation's store empty" by decrypting all of its 
 
 ### Fixed - salons no longer stop opening until a restart after a conversation restore
 
-A restore that ran after the community load erased the salon rows it did not hold, so tapping those salons lit the row and opened nothing; it now keeps them, and a dropped selection is logged ([chat](docs/wiki/frontend/modules/chat.md#the-restore-keeps-the-salon-rows-the-community-load-wrote-2026-10-12)).
+A restore that ran after the community load erased the salon rows it did not hold, so tapping those salons lit the row and opened nothing; it now keeps them, and a dropped selection is logged ([chat](docs/wiki/frontend/modules/chat-conversation-list.md)).
 
 ### Added - a message sent in a community salon appears at once
 
-It shows as pending, settles on the server's answer, and a refused one stays with Retry and Delete instead of vanishing ([chat](docs/wiki/frontend/modules/chat.md#a-salon-message-is-shown-at-once-and-settled-by-the-server-wp-off-2-2026-10-09)). Not durable across a reload yet.
+It shows as pending, settles on the server's answer, and a refused one stays with Retry and Delete instead of vanishing ([chat](docs/wiki/frontend/modules/chat-outbox-sending.md)). Not durable across a reload yet.
 
 ### Fixed - a salon row pressed a little long opens the salon instead of doing nothing
 
-For whoever may reorder the salons, a press held past the reorder hold started a drag and swallowed the tap; a press released in place now opens the salon ([chat](docs/wiki/frontend/modules/chat.md#a-communitys-salons-have-an-order-everyone-shares-and-a-name-that-is-only-a-name-2026-10-05)).
+For whoever may reorder the salons, a press held past the reorder hold started a drag and swallowed the tap; a press released in place now opens the salon ([chat](docs/wiki/frontend/modules/chat-channels-and-membership.md)).
 
 ### Changed - a salon is re-read once per drain, not once per seed it brought
 
@@ -11410,7 +11410,7 @@ A salon row was dated by the server on the live path and by the author's clock o
 
 ### Fixed - a salon message whose fate is unknown says so, and other tabs no longer show it twice
 
-A send lost on the network or behind a gateway error is marked "not confirmed" with Delete and "put back in the composer" instead of spinning for ever; a second tab no longer takes another tab's unsent text or draws its message twice ([chat](docs/wiki/frontend/modules/chat.md#a-salon-message-is-shown-at-once-and-settled-by-the-server-wp-off-2-2026-10-09)).
+A send lost on the network or behind a gateway error is marked "not confirmed" with Delete and "put back in the composer" instead of spinning for ever; a second tab no longer takes another tab's unsent text or draws its message twice ([chat](docs/wiki/frontend/modules/chat-outbox-sending.md)).
 
 ### Changed - 118 more abandoned device generations revoked on production
 
@@ -11434,7 +11434,7 @@ The queue and backlog now name what `v1.2.5` does not carry, the user's decision
 
 ### Fixed - the typing bubble stands clear of the composer instead of sitting on its edge
 
-The thread's trailing space moved from the message groups to the typing indicator, its permanent last row, so the bubble gets the 16 px the last message had ([chat](docs/wiki/frontend/modules/chat.md#the-typing-indicator-is-a-row-of-the-thread-not-a-band-over-it-2026-09-22)).
+The thread's trailing space moved from the message groups to the typing indicator, its permanent last row, so the bubble gets the 16 px the last message had ([chat](docs/wiki/frontend/modules/chat-thread-gestures.md)).
 
 ### Changed - the 1.2.6 store notes now name the visible changes
 
@@ -11486,7 +11486,7 @@ A form with submissions is now archived (`deletedAt`) and a foreign key forbids 
 
 ### Fixed - a salon ending on membership notices kept a ghost unread badge
 
-The read mark skipped system rows, so "X added Y" notices at the end of a salon were counted by the server for ever and the badge returned at every reload ([chat](docs/wiki/frontend/modules/chat.md#a-salon-read-mark-reaches-its-membership-notices-2026-10-11)).
+The read mark skipped system rows, so "X added Y" notices at the end of a salon were counted by the server for ever and the badge returned at every reload ([chat](docs/wiki/frontend/modules/chat-unread-counts.md)).
 
 ### Added - an institution's audience can be a union of campuses and formations
 
@@ -11677,11 +11677,11 @@ Swept by age (never by idleness), answered `410` afterwards, capped at 500 MB pe
 
 ### Fixed - the floating day pill is glass, so a sender name passing under it is blurred on the iPhone
 
-It used to be cut at the pill's edge ([chat](docs/wiki/frontend/modules/chat.md#the-day-label-and-its-floating-pill-2026-10-01)).
+It used to be cut at the pill's edge ([chat](docs/wiki/frontend/modules/chat-thread-gestures.md)).
 
 ### Fixed - a member who joins a community by invitation link now sees every salon at once
 
-The join published one event for one salon, so the sidebar listed only that salon and messages in the others were dropped until a reload; the community is now loaded through the same listing a reload runs ([chat](docs/wiki/frontend/modules/chat.md#a-community-joined-in-session-is-listed-whole-2026-10-08)).
+The join published one event for one salon, so the sidebar listed only that salon and messages in the others were dropped until a reload; the community is now loaded through the same listing a reload runs ([chat](docs/wiki/frontend/modules/chat-unread-counts.md)).
 
 ### Fixed - a new device's join of a community key group no longer races its own KeyPackage publication
 
@@ -11689,7 +11689,7 @@ On a new device the community join could reach the commit gate before the KeyPac
 
 ### Fixed - the composer no longer jumps for a moment when the keyboard rises
 
-Android's WebView reported the keyboard's height twice for 60-100 ms and iOS kept its home-indicator inset for ~400 ms; the first is now read as the layout viewport, the second is pinned to 0 while the keyboard is open ([chat](docs/wiki/frontend/modules/chat.md#every-keyboard-rise-moves-the-composer-for-a-moment-on-both-phones-measured-2026-10-02-fixed-2026-10-09-reading-owed)). Owed one reading on both phones.
+Android's WebView reported the keyboard's height twice for 60-100 ms and iOS kept its home-indicator inset for ~400 ms; the first is now read as the layout viewport, the second is pinned to 0 while the keyboard is open ([chat](docs/wiki/frontend/modules/chat-thread-scroll.md)). Owed one reading on both phones.
 
 ### Changed - design of a streamed, resumable media upload with every request under 8 MiB
 
@@ -11721,7 +11721,7 @@ A load restored the reader's own salon mark from disk and kept it over the serve
 
 ### Fixed - a salon left selected on another page or a hidden tab no longer counts new messages as read
 
-A message arriving while the reader was on another page (or the tab was hidden) with a salon still selected was counted read: no badge, no notification, and a read signal that cleared the banner on their other devices ([chat](docs/wiki/frontend/modules/chat.md#a-selection-is-not-a-screen-2026-10-10)). Owed one reading on dev.
+A message arriving while the reader was on another page (or the tab was hidden) with a salon still selected was counted read: no badge, no notification, and a read signal that cleared the banner on their other devices ([chat](docs/wiki/frontend/modules/chat-unread-counts.md)). Owed one reading on dev.
 
 ### The session state names `v1.2.1` in production, and the 2026-10-09 bench defects are queued
 
@@ -11807,7 +11807,7 @@ The DSI found `gitlab-runner` on the host and set the rule; the installed set is
 
 ### Fixed - the conversation rises with the keyboard when you are at its bottom
 
-The pinned-to-bottom judgement watched `scrollHeight`, which does not move when only the pane's box shrinks, so the keyboard covered the last messages and the scroll-to-bottom arrow appeared. It now watches the reach (`scrollHeight - clientHeight`), measured in headless Chrome at 390x844: distance from the bottom 330 px before, 0 after ([chat](docs/wiki/frontend/modules/chat.md#a-box-shrinking-is-growth-too-the-keyboard-and-the-pinned-thread-2026-10-09)).
+The pinned-to-bottom judgement watched `scrollHeight`, which does not move when only the pane's box shrinks, so the keyboard covered the last messages and the scroll-to-bottom arrow appeared. It now watches the reach (`scrollHeight - clientHeight`), measured in headless Chrome at 390x844: distance from the bottom 330 px before, 0 after ([chat](docs/wiki/frontend/modules/chat-thread-scroll.md)).
 
 ### The 1.2.1 store notes
 
@@ -11917,7 +11917,7 @@ The thin blue strip became a full card with one big button, because nobody shoul
 
 ### Fixed - an upload the edge refuses with 413 is no longer retried for ever
 
-The outbox now ends the entry after one attempt and tells the author in the thread ([outbox](docs/wiki/frontend/modules/chat.md#a-413-ends-the-entry-2026-10-08)). The 1 MiB edge limit itself is still open in the [backlog](docs/wiki/backlog.md).
+The outbox now ends the entry after one attempt and tells the author in the thread ([outbox](docs/wiki/frontend/modules/chat-outbox-sending.md)). The 1 MiB edge limit itself is still open in the [backlog](docs/wiki/backlog.md).
 
 ### Fixed - no warning on every background, and the scheduled-posts strip empties on time
 
@@ -11965,11 +11965,11 @@ A device whose restore brings back conversations without their MLS group used to
 
 ### Fixed - a salon message the server refused is no longer lost
 
-The text (and the reply target) comes back into the composer and the error stays ([chat](docs/wiki/frontend/modules/chat.md#a-refused-salon-send-gives-the-draft-back-wp-off-1-2026-10-09)).
+The text (and the reply target) comes back into the composer and the error stays ([chat](docs/wiki/frontend/modules/chat-outbox-sending.md)).
 
 ### Fixed - a salon's unread badge no longer vanishes at every reload
 
-Nothing marked a salon read that was not opened (measured on ten communities), but the badge was a live tally that a reload, a cold start or a down socket reset to zero. The server now counts per salon against the member's read mark and the app merges that count. See [chat](docs/wiki/frontend/modules/chat.md#unread-counts-of-salons-the-server-counts-this-device-only-merges-2026-10-08).
+Nothing marked a salon read that was not opened (measured on ten communities), but the badge was a live tally that a reload, a cold start or a down socket reset to zero. The server now counts per salon against the member's read mark and the app merges that count. See [chat](docs/wiki/frontend/modules/chat-unread-counts.md).
 
 ### Changed - the administration area is a hub of pages under a path, not a strip of links
 
@@ -12099,7 +12099,7 @@ Production logged `relation "spaces" does not exist` for a second during the 1.1
 
 ### Fixed - editing a message puts the caret at the end, and an incoming message no longer closes the edit
 
-The edit reset keyed on the conversation object instead of its id, so every arrival dropped the banner ([chat](docs/wiki/frontend/modules/chat.md#editing-a-message-happens-in-the-composer-not-in-the-bubble-2026-10-02)).
+The edit reset keyed on the conversation object instead of its id, so every arrival dropped the banner ([chat](docs/wiki/frontend/modules/chat-composer.md)).
 
 ### Fixed - the payments tab waits for its provider, and an institution is called an institution
 
@@ -12229,7 +12229,7 @@ The separate Photo button is gone; photos and takes are cropped to the preview's
 
 ### Added - salons can be rearranged by drag and drop, and a salon name keeps exactly what was typed
 
-The order is shared by every member and live-updated; names keep case, accents and emoji; new communities start with an accented "general" ([chat](docs/wiki/frontend/modules/chat.md#a-communitys-salons-have-an-order-everyone-shares-and-a-name-that-is-only-a-name-2026-10-05)).
+The order is shared by every member and live-updated; names keep case, accents and emoji; new communities start with an accented "general" ([chat](docs/wiki/frontend/modules/chat-channels-and-membership.md)).
 
 ### Sending a file in a community no longer fails with "your session expired"
 
@@ -12245,11 +12245,11 @@ The Lydia payer e-mail is length-capped and matched by an unambiguous pattern; t
 
 ### Added - a dot on a community in the rail when any of its salons has unread messages
 
-It clears when the last one is read ([chat](docs/wiki/frontend/modules/chat.md#a-community-in-the-rail-carries-a-dot-when-any-of-its-salons-has-unread-messages-2026-10-05)).
+It clears when the last one is read ([chat](docs/wiki/frontend/modules/chat-unread-counts.md)).
 
 ### Fixed - the conversation list is ordered by one key, the newest message's sent time, identical on every device
 
-The order read a stored seed that history replay, channel loads and pending drains never advanced, and that two paths wrote from the local clock. It is now derived from the messages themselves, ties broken by id. See [chat](docs/wiki/frontend/modules/chat.md#the-conversation-list-has-one-ordering-key-2026-10-06).
+The order read a stored seed that history replay, channel loads and pending drains never advanced, and that two paths wrote from the local clock. It is now derived from the messages themselves, ties broken by id. See [chat](docs/wiki/frontend/modules/chat-conversation-list.md).
 
 ### Fixed - a dev deploy now refuses a wasm that can panic
 
@@ -12285,7 +12285,7 @@ A catch-up banner for N messages used to credit one push, leaving a nameless gen
 
 ### Fixed - the GIF search takes the whole screen above the keyboard, and a reply to a GIF quotes the picture
 
-On a phone, focusing the GIF search lifts the picker over the conversation, which returns untouched when it closes; a quote of a GIF is a small dimmed picture, no longer its address ([chat](docs/wiki/frontend/modules/chat.md#the-gif-search-is-the-whole-screen-and-a-quoted-gif-is-a-picture-2026-10-05)).
+On a phone, focusing the GIF search lifts the picker over the conversation, which returns untouched when it closes; a quote of a GIF is a small dimmed picture, no longer its address ([chat](docs/wiki/frontend/modules/chat-gif.md)).
 
 ### Fixed - an invited member is registered with the server before its Welcome is sent
 
@@ -12330,7 +12330,7 @@ The panel dropped its "Inviting..." row as soon as the roster held the newcomer,
 ### Fixed - member lists are in alphabetical order of family name
 
 A community's, a group's and a channel's member lists now read by family name, then given name, and
-a row never moves when its name arrives ([chat](docs/wiki/frontend/modules/chat.md#every-member-list-reads-by-family-name-and-a-row-never-moves-because-its-name-arrived-2026-10-05)).
+a row never moves when its name arrives ([chat](docs/wiki/frontend/modules/chat-channels-and-membership.md)).
 
 ### Fixed - messages and Graine seeds received after an in-session PIN change are sealed under the new key
 
@@ -12374,7 +12374,7 @@ NestJS 12 for chat-delivery-service and social-service, as ONE coherent bump rep
 
 ### Fixed - a second tap on the same conversation's notification, from another page, now opens it
 
-The landing remembered the target id it had routed for and never forgot it, so a repeat tap (same id) did nothing on Android and iOS; each tap is now its own landing. See [chat](docs/wiki/frontend/modules/chat.md#a-repeat-tap-on-the-same-conversation-is-a-new-landing-2026-10-06).
+The landing remembered the target id it had routed for and never forgot it, so a repeat tap (same id) did nothing on Android and iOS; each tap is now its own landing. See [chat](docs/wiki/frontend/modules/chat-thread-gestures.md).
 
 ### A push the app already read no longer leaves a nameless banner next to the real one (Android)
 
@@ -12446,11 +12446,11 @@ The stored quote was cut at 100 RAW characters, where an `@[id]` mention weighs 
 
 ### Fixed - a failed reaction names why, and phone toasts no longer cover the conversation
 
-A reaction sent before this device holds the salon's key now says so instead of "cela n'a pas abouti", and phone toasts sit at the top instead of over the last messages and the composer ([chat](docs/wiki/frontend/modules/chat.md#a-failed-reaction-said-cela-na-pas-abouti-and-named-nothing-and-its-toast-covered-the-bubble-2026-10-06)).
+A reaction sent before this device holds the salon's key now says so instead of "cela n'a pas abouti", and phone toasts sit at the top instead of over the last messages and the composer ([chat](docs/wiki/frontend/modules/chat-thread-gestures.md)).
 
 ### Fixed - a failed reaction no longer hides under the header, names a lost connection, and takes its pill back
 
-The phone toast sits below the conversation header, a transport failure on a send is a typed `DeliveryUnreachableError` (the network sentence, not "cela n'a pas abouti"), and a reaction that was never sent is unflipped locally. See [chat](docs/wiki/frontend/modules/chat.md#a-failed-reaction-said-cela-na-pas-abouti-and-named-nothing-and-its-toast-covered-the-bubble-2026-10-06).
+The phone toast sits below the conversation header, a transport failure on a send is a typed `DeliveryUnreachableError` (the network sentence, not "cela n'a pas abouti"), and a reaction that was never sent is unflipped locally. See [chat](docs/wiki/frontend/modules/chat-thread-gestures.md).
 
 ### The reel camera opens on the front lens on iPhone too
 
@@ -12498,7 +12498,7 @@ The reply caption, the chat sender label and the read-by tooltip read the profil
 
 ### Fixed - a reply armed in one conversation no longer follows the member into the next
 
-The reply is now held per conversation id, so each composer shows only its own. See [chat](docs/wiki/frontend/modules/chat.md#a-reply-belongs-to-one-conversation-2026-10-06).
+The reply is now held per conversation id, so each composer shows only its own. See [chat](docs/wiki/frontend/modules/chat-composer.md).
 
 ### The reply icon is visible on your own messages too
 
@@ -12522,7 +12522,7 @@ The "salon read twice" sighting was the user's other device answering the same `
 
 ### Added - you can edit your own text messages in a community salon
 
-The "Modifier" entry was missing in salons only because it had never been built there; an edit is now a silent encrypted row (no push, no server change) that every member checks is from the message's author, so a moderator can delete but not rewrite. **The author is cryptographically proven for v2 Graine sessions only; an edit row from a v1 session is not author-proven, exactly like a delete today.** See [chat](docs/wiki/frontend/modules/chat.md#editing-your-own-message-in-a-salon-2026-10-05).
+The "Modifier" entry was missing in salons only because it had never been built there; an edit is now a silent encrypted row (no push, no server change) that every member checks is from the message's author, so a moderator can delete but not rewrite. **The author is cryptographically proven for v2 Graine sessions only; an edit row from a v1 session is not author-proven, exactly like a delete today.** See [chat](docs/wiki/frontend/modules/chat-composer.md).
 
 ### Fixed - a scheduled post is ordered and dated by when it went live
 
@@ -12596,7 +12596,7 @@ A drag whose touched element was re-rendered away never saw its release, so the 
 
 ### Fixed - the tab title `(N)` and the red dot no longer outlive a read
 
-A salon read on another device, a conversation read in another tab, and the open conversation's own mark now all lower the unread count with the watermark, instead of leaving a count nothing cleared ([chat](docs/wiki/frontend/modules/chat.md#the-unread-count-follows-my-own-read-point-2026-10-05)).
+A salon read on another device, a conversation read in another tab, and the open conversation's own mark now all lower the unread count with the watermark, instead of leaving a count nothing cleared ([chat](docs/wiki/frontend/modules/chat-read-state.md)).
 
 ### An upload that meets an expired token renews it and retries instead of signing you out
 
@@ -12638,7 +12638,7 @@ The chat-delivery service now reports each hour how often groups were re-keyed (
 
 Every writer of the conversation map keys a row by its `id`, so the five consumers the backlog
 suspected read it correctly; the Welcome writer is now pinned by a test
-([chat](docs/wiki/frontend/modules/chat.md#one-key-per-conversation---the-a-dm-has-two-keys-premise-audited-and-refuted-2026-10-04)).
+([chat](docs/wiki/frontend/modules/chat-group-lifecycle.md)).
 
 ### Changed - two delivery-service lines that fired on every poll and every send now report a rate
 
@@ -12800,7 +12800,7 @@ Both native bundles carry the WASM binary because the backup envelope uses it on
 
 ### Fixed - a device asking for a Welcome seconds after a group's creation is no longer kicked and re-added
 
-The post-Welcome cooldown now knows every Welcome this tab sent - creation fan-out, pending invitation and Graine admission included - so the in-flight Welcome and the repair no longer overlap ([chat](docs/wiki/frontend/modules/chat.md#the-post-welcome-cooldown-knows-every-welcome-this-tab-sent-not-only-its-own-2026-10-04)).
+The post-Welcome cooldown now knows every Welcome this tab sent - creation fan-out, pending invitation and Graine admission included - so the in-flight Welcome and the repair no longer overlap ([chat](docs/wiki/frontend/modules/chat-group-lifecycle.md)).
 
 ## [1.0.2] - 2026-10-02
 
@@ -12888,7 +12888,7 @@ Swipe up and down between reels, right to close; the next one preloads ([reels](
 
 ### Changed - a photo or video with text fills its bubble, and a chat video keeps its shape
 
-The media sits at the top of the bubble with the caption under it, and a video is no longer cropped ([chat](docs/wiki/frontend/modules/chat.md#a-photo-or-video-with-text-fills-its-bubble-and-a-video-keeps-its-shape-2026-10-02)).
+The media sits at the top of the bubble with the caption under it, and a video is no longer cropped ([chat](docs/wiki/frontend/modules/chat-composer.md)).
 
 ### Changed - a video in a conversation plays when you press play, not when you scroll to it
 
@@ -12900,7 +12900,7 @@ Tapping it flipped every sound button in the app. A conversation video now plays
 
 ### Changed - editing a message happens in the composer, not in the bubble
 
-A banner names the message, Save replaces Send, and the draft you were typing comes back afterwards ([chat](docs/wiki/frontend/modules/chat.md#editing-a-message-happens-in-the-composer-not-in-the-bubble-2026-10-02)).
+A banner names the message, Save replaces Send, and the draft you were typing comes back afterwards ([chat](docs/wiki/frontend/modules/chat-composer.md)).
 
 ### Fixed - a hold on an emoji picture no longer opens iOS's image menu
 
@@ -12913,7 +12913,7 @@ The cached paint was never replaced, so a new post (a reel just published includ
 ### Changed - a GIF sent from the picker carries its size, and the picker's tiles are MediaFrames
 
 A reader now reserves a picked GIF's box before it loads (`#cn-size`), and the panel's tiles are
-drawn as `MediaFrame`s ([chat](docs/wiki/frontend/modules/chat.md#one-attachment-menu-and-a-gif-panel-in-the-keyboards-place-2026-10-02)).
+drawn as `MediaFrame`s ([chat](docs/wiki/frontend/modules/chat-gif.md)).
 
 ### Fixed - a chat photo, video, GIF or voice note no longer moves the thread when it loads
 
@@ -12950,7 +12950,7 @@ The DM now uses the group shape with no title, so the name appears once, above i
 
 ### Changed - one attachment menu, and the GIF picker opens in the keyboard's place
 
-On iOS a photo pick no longer opens a second, system menu after Canari's; on a phone the GIF search is a keyboard-sized panel whose tiles hold their size before they load ([chat](docs/wiki/frontend/modules/chat.md#one-attachment-menu-and-a-gif-panel-in-the-keyboards-place-2026-10-02)).
+On iOS a photo pick no longer opens a second, system menu after Canari's; on a phone the GIF search is a keyboard-sized panel whose tiles hold their size before they load ([chat](docs/wiki/frontend/modules/chat-gif.md)).
 
 ### Changed - starting a video, a voice note or an audio file pauses whatever else was playing
 
@@ -13059,7 +13059,7 @@ feed's, and a box waits on Canari's poster instead of black
 
 ### Fixed - photos in a conversation display again
 
-Since `v0.18.32` every chat photo was handed to a video player, which cannot decode it ([chat](docs/wiki/frontend/modules/chat.md#every-photo-in-a-conversation-went-to-a-video-1229-shipped-in-v01832-fixed-2026-10-01)).
+Since `v0.18.32` every chat photo was handed to a video player, which cannot decode it ([chat](docs/wiki/frontend/modules/chat-composer.md)).
 
 ### Changed - CLAUDE.md names WP2 (the enrolment flow) as in progress and WP3 as next
 
@@ -13069,7 +13069,7 @@ The `epoch_rejected` log goes through `sanitizeForLog`, a test imports `vi` befo
 
 ### Fixed - the floating day pill is centred, says the shortest honest day, and no longer doubles a separator
 
-"Aujourd'hui", "Hier", the weekday within six days, then "23 septembre" (year only when not this year), in fr and en; the pill is a centred row under the banners and hides while the day it names is on screen ([chat](docs/wiki/frontend/modules/chat.md#the-day-label-and-its-floating-pill-2026-10-01)).
+"Aujourd'hui", "Hier", the weekday within six days, then "23 septembre" (year only when not this year), in fr and en; the pill is a centred row under the banners and hides while the day it names is on screen ([chat](docs/wiki/frontend/modules/chat-thread-gestures.md)).
 
 ### Fixed - main's CI was red on six `devalue` advisories; the lockfile now resolves 5.9.4
 
@@ -13186,7 +13186,7 @@ Moving it behind the prompt would make a stolen device's wipe wait for a fingerp
 ### Fixed - a salon message received in the background shows in the open salon on resume
 
 The salon history cache is no longer trusted for five minutes; a socket drop or reconnect marks it
-stale and the open salon reloads ([chat](docs/wiki/frontend/modules/chat.md#a-salon-copy-is-stale-when-the-live-stream-had-a-gap-never-when-a-clock-says-so-2026-10-01)).
+stale and the open salon reloads ([chat](docs/wiki/frontend/modules/chat-conversation-list.md)).
 
 ### Added - segmented media: the reader release (CanaReels R2)
 
@@ -13304,7 +13304,7 @@ Opened from the long-press sheet, it rests at the bottom of the screen like the 
 
 ### Changed - in the phone apps, a conversation's header is a back button, a name pill and a menu, and the composer's actions are one "+"
 
-Both float over the thread in glass and open into their options; the website keeps its design. The date pill no longer hides under the header ([chat](docs/wiki/frontend/modules/chat.md#the-conversations-chrome-in-the-phone-apps---glass-floating-over-the-thread-2026-09-30)).
+Both float over the thread in glass and open into their options; the website keeps its design. The date pill no longer hides under the header ([chat](docs/wiki/frontend/modules/chat-thread-gestures.md)).
 
 ### Security - Android and iOS notifications read Graine v2: author, salon, floor and signature are checked natively, and a DM push naming another sender is refused
 
@@ -13602,7 +13602,7 @@ of "Nouveau message" ([channel-encryption](docs/wiki/protocols/channel-encryptio
 
 ### Added - on a phone, the attach button offers "Photos et vidéos" or "Tous les fichiers"
 
-The photos entry asks for images and videos only, which opens the phone's photo picker rather than the file browser ([chat](docs/wiki/frontend/modules/chat.md#key-components)).
+The photos entry asks for images and videos only, which opens the phone's photo picker rather than the file browser ([chat](docs/wiki/frontend/modules/chat.md)).
 
 ### Added - biometric unlock asks every 12 h by default, or every time
 
@@ -14147,7 +14147,7 @@ l'outbox IndexedDB que les deux onglets partagent, un rechargement la montrait -
 est pourtant seul a savoir ce qu'il vient de composer. Un evenement `own_message_composed` porte
 cette seule exception : publie par un suiveur, pris avant meme que le recepteur lise son role,
 dedoublonne sur l'id, et sans `unreadCount` - un message a soi n'est jamais non lu
-([chat](docs/wiki/frontend/modules/chat.md#only-the-leader-tab-flushes)).
+([chat](docs/wiki/frontend/modules/chat-outbox-leader.md)).
 
 ### Fixed - la banniere aveugle d'un salon nomme laquelle de ses quatre conditions a manque
 
@@ -14335,7 +14335,7 @@ ou le retrouver, ce qui retire le seul argument pour le garder. L'exclusion est 
 `useMentionAutocomplete`, pas dans ses trois appelants ; au passage elle supprime une copie de
 `filterUserSuggestions` et epingle le piege dessous - une liste d'autorisation VIDE veut dire
 "aucune restriction" ici et "personne" la-bas
-([chat](docs/wiki/frontend/modules/chat.md#the-mention-picker-does-not-offer-you-yourself-and-that-follows-from-a-fact-2026-09-24)).
+([chat](docs/wiki/frontend/modules/chat-composer.md)).
 
 ### Fixed - le nom du projet compose d Authentik n etait pas declare, il etait deduit du dossier
 
@@ -14529,7 +14529,7 @@ service de blocage injoignable, un contact jamais connecte et toute exception fi
 ligne de log, la fenetre se fermait sur une conversation inexistante et rien ne disait pourquoi.
 Les deux chemins rendent desormais un motif TYPE, la fenetre reste ouverte, garde le texte saisi et
 affiche la phrase correspondante.
-[chat](docs/wiki/frontend/modules/chat.md#a-creation-that-is-refused-now-says-which-refusal-it-was-2026-09-24)
+[chat](docs/wiki/frontend/modules/chat-group-lifecycle.md)
 
 ### Fixed - une desinstallation ne laisse aucune trace, et le rig accusait le mauvais cote
 
@@ -14870,7 +14870,7 @@ qui partagent `PostPolls` (post et salon).
 partait dans `MessageMediaRenderer`, qui imprimait le texte tel quel. Aucun resolveur sur ce chemin,
 donc `@[64 hex]` a l'ecran pour toujours - et un `#hashtag` sans style. Les deux chemins passent
 desormais par `MessageInlineText`.
-[chat](docs/wiki/frontend/modules/chat.md#a-message-body-and-a-media-caption-are-two-render-paths-and-only-one-of-them-parsed-mentions-2026-09-23).
+[chat](docs/wiki/frontend/modules/chat-composer.md).
 
 
 ### Fixed - la rangee NOTIF-14 disait quel CONSTRUCTEUR avait ecrit la banniere, et ne pouvait repondre qu'une chose
@@ -15107,7 +15107,7 @@ l'interieur de sa propre zone de bord. Le navigateur annule son propre clic des 
 deplacement ; le geste, lui, n'engageait rien avant 90px - une zone morte entre les deux ou ni l'un
 ni l'autre ne se declenchait. Verifie desormais localement plutot que de partager le predicat du
 swipe d'onglets voisin, qui repond a la question inverse.
-[chat](docs/wiki/frontend/modules/chat.md#the-edge-swipe-back-gesture-had-no-target-guard-and-the-back-button-sits-inside-its-own-edge-zone-2026-09-22).
+[chat](docs/wiki/frontend/modules/chat-thread-gestures.md).
 
 ### Changed - une notification silencieuse ne dit plus a Google qui parle ni ou
 
@@ -15288,7 +15288,7 @@ l'onglet qui modifiait continuait de l'afficher, de memoire, jusqu'au premier re
 deux captures du meme message, cite chez son auteur et nu chez le destinataire. Un message deja
 abime retrouve sa citation au prochain rejeu de sa conversation, seule occasion ou sa trame
 d'origine est de nouveau disponible. La citation gagne au passage une marge a droite.
-[chat](docs/wiki/frontend/modules/chat.md#an-edit-carries-a-text-and-the-reply-quote-lived-in-the-body-2026-09-21).
+[chat](docs/wiki/frontend/modules/chat-envelope-and-events.md).
 
 ### Fixed - un etat local endommage etait appele une premiere connexion, et cachait la seule issue
 
@@ -15317,7 +15317,7 @@ conversation pendant que sa propre navigation etait en vol, et `beforeNavigate` 
 d'overlays qu'il venait de remplir ; il attend desormais l'arrivee, et `hooks.client.ts` ne navigue
 plus en double. Cote natif, personne ne traitait l'appui : Tauri desactive le retour de Wry, et
 l'application le reprend en main.
-[chat](docs/wiki/frontend/modules/chat.md#and-the-re-verification-it-asked-for-says-the-mechanism-is-there-and-the-landing-destroys-it-2026-09-21),
+[chat](docs/wiki/frontend/modules/chat-thread-scroll.md),
 [mobile](docs/wiki/frontend/mobile.md#the-hardware-back-press-had-no-owner-and-chromium-decided-it-2026-09-21).
 
 ### Fixed - une session creee pendant que l'application etait fermee rendait toutes ses notifications muettes
@@ -15345,7 +15345,7 @@ un glissement long remplit le composeur de reponse, un glissement court ne fait 
 est vivant sur le materiel, ce qu'un DOM simule ne peut pas affirmer. `send.mjs` cherchait l'hote de
 l'estate dans les onglets, absent sur le telephone ou l'app est servie par `tauri.localhost` ; il
 prend le resolveur que `logs.mjs` et `shot.mjs` utilisaient deja.
-[chat](docs/wiki/frontend/modules/chat.md#the-swipe-gesture-was-switched-off-by-a-variable-nothing-writes-2026-09-20).
+[chat](docs/wiki/frontend/modules/chat-thread-gestures.md).
 
 ### Fixed - les # etaient jaunes sur jaune, et sous le seuil de contraste sur cinq surfaces sur six
 
@@ -15379,7 +15379,7 @@ du geste repondait non sur tous les appareils depuis le 2026-03-26 - reponse ET 
 glissement, qui partagent le meme handler. Tout le module de gestes etait teste et juste ; personne
 ne l'appelait. Le predicat quitte le composant pour le module teste et lit
 `isCoarsePointerDevice()`, qui existait deja.
-[chat](docs/wiki/frontend/modules/chat.md#the-swipe-gesture-was-switched-off-by-a-variable-nothing-writes-2026-09-20).
+[chat](docs/wiki/frontend/modules/chat-thread-gestures.md).
 
 ### Fixed - l'affiche se voit en entier dans l'agenda et dans un partage, et le logo n'a plus de cadre
 
@@ -15770,7 +15770,7 @@ appel dans un sens que cette application n'avait jamais fait, Rust vers Kotlin :
 `ChatGroupPanel` ouvrait directement l'image choisie sur `mediaService.uploadRaw`, sans passer par
 aucun outil de recadrage - le seul cote de l'app a uploader une image "brute" en avatar. Elle reutilise
 maintenant `AssociationLogoCropper` (glisser/zoomer/redimensionner un carre, export 512x512), deja
-partage par les logos d'association et les icones de carte. [chat](docs/wiki/frontend/modules/chat.md#ui-features).
+partage par les logos d'association et les icones de carte. [chat](docs/wiki/frontend/modules/chat-thread-gestures.md).
 
 ### Changed - le chargement a froid EST la purge, a 89 %
 

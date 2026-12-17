@@ -1,6 +1,6 @@
 /**
  * Who each group's ratchet tree holds, as last read on THIS device - the member half of an unnamed
- * group's label (`unnamedGroupLabel.ts`; docs/wiki/frontend/modules/chat.md#one-new-discussion-panel).
+ * group's label (`unnamedGroupLabel.ts`; docs/wiki/frontend/modules/chat-new-conversations.md).
  *
  * REACTIVE, because the label is drawn by `$derived` readers (the list, the header, the share
  * sheet) that must redraw when somebody joins or leaves - a plain Map notifies nobody.

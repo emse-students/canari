@@ -42,7 +42,7 @@ no search by name.
 ## The design
 
 **A name is group STATE carried by MLS, never by the server.** The shape is the one the nickname
-register already proved ([chat](../frontend/modules/chat.md#per-conversation-nicknames-modifier-les-pseudos-2026-11-08)):
+register already proved ([chat](../frontend/modules/chat-new-conversations.md)):
 the members state it in a frame of the group's own log, a newcomer is handed it by the inviter's join
 push, and each device keeps it beside the row it names.
 

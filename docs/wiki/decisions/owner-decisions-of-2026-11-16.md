@@ -46,7 +46,7 @@ Recorded so no question answered here is asked again. Each line names where its 
 - **(12) A private salon's unread badge counts only the messages posted AFTER access was granted**
   (principle 3 of [the charter](../../principes.md), *your attention is not for sale*); the history
   stays readable. Every grant raises the grantee's private `clearedMarks[salon]` to the grant instant,
-  no migration, "Lu par" untouched ([chat](../frontend/modules/chat.md#a-salons-badge-starts-at-the-grant-owner-2026-11-16),
+  no migration, "Lu par" untouched ([chat](../frontend/modules/chat-unread-counts.md),
   read `PASS` on dev 2026-11-18, [sitting S4](../device-verification.md)).
 - **(13) The bench phones are a sandbox: uninstalling the app on the Mi 9T or the iPhone 12 is
   allowed.** The old "never uninstall" rule is withdrawn; `install -r` stays the default because it

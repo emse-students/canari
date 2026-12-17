@@ -1074,7 +1074,7 @@ answer path can forget it.
   message the native background sender delivered (`/api/mls/push/send`) is stamped too since
   2026-11-01: that route answers `receivedAt`, the native drains write it beside the id in
   `outbox_sent.ndjson` and the quick reply's cache row
-  ([chat](../frontend/modules/chat.md#conversations-are-ordered-by-the-servers-clock-decided-by-the-owner-2026-10-31)).
+  ([chat](../frontend/modules/chat-conversation-list.md)).
   A copy sent by an older build, or whose answer carried none, stays undated and falls under the
   legacy rule below - the undated residue SHRINKS, it does not vanish.
 - **Rows ingested by the OLD replay path are TRUSTED as dated, deliberately.** Before this change the
@@ -1515,7 +1515,7 @@ conversation the proof was signed in: a row can move between conversations (two 
 peer merged, a re-key), and a proof checked against the wrong group would read as a forgery. A DM the
 peer DELETED is never one of them: since 2026-11-10 its rows stay with it and the next DM with that
 peer starts empty, so its messages no longer surface "non verifie" in the new conversation
-([chat](../frontend/modules/chat.md#a-deleted-dm-is-not-carried-into-the-next-one)). A deletion purges the original
+([chat](../frontend/modules/chat-group-lifecycle.md)). A deletion purges the original
 bytes and keeps only the author's signed tombstone.
 
 **Relayed and checked, one rule for every way a bundle arrives.** `serializeForBundle` relays the
@@ -2164,7 +2164,7 @@ describes would leave a message marked read while the one visibly above it staye
 2026-10-31 that is the SERVER's acceptance time (`messageTime`), and a conversation holds two maps:
 `serverReadWatermarks`, compared against it and written by this build, and `readWatermarks`, the
 stamped (`sentAt`) marks of every earlier build, older clients and the native shade, still honoured -
-a row is read when either covers it ([chat](../frontend/modules/chat.md#conversations-are-ordered-by-the-servers-clock-decided-by-the-owner-2026-10-31),
+a row is read when either covers it ([chat](../frontend/modules/chat-conversation-list.md),
 [legacy-compatibility](../legacy-compatibility.md)). And T is drawn from the MESSAGES rather than
 from the clock: a device an hour fast would otherwise mark an hour of unread messages read for
 everyone, permanently, the merge being `max`.
@@ -2546,7 +2546,7 @@ either.
 
 ### Everything the replay swallows, it logs
 
-The twin of the outbox rule ([chat](../frontend/modules/chat.md#everything-the-outbox-swallows-it-logs)).
+The twin of the outbox rule ([chat](../frontend/modules/chat-outbox-sending.md)).
 `replayHistory` is best-effort at every step that is not the decrypt itself - a localStorage quota or
 a store read that fails must not abandon a page of decrypted messages - and that makes silence the
 default failure mode of exactly the state the false-loss work depends on. Every one of those branches
@@ -3276,7 +3276,7 @@ and both were refused with the same sentence - so `waitForMessageQueueIdle(calle
 every call site (seven when this was written: `archive replay`, `history ask`, `history answer`,
 `history request answer`, `outbox flush`, `connection sync`, `media send`; on 2026-11-01 `media send`
 went, when a file came to be queued at the tap, and `outbox media seal` came, the barrier before an
-uploaded file is sealed - [chat](../frontend/modules/chat.md#a-file-is-queued-at-the-tap-like-a-text-2026-11-01))
+uploaded file is sealed - [chat](../frontend/modules/chat-outbox-sending.md))
 and both refusals quote it. Attributing this one
 without it cost a read of every call site.
 
@@ -3387,11 +3387,11 @@ through cost rather than correctness - a drain awaits between frames, so the mic
 whole set per frame ([performance-audit](../frontend/performance-audit-2026-10-12.md#findings-5-9-and-10---built-2026-10-17-draft-pr-perfpk13-message-storage)).
 Since 2026-12-02 two app-side writes that left their marks for the next checkpoint go through the
 checkpoint body: Tauri's `live-ahead` resume persist, and the device-key re-seal
-([chat](../frontend/modules/chat.md#rows-before-ratchet-the-re-seal-and-the-resume-write-2026-12-02)).
+([chat](../frontend/modules/chat-rows-before-ratchet.md)).
 **The last two followed on 2026-12-05**: the native key-package writers (`generer_key_packages_et_persister`,
 `oublier_key_packages`) exported `mls.bin` without the ledgers or the row holds. They are checkpoints now
 (`checkpointWithChange`), so every writer of the state carries its marks in the write that holds their
-advance ([chat](../frontend/modules/chat.md#rows-before-ratchet-the-re-seal-and-the-resume-write-2026-12-02)).
+advance ([chat](../frontend/modules/chat-rows-before-ratchet.md)).
 `mint_and_checkpoint` and `forget_and_checkpoint` (`src-tauri/src/commands/mls.rs`) are pinned by a cold
 start: the written state, reopened, carries the marks it was handed. The reading was taken 2026-12-11, five cold starts, no re-accusation
 ([verdicts](../device-readings-1-10-1-web-b3.md)).

@@ -6,7 +6,7 @@ target: 1.11.1
 
 #4653 clears a DM, group or self thread by raising the device-local, count-only `localReadSeed`: nothing is sent, so the member's other devices keep their old badges. Communautes already sync (`clearedMarks`, `channel.unread.cleared`).
 
-**Decided by the owner, 2026-12-13 ([decisions](../decisions/2026-12-13/backlog-closures-of-2026-12-13.md)): a SELF-ADDRESSED MLS FRAME** carrying `{conversation, upTo}` on the account's self thread, applied by each device as a `localReadSeed` raise; no server marker (principle 1, [read-receipt-privacy](../read-receipt-privacy.md)). The receipt ("Vu") must keep moving only where the reader saw the message. Build is MEDIUM: a frame kind, its apply path, a test per device pair. Mechanism today: [chat](../frontend/modules/chat.md#mark-all-as-read-on-the-discussions-and-communities-lists-owner-2026-12-09).
+**Decided by the owner, 2026-12-13 ([decisions](../decisions/2026-12-13/backlog-closures-of-2026-12-13.md)): a SELF-ADDRESSED MLS FRAME** carrying `{conversation, upTo}` on the account's self thread, applied by each device as a `localReadSeed` raise; no server marker (principle 1, [read-receipt-privacy](../read-receipt-privacy.md)). The receipt ("Vu") must keep moving only where the reader saw the message. Build is MEDIUM: a frame kind, its apply path, a test per device pair. Mechanism today: [chat](../frontend/modules/chat-unread-counts.md).
 
 ### P2 - a crossed 1:1 pair: what the 1.6.11 fix left (owner's decision of 2026-11-12)
 

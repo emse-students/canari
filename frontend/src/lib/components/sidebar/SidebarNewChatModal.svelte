@@ -154,7 +154,7 @@
   asked for a name and created an EMPTY group whose members were added afterwards from its own panel.
   Now people are chosen first - chips above the search, the Messenger pattern - and the number chosen
   decides: one opens the conversation with that person, several open the name step, where keeping
-  the suggestion creates an unnamed group. docs/wiki/frontend/modules/chat.md#one-new-discussion-panel
+  the suggestion creates an unnamed group. docs/wiki/frontend/modules/chat-new-conversations.md
 
   `bodyClass` REPLACES the modal's own `overflow-y-auto`, deliberately: the chips and the field hold
   their size, and the ONE thing that scrolls is the list.

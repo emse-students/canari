@@ -743,7 +743,7 @@ took the group to 5, W1's return logged `refused - cleared`, healed, and W5 neve
 - **A member's FIRST invitation refused by another device's add lock is owed the same way**
   (`add-lock-owed`, 2026-11-17): recorded at the group's current epoch by `acquireAddLockAnswer`'s
   `oweIfHeld` before the refusal arms its wake, and drained by the same events
-  ([chat](../frontend/modules/chat.md#nothing-takes-the-add-lock-it-does-not-commit-under-2026-11-17)).
+  ([chat](../frontend/modules/chat-new-conversations.md)).
 - **The re-planner exists only on a RESTORED map** (`makeLostInvitationReplanner`, registered by
   `useConversations` after a restore that succeeded, removed at sign-out). It answers what happens to
   the entry (`ReplanVerdict`): a `pending` conversation, a row not there yet while the group is held,
@@ -3610,7 +3610,7 @@ their MLS client from ONE snapshot and a send from the tab whose ratchet is behi
 generation the peer has already consumed, then dropped silently (WP-MULTITAB-1).
 
 **The Web Locks API is the path every real browser takes**: one exclusive `canari-tab-leader` lock,
-held until the page LEAVES (the `pagehide` after a `beforeunload`, never the `beforeunload` alone: [chat](../frontend/modules/chat.md#the-lead-is-released-when-the-page-leaves-never-at-beforeunload-2026-11-29)) - or until it is HIDDEN and a visible tab asks for it (the asker steals it), or FROZEN by Chromium (released at `freeze`) ([chat](../frontend/modules/chat.md#the-lead-goes-to-a-tab-that-can-serve-a-hidden-leader-hands-it-over-2026-11-10)) - with mutual exclusion guaranteed by the browser rather than by a
+held until the page LEAVES (the `pagehide` after a `beforeunload`, never the `beforeunload` alone: [chat](../frontend/modules/chat-outbox-leader.md)) - or until it is HIDDEN and a visible tab asks for it (the asker steals it), or FROZEN by Chromium (released at `freeze`) ([chat](../frontend/modules/chat-outbox-leader.md)) - with mutual exclusion guaranteed by the browser rather than by a
 read-modify-write on `localStorage`. The `BroadcastChannel` + heartbeat implementation is the
 fallback for engines without `navigator.locks` (Tauri WebKitGTK, very old browsers), and
 `canari-mls-tab` still carries the promotion messages on both paths (the take-over request was removed on 2026-11-08, with the follower banner).
@@ -3638,7 +3638,7 @@ double commit. A `pending` record is run by the next leader, the one a handover 
 and deleted unrun once the tab that asked is gone (its requester lock free). A leader that cannot
 serve ANSWERS: `leader-unavailable` at the PIN keypad or signed out, `not-delegable` for a kind it
 has no executor for or a follower of another account. The mechanism, the refusals, the wedged
-leader it does not cover, and the guard: [chat](../frontend/modules/chat.md#a-follower-tabs-commits-are-run-by-the-leader-2026-11-08).
+leader it does not cover, and the guard: [chat](../frontend/modules/chat-outbox-leader.md).
 
 ### A follower tab wrote its copy of the MLS state over the leader's - FIXED 2026-11-11
 
@@ -3844,7 +3844,7 @@ prevent.
 ignored what the holder was doing, and two tabs promoted in place reloading in turn made the second
 page steal from the first, already loaded as the leader. The reloaded page now waits in the queue
 while no tab holds `canari-tab-serving`, and follows the tab that does
-([chat](../frontend/modules/chat.md#a-leader-whose-own-session-ended-gives-the-lead-up-2026-11-24));
+([chat](../frontend/modules/chat-outbox-leader.md));
 guarded by `tabLeader.reclaim.test.ts`.
 
 ### A document on its way out took the lead back, and the take-over looped (2026-09-29)

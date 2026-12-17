@@ -24,7 +24,7 @@
  * every device by construction, so a slice of the id space holds the same members on both sides and
  * an exchange that equalises it keeps it equal.
  *
- * @see docs/wiki/frontend/modules/chat.md#pooling-history-between-devices
+ * @see docs/wiki/frontend/modules/chat-history-pooling.md
  */
 import { mixedHash32 } from '$lib/utils/hash32';
 

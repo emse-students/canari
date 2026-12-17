@@ -1107,7 +1107,7 @@ creates while the victim is away never became ready, on EITHER device. The cause
 found: the actor created the group and a concurrent sweep forgot it 291 ms later, so the only member
 who could serve a Welcome answered `Group not found` for twenty minutes. Fixed the same day in
 `edb8d7ab` - story in `CHANGELOG.md`, mechanism on
-[chat](frontend/modules/chat.md#a-group-must-be-nameable-by-the-server-before-it-is-holdable-here-or-every-sweep-is-a-hazard).
+[chat](frontend/modules/chat-group-lifecycle.md).
 **The equality the pair asserts was met anyway, because both devices were equally locked out** - which
 is precisely the shape this group of rows was designed to distinguish from a device ending with LESS.
 

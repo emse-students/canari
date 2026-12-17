@@ -46,7 +46,7 @@ describing it as a live rival is what made it look like a design decision rather
 | `user` | the reported account's id | the account's display name |
 | `live` | a live's id | the broadcaster's display name, plus `live: { state, ..., broadcasterStanding }` - open, ended, cut or gone ([lives](services/lives-moderation.md)) |
 | `live_chat` | a live chat MESSAGE's id (with `liveId` and the plaintext `message`) | the kept line's text, plus `liveChat: { text, authorName, keptUntil, integrity, ... }` ([lives](services/lives-moderation.md#a-reported-chat-line)) |
-| `nickname` | ONE version of a community nickname, `<member row id>@<set-at ms>` | that version's text while it is still shown, null once it was changed or cleared ([chat](frontend/modules/chat.md#per-conversation-nicknames-modifier-les-pseudos-2026-11-08)) |
+| `nickname` | ONE version of a community nickname, `<member row id>@<set-at ms>` | that version's text while it is still shown, null once it was changed or cleared ([chat](frontend/modules/chat-new-conversations.md)) |
 
 **WHO A REPORT IS ABOUT IS READ BY THE SERVER, AND HELD FOR THE MODERATORS.** `reportedUserId` is
 the account a moderator's mute acts on from the queue, so no client names it: the server reads it
@@ -900,7 +900,7 @@ Two write paths never checked `anonymous` before resolving and storing the real 
 - Neither can **set the other's nickname** in a conversation they share ("Modifier les pseudos"): a
   community refuses it at the server (`403 USER_BLOCKED`); in a group the setter's client asks first,
   and the target's own devices do not show a nickname of themselves set by someone they stand in a
-  block with ([chat](frontend/modules/chat.md#per-conversation-nicknames-modifier-les-pseudos-2026-11-08)).
+  block with ([chat](frontend/modules/chat-new-conversations.md)).
 
 ### What a block does not do
 

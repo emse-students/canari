@@ -1,6 +1,6 @@
 /**
  * A group created without a name tells the server none and stores none: every device draws it by
- * its members' first names (owner, 2026-11-17; docs/wiki/frontend/modules/chat.md#one-new-discussion-panel).
+ * its members' first names (owner, 2026-11-17; docs/wiki/frontend/modules/chat-new-conversations.md).
  */
 import { describe, expect, it, vi } from 'vitest';
 import { SvelteMap } from 'svelte/reactivity';

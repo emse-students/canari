@@ -13,11 +13,11 @@ listed below with its evidence, one defect was found and fixed, and nothing else
 | Mark | Column | Who sees it | Written by |
 | --- | --- | --- | --- |
 | the read RECEIPT | `channel_members."readMarks"` | every member of the salon ("Lu par" heads), via `channel.read` and `GET read-marks` | `advanceChannelReadMark` ONLY |
-| the private CLEAR | `channel_members."clearedMarks"` | the member's own devices | `clearWorkspaceUnread` ("Marquer tout comme lu", migration 082) and `floorUnreadAtGrant` (a salon granted or made visible: the count starts there, owner 2026-11-16, [chat](frontend/modules/chat.md#a-salons-badge-starts-at-the-grant-owner-2026-11-16)) |
+| the private CLEAR | `channel_members."clearedMarks"` | the member's own devices | `clearWorkspaceUnread` ("Marquer tout comme lu", migration 082) and `floorUnreadAtGrant` (a salon granted or made visible: the count starts there, owner 2026-11-16, [chat](frontend/modules/chat-unread-counts.md)) |
 
 The unread COUNT a device shows is the server's (`listUnreadCounts`: newer than the later of both
 marks, the membership and `UNREAD_TRACKED_SINCE_MS`) plus what landed live after it counted
-([chat](frontend/modules/chat.md#unread-counts-of-salons-the-server-counts-this-device-only-merges-2026-10-08)).
+([chat](frontend/modules/chat-unread-counts.md)).
 
 **The rule** ([durable-rules](durable-rules.md#community-channels---chat-social-service)):
 the receipt moves only where the reader SAW the message - a salon on screen, the window focused and
@@ -43,7 +43,7 @@ a badge is not reading and moves only the private mark.
 **What was measured, and how.** Three passes. The first two were benches on the local estate
 (`tools/cross-client-harness/unread-communities.mjs`, ten communities, 2-5 salons each, the reader's
 screen + its server marks + nginx's log of the read endpoints at every step): 2026-10-08 and
-2026-10-10, their tables on [chat](frontend/modules/chat.md#unread-counts-of-salons-the-server-counts-this-device-only-merges-2026-10-08).
+2026-10-10, their tables on [chat](frontend/modules/chat-unread-counts.md).
 **The third (2026-10-14) could not re-run the bench: Docker Desktop's daemon did not answer
 (`docker version` timed out, nothing listened on the estate's ports)**, so it is a census of every
 writer and every door in the code, the server suites, and production COUNTS (no content): over the
@@ -66,7 +66,7 @@ writer and every door in the code, the server suites, and production COUNTS (no 
 | 12 | a follower tab of the same browser | none (only a focused tab's effect posts) | zeroed by `conversation_read` from the reading tab | [chat](frontend/modules/chat.md) multi-tab section | intended |
 | 13 | owed marks flushed on load / reconnect | delivers a mark recorded while focused | - | `salonReadMarkQueue.ts`: one recorder, the receipt effect | intended |
 | 14 | notification TAP (opens the salon) | moves, as a click | cleared | the tap selects it, then row 1 | intended |
-| 15 | shade "Marquer comme lu", banner shows the text | moves to that message's `createdAt` | - | decision of 2026-10-13 ([chat](frontend/modules/chat.md#mark-a-whole-community-as-read-2026-10-13)): the reader read it in the banner | intended |
+| 15 | shade "Marquer comme lu", banner shows the text | moves to that message's `createdAt` | - | decision of 2026-10-13 ([chat](frontend/modules/chat-unread-counts.md)): the reader read it in the banner | intended |
 | 16 | **shade "Marquer comme lu" on a BLIND banner** ("Nouveau message": seed late or missing, no ciphertext, a refused decryption) | **moved - "Lu par" for a message whose text the reader never saw** | - | `ChannelReadMark.offered` asked only for a salon and an instant; the blind body went through the same builder with `sentAt = createdAt`; 15 blind Android banners/day on prod | **DEFECT - fixed 2026-10-14** |
 | 17 | **web/desktop window visible and focused, nobody at it** (a PC left on with Canari in front) | **moved on every arrival, and the read signal cleared this account's PHONE banner** (salon: `markChannelRead` -> silent `channel_read` -> `CanariFirebaseMessagingService` cancels it; DM/group: the own `read_watermark`) | zeroed | `isReadingConversationNow` and the receipt effect asked only `visibilityState` and `hasFocus()` | **DEFECT - fixed 2026-11-11** (owner's decision): a gesture in the last 2 min is also required |
 | 18 | `MainChatPage` mounting in a hidden or unfocused window with a conversation selected | WOULD move on the effect's first run | - | `isWindowFocused`/`isTabVisible` started `$state(true)`, corrected only by an `onMount` declared after the effect (the bullet below) | **fixed 2026-11-11**: both read from the document at declaration |
@@ -89,7 +89,7 @@ writer and every door in the code, the server suites, and production COUNTS (no 
   (a plain global), so on Android a message that arrived while the app was in the background is not
   marked on resume until something else changes the conversation - read in the code, not measured.
   **Fixed 2026-11-02**, door 1 unchanged: the effect now follows the foreground as state, so the
-  resume itself runs it ([chat](frontend/modules/chat.md#read-state-between-devices---the-census-2026-11-02)).
+  resume itself runs it ([chat](frontend/modules/chat-read-state.md)).
   **Its consequence, decided by the owner the same day:** a resume caused by tapping a notification
   for conversation Y, with X left open, must NOT mark X, the same on both platforms. The shell sends
   the link the resume opens WITH the foreground edge (`detail.opening`: Android from the intent

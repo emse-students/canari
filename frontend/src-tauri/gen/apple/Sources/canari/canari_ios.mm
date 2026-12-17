@@ -455,8 +455,8 @@ static NSUInteger g_keyboardShowSeq = 0;
 
 /// Tells the page the keyboard has come to rest (`window.canariKeyboardAtRest`, `keyboardTransition.ts`):
 /// the end of the keyboard transition during which the page may put back the thread pane WebKit moved
-/// around the keyboard (docs/wiki/frontend/modules/chat.md, "the engine's keyboard move is put back,
-/// and only it").
+/// around the keyboard (docs/wiki/frontend/modules/chat-thread-scroll.md,
+/// "Keyboard transitions").
 ///
 /// IT RESTS ON THE KEYBOARD'S OWN FACTS: a show on `UIKeyboardDidShow`, a hide on `UIKeyboardDidHide`
 /// (WebKit's reveal used to run from its did-show; since `CanariDetachWebKitKeyboardInset` it does not
@@ -1675,7 +1675,7 @@ void CanariNoteResumeOpening(NSString *deepLink) {
 /// WHY: the page asked `isAppInForeground()`, which answers `true` where the global is absent - so on
 /// iOS it was always `true`, and a frame the page processed in the seconds before suspension, in the
 /// conversation left open, counted as read on arrival (owner, 2026-11-02;
-/// docs/wiki/frontend/modules/chat.md, "Read state between devices").
+/// docs/wiki/frontend/modules/chat-read-state.md, "The census").
 ///
 /// Sent on both edges and after every page load (a page that loads while backgrounded - a launch by
 /// a push - must not start believing it is on screen).

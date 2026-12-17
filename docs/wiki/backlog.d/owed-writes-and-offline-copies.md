@@ -175,7 +175,7 @@ text message's edit has the same shape, though a text rarely fails to send for g
 **What a fix has to say:** a withdrawal or final failure of a message also retires the control frames
 still queued that name it (the same byte match `dependsOnAny` already makes). A parked edit whose
 target never came also needs a bound decided from durable state, not from a clock. Mechanism:
-[chat](../frontend/modules/chat.md#a-media-messages-edit-is-a-caption-edit-2026-11-11).
+[chat](../frontend/modules/chat-composer.md).
 
 ### P3 - offline polish: composer images, comment media, the forms builder's reconnect trigger, the reels and the leaderboard caches (2026-11-30)
 

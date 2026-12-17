@@ -102,7 +102,7 @@ id). `feed` is the current behaviour byte for byte. `conversation` changes exact
 | Where | Control | Notes |
 | --- | --- | --- |
 | Composer, EMPTY field | a camera button beside the microphone (Snapchat's place) | disappears when text is typed, as the mic does; the mic keeps its own hold gesture, the camera is a TAP target - two hold gestures side by side is how a slide turns into the wrong one |
-| The composer's "+" menu ([chat](chat.md#one-attachment-menu-and-a-gif-panel-in-the-keyboards-place-2026-10-02)) | an entry "CanaReel" | the discoverable path and the desktop one; same handler |
+| The composer's "+" menu ([chat](chat-gif.md)) | an entry "CanaReel" | the discoverable path and the desktop one; same handler |
 | The same "+" menu (phone apps; `addMenuItems`, one list for the web glass menu and the iOS native one) | NO CanaReels entry since 2026-11-01 | WP-REELS-MENU (2026-10-18) added an entry that NAVIGATED to the camera TAB; it is removed. **Decision (owner, 2026-11-01): the conversation offers one camera entry ("Ouvrir la camera", the overlay); the CanaReels tab stays in the navigation.** Pinned by `ChatComposer.attachMenu.svelte.test.ts` |
 | Camera inside the overlay | exactly the tab's controls | the camera opens on the lens LAST USED ANYWHERE in the app, the front one when none is remembered (owner, 2026-11-01; below) |
 

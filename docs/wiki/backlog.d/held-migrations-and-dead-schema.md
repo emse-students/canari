@@ -108,7 +108,7 @@ dev seed already writes neither.
 
 ### P3 - drop the three notepad columns of `users` once every notepad has moved
 
-The notepad moved into "Mes notes" in `1.8.2` ([chat](../frontend/modules/chat.md#mes-notes---the-conversation-with-oneself-2026-11-22)):
+The notepad moved into "Mes notes" in `1.8.2` ([chat](../frontend/modules/chat-new-conversations.md)):
 each account's `users.notes`, `notesCiphertext` and `notesKey` are emptied by its own move
 (`UsersService.moveNotes`), and the routes answer `410 NOTEPAD_MOVED` to an account holding none. The
 columns themselves stay, because dropping them is destructive and an account that has not signed in

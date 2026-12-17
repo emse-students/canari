@@ -37,7 +37,7 @@ répéter"*). Each line names where its detail lives.
 - **Notifications are composed by the device, never by the server.** *"Tout pourrait être donné par
   l'appareil et rien par le serveur, ce serait plus homogène."* No server push path reads a nickname.
 - **Nicknames reach notifications, all of them, as on Messenger** - this reverses the 2026-11-08
-  rule ([chat](../frontend/modules/chat.md#per-conversation-nicknames-modifier-les-pseudos-2026-11-08)).
+  rule ([chat](../frontend/modules/chat-new-conversations.md)).
   *"Il ne connaît bientôt plus rien non ? J'aimerais comme sur Messenger, tous les pseudos."* Blocks
   still hide a nickname from its target, in a notification as on the screen.
 

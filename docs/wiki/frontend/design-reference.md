@@ -88,7 +88,7 @@ that IS content - a bubble, a card, a panel, a list - and no structural surface:
 holds for all of them. On iOS the chrome is Apple's native Liquid Glass; elsewhere it is
 `.glass-chrome` in `app.css` (translucent `--glass-chrome-bg`, `backdrop-filter: blur(18px)
 saturate(180%)`, a light edge and a soft shadow), the one place the app builds a surface from
-translucency. The layout and the reasons are in [chat](modules/chat.md#the-conversations-chrome-in-the-phone-apps---glass-floating-over-the-thread-2026-09-30).
+translucency. The layout and the reasons are in [chat](modules/chat-thread-gestures.md).
 
 **WIDENED BY THE OWNER, 2026-10-31: `.glass-chrome` IS THE MATERIAL OF EVERYTHING THAT FLOATS ABOVE CONTENT** - the feed bar, the header pieces, menus, popovers (post, community, ecosystem, emoji pickers) and sticky headers over a scrolling list; cards and lists stay opaque. One `--glass-chrome-blur` token carries the blur, and `@supports not (backdrop-filter)` or `prefers-reduced-transparency: reduce` sets it to `none` and the background to `--cn-surface` (opaque). Never glass a bar that no content scrolls under (the bottom nav, the desktop top bar): the blur would cost a low-end Android for nothing. Never stack two blurs.
 
@@ -2635,7 +2635,7 @@ per banner would be a sixth copy of a number that has already drifted five ways.
 The two window-scale banners (`MaintenanceAdminBanner`, `MlsFatalErrorBanner`; `EnvironmentBanner` was the first until 2026-11-11, when the test-environment mark became a badge on the logo in `CanariBrand`;
 `OfflineBanner` was the fourth until 2026-11-11, when the connection became a ring on the header avatar -
 [offline-and-weak-network](offline-and-weak-network.md#the-connection-ring-owner-2026-11-11); `TabFollowerBanner` was the fifth until 2026-11-08, when a follower tab started handing
-its commits to the leader and the banner had nothing left to say - [chat](modules/chat.md#a-follower-tabs-commits-are-run-by-the-leader-2026-11-08))
+its commits to the leader and the banner had nothing left to say - [chat](modules/chat-outbox-leader.md))
 all render in that one column, above the row - so they are
 full width by construction, and `Banner.svelte` insets itself squarely at `m-2` (0.5rem on all four sides; it was `m-3`
 until 2026-11-09, see the table below). It was `mx-3 mt-2`: three different

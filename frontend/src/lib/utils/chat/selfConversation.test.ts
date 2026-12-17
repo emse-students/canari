@@ -3,7 +3,7 @@
  * 'self'`, migration 056). An MLS group whose only members are this account's devices: it has no
  * peer, so every site that would hunt for one must be handed the server's `kind` and skip it, and
  * its row must say what it is across a reload because neither its name nor its roster can.
- * docs/wiki/frontend/modules/chat.md#mes-notes---the-conversation-with-oneself-2026-11-22
+ * docs/wiki/frontend/modules/chat-new-conversations.md
  */
 import { describe, expect, it, vi } from 'vitest';
 import { SvelteMap } from 'svelte/reactivity';

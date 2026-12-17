@@ -15,7 +15,7 @@ import { ReactionsByConversation } from '$lib/utils/chat/reactionsByConversation
  * No wall clock anywhere: every instant is a fixed number, and the server's time of a frame is the
  * `queuedCreatedAt` the test hands in, as the delivery service would.
  *
- * Map of the paths: docs/wiki/frontend/modules/chat.md, "Read state between devices - the census".
+ * Map of the paths: docs/wiki/frontend/modules/chat-read-state.md, "The census".
  */
 
 let isLeader = false;

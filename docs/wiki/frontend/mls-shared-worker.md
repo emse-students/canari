@@ -3,7 +3,7 @@
 **Status (2026-12-09): designed, feasibility measured, slice 1 built and the worker hosts the MLS
 service interface (slice 3, pull requests 1 and 2), behind a compiled switch that is OFF.** The entry and its plan: [backlog](../backlog.d/mls-state-ownership-native-checkpoint-and-resume.md#p2---a-browser-wide-worker-holds-the-mls-state-instead-of-a-leader-tab).
 The model it replaces: [multi-tab leadership](../protocols/mls-protocol.md#multi-tab-leadership) and
-[chat](modules/chat.md#a-follower-tabs-commits-are-run-by-the-leader-2026-11-08).
+[chat](modules/chat-outbox-leader.md).
 
 On the web, one tab per browser profile holds the MLS state today, and every other tab proxies
 through it. Every defect of the multi-tab chantier came from that role living in a DOCUMENT, which

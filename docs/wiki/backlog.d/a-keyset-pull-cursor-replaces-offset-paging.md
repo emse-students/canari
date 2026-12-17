@@ -2,7 +2,7 @@
 
 target: 1.12.0
 
-The pull (`fetchMessages`, `pullPendingMessagesJson`) pages with `after=<createdAt as a JSON date>` (milliseconds) over a column that holds microseconds, and with OFFSET inside a request. 1.11.0 closes the visible defect by comparing the cursor at millisecond resolution (`date_trunc('milliseconds', q.createdAt) > :after`, [chat](../frontend/modules/chat.md#the-pull-cursor-is-milliseconds-the-column-is-microseconds-2026-12-14)); this entry removes the cause.
+The pull (`fetchMessages`, `pullPendingMessagesJson`) pages with `after=<createdAt as a JSON date>` (milliseconds) over a column that holds microseconds, and with OFFSET inside a request. 1.11.0 closes the visible defect by comparing the cursor at millisecond resolution (`date_trunc('milliseconds', q.createdAt) > :after`, [chat](../frontend/modules/chat-inbound-pipeline.md)); this entry removes the cause.
 
 **Build.** A keyset cursor: `(createdAt at full resolution, id)` carried as one opaque token, the filter `(createdAt, id) > (:t, :id)`, and a composite index `(recipientId, deviceId, createdAt, id)` serving both the filter and the order. OFFSET paging goes away, with the "a page never ends inside a group of rows sharing one createdAt" rule that exists only because the cursor lost resolution.
 

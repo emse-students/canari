@@ -479,7 +479,7 @@ else their profile name from the phone's own copy - and no push carries a name**
 The per-line attribution has existed on the device since 2026-11-01 (`ChannelBannerAuthor` on Android,
 `channelBannerAuthor` in the iOS extension, `CanariSalonSpeaker` in `canari_push.mm`, each line its own
 Person / subtitle, from `display_names.json`, for a PROVEN author); the nickname is added by
-[chat](frontend/modules/chat.md#per-conversation-nicknames-modifier-les-pseudos-2026-11-08)
+[chat](frontend/modules/chat-new-conversations.md)
 (`conversation_nicknames.json`). The text below is the question as it was asked.
 
 Asked for by the user on 2026-08-20: salon notifications should read like a DM's - successive
