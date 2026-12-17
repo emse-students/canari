@@ -2,7 +2,9 @@
   /**
    * THE REACTION BUTTON OF A MAIL (docs/wiki/mail-reactions.md): one tap opens the chat's six quick
    * emoji (`QUICK_REACTION_EMOJIS`, the same strip and wording as the chat's message actions), one tap
-   * sends it. The parent decides whether a message may be reacted to (`reactionTarget`); this only draws.
+   * sends it. The parent decides whether a message may be reacted to (`reactionTarget`) and which
+   * emoji are ALREADY SENT on it (the durable fact: the outbox's ledger and the thread's own chips);
+   * this only draws: a sent emoji is shown as sent, pressed and disabled, so it cannot be sent twice.
    */
   import { SmilePlus } from '@lucide/svelte';
   import Button from '$lib/components/ui/Button.svelte';
@@ -12,8 +14,10 @@
 
   interface Props {
     onPick: (emoji: string) => void;
+    /** The emoji this account already reacted with on the message. */
+    sent?: readonly string[];
   }
-  let { onPick }: Props = $props();
+  let { onPick, sent = [] }: Props = $props();
 
   let open = $state(false);
   let root = $state<HTMLElement | null>(null);
@@ -46,15 +50,21 @@
       aria-label={m.msg_react_label()}
     >
       {#each MAIL_REACTION_EMOJIS as emoji (emoji)}
+        {@const done = sent.includes(emoji)}
         <Button
           variant="bare"
+          disabled={done}
           onclick={() => {
             open = false;
             onPick(emoji);
           }}
-          class="flex h-9 w-9 items-center justify-center rounded-full text-xl leading-none transition-transform hover:scale-125 hover:bg-black/5 active:scale-95 dark:hover:bg-white/10"
-          aria-label={m.msg_react_with_emoji({ emoji })}
-          title={m.msg_react_with_emoji({ emoji })}
+          class="flex h-9 w-9 items-center justify-center rounded-full text-xl leading-none transition-transform hover:scale-125 hover:bg-black/5 active:scale-95 disabled:hover:scale-100 dark:hover:bg-white/10 {done
+            ? 'bg-black/10 dark:bg-white/15'
+            : ''}"
+          aria-label={done ? m.mail_reaction_sent({ emoji }) : m.msg_react_with_emoji({ emoji })}
+          title={done ? m.mail_reaction_sent({ emoji }) : m.msg_react_with_emoji({ emoji })}
+          aria-pressed={done}
+          data-mail-reaction-sent={done ? 'true' : undefined}
         >
           <EmojiText text={emoji} />
         </Button>

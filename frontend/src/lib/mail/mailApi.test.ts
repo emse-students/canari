@@ -160,6 +160,30 @@ describe('MailApi attachments', () => {
     expect(zimbra.streams).toHaveLength(1);
   });
 
+  it('a File goes up in 256 KiB slices read from the file, and the progress counts bytes that left', async () => {
+    const { zimbra, session, api } = setup((r) =>
+      r.path.startsWith('/service/upload')
+        ? { body: `200,'null',[{"aid":"up-2","ct":"application/pdf","filename":"big.pdf","s":1}]` }
+        : null
+    );
+    await session.signIn(ADDRESS, 'pw', false);
+    const size = 256 * 1024 * 2 + 100;
+    const file = new Blob([new Uint8Array(size).fill(97)], { type: 'application/pdf' });
+    const progress: number[] = [];
+    const uploaded = await api.upload(
+      { filename: 'big.pdf', contentType: 'application/pdf', bytes: file },
+      undefined,
+      (sent) => progress.push(sent)
+    );
+    expect(uploaded.uploadId).toBe('up-2');
+    expect(progress).toEqual([256 * 1024, 256 * 1024 * 2, size]);
+    const upload = zimbra.requests.at(-1)!;
+    expect(upload.headers['content-length']).toBe(String(size));
+    expect(upload.body).toBe('a'.repeat(size));
+    const writes = zimbra.streams[0].written;
+    expect(writes.slice(-3).map((w) => w.length)).toEqual([256 * 1024, 256 * 1024, 100]);
+  });
+
   it('a content type that is not one is sent as octets; a refused upload is typed', async () => {
     const { zimbra, session, api } = setup((r) =>
       r.path.startsWith('/service/upload') ? { body: `413,'null'` } : null

@@ -1,6 +1,7 @@
 import { Log } from '$lib/utils/Log';
 import { QUICK_REACTION_EMOJIS } from '$lib/utils/chat/messageActions';
 import { replySubject } from './mailCompose';
+import { headersProven } from './mailHeaderProof.svelte';
 import type { MailAddress, MailMessage, OutgoingMessage } from './mailTypes';
 
 /**
@@ -29,7 +30,9 @@ export type ReactionRefusal =
   | 'list-post'
   | 'auto-submitted'
   | 'reply-to-differs'
-  | 'is-reaction';
+  | 'is-reaction'
+  /** No read of this document has yet shown the mailbox returning a requested header: the list refusals cannot be trusted. */
+  | 'headers-unproven';
 
 /** A Message-ID in its angle brackets, one token: what may safely go into a header. */
 // eslint-disable-next-line no-control-regex -- control characters are exactly what is refused
@@ -81,6 +84,8 @@ export function reactionTarget(
   | { ok: true; to: MailAddress; messageId: string; references: string[] }
   | { ok: false; why: ReactionRefusal } {
   const refuse = (why: ReactionRefusal) => ({ ok: false as const, why });
+  // FAIL CLOSED: an absent List-Id and a List-Id the server did not return read the same.
+  if (!headersProven()) return refuse('headers-unproven');
   const messageId = message.messageIdHeader?.trim() ?? '';
   if (!messageId) return refuse('no-message-id');
   if (!MESSAGE_ID.test(messageId)) return refuse('unsafe-message-id');
