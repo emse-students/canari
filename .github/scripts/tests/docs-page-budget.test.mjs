@@ -1,19 +1,26 @@
 #!/usr/bin/env bun
 /**
- * A WIKI PAGE FITS ITS WORD BUDGET, AND THE PAGES THAT STILL DO NOT MAY ONLY SHRINK.
+ * A WIKI PAGE FITS ITS WORD BUDGET; A PAGE ALREADY TOO LONG MAY NOT GROW BEYOND A 10 % MARGIN.
  *
  * WHY (owner, 2026-12-16). `docs/wiki` reached 2.7 million words, with pages of up to 190,000 words:
  * nobody could read it, and a yearly handover to two or three new maintainers was impossible. The
- * standard is `docs/wiki/documentation-standard.md`; this is its enforcement, a RATCHET: today's
- * oversized pages are listed in `docs-page-budget.exceptions.json` with a ceiling equal to their size
- * when listed. A listed page may shrink and may never grow; a page that fits the budget must leave
- * the list; a page not listed must fit.
+ * standard is `docs/wiki/documentation-standard.md`; this is its enforcement.
+ *
+ * THE RULE (lead, 2026-12-17: a strict ratchet failed every pull request that added a sentence to a
+ * long page, and cost five re-measures in one week). Today's oversized pages are listed in
+ * `docs-page-budget.exceptions.json` with a ceiling equal to their size when listed.
+ *   (a) A page NOT listed fails when it exceeds the budget.
+ *   (b) A listed page fails only when it exceeds its ceiling by MORE than 10 %.
+ * Both failures name the page, its count, the limit, and the fix: split the page.
+ * Nothing else fails: a listed page that shrank or now fits, or that was deleted, is not an error.
+ *
+ * `--update` may only LOWER a ceiling or DROP a page that now fits or is gone. It never raises a
+ * ceiling and never lists a new page: a page that grew too long is split, not excused.
  *
  * Scope: tracked `docs/wiki/**.md`, except `backlog.d/` (entries), `decisions/` (records) and the
  * generated `plan.md`. A word is a whitespace-separated token, as `wc -w` counts.
  *
  * Usage: bun .github/scripts/tests/docs-page-budget.test.mjs [--update]
- *   --update lowers every ceiling to the current size and drops pages now within the budget.
  */
 import { execFileSync } from 'node:child_process';
 import { readFileSync, writeFileSync } from 'node:fs';
@@ -25,6 +32,8 @@ const ROOT = resolve(here, '..', '..', '..');
 const EXCEPTIONS = join(here, 'docs-page-budget.exceptions.json');
 /** Words per page. Documented in docs/wiki/documentation-standard.md: change both together. */
 export const BUDGET = 3000;
+/** A listed page may exceed its recorded ceiling by this fraction before the test fails. */
+const MARGIN = 0.1;
 const update = process.argv.includes('--update');
 
 const out = (m) => console.log(m);
@@ -68,32 +77,32 @@ try {
 
 if (update) {
   const next = {};
-  for (const [f, words] of Object.entries(sizes)) if (words > BUDGET) next[f] = words;
+  for (const [f, ceiling] of Object.entries(listed)) {
+    const words = sizes[f];
+    if (words === undefined || words <= BUDGET) continue; // gone, or fits: drop it
+    next[f] = Math.min(ceiling, words); // only ever lowered
+  }
   const sorted = Object.fromEntries(Object.entries(next).sort(([a], [b]) => a.localeCompare(b)));
   writeFileSync(EXCEPTIONS, `${JSON.stringify(sorted, null, 2)}\n`);
-  out(`docs-page-budget: ${Object.keys(sorted).length} pages above ${BUDGET} words listed`);
+  out(`docs-page-budget: ${Object.keys(sorted).length} listed pages above ${BUDGET} words`);
+  for (const [f, words] of Object.entries(sizes))
+    if (words > BUDGET && !(f in sorted)) out(`  not listed, split it: ${f} (${words} words)`);
   process.exit(0);
 }
 
-out(`every wiki page fits ${BUDGET} words, or is a listed exception that may only shrink`);
-const grew = [];
-const stale = [];
-const unlisted = [];
-const gone = [];
+out(`every wiki page fits ${BUDGET} words; a listed page may exceed its ceiling by ${MARGIN * 100} % at most`);
+const problems = [];
 for (const [f, words] of Object.entries(sizes)) {
   const ceiling = listed[f];
   if (ceiling === undefined) {
-    if (words > BUDGET) unlisted.push(`${f}: ${words} words`);
-  } else if (words > ceiling) grew.push(`${f}: ${words} words, ceiling ${ceiling}`);
-  else if (words <= BUDGET) stale.push(`${f}: ${words} words now fits`);
+    if (words > BUDGET)
+      problems.push(`${f}: ${words} words, limit ${BUDGET}. Fix: split the page (see docs/wiki/documentation-standard.md).`);
+  } else {
+    const limit = Math.floor(ceiling * (1 + MARGIN));
+    if (words > limit)
+      problems.push(`${f}: ${words} words, limit ${limit} (ceiling ${ceiling} plus ${MARGIN * 100} %). Fix: split the page.`);
+  }
 }
-for (const f of Object.keys(listed)) if (!(f in sizes)) gone.push(f);
-
-if (unlisted.length)
-  no(`a page above ${BUDGET} words that is not a listed exception (split it, or condense it)`, unlisted);
-if (grew.length) no('a listed exception grew (exceptions only shrink)', grew);
-if (stale.length)
-  no('a listed exception now fits the budget (delete its line, or run with --update)', stale);
-if (gone.length) no('a listed exception no longer exists (run with --update)', gone);
-if (!failures) out(`  ok    ${Object.keys(sizes).length} pages, ${Object.keys(listed).length} exceptions`);
+if (problems.length) no('a wiki page is too long', problems);
+if (!failures) out(`  ok    ${Object.keys(sizes).length} pages, ${Object.keys(listed).length} listed above the budget`);
 process.exit(failures ? 1 : 0);

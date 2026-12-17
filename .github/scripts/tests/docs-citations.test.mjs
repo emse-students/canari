@@ -11,8 +11,9 @@
  *
  * EXEMPT: `.sql` migrations (the ledger checksums the whole file, so a comment edit is a migration
  * change: the moved section is listed on the cited page instead) and fixtures that invent pages.
- * Pre-existing breaks are listed in `docs-citations.known.json`, a ratchet: an entry may only be
- * removed, and a new break fails. `--update` rewrites the list from the current state (only to shrink).
+ * Pre-existing breaks are listed in `docs-citations.known.json`, each keyed by FILE + CITED TARGET
+ * (never a line number, so an edit above a comment cannot fail it), a ratchet: an entry may only be
+ * removed, and a new break fails. `--update` only removes entries (never adds one).
  *
  * Usage: bun .github/scripts/tests/docs-citations.test.mjs [--update]
  */
@@ -108,8 +109,17 @@ for (const f of files) {
 const unique = [...new Set(found)].sort();
 
 if (update) {
-  writeFileSync(KNOWN, `${JSON.stringify(unique, null, 2)}\n`);
-  console.log(`docs-citations: ${unique.length} known breaks listed`);
+  // Only ever SHRINKS: a break that still exists stays listed, a fixed one leaves, a new one is not added.
+  let current = [];
+  try {
+    current = JSON.parse(readFileSync(KNOWN, 'utf8'));
+  } catch (e) {
+    if (e.code !== 'ENOENT') throw e;
+  }
+  const kept = current.filter((k) => unique.includes(k));
+  writeFileSync(KNOWN, `${JSON.stringify(kept, null, 2)}\n`);
+  console.log(`docs-citations: ${kept.length} known breaks kept, ${current.length - kept.length} removed`);
+  for (const u of unique.filter((x) => !current.includes(x))) console.log(`  not listed, repoint it: ${u}`);
   process.exit(0);
 }
 
@@ -130,7 +140,8 @@ if (fresh.length) {
 }
 if (healed.length) {
   failed++;
-  console.log('  FAIL  a known break was fixed: delete it from docs-citations.known.json (run --update)');
+  console.log('  FAIL  these known breaks no longer exist (fixed or the comment is gone): remove their entries from');
+  console.log('        .github/scripts/tests/docs-citations.known.json, or run this test with --update');
   for (const u of healed) console.log(`        ${u}`);
 }
 if (!failed) console.log(`  ok    ${files.length} files scanned, ${known.length} known breaks`);

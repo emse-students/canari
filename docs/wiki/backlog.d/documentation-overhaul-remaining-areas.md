@@ -42,7 +42,7 @@ if every agent repoints inbound links only (a link whose target heading disappea
 - Rows 2 and 8 `durable-rules.md` run after the area rows, because they cite their pages.
 - `docs/wiki/index.md` and the exceptions file `.github/scripts/tests/docs-page-budget.exceptions.json`
   are shared: one pull request edits the index at the end, and the exceptions file is regenerated with
-  `--update` after each rebase (never hand-merged).
+  `--update` after each rebase, only if it lowers a ceiling (never hand-merged).
 - Row 11 follows its area row.
 
 ### Done when

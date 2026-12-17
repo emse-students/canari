@@ -39,9 +39,11 @@ In this order, and nothing else:
 [`docs-page-budget.test.mjs`](../../.github/scripts/tests/docs-page-budget.test.mjs). A bigger area is
 several pages with an index page, never a longer page. Pages still above the budget are listed in
 [`docs-page-budget.exceptions.json`](../../.github/scripts/tests/docs-page-budget.exceptions.json)
-with a ceiling that may only go **down**: the test fails when a listed page grows, and when a page
-fits the budget but is still listed (delete its line). `bun .github/scripts/tests/docs-page-budget.test.mjs --update`
-lowers every ceiling to the current size. Not counted: `backlog.d/`, `decisions/`, the generated `plan.md`.
+with a ceiling. The test fails only when (a) a page that is not listed crosses 3000 words, or (b) a listed
+page exceeds its ceiling by **more than 10 %**; the message names the page, its count and the limit, and the
+fix is always to split the page. A listed page that shrank or now fits is not an error.
+`bun .github/scripts/tests/docs-page-budget.test.mjs --update` may only **lower** a ceiling or drop a page that
+fits or is gone: it never raises one and never lists a new page. Not counted: `backlog.d/`, `decisions/`, the generated `plan.md`.
 
 ## Where a new fact goes
 
