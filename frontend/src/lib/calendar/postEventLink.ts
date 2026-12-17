@@ -81,7 +81,9 @@ export async function openEventById(
     return true;
   } catch (err) {
     // A 404 is the expected answer for a deleted or unseen event; anything else is a failure to read.
-    if (refusalStatus(err) === 404) {
+    // 404: deleted or unseen; 400: not an id at all (a typed address). Both are expected answers.
+    const status = refusalStatus(err);
+    if (status === 404 || status === 400) {
       Log.d('calendar', `event ${eventId.slice(0, 8)} is not shown to this reader`);
     } else Log.w('calendar', 'opening an event named by a link failed', err);
     return false;

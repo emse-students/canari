@@ -4499,8 +4499,16 @@ export class AssociationsService {
       this.logger.debug(`[AGENDA] event ${sanitizeLog(eventId.slice(0, 8))} is gone`);
       return null;
     }
-    const at = row.startsAt.toISOString();
-    const shown = await this.listAggregatedCalendarFeed(at, at, undefined, { ...opts, eventId });
+    // The column holds microseconds and a JS Date only milliseconds: a window of exactly the instant
+    // would miss a row whose fraction is cut. 1 ms either side is wider than the cut and narrower
+    // than anything else, and `eventId` keeps the one row.
+    const ms = row.startsAt.getTime();
+    const shown = await this.listAggregatedCalendarFeed(
+      new Date(ms - 1).toISOString(),
+      new Date(ms + 1).toISOString(),
+      undefined,
+      { ...opts, eventId }
+    );
     const ev = shown.find((e) => e.id === eventId) ?? null;
     if (!ev) {
       this.logger.debug(

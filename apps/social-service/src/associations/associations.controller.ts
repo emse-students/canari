@@ -442,7 +442,7 @@ export class AssociationsController {
   @UseGuards(NginxAuthGuard)
   @Get('calendar/events/:eventId')
   async calendarEventById(
-    @Param('eventId', new ParseUUIDPipe()) eventId: string,
+    @Param('eventId') eventId: string,
     @Headers('x-user-id') userId: string,
     @Headers('x-global-admin') ga?: string
   ) {

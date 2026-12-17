@@ -1,6 +1,7 @@
 import type { PostNotification } from './api';
 import type { AppPath } from '$lib/utils/internalPath';
 import { BOOKINGS_HREF } from '$lib/bookings/routes';
+import { isUuidLike } from '$lib/utils/uuidShape';
 import { formResponsesRoute } from '$lib/forms/responsesLink';
 
 /**
@@ -49,7 +50,10 @@ export const CALENDAR_EVENT_PARAM = 'event';
  * detail; an event the reader cannot see or that is gone leaves the agenda with a short message.
  */
 export function calendarHref(eventId?: string | null): AppPath {
-  return eventId ? `/calendar?${CALENDAR_EVENT_PARAM}=${encodeURIComponent(eventId)}` : '/calendar';
+  // Only an id the server can parse: anything else is the plain agenda, never a 400 on arrival.
+  return eventId && isUuidLike(eventId)
+    ? `/calendar?${CALENDAR_EVENT_PARAM}=${encodeURIComponent(eventId)}`
+    : '/calendar';
 }
 
 /** The event id a stored notice names in its `meta` (written by the server), or null for an older row. */

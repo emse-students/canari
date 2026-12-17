@@ -586,10 +586,15 @@ describe('AssociationsService scoped event governance', () => {
       .mockResolvedValue([{ id: 'ev1' }] as never);
     const opts = { includePending: true, viewer: { userId: 'u1', isGlobalAdmin: false } };
     await expect(service.findCalendarEventForViewer('ev1', opts)).resolves.toEqual({ id: 'ev1' });
-    expect(feed).toHaveBeenCalledWith(startsAt.toISOString(), startsAt.toISOString(), undefined, {
-      ...opts,
-      eventId: 'ev1',
-    });
+    expect(feed).toHaveBeenCalledWith(
+      new Date(startsAt.getTime() - 1).toISOString(),
+      new Date(startsAt.getTime() + 1).toISOString(),
+      undefined,
+      {
+        ...opts,
+        eventId: 'ev1',
+      }
+    );
     // Gone: no feed read at all. Not shown by the feed: the same null.
     feed.mockClear();
     await expect(service.findCalendarEventForViewer('nope', opts)).resolves.toBeNull();

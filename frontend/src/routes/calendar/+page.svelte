@@ -258,7 +258,14 @@
   }
 
   /** Opens the event a link names; the server shows nothing it may not, and then the reader is told. */
-  async function openNamedEvent(eventId: string) {
+  async function openNamedEvent(eventId: string, search: string) {
+    // The parameter is spent once read: a reload or a return would otherwise reopen a detail the
+    // reader closed and repeat the toast. Tapping the same notice again is a new navigation to the
+    // same address, which arrives here again.
+    const rest = new URLSearchParams(search);
+    rest.delete('event');
+    const kept = rest.toString();
+    void goto(`${resolve('/calendar')}${kept ? `?${kept}` : ''}`, { replace: true, reset: false });
     if (await openEventById(agenda, eventId, { showItsMonth: true })) return;
     showToast(m.calendar_event_link_unavailable(), 'info');
     void agenda.reload();
@@ -284,7 +291,7 @@
     // when the server shows the reader nothing (deleted, refused, or not theirs to see).
     const eventId = eventParamOf(page.url);
     if (eventId) {
-      void openNamedEvent(eventId);
+      void openNamedEvent(eventId, page.url.search);
     } else if (fromPost) {
       void openEventLinkedToPost(agenda, fromPost, { showItsMonth: true }).then((opened) => {
         if (!opened) void agenda.reload();
@@ -308,7 +315,7 @@
     const namedEvent = eventParamOf(n.to.url);
     if (n.type !== 'enter' && namedEvent) {
       filterAssociationId = next;
-      void openNamedEvent(namedEvent);
+      void openNamedEvent(namedEvent, n.to.url.search);
       return;
     }
     if (next !== filterAssociationId) {

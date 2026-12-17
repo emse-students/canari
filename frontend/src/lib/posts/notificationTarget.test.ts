@@ -74,12 +74,21 @@ describe('notificationHref', () => {
       'event_pending_coorganiser',
       'event_coorganiser_accepted',
     ]) {
-      expect(notificationHref({ type, postId: 'assoc-1', meta: { eventId: 'ev 1' } }), type).toBe(
-        '/calendar?event=ev%201'
-      );
+      expect(
+        notificationHref({
+          type,
+          postId: 'assoc-1',
+          meta: { eventId: '00000000-0000-4000-8000-000000000e01' },
+        }),
+        type
+      ).toBe('/calendar?event=00000000-0000-4000-8000-000000000e01');
       // A row stored before the id was written keeps the agenda, never a guess by title.
       expect(notificationHref({ type, postId: 'assoc-1' }), type).toBe('/calendar');
       expect(notificationHref({ type, postId: 'assoc-1', meta: { eventId: 7 } }), type).toBe(
+        '/calendar'
+      );
+      // An id the server could not parse is the plain agenda too, never a 400 on arrival.
+      expect(notificationHref({ type, postId: 'assoc-1', meta: { eventId: 'x y' } }), type).toBe(
         '/calendar'
       );
     }
@@ -87,9 +96,14 @@ describe('notificationHref', () => {
 
   it('keeps the plain agenda for a refusal or a deletion: no event is left to open', () => {
     for (const type of ['event_rejected', 'event_deleted']) {
-      expect(notificationHref({ type, postId: 'assoc-1', meta: { eventId: 'ev1' } }), type).toBe(
-        '/calendar'
-      );
+      expect(
+        notificationHref({
+          type,
+          postId: 'assoc-1',
+          meta: { eventId: '00000000-0000-4000-8000-000000000e01' },
+        }),
+        type
+      ).toBe('/calendar');
     }
   });
 
@@ -112,9 +126,9 @@ describe('notificationHref', () => {
       notificationHref({
         type: 'event_pending_coorganiser',
         postId: 'assoc-1',
-        meta: { reason: 'coorganiser_joined', eventId: 'ev1' },
+        meta: { reason: 'coorganiser_joined', eventId: '00000000-0000-4000-8000-000000000e01' },
       })
-    ).toBe('/calendar?event=ev1');
+    ).toBe('/calendar?event=00000000-0000-4000-8000-000000000e01');
   });
 
   it('sends the answer to a profile correction request to the profile, never to a post of that id', () => {
@@ -233,9 +247,9 @@ describe('notificationHref', () => {
     expect(isKnownNotificationType('booking_open')).toBe(true);
     expect(isKnownNotificationType('event_open')).toBe(true);
     expect(notificationHref({ type: 'booking_open', postId: 'space-1' })).toBe('/bookings');
-    expect(notificationHref({ type: 'event_open', postId: 'event-1' })).toBe(
-      '/calendar?event=event-1'
-    );
+    expect(
+      notificationHref({ type: 'event_open', postId: '00000000-0000-4000-8000-000000000e01' })
+    ).toBe('/calendar?event=00000000-0000-4000-8000-000000000e01');
   });
 
   it('sends a follow request to the inbox and an acceptance to the person who said yes (WP-F4)', () => {

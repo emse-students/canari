@@ -9,6 +9,7 @@ vi.mock('$lib/associations/api', () => ({
 }));
 vi.mock('$lib/utils/Log', () => ({ Log: { d: vi.fn(), w: vi.fn() } }));
 
+import { Log } from '$lib/utils/Log';
 import { ApiRefusalError } from '$lib/utils/apiRefusal';
 import {
   eventParamOf,
@@ -114,6 +115,16 @@ describe('postEventLink', () => {
       expect(await openEventById(a as never, 'e1', { showItsMonth: true })).toBe(false);
       expect(a.openDetail).not.toHaveBeenCalled();
       expect(a.reload).not.toHaveBeenCalled();
+    });
+
+    it('treats a 400 (not an id) like the 404, without a warning', async () => {
+      byId = async () => {
+        throw new ApiRefusalError(400, null, 'bad id');
+      };
+      vi.mocked(Log.w).mockClear();
+      const a = fakeAgenda();
+      expect(await openEventById(a as never, 'nope')).toBe(false);
+      expect(Log.w).not.toHaveBeenCalled();
     });
 
     it('opens nothing when the read fails for another reason', async () => {
