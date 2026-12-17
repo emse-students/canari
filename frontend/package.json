@@ -7,8 +7,10 @@
   "type": "module",
   "scripts": {
     "dev": "vite dev",
-    "build": "vite build && bun ./scripts/check-bundle-consistency.mjs && bun ./scripts/check-platform-service.mjs && bun ./scripts/check-emoji-coverage.mjs && bun ./scripts/check-built-csp.mjs && bun ./scripts/check-shared-worker-build.mjs",
+    "build": "vite build && bun ./scripts/check-bundle-consistency.mjs && bun ./scripts/check-platform-service.mjs && bun ./scripts/check-emoji-coverage.mjs && bun ./scripts/check-built-csp.mjs && bun ./scripts/check-shared-worker-build.mjs && bun ./scripts/check-no-demo.mjs",
     "preview": "vite preview",
+    "demo": "bun ./scripts/demo.mjs",
+    "demo:build": "bun ./scripts/demo.mjs build",
     "test": "bun run paraglide:compile && bun run paraglide:compile:test && vitest run",
     "test:watch": "bun run paraglide:compile:test && vitest",
     "test:coverage": "bun run paraglide:compile:test && vitest run --coverage",

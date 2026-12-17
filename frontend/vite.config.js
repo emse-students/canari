@@ -7,6 +7,7 @@ import kitConfig from './kit.config.js';
 import tailwindcss from '@tailwindcss/vite';
 import { paraglideVitePlugin } from '@inlang/paraglide-js';
 import { workerStandIns } from './workerStandIns.js';
+import { demoBuild, isDemoBuild } from './demo/vitePlugin.js';
 
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
 const appPackage = JSON.parse(readFileSync(path.join(__dirname, 'package.json'), 'utf8'));
@@ -175,6 +176,9 @@ export default defineConfig(async () => ({
     'import.meta.env.VITE_WEB_BUILD': JSON.stringify(WEB_BUILD),
   },
   plugins: [
+    // `bun run demo` ONLY: fictional MLS service, WASM stubs, fake network. Chosen here, when the
+    // config loads, and never carried into a bundle (docs/wiki/frontend/demo-mode.md).
+    ...(isDemoBuild() ? [demoBuild()] : []),
     platformMlsService(),
     tailwindcss(),
     // Paraglide must compile before SvelteKit so the generated runtime in
