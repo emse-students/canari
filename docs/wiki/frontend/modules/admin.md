@@ -673,11 +673,44 @@ the foreground always reopens it and `adminQueuesChanged('socket-open')` asks; t
 firing a moment earlier, asked a second time. On a native shell that edge now asks nothing (a failed
 reopen is the link-back ask's); the web keeps it, its socket is not paused.
 
+## People views and the person tabs (S6, S7, 2026-12-17)
+
+`/admin/people` is ONE hub ([decisions](../../decisions/owner-decisions-of-2026-12-06-admin-people.md)):
+the page is a shell (header, a `SegmentedControl`, the admin check) over three views chosen by
+`?view=`, parsed and written by ONE module, `lib/admin/peopleViews.ts`:
+
+| `?view=` | Component | What it reads |
+| --- | --- | --- |
+| (none) | `components/admin/people/PeopleDirectory.svelte` | the server-paged directory, the admin switch, its journal |
+| `corrections` | `CorrectionsQueue.svelte` | `GET /api/users/admin/profile-corrections`, apply (the edit form) or refuse with a note |
+| `duplicates` | `AlumniDuplicatesQueue.svelte` | the Alumni duplicates, the open and the closed merges |
+
+Only the view on screen reads its data (each component loads on mount). A view is an address and
+picking one REPLACES the history entry. The old routes `/admin/profile-corrections` and
+`/admin/alumni-duplicates` are two-line pages that forward with `goto(..., { replaceState: true })`
+in `onMount`, logged, the query kept (`peopleViewQuery(view, search)`), so the push notice
+`admin_profile_correction`, the native links `admin-profile-corrections` and `admin-alumni-duplicates`
+and saved addresses still land on the right view; the hub rows and the deep-link tables keep the old
+paths on purpose (a redirect is one hop, and the layout guard and breadcrumb read those prefixes).
+A merge names its target by Canari account: the open and closed merge listings carry `targetUserId`
+(`null` for a target that never signed in to Canari, drawn as such) and the view resolves the names
+by id through `POST /api/users/admin/people/names`, never printing a uuid.
+
+**The person page** (`/admin/people/[id]`) has five tabs, `?tab=` (`parsePersonTab`): Profil (the
+history of edits, which fields and who, never values), Acces (the admin switch of S2), Corrections
+(`CorrectionsQueue` scoped by `userId`), Alumni (`AlumniDuplicatesQueue` scoped to the duplicates
+where this account is the duplicate or a candidate: the Alumni e-mail and last sign-in are shown
+there and in the duplicates view, nowhere else) and Moderation (`PersonModerationTab`: the account
+restriction, the mute, from the same `/api/moderation/*` calls and dialog as `/admin/moderation`, plus
+a link to it; never a report's content, never a message). Five labels on a phone is one more than the
+`SegmentedControl` rule of three; the labels are single words with the icon above, to be read on a
+phone ([plan](../../plan.md#readings-owed)).
+
 ## The observatory: `/admin/storage` (owner, 2026-12-06)
 
 The owner asked for `/admin/storage`, `/admin/usage` and `/admin/status` to become one observatory of
 global statistics and charts. **Slice 1 is `/admin/storage`**; the other two are in
-[the backlog entry](../../backlog.d/admin-people-and-observatory.md#p2---the-admin-observatory-adminusage-and-adminstatus-get-the-same-rebuild-as-adminstorage).
+[the backlog entry](../../backlog.d/admin-people-and-observatory.md#p2---the-admin-observatory-what-is-left).
 
 **Charter principle 3** (*ton attention n'est pas a vendre*) decides the shape: the admin observes
 the SYSTEM, never an individual. Everything on screen is an aggregate; a per-account figure is a
@@ -708,3 +741,13 @@ chart; too few owners means no percentiles ("too few accounts"); `BarChart` draw
 **Charts** are `lib/components/admin/BarChart.svelte` (columns or rows; a `role="group"` wrapper, the drawn bars `aria-hidden`, and a real `sr-only` table twin exposed to assistive tech - not under `role="img"`, whose children are presentational) beside the existing `LineChart`; colours are the validated `--chart-series-N` tokens of
 `app.css` (light and dark), one hue per kind, assigned by entity and never by rank
 (`lib/admin/storageObservatory.ts`). No chart dependency was added.
+
+**`/admin/usage` and `/admin/status` (2026-12-17).** `/admin/usage` gains an Accounts section: the
+account total and the new accounts of the last twelve months, from `GET /api/users/admin/account-totals`
+(core-service, global admin; `users/admin-account-totals.ts` is the ONE implementation, two aggregate
+statements, the answer built from named fields so no row identity can reach the wire) and, beside it,
+the usage service's people count of the calendar month. Each is its own source: a failing one reads
+"not measured" (`fetchAccountTotals` returns `null`, logged at warning) and the other still draws.
+`/admin/status` keeps its health role and presents the devices per platform on the shared `BarChart`;
+when the gateway does not answer the tiles, the platforms, the history and the versions say "not
+measured" instead of hiding the page or showing a zero.

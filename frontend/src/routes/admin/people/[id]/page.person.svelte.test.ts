@@ -188,7 +188,7 @@ describe('the admin person page', () => {
     target.querySelector<HTMLElement>('#admin-person-tab-alumni')!.click();
     expect(goto).toHaveBeenCalledWith(
       expect.stringMatching(/\/admin\/people\/u-ana\?tab=alumni$/),
-      expect.objectContaining({ replaceState: true })
+      expect.objectContaining({ replace: true })
     );
   });
 

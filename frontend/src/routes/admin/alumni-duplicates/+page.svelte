@@ -8,13 +8,17 @@
   import { goto } from '$app/navigation';
   import { resolve } from '$app/paths';
   import { page } from '$app/state';
+  import { internalPath } from '$lib/utils/internalPath';
   import { peopleViewQuery } from '$lib/admin/peopleViews';
   import { Log } from '$lib/utils/Log';
 
   onMount(() => {
     Log.d('admin.alumni-duplicates redirect -> /admin/people?view=duplicates');
-    void goto(resolve('/admin/people') + peopleViewQuery('duplicates', page.url.search), {
-      replaceState: true,
-    });
+    void goto(
+      resolve(internalPath(`/admin/people${peopleViewQuery('duplicates', page.url.search)}`)),
+      {
+        replace: true,
+      }
+    );
   });
 </script>

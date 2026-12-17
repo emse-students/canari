@@ -10,6 +10,7 @@
   import { goto } from '$app/navigation';
   import { resolve } from '$app/paths';
   import { page } from '$app/state';
+  import { internalPath } from '$lib/utils/internalPath';
   import { BookUser, UserPen, UsersRound } from '@lucide/svelte';
   import PageHeader from '$lib/components/layout/PageHeader.svelte';
   import SegmentedControl from '$lib/components/ui/SegmentedControl.svelte';
@@ -33,10 +34,9 @@
   /** A view is an address: the change is a replaced history entry, so Back leaves the page. */
   function select(next: PeopleView) {
     Log.d(`admin.people view -> ${next}`);
-    void goto(resolve('/admin/people') + peopleViewQuery(next), {
-      replaceState: true,
-      keepFocus: true,
-      noScroll: true,
+    void goto(resolve(internalPath(`/admin/people${peopleViewQuery(next)}`)), {
+      replace: true,
+      reset: false,
     });
   }
 

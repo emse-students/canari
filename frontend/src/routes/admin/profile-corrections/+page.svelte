@@ -9,13 +9,17 @@
   import { goto } from '$app/navigation';
   import { resolve } from '$app/paths';
   import { page } from '$app/state';
+  import { internalPath } from '$lib/utils/internalPath';
   import { peopleViewQuery } from '$lib/admin/peopleViews';
   import { Log } from '$lib/utils/Log';
 
   onMount(() => {
     Log.d('admin.profile-corrections redirect -> /admin/people?view=corrections');
-    void goto(resolve('/admin/people') + peopleViewQuery('corrections', page.url.search), {
-      replaceState: true,
-    });
+    void goto(
+      resolve(internalPath(`/admin/people${peopleViewQuery('corrections', page.url.search)}`)),
+      {
+        replace: true,
+      }
+    );
   });
 </script>

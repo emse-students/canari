@@ -16,6 +16,7 @@
   import { goto } from '$app/navigation';
   import { resolve } from '$app/paths';
   import { page } from '$app/state';
+  import { internalPath } from '$lib/utils/internalPath';
   import {
     Copy,
     ExternalLink,
@@ -81,8 +82,8 @@
   function selectTab(next: PersonTab) {
     Log.d(`admin.person tab -> ${next}`);
     void goto(
-      resolve('/admin/people/[id]', { id: encodeURIComponent(id) }) + personTabQuery(next),
-      { replaceState: true, keepFocus: true, noScroll: true }
+      resolve(internalPath(`/admin/people/${encodeURIComponent(id)}${personTabQuery(next)}`)),
+      { replace: true, reset: false }
     );
   }
 

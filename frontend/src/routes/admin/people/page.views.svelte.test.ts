@@ -103,7 +103,7 @@ describe('/admin/people views', () => {
     target.querySelector<HTMLElement>('#admin-people-view-tab-corrections')!.click();
     expect(nav.goto).toHaveBeenCalledWith(
       expect.stringMatching(/\/admin\/people\?view=corrections$/),
-      expect.objectContaining({ replaceState: true })
+      expect.objectContaining({ replace: true })
     );
   });
 
@@ -122,7 +122,7 @@ describe('the old queue routes forward to a view', () => {
     await vi.waitFor(() => expect(nav.goto).toHaveBeenCalledOnce());
     expect(nav.goto).toHaveBeenCalledWith(
       expect.stringMatching(/\/admin\/people\?from=push&view=corrections$/),
-      { replaceState: true }
+      { replace: true }
     );
   });
 
@@ -131,7 +131,7 @@ describe('the old queue routes forward to a view', () => {
     await vi.waitFor(() => expect(nav.goto).toHaveBeenCalledOnce());
     expect(nav.goto).toHaveBeenCalledWith(
       expect.stringMatching(/\/admin\/people\?view=duplicates$/),
-      { replaceState: true }
+      { replace: true }
     );
   });
 });
