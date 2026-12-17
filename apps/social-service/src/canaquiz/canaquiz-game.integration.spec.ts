@@ -350,7 +350,7 @@ maybe('CanaQuiz live game against PostgreSQL (migration 211)', () => {
     ]);
     expect((await games.stateFor(id, 'bob')).reveal).not.toHaveProperty('typed');
 
-    s = await step(id);
+    await step(id);
     const bobStanding = (await games.stateFor(id, 'bob')).ranking?.me;
     expect(bobStanding).toMatchObject({ rank: 2, points: 2450, streak: 2 });
     expect(bobStanding?.gapUp).toMatchObject({ name: 'Alice', points: 500 });

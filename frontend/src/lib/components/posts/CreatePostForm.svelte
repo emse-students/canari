@@ -351,7 +351,7 @@
     });
   }
 
-  /** The events a post as an association may link to, "no event" first. */
+  /** The reader's sentence for a picked event the chosen author cannot link. */
   function eventNotOfAuthorSentence(): string {
     return m.post_event_not_of_author_association({
       association: chosenAssociation?.name ?? m.post_event_author_association_fallback(),
@@ -373,6 +373,15 @@
       isAssociationSelected ? selectedAssociationId : null
     )
   );
+  // Logged at the CHANGE (the derived keeps its value while nothing moves), not in the derivation.
+  $effect(() => {
+    if (unlinkableEvent) {
+      Log.d(
+        'POST_COMPOSER',
+        `selected event ${unlinkableEvent.id} is not organised nor co-organised by the chosen author`
+      );
+    }
+  });
   const linkableEventOptions = $derived(
     linkableEventPickerOptions(offeredCalendarEvents, loadingLinkableEvents)
   );

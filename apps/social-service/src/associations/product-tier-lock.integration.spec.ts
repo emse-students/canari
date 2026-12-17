@@ -155,6 +155,7 @@ maybe("a buyer's cotisation tiers are ranked and written under one lock (Postgre
     // On the admin connection: their `SET lock_timeout` must not stay on a pool connection that
     // later waits on an advisory lock.
     await admin.query(migration(MIGRATION_HELD_TIER));
+    await admin.query(migration('219_product_checkout_confirm_callback_at.sql'));
     await admin.query(migration(MIGRATION_CLOSINGS));
     await admin.query('RESET lock_timeout');
     // The buyers' display names a purchases row is answered with (`enrichPurchaseRecords`).
@@ -580,6 +581,7 @@ maybe("a buyer's cotisation tiers are ranked and written under one lock (Postgre
 
   it('migrations 112 and 113 run a second time cleanly, and leave one column and one unique index', async () => {
     await admin.query(migration(MIGRATION_HELD_TIER));
+    await admin.query(migration('219_product_checkout_confirm_callback_at.sql'));
     await admin.query(migration(MIGRATION_CLOSINGS));
     await admin.query('RESET lock_timeout');
 

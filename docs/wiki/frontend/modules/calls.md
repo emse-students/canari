@@ -1159,7 +1159,7 @@ ring is true, and the handover ends the CallKit call the moment the app is in fr
   ([backlog](../../backlog.d/group-calls-roster-resume-and-ios-ring.md#p2---a-callkit-decline-is-still-refused-for-a-user-whose-launch-signs-in-by-itself-review-of-2782-2026-10-31)).
   And with the guard released at the PIN gate, an old-PIN recovery's blind install can erase a
   background write made during its PIN check
-  ([backlog](../../backlog.d/mls-state-ownership-native-checkpoint-and-resume.md#p2---an-old-pin-recovery-installs-bytes-it-read-before-the-pin-check-with-no-compare-under-the-lock-review-of-2782-2026-10-31)).
+  ([backlog](../../backlog.d/mls-state-ownership-native-checkpoint-and-resume.md#p2---an-old-pin-recovery-installs-bytes-it-read-before-the-pin-check-with-no-compare-under-the-lock-review-of-2782)).
 
 **Owed on the iPhone** (TestFlight with this change, against dev, **the app unlocked by its PIN -
 neither biometrics nor "stay signed in"**, which sign in in the background and are the limitation

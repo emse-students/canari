@@ -56,6 +56,9 @@ class PickCopyState {
   apply(event: PickCopyEvent): void {
     switch (event.phase) {
       case 'start':
+        // A new copy of this name supersedes a refusal nobody consumed, so a later unrelated
+        // failed pick cannot read "too large".
+        this.#refusals.delete(event.name);
         this.reading = { percent: null };
         return;
       case 'progress':
