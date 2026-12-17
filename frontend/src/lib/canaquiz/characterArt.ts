@@ -231,6 +231,8 @@ interface HatDef {
   edge: (x: number) => number;
   /** The hat is drawn in the outfit colour. */
   takesColour: boolean;
+  /** The hat's highest point (y, before the lift), so a lift never pushes it out of the frame. */
+  top?: number;
   /** A mohawk's crest comes through the hat (a crown, a wreath) instead of lying flat under it. */
   crest?: boolean;
   /** The hat's own drawing, in the validated mock-up's coordinates (the caller lifts it by 9). */
@@ -300,6 +302,7 @@ const HATS: readonly (HatDef | null)[] = [
     mode: 'perch',
     edge: flat(57),
     takesColour: false,
+    top: -13,
     art: () =>
       P('62,66 138,66 100,-4', 'var(--color-cq-party-red)') +
       P('100,-4 138,66 100,66', 'var(--color-cq-party-red-shade)') +
@@ -346,6 +349,7 @@ const HATS: readonly (HatDef | null)[] = [
     mode: 'cover',
     edge: flat(63),
     takesColour: false,
+    top: -26,
     art: () =>
       P('100,-26 138,62 62,62', 'var(--color-cq-wizard)') +
       P('100,-26 138,62 100,62', 'var(--color-cq-wizard-shade)') +
@@ -414,22 +418,31 @@ const pair = (left: string, right: string, lit: string, shade: string): string =
 interface OutfitDef {
   /** The outfit is drawn in the outfit colour. */
   takesColour: boolean;
+  /** A hood: worn up it replaces the hair it covers. */
+  hood?: boolean;
   /** What hangs behind the body (a hood, a cape). */
-  back?: (c: string, contrast: string) => string;
-  /** The torso; `s` is the neck's skin colour for a neckline that shows it. */
-  art: (c: string, s: string) => string;
+  back?: (c: string, contrast: string, hatted: boolean) => string;
+  /** The torso; `s` is the neck's skin colour for a neckline that shows it, `i` the colour's index. */
+  art: (c: string, s: string, i: number) => string;
+  /** Drawn over the head, under the hat: a hood worn up (only without a hat; with one it is rolled down by `back`). */
+  front?: (c: string) => string;
 }
 
 const OUTFITS: readonly OutfitDef[] = [
   // 0 Grand uniforme: the original navy tunic, white diagonal lapel, gold buttons and epaulettes;
-  // the outfit colour tints the cloth (a seventh of it), the shapes are never changed
+  // colour 0 is today's navy, the others mix the colour into the cloth, the shapes never change
   {
     takesColour: true,
-    art: (c) =>
-      P(BODY, `color-mix(in srgb, var(--color-cq-navy) 86%, ${c})`) +
+    art: (c, _s, i) =>
+      P(
+        BODY,
+        i === 0 ? 'var(--color-cq-navy)' : `color-mix(in srgb, var(--color-cq-navy) 52%, ${c})`
+      ) +
       P(
         '100,134 134,134 154,146 150,240 100,240',
-        `color-mix(in srgb, var(--color-cq-navy-lit) 86%, ${c})`
+        i === 0
+          ? 'var(--color-cq-navy-lit)'
+          : `color-mix(in srgb, var(--color-cq-navy-lit) 52%, ${c})`
       ) +
       P('98,139 130,145 91,214', 'var(--color-cq-paper)') +
       [152, 168, 184, 200]
@@ -553,8 +566,8 @@ const OUTFITS: readonly OutfitDef[] = [
       P('100,146 116,146 114,200 100,200', SHADE) +
       P('84,146 86,146 88,200 86,200', 'var(--color-cq-gold)') +
       P('114,146 116,146 114,200 112,200', 'var(--color-cq-gold-shade)') +
-      P('93,160 107,160 107,166 93,166', 'var(--color-cq-white)') +
-      P('97,154 103,154 103,178 97,178', 'var(--color-cq-white)') +
+      P('90,154 100,162 110,154 110,160 100,168 90,160', 'var(--color-cq-white)') +
+      P('90,167 100,175 110,167 110,173 100,181 90,173', 'var(--color-cq-white)') +
       pair(
         '76,134 100,134 100,146 82,146',
         '100,134 124,134 118,146 100,146',
@@ -575,26 +588,73 @@ const OUTFITS: readonly OutfitDef[] = [
         )
         .join(''),
   },
-  // 8 Costume de dino: a hooded suit in the colour, spikes along the hood, a pale banded belly
+  // 8 Costume de dino: a hooded onesie in the colour. Worn up (no hat) the hood covers the top of the
+  // head and frames the face like an open mouth: snout, two eyes, teeth, a row of back spikes. With a
+  // hat the hood is rolled down on the shoulders and the hair stays. A pale banded belly.
   {
     takesColour: true,
-    back: (c) =>
-      [76, 88, 100, 112, 124]
-        .map((x: number, i: number) => {
-          const base = 30 - Math.abs(2 - i) * 2;
-          const tip = 6 + Math.abs(2 - i) * 7;
-          const pts = `${x - 6},${base} ${x + 6},${base} ${x},${tip}`;
-          return `<polygon points="${pts}" fill="${c}"/><polygon points="${pts}" fill="${SHADE}"/><polygon points="${pts}" fill="${SHADE}"/>`;
+    hood: true,
+    back: (c, _contrast, hatted) =>
+      hatted
+        ? [
+            [50, 144],
+            [59, 139],
+            [150, 144],
+            [141, 139],
+          ]
+            .map(([x, y]: number[]) => {
+              const pts = `${x - 7},${y + 8} ${x + 7},${y + 8} ${x},${y - 12}`;
+              return `<polygon points="${pts}" fill="${c}"/><polygon points="${pts}" fill="${SHADE}"/><polygon points="${pts}" fill="${SHADE}"/>`;
+            })
+            .join('') +
+          `<path d="M62 144 Q60 118 100 116 Q140 118 138 144 Z" fill="${c}"/><path d="M62 144 Q60 118 100 116 Q140 118 138 144 Z" fill="${SHADE}"/>`
+        : [72, 86, 100, 114, 128]
+            .map((x: number, i: number) => {
+              const base = 30 - Math.abs(2 - i) * 3;
+              const tip = 4 + Math.abs(2 - i) * 8;
+              const pts = `${x - 7},${base} ${x + 7},${base} ${x},${tip}`;
+              return `<polygon points="${pts}" fill="${c}"/><polygon points="${pts}" fill="${SHADE}"/><polygon points="${pts}" fill="${SHADE}"/>`;
+            })
+            .join('') +
+          `<circle cx="100" cy="80" r="56" fill="${c}"/><circle cx="100" cy="80" r="56" fill="${SHADE}"/><circle cx="100" cy="80" r="56" fill="${SHADE}"/>`,
+    front: (c) => {
+      const hood =
+        'M43 80 A57 57 0 1 0 157 80 A57 57 0 1 0 43 80 Z M64 96 A36 40 0 1 0 136 96 A36 40 0 1 0 64 96 Z';
+      const eye = (x: number) =>
+        `<circle cx="${x}" cy="40" r="7.5" fill="var(--color-cq-white)"/><circle cx="${x + (x < 100 ? 1.5 : -1.5)}" cy="41" r="3.4" fill="var(--color-cq-pupil)"/>`;
+      const teeth = [78, 88, 100, 112, 122]
+        .map((x: number) => {
+          const y = 96 - 40 * Math.sqrt(1 - ((x - 100) / 36) ** 2);
+          return P(
+            `${x - 4.5},${(y - 1).toFixed(1)} ${x + 4.5},${(y - 1).toFixed(1)} ${x},${(y + 8).toFixed(1)}`,
+            'var(--color-cq-white)'
+          );
         })
-        .join('') +
-      `<circle cx="100" cy="80" r="56" fill="${c}"/><path d="M100 24 A56 56 0 0 1 100 136 Z" fill="${SHADE}"/>`,
+        .join('');
+      return (
+        `<path d="${hood}" fill-rule="evenodd" fill="${c}"/>` +
+        `<path d="M100 23 A57 57 0 0 1 100 137 L100 136 A36 40 0 0 0 100 56 Z" fill="${SHADE}"/>` +
+        `<ellipse cx="100" cy="35" rx="21" ry="11" fill="var(--color-cq-white)" fill-opacity=".24"/>` +
+        `<circle cx="93" cy="33" r="2" fill="${SHADE}"/><circle cx="107" cy="33" r="2" fill="${SHADE}"/>` +
+        eye(76) +
+        eye(124) +
+        teeth
+      );
+    },
     art: (c) =>
       torso(c) +
-      `<path d="M78 134 Q100 146 122 134 L128 190 L72 190 Z" fill="var(--color-cq-white)" fill-opacity=".42"/>` +
-      [148, 158, 168, 178]
+      [
+        [84, 148],
+        [116, 148],
+        [80, 164],
+        [120, 164],
+        [100, 160],
+        [92, 176],
+        [108, 176],
+      ]
         .map(
-          (y: number) =>
-            `<path d="M${76 - (y - 148) * 0.1} ${y} Q100 ${y + 6} ${124 + (y - 148) * 0.1} ${y}" stroke="${c}" stroke-opacity=".55" stroke-width="1.8" fill="none" stroke-linecap="round"/>`
+          ([x, y]: number[]) =>
+            `<rect x="${x - 9}" y="${y - 5}" width="18" height="10" rx="5" fill="var(--color-cq-white)" fill-opacity=".4"/>`
         )
         .join('') +
       halves(false),
@@ -729,12 +789,13 @@ export function characterSvg(requested: CanaquizCharacter, mood: CharacterMood):
   // hair a covering hat turns it into a band under the hat, a perching one leaves the dome.
   const rides = hat !== null && (hat.mode === 'perch' || HAIR_LIFT[spec.hair] > 0);
   const covering = hat !== null && !rides ? hat : null;
-  const lift = 9 + (rides ? HAIR_LIFT[spec.hair] : 0);
-  const crest = hat === null || hat.crest === true;
-  const rawFront = hairFront(spec.hair, hc, covering?.edge ?? null, hat === null, crest);
+  const lift = Math.max(9, Math.min(9 + (rides ? HAIR_LIFT[spec.hair] : 0), (hat?.top ?? 0) + 42));
+  const hooded = outfit.hood === true && hat === null;
+  const crest = !hooded && (hat === null || hat.crest === true);
+  const rawFront = hairFront(spec.hair, hc, covering?.edge ?? null, hat === null && !hooded, crest);
   // The mohawk's stubble, and the fronts that merge into their own volume, get no edge of their own.
   const front = [2, 3, 5].includes(spec.hair) ? rawFront : edged(rawFront, hc);
   return inlineTokenPaints(
-    `<svg viewBox="22 -44 156 228" xmlns="http://www.w3.org/2000/svg" aria-hidden="true" focusable="false">${edged(hairBack(spec.hair, hc, covering !== null), hc)}${outfit.back?.(oc, OUTFIT_COLORS[(spec.outfitColor + 3) % OUTFIT_COLORS.length]) ?? ''}${outfit.art(oc, s2)}${P('88,112 112,112 112,134 88,134', s2)}<path d="M64 96 L63 66 Q63 37 100 35 Q137 37 137 66 L136 96 L120 118 L100 124 L80 118 Z" fill="${s1}"/><path d="M100 35 Q137 37 137 66 L136 96 L120 118 L100 124 Z" fill="${s2}"/>${P('64,80 58,84 60,94 65,96', s2)}${P('136,80 142,84 140,94 135,96', s2)}${face(m, spec.accessory, hc)}${front}${hat ? `<g transform="translate(0,-${lift})">${hat.art(oc)}</g>` : ''}</svg>`
+    `<svg viewBox="22 -44 156 228" xmlns="http://www.w3.org/2000/svg" aria-hidden="true" focusable="false">${hooded && (spec.hair === 3 || spec.hair === 4) ? '' : edged(hairBack(spec.hair, hc, covering !== null), hc)}${outfit.back?.(oc, OUTFIT_COLORS[(spec.outfitColor + 3) % OUTFIT_COLORS.length], hat !== null) ?? ''}${outfit.art(oc, s2, spec.outfitColor)}${P('88,112 112,112 112,134 88,134', s2)}<path d="M64 96 L63 66 Q63 37 100 35 Q137 37 137 66 L136 96 L120 118 L100 124 L80 118 Z" fill="${s1}"/><path d="M100 35 Q137 37 137 66 L136 96 L120 118 L100 124 Z" fill="${s2}"/>${P('64,80 58,84 60,94 65,96', s2)}${P('136,80 142,84 140,94 135,96', s2)}${face(m, spec.accessory, hc)}${front}${hooded ? (outfit.front?.(oc) ?? '') : ''}${hat ? `<g transform="translate(0,-${lift})">${hat.art(oc)}</g>` : ''}</svg>`
   );
 }
