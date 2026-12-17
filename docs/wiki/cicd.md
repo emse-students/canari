@@ -2133,6 +2133,10 @@ ghcr.io/emse-students/canari/<service>:<tag>
 different commits. Production is deployed by the release's `v<version>`; dev by its moving `dev`
 (a rollback of dev is not a goal).
 
+## A pull request has one CI run: a newer push replaces the old head's
+
+`ci.yml` has a top-level `concurrency`: the group is the pull request's number and `cancel-in-progress` is on, for the `pull_request` event ONLY. Every other event (`push` on `main`, `workflow_dispatch`) gets a group of its own, the run id, so it is neither cancelled nor serialised: `release-preflight.sh` reads their `CI passed` as the verdict on a commit. A check belongs to a commit, so the cancelled run's failed `CI passed` stays on the replaced head and the new head has its own; `arm-auto-merge.yml` arms the pull request and reads the newest `CI passed` ON THE HEAD IT JUDGED. `ci.yml` listens to the default `pull_request` types and never reads the draft flag, so `ready_for_review` starts no run and the draft's finished results are the ready pull request's. `ci-passed-gate.test.mjs` evaluates the two expressions for each event and asserts all of this.
+
 ## Hosted runners are pinned to `ubuntu-24.04`, never `ubuntu-latest` (2026-10-18)
 
 GitHub moves `ubuntu-latest` to Ubuntu 26 on 2026-10-19. Every hosted job now says `runs-on: ubuntu-24.04`,
