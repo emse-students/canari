@@ -222,6 +222,9 @@ export async function forgetGroupsAbsentFromServer(
   // reads are independent; the forgets below mutate the WASM and stay sequential, in the snapshot's
   // order.
   const fates = new Map<string, AbsentLocalGroupVerdict>();
+  // ONE request for the rows of all of them (`POST /api/mls/group-rows`): N distinct addresses were
+  // what the host's crawl protection counts. Each read below takes its primed row.
+  await mlsService.primeGroupRows?.(toAsk);
   const failures = await forEachBounded(
     toAsk,
     NETWORK_READ_CONCURRENCY,
@@ -230,6 +233,7 @@ export async function forgetGroupsAbsentFromServer(
     },
     (groupId) => `${groupId.slice(0, 8)}…`
   );
+  await mlsService.releasePrimedGroupRows?.(toAsk);
   // A READ THAT THREW DECIDED NOTHING, so its group is KEPT: forgetting is destructive and is only
   // done on an answer. One line for the pass, not one per group - the same cause (a dropped link)
   // answers every group alike.

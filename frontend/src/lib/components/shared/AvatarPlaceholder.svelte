@@ -12,6 +12,7 @@
    */
   import type { Snippet } from 'svelte';
   import { avatarHueIndex } from '$lib/utils/avatar';
+  import { nearViewportWhen } from '$lib/actions/nearViewportWhen';
 
   interface Props {
     /** Stable id of the entity the placeholder stands for. */
@@ -24,9 +25,22 @@
     ariaLabel?: string;
     /** A glyph drawn in place of initials. */
     children?: Snippet;
+    /**
+     * Called once when the placeholder first comes near the screen. For an avatar that fetches its
+     * image only then: the placeholder holds the place (same box, no layout shift) until it does.
+     */
+    onnear?: () => void;
   }
 
-  let { seed, initials = '', class: className = '', title, ariaLabel, children }: Props = $props();
+  let {
+    seed,
+    initials = '',
+    class: className = '',
+    title,
+    ariaLabel,
+    children,
+    onnear,
+  }: Props = $props();
 
   const hue = $derived(avatarHueIndex(seed));
 </script>
@@ -34,6 +48,7 @@
 <div
   class="avatar-placeholder flex items-center justify-center font-bold select-none {className}"
   data-hue={hue}
+  use:nearViewportWhen={onnear}
   {title}
   aria-label={ariaLabel}
 >

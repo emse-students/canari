@@ -17,7 +17,7 @@ import {
   Headers,
 } from '@nestjs/common';
 import { InjectRepository } from '@nestjs/typeorm';
-import { EntityManager, IsNull, Not, Repository } from 'typeorm';
+import { EntityManager, In, IsNull, Not, Repository } from 'typeorm';
 import * as crypto from 'crypto';
 import Redis from 'ioredis';
 import {
@@ -51,6 +51,23 @@ import {
 import { MessagingService } from '../services/messaging.service';
 import { creationStatesAGroupName, servedConversationName } from '../utils/sealed-group-name';
 import { RouteParams } from '../common/route-params';
+
+/**
+ * MIRRORED BY `GROUP_ROWS_MAX_GROUPS` in `frontend/src/lib/mls-client/mlsDeliveryApi.ts`, which
+ * chunks to it: a request over the cap is refused whole.
+ */
+export const GROUP_ROWS_MAX_GROUPS = 100;
+const UUID_RE = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
+
+/**
+ * The one visible shape of a group row, shared by the single read and the batch read so they can
+ * never disagree. `createdBy` is internal (it decides the creation bootstrap) and a GROUP's name is
+ * never served (sealed names): a DM's key only.
+ */
+function visibleGroupRow(g: Group, baseEpoch: number | null) {
+  const { createdBy: _createdBy, ...visible } = g;
+  return { ...visible, name: servedConversationName(g), groupId: g.id, baseEpoch };
+}
 
 /**
  * MLS group lifecycle: create, read, delete, and epoch management. There is no rename: a group's name
@@ -577,13 +594,51 @@ export class GroupsController {
     // `createdBy` is internal - it decides the creation bootstrap and nothing a client reads - so it
     // never leaves the service, whoever holds the id.
     // Nor does a GROUP's name: the server answers none (sealed names, slice C) - a DM's key only.
-    const { createdBy: _createdBy, ...visible } = g;
-    return {
-      ...visible,
-      name: servedConversationName(g),
-      groupId: g.id,
-      baseEpoch: base?.baseEpoch ?? null,
-    };
+    return visibleGroupRow(g, base?.baseEpoch ?? null);
+  }
+
+  /**
+   * `POST /mls/group-rows` - the rows of MANY groups in ONE request, each exactly as
+   * `GET /mls/groups/:groupId` answers it (an absent id is `{ found: false }`, spelt the same).
+   *
+   * WHY: every key-distribution group (one per community and private salon) is absent from the
+   * user's group list by construction, so a device asked `GET /mls/groups/:id` once per community
+   * at EVERY connection - one distinct address each, which the host's crawl protection counts one
+   * by one. One body replaces them. It carries the SAME information under the SAME guard as the
+   * single read (no membership check, as there), so it discloses nothing the single read did not.
+   *
+   * A path of its own, never under `mls/groups/`, so no `mls/groups/:groupId` route can match it.
+   * Old clients keep the single read.
+   */
+  @UseGuards(HeaderAuthGuard)
+  @Post('mls/group-rows')
+  async getGroupRows(
+    @Body() body: { groupIds?: unknown } | undefined
+  ): Promise<{ groups: Record<string, unknown> }> {
+    const requested = body?.groupIds;
+    if (!Array.isArray(requested)) throw new BadRequestException('groupIds must be an array');
+    if (requested.length > GROUP_ROWS_MAX_GROUPS) {
+      throw new BadRequestException(`At most ${GROUP_ROWS_MAX_GROUPS} groups per request`);
+    }
+    const ids = [...new Set(requested.map((g) => sanitizeQueryValue(g, 'groupId')))];
+    // The id column is a uuid: the single read's route refuses anything else, so does this one.
+    if (ids.some((id) => !UUID_RE.test(id)))
+      throw new BadRequestException('groupIds must be uuids');
+    const groups: Record<string, unknown> = {};
+    if (ids.length === 0) return { groups };
+    const rows = await this.groupRepo.find({ where: { id: In(ids) } });
+    const bases = await this.groupInfoRepo.find({
+      select: { groupId: true, baseEpoch: true },
+      where: { groupId: In(ids) },
+    });
+    const baseOf = new Map(bases.map((b) => [b.groupId, b.baseEpoch]));
+    const byId = new Map(rows.map((r) => [r.id, r]));
+    for (const id of ids) {
+      const g = byId.get(id);
+      groups[id] = g ? visibleGroupRow(g, baseOf.get(id) ?? null) : { found: false };
+    }
+    this.logger.log(`[GET_GROUP_ROWS] asked=${ids.length} found=${byId.size}`);
+    return { groups };
   }
 
   @UseGuards(HeaderAuthGuard)

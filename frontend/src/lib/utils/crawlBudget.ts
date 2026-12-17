@@ -1,0 +1,27 @@
+/**
+ * The host in front of Canari blocks an address that asks for many DIFFERENT non-static GET
+ * addresses in a short time (the host's crawl protection). This is the counting rule the opening
+ * tests assert against: a GET counts by its LAST PATH SEGMENT unless the path looks static (an image
+ * or script extension) or sits under `/api/users`.
+ */
+
+/** What the host treats as static, so never counted. */
+const STATIC_EXTENSION = /\.(?:avif|webp|png|jpe?g|gif|svg|ico|css|js|mjs|woff2?|ttf|map)$/i;
+
+/** The most distinct non-static last segments one opening may cost. */
+export const OPENING_CEILING = 10;
+
+/** The distinct last path segments of the non-static GETs among `requests` (`"GET <url>"`-free: pass url + method). */
+export function distinctDynamicSegments(
+  requests: Array<{ method?: string; url: string }>
+): string[] {
+  const seen = new Set<string>();
+  for (const { method = 'GET', url } of requests) {
+    if (method.toUpperCase() !== 'GET') continue;
+    const path = new URL(url, 'https://canari.invalid').pathname;
+    if (path.startsWith('/api/users')) continue;
+    if (STATIC_EXTENSION.test(path)) continue;
+    seen.add(path.split('/').filter(Boolean).pop() ?? '');
+  }
+  return [...seen];
+}

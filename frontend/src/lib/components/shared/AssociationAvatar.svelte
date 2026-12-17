@@ -4,6 +4,7 @@
   import AvatarPlaceholder from '$lib/components/shared/AvatarPlaceholder.svelte';
   import { associationLogoSrc } from '$lib/associations/api';
   import {
+    isAssociationLogoHeld,
     releaseAssociationLogoDisplayUrl,
     resolveAssociationLogoDisplayUrl,
   } from '$lib/utils/associationLogoCache';
@@ -28,6 +29,13 @@
   let imageFailed = $state(false);
   let displaySrc = $state<string | null>(null);
   let triedDirectFallback = $state(false);
+  /**
+   * Whether the tile has come near the screen. A logo is a request (`/api/media/public/<id>`, one
+   * path per association, which the host's crawl protection counts one by one), so a directory of
+   * 200 tiles asked for 200 logos in a second, off-screen ones included. The placeholder, which has
+   * the same box, stands until then.
+   */
+  let near = $state(false);
 
   const src = $derived(associationLogoSrc(logoUrl ?? undefined));
   const initials = $derived(getInitials(name));
@@ -42,6 +50,11 @@
     if (!httpUrl) {
       displaySrc = null;
       imageFailed = false;
+      return;
+    }
+    // A logo already held in memory costs nothing: it shows at once, near or not.
+    if (!near && !isAssociationLogoHeld(httpUrl)) {
+      displaySrc = null;
       return;
     }
     imageFailed = false;
@@ -91,6 +104,7 @@
   <AvatarPlaceholder
     seed={id}
     {initials}
+    onnear={() => (near = true)}
     class="{shapeClasses} shrink-0 shadow-sm {sizeClasses}"
     title={name}
     ariaLabel={m.association_logo_aria_label({ name })}

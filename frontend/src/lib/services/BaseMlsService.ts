@@ -6596,6 +6596,14 @@ export abstract class BaseMlsService implements IMlsService {
     return this.delivery.getAddressedAnswersSupported(groupId, forUserId);
   }
 
+  async primeGroupRows(groupIds: string[]): Promise<void> {
+    await this.delivery.primeGroupRows(groupIds);
+  }
+
+  async releasePrimedGroupRows(groupIds: string[]): Promise<void> {
+    this.delivery.releasePrimedGroupRows(groupIds);
+  }
+
   async getGroupRosters(groupIds: string[]): Promise<GroupRosterBatch> {
     return this.delivery.fetchGroupRosters(groupIds);
   }

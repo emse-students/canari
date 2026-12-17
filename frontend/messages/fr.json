@@ -896,6 +896,7 @@
   "settings_blocked_empty": "Tu n'as bloqué personne.",
   "settings_blocked_unblock_button": "Débloquer",
   "settings_blocked_load_error": "Impossible de charger la liste des personnes bloquées.",
+  "settings_blocked_unreachable": "Le serveur ne répond pas pour le moment. Réessaie dans un instant.",
   "settings_blocked_unblock_error": "Impossible de débloquer cette personne.",
   "settings_notifications_heading": "Notifications",
   "settings_notifications_subtitle": "Choisis ce qui peut te notifier, sur tous les appareils connectés à ton compte.",
