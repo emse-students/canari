@@ -42,6 +42,7 @@ run_all() {
   echo "ts=$ALL_TS"
   echo "frontend=true"
   echo "frontend_build=true"
+  echo "visual=true"
   echo "harness=true"
   echo "android=true"
   echo "android_app=true"
@@ -241,6 +242,17 @@ else
   echo "frontend_build=false"
 fi
 
+# -- The visual diff (docs/wiki/frontend/demo-mode.md) --
+# Runs only when something the interface DRAWS changed: a source, style, message or static file of
+# the frontend that is not a test, or the demo build and its shooter. A docs-only pull request, a
+# backend one and a test-only one have nothing to compare.
+VISIBLE="$(grep -E "^frontend/(src|static|messages)/|^frontend/(vite|kit|svelte)\.config|^frontend/demo/|^tools/demo-screenshots/" <<<"$CHANGED" | grep -vE "\.(test|spec)\.[a-z]+$" || true)"
+if [[ -n "$VISIBLE" ]]; then
+  echo "visual=true"
+else
+  echo "visual=false"
+fi
+
 # -- Android unit tests --
 # Two paths, and they are not the same kind of thing. `gen/android` is the committed
 # (though generated) Android client, and a change to its Kotlin is what the ladder suite
@@ -275,7 +287,6 @@ if has '^frontend/src-tauri/gen/android/' || \
    has '^frontend/src-tauri/(plugins|patches)/' || \
    has '^frontend/mls-core/' || \
    has '^rust-toolchain\.toml$' || \
-   has '^\.github/actions/gradle-app-cache/' || \
    has '^\.github/scripts/android-app-compile\.sh$'; then
   echo "android_app=true"
 else

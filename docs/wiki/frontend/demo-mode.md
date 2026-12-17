@@ -55,10 +55,50 @@ fetch; `demoBuild.test.ts` fails when `src/` reads a host variable the list lack
 
 Mail (it talks IMAP over TLS inside WASM: the screen shows its closed state), calls, lives, payments,
 and any screen not listed here: it shows what its missing fixture leaves, and says so on the console.
-Covered: feed, conversation list and an open conversation, a community and its salon, agenda, an
+Covered: feed, conversation list and an open conversation, a community and its salon list (the salon's own messages are not faked), agenda, an
 association page, forms, settings, games (minesweeper, CanaQuiz list).
 
 ## Adding a fixture
 
 Add `get<AppType>('/api/path', () => value)` to the right `routes/` file; `:name` segments are
 parameters. Keep everything obviously fictional (Fictif / Exemple) and deterministic.
+
+## Before and after on a pull request
+
+The job pair `visual-shoot` / `visual-comment` of `ci.yml` (no fifth visible workflow) runs when the
+`visual` scope of `ci-scopes.sh` is true: a non-test file of `frontend/src`, `static`, `messages`, the
+build config, `frontend/demo` or `tools/demo-screenshots` changed. A docs-only or backend-only pull
+request skips both. **Neither is a need of `CI passed`** (`ci-passed-gate.test.mjs` lists them as the
+only advisory jobs): a difference informs the reviewer, never blocks. A crash of the tool goes red on
+the job and is said in the comment.
+
+- `visual-shoot` (`contents: read`, runs the pull request's code): builds the demo of the base commit
+  and of the merge commit, shoots both with THE PULL REQUEST'S shooter (`tools/demo-screenshots`,
+  so a change of the shooter never reads as a change of the interface), 10 screens x light/dark x
+  phone/desktop = 40 pictures a side, compares pixel for pixel with NO tolerance, uploads an artifact.
+  A base from before the demo existed is said ("la base n'a pas encore le mode démo"), not failed.
+- `visual-comment` (`contents: write`, `pull-requests: write`, never for a fork): runs only code of the
+  BASE commit, treats the artifact as data (a picture name must be `<screen>-<theme>-<viewport>.png` of a
+  screen the base knows, under 2 MiB), publishes the differing pictures and updates ONE comment found by a
+  hidden marker. A fork's token is read-only and its code never gets a write token: a fork reads the
+  artifact and the job summary.
+- **Where the pictures live**: the branch `ci-screenshots` of this repository (`pr-<n>/<run>/{before,after}/`),
+  served by raw.githubusercontent.com, which renders in the comment of a public repository. The branch
+  holds ONE amended commit, so it never grows a history; each run replaces its pull request's directory
+  and removes those of pull requests no longer open (no `closed` trigger, which would run the whole suite
+  on every close). **Rejected: a hosted preview or image service** (owner, 2026-12-16: no hosted site).
+  **Rejected: the workflow artifact alone**: it cannot be embedded in a comment, needs a login and expires.
+  **Rejected: base64 in the comment**: a comment is capped at 65,536 characters, one picture is far more.
+  **Rejected: release assets**: they fill the release list (`gh release list` is the shipped version).
+- **Why the pixels are stable** (fixed at the source): the clock is the demo's; the time zone is
+  Europe/Paris and the locale fr-FR by DevTools; reduced motion is on and every CSS animation is off; the
+  rasteriser is software with no sub-pixel text or hinting and one colour profile (`RASTER_FLAGS` in
+  `session.mjs`); the shot is taken once several consecutive frames are byte-identical (6, more for the busiest
+  screens); fonts are awaited; the per-place "seen" markers are cleared so the unread dot never depends on
+  screen order; a Chrome launch that never answers a screenshot is retried whole. Known residue: the open
+  conversation shot on the desktop width occasionally differs by a few hundred pixels between two shoots of
+  the SAME build (a list row race, not yet explained), so that one screen may show a false difference; a screen waits for text that proves it is drawn; a screen whose
+  data no fixture answers ("[DEMO] unhandled request") fails the shoot by name instead of being compared.
+- Run it by hand: `cd frontend && bun run demo:build`, then
+  `bun tools/demo-screenshots/shoot.mjs --build frontend/build --out shots/after`, the same on a checkout
+  of the base into `shots/before`, then `bun tools/demo-screenshots/compare.mjs --before shots/before --after shots/after --out visual`.

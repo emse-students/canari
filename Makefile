@@ -383,9 +383,10 @@ test-ci-scripts: lint-ci-scripts
 	@bash .github/scripts/tests/dependency-ceiling.test.sh
 	@bash .github/scripts/tests/mls-forward-compat.test.sh
 	@bash .github/scripts/tests/android-scope.test.sh
+	@bash .github/scripts/tests/visual-scope.test.sh
+	@bun .github/scripts/tests/gradle-cache-key.test.mjs
 	@bun .github/scripts/tests/changes-outputs.test.mjs
 	@bun .github/scripts/tests/ci-passed-gate.test.mjs
-	@bun .github/scripts/tests/gradle-cache-key.test.mjs
 	@bun .github/scripts/tests/smoke-login.test.mjs
 	@bun .github/scripts/tests/ssr-routes.test.mjs
 	@bash .github/scripts/tests/dependabot-cargo-reach.test.sh
@@ -470,6 +471,7 @@ test-ci-scripts: lint-ci-scripts
 	@bun tools/test-inventory/lib.test.mjs
 	@bun test tools/store-listings
 	@bun test tools/store-screenshots
+	@bun test tools/demo-screenshots
 	@bun test tools/call-audio-fidelity
 	@bun test tools/video-av-sync
 	@bun test tools/sfu-e2ee-probe
