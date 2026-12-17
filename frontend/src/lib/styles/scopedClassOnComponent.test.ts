@@ -12,9 +12,22 @@ import { describe, expect, it } from 'vitest';
 import { withoutAnyComments } from './markupSources';
 import { svelteSources } from './markupTree';
 
+/**
+ * Where the file's first `<style>` block sits, found by position and never by rewriting the text:
+ * `start`/`end` bound the whole element, `inner` is its CSS. Null when the file has none.
+ */
+function styleBlockOf(text: string): { start: number; end: number; inner: string } | null {
+  const start = text.indexOf('<style');
+  if (start < 0) return null;
+  const openEnd = text.indexOf('>', start);
+  const close = text.indexOf('</style>', openEnd + 1);
+  if (openEnd < 0 || close < 0) return null;
+  return { start, end: close + '</style>'.length, inner: text.slice(openEnd + 1, close) };
+}
+
 /** The class names a `<style>` block scopes (a `:global(...)` selector is not scoped). */
 export function scopedClassesOf(text: string): Set<string> {
-  const style = /<style[^>]*>([\s\S]*?)<\/style>/.exec(text)?.[1];
+  const style = styleBlockOf(text)?.inner;
   const found = new Set<string>();
   if (!style) return found;
   const css = withoutAnyComments(style)
@@ -31,7 +44,12 @@ export function scopedClassesOf(text: string): Set<string> {
 
 /** The literal class tokens each component tag of the markup passes, with their line. */
 export function componentClassTokens(text: string): { tag: string; token: string; line: number }[] {
-  const markup = withoutAnyComments(text).replace(/<style[\s\S]*?<\/style>/, '');
+  const commentFree = withoutAnyComments(text);
+  const block = styleBlockOf(commentFree);
+  // The markup is what lies outside the style block: slice around it, nothing is substituted.
+  const markup = block
+    ? commentFree.slice(0, block.start) + commentFree.slice(block.end)
+    : commentFree;
   const out: { tag: string; token: string; line: number }[] = [];
   for (const open of markup.matchAll(/<([A-Z][\w.]*)(?=[\s/>])/g)) {
     let i = open.index + open[0].length;
@@ -69,6 +87,17 @@ describe('the scoped-class helpers', () => {
     const text =
       '<Button onclick={() => a > b} class="x y {cond ? \'z\' : \'\'}">t</Button><div class="no"></div>';
     expect(componentClassTokens(text).map((t) => t.token)).toEqual(['x', 'y']);
+  });
+
+  it('catches a scoped class handed to a component, and ignores the style block itself', () => {
+    const text =
+      '<Button class="glass">t</Button><style>.glass { color: red } .x::after { content: "<Fake class=\"glass\">" }</style><Card class="plain" />';
+    const scoped = scopedClassesOf(text);
+    const handed = componentClassTokens(text)
+      .map((t) => t.token)
+      .filter((token) => scoped.has(token));
+    expect(handed).toEqual(['glass']);
+    expect(componentClassTokens(text).map((t) => t.tag)).toEqual(['Button', 'Card']);
   });
 });
 
