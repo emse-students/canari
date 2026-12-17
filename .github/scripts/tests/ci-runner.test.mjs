@@ -17,7 +17,7 @@
  * Usage: bun .github/scripts/tests/ci-runner.test.mjs   (no arguments, no network)
  */
 import { readFileSync } from 'node:fs';
-import { spawnSync } from 'node:child_process';
+import { spawn, spawnSync } from 'node:child_process';
 import { resolve, dirname } from 'node:path';
 import { fileURLToPath } from 'node:url';
 
@@ -39,7 +39,7 @@ const REPO = 'emse-students/canari';
 function decide(env) {
   const r = spawnSync('bash', ['.github/scripts/ci-runner.sh'], {
     cwd: repoRoot,
-    env: { PATH: process.env.PATH, ...env },
+    env: { PATH: process.env.PATH, BOX_QUEUED: '0', HOSTED_QUEUED: '0', ...env },
     encoding: 'utf8',
   });
   if (r.status !== 0) return `exit ${r.status}`;
@@ -65,6 +65,19 @@ const cases = [
   ['issue_comment, switch on', { EVENT_NAME: 'issue_comment', REPO, SWITCH: 'on' }, HOSTED],
   ['schedule, switch on', { EVENT_NAME: 'schedule', REPO, SWITCH: 'on' }, HOSTED],
   ['a fork whose owner differs only by case', { EVENT_NAME: 'pull_request', HEAD_REPO: 'Emse-Students/canari', REPO, SWITCH: 'on' }, HOSTED],
+  // Dependabot opens its branches IN this repository, so it is routed exactly like a writer (the
+  // documented trust model); what the script sees is the head repository, never the actor.
+  ['a Dependabot branch (same repository), switch on', { EVENT_NAME: 'pull_request', HEAD_REPO: REPO, REPO, SWITCH: 'on' }, SELF],
+  // THE LOAD: a fact read at decision time (docs/wiki/cicd.md). The boxes take one job at a time.
+  ['boxes at the limit (6 queued), hosted free', { EVENT_NAME: 'pull_request', HEAD_REPO: REPO, REPO, SWITCH: 'on', BOX_QUEUED: '6', HOSTED_QUEUED: '0' }, SELF],
+  ['boxes backlogged (7 queued), hosted free', { EVENT_NAME: 'pull_request', HEAD_REPO: REPO, REPO, SWITCH: 'on', BOX_QUEUED: '7', HOSTED_QUEUED: '0' }, HOSTED],
+  ['boxes backlogged, hosted nearly busy (19 queued)', { EVENT_NAME: 'push', REPO, SWITCH: 'on', BOX_QUEUED: '40', HOSTED_QUEUED: '19' }, HOSTED],
+  ['boxes backlogged, hosted saturated (20 queued): the boxes are the shorter queue', { EVENT_NAME: 'push', REPO, SWITCH: 'on', BOX_QUEUED: '40', HOSTED_QUEUED: '20' }, SELF],
+  ['thresholds are inputs', { EVENT_NAME: 'push', REPO, SWITCH: 'on', BOX_QUEUED: '3', HOSTED_QUEUED: '0', BOX_QUEUE_MAX: '2' }, HOSTED],
+  ['a load that is not a number', { EVENT_NAME: 'push', REPO, SWITCH: 'on', BOX_QUEUED: 'x', HOSTED_QUEUED: '0' }, HOSTED],
+  ['a fork stays hosted whatever the load says', { EVENT_NAME: 'pull_request', HEAD_REPO: 'someone/canari', REPO, SWITCH: 'on', BOX_QUEUED: '0', HOSTED_QUEUED: '99' }, HOSTED],
+  ['switch off stays hosted whatever the load says', { EVENT_NAME: 'push', REPO, SWITCH: 'off', BOX_QUEUED: '0', HOSTED_QUEUED: '99' }, HOSTED],
+  ['no load given and no token to read it: hosted, never blind', { EVENT_NAME: 'push', REPO, SWITCH: 'on', BOX_QUEUED: '', HOSTED_QUEUED: '', GH_TOKEN: '' }, HOSTED],
 ];
 for (const [name, env, want] of cases) {
   const got = decide(env);
@@ -90,7 +103,7 @@ check(
 
 // ONLY THE SHORT JOBS ARE ROUTED: a long job runs 1.1-1.5x slower on the box than hosted, so routing
 // it lengthens the run (docs/wiki/cicd.md). The split is asserted both ways.
-const routed = ['boot-nest-apps', 'test-chat-delivery-integration', 'test-typescript-backend'];
+const routed = ['boot-nest-apps', 'test-chat-delivery-integration', 'test-typescript-backend', 'test-harness'];
 const staysHosted = [
   'test-rust', 'test-social-integration', 'test-frontend', 'test-frontend-shards', 'test-ci-scripts',
 ];
@@ -121,6 +134,73 @@ for (const job of ['changes', 'compile-ios-app', 'compile-android-app', 'securit
   const r = runsOn(job);
   if (r !== null) check(!r.includes('outputs.runner'), `${job} stays off the routed runner`, `${job} was routed: it must stay on GitHub`);
 }
+
+// THE SHORT JOBS OF code-analysis.yml: the secret scan, the lockfile guards and the npm audits read
+// the `runner` input (default hosted, so the nightly cron is never routed); CodeQL, cargo audit and
+// the image scan stay a literal ubuntu-24.04. ci.yml passes the ONE output of `changes`.
+const analysis = readFileSync(resolve(repoRoot, '.github/workflows/code-analysis.yml'), 'utf8');
+function analysisRunsOn(name) {
+  const start = analysis.indexOf(`\n  ${name}:\n`);
+  if (start === -1) return null;
+  const rest = analysis.slice(start + 1);
+  const end = rest.slice(1).search(/\n  [a-z0-9-]+:\n/);
+  return ((end === -1 ? rest : rest.slice(0, end + 1)).match(/^ {4}runs-on: (.+)$/m) || [])[1] ?? null;
+}
+console.log('the called workflow reads the one decision:');
+for (const name of ['secret-scan', 'guards', 'npm-audit']) {
+  const r = analysisRunsOn(name);
+  check(r === '${{ fromJSON(inputs.runner) }}', `code-analysis ${name} reads inputs.runner`, `code-analysis ${name}: runs-on is ${r}`);
+}
+const longOnes = [...analysis.matchAll(/^ {2}([a-z0-9-]+):\n(?: {4}.*\n| *\n|\s*#.*\n)*? {4}runs-on: (.+)$/gm)].filter((m) => !['secret-scan', 'guards', 'npm-audit'].includes(m[1]));
+check(longOnes.length >= 3 && longOnes.every((m) => m[2] === 'ubuntu-24.04'), `the ${longOnes.length} other jobs (CodeQL, cargo audit, image scan) are a literal ubuntu-24.04`, `a long job of code-analysis.yml is routed: ${longOnes.map((m) => `${m[1]}=${m[2]}`).join(', ')}`);
+check(/runner:\n\s+description:[^\n]*\n\s+required: false\n\s+default: '"ubuntu-24\.04"'/.test(analysis), 'the runner input defaults to hosted (the nightly is never routed)', 'the runner input of code-analysis.yml has no hosted default');
+check(!/runs-on:.*(canari-pve|self-hosted)/.test(analysis), 'code-analysis.yml names no runner label itself', 'code-analysis.yml names a self-hosted label: the switch and the fork rule would be bypassed');
+const sched = readFileSync(resolve(repoRoot, '.github/workflows/scheduled.yml'), 'utf8');
+check(!/code-analysis\.yml\s*\n\s+with:[\s\S]{0,300}?runner:/.test(sched), 'scheduled.yml never passes a runner to code-analysis.yml', 'scheduled.yml routes the nightly analysis');
+for (const name of ['security', 'dependency-audit']) {
+  const i = ci.indexOf(`\n  ${name}:\n`);
+  const block = ci.slice(i + 1, ci.indexOf('\n\n', i + 1));
+  check(/needs: \[changes\]/.test(block) && /runner: \$\{\{ needs\.changes\.outputs\.runner \}\}/.test(block), `ci.yml ${name} passes needs.changes.outputs.runner`, `ci.yml ${name} does not pass the one runner output`);
+}
+const changesBlock = ci.slice(ci.indexOf('\n  changes:\n'), ci.indexOf('\n  test-rust:\n'));
+check(/actions: read/.test(changesBlock) && /GH_TOKEN: \$\{\{ github\.token \}\}/.test(changesBlock), 'changes may read the queues (actions: read, GH_TOKEN) for ci-box-load.sh', '`changes` cannot read the queues: ci-runner.sh would refuse the boxes every time');
+
+// ci-box-load.sh against a local fixture of the Actions API: queued and in-progress runs, the
+// asking run excluded, `canari-pve` jobs and hosted `ubuntu-*` jobs counted only while queued.
+console.log('the load, by running ci-box-load.sh against a fixture:');
+const fj = (status, labels) => ({ status, labels });
+const fixture = {
+  'runs?status=queued': { workflow_runs: [{ id: 1 }, { id: 9 }] },
+  'runs?status=in_progress': { workflow_runs: [{ id: 2 }, { id: 1 }] },
+  '1/jobs': { jobs: [fj('queued', ['canari-pve']), fj('queued', ['canari-pve']), fj('in_progress', ['canari-pve']), fj('queued', ['ubuntu-24.04']), fj('queued', ['xcode-27']), fj('queued', ['self-hosted'])] },
+  '2/jobs': { jobs: [fj('queued', ['ubuntu-24.04']), fj('completed', ['ubuntu-24.04']), fj('queued', ['canari-pve'])] },
+  '9/jobs': { jobs: [fj('queued', ['canari-pve']), fj('queued', ['ubuntu-24.04'])] },
+};
+const server = Bun.serve({
+  port: 0,
+  fetch(req) {
+    const u = new URL(req.url);
+    const m = u.pathname.match(/\/actions\/runs(?:\/(\d+)\/jobs)?$/);
+    if (!m) return new Response('no', { status: 404 });
+    const key = m[1] ? `${m[1]}/jobs` : `runs?status=${u.searchParams.get('status')}`;
+    return fixture[key] ? Response.json(fixture[key]) : new Response('no', { status: 404 });
+  },
+});
+function load(env) {
+  return new Promise((done) => {
+    const p = spawn('bash', ['.github/scripts/ci-box-load.sh'], { cwd: repoRoot, env: { PATH: process.env.PATH, API: `http://127.0.0.1:${server.port}`, REPO, GH_TOKEN: 't', ...env } });
+    let out = '';
+    p.stdout.on('data', (d) => (out += d));
+    p.on('close', (code) => done({ code, out: out.trim().replace(/\n/g, ' ') }));
+  });
+}
+const counted = await load({ GITHUB_RUN_ID: '9' });
+check(counted.out === 'box_queued=3 hosted_queued=2', 'queued canari-pve and ubuntu-* jobs of the OTHER runs are counted (in-progress, xcode, self-hosted ignored)', `wrong counts: ${counted.out}`);
+const noToken = await load({ GH_TOKEN: '' });
+check(noToken.code === 1, 'no token: exit 1, which the router reads as unknown', `no token exited ${noToken.code}`);
+const badApi = await load({ API: 'http://127.0.0.1:1' });
+check(badApi.code === 1, 'an unreachable API: exit 1', `unreachable API exited ${badApi.code}`);
+server.stop(true);
 
 console.log('');
 if (failures > 0) {

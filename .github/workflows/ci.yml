@@ -89,6 +89,10 @@ jobs:
   changes:
     name: Detect changes
     runs-on: ubuntu-24.04
+    # `actions: read` is for ci-box-load.sh (the queues of the boxes and of hosted, read before routing).
+    permissions:
+      contents: read
+      actions: read
     outputs:
       rust-matrix: ${{ steps.matrix.outputs.rust }}
       ts-matrix: ${{ steps.matrix.outputs.ts }}
@@ -117,6 +121,8 @@ jobs:
           HEAD_REPO: ${{ github.event.pull_request.head.repo.full_name }}
           REPO: ${{ github.repository }}
           SWITCH: ${{ vars.CANARI_SELF_HOSTED }}
+          GH_TOKEN: ${{ github.token }}
+          GITHUB_RUN_ID: ${{ github.run_id }}
         run: bash .github/scripts/ci-runner.sh >> "$GITHUB_OUTPUT"
 
       - name: Build test matrices
@@ -1344,7 +1350,7 @@ jobs:
     name: Test Harness (self-tests)
     needs: [changes]
     if: ${{ needs.changes.outputs.run-harness == 'true' }}
-    runs-on: ubuntu-24.04
+    runs-on: ${{ fromJSON(needs.changes.outputs.runner) }}
     steps:
       - uses: actions/checkout@v7
         with:
@@ -1634,9 +1640,12 @@ jobs:
       actions: read
       contents: read
       security-events: write
+    needs: [changes]
     uses: ./.github/workflows/code-analysis.yml
     with:
       scope: code
+      # The secret scan and the lockfile guards (seconds) read the routed runner; CodeQL stays hosted.
+      runner: ${{ needs.changes.outputs.runner }}
 
   # ═══════════════════════════════════════════════════════════════════════════════════════════════
   # THE DEPENDENCY AUDIT GATES `ci-passed` ON AN ANSWER, NEVER ON A SILENCE (user, 2026-09-29)
@@ -1675,10 +1684,13 @@ jobs:
       actions: read
       contents: read
       security-events: write
+    needs: [changes]
     uses: ./.github/workflows/code-analysis.yml
     with:
       scope: dependencies
       closure: production
+      # The seven npm audits (seconds each) read the routed runner; cargo audit and the image scan stay hosted.
+      runner: ${{ needs.changes.outputs.runner }}
 
   # =================================================================================================
   # MLS CROSS-VERSION COMPATIBILITY - THE DIRECTION A FIXTURE CANNOT SEE
