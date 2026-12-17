@@ -17,6 +17,8 @@
   import { isRetryableMediaFailure, type MediaFailureCause } from '$lib/utils/mediaErrors';
   import { mediaFailureLabel } from '$lib/utils/mediaFailureLabel';
   import VoiceMessagePlayer from './VoiceMessagePlayer.svelte';
+  import VoiceTranscript from './VoiceTranscript.svelte';
+  import { voiceTranscriptionAvailable } from '$lib/transcription/voiceTranscriptionDeps';
   import type { MediaRef } from '$lib/media';
   import MediaFrame from '$lib/components/shared/MediaFrame.svelte';
   import { formatFileSize } from '$lib/utils/fileSize';
@@ -759,6 +761,9 @@
             loudness={mediaRef.loudness}
             onDownload={() => downloadBlob(blobUrl!, mediaRef.fileName ?? 'vocal.webm')}
           />
+          {#if voiceTranscriptionAvailable()}
+            <VoiceTranscript mediaId={mediaRef.mediaId} src={blobUrl} />
+          {/if}
         </div>
       {:else if failure}
         <div
