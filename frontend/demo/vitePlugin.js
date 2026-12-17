@@ -77,8 +77,8 @@ export function demoBuild() {
     // The file watcher must not crawl `node_modules`: on a fresh Windows checkout it walked ~300
     // packages for tens of minutes before the server listened, and a demo has no use for HMR on them.
     config: () => ({
-      // Every host the app would call is named, so a `.env` of a real estate cannot reach the demo
-      // (and `ChannelService` would fall back to a relative path the app's own fetch refuses); the demo names a reserved `.invalid` origin, which `fakeNetwork.ts` answers.
+      // Every host the app would call is named, so a `.env` of a real estate cannot reach the demo:
+      // each becomes a reserved `.invalid` origin, which `fakeNetwork.ts` answers.
       define: Object.fromEntries(
         DEMO_URL_ENV.map((name) => [`import.meta.env.${name}`, JSON.stringify(DEMO_API_ORIGIN)])
       ),

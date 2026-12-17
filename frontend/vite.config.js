@@ -159,7 +159,8 @@ if (!WEB_BUILD) throw new Error('kit.config.js names no version: the web build h
 export default defineConfig(async () => ({
   resolve: { alias: [LIB_ALIAS] },
   // The page modules a worker cannot load are replaced by stand-ins in the WORKER passes only.
-  worker: { plugins: () => [workerStandIns()] },
+  // A demo build swaps the WASM modules in the worker passes too: three workers import the loader.
+  worker: { plugins: () => [workerStandIns(), ...(isDemoBuild() ? [demoBuild()] : [])] },
   build: {
     // The app's shared chunk measures 1,058.59 kB (2026-12-08), the largest after it is the lazy
     // mediabunny encoder at 763.69 kB. The limit is that measured size rounded up, so the warning
