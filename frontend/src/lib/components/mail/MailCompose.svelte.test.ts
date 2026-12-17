@@ -1911,8 +1911,10 @@ describe('MailCompose: one download per reopened file, and a removed chip gets n
       false,
       { kind: 'draft', keptFiles: [kept] }
     );
-    let finish!: (b: Uint8Array) => void;
-    api.download.mockImplementation(() => new Promise<Uint8Array>((r) => (finish = r)));
+    let finish!: (b: Uint8Array<ArrayBuffer>) => void;
+    api.download.mockImplementation(
+      () => new Promise<Uint8Array<ArrayBuffer>>((r) => (finish = r))
+    );
     downloadDecryptedFile.mockClear();
     await vi.waitFor(() => expect(target.querySelector('[data-mail-chip="open"]')).not.toBeNull());
     target.querySelector<HTMLButtonElement>('[data-mail-chip="open"]')!.click();
