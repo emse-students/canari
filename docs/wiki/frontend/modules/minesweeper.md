@@ -352,6 +352,8 @@ devraient pas etre enseignes direct, mais plutot rester dans l'onglet patterns"*
 two corners it first carried are the annex's: a lesson there is a reading of the board, and the tutorial's job is to
 make a player able to play one. Its header and its closing screen lead to the catalogue.
 
+**THE KEYS (owner, 2026-12-17): `A` digs and `Z` flags the cell UNDER THE MOUSE, in the game and in the tutorial grid**, whatever the short press does ([decision](../../decisions/2026-12-17/minesweeper-keys-dig-and-flag.md); `controls.ts`: `cellKeyAction`, `createPointerTrail`, `cellKeyTarget`).
+
 **The gestures are the game's, and the player chooses them once** (owner, 2026-11-27: *"expliquer les actions au
 debut (clic gauche/droit sur pc, et appui court/long sur telephone), ainsi que laisser a l'utilisateur decider la
 premiere fois ce qu'il prefere -> synchroniser avec les parametres pour la suite du jeu"*). The mini-grid plays as

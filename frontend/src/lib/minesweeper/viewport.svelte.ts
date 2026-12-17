@@ -120,6 +120,11 @@ export class MinesweeperViewport {
     return this.#pointers.size;
   }
 
+  /** Whether the view is being panned right now (a key must not act under a drag). */
+  get panning(): boolean {
+    return this.#isPanning;
+  }
+
   /** Viewport and board sizes in CSS px; the board's is its natural (untransformed) size. */
   #geometry() {
     if (!this.viewportEl || !this.layerEl) return null;
