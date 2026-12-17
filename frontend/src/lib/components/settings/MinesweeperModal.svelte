@@ -1,6 +1,7 @@
 <script lang="ts">
   import { onMount, tick, untrack } from 'svelte';
   import { edgeBackOff } from '$lib/actions/edgeBackOff';
+  import { followBackLink } from '$lib/navigation/backToOrigin';
   import { fade, scale as scaleTransition } from 'svelte/transition';
   import { backOut } from 'svelte/easing';
   import Button from '$lib/components/ui/Button.svelte';
@@ -211,6 +212,21 @@
    */
   function dismissModeModal() {
     showModeModal = false;
+  }
+
+  /**
+   * Escape on the page, as it closed the old modal: the settings panel first, then the Back link
+   * (a click on it, so the page's own `data-back-link` navigation runs). The mode modal owns its
+   * Escape while it is open, so nothing here answers then.
+   */
+  function onWindowKeydown(e: KeyboardEvent) {
+    if (e.key !== 'Escape' || e.defaultPrevented || showModeModal) return;
+    if (showSettings) {
+      console.debug('[minesweeper] Escape closes the settings panel');
+      showSettings = false;
+      return;
+    }
+    followBackLink();
   }
 
   /** "Jouer" in the mode modal: the ranked game, or an unranked one at a level. The grid is the same. */
@@ -922,6 +938,9 @@
   side padding back, so THIS wrapper pads by the safe area - the board then fits what is left, and the
   floating controls need no inset of their own. The page is the board; there is no title bar.
 -->
+<svelte:window onkeydown={onWindowKeydown} />
+
+<h1 class="sr-only">{m.minesweeper_title()}</h1>
 <div
   class="bg-cn-bg relative flex h-full min-h-0 flex-col"
   style="padding-top: var(--safe-area-inset-top, 0px); padding-bottom: var(--safe-area-inset-bottom, 0px); {sideSafePadding()}"

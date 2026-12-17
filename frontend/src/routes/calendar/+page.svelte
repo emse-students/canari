@@ -1,5 +1,6 @@
 <script lang="ts">
   import Button from '$lib/components/ui/Button.svelte';
+  import { routineFailure, swallowed } from '$lib/utils/swallowed';
   import { rewriteRouteOf } from '$lib/calendar/rewriteRoute';
   import { bindHistoryOverlay } from '$lib/utils/bindHistoryOverlay.svelte';
   import { internalPath } from '$lib/utils/internalPath';
@@ -202,7 +203,16 @@
       // derives its flag from the very list beside it, which `listMyAssociations` holds for both.
       const [superAdmin, mine, reach] = await Promise.all([
         canExportPdf ? Promise.resolve(true) : ensureAssociationSuperAdmin().catch(() => false),
-        listMyAssociations().catch(() => null),
+        listMyAssociations().catch((error: unknown) => {
+          // `null` withdraws every agenda right below, so the reason is on record.
+          swallowed(
+            'CALENDAR',
+            'reading my associations - agenda rights withdrawn',
+            'w',
+            routineFailure
+          )(error);
+          return null;
+        }),
         getMyBdeReach(),
       ]);
       canExportPdf = superAdmin;
