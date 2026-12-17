@@ -907,6 +907,7 @@
             <div class="border-cn-border/40 space-y-2 border-t pt-2">
               <div class="flex flex-wrap items-center gap-2">
                 <Button
+                  requiresServer
                   variant="secondary"
                   size="compact"
                   onclick={() => handleReview(report.id, 'reviewed')}
@@ -916,6 +917,7 @@
                   {m.moderation_marquer_traite()}
                 </Button>
                 <Button
+                  requiresServer
                   variant="secondary"
                   size="compact"
                   onclick={() => handleReview(report.id, 'dismissed')}
@@ -929,6 +931,7 @@
                 <!-- A BDE moderator mutes the people of its own spaces only (2026-11-02). -->
                 {#if report.canMuteReporter === true}
                   <Button
+                    requiresServer
                     variant="danger-outline"
                     size="compact"
                     onclick={() =>
@@ -946,6 +949,7 @@
                 {/if}
                 {#if report.reportedUserId && report.canMuteReportedUser === true}
                   <Button
+                    requiresServer
                     variant="danger-outline"
                     size="compact"
                     onclick={() =>
@@ -965,6 +969,7 @@
                      erasure, to the same reach as the mute (decision 16). -->
                 {#if report.status === 'pending' && report.contentType === 'user' && report.reportedUserId && report.canMuteReportedUser === true}
                   <Button
+                    requiresServer
                     variant="danger-outline"
                     size="compact"
                     onclick={() => openEraseBioDialog(report)}
@@ -979,6 +984,7 @@
               {#if report.contentType === 'post'}
                 <div class="flex flex-wrap items-center gap-2">
                   <Button
+                    requiresServer
                     variant="secondary"
                     size="compact"
                     onclick={() => askForReport('hide', report)}
@@ -988,6 +994,7 @@
                     {m.moderation_masquer_post()}
                   </Button>
                   <Button
+                    requiresServer
                     variant="danger-outline"
                     size="compact"
                     onclick={() => askForReport('delete-post', report)}
@@ -999,6 +1006,7 @@
                 </div>
               {:else if report.contentType === 'nickname' && report.contentPreview}
                 <Button
+                  requiresServer
                   variant="danger-outline"
                   size="compact"
                   onclick={() => handleClearNickname(report)}
@@ -1009,6 +1017,7 @@
                 </Button>
               {:else if report.contentType === 'comment'}
                 <Button
+                  requiresServer
                   variant="danger-outline"
                   size="compact"
                   onclick={() => askForReport('delete-comment', report)}
@@ -1205,6 +1214,7 @@
             class="flex items-center gap-2 border-t border-orange-200/60 pt-2 dark:border-orange-900/30"
           >
             <Button
+              requiresServer
               variant="secondary"
               size="compact"
               onclick={() => openPostPreview(post.id)}
@@ -1214,6 +1224,7 @@
               {m.moderation_apercu()}
             </Button>
             <Button
+              requiresServer
               variant="secondary"
               size="compact"
               onclick={() => handleRestore(post.id)}
@@ -1224,6 +1235,7 @@
             </Button>
             {#if post.authorId && post.canMuteAuthor === true}
               <Button
+                requiresServer
                 variant="danger-outline"
                 size="compact"
                 onclick={() =>
@@ -1240,6 +1252,7 @@
               </Button>
             {/if}
             <Button
+              requiresServer
               variant="danger-outline"
               size="compact"
               class="ml-auto"
@@ -1302,6 +1315,7 @@
             {/if}
           </div>
           <Button
+            requiresServer
             variant="secondary"
             size="compact"
             onclick={() => handleUnmute(user.userId)}

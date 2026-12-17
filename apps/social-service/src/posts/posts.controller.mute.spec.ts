@@ -74,4 +74,72 @@ describe('PostsController.likeComment - the mute is judged by state, so the cont
       expect(interactions.likeComment).toHaveBeenCalledWith('post', 'c1', 'u', false, { muted });
     }
   );
+
+  it('hands over the state wanted when the client names one, and none when it does not', async () => {
+    const { controller, interactions } = make(false);
+    await controller.likeComment('u', undefined, 'post', 'c1', { liked: false });
+    expect(interactions.likeComment).toHaveBeenLastCalledWith('post', 'c1', 'u', false, {
+      muted: false,
+      liked: false,
+    });
+    await controller.likeComment('u', undefined, 'post', 'c1', {});
+    expect(interactions.likeComment).toHaveBeenLastCalledWith('post', 'c1', 'u', false, {
+      muted: false,
+    });
+  });
+});
+
+describe('PostsController.deleteComment - the precondition belongs to an owed delete only', () => {
+  function make() {
+    const service = {
+      assertVisible: jest.fn(() => Promise.resolve({ post: {}, blockedIds: ['blocked-1'] })),
+    };
+    const interactions = { deleteComment: jest.fn(() => Promise.resolve({ ok: true })) };
+    const controller = new PostsController(
+      service as never,
+      interactions as never,
+      {} as never,
+      {} as never,
+      {} as never
+    );
+    return { controller, service, interactions };
+  }
+
+  it('a live delete (no body) asks nothing more and behaves as before', async () => {
+    const { controller, service, interactions } = make();
+    await controller.deleteComment('u', undefined, 'post', 'c1');
+    expect(service.assertVisible).not.toHaveBeenCalled();
+    expect(interactions.deleteComment).toHaveBeenCalledWith('post', 'c1', 'u', false, undefined);
+  });
+
+  it("an owed delete carries what was seen and the READER's own blocks", async () => {
+    const { controller, interactions } = make();
+    await controller.deleteComment('u', undefined, 'post', 'c1', '1', { seenReplyIds: ['r1'] });
+    expect(interactions.deleteComment).toHaveBeenCalledWith('post', 'c1', 'u', false, {
+      seenReplyIds: ['r1'],
+      blockedIds: ['blocked-1'],
+    });
+  });
+
+  it('the owed flag WITHOUT the list is refused 400 and deletes nothing (a lost body never reads as live)', async () => {
+    const { controller, interactions } = make();
+    await expect(controller.deleteComment('u', undefined, 'post', 'c1', '1')).rejects.toMatchObject(
+      {
+        status: 400,
+      }
+    );
+    await expect(
+      controller.deleteComment('u', undefined, 'post', 'c1', '1', {})
+    ).rejects.toMatchObject({ status: 400 });
+    expect(interactions.deleteComment).not.toHaveBeenCalled();
+  });
+
+  it('a body without the flag is NOT a precondition (the flag is the marker)', async () => {
+    const { controller, service, interactions } = make();
+    await controller.deleteComment('u', undefined, 'post', 'c1', undefined, {
+      seenReplyIds: ['r1'],
+    });
+    expect(service.assertVisible).not.toHaveBeenCalled();
+    expect(interactions.deleteComment).toHaveBeenCalledWith('post', 'c1', 'u', false, undefined);
+  });
 });

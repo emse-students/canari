@@ -47,6 +47,11 @@ function makeCtx(overrides: Record<string, unknown> = {}) {
     resolveDeviceId: proto.resolveDeviceId,
     reenrolLostState: proto.reenrolLostState,
     rotateDeviceIdentity: proto.rotateDeviceIdentity,
+    parkWhileHandedOff: async () => {},
+    enterHandOffGate: async () => () => {},
+    rotateDeviceIdentityBody: (
+      Object.getPrototypeOf(WebMlsService.prototype) as Record<string, unknown>
+    ).rotateDeviceIdentityBody,
     loadFreshStateReplacingUnopened: proto['loadFreshStateReplacingUnopened'],
     // The rotation's socket seams (`BaseMlsService.socketRotation.test.ts` owns them): no socket here.
     reopenGatewaySocketAfterRotation: vi.fn(),

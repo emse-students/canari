@@ -7,6 +7,8 @@ import {
   ensureGroupMember,
   exclusionWindows,
   openMissingIntervals,
+  standingOnGroupById,
+  standingOnGroupOfKind,
   withheldWindows,
   withholdExcludedHistoryRows,
 } from './group-membership';
@@ -665,5 +667,57 @@ describe('endDeviceMemberships', () => {
       /endDeviceMemberships: /
     );
     expect(statements).toEqual([]);
+  });
+});
+
+/**
+ * ONE KIND-AWARE READ, TWO ANSWERS FOR A KEY GROUP: the MLS routes read an active device row as
+ * `admitted`, the roster-keyed gates (`standingOnGroupById`) are answered `key_distribution` without
+ * reading any row, so an active device there never acts on a roster that does not exist.
+ */
+describe('standingOnGroupOfKind and standingOnGroupById', () => {
+  const keyGroup = { distributionWorkspaceId: 'w1', distributionChannelId: null };
+  const plain = { distributionWorkspaceId: null, distributionChannelId: null };
+  const repos = (seat: { admitted: boolean; awaitingAdmission?: boolean } | null) => {
+    const devices = { findOne: jest.fn().mockResolvedValue({ status: 'active' }) };
+    const seats = { findOne: jest.fn().mockResolvedValue(seat) };
+    const groups = { findOne: jest.fn().mockResolvedValue(keyGroup) };
+    return { devices, seats, groups };
+  };
+
+  it('answers admitted from the device row by default, and reads no seat', async () => {
+    const r = repos(null);
+    await expect(standingOnGroupOfKind(r, keyGroup, 'g', 'u')).resolves.toBe('admitted');
+    expect(r.seats.findOne).not.toHaveBeenCalled();
+  });
+
+  it('answers key_distribution, reading no row, in no-roster mode', async () => {
+    const r = repos(null);
+    await expect(standingOnGroupOfKind(r, keyGroup, 'g', 'u', 'no-roster')).resolves.toBe(
+      'key_distribution'
+    );
+    expect(r.devices.findOne).not.toHaveBeenCalled();
+    expect(r.seats.findOne).not.toHaveBeenCalled();
+  });
+
+  it('refuses a device reading with no devices repository instead of answering for it', async () => {
+    const r = repos(null);
+    await expect(
+      standingOnGroupOfKind({ seats: r.seats } as never, keyGroup, 'g', 'u')
+    ).rejects.toThrow(/devices repository/);
+  });
+
+  it('reads the seat of an ordinary group in both modes', async () => {
+    const r = repos({ admitted: true });
+    await expect(standingOnGroupOfKind(r, plain, 'g', 'u')).resolves.toBe('admitted');
+    await expect(standingOnGroupOfKind(r, plain, 'g', 'u', 'no-roster')).resolves.toBe('admitted');
+    expect(r.devices.findOne).not.toHaveBeenCalled();
+  });
+
+  it('standingOnGroupById reads the group then answers key_distribution for a key group', async () => {
+    const r = repos(null);
+    await expect(standingOnGroupById(r, 'g', 'u')).resolves.toBe('key_distribution');
+    expect(r.groups.findOne).toHaveBeenCalledTimes(1);
+    expect(r.devices.findOne).not.toHaveBeenCalled();
   });
 });

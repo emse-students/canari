@@ -5,7 +5,7 @@
  * reader who is not a platform admin is sent away.
  */
 import { it, expect, afterEach, vi } from 'vitest';
-import { mount, unmount } from 'svelte';
+import { flushSync, mount, unmount } from 'svelte';
 
 const goto = vi.hoisted(() => vi.fn());
 const roles = vi.hoisted(() => ({ global: true }));
@@ -154,4 +154,22 @@ it('says too few accounts when percentiles are withheld below the cohort, not "n
   );
   expect(target.textContent).toContain(m.admin_storage_owners_too_few({ min: 5 }));
   expect(target.textContent).not.toContain(m.admin_storage_owners_none());
+});
+
+it('disables the refresh BEFORE the tap while the connection is gone (decision 12 of 2026-11-30)', async () => {
+  const { connectivity } = await import('$lib/stores/connectivity.svelte');
+  const target = await render(media({ observatory }));
+  const refresh = () =>
+    [...target.querySelectorAll('button')].find((b) =>
+      b.textContent?.includes(m.common_refresh_button())
+    )!;
+  expect(refresh().disabled).toBe(false);
+  connectivity.isOnline = false;
+  try {
+    await Promise.resolve();
+    flushSync();
+    expect(refresh().disabled).toBe(true);
+  } finally {
+    connectivity.isOnline = true;
+  }
 });

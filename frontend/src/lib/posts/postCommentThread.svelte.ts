@@ -20,11 +20,8 @@
 import { SvelteSet } from 'svelte/reactivity';
 import {
   addComment,
-  deleteComment as deleteCommentApi,
-  editComment as editCommentApi,
   fetchComments,
   hideComment as hideCommentApi,
-  likeComment as likeCommentApi,
   restoreComment as restoreCommentApi,
   type PostComment,
   type PostEntity,
@@ -33,9 +30,19 @@ import {
 import { assertNotMuted, cachedMuteStatus } from '$lib/moderation/muteCheck';
 import { describeModerationRefusal } from '$lib/moderation/moderationRefusal';
 import { publishFailureMessage } from '$lib/posts/publishFailure';
-import { COMMENT_REMOVED_BY_MODERATION } from '$lib/posts/commentRemovedRefusal';
-import { refusalCode } from '$lib/utils/apiRefusal';
-import { withCommentCountDelta, type CommentChange } from '$lib/posts/commentChange';
+import {
+  deleteEffectOf,
+  withCommentCountDelta,
+  withDescendants,
+  type CommentChange,
+} from '$lib/posts/commentChange';
+import {
+  OWED_DELETE_MAX_SEEN,
+  tapCommentDelete,
+  tapCommentEdit,
+  tapCommentLike,
+} from '$lib/posts/commentWritesOwed';
+import { showToast } from '$lib/stores/toast.svelte';
 import { publishPostComments } from '$lib/posts/commentBus';
 import { uploadCommentPicture, type PreparedPicture } from '$lib/posts/commentPicture';
 import { serverQueuedWrites } from '$lib/stores/appVersionCheck.svelte';
@@ -84,25 +91,7 @@ function idsOf(rows: readonly PostComment[]): Set<string> {
   return new Set(rows.map((c) => c.id));
 }
 
-/**
- * `rootId` and every row under it, at any depth, among `rows`: what a server older than the
- * moderation tombstone took on a delete. Survives a cycle in stored parent ids.
- */
-export function withDescendants(rows: readonly PostComment[], rootId: string): Set<string> {
-  // eslint-disable-next-line svelte/prefer-svelte-reactivity -- a lookup local to this call, never observed
-  const taken = new Set<string>([rootId]);
-  let grew = true;
-  while (grew) {
-    grew = false;
-    for (const c of rows) {
-      if (c.parentId && taken.has(c.parentId) && !taken.has(c.id)) {
-        taken.add(c.id);
-        grew = true;
-      }
-    }
-  }
-  return taken;
-}
+export { withDescendants } from '$lib/posts/commentChange';
 
 /** Threads asked per page:the server's own default, so a page is one request of the usual size. */
 export const COMMENT_PAGE_SIZE = 20;
@@ -413,7 +402,9 @@ export class PostCommentThread {
 
   /**
    * Toggles the reader's heart on a comment. The heart is a membership test on an array this device
-   * holds, so it moves on the tap; a failure puts back THIS comment only.
+   * holds, so it moves on the tap. The write is OWED (`commentWritesOwed.ts`): kept on the device,
+   * sent at once, and sent at the reconnect - a kill included - when no answer came. A refusal puts
+   * back THIS comment only (the base told the reader why).
    */
   async like(commentId: string): Promise<void> {
     const userId = this.host.userId();
@@ -423,36 +414,70 @@ export class PostCommentThread {
       return;
     }
     this.host.begin();
-    const likes = previous.likes.includes(userId)
-      ? previous.likes.filter((id) => id !== userId)
-      : [...previous.likes, userId];
+    const liked = !previous.likes.includes(userId);
+    const likes = liked
+      ? [...previous.likes, userId]
+      : previous.likes.filter((id) => id !== userId);
     this.host.write(withComment(this.host.read(), commentId, { ...previous, likes }));
     try {
-      const result = await likeCommentApi(this.host.read().id, commentId);
-      this.host.write(withComment(this.host.read(), commentId, result.comment));
-      this.announce({ kind: 'upsert', comment: result.comment });
+      const result = await tapCommentLike(
+        userId,
+        this.host.read().id,
+        commentId,
+        liked,
+        (served) => {
+          this.host.write(withComment(this.host.read(), commentId, served));
+          this.announce({ kind: 'upsert', comment: served });
+        }
+      );
+      Log.d('PostCommentThread.like', `${commentId.slice(0, 8)} ${result}`);
+      if (result === 'dropped') {
+        this.host.write(withComment(this.host.read(), commentId, previous));
+      } else if (result === 'pending') {
+        showToast(m.post_comment_owed(), 'info');
+      }
     } catch (err) {
       Log.d('PostCommentThread.like failed', err);
       this.host.write(withComment(this.host.read(), commentId, previous));
-      // A heart's other failures roll back silently; a comment moderation removed meanwhile is
-      // said, or the reader would tap again on a row that can never take it.
-      if (refusalCode(err) === COMMENT_REMOVED_BY_MODERATION) {
-        this.host.fail(m.post_comment_removed_by_moderation_refusal());
-      }
     } finally {
       this.host.end();
     }
   }
 
-  /** Replaces a comment's text with the server's answer. */
+  /**
+   * Replaces a comment's text. OWED like the heart: the text shows at once, the write is kept on the
+   * device and sent at the reconnect when it got no answer. A refusal puts the old text back and the
+   * base says so WITH the typed text, which is never lost.
+   */
   async edit(commentId: string, text: string): Promise<void> {
+    const userId = this.host.userId();
+    const previous = (this.host.read().comments ?? []).find((c) => c.id === commentId);
+    if (!previous) {
+      Log.d('PostCommentThread.edit', `unknown comment ${commentId.slice(0, 8)}`);
+      return;
+    }
+    this.host.write(withComment(this.host.read(), commentId, { ...previous, text }));
     try {
-      const result = await editCommentApi(this.host.read().id, commentId, text);
-      this.host.answered();
-      this.host.write(withComment(this.host.read(), commentId, result.comment));
-      this.announce({ kind: 'upsert', comment: result.comment });
+      const result = await tapCommentEdit(
+        userId,
+        this.host.read().id,
+        commentId,
+        text,
+        (served) => {
+          this.host.answered();
+          this.host.write(withComment(this.host.read(), commentId, served));
+          this.announce({ kind: 'upsert', comment: served });
+        }
+      );
+      Log.d('PostCommentThread.edit', `${commentId.slice(0, 8)} ${result}`);
+      if (result === 'dropped') {
+        this.host.write(withComment(this.host.read(), commentId, previous));
+      } else if (result === 'pending') {
+        showToast(m.post_comment_owed(), 'info');
+      }
     } catch (err) {
       Log.d('PostCommentThread.edit failed', err);
+      this.host.write(withComment(this.host.read(), commentId, previous));
       this.host.fail(m.post_unable_to_edit_comment());
     }
   }
@@ -481,46 +506,106 @@ export class PostCommentThread {
   }
 
   /**
-   * Deletes a comment and what the server took with it. The server decides, level by level, what
-   * goes (`removedIds`) and what stays as a moderation tombstone (`tombstones`: a moderator's delete
-   * that met a reply it does not moderate, lead 2026-11-04) - so this copy applies its answer and
-   * never guesses the thread from the rows it happens to hold. The one exception is a server older
-   * than that answer (`removedIds` absent): it took the whole subtree, so the subtree is dropped
-   * here and the skew is logged at warn.
+   * Deletes a comment and what the server took with it. OWED like the heart: the thread under it
+   * leaves the screen at once, the write is kept on the device and sent at the reconnect when it got
+   * no answer. It carries how many replies were SEEN: if more stand when it leaves, the server
+   * refuses and nothing is deleted (a reply nobody read is never destroyed by a delete that waited).
+   *
+   * The server decides, level by level, what goes (`removedIds`) and what stays as a moderation
+   * tombstone (`tombstones`: a moderator's delete that met a reply it does not moderate, lead
+   * 2026-11-04) - so this copy applies its answer (`deleteEffectOf`, shared with the replay) and never
+   * guesses the thread from the rows it happens to hold, a server older than that answer excepted.
    */
   async remove(commentId: string): Promise<void> {
-    try {
-      const answer = await deleteCommentApi(this.host.read().id, commentId);
-      this.host.answered();
-      const gone = answer.removedIds
-        ? // eslint-disable-next-line svelte/prefer-svelte-reactivity -- a lookup local to this call, never observed
-          new Set(answer.removedIds)
-        : withDescendants(this.host.read().comments ?? [], commentId);
-      if (!answer.removedIds) {
-        // A server older than the tombstone answers `{ ok: true }` alone. It took the comment and
-        // every reply, as it always did, so the same is dropped here - and said, because reaching
-        // this line means this app is talking to a server older than itself (version skew).
-        console.warn(
-          `[VERSION-SKEW] comment delete answered without removedIds - dropped ${gone.size} rows locally`
-        );
-      }
-      const tombstones = answer.tombstones ?? [];
-      Log.d(
-        'PostCommentThread.remove',
-        `removed=${gone.size} tombstoned=${tombstones.length} comment=${commentId.slice(0, 8)}`
+    const userId = this.host.userId();
+    const before = this.host.read();
+    const subtree = withDescendants(before.comments ?? [], commentId);
+    // An owed delete names every reply it saw, and the server takes a bounded list: a thread beyond
+    // it is NOT owed (it would be refused for good and lost silently). Said, nothing is removed.
+    if (subtree.size - 1 > OWED_DELETE_MAX_SEEN) {
+      console.warn(
+        `[COMMENT-OWED] delete of ${commentId.slice(0, 8)} not taken: ${subtree.size - 1} replies exceed ${OWED_DELETE_MAX_SEEN}`
       );
-      let post = this.host.read();
-      post = { ...post, comments: (post.comments ?? []).filter((c) => !gone.has(c.id)) };
-      for (const tombstone of tombstones) post = withComment(post, tombstone.id, tombstone);
-      this.noteRemoved([...gone]);
-      // A tombstone is not a comment: the server says how many COUNTED rows left (removed, and
-      // turned into tombstones); an older server took every row it named and kept none.
-      const count = answer.countedOut ?? gone.size;
-      this.host.write(withCommentCountDelta(post, -count));
-      if (gone.size > 0 || count > 0) this.announce({ kind: 'remove', ids: [...gone], count });
-      for (const tombstone of tombstones) this.announce({ kind: 'upsert', comment: tombstone });
+      this.host.fail(m.post_comment_delete_too_many_replies());
+      return;
+    }
+    // The rows leave the screen now; the COUNT moves with the server's answer, so a delete that waits
+    // for the network never leaves the count short.
+    this.host.write({
+      ...before,
+      comments: (before.comments ?? []).filter((c) => !subtree.has(c.id)),
+    });
+    this.noteRemoved([...subtree]);
+    try {
+      const result = await tapCommentDelete(
+        userId,
+        before.id,
+        commentId,
+        {
+          seenReplyIds: [...subtree].filter((id) => id !== commentId),
+          rowIds: [...subtree],
+          counted: (before.comments ?? []).filter(
+            (c) => subtree.has(c.id) && c.removedByModeration !== true
+          ).length,
+        },
+        (answer) => {
+          this.host.answered();
+          const effect = deleteEffectOf(answer, before.comments ?? [], commentId);
+          if (effect.skewed) {
+            // A server older than the tombstone answers `{ ok: true }` alone. It took the comment and
+            // every reply, as it always did, so the same is dropped here - and said, because reaching
+            // this line means this app is talking to a server older than itself (version skew).
+            console.warn(
+              `[VERSION-SKEW] comment delete answered without removedIds - dropped ${effect.gone.length} rows locally`
+            );
+          }
+          Log.d(
+            'PostCommentThread.remove',
+            `removed=${effect.gone.length} tombstoned=${effect.tombstones.length} comment=${commentId.slice(0, 8)}`
+          );
+          let post = this.host.read();
+          // eslint-disable-next-line svelte/prefer-svelte-reactivity -- as above
+          const gone = new Set(effect.gone);
+          // The whole subtree left the screen at the tap; the server keeps the rows a MODERATOR's
+          // delete may not take (a tombstone's context), so those come back, in their place.
+          // eslint-disable-next-line svelte/prefer-svelte-reactivity -- lookups local to this call, never observed
+          const shown = new Set((post.comments ?? []).map((c) => c.id));
+          // eslint-disable-next-line svelte/prefer-svelte-reactivity -- as above
+          const order = new Map((before.comments ?? []).map((c, i) => [c.id, i] as const));
+          const kept = (before.comments ?? []).filter(
+            (c) => subtree.has(c.id) && !gone.has(c.id) && !shown.has(c.id)
+          );
+          post = {
+            ...post,
+            comments: [...(post.comments ?? []), ...kept]
+              .filter((c) => !gone.has(c.id))
+              .sort((a, b) => (order.get(a.id) ?? Infinity) - (order.get(b.id) ?? Infinity)),
+          };
+          for (const tombstone of effect.tombstones)
+            post = withComment(post, tombstone.id, tombstone);
+          this.noteRemoved(effect.gone);
+          // A tombstone is not a comment: the server says how many COUNTED rows left.
+          this.host.write(withCommentCountDelta(post, -effect.count));
+          if (effect.gone.length > 0 || effect.count > 0) {
+            this.announce({ kind: 'remove', ids: effect.gone, count: effect.count });
+          }
+          for (const tombstone of effect.tombstones) {
+            this.announce({ kind: 'upsert', comment: tombstone });
+          }
+        }
+      );
+      Log.d('PostCommentThread.remove', `${commentId.slice(0, 8)} ${result}`);
+      if (result === 'dropped') {
+        // Refused: the rows come back (the base told the reader why and shows the served copy).
+        this.forgetRemoved([...subtree]);
+        this.host.write({ ...this.host.read(), comments: before.comments });
+      } else if (result === 'pending') {
+        showToast(m.post_comment_owed(), 'info');
+      }
     } catch (err) {
       Log.d('PostCommentThread.remove failed', err);
+      this.forgetRemoved([...subtree]);
+      this.host.write({ ...this.host.read(), comments: before.comments });
       this.host.fail(describeModerationRefusal(err) ?? m.post_unable_to_delete_comment());
     }
   }
@@ -544,6 +629,11 @@ export class PostCommentThread {
    */
   noteRemoved(ids: readonly string[]): void {
     for (const id of ids) this.removed.add(id);
+  }
+
+  /** Forgets removals that did not stand (the server refused the delete): their rows may be paged again. */
+  private forgetRemoved(ids: readonly string[]): void {
+    for (const id of ids) this.removed.delete(id);
   }
 
   /** True while a page is on its way, so the button cannot ask twice. */

@@ -719,6 +719,7 @@ pub(crate) async fn sauvegarder_mls_et_persister(
     state: tauri::State<'_, AppState>,
     app: tauri::AppHandle,
 ) -> Result<usize, String> {
+    crate::concurrency::note_foreground_advance("sauvegarder_mls_et_persister");
     let manager_state = state.mls_manager.clone();
     let device_key_state = state.device_key.clone();
     tauri::async_runtime::spawn_blocking(move || {
@@ -749,6 +750,7 @@ pub(crate) async fn sauvegarder_mls_et_persister(
 
 #[tauri::command]
 pub(crate) fn creer_groupe(group_id: String, state: tauri::State<AppState>) -> Result<(), String> {
+    crate::concurrency::note_foreground_advance("creer_groupe");
     let mut lock = state
         .mls_manager
         .lock()
@@ -784,6 +786,7 @@ pub(crate) async fn oublier_key_packages(
     state: tauri::State<'_, AppState>,
     app: tauri::AppHandle,
 ) -> Result<usize, String> {
+    crate::concurrency::note_foreground_advance("oublier_key_packages");
     let manager_state = state.mls_manager.clone();
     let device_key_state = state.device_key.clone();
     tauri::async_runtime::spawn_blocking(move || {
@@ -935,6 +938,7 @@ pub(crate) async fn generer_key_packages_et_persister(
     state: tauri::State<'_, AppState>,
     app: tauri::AppHandle,
 ) -> Result<KeyPackageBatchResult, String> {
+    crate::concurrency::note_foreground_advance("generer_key_packages_et_persister");
     let manager_state = state.mls_manager.clone();
     let device_key_state = state.device_key.clone();
     tauri::async_runtime::spawn_blocking(move || {
@@ -1106,6 +1110,7 @@ pub(crate) fn oublier_groupe(
     min_epoch: u64,
     state: tauri::State<AppState>,
 ) -> Result<(), String> {
+    crate::concurrency::note_foreground_advance("oublier_groupe");
     let mut lock = state
         .mls_manager
         .lock()
@@ -1233,6 +1238,7 @@ pub(crate) fn ajouter_membres_bulk(
     intent: Vec<u8>,
     state: tauri::State<AppState>,
 ) -> Result<StagedBulkAdd, String> {
+    crate::concurrency::note_foreground_advance("ajouter_membres_bulk");
     let mut lock = state
         .mls_manager
         .lock()
@@ -1272,6 +1278,7 @@ pub(crate) fn remplacer_appareil(
     intent: Vec<u8>,
     state: tauri::State<AppState>,
 ) -> Result<mls_core::ReplaceDeviceResult, String> {
+    crate::concurrency::note_foreground_advance("remplacer_appareil");
     let mut lock = state
         .mls_manager
         .lock()
@@ -1390,6 +1397,7 @@ pub(crate) fn trailer_welcome(
     ratchet_tree_bytes: Option<Vec<u8>>,
     state: tauri::State<AppState>,
 ) -> Result<String, String> {
+    crate::concurrency::note_foreground_advance("trailer_welcome");
     let mut lock = state
         .mls_manager
         .lock()
@@ -1432,6 +1440,7 @@ pub(crate) fn envoyer_message_bytes(
     message_bytes: Vec<u8>,
     state: tauri::State<AppState>,
 ) -> Result<Scellement, String> {
+    crate::concurrency::note_foreground_advance("envoyer_message_bytes");
     let mut lock = state
         .mls_manager
         .lock()
@@ -1489,6 +1498,7 @@ pub(crate) fn skip_send_generations(
     count: u32,
     state: tauri::State<AppState>,
 ) -> Result<u32, String> {
+    crate::concurrency::note_foreground_advance("skip_send_generations");
     let mut lock = state
         .mls_manager
         .lock()
@@ -1535,6 +1545,7 @@ pub(crate) fn definir_politique_admission(
     policy: String,
     state: tauri::State<AppState>,
 ) -> Result<(), String> {
+    crate::concurrency::note_foreground_advance("definir_politique_admission");
     let policy = mls_core::AdmissionPolicy::parse(&policy)
         .ok_or_else(|| format!("unknown admission policy '{policy}'"))?;
     let mut lock = state
@@ -1553,6 +1564,7 @@ pub(crate) fn retirer_membres(
     intent: Vec<u8>,
     state: tauri::State<AppState>,
 ) -> Result<mls_core::StagedRemovalResult, String> {
+    crate::concurrency::note_foreground_advance("retirer_membres");
     let mut lock = state
         .mls_manager
         .lock()
@@ -1573,6 +1585,7 @@ pub(crate) fn retirer_membres_par_appareil(
     intent: Vec<u8>,
     state: tauri::State<AppState>,
 ) -> Result<mls_core::StagedRemovalResult, String> {
+    crate::concurrency::note_foreground_advance("retirer_membres_par_appareil");
     let mut lock = state
         .mls_manager
         .lock()
@@ -1596,6 +1609,7 @@ pub(crate) fn rafraichir_feuille(
     intent: Vec<u8>,
     state: tauri::State<AppState>,
 ) -> Result<mls_core::StagedSelfUpdateResult, String> {
+    crate::concurrency::note_foreground_advance("rafraichir_feuille");
     let mut lock = state
         .mls_manager
         .lock()
@@ -1723,6 +1737,7 @@ pub(crate) fn confirmer_commit_welcome_du(
     recipients: Vec<String>,
     state: tauri::State<AppState>,
 ) -> Result<(), String> {
+    crate::concurrency::note_foreground_advance("confirmer_commit_welcome_du");
     let mut lock = state
         .mls_manager
         .lock()
@@ -1771,6 +1786,7 @@ pub(crate) fn welcome_remis(
     welcome: Vec<u8>,
     state: tauri::State<AppState>,
 ) -> Result<(), String> {
+    crate::concurrency::note_foreground_advance("welcome_remis");
     let mut lock = state
         .mls_manager
         .lock()
@@ -1792,6 +1808,7 @@ pub(crate) fn confirmer_commit(
     group_id: String,
     state: tauri::State<AppState>,
 ) -> Result<(), String> {
+    crate::concurrency::note_foreground_advance("confirmer_commit");
     let mut lock = state
         .mls_manager
         .lock()
@@ -1809,6 +1826,7 @@ pub(crate) fn annuler_commit(
     group_id: String,
     state: tauri::State<AppState>,
 ) -> Result<(), String> {
+    crate::concurrency::note_foreground_advance("annuler_commit");
     let mut lock = state
         .mls_manager
         .lock()
@@ -1881,6 +1899,7 @@ pub(crate) fn rejoindre_par_commit_externe(
     group_info_bytes: Vec<u8>,
     state: tauri::State<AppState>,
 ) -> Result<(String, Vec<u8>), String> {
+    crate::concurrency::note_foreground_advance("rejoindre_par_commit_externe");
     let mut lock = state
         .mls_manager
         .lock()
@@ -1903,6 +1922,7 @@ pub(crate) async fn recevoir_message_bytes(
     state: tauri::State<'_, AppState>,
     pending_db: tauri::State<'_, PendingDb>,
 ) -> Result<Option<DecryptedFrame>, String> {
+    crate::concurrency::note_foreground_advance("recevoir_message_bytes");
     // Chantier 1 : detection proactive de l'epoch gap AVANT tout dechiffrement.
     // The epoch is cleartext in the MLS header -> no ratchet key consumed.
     // The MutexGuard is released in the inner block BEFORE any .await.
@@ -2141,6 +2161,7 @@ pub(crate) async fn recevoir_messages_batch(
     messages: Vec<Vec<u8>>,
     state: tauri::State<'_, AppState>,
 ) -> Result<Vec<BatchDecryptItem>, String> {
+    crate::concurrency::note_foreground_advance("recevoir_messages_batch");
     let manager_state = state.mls_manager.clone();
     tauri::async_runtime::spawn_blocking(move || {
         let mut lock = manager_state

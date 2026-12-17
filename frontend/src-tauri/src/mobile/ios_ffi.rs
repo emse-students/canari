@@ -492,6 +492,20 @@ pub unsafe extern "C" fn canari_announce_key(
         .unwrap_or(std::ptr::null_mut())
 }
 
+/// The key of a QUEUE ROW in the announced-messages ledger (`mobile::announced::row_key`), for the
+/// wake notice that could not load its message and so knows only the row. NULL for no row id.
+/// Free with `canari_free_string`.
+#[no_mangle]
+pub unsafe extern "C" fn canari_announced_row_key(frame_id: *const c_char) -> *mut c_char {
+    if frame_id.is_null() {
+        return std::ptr::null_mut();
+    }
+    super::announced::row_key(&str_from_c_str(frame_id))
+        .and_then(|key| CString::new(key).ok())
+        .map(CString::into_raw)
+        .unwrap_or(std::ptr::null_mut())
+}
+
 /// The ledger call both FFI entries share: the arguments read, the cache key decoded, `edit` run
 /// over the sealed ledger in `data_dir`. `None` (said, under `label`) when an argument is missing,
 /// the key is unusable, or the ledger could not be read or written.

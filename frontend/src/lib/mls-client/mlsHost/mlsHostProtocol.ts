@@ -148,7 +148,28 @@ export type MlsHostRefusal =
    * durable, a commit can be posted and then fail to merge). A caller that retried a commit or an
    * encrypt on either would advance the state twice.
    */
-  | 'ran-unanswered';
+  | 'ran-unanswered'
+  /**
+   * The member ran and the delivery service ANSWERED 403 for this caller (`NotAGroupMemberError`): an
+   * answer, never a failure of the call, carried as a code because the error CLASS does not cross a
+   * port. Set by the error itself (`portCode`), read by {@link typedRefusalOf}; matched by
+   * `isNotAGroupMember`, never by the error's name or message.
+   */
+  | 'not-a-group-member';
+
+/** The refusal codes an error may carry itself, as `portCode`: the answers a caller acts on. */
+const ERROR_PORT_CODES: readonly MlsHostRefusal[] = ['not-a-group-member'];
+
+/**
+ * The typed refusal a thrown error carries (`portCode`), or `null` for an ordinary failure. Read
+ * where the member's throw is turned into an outcome, so the code crosses the port the error cannot.
+ */
+export function typedRefusalOf(error: unknown): MlsHostRefusal | null {
+  const code = (error as { portCode?: unknown } | null)?.portCode;
+  return typeof code === 'string' && (ERROR_PORT_CODES as readonly string[]).includes(code)
+    ? (code as MlsHostRefusal)
+    : null;
+}
 
 /**
  * What a call answers. `errorName` is the thrown error's `name` when the member threw (`failed`):

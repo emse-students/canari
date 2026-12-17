@@ -461,6 +461,12 @@ export class DeviceLimitReachedError extends Error {
  * distinction carried in prose is one exactly one call site will make.
  */
 export class NotAGroupMemberError extends Error {
+  /**
+   * The code this answer keeps across the MLS worker port, where the class does not (`typedRefusalOf`):
+   * a caller on the page matches it with `isNotAGroupMember`, whichever side the client runs on.
+   */
+  readonly portCode = 'not-a-group-member' as const;
+
   constructor(readonly groupId: string) {
     super(`Caller is not a member of group ${groupId}`);
     this.name = 'NotAGroupMemberError';

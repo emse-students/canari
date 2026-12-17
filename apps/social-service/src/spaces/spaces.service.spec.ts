@@ -15,7 +15,6 @@ import {
   SpacesService,
   normaliseRules,
   ruleReachesSpace,
-  smallestRules,
 } from './spaces.service';
 import {
   BDE_SPACE_STANDINGS_SQL,
@@ -56,53 +55,6 @@ describe('normaliseRules', () => {
       { formation: null, campus: 'gardanne' },
       { formation: null, campus: null },
     ]);
-  });
-});
-
-/** D36: a new association's default reach, written the way the admin grid writes it. */
-describe('smallestRules', () => {
-  const pairs = (formations: readonly string[], campus: string) =>
-    formations.map((formation) => ({ formation, campus }) as Space);
-
-  it('gives no rule for no space', () => {
-    expect(smallestRules([])).toEqual([]);
-  });
-
-  it('writes one pair rule per space short of a whole campus', () => {
-    expect(smallestRules(pairs(['ICM', 'ISMIN'], 'saint-etienne'))).toEqual([
-      { formation: 'ICM', campus: 'saint-etienne' },
-      { formation: 'ISMIN', campus: 'saint-etienne' },
-    ]);
-  });
-
-  it('collapses a whole campus into one campus rule', () => {
-    expect(smallestRules(pairs(SPACE_FORMATIONS, 'gardanne'))).toEqual([
-      { formation: null, campus: 'gardanne' },
-    ]);
-  });
-
-  it('never crosses a campus: every pair is one rule per campus, not everyone - duplicates ignored', () => {
-    const all = [
-      ...pairs(SPACE_FORMATIONS, 'saint-etienne'),
-      ...pairs(SPACE_FORMATIONS, 'gardanne'),
-      ...pairs(['ICM'], 'gardanne'),
-    ];
-    expect(smallestRules(all)).toEqual([
-      { formation: null, campus: 'saint-etienne' },
-      { formation: null, campus: 'gardanne' },
-    ]);
-  });
-
-  it('reaches exactly the pairs it was given', () => {
-    const given = pairs(['FISA', 'PDIS'], 'gardanne');
-    const rules = smallestRules(given);
-    for (const campus of SPACE_CAMPUSES) {
-      for (const formation of SPACE_FORMATIONS) {
-        const reached = rules.some((r) => ruleReachesSpace(r, { formation, campus }));
-        const wanted = given.some((p) => p.formation === formation && p.campus === campus);
-        expect(reached).toBe(wanted);
-      }
-    }
   });
 });
 

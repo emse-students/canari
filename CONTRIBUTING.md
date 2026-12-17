@@ -18,10 +18,30 @@ s'applique a tout le monde.
 3. Un changement de texte, de doc ou un petit correctif : modifie, ouvre une pull request en
    brouillon, la CI dit si c'est bon. Tu n'as rien a installer pour une page de `docs/`.
 
-Pas de droits d'ecriture sur le depot ? Fais un *fork* et ouvre la pull request depuis lui : la CI
-d'un fork attend le feu vert d'un mainteneur. Une pull request d'un fork n'est jamais fusionnee toute
-seule : un mainteneur la relit, puis la fusionne **lui-meme** (avec son role d'administrateur, qui
-passe la regle de la branche), et tu n'as rien d'autre a faire que repondre a ses commentaires.
+Pas de droits d'ecriture sur le depot ? Fais un *fork* et ouvre la pull request depuis lui. Deux
+choses a savoir :
+
+- **La premiere** pull request d'un nouveau contributeur attend qu'un mainteneur clique "Approve and
+  run workflows" avant que la CI ne demarre : c'est normal, ca prend le temps qu'il passe.
+- **Une pull request d'un fork n'est jamais fusionnee toute seule** : un mainteneur la relit,
+  l'approuve, puis la fusionne avec le bouton de GitHub. Tu ne peux pas poser le label
+  `ready-to-merge` ; c'est le mainteneur qui le pose, et il ne fusionne rien (il rafraichit le statut
+  "Maintainer approval"). Ce statut dit si l'approbation couvre ton **dernier** commit : si tu
+  pousses apres, il doit relire. Tu n'as rien d'autre a faire que repondre a ses commentaires.
+
+**Mainteneur**, pour une pull request d'un fork, dans cet ordre :
+
+1. relis-la, **tests et scripts compris** (ils tournent en CI puis sur nos machines), et
+   **approuve son dernier commit** ;
+2. **pose le label `ready-to-merge`** (retire-le puis remets-le s'il y est deja) : une revue d'un fork
+   ne peut pas mettre le statut a jour, le label le peut ;
+3. attends que `Maintainer approval` passe au vert (le resume du run dit "approbation trouvee" ou
+   "pas encore d'approbation de ce commit") ;
+4. fusionne avec **Squash**, ou "Enable auto-merge" (il attend `CI passed`).
+
+Pour retirer une approbation : ecarte la revue (ou demande des changements), **puis** retire et remets
+le label ; avant cela, ne fusionne pas. La pull request du proprietaire depuis un fork a aussi besoin de
+l'approbation d'un autre mainteneur.
 
 ## Le chemin d'un changement
 
@@ -44,7 +64,8 @@ gh pr create --draft                       # brouillon : la CI tourne, rien ne s
    label et la fusion est annulee. Le statut "Maintainer approval" de la pull request dit si
    l'approbation manque ; il vaut aussi contre le bouton de fusion de GitHub. L'approbation vaut pour
    **un commit** : si tu pousses apres, la fusion est retiree et un mainteneur doit relire (le label,
-   lui, reste). Un mainteneur qui a lui-meme pousse sur ta branche ne peut pas l'approuver. Le label
+   lui, reste). Un mainteneur qui a lui-meme pousse sur ta branche ne peut pas l'approuver, sauf le
+   proprietaire du depot. Le label
    peut etre pose par toi ou par quelqu'un qui a les droits d'ecriture ; un compte sans ces droits
    (lecture, triage) ne compte pas. Les droits d'ecriture sont donnes un par un par les mainteneurs,
    sur demande, a quelqu'un qu'ils connaissent : au debut, passe par un fork.

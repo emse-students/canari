@@ -1,4 +1,4 @@
-import type { PostComment, PostEntity } from '$lib/posts/api';
+import type { CommentDeleteAnswer, PostComment, PostEntity } from '$lib/posts/api';
 
 /**
  * A POST'S COMMENT COUNT, AND ONE WRITE OF ITS THREAD AS A CHANGE (not as a list).
@@ -52,4 +52,55 @@ export function applyCommentChange(post: PostEntity, change: CommentChange): Pos
   const gone = new Set(change.ids);
   const next = comments.filter((c) => !gone.has(c.id) && !(c.parentId && gone.has(c.parentId)));
   return withCommentCountDelta({ ...post, comments: next }, -change.count);
+}
+
+/**
+ * `rootId` and every row under it, at any depth, among `rows`: what a server older than the
+ * moderation tombstone took on a delete. Survives a cycle in stored parent ids.
+ */
+export function withDescendants(rows: readonly PostComment[], rootId: string): Set<string> {
+  // eslint-disable-next-line svelte/prefer-svelte-reactivity -- a lookup local to this call, never observed
+  const taken = new Set<string>([rootId]);
+  let grew = true;
+  while (grew) {
+    grew = false;
+    for (const c of rows) {
+      if (c.parentId && taken.has(c.parentId) && !taken.has(c.id)) {
+        taken.add(c.id);
+        grew = true;
+      }
+    }
+  }
+  return taken;
+}
+
+/** What a comment's delete answer means for a thread: the rows gone, the tombstones kept, the count. */
+export interface DeleteEffect {
+  gone: string[];
+  tombstones: PostComment[];
+  /** How many COUNTED comments left the thread. */
+  count: number;
+  /** True when the server was older than the answer (`removedIds` absent): the subtree was guessed. */
+  skewed: boolean;
+}
+
+/**
+ * Reads the server's answer to a delete into one effect, so the thread that asked and the owed-write
+ * handler that replays it after a kill apply THE SAME rule. The server decides, level by level, what
+ * goes and what stays as a moderation tombstone; only a server older than that answer is guessed at
+ * (it took the whole subtree), which the caller logs as version skew.
+ */
+export function deleteEffectOf(
+  answer: CommentDeleteAnswer,
+  rows: readonly PostComment[],
+  commentId: string
+): DeleteEffect {
+  const gone = answer.removedIds ?? [...withDescendants(rows, commentId)];
+  const tombstones = answer.tombstones ?? [];
+  return {
+    gone,
+    tombstones,
+    count: answer.countedOut ?? gone.length,
+    skewed: !answer.removedIds,
+  };
 }
