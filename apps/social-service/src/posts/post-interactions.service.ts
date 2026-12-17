@@ -49,6 +49,7 @@ import { announceCampusTrend } from './campus-trend';
 import { authorNoticeKind } from './post-activity-notice';
 import {
   COMMENT_DELETE_FORBIDDEN,
+  COMMENT_CHANGED,
   COMMENT_EDIT_AUTHOR_ONLY,
   COMMENT_HIDE_FORBIDDEN,
   COMMENT_RESTORE_FORBIDDEN,
@@ -544,7 +545,7 @@ export class PostInteractionsService {
     commentId: string,
     userId: string,
     isGlobalAdmin = false,
-    opts: { muted?: boolean } = {}
+    opts: { muted?: boolean; liked?: boolean } = {}
   ) {
     const post = await this.postRepo.findOne({ where: { id: postId } });
     if (!post) throw new NotFoundException('Post not found');
@@ -553,12 +554,15 @@ export class PostInteractionsService {
       if (!found) throw new NotFoundException('Comment not found');
       refuseRemovedByModeration(found, 'like');
       const likes = (found.likes as string[] | undefined) ?? [];
-      if (opts.muted && !likes.includes(userId)) {
+      const holds = likes.includes(userId);
+      // `liked` is the state wanted (an owed write replayed twice lands once); absent it toggles.
+      const want = opts.liked ?? !holds;
+      if (opts.muted && want && !holds) {
         throw new ForbiddenException(MUTED_REFUSAL_MESSAGE);
       }
       const liked = {
         ...found,
-        likes: likes.includes(userId) ? likes.filter((id) => id !== userId) : [...likes, userId],
+        likes: want ? (holds ? likes : [...likes, userId]) : likes.filter((id) => id !== userId),
       };
       return { next: comments.map((c) => (c === found ? liked : c)), result: liked };
     });
@@ -803,10 +807,22 @@ export class PostInteractionsService {
    * MODERATOR's takes each descendant it may itself delete, and leaves a tombstone where a reply it
    * may not (an institution's, another BDE's) must keep its context (lead, 2026-11-04).
    *
+   * `seenDescendants` is what an OWED delete (tapped offline, sent at the reconnect) carries: how many
+   * replies the writer saw under the comment when they tapped. If more stand now, the delete is
+   * refused 409 `COMMENT_CHANGED` and nothing is written - a reply the writer never saw is not theirs
+   * to destroy. Judged on the rows read under the lock, so a reply landing meanwhile cannot slip by.
+   * Absent (every client before the owed writes), the delete is as it always was.
+   *
    * @returns `removedIds` (every row gone) and `tombstone` (the comment's served trace, when one was
    *   left) - what the client needs to update its list without re-reading it.
    */
-  async deleteComment(postId: string, commentId: string, userId: string, isAdmin = false) {
+  async deleteComment(
+    postId: string,
+    commentId: string,
+    userId: string,
+    isAdmin = false,
+    seenDescendants?: number
+  ) {
     const post = await this.postRepo.findOne({ where: { id: postId } });
     if (!post) throw new NotFoundException('Post not found');
     const { plan, asWriter } = await writeComments(
@@ -848,6 +864,18 @@ export class PostInteractionsService {
           writer ? () => true : (c) => mayRemoveAsModerator(c, viewer),
           new Date().toISOString()
         );
+        if (seenDescendants !== undefined) {
+          const taken = planned.removed.length + planned.tombstoned.length - 1;
+          if (taken > seenDescendants) {
+            this.logger.warn(
+              `[OWED] comment delete refused: ${taken} repl(ies) under it, ${seenDescendants} seen post=${postId.slice(0, 8)}`
+            );
+            throw new ConflictException({
+              code: COMMENT_CHANGED,
+              message: 'The comment received replies since you asked to delete it',
+            });
+          }
+        }
         // The writer's delete is not moderation; anyone else's is, journaled before the rewrite.
         if (!writer) {
           await journalModerationAct(m, {

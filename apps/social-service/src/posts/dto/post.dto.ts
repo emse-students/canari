@@ -703,6 +703,17 @@ export class AddReactionDto {
   reactionType: string; // e.g. like, love, sad, laugh, angry, canari, hammer
 }
 
+/**
+ * Body of a comment like. `liked` names the state the caller WANTS (true = held, false = taken back):
+ * the write is then a SET, so a replay or a double delivery of an owed write lands on the same state.
+ * Absent, the call TOGGLES, as every client before the owed writes sent it.
+ */
+export class LikeCommentDto {
+  @IsOptional()
+  @IsBoolean()
+  liked?: boolean;
+}
+
 export class EditCommentDto {
   @IsString()
   @IsNotEmpty()

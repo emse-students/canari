@@ -74,4 +74,17 @@ describe('PostsController.likeComment - the mute is judged by state, so the cont
       expect(interactions.likeComment).toHaveBeenCalledWith('post', 'c1', 'u', false, { muted });
     }
   );
+
+  it('hands over the state wanted when the client names one, and none when it does not', async () => {
+    const { controller, interactions } = make(false);
+    await controller.likeComment('u', undefined, 'post', 'c1', { liked: false });
+    expect(interactions.likeComment).toHaveBeenLastCalledWith('post', 'c1', 'u', false, {
+      muted: false,
+      liked: false,
+    });
+    await controller.likeComment('u', undefined, 'post', 'c1', {});
+    expect(interactions.likeComment).toHaveBeenLastCalledWith('post', 'c1', 'u', false, {
+      muted: false,
+    });
+  });
 });

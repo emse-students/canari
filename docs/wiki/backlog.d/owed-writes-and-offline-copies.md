@@ -4,70 +4,6 @@ target: 1.11.1
 
 _Consolidated by chantier (owner decision, 14 December 2026): each section below is a former entry of this area, its substance unchanged. Readings that carry the `Reading owed - ` title stay separate entries._
 
-### P2 - a comment's edit or delete tapped offline is refused; it must be an owed write on the comment's client id (2026-12-08)
-
-
-_2026-12-10: retargeted from `1.10.1`: that version holds the work in flight and the P1 entries only (owner, 2026-12-10)._
-
-_2026-12-10: retargeted from `1.10.0` (shipped 2026-12-10)._
-
-**Found** by the offline audit of 2026-11-30 ([offline](../offline.md) row 21). The CREATE half is built:
-a comment of text tapped offline, or that got no answer, is queued under its client id by the publish
-queue and a picture comment always was ([posts](../frontend/modules/posts.md#the-other-composers-on-the-same-queue)).
-What remains is the comment's EDIT and DELETE, which still act on the server at once: offline they are
-told ("unable to edit/delete the comment") and the tap is discarded.
-
-**What a fix has to say**: both are SET-like writes on a comment that now has a durable client id, so
-they ride the durable base of [owedWrites](../../../frontend/src/lib/utils/chat/owedWrites.ts) (one
-kind each, `comment-edit` latest-wins per comment, `comment-delete` idempotent, handlers in
-`owedWriteHandlers.ts`, as the report is), not a new queue. The row shows the edit as pending; a replay
-the server refuses (the comment is gone, moderation removed it) says so and the server's answer wins.
-A queued comment that has not landed is not editable (its controls are withheld); deleting it is the
-queue's own Delete.
-
-_2026-12-13: not built in the P2 batch G; it needs a new comment-edit and comment-delete kind in `owedWrites` plus the row pending state, a slice of its own. Still 1.10.2._
-
-### P2 - the forms list and a form to fill, the associations and the directory open on nothing offline (2026-11-30)
-
-
-_2026-12-10: retargeted from `1.10.1`: that version holds the work in flight and the P1 entries only (owner, 2026-12-10)._
-
-_2026-12-10: retargeted from `1.10.0` (shipped 2026-12-10)._
-
-_2026-12-05: moved to 1.9.2 when 1.9.0 was cut to a weekly size (owner, 2026-12-05)._
-
-**Found** by the offline audit of 2026-11-30 ([offline](../offline.md) rows 27, 30, 35, 38). None keeps a
-stored copy: the agenda fetches by month range, a form is read per open, the associations sit in
-`SharedCache` (memory, five minutes, gone at a restart) and `/profile/me` has no copy although `/profile/[id]` does.
-
-_2026-12-08: the agenda (27) and the reader's own profile (38) shipped on the shared primitive `lib/localCopies/lastAnswerCache.ts` ([offline](../offline.md#the-last-answer-cache-192)). Left: rows 30 and 35 below, which are to be built on that same primitive; and move `profileCopies.ts` (opened profiles, which predates it) onto `createLastAnswerCache`. The primitive recalls only after a `TransportFailureError` / `RequestDeadlineError`: a 5xx the server answered shows the error, not the copy (whether a 5xx should recall is open)._
-
-**One mechanism fixes them**: the sealed `localCopyStore` slot the feed, the bell, the opened profiles
-and the community list already use. Keep the last viewed agenda months, the questions of the forms
-opened, "my associations" with the first page of the directory and the last details, and the reader's
-own profile (the machinery of `profileCopies` exists). The fill page still needs the server for seat
-holds, prices and the waitlist: it opens from the copy and says so before the send. A screen never
-spins forever offline; that needs a measurement on the Mi 9T in airplane mode, which the audit did not
-take.
-
-### P2 - the admin screens still fail after the tap offline; they must say "needs a connection" before it (2026-11-30)
-
-
-_2026-12-10: retargeted from `1.10.1`: that version holds the work in flight and the P1 entries only (owner, 2026-12-10)._
-
-_2026-12-10: retargeted from `1.10.0` (shipped 2026-12-10)._
-
-_2026-12-08: the shared pre-flight shipped (`lib/utils/needsConnection.ts`, `<Button requiresServer>`, `ui/NeedsConnectionNote.svelte`, [offline](../offline.md) section 0) and is used by the form submit (payments, seats), the booking and block sheets, the call buttons and the group invite modal. What is left is the admin screens._
-
-**Found** by the offline audit of 2026-11-30 ([offline](../offline.md) row 37). An admin or moderator acting
-on a stale copy is worse than not acting, so these are VERDICTS and cannot be queued: the rule (decision
-12 of [owner-decisions-of-2026-11-30](../decisions/owner-decisions-of-2026-11-30.md)) is to say so UP FRONT.
-
-**What remains**: put `requiresServer` on the action buttons of `routes/admin/*` (moderation, users,
-platform, storage) and a `NeedsConnectionNote` in each screen's header, with a test per screen. No new
-mechanism: the primitive exists. Also still raw: the forms resume-payment and the cotisation pay
-buttons, if a reading shows them reachable offline.
-
 ### P2 - a post edit or delete, a profile edit, an event create or edit, and an association create or edit offline are told and kept as text only; they must be queued (2026-11-30)
 
 
@@ -90,7 +26,7 @@ permission and co-organiser checks answering at replay; an association create or
 server's permission and uniqueness answers, so it keeps the draft and says "needs a connection".
 An avatar upload is a file and rides the resumable blob store.
 
-### P2 - a comment like, a follow, a block, a preference or a join tapped offline is discarded; it must be an owed write that survives a kill (2026-11-30)
+### P2 - a follow, a block, a preference or a join tapped offline is discarded; it must be an owed write that survives a kill (2026-11-30)
 
 
 _2026-12-10: retargeted from `1.10.1`: that version holds the work in flight and the P1 entries only (owner, 2026-12-10)._
@@ -119,9 +55,9 @@ the server's answer winning. A block that cannot reach the server is told, never
 act. This reverses "no offline queue is added" of 2026-10-15 in [posts](../frontend/modules/posts.md),
 superseded by decision 12 of [owner-decisions-of-2026-11-30](../decisions/owner-decisions-of-2026-11-30.md).
 
-#### Done and what remains (2026-12-08)
+#### Done and what remains (2026-12-17)
 
-The durable base exists (`owedWrites.ts`, #4334). **Shipped on it:** the post reaction (rows 18, 25 for the reel double tap) and the poll vote (row 19), kinds `post-reaction` and `post-vote` in `posts/postSetWritesOwed.ts` ([offline-and-weak-network](../frontend/offline-and-weak-network.md#post-reactions-and-poll-votes-are-owed-2026-12-08)). **Remains, one kind and one handler each:** comment like (21; the comment ADD is the sibling entry), follow, unfollow and follow request (22), block, mute and unblock (55; a block that cannot reach the server must be TOLD, a safety act), notification preferences (41), joining an association (36), bell mark-read (44).
+The durable base exists (`owedWrites.ts`, #4334). **Shipped on it:** the post reaction (rows 18, 25 for the reel double tap) and the poll vote (row 19), kinds `post-reaction` and `post-vote` in `posts/postSetWritesOwed.ts` ([offline-and-weak-network](../frontend/offline-and-weak-network.md#post-reactions-and-poll-votes-are-owed-2026-12-08)); and the comment like, edit and delete (row 21), kinds `comment-like`, `comment-edit`, `comment-delete` in `posts/commentWritesOwed.ts` ([offline](../offline.md#the-comment-writes-the-screen-copies-and-the-admin-pre-flight-1111)). **Remains, one kind and one handler each:** follow, unfollow and follow request (22), block, mute and unblock (55; a block that cannot reach the server must be TOLD, a safety act), notification preferences (41), joining an association (36), bell mark-read (44).
 
 ### P3 - creating a conversation or adding a member offline is told after the tap, and the reaction notice to the author is dropped (2026-11-30)
 
@@ -134,7 +70,7 @@ _2026-12-09: moved to 1.10.1 (was 1.9.1; 1.10.0 holds in-flight work only)._
 group and adding a member need the peer's KeyPackage and a server-ordered commit, so they cannot be
 queued as a frame; the INTENT ("create a DM with X", "add Y") could be held and run at reconnect, value
 moderate, and until then the pre-flight message of
-[p2-an-action-that-needs-the-server-says-so-before-the-tap-when-offline](owed-writes-and-offline-copies.md#p2---the-admin-screens-still-fail-after-the-tap-offline-they-must-say-needs-a-connection-before-it-2026-11-30)
+[the pre-flight of the screens that need the server](../offline.md#the-comment-writes-the-screen-copies-and-the-admin-pre-flight-1111)
 covers it. `notifyReaction` is fire-and-forget: a reaction made offline is durable, but the push to the
 author is dropped; it could ride on the reaction's control entry.
 

@@ -40,6 +40,7 @@ import {
   ListCommentsQueryDto,
   AddReactionDto,
   EditCommentDto,
+  LikeCommentDto,
   UpdatePostDto,
   WithdrawPostDto,
   MarkNotificationsReadDto,
@@ -591,14 +592,15 @@ export class PostsController {
     return this.service.withdrawEdit(postId, editId, xUserId, body?.mediaIds ?? [], ga === 'true');
   }
 
-  /** Toggles a like from the calling user on a specific comment. */
+  /** Toggles a like from the calling user on a specific comment, or sets it when `liked` is sent. */
   @UseGuards(NginxAuthGuard)
   @HttpPost(':postId/comments/:commentId/like')
   async likeComment(
     @Headers('x-user-id') xUserId: string,
     @Headers('x-global-admin') xGlobalAdmin: string | undefined,
     @Param('postId') postId: string,
-    @Param('commentId') commentId: string
+    @Param('commentId') commentId: string,
+    @Body() body?: LikeCommentDto
   ) {
     // A comment like is participation, so the mute covers ADDING one (decision 9); taking one back
     // adds nothing and goes through. Which of the two this call is depends on the stored state, so
@@ -607,6 +609,8 @@ export class PostsController {
     await this.service.assertVisible(postId, xUserId, 'COMMENT');
     return this.interactions.likeComment(postId, commentId, xUserId, xGlobalAdmin === 'true', {
       muted,
+      // Absent: a toggle (old clients). Present: the state wanted, which makes a replay harmless.
+      ...(typeof body?.liked === 'boolean' ? { liked: body.liked } : {}),
     });
   }
 
@@ -673,9 +677,21 @@ export class PostsController {
     @Headers('x-user-id') xUserId: string,
     @Headers('x-global-admin') xGlobalAdmin: string | undefined,
     @Param('postId') postId: string,
-    @Param('commentId') commentId: string
+    @Param('commentId') commentId: string,
+    @Query('seenDescendants') seenDescendants?: string
   ) {
-    return this.interactions.deleteComment(postId, commentId, xUserId, xGlobalAdmin === 'true');
+    // Only an owed (offline) delete sends it; a malformed value is the same as none.
+    const seen =
+      seenDescendants !== undefined && /^\d{1,6}$/.test(seenDescendants)
+        ? Number(seenDescendants)
+        : undefined;
+    return this.interactions.deleteComment(
+      postId,
+      commentId,
+      xUserId,
+      xGlobalAdmin === 'true',
+      seen
+    );
   }
 
   /** Clears the anonymous flag on a post, revealing its author again. Content moderators. */

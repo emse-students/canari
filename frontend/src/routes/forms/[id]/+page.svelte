@@ -91,6 +91,8 @@
   import { isFormBlock, questionItemsOf, questionNumbers } from '$lib/forms/formBlocks';
   import FormViewerTier from '$lib/components/forms/FormViewerTier.svelte';
   import ProductGridQuestion from '$lib/components/forms/ProductGridQuestion.svelte';
+  import SavedCopyNotice from '$lib/components/layout/SavedCopyNotice.svelte';
+  import { readFormCopied } from '$lib/forms/formsCopy';
   import NeedsConnectionNote from '$lib/components/ui/NeedsConnectionNote.svelte';
   import { mayRunServerAction } from '$lib/utils/needsConnection';
   import ProductGridOrderBar from '$lib/components/forms/ProductGridOrderBar.svelte';
@@ -345,6 +347,8 @@
     }))
   );
   let loading = $state(true);
+  /** True while the form drawn is the device's saved copy (the server was unreachable). */
+  let fromCopy = $state(false);
   let error = $state('');
   let successMessage = $state('');
   /** The line under the success banner: the redirect after a send, or what a confirmed payment means. */
@@ -562,11 +566,24 @@
         loading = false;
         return;
       }
-      const f = await getForm(id);
+      const read = await readFormCopied(id);
+      const f = read.value;
       if (stale()) return;
       form = f;
+      fromCopy = read.fromCopy;
       win.clear();
       selections = initialSelections(f.items);
+      if (read.fromCopy) {
+        // The server was unreachable: the questions open from the sealed copy, so the reader can read
+        // them and keep what they type. Everything the server decides (open or closed, seats, price,
+        // waitlist, whether they already answered) is unknown, and the send is gated by the same
+        // verdict that says so (`NeedsConnectionNote`); a reconnect reads the form again.
+        Log.d('FormView', `form ${f.id.slice(0, 8)} opened from the saved copy`);
+        maySubmit = true;
+        answersRestore = { formId: f.id, items: f.items, empty: initialSelections(f.items) };
+        await restoreAnswersDraft(stale);
+        return;
+      }
       // A draft, or a link asking for the revision ("Voir le formulaire"): what the managers are
       // building is drawn when THIS reader may read it. The flag alone never shuts a published
       // form's send - a respondent handed such a link answers as usual.
@@ -1228,6 +1245,16 @@
     }
   }
 
+  /** A form drawn from the saved copy is read again, from the server, the moment it is reachable. */
+  $effect(() => {
+    return connectivity.onReconnect(() => {
+      const id = untrack(() => form?.id);
+      if (!fromCopy || !id) return;
+      Log.d('FormView', 'reconnected: the saved copy of the form is read again');
+      void loadForm(id);
+    });
+  });
+
   /** A reconnect re-arms a refused hold: the next input asks once more (see `holdRefused`). */
   $effect(() => {
     return connectivity.onReconnect(() => {
@@ -1866,6 +1893,9 @@
       >
     </div>
   {:else if form}
+    {#if fromCopy}
+      <div class="mb-4"><SavedCopyNotice /></div>
+    {/if}
     {#if preview}
       <p
         class="border-amber-warn/30 bg-amber-warn/10 text-text-main mb-4 rounded-2xl border-2 px-4 py-3 text-sm font-medium"

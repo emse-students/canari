@@ -32,6 +32,15 @@ import {
   OWED_POST_REACTION,
   OWED_POST_VOTE,
 } from '$lib/posts/postSetWritesOwed';
+import { deliverUserBlock, OWED_USER_BLOCK } from '$lib/users/blockWritesOwed';
+import {
+  deliverCommentDelete,
+  deliverCommentEdit,
+  deliverCommentLike,
+  OWED_COMMENT_DELETE,
+  OWED_COMMENT_EDIT,
+  OWED_COMMENT_LIKE,
+} from '$lib/posts/commentWritesOwed';
 
 /** Owed kind of a salon edit; target is the edited message id. */
 export const OWED_SALON_EDIT = 'salon-edit';
@@ -185,6 +194,26 @@ const postVote: OwedHandler = async (entry: OwedWrite, userId: string) => {
   await deliverPostVote(entry, userId);
 };
 
+const commentLike: OwedHandler = async (entry: OwedWrite, userId: string) => {
+  assertSessionIs(userId);
+  await deliverCommentLike(entry, userId);
+};
+
+const commentEdit: OwedHandler = async (entry: OwedWrite, userId: string) => {
+  assertSessionIs(userId);
+  await deliverCommentEdit(entry, userId);
+};
+
+const commentDelete: OwedHandler = async (entry: OwedWrite, userId: string) => {
+  assertSessionIs(userId);
+  await deliverCommentDelete(entry, userId);
+};
+
+const userBlock: OwedHandler = async (entry: OwedWrite, userId: string) => {
+  assertSessionIs(userId);
+  await deliverUserBlock(entry, userId);
+};
+
 /** Binds every kind to its handler. Idempotent. */
 export function registerOwedWriteHandlers(): void {
   registerOwedHandler(OWED_SALON_EDIT, salonEdit);
@@ -193,4 +222,8 @@ export function registerOwedWriteHandlers(): void {
   registerOwedHandler(OWED_SALON_POLL, salonPoll);
   registerOwedHandler(OWED_POST_REACTION, postReaction);
   registerOwedHandler(OWED_POST_VOTE, postVote);
+  registerOwedHandler(OWED_COMMENT_LIKE, commentLike);
+  registerOwedHandler(OWED_COMMENT_EDIT, commentEdit);
+  registerOwedHandler(OWED_COMMENT_DELETE, commentDelete);
+  registerOwedHandler(OWED_USER_BLOCK, userBlock);
 }

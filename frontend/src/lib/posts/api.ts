@@ -1001,11 +1001,19 @@ export async function fetchComments(
   return request<CommentPage>(`/api/posts/${postId}/comments${buildCommentsSearchParams(opts)}`);
 }
 
+/**
+ * Sets (or, without `liked`, TOGGLES) the reader's heart on a comment. `liked` is the state wanted:
+ * the owed write names it so a replay lands on the same state. A server older than the field toggles.
+ */
 export async function likeComment(
   postId: string,
-  commentId: string
+  commentId: string,
+  liked?: boolean
 ): Promise<{ ok: boolean; comment: PostComment }> {
-  return request(`/api/posts/${postId}/comments/${commentId}/like`, { method: 'POST' });
+  return request(`/api/posts/${postId}/comments/${commentId}/like`, {
+    method: 'POST',
+    ...(liked === undefined ? {} : { body: JSON.stringify({ liked }) }),
+  });
 }
 
 export async function editComment(
@@ -1059,11 +1067,18 @@ export interface CommentDeleteAnswer {
   countedOut?: number;
 }
 
+/**
+ * Deletes a comment. `seenDescendants` is sent by an OWED delete only: how many replies stood under
+ * the comment when it was tapped, so the server refuses `COMMENT_CHANGED` if more stand now.
+ */
 export async function deleteComment(
   postId: string,
-  commentId: string
+  commentId: string,
+  opts: { seenDescendants?: number } = {}
 ): Promise<CommentDeleteAnswer> {
-  return request(`/api/posts/${postId}/comments/${commentId}`, { method: 'DELETE' });
+  const query =
+    opts.seenDescendants === undefined ? '' : `?seenDescendants=${opts.seenDescendants}`;
+  return request(`/api/posts/${postId}/comments/${commentId}${query}`, { method: 'DELETE' });
 }
 
 /**

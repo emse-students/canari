@@ -357,6 +357,36 @@ export async function flushOwedWrites(
 }
 
 /**
+ * How a tap on a set write ended: `sent` (the server holds it), `pending` (no answer yet, the entry
+ * stays and goes at the next reconnect or session start, also after a kill), `dropped` (the server
+ * refused it: the screen goes back to what the server says) or `superseded` (a later tap replaced it
+ * while it was in flight; that one will say how it ended).
+ */
+export type SetWriteResult = 'sent' | 'pending' | 'dropped' | 'superseded';
+
+/**
+ * THE ONE PATH OF A TAP ON A SET WRITE: owes it (device first), attempts it at once through the
+ * base's own delivery, and says how THIS tap's entry ended. There is no second, live path beside it,
+ * so a stale entry can never replay over a newer live write.
+ */
+export async function oweAndSend(
+  userId: string,
+  spec: { kind: string; target: string; payload: unknown; clientId?: string }
+): Promise<SetWriteResult> {
+  if (!userId.trim()) {
+    console.warn(`[OWED] ${spec.kind}:${spec.target} not owed: no signed-in account`);
+    return 'dropped';
+  }
+  let outcome: OwedOutcome | undefined;
+  const entry = oweWrite(userId, spec, (o) => {
+    outcome = o;
+  });
+  await flushOwedWrites(userId, 'tap', entry.key);
+  if (outcome) return outcome.kind === 'sent' ? 'sent' : 'dropped';
+  return isOwedEntryCurrent(userId, entry) ? 'pending' : 'superseded';
+}
+
+/**
  * Starts the triggers for `userId`: a flush now (the session is up), one at every reconnect and one
  * whenever the page returns to the foreground. Idempotent for the same call; the returned stop (and
  * {@link stopOwedWrites}) ends them - the durable ledger stays for the account's next session.

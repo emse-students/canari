@@ -211,6 +211,65 @@ describe('PostInteractionsService - comment identity', () => {
     });
   });
 
+  describe('an owed delete is refused when replies the writer never saw arrived meanwhile', () => {
+    const thread = () => [
+      { id: 'c1', userId: 'w', text: 'mine', likes: [] },
+      { id: 'r1', userId: 'a', parentId: 'c1', text: 'seen reply' },
+      { id: 'r2', userId: 'b', parentId: 'c1', text: 'late reply' },
+    ];
+
+    function owing(comments: any[]) {
+      const made = make({ ...base(), comments });
+      (made.service as any).mediaRetention = { release: jest.fn(() => Promise.resolve()) };
+      return made;
+    }
+
+    it('409 COMMENT_CHANGED, nothing written, when more replies stand than were seen', async () => {
+      const { service, post } = owing(thread());
+      await expect(service.deleteComment('p1', 'c1', 'w', false, 1)).rejects.toMatchObject({
+        status: 409,
+        response: expect.objectContaining({ code: 'COMMENT_CHANGED' }),
+      });
+      expect((post.comments as unknown[]).length).toBe(3);
+    });
+
+    it('deletes when the replies are the ones seen, and as before when none is named', async () => {
+      const first = owing(thread());
+      await first.service.deleteComment('p1', 'c1', 'w', false, 2);
+      expect(first.post.comments).toEqual([]);
+      const old = owing(thread());
+      await old.service.deleteComment('p1', 'c1', 'w');
+      expect(old.post.comments).toEqual([]);
+    });
+  });
+
+  describe('a like that names its state is a SET (the owed write of an offline tap)', () => {
+    it('delivered twice it lands once, and taking it back twice lands once', async () => {
+      const { service, post } = make({
+        ...base(),
+        comments: [{ id: 'c1', userId: 'x', likes: [] }],
+      });
+      await service.likeComment('p1', 'c1', 'u', false, { liked: true });
+      await service.likeComment('p1', 'c1', 'u', false, { liked: true });
+      expect(post.comments[0].likes).toEqual(['u']);
+      await service.likeComment('p1', 'c1', 'u', false, { liked: false });
+      await service.likeComment('p1', 'c1', 'u', false, { liked: false });
+      expect(post.comments[0].likes).toEqual([]);
+    });
+
+    it('a muted account is still refused ADDING one, and may take one back', async () => {
+      const { service, post } = make({
+        ...base(),
+        comments: [{ id: 'c1', userId: 'x', likes: ['muted-user'] }],
+      });
+      await service.likeComment('p1', 'c1', 'muted-user', false, { muted: true, liked: false });
+      expect(post.comments[0].likes).toEqual([]);
+      await expect(
+        service.likeComment('p1', 'c1', 'muted-user', false, { muted: true, liked: true })
+      ).rejects.toMatchObject({ status: 403 });
+    });
+  });
+
   it('stores an anonymous comment with the real account and no name', async () => {
     const { service, post } = make(base());
     const { comment } = await service.addComment('p1', {
