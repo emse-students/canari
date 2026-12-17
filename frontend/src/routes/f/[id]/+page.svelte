@@ -1,4 +1,5 @@
 <script lang="ts">
+  import Input from '$lib/components/ui/Input.svelte';
   import { navigateToPayerPage } from '$lib/utils/paymentPage';
   import { resolve } from '$app/paths';
   import { Log } from '$lib/utils/Log';
@@ -460,13 +461,7 @@
       <div class="absolute -left-[9999px] h-px w-px overflow-hidden" aria-hidden="true">
         <label>
           {m.form_guest_honeypot_label()}
-          <input
-            type="text"
-            name="website"
-            tabindex="-1"
-            autocomplete="off"
-            bind:value={honeypot}
-          />
+          <Input name="website" tabindex="-1" autocomplete="off" bind:value={honeypot} />
         </label>
       </div>
 

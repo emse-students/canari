@@ -65,6 +65,7 @@ import {
 import { LiveSeatRefused, LiveSeats } from './live-seats';
 import { LIVE_SEGMENT_STORE, type LiveSegmentStore } from './live-segment-store';
 import { LiveAnnouncer, type ClaimedLive } from './live-announcer';
+import { signalLiveListChanged } from './live-list-signal';
 import {
   consequenceOf,
   lockStanding,
@@ -1116,6 +1117,9 @@ export class LivesService implements OnModuleDestroy {
     // commit, NOT AWAITED - segment 0's answer and this ingest's slot do not wait for the audience
     // query and the fan-out. Once per live still holds: the claim is the commit, not this call.
     if (outcome.claimed) this.announceInBackground(liveId, outcome.claimed);
+    // THE FEED CARD IS TOLD, NOT POLLING: the first stored segment puts the live on every list that may
+    // carry it, whether or not its push was claimed (an association's slot may be taken).
+    if (index === 0) this.signalListInBackground(liveId);
     this.trimInBackground(liveId);
     return outcome.result;
   }
@@ -1518,6 +1522,14 @@ export class LivesService implements OnModuleDestroy {
       .catch((e: unknown) => {
         this.logger.error(`[LIVE_ANNOUNCE] ${liveId} announce threw: ${causeOf(e)}`);
       })
+      .finally(() => this.announcements.delete(pending));
+    this.announcements.add(pending);
+  }
+
+  /** Tells the accounts whose list now carries the live, tracked like an announcement; never throws. */
+  private signalListInBackground(liveId: string): void {
+    const pending = signalLiveListChanged(this.db, this.redis, liveId)
+      .then(() => undefined)
       .finally(() => this.announcements.delete(pending));
     this.announcements.add(pending);
   }

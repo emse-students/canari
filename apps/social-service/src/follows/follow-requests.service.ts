@@ -1,5 +1,5 @@
 import { ReviewCohortBoundaryException, sameSideOfReviewCohort } from '../review-cohort';
-import { Injectable, Logger, NotFoundException } from '@nestjs/common';
+import { Inject, Injectable, Logger, NotFoundException } from '@nestjs/common';
 import { InjectDataSource } from '@nestjs/typeorm';
 import type { DataSource } from 'typeorm';
 import { RedisService } from '../common/redis/redis.service';
@@ -10,6 +10,7 @@ import { dropFeedPagesOfReader } from './follow-feed-cache';
 import { FOLLOW_ACCEPTED, FOLLOW_PENDING, type FollowStatus } from './follow-status';
 import type { FollowNoticeKind } from './entities/user-follow-notice.entity';
 import { FollowsService, short } from './follows.service';
+import { LiveListSignal } from '../lives/live-list-signal';
 import { resetBellOnNewFollowSql } from './account-bells.service';
 import { decodeFollowCursor, encodeFollowCursor } from './follow-cursor';
 import { sameSideOfReviewCohortSql } from '../spaces/reader-spaces';
@@ -94,6 +95,13 @@ function returnedRows<T>(result: unknown): T[] {
 @Injectable()
 export class FollowRequestsService {
   private readonly logger = new Logger(FollowRequestsService.name);
+
+  /**
+   * The live card's signal, injected by PROPERTY so the specs that build this service by hand need no
+   * new argument. NOT optional: Nest refuses to boot without it (a global module provides it;
+   * `live-list-signal.wiring.spec` asserts it), so it is absent only in a hand-built spec.
+   */
+  @Inject(LiveListSignal) private readonly liveListSignal?: LiveListSignal;
 
   constructor(
     private readonly follows: FollowsService,
@@ -216,6 +224,9 @@ export class FollowRequestsService {
     // The follow exists from this write: the new follower's pages were computed without it.
     await dropFeedPagesOfReader(this.redis, this.logger, followerUserId, 'an acceptance');
     await this.notifyQuietly(followerUserId, userId, FOLLOW_ACCEPTED_NOTIFICATION);
+    // The new follower may now watch a live this person has on air: its card is told, not left to
+    // its next feed load.
+    await this.liveListSignal?.toAccount(followerUserId, userId);
     return { ok: true };
   }
 

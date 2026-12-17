@@ -1,4 +1,5 @@
 <script lang="ts">
+  import Button from '$lib/components/ui/Button.svelte';
   /**
    * THE PAGE OF ONE LIVE, `/lives/<id>`: the link a live is shared by (the Share button of both live
    * screens) and the target of the "X est en live" push. It opens the full-screen viewer on a live
@@ -101,23 +102,23 @@
         <p class="max-w-sm text-sm opacity-90">{m.live_viewer_unavailable_body()}</p>
       {/if}
       {#if screen.problem === 'full' || screen.problem === 'retry'}
-        <button
-          type="button"
+        <Button
+          variant="bare"
           class="bg-accent text-on-accent mt-2 min-h-11 rounded-full px-5 text-sm font-bold outline-none focus-visible:ring-2 focus-visible:ring-white"
           onclick={() => attempt++}
           data-live-route-retry
         >
           {m.common_retry_button()}
-        </button>
+        </Button>
       {/if}
-      <button
-        type="button"
+      <Button
+        variant="bare"
         class="min-h-11 rounded-full bg-white/15 px-5 text-sm font-bold outline-none hover:bg-white/25 focus-visible:ring-2 focus-visible:ring-white"
         onclick={leave}
         data-live-route-back
       >
         {m.live_viewer_back()}
-      </button>
+      </Button>
     {/if}
   </main>
 {/if}

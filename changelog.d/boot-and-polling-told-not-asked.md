@@ -1,0 +1,3 @@
+### Changed - a quiet account no longer polls: the live card, the admin badges and the sibling-call notice are told
+
+The feed's live card reads `GET /api/lives` only when the server says a live went on air (a new `live.list.changed` frame), the admin badges stop re-asking on every web focus, and the "another device is in a call" check runs when a device reports its call instead of on every focus ([live](docs/wiki/frontend/modules/live.md#the-feed-card-is-told-not-polling-2026-12-17)). The history replay after a load no longer waits for the whole mailbox for each conversation that has nothing new ([cold-start](docs/wiki/frontend/cold-start.md#one-owner-asks-for-every-person-the-list-names-and-the-replay-says-where-its-time-goes-2026-12-16)).

@@ -1,8 +1,10 @@
 <script lang="ts">
+  import Button from '$lib/components/ui/Button.svelte';
   import EmojiText from '../shared/EmojiText.svelte';
   import ReactorsHost from '$lib/components/shared/ReactorsHost.svelte';
   import type { ReactorGroup } from '$lib/utils/reactors';
   import { reactorsTrigger } from '$lib/actions/reactorsTrigger';
+  import { fromAction } from 'svelte/attachments';
   import { m } from '$lib/paraglide/messages';
 
   interface Props {
@@ -90,8 +92,8 @@
       <!-- Check whether the current user has reacted with this emoji. -->
       {@const hasReacted = currentUserId ? users.includes(currentUserId) : false}
 
-      <button
-        type="button"
+      <Button
+        variant="bare"
         class="text-2xs focus-visible:ring-accent/50 flex shrink-0 items-center gap-1 rounded-full px-1.5 py-0.5 shadow-sm ring-2 ring-(--chat-thread-ground) transition-all duration-200 outline-none active:scale-95 {hasReacted
           ? 'bg-accent-tint text-accent-text'
           : 'text-text-muted bg-cn-surface hover:text-text-main'}"
@@ -99,10 +101,10 @@
           e.stopPropagation(); // Prevent opening message info when clicking a reaction badge.
           onReact?.(emoji);
         }}
-        use:reactorsTrigger={{
+        {@attach fromAction(reactorsTrigger, () => ({
           open: (anchor, source) => host?.show(emoji, anchor, source),
           close: () => host?.hidePreview(),
-        }}
+        }))}
         aria-pressed={hasReacted}
         aria-describedby={host?.describedBy(emoji)}
         aria-keyshortcuts="Shift+Enter"
@@ -114,11 +116,11 @@
         {#if users.length > 1}
           <span class="font-bold">{users.length}</span>
         {/if}
-      </button>
+      </Button>
     {/each}
     {#if folds}
-      <button
-        type="button"
+      <Button
+        variant="bare"
         class="text-2xs text-text-muted hover:text-text-main bg-cn-surface focus-visible:ring-accent/50 flex shrink-0 items-center rounded-full px-1.5 py-0.5 font-bold shadow-sm ring-2 ring-(--chat-thread-ground) transition-all duration-200 outline-none active:scale-95"
         onclick={(e) => {
           e.stopPropagation(); // Same reason as a reaction chip: this is not a tap on the message.
@@ -127,7 +129,7 @@
         aria-label={m.msg_reactions_show_more({ count: ranked.length - VISIBLE_KINDS })}
       >
         +{ranked.length - VISIBLE_KINDS}
-      </button>
+      </Button>
     {/if}
   </div>
 {/if}

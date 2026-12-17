@@ -1082,5 +1082,17 @@ inside `replayConversationHistory`). Reading it: `queue` is the delivery-queue b
 BEFORE it knows its first page is empty; `session` is the decrypt session, where the global MLS mutex
 is waited for; `fetch` is the network; the remainder of `replay` is decrypt and writes. A large
 `nothing` count with a large `queue` or `session` would say the lever is to skip both for a walk whose
-primed first page is empty, which the code does not do today - a candidate, not built, because no log
-has said it yet.
+primed first page is empty.
+
+**The barrier is lazy now (2026-12-17).** The session was already opened on the first frame that needs
+decrypting (`history.lazySession.test.ts`); the barrier was not: `waitForMessageQueueIdle` is the WHOLE-mailbox
+barrier, taken before the walk knew its first page was empty, so each of 189 walks waited for the drain of every
+other conversation's frames to learn there was nothing new (the same shape as the 189 s a peer waited for one
+digest, [IMlsService](../../../frontend/src/lib/mls-client/IMlsService.ts), `waitForGroupQueueIdle`). It is taken
+now by the first page that carries a row, still after the head is pinned and before the session opens
+(`takeQueueBarrier`, `utils/chat/history.ts`). Measured by COUNT in a bench of 189 conversations
+(`history.queueBarrier.test.ts`, no clock): 189 barriers before, 0 when nothing is new, 3 when 3 of 189 have a
+row. What the count does not say, and is owed: the seconds saved on a real large account - read the
+`replay breakdown` line (`queue` should be near 0 for the `nothing` walks) on the next web log of one. **Next
+lever if `queue` stays high for walks WITH a row:** the group-scoped barrier (`waitForGroupQueueIdle`), left
+alone here because the replay's dedupe against the queue is MLS-deep and wants the deep review.

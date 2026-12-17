@@ -60,10 +60,6 @@ const SIZED_BY_A_NEIGHBOUR: Record<string, { count: number; why: string }> = {
     count: 1,
     why: 'the pill-background toggle of the text style bar, sized to sit in one row with the 36px font chips beside it',
   },
-  'lib/components/chat/ChatComposer.svelte': {
-    count: 2,
-    why: 'crosses overlaying a 64px media thumbnail',
-  },
   'lib/components/pricing/CriterionEditor.svelte': {
     count: 2,
     why: 'the cross inside a value chip and the dashed "+" that closes the chip row, drawn at chip height so a group stays one line; the touch hit area is widened by `tap-target` instead',

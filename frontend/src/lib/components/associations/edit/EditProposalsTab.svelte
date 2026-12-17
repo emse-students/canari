@@ -1,4 +1,5 @@
 <script lang="ts">
+  import Button from '$lib/components/ui/Button.svelte';
   /**
    * THE PROPOSAL QUEUE OF ONE ASSOCIATION: what other associations sent it, and what it sent and
    * still waits on - posts to republish (D38) and events to co-organise (D39), one queue.
@@ -171,22 +172,19 @@
               </div>
               {@render subjectLine(proposal)}
               <div class="flex justify-end gap-2">
-                <button
-                  type="button"
-                  class="text-text-muted rounded-xl px-4 py-2 text-sm font-semibold transition-colors hover:bg-black/5 disabled:opacity-40"
+                <Button
+                  variant="ghost"
                   disabled={busy !== null}
                   onclick={() => decide(proposal, 'refuse')}
                 >
                   {m.asso_republications_refuse()}
-                </button>
-                <button
-                  type="button"
-                  class="bg-accent text-on-accent hover:bg-accent-hover rounded-xl px-4 py-2 text-sm font-semibold transition-colors disabled:opacity-40"
+                </Button>
+                <Button
                   disabled={busy !== null || !proposal.subject}
                   onclick={() => decide(proposal, 'accept')}
                 >
                   {acceptLabel(proposal)}
-                </button>
+                </Button>
               </div>
             </li>
           {/each}
@@ -238,14 +236,13 @@
               </div>
               {@render subjectLine(proposal)}
               <div class="flex justify-end">
-                <button
-                  type="button"
-                  class="text-text-muted rounded-xl px-4 py-2 text-sm font-semibold transition-colors hover:bg-black/5 disabled:opacity-40"
+                <Button
+                  variant="ghost"
                   disabled={busy !== null}
                   onclick={() => decide(proposal, 'withdraw')}
                 >
                   {m.asso_republications_withdraw()}
-                </button>
+                </Button>
               </div>
             </li>
           {/each}

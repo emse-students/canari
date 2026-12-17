@@ -1,4 +1,5 @@
 <script lang="ts">
+  import Button from '$lib/components/ui/Button.svelte';
   /**
    * A compact, touch-sized picker of the formation x campus pairs an audience reaches: one block per
    * campus, a parent box for the whole campus and one box per formation. It is the narrow-screen
@@ -37,8 +38,8 @@
     {@const state = coverage(group, cells)}
     <fieldset class="border-cn-border rounded-xl border p-3">
       <legend class="sr-only">{campusLabel(campus)}</legend>
-      <button
-        type="button"
+      <Button
+        variant="bare"
         aria-pressed={state === 'all'}
         data-cell-campus={campus}
         onclick={() => (cells = toggleGroup(cells, group))}
@@ -50,13 +51,13 @@
         <span class="text-text-main text-sm font-bold">
           {campusLabel(campus)} - {m.admin_spaces_col_campus()}
         </span>
-      </button>
+      </Button>
       <div class="mt-2 flex flex-wrap gap-2">
         {#each FORMATIONS as formation (formation)}
           {@const cell = cellOf(formation, campus)}
           {@const reached = cells.has(cell)}
-          <button
-            type="button"
+          <Button
+            variant="bare"
             aria-pressed={reached}
             data-cell={cell}
             onclick={() => (cells = toggleGroup(cells, [cell]))}
@@ -66,7 +67,7 @@
           >
             {#if reached}<Check size={12} />{/if}
             {formationLabel(formation)}
-          </button>
+          </Button>
         {/each}
       </div>
     </fieldset>
