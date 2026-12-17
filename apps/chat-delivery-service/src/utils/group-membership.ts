@@ -752,7 +752,11 @@ export async function standingOnGroupOfKind(
   keyGroups: KeyGroupReading = 'device'
 ): Promise<GroupGateStanding> {
   if (isKeyDistributionGroup(group)) {
-    if (keyGroups === 'no-roster' || !repos.devices) return 'key_distribution';
+    if (keyGroups === 'no-roster') return 'key_distribution';
+    // The overloads guarantee it: only the 'device' reading carries the device repository.
+    if (!repos.devices) {
+      throw new Error('standingOnGroupOfKind: the device reading needs the devices repository');
+    }
     const device = await repos.devices.findOne({ where: { groupId, userId, status: 'active' } });
     return device ? 'admitted' : null;
   }

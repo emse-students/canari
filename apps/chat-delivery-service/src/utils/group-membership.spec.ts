@@ -700,6 +700,13 @@ describe('standingOnGroupOfKind and standingOnGroupById', () => {
     expect(r.seats.findOne).not.toHaveBeenCalled();
   });
 
+  it('refuses a device reading with no devices repository instead of answering for it', async () => {
+    const r = repos(null);
+    await expect(
+      standingOnGroupOfKind({ seats: r.seats } as never, keyGroup, 'g', 'u')
+    ).rejects.toThrow(/devices repository/);
+  });
+
   it('reads the seat of an ordinary group in both modes', async () => {
     const r = repos({ admitted: true });
     await expect(standingOnGroupOfKind(r, plain, 'g', 'u')).resolves.toBe('admitted');
