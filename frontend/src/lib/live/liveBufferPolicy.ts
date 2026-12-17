@@ -209,11 +209,20 @@ export class LiveBufferPolicy {
   constructor(
     private readonly window: number = LIVE_PLAYER_CADENCE_WINDOW,
     private readonly floorMs: number = LIVE_PLAYER_MIN_TARGET_BUFFER_MS,
-    private readonly pollMs: number = LIVE_MANIFEST_POLL_MS
+    private pollMs: number = LIVE_MANIFEST_POLL_MS
   ) {
     if (!Number.isInteger(window) || window < 1) {
       throw new RangeError(`live buffer policy: window ${window} is not a positive integer`);
     }
+  }
+
+  /**
+   * The poll interval the server told (`manifestPollMs`): the wait and the target grow with it, since
+   * a viewer learns of a segment up to one poll after it lands. A non-positive value is ignored.
+   */
+  setPollMs(ms: number): void {
+    if (!Number.isFinite(ms) || ms <= 0) return;
+    this.pollMs = ms;
   }
 
   /**
