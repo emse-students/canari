@@ -1,7 +1,10 @@
 import type { PostEntity, PostMediaRef } from '$lib/posts/api';
 import { markdownToPlainText, truncateForMeta } from '$lib/seo/text';
 import { m } from '$lib/paraglide/messages';
-import { inAppPathFromHref, publicAppLinkLabel } from '$lib/utils/publicAppUrl';
+import { inAppPathFromHref } from '$lib/utils/publicAppUrl';
+import { CALENDAR_EVENT_PARAM } from '$lib/posts/notificationTarget';
+import { routeIconFor, routeNameFor, type LinkIconKey } from '$lib/utils/canariLinkRoutes';
+import { isUuidLike } from '$lib/utils/uuidShape';
 
 /**
  * The badge shown on an in-app card that has nothing more specific to say than "this
@@ -12,11 +15,16 @@ export const CANARI_BADGE_LABEL = 'Canari';
 
 /** Resolved metadata for an in-app Canari link (chat / post preview cards). */
 export interface CanariLinkPreview {
-  kind: 'post' | 'form' | 'association' | 'profile' | 'route';
+  kind: 'post' | 'form' | 'association' | 'profile' | 'route' | 'game' | 'event' | 'live' | 'space';
   /** The amber chip: the KIND of thing linked to, never a repeat of {@link title}. */
   categoryLabel: string;
   title: string;
   subtitle?: string;
+  /**
+   * The section's glyph, drawn on the thumbnail tile when the target has no picture of its own: a
+   * page named for its section shows that section's icon, never the Canari logo every card wore.
+   */
+  icon?: LinkIconKey | null;
   /** Public image URL (form banner, association logo) - shown as the small thumbnail. */
   imageUrl?: string | null;
   /**
@@ -48,7 +56,15 @@ export type CanariLinkTarget =
   | { kind: 'profile'; userId: string }
   | { kind: 'community-invite'; token: string }
   | { kind: 'group-invite'; token: string }
-  | { kind: 'route'; label: string };
+  /** `/games/player/<userId>`: a player's minesweeper page. */
+  | { kind: 'game-player'; userId: string }
+  /** `/games/replay/<scoreId>` and `/games/profile/<scoreId>`: one game, read by a global admin. */
+  | { kind: 'game-score'; scoreId: string; view: 'replay' | 'profile' }
+  /** `/calendar?event=<uuid>`: one agenda event (the link a notification and a push carry). */
+  | { kind: 'calendar-event'; eventId: string }
+  | { kind: 'live'; liveId: string }
+  | { kind: 'booking-space'; spaceId: string }
+  | { kind: 'route'; label: string; icon: LinkIconKey | null };
 
 /**
  * Parses an in-app href into a fetch target, or null when the route is not supported.
@@ -69,8 +85,12 @@ export function parseCanariLinkTarget(href: string): CanariLinkTarget | null {
   const guestForm = pathname.match(/^\/f\/([^/]+)$/);
   if (guestForm) return { kind: 'guest-form', formId: guestForm[1] };
 
-  const asso = pathname.match(/^\/(?:associations|lists)\/([^/]+)$/);
-  if (asso) return { kind: 'association', slug: asso[1] };
+  // The association itself and the public sections of its page (`/associations/<slug>/calendar`):
+  // the same entity seen from inside. The EDIT pages are a manager's screen, named by the route.
+  const asso = pathname.match(
+    /^\/(?:associations|lists)\/([^/]+)(?:\/(?:posts|calendar|members|shop|partnerships))?$/
+  );
+  if (asso && asso[1] !== 'new') return { kind: 'association', slug: asso[1] };
 
   const profile = pathname.match(/^\/profile\/([^/]+)$/);
   if (profile) return { kind: 'profile', userId: profile[1] };
@@ -81,10 +101,40 @@ export function parseCanariLinkTarget(href: string): CanariLinkTarget | null {
   const groupInvite = pathname.match(/^\/g\/join\/([^/]+)$/);
   if (groupInvite) return { kind: 'group-invite', token: groupInvite[1] };
 
-  const label = publicAppLinkLabel(href);
-  if (label) return { kind: 'route', label };
+  const player = pathname.match(/^\/games\/player\/([^/]+)$/);
+  if (player) return { kind: 'game-player', userId: player[1] };
 
-  return null;
+  const gameScore = pathname.match(/^\/games\/(replay|profile)\/([^/]+)$/);
+  if (gameScore) {
+    return {
+      kind: 'game-score',
+      scoreId: gameScore[2],
+      view: gameScore[1] as 'replay' | 'profile',
+    };
+  }
+
+  // The agenda names an event in its address (`?event=<uuid>`); anything else there is the agenda.
+  if (pathname === '/calendar') {
+    const eventId = new URLSearchParams(path.split('#')[0].split('?')[1] ?? '')
+      .get(CALENDAR_EVENT_PARAM)
+      ?.trim();
+    if (eventId && isUuidLike(eventId)) return { kind: 'calendar-event', eventId };
+  }
+
+  const live = pathname.match(/^\/lives\/([^/]+)$/);
+  if (live) return { kind: 'live', liveId: live[1] };
+
+  // `manage` and `edit` are a manager's screens: named by the route, never by the space.
+  const space = pathname.match(/^\/bookings\/spaces\/([^/]+)$/);
+  if (space) return { kind: 'booking-space', spaceId: space[1] };
+
+  // A page the app names gets its own name and its section's icon; one it does not know keeps the
+  // generic word and no icon (`canariLinkRoutes.coverage.test.ts` keeps that list empty).
+  return {
+    kind: 'route',
+    label: routeNameFor(pathname) ?? m.link_label_generic(),
+    icon: routeIconFor(pathname),
+  };
 }
 
 /** Display name for a post author (association or user). */

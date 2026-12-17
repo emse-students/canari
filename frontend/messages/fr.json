@@ -5629,6 +5629,8 @@
   "link_label_dashboard": "Tableau de bord",
   "link_label_account": "Compte",
   "link_label_admin": "Administration",
+  "link_label_event": "Événement",
+  "link_label_booking_space": "Espace de réservation",
   "link_label_generic": "Lien",
   "link_preview_open_in_canari": "Ouvrir dans Canari",
   "link_preview_unavailable": "Contenu indisponible ou accès restreint",
