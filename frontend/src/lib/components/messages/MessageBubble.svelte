@@ -1252,14 +1252,10 @@
         {/if}
       </p>
       {#if !channelInvite.invitedName}
-        <button
-          onclick={() => onJoinChannel?.(channelInvite.channelId)}
-          type="button"
-          class="text-on-accent bg-accent shadow-accent/20 hover:bg-accent-hover inline-flex items-center justify-center gap-1.5 rounded-xl px-3 py-1.5 text-xs font-bold shadow-sm transition-all active:scale-95"
-        >
+        <Button size="compact" onclick={() => onJoinChannel?.(channelInvite.channelId)}>
           <Building2 size={12} strokeWidth={3} />
           {m.msg_channel_invite_join_button()}
-        </button>
+        </Button>
       {/if}
     </div>
   {:else}
@@ -1718,18 +1714,12 @@
               : m.reel_sendto_delete_everywhere()}
           </Button>
         {/if}
-        <button
-          onclick={() => (showDeleteModal = false)}
-          class="text-text-muted rounded-xl px-4 py-2.5 text-sm font-semibold transition-colors hover:bg-black/5 dark:hover:bg-white/5"
-        >
+        <Button variant="ghost" onclick={() => (showDeleteModal = false)}>
           {m.common_cancel_button()}
-        </button>
-        <button
-          onclick={confirmDelete}
-          class="rounded-xl bg-red-500 px-4 py-2.5 text-sm font-bold text-white shadow-md shadow-red-500/20 transition-all hover:-translate-y-0.5 hover:bg-red-600"
-        >
+        </Button>
+        <Button variant="danger" onclick={confirmDelete}>
           {m.common_delete_button()}
-        </button>
+        </Button>
       {/snippet}
     </Modal>
   {/if}

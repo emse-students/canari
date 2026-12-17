@@ -35,7 +35,10 @@ import { short } from './live-log';
  * Parameters: `$1` the broadcaster, `$2` the live (an association live carries its association on
  * the row, which the predicate reads).
  */
-export function liveAudienceSql(asAssociation: boolean): string {
+export function liveAudienceSql(
+  asAssociation: boolean,
+  opts: { readGrants?: boolean } = {}
+): string {
   // The candidates: an association's live is offered to every account, and the visibility term
   // below keeps those it reaches - the way an entity post's announcement scans `users`.
   const candidates = asAssociation
@@ -48,12 +51,24 @@ export function liveAudienceSql(asAssociation: boolean): string {
     JOIN users fw_user ON fw_user.id = fw.id
     JOIN lives fw_live ON fw_live.id = $2
     WHERE fw.id <> $1
-      AND ${liveVisibleToUserSql('fw_live', 'fw_user')}
+      AND ${liveVisibleToUserSql('fw_live', 'fw_user', opts.readGrants ? { readGrants: true } : {})}
       AND NOT EXISTS (SELECT 1 FROM user_blocks b
                        WHERE (b."blockerId" = $1 AND b."blockedId" = fw.id)
                           OR (b."blockerId" = fw.id AND b."blockedId" = $1))
       AND NOT EXISTS (SELECT 1 FROM live_removed_viewers r
                        WHERE r."liveId" = $2 AND r."viewerId" = fw.id)`;
+}
+
+/**
+ * Who may SEE a live in `GET /api/lives` (the feed card), which is wider than who is PUSHED: every
+ * account the watch rule admits - a member's live reaches whoever shares a space with the author,
+ * read grants included, not only the accepted followers - minus the blocks and the removed viewers.
+ * The one predicate of the list (`liveVisibleToViewerSql`) over every account, so the content-free
+ * `live.list.changed` frame (`live-list-signal.ts`) cannot name a different audience than the list.
+ * Parameters as {@link liveAudienceSql}: `$1` the broadcaster, `$2` the live.
+ */
+export function liveListAudienceSql(): string {
+  return liveAudienceSql(true, { readGrants: true });
 }
 
 /** What a claimed live needs to be announced. */

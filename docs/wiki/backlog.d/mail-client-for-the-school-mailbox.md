@@ -1,6 +1,6 @@
 ## Mail client: lots, eligibility readings, reactions, design benchmark and notification face
 
-target: 1.11.1
+target: 1.11.2
 
 _Consolidated by chantier (owner decision, 14 December 2026): each section below is a former entry of this area, its substance unchanged. Readings that carry the `Reading owed - ` title stay separate entries._
 
@@ -15,21 +15,12 @@ _2026-12-09: moved to 1.10.1 (was 1.10.0; 1.10.0 holds in-flight work only)._
 charter citations, the twelve decisions and every measurement are on [mail-client](../mail-client.md),
 the only copy.
 
-The lots, in order:
+**The four lots are built and shipped** (transport, the Zimbra client, the screens, Android notifications;
+[mail-client](../mail-client.md#the-lots)). What no phone or production reading has closed yet is the three
+sections below and the eligibility readings.
 
-1. the transport: rustls in WASM and native, and the blind relay in `chat-gateway`;
-2. the Zimbra client: sign-in, the sealed password (owner, 2026-11-28: sealed under the device key
-   on every platform - a key only the hardware keystore holds on the phones, PIN-derived elsewhere), mail, actions, the directory, typed errors;
-3. the screens and the "Mail" tab, the HTML sandbox, and the register and privacy lines;
-4. Android notifications, with a battery measurement.
-
-**How it is run** (owner, 2026-11-27): a dedicated session leads it in full autonomy, one draft PR
-per lot coded by a background agent and reviewed adversarially. **The lead session (Master) merges
-them.** A short report and, for the UI, an artifact follow each lot, and the next lot does not wait
-for the owner's approval.
-
-The whole is built behind a server switch, off by default. It ships with the desktop app
-([entry](a-desktop-app-for-windows-macos-and-linux.md)).
+**How it was run** (owner, 2026-11-27): a dedicated session led it in full autonomy, one draft PR per lot.
+The whole is built behind a server switch ([entry](a-desktop-app-for-windows-macos-and-linux.md) for the desktop).
 
 **Lot 0 (the design) ships inside lot 1's pull request** (#4198, lead, 2026-11-28: no standalone docs
 pull request). The production relay is on from this change (`compute_mail_relay_enabled` unconditional, 2026-12-08). The lead then switches `mail_mode` on for everyone by itself once the stable carries it, watches Partage refusals for 48 h and switches off if needed (owner, 2026-12-05).
@@ -77,18 +68,17 @@ Read on dev first if the blueprint is applied there; the production reading clos
 
 
 Owner asked 2026-12-14. The design is [mail-reactions](../mail-reactions.md) (formats, what the client
-receives, both sides). **Receiving (slice 1) and sending (slice 2) are built, and a reaction already sent is shown as sent
-and never sent twice** (1.11.1). What is left:
+receives, both sides). **Receiving, sending, "already sent is shown as sent and never sent twice" (1.11.1) and
+no new-mail notification for a reaction (page and Android native watch, [decision](../decisions/2026-12-17/mail-list-density-and-day-groups.md)) are built.** What is left:
 
 1. **The reads on a school mailbox, taken by the owner in production after the release** (owner, 2026-12-16: "Publie, je
    testerai en prod": no longer a gate on a stable, [decision](../decisions/2026-12-16/mail-composer-follow-up.md)): Partage returns
    `In-Reply-To` for a `header` read, `cd: reaction` for an RFC 9078 part and its content, the French Outlook fallback
-   wording, and the raw-message send keeps `From`, files a Sent copy and keeps the
+   wording (which the banner rule also reads), and the raw-message send keeps `From`, files a Sent copy and keeps the
    RFC 9078 part first; Outlook and Gmail draw the reaction. Until then every failure shows the message as today and logs it.
-2. No new-mail notification (and no list-row count) for a reaction: today both still treat it as a new
-   mail. (The chip on a collapsed message line is built: a compact emoji run on the folded row.)
+2. A reaction still counts in the folder's unread badge (the server's) and in a conversation's message count.
 
-Delete this section when the reads above and item 2 are done.
+Delete this section when the reads above are done.
 
 ### P3 - Mail design: the benchmark improvements that need more than styling
 
@@ -97,18 +87,12 @@ _2026-12-10: retargeted from `1.10.1`: that version holds the work in flight and
 
 _2026-12-10: retargeted from `1.10.0` (shipped 2026-12-10)._
 
-Owner feedback 2026-12-08 (flat fields, scrollable suggestions, one header) shipped; the benchmark against Gmail, Apple Mail, Outlook mobile, Spark and Material 3 left these, each beyond a styling edit ([mail-client](../mail-client.md#the-design-pass-2026-12-08)):
+Owner feedback 2026-12-08 (flat fields, scrollable suggestions, one header) shipped; the benchmark against Gmail, Apple Mail, Outlook mobile, Spark and Material 3 ([mail-client](../mail-client.md#the-design-pass-2026-12-08)). **Built:** the profile and launcher in the common phone header (2026-12-09), configurable swipes (2026-12-10), the reader's quote behind "..." and a tap-to-expand recipient list, and (2026-12-17, [decision](../decisions/2026-12-17/mail-list-density-and-day-groups.md)) sticky day headings, a per-device preview length and thumbnails on the composer's picture chips. What is left:
 
-1. **Search IN the header** (Gmail): the folder title bar becomes a search field on tap, replacing the permanent field row under it. Needs a header state (title / searching) and the guided-help anchor kept.
-2. **Profile avatar and app launcher in the mail header**: the Canari bar is gone on this tab, so the ecosystem launcher and profile shortcut are reachable only from other tabs; Gmail puts the account avatar at the right of the bar.
-3. **Snippet lines as a density setting** (Apple Mail 1-5 lines, Outlook "compact"): a per-member preference, needs a settings row and a stored value.
-4. **Sender-grouped swipe configuration** (Spark, Apple Mail): swipe actions the member chooses (archive, trash, read/unread, flag, snooze); today they are fixed.
-5. **Date column as the day-group header** (Material 3, Outlook "Today / Yesterday"): sticky group headings instead of a date per row.
-6. **Reader**: collapse quoted text and a signature behind "..." (Gmail) - the COMPOSER does it since 2026-12-09, the reader does not yet - and a sender header with a tap-to-expand recipient list.
-7. **Compose**: an attachment strip as thumbnails with size (the 5 s send-undo is built: `UNDO_SEND_MS`, [mail-client](../mail-client.md#undo-send-owner-2026-12-10)).
-8. **Snooze and "unsubscribe" affordance** for list mail (Spark, Gmail): server side work.
+1. **Search IN the header** (Gmail): the folder title bar becomes a search field on tap, replacing the permanent field row under it. Needs a header state (title / searching) and the guided-help anchor kept; not a contained change even after the corners and raw-controls pull requests merged (2026-12-17): the field is `MailList`'s `SearchRow` (`#mail-search`, focused by the `/` key, the `MailScreen.searchField` tests and the guided-help anchor), the header is the shared `SidebarHeaderControls` title, so it moves the search state between two components and needs a phone reading of the result.
+2. **Snooze and "unsubscribe" affordance** for list mail (Spark, Gmail): server side work on the school mailbox.
 
-Pick the first two together with the reading of the design pass on the Mi 9T.
+Not built on purpose: collapsing a signature in the reader (no trustworthy marker, charter 2), see the decision page.
 
 ### P3 - the new-mail notification shows the sender's Canari face on the phones and the desktop
 
@@ -131,6 +115,15 @@ sender's face in the Mail tab and on the WEB banner only. The rest is native:
 - **iOS and the desktop** post through the notification plugin, whose `icon` is a bundled resource
   name, not a URL: a face there needs the plugin's `attachments` (a local file), i.e. the mirror on
   those platforms too.
+
+**Analysis of 2026-12-17 (nothing built).** Android's page-posted notice (`notify` op) could carry the member id, but the page only
+posts while the app is on screen on another tab; the case that matters is the NATIVE watcher in the background, which has no
+page. It needs (a) an address-to-member map the page writes for the native side - a durable-rule native cache, sealed under the
+install's key through `native_cache.rs` and joined to `nativeCacheSeal.test.ts`, never a plain file; (b) the notification
+builder reading `files/avatar_<id>.jpg` for the notice's large icon (the FCM service's circle crop and decode bound are private to
+its companion object, to be extracted first); (c) the iOS and desktop `attachments` of the notification plugin, which the plugin
+documents for iOS only. None can be compiled or seen without a phone, and (a) puts a list of which school addresses belong to
+members on the device at rest, which wants the owner's yes first.
 
 Held back from D13's pull request on purpose: `MailWatchBridge.kt` and its tests were being changed by
 another pull request that day.

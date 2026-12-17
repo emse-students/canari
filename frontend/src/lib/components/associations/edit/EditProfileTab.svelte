@@ -339,23 +339,22 @@
         <AssociationAvatar id={asso.id} name={asso.name} logoUrl={currentLogo} size="lg" />
         {#if canEdit}
           <div class="flex flex-wrap gap-2">
-            <button
-              type="button"
+            <Button
+              variant="secondary"
               onclick={() => (cropping = cropping === slot ? null : slot)}
               disabled={logoBusy}
-              class="border-cn-border hover:bg-cn-bg rounded-xl border px-4 py-2 text-sm font-semibold disabled:opacity-50"
             >
               {cropping === slot ? m.asso_edit_logo_close_cropper() : m.asso_edit_logo_change()}
-            </button>
+            </Button>
             {#if currentLogo}
-              <button
-                type="button"
+              <Button
+                variant="bare"
                 onclick={() => handleRemoveLogo(slot)}
                 disabled={logoBusy}
                 class="text-red-err hover:bg-red-err/10 rounded-xl px-4 py-2 text-sm font-semibold disabled:opacity-50"
               >
                 {m.asso_edit_logo_remove()}
-              </button>
+              </Button>
             {/if}
           </div>
         {/if}
@@ -490,14 +489,9 @@
   {/if}
   {#if canEdit}
     <div class="flex flex-wrap items-center gap-3">
-      <button
-        type="button"
-        onclick={handleSaveProfile}
-        disabled={saving}
-        class="bg-accent text-on-accent hover:bg-accent-hover rounded-xl px-4 py-2 text-sm font-bold disabled:opacity-50"
-      >
+      <Button onclick={handleSaveProfile} disabled={saving}>
         {saving ? m.asso_edit_saving_label() : m.asso_edit_save_profile_button()}
-      </button>
+      </Button>
       {#if saveSuccess}
         <span class="text-green-ok inline-flex items-center gap-1.5 text-sm font-semibold">
           <Check size={15} />
@@ -518,18 +512,18 @@
 {#snippet presetSwatches(current: string, choose: (c: string) => void, excluded = '')}
   <div class="flex flex-wrap gap-1.5">
     {#each PRESET_COLORS as c (c)}
-      <button
-        type="button"
+      <Button
+        variant="bare"
         onclick={() => choose(c)}
         disabled={excluded.toLowerCase() === c.toLowerCase()}
         title={c}
-        class="h-7 w-7 shrink-0 rounded-full border-2 transition-all hover:scale-110 focus:outline-none disabled:opacity-30
- {current === c
+        class="h-7 w-7 shrink-0 rounded-full border-2 transition-all hover:scale-110 focus:outline-none disabled:opacity-30 {current ===
+        c
           ? 'border-cn-dark ring-accent/70 scale-110 ring-2 ring-offset-1'
           : 'border-transparent hover:border-white/60'}"
         style="background:{c};"
         aria-label={c}
-      ></button>
+      ></Button>
     {/each}
   </div>
 {/snippet}

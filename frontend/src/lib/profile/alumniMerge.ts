@@ -43,6 +43,8 @@ export interface AlumniOpenMerge {
   duplicateUuid: string;
   duplicateUsername: string;
   targetUuid: string;
+  /** The target's Canari account, `null` when it never signed in to Canari: the page names it from this. */
+  targetUserId?: string | null;
   status: 'requested' | 'marked';
   mode: AlumniMergeMode;
   /** The admin's written reason, a manual merge only. */
@@ -68,6 +70,8 @@ export interface AlumniClosedMerge {
   id: string;
   duplicateUsername: string;
   targetUuid: string;
+  /** As on {@link AlumniOpenMerge}; absent from an older server. */
+  targetUserId?: string | null;
   mode: AlumniMergeMode;
   reason: string | null;
   completedAt: string;

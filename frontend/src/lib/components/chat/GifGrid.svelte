@@ -1,4 +1,6 @@
 <script lang="ts">
+  import Input from '$lib/components/ui/Input.svelte';
+  import Button from '$lib/components/ui/Button.svelte';
   import { Search, X } from '@lucide/svelte';
   import { m } from '$lib/paraglide/messages';
   import { Log } from '$lib/utils/Log';
@@ -15,6 +17,7 @@
   import { ensurePreviewTicket } from '$lib/utils/previewTicket.svelte';
   import MediaFrame from '$lib/components/shared/MediaFrame.svelte';
   import GifTileImage from './GifTileImage.svelte';
+  import EmptyState from '$lib/components/shared/EmptyState.svelte';
 
   /**
    * THE GIF SEARCH AND ITS GRID - one component for the phone's keyboard-sized panel
@@ -181,9 +184,9 @@
 
 <div class="flex min-h-0 flex-1 flex-col">
   <div class="flex items-center gap-2 px-3 pt-2 pb-2">
-    <div class="relative flex-1">
-      <Search size={16} class="text-text-muted absolute top-1/2 left-3 -translate-y-1/2" />
-      <input
+    <div class="flex-1">
+      <Input
+        class="w-full"
         bind:value={query}
         type="search"
         enterkeyhint="search"
@@ -194,18 +197,22 @@
         onkeydown={(e) => {
           if (e.key === 'Enter') (e.currentTarget as HTMLInputElement).blur();
         }}
-        class="border-cn-border text-text-main w-full rounded-xl border bg-transparent py-2 pr-9 pl-9 text-sm focus:outline-none"
-      />
-      {#if query}
-        <button
-          type="button"
-          onclick={() => (query = '')}
-          aria-label={m.chat_gif_clear_search_label()}
-          class="ui-icon-button ui-icon-button--sm text-text-muted absolute top-1/2 right-1 -translate-y-1/2 rounded-full"
-        >
-          <X size={16} />
-        </button>
-      {/if}
+      >
+        {#snippet leading()}<Search size={16} />{/snippet}
+        {#snippet trailing()}
+          {#if query}
+            <Button
+              variant="bare"
+              type="button"
+              onclick={() => (query = '')}
+              aria-label={m.chat_gif_clear_search_label()}
+              class="ui-icon-button ui-icon-button--sm text-text-muted rounded-full"
+            >
+              <X size={16} />
+            </Button>
+          {/if}
+        {/snippet}
+      </Input>
     </div>
     {@render trailing?.()}
   </div>
@@ -217,26 +224,22 @@
     data-testid="gif-grid-scroller"
   >
     {#if unavailable}
-      <p class="text-text-muted py-10 text-center text-sm">{m.chat_gif_not_configured()}</p>
+      <EmptyState layout="inline" titleLevel="p" title={m.chat_gif_not_configured()} />
     {:else if failed && results.length === 0}
       <div class="flex flex-col items-center gap-3 py-10">
         <p class="text-center text-sm text-red-500">{m.chat_gif_load_error()}</p>
-        <button
-          type="button"
-          onclick={retry}
-          class="border-cn-border text-text-main rounded-full border px-4 py-1.5 text-sm"
-          data-testid="gif-grid-retry"
-        >
+        <Button variant="secondary" size="compact" onclick={retry} data-testid="gif-grid-retry">
           {m.chat_gif_retry()}
-        </button>
+        </Button>
       </div>
     {:else if !loading && results.length === 0 && page > 0}
-      <p class="text-text-muted py-10 text-center text-sm">{m.chat_no_gif_found()}</p>
+      <EmptyState layout="inline" titleLevel="p" title={m.chat_no_gif_found()} />
     {:else}
       <div class="relative" style="height: {layout.height}px">
         {#each shown as tile (results[tile.index].id)}
           {@const gif = results[tile.index]}
-          <button
+          <Button
+            variant="bare"
             type="button"
             onclick={() => onPick(gif)}
             class="focus-visible:ring-accent-icon absolute overflow-hidden rounded-lg outline-none focus-visible:ring-2 active:opacity-80"
@@ -263,19 +266,14 @@
                 />
               {/snippet}
             </MediaFrame>
-          </button>
+          </Button>
         {/each}
       </div>
       {#if failed && results.length > 0}
         <div class="flex justify-center py-4">
-          <button
-            type="button"
-            onclick={retry}
-            class="border-cn-border text-text-main rounded-full border px-4 py-1.5 text-sm"
-            data-testid="gif-grid-retry"
-          >
+          <Button variant="secondary" size="compact" onclick={retry} data-testid="gif-grid-retry">
             {m.chat_gif_retry()}
-          </button>
+          </Button>
         </div>
       {/if}
       {#if loading && results.length === 0}

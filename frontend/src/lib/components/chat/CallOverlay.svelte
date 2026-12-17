@@ -1,4 +1,6 @@
 <script lang="ts">
+  import { fromAction } from 'svelte/attachments';
+  import Button from '$lib/components/ui/Button.svelte';
   /**
    * THE CALL, FULL SCREEN - and the one place a call's sound plays.
    *
@@ -631,7 +633,8 @@
   disabled: boolean = false
 )}
   <div class="flex w-20 flex-col items-center gap-2">
-    <button
+    <Button
+      variant="bare"
       type="button"
       {disabled}
       class="call-control flex size-16 items-center justify-center rounded-full transition-transform active:scale-95 disabled:opacity-40 disabled:active:scale-100 {tone ===
@@ -644,11 +647,11 @@
             : 'bg-white/15 text-white hover:bg-white/25'}"
       aria-label={label}
       data-testid={testid}
-      use:focusOnMount={tone === 'accept'}
+      {@attach fromAction(focusOnMount, () => tone === 'accept')}
       {onclick}
     >
       {@render icon()}
-    </button>
+    </Button>
     <span class="text-center text-xs text-white/80" aria-hidden="true">{caption}</span>
   </div>
 {/snippet}
@@ -736,7 +739,8 @@
 
     <!-- Top row: back to the app (minimise), and the encryption fact. -->
     <div class="relative z-10 flex items-center justify-between gap-2 px-2 pt-2">
-      <button
+      <Button
+        variant="bare"
         type="button"
         class="ui-icon-button rounded-full text-white hover:bg-white/10"
         aria-label={m.call_minimize_label()}
@@ -744,7 +748,7 @@
         onclick={() => minimise('chevron')}
       >
         <ChevronDown size={26} />
-      </button>
+      </Button>
       <!-- Claimed on EVIDENCE only (CallService.e2eProven): a frame encrypted and one decrypted
            by this call's worker. A transform merely attached proved nothing on Chromium. A ring
            shows none: nothing is encrypted before the media exists (`callE2eLine`). -->
@@ -765,7 +769,8 @@
       {/if}
       <div class="flex shrink-0 items-center">
         {#if showNoiseSwitch}
-          <button
+          <Button
+            variant="bare"
             type="button"
             class="ui-icon-button rounded-full text-white hover:bg-white/10 {call.noiseSuppression
               .enabled
@@ -784,10 +789,11 @@
             {#if call.noiseSuppression.enabled}<AudioLines size={22} />{:else}<AudioLinesOff
                 size={22}
               />{/if}
-          </button>
+          </Button>
         {/if}
         {#if showSwitch}
-          <button
+          <Button
+            variant="bare"
             type="button"
             class="ui-icon-button rounded-full text-white hover:bg-white/10"
             aria-label={m.call_switch_camera_label()}
@@ -796,10 +802,11 @@
             onclick={switchCamera}
           >
             <SwitchCamera size={22} />
-          </button>
+          </Button>
         {/if}
         {#if showPip}
-          <button
+          <Button
+            variant="bare"
             type="button"
             class="ui-icon-button rounded-full text-white hover:bg-white/10"
             aria-label={m.call_open_pip_label()}
@@ -807,7 +814,7 @@
             onclick={() => void togglePictureInPicture()}
           >
             <PictureInPicture2 size={22} />
-          </button>
+          </Button>
         {/if}
         {#if !showSwitch && !showPip && !showNoiseSwitch}
           <!-- Keeps the encryption line centred against the chevron. -->
@@ -937,7 +944,8 @@
           </p>
         {/if}
         {#if callView.audioBlocked}
-          <button
+          <Button
+            variant="bare"
             type="button"
             class="text-cn-ink mt-2 inline-flex items-center gap-2 rounded-full bg-white px-4 py-2 text-sm font-semibold"
             data-testid="call-tap-to-hear"
@@ -945,7 +953,7 @@
           >
             <Volume2 size={18} />
             {m.call_tap_to_hear()}
-          </button>
+          </Button>
         {/if}
       </div>
     </div>

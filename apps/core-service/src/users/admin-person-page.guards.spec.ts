@@ -20,6 +20,7 @@ describe('the endpoints the admin person page uses are global-admin only', () =>
   it.each([
     'adminPeople',
     'adminPeopleSummary',
+    'adminAccountTotals',
     'adminPeopleNames',
     'adminProfileChanges',
     'adminFlagJournal',

@@ -2085,8 +2085,8 @@ carrying 046, `push_mode = wake` on dev (WP-W1), and the Mi 9T on any build carr
    envelope before WP-W4 ships is a writer this row did not expect.
 
 The envelope wake itself (a salon, a comment and a chat reaction, each drawn with content from its
-envelope; a repeat fetch drawing ONE notification) is WP-W4's reading, owed once Android declares
-version 2.
+envelope) is WP-W4's reading, owed now that Android declares version 2 (built 2026-12-16); its
+procedure is in [the entry](backlog.d/push-payloads-1-10-4-internal-pushes-and-android-wakes.md).
 
 ## The VoIP ring announces a video call as video - owed
 

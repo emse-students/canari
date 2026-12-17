@@ -1,6 +1,6 @@
 ## P2 - Lives: replay, chat, viewer cap, moderation, broadcast and polling
 
-target: 1.11.1
+target: 1.11.2
 
 Consolidated by chantier (owner, 2026-12-14). Readings that carry the `Reading owed - ` title stay separate entries.
 
@@ -99,30 +99,6 @@ Charter: principles 4 and 7.
 
 **Check:** the swarm figures before and after each step; no viewer ever sees `live complet`.
 
-### P2 - a bureau holder who is not a content moderator sees no `live_chat` report of its lives
-
-**Wrong:** the moderation page's door is `isContentModerator`, so a `POST_AS_ASSO` holder who is not one
-sees no `live_chat` report of its lives and can hide a line after the end only through the route, with no
-queue to find it in ([moderation-authority](../moderation-authority.md)). The rest of the decisions of
-2026-11-15 is built (#4378, `LivesService.speaksFor`).
-
-**Build:** the bureau's queue for its lives' `live_chat` reports.
-
-**Check (bench phones and dev):** a co-holder ends a live and hides a line on a phone; a moderator hides a
-reported line after the end from the queue.
-
-### P3 - `/api/lives` is polled every 10 s with nothing on air, and sibling-status and admin-queues are asked again on every web focus (owner web log `1.8.3`)
-
-**Wrong:** over two days on one account, 307 `GET /api/lives` (a poll every 10 s with no live on air),
-118 `GET /api/calls/sibling-status` and 141 `GET /api/moderation/admin-queues`, the last two asked again on
-every web tab focus. No answer changed between two asks.
-
-**Build:** the start of a live and a change of the admin queues are events the server publishes on the
-socket; replace the poll and the focus re-ask with them (the poll kept only while the socket is down, if
-at all), so a quiet account asks nothing.
-
-**Check:** a quiet account's network log shows none of the three calls; a live start and a queue change
-still reach it.
 
 ### P3 - a replay's card length is short by about 6 s and a saved replay is indexed at about 2 s by the Gallery
 

@@ -787,3 +787,27 @@ export function withReadMark<
   const merged = mergeReadWatermark(convo[field], userId, at);
   return merged ? { ...convo, [field]: merged } : null;
 }
+
+/**
+ * The unread count of `convo` under its count-only seed: what is newer than the seed stays counted,
+ * and the count only ever falls. THE ONE RECOUNT of a raised seed - the leader (`withSeedRaisedTo`)
+ * and a follower tab (`routeTabReadEvent`) both call it, so two tabs cannot disagree.
+ */
+export function recountUnderSeed(
+  convo: {
+    messages: Array<
+      Pick<ChatMessage, 'isOwn' | 'isSystem' | 'senderId' | 'timestamp' | 'serverTimestamp'>
+    >;
+    unreadCount?: number;
+    localReadSeed?: number | null;
+    readWatermarks?: ReadWatermarks;
+    serverReadWatermarks?: ReadWatermarks;
+  },
+  me: string
+): number {
+  const point = countingReadPoint(convo, me.toLowerCase());
+  return Math.min(
+    convo.unreadCount ?? 0,
+    countUnreadForUser(convo.messages, point.stamped, point.server)
+  );
+}

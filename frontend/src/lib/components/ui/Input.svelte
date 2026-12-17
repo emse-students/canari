@@ -52,8 +52,12 @@
      * on a password field takes the same end: do not pass both.
      */
     trailing?: Snippet;
+    /** Extra classes for the `<input>` itself (the field's own look); `class` lands on the wrapper. */
+    inputClass?: string;
     /** Called on every input event. */
     oninput?: (e: Event & { currentTarget: HTMLInputElement }) => void;
+    /** Called when a value is committed (blur or Enter). */
+    onchange?: (e: Event & { currentTarget: HTMLInputElement }) => void;
     /** Called on every keydown event. */
     onkeydown?: (e: KeyboardEvent) => void;
     /** Bindable handle on the <input> element, for a caller that moves focus or selection. */
@@ -78,6 +82,7 @@
     trailing,
     el = $bindable(null),
     class: className = '',
+    inputClass = '',
     oninput,
     onkeydown,
     ...rest
@@ -137,7 +142,7 @@
         ? 'pr-12'
         : trailingShown
           ? 'pr-11'
-          : ''} {leading ? 'pl-11' : ''}"
+          : ''} {leading ? 'pl-11' : ''} {inputClass}"
       {oninput}
       {onkeydown}
       {...noLearning}

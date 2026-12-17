@@ -670,8 +670,8 @@ services:
       # before production, whose compose reads the .env value, false (docs/wiki/vss-reporting.md).
       VSS_ENABLED: "true"
       # THE LYDIA RECONCILIATION SWITCH (docs/wiki/lydia-api.md section 7): the sweep asks Lydia
-      # nothing unless this is exactly `true`. render-env.sh computes it - `true` on dev, `false` on
-      # production until the amount format Lydia signs is measured.
+      # nothing unless this is exactly `true`. render-env.sh computes it - `true` on both
+      # estates (production since the measurement of 2026-12-17).
       LYDIA_RECONCILE_ENABLED: ${LYDIA_RECONCILE_ENABLED:-false}
       DELIVERY_INTERNAL_URL: http://mesh:3010
       PAYMENT_SERVICE_URL: http://mesh:3012

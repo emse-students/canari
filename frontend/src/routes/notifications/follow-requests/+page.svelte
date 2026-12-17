@@ -1,4 +1,5 @@
 <script lang="ts">
+  import Button from '$lib/components/ui/Button.svelte';
   /**
    * THE READER'S INBOX OF FOLLOW REQUESTS (WP-F4).
    *
@@ -32,6 +33,7 @@
   import { showToast } from '$lib/stores/toast.svelte';
   import { Log } from '$lib/utils/Log';
   import { m } from '$lib/paraglide/messages';
+  import EmptyState from '$lib/components/shared/EmptyState.svelte';
 
   let requests = $state<FollowListEntry[]>([]);
   let loading = $state(true);
@@ -133,10 +135,7 @@
       ></div>
     </div>
   {:else if requests.length === 0}
-    <div class="text-text-muted flex flex-col items-center gap-3 py-16">
-      <Inbox size={40} strokeWidth={1.5} class="opacity-40" />
-      <p class="text-sm">{m.follow_requests_empty()}</p>
-    </div>
+    <EmptyState layout="inline" titleLevel="p" icon={Inbox} title={m.follow_requests_empty()} />
   {:else}
     <ul class="space-y-2">
       {#each requests as request (request.userId)}
@@ -145,22 +144,16 @@
             {#if accepted.has(request.userId)}
               <FollowBackButton userId={request.userId} />
             {:else}
-              <button
-                type="button"
-                class="text-text-muted rounded-xl px-3 py-2 text-sm font-semibold transition-colors hover:bg-black/5 disabled:opacity-40"
+              <Button
+                variant="ghost"
                 disabled={busy !== null}
                 onclick={() => answer(request, 'refuse')}
               >
                 {m.follow_requests_refuse()}
-              </button>
-              <button
-                type="button"
-                class="bg-accent text-on-accent hover:bg-accent-hover rounded-xl px-3 py-2 text-sm font-semibold transition-colors disabled:opacity-40"
-                disabled={busy !== null}
-                onclick={() => answer(request, 'accept')}
-              >
+              </Button>
+              <Button disabled={busy !== null} onclick={() => answer(request, 'accept')}>
                 {m.follow_requests_accept()}
-              </button>
+              </Button>
             {/if}
           {/snippet}
         </FollowPersonRow>
@@ -168,15 +161,14 @@
     </ul>
     {#if next}
       <div class="mt-3 flex justify-center">
-        <button
-          type="button"
-          class="text-text-main rounded-xl bg-black/5 px-4 py-2 text-sm font-semibold transition-colors hover:bg-black/10 disabled:opacity-40 dark:bg-white/10 dark:hover:bg-white/20"
+        <Button
+          variant="secondary"
           data-follow-requests-more
           disabled={loadingMore}
           onclick={loadMore}
         >
           {m.follow_list_more()}
-        </button>
+        </Button>
       </div>
     {/if}
   {/if}

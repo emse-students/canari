@@ -1,4 +1,6 @@
 <script lang="ts">
+  import Input from '$lib/components/ui/Input.svelte';
+  import Button from '$lib/components/ui/Button.svelte';
   import type { ConversationReactions } from '$lib/utils/chat/reactionsByConversation';
   import type { ChannelWritePolicy } from '$lib/services/ChannelService';
   import { writePolicyLine } from '$lib/utils/chat/channelWritePolicy';
@@ -2444,17 +2446,21 @@
           <div class="chat-search-panel">
             <div class="chat-search-input-wrap">
               <Search size={15} class="opacity-60" />
-              <input
+              <Input
                 type="text"
-                bind:this={searchInputEl}
+                quiet
+                density="compact"
+                bind:el={searchInputEl}
                 value={searchQuery}
                 onkeydown={onSearchKeydown}
                 oninput={(e) => (searchQuery = e.currentTarget.value)}
                 placeholder={m.chat_search_in_conversation_placeholder()}
-                class="chat-search-input"
+                class="min-w-0 flex-1"
+                inputClass="chat-search-input"
               />
               {#if searchQuery}
-                <button
+                <Button
+                  variant="bare"
                   type="button"
                   onclick={() => {
                     searchQuery = '';
@@ -2466,7 +2472,7 @@
                   aria-label={m.chat_clear_search_label()}
                 >
                   <X size={15} />
-                </button>
+                </Button>
               {/if}
             </div>
             <div class="chat-search-nav">
@@ -2475,7 +2481,8 @@
                   ? `${activeSearchIndex + 1}/${searchMatches.length}`
                   : '0/0'}
               </span>
-              <button
+              <Button
+                variant="bare"
                 type="button"
                 onclick={() => void jumpSearch('older')}
                 class="ui-icon-button chat-search-action"
@@ -2483,8 +2490,9 @@
                 disabled={searchMatches.length === 0}
               >
                 <ChevronUp size={16} />
-              </button>
-              <button
+              </Button>
+              <Button
+                variant="bare"
                 type="button"
                 onclick={() => void jumpSearch('newer')}
                 class="ui-icon-button chat-search-action"
@@ -2492,7 +2500,7 @@
                 disabled={searchMatches.length === 0}
               >
                 <ChevronDown size={16} />
-              </button>
+              </Button>
             </div>
           </div>
           {#if searchLimitedToLoaded && searchQuery.trim().length >= 2}
@@ -2505,7 +2513,8 @@
 
       {#if activePolls.length > 0}
         <div class="chat-chrome-strip px-3 pt-1 md:px-6">
-          <button
+          <Button
+            variant="bare"
             type="button"
             onclick={() => (showPolls = !showPolls)}
             class="chat-chrome-bar border-cn-border text-text-main bg-cn-surface flex w-full items-center gap-2 rounded-xl border px-3 py-1.5 text-left text-sm transition-colors hover:bg-black/5 dark:hover:bg-white/5"
@@ -2518,14 +2527,15 @@
               size={15}
               class="ml-auto transition-transform {showPolls ? 'rotate-180' : ''}"
             />
-          </button>
+          </Button>
           {#if showPolls}
             <div
               transition:slide={{ duration: 150 }}
               class="chat-chrome-panel border-cn-border mt-1 flex max-h-60 flex-col gap-0.5 overflow-y-auto rounded-xl border bg-(--cn-surface) p-1"
             >
               {#each activePolls as poll (poll.id)}
-                <button
+                <Button
+                  variant="bare"
                   type="button"
                   class="text-text-main truncate rounded-lg px-2 py-1.5 text-left text-sm hover:bg-black/5 dark:hover:bg-white/5"
                   onclick={() => {
@@ -2534,7 +2544,7 @@
                   }}
                 >
                   📊 {poll.question}
-                </button>
+                </Button>
               {/each}
             </div>
           {/if}
@@ -2543,7 +2553,8 @@
 
       {#if pinnedIds.length > 0}
         <div class="chat-chrome-strip px-3 pt-1 md:px-6">
-          <button
+          <Button
+            variant="bare"
             type="button"
             onclick={() => (showPinned = !showPinned)}
             class="chat-chrome-bar border-cn-border text-text-main bg-cn-surface flex w-full items-center gap-2 rounded-xl border px-3 py-1.5 text-left text-sm transition-colors hover:bg-black/5 dark:hover:bg-white/5"
@@ -2556,7 +2567,7 @@
               size={15}
               class="ml-auto transition-transform {showPinned ? 'rotate-180' : ''}"
             />
-          </button>
+          </Button>
           {#if showPinned}
             <div
               transition:slide={{ duration: 150 }}
@@ -2566,7 +2577,8 @@
                 <div
                   class="flex items-center gap-2 rounded-lg px-2 py-1.5 hover:bg-black/5 dark:hover:bg-white/5"
                 >
-                  <button
+                  <Button
+                    variant="bare"
                     type="button"
                     class="text-text-main min-w-0 flex-1 truncate text-left text-sm"
                     onclick={() => {
@@ -2575,9 +2587,10 @@
                     }}
                   >
                     <EmojiText text={pinnedPreview(pid) ?? m.chat_pinned_message_default_label()} />
-                  </button>
+                  </Button>
                   {#if onTogglePin && mayPinMessage(pinStanding)}
-                    <button
+                    <Button
+                      variant="bare"
                       type="button"
                       onclick={() => onTogglePin?.(pid)}
                       class="ui-icon-button text-text-muted rounded-lg hover:bg-red-500/10 hover:text-red-500"
@@ -2585,7 +2598,7 @@
                       title={m.chat_unpin_label()}
                     >
                       <X size={14} />
-                    </button>
+                    </Button>
                   {/if}
                 </div>
               {/each}
@@ -2783,7 +2796,8 @@
     </div>
 
     {#if !isNearBottom}
-      <button
+      <Button
+        variant="bare"
         type="button"
         onclick={jumpToLatest}
         class="chat-scroll-bottom-button"
@@ -2801,7 +2815,7 @@
             {unreadBelowCount > 99 ? '99+' : unreadBelowCount}
           </span>
         {/if}
-      </button>
+      </Button>
     {/if}
 
     {#if conversation?.lifecycle === 'removed'}
@@ -2809,12 +2823,9 @@
         <p class="text-center text-sm text-(--color-text-muted)">
           {m.chat_conversation_deleted_message()}
         </p>
-        <button
-          onclick={() => onGroupDeleteLocally?.()}
-          class="rounded-lg bg-red-500/10 px-4 py-1.5 text-sm font-medium text-red-600 transition-all hover:bg-red-500/20 active:scale-95 dark:text-red-400"
-        >
+        <Button variant="danger-outline" size="compact" onclick={() => onGroupDeleteLocally?.()}>
           {m.chat_delete_locally_button()}
-        </button>
+        </Button>
       </div>
     {:else if unopenableHere}
       <div class="chat-docked-banner" role="status" data-unopenable-here>
@@ -2823,19 +2834,13 @@
         </p>
         <div class="flex flex-wrap items-center justify-center gap-2">
           {#if (conversation?.conversationType ?? 'group') === 'group'}
-            <button
-              onclick={() => onStartAgainWithSamePeople?.()}
-              class="bg-accent/15 hover:bg-accent/25 rounded-lg px-4 py-1.5 text-sm font-medium transition-all active:scale-95"
-            >
+            <Button variant="soft" size="compact" onclick={() => onStartAgainWithSamePeople?.()}>
               {m.chat_unopenable_start_again()}
-            </button>
+            </Button>
           {/if}
-          <button
-            onclick={() => onHideUnopenable?.()}
-            class="rounded-lg bg-black/5 px-4 py-1.5 text-sm font-medium text-(--color-text-muted) transition-all hover:bg-black/10 active:scale-95 dark:bg-white/10 dark:hover:bg-white/15"
-          >
+          <Button variant="secondary" size="compact" onclick={() => onHideUnopenable?.()}>
             {m.chat_unopenable_hide()}
-          </button>
+          </Button>
         </div>
       </div>
     {:else if !canWrite}
@@ -2943,13 +2948,14 @@
       <header
         class="bg-cn-surface z-20 flex items-center border-b border-black/5 px-3 py-3 md:hidden dark:border-white/10"
       >
-        <button
+        <Button
+          variant="bare"
           onclick={onBack}
           aria-label={m.chat_back_label()}
           class="ui-icon-button text-text-muted hover:text-text-main rounded-xl transition-all hover:bg-black/5 active:scale-95 dark:hover:bg-white/10"
         >
           <ChevronLeft size={24} />
-        </button>
+        </Button>
       </header>
     {/if}
     <EmptyState

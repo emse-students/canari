@@ -91,7 +91,7 @@
     ? 'border-cn-border border-b'
     : variant === 'overlay'
       ? ''
-      : 'rounded-xl bg-black/5 p-1 dark:bg-white/5'} {extra}"
+      : 'rounded-2xl bg-black/5 p-1 dark:bg-white/5'} {extra}"
   style:grid-template-columns="repeat({items.length}, minmax(0, 1fr))"
 >
   {#each items as item, i (item.key)}

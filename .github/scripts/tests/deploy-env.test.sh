@@ -293,14 +293,14 @@ else
   fail "LIVE_ENABLED renders prod='$live_prod' dev='$live_dev' - both estates must be true (lives_mode is the runtime switch)"
 fi
 
-# THE LYDIA RECONCILIATION SWITCH, by the same rule: production asks Lydia nothing on its own until
-# the signed amount format is measured (docs/wiki/lydia-api.md section 7).
+# THE LYDIA RECONCILIATION SWITCH: ON on both estates since the measurement of 2026-12-17
+# (docs/wiki/lydia-api.md section 7); a regression to false on either fails here.
 reconcile_prod="$(port_of "$TMP/ports-prod.env" LYDIA_RECONCILE_ENABLED)"
 reconcile_dev="$(port_of "$TMP/ports-dev.env" LYDIA_RECONCILE_ENABLED)"
-if [ "$reconcile_prod" = "false" ] && [ "$reconcile_dev" = "true" ]; then
-  pass "LYDIA_RECONCILE_ENABLED renders false on production and true on dev"
+if [ "$reconcile_prod" = "true" ] && [ "$reconcile_dev" = "true" ]; then
+  pass "LYDIA_RECONCILE_ENABLED renders true on production and on dev"
 else
-  fail "LYDIA_RECONCILE_ENABLED renders prod='$reconcile_prod' dev='$reconcile_dev' - production must be false, dev true"
+  fail "LYDIA_RECONCILE_ENABLED renders prod='$reconcile_prod' dev='$reconcile_dev' - both must be true"
 fi
 
 # THE MAIL RELAY SWITCH: ON on both estates since the owner's decision of 2026-12-05 (the RENATER

@@ -12,6 +12,9 @@
    * sends a signed-out one to sign in.
    */
   import { onMount } from 'svelte';
+  import { SearchX, TriangleAlert } from '@lucide/svelte';
+  import EmptyState from '$lib/components/shared/EmptyState.svelte';
+  import Button from '$lib/components/ui/Button.svelte';
   import { page } from '$app/state';
   import { goto } from '$app/navigation';
   import { resolve } from '$app/paths';
@@ -66,29 +69,22 @@
   }
 </script>
 
-<main class="flex h-full flex-col items-center justify-center gap-4 p-6 text-center">
-  <p class="text-text-main text-2xl font-bold">{page.status}</p>
-  <p class="text-text-muted">
-    {message}
-  </p>
-  <div class="mt-2 flex gap-3">
-    {#if failed}
-      <button
-        type="button"
-        onclick={retry}
-        class="bg-accent text-on-accent rounded-xl px-4 py-2 text-sm font-semibold"
+<main class="flex h-full flex-col items-center justify-center p-6 text-center">
+  <EmptyState
+    layout="inline"
+    titleLevel="h1"
+    tone="error"
+    icon={failed ? TriangleAlert : SearchX}
+    title={String(page.status)}
+    description={message}
+  >
+    <div class="flex gap-3">
+      {#if failed}
+        <Button onclick={retry}>{m.common_retry_button()}</Button>
+      {/if}
+      <Button variant={failed ? 'secondary' : 'primary'} onclick={home}
+        >{m.error_back_home()}</Button
       >
-        {m.common_retry_button()}
-      </button>
-    {/if}
-    <button
-      type="button"
-      onclick={home}
-      class="{failed
-        ? 'border-cn-border text-text-main border'
-        : 'bg-accent text-on-accent'} rounded-xl px-4 py-2 text-sm font-semibold"
-    >
-      {m.error_back_home()}
-    </button>
-  </div>
+    </div>
+  </EmptyState>
 </main>

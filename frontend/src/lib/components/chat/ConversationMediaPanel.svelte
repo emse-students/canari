@@ -23,6 +23,7 @@
   import { downloadDecryptedFile } from '$lib/utils/fileDownload';
   import { m } from '$lib/paraglide/messages';
   import { formatFileSize } from '$lib/utils/fileSize';
+  import EmptyState from '$lib/components/shared/EmptyState.svelte';
 
   interface Props {
     /** Conversation whose shared content is displayed (groupId or channel_<id>). */
@@ -174,7 +175,7 @@
       </div>
     {:else if activeTab === 'media'}
       {#if content.media.length === 0}
-        <p class="text-text-muted py-12 text-center text-sm">{m.chat_no_shared_media()}</p>
+        <EmptyState layout="inline" titleLevel="p" title={m.chat_no_shared_media()} />
       {:else}
         <div class="grid grid-cols-3 gap-1.5">
           {#each content.media.slice(0, mediaWindow) as item (item.messageId + item.media.mediaId)}
@@ -197,18 +198,14 @@
           {/each}
         </div>
         {#if content.media.length > mediaWindow}
-          <button
-            type="button"
-            onclick={() => (mediaWindow += 60)}
-            class="border-cn-border text-text-muted mt-3 w-full rounded-xl border py-2 text-sm font-semibold hover:bg-black/5 dark:hover:bg-white/10"
-          >
+          <Button variant="secondary" onclick={() => (mediaWindow += 60)} class="mt-3 w-full">
             {m.chat_see_more_media_button({ content: content.media.length - mediaWindow })}
-          </button>
+          </Button>
         {/if}
       {/if}
     {:else if activeTab === 'links'}
       {#if content.links.length === 0}
-        <p class="text-text-muted py-12 text-center text-sm">{m.chat_no_shared_links()}</p>
+        <EmptyState layout="inline" titleLevel="p" title={m.chat_no_shared_links()} />
       {:else}
         <div class="flex flex-col gap-1">
           {#each content.links as link (link.messageId + link.url)}
@@ -244,7 +241,7 @@
         </div>
       {/if}
     {:else if content.files.length === 0}
-      <p class="text-text-muted py-12 text-center text-sm">{m.chat_no_shared_files()}</p>
+      <EmptyState layout="inline" titleLevel="p" title={m.chat_no_shared_files()} />
     {:else}
       <div class="flex flex-col gap-1">
         {#each content.files as file (file.messageId + file.media.mediaId)}

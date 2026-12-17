@@ -442,6 +442,10 @@
   --radius-2xl: 0.75rem; /* 12px - the larger card */
   --radius-3xl: 1.125rem; /* 18px - bubble tier */
   --radius-4xl: 1.5rem; /* 24px */
+  /* The large desktop panels (owner, 2026-12-17): rail, list, thread, side panels, drawers, the
+     discussions mini panel, mail folders and list - ONE token so they can never drift apart.
+     16px = the 8px item corner + 8px padding (`R_outer = R_inner + padding`). */
+  --radius-panel: 1rem;
   /* Named for what they ARE, so a bubble is never spelled as a number. `rounded-bubble` +
      `rounded-bubble-tail`: a 4px corner is how the reference says "same speaker, same minute",
      carrying the grouping with no separator, no repeated avatar and no repeated name. */
@@ -2724,8 +2728,10 @@ html[data-swipe-nav='prev']::view-transition-new(swipe-nav-in) {
 }
 
 @media (width >= 48rem) {
+  /* No bottom bar here, so no reserve - but the scroller sits in a `--radius-panel` card, and its last
+     row (8px corner) needs the card's 8px of padding to stay concentric with it. */
   .mobile-nav-inset {
-    padding-bottom: 0;
+    padding-bottom: 0.5rem;
   }
 }
 
@@ -3743,7 +3749,7 @@ html.keyboard-open .page-scroll-wrap:has(.app-layout) {
 }
 
 /* ================== THE FLOATING SHELL (desktop only) ==================
-   Measured on the reference at 1920: the three columns are ROUNDED CARDS at 12px, each inset from
+   Measured on the reference at 1920 (12px corners there): the three columns are ROUNDED CARDS, each inset from
    the window edge, with the app background showing in the gutters between them - the rail sits at
    x=16, the list at x=76 (w=445), the thread at x=537 (w=891). Canari drew the same three regions as
    full-bleed rectangles butted together with 1px dividers, which is what reads as "tous nos angles"
@@ -3759,7 +3765,7 @@ html.keyboard-open .page-scroll-wrap:has(.app-layout) {
        them here too only ever produced a second answer that was already being overridden. */
     left: 0.75rem;
     border: none;
-    border-radius: 0.75rem;
+    border-radius: var(--radius-panel);
     box-shadow: none;
   }
 
@@ -3775,7 +3781,7 @@ html.keyboard-open .page-scroll-wrap:has(.app-layout) {
     height: calc(100% - 2 * var(--panel-gutter));
     margin: var(--panel-gutter) var(--panel-gutter-half) var(--panel-gutter) 0;
     border: none;
-    border-radius: 0.75rem;
+    border-radius: var(--radius-panel);
     overflow: hidden;
   }
 
@@ -3791,7 +3797,7 @@ html.keyboard-open .page-scroll-wrap:has(.app-layout) {
      the app background through it; the fill has to come from here, after that utility. */
   .chat-thread-panel {
     margin: var(--panel-gutter) var(--panel-gutter) var(--panel-gutter) var(--panel-gutter-half);
-    border-radius: 0.75rem;
+    border-radius: var(--radius-panel);
     /* `clip`, NOT `hidden`: hidden is still a scroll container, so a programmatic scroll of any
        descendant (scrollIntoView, focus) can move it and strand the header above the pane. Clip
        paints the same rounded edge and can never be scrolled. */
@@ -3827,7 +3833,7 @@ html.keyboard-open .page-scroll-wrap:has(.app-layout) {
     bottom: 0.75rem;
     right: 0.75rem;
     max-width: 28rem;
-    border-radius: 0.75rem;
+    border-radius: var(--radius-panel);
   }
 }
 
@@ -3844,7 +3850,7 @@ html.keyboard-open .page-scroll-wrap:has(.app-layout) {
     flex-shrink: 0;
     min-height: 0;
     margin: 0.75rem 0.75rem 0.75rem 0.375rem;
-    border-radius: 0.75rem;
+    border-radius: var(--radius-panel);
     overflow: hidden;
   }
 }
@@ -3893,7 +3899,7 @@ html.keyboard-open .page-scroll-wrap:has(.app-layout) {
     height: auto;
     margin: calc(var(--app-content-top) + 0.75rem) 0.75rem 0.75rem 0;
     border: none;
-    border-radius: 0.75rem;
+    border-radius: var(--radius-panel);
     overflow: hidden;
     box-shadow: none;
   }

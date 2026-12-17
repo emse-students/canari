@@ -10,6 +10,7 @@ import { drainOnSigterm } from './drain-on-sigterm';
 import { createUnpackJsonBody } from './packed-body';
 import { PACKED_ROUTES } from './packed-routes';
 import { finishWorkOwedBeforeExit } from './work-owed-before-exit';
+import { PULL_CURSOR_HEADER, PULL_END_HEADER } from './utils/pull-cursor';
 
 /**
  * THIS SERVICE CONNECTS NO KAFKA TRANSPORT, AND NEITHER DOES ANY OTHER - THERE IS NO BROKER.
@@ -51,11 +52,22 @@ async function bootstrap() {
    * silently disable the history walk's upper bound on mobile ONLY - the shape of failure that
    * compiles, deploys green, and is wrong.
    *
+   * `X-Pull-Cursor` and `X-Pull-End` for the same reason: the pending pull's resume token, read by
+   * the Tauri client across origins (without them it would fall back to the date form on mobile only).
+   *
    * `Date` exposed for the same reason: a group row read's `Date` is the server's clock the rename
    * sweep bounds a re-send by (`GroupMeta.serverNow`, sealed-names.md), and a phone that cannot read
    * it never re-sends a pending rename.
    */
-  app.enableCors(corsOptions(allowedOrigins, ['X-History-Head', 'Date', API_ANSWER_HEADER]));
+  app.enableCors(
+    corsOptions(allowedOrigins, [
+      'X-History-Head',
+      PULL_CURSOR_HEADER,
+      PULL_END_HEADER,
+      'Date',
+      API_ANSWER_HEADER,
+    ])
+  );
 
   app.useGlobalPipes(new ValidationPipe({ whitelist: true, transform: true }));
   await app.listen(process.env.PORT || 3010);

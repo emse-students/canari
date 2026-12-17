@@ -1,4 +1,6 @@
 <script lang="ts">
+  import Input from '$lib/components/ui/Input.svelte';
+  import Button from '$lib/components/ui/Button.svelte';
   import Avatar from '$lib/components/shared/Avatar.svelte';
   import type { Association, AssociationMember } from '$lib/associations/api';
   import {
@@ -170,17 +172,17 @@
 
     {#if manage && onRoleChange && onRemove}
       <div class="flex shrink-0 flex-wrap items-center gap-2 sm:justify-end">
-        <input
-          type="text"
+        <Input
           value={member.role}
           aria-label={m.asso_member_role_label()}
           onchange={(e) =>
             onRoleChange(member.userId, (e.target as HTMLInputElement).value, permissions)}
-          class="border-cn-border w-full rounded-xl border bg-(--cn-surface) px-3 py-2 text-sm sm:w-36"
+          density="compact"
+          class="w-full sm:w-36"
         />
         {#if canOpenPanel || !canEditPermissions}
-          <button
-            type="button"
+          <Button
+            variant="bare"
             disabled={!canOpenPanel}
             onclick={() => (showPermissions = !showPermissions)}
             class="border-cn-border text-text-main hover:border-accent/60 inline-flex flex-1 items-center justify-between gap-1.5 rounded-xl border bg-(--cn-surface) px-3 py-2 text-sm transition-colors disabled:cursor-not-allowed disabled:opacity-50 sm:w-44 sm:flex-none {showPermissions
@@ -193,21 +195,21 @@
               size={14}
               class="transition-transform {showPermissions ? 'rotate-180' : ''}"
             />
-          </button>
+          </Button>
         {:else}
           <span class="text-text-muted flex-1 px-1 py-2 text-sm sm:w-44 sm:flex-none">
             {accessSummary}
           </span>
         {/if}
         {#if mayRemoveMember(permissions ?? 0, grantable)}
-          <button
-            type="button"
+          <Button
+            variant="danger-outline"
+            icon
             onclick={() => onRemove(member.userId)}
-            class="ui-icon-button border-red-err/30 bg-red-err/10 text-red-err hover:bg-red-err/20 rounded-xl border transition-colors"
             title={m.asso_member_remove_title()}
           >
             <Trash2 size={16} />
-          </button>
+          </Button>
         {/if}
       </div>
     {/if}

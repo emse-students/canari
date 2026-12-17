@@ -186,7 +186,8 @@ stable: the owner reads it in production after the release. A failure is a pull 
 ## Principles and refusals
 
 1 Your messages are yours: a reaction is mail the user sends, from their own mailbox; nothing about it
-passes a Canari server. 3 Attention: a reaction is folded in the open thread, but the list row's count and the
-new-mail notification STILL count it as an ordinary new mail until backlog item 4 (follow-up, not built).
+passes a Canari server. 3 Attention: a reaction is folded in the open thread, and **its new-mail notification is not posted** (2026-12-17: the watcher
+reads the START of the body in the list read, `isReactionNotice` on the page and `nativeIsReactionFragment` on Android, one table of cases;
+a doubtful case notifies as before). The folder's unread badge (the server's) and a conversation's message count still count it.
 6 Kindness: no reaction counters, no "seen by" - only the names the mail itself carries. 7 Simple:
 one chip shape, the chat's six emoji, no new setting.

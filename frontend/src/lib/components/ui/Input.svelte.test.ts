@@ -70,3 +70,25 @@ describe('Input leading / trailing', () => {
     warn.mockRestore();
   });
 });
+
+describe('Input onchange and inputClass', () => {
+  it('forwards onchange to the <input>, which fires it on a committed change', () => {
+    let seen: EventTarget | null = null;
+    const onchange = vi.fn((e: Event) => {
+      seen = e.currentTarget;
+    });
+    const t = render({ onchange });
+    const input = t.querySelector('input')!;
+    input.value = 'x';
+    input.dispatchEvent(new Event('change', { bubbles: true }));
+    expect(onchange).toHaveBeenCalledOnce();
+    expect(seen).toBe(input);
+  });
+
+  it('puts inputClass on the <input> and class on the wrapper', () => {
+    const t = render({ inputClass: 'probe-input', class: 'probe-wrap' });
+    expect(t.querySelector('input')!.classList.contains('probe-input')).toBe(true);
+    expect(t.querySelector('.probe-wrap')!.querySelector('input')).not.toBeNull();
+    expect(t.querySelector('.probe-wrap')!.classList.contains('probe-input')).toBe(false);
+  });
+});

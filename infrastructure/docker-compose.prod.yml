@@ -664,8 +664,8 @@ services:
       # The VSS reporting scheme's routes: 404 unless exactly `true` (docs/wiki/vss-reporting.md).
       VSS_ENABLED: ${VSS_ENABLED:-false}
       # THE LYDIA RECONCILIATION SWITCH (docs/wiki/lydia-api.md section 7): the sweep asks Lydia
-      # nothing unless this is exactly `true`. render-env.sh computes it - `true` on dev, `false` on
-      # production until the amount format Lydia signs is measured.
+      # nothing unless this is exactly `true`. render-env.sh computes it - `true` on both
+      # estates (production since the measurement of 2026-12-17).
       LYDIA_RECONCILE_ENABLED: ${LYDIA_RECONCILE_ENABLED:-false}
       INTERNAL_SECRET: ${INTERNAL_SECRET:-}
       INTERNAL_SHARED_SECRET: ${INTERNAL_SHARED_SECRET:-}

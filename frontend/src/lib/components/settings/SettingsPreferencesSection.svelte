@@ -39,6 +39,7 @@
   import ActivitySharingSetting from './ActivitySharingSetting.svelte';
   import MailGravatarSetting from './MailGravatarSetting.svelte';
   import MailSwipeSetting from './MailSwipeSetting.svelte';
+  import MailPreviewLinesSetting from './MailPreviewLinesSetting.svelte';
   import SegmentedControl from '$lib/components/ui/SegmentedControl.svelte';
   import {
     EMOJI_STYLES,
@@ -245,7 +246,7 @@
       <div
         role="radiogroup"
         aria-label={m.profile_pref_theme_aria()}
-        class="flex w-full shrink-0 items-center gap-1 rounded-xl bg-black/5 p-1 sm:w-auto dark:bg-white/10"
+        class="flex w-full shrink-0 items-center gap-1 rounded-2xl bg-black/5 p-1 sm:w-auto dark:bg-white/10"
       >
         {#each [{ value: 'system', label: m.profile_system(), Icon: Monitor }, { value: 'light', label: m.profile_light(), Icon: Sun }, { value: 'dark', label: m.profile_dark(), Icon: Moon }] as opt (opt.value)}
           {@const Icon = opt.Icon}
@@ -301,6 +302,8 @@
 
     <MailSwipeSetting />
 
+    <MailPreviewLinesSetting />
+
     <div data-infinite-reels-setting>
       <Toggle
         layout="row"
@@ -352,7 +355,7 @@
       <div
         role="radiogroup"
         aria-label={m.settings_language_label()}
-        class="flex w-full shrink-0 items-center gap-1 rounded-xl bg-black/5 p-1 sm:w-auto dark:bg-white/10"
+        class="flex w-full shrink-0 items-center gap-1 rounded-2xl bg-black/5 p-1 sm:w-auto dark:bg-white/10"
       >
         {#each locales as locale (locale)}
           <Button

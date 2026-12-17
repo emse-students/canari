@@ -218,12 +218,17 @@ export interface UserCallPresence {
   updatedAt: number;
 }
 
+/** The socket frame a device's call-presence change sends its account's sessions (no payload but the device). */
+export const SIBLING_CALL_CHANGED_EVENT = 'calls.sibling.changed';
+
 /** Response shape for `GET /api/calls/sibling-status`. */
 export interface SiblingCallStatusResponse {
   active: boolean;
   deviceId?: string;
   callId?: string;
   groupId?: string;
+  /** When the claim was written (ms): the identity of a call that names no id. */
+  since?: number;
 }
 
 /** The longest call a room binding outlives: past it the room id names nothing. */
@@ -1210,9 +1215,11 @@ export class CallsService implements OnModuleInit, OnModuleDestroy {
           if (parsed.deviceId === deviceId) {
             await this.redis.del(key);
             this.logger.debug(`[calls] cleared presence for user=${userId} device=${deviceId}`);
+            await this.tellSiblingsCallChanged(userId, deviceId);
           }
         } catch {
           await this.redis.del(key);
+          await this.tellSiblingsCallChanged(userId, deviceId);
         }
       }
       return { ok: true };
@@ -1228,7 +1235,36 @@ export class CallsService implements OnModuleInit, OnModuleDestroy {
     this.logger.debug(
       `[calls] presence active user=${userId} device=${deviceId} call=${body.callId ?? '?'}`
     );
+    await this.tellSiblingsCallChanged(userId, deviceId);
     return { ok: true };
+  }
+
+  /**
+   * THE "ANOTHER DEVICE IS IN A CALL" NOTICE IS TOLD, NOT RE-ASKED ON EVERY FOCUS (owner web log
+   * 1.8.3: 118 `sibling-status` asks in two days, none answering differently): when a device's call
+   * presence is set or cleared, every session of the account gets ONE content-free
+   * `calls.sibling.changed` frame (`chat:channel_events`, the gateway's account fan-out) naming the
+   * reporting device, so its siblings ask `sibling-status` once and the reporter does not ask about
+   * itself. Never throws: the presence write is done whatever this does, and a frame not sent is said
+   * at WARN (a sibling then learns at its next session start or socket reopen).
+   */
+  private async tellSiblingsCallChanged(userId: string, deviceId: string): Promise<void> {
+    try {
+      await this.redis.publish(
+        'chat:channel_events',
+        JSON.stringify({
+          type: SIBLING_CALL_CHANGED_EVENT,
+          data: { deviceId },
+          userIds: [userId],
+          timestamp: new Date().toISOString(),
+        })
+      );
+      this.logger.debug(`[calls] told the sessions of user=${userId}: device=${deviceId} changed`);
+    } catch (e) {
+      this.logger.warn(
+        `[calls] sibling-call frame NOT sent for user=${userId}: ${e instanceof Error ? e.message : String(e)}`
+      );
+    }
   }
 
   /**
@@ -1278,6 +1314,7 @@ export class CallsService implements OnModuleInit, OnModuleDestroy {
         deviceId: parsed.deviceId,
         callId: parsed.callId,
         groupId: parsed.groupId,
+        since: parsed.updatedAt,
       };
     } catch {
       return { active: false };

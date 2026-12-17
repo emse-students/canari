@@ -8,11 +8,21 @@ import { flushSync, mount, unmount } from 'svelte';
 import { m } from '$lib/paraglide/messages';
 import { flushMacrotask } from '../../../../test/flush';
 
-const state = vi.hoisted(() => ({ admin: true }));
+const state = vi.hoisted(() => ({ admin: true, tab: '' }));
 vi.mock('$app/navigation', () => ({ goto: vi.fn(async () => {}) }));
-vi.mock('$app/state', () => ({
-  page: { params: { id: 'u-ana' }, url: new URL('https://canari.test/admin/people/u-ana') },
-}));
+vi.mock('$app/state', async () => {
+  // A reactive URL: the id is read from its path, so moving the path is the router moving persons.
+  const { SvelteURL } = await import('svelte/reactivity');
+  const url = new SvelteURL('https://canari.test/admin/people/u-ana');
+  return {
+    page: {
+      url,
+      get params() {
+        return { id: url.pathname.split('/')[3] };
+      },
+    },
+  };
+});
 vi.mock('$lib/stores/user', async (orig) => ({
   ...(await orig<typeof import('$lib/stores/user')>()),
   isGlobalAdmin: () => state.admin,
@@ -40,6 +50,8 @@ const patches = () => api.apiFetch.mock.calls.filter(([, init]) => init?.method 
 
 const mounted: (() => void)[] = [];
 async function render() {
+  const { page } = await import('$app/state');
+  (page.url as { href: string }).href = `https://canari.test/admin/people/u-ana${state.tab}`;
   const target = document.body.appendChild(document.createElement('div'));
   const app = mount(Page, { target });
   mounted.push(() => void unmount(app));
@@ -52,6 +64,7 @@ async function render() {
 
 beforeEach(() => {
   state.admin = true;
+  state.tab = '';
   vi.spyOn(console, 'log').mockImplementation(() => {});
   vi.spyOn(console, 'debug').mockImplementation(() => {});
   confirm.showConfirm.mockReset();
@@ -79,6 +92,7 @@ beforeEach(() => {
     }
     if (url.endsWith('/admin/people/names')) return json([{ id: 'me-id', displayName: 'Moi' }]);
     if (url.endsWith('/api/users/u-ana')) return json({ id: 'u-ana', displayName: 'Ana Dupont' });
+    if (url.endsWith('/api/users/u-bob')) return json({ id: 'u-bob', displayName: 'Bob Martin' });
     return json({}, 404);
   });
 });
@@ -90,6 +104,7 @@ afterEach(() => {
 
 describe('the admin person page', () => {
   it('draws the name and the admin switch, and reads no message, session or sign-in endpoint', async () => {
+    state.tab = '?tab=rights';
     const target = await render();
     expect(target.textContent).toContain('Ana Dupont');
     const sw = target.querySelector<HTMLInputElement>('input[type="checkbox"]')!;
@@ -110,7 +125,6 @@ describe('the admin person page', () => {
     const target = await render();
     expect([...target.querySelectorAll('h1')].map((h) => h.textContent)).toEqual(['Ana Dupont']);
     expect([...target.querySelectorAll('h2')].map((h) => h.textContent?.trim())).toEqual([
-      m.admin_person_rights_title(),
       m.admin_person_changes_title(),
     ]);
     expect(target.querySelector('[data-back-link]')).toBeNull();
@@ -124,6 +138,7 @@ describe('the admin person page', () => {
   });
 
   it('writes nothing when the confirmation is declined, one PATCH when it is accepted', async () => {
+    state.tab = '?tab=rights';
     const target = await render();
     const sw = () => target.querySelector<HTMLInputElement>('input[type="checkbox"]')!;
     confirm.showConfirm.mockResolvedValueOnce(false);
@@ -166,5 +181,94 @@ describe('the admin person page', () => {
     expect(target.querySelector('[data-testid="admin-person-error"]')!.textContent).toContain(
       m.admin_person_not_found()
     );
+  });
+
+  it('draws the five tabs, and picking one replaces the history entry with its address', async () => {
+    const target = await render();
+    const tabs = [...target.querySelectorAll('[role="tab"]')].map((t) => t.id);
+    expect(tabs).toEqual([
+      'admin-person-tab-profile',
+      'admin-person-tab-rights',
+      'admin-person-tab-corrections',
+      'admin-person-tab-alumni',
+      'admin-person-tab-moderation',
+    ]);
+    target.querySelector<HTMLElement>('#admin-person-tab-alumni')!.click();
+    expect(goto).toHaveBeenCalledWith(
+      expect.stringMatching(/\/admin\/people\/u-ana\?tab=alumni$/),
+      expect.objectContaining({ replace: true })
+    );
+  });
+
+  it('the Corrections tab lists only this person requests', async () => {
+    state.tab = '?tab=corrections';
+    const base = api.apiFetch.getMockImplementation()!;
+    api.apiFetch.mockImplementation(async (url: string, init?: { method?: string }) => {
+      if (url.endsWith('/admin/profile-corrections')) {
+        const row = (id: string, userId: string, message: string) => ({
+          id,
+          userId,
+          displayName: userId,
+          message,
+          status: 'pending',
+          createdAt: '2026-12-01T10:00:00Z',
+          resolvedAt: null,
+          resolutionNote: null,
+        });
+        return json([row('r1', 'u-ana', 'mine'), row('r2', 'u-bob', 'theirs')]);
+      }
+      return base(url, init);
+    });
+    const target = await render();
+    await vi.waitFor(() => expect(target.textContent).toContain('mine'));
+    expect(target.textContent).not.toContain('theirs');
+  });
+
+  it('the Moderation tab shows a restricted account and lifts the restriction with one POST', async () => {
+    state.tab = '?tab=moderation';
+    const base = api.apiFetch.getMockImplementation()!;
+    api.apiFetch.mockImplementation(async (url: string, init?: { method?: string }) => {
+      if (url.endsWith('/api/moderation/muted')) {
+        return json([
+          {
+            id: 'm1',
+            userId: 'u-ana',
+            isMuted: true,
+            mutedBy: 'x',
+            mutedAt: '2026-12-01T10:00:00Z',
+            mutedReason: 'r',
+          },
+        ]);
+      }
+      if (url.endsWith('/api/moderation/u-ana/unmute'))
+        return json({ id: 'm1', userId: 'u-ana', isMuted: false });
+      return base(url, init);
+    });
+    const target = await render();
+    await vi.waitFor(() => expect(target.textContent).toContain(m.admin_person_moderation_muted()));
+    const lift = [...target.querySelectorAll('button')].find((b) =>
+      b.textContent!.includes(m.moderation_demuter())
+    )!;
+    lift.click();
+    await vi.waitFor(() =>
+      expect(
+        api.apiFetch.mock.calls.filter(([u]) => String(u).endsWith('/u-ana/unmute'))
+      ).toHaveLength(1)
+    );
+  });
+
+  it('going from one person to another never shows the first one under the second', async () => {
+    const target = await render();
+    expect(target.textContent).toContain('Ana Dupont');
+    expect(target.querySelectorAll('[data-testid="admin-person-change-row"]')).toHaveLength(1);
+    // The router moves to Bob while the same component stays mounted.
+    const { page } = await import('$app/state');
+    (page.url as { pathname: string }).pathname = '/admin/people/u-bob';
+    flushSync();
+    await vi.waitFor(() => expect(target.textContent).toContain('Bob Martin'));
+    expect(target.textContent).not.toContain('Ana Dupont');
+    const urls = api.apiFetch.mock.calls.map(([u]) => String(u));
+    expect(urls.some((u) => u.endsWith('/api/users/u-bob'))).toBe(true);
+    expect(urls.some((u) => u.includes('/admin/people/u-bob/profile-changes'))).toBe(true);
   });
 });

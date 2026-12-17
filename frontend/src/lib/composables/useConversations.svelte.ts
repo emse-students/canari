@@ -147,6 +147,8 @@ import { channelSearchMatches } from '$lib/utils/chat/threadSearch';
 import { comparePageKeys, oldestPageKey } from '$lib/db/messagePayload';
 import { parseReadWatermarks } from '$lib/utils/chat/readState';
 import { markAllDiscussionsReadLocally, saveClearedRows } from '$lib/utils/chat/discussionsRead';
+import { sendDiscussionsCleared } from '$lib/utils/chat/messaging';
+import { clearedMarksOf } from '$lib/utils/chat/discussionsClearedFrame';
 import { serverTimeSeen } from '$lib/utils/chat/serverClock';
 import { mergeMessagePage } from '$lib/utils/chat/messageMerge';
 import { settlePendingFor } from '$lib/utils/chat/pendingMutationStore';
@@ -3881,6 +3883,35 @@ export function useConversations() {
       (key) => saveConversation(key, ctx),
       () => showToast(chat_mark_all_read_failed(), 'error')
     );
+    await tellOtherDevicesOfCleared(changed, ctx);
+  }
+
+  /**
+   * Tells the account's other devices which rows "Tout marquer comme lu" cleared, as ONE
+   * `discussions_cleared` frame on the self thread (owner, 2026-12-13). The self thread is created
+   * silently when this account has none yet - the frame needs a group only its own devices belong to.
+   * Best effort and logged: the local clear already stands, and a failure here is a badge that stays
+   * on another device, never a lost message.
+   */
+  async function tellOtherDevicesOfCleared(
+    keys: readonly string[],
+    ctx: ConversationContext
+  ): Promise<void> {
+    const marks = clearedMarksOf(keys.flatMap((k) => conversations.get(k) ?? []));
+    if (marks.length === 0) return;
+    try {
+      const outcome = await openSelfConversation(ctx, { silent: true });
+      if (!outcome.ok || !outcome.key) {
+        Log.w(
+          'READ',
+          `discussions_cleared: no self thread to carry it (${outcome.ok ? 'no key' : outcome.reason})`
+        );
+        return;
+      }
+      await sendDiscussionsCleared(outcome.key, marks);
+    } catch (e) {
+      Log.w('READ', `discussions_cleared: not sent: ${String(e)}`);
+    }
   }
 
   return {
