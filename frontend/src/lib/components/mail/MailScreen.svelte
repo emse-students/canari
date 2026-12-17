@@ -70,6 +70,7 @@
   import { reaskUnmatchedMailSenders } from '$lib/mail/mailSenderFaces.svelte';
   import { mailSwipeSides, type MailSwipeAction } from '$lib/mail/mailGestures';
   import { mailSwipeSetting } from '$lib/mail/mailSwipeSetting.svelte';
+  import { mailPreviewLines } from '$lib/mail/mailListDensity.svelte';
   import { isToggleOp, toggleUndoSteps, type ToggleOp } from '$lib/mail/mailToggleUndo';
   import {
     canEmpty,
@@ -1206,6 +1207,7 @@
     {store}
     {self}
     {sides}
+    previewLines={mailPreviewLines(client.userId)}
     activeId={conversationId}
     bind:search
     {filter}

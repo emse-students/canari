@@ -39,6 +39,40 @@ export function mailListDate(ms: number, now: number): string {
   ).format(ms);
 }
 
+/** The day groups a list is sectioned into, newest first. */
+export type MailDayGroup = 'today' | 'yesterday' | 'week' | 'month' | 'earlier';
+
+/**
+ * The group a conversation dated `ms` falls in, `now` being the list's reference instant: today,
+ * yesterday, the last days of the week (the same span {@link mailListDate} writes as a weekday), the
+ * rest of the month, then everything older. A date in the future (a clock that is ahead) is today:
+ * a mail is never filed under a heading the reader cannot place.
+ */
+export function mailDayGroup(ms: number, now: number): MailDayGroup {
+  const days = Math.round((startOfDay(now) - startOfDay(ms)) / DAY_MS);
+  if (days <= 0) return 'today';
+  if (days === 1) return 'yesterday';
+  if (days < 7) return 'week';
+  const [a, b] = [new Date(ms), new Date(now)];
+  return a.getFullYear() === b.getFullYear() && a.getMonth() === b.getMonth() ? 'month' : 'earlier';
+}
+
+/** The words of a group heading. */
+export function mailDayGroupLabel(group: MailDayGroup): string {
+  switch (group) {
+    case 'today':
+      return m.mail_group_today();
+    case 'yesterday':
+      return m.mail_date_yesterday();
+    case 'week':
+      return m.mail_group_week();
+    case 'month':
+      return m.mail_group_month();
+    default:
+      return m.mail_group_earlier();
+  }
+}
+
 /** A message's full date and time, for the reader. */
 export function mailFullDate(ms: number): string {
   return new Intl.DateTimeFormat(getLocale(), { dateStyle: 'medium', timeStyle: 'short' }).format(

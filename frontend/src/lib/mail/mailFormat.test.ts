@@ -7,6 +7,7 @@ import {
   displayNameOf,
   isSelf,
   MAIL_LIST_FILTERS,
+  mailDayGroup,
   mailListDate,
   mailListQuery,
   sendersLine,
@@ -191,5 +192,29 @@ describe('a draft row names its recipients', () => {
     expect(recipientsLine([bob, ann])).toBe('À : Bob, Ann');
     expect(recipientsLine([bob, ann, cat, dan])).toBe('À : Bob, Ann, cat +1');
     expect(recipientFaces([bob, ann, cat])).toEqual([bob, ann]);
+  });
+});
+
+describe('mailDayGroup', () => {
+  const now = new Date(2026, 10, 27, 15, 0).getTime();
+  const at = (y: number, mo: number, d: number, h = 9) => new Date(y, mo, d, h, 0).getTime();
+
+  it('files a date under today, yesterday, the week, the month, then earlier', () => {
+    expect(mailDayGroup(at(2026, 10, 27, 0), now)).toBe('today');
+    expect(mailDayGroup(at(2026, 10, 26, 23), now)).toBe('yesterday');
+    expect(mailDayGroup(at(2026, 10, 21), now)).toBe('week');
+    expect(mailDayGroup(at(2026, 10, 20), now)).toBe('month');
+    expect(mailDayGroup(at(2026, 9, 31), now)).toBe('earlier');
+    expect(mailDayGroup(at(2025, 10, 27), now)).toBe('earlier');
+  });
+
+  it('a date in the future is today, never an unplaceable heading', () => {
+    expect(mailDayGroup(at(2026, 10, 29), now)).toBe('today');
+  });
+
+  it('the week is the span mailListDate writes as a weekday', () => {
+    // days < 7: six days ago is still "week", seven is not.
+    expect(mailDayGroup(at(2026, 10, 21), now)).toBe('week');
+    expect(mailDayGroup(at(2026, 10, 20), now)).not.toBe('week');
   });
 });
