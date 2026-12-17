@@ -384,7 +384,7 @@ services:
 
   # ─────────────────────────────────────────────────────
   # Garage for the LIVE SEGMENTS - a second, separate Garage node (slice 4 of moving media-service's
-  # state, docs/wiki/services/media-service.md "Slice 4"). Segments become replays, and replays are
+  # state, docs/wiki/services/media-state-postgres.md "Moving the state to Postgres (owner, 2026-12-05)"). Segments become replays, and replays are
   # NEVER backed up (D2, docs/wiki/live-replays.md): backup-objects.sh copies the raw `garage_data`
   # volume, where an object is content-addressed blocks, so no bucket or prefix of THAT node can be left
   # out. A node of its own, on volumes the backup's allowlist never names, is what can. It lets two
@@ -466,8 +466,8 @@ services:
       # The live switch's relay (lives-mode.ts), through the mesh: the code's default names
       # social-service directly, around its rotation.
       SOCIAL_SERVICE_URL: http://mesh:3014
-      # THE INDEX IS IN POSTGRES since slice 1 of the move (docs/wiki/services/media-service.md,
-      # "Moving the state to Postgres"): the estate's database, through the variables core reads.
+      # THE INDEX IS IN POSTGRES since slice 1 of the move (docs/wiki/services/media-state-postgres.md,
+      # "Moving the state to Postgres (owner, 2026-12-05)"): the estate's database, through the variables core reads.
       DB_HOST: postgres
       DB_PORT: "5432"
       DB_USERNAME: ${POSTGRES_USER:?POSTGRES_USER is required}
@@ -478,7 +478,7 @@ services:
       GARAGE_LIVE_PORT: "3900"
       GARAGE_LIVE_BUCKET: canari-live
     volumes:
-      # READ-ONLY since slice 5 of the move (docs/wiki/services/media-service.md "Slice 5"): the
+      # READ-ONLY since slice 5 of the move (docs/wiki/services/media-state-postgres.md "Slice 5: the flip (built 2026-12-07)"): the
       # pre-Postgres JSON index, read once at a boot that has not imported it. Nothing writes the
       # volume, so no writable volume is left and the service can overlap (deploy-replace.test.sh).
       - media_meta:/app/media_meta:ro

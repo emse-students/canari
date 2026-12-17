@@ -2,7 +2,7 @@ import { Check, Column, CreateDateColumn, Entity, Index, PrimaryColumn } from 't
 import type { LiveCutReason, LiveEndReason } from '../live.constants';
 
 /**
- * A live STAFF CUT (WP-L8, migration 097; docs/wiki/services/lives.md, "Moderation") - the live
+ * A live STAFF CUT (WP-L8, migration 097; docs/wiki/services/lives-moderation.md, "The cut") - the live
  * equivalent of a moderator deleting a post (D6). One row per cut live.
  *
  * IT OUTLIVES THE LIVE ROW ON PURPOSE (no foreign key): the live is deleted at its end (no replay,

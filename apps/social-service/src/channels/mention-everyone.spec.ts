@@ -2,7 +2,7 @@ import { rowMentionsEveryone, vouchedEveryoneMention } from './channel.service';
 
 /**
  * A salon's `@tous` is a moderator's (owner, 2026-11-25). The server vouches for the declaration or
- * not at all - see docs/wiki/services/chat-delivery.md, "@tous".
+ * not at all - see docs/wiki/services/chat-delivery-notification-preferences.md, "@tous".
  */
 describe('vouchedEveryoneMention', () => {
   it('vouches for a moderator who declared it', () => {

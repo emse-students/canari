@@ -1,6 +1,5 @@
 /**
- * THE MENTIONS OF A LIVE CHAT, CLIENT SIDE (owner, 2026-11-09; docs/wiki/services/lives.md "Mentions
- * in the live chat"). Three pure pieces around the shared `@[id]` token (`$lib/utils/mentions`) - the
+ * THE MENTIONS OF A LIVE CHAT, CLIENT SIDE (owner, 2026-11-09; docs/wiki/services/lives-chat.md "Mentions"). Three pure pieces around the shared `@[id]` token (`$lib/utils/mentions`) - the
  * parser, the picker and the chip are the ones every other surface uses:
  *
  * - {@link liveMentionRoster}: who the `@` picker suggests FIRST - the people the chat shows;

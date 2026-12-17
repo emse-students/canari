@@ -5,7 +5,7 @@
 | Symptôme | Premier réflexe |
 | --- | --- |
 | une personne seulement | lui demander d'envoyer son journal : Réglages > À propos > journal de diagnostic ([détail](../../wiki/app-log-submission.md)) |
-| tout le monde, tout le site | la production répond-elle ? `GET /api/version` répond 200 quand la base est joignable |
+| tout le monde, tout le site | la production répond-elle ? `GET /api/version` (sans connexion) renvoie la version déployée et les réglages de la plateforme, que `core-service` lit lui-même : une réponse 200 prouve que ce service tourne, pas que toute la chaîne va bien |
 | depuis la dernière publication | consulter les dernières exécutions CI (`gh run list`) et la dernière version publiée |
 | seulement sur mobile | vérifier la version de l'application et la version minimale exigée par la plateforme |
 | un paiement | la page Lydia de l'administration et le journal de `core-service` |

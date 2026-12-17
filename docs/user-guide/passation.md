@@ -11,23 +11,23 @@ Cloudflare, GitHub) appartiennent à **l'association**, jamais à une personne. 
 trois nouveaux responsables y sont **invités**, et les partants y sont **retirés**. Personne ne
 prête son compte personnel au projet.
 
-La bascule des comptes actuels vers l'association est à la charge du propriétaire, elle n'est pas due
-avant son départ ([la ligne du tableau « Dû à l'utilisateur »](../wiki/backlog.md#owed-to-the-user---decisions-rotations-and-one-off-clicks)).
+La bascule des comptes actuels vers l'association est suivie dans le tableau « Dû à l'utilisateur » ([backlog](../wiki/backlog.md#owed-to-the-user---decisions-rotations-and-one-off-clicks)).
 
 ## 1. Les types d'accès à transmettre
 
-| Type d'accès | Ce qu'il permet | À retirer au partant |
+| Type d'accès | À quoi il sert, en une phrase | À retirer au partant |
 | --- | --- | --- |
-| Dépôt GitHub et organisation | relire et approuver, publier une version, gérer secrets et réglages | oui : rôle dans l'organisation |
-| Google Play Console | publier sur Android, voir les mesures de qualité | oui : utilisateur de la console |
-| App Store Connect / compte développeur Apple | publier sur iOS, certificats et profils | oui |
-| Cloudflare | DNS, tunnel public, accès protégé, relais d'appels | oui |
-| Fournisseur d'identité (MiConnect/Authentik) | administrer les connexions | oui |
-| Machine de production (SSH) | lire les journaux, restaurer, relancer | oui : retirer sa clé publique |
-| Sauvegardes hors site | restaurer les données | oui : retirer sa clé |
-| Paiement Lydia (compte prestataire) | clés des paiements | à renouveler si une personne les détenait |
-| Notes privées d'exploitation | tout le reste | retirer l'accès au dossier |
-| Contacts de la DSI de l'école | autorisations sur la machine partagée | transmettre la liste de contacts |
+| Dépôt GitHub et organisation | C'est là que vit le code : on y relit les changements, on y publie les versions et on y garde les secrets de la chaîne de publication. | oui : rôle dans l'organisation |
+| Google Play Console | C'est la boutique des applications Android : on y publie les versions et on y lit les mesures de qualité. | oui : utilisateur de la console |
+| App Store Connect et compte développeur Apple | C'est la boutique des applications iPhone : on y publie les versions et on y gère les certificats de signature. | oui |
+| Cloudflare | C'est la porte d'entrée du site : il gère le nom de domaine, la connexion publique vers la machine et le relais des appels audio et vidéo. | oui |
+| Fournisseur d'identité (MiConnect) | C'est lui qui vérifie qui est connecté à Canari : on y règle les connexions. | oui |
+| Machine de production (SSH) | C'est l'ordinateur où tourne Canari : on s'y connecte pour lire les journaux ou restaurer une sauvegarde. | oui : retirer sa clé publique |
+| Sauvegardes hors site | Ce sont les copies de secours des données, gardées ailleurs : elles servent à tout remettre en état après une panne grave. | oui : retirer sa clé |
+| Paiement Lydia (compte prestataire) | C'est le compte qui encaisse les paiements des associations : ses clés autorisent les paiements. | à renouveler si une personne les détenait |
+| Notes privées d'exploitation | C'est le dossier hors dépôt qui garde les adresses, comptes et mots de passe que ce dépôt public ne peut pas contenir. | retirer l'accès au dossier |
+| Contacts de la DSI de l'école | Ce sont les personnes qui autorisent ce qu'on installe sur la machine partagée de l'école. | transmettre la liste de contacts |
+
 
 **Plateforme Canari** : retirer aussi le rôle d'administrateur de la personne qui part.
 
@@ -41,13 +41,13 @@ Pour chaque compte, toujours dans cet ordre :
 4. **Faire un geste réel** avec le nouvel accès (voir la colonne « preuve »).
 5. **Seulement alors, retirer** les partants. Il y a toujours au moins deux administrateurs.
 
-## 3. Ce qui casse a chaque transfert, d'apres le depot
+## 3. Ce que chaque transfert casse
 
 | Compte | Ce que le dépôt en lit | Ce qui casse si on transfère mal | Preuve après transfert |
 | --- | --- | --- | --- |
 | GitHub | `AUTOMERGE_APP_*` (application de fusion automatique, listée dans le contournement du jeu de règles de `main`), `DEPENDABOT_ALERTS_TOKEN`, les secrets et environnements `production`/`development`, les exécuteurs auto-hébergés | l'application doit être installée sur la **nouvelle** organisation et rester dans `bypass_actors`, sinon plus rien ne fusionne ni ne se publie ; un jeton personnel créé par un partant devient mort à son départ ; les secrets ne se transfèrent pas : ils sont à recréer ([MIGRATION](../../infrastructure/MIGRATION.md)) | une PR de test fusionne seule |
 | Google Play | `GOOGLE_PLAY_SERVICE_ACCOUNT_JSON`, clé de signature d'envoi `ANDROID_KEYSTORE_BASE64` et ses mots de passe | le compte de service doit être invité dans la **nouvelle** console avec les droits de publication ; la clé de signature ne change pas, elle suit l'application : ne jamais la perdre | une pré-version atteint les testeurs |
-| App Store | `APP_STORE_CONNECT_API_KEY_P8`, `_KEY_ID`, `_ISSUER_ID`, `APPLE_CERTIFICATE_*`, `APPLE_PROVISIONING_PROFILE*`, `APPLE_TEAM_ID`, `APNS_VOIP_*` | une clé d'API est liée à l'équipe ; changer d'équipe change l'identifiant d'équipe, le certificat, les profils et la clé d'appels : tout est à regénérer et à réécrire dans les secrets | une pré-version atteint TestFlight |
+| App Store | `APP_STORE_CONNECT_API_KEY_P8`, `_KEY_ID`, `_ISSUER_ID`, `APPLE_CERTIFICATE_*`, `APPLE_PROVISIONING_PROFILE*`, `APPLE_TEAM_ID`, `APNS_VOIP_*` | une clé d'API est liée à l'équipe ; changer d'équipe change l'identifiant d'équipe, le certificat, les profils et la clé d'appels : tout est à régénérer et à réécrire dans les secrets | une pré-version atteint TestFlight |
 | Cloudflare | `CLOUDFLARE_*` (appels, relais, purge de cache, analyses), le tunnel public, le groupe d'accès des pages d'administration | un jeton d'API appartient à un utilisateur ou au compte : le recréer au niveau du **compte**, puis réécrire le secret **et redéployer** (tant que le consommateur n'est pas redéployé, il garde l'ancienne valeur) | un appel de test, le site répond |
 | Firebase | `FIREBASE_SERVICE_ACCOUNT_JSON`, `GOOGLE_SERVICES_JSON` | si le projet change de propriétaire, les notifications Android s'arrêtent tant que la clé n'est pas réécrite | une notification de test |
 | MiConnect | `AUTHENTIK_*`, `MICONNECT_*` | rotation de ses secrets : suivre [authentik](../wiki/infrastructure/authentik.md) | une connexion de test |

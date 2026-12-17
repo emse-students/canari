@@ -460,7 +460,7 @@ export class UsersController {
    * - the image, `no-cache` + the upstream ETag: the browser and the edge MAY store it but must ask
    *   before each reuse, and a matching `If-None-Match` is answered 304. A changed photo therefore
    *   shows on the next render instead of up to 24 h later (the shape is in
-   *   `docs/wiki/services/core-service.md`, "One lifetime");
+   *   `docs/wiki/services/core-service.md`, "Tokens and sessions");
    * - `absent` - the upstream says this user has no photo - is a real ANSWER and is cached briefly,
    *   which is what stops a browser re-asking for the same missing face on every single render;
    * - `unavailable` is not an answer about the avatar, so it is a **502 marked `no-store`**: the

@@ -50,10 +50,7 @@ if every agent repoints inbound links only (a link whose target heading disappea
 `docs-page-budget.exceptions.json` is `{}`, `docs/wiki` holds only reference pages that follow the
 standard, and `durable-rules.md` fits the budget.
 
-### Code comments still citing moved anchors (phase 1 left them, code is out of scope)
-
-`frontend/src/lib/utils/ecosystemHosts.ts` cites `docs/PROD-TEST-CERCLE.md` (now `docs/wiki/cercle-link.md`);
-five files under `apps/media-service/src/media/` (`erased-owners.ts`, `live-segment-store.ts` and three
-specs) cite `services/media-service.md` anchors that moved to the `media-*` pages; `outbox_mirror.rs`,
-`census.rs` and `sanitize.ts` cite `chat-delivery` and `chat-gateway` anchors that moved. Repoint them
-in the next pull request that touches those files.
+`docs-citations.test.mjs` (added in phase 1) fails a source comment that cites a missing wiki page, anchor
+or quoted heading; its `docs-citations.known.json` lists the breaks that predate it and may only shrink.
+Migrations (`.sql`) are exempt because the ledger checksums the whole file: the cited pages carry a
+"Where the sections went" table instead. Each area pull request repoints the comments citing its pages.

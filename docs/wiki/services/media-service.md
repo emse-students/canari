@@ -164,3 +164,11 @@ See [the state in Postgres](media-state-postgres.md).
 ## Moving the state to Postgres (owner, 2026-12-05)
 
 See [the state in Postgres](media-state-postgres.md).
+
+## Where the sections went
+
+Migration files cite sections of this page by their old names and cannot be edited (the ledger checksums the whole file). Each moved:
+
+| Old section | Now in |
+| --- | --- |
+| Moving the state to Postgres, slices 1 to 3b | [state in Postgres](media-state-postgres.md) |

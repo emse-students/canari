@@ -218,8 +218,7 @@ export async function createReport(
  * message's server id, `liveId` names its live, and `message` is the plaintext the reporter's
  * client opened. The server DOES open the sealed line with the live key it still holds and
  * refuses a text that does not match it (400 `LIVE_CHAT_REPORT_MISMATCH`), then signs what it
- * receives for staff ([lives](docs/wiki/services/lives.md), "A reported chat line is kept until
- * handled"). The reported account is read by the server from its own row, never sent. Throws
+ * receives for staff ([lives](docs/wiki/services/lives-moderation.md), "A reported chat line"). The reported account is read by the server from its own row, never sent. Throws
  * {@link ModerationApiError}.
  */
 export async function createLiveChatReport(report: {

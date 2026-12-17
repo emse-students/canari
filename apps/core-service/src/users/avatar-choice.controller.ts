@@ -4,7 +4,7 @@ import { AvatarService } from './avatar.service';
 import { AvatarChoiceStore } from './avatar-choice.store';
 
 /**
- * THE MEMBER'S OWN "NO PHOTO" (owner, 2026-12-06; docs/wiki/services/core-service.md, "The avatar
+ * THE MEMBER'S OWN "NO PHOTO" (owner, 2026-12-06; docs/wiki/services/core-service-avatars.md, "The avatar
  * choice"). Photos are chosen at MiGallery, whose own picker only the member can open: nothing here
  * lists a photo, so nobody's matches can be listed through Canari. Every route is `me/...` and reads
  * the member from the authenticated header; none takes a member id, and a spec fails if one does.

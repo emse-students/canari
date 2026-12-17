@@ -740,7 +740,7 @@ describe('the account erasure', () => {
 });
 
 /**
- * AN ERASED OWNER REGISTERS NOTHING (docs/wiki/services/media-service.md#an-erased-owner-registers-nothing-2026-11-24).
+ * AN ERASED OWNER REGISTERS NOTHING (docs/wiki/services/media-reclaim-and-erasure.md#an-erased-owner-registers-nothing-2026-11-24).
  * The erasure here is the route's: the objects first (which records it), then the sessions.
  */
 describe('an upload session of an erased owner', () => {

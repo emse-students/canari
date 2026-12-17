@@ -210,3 +210,13 @@ deleted; a cut or withdrawal it MADE as moderator is anonymised; a reported chat
 ## No seat is taken on a closed live (2026-11-15)
 
 See [viewers and seats](lives-viewers.md).
+
+## Where the sections went
+
+Migration files cite sections of this page by their old names and cannot be edited (the ledger checksums the whole file). Each moved:
+
+| Old section | Now in |
+| --- | --- |
+| Moderation; Decisions of 2026-10-20; The strike ladder | [moderation](lives-moderation.md) |
+| Live chat and floating reactions; Mentions in the live chat | [chat](lives-chat.md) |
+| Titles and the preview; the previous poster survives | [preview](lives-preview.md) |

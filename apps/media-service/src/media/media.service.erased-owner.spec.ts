@@ -1,7 +1,7 @@
 /// <reference types="jest" />
 
 /**
- * AN ERASED OWNER REGISTERS NOTHING (docs/wiki/services/media-service.md#an-erased-owner-registers-nothing-2026-11-24).
+ * AN ERASED OWNER REGISTERS NOTHING (docs/wiki/services/media-reclaim-and-erasure.md#an-erased-owner-registers-nothing-2026-11-24).
  *
  * The account erasure records the owner (a keyed pseudonym) and the time of the call before it
  * reads the index, and every path that registers an object reads that record in the same

@@ -249,3 +249,11 @@ behaviour:
 
 - [core-service-users](core-service-users.md), [core-service-avatars](core-service-avatars.md)
 - [sessions](../sessions.md), [account-restore](../account-restore.md), [account-erasure](../account-erasure.md), [payments](../frontend/modules/payments.md), [lydia-api](../lydia-api.md), [nginx](../infrastructure/nginx.md)
+
+## Where the sections went
+
+Migration files cite sections of this page by their old names and cannot be edited (the ledger checksums the whole file). Each moved:
+
+| Old section | Now in |
+| --- | --- |
+| The avatar choice | [avatars](core-service-avatars.md) |

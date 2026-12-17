@@ -86,3 +86,16 @@ See [the key group frames page](chat-delivery-mls-key-group-frames.md#how-it-wor
 ## Push delivery records - daily totals and the last delivery per device (2026-11-21)
 
 See [push delivery records](chat-delivery-push-delivery-records.md).
+
+## Where the sections went
+
+Migration files cite sections of this page by their old names and cannot be edited (the ledger checksums the whole file). Each moved:
+
+| Old section | Now in |
+| --- | --- |
+| The creation bootstrap admits the creator alone | [MLS roster](chat-delivery-mls-roster.md) |
+| A message sent twice under one id is stored once | [queue](chat-delivery-queue.md) |
+| Each item is accused once | [MLS reports](chat-delivery-mls-reports.md) |
+| The server's row decides whether a registration is owed; Registered is not permitted | [push registration](chat-delivery-push-registration.md) |
+| Mes notes - the self conversation | [conversations](chat-delivery-conversations.md) |
+| A conversation's notification level | [notification preferences](chat-delivery-notification-preferences.md) |

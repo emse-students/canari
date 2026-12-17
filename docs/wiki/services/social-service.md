@@ -160,3 +160,13 @@ job `test-social-integration`). `src/route-params.coverage.spec.ts`, `app-module
 The sub-pages in the table above, [chat-delivery](chat-delivery.md), [core-service](core-service.md),
 [media-service](media-service.md), [association-permissions](../association-permissions.md),
 [profiles-and-access](../profiles-and-access.md), [durable-rules](../durable-rules.md).
+
+## Where the sections went
+
+Migration files cite sections of this page by their old names and cannot be edited (the ledger checksums the whole file). Each moved:
+
+| Old section | Now in |
+| --- | --- |
+| Read receipts in a salon | [channels](social-service-channels.md) |
+| A community may name its three roles | [communities](social-service-communities.md) |
+| A post created twice is the same post; A queued comment or edit is the same write twice | [posts](social-service-posts.md) |

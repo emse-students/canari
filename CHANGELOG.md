@@ -6,7 +6,7 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 Entries here are condensed. The full account behind each one - what a user saw, what caused
-it, and what was decided - is in the git history,
+it, and what was decided - is in the git history (`git show 7262bd09f7:docs/changelog-archive.md`),
 where every release up to and including v0.13.1 is kept.
 
 **Unreleased changes are not written here**: each one is a file in [`changelog.d/`](changelog.d/README.md),
@@ -15454,7 +15454,7 @@ Le correctif precedent a fait parler les logs : Lydia refuse le `provider_token`
 reponse n'a ni `error` ni les champs attendus, dans une forme que `postForm` ne reconnaissait pas
 du tout - elle serait tombee dans un message generique plutot que d'afficher le vrai motif au
 tresorier. Les deux formes sont reconnues desormais.
-(the Stripe to Lydia plan was removed; the provider mapping is in [lydia-api](docs/wiki/lydia-api.md)).
+(the Stripe to Lydia plan was removed; `git show 7262bd09f7:plans/stripe-to-lydia-migration.md`; the provider mapping is in [lydia-api](docs/wiki/lydia-api.md)).
 
 ## [0.18.16] - 2026-09-20
 
@@ -15464,7 +15464,7 @@ En prod, deux essais sur la meme association ont recu `{}` (ni erreur, ni les ch
 et rien cote `core-service` ne loggait ce chemin, donc la cause exacte cote Lydia reste a lire au
 prochain essai. `postForm` logge maintenant chaque reponse (`api_token_id` redacte), et
 `createOnboarding` refuse un `{}` silencieux au lieu de le laisser passer pour un succes.
-(the Stripe to Lydia plan was removed; the provider mapping is in [lydia-api](docs/wiki/lydia-api.md)).
+(the Stripe to Lydia plan was removed; `git show 7262bd09f7:plans/stripe-to-lydia-migration.md`; the provider mapping is in [lydia-api](docs/wiki/lydia-api.md)).
 
 ### Added - l'apercu d'un lien vers une publication montre sa propre photo, sous le logo
 
@@ -15521,7 +15521,7 @@ que l'API repond en 200 `{ok: false}` et que le frontend ignorait) ne remontait 
 il est desormais persiste (`lydiaDashboardUrl`, migration 063) ; et le titre restait entierement
 vert des la creation, alors que le Business n'est pas encore valide par Lydia (aucun lecteur de
 statut en direct n'existe cote Lydia, lacune connue) - un badge "En attente" l'accompagne maintenant.
-(the Stripe to Lydia plan was removed; the provider mapping is in [lydia-api](docs/wiki/lydia-api.md)).
+(the Stripe to Lydia plan was removed; `git show 7262bd09f7:plans/stripe-to-lydia-migration.md`; the provider mapping is in [lydia-api](docs/wiki/lydia-api.md)).
 
 ## [0.18.14] - 2026-09-18
 
@@ -25568,7 +25568,7 @@ _This section covers everything released since `0.14.0`, not only `0.15.0`'s own
 fourteen releases in between were published while `CHANGELOG.md` was the one release-bearing file
 the version bump never touched, so their entries accumulated here. The bump promotes this heading
 from `0.15.0` onward, so no later section spans more than its own release. The full-length account
-of each entry is in the git history._
+of each entry is in the git history (`git show 7262bd09f7:docs/changelog-archive.md`)._
 
 ### Removed
 
@@ -30277,4 +30277,4 @@ of each entry is in the git history._
 ---
 
 Every release up to and including v0.11.7, and the full-length account of everything above, is
-in the git history.
+in the git history (`git show 7262bd09f7:docs/changelog-archive.md`).
