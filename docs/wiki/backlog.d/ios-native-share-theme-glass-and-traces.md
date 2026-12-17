@@ -53,37 +53,3 @@ _2026-12-05: moved to 1.10.0 when 1.9.0 was cut to a weekly size (owner, 2026-12
 **Re-read 2026-11-11: unchanged** (no trait observer in the iOS sources).
 The window override pins `prefers-color-scheme` to the page's own command, so in the `system` preference the iOS app reads the phone at start only (true since 2026-09-30; made explicit by the camera fix). Following it live needs native to post the screen's trait style to the page. [android-ios-parity](../frontend/android-ios-parity.md#the-system-theme-on-ios-is-read-at-start-only)
 
-### P3 - an iOS trace item from the `1.7.3-alpha.7` iPhone reading: three "Raised" lines for two sends
-
-
-_2026-12-10: retargeted from `1.10.1`: that version holds the work in flight and the P1 entries only (owner, 2026-12-10)._
-
-_2026-12-09: moved to 1.10.1 (was 1.10.0; 1.10.0 holds in-flight work only)._
-
-_2026-12-05: moved to 1.10.0 when 1.9.0 was cut to a weekly size (owner, 2026-12-05)._
-
-_2026-12-01: moved to 1.8.5 when 1.8.4 shipped._
-
-_2026-11-28: moved to 1.8.4 when 1.8.3 shipped._
-
-- Three "Raised" log lines for two sends: find which line is the duplicate and whether a banner was posted twice. Needs the iPhone log of that reading (not in the repo); the web/iOS path logs `[NOTIF] Raised for <conv>.` once per constructed notification, so a third line is a third notification (a reaction or mention) or a double raise. Take a fresh iPhone log of two sends before reading code.
-
-_2026-12-13: the second item (the generic banner for a first-seen group while suspended) is closed as decided: [mobile](../frontend/mobile.md#background-mls-decrypt-ladder)._
-
-### P3 - Two names still end with an ellipsis after the fade sweep: the iOS native header title
-
-
-Seen on the `1.10.1-alpha.3` readings (2026-12-11, [device-verification](../device-verification.md)). The
-owner's rule is that a name is never cut with an ellipsis (`.text-fade`, #4736).
-One place still ends one (the revealed author line was the other, now closed):
-
-- _The post's revealed author line is closed: it fades (`text-fade`) at the head of the 1.10.2 branch; its computed `text-overflow` is `clip`._
-- **The iOS native glass header title.** On the iPhone 12 (`101000103`) the conversation header pill
-  reads `Bench-names-...` for the group `Bench-names-D2`: the title is drawn by the native piece, whose
-  comment in `nativeGlassPiece.svelte.ts` says it is "truncated like the web's `truncate`". The web
-  header title on the Mi 9T already fades (`text-fade`, computed `text-overflow: clip`), so the two
-  platforms disagree on the same screen.
-
-The reading that closes it: a long group name in the header on the iPhone fades or is shown whole. The native side needs a
-fade (a gradient mask on the label) or a different rule agreed with the owner, since a native label
-cannot take the CSS class.
