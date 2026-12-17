@@ -269,21 +269,6 @@ down instead of refusing. The link-speed question to the school IT department (G
    admission rate and the per-account limits in place, `limit_conn` per address deleted. About a
    week, then the first announced production live.
 
-### P2 - a bureau holder who is not a content moderator sees no `live_chat` report of its lives
-
-
-_2026-12-10: retargeted from `1.10.1`: that version holds the work in flight and the P1 entries only (owner, 2026-12-10)._
-
-_2026-12-09: moved to 1.10.1 (was 1.9.2; 1.10.0 holds in-flight work only)._
-
-_2026-12-05: moved to 1.9.2 when 1.9.0 was cut to a weekly size (owner, 2026-12-05)._
-
-Owner decisions 7 and 18 of 2026-11-15 ([moderation-authority](../moderation-authority.md), the lead's narrowing of decision 18 on 2026-12-02) are built (#4378, migration 194, `LivesService.speaksFor`; proven in `lives.integration.spec.ts` "co-holders"): the association's other `POST_AS_ASSO` holders end a live, remove a viewer and hide a chat line, and after the end a line is hidden only through the route.
-
-**Server half built:** `GET /api/moderation/reports/bureau-live-chat` lists the `live_chat` reports of the lives of the associations where the caller holds `POST_AS_ASSO` (`mayActOnAny`), pending first, with no reporter, reporter words or review column; a holder of another association reads none of them ([moderation-authority](../moderation-authority.md#the-bureaus-queue-of-reported-live-chat-lines)). **Left, the page:** the moderation page's door is still `isContentModerator`, so the holder has no screen listing that queue; it needs a bureau page (the hide itself already works through the lives route).
-
-**Readings owed (lead, bench phones and dev):** a co-holder ends a live and hides a line on a phone; a moderator hides a reported line after the end from the queue.
-
 ### P3 - broadcasting a PHONE's screen in a live (not built)
 
 

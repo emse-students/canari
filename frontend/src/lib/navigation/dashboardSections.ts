@@ -26,6 +26,7 @@ import {
   CalendarDays,
   ClipboardList,
   FolderOpen,
+  Flag,
   Gamepad2,
   Landmark,
   LogOut,
@@ -88,6 +89,12 @@ export interface DashboardFacts {
    * counts) - the Administration row's badge. Never fetched for the dashboard.
    */
   adminPending: number;
+  /**
+   * The reported live chat lines still pending in the lives of the associations this reader
+   * speaks for (`/api/moderation/reports/bureau-live-chat`, the server's gate): the entry to the
+   * bureau screen shows only while this is above 0, so a reader with nothing waiting sees nothing.
+   */
+  bureauLiveChatPending: number;
   /** What the console is called for this reader (`adminScopeLabels`). */
   adminScope: AdminScopeLabels;
   /** `getReviewerAccess()`: may read every association's public documents. */
@@ -226,6 +233,15 @@ const ENTRIES: readonly DashboardEntry[] = [
     summary: (f) => f.adminScope.description(),
     icon: Shield,
     may: (f) => f.mayOpenAdmin,
+  },
+  {
+    key: 'bureauLiveReports',
+    group: 'admin',
+    target: '/live-reports',
+    label: () => m.bureau_live_reports_dashboard_label(),
+    summary: () => m.bureau_live_reports_dashboard_summary(),
+    icon: Flag,
+    may: (f) => f.bureauLiveChatPending > 0,
   },
   {
     key: 'settings',
@@ -384,6 +400,10 @@ function toRow(e: DashboardEntry, f: DashboardFacts, actions: DashboardActions):
   if (e.key === 'admin' && f.adminPending > 0) {
     row.badge = f.adminPending;
     row.badgeLabel = m.admin_hub_pending_count({ count: f.adminPending });
+  }
+  if (e.key === 'bureauLiveReports' && f.bureauLiveChatPending > 0) {
+    row.badge = f.bureauLiveChatPending;
+    row.badgeLabel = m.admin_hub_pending_count({ count: f.bureauLiveChatPending });
   }
   return row;
 }

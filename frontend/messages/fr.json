@@ -8729,5 +8729,12 @@
   "minesweeper_stats_promo_of": "promo {promo}",
   "minesweeper_stats_rank_now": "Rang actuel",
   "minesweeper_stats_ranked_pill": "Classé",
-  "minesweeper_stats_games_rate": "{rate} % de victoires"
+  "minesweeper_stats_games_rate": "{rate} % de victoires",
+  "bureau_live_reports_title": "Signalements du chat de vos lives",
+  "bureau_live_reports_subtitle": "Les lignes de chat signalées dans les lives de vos associations. Vous ne voyez ni qui a signalé, ni le détail du signalement.",
+  "bureau_live_reports_empty_title": "Aucun signalement",
+  "bureau_live_reports_empty_body": "Aucune ligne de chat des lives de vos associations n'a été signalée.",
+  "bureau_live_reports_load_error": "Les signalements n'ont pas pu être chargés.",
+  "bureau_live_reports_dashboard_label": "Signalements de vos lives",
+  "bureau_live_reports_dashboard_summary": "Lignes de chat signalées dans les lives de vos associations"
 }

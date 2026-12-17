@@ -1,4 +1,3 @@
-### Added - the bureau of an association can list the reported chat lines of its own lives
+### Added - the bureau of an association reads the reported chat lines of its own lives
 
-A new route lists them for holders of the right to post as the association, without the reporter
-([moderation-authority](docs/wiki/moderation-authority.md#the-bureaus-queue-of-reported-live-chat-lines)); the screen is still owed.
+A holder of the right to post as the association, who is not a content moderator, gets a page listing them (no reporter) and can hide a line; the dashboard shows the entry only while a report waits ([moderation-authority](docs/wiki/moderation-authority.md#the-bureaus-queue-of-reported-live-chat-lines)).
