@@ -1,6 +1,6 @@
 ## P1 - sealed community state, slice E1a: the readers understand a state record (E1 is split in two, E1b is the writer)
 
-target: 1.11.1
+target: 1.11.2
 
 _2026-12-14: SPLIT PER STEP (owner): this entry is E1 only, `1.11.1` (E1 is not built yet); E2 is [its own entry](p1-sealed-community-state-e2-the-readers-move-to-the-device.md) (`1.11.1`), E3 and E4 are [E3](sealed-community-state-server-and-held-migration-1-10-5.md#p1---sealed-community-state-slice-e3-the-server-stops-accepting-and-serving-the-plaintext) and [E4](sealed-community-state-server-and-held-migration-1-10-5.md#p1---sealed-community-state-slice-e4-the-held-migration-nulling-the-names-and-the-slug-and-the-slugs-index) (`1.11.2`; the tier is opened for them)._
 

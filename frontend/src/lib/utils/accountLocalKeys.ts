@@ -328,6 +328,11 @@ export const ACCOUNT_KEY = {
    */
   mailSwipe: (userId: string) => `canari_mail_swipe:v1:${userId}`,
   /**
+   * `mail/mailListDensity.svelte.ts`: `1`, `2` or `3`, the lines a mail row's preview takes on THIS device
+   * (absent = one). A display preference that does not sync, erased with the account's local data.
+   */
+  mailPreviewLines: (userId: string) => `canari_mail_preview_lines:v1:${userId}`,
+  /**
    * `services/promptDeclinePolicy.ts`: how many times this account answered "later" to one of the
    * app's asking prompts on THIS device (`prompt` is its id, e.g. `push`) - a bare count, or the
    * limit once the person acted on it. Erased with the account's local data.
@@ -492,6 +497,7 @@ function exactKeys(userId: string): string[] {
     ACCOUNT_KEY.mailSentReactions(userId),
     ACCOUNT_KEY.mailGravatar(userId),
     ACCOUNT_KEY.mailSwipe(userId),
+    ACCOUNT_KEY.mailPreviewLines(userId),
     ACCOUNT_KEY.minesweeperPendingSubmits(userId),
     ACCOUNT_KEY.minesweeperSpareChallenge(userId),
   ];

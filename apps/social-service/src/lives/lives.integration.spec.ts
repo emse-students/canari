@@ -5505,6 +5505,35 @@ maybe('lives against PostgreSQL (migrations 091, 094, 097, 098, 099, 110, 139)',
         ]);
       });
 
+      it("the bureau's queue: one row per reported LINE, and a hidden line leaves it on reload", async () => {
+        const live = await associationLive();
+        const first = await say(BOB, live.id, 'premiere');
+        const second = await say(BOB, live.id, 'deuxieme');
+        // Two reporters of ONE line: one row, so a bureau cannot count its reporters.
+        await reportLine(EVE, first.id, 'premiere', live.id);
+        await lives.mayWatch(DAVE, live.id);
+        await reportLine(DAVE, first.id, 'premiere', live.id);
+        await reportLine(EVE, second.id, 'deuxieme', live.id);
+        store.failPurge = true;
+        await lives.end(ALICE, live.id);
+        // The store refuses the purge on purpose (the rows stay for the queue): the warning is provoked.
+        takeLogged(
+          'warn',
+          /^\[LIVE\] [0-9a-f-]{36}: purge at end failed, the sweep retries: ECONNREFUSED store down$/
+        );
+        const queued = async () =>
+          (await reports().listLiveChatReportsOfAssociations([ASSO]))
+            .map((r) => r.liveChat?.messageId)
+            .sort();
+        expect(await queued()).toEqual([first.id, second.id].sort());
+        // The bureau's hide closes no report, yet the line is no longer waiting: reloaded, it is gone.
+        await chat.hide(CAROL, false, live.id, first.id);
+        expect(await queued()).toEqual([second.id]);
+        // Another association's list never holds it.
+        expect(await reports().listLiveChatReportsOfAssociations([OTHER_ASSO])).toEqual([]);
+        store.failPurge = false;
+      });
+
       it('after the end, the bureau hides a line that still stands and closes NO report; staff close reports, never on their own line; a personal broadcaster keeps the 410', async () => {
         const MOD = '9'.repeat(64);
         const live = await associationLive();

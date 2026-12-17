@@ -243,7 +243,7 @@ on the item at creation; "sweep" = the job computes "now minus N" each run.
 | 30 | Pending device-group invitations | 14 d | `STALE_PENDING_INVITATION_MS` | sweep | no |
 | 31 | Revoked device ids | 10 years | `DEVICE_REVOCATION_TTL_MS` | sweep | no |
 | 32 | Group invite links | the creator's `expiresAt` | - | stamp | no |
-| 33 | Call room binding / presence | ring + 4 h / 2 h | `CALL_ROOM_BINDING_TTL_SEC`, `USER_CALL_PRESENCE_TTL_SEC` | TTL | yes |
+| 33 | Call room binding / presence | ring + 4 h / 4 h backstop | `CALL_ROOM_BINDING_TTL_SEC`, `USER_CALL_PRESENCE_BACKSTOP_SEC` | TTL | yes |
 | 34 | TURN egress day totals | 70 d | `DAY_TOTALS_TTL_SEC` | TTL | register |
 | 35 | Unclaimed `reel-pending` upload | 24 h | `PENDING_REEL_TTL_DEFAULT_MS` (media) | sweep | no |
 | 36 | Unclaimed `poster-pending` or `calendar-sheet-pending` upload | 48 h | `POSTER_PENDING_TTL_MS` | sweep | no |

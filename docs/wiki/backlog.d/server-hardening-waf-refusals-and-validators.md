@@ -1,6 +1,6 @@
 ## P2 - Server hardening: WAF body leaves, typed refusals, id validators and standing readers
 
-target: 1.11.1
+target: 1.11.2
 
 _Consolidated by chantier (owner decision, 14 December 2026): each section below is a former entry of this area, its substance unchanged. Readings that carry the `Reading owed - ` title stay separate entries._
 
@@ -32,27 +32,6 @@ free-form objects in `social-service` (2026-12-15: `ReorderMembersDto.userIds`, 
 baseline line, and the guard fails if a line is left behind. Mechanism and rule:
 [request-body-ceiling](../infrastructure/request-body-ceiling.md).
 
-### P3 - Id validators are sized by hand, not from the rule that mints the id (audit of 2026-10-28)
-
-
-_2026-12-10: retargeted from `1.10.1`: that version holds the work in flight and the P1 entries only (owner, 2026-12-10)._
-
-_2026-12-09: moved to 1.10.1 (was 1.9.1; 1.10.0 holds in-flight work only)._
-
-- Audited after the revoked-leaves 400 ([durable-rules](../durable-rules-contracts-seams.md)):
-  every other `sanitizeQueryValue` field in chat-delivery fits its generator today (UUIDs, 64-hex
-  user ids, device ids of at most ~87 characters).
-- The latent gap: a user id is minted under "visible ASCII, no ':'" with NO length bound
-  (`core-service/src/users/user-id.ts`), the device id EMBEDS it, and the services refuse a user id
-  over 128 or outside `[a-zA-Z0-9_.:@-]`, and a device id outside social-service's
-  `[A-Za-z0-9_-]{1,128}`. A user id of more than ~40 characters, or holding `.` or `@`, mints a
-  device that some route refuses. Holds today only because the provider's ids are 64-hex.
-- Owed: one shared shape for the user id and the device id, asserted by the minting side and every
-  validator, rather than four regexes that agree by accident.
-
-**Plan (batch 15, 2026-11-12) - a count first, then one contract.** (1) A read-only count of user ids outside `^[a-zA-Z0-9_-]{1,64}$` on each estate (a column of `users`; the ids are not printed). (2) If 0: a `libs/contracts/user-id.json` like `device-id.json`, asserted by the mint rule (`core-service/src/users/user-id.ts`) and by every user-id validator's spec, and the device-id pattern derived from it. If not 0: the ids outside it are the decision, before any rule is tightened - the mint rule deliberately lets an older plain ASCII id keep signing in. No agent needed for (2).
-
-_2026-11-25 (batch 10): not built, moved to 1.9.0. Step (1) is a read-only count on each production database, which a worker has no access to; step (2) depends on its answer._
 
 ### P3 - what the production log read of the `1.7.0` stable day left unexplained: one line remains (2026-11-18)
 

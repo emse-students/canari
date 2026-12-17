@@ -189,6 +189,27 @@ export interface MutedUser {
   mutedReason: string | null;
 }
 
+/**
+ * One reported live chat line as the bureau of the live's association sees it: no reporter, no
+ * details, no review state, no report time; one row per reported line still visible (the server leaves them out, `GET /api/moderation/reports/bureau-live-chat`).
+ */
+export interface BureauLiveChatReport {
+  id: string;
+  reason: string;
+  associationId: string;
+  /** Times are cut to their day by the server. */
+  liveChat: ReportedLiveChatLine | null;
+}
+
+/**
+ * The reported chat lines, still visible, of the lives of every association the reader may speak for
+ * (`POST_AS_ASSO`). The server is the gate: a reader who speaks for none, a content moderator
+ * included, is answered an empty list, so the screen and the dashboard entry follow it.
+ */
+export async function fetchBureauLiveChatReports(): Promise<BureauLiveChatReport[]> {
+  return request<BureauLiveChatReport[]>('/api/moderation/reports/bureau-live-chat');
+}
+
 /** What the reporter is answered: that the report exists, and nothing about who it names. */
 export type ReportReceipt = Pick<
   ContentReport,

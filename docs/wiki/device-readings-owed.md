@@ -5,8 +5,8 @@ Purpose: where "what is still unread on a device" is recorded, and the checks la
 ## Where the truth is
 
 - The list that gates a release is [plan](plan.md#readings-owed) (generated), fed by the `Reading owed - ` entries of
-  [backlog.d](backlog.d/README.md). A stable is refused while one targets its version (gate 9, [cicd](cicd.md)). At the time of writing the plan
-  lists none.
+  [backlog.d](backlog.d/README.md). A stable is refused while one targets its version (gate 9, [cicd](cicd.md)). The plan
+  is the only list: read it, never a count copied here.
 - A reading the lead can take on the bench is taken the day its pre-release is installed, never left owed. What follows is the set of checks
   whose last recorded state was "not yet run on that hardware": run the ones whose area a release changes, and write the result in the plan
   entry of that area. Each check is in its page; the device named is where it was last unread.
