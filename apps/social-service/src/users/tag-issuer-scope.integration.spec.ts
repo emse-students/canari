@@ -112,6 +112,13 @@ maybe('a tag grant is scoped to the association that grants it (PostgreSQL)', ()
       `${readFileSync(join(__dirname, '../migrations/112_product_checkouts_held_tier.sql'), 'utf8')}
 RESET lock_timeout;`
     );
+    await ds.query(
+      readFileSync(
+        join(__dirname, '../migrations/219_product_checkout_confirm_callback_at.sql'),
+        'utf8'
+      )
+    );
+    await ds.query('RESET lock_timeout');
 
     const assos = ds.getRepository(Association);
     for (const [id, slug] of [

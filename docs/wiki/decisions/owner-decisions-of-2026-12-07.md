@@ -35,7 +35,7 @@ the owner declares done is not kept open.
    content-free push's G6 and step 2, `1.9.1`
    ([entry](../backlog.d/push-payloads-content-free-push.md#p1---content-free-push-the-7-day-production-measure-of-wake-g6)); the
    admission fix-forward's production readings behind their two-week waits, `1.9.1`
-   ([entry](../backlog.d/admission-fix-forward.md#p1---the-admission-fix-forward-the-production-readings-behind-their-waits)). Each keeps P1 and links
+   ([entry](../protocols/admission-fix-forward.md#the-gate-that-lifts-the-refusal)). Each keeps P1 and links
    back; each parent says what it hands over. Also split: slice 4's DEV reading of the admission gate stays at `1.9.0` as its own reading entry (read PASS 2026-12-12, [verdicts](../device-readings-1-10-1-web-fixtures.md)), and slice 5 (the re-arm, about a week of build) moves to `1.9.1` with the readings it waits on. The Meta in-app browser entry shrinks to the lead's
    host step, which is not a repository change (the generated `nginx.conf` already carries the route).
 7. **A PHOTO downloaded from Canari leaves as a widely compatible file, not `.webp`** (target: stable

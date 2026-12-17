@@ -157,6 +157,7 @@ maybe(
       await ds.initialize();
       await ds.query(migration('101_product_checkouts.sql'));
       await admin.query(migration('112_product_checkouts_held_tier.sql'));
+      await admin.query(migration('219_product_checkout_confirm_callback_at.sql'));
       await admin.query(migration('113_purchase_record_closings.sql'));
       await admin.query(migration('118_lydia_cashiers_and_readiness.sql'));
       await admin.query(migration('119_lydia_cashiers_lot3.sql'));

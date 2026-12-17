@@ -35,6 +35,19 @@ const NATIVE_AUTH_STORE_FILE = 'auth-native.json';
 /** Key inside {@link NATIVE_AUTH_STORE_FILE}. */
 const REFRESH_KEY = 'refresh_token';
 
+/**
+ * Key holding the LAST thing this device did to the credential, so an empty store can name its cause
+ * on the next launch: `written` (a session was saved) or `cleared` (a sign-out erased it).
+ */
+const LAST_EVENT_KEY = 'refresh_token_last_event';
+
+/**
+ * Why the store held no credential: the app never saved one on this install, it was erased by this
+ * device's own sign-out, or it was saved and is GONE (the OS cleared the store, or the write was
+ * lost) - the one cause that is a defect.
+ */
+export type MissingCredentialCause = 'never-written' | 'signed-out' | 'lost';
+
 /** Header the credential is sent in. Must match `REFRESH_HEADER` on the server. */
 export const REFRESH_HEADER = 'X-Canari-Refresh';
 
@@ -136,6 +149,7 @@ export async function readNativeRefreshToken(): Promise<string | null> {
 export async function writeNativeRefreshToken(token: string): Promise<void> {
   const store = await openStore();
   await store.set(REFRESH_KEY, token);
+  await store.set(LAST_EVENT_KEY, 'written');
   await store.save();
 }
 
@@ -143,5 +157,24 @@ export async function writeNativeRefreshToken(token: string): Promise<void> {
 export async function clearNativeRefreshToken(): Promise<void> {
   const store = await openStore();
   await store.delete(REFRESH_KEY);
+  await store.set(LAST_EVENT_KEY, 'cleared');
   await store.save();
+}
+
+/**
+ * Names why {@link readNativeRefreshToken} came back empty, from the last event this device recorded.
+ * Called only when the read returned `null`; it never throws (an unreadable store is reported by the
+ * read itself), and falls back to `never-written` when the marker cannot be read.
+ */
+export async function whyNoNativeRefreshToken(): Promise<MissingCredentialCause> {
+  try {
+    const store = await openStore();
+    const last = await store.get<string>(LAST_EVENT_KEY);
+    if (last === 'cleared') return 'signed-out';
+    if (last === 'written') return 'lost';
+    return 'never-written';
+  } catch (e) {
+    console.warn(`[NATIVE_REFRESH] the last-event marker could not be read (${String(e)})`);
+    return 'never-written';
+  }
 }
