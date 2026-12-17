@@ -22,6 +22,41 @@ describe('toFormItemsPayload', () => {
     expect(item.options?.[0].priceModifier).toBe(250);
   });
 
+  it('sends a quota as a whole number, and no key for an empty or invalid field or an "Autre"', () => {
+    const [item] = toFormItemsPayload(
+      [
+        {
+          id: 'q1',
+          type: 'single_choice',
+          options: [
+            { id: 'o1', label: 'A', quota: 30 },
+            { id: 'o2', label: 'B', quota: '' },
+            { id: 'o3', label: 'C', quota: 0 },
+            { id: 'o4', label: 'Autre', other: true, quota: 5 },
+            { id: 'o5', label: 'E', quota: 2.5 },
+          ],
+        },
+      ],
+      true
+    );
+    expect(item.options?.map((o) => o.quota)).toEqual([
+      30,
+      undefined,
+      undefined,
+      undefined,
+      undefined,
+    ]);
+    expect(item.options?.[1]).not.toHaveProperty('quota');
+  });
+
+  it('sends no quota for a question that is not a choice', () => {
+    const [item] = toFormItemsPayload(
+      [{ id: 'q1', type: 'matrix_single', options: [{ id: 'o1', label: 'A', quota: 30 }] }],
+      true
+    );
+    expect(item.options?.[0]).not.toHaveProperty('quota');
+  });
+
   // A question turned into a matrix keeps its options as columns; their old supplements can never
   // charge, so they are not stored. Control (2026-10-22): the type check removed -> this fails.
   it('drops the supplements of a question that is no longer a choice', () => {

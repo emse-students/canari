@@ -1,0 +1,243 @@
+import { Logger } from '@nestjs/common';
+import type { EntityManager } from 'typeorm';
+import { isChoiceQuestion } from './answer-options';
+import { formRefusal } from './answer-bounds';
+import { PENDING_HOLD_CUTOFF_SQL } from './seat-hold';
+
+/**
+ * A QUOTA PER OPTION (G-QUOTA, 2026-12-17): "navette: 50 places", "menu vegetarien: 30".
+ *
+ * A choice question's option may carry `quota`, a whole number of answers that may pick it. It is a
+ * second ceiling beside `maxSubmissions`, read under the SAME lock (`lockFormSeats`) by the SAME
+ * writers (a submit, an answer edit, a late payment), so two people cannot both take the last place
+ * of an option any more than the last seat of the form.
+ *
+ * WHICH ANSWERS COUNT (`QUOTA_COUNTED_SQL`): the rows that hold a seat (`seatHoldingWhere`: paid,
+ * free, waiting for cash, an online payment within its hold, a promoted one within its hold) AND the
+ * rows on the waiting list. A waiting answer holds no seat of the form but it is promised one, and
+ * if it picked a place of a limited option that place is its own: counting it is what stops the
+ * promotion from overbooking the option. A `paid_over_capacity`, cancelled, expired or refunded row
+ * says the person is not in, so its pick is free again. Like the seat count, the rule lives in the
+ * rows' own status and the hold's own clock, so a lapsed hold frees its place with no job running.
+ *
+ * A FULL OPTION REFUSES; IT NEVER JOINS THE WAITING LIST. The list queues for places of the FORM; an
+ * option has no queue of its own (the audit's G-WAITLIST is the form's). The refusal is typed
+ * (`OPTION_FULL`) and names the question, so the page can grey the option beforehand and say which
+ * one went while the person was typing.
+ *
+ * Not offered on an ANONYMOUS form: its answers wait in `form_answer_held` for their batch, outside
+ * the rows counted here, so a quota would not hold (`FORM_ANONYMOUS_OPTION_QUOTA`,
+ * `form-option-rules.ts`).
+ */
+
+/** The `code` of the 400 an answer picking a full option gets. The client words it. */
+export const OPTION_FULL = 'OPTION_FULL';
+
+/** The largest quota a manager may set: a form is nowhere near it, and it bounds the input. */
+export const OPTION_QUOTA_MAX = 100000;
+
+const logger = new Logger('OptionQuota');
+
+/** The subset of a stored question these checks read. */
+export interface QuotaItem {
+  id?: string;
+  type?: string;
+  label?: string;
+  options?: { id?: string; label?: string; quota?: number | null; other?: boolean }[] | null;
+}
+
+/** One limited option of a form. */
+export interface QuotaOption {
+  itemId: string;
+  optionId: string;
+  quota: number;
+}
+
+/** The key of an option in a count: the question id and the option id, never joined by a label. */
+export function quotaKey(itemId: string, optionId: string): string {
+  return `${itemId}\u0000${optionId}`;
+}
+
+/** Whether `value` is a quota a save accepts: a whole number from 1 to {@link OPTION_QUOTA_MAX}. */
+export function isValidQuota(value: unknown): value is number {
+  return Number.isInteger(value) && (value as number) >= 1 && (value as number) <= OPTION_QUOTA_MAX;
+}
+
+/**
+ * Every option of the form that is limited. Only a CHOICE question's options count, and an option
+ * with no id cannot be named by an answer, so neither is limited (the save drops both marks).
+ */
+export function quotaOptionsOf(items: readonly QuotaItem[] | null | undefined): QuotaOption[] {
+  const out: QuotaOption[] = [];
+  for (const item of items ?? []) {
+    if (!isChoiceQuestion(item)) continue;
+    for (const option of item.options ?? []) {
+      if (option.id && isValidQuota(option.quota)) {
+        out.push({ itemId: item.id, optionId: option.id, quota: option.quota });
+      }
+    }
+  }
+  return out;
+}
+
+/** Whether any option of the form is limited. */
+export function hasOptionQuota(items: readonly QuotaItem[] | null | undefined): boolean {
+  return quotaOptionsOf(items).length > 0;
+}
+
+/**
+ * The questions as a save will store them: a quota exists on a CHOICE question's option with an id,
+ * and never on the "Autre" (whose text is free, not a place). The editor cannot draw anything else,
+ * so a payload that does (an old editor round-tripping a question turned into text, a hand-made
+ * call) is corrected and the correction logged rather than refused - nothing the manager can act
+ * on. A value that is not a whole number in range is dropped the same way (the DTO refuses most).
+ */
+export function normaliseOptionQuotas<T extends QuotaItem>(items: readonly T[] | undefined): T[] {
+  return (items ?? []).map((item) => {
+    if (!item.options?.some((option) => option.quota != null)) return item;
+    const choice = isChoiceQuestion(item);
+    let changed = false;
+    const options = item.options.map((option) => {
+      if (option.quota == null) return option;
+      const keeps = choice && !option.other && !!option.id && isValidQuota(option.quota);
+      if (keeps) return option;
+      logger.warn(
+        `[OPTION_QUOTA] save: quota dropped from option ${option.id ?? '(no id)'} of question ` +
+          `${item.id} (choice=${choice}, other=${option.other === true})`
+      );
+      const { quota: _quota, ...plain } = option;
+      changed = true;
+      return plain;
+    });
+    return changed ? { ...item, options: options as T['options'] } : item;
+  });
+}
+
+/** The option ids an answer's value names, whatever its shape (one id, or a list). */
+function pickedIds(value: unknown): string[] {
+  if (typeof value === 'string') return [value];
+  if (Array.isArray(value)) return value.filter((v): v is string => typeof v === 'string');
+  return [];
+}
+
+/**
+ * The limited options an answer picks: the options of `limited` that `answers` names. Pure, so the
+ * submit, the edit and the late payment share one reading of "this answer takes that place".
+ */
+export function pickedLimited(
+  limited: readonly QuotaOption[],
+  answers: Record<string, unknown> | null | undefined
+): QuotaOption[] {
+  return limited.filter((option) => pickedIds(answers?.[option.itemId]).includes(option.optionId));
+}
+
+/**
+ * The statuses whose pick holds a place of an option, as SQL on a `submissions s` row. The seat
+ * count's own predicate (`seatHoldingWhere`) plus the waiting list - see the header.
+ */
+export const QUOTA_COUNTED_SQL = `(
+  s."paymentStatus" IN ('paid', 'free', 'pending_cash', 'waiting')
+  OR (s."paymentStatus" IN ('pending', 'payment_due')
+      AND s."paymentRequestedAt" > ${PENDING_HOLD_CUTOFF_SQL})
+)`;
+
+/**
+ * The picks of every limited option, over the rows that hold a place, EXCEPT `exceptSubmissionId`
+ * (the row being written or edited, which must not count against itself). One scan of the form's
+ * answers; `itemIds` keeps the lateral expansion to the limited questions only.
+ */
+export const OPTION_PICKS_SQL = `SELECT a.item_id AS "itemId", v.value AS "optionId", count(*)::int AS n
+  FROM submissions s
+  CROSS JOIN LATERAL jsonb_each(
+    CASE WHEN jsonb_typeof(s.answers) = 'object' THEN s.answers ELSE '{}'::jsonb END
+  ) AS a(item_id, val)
+  CROSS JOIN LATERAL jsonb_array_elements_text(
+    CASE jsonb_typeof(a.val)
+      WHEN 'array' THEN a.val
+      WHEN 'string' THEN jsonb_build_array(a.val)
+      ELSE '[]'::jsonb END
+  ) AS v(value)
+  WHERE s."formId" = $1 AND a.item_id = ANY($2::text[])
+    AND ($3::uuid IS NULL OR s.id <> $3::uuid)
+    AND ${QUOTA_COUNTED_SQL}
+  GROUP BY a.item_id, v.value`;
+
+/** The places taken of each limited option, by {@link quotaKey}. The caller holds the form lock. */
+export async function countOptionPicks(
+  manager: Pick<EntityManager, 'query'>,
+  formId: string,
+  limited: readonly QuotaOption[],
+  exceptSubmissionId?: string | null
+): Promise<Map<string, number>> {
+  const taken = new Map<string, number>();
+  if (limited.length === 0) return taken;
+  const itemIds = [...new Set(limited.map((option) => option.itemId))];
+  const rows = (await manager.query(OPTION_PICKS_SQL, [
+    formId,
+    itemIds,
+    exceptSubmissionId ?? null,
+  ])) as Array<{ itemId: string; optionId: string; n: number }>;
+  for (const row of rows) taken.set(quotaKey(row.itemId, row.optionId), Number(row.n));
+  return taken;
+}
+
+/**
+ * The limited options that `answers` would overbook: those it picks whose places are all taken
+ * already. Takes the form lock's word that nothing moves between the count and the write.
+ */
+export async function overbookedOptions(
+  manager: Pick<EntityManager, 'query'>,
+  formId: string,
+  items: readonly QuotaItem[],
+  answers: Record<string, unknown>,
+  exceptSubmissionId?: string | null
+): Promise<QuotaOption[]> {
+  const picked = pickedLimited(quotaOptionsOf(items), answers);
+  if (picked.length === 0) return [];
+  const taken = await countOptionPicks(manager, formId, picked, exceptSubmissionId);
+  return picked.filter(
+    (option) => (taken.get(quotaKey(option.itemId, option.optionId)) ?? 0) >= option.quota
+  );
+}
+
+/**
+ * Refuses an answer that picks a full option, `OPTION_FULL`, naming the question. `already` lists
+ * the options the row ALREADY holds (an edit that keeps a pick is no new place taken, so a quota
+ * lowered below the picks that exist never locks a person out of correcting another question).
+ */
+export async function assertOptionPlaces(
+  manager: Pick<EntityManager, 'query'>,
+  formId: string,
+  items: readonly QuotaItem[],
+  answers: Record<string, unknown>,
+  context: { exceptSubmissionId?: string | null; alreadyHeld?: Record<string, unknown> | null }
+): Promise<void> {
+  const full = await overbookedOptions(manager, formId, items, answers, context.exceptSubmissionId);
+  const kept = new Set(
+    pickedLimited(quotaOptionsOf(items), context.alreadyHeld ?? {}).map((o) =>
+      quotaKey(o.itemId, o.optionId)
+    )
+  );
+  const refused = full.filter((option) => !kept.has(quotaKey(option.itemId, option.optionId)));
+  if (refused.length === 0) return;
+  const first = refused[0];
+  logger.log(
+    `[OPTION_QUOTA] refused on form ${formId.slice(0, 8)}: option ${first.optionId} of question ` +
+      `${first.itemId} has no place left (quota ${first.quota}, ${refused.length} full pick(s))`
+  );
+  throw formRefusal(OPTION_FULL, 'This option has no place left.', first.itemId);
+}
+
+/** The options that have no place left, as the page is told: question and option ids. */
+export async function fullOptionsOf(
+  manager: Pick<EntityManager, 'query'>,
+  formId: string,
+  items: readonly QuotaItem[]
+): Promise<{ itemId: string; optionId: string }[]> {
+  const limited = quotaOptionsOf(items);
+  if (limited.length === 0) return [];
+  const taken = await countOptionPicks(manager, formId, limited);
+  return limited
+    .filter((option) => (taken.get(quotaKey(option.itemId, option.optionId)) ?? 0) >= option.quota)
+    .map(({ itemId, optionId }) => ({ itemId, optionId }));
+}

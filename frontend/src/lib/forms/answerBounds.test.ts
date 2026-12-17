@@ -3,6 +3,7 @@ import { join } from 'node:path';
 import { SocialApiError } from '$lib/associations/api';
 import { m } from '$lib/paraglide/messages';
 import * as bounds from './answerBounds';
+import { OPTION_FULL } from './optionQuota';
 import {
   ANSWER_MAX_SELECTIONS,
   ANSWER_MAX_TEXT_LENGTH,
@@ -45,6 +46,11 @@ describe('formSubmitRefusalMessage (D6)', () => {
   it('words a coded refusal from its code, never from the server sentence', () => {
     const err = new SocialApiError('Form is full', FORM_FULL, 400);
     expect(formSubmitRefusalMessage(err, 'fallback')).toBe(m.form_refusal_full());
+  });
+
+  it('words a pick of a full option as a choice to remake', () => {
+    const err = new SocialApiError('This option has no place left.', OPTION_FULL, 400);
+    expect(formSubmitRefusalMessage(err, 'fallback')).toBe(m.form_option_full_refused());
   });
 
   it('words a forged grid answer as a reload, not as English', () => {

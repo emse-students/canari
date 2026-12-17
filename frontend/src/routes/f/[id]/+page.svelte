@@ -38,6 +38,8 @@
   } from '$lib/forms/fillPricing';
   import { appliedTierLabels, isProductGrid } from '$lib/forms/productGridFill';
   import { formSubmitRefusalMessage } from '$lib/forms/answerBounds';
+  import { isOptionFull, OPTION_FULL } from '$lib/forms/optionQuota';
+  import { refusalCode } from '$lib/utils/apiRefusal';
   import { formatFormOpensAt } from '$lib/posts/postComposerDraft';
   import FormHeader from '$lib/components/forms/FormHeader.svelte';
   import FormQuestion from '$lib/components/forms/FormQuestion.svelte';
@@ -255,8 +257,21 @@
       // Worded in the reader's language from the refusal's code (a form's, then a payment's); the
       // server's sentence is English and for the log - the guest reads ours.
       error = formSubmitRefusalMessage(e, m.form_guest_submit_failed());
+      // An option filled while the guest typed: the page is told which, and greys it.
+      if (refusalCode(e) === OPTION_FULL) await refreshFullOptions();
     } finally {
       submitting = false;
+    }
+  }
+
+  /** Re-reads which options have no place left, after a refusal that named one. */
+  async function refreshFullOptions(): Promise<void> {
+    if (!form) return;
+    try {
+      const fresh = await getPublicForm(form.id);
+      form = { ...form, fullOptions: fresh.fullOptions ?? [] };
+    } catch (err) {
+      console.warn(`[PublicForm] re-reading the full options failed form=${form.id}`, err);
     }
   }
 
@@ -415,6 +430,7 @@
               currency={form.currency}
               optionModifier={(question, option) => optionModifierOf(price, question, option)}
               optionClosed={(option) => !!option.id && price.unavailableOptionIds.has(option.id)}
+              optionFull={(option) => isOptionFull(form?.fullOptions, item.id, option.id)}
               error={questionError(item)}
             />
           {/if}

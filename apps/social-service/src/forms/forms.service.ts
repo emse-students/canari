@@ -179,6 +179,13 @@ import {
   type AnswerWords,
 } from './answer-text';
 import { normaliseChoiceNotes, settleAnswerNotes } from './choice-notes';
+import {
+  assertOptionPlaces,
+  fullOptionsOf,
+  hasOptionQuota,
+  normaliseOptionQuotas,
+  overbookedOptions,
+} from './option-quota';
 import type { AnswerFormatRule } from './answer-format';
 import {
   dropEmptyAnswers,
@@ -474,6 +481,7 @@ function formOptionStateOf(input: CreateFormDto & { anonymous?: boolean }): Form
     restrictsAudience:
       input.submitCondition != null || (input.items ?? []).some(hasProfileCriterion),
     hasFileQuestion: hasFileQuestion(input.items),
+    hasOptionQuota: hasOptionQuota(input.items),
     allowsAnswerEdit: input.allowAnswerEdit === true,
     joinsAccountBeyondCursus: joinsBeyondCursus(input.respondentFields),
     joinsCursusUnasked:
@@ -512,6 +520,8 @@ const FORM_CONFLICT_MESSAGE: Record<FormSaveConflict, string> = {
     'An anonymous form can read only the promo and formation from an account: a name, a status or a campus read from it would name the person. A status or a campus can be asked of the respondent; a name never is.',
   FORM_ANONYMOUS_CURSUS_NOT_ASKED:
     'An anonymous form that reads the cursus from the account must also ask it: a guest has no account and declares it.',
+  FORM_ANONYMOUS_OPTION_QUOTA:
+    'An anonymous form cannot limit an option: its answers wait for their batch, outside the count a quota reads.',
   FORM_ANONYMOUS_ANSWER_EDIT:
     'An anonymous form cannot let an answer be changed: its answers name nobody who could reopen one.',
   FORM_PUBLIC_AUDIENCE:
@@ -1158,7 +1168,10 @@ export class FormsService {
     }
     assertUniqueItemIds(input.items);
     assertFormItemsShape(input.items);
-    input = { ...input, items: normaliseAnswerFormats(normaliseChoiceNotes(input.items)) };
+    input = {
+      ...input,
+      items: normaliseAnswerFormats(normaliseOptionQuotas(normaliseChoiceNotes(input.items))),
+    };
     // A text or image block keeps a block's fields alone, and no question may depend on one.
     input = {
       ...input,
@@ -1645,6 +1658,7 @@ export class FormsService {
       throw new NotFoundException('Form not found');
     }
     const formFull = await this.isFormFull(form);
+    const fullOptions = await fullOptionsOf(this.submissionRepo.manager, form.id, form.items ?? []);
     // The guest's slice of the grid, exactly as a member's is built (`hasSubmission`), from facts
     // that know nobody: every criterion on promo, formation or cotisation resolves to its "everyone
     // else" tier, and what is left is the answer criteria. The page totals from it; `submit`
@@ -1670,6 +1684,8 @@ export class FormsService {
       // fields (promo and formation, status, campus) are asked here too (`respondent-identity.ts`).
       guestFields: askedFields(form.guestFields),
       formFull,
+      // The limited options with no place left, for the page to grey (`option-quota.ts`).
+      fullOptions,
       basePrice: form.basePrice,
       currency: form.currency,
       allowCashPayment: form.allowCashPayment,
@@ -2028,7 +2044,10 @@ export class FormsService {
     // A choice question's comment and "Autre" mark are normalised BEFORE anything reads the list
     // (`choice-notes.ts`); an absent list keeps the stored one untouched.
     if (input.items !== undefined) {
-      input = { ...input, items: normaliseAnswerFormats(normaliseChoiceNotes(input.items)) };
+      input = {
+        ...input,
+        items: normaliseAnswerFormats(normaliseOptionQuotas(normaliseChoiceNotes(input.items))),
+      };
     }
     // Only the questions this edit SENDS are judged, against the stored ones: a duplicate already
     // stored never blocks an edit that leaves the questions' ids as they are.
@@ -3063,6 +3082,8 @@ export class FormsService {
     /** The id of the caller's own seat-holding row, when there is one. */
     submissionId?: string;
     formFull: boolean;
+    /** The limited options with no place left, to grey on the page (`option-quota.ts`). */
+    fullOptions?: { itemId: string; optionId: string }[];
     pricing: PricingView | null;
     /** Questions this submitter cannot see because of a PROFILE criterion, answers aside. */
     hiddenItemIds: string[];
@@ -3144,6 +3165,7 @@ export class FormsService {
 
     // Check global capacity independently of per-user state (but for the caller's own hold)
     const formFull = await this.isFormFull(form, userId);
+    const fullOptions = await fullOptionsOf(this.submissionRepo.manager, formId, form.items ?? []);
 
     const facts = await this.factsFor(form, userId);
     // Every distinct cursus slice goes to the page, which totals each live (D32, `form-quote.ts`);
@@ -3170,6 +3192,7 @@ export class FormsService {
       return {
         hasSubmitted: false,
         formFull,
+        fullOptions,
         pricing,
         hiddenItemIds,
         maySubmit,
@@ -3251,6 +3274,7 @@ export class FormsService {
     return {
       waitlist,
       hasSubmitted: !!submission,
+      fullOptions,
       paymentStatus: submission?.paymentStatus,
       // The caller's OWN row: a `pending` one is what the page asks `confirm-payment` about, so a
       // payment the payer declined on Lydia's page (no callback, no way back) releases it there.
@@ -3734,6 +3758,11 @@ export class FormsService {
             );
           }
         }
+        // A QUOTA PER OPTION (`option-quota.ts`), read under the same lock as the seats: the row a
+        // retry reuses is excluded, so a person never counts against their own earlier pick.
+        await assertOptionPlaces(manager, id, form.items ?? [], storedAnswers, {
+          exceptSubmissionId: existingPending?.id ?? null,
+        });
         // The person's own seat hold is spent by their answer, in this transaction: the answer takes
         // the seat the hold kept (a refusal below rolls the delete back with it).
         if (input.userId && !guest && !form.anonymous && form.maxSubmissions) {
@@ -5445,6 +5474,12 @@ export class FormsService {
           throw answerLocked(itemId);
         }
       }
+      // A pick of a limited option the row did not hold takes a place of it: judged under the lock,
+      // like a submit (`option-quota.ts`). A pick it already held stays, whatever the quota says now.
+      await assertOptionPlaces(manager, formId, form.items ?? [], stored, {
+        exceptSubmissionId: row.id,
+        alreadyHeld: row.answers,
+      });
       const claimed = newFiles.filter((file) => row.answers?.[file.itemId] !== file.fileId);
       if (claimed.length > 0) {
         await this.formFiles.attach(manager, row, formId, userId, claimed);
@@ -6313,12 +6348,31 @@ export class FormsService {
         if (!holdsSeat) {
           const form = await manager.findOne(Form, {
             where: { id: submission.formId },
-            select: { id: true, maxSubmissions: true, allowMultipleSubmissions: true },
+            select: { id: true, maxSubmissions: true, allowMultipleSubmissions: true, items: true },
           });
           const taken = form?.maxSubmissions
             ? await manager.count(Submission, { where: seatHoldingWhere(submission.formId) })
             : 0;
           if (form?.maxSubmissions && taken >= form.maxSubmissions) status = 'paid_over_capacity';
+          // A late payment whose limited option was filled meanwhile takes no place of it: the
+          // money landed, the place did not (`option-quota.ts`), the same outcome as a full form.
+          if (status === 'paid' && form && hasOptionQuota(form.items)) {
+            const full = await overbookedOptions(
+              manager,
+              submission.formId,
+              form.items ?? [],
+              submission.answers ?? {},
+              submissionId
+            );
+            if (full.length > 0) {
+              status = 'paid_over_capacity';
+              this.logger.error(
+                `[Forms] Late payment on submission ${submissionId} (form ${submission.formId}, ` +
+                  `${submission.totalPaid} cents): option ${full[0].optionId} of question ` +
+                  `${full[0].itemId} is full (quota ${full[0].quota}) - paid over capacity, refund owed`
+              );
+            }
+          }
           // ONE answer per person: a late payment on an old row, when the same person already has
           // another row holding a seat or paid (a new answer written after this one's hold), is a
           // second payment for one answer - never a silent second `paid`.
@@ -8185,6 +8239,22 @@ export class FormsService {
       headers.push({ header: labels.amount, key: 'total', width: 14 });
       headers.push({ header: labels.status, key: 'status', width: 14 });
     }
+    // The accounting columns (G-EXPORT): how it was paid and Lydia's request id, to reconcile the
+    // sheet with the payment statement. A paid form only, and only when the client sent the words.
+    const accountingWords =
+      form.requiresPayment && labels.method && labels.reference
+        ? { method: labels.method, reference: labels.reference }
+        : null;
+    if (form.requiresPayment && !accountingWords) {
+      this.logger.debug(
+        `[LEGACY] export of ${formId.slice(0, 8)} without the accounting words (a build older than ` +
+          'the payment method and reference columns): both columns left out'
+      );
+    }
+    if (accountingWords) {
+      headers.push({ header: accountingWords.method, key: 'method', width: 14 });
+      headers.push({ header: accountingWords.reference, key: 'reference', width: 36 });
+    }
     // When the respondent last changed the answer (migration 166): on a form that allows it, or
     // holding an answer changed while it did. Blank on an answer never changed. No history is kept.
     const editedColumn = form.allowAnswerEdit || submissions.some((s) => s.editedAt != null);
@@ -8281,6 +8351,17 @@ export class FormsService {
             `exportSubmissions: no label for payment status "${sub.paymentStatus}" - writing it raw (form ${formId})`
           );
         row.status = label ?? sub.paymentStatus;
+      }
+      if (accountingWords) {
+        // A method with no word is written as stored and accused, like a status; none is blank.
+        const method = sub.paymentMethod;
+        const methodWord = method ? labels.methods?.[method] : '';
+        if (method && methodWord === undefined)
+          this.logger.warn(
+            `exportSubmissions: no label for payment method "${method}" - writing it raw (form ${formId})`
+          );
+        row.method = method ? (methodWord ?? method) : '';
+        row.reference = sub.paymentRequestId ?? '';
       }
       if (editedColumn) row.editedAt = sub.editedAt ? new Date(sub.editedAt) : null;
 

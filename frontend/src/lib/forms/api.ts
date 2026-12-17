@@ -8,6 +8,7 @@ import type { PaymentRequestState } from './paymentReturn';
 import type { ProductGridLine, ProductGridPrices, ProductGridView } from './productGridContract';
 import type { RespondentChoice, RespondentIdentity } from './respondentFields';
 import { CAMPUSES, campusLabel } from '$lib/profile/miconnectProfile';
+import type { FullOption } from './optionQuota';
 
 export interface FormOption {
   label: string;
@@ -25,6 +26,8 @@ export interface FormOption {
    * (the text is kept under `otherKey(item.id)`, `answerText.ts`). At most one per question.
    */
   other?: boolean;
+  /** How many answers may pick this option (G-QUOTA, `optionQuota.ts`); absent for no limit. */
+  quota?: number;
 }
 
 export interface FormItem {
@@ -665,6 +668,8 @@ export async function checkSubmission(
   /** The id of the caller's own answer when there is one (a `pending` one is confirmed on load). */
   submissionId?: string;
   formFull: boolean;
+  /** The limited options with no place left (G-QUOTA); absent from a server older than it. */
+  fullOptions?: FullOption[];
   /**
    * [LEGACY] The FIRST cursus slice alone, read only from a server older than D32
    * (`cursusSlicesOf`). Null when the form has one price for everybody.
@@ -1064,6 +1069,11 @@ export interface ExportLabels {
   edited: string;
   /** The word after a question's label in the header of its free-comment column (`Question - Comment`). */
   comment: string;
+  /** Headers of the payment-method and payment-reference columns, written on a paid form (G-EXPORT). */
+  method: string;
+  reference: string;
+  /** What each stored payment method reads as (`online`, `cash`). */
+  methods: Record<string, string>;
   /** The words of the respondent's identity columns, mirrored by `export-labels.ts`. */
   identity: IdentityExportLabels;
   /**
@@ -1130,6 +1140,9 @@ export function exportLabels({ anonymous }: { anonymous: boolean }): ExportLabel
     guest: m.form_submitter_guest(),
     edited: m.form_export_col_edited(),
     comment: m.form_export_col_comment(),
+    method: m.form_export_col_method(),
+    reference: m.form_export_col_reference(),
+    methods: { online: m.form_responses_method_online(), cash: m.form_responses_method_cash() },
     identity: {
       promo: m.form_respondent_promo_label(),
       formation: m.form_respondent_formation_label(),
@@ -1411,6 +1424,8 @@ export type PublicForm = Pick<
   /** What the page asks a guest about who they are; [] asks nothing (`respondentFields.ts`). */
   guestFields: RespondentChoice[];
   formFull: boolean;
+  /** The limited options with no place left (G-QUOTA); absent from a server older than it. */
+  fullOptions?: FullOption[];
   /** [LEGACY] the one slice, read only from a server older than D32 (`cursusSlicesOf`). */
   pricing: PricingView | null;
   /** A guest's slices - one, a guest having no cursus. Absent from a server older than D32. */

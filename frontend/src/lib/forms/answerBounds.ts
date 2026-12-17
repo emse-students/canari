@@ -10,6 +10,7 @@ import {
   FORM_CLOSING_DATE_PAST,
 } from './formWindow';
 import { formBlockProblem, isFormBlock } from './formBlocks';
+import { OPTION_FULL } from './optionQuota';
 
 /**
  * THE BOUNDS OF A FORM AND OF AN ANSWER, AND THE SENTENCE FOR EACH CODED REFUSAL OF A FORM.
@@ -128,6 +129,8 @@ export function formCodeMessage(code: string | null): string | null {
       return m.form_refusal_closed();
     case FORM_FULL:
       return m.form_refusal_full();
+    case OPTION_FULL:
+      return m.form_option_full_refused();
     case FORM_CLOSE_BEFORE_OPEN:
       return m.form_closed_at_before_open();
     case FORM_CLOSE_NOT_OPEN_YET:

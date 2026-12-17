@@ -158,6 +158,7 @@
     formSubmitRefusalMessage,
   } from '$lib/forms/answerBounds';
   import { offersAnswerEdit } from '$lib/forms/answerEditGate';
+  import { isOptionShutFor, OPTION_FULL, type FullOption } from '$lib/forms/optionQuota';
   import { serverFormAnswerEdit } from '$lib/stores/appVersionCheck.svelte';
   import { FORM_PREVIEW_PARAM, isDraftForm, isPreview, offersOnlyCash } from '$lib/forms/publish';
   import PageContainer from '$lib/components/layout/PageContainer.svelte';
@@ -241,6 +242,8 @@
   /** The answer the resume's address prompt is for (the released one, or the pending one retried). */
   let resumePromptTarget = $state<string | null>(null);
   let formFull = $state(false);
+  /** The limited options with no place left (G-QUOTA), from the server's `check`. */
+  let fullOptions = $state<FullOption[]>([]);
   /**
    * The caller's seat hold ("Reserver ma place"): when it ends on the browser's monotonic clock
    * (`performance.now()`, from the seconds the server answered), or null with none. `holdLapsed` says
@@ -504,6 +507,7 @@
     openRetryable = false;
     payerPromptFor = 'submit';
     formFull = false;
+    fullOptions = [];
     holdEndsAtMs = null;
     holdLapsed = false;
     holdTaken = false;
@@ -636,6 +640,7 @@
       } = submission;
       submitted = hasSubmitted;
       formFull = full;
+      fullOptions = submission.fullOptions ?? [];
       resumable = submission.resumable ?? null;
       adoptSeatHold(submission.seatHold);
       adoptWaitlist(submission);
@@ -744,6 +749,16 @@
   /** Whether choosing this option would land on a combination the manager marked as not existing. */
   function optionClosed(opt: { id?: string }): boolean {
     return !!opt.id && price.unavailableOptionIds.has(opt.id);
+  }
+
+  /** Whether an option has no place left for this person: full, and not one they already hold. */
+  function optionFull(opt: { id?: string }, itemId: string): boolean {
+    return isOptionShutFor(
+      fullOptions,
+      itemId,
+      opt.id,
+      editing?.answers as Record<string, unknown>
+    );
   }
 
   function calculateTotal(): number {
@@ -861,6 +876,7 @@
       const check = await checkSubmission(formShown);
       if (form?.id !== formShown) return;
       formFull = check.formFull;
+      fullOptions = check.fullOptions ?? [];
       // The released answer may now be paid again on itself (`resumable`), or settled in person
       // (`cashSwitchable`), rather than re-filled.
       resumable = check.resumable ?? null;
@@ -1205,8 +1221,25 @@
       // The form's join changed since this page read it (principle 1): the form is read again so
       // the notice shows what WILL go with the answer, and what the member typed is kept.
       if (refusalCode(e) === FORM_RESPONDENT_FIELDS_CHANGED) await reloadFormKeepingAnswers();
+      // An option filled while the member typed: the page is told which, and greys it.
+      if (refusalCode(e) === OPTION_FULL) await refreshFullOptions();
     } finally {
       submitting = false;
+    }
+  }
+
+  /** Re-reads which options have no place left, after a refusal that named one. */
+  async function refreshFullOptions(): Promise<void> {
+    if (!form) return;
+    const shown = form.id;
+    try {
+      const check = await checkSubmission(shown);
+      if (form?.id === shown) fullOptions = check.fullOptions ?? [];
+    } catch (err) {
+      console.warn(
+        `[FormView] re-reading the full options failed status=${refusalStatus(err) ?? 'transport'}`,
+        err
+      );
     }
   }
 
@@ -1323,6 +1356,7 @@
         const check = await checkSubmission(formShown);
         if (form?.id !== formShown) return;
         formFull = check.formFull;
+        fullOptions = check.fullOptions ?? [];
         adoptSeatHold(check.seatHold);
         if (check.seatHold) holdRefused = false;
       } catch (err) {
@@ -1421,6 +1455,7 @@
       if (form?.id !== formShown) return;
       submitted = check.hasSubmitted;
       formFull = check.formFull;
+      fullOptions = check.fullOptions ?? [];
       resumable = check.resumable ?? null;
       cashSwitchable = check.cashSwitchable ?? null;
       openRetryable = check.openRetryable ?? false;
@@ -1506,6 +1541,7 @@
         cashSwitchable = check.cashSwitchable ?? null;
         openRetryable = check.openRetryable ?? false;
         formFull = check.formFull;
+        fullOptions = check.fullOptions ?? [];
         submitted = check.hasSubmitted;
         adoptWaitlist(check);
         paymentPending = check.hasSubmitted && check.paymentStatus === 'pending';
@@ -1573,6 +1609,7 @@
         cashSwitchable = check.cashSwitchable ?? null;
         openRetryable = check.openRetryable ?? false;
         formFull = check.formFull;
+        fullOptions = check.fullOptions ?? [];
         // A form full with a list open: the person joins it by the ordinary send (`joinOffered`).
         adoptWaitlist(check);
         submitted = check.hasSubmitted;
@@ -2241,6 +2278,7 @@
             fileRetentionDays={form.fileRetentionDays}
             {optionModifier}
             {optionClosed}
+            optionFull={(opt) => optionFull(opt, item.id)}
             error={questionError(item)}
             onUploadingChange={(busy) =>
               busy ? uploadingFiles.add(item.id) : uploadingFiles.delete(item.id)}

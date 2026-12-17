@@ -712,7 +712,13 @@
     {:else if isMatrix}
       <MatrixGridEditor {item} />
     {:else if hasOptions}
-      <ChoiceOptionsEditor {item} {showPriceModifier} {pricedByGrid} {onEnablePayment} />
+      <ChoiceOptionsEditor
+        {item}
+        {showPriceModifier}
+        {pricedByGrid}
+        {onEnablePayment}
+        offerQuota={offerChoiceNotes}
+      />
       {#if offerChoiceNotes}
         <ChoiceNotesEditor {item} />
       {/if}

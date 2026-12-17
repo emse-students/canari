@@ -124,6 +124,88 @@ describe('FormsService.exportSubmissions', () => {
     expect(warn).toHaveBeenCalledWith(expect.stringContaining('refunded'));
   });
 
+  describe('the accounting columns (G-EXPORT)', () => {
+    const ACCOUNTING: ExportLabels = {
+      ...LABELS,
+      method: 'Moyen',
+      reference: 'Reference',
+      methods: { online: 'Lydia', cash: 'Sur place' },
+    };
+
+    it('writes the method and the Lydia request id of each answer, after the status', async () => {
+      const service = makeService({
+        requiresPayment: true,
+        submissions: [
+          submission({
+            paymentStatus: 'paid',
+            paymentMethod: 'online',
+            paymentRequestId: 'req_42',
+          }),
+        ],
+      });
+      expect(await headers(service, ACCOUNTING)).toEqual([
+        'Date',
+        'Prenom',
+        'Nom de famille',
+        'Montant paye',
+        'Statut',
+        'Moyen',
+        'Reference',
+        'Ton association',
+      ]);
+      const { buffer } = await service.exportSubmissions('f1', ACCOUNTING);
+      const workbook = new ExcelJS.Workbook();
+      await workbook.xlsx.load(buffer as unknown as ArrayBuffer);
+      const row = (workbook.worksheets[0].getRow(2).values as unknown[]).slice(1);
+      expect(row).toContain('Lydia');
+      expect(row).toContain('req_42');
+    });
+
+    it('leaves a cash or a method-less row without a reference', async () => {
+      const service = makeService({
+        requiresPayment: true,
+        submissions: [submission({ paymentStatus: 'pending_cash', paymentMethod: 'cash' })],
+      });
+      const { buffer } = await service.exportSubmissions('f1', ACCOUNTING);
+      const workbook = new ExcelJS.Workbook();
+      await workbook.xlsx.load(buffer as unknown as ArrayBuffer);
+      const row = (workbook.worksheets[0].getRow(2).values as unknown[]).slice(1);
+      expect(row).toContain('Sur place');
+    });
+
+    it('draws neither column on a free form, whatever words came', async () => {
+      const service = makeService({ requiresPayment: false, submissions: [submission()] });
+      expect(await headers(service, ACCOUNTING)).toEqual([
+        'Date',
+        'Prenom',
+        'Nom de famille',
+        'Ton association',
+      ]);
+    });
+
+    it('leaves both columns out for a build that sent no such words, and logs it', async () => {
+      const service = makeService({ requiresPayment: true, submissions: [submission()] });
+      const debug = jest
+        .spyOn((service as any).logger, 'debug')
+        .mockImplementation(() => undefined);
+      expect(await headers(service)).not.toContain('Reference');
+      expect(debug).toHaveBeenCalledWith(expect.stringContaining('[LEGACY]'));
+    });
+
+    it('writes a method it has no word for raw and says so', async () => {
+      const service = makeService({
+        requiresPayment: true,
+        submissions: [submission({ paymentMethod: 'cheque' })],
+      });
+      const warn = jest.spyOn((service as any).logger, 'warn').mockImplementation(() => undefined);
+      const { buffer } = await service.exportSubmissions('f1', ACCOUNTING);
+      const workbook = new ExcelJS.Workbook();
+      await workbook.xlsx.load(buffer as unknown as ArrayBuffer);
+      expect((workbook.worksheets[0].getRow(2).values as unknown[]).slice(1)).toContain('cheque');
+      expect(warn).toHaveBeenCalledWith(expect.stringContaining('cheque'));
+    });
+  });
+
   // A text or image block takes no answer: no column, wherever it sits among the questions.
   it('draws no column for a text or an image block', async () => {
     const service = makeService({

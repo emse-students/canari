@@ -1,5 +1,6 @@
 import { m } from '$lib/paraglide/messages';
 import { hasFileQuestion } from './fileQuestion';
+import { hasOptionQuota } from './optionQuota';
 import {
   conditionNamesProfile,
   FORM_OPTION_CONFLICTS,
@@ -22,7 +23,11 @@ export function editorOptionState(form: {
   requiresPayment: boolean;
   grantsCotisation: boolean;
   submitCondition: object | null | undefined;
-  items: ReadonlyArray<{ type?: string; showIf?: object | null }>;
+  items: ReadonlyArray<{
+    type?: string;
+    showIf?: object | null;
+    options?: ReadonlyArray<{ quota?: number | null }> | null;
+  }>;
   allowAnswerEdit: boolean;
 }): FormOptionState {
   return {
@@ -33,6 +38,7 @@ export function editorOptionState(form: {
     restrictsAudience:
       form.submitCondition != null || form.items.some((item) => conditionNamesProfile(item.showIf)),
     hasFileQuestion: hasFileQuestion(form.items),
+    hasOptionQuota: hasOptionQuota(form.items),
     allowsAnswerEdit: form.allowAnswerEdit,
     // The editor can offer only the cursus on an anonymous form (`respondentSettingsPayload`).
     joinsAccountBeyondCursus: false,
@@ -52,6 +58,8 @@ export function formConflictMessage(code: FormConfigConflict): string {
       return m.form_option_conflict_anonymous_grant();
     case 'FORM_ANONYMOUS_FILE':
       return m.form_option_conflict_anonymous_file();
+    case 'FORM_ANONYMOUS_OPTION_QUOTA':
+      return m.form_option_conflict_anonymous_option_quota();
     case 'FORM_ANONYMOUS_ANSWER_EDIT':
       return m.form_option_conflict_anonymous_answer_edit();
     case 'FORM_ANONYMOUS_ACCOUNT_FIELDS':
