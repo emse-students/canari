@@ -1,6 +1,6 @@
 ## P2 - Admin: people, queues as views, view-as-member, account suspension and the observatory
 
-target: 1.11.1
+target: 1.12.0
 
 _Consolidated by chantier (owner decision, 14 December 2026). Decisions: [admin people](../decisions/owner-decisions-of-2026-12-06-admin-people.md); order S6, S7, then S8._
 

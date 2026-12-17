@@ -1,6 +1,6 @@
 ## P2 - Lives: replay, chat, viewer cap, moderation, broadcast and polling
 
-target: 1.11.1
+target: 1.11.2
 
 Consolidated by chantier (owner, 2026-12-14). Readings that carry the `Reading owed - ` title stay separate entries.
 
