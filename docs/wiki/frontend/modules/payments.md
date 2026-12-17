@@ -1559,8 +1559,8 @@ confirm callback of a PAID boutique request end to end, the 81-character order_r
 here:** a request/do that reaches Lydia after core's 60 s bound (Lydia's own processing, not
 Canari's wait) may still create a request after the 3-minute window; if that attempt was meanwhile
 read `not-found` and closed, a payment for it is still recorded by its callback (paid over a closed
-row, at ERROR). What a confirmed callback answered `open` leaves is still open
-([backlog](../../backlog.d/forms-payments-and-shop.md#p2---a-confirmed-lydia-callback-answered-open-built-dormant-on-production-until-the-sweep-switch-is-on)).
+row, at ERROR). What a confirmed callback answered `open` leaves is the sweep's
+([migration 219](#a-confirm-callback-lydias-state-lags-behind-migration-219)).
 Concurrent attempts of DIFFERENT buyers can still oversell `maxPurchasesTotal`, as before this lot.
 
 ## A confirm callback Lydia's state lags behind (migration 219)
@@ -1577,6 +1577,7 @@ checkout), so a verified confirm that still reads `open` changes no money:
   with the signature verified over the row's amount, and settles ONLY on a verified `paid` through
   `applyRequestState`. `open`, unsigned, mismatched or refused answers leave the attempt untouched; the
   end-of-life sweep still owns the cancel and the close.
+- ON in production since 2026-12-17 (the signed amount format was measured, [lydia-api](../../lydia-api.md#7-reconciliation---the-sweep-lydias-documentation-asks-for)).
 - Proven in `lydia-confirmed-callback.spec.ts` (a forged confirm that Lydia keeps answering `open` grants
   nothing; a verified paid records once, the one writer being `settlePaidCheckout` under its row lock).
 

@@ -16,6 +16,7 @@ import { InternalModule } from './internal/internal.module';
 import { PublicModule } from './public/public.module';
 import { RedisModule } from './common/redis';
 import { AdminQueueSignalModule } from './admin-queues/admin-queue-signal.service';
+import { LiveListSignalModule } from './lives/live-list-signal';
 import { createDataSource } from './common/synchronize-prerequisites';
 import { PG_SESSION_OPTIONS } from './common/pg-session-options';
 import { CanaquizModule } from './canaquiz/canaquiz.module';
@@ -40,6 +41,7 @@ import { ROUTE_PARAMS_GUARD } from './common/route-params';
     RedisModule,
     UsageModule,
     AdminQueueSignalModule,
+    LiveListSignalModule,
     TypeOrmModule.forRootAsync({
       useFactory: () => ({
         type: 'postgres',

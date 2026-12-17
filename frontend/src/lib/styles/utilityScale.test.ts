@@ -49,8 +49,9 @@ describe('the radius scale', () => {
     expect(radii.size).toBeGreaterThan(0);
     // Distinct VALUES, not distinct names: `lg` and `xl` are deliberately both 8px, which is one
     // meaning wearing two names because Tailwind's default `xl` was the over-rounded corner #447
-    // removed. Six distinct values would mean the scale had quietly become a palette again.
-    expect(new Set(radii.values()).size).toBeLessThanOrEqual(5);
+    // removed. Seven distinct values would mean the scale had quietly become a palette again. The sixth
+    // is `--radius-panel` (16px, owner 2026-12-17): the one corner of every large desktop panel.
+    expect(new Set(radii.values()).size).toBeLessThanOrEqual(6);
   });
 
   it('has no arbitrary corners at all - every one of them is a meaning the design does not make', () => {

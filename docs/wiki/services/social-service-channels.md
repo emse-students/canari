@@ -31,7 +31,7 @@ what the SERVICE does: it stores ciphertext and checks shapes, never content.
   `workspace.manage`) is stored and broadcast as `workspace.updated`; members apply it, the server
   enforces nothing.
 - `POST /api/channels/graine/live-sessions` answers which of a device's sessions a stored message
-  still names, so a device forgets the rest ([channel-encryption](../protocols/channel-encryption.md)).
+  still names (or that is the session of a current sealed state record, which no message ever names: [sealed-names](../protocols/sealed-names.md)), so a device forgets the rest ([channel-encryption](../protocols/channel-encryption.md)).
 - Deleting a message drops the row and broadcasts `channel.message.deleted`
   `{ channelId, messageId, deletedBy }`.
 - `GET :channelId/messages`: newest first, `limit` <= 200, `before` is an ISO `createdAt` (keyset).

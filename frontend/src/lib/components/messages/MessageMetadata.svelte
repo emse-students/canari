@@ -1,4 +1,5 @@
 <script lang="ts">
+  import Button from '$lib/components/ui/Button.svelte';
   import { LoaderCircle, TriangleAlert, Check, Clock, CircleHelp } from '@lucide/svelte';
   import SeenByHeads from './SeenByHeads.svelte';
   import { m } from '$lib/paraglide/messages';
@@ -108,36 +109,36 @@
      Restore (an unconfirmed send only) and Discard. -->
 {#snippet sendActions(withRestore: boolean)}
   {#if onRetry}
-    <button
-      type="button"
+    <Button
+      variant="bare"
       class="font-semibold underline"
       data-testid="message-retry"
       onclick={(e) => {
         e.stopPropagation();
         onRetry?.();
-      }}>{m.common_retry_button()}</button
+      }}>{m.common_retry_button()}</Button
     >
   {/if}
   {#if withRestore && onRestore}
-    <button
-      type="button"
+    <Button
+      variant="bare"
       class="font-semibold underline"
       data-testid="message-restore"
       onclick={(e) => {
         e.stopPropagation();
         onRestore?.();
-      }}>{m.msg_remettre_dans_le_champ()}</button
+      }}>{m.msg_remettre_dans_le_champ()}</Button
     >
   {/if}
   {#if onDiscard}
-    <button
-      type="button"
+    <Button
+      variant="bare"
       class="font-semibold underline"
       data-testid="message-discard"
       onclick={(e) => {
         e.stopPropagation();
         onDiscard?.();
-      }}>{m.common_delete_button()}</button
+      }}>{m.common_delete_button()}</Button
     >
   {/if}
 {/snippet}
@@ -153,15 +154,15 @@
     {/if}
     {#if showUnverified}
       <!-- A tap explains the marker; it must not also open the bubble's own panel. -->
-      <button
-        type="button"
+      <Button
+        variant="bare"
         class="text-2xs font-medium italic underline decoration-dotted opacity-65"
         data-testid="message-restored-unverified"
         aria-expanded={unverifiedOpen}
         onclick={(e) => {
           e.stopPropagation();
           unverifiedOpen = !unverifiedOpen;
-        }}>{m.msg_restored_unverified()}</button
+        }}>{m.msg_restored_unverified()}</Button
       >
     {/if}
     {#if showSendStatus}

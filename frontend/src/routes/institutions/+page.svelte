@@ -1,4 +1,5 @@
 <script lang="ts">
+  import Button from '$lib/components/ui/Button.svelte';
   import { Log } from '$lib/utils/Log';
   import PageContainer from '$lib/components/layout/PageContainer.svelte';
   import { CARD_GRID } from '$lib/components/layout/cardGrid';
@@ -13,8 +14,9 @@
   import MyMembershipsSection from '$lib/components/associations/MyMembershipsSection.svelte';
   import { groupAssociationsForSelect } from '$lib/associations/selectGroups';
   import AssociationTile from '$lib/components/associations/AssociationTile.svelte';
-  import { ChevronDown } from '@lucide/svelte';
+  import { ChevronDown, Landmark } from '@lucide/svelte';
   import { m } from '$lib/paraglide/messages';
+  import EmptyState from '$lib/components/shared/EmptyState.svelte';
 
   let institutions = $state<Association[]>([]);
   let myAssociations = $state<Association[]>([]);
@@ -77,13 +79,14 @@
       />
 
       {#if active.length === 0}
-        <div
-          class="border-cn-border bg-cn-surface rounded-2xl border-2 border-dashed py-16 text-center"
-        >
-          <div class="mb-3 text-5xl">🏛️</div>
-          <h3 class="text-text-main mb-1 text-lg font-bold">{m.inst_empty_title()}</h3>
-          <p class="text-text-muted text-sm">{m.inst_empty_desc()}</p>
-        </div>
+        <EmptyState
+          layout="inline"
+          titleLevel="h3"
+          icon={Landmark}
+          title={m.inst_empty_title()}
+          description={m.inst_empty_desc()}
+          class="border-cn-border bg-cn-surface rounded-2xl border-2 border-dashed"
+        />
       {:else}
         <div class={CARD_GRID}>
           {#each active as inst (inst.id)}
@@ -98,8 +101,8 @@
 
       {#if archived.length > 0}
         <section>
-          <button
-            type="button"
+          <Button
+            variant="bare"
             onclick={() => (showArchived = !showArchived)}
             class="text-text-muted hover:text-text-main flex w-full items-center gap-2 text-base font-bold transition-colors"
             aria-expanded={showArchived}
@@ -109,7 +112,7 @@
               class="transition-transform {showArchived ? 'rotate-180' : ''}"
             />
             {m.inst_archived_heading({ count: archived.length })}
-          </button>
+          </Button>
           {#if showArchived}
             <div class="mt-3 {CARD_GRID}">
               {#each archived as inst (inst.id)}

@@ -1,4 +1,5 @@
 <script lang="ts">
+  import Button from '$lib/components/ui/Button.svelte';
   import { resolve } from '$app/paths';
   import EmojiText from '$lib/components/shared/EmojiText.svelte';
   import { goto } from '$app/navigation';
@@ -51,12 +52,12 @@
      (owner, 2026-11-17, Android dark: a blank gap where the name is). On any other bubble it keeps
      the accent text. NO TINT in either case: `bg-accent/N` falls back to the SOLID accent on a
      WebView without `color-mix`, which would be yellow on yellow again on an incoming dark bubble. -->
-<button
-  type="button"
+<Button
+  variant="bare"
   onclick={openProfile}
   class="{onOwnBubble
     ? ''
     : 'text-accent-text'} inline cursor-pointer align-baseline text-[0.9em] font-semibold hover:underline"
 >
   @<EmojiText text={resolved ?? ''} />
-</button>
+</Button>

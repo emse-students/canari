@@ -20,7 +20,7 @@ Purpose: where "what is still unread on a device" is recorded, and the checks la
 | C row carries the group name, K quick reply (step 5, K2, backgrounded re-measure) | [push](device-checks-push.md) | both phones |
 | H deep link from a killed app | [push](device-checks-push.md) | Android |
 | S push token of an iPhone after the delegate-proxy fix | [wake and lifecycle](device-checks-wake-and-lifecycle.md) | iPhone |
-| WP-W4 envelope wake (once Android declares wake version 2) | [wake and lifecycle](device-checks-wake-and-lifecycle.md) | Mi 9T |
+| WP-W4 envelope wake (Android declares wake version 2) | [wake and lifecycle](device-checks-wake-and-lifecycle.md) | Mi 9T |
 | Seed mirror labelled by account, step 5 | [wake and lifecycle](device-checks-wake-and-lifecycle.md) | one-account phone |
 | MAIL-N a new school mail is notified once, and the battery cost | [native](device-checks-native.md) | both phones (needs a school mailbox: owner-hand rule) |
 | WMP wry main pipe after an activity destroy, plus the Play-vitals field reading | [native](device-checks-native.md) | Mi 9T |

@@ -39,6 +39,7 @@ import { LIVE_KEY_ENCRYPTION_SECRET_ENV } from './live-key-at-rest';
 import { LiveRetentionScheduler } from './live-retention.scheduler';
 import { LiveReportAgeScheduler } from './live-report-age.scheduler';
 import { LiveAnnouncer, liveAudienceSql } from './live-announcer';
+import { LiveListSignal } from './live-list-signal';
 import { derivePosterKey } from './live-poster-key';
 import { LiveSeatRefused, seatMember, type LiveSeats } from './live-seats';
 import type { LivePurgeResult, LiveSegmentStore, LiveTrimResult } from './live-segment-store';
@@ -394,9 +395,14 @@ maybe('lives against PostgreSQL (migrations 091, 094, 097, 098, 099, 110, 139)',
   let store: MemoryStore;
   /** The feed cache's generation moves: each replay published, cut, evicted or erased counts one. */
   let feedGenerations = 0;
+  /** Every socket frame the service published: `[type, data, userIds]`. */
+  const frames: [string, Record<string, unknown>, string[]][] = [];
   const feedCache = {
     incr: async () => (feedGenerations += 1),
     deleteByPattern: async () => 0,
+    publishChannelEvent: async (type: string, data: Record<string, unknown>, userIds: string[]) => {
+      frames.push([type, data, userIds]);
+    },
   } as unknown as RedisService;
   /** The REAL retention worker on this database: what deletes a replay post by its own per-row path. */
   const replayRetentionFor = (source: DataSource) =>
@@ -597,6 +603,7 @@ maybe('lives against PostgreSQL (migrations 091, 094, 097, 098, 099, 110, 139)',
     // The previous test's announcements settle first, so none lands in this one's `notices`.
     await lives?.announcementsSettled();
     notices.length = 0;
+    frames.length = 0;
     process.env.LIVE_ENABLED = 'true';
     muted.clear();
     mayActAs.clear();
@@ -2619,6 +2626,66 @@ maybe('lives against PostgreSQL (migrations 091, 094, 097, 098, 099, 110, 139)',
       expect(await pushed()).toHaveLength(1);
       const [row] = await q(`SELECT "announcedAt" FROM lives WHERE id = $1`, [live.id]);
       expect(row.announcedAt).not.toBeNull();
+    });
+
+    it('the feed card is told ONCE, content-free, at the first stored segment - the accounts the list may carry the live for', async () => {
+      await follow(BOB);
+      await follow(CAROL);
+      await follow(EVE);
+      await q(`INSERT INTO user_blocks ("blockerId", "blockedId") VALUES ($1, $2)`, [CAROL, ALICE]);
+      const live = await start();
+      await lives.removeViewer(ALICE, live.id, EVE);
+
+      await lives.announcementsSettled();
+      expect(frames).toEqual([]);
+      await lives.ingest(ALICE, live.id, 0, segment(0));
+      await lives.announcementsSettled();
+      // EXACTLY the accounts whose own `GET /api/lives` carries the live (a space-sharing member is
+      // listed without following), never the push audience.
+      const listed: string[] = [];
+      for (const who of [BOB, CAROL, DAVE, EVE, FRANK]) {
+        if ((await lives.listOpen(who)).some((l) => l.id === live.id)) listed.push(who);
+      }
+      expect(listed).toContain(BOB);
+      expect(listed).not.toContain(CAROL);
+      expect(listed).not.toContain(EVE);
+      expect(frames).toHaveLength(1);
+      expect(frames[0].slice(0, 2)).toEqual(['live.list.changed', {}]);
+      expect([...frames[0][2]].sort()).toEqual(listed.sort());
+
+      await lives.ingest(ALICE, live.id, 1, segment(1));
+      await lives.announcementsSettled();
+      expect(frames).toHaveLength(1);
+    });
+
+    it('the one-account signal tells the accepted follower only while the broadcaster is on air', async () => {
+      const signal = new LiveListSignal(ds, feedCache);
+      await follow(BOB, ALICE);
+      expect(await signal.toAccount(BOB, ALICE)).toBe(false); // not on air yet
+      expect(frames).toEqual([]);
+
+      const live = await start();
+      await lives.ingest(ALICE, live.id, 0, segment(0));
+      await lives.announcementsSettled();
+      frames.length = 0;
+      expect(await signal.toAccount(BOB, ALICE)).toBe(true);
+      expect(frames).toEqual([['live.list.changed', {}, [BOB]]]);
+
+      await lives.end(ALICE, live.id);
+      frames.length = 0;
+      expect(await signal.toAccount(CAROL, ALICE)).toBe(false); // ended
+      expect(frames).toEqual([]);
+    });
+
+    it('a live whose push slot is taken is still told to the card (listed, never pushed)', async () => {
+      await follow(BOB);
+      const live = await start();
+      await q(`UPDATE lives SET "announcedAt" = now() WHERE id = $1`, [live.id]);
+      await lives.ingest(ALICE, live.id, 0, segment(0));
+      await lives.announcementsSettled();
+      expect(await pushed()).toEqual([]);
+      expect(frames).toHaveLength(1);
+      expect(frames[0][2]).toContain(BOB);
     });
 
     it('a follower the broadcaster REMOVED is not told (WP-F3): the removal is the row the push reads', async () => {

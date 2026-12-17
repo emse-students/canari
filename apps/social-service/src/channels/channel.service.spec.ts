@@ -13,6 +13,7 @@ import type { ChatReelMediaClient } from './chat-reel-media.client';
 import { Workspace } from './entities/workspace.entity';
 import { Channel } from './entities/channel.entity';
 import { ChannelRole } from './entities/channel-role.entity';
+import { SealedStateRecord } from './entities/sealed-state-record.entity';
 import { ChannelMember } from './entities/channel-member.entity';
 import { ChannelMessage } from './entities/channel-message.entity';
 import { WorkspaceInvite } from './entities/workspace-invite.entity';
@@ -3353,8 +3354,10 @@ describe('ChannelService security hardening', () => {
     await expect(repos.service.leaveWorkspace('ws1', 'boss')).resolves.toEqual({ success: true });
 
     expect(rows).toHaveLength(0);
-    // Six tables, each named: nothing cascades here, so one left out is an orphan nobody sees.
-    expect(repos.hardDeletes).toHaveBeenCalledTimes(6);
+    // Seven tables, each named: nothing cascades here, so one left out is an orphan nobody sees.
+    expect(repos.hardDeletes).toHaveBeenCalledTimes(7);
+    // MUTATION: dropping the sealed state delete leaves the community's records behind.
+    expect(repos.hardDeletes).toHaveBeenCalledWith(SealedStateRecord, { workspaceId: 'ws1' });
   });
 
   it('refuses to kick the last admin, whatever the actor is allowed to do', async () => {
@@ -3672,7 +3675,7 @@ describe('ChannelService security hardening', () => {
 
     await repos.service.removeAccountFromWorkspaces('boss');
 
-    expect(repos.hardDeletes).toHaveBeenCalledTimes(6);
+    expect(repos.hardDeletes).toHaveBeenCalledTimes(7);
   });
 
   it('a failed repair KEEPS the membership row and throws, so the retry repairs that community', async () => {

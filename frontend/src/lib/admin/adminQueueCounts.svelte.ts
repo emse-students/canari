@@ -259,6 +259,7 @@ export function loadAdminQueueCounts(): Promise<void> {
     askedAgain = true;
     return inFlight.done;
   }
+  askedWhileHidden = false;
   const sentIn = epoch;
   const seq = ++sentSeq;
   const done = (async () => {
@@ -308,12 +309,22 @@ let tabChannel: BroadcastChannel | null = null;
 let following = 0;
 
 /**
+ * A change was heard while the app was hidden and its ask was deferred: the return to the
+ * foreground owes ONE ask. Without it the edge asks nothing - the socket, the link edge and the
+ * frames already told this tab everything (owner web log 1.8.3: 141 asks in two days, none answered
+ * differently from the one before, each a focus with no change behind it). Cleared by every load.
+ */
+let askedWhileHidden = false;
+
+/**
  * Asks for the counts unless the app is hidden. Its return asks anyway: through the visibility edge on
  * the web, and on a native shell through the socket reopen the resume always causes
  * ({@link followAdminQueueCounts}).
  */
 function recountIfVisible(why: string): void {
   if (typeof document !== 'undefined' && document.visibilityState === 'hidden') {
+    // DURABLE STATE, NOT A HABIT: the return to the foreground asks only because THIS happened.
+    askedWhileHidden = true;
     Log.d('adminQueueCounts', `${why} while hidden: asked on the return to the foreground`);
     return;
   }
@@ -346,9 +357,9 @@ export function adminQueuesChanged(why: 'frame' | 'socket-open'): void {
  * server sends when an item enters or leaves a queue this reader may act on, on every socket
  * (re)open (a frame sent while it was down is never replayed) - both through
  * {@link adminQueuesChanged}, relayed to the other tabs - and on the link coming back. The return to
- * the foreground asks on the WEB (the visibility edge); on a native shell it is the socket reopen
- * that asks, once, so the visibility edge asks nothing there - unless `socketHeld` says the socket
- * survived the background (the pause never released it), when no reopen is coming and the edge asks. No timer. The CALLER decides when - the root layout runs it inside an
+ * the foreground asks ONLY when a change was heard while hidden (its ask was deferred, `askedWhileHidden`):
+ * a bare focus asks nothing, on the web or a native shell, since the socket, the link edge and the
+ * frames already told this tab everything. No timer. The CALLER decides when - the root layout runs it inside an
  * effect over the tier stores, so a tier published late starts it and an account that loses every
  * tier stops it. Returns the cleanup.
  */
@@ -371,7 +382,11 @@ export function followAdminQueueCounts(socketHeld: () => boolean = () => false):
       Log.d('adminQueueCounts', 'back in the foreground: the socket reopen asks');
       return;
     }
-    Log.d('adminQueueCounts', 'back in the foreground: counts asked again');
+    if (!askedWhileHidden) {
+      Log.d('adminQueueCounts', 'back in the foreground: nothing changed while hidden, no ask');
+      return;
+    }
+    Log.d('adminQueueCounts', 'back in the foreground: a change was heard while hidden, asked');
     void loadAdminQueueCounts();
   };
   if (typeof document !== 'undefined') document.addEventListener('visibilitychange', onVisibility);

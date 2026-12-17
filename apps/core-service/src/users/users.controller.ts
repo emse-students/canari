@@ -740,6 +740,16 @@ export class UsersController {
     return this.usersService.peopleSummary();
   }
 
+  /**
+   * The account totals the observatory draws (`/admin/usage`): how many accounts exist and how many
+   * were created each month. Aggregates only, never an account. Global admin only.
+   */
+  @UseGuards(NginxAuthGuard, GlobalAdminGuard)
+  @Get('admin/account-totals')
+  adminAccountTotals() {
+    return this.usersService.accountTotals();
+  }
+
   /** The names of the accounts a journal mentions, by id (at most 100). Global admin only. */
   @UseGuards(NginxAuthGuard, GlobalAdminGuard)
   @Post('admin/people/names')

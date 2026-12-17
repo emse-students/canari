@@ -34,9 +34,9 @@ export const FORM_SWEEP_BUDGET_MS = 60_000;
 /**
  * THE DEPLOY SWITCH OF THE SWEEP: `LYDIA_RECONCILE_ENABLED=true`, and nothing else, lets it ask
  * Lydia anything. Rendered per estate by `infrastructure/deploy/render-env.sh`
- * (`compute_lydia_reconcile_enabled`): `true` on dev, `false` on production until the amount format
- * Lydia signs in a `request/state` answer is measured on a sandbox Business (docs/wiki/lydia-api.md
- * section 7). An unset or misspelt value is OFF. Read on every sweep, so a test can flip it.
+ * (`compute_lydia_reconcile_enabled`): `true` on both estates (production since the measurement of
+ * 2026-12-17, docs/wiki/lydia-api.md section 7); a local stack restored from a production dump
+ * keeps it blank. An unset or misspelt value is OFF. Read on every sweep, so a test can flip it.
  */
 export function isLydiaReconcileEnabled(): boolean {
   return process.env.LYDIA_RECONCILE_ENABLED === 'true';
@@ -177,9 +177,11 @@ function newTick() {
  *
  * NOTHING UNVERIFIED IS ACTED ON. The read asks core to verify Lydia's signature with the Business
  * key over the row's OWN amount (`readVerifiedRequestState`). A mismatch is logged at ERROR and
- * settles nothing. The one unsigned answer acted on is a boutique attempt read by its order_ref that
- * Lydia answers NOT FOUND (core's verdict `unsigned`: an error answer carries no signature): no
- * request exists, no money moved - it is closed `cancelled`, exactly as the return closes it.
+ * settles nothing. An attempt with no request uuid is read by order_ref, whose signature cannot be
+ * proven (`unprovable`, `unprovableCheckout`): never settled paid, never accused of a mismatch.
+ * The one unsigned answer acted on is a boutique attempt read by its order_ref that Lydia answers
+ * NOT FOUND (core's verdict `unsigned`: an error answer carries no signature): no request exists,
+ * no money moved - it is closed `cancelled`, exactly as the return closes it.
  */
 @Injectable()
 export class LydiaReconciliationService {
@@ -371,6 +373,9 @@ export class LydiaReconciliationService {
       .createQueryBuilder('c')
       .where(`c.status = 'open'`)
       .andWhere(`c."confirmCallbackAt" IS NOT NULL`)
+      // Only a request read BY UUID can be proven: an order_ref read answers `unprovable` (never
+      // verified), so asking it here is a read known in advance to settle nothing.
+      .andWhere(`c."requestUuid" IS NOT NULL`)
       .andWhere(`c."confirmCallbackAt" <= now() - interval '1 minute'`)
       .andWhere(this.businessKeyExists(true))
       // The longest-unread first: 50 attempts Lydia keeps answering `open` cannot starve the others.
@@ -595,6 +600,7 @@ export class LydiaReconciliationService {
       );
       return { outcome: 'released', next: 'keep' };
     }
+    if (read.verification === 'unprovable') return this.unprovableCheckout(row, what, read);
     const verified = this.verified(what, read, row.amountCents);
     if (!verified) {
       return { outcome: 'skipped-unverified', next: 'expire', why: read.verification };
@@ -632,6 +638,36 @@ export class LydiaReconciliationService {
       `[RECONCILE] ${what}: in a state nothing here settles (${state}, code ${verified.raw}) - closing it`
     );
     return { outcome: 'unchanged', next: 'expire', why: `state ${state}` };
+  }
+
+  /**
+   * An attempt with no request uuid is read by its order_ref, whose signature cannot be proven
+   * (measured 2026-12-17: not the documented composition). Fail closed, and not an accusation of a
+   * wrong key: a PAID answer settles nothing here (the confirm callback or the payer's return
+   * records it) and the attempt stays open, accused once while it lasts; a declined or ended answer
+   * only RELEASES the attempt (no money moves), as the payer's return does; anything else waits.
+   */
+  private async unprovableCheckout(
+    row: ProductCheckout,
+    what: string,
+    read: { state: RequestState | 'not-found'; raw: string }
+  ): Promise<CheckoutVerdict> {
+    const { state } = read;
+    this.logger.debug(`[RECONCILE] ${what}: read by order_ref, ${state}, signature unprovable`);
+    if (state === 'declined' || state === 'cancelled-or-expired') {
+      const status = await this.settleOrThrow(false, row.id, () =>
+        this.productsService.applyRequestState(row, state, read.raw)
+      );
+      this.logger.log(
+        `[RECONCILE] ${what}: ${state} at Lydia (read by order_ref, signature unprovable) - attempt now ${status}`
+      );
+      return { outcome: status !== 'open' ? 'released' : 'unchanged', next: 'keep' };
+    }
+    this.tick.accused.set(
+      row.id,
+      `read by order_ref (${state}): its signature cannot be proven, nothing settled - the confirm callback or the payer's return records a payment`
+    );
+    return { outcome: 'refused', next: 'keep' };
   }
 
   /**

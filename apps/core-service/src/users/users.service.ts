@@ -54,6 +54,7 @@ import {
   type AdminPersonRow,
   type PeopleSource,
 } from './admin-people';
+import { readAccountTotals, type AccountTotals } from './admin-account-totals';
 import {
   PEOPLE_NAMES_MAX,
   changedProfileFields,
@@ -810,6 +811,15 @@ export class UsersService implements OnModuleInit {
       rows,
       next: found.length > take && last ? encodePeopleCursor({ source, id: last.id }) : null,
     };
+  }
+
+  /**
+   * The account totals of the admin observatory: every account, and the accounts created per month.
+   * Aggregates only - see {@link readAccountTotals}.
+   */
+  async accountTotals(): Promise<AccountTotals> {
+    this.logger.debug('[ADMIN] account totals read');
+    return readAccountTotals((sql, params) => this.userRepository.query(sql, params));
   }
 
   /** The counts above the people list: every account, and the platform administrators among them. */

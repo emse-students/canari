@@ -1,4 +1,5 @@
 <script lang="ts">
+  import Button from '$lib/components/ui/Button.svelte';
   /**
    * The partnerships an association offers, and the ONE place they are created and changed.
    *
@@ -31,6 +32,7 @@
   import { PARTNERSHIP_FALLBACK_ICON } from '$lib/utils/cardIcons';
   import { associationAccent } from '$lib/associations/accent';
   import { m } from '$lib/paraglide/messages';
+  import EmptyState from '$lib/components/shared/EmptyState.svelte';
 
   interface Props {
     asso: Association;
@@ -132,14 +134,10 @@
         {m.asso_partnership_subtitle()}
       </p>
     </div>
-    <button
-      type="button"
-      onclick={() => (editing = editing === 'new' ? null : 'new')}
-      class="bg-accent text-on-accent hover:bg-accent-hover inline-flex items-center gap-2 rounded-xl px-4 py-2 text-sm font-bold transition-colors"
-    >
+    <Button onclick={() => (editing = editing === 'new' ? null : 'new')}>
       <Plus size={16} />
       {m.asso_partnership_new_button()}
-    </button>
+    </Button>
   </div>
 
   {#if cardsError}
@@ -168,7 +166,7 @@
       ></div>
     </div>
   {:else if cards.length === 0}
-    <p class="text-text-muted py-6 text-center text-sm">{m.asso_partnership_no_partnerships()}</p>
+    <EmptyState layout="inline" titleLevel="p" title={m.asso_partnership_no_partnerships()} />
   {:else}
     <ul class={CARD_GRID}>
       {#each cards as card (card.id)}
@@ -228,31 +226,32 @@
                   </p>
                 </div>
                 <div class="flex flex-wrap items-center gap-2">
-                  <button
-                    type="button"
+                  <Button
+                    variant="secondary"
+                    size="compact"
                     onclick={() => (editing = editing === card.id ? null : card.id)}
-                    class="border-cn-border inline-flex items-center gap-1 rounded-lg border px-3 py-1.5 text-xs font-semibold transition-colors hover:bg-(--cn-surface)"
                   >
                     <Pencil size={12} />
                     {m.asso_partnership_edit_button()}
-                  </button>
-                  <button
-                    type="button"
+                  </Button>
+                  <Button
+                    variant="secondary"
+                    size="compact"
                     onclick={() => handleToggleActive(card)}
-                    class="border-cn-border rounded-lg border px-3 py-1.5 text-xs font-semibold transition-colors hover:bg-(--cn-surface)"
                   >
                     {card.isActive
                       ? m.asso_partnership_deactivate_button()
                       : m.asso_partnership_activate_button()}
-                  </button>
-                  <button
-                    type="button"
+                  </Button>
+                  <Button
+                    variant="danger-outline"
+                    icon
                     onclick={() => handleDelete(card)}
                     title={m.common_delete_button()}
-                    class="ui-icon-button border-red-err/30 bg-red-err/10 text-red-err hover:bg-red-err/20 ml-auto rounded-xl border transition-colors"
+                    class="ml-auto"
                   >
                     <Trash2 size={14} />
-                  </button>
+                  </Button>
                 </div>
               </div>
             </CardTile>

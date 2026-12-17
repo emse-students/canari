@@ -22,6 +22,27 @@ beforeEach(() => {
 });
 
 describe('warnIfSiblingDeviceInCall', () => {
+  it('warns again for a NEW call of the same device whose first claim expired without a clear', async () => {
+    apiFetch.mockResolvedValue(json({ active: true, deviceId: 'd2', callId: 'call-1' }));
+    await warnIfSiblingDeviceInCall('d1');
+    // The first claim expired after a crash: no inactive answer was ever read in between.
+    apiFetch.mockResolvedValue(json({ active: true, deviceId: 'd2', callId: 'call-2' }));
+    await warnIfSiblingDeviceInCall('d1');
+    expect(showToast).toHaveBeenCalledTimes(2);
+    // The same call asked again warns no second time.
+    await warnIfSiblingDeviceInCall('d1');
+    expect(showToast).toHaveBeenCalledTimes(2);
+  });
+
+  it('names a call with no id by when its claim was written', async () => {
+    apiFetch.mockResolvedValue(json({ active: true, deviceId: 'd2', since: 1000 }));
+    await warnIfSiblingDeviceInCall('d1');
+    await warnIfSiblingDeviceInCall('d1');
+    apiFetch.mockResolvedValue(json({ active: true, deviceId: 'd2', since: 2000 }));
+    await warnIfSiblingDeviceInCall('d1');
+    expect(showToast).toHaveBeenCalledTimes(2);
+  });
+
   it('warns once per sibling device, and not at all when none is in a call', async () => {
     apiFetch.mockResolvedValue(json({ active: true, deviceId: 'd2' }));
     expect(await warnIfSiblingDeviceInCall('d1')).toBe(true);

@@ -1,4 +1,5 @@
 <script lang="ts">
+  import Button from '$lib/components/ui/Button.svelte';
   import { coversScreen } from '$lib/actions/coversScreen.svelte';
   import EmojiText from '$lib/components/shared/EmojiText.svelte';
   import {
@@ -285,13 +286,14 @@
 -->
 {#if visible}
   <div use:portal use:coversScreen style:z-index={layer.z} class="fixed inset-0 md:hidden">
-    <button
-      type="button"
-      class="absolute inset-0 cursor-default bg-black/45 outline-none"
-      aria-label={m.msg_close_actions_label()}
-      onclick={onClose}
-      transition:fade={{ duration: 180 }}
-    ></button>
+    <div class="absolute inset-0" transition:fade={{ duration: 180 }}>
+      <Button
+        variant="bare"
+        class="absolute inset-0 cursor-default bg-black/45 outline-none focus-visible:ring-0"
+        aria-label={m.msg_close_actions_label()}
+        onclick={onClose}
+      ></Button>
+    </div>
 
     <div
       bind:this={sheetEl}
@@ -316,8 +318,8 @@
         >
           {#each QUICK_REACTION_EMOJIS as emoji (emoji)}
             {@const isActive = userReactions.includes(emoji)}
-            <button
-              type="button"
+            <Button
+              variant="bare"
               class="flex h-11 w-11 items-center justify-center rounded-full text-2xl leading-none transition-transform active:scale-75 {isActive
                 ? 'bg-accent/20 ring-accent-icon ring-2'
                 : 'hover:bg-black/5 dark:hover:bg-white/10'}"
@@ -330,10 +332,10 @@
               }}
             >
               <span aria-hidden="true"><EmojiText text={emoji} /></span>
-            </button>
+            </Button>
           {/each}
-          <button
-            type="button"
+          <Button
+            variant="bare"
             class="text-text-muted flex h-11 w-11 items-center justify-center rounded-full transition-transform hover:bg-black/5 active:scale-75 dark:hover:bg-white/10"
             aria-label={m.msg_more_reactions_label()}
             onclick={() => {
@@ -342,7 +344,7 @@
             }}
           >
             <FaceSlightlySmilingPlus size={22} />
-          </button>
+          </Button>
         </div>
       {/if}
 
@@ -356,8 +358,8 @@
       >
         {#each actions as action (action.key)}
           {@const Icon = action.icon}
-          <button
-            type="button"
+          <Button
+            variant="bare"
             onclick={() => {
               action.run();
               onClose?.();
@@ -367,7 +369,7 @@
             title={action.label}
           >
             <Icon size={22} />
-          </button>
+          </Button>
         {/each}
       </div>
     </div>

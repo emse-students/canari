@@ -7201,7 +7201,7 @@ A guided card (the same engine as the welcome tour and the first-time hints) who
 
 ### Fixed - a phone that signed out and came back by fingerprint or Face ID showed only "Nouveau message de ..." for every push
 
-A sign-out strips `push_context.json` to its identity, and only a PIN sign-in wrote it back; every sign-in now writes it, and the Android readers say `absent` or `invalid: <field> missing` instead of one line for both ([content-free-push](docs/wiki/protocols/content-free-push.md#who-writes-push_contextjson-and-when-2026-11-07)).
+A sign-out strips `push_context.json` to its identity, and only a PIN sign-in wrote it back; every sign-in now writes it, and the Android readers say `absent` or `invalid: <field> missing` instead of one line for both ([content-free-push](docs/wiki/protocols/content-free-push-wp-w4.md#who-writes-push_contextjson-and-when-2026-11-07)).
 
 ### Changed - a read mark leaves the moment the reading decides it, no longer 2 seconds later
 

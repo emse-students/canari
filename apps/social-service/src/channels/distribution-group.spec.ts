@@ -12,6 +12,7 @@ import { COMMUNITY_CREATIONS_PER_HOUR, COMMUNITY_OWNED_MAX_DEFAULT } from './com
 import { Workspace } from './entities/workspace.entity';
 import { Channel } from './entities/channel.entity';
 import { ChannelRole } from './entities/channel-role.entity';
+import { SealedStateRecord } from './entities/sealed-state-record.entity';
 import { ChannelMember } from './entities/channel-member.entity';
 import { ChannelMessage } from './entities/channel-message.entity';
 import { WorkspaceInvite } from './entities/workspace-invite.entity';
@@ -671,6 +672,27 @@ describe('ChannelService - the community distribution group', () => {
         expect.stringContaining('DELETE FROM distribution_departures'),
         [['g-1', 'g-chan']]
       );
+    });
+
+    it("deletes the community's sealed state records with it (no foreign key cascades)", async () => {
+      const repos = makeService();
+      asAdmin(repos);
+      const mgrDelete = jest.fn().mockResolvedValue({ affected: 1 });
+      repos.workspaceRepo.manager.transaction.mockImplementation(
+        (cb: (m: Record<string, unknown>) => Promise<void>) =>
+          cb({
+            delete: mgrDelete,
+            query: jest.fn().mockResolvedValue([]),
+            getRepository: (entity: unknown) =>
+              entity === ChannelRole ? repos.roleRepo : repos.memberRepo,
+          })
+      );
+      global.fetch = answerWith({ deleted: true }) as unknown as typeof fetch;
+
+      await repos.service.deleteWorkspace(WORKSPACE, USER, WORKSPACE_NAME);
+
+      // MUTATION: dropping the delete leaves every record of the community behind.
+      expect(mgrDelete).toHaveBeenCalledWith(SealedStateRecord, { workspaceId: WORKSPACE });
     });
 
     it('leaves the community intact when the group cannot be deleted', async () => {

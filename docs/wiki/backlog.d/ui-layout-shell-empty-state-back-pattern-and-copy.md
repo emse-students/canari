@@ -36,6 +36,8 @@ form success and cancel pages, the error page), then the components that draw th
 (`LegalDocument`, the chat header and area, the reel sheets, the Minesweeper screens, the mail action
 bar, the full-screen viewer, the carte editor), and `Breadcrumb.svelte` itself, deleted last.
 
+_2026-12-17: the back texts left in the pages of the chat, association, live and join zones (`c/join`, `g/join`, `lives/[liveId]`, `RefundDialog`, `LiveViewer`, the forms success and cancel pages, `+error`) are the call to action of a terminal state ("back to the feed", "back to the form"), not a way back from a sub-page: whether the arrow replaces them or they stay as the one button of an `EmptyState` is the owner's choice, listed before any change._
+
 Two cases need the owner's reading before they change: the chat header and the reels sheets (a full
 screen with its own chrome, not a page: probably a variant of the header, not the page header), and the
 breadcrumb path of the association hubs ([section-navigation](../frontend/section-navigation.md) decided
@@ -62,18 +64,10 @@ after. Done when the guard's list is empty.
 ### P2 - One empty state, with its own icons for payment success and cancel
 
 
-Part of the 1.10.0 UI-homogeneity programme ([decision](../decisions/owner-decisions-of-2026-12-08-ui-homogeneity.md), item 5). Today every list draws its
-own "nothing here" block, and the payment success and cancel pages reuse the 404 page's red cross, so
-a successful payment looks like an error.
+_2026-12-17: `shared/EmptyState.svelte` is the one component (tones `success`, `cancelled`, `error`, layouts `fill` and `inline`, an action slot, an optional status region) and `emptyStateGuard.test.ts` holds the ratchet (`emptyStateRatchet.json`). The 404 and error page, the payment success and cancel pages, the notification lists, the lists, institutions and associations pages and the one-line blocks of the chat, shop and association tabs use it; a cancelled payment no longer wears the red cross._
 
-Build ONE `ui/EmptyState.svelte` (an icon, a title, one line, an optional action that is a `ui/Button`)
-with the success and cancel variants carrying their own glyphs (a check on the green token, a
-neutral "cancelled" glyph, never the red cross), Paraglide strings, tokens only, `@lucide/svelte`.
-Then migrate every hand-made empty block and the 404 and error pages onto it, and add the guard in the
-ratchet style of `controlsGuard.test.ts` (own ratchet file, the list only shrinks, the file deleted at
-zero) refusing a hand-drawn empty block outside the component. Pages to start from:
-`routes/+error.svelte`, `routes/forms/success`, `routes/forms/cancel`, and the empty branches of
-the feed, the notification list, the directory and the shop. Done when the guard's list is empty.
+What remains is whatever `emptyStateRatchet.json` still lists (run `bun x vitest run src/lib/styles/emptyStateGuard.test.ts`): migrate each file with
+`CANARI_RATCHET_WRITE=1` lowering the list. Done when the list is empty: delete the ratchet file and make the guard absolute.
 
 ### P2 - Native "Nouvelle discussion" opens in a real sheet, with a handle and swipe-down to close
 

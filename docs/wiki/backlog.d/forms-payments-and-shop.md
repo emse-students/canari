@@ -63,10 +63,6 @@ The owner asked whether a payment could stay inside Canari. Today "Payer" hands 
 - **What it would take**: a Tauri plugin opening a Custom Tab / `SFSafariViewController` (none is used today; a community plugin or a small native one of ours, Kotlin + Swift), a call site in `navigateExternal`'s place for the three checkouts (form, public form, shop), and a phone reading on both platforms of a card payment and a Lydia-app payment through it. The read-on-resume of 2026-11-13 stays: it is what tells the payer where the payment stands whatever brought them back.
 - **Decided YES (owner, 2026-12-12): build it in 1.10.2**, raised from P3 to P2 ([decision](../decisions/2026-12-12/the-owner-answers-of-2026-12-12.md)). **Built (2026-12-12)**, see [forms](../frontend/modules/forms.md#lydias-payer-page-opens-inside-the-app-2026-12-12): Custom Tab on Android, `SFSafariViewController` on iOS, one plugin. **What stays open: the phone reading on both platforms** (a card payment and a Lydia-app payment through it, the iOS sheet's Done and its closing on the payment's return); delete this entry when it is taken.
 
-### P2 - a confirmed Lydia callback answered `open`: built, dormant on production until the sweep switch is on
-
-Built (migration 219): the callback is kept as evidence and re-read by the sweep, which records the payment only on Lydia's verified `paid` ([payments](../frontend/modules/payments.md#a-confirm-callback-lydias-state-lags-behind-migration-219)). **Left:** the sweep is OFF on production (`LYDIA_RECONCILE_ENABLED`, rendered false until the amount format Lydia signs in a `request/state` answer is measured on a sandbox Business, [lydia-api](../lydia-api.md)), so production still waits for a later callback or the payer's return; the switch is the owner's/lead's to flip after that measurement. Delete this entry when it is on.
-
 ### P2 - a Lydia cashier add binds the person and not the number, and overwrites a number Lydia already knows
 
 

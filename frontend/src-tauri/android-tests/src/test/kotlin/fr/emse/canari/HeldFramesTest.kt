@@ -385,4 +385,158 @@ class HeldFramesTest {
             assertFalse(it.name, HeldFrames.stopsRun(it))
         }
     }
+
+    // ---- WP-W4: a held ENVELOPE wake ----
+
+    private val envelopeWake = mapOf("type" to "wake", "envelopeId" to "e1", "silent" to "true")
+    private val envelopeFrame = WakeAnswer.Outcome.Frame(mapOf("type" to "welcome_request_pending", "groupId" to "g1"))
+
+    @Test
+    fun `a held envelope wake is keyed by its envelope id and replayed as an envelope`() {
+        val held = HeldFrames.wake(envelopeWake, lineId = null, userId = "u1")
+        assertEquals("e1", held.frameKey)
+        assertTrue(HeldFrames.isWake(held))
+        assertTrue(HeldFrames.isEnvelopeWake(held))
+        assertFalse(HeldFrames.isEnvelopeWake(HeldFrames.wake(wakeFields(), 1L, "u1")))
+        // The same envelope pushed twice is one entry, as a queued row is.
+        assertEquals(1, HeldFrames.hold(HeldFrames.hold(emptyList(), held), held).size)
+    }
+
+    @Test
+    fun `an envelope's replay dispatches its push, and the other outcomes end as a queued wake's do`() {
+        assertEquals(
+            HeldFrames.WakeStep.Dispatch(envelopeFrame.fields),
+            HeldFrames.afterWakeFetch(envelopeFrame, foreground = false, envelope = true),
+        )
+        // The same answer for a queued row is a verdict: a welcome request is not an MLS frame.
+        assertEquals(
+            HeldFrames.WakeStep.Done(Replay.NOT_READABLE),
+            HeldFrames.afterWakeFetch(envelopeFrame, foreground = false),
+        )
+        // In front it stays held for the hand-back, as a frame does.
+        assertEquals(
+            HeldFrames.WakeStep.Done(Replay.FOREGROUND),
+            HeldFrames.afterWakeFetch(envelopeFrame, foreground = true, envelope = true),
+        )
+        assertEquals(
+            HeldFrames.WakeStep.Done(Replay.DRAINED),
+            HeldFrames.afterWakeFetch(WakeAnswer.Outcome.Gone, foreground = false, envelope = true),
+        )
+        assertEquals(
+            HeldFrames.WakeStep.Done(Replay.STILL_UNREACHABLE),
+            HeldFrames.afterWakeFetch(WakeAnswer.classify(null, null, null, WakeAnswer.Source.ENVELOPE), foreground = false, envelope = true),
+        )
+    }
+
+    // ---- #4963 review: an envelope's replay says what happened; the ledger dedupes by envelope id ----
+
+    @Test
+    fun `a handled envelope withdraws its line like a drawn one, and a kept one does not`() {
+        val wake = HeldFrames.wake(envelopeWake + ("silent" to "false"), lineId = 7L, userId = "u1")
+        listOf(Replay.UPGRADED, Replay.HANDLED, Replay.GONE, Replay.DRAINED).forEach {
+            assertTrue("$it withdraws", HeldFrames.withdrawsWakeLine(it, listOf(wake), wake, shownLine = 7L))
+        }
+        listOf(Replay.FOREGROUND, Replay.DRAWING, Replay.STILL_UNREACHABLE).forEach {
+            assertFalse("$it keeps the line", HeldFrames.withdrawsWakeLine(it, listOf(wake), wake, shownLine = 7L))
+        }
+        assertFalse(HeldFrames.keeps(Replay.HANDLED))
+    }
+
+    /**
+     * THE DOUBLE DRAW: copy A fails and is held, B (the redelivery) succeeds, then A's replay would
+     * dispatch it again. The ledger is keyed by envelope id: a claim refuses while it stands, a
+     * recorded dispatch refuses for good, and a claim a dead run left is re-taken - so a death between
+     * the claim and the record still redelivers.
+     */
+    @Test
+    fun `an envelope is dispatched once by its id, and a death before the record redelivers it`() {
+        val (first, afterClaim) = fr.emse.canari.push.DrawnWakes.claim(emptyList(), "e1", "run1")
+        assertTrue(first.draws)
+        // A second copy in the same process while the first dispatches.
+        assertEquals(fr.emse.canari.push.DrawnWakes.Claim.DRAWING, fr.emse.canari.push.DrawnWakes.claim(afterClaim, "e1", "run1").first)
+        // The process died after the claim, before the record: the redelivery in the next run draws.
+        assertEquals(fr.emse.canari.push.DrawnWakes.Claim.RETAKEN, fr.emse.canari.push.DrawnWakes.claim(afterClaim, "e1", "run2").first)
+        // Recorded once the dispatch was accepted: every later copy, live or replayed, is refused.
+        val recorded = fr.emse.canari.push.DrawnWakes.drawn(afterClaim, "e1")
+        assertEquals(fr.emse.canari.push.DrawnWakes.Claim.DRAWN, fr.emse.canari.push.DrawnWakes.claim(recorded, "e1", "run3").first)
+        // A dispatch that threw gives its claim back, so nothing is refused for ever.
+        assertTrue(fr.emse.canari.push.DrawnWakes.claim(fr.emse.canari.push.DrawnWakes.release(afterClaim, "e1", "run1"), "e1", "run1").first.draws)
+    }
+
+    // ---- #4963 delta review: two books, and the app's takeover ----
+
+    /**
+     * ENVELOPE IDS HAVE THEIR OWN BOOK AND CAP: a burst of envelopes bounded at its own cap never
+     * evicts a message id, and the message book keeps its own.
+     */
+    @Test
+    fun `the envelope book and the message book are separate files with their own caps`() {
+        val books = fr.emse.canari.push.DrawnWakes.Book.values().associateBy { it.name }
+        assertEquals(500, books.getValue("MESSAGES").cap)
+        assertEquals(200, books.getValue("ENVELOPES").cap)
+        assertNotEquals(books.getValue("MESSAGES").file, books.getValue("ENVELOPES").file)
+        // A message book at its cap, and a burst of 300 envelopes recorded in the other book.
+        var messages = emptyList<fr.emse.canari.push.DrawnWakes.Entry>()
+        repeat(500) { messages = fr.emse.canari.push.DrawnWakes.drawn(messages, "m$it", fr.emse.canari.push.DrawnWakes.CAP) }
+        var envelopes = emptyList<fr.emse.canari.push.DrawnWakes.Entry>()
+        repeat(300) {
+            val (_, claimed) = fr.emse.canari.push.DrawnWakes.claim(envelopes, "e$it", "run", fr.emse.canari.push.DrawnWakes.ENVELOPE_CAP)
+            envelopes = fr.emse.canari.push.DrawnWakes.drawn(claimed, "e$it", fr.emse.canari.push.DrawnWakes.ENVELOPE_CAP)
+        }
+        assertEquals(200, envelopes.size)
+        assertEquals("the oldest envelope id left, the newest stayed", listOf("e100", "e299"), listOf(envelopes.first().id, envelopes.last().id))
+        assertEquals("no message id was evicted by the burst", 500, messages.size)
+        assertEquals("m0", messages.first().id)
+    }
+
+    @Test
+    fun `a proven session clears the held envelopes that would draw a banner, never the admission`() {
+        val visible = HeldFrames.wake(mapOf("type" to "wake", "envelopeId" to "e1", "silent" to "false"), 5L, "u1").copy(seq = 3)
+        val admission = HeldFrames.wake(mapOf("type" to "wake", "envelopeId" to "e2", "silent" to "true"), null, "u1").copy(seq = 2)
+        val queued = HeldFrames.wake(wakeFields(), 6L, "u1").copy(seq = 1)
+        val frame = frame()
+        val cleared = HeldFrames.clearedBySyncedSession(listOf(visible, admission, queued, frame), beforeSeq = 10)
+        assertEquals(listOf(visible), cleared)
+        assertTrue("the admission stays held", admission !in cleared)
+    }
+
+    /** A wake held AFTER the session's begin() is content its registration could not have swept. */
+    @Test
+    fun `a proof settles only the wakes held before begin, by the hold sequence`() {
+        fun visible(id: String, seq: Long) =
+            HeldFrames.wake(mapOf("type" to "wake", "envelopeId" to id, "silent" to "false"), null, "u1").copy(seq = seq)
+        val before = visible("e1", 4)
+        val atBegin = visible("e2", 5)
+        val after = visible("e3", 6)
+        val legacy = visible("e4", 0)
+        assertEquals(listOf(before, atBegin, legacy), HeldFrames.clearedBySyncedSession(listOf(before, atBegin, after, legacy), beforeSeq = 5))
+        // A redelivery of the same envelope after begin() takes the newer sequence: not settled by that proof.
+        val redelivered = HeldFrames.hold(listOf(before), visible("e1", 7))
+        assertEquals(7L, redelivered.single().seq)
+        assertTrue(HeldFrames.clearedBySyncedSession(redelivered, beforeSeq = 5).isEmpty())
+    }
+
+    @Test
+    fun `the line stays only while a VISIBLE envelope wake is held, a silent admission does not keep it`() {
+        val visible = HeldFrames.wake(mapOf("type" to "wake", "envelopeId" to "e1", "silent" to "false"), 5L, "u1")
+        val admission = HeldFrames.wake(mapOf("type" to "wake", "envelopeId" to "e2", "silent" to "true"), null, "u1")
+        val queued = HeldFrames.wake(wakeFields(), 6L, "u1")
+        assertTrue(HeldFrames.visibleEnvelopeWakesHeld(listOf(visible)))
+        assertFalse("a held admission draws nothing", HeldFrames.visibleEnvelopeWakesHeld(listOf(admission)))
+        assertFalse(HeldFrames.visibleEnvelopeWakesHeld(listOf(queued, frame())))
+        assertFalse(HeldFrames.visibleEnvelopeWakesHeld(emptyList()))
+    }
+
+    /**
+     * THE PROOF, fact by fact: the session the page began in is the one now (a registration of an
+     * earlier resume proves nothing), the app is in front, the phone unlocked. A resume alone, an
+     * offline resume and a PIN gate never reach it (the page calls only once the server answered).
+     */
+    @Test
+    fun `a session is proven only by the same session, in front, on an unlocked phone`() {
+        assertTrue(HeldFrames.sessionProven(begun = 4, current = 4, foreground = true, deviceUnlocked = true))
+        assertFalse("a registration begun in an earlier resume", HeldFrames.sessionProven(3, 4, true, true))
+        assertFalse("the app left the front", HeldFrames.sessionProven(4, 4, false, true))
+        assertFalse("the phone is locked", HeldFrames.sessionProven(4, 4, true, false))
+    }
 }

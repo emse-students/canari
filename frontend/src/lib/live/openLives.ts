@@ -59,6 +59,15 @@ export async function loadOpenLivesForFeed(
       console.debug('[LIVE] feed card: lives are switched off on this estate');
       return { kind: 'hidden' };
     }
+    // A SERVER FAULT IS NOT AN ANSWER: a 5xx or a rate limit says nothing about the list, so the card
+    // keeps what it shows and the read stays owed (the link edge, the next frame or the next watch
+    // re-asks; there is no timer to do it). Accused, because an empty list would otherwise stay wrong.
+    if (isLiveRefusal(e, 'unavailable') || isLiveRefusal(e, 'rate-limited')) {
+      console.warn(
+        `[LIVE] feed card: the server could not answer the list (${String(e)}) - the card keeps what it shows, a read is owed`
+      );
+      return { kind: 'kept' };
+    }
     console.warn(`[LIVE] feed card: the list was refused (${String(e)}) - no card`);
     return { kind: 'hidden' };
   }

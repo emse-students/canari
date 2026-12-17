@@ -45,7 +45,7 @@ A message can reach a phone as a push (handled by native code, possibly with the
 ## See also
 
 - [mobile](frontend/mobile.md#the-extensions-copy-of-the-state-follows-every-write-2026-11-05), [a push the network refused is held and replayed](frontend/mobile.md#a-push-the-network-refused-is-held-and-replayed-2026-11-25)
-- [content-free-push](protocols/content-free-push.md#who-writes-push_contextjson-and-when-2026-11-07)
+- [content-free-push](protocols/content-free-push-wp-w4.md#who-writes-push_contextjson-and-when-2026-11-07)
 - [channel-encryption](protocols/channel-encryption.md#14-the-seed-was-pushed-to-a-shut-phone-and-the-push-service-threw-it-away-unread---fixed-2026-09-21-android)
 - [notice-seen](notice-seen.md)
 - [dev-environment](infrastructure/dev-environment.md)

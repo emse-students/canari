@@ -880,6 +880,10 @@ step 5.
    nulling `channel_workspaces.name`, `channel_workspaces.slug` and `channels.name`, and dropping the
    slug's unique index, with a before and after count.
 
+## Slice E1 - the design
+
+The design of slice E1 (a sealed state record is a Graine v2 message of a one-message session) lives on [part 1](sealed-names-slice-e1-design.md) and [part 2](sealed-names-slice-e1-protocol.md).
+
 ## Decisions taken by the owner (2026-11-17)
 
 - **What a shared invite link shows before joining** (`/g/join/<token>`, `/c/join/<token>`, and their

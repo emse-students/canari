@@ -61,12 +61,23 @@ describe('admin sections', () => {
   }
 
   it('lists exactly the pages the old strip showed per tier', () => {
-    const admin = (t: AdminTiers) => [...listed(t)].filter((h) => h.startsWith('/admin/')).sort();
+    const admin = (t: AdminTiers) =>
+      [...listed(t)].filter((h) => h.startsWith('/admin/') && !h.includes('?')).sort();
     expect(admin(NONE)).toEqual([]);
     expect(admin(TIERS.validator)).toEqual(['/admin/agenda']);
     expect(admin(TIERS.moderator)).toEqual(['/admin/moderation']);
     expect(admin(TIERS.superAdmin)).toEqual(['/admin/carte', '/admin/read-access']);
     expect(admin(GLOBAL)).toEqual([...ADMIN_PAGES].sort());
+  });
+
+  it('the two people queues link straight to their view, and their old paths still open for a global admin only', () => {
+    expect(listed(GLOBAL)).toContain('/admin/people?view=corrections');
+    expect(listed(GLOBAL)).toContain('/admin/people?view=duplicates');
+    for (const old of ['/admin/profile-corrections', '/admin/alumni-duplicates']) {
+      expect(REDIRECT_ONLY_PATHS).toContain(old);
+      expect(mayOpenAdminPath(old, GLOBAL)).toBe(true);
+      expect(mayOpenAdminPath(old, TIERS.moderator)).toBe(false);
+    }
   });
 
   it('refuses what a tier cannot open, below the page too, and an unknown path', () => {

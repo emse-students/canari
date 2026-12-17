@@ -69,7 +69,8 @@ function mountList() {
   });
   mounted.push(() => unmount(app));
   flushSync();
-  const zone = document.querySelector('[data-channel-row="infos"]')!.parentElement!;
+  // The row's button sits in the keyed wrapper that carries `animate:`; the zone is the wrapper's parent.
+  const zone = document.querySelector('[data-channel-row="infos"]')!.parentElement!.parentElement!;
   return { zone, onSelectChannelConversation, onReorderChannels };
 }
 

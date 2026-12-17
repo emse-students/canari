@@ -4,6 +4,7 @@
    * trash icon did not say what it removed (user, 2026-10-16). The confirmation is the panel's.
    */
   import { Trash2 } from '@lucide/svelte';
+  import Button from '$lib/components/ui/Button.svelte';
   import { m } from '$lib/paraglide/messages';
 
   interface Props {
@@ -31,15 +32,15 @@
       })}
     </p>
   </div>
-  <button
-    type="button"
+  <Button
+    variant="danger-outline"
+    size="compact"
     onclick={onRemove}
     disabled={removing}
     aria-busy={removing}
     aria-label={m.docreview_revoke_aria({ name })}
-    class="border-red-err/30 text-red-err hover:bg-red-err/10 inline-flex shrink-0 items-center gap-1.5 rounded-lg border px-3 py-2 text-sm font-semibold transition-colors disabled:opacity-50"
   >
     <Trash2 size={14} />
     {m.docreview_revoke_button()}
-  </button>
+  </Button>
 </li>

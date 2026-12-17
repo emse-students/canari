@@ -1847,7 +1847,7 @@ Two invariants around it:
 - The **local** `deviceKeyB64` in `loginImpl` stays empty. It means "a key the caller supplied", and
   it gates the device-key vault write and the KEY half of `store_push_context`. Biometric mode must
   keep both skipped - the keystore is where this key belongs at rest. The push context's FILE is
-  still written at a biometric sign-in, with `deviceKeyB64: null` ([content-free-push](../../protocols/content-free-push.md#who-writes-push_contextjson-and-when-2026-11-07)).
+  still written at a biometric sign-in, with `deviceKeyB64: null` ([content-free-push](../../protocols/content-free-push-wp-w4.md#who-writes-push_contextjson-and-when-2026-11-07)).
 - A `null` answer **fails the login** (`LoginFailure('keystore_empty')` -> PIN modal) instead of
   continuing. Continuing is a whole session that persists nothing, with nothing in the log; the PIN
   path derives a working key and loses no data.
