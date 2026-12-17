@@ -4117,9 +4117,9 @@ Both names live ONCE, in the workflow's top-level `env` (`MAINTAINER_LOGIN`, `RE
 | same | label put by a login with write access, then a maintainer approves | **no, until the label is put on again** (take it off and back on): an approval raises no run, see below |
 | same | approval first, then the label | yes, armed by the label |
 | same | label put by a login with only triage or read access | no, said in the summary: the LATEST label event decides, so a triage relabel after the author's label is not believed |
-| same | label removed (`unlabeled`) | disarmed, if armed |
+| same | label removed (`unlabeled`) | disarmed, if armed; the run also re-reads the reviews, so a dismissed approval turns `Maintainer approval` to pending |
 | same | push AFTER label and approval | **disarmed**: the approval belongs to a commit, the new head has none, and a maintainer must look again (the label stays a standing yes) |
-| same | approval dismissed, or a change requested after it | disarmed, if armed |
+| same | approval dismissed, or a change requested after it | **nothing runs** (no review trigger since 2026-12-17): it does not disarm by itself. The maintainer takes the `ready-to-merge` label off (disarms and posts pending), or a push asks again |
 | same | the approval verdict cannot be read (API error) | fails closed: not armed, disarmed, the run goes red |
 | same | draft, label or not | never (the job's own `if`); taking the draft out of draft arms it when the label and the approval are there |
 | same | someone with write access enables auto-merge by hand | allowed: their own explicit gesture (the `auto_merge_enabled` event leaves it alone) |

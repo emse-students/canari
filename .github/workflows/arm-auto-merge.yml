@@ -134,14 +134,14 @@ jobs:
     #     `pull_request_target` EVENT. `head.repo.full_name == github.repository` is the trust
     #     boundary for the first: creating a branch here requires push access. A fork's pull request
     #     is code from outside, so it is NEVER armed (the guard step stops it), but its approval status
-    #     is still posted on a `pull_request_target` event; a review event from a fork is skipped
-    #     because it carries a read-only token and no secrets.
+    #     is still posted on a `pull_request_target` event.
     #   * NOT a draft. A draft is a pull request whose author has said it is not ready.
     #
     # These two stay a job-level `if:` because they need no API call. WHO may be armed does now -
     # see the step below for why `author_association` left this condition entirely.
-    # THE CANARI LINE IS `T && D || D && R` = `D && (T || R)` (draft D, target event T, same-repo R),
-    # written so that ONE shared line is replaced: a `#` line cannot sit inside the folded scalar the
+    # THE CANARI LINE IS `T && D || D && R` = `D && (T || R)` (draft D, target event T, same-repo R). Every
+    # event of this file is a `pull_request_target`, so T is always true and the R half is inert; it stays
+    # only because the siblings' two lines must stay as they are. It is written so that ONE shared line is replaced: a `#` line cannot sit inside the folded scalar the
     # siblings keep, and the two lines after it are theirs, unchanged.
     # canari-only:shared if: >
     if: github.event_name == 'pull_request_target' && github.event.pull_request.draft == false ||
@@ -172,9 +172,8 @@ jobs:
       # unreadable answer (reviews, commits, a role) is verdict UNKNOWN: pending, loud, and the arming
       # fails closed on it. One unreadable approver does not hide another valid one.
       # NO CHECKOUT, as everywhere in this file: the step reads the API and runs nothing of the pull
-      # request. A review from a fork has a read-only token and is skipped by the job's condition (a
-      # maintainer merges a fork's pull request by hand); Dependabot's reviews likewise have no
-      # secrets, and its pull requests need no approval, so they are skipped here too.
+      # request. (A maintainer merges a fork's pull request by hand.) No review event runs this file:
+      # nothing re-judges the verdict when an approval is withdrawn except a label event or a push.
       - name: Judge the approval of the current head and post it as a status
         id: approval
         if: (github.event.action != 'labeled' && github.event.action != 'unlabeled' || github.event.label.name == env.READY_LABEL)
@@ -437,8 +436,8 @@ jobs:
           # the same one click. So nothing is armed, a maintainer's own auto-merge is LEFT ALONE (it waits
           # for the `Maintainer approval` status of the current head, which the `approval` step posted),
           # and a label is answered plainly in the summary - not a warning, nothing to fix. THE LABEL
-          # REFRESHES THE STATUS: a review event from a fork cannot run the `approval` step (read-only
-          # token), the `labeled` event can, so the maintainer approves, THEN puts the label on (off and
+          # REFRESHES THE STATUS: no review event runs the `approval` step (the trigger always ended in
+          # `startup_failure`), a `labeled` or `unlabeled` event does, so the maintainer approves, THEN puts the label on (off and
           # on again if it is there); the summary says what the status became.
           if [ "${IS_FORK:?}" = 'true' ]; then
             echo "#$PR comes from a fork: this workflow never arms it (the approval status is posted; a maintainer merges it with GitHub's button)."
@@ -703,7 +702,7 @@ jobs:
                         echo "armable=false" >> "$GITHUB_OUTPUT"
                         if [ "$APPROVED" = 'true' ] || [ "$APPROVED" = 'false' ]; then
                           echo "#$PR carries $READY_LABEL but has no maintainer approval of $HEAD_SHA - not armed (approve, then label again)."
-                          summary "Not armed: the $READY_LABEL label is there, but a maintainer (not the author; somebody who pushed to the branch only if it is the owner's account) has not approved the CURRENT commit yet. The approval arms it as soon as it is given."
+                          summary "Not armed: the $READY_LABEL label is there, but a maintainer (not the author; somebody who pushed to the branch only if it is the owner's account) has not approved the CURRENT commit yet. Approve, then take the label off and put it back: that arms it."
                           disarm_if_armed "its approval does not cover the current commit"
                           exit 0
                         fi
