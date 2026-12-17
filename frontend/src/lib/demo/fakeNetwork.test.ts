@@ -16,6 +16,14 @@ describe('where the demo sends a request', () => {
     expect(destinationOf(new URL('https://dev.example.org/api/version'), PAGE)).toBe('foreign');
     expect(destinationOf(new URL('https://cdn.example.org/font.woff2'), PAGE)).toBe('foreign');
   });
+
+  it('lets data: and same-origin blob: URLs through, they never leave the page', () => {
+    expect(destinationOf(new URL('data:text/plain;base64,aGk='), PAGE)).toBe('own-server');
+    expect(destinationOf(new URL(`blob:${PAGE}/6f1c2d3e-0000-4000-8000-000000000001`), PAGE)).toBe(
+      'own-server'
+    );
+    expect(destinationOf(new URL('blob:https://dev.example.org/abc'), PAGE)).toBe('foreign');
+  });
 });
 
 describe('the installed network', () => {

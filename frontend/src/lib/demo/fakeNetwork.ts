@@ -18,6 +18,8 @@ export type Destination = 'fixture' | 'own-server' | 'foreign';
  */
 export function destinationOf(url: URL, pageOrigin: string): Destination {
   if (url.origin === DEMO_API_ORIGIN) return 'fixture';
+  // data: URLs carry their bytes and blob: URLs of the page are memory: neither touches a network.
+  if (url.protocol === 'data:') return 'own-server';
   if (url.origin !== pageOrigin) return 'foreign';
   return API_PREFIXES.some((p) => url.pathname.startsWith(p)) ? 'fixture' : 'own-server';
 }

@@ -307,19 +307,22 @@ export default defineConfig(async () => ({
     // path it has ever served is `/api/channels/...`, and no line of the frontend asks for the bare
     // one. The rule pointed a path nobody requests at a service that would have 404'd it. Deleted
     // with the branch it was supposed to justify.
-    proxy: {
-      '/api': {
-        target: `http://localhost:${devApiPort}`,
-        changeOrigin: true,
-        ws: true,
-      },
-      '/ws': {
-        target: 'ws://localhost:3000',
-        ws: true,
-        changeOrigin: true,
-        rewrite: () => '/api/ws',
-      },
-    },
+    // A demo build (CANARI_DEMO=1) answers from fixtures: it must never proxy to a local backend.
+    proxy: isDemoBuild()
+      ? undefined
+      : {
+          '/api': {
+            target: `http://localhost:${devApiPort}`,
+            changeOrigin: true,
+            ws: true,
+          },
+          '/ws': {
+            target: 'ws://localhost:3000',
+            ws: true,
+            changeOrigin: true,
+            rewrite: () => '/api/ws',
+          },
+        },
     watch: {
       // 3. tell Vite to ignore watching `src-tauri` and all Rust build artifacts.
       // mls-core/target and mls-wasm/target contain hundreds of thousands of files
