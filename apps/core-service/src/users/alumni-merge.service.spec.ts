@@ -226,6 +226,7 @@ describe('AlumniMergeService', () => {
           duplicateUuid: params[1] as string,
           duplicateUsername: params[2] as string,
           targetUuid: params[3] as string,
+          targetUserId: params[4] as string | null,
           held: JSON.parse(params[5] as string),
           requestedAt: new Date(),
           markedAt: null,
