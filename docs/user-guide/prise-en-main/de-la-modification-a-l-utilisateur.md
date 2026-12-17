@@ -6,7 +6,7 @@ Deux gestes humains, et entre les deux tout est automatique.
 
 1. On travaille sur une branche, puis on ouvre une *pull request*.
 2. La CI lance les tests et les contrôles de sécurité. Un seul contrôle est obligatoire : `CI passed`.
-3. Une personne responsable **relit et approuve** : aucune modification de contributeur ne fusionne sans.
+3. Un mainteneur **relit et approuve le dernier commit** (une poussée après l'approbation en redemande une) : aucune modification de contributeur ne fusionne sans. Les modifications du propriétaire du dépôt et de Dependabot s'arment seules.
 4. Une fois approuvée et verte, la PR fusionne, la branche disparaît. **Fusionner ne déploie rien.**
 
 Le détail pratique est dans [CONTRIBUTING.md](../../../CONTRIBUTING.md).
