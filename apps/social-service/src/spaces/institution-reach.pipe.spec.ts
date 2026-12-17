@@ -1,10 +1,11 @@
 import 'reflect-metadata';
 import { BadRequestException, ValidationPipe } from '@nestjs/common';
+import { GLOBAL_VALIDATION_PIPE_OPTIONS } from '../validation-pipe-options';
 import { CreatePostDto } from '../posts/dto/post.dto';
 import { INSTITUTION_REACH_CODES, parseInstitutionReach } from './institution-reach';
 
-/** The pipe exactly as `main.ts` installs it: the DTO is judged as production judges it. */
-const pipe = new ValidationPipe({ whitelist: true, transform: true });
+/** The pipe with the options `main.ts` installs: the DTO is judged as production judges it. */
+const pipe = new ValidationPipe(GLOBAL_VALIDATION_PIPE_OPTIONS);
 const run = (reach: unknown) =>
   pipe.transform(
     { markdown: 'x', reach },
