@@ -83,6 +83,10 @@ class CanariApplication : Application() {
         // An app that died in front left its held frames with no job: they get it back here - OFF the
         // main thread, since it reads the store.
         Thread({ HeldFrameWorker.resumeAtStart(this) }, "canari-held-resume").start()
+        // A native quick reply whose handler died before its decision left its banner spinning:
+        // every record found at the start of a process is a dead handler's (a live one records and
+        // clears within its own process), decided here from durable state.
+        Thread({ InFlightReplyStore.sweepAtStart(this) }, "canari-inflight-replies").start()
         // Before any push can be handled by this process: the key that seals the native caches,
         // created here and nowhere else ([NativeCacheKey]).
         try {

@@ -8,6 +8,9 @@
    * disabled button, not a placeholder: before publication there is no button at all. The files are
    * the frozen ones the editor published (docs/wiki/frontend/modules/calendar.md, "A month is a
    * saved project, and publishing it freezes two files"), so every reader downloads the same sheet.
+   *
+   * THE SPACES ARE ALWAYS NAMED, one sheet or several: a platform admin is listed every space's
+   * sheet, and an unnamed one was taken for the sheet of the formation the agenda was filtered on.
    */
   import { FileDown, FileImage } from '@lucide/svelte';
   import Button from '$lib/components/ui/Button.svelte';
@@ -87,13 +90,10 @@
 </script>
 
 {#each sheets as sheet (sheet.id)}
-  {@const label =
-    sheets.length > 1
-      ? m.calendar_month_download_label_space({
-          month: monthName,
-          space: sheet.spaces?.length ? monthSpacesLabel(sheet.spaces) : monthSpaceLabel(sheet),
-        })
-      : m.calendar_month_download_label({ month: monthName })}
+  {@const label = m.calendar_month_download_label({
+    month: monthName,
+    space: sheet.spaces?.length ? monthSpacesLabel(sheet.spaces) : monthSpaceLabel(sheet),
+  })}
   <div class="flex max-w-full min-w-0 flex-col gap-2" data-testid="published-month-sheet">
     <p class="text-text-muted text-xs font-bold first-letter:uppercase">{label}</p>
     <div class="flex flex-wrap gap-2">

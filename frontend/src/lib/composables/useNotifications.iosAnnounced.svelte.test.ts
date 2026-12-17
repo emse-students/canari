@@ -89,7 +89,7 @@ describe('an iPhone announces a message once, whichever process draws it', () =>
     expect(invoked).toEqual([
       {
         cmd: 'claim_message_announcement',
-        args: { conversationId: GROUP, messages: [{ senderId: 'delta', at: 5 }] },
+        args: { conversationId: GROUP, messages: [{ senderId: 'delta', at: 5, frameId: '' }] },
       },
     ]);
     expect(sent).toEqual([]);
@@ -112,11 +112,26 @@ describe('an iPhone announces a message once, whichever process draws it', () =>
     expect(invoked[0].args).toEqual({
       conversationId: GROUP,
       messages: [
-        { senderId: 'delta', at: 5 },
-        { senderId: 'delta', at: 6 },
+        { senderId: 'delta', at: 5, frameId: '' },
+        { senderId: 'delta', at: 6, frameId: '' },
       ],
     });
     expect(sent).toHaveLength(1);
+  });
+
+  it('raises silently when a wake notice already alerted for the message, so the text still arrives', async () => {
+    answer = () => ({
+      raise: true,
+      quiet: true,
+      fresh: 1,
+      byExtension: 0,
+      byPage: 0,
+      keys: [`${GROUP}:delta:5`],
+    });
+    vi.spyOn(console, 'log').mockImplementation(() => {});
+    await raise([5]);
+    expect(sent).toHaveLength(1);
+    expect((sent[0] as { silent?: boolean }).silent).toBe(true);
   });
 
   it("files the page's banner under the extension's thread and conversation field", async () => {

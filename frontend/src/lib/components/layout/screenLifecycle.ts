@@ -22,6 +22,8 @@
  * socket open off screen while a step settles.
  */
 
+import { isCheckpointDeferredByHandOff } from '$lib/utils/hex';
+
 /** One step of the return's preparation. `'stop'` ends the return there (a lost MLS session). */
 export interface ResumeStep {
   readonly name: string;
@@ -87,8 +89,14 @@ export interface LeaveSteps {
   ownsMlsState(): boolean;
   /** The export the background engines start from (`flushActiveMlsStateEncrypted`). */
   checkpoint(): Promise<void>;
-  /** Hands the state to the background engines (`pause_mls_foreground`). */
-  release(): void;
+  /**
+   * CLOSES THE EXPORT (`closeHandOffExport`), whether the checkpoint wrote, had nothing to write or
+   * failed: from here no page write reaches the state until the return's reload. Always runs before
+   * {@link release}, so no late checkpoint can overwrite what an engine writes once it starts.
+   */
+  closeExport(): Promise<void>;
+  /** Hands the state to the background engines (`pause_mls_foreground`), AWAITED so it is ordered before the reload. */
+  release(): Promise<void> | void;
   /** Stops the foreground heartbeat that kept the guard held while the steps above ran. */
   stopHeartbeat(): void;
   log(line: string): void;
@@ -144,9 +152,25 @@ export async function runLeave(steps: LeaveSteps, isLatestEdge: () => boolean): 
   } catch (e) {
     // Loud, and the release still happens: holding the guard on a failed checkpoint would strand
     // background delivery entirely, which is a worse failure than the one above.
-    steps.error('[MLS] Checkpoint before backgrounding failed:', e);
+    if (isCheckpointDeferredByHandOff(e)) {
+      steps.log(
+        '[MLS] Checkpoint before backgrounding deferred: a previous leave still holds the hand-off.'
+      );
+    } else steps.error('[MLS] Checkpoint before backgrounding failed:', e);
   } finally {
-    steps.release();
+    try {
+      await steps.closeExport();
+    } catch (e) {
+      steps.error(
+        '[MLS] The hand-off export could not be closed - a late page checkpoint may still write over the engines:',
+        e
+      );
+    }
+    try {
+      await steps.release();
+    } catch (e) {
+      steps.error('[MLS] The native guard release failed:', e);
+    }
     if (isLatestEdge()) steps.stopHeartbeat();
   }
 }

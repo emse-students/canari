@@ -42,9 +42,13 @@ object ConversationShortcuts {
      * Records [info]'s id, then pushes it; past [CAP], removes the oldest recorded. Returns whether
      * the platform took it. A record that cannot be written stops the push: an unrecorded shortcut
      * is one no sign-out could name.
+     *
+     * [owner] reads the signed-in account's id (null when nobody is). It is read before and after the
+     * platform took the shortcut, under the lock [clear] takes ([ShortcutPublishGuard]): a message
+     * handled while the user signs out cannot leave one shortcut behind for the next account.
      */
     @Synchronized
-    fun push(context: Context, info: ShortcutInfoCompat): Boolean {
+    fun push(context: Context, info: ShortcutInfoCompat, owner: () -> String?): Boolean {
         val id = info.id
         if (!id.startsWith(ID_PREFIX)) {
             Log.e(TAG, "push: refused an id outside $ID_PREFIX")
@@ -55,8 +59,37 @@ object ConversationShortcuts {
             Log.e(TAG, "push: not recorded, so not pushed")
             return false
         }
-        val pushed = ShortcutManagerCompat.pushDynamicShortcut(context, info)
-        if (!pushed) Log.w(TAG, "push: the platform refused the shortcut")
+        val outcome = ShortcutPublishGuard.publish(
+            owner = owner,
+            publish = {
+                val pushed = ShortcutManagerCompat.pushDynamicShortcut(context, info)
+                if (!pushed) Log.w(TAG, "push: the platform refused the shortcut")
+                pushed
+            },
+            withdraw = {
+                val gone = remove(context, listOf(id))
+                if (gone) record.write(context, record.read(context).filter { it != id })
+                gone
+            },
+        )
+        when (outcome) {
+            ShortcutPublishGuard.Outcome.PUBLISHED -> {}
+            ShortcutPublishGuard.Outcome.REFUSED_SIGNED_OUT -> {
+                Log.w(TAG, "push: nobody is signed in - nothing published")
+                record.write(context, ids - id)
+                return false
+            }
+            ShortcutPublishGuard.Outcome.REFUSED_BY_PLATFORM -> {}
+            ShortcutPublishGuard.Outcome.WITHDRAWN -> {
+                Log.w(TAG, "push: the account signed out or changed during the publish - the shortcut was withdrawn")
+                return false
+            }
+            ShortcutPublishGuard.Outcome.WITHDRAWAL_FAILED -> {
+                Log.e(TAG, "push: the account changed during the publish and the shortcut could not be withdrawn - kept on record for the next clear")
+                return false
+            }
+        }
+        val pushed = outcome == ShortcutPublishGuard.Outcome.PUBLISHED
         if (ids.size > CAP) {
             val evicted = ids.take(ids.size - CAP)
             if (remove(context, evicted)) {

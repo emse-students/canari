@@ -15,7 +15,7 @@
 #   ts <service> [install|lint|format|typecheck|build|test]...   one NestJS service (default: all)
 #   frontend-prepare          deps, SvelteKit sync, protobuf bindings (the WASM is mls-wasm-build)
 #   frontend-lint             oxlint + oxvelte, svelte-check, oxfmt --check
-#   frontend-lint-fast        oxlint + oxvelte and oxfmt --check only: seconds (a draft pull request's push)
+#   frontend-lint-changed <base>   oxlint, oxvelte and oxfmt --check on the frontend files <base>..HEAD changed, two threads (the push)
 #   dead-code                 the knip ratchet
 #   frontend-test [shard]     vitest with coverage, the whole suite or shard N of 4
 #   frontend-test-related <base>   the push's vitest: only what `base..HEAD` reaches (owner, 2026-11-16)
@@ -158,12 +158,28 @@ check_frontend_lint() {
 # The draft-light push's frontend gate (owner, 2026-12-16): the linter and the formatter, no
 # svelte-check. The dependencies are installed only when missing (bun's own cache makes that cheap),
 # and without writing core.hooksPath into the config every worktree shares.
-check_frontend_lint_fast() {
+# THE MINIMAL PUSH'S LINT (owner, 2026-12-16): only the frontend files <base>..HEAD changed, two
+# worker threads, so a contributor's push costs seconds and never loads every core. The whole-tree
+# lint and format check are CI's test-frontend job.
+check_frontend_lint_changed() {
+  local base="${1:?frontend-lint-changed needs a base}" changed code svelte
+  changed="$(git diff --name-only --diff-filter=ACMR "$base" HEAD -- frontend | grep -E '\.(ts|js|mjs|svelte)$' | grep -vE '^frontend/(src-tauri|mls-|mail-tls)' | sed 's#^frontend/##' || true)"
+  if [ -z "$changed" ]; then
+    echo "no frontend source file changed in $base..HEAD"
+    return 0
+  fi
   if [ ! -d frontend/node_modules ]; then
     (cd frontend && CANARI_KEEP_HOOKS_PATH=1 bun install --frozen-lockfile)
   fi
-  (cd frontend && bun run lint) || return 1
-  (cd frontend && bun run format:check)
+  code=0
+  # shellcheck disable=SC2086 # one path per word: the repository's paths carry no spaces
+  (cd frontend && bunx oxlint -c .oxlintrc.json --threads=2 $changed && bunx oxfmt -c ../oxfmt.json --threads=2 --check $changed) || code=1
+  svelte="$(grep -E '\.svelte$' <<<"$changed" || true)"
+  if [ -n "$svelte" ]; then
+    # shellcheck disable=SC2086
+    (cd frontend && sh ../scripts/run-oxvelte.sh lint --config oxvelte.config.json $svelte) || code=1
+  fi
+  return "$code"
 }
 
 check_dead_code() {
@@ -315,7 +331,7 @@ case "$name" in
   ts) check_ts "$@" ;;
   frontend-prepare) check_frontend_prepare ;;
   frontend-lint) check_frontend_lint ;;
-  frontend-lint-fast) check_frontend_lint_fast ;;
+  frontend-lint-changed) check_frontend_lint_changed "$@" ;;
   dead-code) check_dead_code ;;
   frontend-test) check_frontend_test "$@" ;;
   frontend-test-related) check_frontend_test_related "$@" ;;

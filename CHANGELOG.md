@@ -5570,7 +5570,7 @@ Both screens draw the same list: "Modifier" and "Reponses" with their words, eve
 
 ### Security - Canari's PostgreSQL moves to upstream's newest 18-alpine build (18.7)
 
-The `postgres:18-alpine` digest moves in the three compose files and CI, a minor release on the same cluster and volume; the identity provider's pin moves by hand in its own window ([databases](docs/wiki/infrastructure/databases.md), [backlog](docs/wiki/backlog.d/authentik-and-identity-provider-operations.md#p3---the-identity-providers-postgresql-pin-moves-by-hand-in-its-own-window)). A pinned image the host does not hold yet is now pulled before any container is replaced, through the registry retry ([cicd](docs/wiki/cicd.md#a-deploy-replaces-nothing-a-member-is-talking-to)).
+The `postgres:18-alpine` digest moves in the three compose files and CI, a minor release on the same cluster and volume; the identity provider's pin moves by hand in its own window ([databases](docs/wiki/infrastructure/databases.md), [backlog](docs/wiki/infrastructure/authentik.md#moving-the-postgresql-build-same-major)). A pinned image the host does not hold yet is now pulled before any container is replaced, through the registry retry ([cicd](docs/wiki/cicd.md#a-deploy-replaces-nothing-a-member-is-talking-to)).
 
 ### Changed - each priced grid has its own "Obligatoire" switch, off by default; no rule spans the order
 
@@ -11779,7 +11779,7 @@ The report reads the Portail-etu host, where the runner lives; one check cannot 
 
 ### Changed - the lockfile-superseding mechanism for Dependabot is recorded, parked on one decision
 
-Designed and tested on 2026-10-09; arming a bot-opened pull request is the user's call ([backlog](docs/wiki/backlog.d/android-native-and-the-tauri-shell.md#p3---frontend-holds-three-cargo-lockfiles-that-one-mls-core-bump-must-all-move-one-workspace)).
+Designed and tested on 2026-10-09; arming a bot-opened pull request is the user's call (backlog).
 
 ### Fixed - the native app no longer reads its key groups as epoch 0 and re-joins them all, and a refused seal names its cause
 

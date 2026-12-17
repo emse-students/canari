@@ -87,7 +87,7 @@ import {
   retireIfServerRecordsRemoval,
   retractEvictionNotice,
 } from '$lib/utils/chat/eviction';
-import { NotAGroupMemberError } from '$lib/mls-client/mlsDeliveryApi';
+import { isNotAGroupMember } from '$lib/mls-client/notAGroupMember';
 import { dropGroupState } from '$lib/utils/chat/dropGroupState';
 import { holdsGroupState } from '$lib/utils/chat/groupUsability';
 import {
@@ -1905,7 +1905,7 @@ async function handleKnownGroup({
         log(`[GAP] replay error for ${groupId.slice(0, 8)}…: ${String(e).slice(0, 80)}`);
         // A refusal as a non-member is a QUESTION for the server, never a verdict: its own removal
         // record decides, and the gap behaviour below is kept for every other answer.
-        if (e instanceof NotAGroupMemberError) {
+        if (isNotAGroupMember(e)) {
           // Retired: no rung 2, a re-Welcome is not owed to a seat the server says is gone, and the
           // gap clock is cleared so the watchdog never escalates on a conversation that is gone.
           if (

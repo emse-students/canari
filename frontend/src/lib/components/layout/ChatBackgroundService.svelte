@@ -2540,6 +2540,16 @@
       });
     };
 
+    /** {@link invokeNative}, AWAITED: the leave's release must be ordered before the return's reload. */
+    const invokeNativeAwaited = async (cmd: string): Promise<void> => {
+      if (!isTauriRuntime()) return;
+      try {
+        await invoke(cmd);
+      } catch (e: unknown) {
+        console.error(`[MLS] native ${cmd} failed:`, e);
+      }
+    };
+
     // Foreground heartbeat (Android + iOS): keeps the native guard fresh while the app is visible so
     // the background engines abstain from writing mls.bin. The FOREGROUND_GRACE_MS guard gates the
     // background writers on BOTH platforms, but iOS only refreshes it once (canari_ios_on_resume);
@@ -2624,7 +2634,8 @@
             },
             ownsMlsState: () => mlsGestureHost().runsHere(),
             checkpoint: flushActiveMlsStateEncrypted,
-            release: () => invokeNative('pause_mls_foreground'),
+            closeExport: () => globalSession.ensureMls().closeHandOffExport(),
+            release: () => invokeNativeAwaited('pause_mls_foreground'),
             stopHeartbeat: stopForegroundHeartbeat,
             log: (line) => Log.d('MLS', line),
             error: (line, cause) => console.error(line, cause),

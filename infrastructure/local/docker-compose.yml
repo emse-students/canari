@@ -549,6 +549,8 @@ services:
       LIVE_ENABLED: ${LIVE_ENABLED:-true}
       # CanaQuiz authoring routes: 404 unless exactly `true` (docs/wiki/frontend/modules/canaquiz.md).
       CANAQUIZ_ENABLED: ${CANAQUIZ_ENABLED:-true}
+      # The VSS reporting scheme's routes: 404 unless exactly `true` (docs/wiki/vss-reporting.md).
+      VSS_ENABLED: ${VSS_ENABLED:-true}
       # THE LYDIA RECONCILIATION SWITCH (docs/wiki/lydia-api.md section 7): the sweep asks Lydia
       # nothing unless this is exactly `true`. render-env.sh computes it - `true` on both
       # estates (production since the measurement of 2026-12-17). OFF by default HERE, empty included:

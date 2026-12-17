@@ -5,6 +5,12 @@ import type { HistorySealEngine } from '$lib/crypto/historySeal';
 import { getClientAppVersion } from '$lib/utils/appVersion';
 import { isChannelEventFrame, isHeartbeatFrame } from '$lib/mls-client/channelEventTypes';
 import { invoke } from '@tauri-apps/api/core';
+import { markPersisterDirtyForStructuralChange } from '$lib/mls-client/mlsStatePersisterRegistry';
+import {
+  isStructuralNativeCommand,
+  nativeCommandClass,
+  type NativeMlsCommand,
+} from '$lib/services/nativeMlsCommands';
 import { fetch } from '@tauri-apps/plugin-http';
 import NativeWebSocket, { type Message as WsMessage } from '@tauri-apps/plugin-websocket';
 import {
@@ -69,6 +75,7 @@ import {
 import { pushOutcomeForReport, reconcilePushRegistration } from './PushNotificationService';
 import { sanitizeForLog } from '$lib/utils/logSanitize';
 import {
+  isCheckpointDeferredByHandOff,
   MlsCheckpointNotWrittenError,
   toBase64,
   toHex,
@@ -232,6 +239,41 @@ export class TauriMlsService extends BaseMlsService {
     super('tauri', conformPluginFetch(fetch));
   }
 
+  /**
+   * THE ONE DOOR TO RUST FROM THIS PORT, and the hand-off gate's choke point: every native command
+   * passes here, named by {@link NATIVE_MLS_COMMANDS}, whose class says what it owes the hand-off of
+   * the MLS state to the background engines ({@link NativeCommandClass}). A raw `invoke` in this file
+   * is refused by `nativeMlsCommands.test.ts`, so an op added tomorrow is classified or does not build.
+   *
+   * - `serialized` is accused by name when it runs with the hand-off held: it is ordered by the MLS
+   *   mutex or by a gate its caller takes before any hold, and waiting HERE could hold the export's wait.
+   * - `export` is accused unless it is the checkpoint the hold's export runs (`persistCheckpoint`).
+   * - `read` and `lifecycle` (the resume reload among them) are never gated.
+   */
+  private async native<T = unknown>(
+    command: NativeMlsCommand,
+    args?: Record<string, unknown>
+  ): Promise<T> {
+    switch (nativeCommandClass(command)) {
+      case 'serialized':
+        this.noteAdvanceWhileHandedOff(command);
+        break;
+      case 'export':
+        this.noteStateWriteWhileHandedOff(command);
+        break;
+      default:
+        break;
+    }
+    const run = invoke<T>(command, args);
+    if (isStructuralNativeCommand(command)) {
+      // MARKED WHEN IT SETTLES, success or not (a refusal may have changed part of the state): the
+      // continuation is registered before the caller's, so the persister is dirty before it goes on.
+      const mark = (): void => markPersisterDirtyForStructuralChange(command);
+      void run.then(mark, mark);
+    }
+    return run;
+  }
+
   /** Tracks a native invoke so `saveState` can wait for Rust before persisting mls.bin. */
   private trackRustMutation(promise: Promise<unknown>): void {
     this.pendingRustMutations.push(promise);
@@ -288,7 +330,7 @@ export class TauriMlsService extends BaseMlsService {
     let epoch: number | null;
     let failure: unknown = null;
     try {
-      epoch = await invoke<number>('obtenir_epoch', { groupId });
+      epoch = await this.native<number>('obtenir_epoch', { groupId });
     } catch (err) {
       epoch = null;
       failure = err;
@@ -834,7 +876,9 @@ export class TauriMlsService extends BaseMlsService {
    */
   protected override async restoreDeviceIdFromNative(userId: string): Promise<string | null> {
     try {
-      const ctx = await invoke<{ deviceId?: string; userId?: string } | null>('load_push_context');
+      const ctx = await this.native<{ deviceId?: string; userId?: string } | null>(
+        'load_push_context'
+      );
       if (ctx?.deviceId && ctx.userId === userId) return ctx.deviceId;
     } catch {
       /* desktop / file absent */
@@ -855,7 +899,7 @@ export class TauriMlsService extends BaseMlsService {
     userId: string,
     deviceId: string
   ): Promise<void> {
-    await invoke('store_device_identity', { userId, deviceId });
+    await this.native('store_device_identity', { userId, deviceId });
   }
 
   /**
@@ -872,7 +916,7 @@ export class TauriMlsService extends BaseMlsService {
    * diagnostic, and the caller has nothing to decide on the result.
    */
   logKeyPackageCensus(): void {
-    invoke<string>('recenser_key_packages')
+    this.native<string>('recenser_key_packages')
       .then((census) => console.log(`[MLS] key package census - ${census}`))
       .catch((e: unknown) => console.warn(`[MLS] key package census unavailable: ${String(e)}`));
   }
@@ -1051,8 +1095,19 @@ export class TauriMlsService extends BaseMlsService {
     // and it is started here while `lister_groupes` below IS awaited. If the native side serialises
     // these calls, the awaited one queues behind this write and the boot pays for it without any
     // line saying so. A span that is still open at `MLS ready` reports exactly that.
-    const savePromise = timeBootSpan('mls-save-state', this.persistState(deviceKeyB64)).catch(
-      () => {}
+    // THROUGH `persistCheckpoint`, never a bare `persistState`: the hand-off's close, the ledger staging
+    // and the row holds apply to every write of `mls.bin` (the rotation above does the same).
+    const savePromise = timeBootSpan('mls-save-state', this.persistCheckpoint()).catch(
+      (e: unknown) => {
+        if (isCheckpointDeferredByHandOff(e)) {
+          // A leave during the login handed the state off: expected, owed, and written at the return.
+          console.info(
+            '[MLS][Tauri] the checkpoint right after init is deferred by the hand-off - owed after the return'
+          );
+          return;
+        }
+        console.warn('[MLS][Tauri] the checkpoint written right after init failed:', String(e));
+      }
     );
 
     // Save the session context the native background side reads (Android FCM service, iOS NSE;
@@ -1101,7 +1156,7 @@ export class TauriMlsService extends BaseMlsService {
    */
   private async syncGroupCachesFromNative(): Promise<number> {
     const listStamp = this.nextCacheStamp();
-    const groups = await invoke<string[]>('lister_groupes');
+    const groups = await this.native<string[]>('lister_groupes');
     const listed = new Set(groups);
     // A group some call started on after the listing did (created, joined, refreshed or forgotten)
     // carries a newer fact than this listing - it is left to that call, listed or not.
@@ -1150,7 +1205,8 @@ export class TauriMlsService extends BaseMlsService {
 
   /** Tauri-native `invoke` wrapper - calls `creer_groupe` in Rust and updates the local known-groups cache. */
   protected async createGroupImpl(groupId: string): Promise<void> {
-    await invoke('creer_groupe', { groupId });
+    await this.native('creer_groupe', { groupId });
+    this.dropListedForgetOfInstalledGroup(groupId);
     this._knownGroups.add(groupId);
     await this.refreshEpochCache(groupId);
   }
@@ -1172,7 +1228,7 @@ export class TauriMlsService extends BaseMlsService {
 
   /** The ledgers the opened native state carries (`mls-core/src/app_ledgers.rs`). */
   protected async readStateLedgers(): Promise<Record<string, string>> {
-    return invoke<Record<string, string>>('lire_ledgers_mls');
+    return this.native<Record<string, string>>('lire_ledgers_mls');
   }
 
   /**
@@ -1183,7 +1239,7 @@ export class TauriMlsService extends BaseMlsService {
    * is too expensive to await.
    */
   protected async skipSendGenerations(groupId: string, count: number): Promise<number> {
-    return invoke<number>('skip_send_generations', { groupId, count });
+    return this.native<number>('skip_send_generations', { groupId, count });
   }
 
   /**
@@ -1207,7 +1263,7 @@ export class TauriMlsService extends BaseMlsService {
     // ONE invoke for encrypt + write: the JS side never sees the blob, which is the point. The
     // ledgers ride the same invoke and are applied to the manager before its export
     // (`stateLedgers.ts`), so they reach `mls.bin` in the write that holds their ratchets.
-    return invoke<number>('sauvegarder_mls_et_persister', {
+    return this.native<number>('sauvegarder_mls_et_persister', {
       deviceKeyB64,
       ledgers: ledgers ?? null,
     });
@@ -1261,11 +1317,14 @@ export class TauriMlsService extends BaseMlsService {
     // it natively) instead of trusting an index of the state being replaced.
     this.forgetUnresolvedIndex();
     try {
-      const outcome = await invoke<ReloadOutcome>('recharger_mls_au_resume', {
+      const outcome = await this.native<ReloadOutcome>('recharger_mls_au_resume', {
         userId: this.userId,
         deviceId: this.deviceId,
         deviceKeyB64: this._deviceKeyB64,
       });
+      // THE PAGE OWNS THE STATE AGAIN from here: the listed forgets go in before anything reads it.
+      this.markHandOffAnswered();
+      await this.applyPendingForgets();
       if (outcome === 'reloaded') {
         // The installed manager may be AHEAD of the live one (a background engine advanced the
         // file), so the epochs are re-read with the groups - a stale-low epoch reads as "behind".
@@ -1296,24 +1355,35 @@ export class TauriMlsService extends BaseMlsService {
         // an operation the hand-off parks while the checkpoint waits on that mark: the reload has
         // answered, so the parked work runs against the live state, and the checkpoint takes it too.
         this.releaseHandOff(`resume reload: ${outcome}`);
-        await this.persistCheckpoint().catch((e) => {
-          // REFUSED KEEPS ITS MEANING: a refusal at `rows` leaves the file behind the frames whose
-          // rows are not stored, which the server still lists - the next checkpoint writes the rest.
-          // That refusal was said at ERROR where it was decided (`holdRowsForExport`): one line.
-          if (e instanceof MlsCheckpointNotWrittenError && e.step === 'rows') {
-            console.info(
-              '[MLS][Tauri] The live state after a skipped reload is not written yet: its rows come first (said above)'
+        // The persist below covers whatever was owed.
+        const owedStamp = this.checkpointOwedStamp();
+        await this.persistCheckpoint()
+          .then(() => {
+            if (owedStamp !== null) this.clearCheckpointOwed(owedStamp);
+          })
+          .catch((e) => {
+            // REFUSED KEEPS ITS MEANING: a refusal at `rows` leaves the file behind the frames whose
+            // rows are not stored, which the server still lists - the next checkpoint writes the rest.
+            // That refusal was said at ERROR where it was decided (`holdRowsForExport`): one line.
+            if (e instanceof MlsCheckpointNotWrittenError && e.step === 'rows') {
+              console.info(
+                '[MLS][Tauri] The live state after a skipped reload is not written yet: its rows come first (said above)'
+              );
+              return;
+            }
+            console.error(
+              '[MLS][Tauri] Persist of the live state after a skipped reload failed:',
+              e
             );
-            return;
-          }
-          console.error('[MLS][Tauri] Persist of the live state after a skipped reload failed:', e);
-        });
+          });
         return;
       } else {
         console.log(`[MLS][Tauri] Resume reload not applied (${outcome}) - live state kept.`);
       }
       // The reload answered: the state the background engines left is the current one.
       this.releaseHandOff(`resume reload: ${outcome}`);
+      // A checkpoint refused during the absence, or owed by a listed forget, is written now.
+      this.settleOwedCheckpoint();
     } catch (e) {
       if (isMlsManagerAbsent(e)) {
         // NO NATIVE SESSION UNDER A RESUMING ONE: a teardown ran (a sign-out, a failed install or
@@ -1347,7 +1417,7 @@ export class TauriMlsService extends BaseMlsService {
    * clobbered by the next save (lost-update -> SecretReuse).
    */
   override async resolveSessionDeviceKey(): Promise<string | null> {
-    const keyB64 = await invoke<string | null>('recuperer_cle_session_mls');
+    const keyB64 = await this.native<string | null>('recuperer_cle_session_mls');
     if (!keyB64) return null;
     if (!this._deviceKeyB64) this._deviceKeyB64 = keyB64;
     return keyB64;
@@ -1362,7 +1432,7 @@ export class TauriMlsService extends BaseMlsService {
    * it would hand the gate a reset that may delete another account's state.
    */
   private async savedStateOwner(): Promise<string | null> {
-    return (await invoke<string | null>('mls_state_owner')) ?? null;
+    return (await this.native<string | null>('mls_state_owner')) ?? null;
   }
 
   /** Native decrypt + client init for a given device key/state; throws on wrong key (no fresh-start). */
@@ -1436,7 +1506,7 @@ export class TauriMlsService extends BaseMlsService {
     // pre-v0.11.0 migration retry and a probe of a candidate key - and they are one-off flows.
     const encryptedState = state ? Array.from(state) : null;
     try {
-      await invoke('initialiser_mls', {
+      await this.native('initialiser_mls', {
         userId: this.userId,
         deviceId: this.deviceId,
         deviceKeyB64,
@@ -1480,8 +1550,13 @@ export class TauriMlsService extends BaseMlsService {
    */
   override async pointUnattendedUnlockAt(newDeviceKeyB64: string): Promise<boolean> {
     if (!isTauriRuntime()) return false;
+    // PARKED BEFORE THE KEY MOVES: the keystore key is what a background engine opens the state with, so
+    // a change that started here and was handed off half way would leave the engines a state they cannot
+    // open (`SendProspect::Never`: a queued send is given up). Once it HAS moved, the re-seal finishes
+    // through the hold ({@link BaseMlsService.keystoreMovedAwaitingReseal}).
+    await this.parkWhileHandedOff('keystore key move');
     try {
-      await invoke('actualiser_cle_keystore_avec_devicekey', {
+      await this.native('actualiser_cle_keystore_avec_devicekey', {
         deviceKeyB64: newDeviceKeyB64,
         userId: this.userId,
         deviceId: this.deviceId,
@@ -1490,13 +1565,14 @@ export class TauriMlsService extends BaseMlsService {
       // Through the at-rest guard: an entry holding a phone's hardware-held key is never deleted
       // here (its account's marker refuses it) - the change moved no data, and that key still opens it.
       console.error('[MLS][Tauri] Keystore refused the new device key - deleting its entry:', e);
-      await invoke(DELETE_DEVICE_KEY_COMMAND, {
+      await this.native(DELETE_DEVICE_KEY_COMMAND, {
         alias: keystoreAlias(this.userId, this.deviceId),
       }).catch((d) =>
         console.error('[MLS][Tauri] Deleting the keystore entry after a refusal failed too:', d)
       );
       throw e;
     }
+    this.keystoreMovedAwaitingReseal = true;
     console.log('[MLS][Tauri] Keystore now holds the new device key (unattended unlock moved).');
     return true;
   }
@@ -1516,7 +1592,7 @@ export class TauriMlsService extends BaseMlsService {
     // Always regenerate the keystore key for background push, regardless of the biometric flag.
     // The keystore key is required for FCM decryption even without biometrics.
     if (isTauriRuntime()) {
-      invoke('actualiser_cle_keystore_avec_devicekey', {
+      this.native('actualiser_cle_keystore_avec_devicekey', {
         deviceKeyB64: newDeviceKeyB64,
         userId: this.userId,
         deviceId: this.deviceId,
@@ -1578,7 +1654,7 @@ export class TauriMlsService extends BaseMlsService {
           );
           return;
         }
-        return invoke('store_push_context', {
+        return this.native('store_push_context', {
           deviceKeyB64: deviceKeyB64.length > 0 ? deviceKeyB64 : null,
           userId,
           deviceId: this.deviceId,
@@ -1645,7 +1721,7 @@ export class TauriMlsService extends BaseMlsService {
     // it minted (`mint_and_checkpoint`, review of #4461): a last-resort the live manager holds was
     // written by the round that minted it.
     if (needed === 0) {
-      const held = await invoke<NativeDatedKeyPackage | null>('last_resort_tenu');
+      const held = await this.native<NativeDatedKeyPackage | null>('last_resort_tenu');
       if (held) {
         console.log(
           counted
@@ -1675,7 +1751,7 @@ export class TauriMlsService extends BaseMlsService {
             '[MLS][Tauri] generateKeyPackage: the key changed since the round was asked - sealing under the current one'
           );
         }
-        return invoke<NativeKeyPackageBatchResult>('generer_key_packages_et_persister', {
+        return this.native<NativeKeyPackageBatchResult>('generer_key_packages_et_persister', {
           deviceKeyB64: keyAtWrite,
           count: needed,
           ledgers: ledgers ?? null,
@@ -1699,7 +1775,7 @@ export class TauriMlsService extends BaseMlsService {
 
   /** Tauri-native `invoke` wrapper - checks via `key_package_a_clef_privee` that we hold the KeyPackage's private key. */
   protected async keyPackageHasPrivate(keyPackageBytes: Uint8Array): Promise<boolean> {
-    return invoke<boolean>('key_package_a_clef_privee', {
+    return this.native<boolean>('key_package_a_clef_privee', {
       keyPackageBytes: Array.from(keyPackageBytes),
     });
   }
@@ -1716,7 +1792,7 @@ export class TauriMlsService extends BaseMlsService {
     // native command, behind both holds and with the staged ledgers, the key read inside the turn.
     return this.checkpointWithChange('key-package forget', async (ledgers) => {
       await this.awaitRustMutations();
-      return invoke<number>('oublier_key_packages', {
+      return this.native<number>('oublier_key_packages', {
         deviceKeyB64: this._deviceKeyB64,
         keyPackages: publicKeyPackages.map((kp) => Array.from(kp)),
         ledgers: ledgers ?? null,
@@ -1746,7 +1822,7 @@ export class TauriMlsService extends BaseMlsService {
   }> {
     const keyPackagesBytes = devices.map((d) => Array.from(d.keyPackage));
     const expectedIdentities = devices.map((d) => d.identity);
-    const result = await invoke<
+    const result = await this.native<
       [number[], number[] | null, number[], SkippedKeyPackage[], number[]]
     >('ajouter_membres_bulk', {
       groupId,
@@ -1771,7 +1847,7 @@ export class TauriMlsService extends BaseMlsService {
     keyPackage: Uint8Array,
     intent: Uint8Array
   ): Promise<{ commit: Uint8Array; welcome: Uint8Array; groupInfo: Uint8Array }> {
-    const [commit, welcome, groupInfo] = await invoke<[number[], number[], number[]]>(
+    const [commit, welcome, groupInfo] = await this.native<[number[], number[], number[]]>(
       'remplacer_appareil',
       { groupId, identity, keyPackage: Array.from(keyPackage), intent: Array.from(intent) }
     );
@@ -1788,7 +1864,7 @@ export class TauriMlsService extends BaseMlsService {
    * `mls_state_size` rejects on it too since round 4 of the review of #2919.
    */
   protected async savedStateProvenAbsent(): Promise<boolean> {
-    return invoke<boolean>('mls_state_absent', { userId: this.userId });
+    return this.native<boolean>('mls_state_absent', { userId: this.userId });
   }
 
   /** Tauri-native `invoke` wrapper - `verifier_key_package`, the Rust verdict on binding and pin. */
@@ -1796,7 +1872,7 @@ export class TauriMlsService extends BaseMlsService {
     keyPackage: Uint8Array,
     identity: string
   ): Promise<KeyPackageVerdict> {
-    return invoke<KeyPackageVerdict>('verifier_key_package', {
+    return this.native<KeyPackageVerdict>('verifier_key_package', {
       keyPackage: Array.from(keyPackage),
       expectedIdentity: identity,
     });
@@ -1807,7 +1883,7 @@ export class TauriMlsService extends BaseMlsService {
     userId: string,
     deviceId: string
   ): Promise<DevicePin | null> {
-    const pin = await invoke<{
+    const pin = await this.native<{
       keys: number[][];
       anchored: boolean;
       reaffirmations: number;
@@ -1817,7 +1893,7 @@ export class TauriMlsService extends BaseMlsService {
 
   /** Tauri-native `invoke` wrapper - `epoques_departs`, the epochs as JSON numbers. */
   protected async removalEpochsNative(groupId: string, userId: string): Promise<number[]> {
-    return invoke<number[]>('epoques_departs', { groupId, userId });
+    return this.native<number[]>('epoques_departs', { groupId, userId });
   }
 
   /** Tauri-native `invoke` wrapper - `preuves_appartenance` (`MembershipEvidence`, camelCase). */
@@ -1825,12 +1901,12 @@ export class TauriMlsService extends BaseMlsService {
     groupId: string,
     userId: string
   ): Promise<MembershipEvidence> {
-    return invoke<MembershipEvidence>('preuves_appartenance', { groupId, userId });
+    return this.native<MembershipEvidence>('preuves_appartenance', { groupId, userId });
   }
 
   /** Tauri-native `invoke` wrapper - `prendre_evenements_appareils` (`DeviceEvent`, camelCase). */
   protected async takeDeviceEventsNative(): Promise<DeviceEvent[]> {
-    return invoke<DeviceEvent[]>('prendre_evenements_appareils');
+    return this.native<DeviceEvent[]>('prendre_evenements_appareils');
   }
 
   /** Tauri-native `invoke` wrapper - stages a Remove commit for all devices of the given users (no merge). */
@@ -1839,7 +1915,7 @@ export class TauriMlsService extends BaseMlsService {
     userIds: string[],
     intent: Uint8Array
   ): Promise<{ commit: Uint8Array; groupInfo: Uint8Array }> {
-    const [commit, groupInfo] = await invoke<[number[], number[]]>('retirer_membres', {
+    const [commit, groupInfo] = await this.native<[number[], number[]]>('retirer_membres', {
       groupId,
       userIds,
       intent: Array.from(intent),
@@ -1853,11 +1929,14 @@ export class TauriMlsService extends BaseMlsService {
     deviceIdentities: string[],
     intent: Uint8Array
   ): Promise<{ commit: Uint8Array; groupInfo: Uint8Array }> {
-    const [commit, groupInfo] = await invoke<[number[], number[]]>('retirer_membres_par_appareil', {
-      groupId,
-      deviceIdentities,
-      intent: Array.from(intent),
-    });
+    const [commit, groupInfo] = await this.native<[number[], number[]]>(
+      'retirer_membres_par_appareil',
+      {
+        groupId,
+        deviceIdentities,
+        intent: Array.from(intent),
+      }
+    );
     return { commit: Uint8Array.from(commit), groupInfo: Uint8Array.from(groupInfo) };
   }
 
@@ -1866,7 +1945,7 @@ export class TauriMlsService extends BaseMlsService {
     groupId: string,
     intent: Uint8Array
   ): Promise<{ commit: Uint8Array; groupInfo: Uint8Array }> {
-    const [commit, groupInfo] = await invoke<[number[], number[]]>('rafraichir_feuille', {
+    const [commit, groupInfo] = await this.native<[number[], number[]]>('rafraichir_feuille', {
       groupId,
       intent: Array.from(intent),
     });
@@ -1875,18 +1954,18 @@ export class TauriMlsService extends BaseMlsService {
 
   /** Tauri-native `invoke` wrapper - when this device's leaf was minted, `null` once a commit replaced it. */
   protected async ownLeafMintedAt(groupId: string): Promise<number | null> {
-    return (await invoke<number | null>('date_feuille', { groupId })) ?? null;
+    return (await this.native<number | null>('date_feuille', { groupId })) ?? null;
   }
 
   /** Tauri-native `invoke` wrapper - this device's leaf key as hex, `null` with no own leaf. */
   protected async ownLeafKey(groupId: string): Promise<string | null> {
-    const key = await invoke<number[] | null>('cle_feuille', { groupId });
+    const key = await this.native<number[] | null>('cle_feuille', { groupId });
     return key ? toHex(new Uint8Array(key)) : null;
   }
 
   /** Tauri-native `invoke` wrapper - whether this device's context is the one the served base describes. */
   protected async ownContextMatchesBase(groupId: string, groupInfo: Uint8Array): Promise<boolean> {
-    return invoke<boolean>('contexte_correspond_base', {
+    return this.native<boolean>('contexte_correspond_base', {
       groupId,
       groupInfo: Array.from(groupInfo),
     });
@@ -1894,7 +1973,7 @@ export class TauriMlsService extends BaseMlsService {
 
   /** Tauri-native `invoke` wrapper - see {@link BaseMlsService.pendingSubmission}. */
   protected async pendingSubmission(groupId: string): Promise<PendingSubmissionRead> {
-    const res = await invoke<
+    const res = await this.native<
       | { status: 'none' | 'unreadable' }
       | {
           status: 'recorded';
@@ -1925,14 +2004,14 @@ export class TauriMlsService extends BaseMlsService {
     groupId: string,
     recipients: string[]
   ): Promise<void> {
-    await invoke('confirmer_commit_welcome_du', { groupId, recipients });
+    await this.native('confirmer_commit_welcome_du', { groupId, recipients });
     await this.refreshEpochCache(groupId);
   }
 
   /** Tauri-native `invoke` wrapper - see {@link BaseMlsService.owedWelcomes}. */
   protected async owedWelcomes(): Promise<OwedWelcome[]> {
     const owed =
-      await invoke<
+      await this.native<
         Array<{ groupId: string; welcome: number[]; ratchetTree: number[]; recipients: string[] }>
       >('welcomes_dus');
     return owed.map((w) => ({
@@ -1949,28 +2028,28 @@ export class TauriMlsService extends BaseMlsService {
     recipient: string,
     welcome: Uint8Array
   ): Promise<void> {
-    await invoke('welcome_remis', { groupId, recipient, welcome: Array.from(welcome) });
+    await this.native('welcome_remis', { groupId, recipient, welcome: Array.from(welcome) });
   }
 
   /** Tauri-native `invoke` wrapper - see {@link BaseMlsService.groupsWithPendingCommit}. */
   protected async groupsWithPendingCommit(): Promise<string[]> {
-    return invoke<string[]>('groupes_commit_en_attente');
+    return this.native<string[]>('groupes_commit_en_attente');
   }
 
   /** Tauri-native `invoke` wrapper - merges the pending staged commit (server accepted) and refreshes the epoch cache. */
   protected async mergePendingCommit(groupId: string): Promise<void> {
-    await invoke('confirmer_commit', { groupId });
+    await this.native('confirmer_commit', { groupId });
     await this.refreshEpochCache(groupId);
   }
 
   /** Tauri-native `invoke` wrapper - clears the pending staged commit (server rejected, no fork). */
   protected async clearPendingCommit(groupId: string): Promise<void> {
-    await invoke('annuler_commit', { groupId });
+    await this.native('annuler_commit', { groupId });
   }
 
   /** Tauri-native `invoke` wrapper - exports the post-merge ratchet tree for the Welcome. */
   protected async exportRatchetTree(groupId: string): Promise<Uint8Array> {
-    const rt = await invoke<number[]>('exporter_ratchet_tree', { groupId });
+    const rt = await this.native<number[]>('exporter_ratchet_tree', { groupId });
     return new Uint8Array(rt);
   }
 
@@ -1978,7 +2057,7 @@ export class TauriMlsService extends BaseMlsService {
   protected async freshEpoch(groupId: string): Promise<number> {
     const stamp = this.nextCacheStamp(groupId);
     try {
-      const epoch = await invoke<number>('obtenir_epoch', { groupId });
+      const epoch = await this.native<number>('obtenir_epoch', { groupId });
       if (this.cacheWriteAllowed(groupId, stamp)) {
         this._cacheStamp.set(groupId, stamp);
         this._epochByGroupId.set(groupId, epoch);
@@ -1999,7 +2078,7 @@ export class TauriMlsService extends BaseMlsService {
 
   /** Tauri-native `invoke` wrapper - exports the self-contained GroupInfo (external-join base). */
   protected async exportGroupInfo(groupId: string): Promise<Uint8Array> {
-    const gi = await invoke<number[]>('exporter_group_info', { groupId });
+    const gi = await this.native<number[]>('exporter_group_info', { groupId });
     return new Uint8Array(gi);
   }
 
@@ -2008,7 +2087,7 @@ export class TauriMlsService extends BaseMlsService {
     groupInfoBytes: Uint8Array
   ): Promise<ExternalJoinStanding> {
     return parseExternalJoinStanding(
-      await invoke<string>('mls_external_join_standing', {
+      await this.native<string>('mls_external_join_standing', {
         groupInfoBytes: Array.from(groupInfoBytes),
       })
     );
@@ -2019,9 +2098,13 @@ export class TauriMlsService extends BaseMlsService {
   protected async joinByExternalCommit(
     groupInfoBytes: Uint8Array
   ): Promise<{ groupId: string; commit: Uint8Array }> {
-    const [groupId, commit] = await invoke<[string, number[]]>('rejoindre_par_commit_externe', {
-      groupInfoBytes: Array.from(groupInfoBytes),
-    });
+    const [groupId, commit] = await this.native<[string, number[]]>(
+      'rejoindre_par_commit_externe',
+      {
+        groupInfoBytes: Array.from(groupInfoBytes),
+      }
+    );
+    this.dropListedForgetOfInstalledGroup(groupId);
     this._knownGroups.add(groupId);
     await this.refreshEpochCache(groupId);
     return { groupId, commit: new Uint8Array(commit) };
@@ -2029,10 +2112,11 @@ export class TauriMlsService extends BaseMlsService {
 
   /** Tauri-native `invoke` wrapper - calls `trailer_welcome`, updates the known-groups cache, refreshes the epoch, and returns the derived groupId. */
   async processWelcome(welcomeBytes: Uint8Array, ratchetTreeBytes?: Uint8Array): Promise<string> {
-    const groupId = await invoke<string>('trailer_welcome', {
+    const groupId = await this.native<string>('trailer_welcome', {
       welcomeBytes: Array.from(welcomeBytes),
       ratchetTreeBytes: ratchetTreeBytes ? Array.from(ratchetTreeBytes) : null,
     });
+    this.dropListedForgetOfInstalledGroup(groupId);
     this._knownGroups.add(groupId);
     await this.refreshEpochCache(groupId);
     return groupId;
@@ -2049,7 +2133,7 @@ export class TauriMlsService extends BaseMlsService {
     groupId: string,
     messageBytes: Uint8Array
   ): Promise<AuthoredFrame> {
-    const res = await invoke<SealOutcome>('envoyer_message_bytes', {
+    const res = await this.native<SealOutcome>('envoyer_message_bytes', {
       groupId,
       messageBytes: Array.from(messageBytes),
     });
@@ -2067,7 +2151,7 @@ export class TauriMlsService extends BaseMlsService {
 
   /** Native `invoke` wrapper - see {@link IMlsService.takeForkFindings}. */
   async takeForkFindings(): Promise<ForkFinding[]> {
-    return invoke<ForkFinding[]>('prendre_constats_fork');
+    return this.native<ForkFinding[]>('prendre_constats_fork');
   }
 
   /** Tauri-native `invoke` wrapper - decrypts a raw MLS ciphertext via `recevoir_message_bytes`; returns null for commit or proposal frames. */
@@ -2079,7 +2163,7 @@ export class TauriMlsService extends BaseMlsService {
   ): Promise<DecryptedApplication | null> {
     // `keepAs`: the native command keeps a key-group frame's plaintext under the same manager lock
     // that spends its generation (mls-desync-prevention section 11).
-    const res = await invoke<{
+    const res = await this.native<{
       data: number[];
       sender: string | null;
       author: AuthorVerdict;
@@ -2108,7 +2192,7 @@ export class TauriMlsService extends BaseMlsService {
     messages: Uint8Array[]
   ): Promise<MlsBatchProcessResult[]> {
     if (messages.length === 0) return [];
-    const raw = await invoke<BatchDecryptRow[]>('recevoir_messages_batch', {
+    const raw = await this.native<BatchDecryptRow[]>('recevoir_messages_batch', {
       groupId,
       messages: messages.map((m) => Array.from(m)),
     });
@@ -2124,7 +2208,7 @@ export class TauriMlsService extends BaseMlsService {
     context: Uint8Array,
     keyLen: number
   ): Promise<Uint8Array> {
-    const res = await invoke<number[]>('exporter_secret', {
+    const res = await this.native<number[]>('exporter_secret', {
       groupId,
       label,
       context: Array.from(context),
@@ -2140,7 +2224,7 @@ export class TauriMlsService extends BaseMlsService {
     context: Uint8Array,
     keyLen: number
   ): Promise<{ secret: Uint8Array; epoch: number }> {
-    const res = await invoke<{ secret: number[]; epoch: number }>('exporter_secret_at_epoch', {
+    const res = await this.native<{ secret: number[]; epoch: number }>('exporter_secret_at_epoch', {
       groupId,
       label,
       context: Array.from(context),
@@ -2199,7 +2283,7 @@ export class TauriMlsService extends BaseMlsService {
    * propagates the Rust error, which is what an unheld group answers.
    */
   async isGroupActive(groupId: string): Promise<boolean> {
-    return invoke<boolean>('groupe_actif', { groupId });
+    return this.native<boolean>('groupe_actif', { groupId });
   }
 
   /**
@@ -2210,23 +2294,29 @@ export class TauriMlsService extends BaseMlsService {
    * Rust error, which is what an unheld group answers - never an empty tree.
    */
   async getGroupMemberIdentities(groupId: string): Promise<string[]> {
-    return invoke<string[]>('lister_identites_membres', { groupId });
+    return this.native<string[]>('lister_identites_membres', { groupId });
   }
 
   /** Classifies a group for the admission rule (`definir_politique_admission`). */
   async setAdmissionPolicy(groupId: string, policy: 'closed' | 'open'): Promise<void> {
-    await invoke<void>('definir_politique_admission', { groupId, policy });
+    // Gated and COUNTED like a creation: the policy is state the export must carry.
+    await this.withinHandOffGate('setAdmissionPolicy', () =>
+      this.native<void>('definir_politique_admission', { groupId, policy })
+    );
   }
 
   /** The tree's signature key for one leaf, or null when it has none (`graine_member_signature_key`). */
   async memberSignatureKey(groupId: string, identity: string): Promise<Uint8Array | null> {
-    const key = await invoke<number[] | null>('graine_member_signature_key', { groupId, identity });
+    const key = await this.native<number[] | null>('graine_member_signature_key', {
+      groupId,
+      identity,
+    });
     return key ? new Uint8Array(key) : null;
   }
 
   /** The leaf carrying a package's signature key, or null (`feuille_portant_cle`). */
   async leafHoldingKeyOf(groupId: string, keyPackage: Uint8Array): Promise<string | null> {
-    return invoke<string | null>('feuille_portant_cle', {
+    return this.native<string | null>('feuille_portant_cle', {
       groupId,
       keyPackage: Array.from(keyPackage),
     });
@@ -2234,13 +2324,15 @@ export class TauriMlsService extends BaseMlsService {
 
   /** The key group's clean run at its current epoch (`graine_run`), read live under the manager lock. */
   async graineRun(groupId: string): Promise<GraineRunReading> {
-    return invoke<GraineRunReading>('graine_run', { groupId });
+    return this.native<GraineRunReading>('graine_run', { groupId });
   }
 
   /** This device's credential key signs `message` (`graine_sign_with_device_credential`). */
   async signWithDeviceCredential(message: Uint8Array): Promise<Uint8Array> {
     return new Uint8Array(
-      await invoke<number[]>('graine_sign_with_device_credential', { message: Array.from(message) })
+      await this.native<number[]>('graine_sign_with_device_credential', {
+        message: Array.from(message),
+      })
     );
   }
 
@@ -2267,11 +2359,128 @@ export class TauriMlsService extends BaseMlsService {
     // A forget is a cache write like any reading: stamped, so a sync or refresh that started
     // before it cannot bring the group back (see `_cacheStamp`).
     this._cacheStamp.set(groupId, this.nextCacheStamp(groupId));
+    // The epoch the page believed at the listing: the reload skips a tree replaced since.
+    const epochAtListing = this._epochByGroupId.get(groupId) ?? 0;
     this._epochByGroupId.delete(groupId);
     // Keep `_knownGroups` in sync synchronously (Web reads WASM live via get_groups()).
     this._knownGroups.delete(groupId);
+    // HANDED OFF: the native forget is LISTED, not parked and not tracked. `persistState` awaits every
+    // tracked mutation, so a parked one would make the export wait for the reload that waits for the
+    // export; and a forget applied AFTER the reload's cache sync would delete a group the page already
+    // believes held (a join answering "already held"). The reload applies the list right after the
+    // swap, before the cache sync and the release ({@link applyPendingForgets}), then owes a checkpoint.
+    // WHAT IS DURABLE, AND WHEN: the caches now; the manager and `mls.bin` at the return. A kill
+    // before the return restores the group from the engine's state, with no `minEpoch` - the server
+    // already holds the leave, and the next cold start reconciles it as it did before the gate.
+    // LISTED ONLY WHILE THE RELOAD HAS NOT ANSWERED: once it did, the page owns the state again and a
+    // forget made while the return finishes (the list applied, the caches syncing, the hold not yet
+    // released) goes straight to the manager. Listed then, it would wait for the NEXT absence: the caches
+    // drop the group, the manager keeps it, the next checkpoint writes it back, and a stale forget deletes
+    // the healed group.
+    if (this.isHandedOffAwaitingReload) {
+      const listed = this.pendingForgets.get(groupId);
+      this.pendingForgets.set(groupId, {
+        minEpoch: Math.max(minEpoch, listed?.minEpoch ?? 0),
+        epoch: Math.max(epochAtListing, listed?.epoch ?? 0),
+      });
+      console.log(
+        `[MLS] forgetGroup ${groupId.slice(0, 8)}... listed: the state is handed off, the native forget follows the reload`
+      );
+      return;
+    }
+    // A listed forget of this group (an unknown failure at an earlier return kept it) is replaced by this
+    // direct one: left listed, it would delete the group again at the next return, healthy or re-joined.
+    this.pendingForgets.delete(groupId);
+    this.forgetGroupNatively(groupId, minEpoch);
+  }
+
+  /**
+   * A group installed (created, joined, Welcomed) is a NEW tree: a forget still listed for it belongs to
+   * the tree it replaced and must never delete this one at a later return.
+   */
+  private dropListedForgetOfInstalledGroup(groupId: string): void {
+    if (this.pendingForgets.delete(groupId)) {
+      console.log(
+        `[MLS][Tauri] listed forget of ${groupId.slice(0, 8)}... dropped: the group was installed again`
+      );
+    }
+  }
+
+  /** The forgets asked while the state was handed off, applied by the reload after the swap. */
+  private pendingForgets = new Map<string, { minEpoch: number; epoch: number }>();
+
+  /**
+   * Applies the forgets listed during the hand-off to the manager the reload just installed (or kept),
+   * BEFORE the caches are re-read from it and before the hold is released, so the page and the manager
+   * agree when the parked work runs. A checkpoint is owed afterwards.
+   */
+  private async applyPendingForgets(): Promise<void> {
+    if (this.pendingForgets.size === 0) return;
+    const listed = [...this.pendingForgets];
+    this.pendingForgets.clear();
+    console.log(`[MLS][Tauri] applying ${listed.length} forget(s) listed during the hand-off`);
+    // WHICH GROUPS THE MANAGER HOLDS IS A FACT FROM THE LISTING, never read off an error: a failed epoch
+    // read is "unknown", not "absent". The two are told apart by what answered, not by a message.
+    let heldGroups: Set<string> | null = null;
+    try {
+      heldGroups = new Set(await this.native<string[]>('lister_groupes'));
+    } catch (e) {
+      console.warn(
+        '[MLS][Tauri] could not list the groups at the deferred forgets - they stay listed:',
+        e
+      );
+    }
+    for (const [groupId, entry] of listed) {
+      const { minEpoch, epoch } = entry;
+      const short = groupId.slice(0, 8);
+      if (heldGroups === null) {
+        this.pendingForgets.set(groupId, entry);
+        continue;
+      }
+      if (!heldGroups.has(groupId)) {
+        console.log(
+          `[MLS][Tauri] deferred forget of ${short}... skipped: the manager holds no such group`
+        );
+        continue;
+      }
+      try {
+        // A TREE REPLACED SINCE THE LISTING is not the one the forget was asked of: an epoch-0
+        // re-bootstrap (a Welcome for the same group id) restarts below the listed epoch. A group listed
+        // at epoch 0 (the page never read an epoch for it) cannot be told apart, and reaching that needs a
+        // group the page never read, forgotten during an absence in which the same id was re-bootstrapped:
+        // nearly unreachable, and the forget then does what it always did.
+        const held = await this.native<number>('obtenir_epoch', { groupId });
+        if (held < epoch) {
+          console.warn(
+            `[MLS][Tauri] deferred forget of ${short}... skipped: the tree was replaced since (epoch ${held} < ${epoch})`
+          );
+          continue;
+        }
+        await this.native('oublier_groupe', { groupId, minEpoch });
+      } catch (e) {
+        // UNKNOWN, so NOT skipped: the forget stays listed for the next return.
+        console.warn(`[MLS] deferred forget of ${short}... failed, it stays listed:`, e);
+        this.pendingForgets.set(groupId, entry);
+      }
+    }
+    this.oweCheckpointAfterHandOff();
+  }
+
+  /** Writes the checkpoint a deferral or a forget owes, once the page owns the state again. */
+  private settleOwedCheckpoint(): void {
+    const stamp = this.checkpointOwedStamp();
+    if (stamp === null) return;
+    void this.persistCheckpoint().then(
+      () => this.clearCheckpointOwed(stamp),
+      (e: unknown) =>
+        console.error('[MLS][Tauri] the checkpoint owed after the hand-off failed - still owed:', e)
+    );
+  }
+
+  /** The native half of {@link forgetGroup}, tracked so a checkpoint waits for it. */
+  private forgetGroupNatively(groupId: string, minEpoch: number): void {
     this.trackRustMutation(
-      invoke('oublier_groupe', { groupId, minEpoch }).catch((e) => {
+      this.native('oublier_groupe', { groupId, minEpoch }).catch((e) => {
         console.warn('[MLS] forgetGroup error:', e);
         // The native manager may still hold it: re-read both caches from the manager.
         return this.syncGroupCachesFromNative()

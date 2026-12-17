@@ -38,7 +38,7 @@ const ALLOWED: Record<string, number> = {
   'lib/services/authSessions.ts': 1,
   'lib/services/BaseMlsService.ts': 11,
   'lib/services/callGroupCurrent.ts': 3,
-  'lib/services/TauriMlsService.ts': 6,
+  'lib/services/TauriMlsService.ts': 5,
   'lib/utils/callKeyRollover.ts': 1,
   'lib/utils/callNoiseSuppression.ts': 1,
   'lib/utils/chat/actions.ts': 1,
