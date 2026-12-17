@@ -413,13 +413,12 @@
    * The newcomer "Envoyer l'historique des messages" was pressed for (opens `HistoryGrantDialog` when
    * non-null) - owner, 2026-11-25, `historyGrant.ts`.
    */
-  let historyGrantTarget = $state<string | null>(null);
+  let historyGrantTargets = $state<string[] | null>(null);
 
-  /** Sends the grant the dialog confirmed; throws to the dialog when it could not be sent. */
+  /** Sends ONE person's grant the dialog confirmed; throws to the dialog when it could not be sent. */
   async function sendHistoryGrant(target: string, since: number) {
     log(`[HISTORY_GRANT] grant to ${target.slice(0, 8)} confirmed`);
     await convs.handleSendHistory(target, since, convCtx());
-    historyGrantTarget = null;
     showToast(
       m.chat_history_grant_sent({ name: peekUserDisplayName(target) ?? target.slice(0, 8) }),
       'info'
@@ -1953,8 +1952,9 @@
           onCallBack={canStartAudioCall
             ? () => void startCallForCurrentConversation(false)
             : undefined}
-          offerHistoryTo={(userId) => convs.canSendHistoryTo(userId, session.userId ?? '')}
-          onSendHistory={(userId) => (historyGrantTarget = userId)}
+          offerHistoryTo={(userId, noticeId) =>
+            convs.canSendHistoryTo(userId, session.userId ?? '', noticeId, convCtx())}
+          onSendHistory={(userIds) => (historyGrantTargets = userIds)}
           isLoadingHistory={convs.isLoadingHistory}
           isCatchingUpMessages={messaging.isMessageCatchupActive}
           isCatchupAnnounced={messaging.isCatchupOverlayVisible}
@@ -2153,12 +2153,15 @@
         onSelect={doForward}
       />
 
-      {#if historyGrantTarget}
-        {@const target = historyGrantTarget}
+      {#if historyGrantTargets}
         <HistoryGrantDialog
-          name={peekUserDisplayName(target) ?? target.slice(0, 8)}
-          onClose={() => (historyGrantTarget = null)}
-          onSend={(since) => sendHistoryGrant(target, since)}
+          people={historyGrantTargets.map((id) => ({
+            id,
+            name: peekUserDisplayName(id) ?? id.slice(0, 8),
+            standing: convs.historyGrantStanding(id),
+          }))}
+          onClose={() => (historyGrantTargets = null)}
+          onSend={sendHistoryGrant}
         />
       {/if}
     </main>

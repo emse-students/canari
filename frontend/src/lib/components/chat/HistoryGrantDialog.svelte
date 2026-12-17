@@ -7,22 +7,43 @@
    * into one: there is nothing to send from it. The mechanism and its decisions:
    * docs/wiki/protocols/history-reconciliation.md#a-member-may-send-their-history-to-a-newcomer-owner-2026-11-25.
    */
+  import { SvelteSet } from 'svelte/reactivity';
   import Button from '$lib/components/ui/Button.svelte';
   import Input from '$lib/components/ui/Input.svelte';
   import Modal from '$lib/components/shared/Modal.svelte';
   import { m } from '$lib/paraglide/messages';
   import { grantSinceFor, grantSinceForDate, type GrantPreset } from '$lib/utils/chat/historyGrant';
+  import {
+    sendGrantsPerPerson,
+    sortedByLastName,
+    type GrantPerson,
+  } from '$lib/utils/chat/historyOffer';
   import { Log } from '$lib/utils/Log';
 
   interface Props {
-    /** The newcomer's display name. */
-    name: string;
+    /** Everyone the addition named. One person: no list, the dialog speaks of them by name. */
+    people: GrantPerson[];
     onClose: () => void;
-    /** Sends the grant from `since` (server-clock ms, `0` = everything); throws when it could not. */
-    onSend: (since: number) => Promise<void>;
+    /**
+     * Sends ONE person's grant from `since` (server-clock ms, `0` = everything); throws when it could
+     * not. Called once per ticked person: a failure is said for that person and stops no other.
+     */
+    onSend: (id: string, since: number) => Promise<void>;
   }
 
-  let { name, onClose, onSend }: Props = $props();
+  let { people, onClose, onSend }: Props = $props();
+
+  const single = $derived(people.length === 1);
+  const ordered = $derived(sortedByLastName(people));
+  const name = $derived(people[0]?.name ?? '');
+  /** Ticked at first: whoever can still receive it. Untick to leave someone out. */
+  // svelte-ignore state_referenced_locally
+  const ticked = new SvelteSet<string>(
+    people.filter((p) => p.standing === 'available').map((p) => p.id)
+  );
+  /** Whoever the grant already reached from this dialog: never sent again by a retry. */
+  const done = new SvelteSet<string>();
+  let failedIds = $state<string[]>([]);
 
   type Choice = GrantPreset | 'date';
   const choices: { key: Choice; label: () => string }[] = [
@@ -46,14 +67,15 @@
       error = m.chat_history_grant_bad_date();
       return;
     }
-    Log.i('HISTORY_GRANT', `grant confirmed: ${choice}`);
+    const ids = ordered.filter((p) => ticked.has(p.id)).map((p) => p.id);
+    Log.i('HISTORY_GRANT', `grant confirmed: ${choice}, ${ids.length} person(s)`);
     busy = true;
     error = null;
     try {
-      await onSend(since);
-    } catch (e) {
-      console.error(`[HISTORY_GRANT] the grant was not sent:`, e);
-      error = m.chat_history_grant_failed();
+      const failed = await sendGrantsPerPerson(ids, done, (id) => onSend(id, since));
+      failedIds = [...failed.keys()];
+      if (failed.size === 0) onClose();
+      else if (single) error = m.chat_history_grant_failed();
     } finally {
       busy = false;
     }
@@ -62,12 +84,47 @@
 
 <Modal
   open
-  title={m.chat_history_grant_title({ name })}
+  title={single ? m.chat_history_grant_title({ name }) : m.chat_history_grant_title_many()}
   dismissible={!busy}
   onClose={() => !busy && onClose()}
 >
   <div class="space-y-4" data-testid="history-grant-dialog">
-    <p class="text-text-muted text-sm">{m.chat_history_grant_description({ name })}</p>
+    <p class="text-text-muted text-sm">
+      {single
+        ? m.chat_history_grant_description({ name })
+        : m.chat_history_grant_description_many()}
+    </p>
+    {#if !single}
+      <fieldset class="space-y-2" data-testid="history-grant-people">
+        <legend class="text-text-main mb-1 text-sm font-medium"
+          >{m.chat_history_grant_people()}</legend
+        >
+        {#each ordered as p (p.id)}
+          <label class="text-text-main flex items-center gap-2 text-sm">
+            <input
+              type="checkbox"
+              data-testid="history-grant-person"
+              checked={ticked.has(p.id) && !done.has(p.id)}
+              disabled={busy || p.standing !== 'available' || done.has(p.id)}
+              onchange={(e) => {
+                if (e.currentTarget.checked) ticked.add(p.id);
+                else ticked.delete(p.id);
+              }}
+            />
+            <span>{p.name}</span>
+            {#if p.standing === 'received' || done.has(p.id)}
+              <span class="text-text-muted">{m.chat_history_grant_received()}</span>
+            {:else if p.standing === 'left'}
+              <span class="text-text-muted">{m.chat_history_grant_left()}</span>
+            {:else if failedIds.includes(p.id)}
+              <span role="alert" class="text-red-err">
+                {m.chat_history_grant_failed_for({ name: p.name })}
+              </span>
+            {/if}
+          </label>
+        {/each}
+      </fieldset>
+    {/if}
     <fieldset class="space-y-2">
       {#each choices as c (c.key)}
         <label class="text-text-main flex items-center gap-2 text-sm">
@@ -95,7 +152,11 @@
       <Button variant="ghost" disabled={busy} onclick={onClose}>
         {m.chat_history_grant_cancel()}
       </Button>
-      <Button disabled={busy} onclick={() => void send()} data-testid="history-grant-send">
+      <Button
+        disabled={busy || ticked.size === 0}
+        onclick={() => void send()}
+        data-testid="history-grant-send"
+      >
         {m.chat_history_grant_send()}
       </Button>
     </div>

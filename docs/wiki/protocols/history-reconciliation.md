@@ -989,6 +989,23 @@ and three layers drop a newcomer's past on purpose - the answerer's filter on th
   draws the notice (`canOfferHistoryTo`; "Mixed versions" below). A member's further
   device is added by itself and draws no `memberAdded`, so a new device of an existing member is
   never offered it - it restores its own history.
+- **No button where there is nothing to send (owner, 2026-12-17).** A group added to at its very start has no message
+  before the addition, so the grant would hand over nothing: the button needs a READABLE message dated before
+  THAT notice (`isHistoryCarriedRow` in `utils/chat/historyOffer.ts`: not a system notice, not a deleted
+  tombstone; a call record counts). The bundle carries every stored row, notices included, so it has no filter
+  to share - this predicate is the one place the offer reads. Decided from facts, never from what is drawn:
+  a message on screen before the notice answers at once; otherwise the LOCAL STORE (what a grant sends from)
+  is walked below the loaded page (`storeHoldsSendableBefore`) and the answer is kept per notice and message
+  count; until it answers the button is not drawn - no guess, no timer. A second addition after real messages
+  keeps its button, the first does not. `useConversations.historyOffer.svelte.test.ts`.
+- **ONE button per addition (owner, 2026-12-17).** When several people are added at once the notice draws one
+  "Envoyer l'historique", not one per person; with a single person still offered it reads "... a {name}". It opens
+  `HistoryGrantDialog` with every added person, ordered by last name, ticked when still `available`; someone
+  who already has it (a `historyGranted` notice names them in the rows held) or who left the roster is shown
+  as such and not ticked (`grantStanding`, `historyGrantStanding`). Sending is per person
+  (`sendGrantsPerPerson`): a failure is said for that person and stops no other, and a retry sends only the
+  ones not yet sent. A grant given earlier but whose notice is not among the loaded rows is not seen as
+  received - the cost is a second, harmless grant of the same history, never a silent one.
 
 **Mixed versions - the grant waits for a floor (lead, 2026-11-27, reversible).** An older client
 ignores both frames (an unknown system event is acked silently): an older newcomer receives nothing,

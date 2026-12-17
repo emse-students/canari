@@ -10,9 +10,6 @@
  * Pure: no storage, no network, no runtime. Protocol: `docs/wiki/protocols/sealed-names.md`.
  */
 
-/** The three kinds of record, each with its OWN text so one can never open as another. */
-type StateRecordKind = 'community' | 'salon' | 'roles';
-
 /** What a state text names: a community (community, roles) or one salon. */
 export type StateScope =
   | { kind: 'community'; workspaceId: string }

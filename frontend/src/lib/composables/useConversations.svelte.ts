@@ -143,6 +143,15 @@ import { holdOwnMembershipCommit } from '$lib/utils/chat/ownMembershipCommit';
 import { holdsGroupState } from '$lib/utils/chat/groupUsability';
 import { MemberRemovalNotCommittedError } from '$lib/utils/chat/memberRemovalError';
 import { compareMessageOrder } from '$lib/utils/chat/messageOrder';
+import { messageTime } from '$lib/utils/chat/messageTime';
+import { canonicalUserId } from '$lib/mls-client/leafIdentity';
+import {
+  grantStanding,
+  grantedNewcomersIn,
+  sendableBefore,
+  storeHoldsSendableBefore,
+  type GrantStanding,
+} from '$lib/utils/chat/historyOffer';
 import { channelSearchMatches } from '$lib/utils/chat/threadSearch';
 import { comparePageKeys, oldestPageKey } from '$lib/db/messagePayload';
 import { parseReadWatermarks } from '$lib/utils/chat/readState';
@@ -3436,17 +3445,98 @@ export function useConversations() {
    * this composable holds for the selected group, and gated on the served client floor
    * (`floorDrawsGrantNotice`: every admitted build must draw the grant's notice, principle 1).
    */
-  function canSendHistoryTo(userId: string, selfId: string): boolean {
+  function canSendHistoryTo(
+    userId: string,
+    selfId: string,
+    noticeId?: string,
+    ctx?: Pick<ConversationContext, 'storage' | 'deviceKeyB64' | 'log'>
+  ): boolean {
     const key = selectedContact;
     const minClientVersion = getAppVersionCheck()?.minClientVersion ?? null;
     noteHistoryGrantFloor(minClientVersion);
-    return canOfferHistoryTo({
+    const offered = canOfferHistoryTo({
       conversation: key ? conversations.get(key) : null,
       target: userId,
       self: selfId,
       members: groupMembers,
       minClientVersion,
     });
+    if (!offered) return false;
+    // Someone who already received it is not offered it again.
+    if (historyGrantStanding(userId) !== 'available') return false;
+    // A button that would send nothing is not shown: a message must stand before this addition.
+    return key !== null && noticeId !== undefined && messageStandsBeforeNotice(key, noticeId, ctx);
+  }
+
+  /**
+   * Where `userId` stands for a grant in the selected group: `left` (off the roster), `received` (a
+   * `historyGranted` notice names them in the rows held), else `available`. Read by the dialog, which
+   * shows the first two as such and does not tick them.
+   */
+  function historyGrantStanding(userId: string): GrantStanding {
+    const key = selectedContact;
+    const rows = (key ? conversations.get(key)?.messages : undefined) ?? [];
+    const who = canonicalUserId(userId);
+    return grantStanding(who, {
+      onRoster: groupMembers.some((mm) => canonicalUserId(mm) === who),
+      grantedTo: grantedNewcomersIn(rows, canonicalUserId),
+    });
+  }
+
+  /**
+   * Per notice: whether this device's store holds a readable message before it, read at a message
+   * count. A newer count reads again (a page, a bundle or a live row may have added what was
+   * missing); the same count never does, so a settled answer costs nothing per render.
+   */
+  const offerBasis = new SvelteMap<string, { rows: number; value: boolean }>();
+  const offerInFlight = new SvelteSet<string>();
+
+  /**
+   * THE FACT BEHIND "SEND THE HISTORY": a readable message (`isHistoryCarriedRow`) is dated before
+   * the notice. Answered from the rows on screen when one is there; otherwise from the local store
+   * below the loaded page (the store is what a grant sends from, so it is the fact). Until the store
+   * has answered, the answer is `false`: nothing is offered on a guess, and nothing is timed.
+   */
+  function messageStandsBeforeNotice(
+    key: string,
+    noticeId: string,
+    ctx: Pick<ConversationContext, 'storage' | 'deviceKeyB64' | 'log'> | undefined
+  ): boolean {
+    const convo = conversations.get(key);
+    const notice = convo?.messages.find((m) => m.id === noticeId);
+    if (!convo || !notice) return false;
+    const at = messageTime(notice);
+    if (sendableBefore(convo.messages, at)) return true;
+    if (!ctx?.storage || isChannelConversationId(key)) return false;
+    const rows = convo.messages.length;
+    const known = offerBasis.get(noticeId);
+    if (known && known.rows === rows) return known.value;
+    const flight = `${noticeId}@${rows}`;
+    if (offerInFlight.has(flight)) return false;
+    offerInFlight.add(flight);
+    const { storage, deviceKeyB64, log } = ctx;
+    log(
+      `[HISTORY_GRANT] ${key.slice(0, 8)}... reading the store for a message before the addition`
+    );
+    void storeHoldsSendableBefore(
+      (before) => storage.getMessagesPage(convo.id, deviceKeyB64, OLDER_MESSAGES_PAGE, before),
+      oldestPageKey(convo.messages),
+      at,
+      OLDER_MESSAGES_PAGE
+    )
+      .then((value) => {
+        offerBasis.set(noticeId, { rows, value });
+        log(
+          `[HISTORY_GRANT] ${key.slice(0, 8)}... ${value ? 'a message precedes the addition - offered' : 'nothing precedes the addition - not offered'}`
+        );
+      })
+      .catch((e: unknown) => {
+        console.error(
+          `[HISTORY_GRANT] store read for the offer failed: ${String(e).slice(0, 120)}`
+        );
+      })
+      .finally(() => offerInFlight.delete(flight));
+    return false;
   }
 
   /**
@@ -3472,9 +3562,25 @@ export function useConversations() {
   async function handleSendHistory(newcomer: string, since: number, ctx: ConversationContext) {
     const key = selectedContact;
     const convo = key ? conversations.get(key) : undefined;
-    if (!key || !convo || !canSendHistoryTo(newcomer, ctx.userId)) {
-      ctx.log(`[HISTORY_GRANT] no grant to ${newcomer.slice(0, 8)} from here - not offered`);
-      return;
+    // The standing is read again here: a retry of a dialog must never send a person's grant twice,
+    // and the roster may have lost them since the dialog opened.
+    const standing = historyGrantStanding(newcomer);
+    if (
+      !key ||
+      !convo ||
+      standing !== 'available' ||
+      !canOfferHistoryTo({
+        conversation: convo,
+        target: newcomer,
+        self: ctx.userId,
+        members: groupMembers,
+        minClientVersion: getAppVersionCheck()?.minClientVersion ?? null,
+      })
+    ) {
+      ctx.log(
+        `[HISTORY_GRANT] no grant to ${newcomer.slice(0, 8)} from here - not offered (${standing})`
+      );
+      throw new Error(`no grant to ${newcomer.slice(0, 8)} from here (${standing})`);
     }
     await grantHistoryToNewcomer({
       mlsService: ctx.ensureMls(),
@@ -4057,6 +4163,7 @@ export function useConversations() {
     /** Renames the currently selected group and broadcasts the change. */
     handleRenameGroup,
     canSendHistoryTo,
+    historyGrantStanding,
     handleSendHistory,
     /** Sets the currently selected group's avatar and broadcasts the change. */
     handleSetGroupImage,
