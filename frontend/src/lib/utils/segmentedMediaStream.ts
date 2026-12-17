@@ -944,6 +944,13 @@ function openConsumer(
     }
   }
 
+  /** Adds one step to the append chain, the only writer of the source: steps never overlap. */
+  function chain(step: () => void | Promise<void>): void {
+    appendChain = appendChain.then(step);
+    // The fetch loop awaits the chain: a failed step rejects `done` there, said by its consumer.
+    appendChain.catch(() => {});
+  }
+
   /**
    * Appends what is held unless a hold applies ({@link holdShortfall}). Called after every fetch and
    * on every element event; the appends themselves go through ONE chain, so they stay in order.
@@ -952,9 +959,7 @@ function openConsumer(
     const shortfall = holdShortfall();
     noteHold(shortfall);
     if (shortfall !== null || held.length === 0 || !buffer) return;
-    appendChain = appendChain.then(drain);
-    // The fetch loop awaits the chain: a failed append rejects `done` there, said by its consumer.
-    appendChain.catch(() => {});
+    chain(drain);
   }
 
   /**
@@ -1125,8 +1130,7 @@ function openConsumer(
     console.info(
       `[media-seg] ${label} ${ref.mediaId}: seek to ${target.toFixed(1)} s - reads from segment ${to.index} (cursor ${cursor}), byte ${to.skip} of it`
     );
-    appendChain = appendChain.then(applyJump);
-    appendChain.catch(() => {});
+    chain(applyJump);
     poke();
     for (const wakeUp of jumpWaiters) wakeUp();
   }
@@ -1224,8 +1228,7 @@ function openConsumer(
       return;
     }
     const seconds = found.seconds;
-    appendChain = appendChain.then(() => setLearnedDuration(seconds));
-    appendChain.catch(() => {});
+    chain(() => setLearnedDuration(seconds));
   }
 
   /** Sets a length read from the tail on the source, unless the engine already knows one. */
