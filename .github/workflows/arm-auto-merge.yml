@@ -9,7 +9,7 @@
 # CONTRIBUTORS (Canari only, owner, 2026-12-16): THE GESTURE IS OPENING THE PULL REQUEST FOR THE
 # MAINTAINER'S ACCOUNT AND DEPENDABOT. EVERY OTHER AUTHOR WHO CAN PUSH HERE NEEDS TWO THINGS - the
 # `ready-to-merge` label, put on by somebody with write access (the author, when happy with the
-# result), AND an approval by a MAINTAINER (not the author, nor somebody who pushed to the branch, the owner's account excepted) on
+# result), AND an approval by a MAINTAINER (not the author, not somebody who pushed to the branch) on
 # the CURRENT head commit. Arming and the direct merge below both wait for the two, and a review
 # re-evaluates the arming, whichever of the label and the approval came first.
 # A FORK'S PULL REQUEST IS NEVER ARMED BY THIS WORKFLOW (owner, 2026-12-17), whatever its files or its
@@ -271,7 +271,7 @@ jobs:
             echo "#$PR: no maintainer approval on ${head:0:7} - pending."
             out "approved=false"
             post pending "Waits for a maintainer's approval of ${head:0:7}" || true
-            summary "Waits for an approval by a maintainer (not the author; somebody who pushed to the branch only if it is the owner's account) of the CURRENT commit ${head:0:7}. A later push asks again."
+            summary "Waits for an approval by a maintainer (not the author, nobody who pushed to the branch) of the CURRENT commit ${head:0:7}. A later push asks again."
           fi
       # canari-only:end
 
@@ -705,7 +705,7 @@ jobs:
                         echo "armable=false" >> "$GITHUB_OUTPUT"
                         if [ "$APPROVED" = 'true' ] || [ "$APPROVED" = 'false' ]; then
                           echo "#$PR carries $READY_LABEL but has no maintainer approval of $HEAD_SHA - not armed (a review arms it)."
-                          summary "Not armed: the $READY_LABEL label is there, but a maintainer (not the author; somebody who pushed to the branch only if it is the owner's account) has not approved the CURRENT commit yet. The approval arms it as soon as it is given."
+                          summary "Not armed: the $READY_LABEL label is there, but a maintainer (not the author, nobody who pushed to the branch) has not approved the CURRENT commit yet. The approval arms it as soon as it is given."
                           disarm_if_armed "its approval does not cover the current commit"
                           exit 0
                         fi
