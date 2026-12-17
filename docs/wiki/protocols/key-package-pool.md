@@ -870,10 +870,13 @@ meets one device pending in many groups. `revoked` and `unregistered` decide the
 of the row loop (`cannotBeAdded`). `expired` does NOT decide it: the device may still hold its leaf in
 another group's tree, and that row is vouched `active` (its queued Welcome kept), not deleted. So an
 `expired` answer (`expiredThisSweep`) is read only at the point where the package would be fetched -
-after the admission, refused-device and already-a-leaf branches, before the Add lock - and a row that
-reaches it is retired from the answer with no request and no lock: 344 asks for ONE device from five
-clients in a production day. THE WINDOW is the sweep: a device that publishes while later groups are
-processed is retired from them on the earlier answer, and `registerDevice` re-creates its rows. A group
+after the admission, refused-device and already-a-leaf branches AND after the Add lock (a group whose lock
+another client holds keeps its rows pending, as before: that client may be admitting this very device) -
+and a row that reaches it is retired from the answer with no request: 344 asks for ONE device from five
+clients in a production day. A tree that could not be read (`alreadyALeaf === null`) keeps its row, here
+and at the fetch's own `expired` branch. THE WINDOW is the sweep: a device that publishes while later
+groups are processed is retired from them on the earlier answer, and its rows come back only when it
+next registers (`registerDevice` re-creates them), so it joins those groups later. A group
 still claims one package per Add (one-time packages are spent per Add, correct). Pinned by
 `actions.pendingNotAdmitted.test.ts` (a leaf in G2's tree stays `active`; a newcomer row stays an ask).
 

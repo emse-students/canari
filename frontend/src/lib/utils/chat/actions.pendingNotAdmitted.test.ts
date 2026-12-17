@@ -80,7 +80,10 @@ describe('a pending device the gate did not admit', () => {
       mlsStateHex: null,
     }) as Conversation;
 
-  async function sweep(mlsService: IMlsService) {
+  async function sweep(
+    mlsService: IMlsService,
+    extra: { onJoinApprovalRequested?: (r: unknown) => void } = {}
+  ) {
     const log = vi.fn();
     await processPendingInvitations({
       mlsService,
@@ -89,6 +92,7 @@ describe('a pending device the gate did not admit', () => {
       conversations: new Map(GROUPS.map((g) => [g, conversation(g)])),
       requestReAdd: () => Promise.resolve(),
       log,
+      ...extra,
     });
     return log.mock.calls.flat().join('\n');
   }
@@ -141,8 +145,9 @@ describe('a pending device the gate did not admit', () => {
 
     expect(mlsService.fetchDeviceKeyPackage).toHaveBeenCalledTimes(1);
     expect(mlsService.deleteDeviceMembership).toHaveBeenCalledTimes(3);
-    // ONE lock for the one ask: the later groups need no Add, so none is taken for them.
-    expect(mlsService.acquireAddLock).toHaveBeenCalledTimes(1);
+    // The lock is taken per group BEFORE the answer is reused (a lock held elsewhere keeps its rows):
+    // the request is what is saved, not the lock.
+    expect(mlsService.acquireAddLock).toHaveBeenCalledTimes(3);
     expect(lines).toContain('2 more invitation(s) of it retired this sweep from that answer');
   });
 
@@ -172,6 +177,39 @@ describe('a pending device the gate did not admit', () => {
     expect(mlsService.fetchDeviceKeyPackage).toHaveBeenCalledTimes(1);
   });
 
+  it('an `expired` answer never retires a row of a group whose add lock is held elsewhere', async () => {
+    const mlsService = makeMls({
+      fetchDeviceKeyPackage: vi.fn().mockResolvedValue({ kind: 'none', reason: 'expired' }),
+      acquireAddLock: vi.fn(async (g: string) => g !== 'g2'),
+    } as Partial<IMlsService>);
+
+    await sweep(mlsService);
+
+    // Another client holds g2's lock and may be admitting this very device: the row stays pending.
+    expect(mlsService.deleteDeviceMembership).not.toHaveBeenCalledWith('peer', 'peer-dev', 'g2');
+    expect(mlsService.deleteDeviceMembership).toHaveBeenCalledWith('peer', 'peer-dev', 'g1');
+    expect(mlsService.deleteDeviceMembership).toHaveBeenCalledWith('peer', 'peer-dev', 'g3');
+  });
+
+  it('an `expired` answer keeps a row whose tree could not be read (not a "no leaf")', async () => {
+    // The membership read answers for the admission, then fails for the leaf check of g2.
+    const reads = new Map<string, number>();
+    const mlsService = makeMls({
+      fetchDeviceKeyPackage: vi.fn().mockResolvedValue({ kind: 'none', reason: 'expired' }),
+      getGroupMemberIdentities: vi.fn(async (g: string) => {
+        const n = (reads.get(g) ?? 0) + 1;
+        reads.set(g, n);
+        if (g === 'g2' && n > 1) throw new Error('tree unreadable');
+        return ['self:self-device', 'peer:old-phone'];
+      }),
+    } as Partial<IMlsService>);
+
+    await sweep(mlsService);
+
+    expect(mlsService.deleteDeviceMembership).not.toHaveBeenCalledWith('peer', 'peer-dev', 'g2');
+    expect(mlsService.deleteDeviceMembership).toHaveBeenCalledWith('peer', 'peer-dev', 'g1');
+  });
+
   it('an `expired` answer does not skip the admission of a later row: a newcomer is still an ask', async () => {
     const mlsService = makeMls({
       fetchDeviceKeyPackage: vi.fn().mockResolvedValue({ kind: 'none', reason: 'expired' }),
@@ -180,11 +218,15 @@ describe('a pending device the gate did not admit', () => {
       ),
     } as Partial<IMlsService>);
 
-    await sweep(mlsService);
+    const onJoinApprovalRequested = vi.fn();
+    await sweep(mlsService, { onJoinApprovalRequested });
 
     // g2's peer holds no leaf there: that row is a person's ask for a member, not a device of one
     // of theirs, and the first group's answer about a package does not delete it.
     expect(mlsService.deleteDeviceMembership).not.toHaveBeenCalledWith('peer', 'peer-dev', 'g2');
+    expect(onJoinApprovalRequested).toHaveBeenCalledWith(
+      expect.objectContaining({ groupId: 'g2', requesterUserId: 'peer' })
+    );
   });
 
   it('an admitted device is welcomed in every group, as before', async () => {

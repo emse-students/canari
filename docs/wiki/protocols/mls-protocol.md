@@ -2520,8 +2520,8 @@ so it never meets those two reasons. `mergeAccepted` owes them nothing,
 sweep registers nobody, sends no Welcome or history, retires the invitation, and answers every other
 invitation of that device in the same sweep from that answer - as it now does a `revoked` or
 `unregistered` key-package answer, which is about the device, not the group (an `expired` one is carried
-too, but only to the point where a later row would fetch a package, never over a row whose leaf is in
-the tree; [key-package-pool](key-package-pool.md#how-a-client-reads-a-key-package-404-and-which-answers-retire-an-invitation-floor-127)). The leaf stays in the tree with no seat; the stray sweep removes it. A `duplicate` answer names
+too, but only to the point where a later row would fetch a package, after its Add lock, never over a row
+whose leaf is in the tree or whose tree is unreadable; [key-package-pool](key-package-pool.md#how-a-client-reads-a-key-package-404-and-which-answers-retire-an-invitation-floor-127)). The leaf stays in the tree with no seat; the stray sweep removes it. A `duplicate` answer names
 no refusal (the first acceptance decided them and nothing records them), so a settled Add still owes
 that Welcome, and its typed refusal ends it: `404 WELCOME_TARGET_UNKNOWN` is
 `WelcomeTargetUnknownError`, terminal like `WELCOME_TARGET_NOT_MEMBER` (`isTerminalWelcomeRefusal`),

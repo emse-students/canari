@@ -746,10 +746,12 @@ export async function processPendingInvitations(params: {
   // production day). But unlike the three above it does not decide the row: a device whose pool
   // expired may STILL HAVE ITS LEAF in this group's tree, and that row is to be vouched `active`, not
   // deleted with its queued Welcome. So it is read only where the key package would have been
-  // fetched - after the admission, refused-device and already-a-leaf branches, before the lock.
+  // fetched - after the admission, refused-device and already-a-leaf branches AND after the Add lock
+  // (a group whose lock another client holds keeps its rows, as on main).
   // THE WINDOW is the sweep: a device that publishes a package while later groups are processed is
-  // retired from them on the earlier answer, and its rows come back when it registers (every
-  // `registerDevice` re-creates them), so nothing is lost, only delayed to that registration.
+  // retired from them on the earlier answer. Its rows come back when it next registers (every
+  // `registerDevice` re-creates them) - until then it is not added to those groups, a delay of that
+  // device's next connection, which the sweep's own `expired` answer already implied.
   const expiredThisSweep = new Set<string>();
 
   for (const [groupId, invitations] of byGroup) {
@@ -921,15 +923,6 @@ export async function processPendingInvitations(params: {
             continue;
           }
 
-          // AN EXPIRED DEVICE ALREADY ANSWERED THIS SWEEP (see `expiredThisSweep`): this row has no
-          // leaf and needs a package the device does not have. Retired from that answer, with no
-          // request and no lock taken for an Add that cannot be built.
-          if (expiredThisSweep.has(deviceKey)) {
-            answeredAgain.set(deviceKey, (answeredAgain.get(deviceKey) ?? 0) + 1);
-            retirePendingInvitation(mlsService, inv, groupId, log);
-            continue;
-          }
-
           // THIS ROW NEEDS A COMMIT, so the lock is taken now - before the package is claimed. The
           // tree read above is as good as one read under the lock: the lock never made the local
           // tree current (a holder's commit may still be in this device's queue when it releases),
@@ -937,6 +930,24 @@ export async function processPendingInvitations(params: {
           // and rebuilt below, its premise re-checked. A refusal ends this group's pass: the rows
           // left stay `pending`, for the next sweep (`takeLockForAnAdd` says so, once).
           if (!(await takeLockForAnAdd())) break;
+
+          // AN EXPIRED DEVICE ALREADY ANSWERED THIS SWEEP (see `expiredThisSweep`): this row needs a
+          // package the device does not have, so the request is saved. It sits AFTER the lock on
+          // purpose: a group whose add lock another client holds keeps its rows pending (the
+          // `break` above), exactly as before - that client may be admitting this very device. And a
+          // tree this device could not read (`alreadyALeaf === null`) is not a "no leaf": the row is
+          // kept, like every unreadable premise here.
+          if (expiredThisSweep.has(deviceKey)) {
+            if (alreadyALeaf === null) {
+              log(
+                `[PENDING] ${inv.deviceId} in ${groupId}: the tree is unreadable and the device's package expired - invitation kept, next sweep retries`
+              );
+              continue;
+            }
+            answeredAgain.set(deviceKey, (answeredAgain.get(deviceKey) ?? 0) + 1);
+            retirePendingInvitation(mlsService, inv, groupId, log);
+            continue;
+          }
 
           // CLAIM ONE DEVICE'S PACKAGE, NEVER THE ACCOUNT'S - and only for an Add that will be
           // built: AFTER the leaf check (a fulfilled invitation spends none) and AFTER the lock (a
@@ -992,6 +1003,14 @@ export async function processPendingInvitations(params: {
             // of the row. `expired` is carried only to the fetch point of later rows (above).
             if (refusalIsTemporary(answer.reason)) expiredThisSweep.add(deviceKey);
             else cannotBeAdded.set(deviceKey, answer.reason);
+            // AN EXPIRED POOL WITH A TREE THAT COULD NOT BE READ KEEPS ITS ROW: the device may hold its
+            // leaf here, and deleting the row would take its queued Welcome with it.
+            if (refusalIsTemporary(answer.reason) && alreadyALeaf === null) {
+              log(
+                `[PENDING] ${inv.deviceId} in ${groupId}: the tree is unreadable - invitation kept, next sweep retries`
+              );
+              continue;
+            }
             mlsService
               .deleteDeviceMembership(inv.userId, inv.deviceId, groupId)
               .catch(
