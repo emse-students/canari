@@ -133,13 +133,13 @@
     aria-label={label}
     tabindex="-1"
     style:z-index={layer.z}
-    class="bg-surface-elevated border-cn-border fixed flex flex-col overflow-hidden rounded-xl border shadow-lg {popoverWidth ===
+    class="bg-surface-elevated border-cn-border fixed flex flex-col overflow-hidden rounded-2xl border shadow-lg {popoverWidth ===
     'content'
       ? 'w-max'
       : 'w-max max-w-[min(22rem,calc(100vw-1rem))]'}"
     transition:fade={{ duration: 120 }}
   >
-    <div class="min-h-0 overflow-y-auto overscroll-contain p-1.5">
+    <div class="min-h-0 overflow-y-auto overscroll-contain p-1">
       {@render children()}
     </div>
     {#if footer}

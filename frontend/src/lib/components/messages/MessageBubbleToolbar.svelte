@@ -258,7 +258,8 @@
       : 'left-full ml-1'} {pinnedOpen ? 'opacity-100' : 'opacity-0 group-hover:opacity-100'}"
   >
     {#if !isDeleted && onReact}
-      <button
+      <Button
+        variant="bare"
         onclick={(e) => {
           e.stopPropagation();
           menuOpen = false;
@@ -270,11 +271,12 @@
         title={m.msg_react_label()}
       >
         <FaceSlightlySmilingPlus size={16} />
-      </button>
+      </Button>
     {/if}
 
     {#if !isDeleted && onReply}
-      <button
+      <Button
+        variant="bare"
         onclick={(e) => {
           e.stopPropagation();
           closeAll();
@@ -285,11 +287,12 @@
         title={m.msg_reply_label()}
       >
         <Reply size={16} />
-      </button>
+      </Button>
     {/if}
 
     {#if hasMenu}
-      <button
+      <Button
+        variant="bare"
         onclick={(e) => {
           e.stopPropagation();
           quickOpen = false;
@@ -301,7 +304,7 @@
         title={m.msg_more_actions_label()}
       >
         <Ellipsis size={16} />
-      </button>
+      </Button>
     {/if}
 
     <!--
@@ -318,7 +321,8 @@
       >
         {#each QUICK_REACTION_EMOJIS as emoji (emoji)}
           {@const isActive = userReactions.includes(emoji)}
-          <button
+          <Button
+            variant="bare"
             onclick={(e) => {
               e.stopPropagation();
               onReact?.(emoji);
@@ -332,10 +336,11 @@
             title={m.msg_react_with_emoji({ emoji })}
           >
             <EmojiText text={emoji} />
-          </button>
+          </Button>
         {/each}
         {#if onToggleEmojiPicker}
-          <button
+          <Button
+            variant="bare"
             onclick={(e) => {
               e.stopPropagation();
               quickOpen = false;
@@ -346,7 +351,7 @@
             title={m.msg_more_reactions_label()}
           >
             <Plus size={18} />
-          </button>
+          </Button>
         {/if}
       </div>
     {/if}
@@ -359,7 +364,8 @@
         role="menu"
       >
         {#if onForward}
-          <button
+          <Button
+            variant="bare"
             role="menuitem"
             onclick={(e) => {
               e.stopPropagation();
@@ -370,7 +376,7 @@
           >
             <Forward size={16} />
             {m.msg_forward_label()}
-          </button>
+          </Button>
         {/if}
         {#if onDownload}
           <Button
@@ -388,7 +394,8 @@
           </Button>
         {/if}
         {#if onPin}
-          <button
+          <Button
+            variant="bare"
             role="menuitem"
             onclick={(e) => {
               e.stopPropagation();
@@ -404,10 +411,11 @@
               <Pin size={16} />
               {m.msg_pin_label()}
             {/if}
-          </button>
+          </Button>
         {/if}
         {#if canEdit}
-          <button
+          <Button
+            variant="bare"
             role="menuitem"
             onclick={(e) => {
               e.stopPropagation();
@@ -418,10 +426,11 @@
           >
             <Pencil size={16} />
             {m.common_edit_label()}
-          </button>
+          </Button>
         {/if}
         {#if canDelete}
-          <button
+          <Button
+            variant="bare"
             role="menuitem"
             onclick={(e) => {
               e.stopPropagation();
@@ -432,7 +441,7 @@
           >
             <Trash2 size={16} />
             {m.common_delete_button()}
-          </button>
+          </Button>
         {/if}
       </div>
     {/if}

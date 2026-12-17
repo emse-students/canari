@@ -61,7 +61,7 @@ describe('the glass name pill', () => {
 
   it('hugs its content, centred, and fades only past the free width (owner, 2026-12-09)', () => {
     const at = header.indexOf("id: 'chat-title'");
-    const pill = header.slice(at, header.indexOf('</button>', at));
+    const pill = header.slice(at, header.indexOf('</Button>', at));
     expect(pill).toMatch(/flex max-w-full min-w-0 items-center/);
     expect(pill).not.toMatch(/flex-1|(?<![-w])w-full/);
     expect(pill).toContain('text-fade');

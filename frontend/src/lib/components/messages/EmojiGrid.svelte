@@ -1,4 +1,6 @@
 <script lang="ts">
+  import Button from '$lib/components/ui/Button.svelte';
+  import Input from '$lib/components/ui/Input.svelte';
   import { onMount, tick } from 'svelte';
   import { m } from '$lib/paraglide/messages';
   import EmojiText from '$lib/components/shared/EmojiText.svelte';
@@ -14,6 +16,7 @@
     type SkinTone,
   } from '$lib/utils/emojiCatalog';
   import { rankByTokens } from '$lib/utils/tolerantSearch';
+  import EmptyState from '$lib/components/shared/EmptyState.svelte';
   import {
     emojiPickerDataSource,
     getPreferredSkinTone,
@@ -133,8 +136,8 @@
 {#snippet emojiButton(entry: EmojiEntry, eager: boolean)}
   {@const emoji = withSkinTone(entry, tone)}
   {@const src = emojiPictureSrc(emoji, emojiStyle) ?? emojiPictureSrc(entry.emoji, emojiStyle)}
-  <button
-    type="button"
+  <Button
+    variant="bare"
     onclick={(event) => pick(entry, event)}
     class="flex aspect-square items-center justify-center rounded-lg transition-transform hover:scale-110 hover:bg-black/5 active:scale-95 dark:hover:bg-white/10"
     aria-label={entry.annotation}
@@ -159,20 +162,21 @@
     {:else}
       <span class="text-xl leading-none" aria-hidden="true">{emoji}</span>
     {/if}
-  </button>
+  </Button>
 {/snippet}
 
 <div class="flex min-h-0 flex-col" role="region" aria-label={m.emoji_picker_region_label()}>
   <div class="flex items-center gap-2 px-3 pt-3 pb-2">
-    <input
+    <Input
       type="search"
       bind:value={query}
       placeholder={m.emoji_picker_search_label()}
       aria-label={m.emoji_picker_search_label()}
-      class="bg-cn-bg text-text-main placeholder:text-text-muted min-w-0 flex-1 rounded-2xl border border-black/5 px-4 py-2 text-sm outline-none dark:border-white/10"
+      density="compact"
+      class="min-w-0 flex-1"
     />
-    <button
-      type="button"
+    <Button
+      variant="bare"
       onclick={() => (choosingTone = !choosingTone)}
       class="flex size-9 shrink-0 items-center justify-center rounded-xl text-xl hover:bg-black/5 dark:hover:bg-white/10"
       aria-label={m.emoji_picker_skin_tones_label()}
@@ -183,7 +187,7 @@
         text={tone === 0 ? TONE_SWATCH : `${TONE_SWATCH}${String.fromCodePoint(0x1f3fa + tone)}`}
         {emojiStyle}
       />
-    </button>
+    </Button>
   </div>
 
   {#if choosingTone}
@@ -193,8 +197,8 @@
       aria-label={m.emoji_picker_skin_tones_label()}
     >
       {#each SKIN_TONES as option (option)}
-        <button
-          type="button"
+        <Button
+          variant="bare"
           role="option"
           aria-selected={option === tone}
           onclick={() => chooseTone(option)}
@@ -211,7 +215,7 @@
               : `${TONE_SWATCH}${String.fromCodePoint(0x1f3fa + option)}`}
             {emojiStyle}
           />
-        </button>
+        </Button>
       {/each}
     </div>
   {/if}
@@ -224,8 +228,8 @@
     >
       {#each sections as section (section.category)}
         {@const tabSrc = emojiPictureSrc(section.entries[0].emoji, emojiStyle)}
-        <button
-          type="button"
+        <Button
+          variant="bare"
           role="tab"
           aria-selected={section.category === activeCategory}
           onclick={() => jumpTo(section.category)}
@@ -249,7 +253,7 @@
           {:else}
             <span aria-hidden="true">{section.entries[0].emoji}</span>
           {/if}
-        </button>
+        </Button>
       {/each}
     </div>
   {/if}
@@ -258,19 +262,15 @@
     {#if failed}
       <div class="flex h-full flex-col items-center justify-center gap-2 p-4 text-center">
         <p class="text-text-muted text-sm">{m.emoji_picker_network_error_message()}</p>
-        <button
-          type="button"
-          onclick={load}
-          class="bg-accent/15 text-accent-text rounded-lg px-3 py-1 text-sm font-semibold"
-        >
+        <Button variant="soft" size="compact" onclick={load}>
           {m.emoji_picker_retry()}
-        </button>
+        </Button>
       </div>
     {:else if entries === null}
-      <p class="text-text-muted p-4 text-center text-sm">{m.emoji_picker_loading_message()}</p>
+      <EmptyState layout="inline" titleLevel="p" title={m.emoji_picker_loading_message()} />
     {:else if results}
       {#if results.length === 0}
-        <p class="text-text-muted p-4 text-center text-sm">{m.emoji_picker_no_results()}</p>
+        <EmptyState layout="inline" titleLevel="p" title={m.emoji_picker_no_results()} />
       {:else}
         <h3 class="text-text-muted text-2xs px-1 pt-2 pb-1 font-bold">
           {m.emoji_picker_search_results_label()}

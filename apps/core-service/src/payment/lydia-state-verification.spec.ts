@@ -17,10 +17,14 @@ describe('verifyLydiaStateSignature', () => {
     expect(verifyLydiaStateSignature({ requestUuid: UUID }, 1250, KEY, signature)).toBe('verified');
   });
 
-  it('verifies over order_ref for a read by order_ref', () => {
+  it('never verifies a read by order_ref, and never accuses it of a mismatch', () => {
+    // Even a signature built over the order_ref (the composition once guessed) is NOT proof: what
+    // Lydia signs there is unmeasured (28/28 real requests failed it), so the verdict is "unprovable".
     const orderRef = 'product:p:c';
-    const signature = sign({ amount: '0.50', order_ref: orderRef });
-    expect(verifyLydiaStateSignature({ orderRef }, 50, KEY, signature)).toBe('verified');
+    const guessed = sign({ amount: '0.50', order_ref: orderRef });
+    expect(verifyLydiaStateSignature({ orderRef }, 50, KEY, guessed)).toBe('unprovable');
+    expect(verifyLydiaStateSignature({ orderRef }, 50, KEY, 'f'.repeat(32))).toBe('unprovable');
+    expect(verifyLydiaStateSignature({ orderRef }, 50, KEY, null)).toBe('unsigned');
   });
 
   it('writes the amount exactly as request/do sent it', () => {

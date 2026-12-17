@@ -1,4 +1,5 @@
 <script lang="ts">
+  import Input from '$lib/components/ui/Input.svelte';
   import Button from '$lib/components/ui/Button.svelte';
   import Modal from '$lib/components/shared/Modal.svelte';
   import { m } from '$lib/paraglide/messages';
@@ -149,13 +150,7 @@
             <label for="refund-amount" class="text-text-muted block text-xs font-semibold"
               >{m.asso_refund_amount_label()}</label
             >
-            <input
-              id="refund-amount"
-              type="text"
-              inputmode="decimal"
-              bind:value={amountTyped}
-              class="border-cn-border w-full rounded-xl border bg-transparent px-3 py-2.5 text-sm"
-            />
+            <Input id="refund-amount" inputmode="decimal" bind:value={amountTyped} class="w-full" />
             <p class="text-xs {amountTyped && !amountValid ? 'text-red-err' : 'text-text-muted'}">
               {amountTyped && !amountValid
                 ? m.asso_refund_amount_error({ amount: formatAmount(remainingCents) })
@@ -167,13 +162,12 @@
           <label for="refund-reason" class="text-text-muted block text-xs font-semibold"
             >{m.asso_refund_reason_label()}</label
           >
-          <input
+          <Input
             id="refund-reason"
-            type="text"
             maxlength="500"
             bind:value={reason}
             placeholder={m.asso_refund_reason_placeholder()}
-            class="border-cn-border w-full rounded-xl border bg-transparent px-3 py-2.5 text-sm"
+            class="w-full"
           />
         </div>
         <div class="flex justify-end gap-2">

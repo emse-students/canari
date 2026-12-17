@@ -1,4 +1,5 @@
 <script lang="ts">
+  import { fromAction } from 'svelte/attachments';
   import EmojiText from '$lib/components/shared/EmojiText.svelte';
   import {
     ChevronLeft,
@@ -311,35 +312,37 @@
 {#if glass}
   <div class="chat-header-phone flex items-center gap-2 px-(--chat-side-inset) py-2 md:hidden">
     {#if onBack}
-      <button
+      <Button
+        variant="bare"
         type="button"
         onclick={onBack}
         aria-label={m.chat_back_label()}
         title={m.chat_back_label()}
-        use:nativeGlassPiece={{
+        {@attach fromAction(nativeGlassPiece, () => ({
           id: 'chat-back',
           label: m.chat_back_label(),
           icon: ChevronLeft,
           onClick: onBack,
-        }}
+        }))}
         class="glass-chrome ui-icon-button text-text-main focus-visible:ring-accent-icon rounded-full transition-transform outline-none focus-visible:ring-2 active:scale-95"
       >
         <ChevronLeft size={22} strokeWidth={2.25} />
-      </button>
+      </Button>
     {/if}
 
     <div class="flex min-w-0 flex-1 justify-center">
-      <button
+      <Button
+        variant="bare"
         type="button"
         onclick={openPill}
         aria-label={pillLabel}
-        use:nativeGlassPiece={{
+        {@attach fromAction(nativeGlassPiece, () => ({
           id: 'chat-title',
           label: pillLabel,
           title: effectiveDisplayName,
           avatar: true,
           onClick: openPill,
-        }}
+        }))}
         class="glass-chrome focus-visible:ring-accent-icon flex max-w-full min-w-0 items-center gap-2 rounded-full py-1 pr-4 pl-1 transition-transform outline-none focus-visible:ring-2 active:scale-[0.98]"
       >
         {#if isChannel}
@@ -381,7 +384,7 @@
         <span data-glass-title class="text-text-main text-fade min-w-0 text-sm font-bold">
           <EmojiText text={effectiveDisplayName} />
         </span>
-      </button>
+      </Button>
     </div>
 
     <span
@@ -412,13 +415,14 @@
   <!-- Back button (mobile) - fixed width so the avatar stays centered -->
   <div class="flex w-8 shrink-0 items-center justify-start md:hidden">
     {#if onBack}
-      <button
+      <Button
+        variant="bare"
         onclick={onBack}
         aria-label={m.chat_back_label()}
         class="ui-icon-button text-text-muted hover:text-text-main focus-visible:ring-accent-icon rounded-xl transition-all outline-none hover:bg-black/5 focus-visible:ring-2 active:scale-95 dark:hover:bg-white/10"
       >
         <ChevronLeft size={24} />
-      </button>
+      </Button>
     {/if}
   </div>
 
@@ -504,7 +508,8 @@
         <span id="chat-call-blocked-reason" class="sr-only">{callBlockedTitle}</span>
       {/if}
       {#if onStartAudioCall}
-        <button
+        <Button
+          variant="bare"
           onclick={onStartAudioCall}
           disabled={callBlockedTitle !== undefined}
           aria-label={m.chat_audio_call_label()}
@@ -513,10 +518,11 @@
           class="ui-icon-button text-text-muted hover:text-text-main focus-visible:ring-accent-icon rounded-xl transition-all outline-none hover:bg-black/5 focus-visible:ring-2 active:scale-95 disabled:cursor-not-allowed disabled:opacity-50 dark:hover:bg-white/10"
         >
           <Phone size={20} strokeWidth={2.5} />
-        </button>
+        </Button>
       {/if}
       {#if onStartVideoCall}
-        <button
+        <Button
+          variant="bare"
           onclick={onStartVideoCall}
           disabled={callBlockedTitle !== undefined}
           aria-label={m.chat_video_call_label()}
@@ -525,12 +531,13 @@
           class="ui-icon-button text-text-muted hover:text-text-main focus-visible:ring-accent-icon rounded-xl transition-all outline-none hover:bg-black/5 focus-visible:ring-2 active:scale-95 disabled:cursor-not-allowed disabled:opacity-50 dark:hover:bg-white/10"
         >
           <Video size={20} strokeWidth={2.5} />
-        </button>
+        </Button>
       {/if}
     {/if}
 
     {#if onOpenMembers}
-      <button
+      <Button
+        variant="bare"
         onclick={onOpenMembers}
         aria-label={m.chat_channel_members_title()}
         title={m.common_members_label()}
@@ -540,23 +547,25 @@
           : 'text-text-muted hover:text-text-main hover:bg-black/5 dark:hover:bg-white/10'}"
       >
         <Users size={20} strokeWidth={2.5} />
-      </button>
+      </Button>
     {/if}
 
     {#if onOpenMedia}
-      <button
+      <Button
+        variant="bare"
         onclick={onOpenMedia}
         aria-label={m.chat_media_links_files_label()}
         title={m.chat_media_links_files_label()}
         class="ui-icon-button text-text-muted hover:text-text-main focus-visible:ring-accent-icon rounded-xl transition-all outline-none hover:bg-black/5 focus-visible:ring-2 active:scale-95 dark:hover:bg-white/10"
       >
         <Images size={20} strokeWidth={2.5} />
-      </button>
+      </Button>
     {/if}
 
     {#if onToggleSearch}
-      <button
-        bind:this={searchToggleEl}
+      <Button
+        variant="bare"
+        bind:el={searchToggleEl}
         onclick={onToggleSearch}
         aria-label={m.chat_search_in_conversation_label()}
         title={m.chat_search_title()}
@@ -565,7 +574,7 @@
           : 'text-text-muted hover:text-text-main hover:bg-black/5 dark:hover:bg-white/10'}"
       >
         <Search size={20} strokeWidth={2.5} />
-      </button>
+      </Button>
     {/if}
 
     <!--
@@ -576,7 +585,8 @@
       back to.
     -->
     {#if !isSelfConversation}
-      <button
+      <Button
+        variant="bare"
         onclick={onOpenSettings}
         aria-label={isChannel
           ? m.chat_channel_settings_label()
@@ -587,7 +597,7 @@
         title={m.chat_settings_title()}
       >
         <Settings size={20} strokeWidth={2.5} />
-      </button>
+      </Button>
     {:else if onDeleteSelfConversation}
       <Button
         variant="ghost"
