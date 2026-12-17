@@ -455,7 +455,7 @@
   }
   /* The shared glass recipe (`.glass-chrome`: blur, saturate, a hairline edge) on DARK tokens, fixed
      for the live whatever the theme: the picture behind is the video, never the theme's surface. */
-  .live-chat-glass {
+  :global(.live-chat-glass) {
     background: color-mix(in srgb, var(--color-cn-scrim) 45%, transparent);
     -webkit-backdrop-filter: blur(18px) saturate(180%);
     backdrop-filter: blur(18px) saturate(180%);

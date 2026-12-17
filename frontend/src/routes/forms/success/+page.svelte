@@ -1,7 +1,6 @@
 <script lang="ts">
   import { page } from '$app/state';
   import { onDestroy, onMount, untrack } from 'svelte';
-  import { Loader } from '@lucide/svelte';
   import EmptyState from '$lib/components/shared/EmptyState.svelte';
   import Button from '$lib/components/ui/Button.svelte';
   import { m } from '$lib/paraglide/messages';
@@ -116,8 +115,7 @@
         : status === 'error' || status === 'declined' || status === 'ended'
           ? 'error'
           : 'default'}
-      icon={status === 'loading' ? Loader : undefined}
-      iconClass={status === 'loading' ? 'animate-spin' : ''}
+      loading={status === 'loading'}
       titleLevel={status === 'loading' ? 'p' : 'h1'}
       title={status === 'loading' ? m.form_success_verifying() : STATUS_TITLE[status]()}
       description={status === 'loading'

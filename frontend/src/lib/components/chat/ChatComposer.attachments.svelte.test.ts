@@ -182,12 +182,13 @@ describe('a pending file without a thumbnail', () => {
       expect(tile).toBeTruthy();
       const rows = [...tile.children].filter((c) => !(c instanceof HTMLImageElement));
       const cross = tile.querySelector('button[aria-label]')!;
+      const positioned = (el: Element) => el.className.split(/\s+/).includes('absolute');
       const nameRow = [...tile.querySelectorAll<HTMLElement>('[title]')].find(
         (e) => e.getAttribute('title') === name
       )!;
       // Nothing is positioned on top of another: neither the cross nor the name is absolute.
-      expect(cross.className).not.toContain('absolute');
-      expect(nameRow.className).not.toContain('absolute');
+      expect(positioned(cross)).toBe(false);
+      expect(positioned(nameRow)).toBe(false);
       expect(nameRow.className).toContain('truncate');
       // Three rows: the cross, the glyph, the name.
       expect(rows.filter((r) => !r.className.includes('pointer-events-none'))).toHaveLength(3);

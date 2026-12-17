@@ -12,15 +12,15 @@
    * `announce` makes the text a polite status region, for an answer that replaces a spinner.
    */
   import type { Component, Snippet } from 'svelte';
-  import { Ban, CircleCheck, CircleX } from '@lucide/svelte';
+  import { Ban, CircleCheck, CircleX, Loader } from '@lucide/svelte';
 
   type Tone = 'default' | 'success' | 'cancelled' | 'error';
 
   interface Props {
     /** Lucide (or compatible) icon component rendered above the title; a tone has its own default. */
     icon?: Component<{ size?: number; class?: string }>;
-    /** Extra classes for the glyph itself (`animate-spin` for a loading state). */
-    iconClass?: string;
+    /** A spinner in place of the glyph, at full strength (the faint `default` icon would hide it). */
+    loading?: boolean;
     /** Pixel size passed to the icon component. */
     iconSize?: number;
     /** Bold heading displayed below the icon. */
@@ -46,7 +46,7 @@
   let {
     icon,
     iconSize,
-    iconClass = '',
+    loading = false,
     title,
     description,
     tone = 'default',
@@ -82,14 +82,18 @@
 </script>
 
 <div class="text-text-muted {root} {className}">
-  {#if Icon}
+  {#if loading}
+    <div class="mb-4">
+      <Loader size={iconSize ?? 40} class="animate-spin" />
+    </div>
+  {:else if Icon}
     {#if tone === 'default'}
       <div class="mb-4 opacity-20">
-        <Icon {size} class={iconClass} />
+        <Icon {size} />
       </div>
     {:else}
       <div class="mb-4 rounded-full p-4 {DISC[tone]}">
-        <Icon {size} class={iconClass} />
+        <Icon {size} />
       </div>
     {/if}
   {/if}

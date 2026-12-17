@@ -533,7 +533,7 @@
   disabled={isInert}
   aria-disabled={isInert}
   onclick={onOpen}
-  class="flex w-full items-start gap-3 rounded-lg px-2 py-2.5 text-left transition-colors {isInert
+  class="flex w-full items-start gap-3 rounded-lg px-2 py-2.5 text-left transition-colors disabled:opacity-100 aria-disabled:opacity-100 {isInert
     ? 'cursor-default'
     : 'hover:bg-black/5 dark:hover:bg-white/10'}"
 >

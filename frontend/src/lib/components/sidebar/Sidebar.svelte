@@ -625,7 +625,7 @@
   <Button
     variant="bare"
     type="button"
-    class="fixed inset-0 z-(--z-nav-drawer-scrim) bg-black/30 md:hidden"
+    class="fixed inset-0 z-(--z-nav-drawer-scrim) bg-black/30 focus-visible:ring-0 md:hidden"
     {@attach fromAction(coversScreen, () => true)}
     onclick={() => onCloseDrawer?.()}
     aria-label={m.sidebar_close_panel_aria()}

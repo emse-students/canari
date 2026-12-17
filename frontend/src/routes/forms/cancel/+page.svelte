@@ -1,7 +1,6 @@
 <script lang="ts">
   import { page } from '$app/state';
   import { onMount } from 'svelte';
-  import { Loader } from '@lucide/svelte';
   import EmptyState from '$lib/components/shared/EmptyState.svelte';
   import Button from '$lib/components/ui/Button.svelte';
   import { m } from '$lib/paraglide/messages';
@@ -67,8 +66,7 @@
     <EmptyState
       layout="inline"
       tone={view === 'paid' ? 'success' : view === 'overCapacity' ? 'default' : 'cancelled'}
-      icon={view === 'loading' ? Loader : undefined}
-      iconClass={view === 'loading' ? 'animate-spin' : ''}
+      loading={view === 'loading'}
       titleLevel={view === 'loading' ? 'p' : 'h1'}
       title={view === 'loading'
         ? m.form_success_verifying()

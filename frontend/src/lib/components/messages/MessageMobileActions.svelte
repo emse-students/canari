@@ -289,7 +289,7 @@
     <div class="absolute inset-0" transition:fade={{ duration: 180 }}>
       <Button
         variant="bare"
-        class="absolute inset-0 cursor-default bg-black/45 outline-none"
+        class="absolute inset-0 cursor-default bg-black/45 outline-none focus-visible:ring-0"
         aria-label={m.msg_close_actions_label()}
         onclick={onClose}
       ></Button>

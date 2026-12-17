@@ -122,15 +122,17 @@
    * in scale order and the default would otherwise be the later rule (the lesson of controlClasses.ts).
    */
   const BARE_BASE =
-    'cursor-pointer outline-none aria-disabled:pointer-events-none aria-disabled:opacity-50 disabled:cursor-not-allowed';
+    'cursor-pointer outline-none aria-disabled:pointer-events-none disabled:cursor-not-allowed';
   const BARE_RING = 'focus-visible:ring-4 focus-visible:ring-inset focus-visible:ring-accent/50';
-  const BARE_DIMMING = 'disabled:opacity-50';
+  const BARE_DIMMING = 'aria-disabled:opacity-50 disabled:opacity-50';
 
   /** The `bare` class list for a caller class, leaving out each default the caller overrides. */
   function bareClasses(caller: string): string {
     const tokens = caller.split(/\s+/);
     const ownRing = tokens.some((t) => /^(?:focus-visible|focus):ring/.test(t));
-    const ownDimming = tokens.some((t) => t.startsWith('disabled:opacity-'));
+    const ownDimming = tokens.some(
+      (t) => t.startsWith('disabled:opacity-') || t.startsWith('aria-disabled:opacity-')
+    );
     return [BARE_BASE, ownRing ? '' : BARE_RING, ownDimming ? '' : BARE_DIMMING, caller]
       .filter(Boolean)
       .join(' ');

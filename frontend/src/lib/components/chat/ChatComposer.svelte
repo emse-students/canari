@@ -88,6 +88,7 @@
   import { isNarrowChatLayout, NARROW_CHAT_QUERY, onViewportChange } from '$lib/utils/viewport';
   import type { MentionRosterMember } from '$lib/utils/users/mentionRoster';
   import type { MediaLoudness } from '$lib/video/loudnessMeter';
+  import MediaThumbRemoveButton from '$lib/components/posts/MediaThumbRemoveButton.svelte';
   import { placeholderDataUrl } from '$lib/utils/mediaPlaceholder';
 
   interface ReplyTo {
@@ -1088,16 +1089,12 @@
                     <VoiceMessagePlayer src={previewUrls[key]} />
                   {/if}
                   {#if onRemovePendingFile}
-                    <Button
-                      variant="bare"
-                      type="button"
-                      class="absolute -top-1.5 -right-1.5 inline-flex h-6 w-6 items-center justify-center rounded-full bg-black/50 text-white shadow-sm transition-all duration-200 outline-none hover:scale-105 hover:bg-red-500 focus-visible:ring-2 focus-visible:ring-red-500 active:scale-95"
-                      onclick={() => onRemovePendingFile(index)}
-                      aria-label={m.chat_remove_file_label()}
+                    <MediaThumbRemoveButton
+                      class="absolute -top-1.5 -right-1.5"
+                      label={m.chat_remove_file_label()}
                       title={m.common_remove_label()}
-                    >
-                      <X size={14} strokeWidth={2.5} />
-                    </Button>
+                      onclick={() => onRemovePendingFile(index)}
+                    />
                   {/if}
                 </div>
               {:else}
@@ -1128,16 +1125,12 @@
                     {/if}
                     <div class="relative flex justify-end p-1.5">
                       {#if onRemovePendingFile}
-                        <Button
-                          variant="bare"
-                          type="button"
-                          class="inline-flex h-6 w-6 items-center justify-center rounded-full bg-black/50 text-white shadow-sm transition-all duration-200 outline-none hover:scale-105 hover:bg-red-500 focus-visible:ring-2 focus-visible:ring-red-500 active:scale-95"
-                          onclick={() => onRemovePendingFile(index)}
-                          aria-label={m.chat_remove_file_label()}
+                        <MediaThumbRemoveButton
+                          class="relative"
+                          label={m.chat_remove_file_label()}
                           title={m.common_remove_label()}
-                        >
-                          <X size={14} strokeWidth={2.5} />
-                        </Button>
+                          onclick={() => onRemovePendingFile(index)}
+                        />
                       {:else}
                         <span class="h-6"></span>
                       {/if}
@@ -1210,16 +1203,12 @@
 
                   <!-- Remove button. -->
                   {#if hasThumb && onRemovePendingFile}
-                    <Button
-                      variant="bare"
-                      type="button"
-                      class="absolute top-1.5 right-1.5 inline-flex h-6 w-6 scale-90 items-center justify-center rounded-full bg-black/50 text-white opacity-100 shadow-sm transition-all duration-200 outline-none hover:scale-105 hover:bg-red-500 focus-visible:opacity-100 focus-visible:ring-2 focus-visible:ring-red-500 active:scale-95 sm:opacity-0 sm:group-hover/file:opacity-100"
-                      onclick={() => onRemovePendingFile(index)}
-                      aria-label={m.chat_remove_file_label()}
+                    <MediaThumbRemoveButton
+                      class="absolute top-1.5 right-1.5 focus-visible:opacity-100 sm:opacity-0 sm:group-hover/file:opacity-100"
+                      label={m.chat_remove_file_label()}
                       title={m.common_remove_label()}
-                    >
-                      <X size={14} strokeWidth={2.5} />
-                    </Button>
+                      onclick={() => onRemovePendingFile(index)}
+                    />
                   {/if}
                 </div>
               {/if}
