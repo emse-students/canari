@@ -4099,6 +4099,9 @@ request whose author is neither the repository owner's account nor Dependabot is
 It needs TWO things, both on its current head commit: **the `ready-to-merge` label**, put on by somebody
 with write access (its author, when happy with the result), AND **an approval by a maintainer** (a
 repository role in `MAINTAINER_ROLES`) who is neither its author nor somebody who pushed to its branch.
+The owner's account is the one exception to the last rule: it may repair a contributor's branch and then
+approve its last commit, because its own commits need no approval anywhere and it is, for now, the only
+maintainer (2026-12-17, #4969).
 A colleague with write access whose AI-written visual change was merged before anyone looked is what asked
 for it. The owner's and Dependabot's pull requests are as before: automatic, no label, no approval.
 
