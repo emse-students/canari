@@ -158,7 +158,7 @@ function writeAll(userId: string, entries: OwedWrite[]): void {
 }
 
 const REFUSED_KEPT = 50;
-const refusedKey = (userId: string) => `${storageKey(userId)}:refused`;
+const refusedKey = ACCOUNT_KEY.owedWritesRefused;
 
 function readRefused(userId: string): string[] {
   try {
