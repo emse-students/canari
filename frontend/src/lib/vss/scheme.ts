@@ -6,7 +6,7 @@ import { dispositifHex, judged, vssEngine, VssError } from './engine';
 import { SCHEME_PINS } from './pins';
 
 /** A referent's phone. */
-export interface ReferentDevice {
+interface ReferentDevice {
   id: string;
   platform: number;
 }

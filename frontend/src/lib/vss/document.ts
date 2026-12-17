@@ -33,7 +33,7 @@ const VERSION = 1;
  * The questions a report may hold. No file (its routes are still to come), no price, no audience: the
  * builder's other types need a server that reads the answers.
  */
-export const REPORT_QUESTION_TYPES: readonly string[] = [
+const REPORT_QUESTION_TYPES: readonly string[] = [
   'short_text',
   'long_text',
   'single_choice',
