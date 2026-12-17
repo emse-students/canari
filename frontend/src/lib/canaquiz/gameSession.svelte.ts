@@ -104,6 +104,11 @@ export class GameSession {
     }
   }
 
+  /** Whether the server refused this screen its state (401, 403, 404): it is not in this game. */
+  isRefused(): boolean {
+    return this.refused;
+  }
+
   /** Reachability returned: re-read once if the last read got no answer; an answered failure is left alone. */
   private onReachableAgain(): void {
     if (this.closed) return;

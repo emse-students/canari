@@ -63,25 +63,16 @@ Avant chaque commit :
 cd frontend && bun run check && bun run lint && bun run format
 ```
 
-Le hook de pre-commit balaye tout le frontend (2-3 min) et re-stage le resultat. Ne jamais le
-contourner : si un hook echoue, la cause se corrige. Pour la chaine complete en local :
-`make run-ci`. Pour les tests : `make test`.
-
-**Depuis le 15 novembre 2026, ce que la pull request verifie est verifie avant elle** (decision du
-proprietaire : *"tout ce qui est verifie a la PR devrait etre verifie au commit, la fusion de PR
-devrait etre une formalite"*). Trois niveaux :
-
-| Quand | Ce qui tourne | Combien de temps |
-|---|---|---|
-| **au commit** | les verifications rapides des fichiers indexes seulement : liens du wiki, plan regenere, garde des donnees privees, cliquets et listes autorisees, tests unitaires du module touche | quelques secondes de plus |
-| **au push** | le hook fusionne d'abord le dernier `origin/main` dans une branche de travail (jamais dans une branche `release/*` ni un tag ; un push sur `main` est refuse), puis lance ce que la CI lancerait pour les fichiers modifies (memes filtres) ; les suites completes restent a la CI | quelques secondes pour de la doc, jusqu'a une heure pour un changement qui touche tout ; en arriere-plan |
-| **en CI seulement** | ce qu'un poste Windows ne peut pas faire : compilation iOS, specs d'integration PostgreSQL, appels de bout en bout, scans d'images | la seule chose propre a la PR |
-
-Deux choses a savoir. **Si le push a fusionne `origin/main`, il refuse une fois** (git avait deja
-choisi le commit a envoyer) : relancer le meme `git push`, il passe aussitot. **Une variable doit
-etre posee sur chaque poste** : `DOCS_PRIVATE_DENYLIST_FILE`, le chemin de la liste des noms prives
-(hors du depot), ou `none` si le poste n'en a pas - sinon le hook refuse. Le detail et les mesures :
-[cicd](../wiki/cicd.md#checks-at-commit-at-push-and-in-ci-only).
+**Les hooks sont legers, pour tout le monde** (proprietaire, 2026-12-16 : *"Le minimum, la CI fait le
+reste"*). Au **commit**, le hook formate et lint les seuls fichiers indexes (quelques secondes, deux
+fils d'execution, jamais tous les coeurs). Au **push**, il lance les controles qui prennent des
+secondes (liens du wiki, plan, garde des donnees privees, cliquets, lockfiles, typecheck des services
+touches, lint des fichiers frontend modifies) et **ne fusionne rien** : la CI teste la pull request
+fusionnee sur `main`. Aucune variable d'environnement n'est obligatoire : sans
+`DOCS_PRIVATE_DENYLIST_FILE`, le hook dit que la moitie "noms prives" du scan n'a pas tourne, et
+c'est tout - sauf sur une machine qui a les notes privees (le dossier `../../canari-private-docs`) : elle refuse et donne la ligne `export DOCS_PRIVATE_DENYLIST_FILE=none`. Tout le reste est a la CI, qui decide. La chaine complete est une commande, jamais un
+hook : `make run-ci` (`local-ci.sh all`). Ne jamais contourner un hook : si l'un echoue, la cause se
+corrige. Le detail et ce qui couvre quoi : [cicd](../wiki/cicd.md#checks-at-commit-at-push-and-in-ci-only).
 
 ---
 
@@ -91,11 +82,13 @@ etre posee sur chaque poste** : `DOCS_PRIVATE_DENYLIST_FILE`, le chemin de la li
 git switch -c fix/description-courte
 # ... travail, commits ...
 git push -u origin HEAD
-gh pr create
-# c'est tout. Elle se merge toute seule quand "CI passed" est vert.
+gh pr create --draft
+gh pr ready
+# Le compte du proprietaire et Dependabot : c'est tout, ils se mergent seuls quand "CI passed" est vert.
+# Tout autre auteur : le label `ready-to-merge` ET l'approbation d'un mainteneur (voir plus bas).
 ```
 
-**Le geste humain, c'est OUVRIR la pull request - pas la fusionner.** Ce qui se passe ensuite, dans
+**Le geste humain, c'est OUVRIR la pull request - pas la fusionner** (pour une contribution d'un autre auteur : le label `ready-to-merge` et l'approbation d'un mainteneur, voir plus bas). Ce qui se passe ensuite, dans
 l'ordre :
 
 | # | quand | ce qui se passe |
@@ -104,7 +97,7 @@ l'ordre :
 | 2 | dans `ci.yml` | `Detect changes` lit les chemins modifies et decide quels jobs tournent, puis ceux-la tournent en parallele : Rust (5 crates), `Boot the real AppModule` (4 services NestJS), tests TS, frontend (vitest + lint + `svelte-check` + build), self-tests du banc d'essai, self-tests des scripts CI |
 | 3 | a cote, **non obligatoires** | CodeQL, recherche de secrets, audit des vulnerabilites de dependances |
 | 4 | quand tout est fini | **`CI passed`** agrege les resultats. `success` **et** `skipped` passent ; `failure` et `cancelled` non |
-| 5 | `CI passed` vert | **GitHub fusionne tout seul**, en squash, et supprime la branche. Aucune approbation |
+| 5 | `CI passed` vert | **GitHub fusionne tout seul**, en squash, et supprime la branche. Aucune approbation pour le proprietaire et Dependabot, celle d'un mainteneur pour les autres |
 | 6 | la fusion atterrit sur `main` | elle **declenche un evenement `push`**, donc `ci.yml` retourne une deuxieme fois, sur le `main` reellement fusionne |
 | 7 | ensuite | **rien**. Aucun deploiement, aucun store, aucun bump de version |
 
@@ -123,18 +116,29 @@ refusees** sur des commits qui avaient pourtant ete testes.
 **Si tu repousses sur la branche**, tout recommence : l'auto-merge se re-arme (deja arme = succes,
 pas une erreur) et la CI retourne sur le nouveau commit de fusion.
 
-**Trois cas ou l'auto-merge ne s'arme pas**, volontairement : un brouillon (*draft*), une pull
-request de Dependabot (elle a son propre plafond, qui existe parce que `postgres 15 -> 18` est passe
-sur une suite entierement verte et a coupe la production 33 minutes), et une contribution
-exterieure.
+**Quand l'auto-merge ne s'arme pas**, volontairement : un brouillon (*draft*) ; une
+contribution d'un *fork* (un mainteneur la fusionne) ; une pull request qui touche aux fichiers du
+proprietaire (migrations approuvees, workflow d'armement, garde de release) ; et, **depuis le
+2026-12-16, toute pull request dont l'auteur n'est ni le compte du proprietaire ni Dependabot, tant
+qu'elle n'a pas le label `ready-to-merge` ET l'approbation d'un mainteneur.** Le label est **le geste de son auteur** (ou de toute personne ayant les droits d'ecriture) : il le pose quand
+il est satisfait du resultat. **Il faut aussi l'approbation d'un mainteneur** (role `admin` ou `maintain`,
+pas l'auteur) **sur le dernier commit** - le statut `Maintainer approval`, que la regle de la branche
+exige aussi contre le bouton de fusion - puis GitHub fusionne tout seul quand `CI passed` est vert. Le retirer annule l'armement. **Le label vaut pour la branche, l'approbation pour un
+commit** : une poussee apres l'approbation desarme (le nouveau commit n'est pas approuve), et
+l'approbation suivante arme de nouveau, sans toucher au label. Seul un label pose par un compte avec droits d'ecriture compte (un compte "triage" ne peut rien
+armer). Le resume du run dit "attend le label" quand c'est la raison. La table complete :
+[cicd](../wiki/cicd.md#who-arms-a-pull-request-the-maintainer-and-dependabot-by-themselves-everyone-else-by-label-and-a-maintainers-approval-2026-12-16).
+Une pull request de Dependabot a son propre plafond, qui existe parce que `postgres 15 -> 18` est
+passe sur une suite entierement verte et a coupe la production 33 minutes.
 
-**Aucune approbation n'est requise.** C'est delibere et c'est ta propre regle : *"Je prefere blinder
+**Aucune approbation n'est requise pour le compte du proprietaire ni pour Dependabot.** C'est delibere et c'est ta propre regle : *"Je prefere blinder
 de test et faire les choses automatiquement qu'avoir une revue humaine qui n'arrive jamais."* Une
-file d'attente que personne ne vide est pire que la fusion qu'elle empeche. La pull request est la
+file d'attente que personne ne vide est pire que la fusion qu'elle empeche. Les contributions des autres
+auteurs, elles, attendent un mainteneur : c'est la seule revue humaine, et elle est voulue. La pull request est la
 pour deux choses que le push direct ne donnait pas : un diff lisible, et un run de CI sur le
 resultat **fusionne** plutot que sur la branche seule.
 
-**Un seul controle est obligatoire : `CI passed`.** C'est un job d'agregation qui verifie que tous
+**Un seul controle est obligatoire pour le proprietaire : `CI passed`** (plus `Maintainer approval`, qui passe tout seul pour lui, une fois la regle de la branche mise a jour). C'est un job d'agregation qui verifie que tous
 les autres ont reussi ou n'avaient rien a faire. Il ne pouvait pas y en avoir d'autre : chaque vrai
 job de `ci.yml` est derriere un filtre de chemins, et un controle obligatoire qui est *saute* soit
 bloque la fusion pour toujours, soit passe pour rien. Sur une pull request qui ne touche que de la

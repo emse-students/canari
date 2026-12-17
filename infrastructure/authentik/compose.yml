@@ -39,12 +39,11 @@ services:
     # old `/var/lib/postgresql/data` even when it is empty (why Dependabot's #2742 never became
     # healthy). So the tag, the mount and the volume name move in ONE commit, and the old volume
     # `database` is left behind untouched as the rollback. Procedure, rehearsal and numbers:
-    # docs/wiki/infrastructure/authentik.md. Pinned by its OWN digest: it was Canari's until Canari's
-    # docker-compose.prod.yml moved to a newer 18-alpine build on 2026-11-13, so the host is not
-    # assumed to hold this image for Canari's sake. Moving it is a hand step in its own window
-    # (docs/wiki/backlog.d/authentik-and-identity-provider-operations.md). The next major is
+    # docs/wiki/infrastructure/authentik.md. Pinned by its OWN digest, the one production runs since
+    # 2026-12-17: no release deploys it, so moving it is a hand step in a window the owner picks
+    # (docs/wiki/infrastructure/authentik.md, "Moving the PostgreSQL build"). The next major is
     # the same operation again: `postgres` stays refused by name in .github/scripts/lib/ceiling.sh.
-    image: docker.io/library/postgres:18-alpine@sha256:898c60cb390d1085bc97bdd6a1ae968757421df394b071848b52b1c09c89d6a5
+    image: docker.io/library/postgres:18-alpine@sha256:5a7b763f3942d5a6fb42d1d966db8b86de69dfb6ebe7a95670231bc110622a9d
     restart: unless-stopped
     env_file:
       - .env

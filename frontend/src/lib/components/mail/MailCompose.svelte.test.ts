@@ -22,6 +22,13 @@ import {
 import { MAIL_DRAFT_AUTOSAVE_IDLE_MS } from '$lib/mail/mailDraftAutosave';
 import { saveDraftRequest, sendMsgRequest } from '$lib/mail/zimbraRequests';
 import { OWN_DRAFT } from '$lib/mail/mailTypes';
+
+const downloadDecryptedFile = vi.hoisted(() => vi.fn(async () => {}));
+vi.mock('$lib/utils/fileDownload', () => ({ downloadDecryptedFile }));
+vi.mock('./MailAttachmentViewer.svelte', async () => ({
+  default: (await import('./MailAttachmentViewer.test-helper.svelte')).default,
+}));
+
 import MailCompose from './MailCompose.svelte';
 
 // Only the account id is read from the client: a factory with no original keeps the whole mail stack out of this suite.
@@ -1169,7 +1176,11 @@ describe('MailCompose autosave of a draft with attachments', () => {
     vi.useFakeTimers();
     const c = await open();
     await vi.advanceTimersByTimeAsync(0);
-    c.target.querySelector<HTMLButtonElement>('[aria-label*="a.pdf"]')!.click();
+    c.target
+      .querySelector<HTMLButtonElement>(
+        'button[aria-label^="Retirer a.pdf"], button[aria-label^="Remove a.pdf"]'
+      )!
+      .click();
     flushSync();
     c.api.message.mockResolvedValue(stored('c.pdf'));
     type(c.target, 'one');
@@ -1191,7 +1202,11 @@ describe('MailCompose autosave of a draft with attachments', () => {
     await vi.advanceTimersByTimeAsync(IDLE);
     // Both files were fetched before the save replaced the draft; any later fetch would fail.
     expect(c.api.download).toHaveBeenCalledTimes(2);
-    c.target.querySelector<HTMLButtonElement>('[aria-label*="a.pdf"]')!.click();
+    c.target
+      .querySelector<HTMLButtonElement>(
+        'button[aria-label^="Retirer a.pdf"], button[aria-label^="Remove a.pdf"]'
+      )!
+      .click();
     flushSync();
     c.api.message.mockResolvedValue(stored('c.pdf'));
     type(c.target, 'two');
@@ -1212,7 +1227,11 @@ describe('MailCompose autosave of a draft with attachments', () => {
     expect(c.api.saveDraft).not.toHaveBeenCalled();
     expect(autosaveLine(c.target)).toBe('blocked');
     // The reader drops the file that cannot be fetched: the next change saves.
-    c.target.querySelector<HTMLButtonElement>('[aria-label*="c.pdf"]')!.click();
+    c.target
+      .querySelector<HTMLButtonElement>(
+        'button[aria-label^="Retirer c.pdf"], button[aria-label^="Remove c.pdf"]'
+      )!
+      .click();
     flushSync();
     type(c.target, 'two');
     await vi.advanceTimersByTimeAsync(IDLE);
@@ -1278,7 +1297,11 @@ describe('MailCompose autosave of a draft with attachments', () => {
       'up-dropped.txt',
     ]);
     c.api.message.mockResolvedValue(stored('dropped.txt'));
-    c.target.querySelector<HTMLButtonElement>('[aria-label*="dropped.txt"]')!.click();
+    c.target
+      .querySelector<HTMLButtonElement>(
+        'button[aria-label^="Retirer dropped.txt"], button[aria-label^="Remove dropped.txt"]'
+      )!
+      .click();
     flushSync();
     await vi.advanceTimersByTimeAsync(IDLE);
     expect(c.api.saveDraft).toHaveBeenCalledTimes(2);
@@ -1328,7 +1351,11 @@ describe('MailCompose autosave of a draft with attachments', () => {
     c.api.message.mockResolvedValue(stored('d.txt'));
     type(c.target, 'two');
     await vi.advanceTimersByTimeAsync(IDLE);
-    c.target.querySelector<HTMLButtonElement>('[aria-label*="d.txt"]')!.click();
+    c.target
+      .querySelector<HTMLButtonElement>(
+        'button[aria-label^="Retirer d.txt"], button[aria-label^="Remove d.txt"]'
+      )!
+      .click();
     flushSync();
     release();
     await vi.advanceTimersByTimeAsync(0);
@@ -1480,7 +1507,11 @@ describe('MailCompose autosave of a draft with attachments', () => {
       'b.txt',
       'd.txt',
     ]);
-    c.target.querySelector<HTMLButtonElement>('[aria-label*="b.txt"]')!.click();
+    c.target
+      .querySelector<HTMLButtonElement>(
+        'button[aria-label^="Retirer b.txt"], button[aria-label^="Remove b.txt"]'
+      )!
+      .click();
     flushSync();
     release();
     await vi.advanceTimersByTimeAsync(0);
@@ -1503,7 +1534,11 @@ describe('MailCompose autosave of a draft with attachments', () => {
     c.api.message.mockResolvedValue(stored('same.txt', 'same.txt'));
     type(c.target, 'one');
     await vi.advanceTimersByTimeAsync(IDLE);
-    c.target.querySelectorAll<HTMLButtonElement>('[aria-label*="same.txt"]')[0].click();
+    c.target
+      .querySelectorAll<HTMLButtonElement>(
+        'button[aria-label^="Retirer same.txt"], button[aria-label^="Remove same.txt"]'
+      )[0]
+      .click();
     flushSync();
     await vi.advanceTimersByTimeAsync(IDLE);
     const second = c.api.saveDraft.mock.calls[1][0];
@@ -1546,7 +1581,11 @@ describe('MailCompose autosave of a draft with attachments', () => {
   it('a rebuild whose fetch fails commits nothing and says so', async () => {
     vi.useFakeTimers();
     const c = await open(reopened(), [ref('2', 'a.pdf'), ref('bad', 'c.pdf'), ref('4', 'd.pdf')]);
-    c.target.querySelector<HTMLButtonElement>('[aria-label*="d.pdf"]')!.click();
+    c.target
+      .querySelector<HTMLButtonElement>(
+        'button[aria-label^="Retirer d.pdf"], button[aria-label^="Remove d.pdf"]'
+      )!
+      .click();
     flushSync();
     c.target.querySelector<HTMLButtonElement>('[data-mail-send]')!.click();
     await settle();
@@ -1565,7 +1604,11 @@ describe('MailCompose autosave of a draft with attachments', () => {
     c.api.send.mockImplementation(() => new Promise(() => {}));
     c.target.querySelector<HTMLButtonElement>('[data-mail-send]')!.click();
     await vi.advanceTimersByTimeAsync(0);
-    c.target.querySelectorAll<HTMLButtonElement>('[aria-label*="b.txt"]')[0].click();
+    c.target
+      .querySelectorAll<HTMLButtonElement>(
+        'button[aria-label^="Retirer b.txt"], button[aria-label^="Remove b.txt"]'
+      )[0]
+      .click();
     flushSync();
     expect(c.target.textContent).toContain('b.txt');
   });
@@ -1686,5 +1729,207 @@ describe('MailCompose on a draft of the server', () => {
       expect(await store().load('draft:d-10')).toMatchObject({ text: 'three', basedDate: null })
     );
     expect(await store().load('draft:d-9')).toBeNull();
+  });
+});
+
+describe('MailCompose attachments: opened, saved and sent slice by slice', () => {
+  const upload = (name: string, type = 'text/plain', size = 1) => ({
+    uploadId: `id-${name}`,
+    filename: name,
+    contentType: type,
+    size,
+  });
+  function attachFile(target: HTMLElement, file: File) {
+    const input = target.querySelector<HTMLInputElement>('[data-mail-attach-input]')!;
+    Object.defineProperty(input, 'files', { configurable: true, value: [file] });
+    input.dispatchEvent(new Event('change', { bubbles: true }));
+  }
+  const stubUrls = () =>
+    vi.stubGlobal(
+      'URL',
+      Object.assign(URL, { createObjectURL: () => 'blob:x', revokeObjectURL: () => {} })
+    );
+
+  it('hands the upload the File itself and never reads it whole, so memory does not grow with the size', async () => {
+    const { target, api } = render(prefilledReply());
+    api.upload.mockResolvedValue(upload('big.pdf', 'application/pdf'));
+    const file = new File(['x'], 'big.pdf', { type: 'application/pdf' });
+    const whole = vi.spyOn(file, 'arrayBuffer');
+    attachFile(target, file);
+    await vi.waitFor(() => expect(api.upload).toHaveBeenCalled());
+    expect(api.upload.mock.calls[0][0].bytes).toBe(file);
+    expect(whole).not.toHaveBeenCalled();
+  });
+
+  it("shows the bytes that really left, from the upload's own progress, and nothing before the first slice", async () => {
+    const { target, api } = render(prefilledReply());
+    let report!: (sent: number, total: number) => void;
+    api.upload.mockImplementation(
+      (_f: unknown, _s: unknown, onProgress: (sent: number, total: number) => void) => {
+        report = onProgress;
+        return new Promise(() => {});
+      }
+    );
+    attachFile(target, new File([new Uint8Array(1000)], 'big.pdf', { type: 'application/pdf' }));
+    await vi.waitFor(() => expect(target.querySelector('[data-mail-uploading]')).not.toBeNull());
+    const bar = () => target.querySelector('[data-mail-upload-progress]')!;
+    expect(bar().getAttribute('aria-valuenow')).toBe('0');
+    report(250, 1000);
+    flushSync();
+    expect(bar().getAttribute('aria-valuenow')).toBe('25');
+    expect(target.querySelector('[data-mail-uploading]')!.textContent).toContain('25');
+    report(1000, 1000);
+    flushSync();
+    expect(bar().getAttribute('aria-valuenow')).toBe('100');
+  });
+
+  it('an upload that fails says which file was not attached and why', async () => {
+    const { target, api } = render(prefilledReply());
+    api.upload.mockRejectedValue(new MailTransportError('closed', 'cut'));
+    attachFile(target, new File(['x'], 'cours.pdf'));
+    await vi.waitFor(() =>
+      expect(toastStore.toasts.some((t) => t.message.includes('cours.pdf'))).toBe(true)
+    );
+    expect(target.querySelector('[data-mail-uploading]')).toBeNull();
+  });
+
+  it("a file attached here opens in the reader's viewer, with no download from the mailbox", async () => {
+    stubUrls();
+    downloadDecryptedFile.mockClear();
+    const { target, api } = render(prefilledReply());
+    api.upload.mockResolvedValue(upload('plan.pdf', 'application/pdf'));
+    attachFile(target, new File(['pdf'], 'plan.pdf', { type: 'application/pdf' }));
+    await vi.waitFor(() => expect(target.querySelector('[data-mail-chip="open"]')).not.toBeNull());
+    target.querySelector<HTMLButtonElement>('[data-mail-chip="open"]')!.click();
+    await vi.waitFor(() => expect(target.querySelector('[data-mail-viewer]')).not.toBeNull());
+    expect(target.querySelector('[data-mail-viewer]')!.getAttribute('data-mail-viewer')).toBe(
+      'pdf'
+    );
+    expect(api.download).not.toHaveBeenCalled();
+    expect(downloadDecryptedFile).not.toHaveBeenCalled();
+  });
+
+  it('saves a file being written through the one download path, under its name', async () => {
+    downloadDecryptedFile.mockClear();
+    const { target, api } = render(prefilledReply());
+    api.upload.mockResolvedValue(upload('plan.pdf', 'application/pdf'));
+    attachFile(target, new File(['pdf'], 'plan.pdf', { type: 'application/pdf' }));
+    await vi.waitFor(() => expect(target.querySelector('[data-mail-chip="save"]')).not.toBeNull());
+    target.querySelector<HTMLButtonElement>('[data-mail-chip="save"]')!.click();
+    await vi.waitFor(() => expect(downloadDecryptedFile).toHaveBeenCalledOnce());
+    const [blob, name] = downloadDecryptedFile.mock.calls[0] as unknown as [Blob, string];
+    expect(blob).toBeInstanceOf(Blob);
+    expect(await blob.text()).toBe('pdf');
+    expect(name).toBe('plan.pdf');
+  });
+
+  it('a type with no viewer saves when its name is pressed', async () => {
+    downloadDecryptedFile.mockClear();
+    const { target, api } = render(prefilledReply());
+    api.upload.mockResolvedValue(upload('data.xlsx', 'application/vnd.ms-excel'));
+    attachFile(target, new File(['x'], 'data.xlsx', { type: 'application/vnd.ms-excel' }));
+    await vi.waitFor(() => expect(target.querySelector('[data-mail-chip="save"]')).not.toBeNull());
+    expect(target.querySelector('[data-mail-chip="open"]')).toBeNull();
+    target.querySelector<HTMLButtonElement>('[data-mail-chip="save"]')!.click();
+    await vi.waitFor(() => expect(downloadDecryptedFile).toHaveBeenCalledOnce());
+  });
+
+  describe('a reopened draft', () => {
+    const kept = {
+      messageId: 'd-1',
+      part: '2',
+      filename: 'a.pdf',
+      contentType: 'application/pdf',
+      size: 3,
+      contentId: null,
+      inline: false,
+    };
+    const reopened = (): OutgoingMessage => ({
+      ...emptyMessage(),
+      to: [{ address: 'bob@etu.emse.fr', name: 'Bob' }],
+      subject: 'PO',
+      draftId: 'd-1',
+    });
+
+    it('opens a file it holds from the draft: fetched once on the first open, kept for the next', async () => {
+      stubUrls();
+      const { target, api } = render(reopened(), undefined, false, {
+        kind: 'draft',
+        keptFiles: [kept],
+      });
+      expect(api.download).not.toHaveBeenCalled();
+      await vi.waitFor(() =>
+        expect(target.querySelector('[data-mail-chip="open"]')).not.toBeNull()
+      );
+      target.querySelector<HTMLButtonElement>('[data-mail-chip="open"]')!.click();
+      await vi.waitFor(() => expect(target.querySelector('[data-mail-viewer]')).not.toBeNull());
+      expect(api.download).toHaveBeenCalledOnce();
+      expect(api.download).toHaveBeenCalledWith({ messageId: 'd-1', part: '2' });
+      target.querySelector<HTMLButtonElement>('[data-mail-chip="open"]')!.click();
+      await new Promise((r) => setTimeout(r, 0));
+      expect(api.download).toHaveBeenCalledOnce();
+    });
+
+    it('says plainly that a file could not be fetched, and opens nothing', async () => {
+      stubUrls();
+      const { target, api } = render(reopened(), undefined, false, {
+        kind: 'draft',
+        keptFiles: [{ ...kept, part: 'bad' }],
+      });
+      await vi.waitFor(() =>
+        expect(target.querySelector('[data-mail-chip="open"]')).not.toBeNull()
+      );
+      target.querySelector<HTMLButtonElement>('[data-mail-chip="open"]')!.click();
+      await vi.waitFor(() =>
+        expect(toastStore.toasts.some((t) => t.message.includes('a.pdf'))).toBe(true)
+      );
+      expect(api.download).toHaveBeenCalledOnce();
+      expect(target.querySelector('[data-mail-viewer]')).toBeNull();
+    });
+  });
+});
+
+describe('MailCompose: one download per reopened file, and a removed chip gets nothing back', () => {
+  it('a chip removed while its fetch runs does not get its bytes, and an open and a save share the download', async () => {
+    const kept = {
+      messageId: 'd-1',
+      part: '2',
+      filename: 'a.pdf',
+      contentType: 'application/pdf',
+      size: 3,
+      contentId: null,
+      inline: false,
+    };
+    const { target, api } = render(
+      {
+        ...emptyMessage(),
+        to: [{ address: 'bob@etu.emse.fr', name: 'Bob' }],
+        subject: 'PO',
+        draftId: 'd-1',
+      },
+      undefined,
+      false,
+      { kind: 'draft', keptFiles: [kept] }
+    );
+    let finish!: (b: Uint8Array<ArrayBuffer>) => void;
+    api.download.mockImplementation(
+      () => new Promise<Uint8Array<ArrayBuffer>>((r) => (finish = r))
+    );
+    downloadDecryptedFile.mockClear();
+    await vi.waitFor(() => expect(target.querySelector('[data-mail-chip="open"]')).not.toBeNull());
+    target.querySelector<HTMLButtonElement>('[data-mail-chip="open"]')!.click();
+    target.querySelector<HTMLButtonElement>('[data-mail-chip="save"]')!.click();
+    await vi.waitFor(() => expect(api.download).toHaveBeenCalled());
+    expect(api.download).toHaveBeenCalledOnce();
+    target
+      .querySelector<HTMLButtonElement>(
+        'button[aria-label^="Retirer a.pdf"], button[aria-label^="Remove a.pdf"]'
+      )!
+      .click();
+    flushSync();
+    finish(new Uint8Array([1]));
+    await new Promise((r) => setTimeout(r, 0));
+    // The removed chip's bytes were not stored: no viewer, no save came out of the late answer.
+    expect(downloadDecryptedFile).not.toHaveBeenCalled();
   });
 });

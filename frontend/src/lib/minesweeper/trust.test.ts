@@ -1,6 +1,9 @@
+// @vitest-environment happy-dom
 import { describe, it, expect } from 'vitest';
 import {
+  INPUT_EVENTS,
   createInputWitness,
+  pointerShape,
   noteInput,
   noteShape,
   CENTRED_LIMIT,
@@ -11,6 +14,7 @@ import {
   UNTRUSTED_LIMIT,
   witnessDig,
 } from './trust';
+import { createPointerTally, dominantPointer, notePress } from './playContext';
 
 describe('a dig that no hand made', () => {
   it('is not counted when a trusted input came just before', () => {
@@ -110,5 +114,48 @@ describe('the shape of a mouse press', () => {
     }
     expect(w.teleports).toBe(0);
     expect(scriptedInput(w)).toBe(false);
+  });
+});
+
+describe('a game played with the keys A and Z (owner, 2026-12-17)', () => {
+  const key = () => new KeyboardEvent('keydown', { key: 'a' });
+  const hand = { trusted: true } as const;
+
+  it('a keydown is a hand and is not a pointer: it has no shape, so no press is counted, teleported or centred', () => {
+    expect(INPUT_EVENTS).toContain('keydown');
+    expect(pointerShape(key())).toBeNull();
+    const tally = createPointerTally();
+    notePress(tally, hand.trusted, 'keydown', '');
+    expect(dominantPointer(tally)).toBeNull();
+  });
+
+  it('a whole ranked game by keys (a trusted key before each dig, the mouse only moving) is judged as a hand', () => {
+    const w = createInputWitness();
+    let now = 0;
+    for (let i = 0; i < 300; i++) {
+      now += 400;
+      noteInput(w, hand.trusted, now); // the keydown, seen at the window first
+      noteShape(w, true, {
+        type: 'pointermove',
+        pointerType: 'mouse',
+        x: i * 13,
+        y: i * 7,
+        centre: null,
+      });
+      witnessDig(w, now + 5);
+    }
+    expect(w.unwitnessed).toBe(0);
+    expect(w.teleports).toBe(0);
+    expect(w.centred).toBe(0);
+    expect(scriptedInput(w)).toBe(false);
+  });
+
+  it('a script-dispatched (untrusted) keydown still counts as unwitnessed', () => {
+    const w = createInputWitness();
+    for (let i = 0; i < UNTRUSTED_LIMIT; i++) {
+      noteInput(w, false, i * 100);
+      witnessDig(w, i * 100 + 5);
+    }
+    expect(scriptedInput(w)).toBe(true);
   });
 });

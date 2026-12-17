@@ -1771,7 +1771,7 @@ The PostgreSQL database (volume `miconnect_database_18` since 2026-10-31, `micon
 
 ### PostgreSQL 16 -> 18 (2026-10-31)
 
-**Production's Authentik serves PostgreSQL 18.6 since 2026-10-31.** Dependabot proposed the major
+**Production's Authentik serves PostgreSQL 18 since 2026-10-31 (18.7 since 2026-12-17).** Dependabot proposed the major
 (#2742); its CI never became healthy, because an 18 image refuses a mount at
 `/var/lib/postgresql/data` even when the volume is empty, and would refuse a 16 cluster in any
 case. The ceiling refused it too, correctly ([cicd](../cicd.md#a-major-bump-of-a-data-store-is-refused-and-which-images-may-cross-a-major-is-an-allowlist-2742-2026-10-31)),
@@ -1814,6 +1814,22 @@ after start ([durable-rules](../durable-rules.md#object-storage-and-deleting-inf
 
 **What this did NOT do**: retire the ceiling's refusal of `postgres` (the next major is this
 operation again), upgrade Authentik itself, or touch any other instance.
+
+### Moving the PostgreSQL build (same major)
+
+No release deploys this container: it is a hand step, in a window the owner picks. Sign-in is cut for
+about 5 seconds (measured 2026-12-17, 18.6 -> 18.7); people already signed in notice nothing.
+
+1. Pull the new digest, and run `postgres --version` from it: the major must be the one in the volume.
+2. `pg_dump -Fc` to a private folder, read back with `pg_restore --list`.
+3. Copy `compose.yml` aside, change the one `image:` line, `docker compose config -q`, then
+   `docker compose up -d --no-deps --dry-run postgresql`: it must name `postgresql` alone.
+4. The same command without `--dry-run`. Ready means three `pg_isready -h 127.0.0.1` in a row; if not,
+   put the copy back and run it again.
+5. Check health, OIDC discovery and JWKS of the applications, and ONE real sign-in to its token. The
+   worker logs one `OperationalError` at the cut, and none after.
+6. The digest goes into `infrastructure/authentik/compose.yml` by pull request, with the image-scan
+   allowlist entries only the old build needed.
 
 Restore: `./infrastructure/backup/restore.sh --latest-from-mitv --yes` (restores `authentik_db` alongside Canari data).
 

@@ -62,6 +62,7 @@ const FACT_COLUMNS = [
   'wastedMoves',
   'wrongFlags',
   'allMinesFlagged',
+  'hasEight',
 ] as const;
 
 /** One game the catch-up leaves out of what it credits (it stays a boundary): the award that follows announces what that game alone earned. */
@@ -195,6 +196,7 @@ export class MinesweeperAchievementsService {
       wastedMoves: s.wastedMoves,
       wrongFlags: s.wrongFlags,
       allMinesFlagged: s.allMinesFlagged,
+      hasEight: s.hasEight,
       // Left out of what it credits, kept as a boundary of the spans and runs (see `WinFacts.excluded`).
       excluded: s.id === game.scoreId,
     }));
