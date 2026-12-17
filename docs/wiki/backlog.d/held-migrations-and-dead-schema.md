@@ -2,12 +2,7 @@
 
 target: 1.11.1
 
-_Consolidated by chantier (owner decision, 14 December 2026): each section below is a former entry of this area, its substance unchanged. Readings that carry the `Reading owed - ` title stay separate entries._
-
 ### P3 - delete the migration files each baseline replaces, once production and dev are proven past them
-
-
-_2026-12-10: retargeted from `1.10.1`: that version holds the work in flight and the P1 entries only (owner, 2026-12-10)._
 
 The baselines ([migration-baseline](../infrastructure/migration-baseline.md), decision
 [2026-12-09](../decisions/2026-12-09/migrations-are-consolidated-into-a-baseline.md)) ship WITH the old
@@ -75,9 +70,6 @@ refusal everywhere, with its test and a mutation proof like the other states.
 
 ### P3 - drop the objects the final schema carries that no code reads or writes
 
-
-_2026-12-10: retargeted from `1.10.1`: that version holds the work in flight and the P1 entries only (owner, 2026-12-10)._
-
 Found by `bun tools/migration-baseline/churn.mjs` while building the
 [baseline](../infrastructure/migration-baseline.md#what-the-final-schema-carries-that-nothing-reads): tables and
 columns added by migrations whose name appears in no service source (entities, raw SQL, services; specs
@@ -102,11 +94,6 @@ the baseline regenerated afterwards (`bun tools/migration-baseline/cli.mjs gener
 
 ### P3 - drop `association_categories` and `associations.categoryId`, left in the schema by migration 147
 
-
-_2026-12-10: retargeted from `1.10.1`: that version holds the work in flight and the P1 entries only (owner, 2026-12-10)._
-
-_2026-12-09: moved to 1.10.1 (was 1.10.0; 1.10.0 holds in-flight work only)._
-
 Migration 147 (2026-11-08) replaced the global category by each map's own zones and switches
 ([carte](../carte-vie-asso.md#1-zones-per-map---the-global-category-is-gone)); the code stopped
 reading and writing the table and the column, but the schema keeps them so a server rolled back to
@@ -120,13 +107,6 @@ GET shim's removal, and `association_categories` taken out of `RAW_TABLES` in
 dev seed already writes neither.
 
 ### P3 - drop the three notepad columns of `users` once every notepad has moved
-
-
-_2026-12-10: retargeted from `1.10.1`: that version holds the work in flight and the P1 entries only (owner, 2026-12-10)._
-
-_2026-12-09: moved to 1.10.1 (was 1.10.0; 1.10.0 holds in-flight work only)._
-
-_2026-12-05: moved to 1.10.0 when 1.9.0 was cut to a weekly size (owner, 2026-12-05)._
 
 The notepad moved into "Mes notes" in `1.8.2` ([chat](../frontend/modules/chat.md#mes-notes---the-conversation-with-oneself-2026-11-22)):
 each account's `users.notes`, `notesCiphertext` and `notesKey` are emptied by its own move
@@ -144,29 +124,17 @@ accounts that hold a key and no notepad (minted by an older build, never written
 
 ### P3 - Post-stable proposal for the user: a partial unique index on tier keys (2026-10-26)
 
-
-_2026-12-10: retargeted from `1.10.1`: that version holds the work in flight and the P1 entries only (owner, 2026-12-10)._
-
-_2026-12-09: moved to 1.10.1 (was 1.9.1; 1.10.0 holds in-flight work only)._
-
 A tier key derived from its label is kept unique by an association-level advisory lock around the
 sibling read and the insert ([cotisations](../cotisations.md#a-new-tiers-key-is-derived-from-its-label-server-2026-10-26)).
 Nothing in the schema enforces it: an explicit key from an older client still goes through a
-read-then-insert check without that lock. Proposed for after the 1.5.0 stable, needing the user's
-yes because it is a migration: a partial unique index on `(associationId, variantKey)` for
-`membership` products (plus one for the base tier's null key), after counting the duplicates it
-would refuse.
+read-then-insert check without that lock. Wanted: a partial unique index on `(associationId, variantKey)`
+for `membership` products (plus one for the base tier's null key), as a migration needing the owner's yes.
 
-**The read-only count is written (batch 14, 2026-11-12):** `tools/read-only-sql/membership-tier-key-duplicates.sql` lists every (association, tier key) held by more than one membership product, base tier included, and the total the index would refuse. Not run here: the lead runs it on dev, then on production with the owner. The migration is drafted only once the count is known (0: as proposed; otherwise the duplicates are settled first).
+**Owed first:** run `tools/read-only-sql/membership-tier-key-duplicates.sql` (lists every duplicated
+(association, tier key) and the total the index would refuse) on dev, then on production with the owner. The
+migration is drafted only once the count is known (0: as proposed; otherwise settle the duplicates first).
 
 ### P3 - `dm_group_members.role` promises group admins that do not exist (a held migration)
-
-
-_2026-12-10: retargeted from `1.10.1`: that version holds the work in flight and the P1 entries only (owner, 2026-12-10)._
-
-_2026-12-09: moved to 1.10.1 (was 1.10.0; 1.10.0 holds in-flight work only)._
-
-_2026-12-05: moved to 1.10.0 when 1.9.0 was cut to a weekly size (owner, 2026-12-05)._
 
 **Owner, 2026-11-15** ([moderation-authority](../moderation-authority.md), decision 10): in an
 encrypted group ALL MEMBERS ARE EQUAL - *"A quoi sert un role d'admin dans les groupes ? Les

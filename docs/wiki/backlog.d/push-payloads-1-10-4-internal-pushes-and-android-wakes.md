@@ -2,10 +2,7 @@
 
 target: 1.11.1
 
-_Consolidated by chantier (owner decision, 14 December 2026): each section below is a former entry of this area, its substance unchanged. Readings that carry the `Reading owed - ` title stay separate entries._
-
 ### P1 - content-free push, step 2: the internal pushes (`sendPushToUser`: salons, social, forms, the call ring)
-
 
 _2026-12-14: split per step from [slice E1](p1-sealed-community-state-slice-e.md) (owner, step 2 follows G6 once the measure holds)._
 
@@ -14,8 +11,7 @@ _2026-12-14: split per step from [slice E1](p1-sealed-community-state-slice-e.md
   `GET /mls/push/wake?envelopeId=`), inert until a client declares `wakeVersion` 2, and **the Android
   client declaration is BUILT too (WP-W4, 2026-12-16, below)**. What remains is the iOS declaration
   (WP-W5, [its entry](push-payloads-1-10-5-ios-wakes-and-wakecapable.md)), the Mi 9T reading below, and the
-  readings that follow
-  ([the parent's list](push-payloads-content-free-push.md#what-is-left-in-order-with-an-honest-size-re-measured-against-main-on-2026-11-17)).
+  readings that follow it ([design](../protocols/content-free-push.md)).
 
 
 It starts once [G6](push-payloads-content-free-push.md#p1---content-free-push-the-7-day-production-measure-of-wake-g6) holds; the client declaration is [WP-W4](push-payloads-1-10-4-internal-pushes-and-android-wakes.md#p1---push-payloads-wp-w4-android-envelope-wakes-wakeversion-2).

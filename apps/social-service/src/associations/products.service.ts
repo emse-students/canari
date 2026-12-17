@@ -4828,6 +4828,9 @@ export class ProductsService {
       this.logger.log(
         `[SHOP] purchase callback for checkout ${row.id.slice(0, 8)} settled as ${status}`
       );
+      if (status !== 'paid') {
+        status = await this.keepConfirmEvidence(row, status);
+      }
     }
     // ALWAYS on a paid outcome, not only when this unlocked snapshot already said paid: the payer's
     // return may have settled the attempt with no id between that read and this settlement, which
@@ -4835,6 +4838,55 @@ export class ProductsService {
     // throws, so core answers Lydia a 5xx and the callback is retried.
     if (status === 'paid') await this.completePaidWithoutRequestId(row.id, requestId);
     return { outcome: status };
+  }
+
+  /**
+   * What a verified confirm callback leaves behind when Lydia's own state read did not agree with it
+   * (the state lagging its callback). Two things, neither of them a payment:
+   * - the attempt is read from the database again: the payer's return may have settled it between
+   *   the snapshot and the read, in which case it IS paid and the caller completes its record;
+   * - an attempt still `open` keeps the callback as evidence (`confirmCallbackAt`, only the first
+   *   time), which the reconciliation sweep reads at Lydia again soon after
+   *   (`LydiaReconciliationService.sweepConfirmedCallbacks`) instead of waiting for the request to
+   *   end. A forged confirm that Lydia keeps answering `open` therefore only costs one more read.
+   * Answers the status the row now holds.
+   */
+  private async keepConfirmEvidence(
+    row: ProductCheckout,
+    status: ProductCheckoutStatus
+  ): Promise<ProductCheckoutStatus> {
+    const now = await this.checkoutRepo.findOne({ where: { id: row.id } });
+    if (now?.status === 'paid') {
+      this.logger.log(
+        `[SHOP] purchase callback for checkout ${row.id.slice(0, 8)}: settled meanwhile by another path`
+      );
+      return 'paid';
+    }
+    if (status !== 'open') return status;
+    const { affected } = await this.checkoutRepo.update(
+      { id: row.id, status: 'open', confirmCallbackAt: IsNull() },
+      { confirmCallbackAt: new Date() }
+    );
+    if (!affected) {
+      // Not updated: either the evidence was already kept, or the attempt left `open` between the
+      // read above and this write (the payer's return paid it). Only a read tells which.
+      const after = await this.checkoutRepo.findOne({ where: { id: row.id } });
+      if (after?.status === 'paid') {
+        this.logger.log(
+          `[SHOP] purchase callback for checkout ${row.id.slice(0, 8)}: paid between the reads, its record is completed`
+        );
+        return 'paid';
+      }
+      this.logger.debug(
+        `[SHOP] purchase callback for checkout ${row.id.slice(0, 8)}: evidence already kept or attempt now ${after?.status ?? 'gone'}`
+      );
+      return after?.status ?? status;
+    }
+    this.logger.warn(
+      `[SHOP] purchase callback for checkout ${row.id.slice(0, 8)} is verified but Lydia still reads ` +
+        `the request open - kept as evidence, the sweep reads it again`
+    );
+    return status;
   }
 
   /**

@@ -27,8 +27,8 @@ decides where a file lands) and 7 (simplicity: one helper, one rule).
    the picker is used even then.
 5. **A mail attachment opens in the app's own viewer without saving** when it is a PDF, image, video or
    audio file; other types keep only Save ([mail-client-transport](../../mail-client-transport.md)).
-6. **Owed**: the Mi 9T reading of both branches and of Open
-   ([backlog](../../backlog.d/reading-owed-download-picker-and-mail-attachment-open.md)).
+6. **Read on the Mi 9T**: both branches passed on 1.11.1-alpha.1; opening a received mail attachment in the viewer is the
+   owner's, read in production after the release (owner, 2026-12-16: "Publie, je testerai en prod").
 
 ## Follow-up, same day: a save whose picker outlives the process still completes (Mi 9T reading)
 
@@ -61,8 +61,9 @@ principle 2 (the essential is never lost): never a silent empty file.
    iOS audio session category.
 6. **`open_download` only opens a row this app put in MediaStore Downloads** (shape check in Rust and
    in Kotlin plus the owner package); anything else answers a typed `refused`.
-7. **Owed**: the picker left open past 90 s with a one-time grant
-   ([backlog](../../backlog.d/reading-owed-download-picker-and-mail-attachment-open.md)).
+7. **Read, PASSED** on the Mi 9T, 1.11.1-alpha.2, 2026-12-17: the picker held past Android's kill (the process ended by the
+   one-time permission revocation), Save pressed two minutes later, the file complete (160352 bytes) and the notice "Fichier
+   enregistre" shown after the restart.
 
 ### Review round: one save at a time, never damage a document, one notice
 

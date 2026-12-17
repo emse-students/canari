@@ -300,6 +300,12 @@ export const ACCOUNT_KEY = {
    */
   mailComposeFont: (userId: string) => `canari_mail_compose_font:v1:${userId}`,
   /**
+   * `mail/mailSentReactions.ts`: the ids of the reactions the school mailbox ANSWERED a send for, so a
+   * reaction already sent is shown as sent and never sent twice. Hashes only, no address or subject.
+   * Erased with the mail data (D8).
+   */
+  mailSentReactions: (userId: string) => `canari_mail_sent_reactions:v1:${userId}`,
+  /**
    * `mail/mailGravatarSwitch.svelte.ts`: `'0'` when this account turned OFF the Gravatar of non-member
    * mail senders on THIS device (on by default, so absent = on). DELIBERATELY KEPT by the D8 erasure of
    * a closed mailbox and by a sign-out (review of #4323): it names one account and reveals nothing to
@@ -474,6 +480,7 @@ function exactKeys(userId: string): string[] {
     ACCOUNT_KEY.mailNotifications(userId),
     ACCOUNT_KEY.mailNotifPrompt(userId),
     ACCOUNT_KEY.mailComposeFont(userId),
+    ACCOUNT_KEY.mailSentReactions(userId),
     ACCOUNT_KEY.mailGravatar(userId),
     ACCOUNT_KEY.mailSwipe(userId),
     ACCOUNT_KEY.minesweeperPendingSubmits(userId),
