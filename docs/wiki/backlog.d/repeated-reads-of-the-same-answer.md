@@ -4,7 +4,7 @@ target: 1.12.0
 
 One day of production logs (GET, per client, 2026-12-16) showed reads that repeat. Built in the pull
 request that opened this entry: the `key-package` loop (an `expired` device is asked once per sweep,
-not once per group; [key-package-pool](protocols/key-package-pool.md#how-a-client-reads-a-key-package-404-and-which-answers-retire-an-invitation-floor-127)). Left, each with the reason it was not
+not once per group; [key-package-pool](../protocols/key-package-pool.md#how-a-client-reads-a-key-package-404-and-which-answers-retire-an-invitation-floor-127)). Left, each with the reason it was not
 touched blind:
 
 1. **Avatars: 7 774 requests, 3 651 answered 304.** NOT BUILT - nothing the server holds can version
