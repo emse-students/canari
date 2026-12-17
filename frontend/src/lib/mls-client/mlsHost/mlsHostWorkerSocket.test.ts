@@ -48,6 +48,9 @@ function portPair(hostDoc: number, tabDoc: number, failPost?: (data: unknown) =>
 
 interface RigOptions {
   flushCheckpoint?: () => Promise<void>;
+  afterDestroy?: () => void;
+  settleLeadHolds?: () => Promise<void>;
+  readServedBuild?: () => Promise<string | null>;
   failPost?: (data: unknown) => boolean;
 }
 
@@ -66,11 +69,13 @@ async function boot(service: Record<string, unknown>, opts: RigOptions = {}) {
         build: '1.9.1',
         accountKey: ACCOUNT,
         channel: new FakeBroadcastChannel(MLS_HOST_CHANNEL) as unknown as HostChannel,
-        readServedBuild: async () => null,
+        readServedBuild: opts.readServedBuild ?? (async () => null),
         service: createMlsHostServiceRunner({
           create,
           log: (l) => logs.push(l),
           flushCheckpoint: opts.flushCheckpoint,
+          afterDestroy: opts.afterDestroy,
+          settleLeadHolds: opts.settleLeadHolds,
         }),
       })
   );
@@ -198,7 +203,7 @@ describe('the close of a worker that holds a socket and a persister', () => {
     expect(flush).not.toHaveBeenCalled();
   });
 
-  it('a call parked on the service build when the close starts is drained, never run after the destroy (gate 2)', async () => {
+  it('a call parked on the service build when the close starts is refused not-owner and never runs on the service (gate 2)', async () => {
     const order: string[] = [];
     let built!: () => void;
     const service = {
@@ -210,7 +215,6 @@ describe('the close of a worker that holds a socket and a persister', () => {
       destroy: () => order.push('destroy'),
     };
     const { core, connection, create } = await boot(service);
-    // Park the next build: a fresh runner call waits on it.
     create.mockImplementationOnce(
       () =>
         new Promise<IMlsService>((resolve) => {
@@ -221,11 +225,88 @@ describe('the close of a worker that holds a socket and a persister', () => {
     for (let i = 0; i < 5; i++) await settle();
     const retiring = retire(core);
     for (let i = 0; i < 5; i++) await settle();
-    expect(order).toEqual([]);
     built();
     await retiring;
-    expect(await parked).toMatchObject({ ok: true });
-    expect(order).toEqual(['member', 'destroy']);
+    expect(await parked).toMatchObject({ ok: false, refusal: 'not-owner' });
+    expect(order).toEqual(['destroy']);
+  });
+
+  it('AWAITS the final checkpoint: destroy and both locks wait for it (B3)', async () => {
+    const order: string[] = [];
+    let finishFlush!: () => void;
+    const { core, connection, browser } = await boot(
+      {
+        exportSecret: async () => 1,
+        pauseSocket: () => undefined,
+        destroy: () => order.push('destroy'),
+      },
+      {
+        flushCheckpoint: () =>
+          new Promise<void>((resolve) => {
+            finishFlush = () => {
+              order.push('flush');
+              resolve();
+            };
+          }),
+      }
+    );
+    await callMember(connection, 'exportSecret');
+    const retiring = retire(core);
+    for (let i = 0; i < 8; i++) await settle();
+    // The flush is still running: no destroy, the phase is `retiring` and BOTH locks are held.
+    expect(order).toEqual([]);
+    expect(core.currentSnapshot().phase).toBe('retiring');
+    expect(browser.isHeld()).toBe(true);
+    expect(browser.serving()).toBe(true);
+    finishFlush();
+    await retiring;
+    expect(order).toEqual(['flush', 'destroy']);
+  });
+
+  it('waits for the commits the service started itself before the final checkpoint (B5)', async () => {
+    const order: string[] = [];
+    let release!: () => void;
+    const { core, connection } = await boot(
+      {
+        exportSecret: async () => 1,
+        pauseSocket: () => undefined,
+        destroy: () => order.push('destroy'),
+      },
+      {
+        settleLeadHolds: () =>
+          new Promise<void>((resolve) => {
+            release = () => {
+              order.push('holds');
+              resolve();
+            };
+          }),
+        flushCheckpoint: async () => {
+          order.push('flush');
+        },
+      }
+    );
+    await callMember(connection, 'exportSecret');
+    const retiring = retire(core);
+    for (let i = 0; i < 8; i++) await settle();
+    expect(order).toEqual([]);
+    release();
+    await retiring;
+    expect(order).toEqual(['holds', 'flush', 'destroy']);
+  });
+
+  it("forgets the service's persister after the destroy, so a later service never checkpoints through it (B4)", async () => {
+    const order: string[] = [];
+    const { core, connection } = await boot(
+      {
+        exportSecret: async () => 1,
+        pauseSocket: () => undefined,
+        destroy: () => order.push('destroy'),
+      },
+      { afterDestroy: () => order.push('forget') }
+    );
+    await callMember(connection, 'exportSecret');
+    await retire(core);
+    expect(order).toEqual(['destroy', 'forget']);
   });
 });
 
@@ -286,6 +367,113 @@ describe('a lost worker closes its service (the lock was stolen)', () => {
   });
 });
 
+describe('a lost lock destroys the service at once, at whatever step the close is (B1, B2)', () => {
+  const steal = (browser: ReturnType<typeof fakeLockManager>) =>
+    void actAs(OLD_TAB, () =>
+      browser.locks.request(MLS_STATE_OWNER_LOCK, { steal: true }, () => new Promise(() => {}))
+    );
+
+  it('while the final checkpoint is still being written: destroy() runs before the put can land', async () => {
+    const order: string[] = [];
+    const { core, connection, browser } = await boot(
+      {
+        exportSecret: async () => 1,
+        pauseSocket: () => order.push('pause'),
+        destroy: () => order.push('destroy'),
+      },
+      { flushCheckpoint: () => new Promise<void>(() => undefined) }
+    );
+    await callMember(connection, 'exportSecret');
+    const retiring = retire(core);
+    for (let i = 0; i < 8; i++) await settle();
+    expect(order).toEqual(['pause']);
+    steal(browser);
+    await retiring;
+    for (let i = 0; i < 5; i++) await settle();
+    // The flush never ended: only the theft could have ended the close, and it destroyed the service.
+    expect(order).toEqual(['pause', 'destroy']);
+    expect(core.currentSnapshot().phase).toBe('lost');
+  });
+
+  it('while the service writers are settling', async () => {
+    const order: string[] = [];
+    const { core, connection, browser } = await boot({
+      exportSecret: async () => 1,
+      pauseSocket: () => undefined,
+      whenWritesSettled: () => new Promise<void>(() => undefined),
+      destroy: () => order.push('destroy'),
+    });
+    await callMember(connection, 'exportSecret');
+    const retiring = retire(core);
+    for (let i = 0; i < 8; i++) await settle();
+    steal(browser);
+    await retiring;
+    expect(order).toEqual(['destroy']);
+  });
+
+  it('a call parked on the build when the lock is stolen is refused, and the service built afterwards is destroyed', async () => {
+    const order: string[] = [];
+    let built!: () => void;
+    const service = {
+      exportSecret: async () => {
+        order.push('member');
+        return 1;
+      },
+      destroy: () => order.push('destroy'),
+    };
+    const { connection, browser, core, create } = await boot(service);
+    create.mockImplementationOnce(
+      () =>
+        new Promise<IMlsService>((resolve) => {
+          built = () => resolve(service as unknown as IMlsService);
+        })
+    );
+    const parked = callMember(connection, 'exportSecret');
+    for (let i = 0; i < 5; i++) await settle();
+    steal(browser);
+    for (let i = 0; i < 5; i++) await settle();
+    built();
+    for (let i = 0; i < 8; i++) await settle();
+    expect(await parked).toMatchObject({ ok: false, refusal: 'not-owner' });
+    expect(order).toEqual(['destroy']);
+    expect(core.currentSnapshot().phase).toBe('lost');
+  });
+});
+
+describe('close(lost) destroys the built service SYNCHRONOUSLY (B1, at the runner)', () => {
+  it('in the same turn as the call, while a final checkpoint is still being written', async () => {
+    const order: string[] = [];
+    const service = {
+      exportSecret: async () => 1,
+      pauseSocket: () => undefined,
+      destroy: () => order.push('destroy'),
+    };
+    let finishFlush!: () => void;
+    const runner = createMlsHostServiceRunner({
+      create: async () => service as unknown as IMlsService,
+      log: () => undefined,
+      flushCheckpoint: () =>
+        new Promise<void>((resolve) => {
+          finishFlush = () => {
+            order.push('put');
+            resolve();
+          };
+        }),
+    });
+    const tab = {};
+    await runner.run({ member: 'exportSecret', args: [] }, tab);
+    const closing = runner.close('handed-over');
+    for (let i = 0; i < 10; i++) await Promise.resolve();
+    expect(order).toEqual([]);
+    runner.close('lost');
+    // No await: a flag read at the next step would still have the service live right here.
+    expect(order).toEqual(['destroy']);
+    finishFlush();
+    await closing;
+    expect(order).toEqual(['destroy', 'put']);
+  });
+});
+
 describe('the last tab leaving flushes the checkpoint, as a page does at pagehide', () => {
   it('flushes when the last tab goes, and not while another is attached', async () => {
     const flush = vi.fn(async () => undefined);
@@ -314,24 +502,29 @@ describe('the last tab leaving flushes the checkpoint, as a page does at pagehid
   });
 });
 
-describe('a worker whose writer ended has a successor: itself, at the next tab that attaches', () => {
-  it('re-elects on a hello, builds a FRESH service, and serves it', async () => {
+describe('a worker out of the race re-elects at a member act, with a fresh read of the served build (B6, B7)', () => {
+  const twoServices = () => {
     let notify!: (reason: string) => void;
-    const builds: string[] = [];
-    const makeService = (name: string) => ({
+    const listeners: Record<string, (reason: string) => void> = {};
+    const log: string[] = [];
+    const make = (name: string) => ({
       exportSecret: async () => name,
-      onWriterEnded: (l: (reason: string) => void) => (notify = l),
+      onWriterEnded: (l: (reason: string) => void) => {
+        listeners[name] = l;
+        notify = l;
+      },
       pauseSocket: () => undefined,
-      destroy: () => builds.push(`destroy ${name}`),
+      destroy: () => log.push(`destroy ${name}`),
     });
-    const services = [makeService('first'), makeService('second')];
-    const { core, connection, attach, create } = await boot(services[0]);
-    create.mockImplementation(async () => {
-      const next = services[builds.filter((b) => b.startsWith('build')).length];
-      builds.push(`build ${builds.length}`);
-      return next as unknown as IMlsService;
-    });
-    // The first service was built by the boot's create mock; drive a call to wire its listener.
+    const services = [make('first'), make('second')];
+    return { services, notify: (r: string) => notify(r), log, listeners };
+  };
+
+  it('ONE open tab: its next mls call is the event, the call is refused, and the worker owns again with a FRESH service (B6)', async () => {
+    const { services, notify } = twoServices();
+    const { core, connection, create } = await boot(services[0]);
+    let n = 0;
+    create.mockImplementation(async () => services[n++] as unknown as IMlsService);
     await callMember(connection, 'exportSecret');
     notify('a state write was refused as stale');
     for (let i = 0; i < 8; i++) await settle();
@@ -340,25 +533,93 @@ describe('a worker whose writer ended has a successor: itself, at the next tab t
     for (let i = 0; i < 5; i++) await settle();
     expect(core.currentSnapshot().phase).toBe('retired');
 
-    const again = await attach(TAB_B, 'tab-2');
-    for (let i = 0; i < 5; i++) await settle();
+    // The one tab sends no hello (attach returns its existing view): it calls.
+    expect(await callMember(connection, 'exportSecret')).toMatchObject({
+      ok: false,
+      refusal: 'not-owner',
+    });
+    for (let i = 0; i < 8; i++) await settle();
     expect(core.currentSnapshot().phase).toBe('owner');
-    expect(again.snapshot()?.phase).toBe('owner');
-    const out = await callMember(again, 'exportSecret', [], TAB_B);
-    expect(out).toMatchObject({ ok: true, value: 'second' });
+    expect(await callMember(connection, 'exportSecret')).toMatchObject({
+      ok: true,
+      value: 'second',
+    });
   });
 
-  it('does NOT re-elect after a retirement to the served build: that one is terminal', async () => {
-    const { core, attach } = await boot({
+  it("a new tab's hello re-elects too", async () => {
+    const { services, notify } = twoServices();
+    const { core, attach, connection, create } = await boot(services[0]);
+    let n = 0;
+    create.mockImplementation(async () => services[n++] as unknown as IMlsService);
+    await callMember(connection, 'exportSecret');
+    notify('stale');
+    for (let i = 0; i < 8; i++) await settle();
+    const again = await attach(TAB_B, 'tab-2');
+    for (let i = 0; i < 8; i++) await settle();
+    expect(core.currentSnapshot().phase).toBe('owner');
+    expect(again.snapshot()?.phase).toBe('owner');
+  });
+
+  it('a retirement to a build the server still serves stays terminal; once the server serves THIS build again it re-elects', async () => {
+    let served: string | null = '1.9.2';
+    const { core, connection, attach } = await boot(
+      { exportSecret: async () => 1, pauseSocket: () => undefined, destroy: () => undefined },
+      { readServedBuild: async () => served }
+    );
+    await retire(core, 'handed-over');
+    expect(core.currentSnapshot().phase).toBe('retired');
+    await attach(TAB_B, 'tab-2');
+    for (let i = 0; i < 8; i++) await settle();
+    expect(core.currentSnapshot().phase).toBe('retired');
+    // The server was rolled back to this build.
+    served = '1.9.1';
+    await callMember(connection, 'exportSecret');
+    for (let i = 0; i < 8; i++) await settle();
+    expect(core.currentSnapshot().phase).toBe('owner');
+  });
+
+  it('a lost worker re-elects once the thief is gone, behind it while it stays (B7)', async () => {
+    const { core, connection, browser, attach } = await boot({
       exportSecret: async () => 1,
       pauseSocket: () => undefined,
       destroy: () => undefined,
     });
-    await retire(core, 'handed-over');
-    expect(core.currentSnapshot().phase).toBe('retired');
+    await callMember(connection, 'exportSecret');
+    let thief!: (v: unknown) => void;
+    void actAs(OLD_TAB, () =>
+      browser.locks.request(
+        MLS_STATE_OWNER_LOCK,
+        { steal: true },
+        () => new Promise((resolve) => (thief = resolve))
+      )
+    );
+    for (let i = 0; i < 8; i++) await settle();
+    expect(core.currentSnapshot().phase).toBe('lost');
     await attach(TAB_B, 'tab-2');
-    for (let i = 0; i < 5; i++) await settle();
-    expect(core.currentSnapshot().phase).toBe('retired');
+    for (let i = 0; i < 8; i++) await settle();
+    // Behind the thief: waiting, nothing loaded.
+    expect(core.currentSnapshot().phase).toBe('waiting-for-lock');
+    thief(undefined);
+    for (let i = 0; i < 8; i++) await settle();
+    expect(core.currentSnapshot().phase).toBe('owner');
+  });
+
+  it("a stale service's late writer-ended signal is ignored after a re-election (generation)", async () => {
+    const { services, notify, listeners } = twoServices();
+    const { core, connection, create } = await boot(services[0]);
+    let n = 0;
+    create.mockImplementation(async () => services[n++] as unknown as IMlsService);
+    await callMember(connection, 'exportSecret');
+    notify('stale');
+    for (let i = 0; i < 8; i++) await settle();
+    await callMember(connection, 'exportSecret');
+    for (let i = 0; i < 8; i++) await settle();
+    await callMember(connection, 'exportSecret');
+    expect(core.currentSnapshot().phase).toBe('owner');
+    // The FIRST service, long destroyed, reports once more: it must not retire the second.
+    listeners.first('a late echo');
+    for (let i = 0; i < 8; i++) await settle();
+    expect(core.currentSnapshot().phase).toBe('owner');
   });
 });
 
@@ -370,7 +631,7 @@ describe('a service runner that rejects still answers the call (gate 3)', () => 
       run: () => Promise.reject(new TypeError('runner of another shape')),
       close: async () => undefined,
       flush: async () => undefined,
-      reopen: () => undefined,
+      reopen: () => true,
       onWriterEnded: () => undefined,
     };
     const core = actAs(

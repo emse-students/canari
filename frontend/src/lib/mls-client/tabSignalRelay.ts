@@ -34,13 +34,19 @@ export interface TabSignal {
 export interface TabSignalTransport {
   /** Repeats a signal the socket this scope holds just received. */
   send(signal: TabSignal): void;
-  /** Starts handing every received signal to `deliver`. Called once per installation. */
-  listen(deliver: (signal: TabSignal) => void): void;
+  /**
+   * Starts handing every received signal to `deliver`. Called once per installation; the returned
+   * function stops it, called when another transport replaces this one (two live transports would
+   * deliver one signal twice).
+   */
+  listen(deliver: (signal: TabSignal) => void): (() => void) | void;
 }
 
 const handlers = new Map<TabSignalKind, (data: Record<string, unknown> | undefined) => void>();
 let transport: TabSignalTransport | null = null;
 let listening = false;
+/** Stops the installed transport's listening, when it gave a way to. */
+let stopListening: (() => void) | null = null;
 
 /** Hands one received signal to the handler of its kind. */
 function dispatch(signal: TabSignal): void {
@@ -51,7 +57,7 @@ function dispatch(signal: TabSignal): void {
 }
 
 /** The tab model's transport: a `BroadcastChannel`, or nothing where the engine has none. */
-export function broadcastChannelTransport(): TabSignalTransport {
+function broadcastChannelTransport(): TabSignalTransport {
   let channel: BroadcastChannel | null = null;
   const ensure = (): BroadcastChannel | null => {
     if (typeof BroadcastChannel === 'undefined') {
@@ -65,7 +71,11 @@ export function broadcastChannelTransport(): TabSignalTransport {
     send: (signal) => ensure()?.postMessage(signal),
     listen: (deliver) => {
       const opened = ensure();
-      if (opened) opened.onmessage = (event: MessageEvent<TabSignal>) => deliver(event.data);
+      if (!opened) return undefined;
+      opened.onmessage = (event: MessageEvent<TabSignal>) => deliver(event.data);
+      return () => {
+        opened.onmessage = null;
+      };
     },
   };
 }
@@ -81,9 +91,7 @@ export function portSignalTransport(source: {
   return {
     send: (signal) =>
       Log.w('TAB', `signal ${signal.kind} not relayed: this tab holds no socket, the worker does`),
-    listen: (deliver) => {
-      source.onSignal(deliver);
-    },
+    listen: (deliver) => source.onSignal(deliver),
   };
 }
 
@@ -93,9 +101,18 @@ export function portSignalTransport(source: {
  * before the choice (or before a re-attach) still hears.
  */
 export function setTabSignalTransport(next: TabSignalTransport | null): void {
+  stopListening?.();
+  stopListening = null;
   transport = next;
   listening = false;
-  if (handlers.size > 0) ensureListening();
+  if (handlers.size === 0) return;
+  ensureListening();
+  // A SIGNAL SENT BEFORE THIS TRANSPORT LISTENED IS GONE: the worker's `gateway-open` that came
+  // between a screen's mount and the welcome reached nobody. The open is the one signal whose whole
+  // meaning is "ask the server again", so a screen already mounted is told ONCE, locally, that it may
+  // have missed one - at every install, which is every attach. Screens mounted later refetch at
+  // their own mount and are not told.
+  if (next && handlers.has('gateway-open')) dispatch({ kind: 'gateway-open' });
 }
 
 function ensureTransport(): TabSignalTransport {
@@ -106,7 +123,7 @@ function ensureTransport(): TabSignalTransport {
 function ensureListening(): void {
   if (listening) return;
   listening = true;
-  ensureTransport().listen(dispatch);
+  stopListening = ensureTransport().listen(dispatch) ?? null;
 }
 
 /** Repeats a signal this scope's own socket just received to every other tab of this browser. */

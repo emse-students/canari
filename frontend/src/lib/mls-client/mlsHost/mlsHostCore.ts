@@ -90,13 +90,8 @@ export class MlsHostCore {
   private servingWait = new AbortController();
   /** Withdraws the queued owner request when this waiter stands down. */
   private ownerWait = new AbortController();
-  /**
-   * Why a `retired` worker retired. `served-build`: the locks went to a waiter of the build the
-   * server serves, terminal (its tabs reload into that build). `writer-ended`: the service's own
-   * write was refused as stale, so the worker gave the locks up with NO successor of its build -
-   * and re-elects itself at the next tab that attaches ({@link reelect}).
-   */
-  private retiredAs: 'served-build' | 'writer-ended' | null = null;
+  /** A re-election is deciding (it reads the served build): one at a time. */
+  private reelecting = false;
   /** Lets go of the serving lock this worker holds; `null` when it holds none. */
   private releaseServing: (() => void) | null = null;
   /** Lets go of the owner lock this worker holds; `null` when it holds none. */
@@ -305,7 +300,6 @@ export class MlsHostCore {
    * locks held, visibly (`retiring`) and never a clock: no second writer is the point.
    */
   private async retire(reason: Exclude<MlsHostCloseReason, 'lost'> = 'handed-over'): Promise<void> {
-    this.retiredAs = reason === 'handed-over' ? 'served-build' : 'writer-ended';
     this.change({ kind: 'phase', phase: 'retiring' });
     this.deps.log(`[MLS-HOST] retiring (${reason}): draining the service before the locks move`);
     try {
@@ -318,7 +312,7 @@ export class MlsHostCore {
     this.releaseOwner = null;
     this.releaseServing?.();
     this.releaseServing = null;
-    // A steal that landed while draining already made this worker `lost`, for good.
+    // A steal that landed while draining already made this worker `lost`.
     if (this.snapshot.phase === 'retiring') this.change({ kind: 'phase', phase: 'retired' });
   }
 
@@ -326,7 +320,7 @@ export class MlsHostCore {
    * The lock was STOLEN (an old build's tab won a hand-over, or the request was rejected while
    * queued): another writer may exist from now on, so this worker's service must not write again -
    * not even a final checkpoint. It is destroyed at once (no drain, no flush), which latches every
-   * write, and the worker stays `lost` for good. Never rejects.
+   * write, and the worker stays `lost` until a member's act re-elects it ({@link reelect}). Never rejects.
    */
   private async closeLostService(): Promise<void> {
     try {
@@ -344,7 +338,7 @@ export class MlsHostCore {
    * so at error, leaves `owner` (every tab hears the phase change in this turn and every new call
    * is refused `not-owner`), and gives the locks up through the one retirement path. Only an
    * owner has anything to give up. The worker has no successor of its own build, so it re-elects
-   * ITSELF at the next tab that attaches ({@link reelect}) - an event, never a timer: a worker that
+   * ITSELF at the next member act ({@link reelect}) - an event, never a timer: a worker that
    * re-queued by itself would loop on a cause that persists.
    */
   private async abandonOwnership(reason: string): Promise<void> {
@@ -361,21 +355,49 @@ export class MlsHostCore {
   }
 
   /**
-   * A worker that gave its locks up because its writer ended (`retired`, {@link retiredAs}
-   * `writer-ended`) takes the next tab that attaches as the event to try again: it goes back to
-   * `waiting-for-lock`, queues for the locks like a new worker, and builds a FRESH service (loaded
-   * from disk) when it owns them. If another writer still holds the locks it simply waits behind
-   * it. A `served-build` retirement is terminal and never reaches here.
+   * A worker that is out of the race - `retired` (to the served build, or because its writer ended),
+   * `lost` (its lock was stolen) or `superseded` (the server served another build) - outlives its
+   * cause when a tab still keeps it alive: the thief tab closed, the server was rolled back to this
+   * build, the stale writer is gone. So a member's act is the event to try again: a tab attaching
+   * (`hello`), or a tab's `mls` call on a worker that is not the owner. NEVER a timer - a worker that
+   * re-queued by itself would loop on a cause that persists.
+   *
+   * It reads the served build FRESH (an unreadable answer decides nothing, as everywhere here), and
+   * only if its build is still not served does it stay where it is. Then, once its previous service
+   * is DESTROYED (the runner refuses while a close still runs), it goes back to `waiting-for-lock`,
+   * queues like a new worker - behind any writer still holding the locks - and builds a FRESH
+   * service, loaded from disk, when it owns them.
    */
-  private reelect(why: string): void {
-    this.deps.log(`[MLS-HOST] re-electing after a writer that ended (${why})`);
-    this.retiredAs = null;
-    this.queued = false;
-    this.ownerWait = new AbortController();
-    this.servingWait = new AbortController();
-    this.deps.service?.reopen();
-    this.change({ kind: 'phase', phase: 'waiting-for-lock' });
-    void this.queueIfServed();
+  private async reelect(why: string): Promise<void> {
+    const phase = this.snapshot.phase;
+    if (phase !== 'retired' && phase !== 'lost' && phase !== 'superseded') return;
+    if (this.reelecting) return;
+    this.reelecting = true;
+    try {
+      const served = await this.deps.readServedBuild();
+      // The phase may have moved while the server answered.
+      if (this.snapshot.phase !== phase) return;
+      if (served !== null && served !== this.deps.build) {
+        this.deps.log(
+          `[MLS-HOST] not re-electing (${why}): the server serves ${served}, not this build`
+        );
+        return;
+      }
+      if (this.deps.service && !this.deps.service.reopen()) {
+        this.deps.log(
+          `[MLS-HOST] not re-electing (${why}): the previous service is not destroyed yet`
+        );
+        return;
+      }
+      this.deps.log(`[MLS-HOST] re-electing from ${phase} (${why})`);
+      this.queued = false;
+      this.ownerWait = new AbortController();
+      this.servingWait = new AbortController();
+      this.change({ kind: 'phase', phase: 'waiting-for-lock' });
+      void this.queueIfServed();
+    } finally {
+      this.reelecting = false;
+    }
   }
 
   /** The second half of ownership: the lock a hand-over steal needs. */
@@ -500,9 +522,7 @@ export class MlsHostCore {
           this.post(port, { kind: 'unavailable', reason: 'alive-lock-refused' });
           return;
         }
-        if (this.snapshot.phase === 'retired' && this.retiredAs === 'writer-ended') {
-          this.reelect(`hello of tab ${message.tabId}`);
-        }
+        void this.reelect(`hello of tab ${message.tabId}`);
         this.ports.add(port);
         this.watchTab(port, message.tabId, message.tabLock);
         this.deps.log(`[MLS-HOST] hello tab=${message.tabId} build=${message.build}`);
@@ -655,7 +675,13 @@ export class MlsHostCore {
       this.deps.log(`[MLS-HOST] call ${id} mls refused ${refusal}: ${detail}`);
       answer({ ok: false, refusal, detail });
     };
-    if (this.snapshot.phase !== 'owner') return refuse('not-owner', `phase ${this.snapshot.phase}`);
+    if (this.snapshot.phase !== 'owner') {
+      // The call of a tab that kept its view of a worker that is out of the race is the member's act
+      // that re-elects it (a single open tab sends no `hello`): this call is refused, nothing ran,
+      // and the tab asks again once the phase says `owner`.
+      void this.reelect('mls call of a tab');
+      return refuse('not-owner', `phase ${this.snapshot.phase}`);
+    }
     if (!this.deps.service) return refuse('no-service', 'this worker has no MLS service');
     const call = args as Partial<MlsHostMlsCall> | null;
     if (typeof call?.member !== 'string' || !Array.isArray(call.args)) {

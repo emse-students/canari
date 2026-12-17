@@ -2,7 +2,11 @@ import { MlsHostCore } from '$lib/mls-client/mlsHost/mlsHostCore';
 import { createMlsHostServiceRunner } from '$lib/mls-client/mlsHost/mlsHostService';
 import { inlinePageWorkers } from '$lib/mls-client/mlsInlineWorkers';
 import { aliasWindowToGlobal } from '$lib/mls-client/workerWindowAlias';
-import { flushActiveMlsStateEncrypted } from '$lib/mls-client/mlsStatePersisterRegistry';
+import {
+  flushWorkerCheckpoint,
+  forgetWorkerPersister,
+  settleWorkerLeadHolds,
+} from '$lib/mls-client/mlsHost/mlsHostCheckpoint';
 import { setTabSignalTransport } from '$lib/mls-client/tabSignalRelay';
 import { readServedVersion } from '$lib/utils/staleBuild';
 import {
@@ -83,7 +87,9 @@ function hostCore(): MlsHostCore | null {
       log: (line) => console.log(line),
       // The final checkpoint of a hand-over, and the flush at the last tab's departure: the
       // worker's counterpart of the page's `pagehide` flush (`mlsStatePersisterLifecycle.ts`).
-      flushCheckpoint: flushActiveMlsStateEncrypted,
+      flushCheckpoint: flushWorkerCheckpoint,
+      afterDestroy: forgetWorkerPersister,
+      settleLeadHolds: settleWorkerLeadHolds,
     }),
   });
   const host = core;

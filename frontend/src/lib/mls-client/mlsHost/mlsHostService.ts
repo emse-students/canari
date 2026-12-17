@@ -92,11 +92,13 @@ export interface MlsHostServiceRunner {
    */
   flush(why: string): Promise<void>;
   /**
-   * Makes a closed runner usable again, for a worker that RE-ELECTS itself after its writer ended:
-   * the next call builds a fresh service, which loads the state from disk as a new document would.
-   * Refused (logged, no effect) while a close is still running.
+   * Makes a closed runner usable again, for a worker that RE-ELECTS itself (its writer ended, its
+   * lock was stolen and the thief left, the server serves its build again): the next call builds a
+   * fresh service, which loads the state from disk as a new document would. A new GENERATION: a
+   * call or a writer-ended signal of the previous service is refused or ignored. Returns `false`
+   * (logged, no effect) while a close is still running - the service is not yet destroyed.
    */
-  reopen(): void;
+  reopen(): boolean;
   /**
    * Registers the one listener told when the SERVICE ITSELF ends its own writing (a state write the
    * disk refused as stale: another writer exists). The host answers by giving up ownership, so the
@@ -134,6 +136,19 @@ export interface MlsHostServiceRunnerDeps {
    * runner without one says so at each close, since a final checkpoint is then NOT taken.
    */
   flushCheckpoint?: () => Promise<void>;
+  /**
+   * Called after the service was destroyed (every reason): the worker forgets the persister that
+   * belonged to it (`unregisterMlsStatePersister`), so a re-elected worker's checkpoint never goes
+   * to a latched service.
+   */
+  afterDestroy?: () => void;
+  /**
+   * Resolves once no commit the SERVICE ITSELF started is in flight (`leadHoldsInFlight() === 0`:
+   * `replanOwedInvitations`, `settleUnresolvedCommits`, `startCommitBatch` hold no `mls` call, so the
+   * member drain does not see them). The tab model waits on the same barrier before it gives the
+   * lead up (`tabLeader.ts`). Absent, nothing is waited for.
+   */
+  settleLeadHolds?: () => Promise<void>;
 }
 
 /**
@@ -165,6 +180,11 @@ export function createMlsHostServiceRunner(deps: MlsHostServiceRunnerDeps): MlsH
   /** Releases the pure waiters in flight, answered `not-owner`, at close. */
   const waiterReleases = new Set<() => void>();
   let closed = false;
+  /** Bumped by `reopen`: what a previous service's call or signal does is refused or ignored. */
+  let generation = 0;
+  /** The service built in this generation, set the moment its build resolves; `null` before and after. */
+  let built: IMlsService | null = null;
+  const destroyed = new WeakSet<IMlsService>();
   let writerEndedWired = false;
   let writerEndedListener: ((reason: string) => void) | null = null;
 
@@ -192,9 +212,17 @@ export function createMlsHostServiceRunner(deps: MlsHostServiceRunnerDeps): MlsH
     }
     const early = holdRefusal(member, tab);
     if (early) return early;
+    const gen = generation;
     let service: IMlsService;
     try {
-      building ??= Promise.resolve().then(deps.create);
+      building ??= Promise.resolve()
+        .then(deps.create)
+        .then((created) => {
+          built = created;
+          // Built after the lock was stolen: it must never live.
+          if (lostRequested) destroyNow(created, 'it was built after the lock was stolen');
+          return created;
+        });
       service = await building;
     } catch (error) {
       // A failed build is not cached: the next call tries again, and each failure is accused.
@@ -207,6 +235,15 @@ export function createMlsHostServiceRunner(deps: MlsHostServiceRunnerDeps): MlsH
         errorName: (error as Error)?.name,
       };
     }
+    // THE OWNER IS READ AGAIN AFTER THE BUILD: the lock may have been stolen, or the worker closed, or
+    // re-elected into a new generation, while this call was parked on it. Nothing runs on a service
+    // the worker no longer owns, and nothing was run: the tab asks the new owner.
+    if (gen !== generation || closed || lostRequested) {
+      return refuse(
+        'not-owner',
+        `${member} refused: the worker stopped owning the state during the build`
+      );
+    }
     // The second read of the guard: a hold of this tab may have failed while the build was awaited.
     const late = holdRefusal(member, tab);
     if (late) return late;
@@ -218,6 +255,10 @@ export function createMlsHostServiceRunner(deps: MlsHostServiceRunnerDeps): MlsH
     if (!writerEndedWired) {
       writerEndedWired = true;
       (service as unknown as WriterEndedSource).onWriterEnded?.((reason) => {
+        if (gen !== generation) {
+          deps.log(`[MLS-HOST] a replaced service ended its writing (${reason}): ignored`);
+          return;
+        }
         deps.log(`[MLS-HOST] ERROR the service ended its own writing: ${reason}`);
         if (writerEndedListener) writerEndedListener(reason);
         else deps.log('[MLS-HOST] ERROR no host is listening: the worker keeps the state latched');
@@ -281,9 +322,33 @@ export function createMlsHostServiceRunner(deps: MlsHostServiceRunnerDeps): MlsH
 
   /** The running close, shared by a second caller. */
   let closing: Promise<void> | null = null;
-  /** A `lost` close asked: the drain must not wait for what is still running. */
+  /** The lock was stolen: set once, synchronously, by `close('lost')`; read at every step of a close. */
   let lostRequested = false;
-  let cutDrainShort: (() => void) | null = null;
+  let signalLost: () => void = () => undefined;
+  /** Settles when the lock is stolen: every wait of a close is raced against it. */
+  let lostSignal: Promise<void> = new Promise<void>((resolve) => (signalLost = resolve));
+
+  /**
+   * Destroys the service NOW, once. `destroy()` latches every state write of the client, so after it
+   * no checkpoint of that service lands - which is why a stolen lock calls it synchronously, whatever
+   * step a close is at - and the persister bound to it is forgotten.
+   */
+  const destroyNow = (service: IMlsService, why: string): void => {
+    if (destroyed.has(service)) return;
+    destroyed.add(service);
+    if (built === service) built = null;
+    try {
+      service.destroy();
+      deps.log(`[MLS-HOST] the service is destroyed (${why})`);
+    } catch (error) {
+      deps.log(`[MLS-HOST] ERROR destroying the service threw: ${String(error)}`);
+    }
+    try {
+      deps.afterDestroy?.();
+    } catch (error) {
+      deps.log(`[MLS-HOST] ERROR forgetting the service's persister threw: ${String(error)}`);
+    }
+  };
 
   /** Takes the checkpoint the persister holds dirty; a failure is accused, never swallowed. */
   const flushCheckpoint = async (why: string): Promise<void> => {
@@ -305,7 +370,7 @@ export function createMlsHostServiceRunner(deps: MlsHostServiceRunnerDeps): MlsH
     closed = true;
     const releasing = [...waiterReleases];
     for (const release of releasing) release();
-    if (reason !== 'lost') {
+    if (!lostRequested) {
       deps.log(
         `[MLS-HOST] closing the service (${reason}): draining ${inflight.size} call(s) [${[...inflight.values()].join(', ')}], released ${releasing.length} waiter(s)`
       );
@@ -326,12 +391,7 @@ export function createMlsHostServiceRunner(deps: MlsHostServiceRunnerDeps): MlsH
             })
         )
       );
-      const cut = new Promise<void>((resolve) => {
-        cutDrainShort = resolve;
-      });
-      if (lostRequested) cutDrainShort?.();
-      await Promise.race([drained, cut]);
-      cutDrainShort = null;
+      await Promise.race([drained, lostSignal]);
     } else {
       deps.log(
         `[MLS-HOST] the lock was stolen: ${inflight.size} call(s) abandoned, no drain, no checkpoint`
@@ -346,10 +406,10 @@ export function createMlsHostServiceRunner(deps: MlsHostServiceRunnerDeps): MlsH
     }
     building = null;
     if (!service) return;
-    const stolen = (): boolean => lostRequested;
-    if (!stolen()) {
+    if (!lostRequested) {
       // THE GATEWAY SOCKET GOES FIRST: the fence below stops PULLS, not live frames, so a frame
-      // arriving mid-close would queue behind the wait for ever. Paused, nothing new arrives.
+      // arriving mid-close would queue behind the wait for ever. Paused, nothing new arrives. (It is
+      // NOT paused before the member drain: a member waiting on the socket would never end.)
       try {
         service.pauseSocket();
         deps.log('[MLS-HOST] closing the service: the gateway socket is paused');
@@ -363,7 +423,7 @@ export function createMlsHostServiceRunner(deps: MlsHostServiceRunnerDeps): MlsH
       if (typeof settled === 'function') {
         deps.log('[MLS-HOST] closing the service: waiting for its own pull and drain to settle');
         try {
-          await settled.call(service);
+          await Promise.race([settled.call(service), lostSignal]);
         } catch (error) {
           deps.log(
             `[MLS-HOST] ERROR the service's own writers ended with an error: ${String(error)}`
@@ -375,18 +435,27 @@ export function createMlsHostServiceRunner(deps: MlsHostServiceRunnerDeps): MlsH
         );
       }
     }
-    // THE FINAL CHECKPOINT, while the service still lives: destroy() latches the writes, so a
-    // checkpoint still in flight or still owed would resolve `ended` and its state be lost. Skipped
-    // when the writes are already latched (`writer-ended`) and when the lock was stolen (`lost`,
-    // possibly cut in while this close ran): another writer may exist, and a flush would race it.
-    if (reason === 'handed-over' && !stolen()) await flushCheckpoint('final checkpoint');
-    else deps.log(`[MLS-HOST] no final checkpoint (${stolen() ? 'lost' : reason})`);
-    try {
-      service.destroy();
-      deps.log('[MLS-HOST] the service is destroyed');
-    } catch (error) {
-      deps.log(`[MLS-HOST] ERROR destroying the service threw: ${String(error)}`);
+    if (!lostRequested && deps.settleLeadHolds) {
+      // THE COMMITS THE SERVICE STARTED ITSELF (an owed invitation replanned, unresolved commits
+      // settled, a commit batch) take a lead hold, not an `mls` call, so the member drain never saw
+      // them; a destroy now would latch the checkpoint their commit is owed (a ghost leaf, a fork).
+      deps.log('[MLS-HOST] closing the service: waiting for the commits it started itself');
+      try {
+        await Promise.race([deps.settleLeadHolds(), lostSignal]);
+      } catch (error) {
+        deps.log(`[MLS-HOST] ERROR waiting for the service's own commits threw: ${String(error)}`);
+      }
     }
+    // THE FINAL CHECKPOINT, while the service still lives: destroy() latches the writes, so a
+    // checkpoint still in flight or still owed would resolve `ended` and its state be lost. AWAITED:
+    // the destroy and both locks wait for it. Skipped when the writes are already latched
+    // (`writer-ended`) and when the lock was stolen (another writer may exist: a flush would race it).
+    if (reason === 'handed-over' && !lostRequested) {
+      await Promise.race([flushCheckpoint('final checkpoint'), lostSignal]);
+    } else {
+      deps.log(`[MLS-HOST] no final checkpoint (${lostRequested ? 'lost' : reason})`);
+    }
+    destroyNow(service, lostRequested ? 'lost' : reason);
   };
 
   return {
@@ -402,41 +471,50 @@ export function createMlsHostServiceRunner(deps: MlsHostServiceRunnerDeps): MlsH
       writerEndedListener = listener;
     },
     close(reason = 'handed-over') {
-      if (closing) {
-        if (reason === 'lost' && !lostRequested) {
-          lostRequested = true;
-          deps.log('[MLS-HOST] the lock was stolen while closing: the drain is cut short');
-          cutDrainShort?.();
-        }
-        return closing;
+      if (reason === 'lost' && !lostRequested) {
+        // SYNCHRONOUS, whatever step a close is at: a flag read at the next await would leave the old
+        // service writing (or its put landing) until then. destroy() latches its writes at once.
+        lostRequested = true;
+        closed = true;
+        deps.log('[MLS-HOST] the lock was stolen: the service is destroyed now');
+        for (const release of waiterReleases) release();
+        if (built) destroyNow(built, 'lost');
+        signalLost();
       }
-      lostRequested = reason === 'lost';
+      if (closing) return closing;
       closing = closeService(reason).finally(() => {
         closing = null;
       });
       return closing;
     },
     async flush(why) {
-      if (closed || !building) return;
+      const gen = generation;
+      if (closed || lostRequested || !building) return;
       try {
         await building;
       } catch {
         // A build that failed left nothing to flush: it was accused where it failed.
         return;
       }
-      if (closed) return;
+      if (gen !== generation || closed || lostRequested) return;
       await flushCheckpoint(why);
     },
     reopen() {
       if (closing) {
         deps.log('[MLS-HOST] ERROR reopen asked while a close is still running: ignored');
-        return;
+        return false;
       }
+      generation += 1;
       closed = false;
       building = null;
+      built = null;
       writerEndedWired = false;
       lostRequested = false;
-      deps.log('[MLS-HOST] the service runner is reopened: the next call builds a fresh service');
+      lostSignal = new Promise<void>((resolve) => (signalLost = resolve));
+      deps.log(
+        `[MLS-HOST] the service runner is reopened (generation ${generation}): the next call builds a fresh service`
+      );
+      return true;
     },
   };
 }

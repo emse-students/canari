@@ -144,7 +144,7 @@ describe('the worker model: a tab holds no socket, it listens to its connection'
     stop();
   });
 
-  it('handlers registered before the transport was chosen still hear it', () => {
+  it('handlers registered before the transport was chosen still hear it, and are told ONCE that an open may have been missed (B8)', () => {
     const open = vi.fn();
     const stop = onGatewayOpen(open);
     let push!: (signal: MlsHostSignal) => void;
@@ -156,8 +156,56 @@ describe('the worker model: a tab holds no socket, it listens to its connection'
         },
       })
     );
-    push({ kind: 'gateway-open' });
+    // The synthetic open of the install: the worker's real one may have come before the listening.
     expect(open).toHaveBeenCalledTimes(1);
+    push({ kind: 'gateway-open' });
+    expect(open).toHaveBeenCalledTimes(2);
+    stop();
+  });
+
+  it('a screen mounted AFTER the install is not told: it refetches at its own mount', () => {
+    setTabSignalTransport(portSignalTransport({ onSignal: () => () => undefined }));
+    const open = vi.fn();
+    const stop = onGatewayOpen(open);
+    expect(open).not.toHaveBeenCalled();
+    stop();
+  });
+
+  it('installing another transport stops the previous one: no signal is delivered twice', async () => {
+    const open = vi.fn();
+    const stop = onGatewayOpen(open);
+    let pushA!: (signal: MlsHostSignal) => void;
+    setTabSignalTransport(
+      portSignalTransport({
+        onSignal: (listener) => {
+          pushA = listener;
+          return () => {
+            pushA = () => undefined;
+          };
+        },
+      })
+    );
+    let pushB!: (signal: MlsHostSignal) => void;
+    setTabSignalTransport(
+      portSignalTransport({
+        onSignal: (listener) => {
+          pushB = listener;
+          return () => undefined;
+        },
+      })
+    );
+    open.mockClear();
+    pushA({ kind: 'gateway-open' });
+    expect(open).not.toHaveBeenCalled();
+    pushB({ kind: 'gateway-open' });
+    expect(open).toHaveBeenCalledTimes(1);
+    // And the default channel no longer feeds this tab.
+    bystander.postMessage({ kind: 'gateway-open' });
+    const other = new BroadcastChannel('canari-tab-signals');
+    other.postMessage({ kind: 'gateway-open' });
+    await new Promise((r) => setTimeout(r, 0));
+    expect(open).toHaveBeenCalledTimes(1);
+    other.close();
     stop();
   });
 });

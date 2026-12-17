@@ -10,14 +10,16 @@ separate entries.
 Reference: [mls-shared-worker](../frontend/mls-shared-worker.md) (the page wins over this entry).
 The shell, the locks, the versioned snapshot, the deploy window, the host interface, the real
 `WebMlsService` in the worker (inline crypto workers), the four switch gates and PR 3's close
-discipline (socket paused, final checkpoint, a lost worker's service closed, re-election of a worker
-whose writer ended, the gateway signals over the ports) are built behind
+discipline (socket paused, final checkpoint awaited behind the service's own commits, a lost worker's
+service destroyed synchronously, re-election of a worker out of the race at a member's act, the
+gateway signals over the ports) are built behind
 `SHARED_WORKER_MLS_COMPILED = false` (`frontend/src/lib/features.ts`).
 
-**Left.** PR 4 (the boot wiring, and first the service's 22 page-module reaches, so that it RUNS in a
+**Left.** PR 4 (the boot wiring, and first the service's 23 page-module reaches, so that it RUNS in a
 worker scope: facts handed over, UI effects reported as events, the `$lib/mls-client` barrel narrowed;
 `connect` with a mirrored fence and the token; the reconnect owner; the typed-error allowlist; the
-tab's signal transport; the flush at "every tab hidden"), PR 5 (the switch on for dev, then the
+tab's signal transport; the flush at "every tab hidden"; and a PERSISTER in the worker - none exists
+there until the pipeline does, so every final checkpoint accuses at error: no switch without it), PR 5 (the switch on for dev, then the
 deletion of the leader-tab seams on the engines that have the worker: promotion reload, hand-over,
 freeze release, eligibility, `stateAuthority`'s load fact, the relay's BroadcastChannel), then slices 4
 and 5 ([the slices](../frontend/mls-shared-worker.md#the-slices), [PR 3](../frontend/mls-shared-worker.md#pull-request-3-the-socket-and-the-persister-in-the-worker-2026-12-17)).
@@ -37,9 +39,9 @@ epoch fork, so 1 and 2 are P1 at flip time). State on 2026-12-17, each with its 
    (the allowlist comes from the consumers, which the boot creates).
 6. Worker stand-ins apply to worker builds only; under `vite dev` the worker loads the real
    `stores/auth`: OPEN, PR 5 (no dev-server worker is requested while the switch is off).
-7. `WebMlsService` runs in a real worker scope: the persister does; the SERVICE does not (22 page
-   modules, `rune_outside_svelte`), pinned by `workerMlsService.test.ts` with an `it.fails` that flips
-   when PR 4 closes it. PR 3 also closed the four gates recorded for it (final checkpoint, lost worker,
+7. `WebMlsService` runs in a real worker scope: the persister does; the SERVICE does not (23 page
+   modules, `rune_outside_svelte`), pinned by `workerMlsService.test.ts` by its reason; it fails and is
+   replaced by the gate-7 run when PR 4a closes it. PR 3 also closed the four gates recorded for it (final checkpoint, lost worker,
    no successor, socket paused first).
 
 **Done when**, on Chromium and Firefox desktop, two tabs and one worker give no promotion reload, a

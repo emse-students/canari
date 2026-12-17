@@ -83,17 +83,16 @@ export const MLS_HOST_TAB_LOCK_PREFIX = 'canari-mls-tab-alive:';
  * - `waiting-for-lock`: another owner (an older worker, an old build's leader tab) holds
  *   {@link MLS_STATE_OWNER_LOCK} or {@link MLS_STATE_SERVING_LOCK}; nothing is loaded.
  * - `owner`: BOTH locks are held; only now may state be loaded or written.
- * - `lost`: the owner lock was taken from this worker (a steal it did not see coming). Terminal:
- *   nothing is written again by this worker.
+ * - `lost`: the owner lock was taken from this worker (a steal it did not see coming). Nothing is
+ *   written again by this worker's service; the worker re-elects at a member's act (a tab's hello or call).
  * - `retiring`: the owner heard a waiter of the build the server serves, its own build not being
  *   it; nothing new starts, in-flight work settles
  *   (slice 3), then both locks go.
- * - `retired`: the locks are released, either to the served build (terminal: its tabs reload into
- *   it) or because the service's own writer ended (the worker re-elects at the next tab that attaches
- *   and goes back to `waiting-for-lock`).
+ * - `retired`: the locks are released, to the served build (its tabs reload into it) or because the
+ *   service's own writer ended. Out of the race until a member's act re-elects the worker
+ *   (`MlsHostCore.reelect`), which goes back to `waiting-for-lock`.
  * - `superseded`: the server serves another build than this worker's, so it never owns (it does
- *   not even queue).
- *   Terminal; its tabs reload.
+ *   not even queue). Its tabs reload; it re-elects too if the server comes to serve its build.
  */
 type MlsHostPhase = 'waiting-for-lock' | 'owner' | 'lost' | 'retiring' | 'retired' | 'superseded';
 

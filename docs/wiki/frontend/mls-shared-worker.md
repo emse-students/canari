@@ -110,7 +110,7 @@ is a defect, accused at `error`, and never a quiet switch to the tab model.
   `canari-tab-serving` (`tabLeader.ts`, `takeHandedOverLead`, taken `ifAvailable`); a worker holding
   it closes that steal with no new code on the old side. The worker is `owner` only once it holds
   BOTH; a steal that lands anyway (its thief took the serving lock first) rejects the worker's lock
-  request, and the worker goes `lost` for good - it writes nothing again and lets the serving lock
+  request, and the worker goes `lost` - it writes nothing again until it re-elects (below) and lets the serving lock
   go (first adversarial review of slice 1).
 - **Between two builds that both have the worker, the build the server serves NOW decides the deploy
   window, never an order of versions** (slice 2, `mlsHostCore.ts`). The first draft ordered builds
@@ -452,14 +452,15 @@ Each is a draft pull request of its own, adversarially reviewed as MLS code.
       list, for pull request 4.
    4. **The boot is wired**, with the gate review's three items: "a gesture" is any `pointerdown` or
       `keydown`; an immediate re-attach once the dead worker PROVED progress; an `onConnection` hook.
-      **Plus what pull request 3 hands it:** the 22 page modules the service's graph reaches
+      **Plus what pull request 3 hands it:** the 23 page modules the service's graph reaches
       ([the work list](#pull-request-3-the-socket-and-the-persister-in-the-worker-2026-12-17), the facts
       handed over, the UI effects reported, the barrel narrowed) so that the service RUNS in a worker
-      scope and the `it.fails` of `workerMlsService.test.ts` flips; `connect` with a mirrored fence and the
+      scope and the pinned load failure of `workerMlsService.test.ts` flips into the gate-7 run; `connect` with a mirrored fence and the
       token; the reconnect owner and the registrations as worker events; the typed-error allowlist (gate
       5); the tab installing `portSignalTransport` at each attach; the flush at "every tab hidden"; and the
-      `hello` that makes a `retired` (`writer-ended`) worker re-elect, which every gesture without a view
-      already sends.
+      `hello` or call that makes a worker out of the race re-elect (a call from a single tab is the
+      event, already handled); and the persister in the worker (open gate: none exists there, so every
+      close accuses).
    5. **Only then `SHARED_WORKER_MLS_COMPILED` goes on for DEV**, together with the deletion of the
       leader-tab model on engines that have the worker.
 
@@ -504,33 +505,52 @@ HOLDS them must do, and what the page's lifecycle did for them from a document. 
 - **The close order** (`mlsHostService.ts`, `close(reason)`): refuse every new call, drain the members
   in flight, PAUSE THE GATEWAY SOCKET (the fence stops pulls, not live frames, so a frame arriving
   mid-close would queue behind the wait for ever), wait for the service's own pull and drain
-  (`whenWritesSettled`), FLUSH THE FINAL CHECKPOINT (`flushActiveMlsStateEncrypted`, the persister
-  registry's flush: nothing when nothing is dirty), then `destroy()`. `destroy()` latches the writes,
-  so a checkpoint still owed afterwards would resolve `ended` and its state be lost: the flush comes
-  first. A failed flush is accused at error and the close goes on (the disk keeps the last landed
-  checkpoint, the server every frame no checkpoint covers); a runner built with no flusher says so at
-  error at every close, so a wiring that forgets it is not silent (the worker entry wires it).
+  (`whenWritesSettled`), WAIT FOR THE COMMITS THE SERVICE STARTED ITSELF (`replanOwedInvitations`,
+  `settleUnresolvedCommits`, `startCommitBatch` take a lead hold, not an `mls` call, so the member drain
+  never saw them: the same barrier the tab model waits on before it gives the lead up,
+  `leadHoldsInFlight`, `settleWorkerLeadHolds`), AWAIT THE FINAL CHECKPOINT, then `destroy()`, then forget
+  the service's persister. `destroy()` latches the writes, so a checkpoint still owed afterwards would
+  resolve `ended` and its state be lost: the flush comes first and the destroy, the phase and both locks
+  wait for it (test: a deferred flush keeps `retiring`, both locks held, no destroy). A failed flush is
+  accused at error and the close goes on (the disk keeps the last landed checkpoint, the server every
+  frame no checkpoint covers). A flush that finds NO persister registered is a typed refusal
+  (`MlsHostNoPersisterError`) accused at error, never a logged success; a runner built with no flusher
+  says so at error at every close. **Not paused before the member drain** (decided, reversible): a member
+  waiting on the socket would never end, and a live frame arriving during the drain is processed by the
+  scheduler and settled by `whenWritesSettled`.
+  **OPEN GATE, belongs to pull request 4a/4b:** the worker has NO persister today - the persister is
+  created by `setupMessageHandler`, which runs where the pipeline runs - so until the pipeline (or an
+  equivalent registration) runs in the worker, every final checkpoint is accused at error and none is
+  taken. That is correct accusation of a real durability hole, and it must be closed before the
+  switch goes on: no switch without a persister in the worker (4a/4b).
 - **Three reasons to close, three closes.** `handed-over` (a waiter of the served build): all of the
   above. `writer-ended` (the service's own write was refused as stale): the same without the flush,
   its writes being latched already. `lost` (the owner lock was STOLEN, so another writer may exist):
-  NO drain, NO pause, NO flush - the service is destroyed at once, which latches every write and
-  releases the socket, and a `lost` close also cuts short a drain a retirement had started. A lost
-  worker that kept its service was the second-writer case; it now closes it (`closeLostService`).
-- **A worker whose writer ended has a successor: itself, at the next tab that attaches.** After
-  `abandonOwnership` the worker used to be `retired`, terminal, with no same-build successor (a
-  `SharedWorker` with clients is never re-created, so a tab cannot start one). It now remembers WHY it
-  retired (`retiredAs`): a `served-build` retirement stays terminal, a `writer-ended` one RE-ELECTS at a
-  `hello` - the phase goes back to `waiting-for-lock`, the owner and serving locks are queued like a new
-  worker's, and the runner is reopened so the next call builds a FRESH service that loads from disk. If
-  the other writer still holds the locks it simply waits behind it. The trigger is a member's act (a
-  tab attaching, which every gesture without a view does, `mlsHostAttach.ts`), never a timer: a worker
-  that re-queued by itself would loop on a cause that persists. The decision taken (reversible): the
-  alternative, a tab-started successor, cannot exist.
+  NO drain, NO pause, NO flush, and the built service is destroyed SYNCHRONOUSLY in the very call
+  (`close('lost')`), whatever step a close in progress is at - a flag read at the next await would
+  leave the old service writing, or its put landing, until then. Every wait of a close is raced against
+  the theft; a call parked on the service's build is refused `not-owner` after the build (checked
+  again, per generation), and a service whose build resolves after the theft is destroyed on arrival.
+- **A worker out of the race re-elects ITSELF at a member's act** (`MlsHostCore.reelect`). `retired`
+  (to the served build, or because its writer ended), `lost` and `superseded` used to be terminal while
+  the worker kept living for as long as a tab kept it (a `SharedWorker` with clients is never
+  re-created, so a tab cannot start a same-build successor). Their causes can end: the thief tab
+  closed, the server was rolled back to this build, the stale writer left. So a tab ATTACHING (`hello`)
+  or a tab's `mls` CALL on a worker that is not the owner (a single open tab sends no hello: its view
+  is kept, so its call is the event; that call is refused `not-owner`, nothing ran) makes the worker
+  read the served build FRESH (unreadable decides nothing; a build that is still not served stays out),
+  and, once its previous service is destroyed (the runner refuses while a close runs), go back to
+  `waiting-for-lock`, queue behind whoever still holds the locks, and build a FRESH service from disk
+  when it owns them (`reopen()` starts a new GENERATION: a late `writer-ended` of the old service is
+  ignored). Never a timer: a worker that re-queued by itself would loop on a cause that persists; a
+  cause that persists costs one attempt per member act. Terminal for good now: nothing.
 - **The persister's lifecycle.** `installMlsStatePersisterLifecycle` needs a `document`
   (`visibilitychange`, `pagehide`) and installs nothing in a worker, by design. The worker's counterpart
   of `pagehide` is THE LAST TAB LEAVING, a fact (the lock grant of `watchTab`, never a goodbye): the
   core asks the runner to flush then (`flush('the last tab left')`, best effort, as the page's flush
-  is). **Not built, pull request 4:** the flush at "every attached tab is hidden" (the page's
+  is). **It is NOT a durability gate:** a worker killed while a tab still lives (Chrome Android) never
+  reaches it, and a worker with no persister accuses it at error; the checkpoints that make state durable
+  are the service's own (a send, a commit, `persistNow` after a Welcome) and the final one of a close. **Not built, pull request 4:** the flush at "every attached tab is hidden" (the page's
   `visibilitychange`), which needs a tab-to-worker message the tab triggers send; until then a worker
   Chrome Android kills while every tab is backgrounded has only the checkpoints its writes took.
   `persistCheckpoint`'s other triggers (a send, a commit, `persistNow` after a Welcome) are in the
@@ -551,30 +571,33 @@ HOLDS them must do, and what the page's lifecycle did for them from a document. 
   is unnecessary in the worker model and deleted with the tab model in pull request 5. A tab that
   publishes in the worker model is accused at warn (`portSignalTransport.send`): it holds no socket.
   **Owed by pull request 4:** the tab installs its transport at attach (and again at each re-attach, the
-  connection being a new one) - the seam keeps handlers across `setTabSignalTransport`, tested.
-- **Signals are NOT the open of a socket a tab missed.** A tab attaching to a worker whose socket opened
-  before hears no `gateway-open`; its screens refetch at their own mount, as a follower tab's do today.
+  connection being a new one). The seam keeps handlers across `setTabSignalTransport`, detaches the
+  previous transport (a signal is never delivered twice) and, at each install, tells a screen ALREADY
+  mounted once, locally, that a `gateway-open` may have been missed (the worker's open can come between
+  the mount and the welcome); a screen mounted later refetches at its own mount and is not told.
+- **A tab attaching to a worker whose socket opened long before** hears no `gateway-open` of that open; its
+  screens refetch at their own mount, as a follower tab's do today.
 
 **The gates recorded for pull request 3, and the seven of the entry, one by one** (each re-checked
 against the code on 2026-12-17):
 
 | Gate | State | Test or reason |
 | --- | --- | --- |
-| `close()` FLUSHES a final checkpoint, then destroys (2b, recorded for 3) | CLOSED here | `drains the calls, pauses the socket, settles the writers, flushes the final checkpoint, THEN destroys`; failure accused, `no checkpoint flusher` accused |
-| A `lost` worker closes or destroys its service (2b) | CLOSED here | `destroys it at once with no drain and no checkpoint, and stays lost`; `cuts short a retirement that was draining when the lock was stolen` |
-| A self-abandoned worker has no successor (2b) | CLOSED here | `re-elects on a hello, builds a FRESH service, and serves it`; `does NOT re-elect after a retirement to the served build` |
+| `close()` FLUSHES a final checkpoint, then destroys (2b, recorded for 3) | CLOSED here, the persister's EXISTENCE is an open gate (4a/4b) | `drains the calls, pauses the socket, settles the writers, flushes the final checkpoint, THEN destroys`; `AWAITS the final checkpoint` (a deferred flush holds `retiring` and both locks); `waits for the commits the service started itself`; a flush with no persister is accused (`mlsHostCheckpoint.test.ts`); the persister is forgotten at the destroy; no persister exists in the worker until the pipeline does |
+| A `lost` worker closes or destroys its service (2b) | CLOSED here | `destroys it at once...`; `cuts short a retirement...`; `close(lost) destroys the built service SYNCHRONOUSLY` (runner level, mutation-checked); `while the final checkpoint is still being written`; `while the service writers are settling`; `a call parked on the build when the lock is stolen is refused` |
+| A self-abandoned worker has no successor (2b) | CLOSED here, generalised to `lost` and `superseded` | `ONE open tab: its next mls call is the event...`; `a new tab's hello re-elects too`; `a retirement to a build the server still serves stays terminal; once the server serves THIS build again it re-elects`; `a lost worker re-elects once the thief is gone, behind it while it stays`; `a stale service's late writer-ended signal is ignored (generation)` |
 | PAUSE THE SOCKET before `whenWritesSettled` (2b) | CLOSED here | the order test above (`pause` before `writers`); mutation: removing the pause fails it |
 | 1. `retire()` drains or destroys the service before releasing the locks | closed in 2b | `keeps the locks while a member runs, then destroys the service and releases them` (`mlsHostMlsOp.test.ts`) |
-| 2. `runMlsCall` re-checks the owner after the service build | CLOSED here (by drain) | a call parked on the build is IN the runner's in-flight set, so `close()` drains it before the destroy and the locks, never after: `a call parked on the service build when the close starts is drained, never run after the destroy`; a call arriving after `close()` is refused `not-owner` (`refuses a call that arrives while it drains`) |
+| 2. `runMlsCall` re-checks the owner after the service build | CLOSED here | the runner reads closed, stolen and generation again after `await building`: `a call parked on the service build when the close starts is refused not-owner and never runs on the service`; `a call parked on the build when the lock is stolen is refused`; a call arriving after `close()` is refused `not-owner` (`refuses a call that arrives while it drains`) |
 | 3. a `service.run` that rejects answers `failed` | CLOSED here (core) | the runner already answered `failed`; the CORE did not catch a runner that rejects (an unhandled rejection and a tab waiting for ever): `a service runner that rejects still answers the call` |
 | 4. a `DataCloneError` at `postMessage` leaves nothing pending | CLOSED here | `MlsHostConnection.call` left the pending entry (a tab showing "busy" for ever): `an unclonable argument leaves nothing pending`; mutation fails it |
 | 5. `errorName` re-raised as typed classes from one allowlist | LEFT TO PULL REQUEST 4 | the allowlist must be derived from the CONSUMERS of the port host (every `instanceof` on a member's error), and those consumers exist only once the boot routes callers through it; an allowlist written now would list the classes the service throws, not the ones a caller matches, which is the audit the rule forbids |
 | 6. the worker stand-ins apply to worker BUILDS only; under `vite dev` the worker loads the real `stores/auth` | LEFT TO PULL REQUEST 5 | `worker.plugins` (`vite.config.js`) is the only place the swap is linked, so a dev-server worker would load the page's auth. The switch is a compile-time constant, OFF, and the dev estate runs the production build, so no dev-server worker is requested until pull request 5 flips it; the check then is "request the worker module from a dev server and read its auth import" |
-| 7. `WebMlsService` runs in a real worker scope | PARTLY: a KNOWN GAP, pinned | the PERSISTER runs in a real thread (`workerMlsService.test.ts`). The SERVICE does not: its graph reaches 22 page modules (below) and dies at load with `rune_outside_svelte`. Pinned as an inventory plus an `it.fails` run that FAILS the day it passes |
+| 7. `WebMlsService` runs in a real worker scope | PARTLY: a KNOWN GAP, pinned | the PERSISTER runs in a real thread (`workerMlsService.test.ts`). The SERVICE does not: its graph reaches 23 page modules (below) and dies at load with `rune_outside_svelte`. Pinned as an inventory plus a test that the load fails with `rune_outside_svelte` and for no other reason; it fails the day the graph is clean, and the skipped gate-7 run takes its place |
 
 **What pull request 3 found, and why the service does not run in a worker yet.** `workerScope.test.ts`
 proves the worker ENTRY loads; the service is imported lazily, so its graph was never evaluated. Evaluated
-in a worker thread (`workers/fixtures/mlsServiceInWorker.fixture.ts`) it reaches 22 page modules that a
+in a worker thread (`workers/fixtures/mlsServiceInWorker.fixture.ts`) it reaches 23 page modules that a
 worker pass cannot run - Svelte rune stores (`*.svelte.ts`, which the worker pass does not compile) and
 three orchestration modules - by two roads: (1) `WebMlsService` and `BaseMlsService` import the
 `$lib/mls-client` BARREL, which also exports the page's pipeline (`setupMessageHandler`,

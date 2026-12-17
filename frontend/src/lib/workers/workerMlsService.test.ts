@@ -12,8 +12,8 @@
  *   at load with `rune_outside_svelte`: the service reaches Svelte rune stores (`*.svelte.ts`) that the
  *   worker pass does not compile, and, through the `$lib/mls-client` barrel, the page's own
  *   pipeline. The reach is pinned below as an inventory, so a new page store joining the service's
- *   graph fails this file, and the run is `it.fails`: the day pull request 4 hands the page's facts over
- *   the port and the graph is clean, that test starts passing, FAILS, and says to flip it.
+ *   graph fails this file, and the failure is pinned BY ITS REASON (`rune_outside_svelte`): the day pull
+ *   request 4a cleans the graph that test fails and the skipped gate-7 run takes its place.
  *
  * The same stand-in plugin as the worker's links the fixtures (`workerStandIns({ entries })`).
  */
@@ -37,6 +37,7 @@ import type { WorkerRunReport } from './fixtures/mlsServiceInWorker.fixture';
  */
 const EXPECTED_REACH: string[] = [
   'admin/adminQueueCounts.svelte.ts',
+  'localCopies/localCopyStore.svelte.ts',
   'mls-client/initializeConnection.ts',
   'mls-client/messagePipeline/setupMessageHandler.ts',
   'mls-client/tabLeader.ts',
@@ -231,9 +232,18 @@ describe('WebMlsService in a real worker scope (gate 7: a KNOWN GAP, pinned)', (
     expect(serviceReach).toEqual(EXPECTED_REACH);
   });
 
-  // `it.fails`: passes while the service cannot load in a worker and FAILS the day it can, so the
-  // closing of the gap cannot go unnoticed. Then drop `.fails` and keep it as the gate-7 test.
-  it.fails('loads, opens and pauses a socket, and is destroyed, with no window, document or localStorage', async () => {
+  // THE GAP, PINNED BY ITS REASON: the service dies at load because a rune store is evaluated in a
+  // pass that does not compile runes. A failure for ANY OTHER reason (a missing global, a new page
+  // module) is not this gap and fails here. The day pull request 4a cleans the graph this test FAILS
+  // (the run succeeds): flip it to the gate-7 run - the report below is what it must then say.
+  it('dies at load with rune_outside_svelte today, and for no other reason', async () => {
+    const verdict = await runInWorkerThread<WorkerRunReport>(urlOf('service'));
+    expect(verdict.ok).toBe(false);
+    expect((verdict as { error: string }).error).toContain('rune_outside_svelte');
+  }, 60_000);
+
+  /** What the gate-7 run must report once the graph is clean (pull request 4a): kept so the flip is a rename. */
+  it.skip('loads, opens and pauses a socket, and is destroyed, with no window, document or localStorage', async () => {
     const verdict = await runInWorkerThread<WorkerRunReport>(urlOf('service'));
     expect(verdict.ok ? null : verdict.error).toBeNull();
     expect((verdict as { report: WorkerRunReport }).report).toEqual({
