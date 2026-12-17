@@ -88,7 +88,7 @@ jobs:
       run-mls-compat: ${{ steps.matrix.outputs.mls_compat }}
       run-miconnect: ${{ steps.matrix.outputs.miconnect }}
       run-call-e2e: ${{ steps.matrix.outputs.call_e2e }}
-      # WHERE THE LONG LINUX JOBS RUN - decided ONCE, here (docs/wiki/cicd.md, "The long Linux jobs
+      # WHERE THE SHORT LINUX JOBS RUN - decided ONCE, here (docs/wiki/cicd.md, "The short Linux jobs
       # run on a self-hosted runner when the switch is on"). Every routed job reads this in `runs-on`.
       runner: ${{ steps.runner.outputs.runner }}
     steps:
@@ -97,7 +97,7 @@ jobs:
           ref: ${{ github.sha }}
           fetch-depth: 0
 
-      - name: Choose the runner of the long Linux jobs
+      - name: Choose the runner of the short Linux jobs
         id: runner
         env:
           EVENT_NAME: ${{ github.event_name }}
@@ -146,7 +146,7 @@ jobs:
     name: Test Rust (${{ matrix.component.name }})
     needs: [changes]
     if: ${{ needs.changes.outputs.rust-matrix != '[]' }}
-    runs-on: ${{ matrix.component.tauri == true && 'ubuntu-24.04' || fromJSON(needs.changes.outputs.runner) }}
+    runs-on: ubuntu-24.04
     strategy:
       fail-fast: false
       matrix:
@@ -599,7 +599,7 @@ jobs:
     name: Social-service integration specs (PostgreSQL)
     needs: [changes]
     if: ${{ contains(needs.changes.outputs.ts-matrix, 'apps/social-service') }}
-    runs-on: ${{ fromJSON(needs.changes.outputs.runner) }}
+    runs-on: ubuntu-24.04
     timeout-minutes: 15
     services:
       postgres:
@@ -782,7 +782,7 @@ jobs:
     name: Test TS Backend (${{ matrix.service }})
     needs: [changes]
     if: ${{ needs.changes.outputs.ts-matrix != '[]' }}
-    runs-on: ${{ fromJSON(needs.changes.outputs.runner) }}
+    runs-on: ${{ matrix.service == 'apps/social-service' && 'ubuntu-24.04' || fromJSON(needs.changes.outputs.runner) }}
     strategy:
       fail-fast: false
       matrix:
@@ -869,7 +869,7 @@ jobs:
     name: Test Frontend (Svelte)
     needs: [changes]
     if: ${{ needs.changes.outputs.run-frontend == 'true' }}
-    runs-on: ${{ fromJSON(needs.changes.outputs.runner) }}
+    runs-on: ubuntu-24.04
     steps:
       - uses: actions/checkout@v7
         with:
@@ -970,7 +970,7 @@ jobs:
     name: Test Frontend (shard ${{ matrix.shard }}/4)
     needs: [changes]
     if: ${{ needs.changes.outputs.run-frontend == 'true' }}
-    runs-on: ${{ fromJSON(needs.changes.outputs.runner) }}
+    runs-on: ubuntu-24.04
     strategy:
       fail-fast: false
       matrix:
@@ -1378,7 +1378,7 @@ jobs:
   test-ci-scripts:
     name: Test CI Scripts (self-tests)
     needs: [changes]
-    runs-on: ${{ fromJSON(needs.changes.outputs.runner) }}
+    runs-on: ubuntu-24.04
     env:
       # Job-level so the archive cache below can key on it; the lint step verifies against it.
       SHELLCHECK_SHA256: 6c881ab0698e4e6ea235245f22832860544f17ba386442fe7e9d629f8cbedf87
