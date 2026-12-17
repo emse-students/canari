@@ -601,6 +601,25 @@ describe('MlsDeliveryApi.pullPendingMessagesJson', () => {
         expect(seen).toEqual(['r0', 'r1', 'r2', 'r3', 'r4']);
       });
 
+      it('a relisting request that stalls is asked again as a relist, so no row is skipped', async () => {
+        const { seen, calls } = await run((url, call) => {
+          if (call === 0) return newServer(ROWS, url, 2, true);
+          if (call === 1) throw new Error('the page stalled');
+          return oldServer(ROWS, url);
+        });
+
+        expect(seen).toEqual(['r0', 'r1', 'r2', 'r3', 'r4']);
+        expect(calls[2].get('after')).toBe('2026-01-01T00:00:00.122Z');
+      });
+
+      it('a millisecond spanning several keyset pages, then relisted: every row reaches the drain once', async () => {
+        const { seen } = await run((url, call) =>
+          call < 2 ? newServer(ROWS, url, 2, false) : oldServer(ROWS, url)
+        );
+
+        expect(seen).toEqual(['r0', 'r1', 'r2', 'r3', 'r4']);
+      });
+
       it('drops the relisted rows before the drain, not by the delivery memory', async () => {
         const { seen } = await run((url, call) =>
           call === 0 ? newServer(ROWS, url, 3, false) : oldServer(ROWS, url)

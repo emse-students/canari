@@ -1516,7 +1516,7 @@ export class MlsDeliveryApi {
     let cursor: string | undefined = PULL_CURSOR_START;
     /** The `createdAt` of the last row of the previous page, as the server wrote it. */
     let lastSeen: string | undefined;
-    /** The ids of the previous page's rows that share its last millisecond: what a relist may repeat. */
+    /** The ids already read of the millisecond `lastSeen`, over every page it spans: what a relist may repeat. */
     let lastMsIds = new Set<string>();
     /** The next date-form request starts one millisecond EARLY (after a keyset page, see below). */
     let relistNext = false;
@@ -1531,7 +1531,6 @@ export class MlsDeliveryApi {
       const relisting = cursor !== undefined || relistNext;
       const sentAfter =
         lastSeen === undefined ? undefined : relisting ? oneMillisecondBefore(lastSeen) : lastSeen;
-      if (cursor === undefined) relistNext = false;
       const url = new URL(`${this.historyUrl}/api/mls/messages/${this.userId}/${this.deviceId}`);
       url.searchParams.set('limit', String(pageLimit));
       // BOTH FORMS, WHEN BOTH ARE KNOWN: the server lets `cursor` win, and a page asked of an older
@@ -1653,6 +1652,8 @@ export class MlsDeliveryApi {
         // already handed to `onPage` stay handed on.
         throw new PendingPullIncompleteError(page.status, page.origin);
       }
+      // Spent only once its page ARRIVED: a relist that stalled is asked again as a relist.
+      relistNext = false;
       const batch = page.body;
       // WHAT THE SERVER SAYS ABOUT PAGING, read before the body is judged.
       const nextCursor = page.headers.get(PULL_CURSOR_HEADER) ?? undefined;
@@ -1661,8 +1662,8 @@ export class MlsDeliveryApi {
       if (!Array.isArray(batch)) break;
 
       const lastCreatedAt = batch[batch.length - 1]?.createdAt;
-      // THE RELIST'S REPEATS, dropped by id before anything sees them: rows of the previous page's
-      // last millisecond. A page full of one millisecond cannot loop on this: the page is dropped
+      // THE RELIST'S REPEATS, dropped by id before anything sees them: rows already read of
+      // the last millisecond. A page full of one millisecond cannot loop on this: the page is dropped
       // whole, the cursor or `after` still moves (below), and a relisting date request is followed
       // by a STRICT one.
       const fresh =
@@ -1678,9 +1679,12 @@ export class MlsDeliveryApi {
         if (opts?.onPage) await opts.onPage(fresh);
         else all.push(...fresh);
       }
-      lastMsIds = new Set(
-        batch.filter((r) => r.createdAt === lastCreatedAt && r.id).map((r) => r.id as string)
-      );
+      if (batch.length > 0) {
+        // A millisecond may span several pages: its ids add up until a page ends in another one. An
+        // empty page (the server gave up on withheld rows) moves nothing, so it forgets nothing.
+        if (lastCreatedAt !== lastSeen) lastMsIds = new Set();
+        for (const r of batch) if (r.createdAt === lastCreatedAt && r.id) lastMsIds.add(r.id);
+      }
       let transitioned = false;
 
       // THE KEYSET FORM: the server's own end marker terminates (a read that came up short with no
