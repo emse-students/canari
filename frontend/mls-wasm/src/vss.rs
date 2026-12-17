@@ -1,0 +1,391 @@
+//! The reporting scheme's depositor, for the web AND the apps: every build ships this module, so there
+//! is one implementation and one binding (docs/wiki/protocols/vss-dossiers.md). A referent's keys live
+//! in the phone's secure hardware and have no entry here.
+//!
+//! Entries cross as base64, as the API carries them; ids and hashes as lowercase hex. A refusal
+//! crosses as [`VssError::code`], never as a sentence. The follow-up code and what it gives stay in
+//! this module's memory and are wiped when the object is freed, except for what its getters hand out.
+
+use std::collections::BTreeSet;
+
+use base64::{engine::general_purpose::STANDARD, Engine as _};
+use mls_core::vss::chain::{Chain, Exclusions, Head, Pin};
+use mls_core::vss::dossier::{identity_bytes, Author, Dossier};
+use mls_core::vss::keys::{DepositorSecrets, FollowUpCode};
+use mls_core::vss::{work, VssError};
+use serde_json::{json, Value};
+use wasm_bindgen::prelude::*;
+
+type Bytes32 = [u8; 32];
+
+fn refused(error: VssError) -> JsValue {
+    JsValue::from_str(error.code())
+}
+
+fn hex(bytes: &[u8]) -> String {
+    bytes.iter().map(|b| format!("{b:02x}")).collect()
+}
+
+fn unhex<const N: usize>(text: &str) -> Result<[u8; N], JsValue> {
+    let malformed = || refused(VssError::Malformed);
+    if text.len() != 2 * N || !text.is_ascii() {
+        return Err(malformed());
+    }
+    let mut out = [0; N];
+    for (i, byte) in out.iter_mut().enumerate() {
+        *byte = u8::from_str_radix(&text[2 * i..2 * i + 2], 16).map_err(|_| malformed())?;
+    }
+    Ok(out)
+}
+
+fn entries_of(entries: Vec<String>) -> Result<Vec<Vec<u8>>, JsValue> {
+    entries
+        .iter()
+        .map(|e| STANDARD.decode(e).map_err(|_| refused(VssError::Malformed)))
+        .collect()
+}
+
+fn devices_of(ids: Vec<String>) -> Result<BTreeSet<Bytes32>, JsValue> {
+    ids.iter().map(|id| unhex(id)).collect()
+}
+
+fn exclusions_of(accounts: Vec<String>, kept: Vec<String>) -> Result<Exclusions, JsValue> {
+    Ok(Exclusions {
+        accounts: accounts.into_iter().collect(),
+        kept: devices_of(kept)?,
+    })
+}
+
+fn to_js(value: &Value) -> Result<JsValue, JsValue> {
+    js_sys::JSON::parse(&value.to_string())
+}
+
+/// The signed list of referents, replayed and judged here: what the app trusts instead of the server.
+#[wasm_bindgen]
+pub struct VssReferents(Chain);
+
+#[wasm_bindgen]
+impl VssReferents {
+    /// Replays the chain of `dispositif` from its first entry.
+    pub fn replay(dispositif: &str, entries: Vec<String>) -> Result<VssReferents, JsValue> {
+        Chain::replay(unhex(dispositif)?, &entries_of(entries)?)
+            .map(Self)
+            .map_err(refused)
+    }
+
+    /// Refuses a chain that is not the one this release compiles in.
+    pub fn check_pin(&self, genesis: &str, length: u32, hash: &str) -> Result<(), JsValue> {
+        let checkpoint = Head {
+            length,
+            hash: unhex(hash)?,
+        };
+        self.0
+            .check_pin(&Pin {
+                genesis: unhex(genesis)?,
+                checkpoint,
+            })
+            .map_err(refused)
+    }
+
+    pub fn name(&self) -> String {
+        self.0.name().to_string()
+    }
+
+    /// The administrator who created the dispositif.
+    pub fn creator(&self) -> String {
+        self.0.creator().to_string()
+    }
+
+    /// Whether its FIRST entry says demonstration: the one case that needs no pin.
+    pub fn is_demonstration(&self) -> bool {
+        self.0.is_demonstration()
+    }
+
+    /// The hash of the document published last.
+    pub fn form(&self) -> Option<String> {
+        self.0.form().map(|hash| hex(hash))
+    }
+
+    pub fn length(&self) -> u32 {
+        self.0.length()
+    }
+
+    /// Everybody in post: `[{ account, root, confirmed, devices: [{ id, platform }] }]`.
+    pub fn list(&self) -> Result<JsValue, JsValue> {
+        let referents: Vec<Value> = self
+            .0
+            .referents()
+            .iter()
+            .map(|r| {
+                let devices: Vec<Value> = r
+                    .devices
+                    .iter()
+                    .map(|d| json!({ "id": hex(&d.id), "platform": d.platform }))
+                    .collect();
+                json!({
+                    "account": r.account, "root": r.root, "confirmed": r.confirmed, "devices": devices,
+                })
+            })
+            .collect();
+        to_js(&Value::Array(referents))
+    }
+
+    /// The devices a dossier with these exclusions is sealed to.
+    pub fn readers(
+        &self,
+        excluded: Vec<String>,
+        kept: Vec<String>,
+    ) -> Result<Vec<String>, JsValue> {
+        let excluded = exclusions_of(excluded, kept)?;
+        let owed = self.0.owed(self.0.length(), &excluded);
+        Ok(owed.iter().map(|r| hex(&r.id)).collect())
+    }
+}
+
+/// A follow-up code and the keys it gives.
+#[wasm_bindgen]
+pub struct VssCode {
+    code: FollowUpCode,
+    secrets: DepositorSecrets,
+}
+
+#[wasm_bindgen]
+impl VssCode {
+    /// Draws a new code.
+    pub fn generate() -> Result<VssCode, JsValue> {
+        FollowUpCode::generate().and_then(Self::of).map_err(refused)
+    }
+
+    /// Reads a typed code, however it is spaced.
+    pub fn parse(text: &str) -> Result<VssCode, JsValue> {
+        FollowUpCode::parse(text)
+            .and_then(Self::of)
+            .map_err(refused)
+    }
+
+    /// The text to show, in groups. Never to send, seal or log.
+    pub fn text(&self) -> String {
+        self.code.to_text().to_string()
+    }
+
+    /// Names the dossier to the server.
+    pub fn locator(&self) -> String {
+        hex(&self.secrets.locator)
+    }
+
+    /// Proves the code to the server.
+    pub fn access_token(&self) -> String {
+        hex(self.secrets.access_token.as_slice())
+    }
+
+    /// What the account's device signs to put a name on this report.
+    pub fn identity_bytes(
+        &self,
+        dispositif: &str,
+        account: &str,
+        device: &str,
+    ) -> Result<Vec<u8>, JsValue> {
+        let depositor = self.secrets.keys.id();
+        Ok(identity_bytes(
+            &unhex(dispositif)?,
+            &depositor,
+            account,
+            device,
+        ))
+    }
+}
+
+impl VssCode {
+    fn of(code: FollowUpCode) -> Result<Self, VssError> {
+        let secrets = code.derive()?;
+        Ok(Self { code, secrets })
+    }
+}
+
+/// Seals a report: the first entry of a dossier, ready to file.
+#[wasm_bindgen]
+pub fn vss_open_report(
+    referents: &VssReferents,
+    code: &VssCode,
+    form: &str,
+    excluded: Vec<String>,
+    kept: Vec<String>,
+    report: &str,
+) -> Result<String, JsValue> {
+    let excluded = exclusions_of(excluded, kept)?;
+    let form = unhex(form)?;
+    Dossier::write_open(
+        &referents.0,
+        &code.secrets,
+        form,
+        &excluded,
+        report.as_bytes(),
+    )
+    .map(|(_, entry)| STANDARD.encode(entry))
+    .map_err(refused)
+}
+
+/// Looks for the work of a deposit over `tries` nonces from `from` (a whole number below 2^53), and
+/// gives the nonce as the API wants it, or nothing: the caller goes on at `from + tries`.
+#[wasm_bindgen]
+pub fn vss_solve(
+    challenge: &str,
+    bits: u32,
+    from: f64,
+    tries: u32,
+) -> Result<Option<String>, JsValue> {
+    let challenge = STANDARD
+        .decode(challenge)
+        .map_err(|_| refused(VssError::Malformed))?;
+    Ok(work::solve(&challenge, bits, from as u64, u64::from(tries))
+        .map(|nonce| format!("{nonce:016x}")))
+}
+
+/// One's own dossier, replayed against the referents.
+#[wasm_bindgen]
+pub struct VssDossier(Dossier);
+
+#[wasm_bindgen]
+impl VssDossier {
+    /// Replays a log, and refuses one that is not this code's: the server chose what it answered.
+    pub fn replay(
+        referents: &VssReferents,
+        code: &VssCode,
+        id: &str,
+        entries: Vec<String>,
+    ) -> Result<VssDossier, JsValue> {
+        let dossier =
+            Dossier::replay(&referents.0, unhex(id)?, &entries_of(entries)?).map_err(refused)?;
+        if dossier.depositor() != Some(&code.secrets.keys.id()) {
+            return Err(refused(VssError::Refused));
+        }
+        Ok(Self(dossier))
+    }
+
+    pub fn length(&self) -> u32 {
+        self.0.length()
+    }
+
+    /// The document the report was filed under.
+    pub fn form(&self) -> String {
+        hex(self.0.form())
+    }
+
+    /// The accounts kept out, for ever.
+    pub fn excluded(&self) -> Vec<String> {
+        self.0.excluded().accounts.iter().cloned().collect()
+    }
+
+    /// The devices that hold the current key, the depositor's own left out.
+    pub fn readers(&self) -> Vec<String> {
+        let me = self.0.depositor().copied();
+        let readers = self.0.readers();
+        let others = readers.iter().filter(|id| Some(**id) != me);
+        others.map(|id| hex(id)).collect()
+    }
+
+    /// The devices that would read on if `account` were excluded too, with `kept` trusted.
+    pub fn readers_without(
+        &self,
+        referents: &VssReferents,
+        account: &str,
+        kept: Vec<String>,
+    ) -> Result<Vec<String>, JsValue> {
+        let mut excluded = self.0.excluded().clone();
+        excluded.accounts.insert(account.to_string());
+        excluded.kept.extend(devices_of(kept)?);
+        let owed = referents.0.owed(referents.0.length(), &excluded);
+        Ok(owed.iter().map(|r| hex(&r.id)).collect())
+    }
+
+    /// `[{ seq, account }]`: who began to read after the report was filed.
+    pub fn arrivals(&self) -> Result<JsValue, JsValue> {
+        let arrivals = self.0.arrivals().iter();
+        let list = arrivals.map(|(seq, account)| json!({ "seq": seq, "account": account }));
+        to_js(&list.collect())
+    }
+
+    /// Whether the log quotes a list of referents that is not the one held: two lists exist.
+    pub fn is_forked(&self) -> bool {
+        !self.0.forks().is_empty()
+    }
+
+    /// `[{ seq, account, text }]`: the report, then the messages. `account` is null for the depositor,
+    /// `text` for one that does not open.
+    pub fn texts(&self, code: &VssCode) -> Result<JsValue, JsValue> {
+        let texts = self.0.texts().iter().map(|sealed| {
+            let opened = self.0.read_text(sealed, &code.secrets.keys).ok();
+            let text = opened.and_then(|bytes| String::from_utf8(bytes.to_vec()).ok());
+            let account = match &sealed.author {
+                Author::Depositor => None,
+                Author::Referent(account) => Some(account),
+            };
+            json!({ "seq": sealed.seq, "account": account, "text": text })
+        });
+        to_js(&texts.collect())
+    }
+
+    /// Whether somebody who left still holds the current key: a rekey goes first.
+    pub fn needs_rekey(&self, referents: &VssReferents) -> bool {
+        self.0.needs_rekey(&referents.0)
+    }
+
+    /// The keys sealed to this depositor that do not open and were not told of.
+    pub fn untold_faults(&self, code: &VssCode) -> Vec<u32> {
+        self.0.untold_faults(&code.secrets.keys)
+    }
+
+    pub fn write_message(
+        &self,
+        referents: &VssReferents,
+        code: &VssCode,
+        text: &str,
+    ) -> Result<String, JsValue> {
+        let keys = &code.secrets.keys;
+        encoded(self.0.write_message(&referents.0, keys, text.as_bytes()))
+    }
+
+    pub fn write_rekey(&self, referents: &VssReferents, code: &VssCode) -> Result<String, JsValue> {
+        encoded(self.0.write_rekey(&referents.0, &code.secrets.keys))
+    }
+
+    /// Excludes an account for ever; `kept` are devices it would block and the depositor trusts.
+    pub fn write_exclude(
+        &self,
+        referents: &VssReferents,
+        code: &VssCode,
+        account: &str,
+        kept: Vec<String>,
+    ) -> Result<String, JsValue> {
+        let kept = devices_of(kept)?;
+        let keys = &code.secrets.keys;
+        encoded(self.0.write_exclude(&referents.0, keys, account, &kept))
+    }
+
+    /// Replaces the code: the old one opens nothing more.
+    pub fn write_rotation(
+        &self,
+        referents: &VssReferents,
+        old: &VssCode,
+        new: &VssCode,
+    ) -> Result<String, JsValue> {
+        encoded(
+            self.0
+                .write_rotation(&referents.0, &old.secrets.keys, &new.secrets),
+        )
+    }
+
+    pub fn write_seal_fault(
+        &self,
+        referents: &VssReferents,
+        code: &VssCode,
+        generation: u32,
+    ) -> Result<String, JsValue> {
+        let keys = &code.secrets.keys;
+        encoded(self.0.write_seal_fault(&referents.0, keys, generation))
+    }
+}
+
+fn encoded(entry: Result<Vec<u8>, VssError>) -> Result<String, JsValue> {
+    entry.map(|e| STANDARD.encode(e)).map_err(refused)
+}

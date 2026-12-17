@@ -1,0 +1,259 @@
+import type { VssCode, VssDossier } from '$lib/wasm/mls_wasm.js';
+import type { Selections } from '$lib/forms/fillAnswers';
+import { ApiRefusalError } from '$lib/utils/apiRefusalError';
+import { Log } from '$lib/utils/Log';
+import { isTransportFailure } from '$lib/utils/transportFailure';
+import { appendEntry, readDocument, readLog, type DepositorAccess } from './anonymousApi';
+import { decodeMessage, decodeReport, encodeMessage, type ReportIdentity } from './content';
+import { isStale } from './deposit';
+import { readSignedDocument, type SchemeDocument } from './document';
+import { judged, vssEngine } from './engine';
+import { loadScheme, type Scheme } from './scheme';
+
+/** One line of the talk: a message, or somebody who began to read. */
+export type TalkLine =
+  | {
+      kind: 'message';
+      seq: number;
+      /** The referent who writes, null for the depositor. */
+      account: string | null;
+      /** Null when it does not open on this device, or comes from a newer app. */
+      text: string | null;
+    }
+  | { kind: 'arrival'; seq: number; account: string };
+
+/** The server moved on since the entry was written: read again, and decide again. */
+const isRace = isStale;
+
+const accessOf = (code: VssCode): DepositorAccess => ({
+  locator: code.locator(),
+  token: code.access_token(),
+});
+
+/**
+ * ONE'S OWN REPORT, opened with the follow-up code: what was answered, the talk, who reads it, and the
+ * four things a depositor does with it. The code lives here and in the core's memory while the screen
+ * is open, and nowhere else.
+ */
+export class OwnDossier {
+  scheme = $state.raw<Scheme>(null!);
+  /** The report as filed, with the form it was filed under. Null when this build cannot read it. */
+  report = $state.raw<{ answers: Selections; identity?: ReportIdentity } | null>(null);
+  document = $state.raw<SchemeDocument>(null!);
+  talk = $state.raw<TalkLine[]>([]);
+  excluded = $state.raw<string[]>([]);
+  readers = $state.raw<string[]>([]);
+  /** The log was written under another list of referents than the one served: say so, loudly. */
+  forked = $state(false);
+
+  #code: VssCode;
+  #entries: string[] = [];
+  #dossier: VssDossier | null = null;
+  #documentHash = '';
+  /** A message sent whose answer never came. */
+  #unsure: { text: string; entry: string } | null = null;
+
+  private constructor(code: VssCode) {
+    this.#code = code;
+  }
+
+  /**
+   * Opens the report a typed code names.
+   *
+   * @throws VssError `bad-code` for a mistyped one, before anything is sent; ApiRefusalError 404 for
+   *   one that opens nothing.
+   */
+  static async open(text: string): Promise<OwnDossier> {
+    const engine = await vssEngine();
+    const dossier = new OwnDossier(judged(() => engine.VssCode.parse(text)));
+    await dossier.refresh();
+    await dossier.#tellFaults();
+    return dossier;
+  }
+
+  /** Reads what is new, and the list of referents it is judged against. */
+  async refresh(): Promise<void> {
+    const log = await readLog(accessOf(this.#code), this.#entries.length);
+    // After the log: the list is then at least as long as the one its last entry quotes.
+    const scheme = await loadScheme(log.dispositif);
+    const engine = await vssEngine();
+    const entries = [...this.#entries, ...log.entries];
+    const dossier = judged(() =>
+      engine.VssDossier.replay(scheme.referents, this.#code, log.id, entries)
+    );
+    if (dossier.form() !== this.#documentHash) {
+      const text = await readDocument(scheme.id, dossier.form());
+      this.document = await readSignedDocument(text, dossier.form());
+      this.#documentHash = dossier.form();
+    }
+    this.#dossier?.free();
+    this.#dossier = dossier;
+    this.#entries = entries;
+    this.scheme = scheme;
+    this.#draw(dossier);
+    Log.d('VSS', `own report read: ${entries.length} entries`);
+  }
+
+  #draw(dossier: VssDossier): void {
+    const [report, ...messages] = dossier.texts(this.#code) as {
+      seq: number;
+      account: string | null;
+      text: string | null;
+    }[];
+    this.report = report.text === null ? null : decodeReport(report.text);
+    const arrivals = dossier.arrivals() as { seq: number; account: string }[];
+    this.talk = [
+      ...messages.map((message): TalkLine => ({
+        kind: 'message',
+        seq: message.seq,
+        account: message.account,
+        text: message.text === null ? null : decodeMessage(message.text),
+      })),
+      ...arrivals.map((arrival): TalkLine => ({ kind: 'arrival', ...arrival })),
+    ].sort((a, b) => a.seq - b.seq);
+    this.excluded = dossier.excluded();
+    this.readers = dossier.readers();
+    this.forked = dossier.is_forked();
+  }
+
+  /**
+   * Adds what `write` decides, reading again whenever somebody wrote first. Each turn but the last is
+   * caused by an entry of somebody else that landed, so this ends when they stop; a refusal with
+   * nothing new behind it is thrown, and so is a lost answer. `write` gives null when there is nothing left to do.
+   */
+  async #append(write: (dossier: VssDossier) => string | null): Promise<void> {
+    for (;;) {
+      const entry = judged(() => write(this.#dossier!));
+      if (entry === null) return;
+      const before = this.#position();
+      try {
+        await appendEntry(accessOf(this.#code), entry);
+      } catch (e) {
+        if (!isRace(e)) throw e;
+        await this.refresh();
+        if (this.#position() === before) throw e;
+        Log.d('VSS', 'somebody wrote first, deciding again');
+        continue;
+      }
+      await this.refresh();
+      return;
+    }
+  }
+
+  #position(): string {
+    return `${this.#entries.length}/${this.scheme.referents.length()}`;
+  }
+
+  /**
+   * Writes to the referents, after taking the key away from anybody who left. When the answer is lost
+   * it throws, and the same text sent again is looked for in the log first: it may have arrived.
+   */
+  async send(text: string): Promise<void> {
+    await this.#append((dossier) =>
+      dossier.needs_rekey(this.scheme.referents)
+        ? dossier.write_rekey(this.scheme.referents, this.#code)
+        : null
+    );
+    let sent = this.#unsure?.text === text ? this.#unsure.entry : null;
+    if (sent !== null) await this.refresh();
+    await this.#append((dossier) => {
+      if (sent !== null && this.#entries.includes(sent)) return null;
+      sent = dossier.write_message(this.scheme.referents, this.#code, encodeMessage(text));
+      this.#unsure = { text, entry: sent };
+      return sent;
+    });
+    this.#unsure = null;
+  }
+
+  /** The devices that would read on without `account`, with the phones `kept`. */
+  readersWithout(account: string, kept: string[]): string[] {
+    return judged(() => this.#dossier!.readers_without(this.scheme.referents, account, kept));
+  }
+
+  /** Keeps somebody out of everything that comes next, for ever. */
+  async exclude(account: string, kept: string[]): Promise<void> {
+    await this.#append((dossier) =>
+      this.excluded.includes(account)
+        ? null
+        : dossier.write_exclude(this.scheme.referents, this.#code, account, kept)
+    );
+  }
+
+  /** Draws the code that could replace this one. It opens nothing until {@link replaceCode}. */
+  async drawCode(): Promise<VssCode> {
+    const engine = await vssEngine();
+    return judged(() => engine.VssCode.generate());
+  }
+
+  /**
+   * Replaces the code: the old one opens nothing more. `next` was shown and kept BEFORE this, since a
+   * lost answer would leave a report nobody's code opens.
+   */
+  async replaceCode(next: VssCode): Promise<void> {
+    for (;;) {
+      const entry = judged(() =>
+        this.#dossier!.write_rotation(this.scheme.referents, this.#code, next)
+      );
+      const before = this.#position();
+      try {
+        await appendEntry(accessOf(this.#code), entry);
+        break;
+      } catch (e) {
+        if (isTransportFailure(e) || isGone(e)) {
+          if (await this.#opens(next)) break;
+          throw e;
+        }
+        if (!isRace(e)) throw e;
+        await this.refresh();
+        if (this.#position() === before) throw e;
+      }
+    }
+    this.#code.free();
+    this.#code = next;
+    try {
+      await this.refresh();
+    } catch (e) {
+      // The code IS replaced: what is new is read at the next refresh, under the new one.
+      Log.d('VSS', 'the report was not read again after its code changed', e);
+    }
+  }
+
+  /** Whether the server already knows a code. */
+  async #opens(code: VssCode): Promise<boolean> {
+    try {
+      await readLog(accessOf(code), this.#entries.length);
+      return true;
+    } catch (e) {
+      if (isGone(e)) return false;
+      throw e;
+    }
+  }
+
+  /** Says that a key sealed to this report does not open, so that a referent hands it over again. */
+  async #tellFaults(): Promise<void> {
+    try {
+      for (const generation of this.#dossier!.untold_faults(this.#code)) {
+        await this.#append((dossier) =>
+          dossier.untold_faults(this.#code).includes(generation)
+            ? dossier.write_seal_fault(this.scheme.referents, this.#code, generation)
+            : null
+        );
+      }
+    } catch (e) {
+      // The report still reads but for those messages, which the screen shows as unreadable.
+      Log.d('VSS', 'a faulty key was not told of', e);
+    }
+  }
+
+  /** Forgets the code and everything it opened. */
+  close(): void {
+    this.#dossier?.free();
+    this.#dossier = null;
+    this.#code.free();
+  }
+}
+
+/** The server knows no report under this code. */
+export function isGone(e: unknown): boolean {
+  return e instanceof ApiRefusalError && e.status === 404;
+}

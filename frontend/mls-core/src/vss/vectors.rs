@@ -551,3 +551,90 @@ fn write_story() {
     s.tell(&["stage", "rotated"]);
     std::fs::write(STORY, s.lines).unwrap();
 }
+
+/// A dispositif, its signed document and one report with its talk, for the depositor's screens
+/// (`frontend/src/lib/vss/`): the chain grows after the report, so a prefix of it is an older state.
+const DEPOSITOR: &str = concat!(
+    env!("CARGO_MANIFEST_DIR"),
+    "/tests/fixtures/vss-depositor.json"
+);
+
+#[test]
+#[ignore = "rewrites the case the depositor's screens are tested on"]
+fn write_depositor() {
+    let root = keys();
+    let mut w = World::new(&root);
+    let ana = w.add(&root, "ana");
+    let bob = w.add(&ana, "bob");
+    let document = serde_json::json!({
+        "v": 1,
+        "names": { "root": "Dominique Racine", "ana": "Ana Exemple", "bob": "Bob Exemple", "cleo": "Cleo Exemple" },
+        "welcome": "Une **association** vous écoute.",
+        "emergency": [
+            { "name": "Police secours", "phone": "17" },
+            { "name": "Arrêtons les violences", "url": "https://arretonslesviolences.gouv.fr", "note": "Jour et nuit." }
+        ],
+        "questions": [
+            { "id": "q1", "type": "single_choice", "label": "Que voulez-vous faire ?", "required": true,
+              "options": [
+                { "id": "talk", "label": "En parler", "priceModifier": 0 },
+                { "id": "act", "label": "Que l'on agisse", "priceModifier": 0 }
+              ] },
+            { "id": "q2", "type": "long_text", "label": "Que s'est-il passé ?", "required": true },
+            { "id": "q3", "type": "short_text", "label": "Qui faut-il protéger ?", "required": false,
+              "dependsOn": "q1", "dependsValue": "act" }
+        ],
+        "acknowledgement": "Merci. Nous vous répondons sous trois jours."
+    })
+    .to_string();
+    let form = super::codec::sha256(document.as_bytes());
+    w.act(&ana, ChainAction::PublishForm { hash: form });
+
+    let code = super::keys::FollowUpCode::generate().unwrap();
+    let me = code.derive().unwrap();
+    let report =
+        serde_json::json!({ "v": 1, "answers": { "q1": "talk", "q2": "Une blague de trop." } });
+    let (id, entry) = Dossier::write_open(
+        &w.chain,
+        &me,
+        form,
+        &names(&[]),
+        report.to_string().as_bytes(),
+    )
+    .unwrap();
+    let mut case = Case {
+        dossier: Dossier::replay(&w.chain, id, std::slice::from_ref(&entry)).unwrap(),
+        entries: vec![entry],
+        me: std::rc::Rc::new(me),
+    };
+    case.say(
+        &w,
+        &ana,
+        br#"{"v":1,"text":"Bonjour, merci de votre confiance."}"#,
+    );
+    let cleo = w.add(&root, "cleo");
+    case.admit(&w, &bob, &cleo);
+    let mine = case.me.clone();
+    case.say(&w, &mine.keys, br#"{"v":1,"text":"Merci a vous."}"#);
+
+    let base64 = |entries: &[Vec<u8>]| -> Vec<String> {
+        use base64::Engine as _;
+        entries
+            .iter()
+            .map(|e| base64::engine::general_purpose::STANDARD.encode(e))
+            .collect()
+    };
+    let out = serde_json::json!({
+        "dispositif": hex(&DISPOSITIF),
+        "document": document,
+        "chain": base64(&w.entries),
+        "code": code.to_text().as_str(),
+        "entries": base64(&case.entries),
+        "dossier": hex(&id),
+    });
+    std::fs::write(
+        DEPOSITOR,
+        serde_json::to_string_pretty(&out).unwrap() + "\n",
+    )
+    .unwrap();
+}
