@@ -8,8 +8,9 @@
  *   one thing a replay could flip, which is why the body names the state.
  * - `comment-edit`: the new text, latest wins per comment.
  * - `comment-delete`: idempotent (a comment already gone answers 404, which is a settled delete). It
- *   carries how many replies the writer SAW; the server refuses `COMMENT_CHANGED` when more stand now,
- *   so a reply the writer never read is never destroyed by a delete that waited for the network.
+ *   carries the replies the writer SAW, sent only when the delete is REPLAYED (a live one behaves as ever); the
+ *   server refuses `COMMENT_CHANGED` when it serves them a reply not among those, so a reply the writer never
+ *   read is never destroyed by a delete that waited for the network.
  *
  * A refusal is TOLD by the handler itself (a toast), so it also reaches a replay after a kill, when
  * no screen waits, and the server's own copy of the comment is shown (the server's answer wins). An
@@ -64,8 +65,11 @@ interface CommentEditPayload {
 interface CommentDeletePayload {
   postId: string;
   commentId: string;
-  /** How many replies stood under the comment when it was tapped. */
-  seenDescendants: number;
+  /** The replies that stood under the comment, as this device held them, when it was tapped. */
+  seenReplyIds: string[];
+  /** The rows the tap took off the screen (the comment and its replies), and how many were COUNTED. */
+  rowIds: string[];
+  counted: number;
 }
 
 /** The kinds this module owns, for the overlay and the card's "kept" line. */
@@ -215,18 +219,27 @@ export async function deliverCommentEdit(entry: OwedWrite, userId: string): Prom
 /** Handler of {@link OWED_COMMENT_DELETE}. */
 export async function deliverCommentDelete(entry: OwedWrite, userId: string): Promise<void> {
   const p = entry.payload as CommentDeletePayload;
+  // THE PRECONDITION BELONGS TO A REPLAY: a tap still waiting is a live delete and behaves as it
+  // always did; one sent later (the reconnect, a restart) may meet replies its writer never saw.
+  const replay = !sinks.has(sinkKey(userId, entry.clientId));
   console.log(
-    `[COMMENT-OWED] delete of ${p.commentId.slice(0, 8)} (${p.seenDescendants} repl(ies) seen)`
+    `[COMMENT-OWED] delete of ${p.commentId.slice(0, 8)} (${p.seenReplyIds.length} repl(ies) seen, ${replay ? 'replay' : 'live'})`
   );
   let answer: CommentDeleteAnswer;
   try {
-    answer = await deleteComment(p.postId, p.commentId, { seenDescendants: p.seenDescendants });
+    answer = await deleteComment(
+      p.postId,
+      p.commentId,
+      replay ? { seenReplyIds: p.seenReplyIds } : {}
+    );
   } catch (error) {
     if (error instanceof ApiRefusalError && error.status === 404) {
-      // Gone already (an earlier delivery landed, or another device deleted it): the state asked for.
+      // Gone already (an earlier delivery landed, or another device deleted it): the state asked
+      // for. This device still holds the rows and counted them, so the count the entry knew goes.
       console.log(`[COMMENT-OWED] ${entry.key}: the comment is already gone - settled`);
-      // Nobody removed it HERE, so nobody applied a count either: the channel carries the removal.
-      announce(p.postId, { kind: 'remove', ids: [p.commentId], count: 0 });
+      answered(userId, entry, { ok: true, removedIds: p.rowIds, countedOut: p.counted }, (a) =>
+        announceDelete(p, a)
+      );
       return;
     }
     if (isTerminalRefusal(error) && isOwedEntryCurrent(userId, entry)) {
@@ -242,15 +255,17 @@ export async function deliverCommentDelete(entry: OwedWrite, userId: string): Pr
     }
     throw error;
   }
-  answered(userId, entry, answer, (a) => {
-    const effect = deleteEffectOf(a, [], p.commentId);
-    if (effect.skewed)
-      console.warn('[VERSION-SKEW] owed comment delete answered without removedIds');
-    announce(p.postId, { kind: 'remove', ids: effect.gone, count: effect.count });
-    for (const tombstone of effect.tombstones) {
-      announce(p.postId, { kind: 'upsert', comment: tombstone });
-    }
-  });
+  answered(userId, entry, answer, (a) => announceDelete(p, a));
+}
+
+/** Tells every surface what a delete answered (the replay path: no tap applies it). */
+function announceDelete(p: CommentDeletePayload, answer: CommentDeleteAnswer): void {
+  const effect = deleteEffectOf(answer, [], p.commentId);
+  if (effect.skewed) console.warn('[VERSION-SKEW] owed comment delete answered without removedIds');
+  announce(p.postId, { kind: 'remove', ids: effect.gone, count: effect.count });
+  for (const tombstone of effect.tombstones) {
+    announce(p.postId, { kind: 'upsert', comment: tombstone });
+  }
 }
 
 /**
@@ -295,13 +310,13 @@ export function tapCommentEdit(
 
 /**
  * A delete. What was owed for the comment before (an edit, a like) is forgotten: it would only be
- * refused once the comment is gone. `seenDescendants` is the replies standing under it now.
+ * refused once the comment is gone. `held` is what this device holds of it: the replies seen (sent only if the delete is replayed), the rows taken off the screen and how many were counted.
  */
 export function tapCommentDelete(
   userId: string,
   postId: string,
   commentId: string,
-  seenDescendants: number,
+  held: { seenReplyIds: string[]; rowIds: string[]; counted: number },
   onServed: (answer: CommentDeleteAnswer) => void
 ): Promise<SetWriteResult> {
   forgetOwedWrite(userId, OWED_COMMENT_EDIT, target(postId, commentId));
@@ -311,7 +326,7 @@ export function tapCommentDelete(
     {
       kind: OWED_COMMENT_DELETE,
       target: target(postId, commentId),
-      payload: { postId, commentId, seenDescendants } satisfies CommentDeletePayload,
+      payload: { postId, commentId, ...held } satisfies CommentDeletePayload,
     },
     (a) => onServed(a as CommentDeleteAnswer)
   );

@@ -92,7 +92,7 @@
   import FormViewerTier from '$lib/components/forms/FormViewerTier.svelte';
   import ProductGridQuestion from '$lib/components/forms/ProductGridQuestion.svelte';
   import SavedCopyNotice from '$lib/components/layout/SavedCopyNotice.svelte';
-  import { readFormCopied } from '$lib/forms/formsCopy';
+  import { copiedWindowState, readFormCopied } from '$lib/forms/formsCopy';
   import NeedsConnectionNote from '$lib/components/ui/NeedsConnectionNote.svelte';
   import { mayRunServerAction } from '$lib/utils/needsConnection';
   import ProductGridOrderBar from '$lib/components/forms/ProductGridOrderBar.svelte';
@@ -579,7 +579,11 @@
         // waitlist, whether they already answered) is unknown, and the send is gated by the same
         // verdict that says so (`NeedsConnectionNote`); a reconnect reads the form again.
         Log.d('FormView', `form ${f.id.slice(0, 8)} opened from the saved copy`);
-        maySubmit = true;
+        // A form the copy knows is closed (the manager's close, or an end date that has passed) or
+        // not open yet is drawn as such; every other verdict (seats, price, audience) is the server's.
+        const windowNow = copiedWindowState(f);
+        form = { ...f, windowState: windowNow };
+        maySubmit = windowNow === 'open';
         answersRestore = { formId: f.id, items: f.items, empty: initialSelections(f.items) };
         await restoreAnswersDraft(stale);
         return;

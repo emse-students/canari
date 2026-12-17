@@ -217,6 +217,10 @@ describe('PostInteractionsService - comment identity', () => {
       { id: 'r1', userId: 'a', parentId: 'c1', text: 'seen reply' },
       { id: 'r2', userId: 'b', parentId: 'c1', text: 'late reply' },
     ];
+    const pre = (seenReplyIds: string[], blockedIds: string[] = []) => ({
+      seenReplyIds,
+      blockedIds,
+    });
 
     function owing(comments: any[]) {
       const made = make({ ...base(), comments });
@@ -224,18 +228,57 @@ describe('PostInteractionsService - comment identity', () => {
       return made;
     }
 
-    it('409 COMMENT_CHANGED, nothing written, when more replies stand than were seen', async () => {
+    it('409 COMMENT_CHANGED, nothing written, when a served reply was not among those seen', async () => {
       const { service, post } = owing(thread());
-      await expect(service.deleteComment('p1', 'c1', 'w', false, 1)).rejects.toMatchObject({
+      await expect(
+        service.deleteComment('p1', 'c1', 'w', false, pre(['r1']))
+      ).rejects.toMatchObject({
         status: 409,
         response: expect.objectContaining({ code: 'COMMENT_CHANGED' }),
       });
       expect((post.comments as unknown[]).length).toBe(3);
     });
 
-    it('deletes when the replies are the ones seen, and as before when none is named', async () => {
+    it('a reply of an account the writer BLOCKED was never served to them: it does not count', async () => {
+      const { service, post } = owing(thread());
+      await service.deleteComment('p1', 'c1', 'w', false, pre(['r1'], ['b']));
+      expect(post.comments).toEqual([]);
+    });
+
+    it('but an anonymous or association reply of a blocked id was served, so it counts', async () => {
+      const rows = [
+        { id: 'c1', userId: 'w', likes: [] },
+        { id: 'r1', userId: 'b', parentId: 'c1', anonymous: true },
+      ];
+      const { service } = owing(rows);
+      await expect(
+        service.deleteComment('p1', 'c1', 'w', false, pre([], ['b']))
+      ).rejects.toMatchObject({
+        status: 409,
+      });
+    });
+
+    it('a moderation tombstone names nobody and is exempt', async () => {
+      const rows = [
+        { id: 'c1', userId: 'w', likes: [] },
+        { id: 'r1', parentId: 'c1', removedByModeration: true, text: '' },
+      ];
+      const { service, post } = owing(rows);
+      await service.deleteComment('p1', 'c1', 'w', false, pre([]));
+      expect(post.comments).toEqual([]);
+    });
+
+    it('a reply the client never loaded (not among the seen) refuses, however deep', async () => {
+      const rows = [...thread(), { id: 'r3', userId: 'a', parentId: 'r1' }];
+      const { service } = owing(rows);
+      await expect(
+        service.deleteComment('p1', 'c1', 'w', false, pre(['r1', 'r2']))
+      ).rejects.toMatchObject({ status: 409 });
+    });
+
+    it('deletes when every served reply was seen, and as before when no precondition is sent', async () => {
       const first = owing(thread());
-      await first.service.deleteComment('p1', 'c1', 'w', false, 2);
+      await first.service.deleteComment('p1', 'c1', 'w', false, pre(['r1', 'r2']));
       expect(first.post.comments).toEqual([]);
       const old = owing(thread());
       await old.service.deleteComment('p1', 'c1', 'w');

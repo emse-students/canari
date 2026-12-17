@@ -41,6 +41,7 @@ import {
   AddReactionDto,
   EditCommentDto,
   LikeCommentDto,
+  DeleteCommentDto,
   UpdatePostDto,
   WithdrawPostDto,
   MarkNotificationsReadDto,
@@ -673,24 +674,26 @@ export class PostsController {
   /** Deletes a comment the caller may delete (`commentRights`). */
   @UseGuards(NginxAuthGuard)
   @Delete(':postId/comments/:commentId')
-  deleteComment(
+  async deleteComment(
     @Headers('x-user-id') xUserId: string,
     @Headers('x-global-admin') xGlobalAdmin: string | undefined,
     @Param('postId') postId: string,
     @Param('commentId') commentId: string,
-    @Query('seenDescendants') seenDescendants?: string
+    @Body() body?: DeleteCommentDto
   ) {
-    // Only an owed (offline) delete sends it; a malformed value is the same as none.
-    const seen =
-      seenDescendants !== undefined && /^\d{1,6}$/.test(seenDescendants)
-        ? Number(seenDescendants)
-        : undefined;
+    // Only an owed (offline) delete names what its writer saw. The blocks are the READER's own, asked
+    // the way the comment page asks them, so a reply they were never served does not count as unseen.
+    let precondition: { seenReplyIds: string[]; blockedIds: string[] } | undefined;
+    if (Array.isArray(body?.seenReplyIds)) {
+      const { blockedIds } = await this.service.assertVisible(postId, xUserId, 'COMMENT');
+      precondition = { seenReplyIds: body.seenReplyIds, blockedIds: blockedIds ?? [] };
+    }
     return this.interactions.deleteComment(
       postId,
       commentId,
       xUserId,
       xGlobalAdmin === 'true',
-      seen
+      precondition
     );
   }
 

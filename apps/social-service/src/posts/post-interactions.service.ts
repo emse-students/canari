@@ -58,6 +58,7 @@ import { journalModerationAct, staffCapacity } from '../moderation/moderation-jo
 import { PostMediaRetentionService, commentMediaIds } from './post-media-retention.service';
 import { isExpiredPost } from './reel.constants';
 import { resolveReplyToId } from './comment-reply-target';
+import { commentShownDespiteBlocks } from './comment-page';
 import {
   reactionContent,
   reactionTypeToEmoji,
@@ -807,12 +808,14 @@ export class PostInteractionsService {
    * MODERATOR's takes each descendant it may itself delete, and leaves a tombstone where a reply it
    * may not (an institution's, another BDE's) must keep its context (lead, 2026-11-04).
    *
-   * `seenDescendants` is what an OWED delete (tapped offline, sent at the reconnect) carries: how many
-   * replies the writer saw under the comment when they tapped. If more stand now, the delete is
-   * refused 409 `COMMENT_CHANGED` and nothing is written - a reply the writer never saw is not theirs
-   * to destroy. Judged on the rows read under the lock, so a reply landing meanwhile cannot slip by.
-   * Absent (every client before the owed writes), the delete is as it always was.
-   *
+   * `precondition` is what an OWED delete (tapped offline, REPLAYED later) carries: the ids of the
+   * replies its writer SAW under the comment. A reply this reader is served (`commentShownDespiteBlocks`
+   * with the reader's own blocks - the page's own rule, so a reply of a blocked account the writer never
+   * saw does not count) that is not among them arrived, or was never loaded, since: the delete is refused
+   * 409 `COMMENT_CHANGED` and nothing is written - a reply the writer never saw is not theirs to destroy.
+   * A moderation tombstone names nobody and is exempt. Judged on the rows read under the lock, so a reply
+   * landing meanwhile cannot slip by. Absent (a live delete, and every client before the owed writes),
+   * the delete is as it always was.
    * @returns `removedIds` (every row gone) and `tombstone` (the comment's served trace, when one was
    *   left) - what the client needs to update its list without re-reading it.
    */
@@ -821,7 +824,7 @@ export class PostInteractionsService {
     commentId: string,
     userId: string,
     isAdmin = false,
-    seenDescendants?: number
+    precondition?: { seenReplyIds: readonly string[]; blockedIds: readonly string[] }
   ) {
     const post = await this.postRepo.findOne({ where: { id: postId } });
     if (!post) throw new NotFoundException('Post not found');
@@ -864,11 +867,19 @@ export class PostInteractionsService {
           writer ? () => true : (c) => mayRemoveAsModerator(c, viewer),
           new Date().toISOString()
         );
-        if (seenDescendants !== undefined) {
-          const taken = planned.removed.length + planned.tombstoned.length - 1;
-          if (taken > seenDescendants) {
+        if (precondition) {
+          const seen = new Set(precondition.seenReplyIds);
+          const blocked = new Set(precondition.blockedIds);
+          const unseen = [...planned.removed, ...planned.tombstoned.map((t) => t.before)].filter(
+            (c) =>
+              c.id !== commentId &&
+              c.removedByModeration !== true &&
+              !seen.has(c.id) &&
+              commentShownDespiteBlocks(c, blocked)
+          );
+          if (unseen.length > 0) {
             this.logger.warn(
-              `[OWED] comment delete refused: ${taken} repl(ies) under it, ${seenDescendants} seen post=${postId.slice(0, 8)}`
+              `[OWED] comment delete refused: ${unseen.length} reply(ies) not seen by the writer post=${postId.slice(0, 8)}`
             );
             throw new ConflictException({
               code: COMMENT_CHANGED,

@@ -850,6 +850,8 @@
   "profile_unblock_owed": "No network: the unblock is kept and will be applied when the network is back.",
   "profile_block_not_applied": "The block could not be applied: the server refused it.",
   "profile_unblock_not_applied": "The unblock could not be applied: the server refused it.",
+  "profile_block_now_in_force": "The block you asked for while offline is now in force.",
+  "profile_unblock_now_done": "The unblock you asked for while offline is now applied.",
   "profile_blocked_notice": "You have blocked this person. They can no longer find or invite you; what you already share is unchanged.",
   "profile_already_reported": "You have already reported this person.",
   "settings_blocked_heading": "Blocked people",

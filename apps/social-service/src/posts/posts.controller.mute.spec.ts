@@ -88,3 +88,36 @@ describe('PostsController.likeComment - the mute is judged by state, so the cont
     });
   });
 });
+
+describe('PostsController.deleteComment - the precondition belongs to an owed delete only', () => {
+  function make() {
+    const service = {
+      assertVisible: jest.fn(() => Promise.resolve({ post: {}, blockedIds: ['blocked-1'] })),
+    };
+    const interactions = { deleteComment: jest.fn(() => Promise.resolve({ ok: true })) };
+    const controller = new PostsController(
+      service as never,
+      interactions as never,
+      {} as never,
+      {} as never,
+      {} as never
+    );
+    return { controller, service, interactions };
+  }
+
+  it('a live delete (no body) asks nothing more and behaves as before', async () => {
+    const { controller, service, interactions } = make();
+    await controller.deleteComment('u', undefined, 'post', 'c1');
+    expect(service.assertVisible).not.toHaveBeenCalled();
+    expect(interactions.deleteComment).toHaveBeenCalledWith('post', 'c1', 'u', false, undefined);
+  });
+
+  it("an owed delete carries what was seen and the READER's own blocks", async () => {
+    const { controller, interactions } = make();
+    await controller.deleteComment('u', undefined, 'post', 'c1', { seenReplyIds: ['r1'] });
+    expect(interactions.deleteComment).toHaveBeenCalledWith('post', 'c1', 'u', false, {
+      seenReplyIds: ['r1'],
+      blockedIds: ['blocked-1'],
+    });
+  });
+});

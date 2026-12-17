@@ -3,6 +3,7 @@ import { coreUrl } from '$lib/utils/apiUrl';
 import { Log } from '$lib/utils/Log';
 import { refusalFromResponse } from '$lib/utils/apiRefusalError';
 import { currentUserId } from '$lib/stores/userState.svelte';
+import { rememberBlockedIds } from '$lib/users/blockedIdsCopy';
 
 /** One person the signed-in user has blocked. */
 export interface BlockedUser {
@@ -83,6 +84,8 @@ export async function listBlockedUsers({ fresh = false }: { fresh?: boolean } = 
   if (!fresh && blocksCache && blocksCache.owner === owner) return blocksCache.rows;
   Log.d('blocks.listBlockedUsers', { fresh });
   const rows = request<BlockedUser[]>('/api/users/me/blocks');
+  // Every answer is kept sealed, so a saved copy of a screen of people can hide them offline.
+  void rows.then((list) => rememberBlockedIds(list.map((b) => b.userId))).catch(() => {});
   const entry = { owner, rows };
   blocksCache = entry;
   rows.catch(() => {

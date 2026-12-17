@@ -34,9 +34,11 @@ vi.mock('$lib/profile/api', () => ({ searchDirectory: api.searchDirectory }));
 import { bindLocalCopies } from '$lib/localCopies/localCopyStore.svelte';
 import { ApiRefusalError } from '$lib/utils/apiRefusalError';
 import { TransportFailureError } from '$lib/utils/transportFailure';
-import { readFormCopied, readFormsList } from '$lib/forms/formsCopy';
+import { copiedWindowState, readFormCopied, readFormsList } from '$lib/forms/formsCopy';
 import { readAssociationDirectoryCopied } from '$lib/associations/associationsCopy';
 import { searchDirectoryCopied } from '$lib/profile/directoryCopy';
+import { rememberBlockedIds } from '$lib/users/blockedIdsCopy';
+import { oweWrite, resetOwedWritesForTest } from '$lib/utils/chat/owedWrites';
 
 const ME = { userId: 'me', deviceKeyB64: 'KEY' };
 const settle = async () => {
@@ -114,5 +116,34 @@ describe('screen copies', () => {
     await settle();
     api.getForms.mockImplementationOnce(unreachable);
     await expect(readFormsList()).rejects.toBeInstanceOf(TransportFailureError);
+  });
+
+  it('draws a copied form as closed when its end has passed or the close was recorded', () => {
+    const past = new Date(Date.now() - 86_400_000).toISOString();
+    const future = new Date(Date.now() + 86_400_000).toISOString();
+    expect(copiedWindowState({ windowState: 'open', closedAt: past } as never)).toBe('closed');
+    expect(copiedWindowState({ windowState: 'closed' } as never)).toBe('closed');
+    expect(copiedWindowState({ windowState: 'open', opensAt: future } as never)).toBe('not-yet');
+    expect(copiedWindowState({ windowState: 'open', closedAt: future } as never)).toBe('open');
+  });
+
+  it('never draws from a directory copy someone the reader blocked, known or still owed', async () => {
+    resetOwedWritesForTest();
+    localStorage.clear();
+    api.searchDirectory.mockResolvedValue({
+      users: [{ id: 'u1' }, { id: 'u2' }, { id: 'u3' }, { id: 'u4' }],
+      total: 4,
+    });
+    await searchDirectoryCopied({ q: 'x', limit: 50 });
+    rememberBlockedIds(['u1', 'u4']);
+    await settle();
+    // u4 was unblocked offline (owed), u3 blocked offline (owed).
+    oweWrite('me', { kind: 'user-block', target: 'u4', payload: { userId: 'u4', blocked: false } });
+    oweWrite('me', { kind: 'user-block', target: 'u3', payload: { userId: 'u3', blocked: true } });
+    api.searchDirectory.mockImplementation(unreachable);
+    const read = await searchDirectoryCopied({ q: 'x', limit: 50 });
+    expect(read.fromCopy).toBe(true);
+    expect(read.value.users.map((u) => u.id)).toEqual(['u2', 'u4']);
+    expect(read.value.total).toBe(2);
   });
 });

@@ -285,3 +285,38 @@ describe('the durable owed writes', () => {
     stop();
   });
 });
+
+describe('one sender per account across tabs', () => {
+  it('sends under the account lock, and skips an entry another tab replaced while it waited', async () => {
+    const grants: (() => void)[] = [];
+    const names: string[] = [];
+    Object.defineProperty(navigator, 'locks', {
+      configurable: true,
+      value: {
+        request: (name: string, work: () => Promise<unknown>) =>
+          new Promise((resolve) => {
+            names.push(name);
+            // The lock is granted later, as when another tab still holds it.
+            grants.push(() => resolve(work()));
+          }),
+      },
+    });
+    try {
+      const sent: string[] = [];
+      registerOwedHandler('lock-kind', async (entry) => {
+        sent.push(String((entry.payload as { v: string }).v));
+      });
+      oweWrite('lock-user', { kind: 'lock-kind', target: 't', payload: { v: 'older' } });
+      const flushing = flushOwedWrites('lock-user', 'reconnect');
+      await Promise.resolve();
+      // Another tab owes a newer write under the same key before this tab is granted the lock.
+      oweWrite('lock-user', { kind: 'lock-kind', target: 't', payload: { v: 'newer' } });
+      grants[0]();
+      await flushing;
+      expect(names[0]).toBe('canari-owed-writes:lock-user');
+      expect(sent).not.toContain('older');
+    } finally {
+      Reflect.deleteProperty(navigator, 'locks');
+    }
+  });
+});

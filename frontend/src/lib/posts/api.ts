@@ -1068,17 +1068,21 @@ export interface CommentDeleteAnswer {
 }
 
 /**
- * Deletes a comment. `seenDescendants` is sent by an OWED delete only: how many replies stood under
- * the comment when it was tapped, so the server refuses `COMMENT_CHANGED` if more stand now.
+ * Deletes a comment. `seenReplyIds` is sent by a REPLAYED owed delete only (never by a live one): the
+ * replies its writer saw, so the server refuses `COMMENT_CHANGED` when a reply it serves them was not
+ * among them. It travels as a body, the way a deletion's reason already does.
  */
 export async function deleteComment(
   postId: string,
   commentId: string,
-  opts: { seenDescendants?: number } = {}
+  opts: { seenReplyIds?: string[] } = {}
 ): Promise<CommentDeleteAnswer> {
-  const query =
-    opts.seenDescendants === undefined ? '' : `?seenDescendants=${opts.seenDescendants}`;
-  return request(`/api/posts/${postId}/comments/${commentId}${query}`, { method: 'DELETE' });
+  return request(`/api/posts/${postId}/comments/${commentId}`, {
+    method: 'DELETE',
+    ...(opts.seenReplyIds === undefined
+      ? {}
+      : { body: JSON.stringify({ seenReplyIds: opts.seenReplyIds }) }),
+  });
 }
 
 /**

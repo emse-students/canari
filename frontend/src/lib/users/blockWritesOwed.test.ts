@@ -117,3 +117,16 @@ describe('a block tapped with no network', () => {
     expect(listOwedWrites('Member-2')).toEqual([]);
   });
 });
+
+describe('an owed block at last in force', () => {
+  it('is SAID when it goes through at the reconnect, and not for a block that went at once', async () => {
+    h.blockUser.mockResolvedValue({ ok: true });
+    await tapUserBlock(ME, 'p2', true);
+    expect(h.showToast).not.toHaveBeenCalled();
+
+    h.blockUser.mockImplementationOnce(unreachable);
+    await tapUserBlock(ME, 'p3', true);
+    await flushOwedWrites(ME, 'reconnect');
+    expect(h.showToast).toHaveBeenCalledWith(m.profile_block_now_in_force(), 'info');
+  });
+});

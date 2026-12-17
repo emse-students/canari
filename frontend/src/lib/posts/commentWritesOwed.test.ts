@@ -216,19 +216,52 @@ describe('a comment edit', () => {
   });
 });
 
+const held = { seenReplyIds: ['r1'], rowIds: ['c1', 'r1'], counted: 2 };
+
 describe('a comment delete', () => {
-  it('carries how many replies were seen, and settles when the comment is already gone (404)', async () => {
-    h.deleteComment.mockRejectedValue(new ApiRefusalError(404, null, 'gone'));
-    expect(await tapCommentDelete(ME, 'p1', 'c1', 2, vi.fn())).toBe('sent');
-    expect(h.deleteComment).toHaveBeenCalledWith('p1', 'c1', { seenDescendants: 2 });
-    expect(listOwedWrites(ME)).toEqual([]);
-    expect(h.showToast).not.toHaveBeenCalled();
-    expect(heard).toEqual([{ kind: 'remove', ids: ['c1'], count: 0 }]);
+  it('a LIVE delete sends no precondition: it behaves as it always did', async () => {
+    h.deleteComment.mockResolvedValue({ ok: true, removedIds: ['c1', 'r1'], countedOut: 2 });
+    const served = vi.fn();
+    expect(await tapCommentDelete(ME, 'p1', 'c1', held, served)).toBe('sent');
+    expect(h.deleteComment).toHaveBeenCalledWith('p1', 'c1', {});
+    expect(served).toHaveBeenCalledTimes(1);
+    expect(heard).toEqual([]);
   });
 
-  it('a comment that received replies meanwhile is NOT deleted: told, dropped, server copy shown', async () => {
-    h.deleteComment.mockRejectedValue(new ApiRefusalError(409, 'COMMENT_CHANGED', 'changed'));
-    expect(await tapCommentDelete(ME, 'p1', 'c1', 0, vi.fn())).toBe('dropped');
+  it('a REPLAYED delete carries the replies its writer saw', async () => {
+    h.deleteComment.mockImplementationOnce(unreachable);
+    expect(await tapCommentDelete(ME, 'p1', 'c1', held, vi.fn())).toBe('pending');
+    h.deleteComment
+      .mockReset()
+      .mockResolvedValue({ ok: true, removedIds: ['c1', 'r1'], countedOut: 2 });
+    await flushOwedWrites(ME, 'reconnect');
+    expect(h.deleteComment).toHaveBeenCalledWith('p1', 'c1', { seenReplyIds: ['r1'] });
+  });
+
+  it('a comment already gone (404) is settled, and the count this device knew is applied', async () => {
+    h.deleteComment.mockImplementationOnce(unreachable);
+    await tapCommentDelete(ME, 'p1', 'c1', held, vi.fn());
+    h.deleteComment.mockReset().mockRejectedValue(new ApiRefusalError(404, null, 'gone'));
+    await flushOwedWrites(ME, 'reconnect');
+    expect(listOwedWrites(ME)).toEqual([]);
+    expect(h.showToast).not.toHaveBeenCalled();
+    expect(heard).toEqual([{ kind: 'remove', ids: ['c1', 'r1'], count: 2 }]);
+  });
+
+  it('a live 404 hands the tap the same count', async () => {
+    h.deleteComment.mockRejectedValue(new ApiRefusalError(404, null, 'gone'));
+    const served = vi.fn();
+    expect(await tapCommentDelete(ME, 'p1', 'c1', held, served)).toBe('sent');
+    expect(served).toHaveBeenCalledWith({ ok: true, removedIds: ['c1', 'r1'], countedOut: 2 });
+  });
+
+  it('a replay that meets replies its writer never saw is NOT sent through: told, dropped, server copy shown', async () => {
+    h.deleteComment.mockImplementationOnce(unreachable);
+    await tapCommentDelete(ME, 'p1', 'c1', held, vi.fn());
+    h.deleteComment
+      .mockReset()
+      .mockRejectedValue(new ApiRefusalError(409, 'COMMENT_CHANGED', 'changed'));
+    await flushOwedWrites(ME, 'reconnect');
     expect(h.showToast).toHaveBeenCalledWith(m.post_comment_delete_changed(), 'error');
     expect(listOwedWrites(ME)).toEqual([]);
     await vi.waitFor(() => expect(heard).toEqual([{ kind: 'upsert', comment: row('c1') }]));
@@ -236,7 +269,7 @@ describe('a comment delete', () => {
 
   it('offline it is kept, replays after a kill, and announces the server`s own answer', async () => {
     h.deleteComment.mockImplementationOnce(unreachable);
-    expect(await tapCommentDelete(ME, 'p1', 'c1', 1, vi.fn())).toBe('pending');
+    expect(await tapCommentDelete(ME, 'p1', 'c1', held, vi.fn())).toBe('pending');
     resetOwedWritesForTest();
     registerOwedWriteHandlers();
     h.deleteComment.mockResolvedValue({ ok: true, removedIds: ['c1', 'c2'], countedOut: 2 });
@@ -252,7 +285,7 @@ describe('a comment delete', () => {
     h.deleteComment.mockImplementation(unreachable);
     await tapCommentEdit(ME, 'p1', 'c1', 'x', vi.fn());
     await tapCommentLike(ME, 'p1', 'c1', true, vi.fn());
-    await tapCommentDelete(ME, 'p1', 'c1', 0, vi.fn());
+    await tapCommentDelete(ME, 'p1', 'c1', held, vi.fn());
     expect(listOwedWrites(ME).map((e) => e.kind)).toEqual(['comment-delete']);
   });
 
@@ -267,7 +300,7 @@ describe('a comment delete', () => {
         kind: 'comment-delete',
         target: 'p1:c1',
         clientId: 'y',
-        payload: { postId: 'p1', commentId: 'c1', seenDescendants: 1 },
+        payload: { postId: 'p1', commentId: 'c1', ...held },
       },
     ]);
     expect(out.comments?.map((c) => c.id)).toEqual(['c3']);

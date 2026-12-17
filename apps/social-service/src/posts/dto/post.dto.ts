@@ -714,6 +714,18 @@ export class LikeCommentDto {
   liked?: boolean;
 }
 
+/**
+ * Body of an OWED comment delete (tapped offline, replayed later): the ids of the replies its writer
+ * saw. Absent, the delete is as it always was.
+ */
+export class DeleteCommentDto {
+  @IsOptional()
+  @IsArray()
+  @ArrayMaxSize(500)
+  @IsString({ each: true })
+  seenReplyIds?: string[];
+}
+
 export class EditCommentDto {
   @IsString()
   @IsNotEmpty()

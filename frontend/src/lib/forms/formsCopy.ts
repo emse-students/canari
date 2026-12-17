@@ -1,6 +1,7 @@
 import { createLastAnswerCache } from '$lib/localCopies/lastAnswerCache';
 import { readThroughCopy, type CopiedRead } from '$lib/localCopies/readThroughCopy';
 import { getForm, getForms, type Form } from '$lib/forms/api';
+import { formWindowState, type FormWindowState } from '$lib/forms/formWindow';
 
 /** Forms opened to fill or edit, newest first: the screens a member returns to. */
 const FORM_SLOT = 'copy:form';
@@ -35,4 +36,14 @@ export function readFormsList(): Promise<CopiedRead<Form[]>> {
  */
 export function readFormCopied(id: string): Promise<CopiedRead<Form>> {
   return readThroughCopy(formCache, 'FORMS-COPY', id, () => getForm(id));
+}
+
+/**
+ * The window of a form drawn from the copy: a close the server recorded stays closed, and the dates are
+ * judged on the device now (the copy's own `windowState` was true when it was saved, not today). Only a
+ * DRAWING state: the send is gated offline and the server decides it.
+ */
+export function copiedWindowState(form: Form): FormWindowState {
+  if (form.windowState === 'closed') return 'closed';
+  return formWindowState({ opensAt: form.opensAt, closedAt: form.closedAt });
 }

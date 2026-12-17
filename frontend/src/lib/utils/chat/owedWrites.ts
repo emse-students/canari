@@ -250,6 +250,20 @@ function settle(userId: string, entry: OwedWrite): void {
 }
 
 /**
+ * ONE SENDER PER ACCOUNT ACROSS TABS (Web Locks, no clock). The ledger lives in `localStorage`, shared
+ * by every tab of the origin, so two tabs can both read an entry and both send it: an older write
+ * (a heart, a block) could then land AFTER a newer one the other tab took over. Deliveries therefore
+ * run one at a time per account under a lock, and each one RE-READS the ledger once it holds the lock:
+ * an entry another tab settled or replaced meanwhile is skipped, never sent. Without `navigator.locks`
+ * (an old webview, a test) the delivery runs directly, as before.
+ */
+async function underAccountLock<T>(userId: string, work: () => Promise<T>): Promise<T> {
+  const locks = typeof navigator === 'undefined' ? undefined : navigator.locks;
+  if (!locks?.request) return work();
+  return locks.request(`canari-owed-writes:${userId}`, work) as Promise<T>;
+}
+
+/**
  * One delivery attempt. True when a write that had been KEPT after a failure was finally delivered
  * (the caller sounds once per sweep, never per write).
  */
@@ -334,7 +348,16 @@ export async function flushOwedWrites(
       const flight = `${userId}|${entry.key}`;
       const run = (async () => {
         try {
-          if (await deliverOne(userId, entry)) deliveredAfterKept++;
+          const kept = await underAccountLock(userId, async () => {
+            if (!isOwedEntryCurrent(userId, entry)) {
+              console.debug(
+                `[OWED] ${entry.key} skipped: another tab settled or replaced it while this one waited`
+              );
+              return false;
+            }
+            return deliverOne(userId, entry);
+          });
+          if (kept) deliveredAfterKept++;
         } catch (e) {
           console.error(`[OWED] ${entry.key} threw on delivery:`, e);
         } finally {

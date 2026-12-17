@@ -22,7 +22,11 @@ import { PostCommentThread } from './postCommentThread.svelte';
 import { queueComment } from '$lib/posts/publishQueue/queueWrites';
 import { uploadCommentPicture } from '$lib/posts/commentPicture';
 import { connectivity } from '$lib/stores/connectivity.svelte';
-import { registerOwedHandler, resetOwedWritesForTest } from '$lib/utils/chat/owedWrites';
+import {
+  flushOwedWrites,
+  registerOwedHandler,
+  resetOwedWritesForTest,
+} from '$lib/utils/chat/owedWrites';
 import {
   deliverCommentDelete,
   deliverCommentEdit,
@@ -691,7 +695,15 @@ describe('an edit and a delete are owed writes', () => {
     await thread.remove('c1');
     expect(state.held.comments).toEqual([]);
     expect(state.held.commentCount).toBe(2);
-    expect(deleteComment).toHaveBeenLastCalledWith('p', 'c1', { seenDescendants: 1 });
+    // A live delete sends no precondition; the replay at the reconnect carries what this device held.
+    expect(deleteComment).toHaveBeenLastCalledWith('p', 'c1', {});
+    vi.mocked(deleteComment).mockResolvedValue({
+      ok: true,
+      removedIds: ['c1', 'c2'],
+      countedOut: 2,
+    });
+    await flushOwedWrites('alice', 'reconnect');
+    expect(deleteComment).toHaveBeenLastCalledWith('p', 'c1', { seenReplyIds: ['c2'] });
   });
 
   it('a delete the server refuses brings the rows back and says why', async () => {

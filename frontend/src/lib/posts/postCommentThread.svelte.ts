@@ -527,7 +527,13 @@ export class PostCommentThread {
         userId,
         before.id,
         commentId,
-        subtree.size - 1,
+        {
+          seenReplyIds: [...subtree].filter((id) => id !== commentId),
+          rowIds: [...subtree],
+          counted: (before.comments ?? []).filter(
+            (c) => subtree.has(c.id) && c.removedByModeration !== true
+          ).length,
+        },
         (answer) => {
           this.host.answered();
           const effect = deleteEffectOf(answer, before.comments ?? [], commentId);

@@ -10,6 +10,7 @@
  * comes, also after a kill (the handler toasts, there is no screen to wait).
  */
 import { blockUser, unblockUser } from '$lib/users/blocks';
+import { OWED_USER_BLOCK } from '$lib/users/blockKind';
 import { m } from '$lib/paraglide/messages';
 import { ApiRefusalError } from '$lib/utils/apiRefusalError';
 import { showToast } from '$lib/stores/toast.svelte';
@@ -21,14 +22,16 @@ import {
   type SetWriteResult,
 } from '$lib/utils/chat/owedWrites';
 
-/** Owed kind of a block state; target is the other person's id. */
-export const OWED_USER_BLOCK = 'user-block';
+export { OWED_USER_BLOCK };
 
 interface UserBlockPayload {
   userId: string;
   /** The state wanted: true = blocked, false = not blocked. */
   blocked: boolean;
 }
+
+/** Taps still waiting for their first attempt, by client id: a delivery of any other entry is a REPLAY. */
+const waiting = new Set<string>();
 
 /** Handler of {@link OWED_USER_BLOCK}: sends the state wanted; a refusal of a CURRENT entry is told. */
 export async function deliverUserBlock(entry: OwedWrite, userId: string): Promise<void> {
@@ -37,6 +40,10 @@ export async function deliverUserBlock(entry: OwedWrite, userId: string): Promis
   try {
     if (p.blocked) await blockUser(p.userId);
     else await unblockUser(p.userId);
+    // A replay is the moment an owed block is AT LAST in force: said in words, not only by the sound.
+    if (!waiting.has(entry.clientId) && isOwedEntryCurrent(userId, entry)) {
+      showToast(p.blocked ? m.profile_block_now_in_force() : m.profile_unblock_now_done(), 'info');
+    }
   } catch (error) {
     // Lifting a block that is not there is the state asked for.
     if (!p.blocked && error instanceof ApiRefusalError && error.status === 404) {
@@ -60,9 +67,12 @@ export function tapUserBlock(
   personId: string,
   blocked: boolean
 ): Promise<SetWriteResult> {
+  const clientId = crypto.randomUUID();
+  waiting.add(clientId);
   return oweAndSend(readerId, {
     kind: OWED_USER_BLOCK,
     target: personId,
+    clientId,
     payload: { userId: personId, blocked } satisfies UserBlockPayload,
-  });
+  }).finally(() => waiting.delete(clientId));
 }
