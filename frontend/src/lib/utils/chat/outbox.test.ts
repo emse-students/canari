@@ -4961,6 +4961,62 @@ describe('outbox uploads run OUTSIDE the lane - a text written after a big file 
     second.dispose();
   });
 
+  /**
+   * A CHAT FILE OVER ONE REQUEST BODY RESUMES ITS SESSION AFTER A KILL (2026-11-16, gate of the
+   * resumable chat path): the first life records the session in the row before its first part, dies
+   * mid-upload; the relaunch hands that SAME state to the uploader and the file is delivered once.
+   */
+  it('a kill mid-upload resumes the session its row recorded, and the file is delivered once', async () => {
+    const storage = makeStorage();
+    const state = { uploadId: 'session-1', keyHex: 'aa', ivHex: 'bb', plaintextBytes: BIG };
+    const first = createOutbox(
+      makeDeps({
+        mlsService: makeMls(),
+        storage,
+        isGroupHealthy: () => true,
+        uploadMedia: vi.fn(
+          async (
+            _media: unknown,
+            _transport: unknown,
+            resume?: { persist: (s: typeof state) => Promise<void> }
+          ) => {
+            await resume!.persist(state);
+            // The process dies here: this promise never settles.
+            return new Promise<Ref>(() => undefined);
+          }
+        ),
+      })
+    );
+    await first.enqueue(bigMedia('file', 100));
+    await vi.waitFor(() =>
+      expect((storage._map.get('file') as OutboxEntry).media?.upload).toEqual(state)
+    );
+    first.dispose();
+    // The process died: nothing of its memory survives into the next life.
+    clearAllUploads();
+
+    const row = storage._map.get('file') as OutboxEntry;
+    // The real store keeps the file in its own blob slot and hands it back with the row; this fake
+    // replaces the media object, so the bytes are put back as the store would.
+    storage._map.set('file', {
+      ...row,
+      media: { ...row.media!, fileBytes: new Uint8Array(BIG) },
+      nextAttemptAt: undefined,
+    });
+    const mls = makeMls();
+    const resumed = vi.fn(async (_media: unknown) => REF);
+    const second = createOutbox(
+      makeDeps({ mlsService: mls, storage, uploadMedia: resumed, isGroupHealthy: () => true })
+    );
+    await second.flush();
+
+    expect(resumed).toHaveBeenCalledTimes(1);
+    expect((resumed.mock.calls[0][0] as { upload?: unknown }).upload).toEqual(state);
+    expect(sentIds(mls)).toEqual(['file']);
+    expect(storage._map.has('file')).toBe(false);
+    second.dispose();
+  });
+
   /** Several transfers, each settled by hand, in the order `uploadMedia` was called. */
   function deferredUploads() {
     const calls: Array<{

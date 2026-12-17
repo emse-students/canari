@@ -121,3 +121,71 @@ describe('an unproven answer is logged by its path, never its query', () => {
     expect(lines.filter((l) => l.includes('not proven'))).toHaveLength(1);
   });
 });
+
+/**
+ * A CAPTIVE PORTAL STANDING IN FOR THE SERVER (review of #2428): nothing marked the server down, so
+ * its end brought no reconnect edge and a kept send waited on its backoff ladder. A route that
+ * ALWAYS answers JSON (`jsonRoutes.ts`) knows a page is not its server.
+ */
+describe('a non-JSON answer on a JSON-only route marks the server down', () => {
+  beforeEach(() => connectivity.reset());
+
+  const portal = () => html(200, '<html>Sign in to the network</html>')();
+  const fetching = (answer: () => Response) =>
+    vi.fn(async () => answer()) as unknown as typeof fetch;
+
+  it('marks it down on the send, fires the resume ONCE when the server answers again, and a portal-answered poll in between changes nothing', async () => {
+    const debug = vi.spyOn(console, 'debug').mockImplementation(() => {});
+    const warn = vi.spyOn(console, 'warn').mockImplementation(() => {});
+    const log = vi.spyOn(console, 'log').mockImplementation(() => {});
+    const reconnect = vi.fn();
+    const off = connectivity.onReconnect(reconnect);
+
+    await trackedFetch(fetching(portal), 'https://api.test/api/mls/send', { method: 'POST' });
+    expect(connectivity.isOffline, 'the portal stood in for the send').toBe(true);
+
+    // The next poll is answered by the same portal: unproven, it neither flips the store back nor resumes.
+    await trackedFetch(fetching(portal), 'https://api.test/api/posts?feed=foryou', {});
+    expect(connectivity.isOffline).toBe(true);
+    expect(reconnect).not.toHaveBeenCalled();
+
+    // The portal ends: the probe is answered by the API.
+    await trackedFetch(
+      fetching(() => Response.json({ version: '1' })),
+      'https://api.test/api/version',
+      {}
+    );
+    expect(connectivity.isOffline).toBe(false);
+    expect(reconnect).toHaveBeenCalledTimes(1);
+    off();
+    debug.mockRestore();
+    warn.mockRestore();
+    log.mockRestore();
+  });
+
+  it.each(['/api/version', '/api/mls/commit'])(
+    'marks it down on %s, query or not',
+    async (path) => {
+      const debug = vi.spyOn(console, 'debug').mockImplementation(() => {});
+      const warn = vi.spyOn(console, 'warn').mockImplementation(() => {});
+      const log = vi.spyOn(console, 'log').mockImplementation(() => {});
+      await trackedFetch(fetching(portal), `https://api.test${path}?x=1`, {});
+      expect(connectivity.isOffline).toBe(true);
+      debug.mockRestore();
+      warn.mockRestore();
+      log.mockRestore();
+    }
+  );
+
+  it('keeps a 204 on such a route unproven, and an unlisted route unproven', async () => {
+    const debug = vi.spyOn(console, 'debug').mockImplementation(() => {});
+    await trackedFetch(
+      fetching(() => new Response(null, { status: 204 })),
+      '/api/mls/send',
+      {}
+    );
+    await trackedFetch(fetching(portal), '/api/media/abc', {});
+    expect(connectivity.isOffline).toBe(false);
+    debug.mockRestore();
+  });
+});

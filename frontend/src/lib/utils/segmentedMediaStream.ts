@@ -1106,7 +1106,7 @@ function openConsumer(
     appendChain = appendChain.then(applyJump);
     appendChain.catch(() => {});
     poke();
-    for (const wakeUp of [...jumpWaiters]) wakeUp();
+    for (const wakeUp of jumpWaiters) wakeUp();
   }
 
   /**
