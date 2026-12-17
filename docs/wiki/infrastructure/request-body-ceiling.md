@@ -61,8 +61,9 @@ body carries at most `POST_ATTACHMENTS_MAX` (10) entries under `media` and under
 (5) polls, `POLL_OPTIONS_MAX` (20) options a poll; the composers send one poll of at most 10 options and
 at most 10 attachments. The `reach` of a post and of a calendar event is the declared `InstitutionReachDto`
 (`spaces/institution-reach.dto.ts`, at most `MAX_REACH_SPACES` = 64 spaces, 129 leaves) instead of a free object;
-its fields are optional there so that a malformed reach is still answered by `resolveInstitutionReachWrite`
-with its own typed code. Specs: `array-bounds.dto.spec.ts`.
+its fields are optional there, so an empty list, a missing field or an unknown public is still answered by
+`resolveInstitutionReachWrite` with its typed code; a wrong TYPE (a non-array, a non-string, more than 64 spaces)
+is a generic 400 from the validation pipe, a shape no client sends (`institution-reach.pipe.spec.ts`). Specs: `array-bounds.dto.spec.ts`.
 
 **The partnership codes cap is one number for both sides**: `libs/contracts/partnership-codes.json`. The server
 DTO and the client each keep it as a constant that a spec pins to that file, so a drift fails a test; the client

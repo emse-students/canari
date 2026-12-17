@@ -6,7 +6,8 @@ import { MAX_REACH_SPACES } from './institution-reach';
  * One ticked space of a request's reach. Both fields are optional HERE on purpose: a pair missing
  * one is the typed `institution_reach_invalid` of `parseInstitutionReach`, decided where the
  * reach is judged, not a generic 400 from the validation pipe. What the pipe adds is the
- * TYPE (a string) so the body's worst case is countable.
+ * TYPE (a string), so the body's worst case is countable: a wrong TYPE is a generic 400
+ * (`institution-reach.pipe.spec.ts`), a missing field is still the typed refusal.
  */
 export class InstitutionReachSpaceDto {
   @IsOptional()

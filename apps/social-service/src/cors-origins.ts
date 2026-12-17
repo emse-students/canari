@@ -119,16 +119,37 @@ const DENIAL_LOG_BUDGET = 20;
 const deniedOrigins = new Set<string>();
 
 /**
- * The request a denial line names: `METHOD /path`, with the query string cut (it can carry a token)
- * and every UUID segment folded to `:id`, clipped to 120 characters. A preflight shows as
- * `OPTIONS` and the method it announces is not known to the delegate.
+ * Route words after which the next path segment is a VALUE (an invitation token, a slug, a code):
+ * it is folded whatever it looks like, since a random token can be made of letters only.
+ */
+const VALUE_CARRYING_SEGMENT = /(^|-)(invites?|slug|tokens?|codes?|keys?|secrets?|handle)$/;
+
+/** A segment that looks like a fixed route word: lowercase letters and hyphens, no digit, short. */
+const ROUTE_WORD = /^[a-z]+(-[a-z]+)*$/;
+const ROUTE_WORD_MAX_LENGTH = 24;
+
+/**
+ * The request a denial line names: `METHOD /shape`. It logs a SHAPE, never a value: a path segment
+ * is kept only when it is a fixed route word (lowercase letters and hyphens, at most 24 characters)
+ * that does not follow a segment known to carry a value; every other segment is folded to `:x`,
+ * and the query string is cut. A preflight shows as `OPTIONS`; the method it announces is not known
+ * to the delegate.
  */
 export function describeCorsRequest(req: CorsRequest): string {
   const raw = (req.originalUrl ?? req.url ?? '').split('?')[0];
-  const path = raw
-    .replace(/[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}/gi, ':id')
+  let afterValueWord = false;
+  const shape = raw
+    .split('/')
+    .map((segment) => {
+      if (segment === '') return segment;
+      const keep =
+        !afterValueWord && segment.length <= ROUTE_WORD_MAX_LENGTH && ROUTE_WORD.test(segment);
+      afterValueWord = keep && VALUE_CARRYING_SEGMENT.test(segment);
+      return keep ? segment : ':x';
+    })
+    .join('/')
     .slice(0, 120);
-  return `${req.method ?? 'UNKNOWN'} ${path || '(no path)'}`;
+  return `${req.method ?? 'UNKNOWN'} ${shape || '(no path)'}`;
 }
 
 /**
