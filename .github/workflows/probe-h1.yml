@@ -51,11 +51,32 @@
 # arms this. Measured on #329 and #330: merged by `app/canari-auto-merge`, each followed by a `push`
 # run of the CI workflow on the merge commit.
 # =================================================================================================
-name: probe-f
+name: probe-h1
 
 on:
+  pull_request_target:
+    branches: [main]
+    # `ready_for_review` is what covers a pull request opened as a draft and finished later; without
+    # it, taking a draft out of draft raises no event this workflow listens for and the branch sits
+    # armed by nothing.
+    # canari-only:begin
+    # `auto_merge_enabled` (Canari only, a declared difference read by tools/ecosystem-shape): a
+    # pull request that touches the owner's files (the migration approvals and their judge, below) is
+    # never armed by this workflow - and a writer's own `gh pr merge --auto` on one raised no event
+    # here, so it stayed armed. That event now runs the same guard, which disarms it (review of #2873).
+    # `labeled` and `unlabeled` (Canari only): the contributor gate below. A pull request from anyone
+    # but the maintainer and Dependabot is armed by ITS AUTHOR putting the `ready-to-merge` label on
+    # it (owner decision, 2026-12-16), and taking the label off disarms it. Any other label on a
+    # pull request is skipped by the step conditions and has a concurrency group of its own.
+    # canari-only:end
+    # canari-only:shared types: [opened, reopened, synchronize, ready_for_review]
+    types: [opened, reopened, synchronize, ready_for_review, auto_merge_enabled, labeled, unlabeled]
+  # canari-only:begin
+  # A review changes whether a pull request has the maintainer's approval (step `approval`, below),
+  # and the arming is judged again when it does.
   pull_request_review:
     types: [submitted, dismissed]
+  # canari-only:end
 
 # READ ONLY AT THE TOP, because the write is not done with `GITHUB_TOKEN` at all - it is done with
 # the App token minted below. A `pull_request_target` run gets a WRITE `GITHUB_TOKEN` by default,
@@ -130,6 +151,10 @@ jobs:
     # canari-only:begin
     # The `approval` step posts a commit status with the workflow's own token (the App is not asked
     # for a permission it may not have); everything else below uses the App token.
+    permissions:
+      contents: read
+      pull-requests: read
+      statuses: write
     # canari-only:end
     steps:
       # canari-only:begin
