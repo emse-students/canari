@@ -34,4 +34,4 @@ shared. Four choices were asked (AskUserQuestion) and a fifth ("Des PR moins sou
    local-CI cost, and parallel pull requests on one file conflict (`MailCompose.svelte` was edited
    by seven at once).
 
-Mechanism and numbers: [cicd](../../cicd.md#the-push-is-light-on-a-draft-and-the-wasm-is-built-once-per-machine-2026-12-16).
+Mechanism and numbers: [cicd](../../cicd.md#generated-artefacts-and-the-wasm-built-once-per-machine).
