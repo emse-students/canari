@@ -171,6 +171,13 @@ expect "and neither does one who only committed them" pending
 fixtures "$(review boss APPROVED "$HEAD")" "$(review other APPROVED "$HEAD")"; echo '[{"author": {"login": "alice"}, "committer": {"login": "boss"}}]' >"$work/fix/commits.json"
 FAKE_ROLES="alice=write boss=admin other=maintain" run_case alice
 expect "another maintainer's approval still counts when the pusher's does not" success
+# The owner's account is the exception: it may fix a contributor's branch AND approve it, on the head only.
+fixtures "$(review "$MAINT" APPROVED "$HEAD")"; echo "[{\"author\": {\"login\": \"alice\"}, \"committer\": {\"login\": \"$MAINT\"}}]" >"$work/fix/commits.json"
+FAKE_ROLES="alice=write $MAINT=admin" run_case alice
+expect "the owner's approval counts on a contributor's branch the owner also pushed to" success
+fixtures "$(review "$MAINT" APPROVED "$OLD")"; echo "[{\"author\": {\"login\": \"$MAINT\"}, \"committer\": {\"login\": \"$MAINT\"}}]" >"$work/fix/commits.json"
+FAKE_ROLES="alice=write $MAINT=admin" run_case alice
+expect "but a push by the owner after the owner's approval still asks again" pending
 # A status that cannot be posted is not a verdict: unknown for a contributor (the guard fails closed),
 # a red step for an automatic author.
 fixtures "$(review boss APPROVED "$HEAD")"; FAKE_POST_FAIL=1 FAKE_ROLES="alice=write boss=admin" run_case alice
@@ -246,6 +253,7 @@ flips "latest-review" 's/last\[\$1\] = \$0/last[NR] = $0/' success alice "alice=
 CASE_FORK=true flips "fork-not-exempt" 's/\[ "\$\{IS_FORK:\?\}" != .true. \] && //' success "$MAINT" "$MAINT=admin"
 flips "exempt-author" 's/\[ "\$\{AUTHOR,,\}" = "\$\{MAINTAINER_LOGIN,,\}" \]/false/' pending "$MAINT" "$MAINT=admin"
 FAKE_COMMITS_JSON='[{"author": {"login": "boss"}, "committer": {"login": "web-flow"}}]' flips "not-a-pusher" 's/if \[ -n "\$pushed" \]; then/if false; then/' success alice "alice=write boss=admin" "$(review boss APPROVED "$HEAD")"
+FAKE_COMMITS_JSON="[{\"author\": {\"login\": \"$MAINT\"}, \"committer\": {\"login\": \"web-flow\"}}]" flips "owner-may-approve-after-a-push" 's/\|\| pushed=..$/|| true/' pending alice "alice=write $MAINT=admin" "$(review "$MAINT" APPROVED "$HEAD")"
 FAKE_ROLE_FAIL=aflaky flips "unreadable-approver-skips" 's/unreadable="\$login"/unreadable="$login"; break/' pending alice "alice=write boss=admin" "$(review aflaky APPROVED "$HEAD")" "$(review boss APPROVED "$HEAD")"
 flips "approved-state" 's/\[ "\$state" = .APPROVED. \] \|\| continue/true/' success alice "alice=write boss=admin" "$(review boss CHANGES_REQUESTED "$HEAD")"
 
