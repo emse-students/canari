@@ -52,7 +52,7 @@ export const FORMER_PARENT_SEATS_SQL = `SELECT seat."userId", seat.permissions
       WHERE officer."associationId" = $2 AND officer."userId" = seat."userId"
         AND (officer.permissions & $3) <> 0)
   ORDER BY seat."userId"`;
-import { Space, SPACE_CAMPUSES, SPACE_FORMATIONS } from './space.entity';
+import { Space } from './space.entity';
 import type { SpaceCampus, SpaceFormation } from './space.entity';
 import { describeError } from '../common/log.utils';
 
@@ -121,35 +121,6 @@ export function normaliseRules(rules: AudienceRuleDto[]): AudienceRule[] {
     seen.set(`${rule.formation ?? '*'}|${rule.campus ?? '*'}`, rule);
   }
   return [...seen.values()];
-}
-
-/**
- * The SMALLEST rule set reaching exactly `pairs` WITHOUT EVER CROSSING A CAMPUS: a campus rule when
- * a whole campus is in, a pair rule otherwise. It never collapses every pair into the `everyone`
- * rule (taken by the lead under the owner's absence rule, 2026-11-15, reversible): this builds the
- * DEFAULT of a new association or list, which no type but an institution may hold (decision 6), so
- * a default that is refused where it is written was a creation nobody could finish. The admin
- * grid's `toRules` (`frontend/src/lib/associations/audienceRules.ts`) still collapses to everyone,
- * for the institutions it is offered to; short of that the two read back alike. Every pair of
- * D4 x D6 exists (D17 relaxed), so the constants are the universe. Pairs outside it are ignored.
- */
-export function smallestRules(
-  pairs: readonly Pick<Space, 'formation' | 'campus'>[]
-): AudienceRule[] {
-  const has = (formation: SpaceFormation, campus: SpaceCampus) =>
-    pairs.some((p) => p.formation === formation && p.campus === campus);
-  const wholeCampus = (campus: SpaceCampus) => SPACE_FORMATIONS.every((f) => has(f, campus));
-  const rules: AudienceRule[] = [];
-  for (const campus of SPACE_CAMPUSES) {
-    if (wholeCampus(campus)) {
-      rules.push({ formation: null, campus });
-      continue;
-    }
-    for (const formation of SPACE_FORMATIONS) {
-      if (has(formation, campus)) rules.push({ formation, campus });
-    }
-  }
-  return normaliseRules(rules);
 }
 
 /**
@@ -432,7 +403,8 @@ export class SpacesService {
           : dependencyMismatches(
               known.has(e.parentAssociationId),
               governed(e.parentAssociationId).map((space) => space.id),
-              reached(e.id).map((space) => space.id)
+              reached(e.id).map((space) => space.id),
+              reached(e.parentAssociationId).map((space) => space.id)
             ),
     }));
     this.logger.debug(
@@ -487,7 +459,7 @@ export class SpacesService {
   /**
    * The audience rules of an association, for a global admin, a BDE star of its campus or its
    * parent, never on an institution ("Lire tout", owner 2026-11-03). Each rule says whether its
-   * reader may change it: only the entity's PARENT may (WP-D2), and only inside the parent's spaces.
+   * reader may change it: only the entity's PARENT may (WP-D2), inside the spaces open to it.
    */
   async getAudiencesFor(
     associationId: string,
@@ -625,8 +597,8 @@ export class SpacesService {
    *   governs it - the READ bound ("Lire tout": its campus);
    * - `governs`: `userId` governs the entity - MANAGE_ASSO in its PARENT (`holdsBdeFlagOverSql`,
    *   WP-D2), never through reach;
-   * - `governorSpaces`: every opened space, governed when the entity's own governing BDE governs it
-   *   and `userId` holds the flag there - the WRITE bound (G8, D1), per space.
+   * - `governorSpaces`: every opened space, `governed` when the entity's own governing BDE governs
+   *   it - or, for a child, addresses it - and `userId` holds the flag there: the WRITE bound.
    *
    * `runner` is where they are read: the write's own transaction for a write, so the bounds and the
    * rules they are judged against are read together.

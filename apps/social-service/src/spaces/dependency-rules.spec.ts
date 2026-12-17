@@ -34,6 +34,8 @@ describe('dependencyMismatches', () => {
       'parent_governs_none_of_audience',
     ]);
     expect(dependencyMismatches(true, ['s1'], [])).toEqual([]);
+    // A child holding its BDE's own audience, wider than what the BDE governs, is no mismatch.
+    expect(dependencyMismatches(true, ['s1'], ['s1', 's3'], ['s1', 's3'])).toEqual([]);
   });
 });
 

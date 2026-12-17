@@ -364,6 +364,7 @@ maybe('platform admin create and catalogue against PostgreSQL', () => {
 
   it('refuses a placement from anyone but a platform admin - a BDE MANAGE_ASSO holder included', async () => {
     const bde = await adminCreate('BDE Gardanne', {
+      audiences: [{ formation: null, campus: 'gardanne' }],
       firstAdmin: {
         userId: 'bde-star',
         permissions: ADMIN_PRESET | AssociationPermissionFlag.MANAGE_ASSO,
@@ -470,7 +471,7 @@ maybe('platform admin create and catalogue against PostgreSQL', () => {
     takeLogged('warn', '[ADMIN_CATALOGUE] cursor refused: not one this server wrote (68 chars)');
   });
 
-  it('a BDE governing spaces of two campuses: its child gets the creator campus, and a creator of neither is refused with nothing kept', async () => {
+  it('a BDE addressing two campuses: its child gets the creator campus, and a creator of neither is refused with nothing kept', async () => {
     await ds.query(`INSERT INTO users (id, campus, cursus) VALUES ('two-campus-star', NULL, '[]')`);
     const bde = await adminCreate('BDE Des Deux Campus', {
       firstAdmin: {
@@ -481,6 +482,12 @@ maybe('platform admin create and catalogue against PostgreSQL', () => {
     await ds.query(
       `INSERT INTO spaces (formation, campus, "bdeAssociationId") VALUES
          ('ISMIN', 'gardanne', $1), ('ISMIN', 'saint-etienne', $1), ('PDIS', 'saint-etienne', $1)`,
+      [bde.id]
+    );
+    // Written by hand: the audience door refuses two campuses on an association (decision 3).
+    await ds.query(
+      `INSERT INTO association_audiences ("associationId", formation, campus) VALUES
+         ($1, 'ISMIN', 'gardanne'), ($1, 'ISMIN', 'saint-etienne'), ($1, 'PDIS', 'saint-etienne')`,
       [bde.id]
     );
     // No profile campus yet: the default cannot pick, and the creation leaves NOTHING behind.
