@@ -90,7 +90,7 @@ export interface DashboardFacts {
    */
   adminPending: number;
   /**
-   * The reported live chat lines still pending in the lives of the associations this reader
+   * The reported live chat lines still visible in the lives of the associations this reader
    * speaks for (`/api/moderation/reports/bureau-live-chat`, the server's gate): the entry to the
    * bureau screen shows only while this is above 0, so a reader with nothing waiting sees nothing.
    */

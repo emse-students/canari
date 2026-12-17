@@ -39,12 +39,10 @@
       ensureMyAssociations().then((list) => (memberships = list)),
       // The server's CanaQuiz switch: a 404 (off, as on production) hides the entry.
       isCanaquizAvailable().then((v) => (canaquizAvailable = v)),
+      // The bureau's reported live chat lines still visible: the server answers [] to a reader who
+      // speaks for no association, so only a holder with a line waiting gets the entry.
+      fetchBureauLiveChatReports().then((list) => (bureauLiveChatPending = list.length)),
       // The SAME predicate `/admin` admits on, so no console is offered that would refuse its reader.
-      // The bureau's reported live chat lines: the server answers [] to a reader who speaks for no
-      // association, so only a holder with a pending report gets the entry.
-      fetchBureauLiveChatReports().then(
-        (list) => (bureauLiveChatPending = list.filter((r) => r.status === 'pending').length)
-      ),
       ensureMayOpenAdmin().then((v) => {
         mayOpenAdmin = v;
         // The Administration row's badge is asked afresh here, as the unread count above is.

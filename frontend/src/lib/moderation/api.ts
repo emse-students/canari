@@ -191,19 +191,18 @@ export interface MutedUser {
 
 /**
  * One reported live chat line as the bureau of the live's association sees it: no reporter, no
- * details, no reviewer (the server leaves them out, `GET /api/moderation/reports/bureau-live-chat`).
+ * details, no review state, no report time; one row per reported line still visible (the server leaves them out, `GET /api/moderation/reports/bureau-live-chat`).
  */
 export interface BureauLiveChatReport {
   id: string;
-  status: ContentReport['status'];
   reason: string;
-  createdAt: string;
   associationId: string;
+  /** Times are cut to their day by the server. */
   liveChat: ReportedLiveChatLine | null;
 }
 
 /**
- * The reported chat lines of the lives of every association the reader may speak for
+ * The reported chat lines, still visible, of the lives of every association the reader may speak for
  * (`POST_AS_ASSO`). The server is the gate: a reader who speaks for none, a content moderator
  * included, is answered an empty list, so the screen and the dashboard entry follow it.
  */

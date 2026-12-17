@@ -151,8 +151,8 @@ export class ModerationController {
     ];
     return this.service.listLiveChatReportsOfAssociations(
       mine,
-      limit ? Math.min(parseInt(limit, 10) || 50, 200) : 50,
-      offset ? parseInt(offset, 10) || 0 : 0
+      limit ? Math.min(Math.max(1, parseInt(limit, 10) || 50), 200) : 50,
+      offset ? Math.max(0, parseInt(offset, 10) || 0) : 0
     );
   }
 

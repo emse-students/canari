@@ -2,7 +2,7 @@
 /**
  * THE BUREAU'S QUEUE (`/live-reports`): a reader who holds `POST_AS_ASSO` and is no content
  * moderator. Pinned: an empty list (the server's answer to a non-holder) draws the empty state and
- * no line, a pending report draws its line with the hide, a handled one draws none, hiding goes
+ * no line, every row draws its line with the hide, hiding goes
  * through the lives route and re-reads the queue, and a refused read says so.
  */
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
@@ -35,11 +35,9 @@ const LINE: ReportedLiveChatLine = {
   integrity: { content: 'verified', author: 'verified', reporter: 'verified' },
 };
 
-const report = (status: BureauLiveChatReport['status'], id = 'r1'): BureauLiveChatReport => ({
+const report = (id = 'r1'): BureauLiveChatReport => ({
   id,
-  status,
   reason: 'harassment',
-  createdAt: '2026-10-30T10:02:00.000Z',
   associationId: 'a1',
   liveChat: LINE,
 });
@@ -81,28 +79,31 @@ describe('BureauLiveChatReports', () => {
     expect(el.querySelector('[data-moderation-chat-line]')).toBeNull();
   });
 
-  it('draws a pending report with the hide, a handled one without, and no reporter', async () => {
-    fetchBureauLiveChatReports.mockResolvedValue([report('pending'), report('reviewed', 'r2')]);
+  it('draws each line with the hide, and no reporter', async () => {
+    fetchBureauLiveChatReports.mockResolvedValue([report(), report('r2')]);
     const el = await render();
     expect(el.querySelectorAll('[data-moderation-chat-line]').length).toBe(2);
-    expect(el.querySelectorAll('[data-moderation-chat-line-hide]').length).toBe(1);
+    expect(el.querySelectorAll('[data-moderation-chat-line-hide]').length).toBe(2);
     expect(el.textContent).not.toContain(m.moderation_signale_par());
   });
 
-  it('hides through the lives route, says so, then re-reads the queue', async () => {
-    fetchBureauLiveChatReports
-      .mockResolvedValueOnce([report('pending')])
-      .mockResolvedValueOnce([report('reviewed')]);
-    hideLiveMessage.mockResolvedValue({ closedReports: 1 });
+  it('hides through the lives route, says so, then re-reads the queue: the line has left it', async () => {
+    fetchBureauLiveChatReports.mockResolvedValueOnce([report()]).mockResolvedValueOnce([]);
+    hideLiveMessage.mockResolvedValue({ closedReports: 0 });
     const el = await render();
     el.querySelector<HTMLButtonElement>('[data-moderation-chat-line-hide]')!.click();
     await vi.waitFor(() => expect(fetchBureauLiveChatReports).toHaveBeenCalledTimes(2));
     expect(hideLiveMessage).toHaveBeenCalledWith(LINE.liveId, LINE.messageId);
-    expect(showToast).toHaveBeenCalledWith(m.moderation_chat_line_hidden_closed(), 'info');
+    expect(showToast).toHaveBeenCalledWith(m.moderation_chat_line_hidden(), 'info');
+    await vi.waitFor(() => {
+      flushSync();
+      expect(el.querySelector('[data-moderation-chat-line]')).toBeNull();
+      expect(el.querySelector('[data-bureau-live-reports-empty]')).not.toBeNull();
+    });
   });
 
   it('says a refused hide failed instead of staying silent', async () => {
-    fetchBureauLiveChatReports.mockResolvedValue([report('pending')]);
+    fetchBureauLiveChatReports.mockResolvedValue([report()]);
     hideLiveMessage.mockRejectedValue(new Error('403'));
     const el = await render();
     el.querySelector<HTMLButtonElement>('[data-moderation-chat-line-hide]')!.click();

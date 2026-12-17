@@ -149,6 +149,11 @@ export interface LiveReportState {
   broadcasterStanding: LiveStanding | null;
 }
 
+/** A moment cut to its day (UTC midnight): the precision a bureau reads of a reported line. */
+function toDay(d: Date): Date {
+  return new Date(Date.UTC(d.getUTCFullYear(), d.getUTCMonth(), d.getUTCDate()));
+}
+
 /** A reported live chat LINE as the moderation queue shows it (WP-L8b), while it is kept. */
 export interface LiveChatLineState {
   liveId: string;
@@ -925,11 +930,16 @@ export class ModerationService {
   }
 
   /**
-   * THE BUREAU'S QUEUE of reported live chat lines: the `live_chat` reports of lives spoken in the name
-   * of one of `associationIds` (the caller's, as the controller proved with `POST_AS_ASSO`), pending
-   * first. A bureau holder may hide such a line after the end (decision 18); this is where it finds the
-   * line. It carries NO reporter: the reporter's id, their words and the review columns stay with the
-   * moderators' queue. The kept line, its author and its integrity verdict are the ones a moderator reads.
+   * THE BUREAU'S QUEUE of reported live chat lines: the lines, reported and STILL VISIBLE, of lives
+   * spoken in the name of one of `associationIds` (the caller's, as the controller proved with
+   * `POST_AS_ASSO`). A bureau holder may hide such a line after the end (decision 18), and that hide
+   * closes NO report (the report stays open for the moderators), so "waiting" is read from the line:
+   * a line hidden (`live_chat_messages.hiddenAt`) leaves the queue, and so the dashboard's badge.
+   *
+   * ONE ROW PER LINE, not per report: several reporters of one line must not be countable by a bureau.
+   * It carries NO reporter, no report time and no exact line time (a day at most): the reporter's id,
+   * their words, the review columns and the clock stay with the moderators' queue. The kept line, its
+   * author and its integrity verdict are the ones a moderator reads.
    */
   async listLiveChatReportsOfAssociations(
     associationIds: string[],
@@ -938,26 +948,34 @@ export class ModerationService {
   ): Promise<
     Array<{
       id: string;
-      status: string;
       reason: string;
-      createdAt: Date;
       associationId: string;
       liveChat: LiveChatLineState | null;
     }>
   > {
     if (associationIds.length === 0) return [];
+    const take = Math.min(Math.max(1, Math.trunc(limit) || 50), 200);
+    const skip = Math.max(0, Math.trunc(offset) || 0);
     this.logger.debug(
-      `[REPORT] bureau queue read for ${associationIds.length} association(s), limit=${limit} offset=${offset}`
+      `[REPORT] bureau queue read for ${associationIds.length} association(s), limit=${take} offset=${skip}`
     );
     const rows: { id: string; associationId: string }[] = await this.reportRepo.manager.query(
-      `SELECT r.id::text AS id, l."associationId"::text AS "associationId"
-         FROM content_reports r
-         JOIN live_chat_reported_lines k ON k."reportId" = r.id
-         JOIN lives l ON l.id = k."liveId"
-        WHERE r."contentType" = 'live_chat' AND l."associationId"::text = ANY($1::text[])
-        ORDER BY CASE WHEN r.status = 'pending' THEN 0 ELSE 1 END, r."createdAt" DESC
+      `SELECT q.id, q."associationId"
+         FROM (
+           SELECT DISTINCT ON (k."messageId") r.id::text AS id,
+                  l."associationId"::text AS "associationId", r."createdAt" AS "createdAt"
+             FROM content_reports r
+             JOIN live_chat_reported_lines k ON k."reportId" = r.id
+             JOIN lives l ON l.id = k."liveId"
+             JOIN live_chat_messages m ON m.id = k."messageId" AND m."liveId" = k."liveId"
+            WHERE r."contentType" = 'live_chat' AND r.status = 'pending'
+              AND m."hiddenAt" IS NULL
+              AND l."associationId"::text = ANY($1::text[])
+            ORDER BY k."messageId", r."createdAt" ASC
+         ) q
+        ORDER BY q."createdAt" DESC
         LIMIT $2 OFFSET $3`,
-      [associationIds, Math.min(limit, 200), offset]
+      [associationIds, take, skip]
     );
     if (rows.length === 0) return [];
     const reports = await this.reportRepo.find({ where: { id: In(rows.map((r) => r.id)) } });
@@ -966,14 +984,18 @@ export class ModerationService {
     return rows.flatMap((row) => {
       const report = byId.get(row.id);
       if (!report) return [];
+      const line = lines.get(report.id) ?? null;
       return [
         {
           id: report.id,
-          status: report.status,
           reason: report.reason,
-          createdAt: report.createdAt,
           associationId: row.associationId,
-          liveChat: lines.get(report.id) ?? null,
+          liveChat: line && {
+            ...line,
+            messageCreatedAt: toDay(line.messageCreatedAt),
+            keptAt: toDay(line.keptAt),
+            keptUntil: toDay(line.keptUntil),
+          },
         },
       ];
     });

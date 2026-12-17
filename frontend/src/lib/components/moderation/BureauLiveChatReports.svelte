@@ -46,13 +46,10 @@
   async function hide(line: ReportedLiveChatLine): Promise<void> {
     Log.d('bureau.liveReports.hide', `${line.messageId} on ${line.liveId}`);
     try {
-      const hidden = await hideLiveMessage(line.liveId, line.messageId);
-      showToast(
-        hidden.closedReports > 0
-          ? m.moderation_chat_line_hidden_closed()
-          : m.moderation_chat_line_hidden(),
-        'info'
-      );
+      // A bureau hide closes no report (they stay open for the moderators): the line simply leaves
+      // this queue, which is read again.
+      await hideLiveMessage(line.liveId, line.messageId);
+      showToast(m.moderation_chat_line_hidden(), 'info');
     } catch (e) {
       Log.w('bureau.liveReports.hide', `refused: ${String(e)}`);
       showToast(m.moderation_chat_line_hide_failed(), 'error');
@@ -80,10 +77,7 @@
     {#each reports as report (report.id)}
       <li>
         <Card title={reasonLabel[report.reason] ?? report.reason}>
-          <ModerationChatLineBlock
-            line={report.liveChat}
-            onHide={report.status === 'pending' ? hide : undefined}
-          />
+          <ModerationChatLineBlock line={report.liveChat} onHide={hide} />
         </Card>
       </li>
     {/each}

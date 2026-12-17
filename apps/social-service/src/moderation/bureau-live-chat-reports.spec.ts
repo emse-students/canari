@@ -70,7 +70,20 @@ describe('ModerationService.listLiveChatReportsOfAssociations', () => {
         manager: { query },
         find: jest.fn(async () => [report]),
       },
-      chatLineStates: jest.fn(async () => new Map([['r1', { text: 'line' }]])),
+      chatLineStates: jest.fn(
+        async () =>
+          new Map([
+            [
+              'r1',
+              {
+                text: 'line',
+                messageCreatedAt: new Date('2026-12-01T10:11:12.345Z'),
+                keptAt: new Date('2026-12-01T10:12:13.456Z'),
+                keptUntil: new Date('2027-03-01T10:12:13.456Z'),
+              },
+            ],
+          ])
+      ),
     }) as unknown as ModerationService;
     return { service, query };
   }
@@ -88,6 +101,9 @@ describe('ModerationService.listLiveChatReportsOfAssociations', () => {
     expect(sql).toContain(`r."contentType" = 'live_chat'`);
     expect(sql).toContain('JOIN lives l');
     expect(sql).toContain(`l."associationId"::text = ANY($1::text[])`);
+    // Waiting = a reported line still visible, one row per LINE, never per report.
+    expect(sql).toContain(`m."hiddenAt" IS NULL`);
+    expect(sql).toContain(`DISTINCT ON (k."messageId")`);
     expect(params[0]).toEqual([ASSO_A]);
     expect(rows).toHaveLength(1);
     const serialised = JSON.stringify(rows);
@@ -95,5 +111,21 @@ describe('ModerationService.listLiveChatReportsOfAssociations', () => {
     expect(serialised).not.toContain('reporter words');
     expect(serialised).not.toContain('someone');
     expect(rows[0]).toMatchObject({ id: 'r1', associationId: ASSO_A, liveChat: { text: 'line' } });
+  });
+
+  it('gives a line at day precision only, and no report time or status', async () => {
+    const { service } = make();
+    const [row] = await service.listLiveChatReportsOfAssociations([ASSO_A]);
+    expect(row).not.toHaveProperty('createdAt');
+    expect(row).not.toHaveProperty('status');
+    expect(JSON.stringify(row)).not.toMatch(/T10:1[12]:/);
+    expect(row.liveChat?.messageCreatedAt).toEqual(new Date('2026-12-01T00:00:00.000Z'));
+  });
+
+  it('clamps a negative limit and offset instead of passing them to PostgreSQL', async () => {
+    const { service, query } = make();
+    await service.listLiveChatReportsOfAssociations([ASSO_A], -5, -3);
+    const [, params] = query.mock.calls[0] as unknown as [string, unknown[]];
+    expect(params.slice(1)).toEqual([1, 0]);
   });
 });

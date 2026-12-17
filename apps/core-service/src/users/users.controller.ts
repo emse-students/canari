@@ -42,6 +42,7 @@ import {
 import { AuthSessionsService } from '../auth/auth-sessions.service';
 import { UserIdTakenError } from './user-write';
 import { userIdRuleBroken } from './user-id';
+import { DELETED_ACCOUNT } from '../account-erasure/erasure-policy';
 import { NginxAuthGuard } from '../common/guards/nginx-auth.guard';
 import { GlobalAdminGuard } from '../common/guards/global-admin.guard';
 import { AccountErasureService } from '../account-erasure/account-erasure.service';
@@ -324,8 +325,13 @@ export class UsersController {
     // client cache "Compte supprime" for it - for a whole membership notice whose payload held
     // strings instead of ids. It is named apart in `malformed`, by the one mint rule (`user-id.ts`),
     // and said at warn with a count, never the strings.
-    const wellFormed = requested.filter((id) => userIdRuleBroken(id) === null);
-    const malformed = requested.filter((id) => userIdRuleBroken(id) !== null);
+    // THE ERASURE MARKER IS NOT MALFORMED: the server writes `[deleted]` in place of an erased
+    // account's id (authors, journal rows), so a client that resolves what it was handed may send
+    // it. It names a deleted account, exempt from the rule and from the warn below.
+    const erasedMarker = requested.filter((id) => id === DELETED_ACCOUNT);
+    const rest = requested.filter((id) => id !== DELETED_ACCOUNT);
+    const wellFormed = rest.filter((id) => userIdRuleBroken(id) === null);
+    const malformed = rest.filter((id) => userIdRuleBroken(id) !== null);
     if (malformed.length > 0) {
       this.logger.warn(
         `[USERS_BATCH] ${malformed.length} of ${requested.length} requested id(s) are not account ids ` +
@@ -336,7 +342,11 @@ export class UsersController {
     const open = await this.usersService.profilesOpenTo(requesterId, wellFormed);
     const users = await this.usersService.findManyPublic(open);
     const found = new Set(users.map((u) => u.id));
-    return { users, deleted: wellFormed.filter((id) => !found.has(id)), malformed };
+    return {
+      users,
+      deleted: [...erasedMarker, ...wellFormed.filter((id) => !found.has(id))],
+      malformed,
+    };
   }
 
   /**
