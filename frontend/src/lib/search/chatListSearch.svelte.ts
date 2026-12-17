@@ -106,7 +106,8 @@ export class ChatListSearch {
       ready = await wiring;
     } catch (e) {
       // A wiring that failed is never kept: the next keystroke wires again.
-      if (this.wiring === wiring) this.wiring = null;
+      // Identity of the promise on purpose (a newer wiring may already hold the slot).
+      if (Object.is(this.wiring, wiring)) this.wiring = null;
       this.fail(mine, e);
       return;
     }

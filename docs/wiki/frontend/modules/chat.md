@@ -9570,7 +9570,7 @@ failure. **That parser is deleted.** `compressImage` (`media.ts`, used by chat, 
 - **a labelled picture the sniff does not know** (JPEG XL, ICO, JPEG 2000, PSD: `image/*` label, unknown bytes) goes to the
   canvas like any picture and is refused when it does not decode; it is never sent as it is. A file with neither a picture
   label nor picture bytes is not this function's to clean.
-- **PNG rules** (`scanPng`, a chunk-by-chunk walk to the first `IDAT`, however far): transparency is colour type 4 or 6, or
+- **PNG rules** (`scanPng`, a chunk-by-chunk walk to the first `IDAT`, at most 256 chunks far: a crafted run of empty chunks is refused as `undecodable`): transparency is colour type 4 or 6, or
   type 0, 2 or 3 with a `tRNS` chunk; an APNG is an `acTL` CHUNK before the image data (four letters inside another chunk's data
   are not one). On an engine with no WebP (iOS) a PNG SCREENSHOT stays a PNG - a JPEG would soften its text - unless the PNG is
   more than 3 times larger than its JPEG encode (a photograph saved as PNG), then the JPEG is sent. **AVIF** declares no

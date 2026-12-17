@@ -5512,6 +5512,8 @@
   "auth_pin_recovery_login_failed": "Sign-in did not complete after the recovery.",
   "auth_pin_recovery_failed": "PIN recovery did not complete. Try again in a moment.",
   "auth_pin_login_failed": "Sign-in did not complete. Try again in a moment.",
+  "storage_open_failed": "This browser's storage is not answering: it is not your connection. Close and reopen the browser (or the app), then try again.",
+  "storage_open_blocked": "This browser's storage is held by another Canari tab. Close the other tabs, then try again.",
   "auth_pin_reset_failed": "The PIN reset did not complete. Try again in a moment.",
   "auth_device_revoked_reset": "This device was removed from your account and reset. Sign in again with your PIN to add it back.",
   "auth_state_written_by_another_tab": "Canari is open in another tab. Close it, then try again.",

@@ -142,6 +142,17 @@ export function recordArrival(nav: {
 export const BACK_LINK_ATTRIBUTE = 'data-back-link';
 
 /**
+ * Follows the Back link the page shows, as a tap on it would (so its own navigation runs): what a
+ * page's Escape does. False, and nothing happens, when the page shows none.
+ */
+export function followBackLink(): boolean {
+  const link = document.querySelector<HTMLAnchorElement>(`[${BACK_LINK_ATTRIBUTE}]`);
+  Log.d('backToOrigin', `follow the Back link: ${link ? 'found' : 'none on this page'}`);
+  link?.click();
+  return link !== null;
+}
+
+/**
  * Answers a click on a Back arrow (an anchor carrying {@link BACK_LINK_ATTRIBUTE}): when
  * {@link backDecision} says `history`, it walks history and returns true - the caller then cancels the
  * click. False leaves the structural link to navigate.
