@@ -855,3 +855,10 @@ not, delete this entry; if so, it becomes a backlog entry.
 ### Broadcasting a PHONE's screen in a live (owner, 2026-11-14; no entry)
 
 Neither phone engine exposes `getDisplayMedia`, so it is native work (Android `MediaProjection` behind a foreground service, iOS ReplayKit upload extension, both changing the store review); first a design note weighing that against the use, see [live](frontend/modules/live.md#scenes-on-a-desktop-live-owner-2026-11-14).
+
+### DECISION OWED - does "Voir en tant que" write a journal row, reversing "aucune trace"? (2026-12-17)
+
+The 2026-11-19 decision wants no trace; the lead's wall for the tool is a journal (charter principle 1). The
+design ([view-as design](decisions/2026-12-17/admin-view-as-member-design.md)) journals one row per reading
+session (admin, member, surface, time, no content, member not told), migration 224 reserved. Recommended: yes.
+Nothing is built until the owner answers.
