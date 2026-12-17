@@ -27,8 +27,13 @@ afterEach(() => {
 });
 
 describe('ProductsService.handlePurchaseCompleted - a verified confirm Lydia still reads open', () => {
-  function makeService(opts: { stateRead: string; dbStatus: string }) {
-    const update = jest.fn(() => Promise.resolve({ affected: 1 }));
+  function makeService(opts: {
+    stateRead: string;
+    dbStatus: string;
+    affected?: number;
+    afterUpdateStatus?: string;
+  }) {
+    const update = jest.fn(() => Promise.resolve({ affected: opts.affected ?? 1 }));
     const completePaidWithoutRequestId = jest.fn(() => Promise.resolve());
     const service = Object.assign(Object.create(ProductsService.prototype) as object, {
       logger: new Logger('ProductsService'),
@@ -43,7 +48,8 @@ describe('ProductsService.handlePurchaseCompleted - a verified confirm Lydia sti
             requestId: 'r1',
             status: 'open',
           })
-          .mockResolvedValue({ id: CHECKOUT, status: opts.dbStatus }),
+          .mockResolvedValueOnce({ id: CHECKOUT, status: opts.dbStatus })
+          .mockResolvedValue({ id: CHECKOUT, status: opts.afterUpdateStatus ?? opts.dbStatus }),
         update,
       },
       readAndApplyRequestState: jest.fn(() => Promise.resolve(opts.stateRead)),
@@ -82,6 +88,21 @@ describe('ProductsService.handlePurchaseCompleted - a verified confirm Lydia sti
     expect(update).not.toHaveBeenCalled();
   });
 
+  it('completes the record when the attempt is paid BETWEEN the read and the evidence write', async () => {
+    // The snapshot and the first re-read say open; the write touches 0 rows because the payer's
+    // return paid it in the gap; the next read says paid.
+    const { service, completePaidWithoutRequestId } = makeService({
+      stateRead: 'open',
+      dbStatus: 'open',
+      affected: 0,
+      afterUpdateStatus: 'paid',
+    });
+    await expect(
+      service.handlePurchaseCompleted('prod-1', CHECKOUT, 'r1', 'vendor-b')
+    ).resolves.toEqual({ outcome: 'paid' });
+    expect(completePaidWithoutRequestId).toHaveBeenCalledWith(CHECKOUT, 'r1');
+  });
+
   it('keeps no evidence for a request Lydia says is closed', async () => {
     const { service, update } = makeService({ stateRead: 'declined', dbStatus: 'declined' });
     await service.handlePurchaseCompleted('prod-1', CHECKOUT, 'r1', 'vendor-b');
@@ -92,20 +113,22 @@ describe('ProductsService.handlePurchaseCompleted - a verified confirm Lydia sti
 describe('LydiaReconciliationService.sweepConfirmedCallbacks', () => {
   function builder(rows: unknown[]) {
     const qb: Record<string, jest.Mock> = {};
-    for (const name of ['where', 'andWhere', 'orderBy', 'limit']) qb[name] = jest.fn(() => qb);
+    for (const name of ['where', 'andWhere', 'orderBy', 'addOrderBy', 'limit'])
+      qb[name] = jest.fn(() => qb);
     qb.getMany = jest.fn(async () => rows);
     return qb;
   }
   function makeService(rows: unknown[]) {
     const productsService = { applyRequestState: jest.fn(async () => 'paid') };
     const qb = builder(rows);
+    const update = jest.fn(() => Promise.resolve({ affected: 1 }));
     const service = new LydiaReconciliationService(
       {} as never,
-      { createQueryBuilder: jest.fn(() => qb) } as never,
+      { createQueryBuilder: jest.fn(() => qb), update } as never,
       {} as never,
       productsService as never
     );
-    return { service, productsService, qb };
+    return { service, productsService, qb, update };
   }
   const row = { id: CHECKOUT, vendorToken: 'vendor-b', amountCents: 1000, requestUuid: 'u1' };
 
@@ -150,6 +173,34 @@ describe('LydiaReconciliationService.sweepConfirmedCallbacks', () => {
     await service.sweepConfirmedCallbacks();
     expect(productsService.applyRequestState).toHaveBeenCalledTimes(1);
     expect(Logger.prototype.error).toHaveBeenCalled();
+  });
+
+  it('reads the longest-unread first and stamps each read, so open answers cannot starve the others', async () => {
+    const { service, qb, update } = makeService([row]);
+    read.mockResolvedValue({ verification: 'verified', state: 'open', raw: '0' });
+    await service.sweepConfirmedCallbacks();
+    expect(qb.orderBy).toHaveBeenCalledWith('c."confirmCallbackReadAt"', 'ASC', 'NULLS FIRST');
+    expect(update).toHaveBeenCalledWith(
+      { id: CHECKOUT },
+      { confirmCallbackReadAt: expect.any(Date) }
+    );
+  });
+
+  it('says a mismatch at ERROR once per attempt, from the stored stamp', async () => {
+    const mismatch = { verification: 'mismatch', state: 'paid', raw: '1' };
+    const first = makeService([row]);
+    read.mockResolvedValue(mismatch as never);
+    await first.service.sweepConfirmedCallbacks();
+    expect(Logger.prototype.error).toHaveBeenCalledTimes(1);
+    expect(first.update).toHaveBeenCalledWith(
+      { id: CHECKOUT },
+      { confirmCallbackMismatchAt: expect.any(Date) }
+    );
+    (Logger.prototype.error as jest.Mock).mockClear();
+    const again = makeService([{ ...row, confirmCallbackMismatchAt: new Date() }]);
+    await again.service.sweepConfirmedCallbacks();
+    expect(Logger.prototype.error).not.toHaveBeenCalled();
+    expect(again.productsService.applyRequestState).not.toHaveBeenCalled();
   });
 
   it('is off with the sweep switch: nothing is read', async () => {

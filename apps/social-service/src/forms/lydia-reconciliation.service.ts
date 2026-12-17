@@ -373,7 +373,9 @@ export class LydiaReconciliationService {
       .andWhere(`c."confirmCallbackAt" IS NOT NULL`)
       .andWhere(`c."confirmCallbackAt" <= now() - interval '1 minute'`)
       .andWhere(this.businessKeyExists(true))
-      .orderBy('c."confirmCallbackAt"', 'ASC')
+      // The longest-unread first: 50 attempts Lydia keeps answering `open` cannot starve the others.
+      .orderBy('c."confirmCallbackReadAt"', 'ASC', 'NULLS FIRST')
+      .addOrderBy('c."confirmCallbackAt"', 'ASC')
       .limit(RECONCILE_BATCH)
       .getMany();
     if (rows.length === 0) return;
@@ -386,7 +388,12 @@ export class LydiaReconciliationService {
           row.vendorToken,
           row.amountCents
         );
-        const verified = this.verified(what, read, row.amountCents);
+        // A mismatch is said at ERROR once per attempt (the durable `confirmCallbackMismatchAt`).
+        const repeatMismatch = read.verification === 'mismatch' && row.confirmCallbackMismatchAt;
+        const verified = repeatMismatch ? null : this.verified(what, read, row.amountCents);
+        if (read.verification === 'mismatch' && !row.confirmCallbackMismatchAt) {
+          await this.checkoutRepo.update({ id: row.id }, { confirmCallbackMismatchAt: new Date() });
+        }
         if (verified?.state === 'paid') {
           await this.productsService.applyRequestState(row, 'paid', verified.raw);
           this.logger.log(
@@ -399,6 +406,13 @@ export class LydiaReconciliationService {
         }
       } catch (err: unknown) {
         this.logger.error(`[RECONCILE] ${what}: second read FAILED: ${errorText(err)}`);
+      } finally {
+        // Rotation: whatever the read did, this attempt goes to the back of the line.
+        await this.checkoutRepo
+          .update({ id: row.id }, { confirmCallbackReadAt: new Date() })
+          .catch((e: unknown) =>
+            this.logger.error(`[RECONCILE] ${what}: rotation stamp FAILED: ${errorText(e)}`)
+          );
       }
     }
   }

@@ -4867,9 +4867,24 @@ export class ProductsService {
       { id: row.id, status: 'open', confirmCallbackAt: IsNull() },
       { confirmCallbackAt: new Date() }
     );
+    if (!affected) {
+      // Not updated: either the evidence was already kept, or the attempt left `open` between the
+      // read above and this write (the payer's return paid it). Only a read tells which.
+      const after = await this.checkoutRepo.findOne({ where: { id: row.id } });
+      if (after?.status === 'paid') {
+        this.logger.log(
+          `[SHOP] purchase callback for checkout ${row.id.slice(0, 8)}: paid between the reads, its record is completed`
+        );
+        return 'paid';
+      }
+      this.logger.debug(
+        `[SHOP] purchase callback for checkout ${row.id.slice(0, 8)}: evidence already kept or attempt now ${after?.status ?? 'gone'}`
+      );
+      return after?.status ?? status;
+    }
     this.logger.warn(
       `[SHOP] purchase callback for checkout ${row.id.slice(0, 8)} is verified but Lydia still reads ` +
-        `the request open - ${affected ? 'kept as evidence, the sweep reads it again' : 'evidence already kept'}`
+        `the request open - kept as evidence, the sweep reads it again`
     );
     return status;
   }

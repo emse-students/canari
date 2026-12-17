@@ -435,6 +435,36 @@ RESET lock_timeout;`
       );
     });
 
+    it('records ONE purchase, with its request id, when the evidence sweep and settlements race', async () => {
+      // A verified confirm Lydia still read open: evidence kept on a still-live attempt.
+      const row = await attempt({
+        expiresAt: new Date(Date.now() + 10 * 60_000),
+        confirmCallbackAt: new Date(Date.now() - 5 * 60_000),
+      });
+      await Promise.all([
+        sweep.sweepConfirmedCallbacks(),
+        sweep.sweepConfirmedCallbacks(),
+        (products as any).settlePaidCheckout(row.id),
+        products.confirmCheckout(ASSO, PRODUCT, row.id, row.userId),
+      ]);
+      expect(await statusOf(row.id)).toBe('paid');
+      const records = await ds.query(
+        `SELECT "stripePaymentIntentId" FROM purchase_records WHERE "userId" = $1`,
+        [row.userId]
+      );
+      expect(records).toEqual([{ stripePaymentIntentId: row.requestId }]);
+      // Rotated: the evidence was stamped as read.
+      const [after] = await ds.query(
+        `SELECT "confirmCallbackReadAt" FROM product_checkouts WHERE id = $1`,
+        [row.id]
+      );
+      expect(after.confirmCallbackReadAt).not.toBeNull();
+      takeLogged(
+        'error',
+        /^\[SHOP\] checkout [0-9a-f]{6,8}: product [0-9a-f]{6,8} no longer exists - payment recorded paid_not_granted, nothing delivered; a refund is owed$/
+      );
+    });
+
     it('records ONE purchase when the sweep and seven payer returns settle one attempt at once', async () => {
       const row = await attempt();
       await Promise.all([

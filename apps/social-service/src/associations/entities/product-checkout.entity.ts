@@ -96,6 +96,14 @@ export class ProductCheckout {
   @Column({ type: 'timestamptz', nullable: true })
   confirmCallbackAt: Date | null;
 
+  /** Migration 219: when the sweep last re-read that evidence (rotation: longest-unread first). */
+  @Column({ type: 'timestamptz', nullable: true })
+  confirmCallbackReadAt: Date | null;
+
+  /** Migration 219: when a re-read first answered something that does not verify (said once). */
+  @Column({ type: 'timestamptz', nullable: true })
+  confirmCallbackMismatchAt: Date | null;
+
   /**
    * The tier the buyer held when this attempt OPENED (migration 112): the product id of the tier a
    * cotisation checkout was ranked against, frozen so the settlement decides on what the opening
