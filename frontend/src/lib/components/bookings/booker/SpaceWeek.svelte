@@ -75,7 +75,7 @@
     onWeekRead?: (slots: ResourceSlots[], week: string[]) => void;
     /** Called after a sheet changed something (a booking, a block, a cancel). */
     onChanged?: () => void;
-    /** Under "Vos reservations ici" in the side column of the booker's page (`book` mode only). */
+    /** Under "Tes reservations ici" in the side column of the booker's page (`book` mode only). */
     aside?: Snippet;
   }
 

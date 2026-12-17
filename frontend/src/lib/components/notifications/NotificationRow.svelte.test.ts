@@ -279,13 +279,13 @@ describe('NotificationRow sentence', () => {
       ...postRow('repost_personal_requested'),
       associationId: 'asso-1',
     });
-    expect(asked.textContent).toContain('demande à relayer votre publication');
+    expect(asked.textContent).toContain('demande à relayer ta publication');
     expect(asked.querySelector('[aria-label^="Logo de"]')).not.toBeNull();
     const accepted = renderRow({ ...postRow('repost_personal_accepted'), associationId: 'asso-1' });
-    expect(accepted.textContent).toContain('a accepté votre demande');
+    expect(accepted.textContent).toContain('a accepté ta demande');
     expect(accepted.querySelector('[aria-label^="Logo de"]')).toBeNull();
     const refused = renderRow(postRow('repost_personal_refused'));
-    expect(refused.textContent).toContain('a refusé votre demande');
+    expect(refused.textContent).toContain('a refusé ta demande');
     expect(refused.textContent).not.toContain('a commenté');
   });
 

@@ -76,7 +76,7 @@ describe('MinesweeperStats', () => {
       expect(text).toContain(part);
     }
     expect(
-      document.querySelector('[role="img"][aria-label="Temps de vos dernières victoires"]')
+      document.querySelector('[role="img"][aria-label="Temps de tes dernières victoires"]')
     ).not.toBeNull();
     expect(document.querySelectorAll('ul > li')).toHaveLength(2);
   });
@@ -151,7 +151,7 @@ describe('MinesweeperStats', () => {
     component = mount(MinesweeperStats, { target: document.body });
     await settle();
     const tiles = document.querySelector('[data-testid="games-stats"]')?.textContent ?? '';
-    expect(tiles).toContain('Rang dans votre promo');
+    expect(tiles).toContain('Rang dans ta promo');
     expect(tiles).toContain('promo 2026');
     unmount(component);
     component = null;
@@ -159,7 +159,7 @@ describe('MinesweeperStats', () => {
     api.stats.mockResolvedValue({ ...STATS, promo: null, promoRank: null });
     component = mount(MinesweeperStats, { target: document.body });
     await settle();
-    expect(document.body.textContent).not.toContain('Rang dans votre promo');
+    expect(document.body.textContent).not.toContain('Rang dans ta promo');
   });
 
   it('shows dashes for a player with no win and says there is nothing yet', async () => {
@@ -185,7 +185,7 @@ describe('MinesweeperStats', () => {
     component = mount(MinesweeperStats, { target: document.body });
     await settle();
     expect(document.querySelector('[role="alert"]')?.textContent).toContain(
-      'Impossible de charger vos statistiques'
+      'Impossible de charger tes statistiques'
     );
   });
 });

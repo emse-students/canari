@@ -40,7 +40,7 @@
    *
    * THE NAME MOVED OUT OF THE QUOTE AND INTO A CAPTION ROW. The reference does not repeat the
    * author inside the quote; it writes one small muted line above the pair saying who answered
-   * whom - "Leon vous a repondu" - with a reply-arrow glyph, and that line is inset to the BUBBLE'S
+   * whom - "Leon t'a repondu" - with a reply-arrow glyph, and that line is inset to the BUBBLE'S
    * TEXT left edge rather than to the bubble's own edge (measured: arrow at x=165, quote text at
    * x=160, quote bubble at x=129). The wording lives in `replyCaption`: when the sender header is already
    * drawn above (a group's first bubble) the caption drops the replier and names the quoted author
