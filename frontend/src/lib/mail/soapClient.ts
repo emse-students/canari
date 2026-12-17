@@ -229,8 +229,9 @@ export class ZimbraSoapClient {
    * Ends the connection `request` rides when the caller cancelled it, so the rest of a large upload
    * is never sent: the stream is closed and forgotten (the next call opens a new one, as for a spent
    * connection). ONLY when the request is alone on it - one queued behind, or ahead of it, belongs to
-   * a call that did not cancel (a `SendMsg` is never cut): the caller is then released but the bytes
-   * still go (the documented limit, mail-client-transport.md).
+   * a call that did not cancel (a `SendMsg` is never cut). A SLICED upload then stops itself at the
+   * next slice boundary (`Http1Connection.writeSliced` reads the same signal), so what still goes is
+   * the slice being written, never the rest of the file (mail-client-transport.md).
    */
   private cancelOn(connection: Http1Connection, request: HttpRequest): void {
     if (connection !== this.connection || !this.stream) {
@@ -243,7 +244,7 @@ export class ZimbraSoapClient {
     if (connection.inFlight !== 1) {
       Log.w(
         'MAIL-SOAP',
-        `${request.method} ${request.path} cancelled but the connection is shared (${connection.inFlight} in flight) - not cut`
+        `${request.method} ${request.path} cancelled but the connection is shared (${connection.inFlight} in flight) - not cut here, a sliced body stops at its next slice`
       );
       return;
     }
@@ -275,7 +276,7 @@ export class ZimbraSoapClient {
     const onAbort = () => this.cancelOn(connection, request);
     signal?.addEventListener('abort', onAbort, { once: true });
     try {
-      return await connection.request(request);
+      return await connection.request(request, signal);
     } catch (err) {
       if (signal?.aborted) throw err;
       // A budget can refuse the account mid-connection too: the next open is held all the same.
@@ -287,7 +288,7 @@ export class ZimbraSoapClient {
         'MAIL-SOAP',
         `${request.method} ${request.path} was never sent (connection spent) - sending it once on a new one`
       );
-      return (await this.usableConnection()).request(request);
+      return (await this.usableConnection()).request(request, signal);
     } finally {
       signal?.removeEventListener('abort', onAbort);
     }

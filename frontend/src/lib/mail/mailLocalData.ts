@@ -29,6 +29,7 @@ export function mailLocalKeys(userId: string): string[] {
     ACCOUNT_KEY.mailNotifications(userId),
     ACCOUNT_KEY.mailNotifPrompt(userId),
     ACCOUNT_KEY.mailComposeFont(userId),
+    ACCOUNT_KEY.mailSentReactions(userId),
   ];
 }
 

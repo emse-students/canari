@@ -1,5 +1,6 @@
 // @vitest-environment happy-dom
-import { describe, expect, it } from 'vitest';
+import { afterEach, beforeEach, describe, expect, it } from 'vitest';
+import { noteHeaders, resetHeaderProof } from './mailHeaderProof.svelte';
 import { QUICK_REACTION_EMOJIS } from '$lib/utils/chat/messageActions';
 import { foldReactions } from './mailReaction';
 import {
@@ -63,6 +64,10 @@ function partBody(mime: string, marker: string): string {
   const b64 = block.split('\r\n\r\n')[1]?.replace(/\s+/g, '') ?? '';
   return new TextDecoder().decode(Uint8Array.from(atob(b64), (c) => c.charCodeAt(0)));
 }
+
+// The mailbox has shown it returns the requested headers, except where a test says otherwise.
+beforeEach(() => noteHeaders(true));
+afterEach(() => resetHeaderProof());
 
 describe('the reactions offered', () => {
   it('are the chat quick six', () => {
@@ -135,6 +140,16 @@ describe('reactionTarget: when a reaction may be sent, and to whom', () => {
         ...ME.aliases,
       ])
     ).toMatchObject({ why: 'own-message' });
+  });
+});
+
+describe('reactionTarget fails CLOSED while the headers are unproven', () => {
+  it('refuses every message, even a plain one, until a read returned a requested header', () => {
+    resetHeaderProof();
+    expect(reactionTarget(target(), [ME.address])).toEqual({ ok: false, why: 'headers-unproven' });
+    expect(reactionMessage(target(), '\u{1F44D}', context)).toBeNull();
+    noteHeaders(true);
+    expect(reactionTarget(target(), [ME.address]).ok).toBe(true);
   });
 });
 

@@ -916,6 +916,10 @@ maybe('lives against PostgreSQL (migrations 091, 094, 097, 098, 099, 110, 139)',
       ]);
       await lives.ingest(who, live.id, 0, segment(0));
       await lives.ingest(who, live.id, 1, segment(1));
+      // Segment 0's announcement is started, not awaited: it reads the live only if it is still open.
+      // Settling it HERE fixes the order (read, then whatever ends the live) instead of leaving the
+      // end and the read to race - a live ended first is, by design, not announced at all.
+      await lives.announcementsSettled();
       await q(
         `UPDATE live_segments SET "createdAt" = "createdAt" - interval '50 seconds'
           WHERE "liveId" = $1 AND "index" = 0`,
@@ -985,6 +989,7 @@ maybe('lives against PostgreSQL (migrations 091, 094, 097, 098, 099, 110, 139)',
     it('a live under 30 s keeps no replay and is purged as before (D4)', async () => {
       const live = await start();
       await lives.ingest(ALICE, live.id, 0, segment(0));
+      await lives.announcementsSettled(); // read before the end, see finishedLive
       await expect(lives.end(ALICE, live.id)).resolves.toMatchObject({ keepsReplay: false });
       expect(await q(`SELECT count(*)::int AS n FROM posts`)).toEqual([{ n: 0 }]);
       expect(await q(`SELECT 1 FROM lives WHERE id = $1`, [live.id])).toEqual([]);
@@ -994,6 +999,7 @@ maybe('lives against PostgreSQL (migrations 091, 094, 097, 098, 099, 110, 139)',
     it('THE END WRITES THE VERDICT: a short live judged at its end never publishes, whatever its row says later', async () => {
       const live = await start();
       await lives.ingest(ALICE, live.id, 0, segment(0));
+      await lives.announcementsSettled(); // read before the end, see finishedLive
       await lives.get(BOB, live.id); // a seat: the end drains instead of purging at once
       await expect(lives.end(ALICE, live.id)).resolves.toMatchObject({ keepsReplay: false });
       expect(await q(`SELECT "keepsReplay" FROM lives WHERE id = $1`, [live.id])).toEqual([
@@ -1060,6 +1066,9 @@ maybe('lives against PostgreSQL (migrations 091, 094, 097, 098, 099, 110, 139)',
       const long = await finishedLive(); // ten minutes of span
       const short = await start(BOB);
       await lives.ingest(BOB, short.id, 0, segment(0));
+      // The announcement's read must come before the sweep ends this live (see finishedLive): a live
+      // ended first is not announced, and the warning below would then never be written.
+      await lives.announcementsSettled();
       await q(
         `UPDATE lives SET "startedAt" = now() - interval '3 minutes',
                           "lastSegmentAt" = now() - interval '2 minutes' - interval '50 seconds'
@@ -1084,6 +1093,24 @@ maybe('lives against PostgreSQL (migrations 091, 094, 097, 098, 099, 110, 139)',
         'warn',
         /^\[LIVE_ANNOUNCE\] [0-9a-f-]{36} NOT announced: broadcaster [0-9a-f]{6,8} has no display name$/
       );
+    });
+
+    it("a member's live ended before its announcement was read is not announced, and writes no warning - the order the 2026-12-16 flake took by chance", async () => {
+      // BOB has no display name: ANNOUNCED, his live would warn. Ended first, it is not announced and
+      // says so at log level, so the warning of the sweep test above exists only when the read came first.
+      const live = await start(BOB);
+      await lives.ingest(BOB, live.id, 0, segment(0));
+      await lives.announcementsSettled();
+      takeLogged(
+        'warn',
+        /^\[LIVE_ANNOUNCE\] [0-9a-f-]{36} NOT announced: broadcaster [0-9a-f]{6,8} has no display name$/
+      );
+      await q(`UPDATE lives SET "endedAt" = now(), "endReason" = 'broadcaster' WHERE id = $1`, [
+        live.id,
+      ]);
+      await expect(
+        announcer.announce(live.id, { broadcasterId: BOB, associationId: null })
+      ).resolves.toBeNull();
     });
 
     it('a live started with replays off answers no replay at its end', async () => {

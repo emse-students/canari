@@ -2619,6 +2619,8 @@ the hold under a finger on a phone.
 
 ## Who reacted: a dialog, with a short hover preview (owner, 2026-12-06)
 
+**A comment like has the same list** (`CommentLikeButton`): hold or rest on the heart, from the `likes` ids the thread already carries (no server field was needed); a tap still only likes.
+
 **Asked by the owner on 2026-12-06:** hovering a reaction count opened a dark tooltip with the names in
 two unordered columns - no avatars, no per-emoji tabs, no action on a name, unusable on touch. He
 suggested a modal "inspired by Instagram or others". Charter: principle 5 (community) and 7

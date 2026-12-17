@@ -63,21 +63,9 @@ The owner asked whether a payment could stay inside Canari. Today "Payer" hands 
 - **What it would take**: a Tauri plugin opening a Custom Tab / `SFSafariViewController` (none is used today; a community plugin or a small native one of ours, Kotlin + Swift), a call site in `navigateExternal`'s place for the three checkouts (form, public form, shop), and a phone reading on both platforms of a card payment and a Lydia-app payment through it. The read-on-resume of 2026-11-13 stays: it is what tells the payer where the payment stands whatever brought them back.
 - **Decided YES (owner, 2026-12-12): build it in 1.10.2**, raised from P3 to P2 ([decision](../decisions/2026-12-12/the-owner-answers-of-2026-12-12.md)). **Built (2026-12-12)**, see [forms](../frontend/modules/forms.md#lydias-payer-page-opens-inside-the-app-2026-12-12): Custom Tab on Android, `SFSafariViewController` on iOS, one plugin. **What stays open: the phone reading on both platforms** (a card payment and a Lydia-app payment through it, the iOS sheet's Done and its closing on the payment's return); delete this entry when it is taken.
 
-### P2 - a confirmed Lydia callback answered `open` leaves a top-up unrecorded or id-less (left from #2218, 2026-10-21)
+### P2 - a confirmed Lydia callback answered `open`: built, dormant on production until the sweep switch is on
 
-
-_2026-12-13: the crash window itself is CLOSED: the top-up's delivery row is an outbox row written in the settlement's transaction, sent under an advisory-lock claim by the settlement and by the sweep, and watched by the daily `[CERCLE_UNQUEUED]` line ([payments](../frontend/modules/payments.md))._
-
-What is left, both from Lydia answering `open` to a callback that said confirmed (its state lagging its own callback):
-
-- `readAndApplyRequestState` returns that stale `open`, so the callback skips `completePaidWithoutRequestId`, and an attempt the return had already settled without an id keeps a record with no id and no delivery row. The `[CERCLE_UNQUEUED]` line counts it; nothing completes it until Lydia's next callback.
-- A confirmed callback answered `open` for an attempt nobody had settled leaves NO record at all. Core answers Lydia 200, so the callback is not retried. Only a later return read, or the buyer's next attempt, finds the payment.
-
-**Owed:** the callback must not trust a stale `open` against its own verified `confirmed`: read again, or settle from the callback's evidence, with the id it carries ([payments](../frontend/modules/payments.md#a-product-checkout-is-a-row-one-per-attempt-2026-10-21)).
-
-**What must NOT be done (reviewed 2026-12-13).** Settling the checkout from the callback while Lydia's state read says `open` lets a payout manager who knows the token they typed sign a confirm for an unpaid checkout and have a top-up, cotisation or ticket granted: the signature proves only who typed the key, never the payment (the rule stated in `apps/core-service/src/payment/webhook.controller.ts`). A first attempt at it (#4825) was reverted for that reason.
-
-**The safe design.** Keep `open` unsettled. Store the callback as durable evidence on the attempt row ("a verified confirm arrived at T, with this request id"), and let the sweep re-read the attempt's own request at Lydia until Lydia answers paid (settle, with the id), or cancelled or expired (stop). The money is only ever recorded on Lydia's own answer; the callback only schedules the re-read. A test drives a callback answered `open`, then a sweep answered `paid`, and asserts one record with its id; a second drives a forged confirm that Lydia keeps answering `open` and asserts nothing is granted.
+Built (migration 219): the callback is kept as evidence and re-read by the sweep, which records the payment only on Lydia's verified `paid` ([payments](../frontend/modules/payments.md#a-confirm-callback-lydias-state-lags-behind-migration-219)). **Left:** the sweep is OFF on production (`LYDIA_RECONCILE_ENABLED`, rendered false until the amount format Lydia signs in a `request/state` answer is measured on a sandbox Business, [lydia-api](../lydia-api.md)), so production still waits for a later callback or the payer's return; the switch is the owner's/lead's to flip after that measurement. Delete this entry when it is on.
 
 ### P2 - a Lydia cashier add binds the person and not the number, and overwrites a number Lydia already knows
 

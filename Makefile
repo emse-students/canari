@@ -351,7 +351,7 @@ test-ci-scripts: lint-ci-scripts
 	@bash .github/scripts/tests/deployed-image-issues.test.sh
 	@bash .github/scripts/tests/upstream-monitor-freshness.test.sh
 	@bash .github/scripts/tests/local-copy-guards.test.sh
-	@bash .github/scripts/tests/pre-commit-restage.test.sh
+	@bash .github/scripts/tests/maintainer-approval.test.sh
 	@bash .github/scripts/tests/local-ci.test.sh
 	@bash .github/scripts/tests/machine-slot.test.sh
 	@bun .github/scripts/tests/slot-capacity.test.mjs
@@ -385,6 +385,7 @@ test-ci-scripts: lint-ci-scripts
 	@bash .github/scripts/tests/android-scope.test.sh
 	@bun .github/scripts/tests/changes-outputs.test.mjs
 	@bun .github/scripts/tests/ci-passed-gate.test.mjs
+	@bun .github/scripts/tests/gradle-cache-key.test.mjs
 	@bun .github/scripts/tests/smoke-login.test.mjs
 	@bun .github/scripts/tests/ssr-routes.test.mjs
 	@bash .github/scripts/tests/dependabot-cargo-reach.test.sh

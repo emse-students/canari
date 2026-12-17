@@ -1,5 +1,6 @@
 import { describe, expect, it, vi } from 'vitest';
 import { MailError } from './mailErrors';
+import { headersProven, resetHeaderProof } from './mailHeaderProof.svelte';
 import {
   flattenFolders,
   parseAuth,
@@ -345,6 +346,38 @@ describe('messages', () => {
     expect(message.reactionPart).toEqual({ emojis: ['\u{1F44D}'], placed: true });
     expect(message.text).toBe('Ada reacted with a thumbs up');
     expect(message.attachments).toEqual([]);
+  });
+
+  it('proves the headers are honoured only when a read returns one (fail closed otherwise)', () => {
+    resetHeaderProof();
+    parseMessage({
+      GetMsgResponse: {
+        m: [
+          {
+            id: '4',
+            f: '2',
+            mid: '<q@x>',
+            mp: [{ part: '1', ct: 'text/plain', body: true, content: 'x' }],
+          },
+        ],
+      },
+    });
+    expect(headersProven()).toBe(false);
+    parseMessage({
+      GetMsgResponse: {
+        m: [
+          {
+            id: '5',
+            f: '2',
+            mid: '<p@x>',
+            header: [{ n: 'In-Reply-To', _content: '<a@x>' }],
+            mp: [{ part: '1', ct: 'text/plain', body: true, content: 'x' }],
+          },
+        ],
+      },
+    });
+    expect(headersProven()).toBe(true);
+    resetHeaderProof();
   });
 
   it('GetMsg: X-MS-Reactions and List-Id are read when the read asked for them', () => {

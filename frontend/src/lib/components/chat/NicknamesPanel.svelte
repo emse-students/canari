@@ -19,6 +19,7 @@
     visibleNickname,
   } from '$lib/utils/users/conversationNicknames.svelte';
   import { userDisplayNames } from '$lib/utils/users/displayNames.svelte';
+  import { membersByFamilyName } from '$lib/utils/users/memberOrder.svelte';
   import { NICKNAME_MAX_LENGTH } from '$lib/utils/users/nicknameRules';
   import { mayNameMember } from '$lib/utils/chat/nicknamePermission';
   import {
@@ -58,9 +59,13 @@
   );
   const viewer = $derived(viewerId.trim().toLowerCase());
 
+  // By family name, like every member list: a row is drawn once its name is known, then never moves.
+  // Nothing is looked up while the screen is closed, and the order is read again at each opening.
+  const memberOrder = membersByFamilyName(() => (open ? members : []));
+
   /** The member shown with their nickname's metadata, read from the register (reactive). */
   const rows = $derived(
-    members.map((id) => {
+    memberOrder.current.map((id) => {
       const userId = id.trim().toLowerCase();
       const shown = visibleNickname(scope, userId);
       // The RAW entry decides the reset: a nickname the viewer is not shown (set by someone they
@@ -323,6 +328,9 @@
     <ul
       class="bg-cn-surface flex max-h-[55dvh] flex-col overflow-y-auto rounded-2xl border border-black/5 dark:border-white/10"
     >
+      {#if rows.length === 0 && memberOrder.pending > 0}
+        <li class="text-text-muted px-4 py-3 text-sm">{m.chat_community_loading_members()}</li>
+      {/if}
       {#each rows as row, index (row.userId)}
         <li
           data-nickname-row={row.userId}

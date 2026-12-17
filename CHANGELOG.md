@@ -1950,7 +1950,7 @@ The deploy's housekeeping ran `image prune -af`, `container prune -f` and `build
 
 ### Added - one tap from Canari signs the user into Sky and Le Cercle
 
-Their `handoff` flags are on, as MiGallery's has been since 2026-11-14: both sites' redemption, its marked sessions and the step-up are live in production ([design note](docs/wiki/backlog.d/ecosystem-sign-in-handoff-sky-cercle-migallery.md#0-where-it-stands-2026-11-08)).
+Their `handoff` flags are on, as MiGallery's has been since 2026-11-14: both sites' redemption, its marked sessions and the step-up are live in production ([design note](docs/wiki/backlog.d/ecosystem-sign-in-handoff-sky-cercle-migallery.md)).
 
 ### Fixed - a device's last-resort KeyPackage no longer elapses on the server while the device is away, and its pool is topped up while connected
 
@@ -5570,7 +5570,7 @@ Both screens draw the same list: "Modifier" and "Reponses" with their words, eve
 
 ### Security - Canari's PostgreSQL moves to upstream's newest 18-alpine build (18.7)
 
-The `postgres:18-alpine` digest moves in the three compose files and CI, a minor release on the same cluster and volume; the identity provider's pin moves by hand in its own window ([databases](docs/wiki/infrastructure/databases.md), [backlog](docs/wiki/backlog.d/authentik-and-identity-provider-operations.md#p3---the-identity-providers-postgresql-pin-moves-by-hand-in-its-own-window)). A pinned image the host does not hold yet is now pulled before any container is replaced, through the registry retry ([cicd](docs/wiki/cicd.md#a-deploy-replaces-nothing-a-member-is-talking-to)).
+The `postgres:18-alpine` digest moves in the three compose files and CI, a minor release on the same cluster and volume; the identity provider's pin moves by hand in its own window ([databases](docs/wiki/infrastructure/databases.md), [backlog](docs/wiki/infrastructure/authentik.md#moving-the-postgresql-build-same-major)). A pinned image the host does not hold yet is now pulled before any container is replaced, through the registry retry ([cicd](docs/wiki/cicd.md#a-deploy-replaces-nothing-a-member-is-talking-to)).
 
 ### Changed - each priced grid has its own "Obligatoire" switch, off by default; no rule spans the order
 

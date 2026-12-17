@@ -1,0 +1,24 @@
+name: Idee
+description: Proposer une amelioration ou une nouveaute
+labels: [enhancement]
+body:
+  - type: textarea
+    id: problem
+    attributes:
+      label: Le probleme que ca resout
+      description: Qui est gene, et dans quelle situation.
+    validations:
+      required: true
+  - type: textarea
+    id: idea
+    attributes:
+      label: Ce que tu proposes
+    validations:
+      required: true
+  - type: dropdown
+    id: help
+    attributes:
+      label: Veux-tu le faire toi-meme ?
+      options:
+        - Non, je propose seulement
+        - Oui, je m'en occupe (je le dirai dans un commentaire)
