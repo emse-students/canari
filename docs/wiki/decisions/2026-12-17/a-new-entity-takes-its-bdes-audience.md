@@ -30,6 +30,7 @@ hidden from the FISA students while every older one was shown to them, and nothi
 **Gardanne** (owner, same day: *"BDE - ISMIN, les 5 espaces. MINITEL etait un choix temporaire"*,
 reverses G4): BDE - ISMIN governs the five Gardanne spaces and is MINITEL's parent.
 
-**Applied to production the same day**, through the application and its journal, no migration: the
-four ungoverned Gardanne spaces, MINITEL's parent, and the 83 existing lists, which now hold the main
-BDE's audience (the whole of Saint-Etienne). The previous values are kept outside the repository.
+**Applied to production the same day on the owner's answers above**, in a session the owner signed in
+for it, through the application and its journal, no migration: the four ungoverned Gardanne spaces,
+MINITEL's parent, and the 83 existing lists, which now hold the main BDE's audience (the whole of
+Saint-Etienne). The previous values are kept outside the repository.

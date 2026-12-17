@@ -1589,15 +1589,10 @@ box no longer defines anything.
 
 ### D36 and D37 as built (2026-10-04)
 
-**D36 - a new association reaches its creator's spaces** (SUPERSEDED 2026-10-08: it now reaches its creator's CAMPUS, see [audiences policy](#audiences-policy-as-built-wp-a-2026-10-08); a list too; **an institution does NOT**, user
-2026-10-05 - it starts with no rule, see WP6e below). `AssociationsService.create` (the one path
-for an association AND a list, `POST /api/associations`) writes, in the SAME transaction as the row,
-the creator's spaces (`READER_SPACES_SQL`, the twin of `readerSpaces`) as the smallest equivalent
-rule set (`smallestRules` in `spaces/spaces.service.ts`, the server twin of the grid's `toRules`: a
-whole campus is one `(null, campus)` rule, every pair one `(null, null)`). The grid then shows them
-as ticked boxes. A creator with no space (no campus or no cursus - a global admin who is not a
-student, typically) writes NO rule: the association reaches its members only until an admin ticks
-the grid. The creator is the caller, who need not become a member.
+**D36 - the audience of a new association or list** is a copy of its parent BDE's since 2026-12-17
+([decision](decisions/2026-12-17/a-new-entity-takes-its-bdes-audience.md)), written in the SAME
+transaction as the row by `AssociationsService.create`; with no parent it is the creator's campus, and
+an institution starts with no rule (see WP6e below). It was the creator's own spaces in D36. The creator is the caller, who need not become a member.
 
 **D37 - the directory.** `GET /api/associations` takes `scope`:
 

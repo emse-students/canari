@@ -28,7 +28,12 @@
     parentCandidates,
     type CreateParentField,
   } from '$lib/associations/dependencies';
-  import { reachChoiceToRules, type Cell, type ReachChoice } from '$lib/associations/audienceRules';
+  import {
+    inheritedRules,
+    reachChoiceToRules,
+    type Cell,
+    type ReachChoice,
+  } from '$lib/associations/audienceRules';
   import { audienceLine } from '$lib/associations/audienceText';
   import CellPicker from '$lib/components/associations/CellPicker.svelte';
   import {
@@ -224,15 +229,16 @@
   $effect(() => {
     if (kind === 'institution' || !parentLoaded) return;
     const parentId = governingParentId(parentField, parentAssociationId);
+    const campus = myCampus;
     audience = null;
     if (parentId === null) {
-      if (!parentField.required && myCampus) audience = [{ formation: null, campus: myCampus }];
+      if (!parentField.required && campus) audience = [{ formation: null, campus }];
       return;
     }
     let stale = false;
     getAssociationAudiences(parentId)
       .then((rules) => {
-        if (!stale) audience = rules;
+        if (!stale) audience = inheritedRules(rules, campus);
       })
       .catch((err: unknown) => Log.d('create.audience read failed', err));
     return () => {

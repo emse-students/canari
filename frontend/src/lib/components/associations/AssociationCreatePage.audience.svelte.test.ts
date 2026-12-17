@@ -71,6 +71,13 @@ describe('AssociationCreatePage - who will see it', () => {
     expect(api.getAssociationAudiences).not.toHaveBeenCalled();
   });
 
+  it('shows only the creator campus of a BDE reaching two, as the server hands it down', async () => {
+    const gardanne = { formation: 'ICM', campus: 'gardanne' } as const;
+    api.getAssociationAudiences.mockResolvedValue([...WHOLE, gardanne]);
+    const { container } = render('list');
+    await vi.waitFor(() => expect(shown(container)).toBe(audienceLine([gardanne])));
+  });
+
   it('claims nothing when the read fails', async () => {
     api.getAssociationAudiences.mockRejectedValue(new Error('offline'));
     const { container } = render('list');

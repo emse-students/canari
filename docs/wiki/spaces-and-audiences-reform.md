@@ -67,7 +67,7 @@ peut-etre reformer un peu les espaces/audiences, je ne sais pas si on peut ameli
 | 7 | G1 | Parents for WP-D1: **Claude proposes an entity to parent-BDE list, the owner validates it on his private tracking page, and only then is it applied by a reviewed migration** | WP-D1, 2.7 |
 | 7 | G2 | Saint-etienne has **TWO distinct BDEs**: the main one (Autre, ICM, ISMIN, PDIS) and a FISA BDE (FISA only); not a duplicate. The second is renamed so the two are told apart; the exact name goes through the validated list (G1) | WP-D1 |
 | 7 | G3 | A list whose current parent is the BDS or the BDA (which govern no space): **the governing parent becomes the main BDE**; the link to the BDS or BDA stays as a display-only label ("liste pour le BDS") carrying no right, in a field distinct from the governing parent | 2.2, WP-D1 |
-| 7 | G4 | **Reversed 2026-12-17: BDE - ISMIN governs the five Gardanne spaces and MINITEL depends on it ([decision](decisions/2026-12-17/a-new-entity-takes-its-bdes-audience.md)).** Gardanne: **MINITEL governs all five Gardanne spaces**. Owner: *"En fait, il n'y a en pratique pas d'ICM, FISA, PDIS a Gardanne."* | WP-D1 (parents list) |
+| 7 | G4 | Gardanne: **BDE - ISMIN governs all five Gardanne spaces, and MINITEL depends on it** (owner, 2026-12-17, [decision](decisions/2026-12-17/a-new-entity-takes-its-bdes-audience.md)). Owner: *"En fait, il n'y a en pratique pas d'ICM, FISA, PDIS a Gardanne."* | applied to production 2026-12-17 |
 | 7 | G5 | **A new admin interface to manage the existing campuses and each campus's formations**, including a formation spanning two campuses (*"peu utile mais on sait jamais"*) | WP-D1b (section 8) |
 | 7 | G6 | The 30 associations whose audience is the whole of saint-etienne take **the main BDE as parent** (it governs 4 of their 5 spaces) | WP-D1 (parents list) |
 | 7 | G7 | *"Aucun BDE n'a les droits de gestion sur une institution, mais c'est le BDE qui a tous les droits sur l'agenda des formations dont il est le BDE."* An institution's event is validated by the BDE of each space it targets (per slice under WP-E; the whole event until then), or by the platform admin where no BDE governs a targeted space | 2.3, section 4, WP-E |
@@ -407,7 +407,7 @@ nothing reads the governing parent for governance until WP-D2.
   governs nothing are exactly the 26 BDS/BDA lists 130 moves. So after 130, 131's guard reads zero
   on production. Gardanne: only ISMIN is governed (by MINITEL); Autre, FISA, ICM and PDIS have no
   governor, and no audience rule of an entity that is neither an institution nor a BDE reaches those
-  four spaces - so G4 (MINITEL governs all five) changes nobody's rights today.
+  four spaces - so G4 (then: MINITEL governs all five) changes nobody's rights today.
 - **Service** (`spaces/dependency-rules.ts`, `SpacesService`): `PUT associations/spaces/dependencies/:id`
   and `GET associations/spaces/dependencies` (platform admin), every refusal a typed 409; a platform
   admin's `PATCH :id` with a parent goes through the same `setParent`, journaled; `setBde` takes an
