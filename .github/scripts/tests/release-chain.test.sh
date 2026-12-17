@@ -393,7 +393,9 @@ if [ -r "$AM" ]; then
     fail 'arm-auto-merge.yml no longer mints an App token - a GITHUB_TOKEN merge raises no push, so main gets no CI run and every release is then refused'
   fi
 
-  if grep -qE 'GH_TOKEN: \$\{\{ (secrets\.)?GITHUB_TOKEN \}\}|GH_TOKEN: \$\{\{ github\.token \}\}' <<<"$AM_CODE"; then
+  # The status-only `approval` job (no arming, no merge) legitimately uses github.token; only the arming job may not.
+  AM_ARM_CODE="$(sed '/^  approval:/,$d' <<<"$AM_CODE")"
+  if grep -qE 'GH_TOKEN: \$\{\{ (secrets\.)?GITHUB_TOKEN \}\}|GH_TOKEN: \$\{\{ github\.token \}\}' <<<"$AM_ARM_CODE"; then
     fail 'it arms with GITHUB_TOKEN - see above, this silently refuses every later release'
   else
     pass 'it does not arm with GITHUB_TOKEN'
