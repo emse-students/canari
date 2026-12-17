@@ -46,6 +46,7 @@
   import { refusalStatus } from '$lib/utils/apiRefusal';
   import { Log } from '$lib/utils/Log';
   import PurchaseRefundCell from './PurchaseRefundCell.svelte';
+  import EmptyState from '$lib/components/shared/EmptyState.svelte';
 
   interface Props {
     asso: Association;
@@ -341,7 +342,7 @@
         {/if}
 
         {#if children.length === 0}
-          <p class="text-text-muted py-6 text-center text-sm">{m.asso_deleg_queue_empty()}</p>
+          <EmptyState layout="inline" titleLevel="p" title={m.asso_deleg_queue_empty()} />
         {:else}
           <ul class="space-y-3">
             {#each children as child (child.associationId)}

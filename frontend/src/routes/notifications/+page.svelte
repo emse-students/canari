@@ -1,4 +1,5 @@
 <script lang="ts">
+  import Button from '$lib/components/ui/Button.svelte';
   import { internalPath } from '$lib/utils/internalPath';
   import { resolve } from '$app/paths';
   import { onMount } from 'svelte';
@@ -32,6 +33,7 @@
   import { showToast } from '$lib/stores/toast.svelte';
   import { Log } from '$lib/utils/Log';
   import { m } from '$lib/paraglide/messages';
+  import EmptyState from '$lib/components/shared/EmptyState.svelte';
 
   /**
    * WHAT WAS UNREAD WHEN THIS VIEW OPENED, captured before the read receipt goes out.
@@ -190,8 +192,8 @@
       <!-- The two pills, which the reference puts directly under the title. -->
       <div class="flex items-center gap-2">
         {#each [{ key: 'all', label: m.notif_filter_all() }, { key: 'unread', label: m.notif_filter_unread() }] as tab (tab.key)}
-          <button
-            type="button"
+          <Button
+            variant="bare"
             onclick={() => (filter = tab.key as 'all' | 'unread')}
             aria-pressed={filter === tab.key}
             class="tap-target rounded-full px-3 py-1.5 text-sm font-semibold transition-colors {filter ===
@@ -200,7 +202,7 @@
               : 'text-text-muted hover:bg-black/5 dark:hover:bg-white/10'}"
           >
             {tab.label}
-          </button>
+          </Button>
         {/each}
       </div>
     </PageHeader>
@@ -252,12 +254,12 @@
         {/each}
       </div>
     {:else if groups.length === 0 && deviceNotices.length === 0}
-      <div class="text-text-muted flex flex-col items-center gap-3 py-16">
-        <BellOff size={40} strokeWidth={1.5} class="opacity-40" />
-        <p class="text-sm">
-          {filter === 'unread' ? m.notif_empty_unread() : m.notif_empty_message()}
-        </p>
-      </div>
+      <EmptyState
+        layout="inline"
+        titleLevel="p"
+        icon={BellOff}
+        title={filter === 'unread' ? m.notif_empty_unread() : m.notif_empty_message()}
+      />
     {:else}
       {#each groups as group (group.bucket)}
         <h2 class="text-text-main mt-4 mb-1 px-2 text-base font-bold first:mt-0">

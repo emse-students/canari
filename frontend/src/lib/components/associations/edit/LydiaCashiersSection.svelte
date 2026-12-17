@@ -33,7 +33,6 @@
   import { showConfirm } from '$lib/stores/confirm.svelte';
   import Input from '$lib/components/ui/Input.svelte';
   import Select from '$lib/components/ui/Select.svelte';
-  import { CONTROL_LABEL_CLASS, controlClass } from '$lib/components/ui/controlClasses';
   import { Users } from '@lucide/svelte';
 
   interface Props {
@@ -109,6 +108,17 @@
     const full = [member.firstName, member.lastName].filter(Boolean).join(' ');
     return member.displayName || full || member.userId;
   }
+
+  /** The role choices, labelled with their hint; re-derived so a language change relabels them. */
+  const cashierRoleOptions = $derived(
+    LYDIA_ADDABLE_CASHIER_ROLES.map((role) => ({
+      value: role,
+      label: `${roleName(role)} - ${roleHint(role)}`,
+    }))
+  );
+  const memberOptions = $derived(
+    members.map((member) => ({ value: member.userId, label: memberLabel(member) }))
+  );
 
   /**
    * Reads the roster once and keeps whom the form offers (`addableMembers` for the add,
@@ -381,19 +391,14 @@
             </div>
           {:else if roleFor === cashier.id}
             <div class="space-y-2">
-              <label for="lydia-cashier-role-{cashier.id}" class={CONTROL_LABEL_CLASS}>
-                {m.asso_lydia_cashier_role_label()}
-              </label>
-              <select
+              <Select
                 id="lydia-cashier-role-{cashier.id}"
-                bind:value={newRole}
+                label={m.asso_lydia_cashier_role_label()}
+                value={newRole}
+                options={cashierRoleOptions}
                 disabled={busy}
-                class={controlClass(false, 'default', false, true)}
-              >
-                {#each LYDIA_ADDABLE_CASHIER_ROLES as role (role)}
-                  <option value={role}>{roleName(role)} - {roleHint(role)}</option>
-                {/each}
-              </select>
+                onValueChange={(v) => (newRole = v as LydiaAddableCashierRole)}
+              />
               <div class="flex flex-wrap gap-2">
                 <Button
                   size="compact"
@@ -474,35 +479,25 @@
             <p class="text-text-muted text-sm">{m.asso_lydia_resp_members_empty()}</p>
           {:else}
             <div>
-              <label for="lydia-cashier-member" class={CONTROL_LABEL_CLASS}>
-                {m.asso_lydia_resp_member_label()}
-              </label>
-              <select
+              <Select
                 id="lydia-cashier-member"
-                bind:value={addUserId}
+                label={m.asso_lydia_resp_member_label()}
+                value={addUserId}
+                options={memberOptions}
                 disabled={busy}
-                class={controlClass(false, 'default', false, true)}
-              >
-                {#each members as member (member.userId)}
-                  <option value={member.userId}>{memberLabel(member)}</option>
-                {/each}
-              </select>
+                onValueChange={(v) => (addUserId = v)}
+              />
             </div>
           {/if}
           <div>
-            <label for="lydia-cashier-add-role" class={CONTROL_LABEL_CLASS}>
-              {m.asso_lydia_cashier_role_label()}
-            </label>
-            <select
+            <Select
               id="lydia-cashier-add-role"
-              bind:value={addRole}
+              label={m.asso_lydia_cashier_role_label()}
+              value={addRole}
+              options={cashierRoleOptions}
               disabled={busy}
-              class={controlClass(false, 'default', false, true)}
-            >
-              {#each LYDIA_ADDABLE_CASHIER_ROLES as role (role)}
-                <option value={role}>{roleName(role)} - {roleHint(role)}</option>
-              {/each}
-            </select>
+              onValueChange={(v) => (addRole = v as LydiaAddableCashierRole)}
+            />
           </div>
           <Input
             label={m.asso_lydia_cashier_phone_label()}

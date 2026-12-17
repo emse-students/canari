@@ -1,4 +1,5 @@
 <script lang="ts">
+  import Button from '$lib/components/ui/Button.svelte';
   import { Info } from '@lucide/svelte';
   import {
     pendingJoinRequests,
@@ -102,19 +103,21 @@
         >{textAfter}</span
       >
       <span class="text-text-main inline-flex items-center gap-2 font-semibold">
-        <button
+        <Button
+          variant="bare"
           type="button"
           class="underline underline-offset-2 disabled:opacity-50"
           disabled={busy}
           data-join-answer="approve"
-          onclick={() => answer(request, 'approve')}>{m.join_request_accept()}</button
+          onclick={() => answer(request, 'approve')}>{m.join_request_accept()}</Button
         >
-        <button
+        <Button
+          variant="bare"
           type="button"
           class="underline underline-offset-2 disabled:opacity-50"
           disabled={busy}
           data-join-answer="decline"
-          onclick={() => answer(request, 'decline')}>{m.join_request_decline()}</button
+          onclick={() => answer(request, 'decline')}>{m.join_request_decline()}</Button
         >
       </span>
     </div>

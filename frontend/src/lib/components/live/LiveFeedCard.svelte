@@ -1,4 +1,5 @@
 <script lang="ts">
+  import Button from '$lib/components/ui/Button.svelte';
   /**
    * THE LIVE CARD AT THE TOP OF THE FEED (decision L5, D4; reshaped by the owner on 2026-11-07):
    * ONE open live is a LARGE card - its preview still, the EN DIRECT badge, the viewer count, the
@@ -219,8 +220,8 @@
 </script>
 
 {#snippet card(live: LiveListItem, large: boolean)}
-  <button
-    type="button"
+  <Button
+    variant="bare"
     class="bg-cn-scrim focus-visible:ring-accent-icon relative block w-full touch-manipulation overflow-hidden rounded-2xl text-left text-white outline-none focus-visible:ring-2 {large
       ? 'aspect-[4/5]'
       : 'aspect-[3/4]'}"
@@ -264,7 +265,7 @@
         >
       {/if}
     </span>
-  </button>
+  </Button>
 {/snippet}
 
 <!-- The ANCHOR is always there, empty or not: it is what is watched, so a first live can appear. -->

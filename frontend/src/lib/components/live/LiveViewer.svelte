@@ -113,8 +113,8 @@
 
   let video = $state<HTMLVideoElement | null>(null);
   /** The final screen's one button (retry or back), focused when that screen appears. */
-  let actionButton = $state<HTMLButtonElement | null>(null);
-  let closeButton = $state<HTMLButtonElement | null>(null);
+  let actionButton = $state<HTMLElement | null>(null);
+  let closeButton = $state<HTMLElement | null>(null);
   let viewerState = $state<LiveViewerState>({ kind: 'connecting' });
   /** The buffer ran dry while the live plays: the kit's spinner over the last frame until media comes. */
   let buffering = $state(false);
@@ -468,8 +468,8 @@
         {/if}
         <!-- Withheld: no toggle either - a button that shows and hides nothing is a dead control. -->
         {#if !chatWithheld}
-          <button
-            type="button"
+          <Button
+            variant="bare"
             class="ui-icon-button bg-cn-scrim/40 hover:bg-cn-scrim/60 focus-visible:ring-accent-icon rounded-full outline-none focus-visible:ring-2"
             aria-label={chatOpen ? m.live_chat_toggle_hide() : m.live_chat_toggle_show()}
             title={chatOpen ? m.live_chat_toggle_hide() : m.live_chat_toggle_show()}
@@ -482,7 +482,7 @@
             {:else}
               <MessageCircleOff size={22} />
             {/if}
-          </button>
+          </Button>
         {/if}
         {#if speaksFor && !terminal}
           <Button
@@ -499,8 +499,8 @@
           </Button>
         {/if}
         {#if !terminal}
-          <button
-            type="button"
+          <Button
+            variant="bare"
             class="ui-icon-button focus-visible:ring-accent-icon rounded-full bg-black/30 outline-none hover:bg-black/50 focus-visible:ring-2"
             aria-label={m.live_share_label()}
             title={m.live_share_label()}
@@ -508,11 +508,11 @@
             data-live-share
           >
             <Share2 size={22} />
-          </button>
+          </Button>
         {/if}
-        <button
-          bind:this={closeButton}
-          type="button"
+        <Button
+          variant="bare"
+          bind:el={closeButton}
           class="ui-icon-button focus-visible:ring-accent-icon rounded-full bg-black/30 outline-none hover:bg-black/50 focus-visible:ring-2"
           aria-label={m.live_viewer_close()}
           title={m.live_viewer_close()}
@@ -520,7 +520,7 @@
           data-live-close
         >
           <X size={24} strokeWidth={2.5} />
-        </button>
+        </Button>
       </span>
     </div>
 
@@ -584,15 +584,15 @@
           <Radio size={40} class="mx-auto opacity-80" aria-hidden="true" />
           <h2 class="mt-3 text-lg font-bold">{m.live_viewer_full_title()}</h2>
           <p class="mt-1 text-sm opacity-90">{m.live_viewer_full_body()}</p>
-          <button
-            type="button"
+          <Button
+            variant="bare"
             class="bg-accent text-on-accent mt-4 min-h-11 rounded-full px-5 text-sm font-bold outline-none focus-visible:ring-2 focus-visible:ring-white"
-            bind:this={actionButton}
+            bind:el={actionButton}
             onclick={() => player?.retry()}
             data-live-retry
           >
             {m.common_retry_button()}
-          </button>
+          </Button>
         {:else if viewerState.kind === 'ended' || viewerState.kind === 'unavailable'}
           <h2 class="text-lg font-bold">
             {viewerState.kind === 'ended'
@@ -604,15 +604,15 @@
           {#if viewerState.kind === 'unavailable'}
             <p class="mt-1 text-sm opacity-90">{m.live_viewer_unavailable_body()}</p>
           {/if}
-          <button
-            type="button"
+          <Button
+            variant="bare"
             class="mt-4 min-h-11 rounded-full bg-white/15 px-5 text-sm font-bold outline-none hover:bg-white/25 focus-visible:ring-2 focus-visible:ring-white"
-            bind:this={actionButton}
+            bind:el={actionButton}
             onclick={() => overlay.dismissFromUi()}
             data-live-back
           >
             {m.live_viewer_back()}
-          </button>
+          </Button>
         {/if}
       </div>
     </div>

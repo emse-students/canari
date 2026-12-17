@@ -1,4 +1,5 @@
 <script lang="ts">
+  import Button from '$lib/components/ui/Button.svelte';
   /**
    * The discreet mention a message wears when the durable queue REFUSED a control action on it
    * (reaction, edit, pin, delete): the peers will not hear of it until the user retries. One line
@@ -68,8 +69,8 @@
     data-testid="control-refused-notice"
   >
     <span>{labelOf(refusal.act)}</span>
-    <button
-      type="button"
+    <Button
+      variant="bare"
       class="inline-flex min-h-11 min-w-11 items-center justify-center px-2 font-medium underline disabled:no-underline disabled:opacity-50"
       data-testid="control-refused-retry"
       aria-label={retryNameOf(refusal.act)}
@@ -77,6 +78,6 @@
       onclick={() => retry(refusal.key, refusal.act.kind)}
     >
       {m.control_refused_retry()}
-    </button>
+    </Button>
   </div>
 {/each}
