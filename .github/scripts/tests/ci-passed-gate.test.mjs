@@ -185,6 +185,44 @@ console.log('every Redis CI runs is the one production runs:');
   }
 }
 
+console.log('a newer push replaces a pull request\'s old run, and nothing else is ever cancelled:');
+{
+  const group = /^concurrency:\n  group: \$\{\{ (.+) \}\}\n  cancel-in-progress: \$\{\{ (.+) \}\}$/m.exec(ci);
+  if (!group) bad('ci.yml has no top-level `concurrency` of the expected shape');
+  else {
+    // Evaluate the two expressions the way Actions does (`&&`/`||` keep their JS meaning here).
+    const evaluate = (expr, ctx) =>
+      new Function('github', 'format', `return (${expr});`)(ctx, (f, ...a) =>
+        f.replace(/\{(\d)\}/g, (_, i) => a[Number(i)])
+      );
+    const ctx = (event_name, number) => ({
+      event_name,
+      run_id: 777,
+      event: { pull_request: { number } },
+    });
+    const g = (e, n) => evaluate(group[1], ctx(e, n));
+    const c = (e, n) => evaluate(group[2], ctx(e, n));
+    if (g('pull_request', 12) === g('pull_request', 12) && g('pull_request', 12) !== g('pull_request', 13))
+      ok('two runs of one pull request share a group, two pull requests do not');
+    else bad('the group is not one-per-pull-request');
+    if (c('pull_request', 12) === true) ok('a pull request run cancels the older run of its group');
+    else bad('a pull request run does not cancel the superseded run');
+    for (const e of ['push', 'workflow_dispatch']) {
+      const other = { ...ctx(e, undefined), run_id: 778 };
+      const gA = g(e, undefined);
+      const gB = evaluate(group[1], other);
+      if (c(e, undefined) === false && gA !== gB && gA !== g('pull_request', 12))
+        ok(`${e} is never cancelled and never shares a group (verdict read by release-preflight)`);
+      else bad(`${e} could be cancelled or serialised behind another run`);
+    }
+  }
+  if (/^\s*types:/m.test(ci.slice(ci.indexOf('\non:'), ci.indexOf('\nconcurrency:'))))
+    bad('ci.yml lists pull_request `types`: ready_for_review would start a run, and the cancel would hit it');
+  else ok('ci.yml listens to the default pull_request types only: ready_for_review starts nothing');
+  if (/github\.event\.pull_request\.draft/.test(ci)) bad('ci.yml reads the draft flag: a draft and a ready run could differ');
+  else ok('ci.yml never reads the draft flag: a draft\'s results are the ready pull request\'s');
+}
+
 console.log('');
 if (failures > 0) {
   console.error(`FAIL: ${failures} assertion(s) failed.`);
