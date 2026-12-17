@@ -18,13 +18,21 @@ import { BadRequestException, type Logger } from '@nestjs/common';
 export const USER_ID_INVALID = 'USER_ID_INVALID';
 
 /** Which part of the rule an id breaks. */
-export type UserIdRule = 'empty' | 'not-visible-ascii' | 'colon';
+export type UserIdRule = 'empty' | 'not-visible-ascii' | 'colon' | 'shape';
+
+/**
+ * The shape every id is minted in, from `libs/contracts/user-id.json` (`user-id.spec.ts` asserts the two are
+ * equal; the file is not read at runtime, as `device-id.json` is not). Production holds no id outside it (measured 2026-12-17), so
+ * the mint rule now ends the gap between "visible ASCII" and what the validators accept.
+ */
+export const USER_ID_SHAPE = /^[a-zA-Z0-9_-]{1,64}$/;
 
 /** The rule `id` breaks, or `null` when it may be minted. */
 export function userIdRuleBroken(id: unknown): UserIdRule | null {
   if (typeof id !== 'string' || id.length === 0) return 'empty';
   if (!/^[\x21-\x7e]+$/.test(id)) return 'not-visible-ascii';
   if (id.includes(':')) return 'colon';
+  if (!USER_ID_SHAPE.test(id)) return 'shape';
   return null;
 }
 

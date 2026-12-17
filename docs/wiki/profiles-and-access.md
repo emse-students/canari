@@ -299,6 +299,7 @@ built.
   providers), and authentik's user API cannot filter on it (`UsersFilter` has `uuid`, `username`,
   `attributes`... and no `uid`). So Canari must also receive the Authentik `uuid` to address a user
   it edits.
+- **A user id also fits `^[a-zA-Z0-9_-]{1,64}$` since 2026-12-17** (`libs/contracts/user-id.json`, the `shape` rule of the mint, asserted equal by `user-id.spec.ts`): a read-only measurement of every text/varchar user-like column of production found no stored id outside it, so the mint now ends the gap with the validators, and a device id embedding the longest user id (`<platform>-<user>-<time>-<rand>`) stays inside `device-id.json` and social-service's `[A-Za-z0-9_-]{1,128}`. The columns that do NOT hold a user id and must never take this pattern: `senderDeviceId` (device identities, up to 84 characters), `uninvited_entries.entrantUserDevice` (up to 37) and `channels.allowedUsers` (a list).
 - **A user id is visible ASCII (0x21-0x7E, no whitespace) with no `:`, BY CONSTRUCTION (2026-10-22).** 64-hex in practice
   (the `sub` above), but nothing required it: `users.id` is a raw `varchar(255)`
   (`users/entities/user.entity.ts:7-9`). One validator, `userIdRuleBroken` / `assertMintableUserId`
