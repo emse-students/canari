@@ -17,8 +17,17 @@ import { withoutAnyComments } from './markupSources';
 import { shippedSources } from './markupTree';
 import { relativeTo } from '../../test/sourceTree';
 
-/** The faded-muted class on a text element: `text-text-muted/50`, not `placeholder:` and not on an icon. */
-const FADED_ON_HTML_TAG = /<[a-z][\w-]*\b(?:[^<>]|\{[^}]*\})*?(?<![\w:-])text-text-muted\/\d+/g;
+/** An opening tag of a lowercase HTML element up to the next `<` or `>`: the two alternatives never match the same character (`[^<>{]` vs `{...}`), so no backtracking (CodeQL js/redos). */
+const HTML_TAG = /<[a-z][\w-]*\b(?:[^<>{]|\{[^}]*\})*/g;
+/** The faded-muted class, not `placeholder:` (nor any variant that already names its own state). */
+const FADED_CLASS = /(?<![\w:-])text-text-muted\/\d+/g;
+
+/** How many faded muted classes sit on a lowercase HTML tag (a capitalised component is an icon or a widget). */
+function fadedOnHtmlTags(text: string): number {
+  let n = 0;
+  for (const tag of text.matchAll(HTML_TAG)) n += tag[0].match(FADED_CLASS)?.length ?? 0;
+  return n;
+}
 
 const ALLOWED: Record<string, { count: number; why: string }> = {
   'lib/components/shared/MentionComposerInput.svelte': {
@@ -54,7 +63,7 @@ const ALLOWED: Record<string, { count: number; why: string }> = {
 function found(): Record<string, number> {
   const out: Record<string, number> = {};
   for (const { path, text } of shippedSources('src')) {
-    const n = withoutAnyComments(text).match(FADED_ON_HTML_TAG)?.length ?? 0;
+    const n = fadedOnHtmlTags(withoutAnyComments(text));
     if (n > 0) out[relativeTo(path, 'src')] = n;
   }
   return out;
@@ -62,7 +71,7 @@ function found(): Record<string, number> {
 
 describe('muted text is not faded', () => {
   it('matches a faded text element and nothing else', () => {
-    const hit = (s: string) => s.match(FADED_ON_HTML_TAG)?.length ?? 0;
+    const hit = fadedOnHtmlTags;
     expect(hit('<p class="text-text-muted/70 text-xs">x</p>')).toBe(1);
     expect(hit('<span class="a {b ? 1 : 2} text-text-muted/50">x</span>')).toBe(1);
     expect(hit('<ImagePlus class="text-text-muted/60" />')).toBe(0);
