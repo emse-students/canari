@@ -14,6 +14,12 @@ describe('appRouteForDeepLink', () => {
     expect(route('fr.emse.canari://form/f1')).toBe('/forms/f1');
     expect(route('fr.emse.canari://posts')).toBe('/posts');
     expect(route('fr.emse.canari://calendar')).toBe('/calendar');
+    // An event notice names its event: the push and the row open the same agenda link.
+    expect(route('fr.emse.canari://calendar?event=00000000-0000-4000-8000-000000000e01')).toBe(
+      '/calendar?event=00000000-0000-4000-8000-000000000e01'
+    );
+    expect(route('fr.emse.canari://calendar?event=')).toBe('/calendar');
+    expect(route('fr.emse.canari://calendar?event=not-an-id')).toBe('/calendar');
     expect(route('fr.emse.canari://admin-agenda')).toBe('/admin/agenda');
     // A live opens its own page; a payload without an id falls back to the feed.
     expect(route('fr.emse.canari://live/l1')).toBe('/lives/l1');
@@ -58,6 +64,13 @@ describe('appRouteForDeepLink', () => {
     );
     expect(route('fr.emse.canari://calendar')).toBe(
       notificationHref({ type: 'event_validated', postId: 'a1' })
+    );
+    expect(route('fr.emse.canari://calendar?event=00000000-0000-4000-8000-000000000e01')).toBe(
+      notificationHref({
+        type: 'event_validated',
+        postId: 'a1',
+        meta: { eventId: '00000000-0000-4000-8000-000000000e01' },
+      })
     );
     // WP-F4: a follow request's push and its in-app row land on the same inbox.
     expect(route('fr.emse.canari://follow-requests')).toBe(

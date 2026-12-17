@@ -6317,6 +6317,7 @@
   "calendar_subscribe_revoke_failed": "Impossible de révoquer vos liens pour le moment. Réessayez plus tard.",
   "calendar_subscribe_signing": "Préparation du lien...",
   "calendar_subscribe_sign_failed": "Impossible de créer le lien : vous ne pouvez vous abonner qu'à l'agenda de votre campus, de vos formations ou d'une association, une fois connecté.",
+  "calendar_event_link_unavailable": "Cet événement n'est plus disponible, ou tu ne peux pas le voir.",
   "calendar_subscribe_sign_unavailable": "Impossible de créer le lien pour le moment : le service est indisponible. Réessayez plus tard.",
   "profile_edit_title": "Modifier le profil de {name}",
   "profile_edit_first_name": "Prénom",
