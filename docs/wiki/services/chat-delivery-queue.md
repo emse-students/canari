@@ -115,12 +115,12 @@ behind, stale means debris for the GC.
 
 ### Pulling the queue
 
-`GET mls/messages/:userId/:deviceId?limit&after` (limit clamped to 1-1000, default 500):
+`GET mls/messages/:userId/:deviceId?limit&cursor` (limit clamped to 1-1000, default 500; `cursor=start`, then the `X-Pull-Cursor` token of each page, `X-Pull-End: 1` ends the pull; the installed apps' `after=<date>` still works; see [the keyset cursor](../frontend/modules/chat-pull-keyset-cursor.md)):
 
-- Rows are ordered `createdAt, id`; the cursor `after` is compared at millisecond resolution.
+- Rows are ordered `createdAt, id`; the keyset `cursor` names the last row served. The legacy `after` date is compared at millisecond resolution.
 - The page fills up to `PENDING_PAGE_MAX_BYTES` (1 MiB), reading `PENDING_FETCH_CHUNK_ROWS` (50)
-  rows at a time. A page always carries at least one row, and never ends inside a run of rows that
-  share one `createdAt`.
+  rows at a time. A page always carries at least one row; a page of the date form never ends inside a run of rows that
+  share one `createdAt` (the keyset form may).
 - `addressed` rows are returned only to a session whose `caps` declare it applies the addressed rule.
 - Rows for a group absent from `dm_groups` or tombstoned are dropped from the page (next section).
 - Only an EMPTY page proves the queue is drained; the client stops on that, not on a short page.

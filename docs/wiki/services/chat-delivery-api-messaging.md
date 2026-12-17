@@ -36,7 +36,7 @@ All routes are under `/api` and behind `HeaderAuthGuard` ([chat-delivery-api](ch
 | POST | `/api/mls/notify-reaction` | fire-and-forget reaction push to the message's author; conversation members only |
 | POST | `/api/mls/history/batch` | history for at most `HISTORY_BATCH_MAX_GROUPS` (50) groups; the answer carries `heads` |
 | GET | `/api/mls/history/:groupId?after=&until=&limit=` | incremental Redis Stream history; head in `X-History-Head` |
-| GET | `/api/mls/messages/:userId/:deviceId` | queued messages for a device |
+| GET | `/api/mls/messages/:userId/:deviceId` | queued messages for a device, paged by a keyset cursor (`?cursor=start`, then `X-Pull-Cursor`; `X-Pull-End: 1` ends the pull; the installed apps' `?after=<date>` still works), see [the cursor](../frontend/modules/chat-pull-keyset-cursor.md) |
 | POST | `/api/mls/messages/ack` | acknowledge received messages |
 | POST | `/api/mls/sender-mismatch`, `row-health`, `integrity-finding`, `uninvited-entry` | client reports, below |
 

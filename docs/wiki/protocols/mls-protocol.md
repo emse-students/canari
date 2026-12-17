@@ -134,7 +134,7 @@ kick gets. The current device has no delete button at all.
 |---|---|---|
 | POST | `/api/mls/send` | Send encrypted message/commit |
 | POST | `/api/mls/welcome` | Deliver Welcome to device |
-| GET | `/api/mls/messages/:userId/:deviceId` | Fetch pending messages |
+| GET | `/api/mls/messages/:userId/:deviceId` | Fetch queued messages for the device, paged by a KEYSET cursor: `?cursor=start`, then the `X-Pull-Cursor` token of each page; `X-Pull-End: 1` ends the pull. The installed apps' `?after=<date>` still works ([the cursor](../frontend/modules/chat-pull-keyset-cursor.md)) |
 | POST | `/api/mls/messages/ack` | Acknowledge messages |
 | POST | `/api/mls/commit` | Submit a commit: validate epoch + store in the commit-log + fan out (one atomic call) |
 | GET | `/api/mls/commits/:groupId?sinceEpoch=N` | Rung-1 replay: ordered commits `baseEpoch >= N` to catch up a lagging device |
