@@ -727,6 +727,29 @@ describe('a history bundle chunk has a byte cap, not only a message count', () =
   });
 });
 
+describe('an answer whose final range is withheld whole still closes the ask', () => {
+  it('sends an empty last frame, so the asker is not left waiting', async () => {
+    const mlsService = createMlsServiceStub();
+    vi.mocked(mlsService.getGroupWithheld).mockResolvedValue(
+      new Map([[BOB, [{ from: T_OUT, until: null }]]])
+    );
+    const during2 = msg('during-2', T_OUT + 60_000);
+    // Two chunks of two: the first is readable, the second lies wholly inside Bob's window.
+    const held = [msg('before-0', T_OUT - 500), BEFORE, DURING, during2];
+
+    await sendHistoryBundleForIds(
+      GROUP,
+      held.map((m) => m.id),
+      { storage: storageWith(held), deviceKeyB64: 'k', mlsService, log: vi.fn() },
+      { to: BOB_NEW_DEVICE, since: 0, requestId: ASK, seal: SEAL(), chunkSize: 2 }
+    );
+
+    expect(await sentIds(mlsService)).toEqual(['before-0', 'before']);
+    // The frame with the messages said `last: false` (it could not know); the closing one ends it.
+    expect(sentPayloads(mlsService).map((p) => p.last === true)).toEqual([false, true]);
+  });
+});
+
 describe('quotePreviewEntitled - the quote decision itself', () => {
   const deps = (exclusions: Promise<Map<string, { from: number; until: number | null }[]>>) => {
     const mlsService = createMlsServiceStub();

@@ -9335,6 +9335,39 @@ export class MessagingService {
     caps?: string,
     cursor?: string
   ): Promise<PullPage> {
+    let resume = cursor;
+    for (;;) {
+      const page = await this.pullOnePage(
+        userId,
+        deviceId,
+        headerUserId,
+        limit,
+        after,
+        caps,
+        resume
+      );
+      // A KEYSET PAGE IS NEVER EMPTY UNLESS THE QUEUE IS: when every row read was dropped as
+      // undeliverable (a tombstoned group), the read goes on from where it stopped, so an empty body
+      // is itself the proof of an end, whatever happens to the paging headers on the way. Each turn
+      // moves the cursor past at least one row, so it ends.
+      if (resume?.trim() && page.rows.length === 0 && !page.end && page.next) {
+        resume = page.next;
+        continue;
+      }
+      return page;
+    }
+  }
+
+  /** One read of a page ({@link pullMessages}); the page may hold no row when all were dropped. */
+  private async pullOnePage(
+    userId: string,
+    deviceId: string,
+    headerUserId: string | undefined,
+    limit: number,
+    after: string | undefined,
+    caps: string | undefined,
+    cursor: string | undefined
+  ): Promise<PullPage> {
     const traceId = this.makeTraceId('fetch-msg');
     // AN ADDRESSED ROW REACHES ONLY A SESSION THAT DECLARED IT APPLIES RULE 5
     // (history-answer-addressing, rule 6): the same `caps` its socket declares, sent on the fetch.

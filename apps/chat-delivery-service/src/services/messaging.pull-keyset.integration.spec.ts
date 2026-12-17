@@ -50,6 +50,39 @@ const MIGRATION = readFileSync(
   'utf8'
 );
 
+/**
+ * The migration's statements one by one, as psql sends them (no `--single-transaction`:
+ * `CREATE INDEX CONCURRENTLY` refuses a transaction block). Splits on a `;` ending a line, outside
+ * a `$` body.
+ */
+function statements(sql: string): string[] {
+  const out: string[] = [];
+  let current = '';
+  let inBody = false;
+  for (const line of sql.split('\n')) {
+    if (/^\s*--/.test(line) && !inBody) continue;
+    current += `${line}\n`;
+    if ((line.match(/\$\$/g) ?? []).length % 2 === 1) inBody = !inBody;
+    if (!inBody && /;\s*$/.test(line)) {
+      out.push(current.trim());
+      current = '';
+    }
+  }
+  if (current.trim()) out.push(current.trim());
+  return out;
+}
+
+/** Applies the migration over ONE session, statement by statement, as the deploy's psql does. */
+async function applyMigration(ds: DataSource): Promise<void> {
+  const runner = ds.createQueryRunner();
+  await runner.connect();
+  try {
+    for (const statement of statements(MIGRATION)) await runner.query(statement);
+  } finally {
+    await runner.release();
+  }
+}
+
 const ENTITIES = [
   QueuedMessage,
   QueuedPayload,
@@ -94,9 +127,22 @@ maybe('migration 225 (the pull keyset index) against PostgreSQL', () => {
       `INSERT INTO queued_message ("recipientId", "deviceId", proto)
          SELECT 'u', 'd', 'p' || g FROM generate_series(1, 300) g`
     );
+    // A CONCURRENT build that failed, as the lock timeout can fail it: an INVALID index left under
+    // the migration's own name (here a unique build over rows sharing a device).
+    const leftover = await ds
+      .query(
+        `CREATE UNIQUE INDEX CONCURRENTLY "IDX_queued_message_pull_keyset" ON queued_message ("deviceId")`
+      )
+      .then(
+        () => 'built',
+        (e: unknown) => String(e)
+      );
+    if (!/duplicate key|could not create unique index/i.test(leftover)) {
+      throw new Error(`the unique build was meant to fail and leave an INVALID index: ${leftover}`);
+    }
     // Applied TWICE: the deploy ledger replays a file whose successor failed.
-    await ds.query(MIGRATION);
-    await ds.query(MIGRATION);
+    await applyMigration(ds);
+    await applyMigration(ds);
     await ds.query(`ANALYZE queued_message`);
   }, 60_000);
 
@@ -106,7 +152,7 @@ maybe('migration 225 (the pull keyset index) against PostgreSQL', () => {
     await dropIsolatedDatabase(URL as string, schema);
   }, 60_000);
 
-  it('builds one VALID index over (recipientId, deviceId, createdAt, id) and leaves the rows', async () => {
+  it('replaces an INVALID leftover with one VALID index over (recipientId, deviceId, createdAt, id), rows untouched', async () => {
     const [index] = await ds.query(
       `SELECT i.indisvalid AS valid, pg_get_indexdef(i.indexrelid) AS def
          FROM pg_index i WHERE i.indexrelid = to_regclass('"IDX_queued_message_pull_keyset"')`
@@ -140,6 +186,7 @@ maybe('migration 225 (the pull keyset index) against PostgreSQL', () => {
 });
 
 maybe('the pull keyset cursor against PostgreSQL', () => {
+  jest.setTimeout(120_000);
   const schema = `pull_keyset_it_${Date.now()}`;
   let ds: DataSource;
   let service: MessagingService;
@@ -195,7 +242,7 @@ maybe('the pull keyset cursor against PostgreSQL', () => {
 
   beforeAll(async () => {
     ds = await isolatedSource(URL as string, schema, ENTITIES);
-    await ds.query(MIGRATION);
+    await applyMigration(ds);
     const repo = <T extends object>(e: new () => T) => ds.getRepository(e);
     jest.spyOn(Logger.prototype, 'log').mockImplementation(() => undefined);
     jest.spyOn(Logger.prototype, 'warn').mockImplementation(() => undefined);

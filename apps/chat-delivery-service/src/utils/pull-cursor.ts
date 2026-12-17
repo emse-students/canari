@@ -33,7 +33,28 @@ export const PULL_CURSOR_HEADER = 'X-Pull-Cursor';
 /** Response header, `1` when the server read to the end of the queue: the token's end marker. */
 export const PULL_END_HEADER = 'X-Pull-End';
 
-const INSTANT = /^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}\.\d{6}$/;
+const INSTANT = /^(\d{4})-(\d{2})-(\d{2})T(\d{2}):(\d{2}):(\d{2})\.\d{6}$/;
+
+/**
+ * Whether `instant` is a REAL timestamp, not only one of the right shape: month 13, hour 99 or
+ * February 30 would pass the pattern and fail the database's `CAST` as a 500. A cursor the service
+ * could not have minted is the client's error (400), decided here and never by the database.
+ */
+function isRealInstant(instant: string): boolean {
+  const m = INSTANT.exec(instant);
+  if (!m) return false;
+  const [year, month, day, hour, minute, second] = m.slice(1, 7).map(Number);
+  if (year < 1970) return false;
+  const d = new Date(Date.UTC(year, month - 1, day, hour, minute, second));
+  return (
+    d.getUTCFullYear() === year &&
+    d.getUTCMonth() === month - 1 &&
+    d.getUTCDate() === day &&
+    d.getUTCHours() === hour &&
+    d.getUTCMinutes() === minute &&
+    d.getUTCSeconds() === second
+  );
+}
 const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
 
 /** A position in the pull order. */
@@ -46,7 +67,7 @@ export interface PullPosition {
 
 /** Packs a position into the opaque token. Throws on a value that could not be decoded back. */
 export function encodePullCursor(position: PullPosition): string {
-  if (!INSTANT.test(position.instant) || !UUID.test(position.id)) {
+  if (!isRealInstant(position.instant) || !UUID.test(position.id)) {
     throw new Error(`unencodable pull position ${position.instant} ${position.id}`);
   }
   return (
@@ -63,7 +84,7 @@ export function decodePullCursor(token: string): PullPosition {
     const [instant, id, ...rest] = Buffer.from(token.slice(PULL_CURSOR_PREFIX.length), 'base64url')
       .toString('utf8')
       .split('|');
-    if (rest.length === 0 && instant && id && INSTANT.test(instant) && UUID.test(id)) {
+    if (rest.length === 0 && instant && id && isRealInstant(instant) && UUID.test(id)) {
       return { instant, id: id.toLowerCase() };
     }
   }

@@ -1670,6 +1670,8 @@ async function sendBundleChunks(
   let sent = 0;
   let read = false;
   let addressed = false;
+  /** A frame flagged `last: true` has left: the asker's ask is closed. */
+  let closed = false;
   for (const [chunkIndex, [i, end]] of ranges.entries()) {
     const chunkNo = chunkIndex + 1;
     const chosen = await readerHistorySelection(
@@ -1723,6 +1725,7 @@ async function sendBundleChunks(
     try {
       await mlsService.sendMessage(groupId, bytes, undefined, addressedHistoryAnswer(to));
       sent += payload.length;
+      closed = last;
       log(
         `[HISTORY_BUNDLE] Chunk ${chunkNo}/${totalChunks} - ${payload.length} msg → ${groupId.slice(0, 8)}… (addressed to ${to}, sealed)`
       );
@@ -1735,6 +1738,27 @@ async function sendBundleChunks(
       }
       log(`[HISTORY_BUNDLE] Chunk send error ${chunkNo}: ${String(e)}`);
       return { kind: 'sent', count: sent };
+    }
+  }
+  // THE ANSWER MUST END WITH A `last: true` FRAME. The flag is decided before a chunk's windows are
+  // re-read, so when the final range turns out entirely withheld every frame sent said `last: false`
+  // and the asker's ask stayed open for good. The byte cap makes that reachable on a short answer
+  // (a big last message alone in its range). A closing frame with no message says only "that was all".
+  if (sent > 0 && !closed && addressed) {
+    log(
+      `[HISTORY_BUNDLE] the last chunk of ${groupId.slice(0, 8)}… was withheld whole - closing the answer to ${to} with an empty last frame`
+    );
+    try {
+      const bytes = await sealedBundleFrame(groupId, [], to, mlsService, {
+        state,
+        answer: { requestId: answer.requestId, seal: answer.seal },
+        last: true,
+      });
+      await mlsService.sendMessage(groupId, bytes, undefined, addressedHistoryAnswer(to));
+    } catch (e) {
+      console.error(
+        `[HISTORY_BUNDLE] Could not close the answer to ${to} in ${groupId.slice(0, 8)}… - the ask stays open: ${String(e).slice(0, 160)}`
+      );
     }
   }
   if (sent === 0) {

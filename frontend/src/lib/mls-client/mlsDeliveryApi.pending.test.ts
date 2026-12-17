@@ -391,7 +391,9 @@ describe('MlsDeliveryApi.pullPendingMessagesJson', () => {
     it('asks the first page in the keyset form, follows the token, and stops on the end marker without one more request', async () => {
       const fetchFn = vi
         .fn()
-        .mockResolvedValueOnce(withHeaders(page(2, 'a'), { 'X-Pull-Cursor': 'k1.one' }))
+        .mockResolvedValueOnce(
+          withHeaders(page(2, 'a'), { 'X-Pull-Cursor': 'k1.one', 'X-Pull-End': '0' })
+        )
         .mockResolvedValueOnce(
           withHeaders(page(1, 'b'), { 'X-Pull-Cursor': 'k1.two', 'X-Pull-End': '1' })
         );
@@ -407,13 +409,18 @@ describe('MlsDeliveryApi.pullPendingMessagesJson', () => {
       expect(params(fetchFn.mock.calls[0]).get('cursor')).toBe('start');
       expect(params(fetchFn.mock.calls[0]).has('after')).toBe(false);
       expect(params(fetchFn.mock.calls[1]).get('cursor')).toBe('k1.one');
-      expect(params(fetchFn.mock.calls[1]).has('after')).toBe(false);
+      // BOTH forms beside each other: an older replica that ignores `cursor` resumes from `after`.
+      expect(params(fetchFn.mock.calls[1]).get('after')).toBe('a');
+      // Never from a stored answer: the paging answer rides in headers a 304 would not refresh.
+      for (const call of fetchFn.mock.calls) {
+        expect((call[1] as RequestInit).cache).toBe('no-store');
+      }
     });
 
     it('keeps going through an EMPTY page whose cursor is still ahead (every row withheld server-side)', async () => {
       const fetchFn = vi
         .fn()
-        .mockResolvedValueOnce(withHeaders([], { 'X-Pull-Cursor': 'k1.one' }))
+        .mockResolvedValueOnce(withHeaders([], { 'X-Pull-Cursor': 'k1.one', 'X-Pull-End': '0' }))
         .mockResolvedValueOnce(
           withHeaders(page(1, 'b'), { 'X-Pull-Cursor': 'k1.two', 'X-Pull-End': '1' })
         );
@@ -439,8 +446,12 @@ describe('MlsDeliveryApi.pullPendingMessagesJson', () => {
       const error = vi.spyOn(console, 'error').mockImplementation(() => undefined);
       const fetchFn = vi
         .fn()
-        .mockResolvedValue(withHeaders(page(1, 'a'), { 'X-Pull-Cursor': 'k1.stuck' }))
-        .mockResolvedValueOnce(withHeaders(page(1, 'a'), { 'X-Pull-Cursor': 'k1.stuck' }));
+        .mockResolvedValue(
+          withHeaders(page(1, 'a'), { 'X-Pull-Cursor': 'k1.stuck', 'X-Pull-End': '0' })
+        )
+        .mockResolvedValueOnce(
+          withHeaders(page(1, 'a'), { 'X-Pull-Cursor': 'k1.stuck', 'X-Pull-End': '0' })
+        );
 
       await expect(api(fetchFn).pullPendingMessagesJson()).rejects.toBeInstanceOf(
         PendingPullIncompleteError
@@ -448,6 +459,38 @@ describe('MlsDeliveryApi.pullPendingMessagesJson', () => {
 
       // The first page moves the cursor from `start` to `k1.stuck`; the second repeats it: stop.
       expect(fetchFn).toHaveBeenCalledTimes(2);
+      error.mockRestore();
+    });
+
+    it('never reads a token with no end marker as an END: it accuses and follows the cursor', async () => {
+      const error = vi.spyOn(console, 'error').mockImplementation(() => undefined);
+      const fetchFn = vi
+        .fn()
+        .mockResolvedValueOnce(withHeaders(page(1, 'a'), { 'X-Pull-Cursor': 'k1.one' }))
+        .mockResolvedValueOnce(
+          withHeaders(page(1, 'b'), { 'X-Pull-Cursor': 'k1.two', 'X-Pull-End': '1' })
+        );
+      const pages: number[] = [];
+
+      await api(fetchFn).pullPendingMessagesJson({
+        onPage: (rows) => void pages.push(rows.length),
+      });
+
+      expect(pages).toEqual([1, 1]);
+      expect(fetchFn).toHaveBeenCalledTimes(2);
+      expect(error.mock.calls.filter(([m]) => String(m).includes('no X-Pull-End')).length).toBe(1);
+      error.mockRestore();
+    });
+
+    it('refuses "more follows" with no token, instead of ending or looping', async () => {
+      const error = vi.spyOn(console, 'error').mockImplementation(() => undefined);
+      const fetchFn = vi
+        .fn()
+        .mockResolvedValueOnce(withHeaders(page(1, 'a'), { 'X-Pull-End': '0' }));
+
+      await expect(api(fetchFn).pullPendingMessagesJson()).rejects.toBeInstanceOf(
+        PendingPullIncompleteError
+      );
       error.mockRestore();
     });
 

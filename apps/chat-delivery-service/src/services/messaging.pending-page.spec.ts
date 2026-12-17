@@ -532,6 +532,33 @@ describe('MessagingService.fetchMessages - the page is bounded in bytes', () => 
       errorSpy.mockRestore();
     });
 
+    it('never answers a page of nothing but dropped rows while more follows: an empty body is an end', async () => {
+      // Two rows of a group that no longer exists, then a good one. A limit of 2 cuts the page after
+      // the dropped pair; answering THAT (empty, with a cursor ahead) is what let a stripped header
+      // read as an end. The read goes on to the good row instead.
+      const gone = (n: string, at: number) => ({ ...row(n, 10, at), groupId: 'g-gone' });
+      table = [gone('g1', 0), gone('g2', 1), row('good', 10, 2)];
+      const warnSpy = jest.spyOn(service['logger'], 'warn').mockImplementation(() => undefined);
+      // The orphan purge has its own specs: here it only has to say which groups cannot receive.
+      const purge = jest
+        .spyOn(
+          service as unknown as { purgeOrphanGroups: (ids: string[]) => Promise<unknown> },
+          'purgeOrphanGroups'
+        )
+        .mockImplementation(async (ids: string[]) => ({
+          deliverable: new Set(ids.filter((id) => id !== 'g-gone')),
+          tombstoned: new Set<string>(),
+        }));
+
+      const page = await start(2);
+
+      expect(names(page.rows)).toEqual(['good']);
+      expect(page.end).toBe(true);
+      expect(purge).toHaveBeenCalledTimes(2);
+      warnSpy.mockRestore();
+      purge.mockRestore();
+    });
+
     it('never pages by OFFSET: the chunk reads resume after the last row they read', async () => {
       table = Array.from({ length: 120 }, (_, i) => row(`m${i}`, 10, i));
 

@@ -1507,8 +1507,11 @@ export class MlsDeliveryApi {
     while (true) {
       const url = new URL(`${this.historyUrl}/api/mls/messages/${this.userId}/${this.deviceId}`);
       url.searchParams.set('limit', String(pageLimit));
+      // BOTH FORMS, WHEN BOTH ARE KNOWN: the server lets `cursor` win, and a page asked of an older
+      // replica during a rolling deploy (it ignores `cursor`) then resumes from `after` instead of
+      // restarting from the top of the queue.
       if (cursor) url.searchParams.set(PULL_CURSOR_PARAM, cursor);
-      else if (afterCreatedAt) url.searchParams.set('after', afterCreatedAt);
+      if (afterCreatedAt) url.searchParams.set('after', afterCreatedAt);
       // The same declaration the socket makes: the server hands an ADDRESSED row only to a session
       // that applies rule 5 (history-answer-addressing, rule 6), and withholds it from any other.
       url.searchParams.set('caps', ADDRESSED_HISTORY_CAPABILITY);
@@ -1525,7 +1528,10 @@ export class MlsDeliveryApi {
         fetchJsonUnderProgressDeadline<Array<{ createdAt?: string }>>(
           this.rawF,
           url.toString(),
-          { headers: this.headersFor(bearer) },
+          // `no-store`: the paging answer rides in HEADERS, which a conditional request (304) does not
+          // carry, and a browser merges a 304's headers into the entry it stored - so a cached page
+          // would hand back an old `X-Pull-End`.
+          { headers: this.headersFor(bearer), cache: 'no-store' },
           stallTimeoutMs
         );
       // THE LADDER, one step: what a page that did not ARRIVE changes about the next request. Shared by
@@ -1621,52 +1627,69 @@ export class MlsDeliveryApi {
         throw new PendingPullIncompleteError(page.status, page.origin);
       }
       const batch = page.body;
-      // WHAT THE SERVER SAYS ABOUT PAGING, read before the body is judged: a page whose every row
-      // the server withheld (a tombstoned group) is an EMPTY body with a cursor still ahead.
+      // WHAT THE SERVER SAYS ABOUT PAGING, read before the body is judged.
       const nextCursor = page.headers.get(PULL_CURSOR_HEADER) ?? undefined;
-      const reachedEnd = page.headers.get(PULL_END_HEADER) === '1';
+      // `0` or `1` on a current server, ALWAYS; absent on an older one (or one a proxy stripped).
+      const endHeader = page.headers.get(PULL_END_HEADER);
       if (!Array.isArray(batch)) break;
 
       if (batch.length > 0) {
         if (opts?.onPage) await opts.onPage(batch);
         else all.push(...batch);
       }
-
-      // TERMINATION IS AN EMPTY PAGE, never a short one. A short page used to mean "the queue is
-      // exhausted", which was an INFERENCE from the row limit being the only thing that bounded a
-      // page - and it stopped being true the moment the server started capping a page in bytes.
-      // Measured on production the day that shipped: the server capped a 500-row request at 53
-      // rows / 1 039 524 bytes, the client read 53 < 500 as the end of the queue, and stopped with
-      // 870 frames still waiting. It would have taken one reconnection per page. An empty page is
-      // the only answer that PROVES there is nothing left, and it costs one extra request.
+      const lastCreatedAt = batch[batch.length - 1]?.createdAt;
 
       // THE KEYSET FORM: the server's own end marker terminates (a read that came up short with no
-      // cap cut in), and the token it hands back is the whole resume point. A token that does not
-      // move would repeat the same page for ever, so it is refused as the server's defect.
-      if (cursor !== undefined && nextCursor !== undefined) {
-        if (reachedEnd) break;
-        if (nextCursor === cursor) {
-          console.error(
-            '[PENDING] the server answered the same pull cursor again - pull stopped, never looped'
-          );
-          throw new PendingPullIncompleteError(page.status, 'gateway');
+      // cap cut in), and the token it hands back is the whole resume point. An EMPTY body is an end
+      // too, and proof of one: the server never answers a page with every row withheld, it reads on.
+      // (An empty page used to be the only proof; `X-Pull-End` saves the confirming request.)
+      if (cursor !== undefined) {
+        const advance = (token: string): void => {
+          // A token that does not move would repeat the same page for ever: the server's defect.
+          if (token === cursor) {
+            console.error(
+              '[PENDING] the server answered the same pull cursor again - pull stopped, never looped'
+            );
+            throw new PendingPullIncompleteError(page.status, 'gateway');
+          }
+          cursor = token;
+          if (lastCreatedAt) afterCreatedAt = lastCreatedAt;
+        };
+        if (endHeader === '1') break;
+        if (endHeader === '0') {
+          if (nextCursor === undefined) {
+            console.error(
+              '[PENDING] the server said more rows follow (X-Pull-End: 0) but sent no X-Pull-Cursor - pull stopped'
+            );
+            throw new PendingPullIncompleteError(page.status, 'gateway');
+          }
+          advance(nextCursor);
+          continue;
         }
-        cursor = nextCursor;
-        continue;
+        if (nextCursor !== undefined) {
+          // A TOKEN WITH NO END MARKER IS AN ANOMALY, NEVER AN END (a proxy dropped one header, or a
+          // cached answer lost it): accused, and the pull goes on from the token.
+          console.error(
+            '[PENDING] a page carried X-Pull-Cursor but no X-Pull-End - headers altered on the way? following the cursor, not ending'
+          );
+          advance(nextCursor);
+          continue;
+        }
+        if (batch.length === 0) break;
+        // NO MARKER AND NO TOKEN ON A PAGE WITH ROWS: a server that predates the keyset cursor (the
+        // estates run different versions for a while), or one whose headers were stripped. It pages
+        // by date, as before, and says so once: a fallback is a signal, and one line per session is
+        // what makes its rate readable.
+        if (!this.olderServerReported) {
+          this.olderServerReported = true;
+          console.warn(
+            '[PENDING] the server sent no pull cursor or end marker - it predates the keyset form, or its headers were stripped; paging by createdAt'
+          );
+        }
+        cursor = undefined;
       }
       if (batch.length === 0) break;
 
-      // NO TOKEN ON A PAGE WITH ROWS: a server that predates the keyset cursor (the estates run
-      // different versions for a while). It pages by date, as before, and says so once - a
-      // fallback is a signal, and one line per session is what makes its rate readable.
-      if (cursor !== undefined && !this.olderServerReported) {
-        this.olderServerReported = true;
-        console.warn(
-          '[PENDING] the server sent no pull cursor - it predates the keyset form; paging by createdAt'
-        );
-      }
-      cursor = undefined;
-      const lastCreatedAt = batch[batch.length - 1]?.createdAt;
       if (!lastCreatedAt || lastCreatedAt === afterCreatedAt) break;
       afterCreatedAt = lastCreatedAt;
     }

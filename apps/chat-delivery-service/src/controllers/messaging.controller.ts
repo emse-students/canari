@@ -12,6 +12,7 @@ import {
   ForbiddenException,
   Logger,
 } from '@nestjs/common';
+import { createHash } from 'node:crypto';
 import { Throttle } from '@nestjs/throttler';
 import type { Response } from 'express';
 import { QueuedMessage } from '../entities/queued-message.entity';
@@ -709,8 +710,24 @@ export class MessagingController {
     );
     // The body stays the bare array every deployed client parses; the paging answer rides in
     // headers an older client simply ignores (as `X-History-Head`).
+    //
+    // THE ANSWER IS NEVER STORED, AND ITS VALIDATOR COVERS THE HEADERS. Express derives an ETag from
+    // the BODY alone, and the first URL of every pull is the same: a queue whose first page holds the
+    // same rows answers a conditional request with a 304, and a browser merges a 304's headers into
+    // the entry it stored - so an `X-Pull-End` that is now `0` read as the previous `1` and the pull
+    // stopped early with rows stranded. `no-store` keeps a conforming client from asking; the ETag
+    // below changes whenever the cursor or the end marker does, so one that asks anyway gets a 200.
+    const end = page.end ? '1' : '0';
+    res?.setHeader('Cache-Control', 'no-store');
+    res?.setHeader(PULL_END_HEADER, end);
     if (page.next) res?.setHeader(PULL_CURSOR_HEADER, page.next);
-    if (page.end) res?.setHeader(PULL_END_HEADER, '1');
+    res?.setHeader(
+      'ETag',
+      `"${createHash('sha1')
+        .update(JSON.stringify(page.rows))
+        .update(`|${page.next ?? ''}|${end}`)
+        .digest('base64url')}"`
+    );
     return page.rows;
   }
 
