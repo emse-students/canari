@@ -586,6 +586,7 @@ and the releasing close remove the member from both sets, the close deletes the 
 forget deletes it as well; a lapsed seat leaves the host's set at the next take of ANY live and the
 live's set at the next take of THAT live, and the read-only counts never see it either way (they count
 within the lease). `live-seats.spec.ts` proves the two sets stay in step against a real Redis.
+During a rolling deploy (one lease) an old replica writes only the host's set, so displayed counts are off for that window; the end's purge counts with `COUNT_LIVE_SEATS_PURGE_LUA` (the larger of both views) and a releasing close walks the host's set by prefix, so neither frees or deletes anything under an old replica's viewers ([decision](../decisions/2026-12-17/lives-poll-interval-and-seat-sets.md)).
 
 ### The poll interval the server tells (2026-12-17)
 

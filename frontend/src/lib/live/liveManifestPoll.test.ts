@@ -15,6 +15,13 @@ describe('manifestPollMs', () => {
     );
   });
 
+  it('rounds a fractional value without warning (it is in bounds)', () => {
+    const warn = vi.spyOn(console, 'warn').mockImplementation(() => {});
+    expect(manifestPollMs({ pollAfterMs: 1_500.4 })).toBe(1_500);
+    expect(warn).not.toHaveBeenCalled();
+    warn.mockRestore();
+  });
+
   it('holds a told value inside the bounds, and says so', () => {
     const warn = vi.spyOn(console, 'warn').mockImplementation(() => {});
     expect(manifestPollMs({ pollAfterMs: 1 })).toBe(LIVE_POLL_MIN_MS);

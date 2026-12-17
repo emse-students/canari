@@ -1,3 +1,5 @@
+import { readFileSync } from 'node:fs';
+import { resolve } from 'node:path';
 import { replayDurationMs } from './live-replay-duration';
 import { LIVE_REPLAY_SEGMENT_MS } from './live.constants';
 
@@ -15,5 +17,17 @@ describe('the length a replay card shows', () => {
   it('is never negative or NaN-prone on an empty count', () => {
     expect(replayDurationMs(0, 0)).toBe(0);
     expect(replayDurationMs(1_000, -3)).toBe(1_000);
+  });
+});
+
+describe('the segment length the server counts', () => {
+  it("is the client's recorder time slice: one constant per side, tied by reading both", () => {
+    const client = readFileSync(
+      resolve(process.cwd(), '../../frontend/src/lib/live/constants.ts'),
+      'utf8'
+    );
+    const m = /export const LIVE_SEGMENT_MS = ([\d_]+);/.exec(client);
+    expect(m).not.toBeNull();
+    expect(Number(m![1].replaceAll('_', ''))).toBe(LIVE_REPLAY_SEGMENT_MS);
   });
 });

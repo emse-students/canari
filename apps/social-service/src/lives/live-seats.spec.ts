@@ -27,6 +27,7 @@ import {
 } from './live.constants';
 import {
   COUNT_LIVE_SEATS_LUA,
+  COUNT_LIVE_SEATS_PURGE_LUA,
   COUNT_MANY_LIVE_SEATS_LUA,
   BAR_VIEWER_LUA,
   CLOSE_LIVE_LUA,
@@ -124,6 +125,18 @@ describe('the viewer cap, as the service types it', () => {
     takeLogged('error', `[LIVE_SEAT] ${LIVE}: the viewer count: unreadable reply "OK"`);
     takeLogged('error', `[LIVE_SEAT] ${LIVE}: the viewer count: unreadable reply -1`);
     takeLogged('error', `[LIVE_SEAT] ${LIVE}: the viewer count: unreadable reply [1,2]`);
+  });
+
+  it("reads the purge's count with the script that also looks in the host's set", async () => {
+    const { seats, calls } = seatsAnswering(async () => 2);
+    await expect(seats.watching(LIVE, 'purge')).resolves.toBe(2);
+    expect(calls).toEqual([
+      {
+        script: COUNT_LIVE_SEATS_PURGE_LUA,
+        keys: [liveSeatsKey(LIVE), LIVE_SEATS_KEY],
+        args: [LIVE_SEAT_LEASE_MS, `${LIVE}:`],
+      },
+    ]);
   });
 
   it("reads the feed card's counts of several lives with ONE script, in the order asked", async () => {
@@ -532,6 +545,32 @@ maybe('the seat script against a real Redis', () => {
     expect(reply).toEqual([2, 1, 0]);
     expect(reply[0]).toBe(await watching(LIVE));
     expect(await redis.zscore(ownKey(OTHER), seatMember(OTHER, 'z'))).toBe('0');
+  });
+
+  it('a seat only the host set holds (a replica that predates the per-live set) is seen by the purge and freed by a close', async () => {
+    const OTHER = '22222222-2222-4222-8222-222222222222';
+    // Written as an old replica wrote it: the host's set, no own set.
+    const now = Date.now();
+    await redis.zadd(key, now, seatMember(LIVE, 'old'));
+    await redis.zadd(key, now, seatMember(OTHER, 'old'));
+    expect(await watching(LIVE)).toBe(0);
+    const purgeCount = async (liveId: string) =>
+      (await redis.eval(
+        COUNT_LIVE_SEATS_PURGE_LUA,
+        2,
+        ownKey(liveId),
+        key,
+        30_000,
+        seatMember(liveId, '')
+      )) as number;
+    // The purge reads 1, never 0: it must not delete segments under that viewer.
+    expect(await purgeCount(LIVE)).toBe(1);
+    // A new-style seat on the same live is counted once, by the larger of the two views.
+    await takeReply(seatMember(LIVE, 'new'), 5);
+    expect(await purgeCount(LIVE)).toBe(2);
+    // A releasing close frees the host-only seat as well, and no other live's.
+    await close(LIVE, true);
+    expect(await redis.zrange(key, 0, -1)).toEqual([seatMember(OTHER, 'old')]);
   });
 
   it("keeps a live's own set in step with the host's through take, release, bar, close and forget", async () => {

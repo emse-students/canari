@@ -18,3 +18,19 @@ Charter: principle 7 (simplicity) and 4 (independence: the lives stay on our ser
   viewer's lease renewal (a heartbeat) - a poll under another name. The live LIST is already pushed (`live-list-signal`).
   The broadcaster's chat loop rides the same manifest and follows the told interval.
 - **Parked, not built:** the chat replay (stored chat, [open-questions](../../open-questions.md)).
+
+## What it costs, stated plainly (review of 2026-12-17)
+
+- **The rolling deploy lasts up to one 30 s seat lease.** A replica that predates the per-live set writes only the host's set;
+  a new one writes both. During that window the viewer COUNTS shown are off (a new replica counts only the seats new
+  replicas wrote; an old one keeps counting by prefix as before), and a seat is held in one set only. What is NOT left
+  to chance: the end's purge reads `COUNT_LIVE_SEATS_PURGE_LUA` (the larger of the own set and the host's set counted by
+  prefix), so it never reads 0 watchers while an old replica still serves some and never deletes segments under them; and a
+  releasing close frees the host-set seats by prefix too. After one lease every live seat is in both sets and the counts agree.
+  A second window of the same size applies to a ROLLBACK of this release.
+- **The 3 s tier costs latency, above 300 viewers only** (the cap is 24 today, so nobody sees it yet). A viewer learns of a
+  segment up to 3 s after it lands instead of 1 s and its buffer target grows by the same, so it sits about 4 s further
+  behind the edge, and chat and reactions (which ride the poll) arrive in steps of 3 s. The 2 s tier (101-300) costs about half
+  of that. One constant to change (`LIVE_POLL_TIERS`).
+- **Replays already stored keep their old length.** `durationMs` is written once at publication; no backfill (the player
+  re-measures the media at `endOfStream` anyway, so only the card's first display was short).

@@ -143,6 +143,11 @@ if ARGV[3] == '1' then
     n = n + redis.call('ZREM', KEYS[1], m)
   end
   redis.call('DEL', KEYS[5])
+  -- The host's set too, by prefix: a seat taken by a replica that predates the per-live set (a
+  -- rolling deploy) is only there. A close runs once per live, so the walk costs nothing per poll.
+  for _, m in ipairs(redis.call('ZRANGE', KEYS[1], 0, -1)) do
+    if string.sub(m, 1, #ARGV[2]) == ARGV[2] then n = n + redis.call('ZREM', KEYS[1], m) end
+  end
 end
 return n
 `;
@@ -173,6 +178,28 @@ local t = redis.call('TIME')
 local now = tonumber(t[1]) * 1000 + math.floor(tonumber(t[2]) / 1000)
 local after = string.format('(%.0f', now - tonumber(ARGV[1]))
 return redis.call('ZCOUNT', KEYS[1], after, '+inf')
+`;
+
+/**
+ * THE PURGE'S COUNT of an ended live's seats, read only: the larger of the live's own set and the host's
+ * set counted by prefix (`<liveId>:`). The own set is the whole truth once every replica writes it; for
+ * the rolling deploy that brings it, a replica that predates it writes only the host's set, and the
+ * purge must not read 0 watchers while such a replica still serves viewers (it would delete the
+ * segments under them). The walk is of the host's set, bounded by the cap, once per ended live per
+ * sweep - never per poll. KEYS[1] the live's own set, KEYS[2] the host's set; ARGV[1] the lease in ms;
+ * ARGV[2] the member prefix.
+ */
+export const COUNT_LIVE_SEATS_PURGE_LUA = `
+local t = redis.call('TIME')
+local now = tonumber(t[1]) * 1000 + math.floor(tonumber(t[2]) / 1000)
+local after = string.format('(%.0f', now - tonumber(ARGV[1]))
+local own = redis.call('ZCOUNT', KEYS[1], after, '+inf')
+local walked = 0
+for _, m in ipairs(redis.call('ZRANGEBYSCORE', KEYS[2], after, '+inf')) do
+  if string.sub(m, 1, #ARGV[2]) == ARGV[2] then walked = walked + 1 end
+end
+if walked > own then return walked end
+return own
 `;
 
 /**
@@ -348,11 +375,18 @@ export class LiveSeats {
     const what = reader === 'purge' ? "the ended live's seat count (purge)" : 'the viewer count';
     let reply: unknown;
     try {
-      reply = await this.redis.evalScript(
-        COUNT_LIVE_SEATS_LUA,
-        [liveSeatsKey(liveId)],
-        [LIVE_SEAT_LEASE_MS]
-      );
+      reply =
+        reader === 'purge'
+          ? await this.redis.evalScript(
+              COUNT_LIVE_SEATS_PURGE_LUA,
+              [liveSeatsKey(liveId), LIVE_SEATS_KEY],
+              [LIVE_SEAT_LEASE_MS, seatMember(liveId, '')]
+            )
+          : await this.redis.evalScript(
+              COUNT_LIVE_SEATS_LUA,
+              [liveSeatsKey(liveId)],
+              [LIVE_SEAT_LEASE_MS]
+            );
     } catch (e) {
       this.logger.error(`[LIVE_SEAT] ${liveId}: ${what} did not answer: ${String(e)}`);
       return null;
