@@ -119,6 +119,19 @@ const DENIAL_LOG_BUDGET = 20;
 const deniedOrigins = new Set<string>();
 
 /**
+ * The request a denial line names: `METHOD /path`, with the query string cut (it can carry a token)
+ * and every UUID segment folded to `:id`, clipped to 120 characters. A preflight shows as
+ * `OPTIONS` and the method it announces is not known to the delegate.
+ */
+export function describeCorsRequest(req: CorsRequest): string {
+  const raw = (req.originalUrl ?? req.url ?? '').split('?')[0];
+  const path = raw
+    .replace(/[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}/gi, ':id')
+    .slice(0, 120);
+  return `${req.method ?? 'UNKNOWN'} ${path || '(no path)'}`;
+}
+
+/**
  * Builds the `cors.origin` delegate for `app.enableCors`.
  *
  * A denial is LOGGED, once per distinct origin. Nothing else in the request tells anyone this
@@ -138,10 +151,13 @@ const deniedOrigins = new Set<string>();
  * @param edgeOwned - The request's path is one the edge nginx answers CORS for: the verdict is
  *   still computed (the headers are hidden by nginx anyway) but a denial is not logged, because it
  *   names no failure.
+ * @param request - The request's method and path ({@link describeCorsRequest}), written into the
+ *   denial line so a refusal names the page that made it, not only its origin.
  */
 export function corsOriginDelegate(
   allowed: Set<string>,
-  edgeOwned = false
+  edgeOwned = false,
+  request = 'unknown request'
 ): (origin: string | undefined, callback: (err: Error | null, allow?: boolean) => void) => void {
   return (origin, callback) => {
     if (isAllowedOrigin(origin, allowed)) {
@@ -156,7 +172,7 @@ export function corsOriginDelegate(
     ) {
       deniedOrigins.add(origin);
       logger.warn(
-        `CORS DENIED origin "${origin}" - no Access-Control-Allow-Origin was sent, so a browser ` +
+        `CORS DENIED origin "${origin}" on ${request} - no Access-Control-Allow-Origin was sent, so a browser ` +
           `client sees a bare network failure (WebKit: "Load failed") and a preflight answers 404. ` +
           `If this is a Canari client, its origin belongs in TAURI_WEBVIEW_ORIGINS in all four ` +
           `services, or in this estate's own list. Allowed here: ${[...allowed].join(', ')}.`
@@ -194,7 +210,11 @@ export function corsOptions(
 ): CorsOptionsDelegate<CorsRequest> {
   return (req, callback) => {
     callback(null, {
-      origin: corsOriginDelegate(allowed, isEdgeOwnedCorsPath(req.originalUrl ?? req.url)),
+      origin: corsOriginDelegate(
+        allowed,
+        isEdgeOwnedCorsPath(req.originalUrl ?? req.url),
+        describeCorsRequest(req)
+      ),
       credentials: true,
       maxAge: CORS_PREFLIGHT_MAX_AGE_S,
       ...(exposedHeaders.length > 0 && { exposedHeaders }),
@@ -202,8 +222,9 @@ export function corsOptions(
   };
 }
 
-/** The part of the HTTP request {@link corsOptions} reads: the path, before and after Nest's prefix. */
+/** The part of the HTTP request {@link corsOptions} reads: the method and the path, before and after Nest's prefix. */
 export interface CorsRequest {
+  method?: string;
   originalUrl?: string;
   url?: string;
 }

@@ -25,10 +25,13 @@ and `serverProse.test.ts`'s allowlist is empty.
 
 
 `request-body-leaves.spec.ts` (every NestJS app) fails above 1000 JSON leaves per body DTO and records,
-in `request-body-leaves.baseline.json`, what already existed the day it landed: `SetPosterEntriesDto` (1500 leaves, shaped by #4674), `CreateSpaceDto`
-(up to 1930 leaves; move the opening hours onto the availability `PUT`), 17 unbounded arrays or
-free-form objects in `social-service` (2026-12-15: `ReorderMembersDto.userIds`, `AddPartnershipCodesDto.codes`, `VotePollDto.optionIds` and both `requiredTags` are bounded) (`@ArrayMaxSize` each), and the bodies typed inline or as
-`unknown` in the four apps, which the guard cannot measure (give each a DTO). Each fix deletes its
+in `request-body-leaves.baseline.json`, what already existed the day it landed. Done 2026-12-17: the post,
+poll and calendar-event bodies (images, media, polls, poll options, both `reach`es). **Left:**
+`SetPosterEntriesDto` (1500 leaves, shaped by #4674); `CreateSpaceDto` (up to 1930 leaves; move the opening
+hours onto the availability `PUT`, which needs a client change); `UpdatePosterProjectDto.layout` (builds before
+1.10.1 still send the object, so it cannot be bounded until they are gone); the form bodies (`CreateFormDto`,
+`FormItemDto`, `SaveFormDraftDto`: another open pull request owns that file); and the bodies typed inline
+or as `unknown` in the four apps, which the guard cannot measure (give each a DTO). Each fix deletes its
 baseline line, and the guard fails if a line is left behind. Mechanism and rule:
 [request-body-ceiling](../infrastructure/request-body-ceiling.md).
 
@@ -87,6 +90,6 @@ remains._
 
 **Line 3 - core-service: `CORS DENIED origin "null"`**, once. [nginx](../infrastructure/nginx.md) explains how
 a `no-referrer` page makes a non-GET carry `Origin: null` and says WebKit and Firefox were never
-measured - this is probably that. **Owed: that measurement on WebKit and Firefox (a POST from the
-`no-referrer` receipt page), or the request's method and path in the line (four copies of
-`cors-origins.ts`) so the next one names its page.**
+measured - this is probably that. The line now names its request (method and path, 2026-12-17), so the next
+one names its page. **Owed: that measurement on WebKit and Firefox (a POST from the `no-referrer` receipt
+page)**, which needs those browsers.

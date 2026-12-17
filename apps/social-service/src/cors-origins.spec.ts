@@ -1,11 +1,16 @@
 import { Logger } from '@nestjs/common';
-import { buildAllowedOrigins, corsOptions, isEdgeOwnedCorsPath } from './cors-origins';
+import {
+  buildAllowedOrigins,
+  corsOptions,
+  describeCorsRequest,
+  isEdgeOwnedCorsPath,
+} from './cors-origins';
 
 /** Runs the delegate for one request and returns the options it handed `cors`. */
-function optionsFor(url: string, exposed: string[] = []) {
+function optionsFor(url: string, exposed: string[] = [], method?: string) {
   let out: Record<string, unknown> | undefined;
   corsOptions(buildAllowedOrigins('https://canari.emse.fr'), exposed)(
-    { originalUrl: url },
+    { originalUrl: url, method },
     (err, o) => {
       if (err) throw err;
       out = o as Record<string, unknown>;
@@ -18,9 +23,9 @@ function optionsFor(url: string, exposed: string[] = []) {
   };
 }
 
-function verdict(url: string, origin: string): boolean | undefined {
+function verdict(url: string, origin: string, method?: string): boolean | undefined {
   let allow: boolean | undefined;
-  optionsFor(url).origin(origin, (_e, a) => {
+  optionsFor(url, [], method).origin(origin, (_e, a) => {
     allow = a;
   });
   return allow;
@@ -44,6 +49,19 @@ describe('CORS denial log', () => {
     expect(String(warn.mock.calls[0][0])).toContain(
       'CORS DENIED origin "https://portail-etu.emse.fr"'
     );
+  });
+
+  it('names the method and the path of the refused request, query cut and ids folded', () => {
+    expect(
+      verdict('/api/posts/0b9f1c3e-5d7a-4f10-8a2b-3c4d5e6f7a8b/vote?token=secret', 'null', 'POST')
+    ).toBe(false);
+    const line = String(warn.mock.calls[0][0]);
+    expect(line).toContain('CORS DENIED origin "null" on POST /api/posts/:id/vote - ');
+    expect(line).not.toContain('secret');
+  });
+
+  it('describes a request with no method or path without throwing', () => {
+    expect(describeCorsRequest({})).toBe('UNKNOWN (no path)');
   });
 
   it('keeps the allowlist verdict and the credentialed options for every path', () => {
