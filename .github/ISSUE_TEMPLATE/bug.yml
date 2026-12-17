@@ -1,0 +1,33 @@
+name: Bug
+description: Quelque chose ne marche pas comme prevu
+labels: [bug]
+body:
+  - type: markdown
+    attributes:
+      value: |
+        Le depot est **public**. Ne colle ici ni message prive, ni journal contenant des donnees
+        personnelles, ni vrai nom, ni identifiant d'utilisateur, ni adresse privee. Remplace-les
+        par `<nom>` ou `<identifiant>`. Une faille de securite ne va pas ici : voir SECURITY.md.
+  - type: textarea
+    id: what
+    attributes:
+      label: Ce qui se passe
+      description: Ce que tu vois, et ce que tu attendais.
+    validations:
+      required: true
+  - type: textarea
+    id: steps
+    attributes:
+      label: Comment le reproduire
+      placeholder: "1. ...\n2. ...\n3. ..."
+    validations:
+      required: true
+  - type: input
+    id: where
+    attributes:
+      label: Ou (Android, iOS, web) et quelle version
+      description: La version est dans Reglages, en bas de la page.
+  - type: textarea
+    id: extra
+    attributes:
+      label: Capture ou journal (facultatif, sans donnee personnelle)
