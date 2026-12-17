@@ -14,6 +14,225 @@ folded under its version by the stable release that ships it.
 
 ## [Unreleased]
 
+## [1.11.1] - 2026-12-17
+
+### Fixed - a global admin no longer gets the agenda red dot or notice for an event a manager already holds
+
+The agenda count, its badge frame, the proposal notice and its bell row reach the platform admin only
+when no active event manager holds the event; `/admin/agenda` still lists everything
+([decision](docs/wiki/decisions/2026-12-16/global-admin-agenda-badge-only-without-a-manager.md)).
+
+### Fixed - the Android build no longer fails on Maven Central 429s after a plugin dependency changes
+
+The Gradle cache key (now one shared action, used by CI and the release) hashes every Gradle file of the app and its plugins, not only the app's, so a plugin's new dependency misses the cache instead of hitting one that lacks it ([cicd](docs/wiki/cicd.md#the-android-release-build-restores-gradle-it-never-saves-it-2026-11-09)).
+
+### Fixed - an Android save whose picker outlives the app finishes, or says it did not, instead of leaving an empty file
+
+The save is now parked in app-private cache before the picker opens, finished by the recreated
+activity, and told to the member after a restart; a camera-only capture and Android 9 during a call
+are handled, saves go one at a time and never damage a document the member already had, and `open_download` refuses anything that is not our Downloads row
+([decision](docs/wiki/decisions/2026-12-16/every-download-asks-where-to-save.md)).
+
+### Changed - the backlog is cut to what remains: settled subjects closed, the rest without its story
+
+Entries settled by code, a later decision or a reading counted as passed are deleted; the others keep
+what is wrong, what to build and how to check. A new refusal left unread by the composer's file
+picker no longer makes a later pick of the same name read "too large". See the pull request table.
+
+A native refresh sent with no credential now logs why the store was empty (never written, signed out,
+lost), which closes its backlog subject.
+
+### Changed - the boot asks once for every person the list names, and the history replay says where its time goes
+
+A cold start sent ten `users/batch` and ten `avatar-presence`, one pair per conversation tile; the restore now asks once for every direct peer. The restore log also splits the replay's duration into its phases ([cold-start](docs/wiki/frontend/cold-start.md#one-owner-asks-for-every-person-the-list-names-and-the-replay-says-where-its-time-goes-2026-12-16)).
+
+### Calendar export: one month sheet, published once for several spaces
+
+The export page now lets you tick the spaces (campus and formation) a month's sheet covers, all ticked by default; the sheet shows the union of their events and one PDF and PNG are attached to every ticked space; any manager of one of them may edit a shared sheet. See [calendar](docs/wiki/frontend/modules/calendar.md#a-month-is-a-saved-project-and-publishing-it-freezes-two-files).
+
+### Fixed - a CanaQuiz screen works in a second tab and survives a reload
+
+A host projecting from a second Canari tab stayed at "0 joueur", and a player who reloaded the page had to type the code again
+([canaquiz](docs/wiki/frontend/modules/canaquiz.md#a-game-screen-in-a-second-tab-and-after-a-reload)).
+
+### Fixed - CanaQuiz: a player who lost the network during a question reads the game again when it returns
+
+A state read that got no answer is now re-read once when the app proves the server reachable again, instead of leaving the screen on the previous ranking until the next frame. See [canaquiz](docs/wiki/frontend/modules/canaquiz.md#a-failed-state-read-is-read-again-when-the-server-answers-again).
+
+### Fixed - a captioned multi-photo send shows its other photos on the tabs behind the front one
+
+Under a caption the stack's folder tabs were blank grey strips; each now draws its own photo through the same lazy, distance-queued back card as the fan, so an off-screen row pays no extra decrypt; details on [media-batch-stack](docs/wiki/frontend/modules/media-batch-stack.md).
+
+### Changed - CI: a newer push to a pull request cancels the run of its old head
+
+`ci.yml` groups `pull_request` runs by pull request number and cancels the superseded one; runs on `main` and manual runs are never cancelled, since a release reads their verdict ([cicd](docs/wiki/cicd.md#a-pull-request-has-one-ci-run-a-newer-push-replaces-the-old-heads)).
+
+### Fixed - CI: a flaky live-announcement spec ordered by construction, only the short jobs on the self-hosted runners
+
+The lives specs that read the "not announced" warning now wait for the announcement's read before they end the live, so the sweep can no longer win the race. With `CANARI_SELF_HOSTED` on, only the short Linux jobs take the self-hosted runners, never for a fork nor for an event outside an allowlist; the long ones stay hosted. The TS backend jest runs take an explicit worker count, and the SSR route self-test no longer needs node on the machine ([cicd](docs/wiki/cicd.md#the-short-linux-jobs-run-on-a-self-hosted-runner-when-the-switch-is-on)).
+
+### Added - hold the heart of a comment to see who liked it
+
+The comment heart opens the same "who reacted" list as a post's badges (hover or hold), from the likes the thread already carries.
+
+### Changed - other people can now contribute: a label arms your own pull request, a maintainer approves it, the hooks take seconds
+
+A pull request from anyone but the owner's account and Dependabot is armed only by the `ready-to-merge` label AND a maintainer's approval of its current commit (the arming, the App's direct merge and a required status, `Maintainer approval`, all read the same verdict); the commit hook formats the staged files only and the push runs seconds-long checks, merges nothing and needs no private denylist from a contributor. New: a French `CONTRIBUTING.md`, pull request template, three issue forms, a short code of conduct. See [cicd](docs/wiki/cicd.md#who-arms-a-pull-request-the-maintainer-and-dependabot-by-themselves-everyone-else-by-label-and-a-maintainers-approval-2026-12-16).
+
+### Added - drop a file almost anywhere a file can be picked
+
+A file dragged onto the mail composer, the document vault, form questions and the form builder image, the event poster, comment images, the image cropper, the community image, the calendar export background and the space poster is taken exactly like a picked one, with the same checks. They all share one drop-zone action and overlay ([chat](docs/wiki/frontend/modules/chat.md)).
+
+### Fixed - closing a form no longer shows an error toast and sound after it succeeded
+
+`showToast` defaults to an error since the discreet-notices change; the success confirmations of the forms list (close, reopen, duplicate, keep open, closing date) did not say `'info'`. See [forms](docs/wiki/decisions/2026-12-10/every-notice-is-a-small-pill-and-a-sent-mail-can-be-taken-back.md).
+
+### Fixed - a browser whose storage is broken says so, and a round of small frontend residuals
+
+A browser whose IndexedDB will not open is told its storage is at fault (close and reopen the
+browser), no longer that "the connection did not succeed"; Escape on the minesweeper page leaves it
+and the page has its `h1`; a PNG with a crafted run of chunks is refused; the post composer logs a
+stale event pick at the change, not at every recompute; open code-scanning alerts in tests and a
+mockup are cleaned
+([entry](docs/wiki/backlog.d/browser-storage-and-frontend-hygiene.md)).
+
+### Fixed - Minesweeper and CanaQuiz findings of the 1.11.1 alpha reading
+
+Old ranked wins are credited silently on the owner's own read and the end-of-game banner names only what that game earned; a moderator's removal refreshes the record card; the earned tier chip is readable; the achievement count reads 35; the last CanaQuiz question no longer says the game is still open; a game without pseudonyms no longer asks for one ([minesweeper](docs/wiki/frontend/modules/minesweeper.md), [canaquiz](docs/wiki/frontend/modules/canaquiz.md)).
+
+### Security - MiConnect's database runs PostgreSQL 18.7; busybox `CVE-2026-38754` is settled
+
+MiConnect's PostgreSQL moved from 18.6 to 18.7 on 2026-12-17, with sign-in cut for about 5 seconds
+([how](docs/wiki/infrastructure/authentik.md#moving-the-postgresql-build-same-major)). The web image takes the
+fixed busybox; the upstream images without a fixed build are allowlisted with the reason.
+
+### Fixed - CI: the image scan is green again (Go stdlib in gosu, shadow in authentik), and adminer is upstream's pinned image again
+
+Five Go standard-library advisories in the postgres images' gosu and CVE-2026-150246 (shadow) in authentik 2026.11.0 had no fixed image to move to, so they are allowlisted with their reasons; the patched adminer build was deleted, since the scan found all its upgrades no-ops ([cicd](docs/wiki/cicd.md#container-images-are-scanned-2026-10-23)).
+
+### Fixed - a mail attachment can be opened in the app, and saving it says what happened
+
+Tapping a mail attachment on Android did nothing visible: it wrote to Downloads silently, with no toast. Mail now saves through the same reporting path as every download, PDF, image, video and audio attachments open in the app's own viewers without saving, and every download asks where to save wherever the platform has a picker, Android included except while a call or recording holds the microphone (there it goes to Downloads, and the notice has an Open button) ([mobile](docs/wiki/frontend/mobile.md#android-specifics)).
+
+### Fixed - a mail attachment above 1 MiB uploads, and every attachment chip can be removed
+
+The web client wrote a whole request body as ONE WebSocket message, so an attachment of 1.4 MB crossed the relay's 1 MiB bound and the socket was cut (a bare 1006, "an attachment did not upload"); sends are now cut into 256 KiB messages, and a message above the bound is refused with its own close code (4009). In the composer the chip of an upload that failed or finished stayed as "Uploading..." for good (an identity test against a `$state` proxy never matched), and no chip could be cancelled; they now clear, the uploading and forwarded-attachment chips carry a cross, and cancelling an upload (or closing the composer) ends its connection instead of sending the rest of the file ([relay](docs/wiki/mail-client-transport.md#the-message-bound-2026-12-16)).
+
+### Added - mail: open what you attach, big files sent piece by piece, a reaction only once
+
+A file of the message being written (or of a reopened draft) opens in the same viewer and saves through the same path as a received one; an upload goes by 256 KiB slices with real progress and a cross that stops it between two slices; a reaction already sent shows as sent and is never sent twice, even after the mail is reopened ([decision](docs/wiki/decisions/2026-12-16/mail-composer-follow-up.md)).
+
+A reaction is also refused (fail closed) until a read has shown the mailbox returning message headers, so a list or newsletter is never offered one by mistake.
+
+### Added - the mail being written is saved to Drafts after a few seconds of inactivity
+
+The composer saves its message to the server's Drafts folder after 4 s without typing, replacing the same draft each time (by its draft id), and shows "Brouillon enregistré" or "Brouillon non enregistré" in a discreet line. See [mail-client](docs/wiki/mail-client.md#autosave-of-the-draft-owner-2026-12-16).
+
+### Fixed - the send button stayed disabled after a file was attached
+
+The upload placeholder of the composer was never removed (a reactive proxy never equals its source), so the send button stayed disabled once a file had been attached: [mail-client](docs/wiki/mail-client.md#autosave-of-the-draft-owner-2026-12-16).
+
+### Changed - a reopened draft's files are real attachments
+
+Reopening a draft shows its files as chips with their names (no download) that can be removed like any other. A save keeps every saved part when no file was removed, and otherwise sends every file again from its bytes, fetched once before the first save that replaces the draft, so no part id is ever mapped to a file: [mail-client](docs/wiki/mail-client.md#autosave-of-the-draft-owner-2026-12-16).
+
+### Fixed - a draft in the Drafts folder names its recipients and reopens in the composer
+
+The Drafts folder listed the owner's own draft as "Expéditeur inconnu" and opened an empty thread. A row now reads "À : <names>" (or "Sans destinataire") with a "Brouillon" marker, and a press reopens the draft in the composer, filled in, so every save replaces it instead of making a second one. See [mail-client](docs/wiki/mail-client.md#resuming-a-draft-from-the-drafts-folder-2026-12-16).
+
+### Fixed - the mail composer's font choice now shows in the text being written, and Canari is the default
+
+The font was applied to the preview only, never to the writing field. It now shows on the field for every choice, the composer opens on Canari ("Default" becomes "System"), and the reading frame draws mails in Nunito unless a mail sets its own font ([mail-client](docs/wiki/mail-client.md), [decision](docs/wiki/decisions/2026-12-16/mail-font-canari-by-default.md)).
+
+### Added - react to a mail with one of the six chat emoji
+
+A message in a mail thread now has a reaction button: the reaction goes to the sender only, as an RFC 9078 reaction part with a readable fallback, through the undo window, and is absent on list mail and on mail that disallows reactions ([mail-reactions](docs/wiki/mail-reactions.md)).
+
+### Fixed - a reply sent from an open mail thread now appears in it
+
+Once the server accepted the send (after the undo window), the open thread reads its conversation again, so the reply no longer needs the thread closed and reopened ([mail-thread](docs/wiki/mail-thread.md#b---the-accounts-own-answers-in-the-thread)).
+
+### Fixed - new mail was seen up to 5 minutes late on the web, and the sealed-draft log was one line per keystroke
+
+The new-mail wait asked Zimbra for 60 s and a hop in front of the relay cut a silent connection at exactly 60 s, so every wait ended as a transport failure and the retry ladder climbed to 5 minutes. The wait now asks for 30 s (answered after ~33 s, under the smallest hop bound), the relay pings an idle connection every 20 s, and a wait cut after blocking is the normal cycle that reopens at once instead of a rung of the ladder ([bound chain](docs/wiki/mail-client-transport.md#the-bound-chain)). The mail being written is now logged as kept once per composition, not on every keystroke.
+
+### Added - Minesweeper achievements, judged by the server (target 1.11.1)
+
+A ranked game now earns up to 36 achievements: times, flags, rankings, endurance, streaks of defeats, and a few the phone declares (a loss's cause, the tutorial); the server judges what it sees and checks the challenge behind what is declared. A win longer than two hours, which was refused, is now accepted up to six hours ([minesweeper](docs/wiki/frontend/modules/minesweeper.md#achievements-owner-2026-12-15)).
+
+The Stats answer also carries your rank inside your promo, and an integration spec now runs the achievements SQL and migration 217 on a real database.
+
+### Changed - Minesweeper achievements tuned (target 1.11.1)
+
+"Enjoy ton ban" is now under 120 s (90 s was out of reach), "Gamble !" tops out at 15 guesses, "Super 8" (a won board with an 8) is a new secret achievement, and the players already in the top 10 receive "Top Gun" ([decision](docs/wiki/decisions/2026-12-17/minesweeper-achievements-tuned.md)).
+
+### Added - Minesweeper achievements: the full list, the profile counter and the new Stats screen (target 1.11.1)
+
+The Minesweeper profile (`/games/player/<id>`) lists all the achievements, earned in colour and the others greyed with their condition; the main profile only shows a small "N succes" counter. The Stats tab now leads with your record and what it gained since your first ranked win, shows your best rank ever, and drops the average and the median ([minesweeper](docs/wiki/frontend/modules/minesweeper.md#achievements-owner-2026-12-15)).
+
+A fact the phone declares while offline (training done, old way in, a loss cause) is kept and sent again at the next open or ranked result, never lost ([minesweeper](docs/wiki/frontend/modules/minesweeper.md#achievements-owner-2026-12-15)).
+
+The Stats tab also shows your rank inside your promo, the hundredth tap on one cell counts from the very first tap, and a secret unlocked by a declaration sent again at open is announced by a toast.
+
+A declaration that overtakes the game-start ping is kept owed (typed 409), the owed list is per account, and the old way in is not declared twice.
+
+A game that never starts no longer leaves a declaration owed for ever (settled by the challenge's own date, no repeating warning), and nothing is kept owed without a signed-in account.
+
+### Fixed - the minesweeper hint is a plain static ring
+
+The hint and wrong-flag highlight lose their animated drop-shadow glow (a big black shadow on Android) and keep only the ring, like the tutorial ([minesweeper](docs/wiki/frontend/modules/minesweeper.md)).
+
+### Added - Minesweeper: A digs, Z flags, on the cell under the mouse (target 1.11.1)
+
+On a laptop, `A` and `Z` replace the click: the cell under the pointer is dug or flagged as the click would, in the game and in the tutorial ([decision](docs/wiki/decisions/2026-12-17/minesweeper-keys-dig-and-flag.md)).
+
+### Changed - four gates of the browser-wide MLS worker are closed (switch still off)
+
+A worker never takes a page-only branch (the page-leaving watcher included), retires only after its writing members settled and its service is destroyed (a parked waiter cannot hold the drain), answers a refused state write by giving ownership up, keeps a refused hand-off hold per tab, and mints key packages in yielding, cancellable steps. One tab-model change: a pull that lands after the client was destroyed (a sign-out, a failed login) now drops its page before the queue, so a destroyed session no longer decrypts or acknowledges frames (they stay on the server); nothing else changes for the tab model; what stays open is on [mls-shared-worker](docs/wiki/frontend/mls-shared-worker.md).
+
+### Fixed - a Lydia confirm that Lydia's own state has not caught up with is read again instead of forgotten
+
+A verified confirm callback answered `open` is kept as evidence on the attempt and re-read by the
+reconciliation sweep; only Lydia's verified `paid` records the payment
+([payments](docs/wiki/frontend/modules/payments.md#a-confirm-callback-lydias-state-lags-behind-migration-219)).
+
+### Fixed - `main`'s CI self-tests pass again
+
+The download-picker reading targets 1.11.1, the version now open, instead of the 1.11.0 the plan no longer holds.
+
+### Security - postgres and adminer move to the builds of 2026-12-16
+
+Canari's `postgres:18-alpine` (still PostgreSQL 18.7) carries the fixed krb5; adminer's new build does not carry the sqlite fix yet, so that advisory is allowlisted with its reason ([cicd](docs/wiki/cicd.md#checks-at-commit-at-push-and-in-ci-only)).
+
+### Changed - CI tooling: a push on a draft pull request runs only the fast checks, the WASM is built once per machine, two heavy checks run at once
+
+The full local CI is owed once before a pull request is marked ready (`local-ci.sh ready`); the WASM is cached by a hash of its inputs outside the repositories; the machine slot allows two holders on a 16-core machine ([cicd](docs/wiki/cicd.md#generated-artefacts-and-the-wasm-built-once-per-machine)).
+
+### Added - the wake counters are split by the device's app version band and notification state
+
+`push_wake_daily` (chat-delivery migration 065) counts the `woken` sends and the `wake_fetch` answers per `major.minor` app version and notification state, aggregate only, so the unfetched rate of production's `wake` mode can be read per band and tell old or muted devices from the rest ([chat-delivery](docs/wiki/services/chat-delivery.md#push-delivery-records---daily-totals-and-the-last-delivery-per-device-2026-11-21)). Push behaviour is unchanged.
+
+### Changed - moderation dialogs, most account settings and the shop's amount picker use the shared controls
+
+43 hand-drawn buttons became `ui/Button` (the raw-controls ratchet went from 682 to 639 controls and
+215 to 199 files); the three settings text fields and the minesweeper modal stay for a later pull
+request ([entry](docs/wiki/backlog.d/ui-raw-controls-drain-to-zero.md)).
+
+### Fixed - 26 swallowed promise rejections in the frontend now leave a log line, and a ratchet test holds the rest
+
+Store saves and deletes, add-lock releases, native flag writes, reaction notices, boot redirects and
+the private-browsing probe took a rejection and returned nothing; each now logs what was lost through
+`swallowed()`. A test, which reads each file as a syntax tree (not text), fixes the remaining empty handlers per file so none can be added unnoticed
+([backlog entry](docs/wiki/backlog.d/browser-storage-and-frontend-hygiene.md)).
+
+### Changed - prepared videos use a key frame every 5 s
+
+Measured at equal size, a longer key-frame interval keeps more detail on hard, moving shots. See [video-preparation](docs/wiki/frontend/video-preparation.md#encoder-tuning-measured-2026-12-16).
+
+### Added - the in-app news of 1.11.1
+
+Minesweeper achievements, mail drafts saved on their own, and the choice of where a received file is saved ([guided-help](docs/wiki/frontend/guided-help.md#whats-new-in-1111)).
+
 ## [1.11.0] - 2026-12-16
 
 ### Fixed - a row the phone had already acknowledged is no longer listed again by the pull
