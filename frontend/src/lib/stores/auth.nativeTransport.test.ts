@@ -13,6 +13,7 @@ import { beforeEach, describe, expect, it, vi } from 'vitest';
  */
 
 const usesBodyRefreshTransport = vi.fn(() => true);
+const whyNoNativeRefreshToken = vi.fn<() => Promise<string>>(async () => 'never-written');
 const readNativeRefreshToken = vi.fn<() => Promise<string | null>>(async () => 'stored-credential');
 
 /** Records both the ORDER and the fact of the write, which is what these cases are really about. */
@@ -27,6 +28,7 @@ vi.mock('$lib/stores/nativeRefreshToken', () => ({
   readNativeRefreshToken: () => readNativeRefreshToken(),
   writeNativeRefreshToken: (t: string) => writeNativeRefreshToken(t),
   clearNativeRefreshToken: vi.fn(),
+  whyNoNativeRefreshToken: () => whyNoNativeRefreshToken(),
 }));
 
 vi.mock('$lib/stores/user', () => ({
@@ -219,5 +221,29 @@ describe('the refresh credential a native runtime carries itself', () => {
 
     await expect(refresh()).resolves.toContain('.');
     expect(writeNativeRefreshToken).not.toHaveBeenCalled();
+  });
+});
+
+describe('a refresh that carries no credential says why', () => {
+  it('logs the recorded cause when the store is empty', async () => {
+    readNativeRefreshToken.mockResolvedValue(null);
+    whyNoNativeRefreshToken.mockResolvedValueOnce('lost');
+    const log = vi.spyOn(console, 'log').mockImplementation(() => {});
+    fetchMock.mockResolvedValue(rotation(true));
+
+    await refresh();
+
+    expect(log.mock.calls.some((c) => String(c[0]).includes('cause=lost'))).toBe(true);
+    log.mockRestore();
+  });
+
+  it('logs read-failed and still fails the refresh when the store cannot be read', async () => {
+    readNativeRefreshToken.mockRejectedValueOnce(new Error('disk gone'));
+    const warn = vi.spyOn(console, 'warn').mockImplementation(() => {});
+
+    await expect(refresh()).rejects.toThrow('disk gone');
+
+    expect(warn.mock.calls.some((c) => String(c[0]).includes('cause=read-failed'))).toBe(true);
+    warn.mockRestore();
   });
 });

@@ -897,7 +897,7 @@ measured (no closed account was available). Zimbra may answer `account.AUTH_FAIL
 `AuthRequest` of an account that no longer exists, so as not to say it existed: then a closed account
 looks like a refused password - the remembered password is forgotten and asked for, but the D8
 erasure of other mail data would not run. Today the allowlist holds only that password, so the
-outcome is the same; a lot that persists mail must settle it on Partage first. `resume()` leaves a closed
+outcome is the same; a lot that persists mail must settle it on Partage first. D8 erases the device's mail data only on `account.NO_SUCH_ACCOUNT` answered to its own AuthRequest; if Partage answers a closed mailbox with `AUTH_FAILED`, D8 never fires and the closure reads as a wrong password (unmeasured). `resume()` leaves a closed
 mailbox closed: only a new sign-in reopens one. **A lot that persists mail adds its key to
 `mailLocalKeys`**, and `mailLocalData.test.ts` asserts the list.
 
