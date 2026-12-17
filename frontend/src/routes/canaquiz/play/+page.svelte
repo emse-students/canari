@@ -37,7 +37,11 @@
       Log.w('CANAQUIZ', 'own character unreadable, the picker starts from the default', err);
     }
   });
-  onDestroy(() => session?.close());
+  let left = false;
+  onDestroy(() => {
+    left = true;
+    session?.close();
+  });
 
   /** Writes the page's own address in place: no history entry, Back still leaves the game. */
   function showInUrl(path: string): void {
@@ -50,6 +54,8 @@
     const s = new GameSession(gameId, memberClient);
     session = s;
     await s.open();
+    // The player left meanwhile: the address is another page's now, and not this one's to rewrite.
+    if (left) return;
     resuming = false;
     if (!s.isRefused()) return;
     Log.i('CANAQUIZ', "the game of the URL is not this player's any more, back to the code");

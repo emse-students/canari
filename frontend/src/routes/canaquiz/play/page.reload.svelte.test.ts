@@ -86,6 +86,18 @@ describe('the play page after a reload', () => {
     );
   });
 
+  it('rewrites no address once the player left the page', async () => {
+    let refuse: (err: unknown) => void = () => {};
+    h.state.mockReturnValue(new Promise((_, reject) => (refuse = reject)));
+    open('?game=g1');
+    await vi.waitFor(() => expect(h.state).toHaveBeenCalled());
+    await unmount(component!);
+    component = null;
+    refuse(new ApiRefusalError(404, null, 'Game not found'));
+    await new Promise((done) => setTimeout(done, 0));
+    expect(h.goto).not.toHaveBeenCalled();
+  });
+
   it('asks for the code when no game is named', () => {
     open('');
     expect(codeField()).not.toBeNull();
