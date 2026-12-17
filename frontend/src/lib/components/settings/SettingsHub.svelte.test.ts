@@ -16,7 +16,7 @@ vi.mock('$lib/minesweeper/api', () => ({
 }));
 vi.mock('$app/paths', () => ({ resolve: (p: string) => p }));
 
-const { default: Page } = await import('./+page.svelte');
+const { default: Page } = await import('./SettingsHub.svelte');
 
 let host: HTMLDivElement | null = null;
 let component: ReturnType<typeof mount> | null = null;

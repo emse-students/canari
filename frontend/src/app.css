@@ -778,7 +778,7 @@
   --scrollbar-thumb: rgba(0, 0, 0, 0.16);
   --scrollbar-thumb-hover: rgba(0, 0, 0, 0.32);
   --text-main: #050505;
-  --text-muted: #65686c; /* measured */
+  --text-muted: #63666a; /* measured #65686c, one step darker: 4.5:1 on the input fill #e4e6eb (4.48 before) */
   /* THE MINESWEEPER'S RELIEF (owner, 2026-11-28, "bien style"): the owner's mockups draw every tile RAISED - a face, a
      lighter top edge and a darker bottom edge - and every panel with a hard bottom edge. These are that language as
      tokens, one pair of values per theme (the mockup is the dark one; the light one keeps the same relief on light
@@ -978,8 +978,8 @@
   --cn-surface-card: #1c1c1c;
   /* Same reasoning as the light hairline above - see there. */
   --cn-border: rgba(255, 255, 255, 0.1);
-  /* Same purpose as the light `--cn-border-field`: dark 35% white on #121212 = 3.21:1. */
-  --cn-border-field: rgba(255, 255, 255, 0.35);
+  /* Same purpose as the light `--cn-border-field`: dark 36% white = 3.0:1 on true black, 3.3:1 on #121212 (35% was 2.998 on black). */
+  --cn-border-field: rgba(255, 255, 255, 0.36);
   /* Same reasoning as the light pair above - see there. */
   --scrollbar-thumb: rgba(255, 255, 255, 0.16);
   --scrollbar-thumb-hover: rgba(255, 255, 255, 0.32);

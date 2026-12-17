@@ -4105,6 +4105,8 @@
   "profile_bio_save_error_fallback": "Erreur lors de la sauvegarde",
   "settings_page_title": "Paramètres",
   "settings_page_subtitle": "Préférences, sécurité et gestion de ton compte",
+  "settings_detail_empty_title": "Choisis une rubrique",
+  "settings_detail_empty_description": "Les réglages de ton compte s'ouvrent ici.",
   "settings_storage_heading": "Stockage",
   "settings_storage_desc": "Espace utilisé par Canari sur cet appareil : messages, cache média et état de chiffrement.",
   "settings_storage_measuring": "Mesure en cours...",

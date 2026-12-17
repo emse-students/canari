@@ -4077,6 +4077,8 @@
   "profile_bio_save_error_fallback": "Save failed",
   "settings_page_title": "Settings",
   "settings_page_subtitle": "Preferences, security and account management",
+  "settings_detail_empty_title": "Pick a section",
+  "settings_detail_empty_description": "The settings of your account open here.",
   "settings_storage_heading": "Storage",
   "settings_storage_desc": "Space used by Canari on this device: messages, media cache and encryption state.",
   "settings_storage_measuring": "Measuring...",

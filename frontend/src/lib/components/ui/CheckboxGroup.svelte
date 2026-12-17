@@ -63,7 +63,7 @@
           <span>
             {option.label}
             {#if option.hint}
-              <span class="text-text-muted/70 block text-xs font-normal">{option.hint}</span>
+              <span class="text-text-muted block text-xs font-normal">{option.hint}</span>
             {/if}
           </span>
         </button>
