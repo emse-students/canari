@@ -1,6 +1,7 @@
 import { Injectable, HttpException, HttpStatus, Logger, Optional } from '@nestjs/common';
 import { ConfigService } from '@nestjs/config';
 import axios from 'axios';
+import { createHash } from 'node:crypto';
 import { AvatarCache, isCacheableAbsence } from './avatar.cache';
 import { loadDevAvatars, type DevAvatar } from './dev-avatar-override';
 import { AvatarChoiceStore } from './avatar-choice.store';
@@ -89,6 +90,29 @@ const MAX_CACHED_AVATARS = 500;
  * Prevents SSRF and path traversal: only a safe alphanumeric identifier leaves this service.
  */
 export const AVATAR_SUBJECT_ID = /^[a-zA-Z0-9_-]{1,128}$/;
+
+/** The shape of a photo version as MiGallery states it: 16 lowercase hex (`avatarVersionOfAsset`). */
+const AVATAR_VERSION = /^[0-9a-f]{16}$/;
+
+/**
+ * The version of the photo an upstream `ETag` names: the first 16 hex of a SHA-256 over the validator
+ * with its weak marker and quotes removed. MiGallery derives the SAME string from the asset id the
+ * ETag is keyed on (`avatarVersionOfEtag` there), so a body served here can be checked against the
+ * version a client asked for. Pinned by the shared vector in `avatar-version.spec.ts`.
+ */
+export function avatarVersionOfEtag(etag: string): string {
+  return createHash('sha256')
+    .update(etag.replace(/^W\//, '').replace(/^"|"$/g, ''))
+    .digest('hex')
+    .slice(0, 16);
+}
+
+/** Who has a photo, and the version each photo is on when the gallery states it. */
+export interface AvatarPresence {
+  readonly present: Set<string>;
+  /** Only ids in `present`; EMPTY from a gallery that predates versions, which is "not stated". */
+  readonly versions: Map<string, string>;
+}
 
 @Injectable()
 export class AvatarService {
@@ -191,11 +215,27 @@ export class AvatarService {
    *   avatar as before. Logged once per call at warn, since the client then pays the refusals again.
    */
   async fetchAvatarPresence(userIds: readonly string[]): Promise<Set<string> | null> {
+    return (await this.fetchAvatarPresenceWithVersions(userIds))?.present ?? null;
+  }
+
+  /**
+   * {@link fetchAvatarPresence} plus the version each photo is on, when the gallery states it (an
+   * older one does not: `versions` is then empty and a client revalidates as before). A dev
+   * account's explicit avatar has no version either. The versions of members who chose "no photo"
+   * leave with them, so a withdrawn photo can never keep a version.
+   */
+  async fetchAvatarPresenceWithVersions(
+    userIds: readonly string[]
+  ): Promise<AvatarPresence | null> {
     const own = userIds.filter((id) => this.devAvatars.has(id));
     const upstream = await this.fetchGalleryPresence(userIds);
     if (upstream === null) return null;
-    const present = own.length === 0 ? upstream : new Set([...upstream, ...own]);
-    return this.withoutChosenNone(userIds, present);
+    const present = own.length === 0 ? upstream.present : new Set([...upstream.present, ...own]);
+    const kept = await this.withoutChosenNone(userIds, present);
+    if (kept === null) return null;
+    const versions = new Map<string, string>();
+    for (const [id, version] of upstream.versions) if (kept.has(id)) versions.set(id, version);
+    return { present: kept, versions };
   }
 
   /**
@@ -232,14 +272,53 @@ export class AvatarService {
     this.cache.forget(userId);
   }
 
+  /**
+   * The versions the gallery stated, held to what a URL part may be: only ids it also listed as having
+   * a photo, only 16 lowercase hex. Anything else is DROPPED and logged once per call, because an
+   * unreadable version must read as "not stated" (the client revalidates) and never reach a URL.
+   */
+  private versionsOf(raw: unknown, present: ReadonlySet<string>): Map<string, string> {
+    const out = new Map<string, string>();
+    if (raw === undefined) return out; // an older gallery: nothing stated, nothing to say
+    if (raw === null || typeof raw !== 'object' || Array.isArray(raw)) {
+      this.logger.warn('Avatar presence versions are not an object - clients will revalidate');
+      return out;
+    }
+    let dropped = 0;
+    for (const [id, version] of Object.entries(raw)) {
+      if (present.has(id) && typeof version === 'string' && AVATAR_VERSION.test(version)) {
+        out.set(id, version);
+      } else dropped++;
+    }
+    if (dropped > 0) {
+      this.logger.warn(
+        `Avatar presence: ${dropped} unusable version(s) dropped - those faces revalidate`
+      );
+    }
+    return out;
+  }
+
+  /**
+   * Drops the held copy of one member because a client asked for a version it does not match: the
+   * copy is older than the photo the presence answer named. This process only; logged, since a held
+   * copy found stale is the evidence the hour-long image lifetime is doing work.
+   */
+  forgetStale(userId: string): void {
+    this.logger.log(
+      `[AVATAR_VERSION] ${userId.slice(0, 8)}: held copy does not match the asked version, dropped`
+    );
+    this.cache.forget(userId);
+  }
+
   /** The gallery's half of {@link fetchAvatarPresence}. */
-  private async fetchGalleryPresence(userIds: readonly string[]): Promise<Set<string> | null> {
-    if (!this.avatarApiKey) return new Set();
-    if (userIds.length === 0) return new Set();
+  private async fetchGalleryPresence(userIds: readonly string[]): Promise<AvatarPresence | null> {
+    const nobody = { present: new Set<string>(), versions: new Map<string, string>() };
+    if (!this.avatarApiKey) return nobody;
+    if (userIds.length === 0) return nobody;
     const admission = this.health.admit();
     if (admission === 'skip') return null;
     try {
-      const response = await axios.get<{ withPhoto?: unknown }>(
+      const response = await axios.get<{ withPhoto?: unknown; versions?: unknown }>(
         `${this.avatarApiUrl}/api/users/avatar-presence`,
         {
           headers: { 'x-api-key': this.avatarApiKey },
@@ -256,7 +335,8 @@ export class AvatarService {
         );
         return null;
       }
-      return new Set(withPhoto.filter((id): id is string => typeof id === 'string'));
+      const present = new Set(withPhoto.filter((id): id is string => typeof id === 'string'));
+      return { present, versions: this.versionsOf(response.data?.versions, present) };
     } catch (error) {
       const status = axios.isAxiosError(error) ? error.response?.status : undefined;
       const detail = axios.isAxiosError(error)

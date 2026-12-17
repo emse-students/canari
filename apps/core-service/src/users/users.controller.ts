@@ -21,7 +21,7 @@ import {
 import type { Request, Response } from 'express';
 import { UsersService } from './users.service';
 import { UserBlocksService } from './user-blocks.service';
-import { AvatarService, AVATAR_SUBJECT_ID } from './avatar.service';
+import { AvatarService, AVATAR_SUBJECT_ID, avatarVersionOfEtag } from './avatar.service';
 import { ProfileEditService } from './profile-edit.service';
 import { ProfileCorrectionService } from './profile-correction.service';
 import { AlumniMergeService } from './alumni-merge.service';
@@ -447,8 +447,14 @@ export class UsersController {
     if (requested.some((id) => !AVATAR_SUBJECT_ID.test(id))) {
       throw new BadRequestException('ids must be identifiers');
     }
-    const withPhoto = await this.avatarService.fetchAvatarPresence(requested);
-    return { withPhoto: withPhoto === null ? null : requested.filter((id) => withPhoto.has(id)) };
+    const presence = await this.avatarService.fetchAvatarPresenceWithVersions(requested);
+    if (presence === null) return { withPhoto: null };
+    const withPhoto = requested.filter((id) => presence.present.has(id));
+    // `versions` ADDED BESIDE `withPhoto`, never instead of it: an installed client reads only the
+    // list. Left out when the gallery stated none (an older one), which a client reads as "not stated".
+    return presence.versions.size > 0
+      ? { withPhoto, versions: Object.fromEntries(presence.versions) }
+      : { withPhoto };
   }
 
   /**
@@ -534,6 +540,32 @@ export class UsersController {
       throw e;
     }
 
+    // A VERSIONED URL IS IMMUTABLE ONLY WHEN THE BODY IS THAT VERSION. `?v=` is what the presence
+    // answer said the photo was on; this process may still hold the photo from before (its image
+    // copy lives an hour), and caching that body for ever under the new version is the "old photo for
+    // ever" defect. So the version is CHECKED against the body's own validator: equal, the URL is
+    // immutable; different, the held copy is dropped and the gallery asked once more; still
+    // different, the answer is served revalidating like an unversioned URL. No version asked, or a
+    // body with no validator: the revalidating answer, as before.
+    const askedVersion = typeof req.query.v === 'string' ? req.query.v : undefined;
+    let versionMatches = false;
+    if (askedVersion !== undefined && outcome.kind === 'image' && outcome.etag) {
+      versionMatches = avatarVersionOfEtag(outcome.etag) === askedVersion;
+      if (!versionMatches) {
+        this.avatarService.forgetStale(userId);
+        try {
+          outcome = await this.avatarService.fetchUserAvatar(userId);
+        } catch (e) {
+          log('rejected', e instanceof HttpException ? e.getStatus() : 500);
+          throw e;
+        }
+        versionMatches =
+          outcome.kind === 'image' &&
+          outcome.etag !== undefined &&
+          avatarVersionOfEtag(outcome.etag) === askedVersion;
+      }
+    }
+
     if (outcome.kind === 'absent') {
       log('absent', 404);
       res.set({ 'Cache-Control': 'public, max-age=600' });
@@ -564,9 +596,11 @@ export class UsersController {
     // `no-cache` is "store it, revalidate before every reuse" - NOT `max-age=86400`, which republished
     // an upstream `no-cache` as fresh for a day and made a changed photo invisible that long. `public`
     // stays so the edge may keep the bytes; the validator is what makes asking cheap.
+    // IMMUTABLE ONLY WHEN `?v=` WAS PROVEN AGAINST THIS BODY (above), and `private`: the answer
+    // depends on the reader's token, so an edge must not hand it out without the origin's check.
     res.set({
       'Content-Type': outcome.contentType,
-      'Cache-Control': 'public, no-cache',
+      'Cache-Control': versionMatches ? 'private, max-age=31536000, immutable' : 'public, no-cache',
     });
     // THE ORIGIN'S VALIDATOR RATHER THAN A PROXY'S INVENTION - AND THAT IS ALL IT IS.
     //
