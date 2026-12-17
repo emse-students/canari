@@ -337,8 +337,10 @@ describe('the builder records what it posted and keeps the stamps current', () =
     // What it still retires is what the open app takes over: rings, and the open-the-app notices.
     expect(retireBody).toContain('channelId == CHANNEL_CALLS');
     expect(retireBody).toContain(
-      'OUTBOX_NUDGE_NOTIF_ID, NEW_DEVICE_NOTIF_ID, WAKE_UNAVAILABLE_NOTIF_ID'
+      'OUTBOX_NUDGE_NOTIF_ID, NEW_DEVICE_NOTIF_ID, FixedNotifIds.BACKGROUND_FAILURE'
     );
+    // The wake line goes with its own gate, never on a plain resume (an envelope wake may stand behind it).
+    expect(retireBody).not.toContain('WAKE_UNAVAILABLE_NOTIF_ID');
     for (const forbidden of [
       'CHANNEL_MESSAGES',
       'CHANNEL_MENTIONS',
