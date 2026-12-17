@@ -8,6 +8,7 @@
   import PageContainer from '$lib/components/layout/PageContainer.svelte';
   import PageHeader from '$lib/components/layout/PageHeader.svelte';
   import { onMount } from 'svelte';
+  import { SvelteURLSearchParams } from 'svelte/reactivity';
   import { afterNavigate, goto } from '$app/navigation';
   import { page } from '$app/state';
   import {
@@ -262,7 +263,7 @@
     // The parameter is spent once read: a reload or a return would otherwise reopen a detail the
     // reader closed and repeat the toast. Tapping the same notice again is a new navigation to the
     // same address, which arrives here again.
-    const rest = new URLSearchParams(search);
+    const rest = new SvelteURLSearchParams(search);
     rest.delete('event');
     const kept = rest.toString();
     void goto(`${resolve('/calendar')}${kept ? `?${kept}` : ''}`, { replace: true, reset: false });
