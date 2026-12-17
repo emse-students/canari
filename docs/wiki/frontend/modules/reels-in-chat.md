@@ -714,7 +714,7 @@ reel message does, and nothing sends one until RC-4 (behind its OFF switch); the
   (`every_sentence_is_written_in_both_languages`).
 - **NOT verified: everything native.** Kotlin, Swift and Objective-C++ were neither compiled nor run
   for this package (the change there is comments only), and no phone has shown the line. **Owed: check
-  [B-reel](../../device-verification.md#b-reel-a-canareel-announces-itself-on-the-lock-screen-of-a-killed-app---owed-on-both-platforms)**
+  [B-reel](../../device-checks-push.md#b-reel-a-canareel-announces-itself-on-the-lock-screen-of-a-killed-app)**
   on the Mi 9T and the iPhone 12 - a DM, a group and a salon, app killed, in French and English -
   which needs a sender with the RC-4 writer switched on.
 
@@ -1593,7 +1593,7 @@ the bench; its half is read on the server. Evidence: `<harness-dir>/a1-bench/r11
 | The same, B -> A | B, A | **PASS** | B's take in A's DM (`0:03`), A's viewer plays it (`[reel-viewer] opened`, `settled`) |
 | A reel in a group, A -> B and B -> A | A, B | **PASS** | A -> B: `1 of 1 went`, B's lock screen reads it under the group's title and B's group draws the tile; B -> A: A's push service decrypts it as a reel (`decryptProto: success type=media`) and posts it under the group's title - A's tile itself not opened |
 | No forward on a reel message | A | **PASS** | the bubble's menu offers Repondre, Epingler, Supprimer - no forward, no copy of the media |
-| B-reel, the lock-screen line (French) | A, B | **PASS** | see [device-verification B-reel](../../device-verification.md#b-reel-a-canareel-announces-itself-on-the-lock-screen-of-a-killed-app---owed-on-both-platforms) |
+| B-reel, the lock-screen line (French) | A, B | **PASS** | see [device-verification B-reel](../../device-checks-push.md#b-reel-a-canareel-announces-itself-on-the-lock-screen-of-a-killed-app) |
 | "Envoyer a..." from the camera tab to three conversations (RC-12/RC-13) | A, B, server | **PASS** | the sheet: feed row first, then the group and two DMs; "Envoyer (3)", toast "Envoi a 3 conversations"; ONE preparation, ONE upload, three sends: `take ... upload started for its 3 send(s)`, `done in 2086 ms: 1430629 -> 583311 bytes`, `every send settled, 3 of 3 went`; B shows the reel in the DM AND the group; the third DM's peer has no phone here, so its conversation is read on the server: 2 queued rows for 1 recipient at the send's second |
 | A take over the chat cap withheld from the chats | A | **PASS** | a 62 s take: every conversation row disabled, under "Cette video depasse 60 s : elle ne peut etre que publiee, pas envoyee en conversation." |
 | The sender's "Supprimer pour tout le monde" | A, B | **PASS** | A: `take ... withdrawn (its last standing message was deleted for everyone) - its file ... is released`, `chat reel ... released: HTTP 200`; both phones draw "Ce message a ete supprime." |

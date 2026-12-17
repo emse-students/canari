@@ -529,7 +529,7 @@ every plugin with a JS command surface, and an exemption there is how that test 
 | Storage | IndexedDB `CanariDBLog`, store `chunks`, auto-increment keys (two web tabs never collide), an index on each record's size. The same database on the web and in the Tauri WebView: one implementation, nothing native to verify. |
 | Write | Batched in memory, written as **one new record per batch**: at 32 KiB or 200 lines, when the app leaves the screen (`onAppScreenChange`, which is the only honest signal on Android, plus `pagehide`), and before an export. **Never on a timer.** Nothing already written is rewritten. |
 | Write on events that matter | A process or WebContent kill loses the unwritten batch, exactly the lines that explain it (an iPhone call died in setup and its export had NO line from four minutes before the death until the cold relaunch). So the batch is ALSO written on every ERROR line (a WARN rides along in the next batch) and at `flushAppLogAtMilestone(reason)`, called by `CallService` at call start, accept, the first offer sent (the negotiationneeded path) or received, the first connection and the end (once per call, after `cleanup`'s own lines; each writes a `[APPLOG] milestone: <reason>` line, so a log that stops is read against the last milestone). Bounded by events, never by line volume: L, I and W lines never ask for a write, requests coalesce (one write in flight, at most one queued, which takes everything pending). The ring is bounded by size AND by record count (512), so many small writes cannot grow the (key, size) walk each write does. Still no timer. |
-| Unclean end | A `localStorage` marker (`canari_applog_on_screen`) is set while the app is on screen (`1`), set to `leaving:<epoch ms>` at the leave-screen edge (`onAppScreenChange` false, `pagehide`), and cleared only once THAT edge's leave-screen write has settled - landed, or cut short by the suspension and kept for the return (said at the time). It used to be cleared synchronously at the edge, so a process killed while the write was on its way lost the session's last lines AND the report of their loss (owner's Android log, 2026-11-25: a session's last minutes vanished with no line at the next boot). A marker still set at boot, on the mobile shells only, the ones with the `canari:foreground` contract (two browser tabs share `localStorage`, and a desktop quit may fire neither `visibilitychange` nor `pagehide`), logs ONE line. `1` is a W, `the previous session ended while on screen (killed or crashed) - last written line at <stamp>`: nothing normal ends a session in front. `leaving:` is an I, `the previous session's leave-screen write never settled (killed while leaving, or suspended and reclaimed in background) - left the screen at <stamp>, last written line at <stamp>`, on every platform: WebKit settles a write it suspended only on RESUME, so a backgrounded iOS app jetsammed mid-write leaves exactly the marker a kill leaves (and Android's cached-app freezer can do the same). The marker cannot tell a fault from a normal reclaim, and a normal reclaim must never be reported as a fault, so the line accuses nothing - it marks where the log may have lost its last lines. A jetsam after the write settled finds the marker cleared and is never reported. **Owed a phone reading** (WebKit commits `localStorage` asynchronously): background, wait, kill, relaunch, confirm no false report - [readings](../device-verification.md#the-readings-of-2026-11-23-180-alpha3-iphone-12-the-resume-from-settings-the-pushes-name-and-logo-the-banners-the-share-logos-the-ios-27-launch). |
+| Unclean end | A `localStorage` marker (`canari_applog_on_screen`) is set while the app is on screen (`1`), set to `leaving:<epoch ms>` at the leave-screen edge (`onAppScreenChange` false, `pagehide`), and cleared only once THAT edge's leave-screen write has settled - landed, or cut short by the suspension and kept for the return (said at the time). It used to be cleared synchronously at the edge, so a process killed while the write was on its way lost the session's last lines AND the report of their loss (owner's Android log, 2026-11-25: a session's last minutes vanished with no line at the next boot). A marker still set at boot, on the mobile shells only, the ones with the `canari:foreground` contract (two browser tabs share `localStorage`, and a desktop quit may fire neither `visibilitychange` nor `pagehide`), logs ONE line. `1` is a W, `the previous session ended while on screen (killed or crashed) - last written line at <stamp>`: nothing normal ends a session in front. `leaving:` is an I, `the previous session's leave-screen write never settled (killed while leaving, or suspended and reclaimed in background) - left the screen at <stamp>, last written line at <stamp>`, on every platform: WebKit settles a write it suspended only on RESUME, so a backgrounded iOS app jetsammed mid-write leaves exactly the marker a kill leaves (and Android's cached-app freezer can do the same). The marker cannot tell a fault from a normal reclaim, and a normal reclaim must never be reported as a fault, so the line accuses nothing - it marks where the log may have lost its last lines. A jetsam after the write settled finds the marker cleared and is never reported. **Owed a phone reading** (WebKit commits `localStorage` asynchronously): background, wait, kill, relaunch, confirm no false report - [readings](../device-verification.md). |
 | Bound | After each write, the oldest records are deleted until the total is under **2 MiB** (UTF-16 code units; a redacted line is ASCII). Rotation is by SIZE. The newest record is never evicted. |
 | Failure | No IndexedDB (stops for the process) or a failed write ON screen. **A failed write on screen no longer ends the writer** (a real defect found while investigating the 2026-12-15 loss, NOT its cause: one failure ended persistence for the session, and its own accusing line sat in the batch it could never write): the state reads `failed`, the failure is said ONCE per streak at `error` (`[APPLOG] the in-app log is no longer written to disk`), the lines stay queued in a 256 KiB memory tail (oldest dropped and counted), and the next write the app asks for anyway (every 200 new lines, an ERROR, a milestone, leaving the screen, an export) tries again; the first to land returns the state to `ok` and logs `written to disk again after N failed write(s)`. A `localStorage` marker (`canari_applog_write_failed`, mobile shells) holds the time of the first failed write until one lands: still set at the next boot, that boot warns `the previous session's log writer stopped at <stamp> and never resumed`, with the last line that reached disk. **The 2026-12-15 loss was the cadence, plus iOS** (iPhone 12 and Mi 9T, `1.10.3-alpha.3`): the writer was alive (Mi 9T read over CDP: quota 127 MB of 10.8 GB, 158 rows, newest 08:21:44, one more chunk at 08:31 when the photo picker hid the page), lines are written per batch (200 lines, an ERROR, a milestone, leaving the screen), and the iPhone's leave-screen write was cut by the suspension before it committed (boot line `the previous session ended while on screen - last written line at 07:57:56`; each home press before a pull lost its flush). **The background task did NOT fix it (read 2026-12-15, `1.10.3-alpha.7`, bench iPhone 12):** with lines pending, the file ended 40-60 s before the home press and stayed there for 70 s; the lines landed only at the next launch. The ring is IndexedDB, written by the WebContent process, which iOS suspends independently of the app process's `holdWhileLeaving` task. The fix is the native hand-off in the next row. The export header names the state. **The export still reads the ring already on disk** - it read the memory tail alone, 19 KB against 191 KB stored (iPhone 12, 1.2.9-alpha.3). Not a second storage path. |
 | Write cut short off screen | WebKit aborts the IndexedDB transaction in flight when it suspends a backgrounded WebView, so on iOS the leave-screen flush lost that race (`log write failed` 69 ms after `[LIFECYCLE] App in background`, alpha.2 and alpha.3). A write that fails while the app is OFF screen (known from the same `onAppScreenChange` that asked for it) is not a storage failure: its lines go back in front, the connection is dropped, the batch thresholds stop asking until the app is back, and the return writes them. WebKit delivers that abort on RESUME, so the app may already be on screen when it arrives: the hold then applies only while the app is still off screen, and otherwise the lines are written again at once. One `info` line says so. `appLog.test.ts` pins it. |
@@ -1220,7 +1220,7 @@ Notification Center over an open app was lost. The fix:
   mirror line leaves with the next native drain.
   **Read on the iPhone 12 on `1.8.4-alpha.9` (2026-12-01):** a reply from a card over the app on the
   Home screen went `route NATIVE`, `drainOutboxBackground: 1 sent, 0 remaining`, and reached the peer
-  once without the app being opened ([readings](../device-verification.md#the-readings-of-2026-12-01-184-alpha9-build-100800409-the-extension-memory-the-quick-reply-the-notes-avatar-the-offline-writes-and-drafts)).
+  once without the app being opened ([readings](../device-verification.md)).
 - When the guard holds, `CanariHandQuickReplyToPage` APPENDS the reply to
   `pending_quick_replies.ndjson` (one `O_APPEND` line) and dispatches `canari:quick-reply`.
 - **The line is SEALED and names the ACCOUNT THE NOTIFICATION WAS ADDRESSED TO (reviews A2, M3).**
@@ -1463,7 +1463,7 @@ destination column is what the app opens, the coverage column is what a test or 
 | Notification | Channel | Destination field | App opens | Pinned by | Verdict |
 |---|---|---|---|---|---|
 | DM / group message | FCM + APNs (NSE) | `groupId` | `/chat`, conversation selected through `notifNav` (survives PIN, login, cold start) | NOTIF-7/7b `pending`; `notificationRouting` tests | routes; **no scroll to the message** (opens at the unread marker, by design) |
-| Message reaction | FCM + APNs | `groupId` | same conversation | NOTIF-15 ([read 2026-12-11](../device-verification.md#reaction-notification-reading-2026-12-11)) | routes |
+| Message reaction | FCM + APNs | `groupId` | same conversation | NOTIF-15 ([read 2026-12-11](../device-verification.md)) | routes |
 | Salon (community) message | FCM + APNs (NSE writes `chat/channel_<id>`) | `channelId` | `/communities`, channel selected, community derived by the sidebar | **NOTIF-7c / 7d `pending`** | routes by code; phone layout never read |
 | Mention, reply, comment on my post/comment | FCM + APNs | `postId` | `/posts/<id>` with comments open | `push-target.spec`, `deepLinkRoutes.test` | routes; **no comment anchor** (a long thread is not scrolled to the comment) |
 | Reaction to a post | FCM + APNs | `postId` | `/posts/<id>` | same | routes |
@@ -1478,7 +1478,7 @@ destination column is what the app opens, the coverage column is what a test or 
 | `alumni_merge_done` | none (`skipPush`) | merge id | in-app row only, `/profile`; floor `1.10.1` | `notificationTarget.test` | no push by design ([decision](../decisions/2026-12-11/the-merged-alumnus-is-told-by-an-in-app-notice-only.md)) |
 | `live_cut`, `live_suspended`, `live_withdrawn` (WP-L8b, 2026-10-21) | FCM + APNs | `target: 'notifications'` (wins over `postId`, the live's or the member's id) | `/notifications`, where the inert row says it | `push-target.spec`, `deepLinkRoutes.test`, `deepLinkHostsDeclared.test` | never run on a phone; never muted by a category ([lives](../services/lives-moderation.md#the-strike-ladder)) |
 
-A push whose target is `notifications`, tapped while `/notifications` is ALREADY the open page, is a `goto` to the same route: the page does not remount, so its `onMount` read never runs. The page re-reads on `afterNavigate` when the navigation lands on the route it left (`isReentryOfSameRoute`), once, and a fresh mount from another route is not a re-entry (fixed 2026-11-18; [entry, closed by the S5 readings](../device-verification.md#the-phone-readings-of-2026-11-18-s5-170-alpha12-the-alpha12-fixes-on-both-phones)).
+A push whose target is `notifications`, tapped while `/notifications` is ALREADY the open page, is a `goto` to the same route: the page does not remount, so its `onMount` read never runs. The page re-reads on `afterNavigate` when the navigation lands on the route it left (`isReentryOfSameRoute`), once, and a fresh mount from another route is not a re-entry (fixed 2026-11-18; [entry, closed by the S5 readings](../device-verification.md)).
 | Incoming call | FCM silent frame | `groupId`, `callId` | `/chat`, accept recorded | NOTIF rows | HELD: `CALLS_ENABLED = false` |
 | Browser (web) notification | `new Notification` from a WebSocket frame, **no service worker, no web push** | `conversationId` | `chatDeepLinkRoute` | `useNotifications.webClick.test` | **was `/chat` for a salon, fixed on the branch**; a closed tab gets nothing |
 
@@ -2429,7 +2429,7 @@ without a lag the eye sees, the picker opening, and VoiceOver reading the four n
 
 **MEASURED 2026-11-04, FIXED BY THE DOCUMENT-ANCHORED RECT (below); the phone reading after the fix is owed.**
 The history that follows is kept for its reasoning. This was found on the iPhone 12 with `v1.2.9-alpha.7`
-([device-verification](../device-verification.md#the-iphone-12-readings-of-v129-alpha7-2026-10-17), 3b).
+([device-verification](../device-verification.md), 3b).
 The conversation was a DM whose last message is a tall video. The keyboard rose
 (`overlap=301 -> webview height 543`). The web composer was drawn at 487 pt, where it belongs.
 The native "+" was at 186 pt, and the glass header was off the top of the screen. That is EVERY
@@ -2680,7 +2680,7 @@ Nothing of that detection remains.
 Desktop, iOS and the web are unchanged (the dialog or the browser download). The attach pickers
 (`nativeAttachPicker.ts`, `plugin-dialog`'s `open`) leave the app the same way and are not touched
 here. Read on the Mi 9T on 2026-12-13 (`1.10.2-alpha.3`): PASS
-([reading](../device-verification.md#the-readings-of-2026-12-13-1102-alpha3-a-download-lands-in-downloads-with-no-save-dialog)).
+([reading](../device-verification.md)).
 
 ### The process exists before the first unlock, and nothing in it may assume otherwise (WP-DIRECTBOOT-1)
 
@@ -2908,7 +2908,7 @@ being a SIGABRT from the looper callback, so read the frames below `cb_handler` 
 `kotlin/RustWebChromeClient.kt`), proves each check against the upstream code it
 replaces, and asserts the `=` pin names the fork's version and a lockfile entry with no registry `source`. The device
 reading is owed:
-[device-verification](../device-verification.md#wmp-the-wry-main-pipe-after-an-activity-destroy---owed-on-android).
+[device-verification](../device-checks-native.md#wmp-wry-main-pipe-after-activity-destroy).
 
 **One hunk is PERMANENT, so the fork is no longer deleted when upstream carries the main-pipe fixes.**
 `src/android/kotlin/RustWebView.kt` (a Kotlin template, not Rust) overrides
@@ -2933,7 +2933,7 @@ when `open` turns false, **without `history.back()`** (the owner is usually abou
 asynchronous traversal after the router's push is the bug the drain's comment names): the browser
 entry becomes the ghost `onPopState` already skips. Tests: `Modal.dismissal.svelte.test.ts` and
 `historyOverlayStack.test.ts`. The mechanism is proven in jsdom; **the reading owed** is the original
-one on a phone ([device-verification](../device-verification.md#v-the-camera-swipe-on-a-fresh-feed-after-publishing---owed-on-android)).
+one on a phone ([device-verification](../device-checks-ui.md#check-v---camera-swipe-on-a-fresh-feed-after-publishing)).
 
 ### The right-edge back gesture is excluded over the message list, and only there (2026-10-14)
 
@@ -4092,7 +4092,7 @@ web push actions exist.
 ### How a reaction notifies its author - the one account
 
 **This is the ONE statement of the current truth** (read on the Mi 9T on 2026-12-11, 1:1 and group, 3 runs
-per state: [the reading](../device-verification.md#reaction-notification-reading-2026-12-11)); every
+per state: [the reading](../device-verification.md)); every
 other page links here. A reaction reaches its author by TWO independent triggers, deduplicated by
 identity (below), and the author sees a SYSTEM NOTIFICATION or nothing - never an in-app line:
 
@@ -4128,7 +4128,7 @@ iOS: the NSE and `willPresent`, collapse id `reactionCollapseId`. Every client: 
 (`useMessaging`) asks the pure decision in `utils/chat/reactionNotification.ts`, which draws it when
 the conversation is off screen and the frame is LIVE (the app's foreground state is not a term).
 
-**Measured on Android only.** The iPhone was last read on `1.7.0-alpha.10` ([2026-11-18](../device-verification.md#the-phone-readings-of-2026-11-18-170-alpha10-the-iphone-broadcasting-and-reactions-in-a-group-a-salon-and-a-locked-iphone)); the code path is the same server push plus `reactionCollapseId`.
+**Measured on Android only.** The iPhone was last read on `1.7.0-alpha.10` ([2026-11-18](../device-verification.md)); the code path is the same server push plus `reactionCollapseId`.
 
 **Decided 2026-11-14 vs shipped.** The privacy order said "DM reactions travel as an MLS frame, never as
 a plaintext push side channel" ([decisions](../decisions/owner-decisions-of-2026-11-14.md)); what ships
@@ -4268,8 +4268,8 @@ identity makes the two posts one:
 push, so the frame is their only trigger and a hidden tab or an idle window is told.
 
 **What only a phone can say** (the background reading,
-[readings](../device-verification.md#the-phone-readings-of-2026-11-18-m1-and-i1-170-alpha11); the iOS
-identity reading, read PASS on `1.7.0-alpha.10` ([readings](../device-verification.md#the-phone-readings-of-2026-11-17-170-alpha10-both-phones-and-the-rig)). That iOS replaces a delivered LOCAL notification by a remote one with the same
+[readings](../device-verification.md); the iOS
+identity reading, read PASS on `1.7.0-alpha.10` ([readings](../device-verification.md)). That iOS replaces a delivered LOCAL notification by a remote one with the same
 `apns-collapse-id` (and the reverse) is what a post's twin already relies on, and is proven by no
 test here: a reaction under Control Center shows ONE entry (a second sound on the replacement is
 acceptable), and a reaction while ACTIVE on another screen keeps an entry (the `List` answer).
@@ -4360,7 +4360,7 @@ guards the post's own awaits, and can only stand a post down. No timer.
 Tests: `appForeground.test.ts`, `appForeground.contract.test.ts`, `arrivalRuntime.ios.test.ts`,
 `useMessaging.reactionNotification.svelte.test.ts`, `reactionNotification.test.ts`,
 `useMessaging.latePost.svelte.test.ts` (the write held open while the reader leaves, and its control), `useNotifications.iosAnnounced.svelte.test.ts`. Owed on the iPhone:
-[the alpha.2 reading](../device-verification.md#the-readings-of-2026-11-23-180-alpha2-the-resume-with-salons-the-share-shortcuts-the-keyboard-on-a-photo-dm-the-inactive-iphone).
+[the alpha.2 reading](../device-verification.md).
 
 #### Background MLS decrypt ladder
 
@@ -4668,7 +4668,7 @@ background `fetchCommitsFromBackend` failure line now end with
 (`ConnectivityManager.getRestrictBackgroundStatus`) and the active network's `INTERNET` and
 `VALIDATED` capabilities. A validated network with no restriction leaves the resolver; `ENABLED` or no
 validated network is the OS withholding the network from a background app. Nothing else changed.
-**Settled 2026-12-07 on the Mi 9T** ([reading](../device-verification.md#the-mi-9t-readings-of-2026-12-07-190-alpha7-battery-saver-and-data-saver-hold-a-wake-and-the-next-chance-delivers-it)):
+**Settled 2026-12-07 on the Mi 9T** ([reading](../device-verification.md)):
 it is the OS. Under Battery Saver the app's uid reads `effective=BATTERY_SAVER|APP_BACKGROUND` even on a
 validated Wi-Fi, so the `CONNECTED` job waits; the next push's FCM allowlist window runs it.
 
@@ -4686,7 +4686,7 @@ withdrawal on real threads), `WakeAnswerTest` (every failure's cause), `NetworkD
 (`restricted`, `recovery`); the service's shape (`pushWakeReplay.test.ts`: no dispatcher in a replay,
 the pass and the fetch off the lane, the draw recorded at the post, the recovery watch on the pass
 thread and the unmetered job, the start-up hand-back off the main thread). Read on the Mi 9T, every item PASS
-(2026-12-03 and [2026-12-07](../device-verification.md#the-mi-9t-readings-of-2026-12-07-190-alpha7-battery-saver-and-data-saver-hold-a-wake-and-the-next-chance-delivers-it)).
+(2026-12-03 and [2026-12-07](../device-verification.md)).
 
 #### One lane for everything that touches `mls.bin`
 
@@ -5791,7 +5791,7 @@ said nothing.
 `androidPlayRecommendations.test.ts` holds the actionable half - the two Gradle facts, the theme
 parent, the icon size and every `BitmapFactory` call having options. **What it cannot hold is whether
 the shrunk APK still works**, since the debug build type never minifies: that is
-[device-verification check R](../device-verification.md#r-the-shrunk-release-apk-actually-runs---owed-on-android).
+[device-verification check R](../device-checks-release.md#check-r---release-r8-shrunk-apk-still-behaves).
 
 ### The release names its ABIs, and a 32-bit phone was lost without a word (2026-11-21)
 
@@ -6084,7 +6084,7 @@ file is a half-written handoff, not an answer: it is left in place and the Keyst
 send made from a merely backgrounded app authenticated with an invalidated secret and got `403`,
 while a KILLED app worked perfectly - FCM starts a fresh process, `onCreate` migrates the file, and
 the Keystore is valid again. That asymmetry is why the defect survived a passing measurement; see
-[check K](../device-verification.md#the-backgrounded-run-that-failed-and-the-defect-it-found).
+[check K](../device-checks-push.md#k-notification-quick-reply).
 
 **A failed background send owns the notification it came from.** Android consumes the `RemoteInput`
 when the action fires and draws a spinner it never resolves, so `handleReply`'s failure branch
@@ -6732,7 +6732,7 @@ entry points that answer a bare boolean ([entry](../backlog.d/android-native-and
 Tests: `process_logger::tests` (a record before the sink reaches the fallback; after it, the sink only;
 a second sink is refused; the fallback drops `openmls` and trace as the plugin does, and a module merely
 starting with the same letters is kept). Android-only code compiles on CI's Android job. Read on the Mi 9T
-(2026-12-01, `1.8.5-alpha.3`; [readings](../device-verification.md#the-phone-readings-of-2026-12-01-night-185-alpha3-the-content-free-wake-on-the-mi-9t-the-mail-cold-start-the-killed-app-rust-half)):
+(2026-12-01, `1.8.5-alpha.3`; [readings](../device-verification.md)):
 a killed-app text push logged `[PushText]` and `[mls_core::state]`, and a re-admission Welcome logged `[BG_JOIN]`.
 
 ## sqlx does not log its statements (1.9.0-alpha.5, 2026-12-06)
@@ -6748,7 +6748,7 @@ a statement was for). Two sources, two fixes, both leaving a SLOW statement (pas
   warn: `level_for("sqlx::query", Warn)` in `log_plugin_builder`, and the same cap in the Android process
   logger's fallback sink before the plugin attaches (`process_logger::QUIET_STATEMENT_TARGET`).
 
-The reading that proved the cause is in [device-verification](../device-verification.md#the-readings-of-2026-12-06-190-alpha5-100900005-native-sqlite-354-the-boot-pull-the-mention-list-a-swipe-from-recents-the-media-sessions); the count of `sqlx::query` lines in a cold start's logcat on the next alpha is the check (expected 0).
+The reading that proved the cause is in [device-verification](../device-verification.md); the count of `sqlx::query` lines in a cold start's logcat on the next alpha is the check (expected 0).
 
 ## An unresolvable host is not a held lock, and a 429 is not retried (1.9.1)
 
@@ -6965,4 +6965,4 @@ for every size, and nothing whole in the page above what the server could take a
   ranges too and releases it. The Swift change is verified by compiling in CI only; there is no local
   Swift build on the Windows bench.
 
-**Read on `1.10.3-alpha.3` (iPhone 12, 2026-12-15): PASS.** A 3:42 4K60 HEVC video (335 916 076 bytes) was picked, attached after the compression and published with the WebContent alive. The system copy took about 2 min 18 s, against 2 min 16 s on `1.10.2`: `.current` did not shorten it. The compression-end and upload lines are missing from the pulled ring (the leave-screen write was cut by the iOS suspension, held open since, [the in-app log](#the-in-app-log)); [readings](../device-verification.md#the-reading-of-2026-12-15-1103-alpha3-101000303-iphone-12-a-long-video-picked-in-the-post-composer).
+**Read on `1.10.3-alpha.3` (iPhone 12, 2026-12-15): PASS.** A 3:42 4K60 HEVC video (335 916 076 bytes) was picked, attached after the compression and published with the WebContent alive. The system copy took about 2 min 18 s, against 2 min 16 s on `1.10.2`: `.current` did not shorten it. The compression-end and upload lines are missing from the pulled ring (the leave-screen write was cut by the iOS suspension, held open since, [the in-app log](#the-in-app-log)); [readings](../device-verification.md).

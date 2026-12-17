@@ -986,7 +986,7 @@ next one's symptom names the wrong cause.
   `--build-only` stops after the build and its assertions and touches no phone, because the
   questions that matter most are asked of the ARTIFACT: what a shipped library compiles was settled
   by counting a string in it against a control, and a runtime probe on a development ROM could
-  corroborate neither half ([device-verification](../../docs/wiki/device-verification.md#r-the-shrunk-release-apk-actually-runs---owed-on-android)).
+  corroborate neither half ([release checks](../../docs/wiki/device-checks-release.md#check-r---release-r8-shrunk-apk-still-behaves)).
 
   **Everything it needs is DISCOVERED, which is why the paragraph below went stale.** The SDK comes
   from `ANDROID_HOME`, then `ANDROID_SDK_ROOT`, then `%LOCALAPPDATA%/Android/Sdk`; the NDK is the
@@ -1034,7 +1034,7 @@ next one's symptom names the wrong cause.
     install leaves DENIED while every push row assumes it granted. Its refusal names the side too:
     `INSTALL_FAILED_UPDATE_INCOMPATIBLE` is symmetric, and it said "the APK is a RELEASE build" in
     both directions until 2026-09-24, when the phone was the release one
-    ([device-verification](../../docs/wiki/device-verification.md#before-you-start)).
+    ([bench rules](../../docs/wiki/device-bench.md#rules-of-a-reading)).
   - **`--target aarch64` is not needed and its absence is not a warning to fix.** A full build prints
     "There are no .so files available to package in the APK for armeabi-v7a, x86, x86_64" and
     packages arm64 alone, which is what the Pixel 6a runs. Measured 2026-08-24 on v0.14.4.
@@ -1255,7 +1255,7 @@ per group. **-4 opens its gate window two seconds before its start**: docker rea
 exactly, and a `REJECT` line that followed the start by well under a second was dropped on dev, so the cause is
 the offset between the host's clock and the container's. **What the rows narrate** (`LEAF_ROW_NARRATION`,
 `LEAF_REVOKED_WIPE_NARRATION`, `LEAF_REVOKED_REFUSALS`) is each sentence read on a run, at its level; a line it
-does not name is dirt, and a defect (the group-creation placeholder, fixed by #3666 and [read](../../docs/wiki/device-verification.md#the-leaf-refresh-rows-on-the-web-rig-2026-11-16-170-alpha2-then-alpha3-dev-builds-dev9ca790c-and-dev68983e3))
+does not name is dirt, and a defect (the group-creation placeholder, fixed by #3666 and [read](../../docs/wiki/device-verification.md))
 is filed, not narrated. Judgements in `leafrows.mjs`, pinned by `archive/leaf-selftest.mjs`.
 ```sh
 bun archive/gap.mjs --row GAP-1|GAP-2   # frames ahead of their commits; past-epoch frames again

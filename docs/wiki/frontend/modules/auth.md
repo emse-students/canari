@@ -1657,7 +1657,7 @@ observed); `utils/deviceReset.revokedScope.test.ts` (the scope, both branches); 
 the wipe owed); `composables/session/signOutDuringLogin.test.ts` (a refused sign-in's login ends
 the process session, the one end that clears an orphan). **Native, verified by
 compiling and host tests only**: the A -> B -> A -> B reading on the iPhone 12 bench phone,
-[device-verification AS](../../device-verification.md#as-two-accounts-on-one-iphone-install-a---b---a---b---owed-on-the-iphone-12-before-the-stable),
+[device-verification AS](../../device-checks-auth.md#as-two-accounts-on-one-iphone-install-a-b-a-b),
 is owed after a pre-release and before a stable
 ([backlog](../../plan.md#readings-owed)).
 
@@ -1740,7 +1740,7 @@ folded in once until the floor reached `1.7.0`, and the App Group's copy holds w
 lifecycle copy put there; a seed stored after that copy is lost to pushes only, until its session
 rotates ([legacy-compatibility](../../legacy-compatibility.md#entries-170-retires-the-floor-raise-of-both-estates-once-both-stores-serve-170)). Pinned by the `graine_mirror_tests` in `push.rs`, `accountLocalWipe.test.ts` and
 `iosMlsMirror.test.ts`; owed one bench reading
-([device-verification](../../device-verification.md#the-seed-mirror-labelled-by-account---owed-2026-11-07)).
+([device-verification](../../device-checks-wake-and-lifecycle.md#seed-mirror-labelled-by-account)).
 
 ### How often the sheet comes back - the biometric cadence (2026-09-28)
 

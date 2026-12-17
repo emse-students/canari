@@ -940,7 +940,7 @@ without a `returnTo` - and while that navigation is in flight the page SHOWN is 
 handler now reads `navigating.to?.url` (else the current location) through `loginAfterSessionExpiry`
 (`utils/internalPath.ts`, tested) BEFORE `clearAuth` awaits, so the same `returnTo` the layout's own
 redirect would have built survives; the root and the sign-in pages stay bare. Source guard:
-`sessionExpiredRelease.test.ts`. The hardware reading is [check H](device-verification.md#h-deep-link-from-an-os-notification-tap---re-opened-on-android), step 4.
+`sessionExpiredRelease.test.ts`. The hardware reading is [check H](device-checks-push.md#h-deep-link-from-an-os-notification-tap), step 4.
 
 ### Two ways that target was still lost (Mi 9T, 2026-11-15: 2 of 4 taps signed in to the wrong page)
 

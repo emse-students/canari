@@ -448,7 +448,7 @@ others took `Message received for an unknown channel` until a reload.
 one salon of two raised no badge, 3 times in 5; on the Mi 9T (`1.7.0-alpha.5`), a private salon granted
 AFTER the join raised none for any message until it had been opened once (`salon-priv` for its first,
 `salon-priv2` for both of two, still none a minute later), while every message was in the salon on
-opening ([device-verification](../../device-verification.md#the-mi-9t-readings-of-2026-11-16-on-170-alpha5)).
+opening ([device-verification](../../device-verification.md)).
 
 - **Cause, read in the code.** A salon's live tally counts a DRAWN row: `channel.message.created` opens
   the frame and hands a body to `addMessageToChat`, which raises the count. A salon granted (or a
@@ -477,7 +477,7 @@ opening ([device-verification](../../device-verification.md#the-mi-9t-readings-o
   a burst of three counted by two requests) - all four fail without the fix, and the two last fail
   each on its own mutation (joining allowed, the owed loop removed).
 - **Read on both phones:** the Mi on `1.7.0-alpha.6`, the iPhone's invite-then-burst branch 4 of 4 on
-  `1.7.0-alpha.12` ([readings](../../device-verification.md#the-phone-and-web-readings-of-2026-11-18-s6-170-alpha12-live-moderations-last-halves-the-reel-card-overlays-the-birthday-morning)).
+  `1.7.0-alpha.12` ([readings](../../device-verification.md)).
 - **Its silent twin, a REACTION before its seed (2026-11-18).** The same unopened frame, when it is
   silent, may be a reaction to one of MY messages, and the repair's history load raises none by
   design - so the first reaction of a reactor's new seed session was announced by nobody in the
@@ -567,7 +567,7 @@ one the bureau arranges by drag (`sortOrder`), and the president is its first ro
 
 ### A removal names its member, and no remove control is live while the order is settling (2026-11-17)
 
-Read on the `1.7.0-alpha.9` bench ([device-verification](../../device-verification.md#the-phone-readings-of-2026-11-17-170-alpha9-both-phones-and-the-rig)):
+Read on the `1.7.0-alpha.9` bench ([device-verification](../../device-verification.md)):
 a community removal aimed at `beta` removed `alpha`, four times out of four. **The removal was
 always bound to an identity** - each row's control closes over its own member's id, in the four
 paths (group `ChatGroupPanel` -> `useConversations.handleRemoveMember`, community
@@ -1319,7 +1319,7 @@ cause is a different stale number on each phone.
   layout gave up (`winH - vv == baseline - winH`, within 2 CSS px of independent rounding). The
   first version asked the layout to have shrunk by more than the 160 px keyboard threshold, so the
   bench's 90 px ADB keyboard got past it and the composer drew one frame at 702 before resting at
-  792 (2 of 5 rises, [check W](../../device-verification.md#w-the-composer-stands-still-while-the-keyboard-rises---owed-on-both-phones)).
+  792 (2 of 5 rises, [check W](../../device-checks-ui.md#check-w---the-composer-stands-still-while-the-keyboard-rises)).
   Nothing else has that shape: a pan gives nothing up, a pinch-zoom bails out on `scale`, a settled
   keyboard leaves the viewports equal, and a URL bar plus a keyboard agree only if both are the same
   height to the pixel. The tests replay the bench's LatinIME rise (945 / 588 / 230.3 / 587.9), a
@@ -1331,7 +1331,7 @@ cause is a different stale number on each phone.
   back the inline value it replaced - `app.html` pins `0px` itself outside Tauri. Android is left
   alone: its inset was never measured to lag.
 
-The reading owed is the original one, on both phones ([device-verification](../../device-verification.md#w-the-composer-stands-still-while-the-keyboard-rises---owed-on-both-phones)).
+The reading owed is the original one, on both phones ([device-verification](../../device-checks-ui.md#check-w---the-composer-stands-still-while-the-keyboard-rises)).
 Readings: [#1345](https://github.com/emse-students/canari/pull/1345#issuecomment-5943602239).
 
 ## Message pipeline
@@ -3201,7 +3201,7 @@ trusted to a provider's statement, so the bytes are taken by reading the stream 
 Pinned by `ownPickedFile.test.ts`, `useMessaging.mediaEnqueue.svelte.test.ts` ("a picked file is
 read at the pick"), `outbox.test.ts`, `fileDownload.test.ts` and the gallery plugin's `commands.rs`
 tests; the native copy was read on the Mi 9T (gallery, video, PDF, logs); the cloud-item half counts as passed under the owner's hand rule
-([2026-12-07](../../device-verification.md#the-readings-counted-as-passed-on-2026-12-07-the-owners-hand-rule)).
+([2026-12-07](../../device-verification.md)).
 
 ### What the picked file's copy tells the page (2026-11-26)
 
@@ -3991,7 +3991,7 @@ meanwhile), `selectionTurn.test.ts` (the turn, and `noteReaderGesture`),
 never replaces a selection this load made; a bare key is dropped; `created, not selected`),
 `selectionAcrossReload.test.ts` (one load, never later) and `tabLeadership.test.ts` (the restore is
 written at the reload). **Read:** runs 1 and 2 on dev; run 3 (an OS toast clicked) counts as passed under the owner's hand
-rule ([2026-12-07](../../device-verification.md#the-readings-counted-as-passed-on-2026-12-07-the-owners-hand-rule)).
+rule ([2026-12-07](../../device-verification.md)).
 
 ### Being removed from a channel or a community
 
@@ -4457,7 +4457,7 @@ frames: that no frame above the end is drawn at an open, and that the arrow and 
 gone at rest. **Not proved from code:** the exact interleaving that left the flag down at rest (the
 two writers and the inflated overflow can produce it; the exported log's INFO line `left the bottom
 with no finger on the pane` would name it if it survives). The reading passed on both phones (2026-11-25 to 2026-11-30,
-[device-verification](../../device-verification.md#the-readings-of-2026-11-30-184-alpha6-the-mi-9t-and-the-iphone-12-the-arrow-the-catch-up-writes-an-open-at-the-end)).
+[device-verification](../../device-verification.md)).
 
 #### The trace of the passes inside a glide (2026-11-25)
 
@@ -4467,7 +4467,7 @@ and 12-line texts 0 of 3 each). The glide and an image row are both necessary; w
 `scrollTop` is not known: (a) WebKit's native anchoring on the transform cancel, (b) a clamp against a
 transient content size, (c) a stale `held.px` replayed. Code reading does not prove (c): the replay is
 a transform and writes no `scrollTop`. Backlog:
-[the reading that closed it](../../device-verification.md#the-iphone-12-readings-of-2026-11-26-evening-182-build-100800209-five-iphone-entries-and-a-read-withheld-until-the-first-touch).
+[the reading that closed it](../../device-verification.md).
 
 **What is written** (`GlideTrace` in `threadGrowthObserver.ts`): **INFO only with the fall line, nothing at
 pass time** - every ordinary message makes a glide, so a line per pass would be noise forever. The
@@ -4530,7 +4530,7 @@ end writes only the layout end and logs no `left the bottom`; with an older page
 reaches the end; the reader's own message sent from history still pins once). No
 real-layout bench exists in the repository for this (the media-frame bench of 2026-10-02 was not
 committed), so the overflow is the measured model above. **Read on the iPhone 12, `1.8.2`:** three
-image arrivals, no fall ([the reading that closed it](../../device-verification.md#the-iphone-12-readings-of-2026-11-26-evening-182-build-100800209-five-iphone-entries-and-a-read-withheld-until-the-first-touch)).
+image arrivals, no fall ([the reading that closed it](../../device-verification.md)).
 
 #### Rows before ratchet: a checkpoint stores the buffered rows first (2026-11-17)
 
@@ -6839,7 +6839,7 @@ a DM's new row, and the "already held" Welcome of a group joined in the backgrou
 already has a seed keeps it - a re-Welcome (a re-add, a repair) does not move a conversation. A
 Welcome with no server time is ACCUSED at warn and invents nothing. Tests:
 `setupMessageHandler.test.ts` ("a Welcome orders the joined conversation by the server time of its
-admission"). Read on the Mi 9T on `1.7.0-alpha.7` (2026-11-17, [readings](../../device-verification.md#the-mi-9t-readings-of-2026-11-17-170-alpha7-the-envoyer-a-retakes-on-section-22s-screens)): the row was on the first screen within seconds; the entry is deleted.
+admission"). Read on the Mi 9T on `1.7.0-alpha.7` (2026-11-17, [readings](../../device-verification.md)): the row was on the first screen within seconds; the entry is deleted.
 
 ## A catch-up batch is merged with ONE sort (2026-10-12)
 
@@ -7379,7 +7379,7 @@ Mi 9T (Android 16, edge-to-edge enforced): `IME inset: 885 -> content padding`, 
 945 -> 588. Both fixes were read on the Mi 9T by reproducing the change over CDP on the installed
 build (a capture-phase `mousedown` that skips the hold while the keyboard is down: the menu, no
 keyboard; the hold kept with the keyboard up: the menu over the keyboard, focus kept); the built
-change itself is owed one reading ([check W](../../device-verification.md#w-the-composer-stands-still-while-the-keyboard-rises---owed-on-both-phones)).
+change itself is owed one reading ([check W](../../device-checks-ui.md#check-w---the-composer-stands-still-while-the-keyboard-rises)).
 
 ### A reader at the bottom is anchored to the bottom, in both directions (2026-10-30)
 
@@ -7542,7 +7542,7 @@ scroll to the end, the arrow absent) and the assistive case with no transition a
 (the DEBUG line, the arrow shown). `iosKeyboardRiseHandoff.test.ts` holds the native relay: the did-show / did-hide
 observers registered once the WebView exists, did-change-frame only with no show or hide pending, then
 the screen-update proof, the silent superseded check and the page hook. Read on both phones on 1.8.0-alpha.2
-([device-verification](../../device-verification.md#the-readings-of-2026-11-23-180-alpha2-the-resume-with-salons-the-share-shortcuts-the-keyboard-on-a-photo-dm-the-inactive-iphone)).
+([device-verification](../../device-verification.md)).
 
 ### The keyboard comes back with the app (2026-11-23)
 
@@ -7635,7 +7635,7 @@ the second inset the engine would add on its own is removed rather than compensa
 **What the iPhone said** (`1.8.0-alpha.6`, iPhone 12, the same gesture): #4023 passed 6 returns of 11.
 Every failing return logged `not a keyboard move of the engine, the flag falls (keyboard transition #N at
 rest)`, the transition at rest 36 to 45 ms before the move
-([the sitting](../../device-verification.md#the-readings-of-2026-11-24-180-alpha6-iphone-12-the-dm-thread-again-the-composer-the-ios-27-sdk-build-the-broadcasters-column-the-voice-note-the-sign-out-row)).
+([the sitting](../../device-verification.md)).
 
 **Why, from the syslog.** A keyboard that comes back with the app shows with no animation: UIKit's
 did-show follows its will-show at once, while the shell's rise is still waiting for the page's layout
@@ -8148,7 +8148,7 @@ only a leader sends. Tests: `readSync.devices.test.ts` (both review cases mutati
   (durable) and leaves with the next one. Off iOS the work runs as it did.
 - **The next step, gated on a reading.** The hold keeps the PROCESS alive, but whether iOS keeps
   WKWebView's WebContent process running under it has not been read on hardware. If the iPhone
-  reading (check LF in [device-verification](../../device-verification.md#lf-a-read-reaches-the-other-devices-when-the-iphone-leaves-the-app---owed-on-the-iphone-12))
+  reading (check LF in [device-verification](../../device-checks-native.md#check-lf---a-read-reaches-other-devices-when-the-iphone-leaves-the-app))
   shows the hold beginning and expiring with no settle, the delivery moves native: the
   shell drains the durable owed marks itself, under the same task, the way the quick reply sends
   without the page. That variant is designed and not built, because only that reading tells us whether it is needed.
@@ -8438,7 +8438,7 @@ Owner, 2026-12-05: _"ca pourrait etre bien aussi d'avoir les salons recents, pas
 - **Same 20-row cap**: salons share it with the conversations, so a busy week of salons can push older conversations off the card (the card is a glance; "Tout voir" is the list).
 - **Old notices**: the server cannot tell a notice from a message (rows are opaque), so a salon whose newest visible row is a membership notice written before 2026-10-18 (when notices became `silent`) counts as active at that time; the client's `isNoticeRow` recency wins once the salon's rows are loaded. The `lastAt` probe is a second statement, not folded into the count: the count returns only salons with unread rows, and `lastAt` needs the quiet ones too. It re-joins `channel_members` on the caller, like the count.
 
-Tests: `recentSalonRows.test.ts` (the merged order, the muted, empty and unjoined exclusions), `salonUnread.test.ts` (`applySalonLastActivity`, `lastAt` parsing), `ConversationsMiniPanel.salons.svelte.test.ts` (the rendered row, the muted one absent, the tap), `channel-unread-counts.spec.ts` (`lastAt` on the server). Read on dev, `1.9.0-alpha.7`, 2026-12-07: PASS (the row, the tap, the muted salon absent after a reload; [verdicts](../../device-verification.md#the-web-readings-of-2026-12-07-190-alpha7-the-chain-lesson-under-the-gesture-chooser-tab-4-on-one-account)).
+Tests: `recentSalonRows.test.ts` (the merged order, the muted, empty and unjoined exclusions), `salonUnread.test.ts` (`applySalonLastActivity`, `lastAt` parsing), `ConversationsMiniPanel.salons.svelte.test.ts` (the rendered row, the muted one absent, the tap), `channel-unread-counts.spec.ts` (`lastAt` on the server). Read on dev, `1.9.0-alpha.7`, 2026-12-07: PASS (the row, the tap, the muted salon absent after a reload; [verdicts](../../device-verification.md)).
 
 ### A reply belongs to ONE conversation (2026-10-06)
 
@@ -8746,7 +8746,7 @@ Two consequences of the drafts outliving the page (review of #2614, 2026-10-27):
 
 The owner saw a yellow "1" on the floating arrow while scrolled up in a conversation with nothing new. The badge was `countUnreadForUser` over the WHOLE thread: any foreign row not covered by the read mark - above the viewport, in view, or held back by `serverMarkCeiling` or an unfocused window - raised it. Reactions, edits and pins are not rows and never counted. It is now `countUnreadBelow` (`readState.ts`): the unread rows after `lastVisibleMessageId`, measured by `ChatArea.measureScroll` next to `isNearBottom`; an unmeasured position counts nothing. `readState.test.ts`.
 
-**The count is taken against the marks held when the reader LEFT THE LIVE END (2026-11-25).** The open window marks every arrival read (the read-mark effect has no scroll position), so against the live marks a catch-up into a scrolled-up thread counted 0 and the arrow carried no number (Mi 9T, `1.8.1-alpha.2`). `ChatArea` freezes the reader's counting marks (`pillBaseline`) on the first run away from the end and drops them on the way back or on another conversation; `pillCountingPoint` (`readState.ts`) takes the lower of baseline and live. Read on the Mi 9T, `1.8.4-alpha.6`, 2026-11-30: 65 messages arrived with the app away, the pane stayed put and the arrow carried 65, the way down cleared it and the next departure counted from zero ([device-verification](../../device-verification.md#the-readings-of-2026-11-30-184-alpha6-the-mi-9t-and-the-iphone-12-the-arrow-the-catch-up-writes-an-open-at-the-end)).
+**The count is taken against the marks held when the reader LEFT THE LIVE END (2026-11-25).** The open window marks every arrival read (the read-mark effect has no scroll position), so against the live marks a catch-up into a scrolled-up thread counted 0 and the arrow carried no number (Mi 9T, `1.8.1-alpha.2`). `ChatArea` freezes the reader's counting marks (`pillBaseline`) on the first run away from the end and drops them on the way back or on another conversation; `pillCountingPoint` (`readState.ts`) takes the lower of baseline and live. Read on the Mi 9T, `1.8.4-alpha.6`, 2026-11-30: 65 messages arrived with the app away, the pane stayed put and the arrow carried 65, the way down cleared it and the next departure counted from zero ([device-verification](../../device-verification.md)).
 
 The position (`utils/chat/visibleRow.ts`) is the last row above the scroller's bottom MINUS its padding (the floating composer's height), found by binary search over the display-ordered `messageRows`; it is re-measured when the thread or conversation changes, not only on scroll, a vanished anchor resolves to the nearest surviving row (logged once), and nothing is counted while pinned to the live end.
 
@@ -9096,7 +9096,7 @@ its entry (entry deleted 2026-11-18, every half read)).
 Before #3185 only the pending invitation and the welcome_request answer pushed, each by an explicit
 call: a newcomer added by "Ajouter", or whose Welcome came from the drain, saw no nickname at all
 (reading 2 of `1.6.9-alpha.1`, fixed by #3185; re-read on the phones and the web seats, and every
-item of the reading closed on 2026-11-18, [S6](../../device-verification.md#the-phone-and-web-readings-of-2026-11-18-s6-170-alpha12-live-moderations-last-halves-the-reel-card-overlays-the-birthday-morning)).
+item of the reading closed on 2026-11-18, [S6](../../device-verification.md)).
 
 **What a push costs.** `sendFullHistoryBundle` decrypts the inviter's whole store for the group and,
 in `sendBundleChunks`, re-reads the reader's windows for EVERY 200-message chunk - deliberately: a
@@ -9156,7 +9156,7 @@ In neither case does the screen say "saved".
 community change rides `workspace.updated`, whose absent fields every build reads as "unchanged"; a new
 event type would have been logged as an error by every older one. Read on the Mi 9T on 2026-11-18 with `v1.6.7-alpha.1`: a group and a community nickname set
 by a web seat gave only `[MLS] System event 'nickname' ...`, no warning or error, and the community member under
-its profile name ([S6](../../device-verification.md#the-phone-and-web-readings-of-2026-11-18-s6-170-alpha12-live-moderations-last-halves-the-reel-card-overlays-the-birthday-morning)).
+its profile name ([S6](../../device-verification.md)).
 
 **The name is resolved in ONE place.** `getUserDisplayNameSync` / `getUserFirstNameSync`
 (`displayName.ts`) and `userDisplayName` / `userDisplayNames` (`displayNames.svelte.ts`) take an

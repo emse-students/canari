@@ -23,7 +23,7 @@ Two accounts, **owner** (W1, W3, A1) and **peer** (W2). **A1 CARRIES A DEVICE CR
 JOINED TO NOTHING** - a release-signed APK was installed over the rig's debug build to verify the
 WebView fix, and the uninstall that allowed it took the enrolment and the MLS store; **a row needing
 history on that phone has to build it first**
-([device-verification](device-verification.md#before-you-start)). **W3 CARRIES A DEVICE CREATED
+([device-verification](device-bench.md#rules-of-a-reading)). **W3 CARRIES A DEVICE CREATED
 2026-10-22 on the local estate** - its store was sealed under a PIN the rig no longer held, so its
 profile was deleted and the device re-enrolled (`login.mjs`, `pin.mjs`); a W3 verdict before that
 date measured another device. **Target is the LOCAL estate.** **Run order
@@ -484,7 +484,7 @@ assert the `servableSubset`, measured at 1 row of 10 on 2026-08-29.
 Row-by-row design and cost:
 [cross-client-campaign](cross-client-campaign.md#16-heal---what-the-rows-are-and-what-they-cost). The
 four wipe defects found by hand:
-[device-verification](device-verification.md#the-revocation-wipe-read-off-both-devices-by-hand).
+[device-verification](device-checks-auth.md#revocation-wipe-read-off-the-disk-not-the-log).
 
 | Id | What it asks | Needs | State |
 | --- | --- | --- | --- |

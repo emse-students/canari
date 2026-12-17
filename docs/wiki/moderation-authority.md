@@ -54,7 +54,7 @@ questions the first draft of this page left open, the same day.
    [moderation-and-blocking](moderation-and-blocking.md#the-moderation-read-of-a-post-its-comments-and-its-replay-owner-2026-11-15).
 3. **An institution's `MODERATE` member does NOT moderate students.** The door and the scope count
    only governors of type `association` (`governorIsAnAssociationSql`); a space with no BDE stays with
-   the platform admin. Built 2026-11-17 (`bdeModeratesUserSql` asks `governorIsAnAssociationSql`); [the reading](device-verification.md#the-phone-and-web-readings-of-2026-11-18-s6-170-alpha12-live-moderations-last-halves-the-reel-card-overlays-the-birthday-morning).
+   the platform admin. Built 2026-11-17 (`bdeModeratesUserSql` asks `governorIsAnAssociationSql`); [the reading](device-verification.md).
 4. **An institution's own `MODERATE` members moderate that institution's own content** - its posts,
    its lives, the comments under them - and the platform admin keeps recourse. Built 2026-11-17
    (`institutionModeratesOwnSql`, ORed into the publisher predicate `moderatesPublisherSql`; the door
@@ -95,7 +95,7 @@ questions the first draft of this page left open, the same day.
 11. **The writer of an association's post is visible to its moderators** (the platform admin, the
     BDE in scope), as an association comment's already is; **the raw `authorId` of `/posts/hidden` is
     closed.** Built 2026-11-17: one rule serves it everywhere, `/posts/hidden` included (P8); the
-    phone reading PASSED on `1.7.0-alpha.8` ([readings](device-verification.md#the-phone-readings-of-2026-11-17-170-alpha8-both-phones-one-sitting)).
+    phone reading PASSED on `1.7.0-alpha.8` ([readings](device-verification.md)).
     **The lead's reading, reversible (2026-11-17): the writer is also served their own name**, drawn
     small under the association's like an anonymous post's author sees theirs - it tells them
     nothing they do not know, and one rule for both names is simpler than two. Reversing it is one

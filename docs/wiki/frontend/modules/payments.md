@@ -1061,7 +1061,7 @@ was observed in production, a condition nothing could meet - every production as
 its Responsable, whose current number is never removed, so nothing was removable while adding was off.
 The removal path was measured on Lydia homologation (2026-10-30), and the owner's own first
 production removal is a closed reading, no hand of ours can take it
-([closed readings](../../device-verification.md#readings-closed-on-2026-11-23---no-hand-can-take-them)).
+([closed readings](../../device-verification.md)).
 
 **Reading a removal in the logs** (core, then social; phones only by their last two digits):
 
@@ -1178,8 +1178,8 @@ screens could not name another person: one live Responsable per Business (`LYDIA
 against Lydia. Off, core answers the typed 409 `LYDIA_RESPONSABLE_HANDOVER_DISABLED` before any claim,
 the screen draws no button, and the departure refusal below is off too (refusing a departure while
 nothing lets the Responsable hand over would trap them). It flips once the run on Lydia homologation is read
-([homologation](../../device-verification.md#the-readings-of-2026-11-23-180-alpha4-mi-9t-the-live-sheets-camera-sentence-the-switch-the-bell-the-mute-the-group-creation-log));
-the owner's own production trial is a closed reading ([closed readings](../../device-verification.md#readings-closed-on-2026-11-23---no-hand-can-take-them)).
+([homologation](../../device-verification.md));
+the owner's own production trial is a closed reading ([closed readings](../../device-verification.md)).
 
 **Who may hand over: the live Responsable themselves, or a platform admin** - the same rule as the
 number change, the narrowest the wiki already holds. The route is the cashier screens'

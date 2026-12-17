@@ -191,7 +191,7 @@ sends `dead` more, the app is relaunched and unlocked. Read from `adb logcat` an
 
 Both on DEV (`dev.canari-emse.fr`, a pre-release carrying the switch), the switch moved to `on` at
 `/admin/platform`, on BOTH bench phones (the Mi 9T and the iPhone 12). The protocol, step by step, is
-[CKS in device-verification](device-verification.md#cks-the-checkpoint-skip-switch-on-dev---owed-on-both-phones-before-the-flip).
+[CKS in device-verification](device-checks-release.md#cks-the-checkpoint-skip-switch-on-dev).
 
 1. **A kill DURING a drain of more than K frames.** The peer queues ~300 frames while the phone is
    dead, the phone is relaunched, and killed again while that catch-up drain runs (the drain reaches
@@ -615,7 +615,7 @@ the group client treats the replaced device as gone. The alternative - keys per 
 (`<callId>|<userId>|<deviceId>`) - changes the derivation and every receiver's key map, and buys a
 case (one person, two devices, one call) nobody asked for. Recorded in
 [calls](frontend/modules/calls.md#one-key-per-sender-wp-gc1-2026-11-13); the check that it holds end
-to end is [a reading, PASS on dev 2026-12-14](device-verification.md#the-group-call-mesh-readings-of-2026-12-14-on-dev). Reopen only if two devices
+to end is [a reading, PASS on dev 2026-12-14](device-verification.md). Reopen only if two devices
 of one user in one group call becomes a wanted case.
 
 ## Whether the three legal documents should be localized at all - DECIDED (owner, 2026-12-06)

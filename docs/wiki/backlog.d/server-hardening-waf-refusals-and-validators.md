@@ -85,7 +85,7 @@ stay: each needs a measurement this checkout cannot take._
 
 WARN lines from the first 50 minutes of production on `1.7.0` still have no owner. The reading that
 found them is in
-[device-verification](../device-verification.md#the-production-reading-of-2026-11-18-the-170-stable-deploy).
+[device-verification](../device-verification.md).
 
 _2026-12-02: line 2 is explained and fixed. The 21-byte frame after `disconnect` is a SECOND
 `{"type":"disconnect"}` (exactly 21 bytes), 2 to 4 ms after the first: one departure has two senders,

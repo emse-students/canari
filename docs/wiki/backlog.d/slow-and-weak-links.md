@@ -31,7 +31,7 @@ Goal: on a slow link no screen waits for the network to draw; every screen rende
 4. **A CHAT attachment restarts at byte 0 after a failure** (only a chat reel and a feed post resume; the general writer is S2 of [media-streaming-upload](../services/media-streaming-upload.md)): see the chat photo entry below.
 5. **Today's celebrants** stay network-only (memory-only by the birthdays decision).
 
-**The community-open 200 ms budget** (goal, user 2026-10-14: rail, salons and a salon open <= 200 ms from local state, 0 request on the path). F1-F7 built; the last Mi 9T reading (`1.7.0-alpha.8`, cold medians) is tap to rail and salons 915 ms, salon to pane 433, salon to messages 865, cached reopen 354, 49 API calls, so no row meets it ([readings](../device-verification.md#the-phone-readings-of-2026-11-17-170-alpha8-both-phones-one-sitting)). Steps, in order:
+**The community-open 200 ms budget** (goal, user 2026-10-14: rail, salons and a salon open <= 200 ms from local state, 0 request on the path). F1-F7 built; the last Mi 9T reading (`1.7.0-alpha.8`, cold medians) is tap to rail and salons 915 ms, salon to pane 433, salon to messages 865, cached reopen 354, 49 API calls, so no row meets it ([readings](../device-verification.md)). Steps, in order:
 
 1. The Mi 9T `--profile-salon` and `--chain` reading on the cold first open (names the time before the pane and the long tasks; decides step 3).
 2. The `@lucide/svelte` `Icon` count and cost on a first open; draw the per-bubble and per-row ones as inline SVG if the count says so.

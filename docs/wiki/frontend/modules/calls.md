@@ -710,7 +710,7 @@ Objective-C was not compiled at all** (written on Windows; the iOS CI job is its
 
 **Still open:** `didInvalidatePushToken` tells the server nothing (the next APNs `410` clears it).
 
-**A VOIP RING CARRIES THE CALL'S MEDIA KIND (2026-11-02, the `1.6.3-alpha.2` bench: a video call rang as audio and the answer joined with the camera off).** `voipRingPayload` takes `hasVideo` from the ring request (`CallsService.ringGroup`, which already holds it for the FCM payload) and emits it as the string `'true'`/`'false'`; `CanariReportVoipCall` reads it like the FCM path (`CanariReportIncomingCall`), sets `CXCallUpdate.hasVideo` and the ringing record, and the answer writes it into the pending accept, which the webview already turns into `incomingHasVideo` and a camera on join (`CallService`, gated by `CALLS_VIDEO_ENABLED`). **B2 is about the BUILD**: a build with the native ring also carries video (`callsCompiled.test.ts` asserts `CALLS_NATIVE_RING_COMPILED` implies `CALLS_VIDEO_ENABLED`), so a ring it announces as video is one it answers with a camera. **The server rule is a second guard**: `assertCallsOpen` refuses a video ring unless `calls_mode = audio_video` BEFORE any push (`calls.service.spec.ts`, code `CALLS_VIDEO_DISABLED`). **Old clients**: an iPhone build predating this reads only the keys it knew (`type`, `groupId`, `callId`, `callerId`, `ringUntil`), so the new value is ignored and it rings as audio, as before; a new build reading a push from an older server finds no `hasVideo` and reads audio. No shim, so no entry in legacy-compatibility. Owed: the iPhone 12 reading in [device-verification](../../device-verification.md#the-voip-ring-announces-a-video-call-as-video---owed).
+**A VOIP RING CARRIES THE CALL'S MEDIA KIND (2026-11-02, the `1.6.3-alpha.2` bench: a video call rang as audio and the answer joined with the camera off).** `voipRingPayload` takes `hasVideo` from the ring request (`CallsService.ringGroup`, which already holds it for the FCM payload) and emits it as the string `'true'`/`'false'`; `CanariReportVoipCall` reads it like the FCM path (`CanariReportIncomingCall`), sets `CXCallUpdate.hasVideo` and the ringing record, and the answer writes it into the pending accept, which the webview already turns into `incomingHasVideo` and a camera on join (`CallService`, gated by `CALLS_VIDEO_ENABLED`). **B2 is about the BUILD**: a build with the native ring also carries video (`callsCompiled.test.ts` asserts `CALLS_NATIVE_RING_COMPILED` implies `CALLS_VIDEO_ENABLED`), so a ring it announces as video is one it answers with a camera. **The server rule is a second guard**: `assertCallsOpen` refuses a video ring unless `calls_mode = audio_video` BEFORE any push (`calls.service.spec.ts`, code `CALLS_VIDEO_DISABLED`). **Old clients**: an iPhone build predating this reads only the keys it knew (`type`, `groupId`, `callId`, `callerId`, `ringUntil`), so the new value is ignored and it rings as audio, as before; a new build reading a push from an older server finds no `hasVideo` and reads audio. No shim, so no entry in legacy-compatibility. Owed: the iPhone 12 reading in [device-verification](../../device-checks-media-calls.md#voip-ring-announces-a-video-call-as-video).
 
 ### An answer from the ring joins on the ring's facts (2026-10-30)
 
@@ -995,11 +995,11 @@ from `mailboxListedOnThisLink()` as before; the group's own idleness is the wait
 (`whenGroupDrained`). No clock, no new state: the two promises already existed for the group
 barrier (`waitForGroupQueueIdle`).
 
-**Measured** (vitest, `BaseMlsService.groupDrained.test.ts`, both cases FAIL on the old code and pass now): with another conversation's frame queued and never applied, `pullForGroup` answers `listed` at once (before: it never answered); asked behind a running pull it answers at the owed pull's listing. **Read on a device (Mi 9T, `1.8.7-alpha.2`, 2026-12-04): PASS** ([device verification](../../device-verification.md#the-mi-9t-and-web-readings-of-2026-12-04-187-alpha2-the-call-wait-reads-the-server-epoch-the-back-link-after-a-share)): with the call group behind the server the wait logs `the server's is N`, `a pull is asked for it`, then `current (epoch-reached)`; with other conversations' frames in the mailbox it ends BEFORE `[QUEUE] Drain complete`, and with the call group's frames alone about 0.45 s AFTER it, at `no longer leads the drain` (the wait's next event is the group's own release, not the mailbox's end).
+**Measured** (vitest, `BaseMlsService.groupDrained.test.ts`, both cases FAIL on the old code and pass now): with another conversation's frame queued and never applied, `pullForGroup` answers `listed` at once (before: it never answered); asked behind a running pull it answers at the owed pull's listing. **Read on a device (Mi 9T, `1.8.7-alpha.2`, 2026-12-04): PASS** ([device verification](../../device-verification.md)): with the call group behind the server the wait logs `the server's is N`, `a pull is asked for it`, then `current (epoch-reached)`; with other conversations' frames in the mailbox it ends BEFORE `[QUEUE] Drain complete`, and with the call group's frames alone about 0.45 s AFTER it, at `no longer leads the drain` (the wait's next event is the group's own release, not the mailbox's end).
 
 ### The status read carries the server's epoch (1.8.7, 2026-12-04)
 
-**The reading** (Mi 9T, `1.8.7-alpha.1`, [device verification](../../device-verification.md#the-mi-9t-readings-of-2026-12-04-187-alpha1-the-share-round-trip-the-back-link-the-notifications-filter-an-unnamed-group-and-a-call-answered-from-the-ring)):
+**The reading** (Mi 9T, `1.8.7-alpha.1`, [device verification](../../device-verification.md)):
 every answer on the ring logged `the server sends no epoch - a drain on this link decides` and
 resolved `current (drained-no-server-epoch)`, on a server that sends `activeEpoch`. The 1.8.4
 design's own proof (`epoch-reached`), the wait's own pull and the AHEAD check had never run on a
@@ -1057,7 +1057,7 @@ it, for both readers.
     quiet (no race with the drain), rung 1 only for a group drained BELOW the server after a listed
     pull, and only a log that answered and could not heal keeps the gap's mark for the watchdog.
 
-**Read on a device (Mi 9T, `1.8.7-alpha.2`, 2026-12-04): PASS** ([device verification](../../device-verification.md#the-mi-9t-and-web-readings-of-2026-12-04-187-alpha2-the-call-wait-reads-the-server-epoch-the-back-link-after-a-share)): with the call group behind the server the wait logs `the server's is N`, `a pull is asked for it`, then `current (epoch-reached)`; with other conversations' frames in the mailbox it ends BEFORE `[QUEUE] Drain complete`, and with the call group's frames alone about 0.45 s AFTER it, at `no longer leads the drain` (the wait's next event is the group's own release, not the mailbox's end).
+**Read on a device (Mi 9T, `1.8.7-alpha.2`, 2026-12-04): PASS** ([device verification](../../device-verification.md)): with the call group behind the server the wait logs `the server's is N`, `a pull is asked for it`, then `current (epoch-reached)`; with other conversations' frames in the mailbox it ends BEFORE `[QUEUE] Drain complete`, and with the call group's frames alone about 0.45 s AFTER it, at `no longer leads the drain` (the wait's next event is the group's own release, not the mailbox's end).
 
 ### A decline on the ring reaches the caller (2026-10-30)
 
@@ -1686,7 +1686,7 @@ secrets alone would have changed nothing). **They have reached dev since `v1.3.0
 dev serves lot 1, the ring window (#2010) and the call permission (#2048). Unset, dev would answer
 503 on `/api/calls/ice-servers` and every call would fail at step 1 - by design, not a fallback to
 STUN only. The phone procedure is
-[check CALL-L1](../../device-verification.md#call-l1-a-11-dev-call-between-the-two-bench-phones---owed-on-both).
+[check CALL-L1](../../device-checks-media-calls.md#call-l1-a-11-audio-call-between-the-two-bench-phones).
 
 **The TURN budget estimator is gone (B7, 2026-10-21):** it counted EVERY call as relayed at
 3000 kbps; the budget now reads Cloudflare's own meter
@@ -1976,7 +1976,7 @@ beside another overlapping it - and a mutation check shows it catches both a ste
 queue and a missing offer-number check; WebKit's and Chromium's real ordering is read only on a
 phone. **Owed on a phone:** check CALL-L1 row 0 first (an idle call proves the Pong crosses the
 tunnel and nginx), then steps 8-11
-([device-verification](../../device-verification.md#call-l1-a-11-dev-call-between-the-two-bench-phones---owed-on-both)).
+([device-verification](../../device-checks-media-calls.md#call-l1-a-11-audio-call-between-the-two-bench-phones)).
 Not handled here: a phone that changes network WITHOUT its socket dropping relies on ICE alone
 (`disconnected` -> one restart); cellular handover is unmeasured (no SIM on the bench).
 
@@ -2438,7 +2438,7 @@ when both ends relay; and the relayed path itself carries clean E2E audio over U
 #### The native lines of a call on the Mi 9T, re-read (2026-12-05)
 
 The counts of the
-`1.8.7-alpha.2` sitting ([device-verification](../../device-verification.md#the-mi-9t-and-web-readings-of-2026-12-04-187-alpha2-the-call-wait-reads-the-server-epoch-the-back-link-after-a-share)), each line explained:
+`1.8.7-alpha.2` sitting ([device-verification](../../device-verification.md)), each line explained:
 
 - **`TURN CreatePermission error response`, `code=600` x80 and `code=403` x12** over three calls and
   their rings: about 30 a call, the rate CALL-TURN measured in October (30 in one natural call), so
@@ -2528,7 +2528,7 @@ holds one receive key per other participant.
   apart. A user holds ONE seat: the second device's join REPLACES the first - call-service already
   evicts a sibling device in p2p mode, and the group client treats the replaced device as left.
   ([open-questions](../../open-questions.md#a-group-call-holds-one-device-per-user-decided-2026-11-13-reversible),
-  read PASS on dev, [2026-12-14](../../device-verification.md#the-group-call-mesh-readings-of-2026-12-14-on-dev).)
+  read PASS on dev, [2026-12-14](../../device-verification.md).)
 
 Pinned by `utils/callKeys.test.ts` (four participants agree on every sender key, the contexts and
 label on the wire, the lowercasing, a late participant, the 1:1 keys never coincide with a group
@@ -3016,7 +3016,7 @@ conversation is unchanged. Nothing here is proven on hardware yet: the readings 
   the kind from the invite (`incomingKind`) until the token says it - sent as `call`, the decline
   reached the caller as a 1:1 hangup and ended the whole call. The decline tests send their decline
   through a real ringing device and route the sent frame as the message pipeline does. Owed before
-  `groupMode` flips: [an empty-room answer and a ring after an outcome-less end](../../device-verification.md#the-group-call-mesh-readings-of-2026-12-14-on-dev) (read PASS 2026-12-14),
+  `groupMode` flips: [an empty-room answer and a ring after an outcome-less end](../../device-verification.md) (read PASS 2026-12-14),
   built as [WP-GC6](#an-empty-room-is-a-fact-wp-gc6-2026-11-16).
 - **A replaced device's stream is unpublished at once**: a second `PeerReady` naming the same
   participant (the relay's `peer` is a user id, see [one device per user](#a-participants-second-device-replaces-the-first-the-client-half-wp-gc8-2026-12-02)) rebuilds the leg and takes the old stream off `remoteStreams` there, not when the new
@@ -3039,7 +3039,7 @@ conversation is unchanged. Nothing here is proven on hardware yet: the readings 
 
 **Built, behind `group_calls_mode`.** Two holes of the mesh, both invisible while the switch is
 `off`, closed by facts the relay states - no timer
-([read PASS on dev, 2026-12-14](../../device-verification.md#the-group-call-mesh-readings-of-2026-12-14-on-dev)).
+([read PASS on dev, 2026-12-14](../../device-verification.md)).
 
 - **The room as the relay says it** (`services/callRoomOccupancy.ts`, `CallRoomOccupancy`).
   call-service's p2p `Joined` now carries `others`: the seats OTHER users hold at that join, an
@@ -3246,7 +3246,7 @@ thresholds are re-read for a suppressor, or another model (GTCRN, Speex) is meas
 rows. The mechanical readings all PASS on both phones (Mi 9T `1.6.12-alpha.2` to `1.7.0-alpha.4`,
 iPhone 12 `1.7.0-alpha.2` and `alpha.4`): worklet ready, `ns=on`, `ns_fallbacks=0`, cost 0.5-1.3 ms
 per frame, the audio route unchanged on both, a call answered from the native ring ends `ns=on`, a
-12 s lock survived on the iPhone, no `unavailable (` line. Readings: [device-verification](../../device-verification.md#the-both-phones-readings-of-2026-11-16-on-170-alpha4).
+12 s lock survived on the iPhone, no `unavailable (` line. Readings: [device-verification](../../device-verification.md).
 
 ## CALL-E2E-BYPASS-MI9T (2026-10-20) - Chromium short-circuits a transform assigned one task late
 
@@ -3859,7 +3859,7 @@ severe drop, the probe price, the cap) and by the service tests on fake stats
 The reading agent runs this on both bench phones against a desktop Chrome
 (`bun tools/cross-client-harness/callpeer.mjs --browser w3 --launch --dial --video --seconds 300 --hangup`),
 records the numbers in [device-readings-2026-10](../../device-readings-2026-10.md), and the verdict
-in [device-verification VQ](../../device-verification.md#vq-call-video-at-720p-and-its-quality-ladder---owed-on-both-phones-mi-9t-iphone-12).
+in [device-verification VQ](../../device-checks-media-calls.md#check-vq---call-video-at-720p-and-its-quality-ladder).
 
 1. **The climb.** Good Wi-Fi, phone screen on, the call screen up. First record three lines: the
    size the camera really captures (`[Call] camera captures WxH at F fps (user)` - 720x1280 or
@@ -4352,7 +4352,7 @@ none was shown to be missing.
   `false` lost with a dropped socket cannot leave the notice stuck. Server half: [call-service](../../services/call-service.md#signal-frames).
 
 **Owed on hardware** (a pre-release carrying this, both phones; the steps are
-[CALL-L1](../../device-verification.md#call-l1-a-11-dev-call-between-the-two-bench-phones---owed-on-both)
+[CALL-L1](../../device-checks-media-calls.md#call-l1-a-11-audio-call-between-the-two-bench-phones)
 row 12): the `UIBackgroundModes of the built app:` line of the iOS job lists `audio`; the
 iPhone locked 60 s and backgrounded 60 s mid-call - the Mi 9T's inbound audio packets keep rising,
 the iPhone logs NO `the system took the microphone`, and the Mi 9T's voice is heard on the locked
@@ -4582,7 +4582,7 @@ playing. What changed:
   closes it exactly once. A closed audio (`CallAudioLife`) refuses a device callback or a focus
   change the main looper still delivers, with ONE accusing line each, and a close with nothing to
   close is accused too. Tests: `CallAudioSlotTest` (the same object relabelled, nothing closed; one
-  close; late callbacks refused). **READ on the Mi 9T, `1.8.0-alpha.6` (2026-11-24, [readings](../../device-verification.md#the-readings-of-2026-11-24-180-alpha6-mi-9t-the-replace-call-handover-the-voice-note-permission-prompt-the-keyboard-gif-in-the-comment-box-the-composer-and-a-refusing-field)): PASS.** A second `start` sent to the bridge while a call held the foreground logs `audio hands over from call=<old> to call=<new> - mode, output and focus kept` and NO `released:` line; one focus entry for the app stays and the mode stays `MODE_IN_COMMUNICATION` through the handover; the later stop closes the audio exactly once and leaves no focus entry. Taken without a Bluetooth headset or a cellular call (the bench has no SIM, [decisions](../../decisions/owner-decisions-of-2026-11-24.md)): the cellular half is the closed reading above.
+  close; late callbacks refused). **READ on the Mi 9T, `1.8.0-alpha.6` (2026-11-24, [readings](../../device-verification.md)): PASS.** A second `start` sent to the bridge while a call held the foreground logs `audio hands over from call=<old> to call=<new> - mode, output and focus kept` and NO `released:` line; one focus entry for the app stays and the mode stays `MODE_IN_COMMUNICATION` through the handover; the later stop closes the audio exactly once and leaves no focus entry. Taken without a Bluetooth headset or a cellular call (the bench has no SIM, [decisions](../../decisions/owner-decisions-of-2026-11-24.md)): the cellular half is the closed reading above.
 - **EVERY mute control shows the call MUTED while held** - the in-app button, the minimised bar, the
   ongoing notification and the OS media controls all read `micShownMuted` (`isMuted ||
   audioFocusHeld`, `useCallModel`), and all tap through ONE function, `CallService.muteButtonTap`:

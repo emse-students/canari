@@ -806,7 +806,7 @@ was dead left a missing or stale copy, and its banner fell back to the members' 
   the extension (alert pushes only) nor `CanariHandleBackgroundFrame` (which only dismisses the shade), so a
   group created while the iPhone's app is closed is named at the next visible rename or app open. Giving that
   handler an MLS decrypt is a design of its own, not done. The reading is the entry
-  [a renamed group's push](../device-verification.md#the-mi-9t-readings-of-2026-12-13-1102-alpha2-a-new-groups-name-reaches-a-closed-phone-the-custom-tab-provider) (PASSED 2026-12-13, entry deleted).
+  [a renamed group's push](../device-verification.md) (PASSED 2026-12-13, entry deleted).
 - **Only a group learns (2026-12-09 review).** A DM peer holds the same MLS keys and can send a rename
   frame, which would retitle the banner. The server declares the kind (`isGroup`) and the three natives
   take the learning title call only when it is not `false`; the kind also rides the FFI (1 group, 0 DM,
@@ -891,7 +891,7 @@ step 5.
   carrying step 1 and the creation dating (step 2).** An older build reads only the server's list, and
   would show unnamed groups.
 
-**Reading, iPhone 12, `1.7.3-alpha.3`, dev ([S20](../device-verification.md#the-iphone-readings-of-2026-11-21-173-alpha3-the-invite-link-fragment-and-a-banner-reply)):**
+**Reading, iPhone 12, `1.7.3-alpha.3`, dev ([S20](../device-verification.md)):**
 on the phone, `Generate link` in a group's settings produced `https://dev.canari-emse.fr/g/join/<token>#name=<name>`. Pasted into the
 group, the in-chat card named the group; a link with a FORGED fragment (`#name=Forged+Fragment+Name`) made both the card and the
 join page (`/g/join/<token>`, opened by tapping the card in the app) read the forged name, which proves the fragment, not the server,

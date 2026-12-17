@@ -226,7 +226,7 @@ The user's two decisions, for posts, reels and comments alike:
   else (`viewerSeesWriter`). The association stays the name and the avatar, big; the writer is the
   same small line, with a pen instead of the mask (`RevealedAuthorLine`, `under: 'association'`,
   from `revealedPostAuthor`). Test: `PostHeader.anonymous` ("PostHeader association post").
-  **Read on both phones and the web on `1.7.0-alpha.8`** ([readings](../../device-verification.md#the-phone-readings-of-2026-11-17-170-alpha8-both-phones-one-sitting)).
+  **Read on both phones and the web on `1.7.0-alpha.8`** ([readings](../../device-verification.md)).
 
 **The row is ONE floating glass pill, not a band (owner, 2026-10-31, iPhone: unequal margins, a grey
 band "in the middle of nowhere").** The three tabs are a segmented control inside one `.glass-chrome`
@@ -1605,7 +1605,7 @@ compacted into the gallery; documents were not.
     `downloadBlob` as the ready path saves it. One tap on every platform (owner, 2026-12-14: a
     download is never refused, so the second action follows the first). The old "ready - tap to
     save" second tap is gone. The reading is taken by the lead on the bench iPhone and the Mi 9T
-    ([device-verification](../../device-verification.md#m-bis-several-documents-in-a-post-compact-rows-and-the-save-that-needs-its-own-tap---owed-on-iphone)).
+    ([device-verification](../../device-checks-media-calls.md#m-bis-several-documents-in-a-post)).
   - **A failure drops the pending request.** "Reessayer" fetches again and the row is then simply
     ready: the next tap acts at once, the old request never comes back by itself.
   - **A tap beats `deferred`**: a row far from the viewport still fetches when tapped.
@@ -2811,7 +2811,7 @@ teardown, the word-selection guard), `PostCard.doubleTap.svelte.test.ts` (one re
 reacted, none when liked or reacted otherwise, the heart's lifetime, a poll option and the action
 bar keep their taps, the mute and failure lines, signed out, a viewer like reaching the card),
 `postReaction.test.ts`, and on the reel side `ReelSlide.doubleTap` and `ReelViewer.like`. **Owed on
-the Mi 9T and the iPhone 12:** [device-verification](../../device-verification.md#dt-a-double-tap-likes-a-post---owed-on-both-phones).
+the Mi 9T and the iPhone 12:** [device-verification](../../device-checks-ui.md#check-dt---a-double-tap-likes-a-post).
 
 ## Scheduled posts: where they show, and the event picker order (2026-10-06)
 

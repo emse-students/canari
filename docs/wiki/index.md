@@ -60,7 +60,7 @@ reason, no history (the changelog and git keep that).
 ## Quality and testing
 
 - [testing methodology](testing-methodology.md), [test suite](test-suite-reform.md), [mechanism audit](mechanism-audit.md), [dead code](dead-code.md), [build warnings](build-warnings.md), [workflow migration](workflow-migration.md), [ecosystem convergence](ecosystem-convergence.md)
-- Real-device readings: [device verification](device-verification.md), [phone comparison](phone-comparison.md); the cross-client rig: [testing](cross-client-testing.md), [campaign](cross-client-campaign.md), [iOS](cross-client-ios.md), [harness findings](cross-client-harness-findings.md)
+- Real-device verification: [device verification](device-verification.md) (index of the bench, the traps per device, the checks and the reference values), [phone comparison](phone-comparison.md); the cross-client rig: [testing](cross-client-testing.md), [campaign](cross-client-campaign.md), [iOS](cross-client-ios.md), [harness findings](cross-client-harness-findings.md)
 
 ## Compatibility, stores, compliance
 

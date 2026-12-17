@@ -853,7 +853,7 @@ never one line each; the key and segment bytes never.
 
 **Verified by tests only** (`livePlayer.test.ts`, `liveViewerState.test.ts`, `fmp4Segments.test.ts`,
 `openLives.test.ts`, `LiveFeedCard.svelte.test.ts`, `LiveViewer.svelte.test.ts`). **Owed on hardware**:
-check Y of [device-verification](../../device-verification.md#y-watching-a-live---owed-on-both-phones-mi-9t-iphone-12),
+check Y of [device-verification](../../device-checks-media-calls.md#check-y---watching-a-live),
 with the [broadcaster](#the-broadcaster-as-built) on the other phone. **Known gaps:** `ManagedMediaSource`'s `endstreaming` hint is ignored
 (read on the iPhone in check Y); **a live now has its own page, `/lives/<id>`** (2026-10-31): the Share button of both screens shares it (`live/shareLive.ts`, through the post mechanisms: system sheet in the phone apps, a copy elsewhere; whether the Android sheet backgrounds the page, which the broadcaster would read as `away`, is owed on a device), it is claimed as an app link (`/lives/*` in `appSiteAssociation.ts`, `tauri.conf.json`, the Android manifest) and it is where `fr.emse.canari://live/<id>`, the "X est en live" push, lands. The page opens the viewer; a 404/410 (ended, or not visible to the reader - the server answers both alike) reads "Ce live est terminé", never a raw error (`live/liveRoute.ts`). **The push skips devices known to run a build below `1.5.4`** (the lives floor): social-service puts `minAppVersion` in the push data (since 2026-11-10 from the key's floor in `notification-client-floor.ts`, [one table for every key](../../legacy-compatibility.md#the-client-floor-of-every-notification-type-owner-2026-11-10)), chat-delivery's `sendPushToUser` drops tokens whose `key_package.deviceAppVersion` is below it and strips the key; a device whose build was never reported is kept (and counted in the log). **Screens, 2026-10-31 (owner):** the chat has no box and scrolls (`live/chatScroll.ts`: follow only from the bottom, else a chip); a tap on a line opens its Report / Hide; the broadcaster's End is small at the top right and asks; "En direct" in the composer closes it and the posts page hosts the live.
 
@@ -918,7 +918,7 @@ the member no longer learns it from a refused `POST /api/lives`. Rules of the re
 
 Tests: "the right to broadcast, read before Start (WP-L8)" in `liveBroadcast.svelte.test.ts`, the two
 standing cases of `LiveBroadcaster.svelte.test.ts`, the route in `api.test.ts`. Read on the web, the iPhone 12 and the Mi 9T
-(2026-11-16, [readings](../../device-verification.md#the-mi-9t-readings-of-2026-11-16-fourth-sitting-the-pre-live-suspension)).
+(2026-11-16, [readings](../../device-verification.md)).
 
 **The title and the preview (owner, 2026-11-07).** The pre-live sheet carries an optional title field
 when the limits serve `titleMaxChars`: one line, cut at 80 CODE POINTS as typed (`liveTitle.ts`,
@@ -1002,7 +1002,7 @@ of `trun`s (Chromium and WebKit write one per track per fragment; several are re
 already stored (three days) and lives from app versions already installed; a second copy at the
 broadcaster would be duplication. **A replay saved to the gallery** (`replaySave.ts`) is a file of the
 recorder's bytes and is NOT corrected - and does not drift: a native player places each fragment by
-its `tfdt` and has no MSE discontinuity rule to drop audio by. **Read (S13, 2026-11-20, `1.7.1-alpha.5`)**: the Mi 9T broadcast 14.6 min watched in desktop Chrome, its front camera in the dark delivering 12.4-12.9 fps for the last 6.4 min (a dark surface and a saturated CPU left the back camera at 30 fps; flipping to the front camera did it); the viewer logged `191 last frames held` and the stream-level offset (audio end minus video end) went 58.6 ms at the start, 78.9 ms at the first fragment under 15 fps, 50.3 ms at the end: it did not grow ([S13](../../device-verification.md#the-readings-of-2026-11-20-s13-171-alpha5-replays-sound-under-15-fps-messages-and-the-iphone)). The method is the stream's own timestamps, not a clap.
+its `tfdt` and has no MSE discontinuity rule to drop audio by. **Read (S13, 2026-11-20, `1.7.1-alpha.5`)**: the Mi 9T broadcast 14.6 min watched in desktop Chrome, its front camera in the dark delivering 12.4-12.9 fps for the last 6.4 min (a dark surface and a saturated CPU left the back camera at 30 fps; flipping to the front camera did it); the viewer logged `191 last frames held` and the stream-level offset (audio end minus video end) went 58.6 ms at the start, 78.9 ms at the first fragment under 15 fps, 50.3 ms at the end: it did not grow ([S13](../../device-verification.md)). The method is the stream's own timestamps, not a clap.
 
 ### Background, a lens taken, and the same live
 
@@ -1178,7 +1178,7 @@ reports the live or the person. Tests: `LiveReportControl.svelte.test.ts`, the f
 **Verified by tests** (fakes for the recorder, camera, uploader and server; no clock, no sleep):
 `fmp4Segments.test.ts`, `liveSegmentPipeline.test.ts`, `liveBroadcast.svelte.test.ts`, `liveDevice.test.ts`,
 `LiveBroadcaster.svelte.test.ts`, the composer chip in `PostComposerBar.svelte.test.ts`. **Owed on the
-phones**: [LIVE-B1](../../device-verification.md#live-b1-the-broadcaster-on-both-bench-phones---owed-on-both) -
+phones**: [LIVE-B1](../../device-checks-media-calls.md#live-b1-the-broadcaster-on-both-bench-phones) -
 ten minutes on air watched, background and return, past the window, a network cut, the end, battery
 unplugged, the screen kept on; and whether the iOS app's WKWebView honours
 `videoKeyFrameIntervalDuration` (WP-L1 read Safari only).
@@ -1493,7 +1493,7 @@ column share ONE flex row (the chat \`flex-1 min-w-0\`, the column \`shrink-0\`)
 whatever the bar leaves and the two cannot meet at any window width - no width is written down; the camera-off and sound notices stay in the same column. Charter: principle
 7 (simplicity). Tested in \`LiveBroadcaster.svelte.test.ts\` (aria-labels and tooltips, no text, one
 row); read at 1280 and ~640 px on a desktop live on `1.7.0-alpha.11` and `alpha.12`
-([readings](../../device-verification.md#the-phone-and-web-readings-of-2026-11-18-s6-170-alpha12-live-moderations-last-halves-the-reel-card-overlays-the-birthday-morning)).
+([readings](../../device-verification.md)).
 
 **The control that draws them (owner, 2026-11-16, after a reading of the on-air bar: labelled pills
 wrapped onto a second line and rode over the comment field).** ONE icon-only row, a rounded-full
@@ -1508,7 +1508,7 @@ column share ONE flex row (the chat \`flex-1 min-w-0\`, the column \`shrink-0\`)
 whatever the bar leaves and the two cannot meet at any window width - no width is written down; the camera-off and sound notices stay in the same column. Charter: principle
 7 (simplicity). Tested in \`LiveBroadcaster.svelte.test.ts\` (aria-labels and tooltips, no text, one
 row); read at 1280 and ~640 px on a desktop live on `1.7.0-alpha.11` and `alpha.12`
-([readings](../../device-verification.md#the-phone-and-web-readings-of-2026-11-18-s6-170-alpha12-live-moderations-last-halves-the-reel-card-overlays-the-birthday-morning)).
+([readings](../../device-verification.md)).
 
 **The scene state machine** (`planSceneChange`): the scene shown -> nothing; a scene showing the
 screen while none is held -> ASK for one (the picker, from that click), switch only once granted, a
@@ -1631,7 +1631,7 @@ waits for is the reading, not more code. Re-read against the brief of 2026-11-16
   is one condition removed plus a reading on each desktop webview, the day a desktop app is released.
 
 **Work packages**: none left to build for `1.7.0`. **Readings owed**: the one above, read by the bench on `1.7.0-alpha.5` (2026-11-16, a shared TAB through a
-flag that skips the picker, [sitting](../../device-verification.md#the-desktop-screen-share-reading-of-2026-11-16-170-alpha5)); the owner keeps
+flag that skips the picker, [sitting](../../device-verification.md)); the owner keeps
 only the hand rows (the real picker and window, the bar's own button, the camera light). Not measured and not owed for the stable:
 Safari on macOS (it records MP4, so it would get the scenes; no Mac on the bench) and a modest
 laptop's drawing cost (the reading's `[LIVE-STUDIO] drew` line answers it on the owner's machine).
@@ -1764,7 +1764,7 @@ back to the top) reads once at once, skipped only if a read is already out. Idem
 top of an open feed now reads the (small) list every 16 s even with nothing on air, as with one on air before.
 A push event (a server-sent start/end) would remove that poll; it is not built (it would need a new
 channel). Tests: `LiveFeedCard.svelte.test.ts` (a start with no card drawn; an end read on re-entry).
-Read on the Mi 9T on `1.7.0-alpha.7` (2026-11-17, [readings](../../device-verification.md#the-mi-9t-readings-of-2026-11-17-170-alpha7-the-envoyer-a-retakes-on-section-22s-screens)): start, end and a backgrounded app all followed with no relaunch; the entry is deleted.
+Read on the Mi 9T on `1.7.0-alpha.7` (2026-11-17, [readings](../../device-verification.md)): start, end and a backgrounded app all followed with no relaunch; the entry is deleted.
 
 ## The broadcaster's controls are one right-edge column (owner, 2026-11-19)
 

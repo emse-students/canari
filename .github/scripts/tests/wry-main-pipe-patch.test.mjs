@@ -18,7 +18,7 @@
  *   - a Java exception left pending by a message that did not fail, poisoning the next one;
  *   - a drain with no bound, which does not terminate while other threads keep sending.
  * Each is a fact about the SOURCE TEXT, so this reads the text. The device behaviour is owed on real
- * hardware: docs/wiki/device-verification.md#wmp-the-wry-main-pipe-after-an-activity-destroy---owed-on-android.
+ * hardware: docs/wiki/device-checks-native.md#wmp-wry-main-pipe-after-activity-destroy.
  *
  * Every predicate is also run against the UPSTREAM shape of the same code, which it must REJECT: a
  * check that cannot fail on the defect it names proves nothing.

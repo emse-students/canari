@@ -236,7 +236,7 @@ it dead; the lock is announced through a polite live line (`reels_shutter_locked
 button starts nothing. The padlock shows only while recording, when the gallery slot left of the shutter is
 empty, so the two never overlap. Charter: principle 2
 (the essential is never lost): a take no longer needs a thumb held for a minute and a half. Read on
-both phones, 2026-11-30 ([device-verification](../../device-verification.md#the-readings-of-2026-11-30-184-alpha6-the-mi-9t-and-the-iphone-12-the-arrow-the-catch-up-writes-an-open-at-the-end)).
+both phones, 2026-11-30 ([device-verification](../../device-verification.md)).
 
 **The ring fills to the server's cap and the take ends there.** `GET /api/posts/reel-limits` is the
 one copy of the 90 s, so the shutter (and the gallery) stay disabled until it has answered. The
@@ -566,7 +566,7 @@ and the editor still hand back; from the composer the step offers no way back to
 `ReelPublishSheet.svelte.test.ts` (the notice, the caption, no navigation from the composer),
 `CreatePostForm.svelte.test.ts` (the text is spent and the composer closes) and
 `PostComposerBar.svelte.test.ts` (new post vs editor). On phones:
-[check CR](../../device-verification.md#cr-the-composers-camera-films-a-canareel---owed-on-both-phones).
+[check CR](../../device-checks-media-calls.md#check-cr---the-composers-camera-films-a-canareel).
 
 ## Publishing (R3, on C2 and C3)
 
@@ -1006,7 +1006,7 @@ reasoned rather than measured are in
 sending is a different task): a vertical icon rail on each page, the comments in a sheet over the
 playing reel, and the posts of ONE photo in the same feed. Built against the Instagram reference
 below; **owed on both phones**
-([device-verification RR](../../device-verification.md#rr-the-canareels-rail-the-comments-sheet-and-the-photo-pages---owed-on-both-phones)).
+([device-verification RR](../../device-checks-media-calls.md#check-rr---canareels-rail-comments-sheet-photo-pages)).
 
 - **The rail** (`ReelActionRail`, inside `ReelSlide`'s frame, bottom-right on the caption's
   baseline; the caption keeps `pr-16` free for it): **heart** with the number of reactions,

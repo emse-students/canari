@@ -21,7 +21,7 @@ sides. One pull request per area (fewer, larger pull requests).
 
 | # | Area (files) | Words | Work |
 | --- | --- | --- | --- |
-| 1 | Pure history: `device-readings-*` (about 45 pages), `cross-client-*` and `readings-campaign-1-10-1`, `*-audit-2026-*`, `forms-capability-audit`, `prod-queue-and-epoch-audit`, `realtime-media-feasibility`, `stripe-archive`, `phone-comparison`, `store-phone-reading` | about 330k | Delete, keeping only an unresolved rule (move it to its area) and the one page saying how to take a reading. `device-verification.md` (192k) becomes the reading procedures only |
+| 1 | Pure history: `device-readings-*` (about 45 pages), `cross-client-*` and `readings-campaign-1-10-1`, `*-audit-2026-*`, `forms-capability-audit`, `prod-queue-and-epoch-audit`, `realtime-media-feasibility`, `stripe-archive`, `phone-comparison`, `store-phone-reading` | about 330k | Delete, keeping only an unresolved rule (move it to its area) and the one page saying how to take a reading. `device-verification.md` (192k) is DONE (phase 2: index plus 14 `device-*.md` pages, about 24k words; the `device-readings-*` pages are still to delete) |
 | 2 | `decisions/` (154 files) | 59k | Each decision still in force becomes a rule with its reason on the page it governs; then the file goes. Last, after the area pages exist; keep `README.md` and today's records until their work ships |
 | 3 | `protocols/` (17) | 270k | MLS, Graine, history, push: mostly design narrative; one page per mechanism. `channel-encryption.md`, `content-free-push.md`, `sealed-names.md` only after their open pull requests merge |
 | 4 | `frontend/modules/` (25) | 560k | `chat` (132k), `calls` (72k), `forms` (65k), `posts` (49k), `auth` (45k), `reels*`, `live*`: split by feature |

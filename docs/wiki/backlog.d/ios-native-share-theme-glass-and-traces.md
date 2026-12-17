@@ -29,7 +29,7 @@ _2026-11-26: moved to 1.8.3 when 1.8.2 shipped, after the reading below._
 
 _2026-11-25: moved to 1.8.2 when 1.8.1 shipped._
 
-**Seen on the iPhone 12, `1.8.0-alpha.6`** ([sitting](../device-verification.md#the-readings-of-2026-11-24-180-alpha6-iphone-12-the-dm-thread-again-the-composer-the-ios-27-sdk-build-the-broadcasters-column-the-voice-note-the-sign-out-row)), reading row 6 of iPhone message banners as communication notifications. Not fixed here.
+**Seen on the iPhone 12, `1.8.0-alpha.6`** ([sitting](../device-verification.md)), reading row 6 of iPhone message banners as communication notifications. Not fixed here.
 
 **What was seen.** `gamma` had received DMs from `delta` all day, so the notification extension had donated `delta` as a sender. `gamma` signed out from the dashboard: the app logged the sign-out (`logout 200`, `[SHARE] fenced at epoch 2 (signed out)`, `[Push] sign-out ended this device's push registration (ios)`, `signout: MiConnect end-session browser ended (cancelled)`). From Photos, Share on a photo: the share sheet still showed a person suggestion "Canari Test Delta" with the Canari badge, **90 s after the sign-out and again about 3 min after it**. The rule of this feature (the donations "leave with the account", [mobile](../frontend/mobile.md#communication-notifications-owner-2026-11-21)) says the next account's share sheet offers none of the previous account's senders.
 
@@ -44,7 +44,7 @@ _2026-11-25: moved to 1.8.2 when 1.8.1 shipped._
 **Reading owed (iPhone 12).** After a day of DMs, sign `gamma` out: the share sheet offers no person from the previous account within seconds, and the exported log carries `conversation shortcuts erased, 0 counted (signed out)` (or the `already settled - skipped` line, which then points at hypothesis (1)). If the sender persists with that line present, the system's suggestion cache outlives `deleteAll` and the entry stays open with that evidence.
 
 **2026-11-26, `1.8.2` (iPhone 12): FAIL with the erase proven, hypothesis (1) refuted**
-([sitting](../device-verification.md#the-iphone-12-readings-of-2026-11-26-evening-182-build-100800209-five-iphone-entries-and-a-read-withheld-until-the-first-touch)). Signed out from the dashboard: `[ShareTargets] cleared 5
+([sitting](../device-verification.md)). Signed out from the dashboard: `[ShareTargets] cleared 5
 (signed out)` and `conversation shortcuts erased, 0 counted (signed out)` at INFO, the native
 `clearMessageNotifications: the donation group and every other donation are deleted`. A fresh share
 sheet 2 and 3.5 min later no longer offered the app's five suggestions, but still offered `delta` and
@@ -113,11 +113,11 @@ PASS closes the entry, with the window of step 2 recorded as "until the next acc
 If the erase line is in step 4 and `beta` stays, (2b) holds: the entry stays open with that evidence.
 
 
-**2026-11-30 night, `1.8.4-alpha.8` (iPhone 12): BLOCKED by the same bench state ([sitting](../device-verification.md#the-readings-of-2026-11-30-night-184-alpha8-build-100800408-the-mail-connection-after-the-background-the-process-exit-line-the-suspension-the-killed-app-push-log-the-keystore-rate-the-iphone-keyboard)).** Step 1 needs a push to the device and step 2 a sign-out after a day of DMs; the bench account holds 15 devices and receives no push, and a sign-out could not be re-admitted. Unblock the account first (see the quick-reply entry).
+**2026-11-30 night, `1.8.4-alpha.8` (iPhone 12): BLOCKED by the same bench state ([sitting](../device-verification.md)).** Step 1 needs a push to the device and step 2 a sign-out after a day of DMs; the bench account holds 15 devices and receives no push, and a sign-out could not be re-admitted. Unblock the account first (see the quick-reply entry).
 
-**2026-12-01, `1.8.4-alpha.8` (iPhone 12): PARTIAL ([sitting](../device-verification.md#the-readings-of-2026-11-30-night-184-alpha8-build-100800408-the-mail-connection-after-the-background-the-process-exit-line-the-suspension-the-killed-app-push-log-the-keystore-rate-the-iphone-keyboard)).** After the re-admission a first push logged `[CanariNSE] the donations of an account no longer signed in are erased` (not the once-only `before the ledger` line) and the extension was then killed by jetsam at 65 MB (see the quick-reply entry). The sign-out and the share extension's `no account is signed in` line were not taken: the push path dies before the extension finishes and a sign-out would re-open the re-admission cycle.
+**2026-12-01, `1.8.4-alpha.8` (iPhone 12): PARTIAL ([sitting](../device-verification.md)).** After the re-admission a first push logged `[CanariNSE] the donations of an account no longer signed in are erased` (not the once-only `before the ledger` line) and the extension was then killed by jetsam at 65 MB (see the quick-reply entry). The sign-out and the share extension's `no account is signed in` line were not taken: the push path dies before the extension finishes and a sign-out would re-open the re-admission cycle.
 
-**2026-12-01, `1.8.4-alpha.9` (iPhone 12): PARTIAL, the extension now finishes ([sitting](../device-verification.md#the-readings-of-2026-12-01-184-alpha9-build-100800409-the-extension-memory-the-quick-reply-the-notes-avatar-the-offline-writes-and-drafts)).** With #4337, a push to the killed app decrypts at a 40 MB peak, and the extension logs `donation ledger: owner recorded` and `communication style applied`. A Photos share sheet offered Canari-badged suggestions (test conversations and the notes conversation), but not yet the sender donated about 6 minutes earlier. Steps 2 to 5 (the sign-out, then another account) were not taken: they would discard the bench account's 31 MB MLS state and its device slot. They are best taken on a fresh test install, or at a sitting that re-admits the device afterwards.
+**2026-12-01, `1.8.4-alpha.9` (iPhone 12): PARTIAL, the extension now finishes ([sitting](../device-verification.md)).** With #4337, a push to the killed app decrypts at a 40 MB peak, and the extension logs `donation ledger: owner recorded` and `communication style applied`. A Photos share sheet offered Canari-badged suggestions (test conversations and the notes conversation), but not yet the sender donated about 6 minutes earlier. Steps 2 to 5 (the sign-out, then another account) were not taken: they would discard the bench account's 31 MB MLS state and its device slot. They are best taken on a fresh test install, or at a sitting that re-admits the device afterwards.
 
 **Deferred past the `1.8.4` stable (2026-12-01):** steps 2 to 5 need a sign-out of the bench iPhone, which would discard its 31 MB MLS state and device slot. This is not a regression, so it does not block the stable. A reading always sits in the earliest planned version (`plan.mjs` refuses any other), so its `target:` stays `1.8.4` until that version ships. It then moves to `1.8.5` with the tier list.
 
@@ -182,7 +182,7 @@ same two sources (peer photo, group or community media) and the same initials di
 `canari_push.mm`'s `CanariInitialsImagePath`. Measure on the iPhone 12 first that the sheet shows
 the image for a group-name intent at all.
 
-**2026-11-23, `1.8.0-alpha.3` ([iPhone 12 sitting](../device-verification.md#the-readings-of-2026-11-23-180-alpha3-iphone-12-the-resume-from-settings-the-pushes-name-and-logo-the-banners-the-share-logos-the-ios-27-launch)): the measure is taken.** In the share sheet of Photos the Canari suggestions (a DM, a group, a salon channel, a community channel) are EMPTY grey circles with the Canari badge: no photo for the person who has one, no glyph, as the entry says. The donation is published at every launch (`[ShareSuggestions] publish: 5 of 5 donated`), so what is missing is the `INImage`, nothing else.
+**2026-11-23, `1.8.0-alpha.3` ([iPhone 12 sitting](../device-verification.md)): the measure is taken.** In the share sheet of Photos the Canari suggestions (a DM, a group, a salon channel, a community channel) are EMPTY grey circles with the Canari badge: no photo for the person who has one, no glyph, as the entry says. The donation is published at every launch (`[ShareSuggestions] publish: 5 of 5 donated`), so what is missing is the `INImage`, nothing else.
 
 ### P3 - iOS: the system theme does not follow a live switch of the phone's theme (2026-10-19)
 

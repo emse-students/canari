@@ -272,7 +272,7 @@ static void CanariDetachWebKitKeyboardInset(WKWebView *webView) {
 /// document kept a range and the offset sits legally inside it (`content` - `bounds` = 301, which the
 /// clamp above never touches); or the page laid the composer out at 186 itself (`composerTop` 186,
 /// both scrolls 0). This line separates the three on the next build, from the bench's syslog alone,
-/// since a store build's WebView cannot be inspected (docs/wiki/device-verification.md).
+/// since a store build's WebView cannot be inspected (docs/wiki/device-traps-ios.md).
 ///
 /// THE THREAD'S HALF (iPhone 12, `1.7.3-alpha.4`, 2026-11-22): in a DM ending in portrait photos the
 /// thread rose 176 pt while the composer rose 278, leaving the last photo 71 pt under the composer,

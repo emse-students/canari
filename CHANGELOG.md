@@ -183,7 +183,7 @@ A failed route import on the build still served is classified at the throw, prob
 
 ### Changed - sealed names slice D is closed, and the backlog is replanned
 
-A read-only measure on 2026-12-14 found nothing left to null (`would_null=0`: 85 names already nulled on production, 293 on dev), so the slice-D entry is deleted. Slice E, the push payloads and the content-free push entries are split per step, with the tiers `1.10.4` and `1.10.5` opened ([sealed names](docs/wiki/protocols/sealed-names.md), [roadmap](docs/wiki/roadmap.md)). The group-call mesh readings of 2026-12-14 are recorded ([device-verification](docs/wiki/device-verification.md#the-group-call-mesh-readings-of-2026-12-14-on-dev)).
+A read-only measure on 2026-12-14 found nothing left to null (`would_null=0`: 85 names already nulled on production, 293 on dev), so the slice-D entry is deleted. Slice E, the push payloads and the content-free push entries are split per step, with the tiers `1.10.4` and `1.10.5` opened ([sealed names](docs/wiki/protocols/sealed-names.md), [roadmap](docs/wiki/roadmap.md)). The group-call mesh readings of 2026-12-14 are recorded ([device-verification](docs/wiki/device-verification.md)).
 
 ### Changed - the directory and the conversation filter's member rows search while you type
 
@@ -436,31 +436,31 @@ A layout sent as text that the answer does not echo raises an error (and the par
 
 ### Verified - a ranked Minesweeper win made offline is resent at the reconnect
 
-Read on the Mi 9T (`1.10.2-alpha.3`): the win went out 2.3 s after "server reachable again", with no wait for the foreground ([device-verification](docs/wiki/device-verification.md#the-reading-of-2026-12-13-1102-alpha3-a-ranked-win-made-offline-is-resent-at-the-reconnect)).
+Read on the Mi 9T (`1.10.2-alpha.3`): the win went out 2.3 s after "server reachable again", with no wait for the foreground ([device-verification](docs/wiki/device-verification.md)).
 
 ### Changed - the Mi 9T readings of 1.10.2-alpha.2: a new group's name reaches a closed phone (PASS), Custom Tab provider pin (FAIL)
 
-A group created while the phone's app is killed is titled by its name on the join banner and the next message. The Custom Tab provider pin still opened the identity-provider page in the default browser because its https VIEW filter emptied the list on that phone; the filter is now a preference, never an emptying one ([record](docs/wiki/device-verification.md#the-mi-9t-readings-of-2026-12-13-1102-alpha2-a-new-groups-name-reaches-a-closed-phone-the-custom-tab-provider)).
+A group created while the phone's app is killed is titled by its name on the join banner and the next message. The Custom Tab provider pin still opened the identity-provider page in the default browser because its https VIEW filter emptied the list on that phone; the filter is now a preference, never an emptying one ([record](docs/wiki/device-verification.md)).
 
 ### Changed - the 1.10.2-alpha.6 readings are recorded
 
-The failed iPhone quick reply plays the not-sent notice with no pending-sync and no retry, and the smoke passes on both phones; the owed-reading entry is closed ([device-verification](docs/wiki/device-verification.md#the-readings-of-2026-12-14-1102-alpha6-the-failed-quick-reply-and-the-smoke-on-both-phones)).
+The failed iPhone quick reply plays the not-sent notice with no pending-sync and no retry, and the smoke passes on both phones; the owed-reading entry is closed ([device-verification](docs/wiki/device-verification.md)).
 
 ### Changed - the iPhone sound readings of `1.10.2-alpha.4`
 
-The iPhone half of the house-sound reading on `1.10.2-alpha.4`: the new-device notice plays its sound; a quick reply refused with a 403 stays pending instead of failing, so its not-sent notice never plays in the background (entry kept). See [device-verification](docs/wiki/device-verification.md#the-readings-of-2026-12-14-1102-alpha4-a-manager-told-of-a-booking-the-house-sounds-salon-previews-the-photo-fan).
+The iPhone half of the house-sound reading on `1.10.2-alpha.4`: the new-device notice plays its sound; a quick reply refused with a 403 stays pending instead of failing, so its not-sent notice never plays in the background (entry kept). See [device-verification](docs/wiki/device-verification.md).
 
 ### Changed - the house sounds are read on the Mi 9T and the bench iPhone for `1.10.2-alpha.4`
 
-Post, reaction, follow request and device are audible on Android; the iPhone receives each push with a sound; the iPhone device notice, the sync ticks and the silent kinds stay owed ([readings](docs/wiki/device-verification.md#the-readings-of-2026-12-14-1102-alpha4-a-manager-told-of-a-booking-the-house-sounds-salon-previews-the-photo-fan)).
+Post, reaction, follow request and device are audible on Android; the iPhone receives each push with a sound; the iPhone device notice, the sync ticks and the silent kinds stay owed ([readings](docs/wiki/device-verification.md)).
 
 ### Changed - the readings of `1.10.2-alpha.4` are recorded: booking notice, house sounds on Android, salon previews, photo fan
 
-Four owed readings were taken on the Mi 9T and a web seat; the booking-notice entry is closed, the house-sounds entry keeps the iPhone half and the sync ticks ([readings](docs/wiki/device-verification.md#the-readings-of-2026-12-14-1102-alpha4-a-manager-told-of-a-booking-the-house-sounds-salon-previews-the-photo-fan)).
+Four owed readings were taken on the Mi 9T and a web seat; the booking-notice entry is closed, the house-sounds entry keeps the iPhone half and the sync ticks ([readings](docs/wiki/device-verification.md)).
 
 ### Documentation - the readings of `1.10.2-alpha.5`: a large video is compressed before it is queued, links show their address
 
-Both read on the Mi 9T and the web seat; both entries are closed ([device-verification](docs/wiki/device-verification.md#the-readings-of-2026-12-14-1102-alpha5-a-link-shows-its-address-a-large-video-is-compressed-before-it-is-queued)).
+Both read on the Mi 9T and the web seat; both entries are closed ([device-verification](docs/wiki/device-verification.md)).
 
 ### Changed - the Discussions card fetches a salon's last message when it cannot prove a stored one
 
@@ -537,7 +537,7 @@ The delivery service tells a member admitted to a group while a group call rings
 
 ### Documented - how a reaction notifies its author, read on the phone
 
-A reaction notifies its author in the background and when the app is killed, in a 1:1 and a group, and while another screen is open; it does not while that conversation is open (by design) or when the app is force-stopped (an Android rule). One account replaces the scattered, partly stale ones ([reading](docs/wiki/device-verification.md#reaction-notification-reading-2026-12-11), [mechanism](docs/wiki/frontend/mobile.md#how-a-reaction-notifies-its-author---the-one-account)).
+A reaction notifies its author in the background and when the app is killed, in a 1:1 and a group, and while another screen is open; it does not while that conversation is open (by design) or when the app is force-stopped (an Android rule). One account replaces the scattered, partly stale ones ([reading](docs/wiki/device-verification.md), [mechanism](docs/wiki/frontend/mobile.md#how-a-reaction-notifies-its-author---the-one-account)).
 
 ### Added - a shop manager can edit a product's name, description and price
 
@@ -2012,7 +2012,7 @@ DOMPurify moves to 3.5.1 (`GHSA-hrxw-jjj6-2g2j`, `GHSA-qm7q-q8h9-jg8q`; frontend
 
 ### Fixed - switching Notifications from "Tout" to "Non lu" no longer moves the text
 
-Every notification row now keeps the unread dot's slot (invisible when read), and the Notifications page reserves its desktop scrollbar gutter (3px measured on a 1280px window), so neither the row text nor the page width changes when the filter shortens the list ([device verification](docs/wiki/device-verification.md#the-mi-9t-readings-of-2026-12-04-187-alpha1-the-share-round-trip-the-back-link-the-notifications-filter-an-unnamed-group-and-a-call-answered-from-the-ring)).
+Every notification row now keeps the unread dot's slot (invisible when read), and the Notifications page reserves its desktop scrollbar gutter (3px measured on a 1280px window), so neither the row text nor the page width changes when the filter shortens the list ([device verification](docs/wiki/device-verification.md)).
 
 ## [1.8.6] - 2026-12-03
 
@@ -2680,7 +2680,7 @@ Alpine fixed `CVE-2026-11979` and five more in `libxml2 2.13.9-r5`, and Debian f
 
 ### Fixed - iPhone: a conversation opened from a banner is read without a touch
 
-The iPhone's WebView reports no focus until the first touch, so a conversation landed from a banner tap was neither marked read nor had its other banners removed; on a phone the app's own foreground now decides ([reading](docs/wiki/device-verification.md#the-iphone-12-readings-of-2026-11-26-evening-182-build-100800209-five-iphone-entries-and-a-read-withheld-until-the-first-touch)).
+The iPhone's WebView reports no focus until the first touch, so a conversation landed from a banner tap was neither marked read nor had its other banners removed; on a phone the app's own foreground now decides ([reading](docs/wiki/device-verification.md)).
 
 ### Fixed - the iPhone share sheet forgets the previous account's senders after a sign-out
 
@@ -3174,7 +3174,7 @@ The conversation with yourself is now named "Prenom NOM (Notes)" and drawn with 
 
 ### Changed - the store notes for 1.8.1 are written, and the 1.8.1-alpha.3 Mi 9T readings folded
 
-`store/whats-new.txt` names 1.8.1; the feed tabs at a doubled font read whole on the Mi 9T (entry closed), and the reel row (3) reading is corrected to the feed-and-chats path it names ([readings](docs/wiki/device-verification.md#the-readings-of-2026-11-25-181-alpha3-and-181-alpha4-the-reel-publish-the-session-the-dates-the-feed-tabs)).
+`store/whats-new.txt` names 1.8.1; the feed tabs at a doubled font read whole on the Mi 9T (entry closed), and the reel row (3) reading is corrected to the feed-and-chats path it names ([readings](docs/wiki/device-verification.md)).
 
 ### Fixed - a seed request no longer freezes the message drain
 
@@ -3543,31 +3543,31 @@ The message long-press strip is a named group of named 44 px buttons, and the fe
 
 ### Changed - the `1.8.0-alpha.3` readings on the iPhone 12: three entries closed, one reading failed
 
-The form and booking pushes name the association with its logo on the iPhone, the banners go with their conversation, the in-app log reports no false unclean end, and the iOS 27 build runs; a DM thread left above its end after a home-button return is reproduced once and stays open ([readings of 2026-11-23](docs/wiki/device-verification.md#the-readings-of-2026-11-23-180-alpha3-iphone-12-the-resume-from-settings-the-pushes-name-and-logo-the-banners-the-share-logos-the-ios-27-launch)).
+The form and booking pushes name the association with its logo on the iPhone, the banners go with their conversation, the in-app log reports no false unclean end, and the iOS 27 build runs; a DM thread left above its end after a home-button return is reproduced once and stays open ([readings of 2026-11-23](docs/wiki/device-verification.md)).
 
 ### Changed - the `1.8.0-alpha.3` readings on the Mi 9T: two entries closed, six updated
 
-The opening pushes of a form, a booking space and an event read right on the phone, the restore registers on dev with the upload key, and the group and community logos reach the share shortcuts ([readings of 2026-11-23](docs/wiki/device-verification.md#the-readings-of-2026-11-23-180-alpha3-the-form-booking-and-event-pushes-the-restore-on-the-upload-key-the-share-logos)).
+The opening pushes of a form, a booking space and an event read right on the phone, the restore registers on dev with the upload key, and the group and community logos reach the share shortcuts ([readings of 2026-11-23](docs/wiki/device-verification.md)).
 
 ### Changed - the `1.8.0-alpha.4` readings on the iPhone 12: the bell and the banner rows pass, the DM thread fails 4 of 10
 
-The bell reads "Publications et lives" at once after a re-follow, the DM and mention banners and both Focus rows pass, the voice note is recorded mono with a clean capture line, and a DM thread left above its end after a home-button return with the keyboard up is reproduced 4 times in 10 and becomes a defect ([readings of 2026-11-23](docs/wiki/device-verification.md#the-readings-of-2026-11-23-180-alpha4-iphone-12-the-bell-after-a-re-follow-the-dm-thread-the-communication-banners-the-focus-rows-the-voice-note-the-composer)).
+The bell reads "Publications et lives" at once after a re-follow, the DM and mention banners and both Focus rows pass, the voice note is recorded mono with a clean capture line, and a DM thread left above its end after a home-button return with the keyboard up is reproduced 4 times in 10 and becomes a defect ([readings of 2026-11-23](docs/wiki/device-verification.md)).
 
 ### Changed - the `1.8.0-alpha.4` readings on the Mi 9T, second group: the salon search is by design, the broadcaster's column holds
 
-The salon access field lists community members only, so the test account had to join the community first; a long live title and the keyboard up leave the broadcaster's column clear ([readings](docs/wiki/device-verification.md#the-readings-of-2026-11-23-180-alpha4-mi-9t-second-group-the-salon-access-search-the-broadcasters-column-the-form-blocks)).
+The salon access field lists community members only, so the test account had to join the community first; a long live title and the keyboard up leave the broadcaster's column clear ([readings](docs/wiki/device-verification.md)).
 
 ### Changed - the `1.8.0-alpha.4` readings on the Mi 9T: four fixes read right, four unreadable Lydia readings closed
 
-The live sheet names a refused camera permission, the Rediffusion switch shows both states, the bell follows a re-follow, the mute covers votes and comment likes, and a group creation is logged once ([readings of 2026-11-23](docs/wiki/device-verification.md#the-readings-of-2026-11-23-180-alpha4-mi-9t-the-live-sheets-camera-sentence-the-switch-the-bell-the-mute-the-group-creation-log)). The Lydia cashier, managers and organiser notices and the Responsable hand-over need a Lydia sandbox, so their entries are closed.
+The live sheet names a refused camera permission, the Rediffusion switch shows both states, the bell follows a re-follow, the mute covers votes and comment likes, and a group creation is logged once ([readings of 2026-11-23](docs/wiki/device-verification.md)). The Lydia cashier, managers and organiser notices and the Responsable hand-over need a Lydia sandbox, so their entries are closed.
 
 ### Changed - the `1.8.0-alpha.5` readings on the Mi 9T: no keystore-lost line after a sign-out, the comment push rings, the notification state follows the OS
 
-A sign-out then a sign-in logs no "Keystore lost"; a comment push opens and rings its comment even with the post page open; the device row reads `off`, `channel-off`, `on` as the OS changes; a Gboard GIF arrives in a DM; the cellular-call reading is closed (no SIM on the bench) ([readings](docs/wiki/device-verification.md#the-readings-of-2026-11-24-180-alpha5-mi-9t-sign-out-and-sign-in-the-comment-push-the-hidden-tab-the-notification-state-the-keyboard-gif-the-voice-note-under-a-banner)).
+A sign-out then a sign-in logs no "Keystore lost"; a comment push opens and rings its comment even with the post page open; the device row reads `off`, `channel-off`, `on` as the OS changes; a Gboard GIF arrives in a DM; the cellular-call reading is closed (no SIM on the bench) ([readings](docs/wiki/device-verification.md)).
 
 ### Changed - the `1.8.0-alpha.6` readings on the iPhone 12: the upload and the broadcaster's column pass, the DM thread and the share sheet fail
 
-The upload carries no ITMS-90725 and the iOS 27 SDK build installs and runs, the broadcaster's control column holds with a long title and the keyboard up, and the voice note's capture line is clean; the DM thread is still left above its end on 5 of 11 Home-button returns after #4023 (the keyboard reveal lands after its transition has rested), the page twice read a doubled keyboard inset and stopped painting, and the share sheet still offers the previous account's sender after a sign-out ([readings of 2026-11-24](docs/wiki/device-verification.md#the-readings-of-2026-11-24-180-alpha6-iphone-12-the-dm-thread-again-the-composer-the-ios-27-sdk-build-the-broadcasters-column-the-voice-note-the-sign-out-row)).
+The upload carries no ITMS-90725 and the iOS 27 SDK build installs and runs, the broadcaster's control column holds with a long title and the keyboard up, and the voice note's capture line is clean; the DM thread is still left above its end on 5 of 11 Home-button returns after #4023 (the keyboard reveal lands after its transition has rested), the page twice read a doubled keyboard inset and stopped painting, and the share sheet still offers the previous account's sender after a sign-out ([readings of 2026-11-24](docs/wiki/device-verification.md)).
 
 ### Fixed - a sideloaded Android build no longer warns at every start that the estate refused its restore key
 
@@ -4198,7 +4198,7 @@ Live replays are on, so the CGU, the privacy policy, the register and the broadc
 
 ### Fixed - a live viewer whose app was suspended mid-request retries instead of stopping on "Live indisponible"
 
-The lives client now reads every response body through `readApiJson`, so a body lost after the head is a transport failure the viewer retries, not WebKit's bare `TypeError: Load failed` ([read on the iPhone](docs/wiki/device-verification.md#the-phone-readings-of-2026-11-19-s10-171-alpha3), [offline-and-weak-network](docs/wiki/frontend/offline-and-weak-network.md)).
+The lives client now reads every response body through `readApiJson`, so a body lost after the head is a transport failure the viewer retries, not WebKit's bare `TypeError: Load failed` ([read on the iPhone](docs/wiki/device-verification.md), [offline-and-weak-network](docs/wiki/frontend/offline-and-weak-network.md)).
 
 ### Changed - a live opens with sound, and its reactions lie in a row in landscape
 
@@ -4304,7 +4304,7 @@ The seen-set read recognises the typed session end and stands down at info level
 
 ### Fixed - the share-sheet suggestions are sent when the member leaves the app, not at every change of the list
 
-A first sync republished them 23 times: each provisional state of the conversation list was a publish. They are now sent once when the member leaves the app (and when the switch moves), each publish logging how it differs from the one before ([sharing](docs/wiki/frontend/sharing.md), [reading owed](docs/wiki/device-verification.md#the-phone-readings-of-2026-11-19-s9-171-alpha3)).
+A first sync republished them 23 times: each provisional state of the conversation list was a publish. They are now sent once when the member leaves the app (and when the switch moves), each publish logging how it differs from the one before ([sharing](docs/wiki/frontend/sharing.md), [reading owed](docs/wiki/device-verification.md)).
 
 ### Fixed - an opaque error toast, a Theme control that fits a doubled font, a chips row that holds its place, a named remove control
 
@@ -4798,11 +4798,11 @@ The worker applies its key commands in the order they were posted, so a key adde
 
 Services called each other by Docker's DNS, which still names a retiring replica; they now call a pinned nginx, `mesh`, that every deploy takes the replica out of before it stops, a compose value or an unset code default naming a peer directly is refused, the Bun callers re-resolve the mesh every 2 s instead of 30, and a mesh routing nowhere fails the deploy ([cicd](docs/wiki/cicd.md#service-to-service-calls-go-through-the-mesh)).
 
-### Changed - the iPhone bench tool gains `hold` and `nc`, and two merged-fix entries leave the backlog ([readings](docs/wiki/device-verification.md#the-iphone-12-batch-7-readings-of-2026-11-14))
+### Changed - the iPhone bench tool gains `hold` and `nc`, and two merged-fix entries leave the backlog ([readings](docs/wiki/device-verification.md))
 
 `ios.mjs hold <label>` touch-and-holds a notification element and `ios.mjs nc` opens Notification Center, because a plain tap on a row does not open the app; the revoked-alert defect (#3550) and the root-Back note (#3544) are deleted, their owed Mi 9T readings moved to the entries they belong to.
 
-The iPhone 12 batch 8 readings (a comment push and its bell row, a salon mention push) are in [readings](docs/wiki/device-verification.md#the-iphone-12-batch-8-readings-of-2026-11-14).
+The iPhone 12 batch 8 readings (a comment push and its bell row, a salon mention push) are in [readings](docs/wiki/device-verification.md).
 
 ### Fixed - an edited video take can leave the CanaReels editor on the iPhone
 
@@ -5057,7 +5057,7 @@ The pre-live screen reads the member's right to broadcast with the limits: a run
 ### Fixed - the Langue and Visite guidee preference rows no longer squeeze their text at a large font
 
 At a doubled root font "Langue" read one word per line and "Revoir la visite" ran past the card; both rows now put the
-control under the text on a narrow width, like Emojis ([readings](docs/wiki/device-verification.md#the-phone-readings-of-2026-11-18-m1-and-i1-170-alpha11)).
+control under the text on a narrow width, like Emojis ([readings](docs/wiki/device-verification.md)).
 
 ### Changed - the public directory of a space leaves out the lists and institutions of other spaces
 
@@ -5087,7 +5087,7 @@ A dead-session verdict reached before its handler is queued with its target inst
 
 ### Fixed - a reaction to my message now notifies while the app is open on another screen
 
-The reaction push is dropped whenever the app is in the foreground, so a reaction landing on the feed or in another conversation notified nobody, and the web and desktop never notified one. The live reaction frame is now a second trigger, raised only in the foreground with that conversation off screen - never where the push draws ([backlog](docs/wiki/device-verification.md#the-readings-of-2026-11-23-180-alpha3-iphone-12-the-resume-from-settings-the-pushes-name-and-logo-the-banners-the-share-logos-the-ios-27-launch), [mobile](docs/wiki/frontend/mobile.md#the-frame-trigger-of-a-reaction-2026-11-17)).
+The reaction push is dropped whenever the app is in the foreground, so a reaction landing on the feed or in another conversation notified nobody, and the web and desktop never notified one. The live reaction frame is now a second trigger, raised only in the foreground with that conversation off screen - never where the push draws ([backlog](docs/wiki/device-verification.md), [mobile](docs/wiki/frontend/mobile.md#the-frame-trigger-of-a-reaction-2026-11-17)).
 
 ### Changed - a named reader books in the association spaces of their granted cells
 
@@ -5159,15 +5159,15 @@ The "message resent under one id is stored once" reading is deleted with its rea
 
 ### Changed - the iPhone 12 readings of batch 6 taken on TestFlight 1.6.12-alpha.2
 
-The status bar and home indicator, the PIN gate at the largest text size, the edge swipe over a sheet and a gate, the rear lens, an account switch, one MLS state per account, the extension and plugin lines in clear, `push_context.json` after a switch, the accessibility-tree abort and the silent-frame banner clear read PASS and their entries are gone; the tall-card DM, the reaction toast, the waiting share, sharing in, the trills, the emoji rows and the nse boot proof carry what was measured and what is still owed ([device-verification](docs/wiki/device-verification.md#the-iphone-12-batch-6-readings-of-2026-11-14)).
+The status bar and home indicator, the PIN gate at the largest text size, the edge swipe over a sheet and a gate, the rear lens, an account switch, one MLS state per account, the extension and plugin lines in clear, `push_context.json` after a switch, the accessibility-tree abort and the silent-frame banner clear read PASS and their entries are gone; the tall-card DM, the reaction toast, the waiting share, sharing in, the trills, the emoji rows and the nse boot proof carry what was measured and what is still owed ([device-verification](docs/wiki/device-verification.md)).
 
-### Changed - the iPhone 12 salon banner for a session started while the phone was shut is read on TestFlight 1.6.12-alpha.2 ([readings](docs/wiki/device-verification.md#the-iphone-12-batch-6-readings-of-2026-11-14)); the deploy-rolling test passes 44 of 44 when run alone.
+### Changed - the iPhone 12 salon banner for a session started while the phone was shut is read on TestFlight 1.6.12-alpha.2 ([readings](docs/wiki/device-verification.md)); the deploy-rolling test passes 44 of 44 when run alone.
 
 ### Changed - the iPhone 12 emoji rows 4, 5, 6 (English half), 7, 8 and 12 read in the app on TestFlight 1.6.12-alpha.2 ([readings](docs/wiki/device-verification.md)).
 
-### Changed - the iPhone 12 batch 7 readings: emoji rows 6, 8, 9 and 11, sharing from Photos, Notes and Files, the GIF relay and the institution chips ([readings](docs/wiki/device-verification.md#the-iphone-12-batch-7-readings-of-2026-11-14)).
+### Changed - the iPhone 12 batch 7 readings: emoji rows 6, 8, 9 and 11, sharing from Photos, Notes and Files, the GIF relay and the institution chips ([readings](docs/wiki/device-verification.md)).
 
-### Changed - the iPhone 12 readings of the second sitting of 2026-11-15: the bell at "Lives seulement", live titles and card, a landscape live, follow suggestions, "Voir plus", the killed-phone join and the last two emoji rows read; the emoji entry deleted ([readings](docs/wiki/device-verification.md#the-iphone-12-readings-of-2026-11-15-second-sitting)).
+### Changed - the iPhone 12 readings of the second sitting of 2026-11-15: the bell at "Lives seulement", live titles and card, a landscape live, follow suggestions, "Voir plus", the killed-phone join and the last two emoji rows read; the emoji entry deleted ([readings](docs/wiki/device-verification.md)).
 
 ### Changed - the iPhone 12 push sitting: six halves read, one deleted, five defects found
 
@@ -5187,7 +5187,7 @@ Batch 3 closes "a shut phone one commit behind catches up". With the screen off,
 
 ### Changed - the readings owed are triaged: 77 entries become 55, each naming a bench
 
-Seven reading entries are deleted with their reason and fourteen are merged into the entry that reads the same thing: the GIF relay (every half read), the iOS launch logo (neither outcome changes anything), the desktop screen broadcast and the three group-call readings (unshipped: scenes `#3508`, group calls `#3489`-`#3502`, carried in the group-call decision), the institution event reach (all nine read), and the merged salon-banner, shade, killed-phone join, call-service, sealed-cache, camera, chip and mention readings. Halves that need an ear, a hand turning a phone, a shaped link, an iOS 16 device, a screen picker or production-only state are deleted with the measurement. The 22 roster seats counted on production become a defect entry, and the failing `video-switch` rows another. Sittings, minutes and staging: [device-verification](docs/wiki/device-verification.md#the-readings-triage-of-2026-11-14---what-is-kept-what-each-needs-and-the-sittings).
+Seven reading entries are deleted with their reason and fourteen are merged into the entry that reads the same thing: the GIF relay (every half read), the iOS launch logo (neither outcome changes anything), the desktop screen broadcast and the three group-call readings (unshipped: scenes `#3508`, group calls `#3489`-`#3502`, carried in the group-call decision), the institution event reach (all nine read), and the merged salon-banner, shade, killed-phone join, call-service, sealed-cache, camera, chip and mention readings. Halves that need an ear, a hand turning a phone, a shaped link, an iOS 16 device, a screen picker or production-only state are deleted with the measurement. The 22 roster seats counted on production become a defect entry, and the failing `video-switch` rows another. Sittings, minutes and staging: [device-verification](docs/wiki/device-verification.md).
 
 ### Changed - the owed readings that were waiting: read, turned into defects, or deleted with their reason
 
@@ -5467,7 +5467,7 @@ Resting controls (play triangle, corner speaker, actions chip) are a bare flat g
 
 ### Changed - the waiting-seat ring reading is closed; the uninvited-entry design entry it lived in is deleted
 
-A link joiner held outside by `awaitingAdmission` is not rung: `[ring] ... has no other member to ring` on dev, `1.6.12-alpha.2` ([device-verification](docs/wiki/device-verification.md#where-the-pass-stands)). The standing rule for the first `[UNINVITED_ENTRY] kind=new-person` line after the stable carrying #3519 stays in [mls-protocol](docs/wiki/protocols/mls-protocol.md#who-admits-a-new-person-2026-10-23).
+A link joiner held outside by `awaitingAdmission` is not rung: `[ring] ... has no other member to ring` on dev, `1.6.12-alpha.2` ([device-verification](docs/wiki/device-verification.md)). The standing rule for the first `[UNINVITED_ENTRY] kind=new-person` line after the stable carrying #3519 stays in [mls-protocol](docs/wiki/protocols/mls-protocol.md#who-admits-a-new-person-2026-10-23).
 
 ### Changed - why jest still runs on node is measured, not assumed
 
@@ -6944,7 +6944,7 @@ The test that sends every accepted amount (0 to 1 000 000 cents) through the eur
 
 The three iOS follow-ups of #3075 (Swift log lines in clear, `push_context.json` following an
 account switch, the uptime boot proof) are each owed one reading on the iPhone 12, now written as
-rows R1a-R3b with their PASS and FAIL lines ([device-verification](docs/wiki/device-verification.md#ios-3075-the-ios-follow-ups-of-3075---owed-on-the-iphone-12)).
+rows R1a-R3b with their PASS and FAIL lines ([device-verification](docs/wiki/device-verification.md)).
 
 ### Added - a live's chat shows "X a rejoint" when someone arrives (owner decision, 2026-11-07)
 
@@ -7413,7 +7413,7 @@ The list of connected people and devices is gone: the page now shows totals, a 2
 
 ### Fixed - Android's Back no longer leaves the app while a dialog opened by a Back is up
 
-After a first Back on a filmed take, the "Abandonner cette capture ?" question could not be closed by a second Back: Chromium refused to step back from its history entry and the app finished. The activity now asks the page first, and the Back closes the question ([device-verification](docs/wiki/device-verification.md#the-camera-tab-and-android-back---read-on-the-mi-9t-163-alpha2-2026-11-02)).
+After a first Back on a filmed take, the "Abandonner cette capture ?" question could not be closed by a second Back: Chromium refused to step back from its history entry and the app finished. The activity now asks the page first, and the Back closes the question ([device-verification](docs/wiki/device-checks-native.md#android-back-with-overlays)).
 
 ### Changed - The Android compile gate on a pull request now merges the resources
 
@@ -9758,7 +9758,7 @@ WP-MENTION-DELETED shipped in #2022, so the backlog no longer lists it.
 
 ### Documented - the background Welcome reading on the Mi 9T was attempted and not exercised
 
-A new device asks for a Welcome only when its own external join fails, so a plain new login never reaches the native path. The trigger and what is owed are in [backlog](docs/wiki/device-verification.md#one-background-welcome-on-the-mi-9t-the-procedure-2026-10-22).
+A new device asks for a Welcome only when its own external join fails, so a plain new login never reaches the native path. The trigger and what is owed are in [backlog](docs/wiki/device-checks-wake-and-lifecycle.md#one-background-welcome-on-the-mi-9t).
 
 ### Changed - calls: video stays dev-only when calls reach production, and the call log no longer prints key bytes
 
@@ -9847,7 +9847,7 @@ Recorded in [backlog](docs/wiki/plan.md#readings-owed).
 ### Changed - the double tap that likes now logs what reached the card
 
 Each press, each click and each ended sequence of `doubleTapLike` logs one line, so a re-reading on a
-WebView nobody can inspect tells a swallowed click from a lost touch ([device-verification](docs/wiki/device-verification.md#dt-a-double-tap-likes-a-post---owed-on-both-phones)).
+WebView nobody can inspect tells a swallowed click from a lost touch ([device-verification](docs/wiki/device-checks-ui.md#check-dt---a-double-tap-likes-a-post)).
 
 ### Fixed - the swipe from the feed to the camera is no longer taken as Back on Android
 
@@ -10188,7 +10188,7 @@ The four NestJS services, the frontend and the Rust crates moved to the newest v
 
 ### Fixed - dev's call-service and media-service are proven healthy at deploy, like production's
 
-The dev deploy read both as `none` (started, never proven to answer) on the estate where calls and lives are tested; they now carry production's healthcheck. The phone procedure for a dev call is [check CALL-L1](docs/wiki/device-verification.md#call-l1-a-11-dev-call-between-the-two-bench-phones---owed-on-both).
+The dev deploy read both as `none` (started, never proven to answer) on the estate where calls and lives are tested; they now carry production's healthcheck. The phone procedure for a dev call is [check CALL-L1](docs/wiki/device-checks-media-calls.md#call-l1-a-11-audio-call-between-the-two-bench-phones).
 
 ### Added - a double tap likes a post or a CanaReel
 
@@ -10510,7 +10510,7 @@ A salon read on another device now clears the iPhone's banner (the silent-frame 
 
 ### Documented - the iPhone 12 readings of v1.2.9-alpha.7
 
-The dashboard hub, sign-out and sign-in with no consent stage, the "+" edge swipe, the weak network and the feed tabs pass. Two findings are open: in the DM, the native chrome sits one keyboard height off while the keyboard is up, and the first PIN after a sign-in is refused. Details in [device-verification](docs/wiki/device-verification.md#the-iphone-12-readings-of-v129-alpha7-2026-10-17).
+The dashboard hub, sign-out and sign-in with no consent stage, the "+" edge swipe, the weak network and the feed tabs pass. Two findings are open: in the DM, the native chrome sits one keyboard height off while the keyboard is up, and the first PIN after a sign-in is refused. Details in [device-verification](docs/wiki/device-verification.md).
 
 ### Fixed - the CGU and privacy policy say salon messages are deleted with the account
 
@@ -10890,15 +10890,15 @@ A text size changed while the app was in the background now applies on return (t
 ### Fixed - the iPhone rig flips airplane mode again on iOS 27 in French
 
 Control Center's toggles answer "Oui" / "Non" there, and a status-bar image shares the Wi-Fi label; the
-reading of `v1.2.9-alpha.3` that met it is in [device-verification](docs/wiki/device-verification.md#the-iphone-12-readings-of-v129-alpha3-2026-10-16).
+reading of `v1.2.9-alpha.3` that met it is in [device-verification](docs/wiki/device-verification.md).
 
 ### Docs - the iPhone 12 reading of v1.2.9-alpha.4
 
-Twelve readings pass; the "+" menu edge swipe still leaves the conversation after closing the menu (the log shows the overlay closed, so a second Back path), and reels after the first never mount a player ([device-verification](docs/wiki/device-verification.md#the-iphone-12-readings-of-v129-alpha4-2026-10-16)).
+Twelve readings pass; the "+" menu edge swipe still leaves the conversation after closing the menu (the log shows the overlay closed, so a second Back path), and reels after the first never mount a player ([device-verification](docs/wiki/device-verification.md)).
 
 ### Documentation - the iPhone 12 reading of v1.2.9-alpha.5
 
-The "+" menu swipe, PIN confirm, payment status region, feed tabs and sign-out pass. Opening the "+" menu drops the keyboard (8 of 8), and the reel author link reports a wrong accessibility frame after the first reel ([device-verification](docs/wiki/device-verification.md#the-iphone-12-readings-of-v129-alpha5-2026-10-17)).
+The "+" menu swipe, PIN confirm, payment status region, feed tabs and sign-out pass. Opening the "+" menu drops the keyboard (8 of 8), and the reel author link reports a wrong accessibility frame after the first reel ([device-verification](docs/wiki/device-verification.md)).
 
 ### Documentation - the KeyPackage pile is proven separable from the MLS state, and its share measured
 
@@ -10940,7 +10940,7 @@ A new role right (bit 11) for the planned bookings module, grantable from the ro
 
 ### Documentation - the Mi 9T reading of v1.2.9-alpha.4
 
-The CanaReels entry, caption, backdrop, trim, photo name, form price and feed fixes read on the Mi 9T; a gallery video picked on `/camera` is dropped (P1) and the camera backdrop is painted dark ([device-verification](docs/wiki/device-verification.md#the-mi-9t-readings-of-v129-alpha4-2026-10-16)).
+The CanaReels entry, caption, backdrop, trim, photo name, form price and feed fixes read on the Mi 9T; a gallery video picked on `/camera` is dropped (P1) and the camera backdrop is painted dark ([device-verification](docs/wiki/device-verification.md)).
 
 ### Fixed - the MiConnect blueprint test re-applies a stalled default blueprint even when its probes are slow
 
@@ -11136,7 +11136,7 @@ The Android avatar mirror writes the same bytes once per process instead of on e
 
 ### Changed - the owed rows the bench phones could settle, read on 2026-10-13
 
-Checks V and W (Mi 9T), the "Rester connecte" cold path, #1603, #1605 and #1548 pass; Android at 200 % text fails twice in the agenda, a system Back closes the message sheet and the conversation together, and TestFlight serves the iPhone no pre-release past `1.2.3-alpha.5` ([device-verification](docs/wiki/device-verification.md#the-bench-readings-of-2026-10-13---the-owed-rows-a-bench-phone-can-settle)).
+Checks V and W (Mi 9T), the "Rester connecte" cold path, #1603, #1605 and #1548 pass; Android at 200 % text fails twice in the agenda, a system Back closes the message sheet and the conversation together, and TestFlight serves the iPhone no pre-release past `1.2.3-alpha.5` ([device-verification](docs/wiki/device-verification.md)).
 
 ### Fixed - "Marquer comme lu" on a salon banner that does not show the message no longer tells the sender it was read
 
@@ -11216,7 +11216,7 @@ Every bubble mounted it and named every reader once per name that arrived, hidde
 
 ### Changed - the Mi 9T reading of 1.2.6-alpha.1
 
-Eight readings pass on the bench phone, among them the killed notification open (composer 3.6 -> 3.2 s, notified message 4.6 -> 3.7 s) and the PIN unlock (0.81 -> 0.44 s) ([device-verification](docs/wiki/device-verification.md#the-mi-9t-readings-of-v126-alpha1-2026-10-13)).
+Eight readings pass on the bench phone, among them the killed notification open (composer 3.6 -> 3.2 s, notified message 4.6 -> 3.7 s) and the PIN unlock (0.81 -> 0.44 s) ([device-verification](docs/wiki/device-verification.md)).
 
 ### Fixed - a device that overhears a peer's history digest now asks for the messages it lacks
 
@@ -11224,7 +11224,7 @@ A browser saw its owner's phone list 7 message ids, held 6, and did nothing. It 
 
 ### Fixed - closing a poll asks in the app's own dialog
 
-The early close of a salon poll used the browser's `window.confirm`, which Android draws with English "CANCEL" / "OK" under a French sentence; it now uses the app's confirmation, labelled in the reader's language ([device-verification](docs/wiki/device-verification.md#the-mi-9t-readings-of-v126-alpha1-2026-10-13)).
+The early close of a salon poll used the browser's `window.confirm`, which Android draws with English "CANCEL" / "OK" under a French sentence; it now uses the app's confirmation, labelled in the reader's language ([device-verification](docs/wiki/device-verification.md)).
 
 ### Fixed - deleting a post asks first, and the slow-link badge clears the dev banner
 
@@ -11452,7 +11452,7 @@ A bundle reaches every member of a community, and a seed already held announced 
 
 ### Documented - the Mi 9T readings of v1.2.4-alpha.3
 
-On the Mi 9T, the reel overlay fix and the PDF reader pass, and a cold notification tap reaches a usable composer at 3.3 s behind the PIN. One defect is left: the PDF zoom buttons lose the reading position ([device-verification](docs/wiki/device-verification.md#the-mi-9t-readings-of-v124-alpha3-2026-10-12)).
+On the Mi 9T, the reel overlay fix and the PDF reader pass, and a cold notification tap reaches a usable composer at 3.3 s behind the PIN. One defect is left: the PDF zoom buttons lose the reading position ([device-verification](docs/wiki/device-verification.md)).
 
 ### Fixed - a refetch of a salon no longer re-downloads its attachments and restarts a pdf.js worker per PDF
 
@@ -11494,7 +11494,7 @@ The creation form and, for a global admin, the Audience tab of an institution ha
 
 ### Documented - the iPhone 12 owed-readings inventory on v1.2.3-alpha.5
 
-Every reading owed on the iPhone, classified as read, blocked or waiting for the next pre-release, with the day's verdicts: "Ouvrir dans l'application", the glass chrome and the front-lens camera pass; the keyboard rise fails in a new shape ([device-verification](docs/wiki/device-verification.md#the-iphone-12-owed-readings-inventory-2026-10-11)).
+Every reading owed on the iPhone, classified as read, blocked or waiting for the next pre-release, with the day's verdicts: "Ouvrir dans l'application", the glass chrome and the front-lens camera pass; the keyboard rise fails in a new shape ([device-verification](docs/wiki/device-verification.md)).
 
 ### Fixed - the media index is written atomically, one write at a time
 
@@ -11502,7 +11502,7 @@ A crash or overlapping writes can no longer leave a truncated `media_metadata.js
 
 ### Documented - the Mi 9T readings of v1.2.4-alpha.2
 
-The 13 MB send, the 9:16 reel camera, the legacy-reel viewer, feed playback and the slow-link corner icon pass on the Mi 9T; the reel editor fails on one defect, an overlay not kept inside the frame ([device-verification](docs/wiki/device-verification.md#the-mi-9t-readings-of-v124-alpha2-2026-10-12)).
+The 13 MB send, the 9:16 reel camera, the legacy-reel viewer, feed playback and the slow-link corner icon pass on the Mi 9T; the reel editor fails on one defect, an overlay not kept inside the frame ([device-verification](docs/wiki/device-verification.md)).
 
 ### Documented - the notification tap to reply path, measured on the Mi 9T
 
@@ -13676,7 +13676,7 @@ buttons and the tab strip are visible at phone width ([social-service](docs/wiki
 A failed unlock no longer forgets who is signed in unless the session is dead, and an empty keystore
 is a typed `mls-core` error rather than a sentence two call sites matched; the biometric cadence
 passed check U on Android on the way
-([device-verification](docs/wiki/device-verification.md#u-the-biometric-cadence-every-12-h-skips-the-sheet-every-time-keeps-it---owed-on-both-platforms)).
+([device-verification](docs/wiki/device-checks-auth.md#check-u---biometric-cadence-every-12-h-skips-the-sheet-every-time-keeps-it)).
 
 ### Fixed - adding someone to a community, or granting a private salon, now Welcomes their devices into its key group
 
@@ -14128,7 +14128,7 @@ d'ici. Le second marche - une association creee sur l'estate LOCALE, logo televe
 de l'app - et la chaine a repondu sur le build debug (`decodeSampled: 512x512 -> inSampleSize=2`,
 `largeIcon=true`). Reste la meme mesure sur l'artefact retreci : `bun a1apk.mjs --release`, dont
 l'installation coute le device. La recette du fixture est consignee.
-[device-verification](docs/wiki/device-verification.md#r-the-shrunk-release-apk-actually-runs---owed-on-android).
+[device-verification](docs/wiki/device-checks-release.md#check-r---release-r8-shrunk-apk-still-behaves).
 
 ### Fixed - l'etape 3 du runbook n'etait pas faite, et la page disait qu'elle l'etait
 
@@ -14539,7 +14539,7 @@ donc rien ne dit que le device est NEUF - seul `firstInstallTime == lastUpdateTi
 `POST_NOTIFICATIONS` revient a DENIED alors que toute ligne push la suppose accordee. `a1apk.mjs`
 lit les deux horloges apres chaque installation et le dit. Son refus nommait aussi le mauvais cote :
 `INSTALL_FAILED_UPDATE_INCOMPATIBLE` est symetrique. A1 a perdu son device ainsi le 2026-09-24.
-[device-verification](docs/wiki/device-verification.md#before-you-start).
+[device-verification](docs/wiki/device-bench.md#rules-of-a-reading).
 
 ### Fixed - une ligne mesuree sur un client perime est ABSENTE, et non plus en echec
 
@@ -14696,7 +14696,7 @@ pas l'exposition et ne prouve pas davantage le correctif** : cette ROM est `user
 inspectable TOUTE application - y compris une APK ne contenant aucun activateur. La preuve tient au
 binaire, pas au telephone. Cinq des six etapes de check R passent ; l'etape 2 n'est pas
 mesurable faute d'un avatar sur un compte de test.
-[device-verification](docs/wiki/device-verification.md#r-the-shrunk-release-apk-actually-runs---owed-on-android),
+[device-verification](docs/wiki/device-checks-release.md#check-r---release-r8-shrunk-apk-still-behaves),
 [backlog](docs/wiki/backlog.md).
 
 ### Changed - le Cercle est pret a demenager, et il ne reste que quatre gestes
