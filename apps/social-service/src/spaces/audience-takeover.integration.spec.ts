@@ -108,6 +108,20 @@ maybe('one campus with two BDEs, against PostgreSQL', () => {
     );
   };
 
+  /** Runs `work` with the ICM BDE addressing only the space it governs, then puts its rule back. */
+  const withoutIcmCampusRule = async (work: () => Promise<void>) => {
+    await client.query('BEGIN');
+    try {
+      await client.query(
+        `DELETE FROM association_audiences WHERE "associationId" = $1 AND formation IS NULL`,
+        [A.bdeIcm]
+      );
+      await work();
+    } finally {
+      await client.query('ROLLBACK');
+    }
+  };
+
   beforeAll(async () => {
     client = new Client({ connectionString: URL });
     await client.connect();
@@ -197,9 +211,25 @@ maybe('one campus with two BDEs, against PostgreSQL', () => {
     ).toBe('AUDIENCE_OUTSIDE_BDE_CAMPUS');
   });
 
-  it('refuses a whole-campus rule to a BDE that governs only part of the campus', async () => {
+  it("gives a child its BDE's own audience back, beyond what the BDE governs (owner, 2026-12-17)", async () => {
     expect(
       await writeAs('icmOfficer', A.clubIcm, [{ formation: null, campus: 'saint-etienne' }])
+    ).toBeNull();
+    // The bound is the BDE's audience, not its campus: without that rule the same write is refused.
+    await withoutIcmCampusRule(async () => {
+      expect(
+        await writeAs('icmOfficer', A.clubIcm, [{ formation: null, campus: 'saint-etienne' }])
+      ).toBe('AUDIENCE_RULE_BEYOND_BDE_SPACES');
+    });
+  });
+
+  it('never lets a BDE widen ITSELF through its own audience: that stays bounded by what it governs', async () => {
+    expect(
+      await writeAs('icmOfficer', A.bdeIcm, [
+        { formation: 'ICM', campus: 'saint-etienne' },
+        { formation: null, campus: 'saint-etienne' },
+        { formation: 'ISMIN', campus: 'saint-etienne' },
+      ])
     ).toBe('AUDIENCE_RULE_BEYOND_BDE_SPACES');
   });
 
@@ -207,11 +237,11 @@ maybe('one campus with two BDEs, against PostgreSQL', () => {
     expect(
       await writeAs('icmOfficer', A.clubIcm, [{ formation: 'ICM', campus: 'saint-etienne' }])
     ).toBeNull();
-    // ... and not push it into the other BDE's space.
+    // ... and not send it where the BDE neither governs nor addresses anyone.
     expect(
       await writeAs('icmOfficer', A.clubIcm, [
         { formation: 'ICM', campus: 'saint-etienne' },
-        { formation: 'ISMIN', campus: 'saint-etienne' },
+        { formation: 'ICM', campus: 'gardanne' },
       ])
     ).toBe('AUDIENCE_RULE_BEYOND_BDE_SPACES');
   });
@@ -259,8 +289,7 @@ maybe('one campus with two BDEs, against PostgreSQL', () => {
   });
 
   it('a parent writes inside ITS OWN spaces, not those of another BDE its officer also manages', async () => {
-    await client.query('BEGIN');
-    try {
+    await withoutIcmCampusRule(async () => {
       // The ICM officer is ALSO an officer of the ISMIN BDE: it reads across both, but clubIcm's
       // parent is the ICM BDE, so the ISMIN space stays outside what it may add (G8, D1).
       await client.query(
@@ -273,9 +302,7 @@ maybe('one campus with two BDEs, against PostgreSQL', () => {
           { formation: 'ISMIN', campus: 'saint-etienne' },
         ])
       ).toBe('AUDIENCE_RULE_BEYOND_BDE_SPACES');
-    } finally {
-      await client.query('ROLLBACK');
-    }
+    });
   });
 
   describe('"Lire tout, modifier dans ses espaces" (owner, 2026-11-03)', () => {
@@ -310,12 +337,12 @@ maybe('one campus with two BDEs, against PostgreSQL', () => {
       );
     };
 
-    it('reads a whole-campus rule it may not change, marked read-only', async () => {
+    it('reads a whole-campus rule its BDE addresses as editable, and another BDE club read-only', async () => {
       const rules = await spacesService().getAudiencesFor(A.clubWide, {
         userId: 'icmOfficer',
         isGlobalAdmin: false,
       });
-      expect(rules).toEqual([{ formation: null, campus: 'saint-etienne', editable: false }]);
+      expect(rules).toEqual([{ formation: null, campus: 'saint-etienne', editable: true }]);
       // ... and the ISMIN club, which it does not govern, is read all the same.
       const other = await spacesService().getAudiencesFor(A.clubIsmin, {
         userId: 'icmOfficer',
@@ -339,11 +366,15 @@ maybe('one campus with two BDEs, against PostgreSQL', () => {
       ).toBeNull();
     });
 
-    it('refuses removing or narrowing the whole-campus rule, typed', async () => {
-      expect(
-        await writeAs('icmOfficer', A.clubWide, [{ formation: 'ICM', campus: 'saint-etienne' }])
-      ).toBe('AUDIENCE_RULE_BEYOND_BDE_SPACES');
-      expect(await writeAs('icmOfficer', A.clubWide, [])).toBe('AUDIENCE_RULE_BEYOND_BDE_SPACES');
+    it("narrows or removes a whole-campus rule its BDE addresses, and not one beyond the BDE's audience", async () => {
+      const narrowed = [{ formation: 'ICM', campus: 'saint-etienne' }];
+      expect(await writeAs('icmOfficer', A.clubWide, narrowed)).toBeNull();
+      expect(await writeAs('icmOfficer', A.clubWide, [])).toBeNull();
+      await withoutIcmCampusRule(async () => {
+        const refused = 'AUDIENCE_RULE_BEYOND_BDE_SPACES';
+        expect(await writeAs('icmOfficer', A.clubWide, narrowed)).toBe(refused);
+        expect(await writeAs('icmOfficer', A.clubWide, [])).toBe(refused);
+      });
     });
 
     it('judges a write on the rules it REPLACES: one that waited behind another write is judged on what that one stored', async () => {
@@ -439,6 +470,12 @@ maybe('one campus with two BDEs, against PostgreSQL', () => {
       let waited: Awaited<ReturnType<typeof untilWaiting>>;
       let starOutcome: { code: string | null };
       let adminOutcome: { code: string | null };
+      // Seen by both sessions, so committed: the ICM BDE addresses only the space it governs, which
+      // puts the whole-campus rule beyond what it may add.
+      await client.query(
+        `DELETE FROM association_audiences WHERE "associationId" = $1 AND formation IS NULL`,
+        [A.bdeIcm]
+      );
       try {
         // The admin removes the whole-campus rule - the one rule of this club beyond the star's
         // spaces - THROUGH THE SERVICE, and its transaction has not committed yet: whatever the
@@ -484,8 +521,8 @@ maybe('one campus with two BDEs, against PostgreSQL', () => {
           A.clubWide,
         ]);
         await client.query(
-          `INSERT INTO association_audiences ("associationId", formation, campus) VALUES ($1, NULL, 'saint-etienne')`,
-          [A.clubWide]
+          `INSERT INTO association_audiences ("associationId", formation, campus) VALUES ($1, NULL, 'saint-etienne'), ($2, NULL, 'saint-etienne')`,
+          [A.clubWide, A.bdeIcm]
         );
         await Promise.all([adminSession.end(), starSession.end()]);
       }

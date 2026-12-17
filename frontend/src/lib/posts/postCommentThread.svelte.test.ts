@@ -1,14 +1,16 @@
+// @vitest-environment happy-dom
 /**
  * The comment writes of one surface, and the PAGING of its thread (`postCommentThread.svelte.ts`):
  * older threads are ADDED page by page from `GET /posts/:id/comments`, a held row is never replaced
  * by a page's copy, and a failure is said rather than swallowed.
  */
-import { describe, expect, it, vi } from 'vitest';
+import { beforeEach, afterEach, describe, expect, it, vi } from 'vitest';
 import type { PostComment, PostEntity } from '$lib/posts/api';
 import {
   addComment,
   deleteComment,
   fetchComments,
+  editComment,
   hideComment,
   likeComment,
   restoreComment,
@@ -20,6 +22,22 @@ import { PostCommentThread } from './postCommentThread.svelte';
 import { queueComment } from '$lib/posts/publishQueue/queueWrites';
 import { uploadCommentPicture } from '$lib/posts/commentPicture';
 import { connectivity } from '$lib/stores/connectivity.svelte';
+import {
+  flushOwedWrites,
+  registerOwedHandler,
+  resetOwedWritesForTest,
+} from '$lib/utils/chat/owedWrites';
+import {
+  deliverCommentDelete,
+  deliverCommentEdit,
+  deliverCommentLike,
+  OWED_COMMENT_DELETE,
+  OWED_COMMENT_EDIT,
+  OWED_COMMENT_LIKE,
+} from '$lib/posts/commentWritesOwed';
+
+const toast = vi.hoisted(() => ({ showToast: vi.fn() }));
+vi.mock('$lib/stores/toast.svelte', () => toast);
 
 vi.mock('$lib/moderation/muteCheck', async (importOriginal) => ({
   ...(await importOriginal<typeof import('$lib/moderation/muteCheck')>()),
@@ -33,6 +51,8 @@ vi.mock('$lib/posts/api', async (importOriginal) => ({
   addComment: vi.fn(),
   deleteComment: vi.fn(),
   likeComment: vi.fn(),
+  editComment: vi.fn(),
+  getPost: vi.fn().mockRejectedValue(new Error('not asked in this test')),
   hideComment: vi.fn(),
   restoreComment: vi.fn(),
 }));
@@ -45,6 +65,17 @@ vi.mock('$lib/stores/appVersionCheck.svelte', () => ({
   serverQueuedWrites: () => estate.queuedWrites,
 }));
 vi.mock('$lib/posts/commentPicture', () => ({ uploadCommentPicture: vi.fn() }));
+
+// The comment writes are OWED writes: the same three kinds the app registers at session start.
+beforeEach(() => {
+  localStorage.clear();
+  resetOwedWritesForTest({ handlers: true });
+  registerOwedHandler(OWED_COMMENT_LIKE, deliverCommentLike);
+  registerOwedHandler(OWED_COMMENT_EDIT, deliverCommentEdit);
+  registerOwedHandler(OWED_COMMENT_DELETE, deliverCommentDelete);
+  toast.showToast.mockReset();
+});
+afterEach(() => resetOwedWritesForTest({ handlers: true }));
 
 const c = (n: number): PostComment => ({
   id: `c${n}`,
@@ -225,19 +256,30 @@ describe('a comment moderation removed meanwhile (409 COMMENT_REMOVED_BY_MODERAT
     expect(state.failures).toEqual([m.post_comment_removed_by_moderation_refusal()]);
   });
 
-  it('a heart on it is rolled back and said; any other failed heart stays silent', async () => {
+  it('a heart on it is rolled back and said in its own words; a heart with no answer is KEPT', async () => {
     const { thread, state } = threadOn({
       id: 'p',
       comments: [c(1)],
       commentCount: 1,
     } as PostEntity);
-    vi.mocked(likeComment).mockRejectedValueOnce(new Error('offline'));
+    // No answer at all: the heart stays on screen and is owed, never rolled back and thrown away.
+    vi.mocked(likeComment).mockRejectedValueOnce(
+      new TransportFailureError(new TypeError('Failed to fetch'))
+    );
     await thread.like('c1');
+    expect(state.held.comments?.[0].likes).toEqual(['alice']);
     expect(state.failures).toEqual([]);
+    expect(toast.showToast).toHaveBeenCalledWith(m.post_comment_owed(), 'info');
+
+    // The server's verdict: rolled back, told once (by the owed write, which also reaches a replay).
+    toast.showToast.mockReset();
     vi.mocked(likeComment).mockRejectedValueOnce(refusal());
-    await thread.like('c1');
-    expect(state.held.comments?.[0].likes).toEqual([]);
-    expect(state.failures).toEqual([m.post_comment_removed_by_moderation_refusal()]);
+    await thread.like('c1'); // the second tap replaces the owed heart with its opposite, then is refused
+    expect(state.held.comments?.[0].likes).toEqual(['alice']);
+    expect(toast.showToast).toHaveBeenCalledWith(
+      m.post_comment_removed_by_moderation_refusal(),
+      'error'
+    );
   });
 });
 
@@ -617,5 +659,60 @@ describe('a comment of text tapped offline, or that got no answer, is owed - nev
     expect(queueComment).not.toHaveBeenCalled();
     expect(state.failures).toHaveLength(1);
     estate.queuedWrites = true;
+  });
+});
+
+describe('an edit and a delete are owed writes', () => {
+  const noAnswer = () => new TransportFailureError(new TypeError('Failed to fetch'));
+  const post = () =>
+    ({
+      id: 'p',
+      comments: [c(1), { ...c(2), parentId: 'c1' }],
+      commentCount: 2,
+    }) as unknown as PostEntity;
+
+  it('an edit with no answer shows the new text and is kept; a refused one puts the old text back', async () => {
+    const { thread, state } = threadOn(post());
+    vi.mocked(editComment).mockRejectedValueOnce(noAnswer());
+    await thread.edit('c1', 'new');
+    expect(state.held.comments?.[0].text).toBe('new');
+    expect(state.failures).toEqual([]);
+    expect(toast.showToast).toHaveBeenCalledWith(m.post_comment_owed(), 'info');
+
+    vi.mocked(editComment).mockRejectedValueOnce(new ApiRefusalError(403, null, 'no'));
+    await thread.edit('c1', 'refused text');
+    expect(state.held.comments?.[0].text).toBe('new');
+    // The typed text is in the sentence the reader is told.
+    expect(toast.showToast).toHaveBeenCalledWith(
+      m.post_comment_edit_not_applied({ text: 'refused text' }),
+      'error'
+    );
+  });
+
+  it('a delete with no answer takes the rows off the screen and leaves the count to the answer', async () => {
+    const { thread, state } = threadOn(post());
+    vi.mocked(deleteComment).mockRejectedValueOnce(noAnswer());
+    await thread.remove('c1');
+    expect(state.held.comments).toEqual([]);
+    expect(state.held.commentCount).toBe(2);
+    // A live delete sends no precondition; the replay at the reconnect carries what this device held.
+    expect(deleteComment).toHaveBeenLastCalledWith('p', 'c1', {});
+    vi.mocked(deleteComment).mockResolvedValue({
+      ok: true,
+      removedIds: ['c1', 'c2'],
+      countedOut: 2,
+    });
+    await flushOwedWrites('alice', 'reconnect');
+    expect(deleteComment).toHaveBeenLastCalledWith('p', 'c1', { seenReplyIds: ['c2'] });
+  });
+
+  it('a delete the server refuses brings the rows back and says why', async () => {
+    const { thread, state } = threadOn(post());
+    vi.mocked(deleteComment).mockRejectedValueOnce(
+      new ApiRefusalError(409, 'COMMENT_CHANGED', 'changed')
+    );
+    await thread.remove('c1');
+    expect(state.held.comments?.map((x) => x.id)).toEqual(['c1', 'c2']);
+    expect(toast.showToast).toHaveBeenCalledWith(m.post_comment_delete_changed(), 'error');
   });
 });

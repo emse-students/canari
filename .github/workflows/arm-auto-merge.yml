@@ -218,7 +218,10 @@ jobs:
             exit 0
           fi
           # Who pushed to the branch cannot be its approver: a maintainer who added commits reviews
-          # their own work. Author and committer logins of every commit count.
+          # their own work. Author and committer logins of every commit count. THE OWNER'S ACCOUNT IS
+          # THE ONE EXCEPTION: its own commits need nobody's approval anywhere else, so its approval of
+          # a branch it also fixed covers the contributor's commits, which are what is being approved.
+          # Without it, a branch the only maintainer repaired could never merge (2026-12-17, #4969).
           if ! pushers="$(gh api "repos/$REPO/pulls/$PR/commits?per_page=100" --paginate --jq '.[] | (.author.login // empty), (.committer.login // empty)')"; then
             echo "::error::#$PR: its commits could not be read - verdict UNKNOWN (pending)."
             out "approved=unknown"
@@ -240,6 +243,7 @@ jobs:
             while IFS= read -r pusher; do
               if [ -n "$pusher" ] && [ "${pusher,,}" = "${login,,}" ]; then pushed=1; break; fi
             done <<<"$pushers"
+            [ "${login,,}" != "${MAINTAINER_LOGIN,,}" ] || pushed=''
             if [ -n "$pushed" ]; then
               echo "#$PR: $login pushed to this branch - not counted as its approver."
               continue

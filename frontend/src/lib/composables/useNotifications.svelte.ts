@@ -851,6 +851,7 @@ export function useNotifications() {
           // ONE NOTIFICATION PER MESSAGE ON AN IPHONE: asked after every other refusal, right
           // before the post, so a claim is never taken for a banner that is not raised.
           let announces = '';
+          let quiet = false;
           if (ios && announced !== undefined) {
             const asked = await claimMessageAnnouncement(conversationId, announced);
             const decision = announcementDecision(
@@ -865,6 +866,7 @@ export function useNotifications() {
             if ('failure' in asked) console.error(decision.line);
             else console.log(decision.line);
             announces = decision.announces;
+            quiet = decision.quiet === true;
           }
           // LAST, AND SYNCHRONOUS: nothing awaited between this answer and the post. A stand-down
           // AFTER the claim leaves the claim standing, and that is right: the reader saw the message
@@ -874,6 +876,8 @@ export function useNotifications() {
           await sendNotification({
             title,
             ...androidNotificationOptions(body, channelId),
+            // A wake notice alerted already: the text arrives without a second sound.
+            ...(quiet ? { silent: true } : {}),
             ...(idKey ? { id: stableNotifId(idKey) } : {}),
             // THE EXTENSION'S THREAD AND ITS CONVERSATION FIELD: removal by conversation takes the
             // page's banners with the extension's (iPhone 12, `1.7.3-alpha.6`: a deleted group kept

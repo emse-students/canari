@@ -130,3 +130,23 @@ export function reachChoiceToRules(
   if (choice === 'cell' && campus && formation) return [{ formation, campus }];
   return [];
 }
+
+/**
+ * The audience a new association or list will get from its parent BDE: the client twin of the
+ * server's `defaultRulesFromParent` (`spaces/audience-policy.ts`), for the line the creation form
+ * shows. A parent on one campus hands its rules down as they are; one reaching two hands down those
+ * of the creator's campus, an everyone rule narrowed to it. `null` when the creator's campus decides
+ * nothing: the server refuses that creation, so the form must promise no audience.
+ */
+export function inheritedRules(
+  parentRules: readonly AudienceRule[],
+  creatorCampus: Campus | ''
+): AudienceRule[] | null {
+  const campuses = new Set(parentRules.map((r) => r.campus));
+  if (campuses.size <= 1 && !campuses.has(null)) return [...parentRules];
+  if (!creatorCampus) return null;
+  const ofCampus = parentRules
+    .filter((r) => r.campus === null || r.campus === creatorCampus)
+    .map((r) => ({ formation: r.formation, campus: creatorCampus }));
+  return ofCampus.length > 0 ? ofCampus : null;
+}

@@ -14,6 +14,7 @@
 | Membre qui reserve une salle ou un rendez-vous, ou organisateur d'un espace de reservation (colonnes, semaine a peindre, regles) | [Reservations](reservations.md) |
 | Curieux de savoir comment vos messages sont protégés (PIN, nouvel appareil, historique) | [Comprendre le chiffrement de vos messages](chiffrement-et-historique.md) |
 | Administrateur de la plateforme Canari | [Guide administrateur](administrateur.md) |
+| Contributeur qui veut voir ou modifier l'interface sans installer les services | [L'interface avec des donnees fictives](demo.md) |
 | Mainteneur du projet (deploiement, releases, environnement dev) | [Workflow de developpement](workflow-developpement.md) |
 
 ## Qu'est-ce que Canari ?
