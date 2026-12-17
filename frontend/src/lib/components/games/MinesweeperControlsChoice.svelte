@@ -59,4 +59,9 @@
       <span class="text-text-muted text-xs font-normal">{line(flag, dig)}</span>
     </Button>
   </div>
+  {#if !touch}
+    <p class="text-text-muted text-xs" data-testid="controls-keys">
+      {m.minesweeper_controls_keys()}
+    </p>
+  {/if}
 </section>

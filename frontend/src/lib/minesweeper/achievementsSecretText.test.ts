@@ -34,7 +34,7 @@ const clientSources = [
 ];
 
 describe('the secret achievements stay on the server', () => {
-  it('finds the eight secret ones, their names and their art to guard', () => {
+  it('finds the nine secret ones, their names and their art to guard', () => {
     expect([...secretIds].sort()).toEqual([
       'ban',
       'chief',
@@ -42,12 +42,13 @@ describe('the secret achievements stay on the server', () => {
       'midi',
       'og',
       'paris',
+      'super8',
       'tchao',
       'trap',
     ]);
     // One name per language and id.
-    expect(secretStrings.length).toBe(16);
-    expect(secretArt.length).toBe(8);
+    expect(secretStrings.length).toBe(18);
+    expect(secretArt.length).toBe(9);
   });
 
   it.each(['frontend/messages/fr.json', 'frontend/messages/en.json'])(
