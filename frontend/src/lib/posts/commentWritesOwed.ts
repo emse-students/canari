@@ -86,7 +86,7 @@ const target = (postId: string, commentId: string) => `${postId}:${commentId}`;
  * comment channel for every surface. Never both: a removal's count would be taken off twice.
  */
 /** The most replies an owed delete may name as seen (the server's bound, DeleteCommentDto). */
-export const OWED_DELETE_MAX_SEEN = 2000;
+export const OWED_DELETE_MAX_SEEN = 1000;
 
 const sinks = new Map<string, (answer: unknown) => void>();
 const sinkKey = (userId: string, clientId: string) => `${userId}|${clientId}`;

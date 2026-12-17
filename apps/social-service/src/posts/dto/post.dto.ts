@@ -719,7 +719,7 @@ export class LikeCommentDto {
  * saw. Absent, the delete is as it always was.
  */
 /** The most replies an owed delete may name as seen; the client refuses to owe a bigger one, saying so. */
-export const OWED_DELETE_MAX_SEEN = 2000;
+export const OWED_DELETE_MAX_SEEN = 1000;
 
 export class DeleteCommentDto {
   @IsOptional()
