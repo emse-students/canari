@@ -1123,13 +1123,7 @@ jobs:
           build-warnings: ''
 
       - name: Cache Gradle
-        uses: actions/cache@v6
-        with:
-          path: |
-            ~/.gradle/caches
-            ~/.gradle/wrapper
-          key: gradle-app-${{ runner.os }}-${{ hashFiles('frontend/src-tauri/gen/android/**/*.gradle*', 'frontend/src-tauri/gen/android/**/*.kts', 'frontend/src-tauri/gen/android/gradle/wrapper/gradle-wrapper.properties', '.github/scripts/android-app-compile.sh') }}
-          restore-keys: gradle-app-${{ runner.os }}-
+        uses: ./.github/actions/gradle-app-cache
 
       - name: Compile the Android app module
         run: bash .github/scripts/android-app-compile.sh

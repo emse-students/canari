@@ -1434,7 +1434,7 @@ distribution (`services.gradle.org`) and the dependency jars (Maven Central, Git
 `v1.6.9-alpha.1` failed three times on a 504 and a 10 s read timeout from those hosts. The fix is a
 cache, not a retry or a longer timeout: `actions/cache/restore` of `~/.gradle/caches` and
 `~/.gradle/wrapper`, under the SAME key `compile-android-app` (`ci.yml`) already saves
-(`gradle-app-<os>-<hash of gen/android's gradle files and wrapper properties>`, prefix fallback).
+(`gradle-app-<os>-<hash of every Gradle file of the app and its plugins>`, prefix fallback; see below).
 
 - **Read-only in the release, and that is the safety argument.** GitHub scopes a cache to the ref
   that wrote it and lets a ref read its own and the default branch's. A release runs on a tag ref:
@@ -1446,6 +1446,7 @@ cache, not a retry or a longer timeout: `actions/cache/restore` of `~/.gradle/ca
   when the Android tree changed, and an unread entry is evicted after 7 days; a release after that
   downloads as before.
 - `test-android` and `compile-android-app` already cached these paths with `actions/cache`.
+- **The key names EVERY file that declares an Android dependency, and it is written once**, in `.github/actions/gradle-app-cache` (`ci.yml` saves through it, `android.yml` restores read-only through it): the app's `gen/android` Gradle files and wrapper properties, every `build.gradle*`/`*.kts` of `plugins/` and `patches/`, and `android-app-compile.sh`. A plugin's build file adds dependencies the app's files never mention; a key that left it out HIT a cache without them, and the build downloaded from Maven Central and failed on a 429 (`kotlinx-coroutines-core-jvm` through the gallery plugin's `activity-ktx`). `gradle-cache-key.test.mjs` asserts every tracked Gradle file under `frontend/src-tauri` (but `android-tests/`, which has its own cache) matches a key glob. Not covered: a Tauri plugin crate's own Gradle files, which live in the cargo registry and move with `Cargo.lock`.
 
 ### The Android release build resolves from a cache CI completes and proves offline (2026-11-25)
 

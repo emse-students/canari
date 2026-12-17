@@ -275,6 +275,7 @@ if has '^frontend/src-tauri/gen/android/' || \
    has '^frontend/src-tauri/(plugins|patches)/' || \
    has '^frontend/mls-core/' || \
    has '^rust-toolchain\.toml$' || \
+   has '^\.github/actions/gradle-app-cache/' || \
    has '^\.github/scripts/android-app-compile\.sh$'; then
   echo "android_app=true"
 else
