@@ -7,7 +7,7 @@ export type SealedStateKind = 'community' | 'salon' | 'roles';
 export type SealedStateStatus = 'current' | 'pending';
 
 /**
- * One sealed community state record (migration 219; sealed-names, slice E1): the name, slug or role
+ * One sealed community state record (migration 220; sealed-names, slice E1): the name, slug or role
  * labels of a community, or a salon's name, sealed by a member's device as a Graine v2 one-message
  * session. The server holds ciphertext and the columns it needs to serve and order it - never the
  * seed, never the plaintext.
@@ -30,6 +30,8 @@ export type SealedStateStatus = 'current' | 'pending';
   unique: true,
   where: `"kind" = 'salon'`,
 })
+@Index('IDX_sealed_state_record_session', ['sessionId'])
+@Index('IDX_sealed_state_record_workspace', ['workspaceId'])
 @Check('CK_sealed_state_kind', `"kind" IN ('community', 'salon', 'roles')`)
 @Check('CK_sealed_state_status', `"status" IN ('current', 'pending')`)
 @Check('CK_sealed_state_origin', `"originHint" IN ('authored', 'mirrored')`)

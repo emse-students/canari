@@ -71,8 +71,9 @@ check(
   'a /login head with no SEO block at all fails'
 );
 
-// The whole path: a stub `build/` that node starts as the image does, asked the table by
-// `ssrStartProblems` itself.
+// The whole path: a stub `build/` started as the image does, asked the table by `ssrStartProblems`
+// itself. The stub needs only `node:http`, so it runs under the test's own runtime (bun): no node
+// on the machine is assumed (the real build is asserted under node by `checks.sh frontend-build`).
 const dir = mkdtempSync(join(tmpdir(), 'ssr-routes-test-'));
 try {
   writeFileSync(join(dir, 'package.json'), '{"type":"module"}');
@@ -88,11 +89,11 @@ s.listen({ host: process.env.HOST, port: Number(process.env.PORT) }, () => {
 `;
   writeFileSync(join(dir, 'index.js'), build(null));
   check(
-    (await ssrStartProblems(dir, 'node', ROUTE_TABLE)).length === 0,
+    (await ssrStartProblems(dir, process.execPath, ROUTE_TABLE)).length === 0,
     'the started server is asked the table and passes'
   );
   writeFileSync(join(dir, 'index.js'), build('/profile/x'));
-  const broken = await ssrStartProblems(dir, 'node', ROUTE_TABLE);
+  const broken = await ssrStartProblems(dir, process.execPath, ROUTE_TABLE);
   check(
     broken.some((p) => p.startsWith('/profile/x answered 500')),
     'the started server is asked the table and a 500 fails'

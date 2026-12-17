@@ -15,4 +15,6 @@ The write path of the sealed community state ([the design](../protocols/sealed-n
 
 - **The public privacy policy changes in the PULL REQUEST THAT WRITES THE FIRST RECORD** (its "Communautés et salons" row says the server knows the names; the register row C4 already declares `sealed_state_records`, and says it is empty until then): the register and the policy move together.
 
+- **A BOUND on how long an erased account's id stays must be settled BEFORE the first row is written.** The minter's id lives in `sealed_state_records."minterUserId"` (kept by `account-erasure.ts`: a reader opens a record with the session's ENDORSED minter, so rewriting the column breaks only the author check). Decide a server deadline or a deletion of such a record, not only a re-seal by a present device (which needs one to exist), and write it in the register row C4 and the privacy policy with the first writer.
+
 Principle 1 of [Nos principes](../../principes.md) is why it stays P1.

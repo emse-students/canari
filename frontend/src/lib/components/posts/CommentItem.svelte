@@ -431,6 +431,8 @@
             <CommentLikeButton
               {liked}
               count={likeCount}
+              likerIds={comment.likes ?? []}
+              {currentUserId}
               onLike={() => onLike(comment.id)}
               enabled={canLike || liked}
               class="ml-auto"

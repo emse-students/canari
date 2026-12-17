@@ -882,7 +882,7 @@ step 5.
 
 ## Slice E1 - the design (2026-12-16, revised after review; E1a BUILT 2026-12-16, E1b waits)
 
-**Status.** E1a (the readers understand a record, nothing writes one) is built in its pull request: `stateScope.ts`, `stateRecord.ts`, `stateSeedNotes.ts`, the placement, floor, repair, history-bundle, announce, mirror and retention rules at every site below, the server table (migration `219`), its read endpoint and its share of the live-session list. E1b (the writers) is [its own entry](../backlog.d/p1-sealed-community-state-slice-e1b-the-writers.md), `1.12.0`, behind `minClientVersion`. The sections below say `E1a` or `E1b` where it matters.
+**Status.** E1a (the readers understand a record, nothing writes one) is built in its pull request: `stateScope.ts`, `stateRecord.ts`, `stateSeedNotes.ts`, the placement, floor, repair, history-bundle, announce, mirror and retention rules at every site below, the server table (migration `220`), its read endpoint and its share of the live-session list. E1b (the writers) is [its own entry](../backlog.d/p1-sealed-community-state-slice-e1b-the-writers.md), `1.12.0`, behind `minClientVersion`. The sections below say `E1a` or `E1b` where it matters.
 
 E1 is additive: the plaintext columns stay and every reader keeps reading them; E2 moves the readers.
 This section is the format and the sealing only. Everything was read from the code on 2026-12-16

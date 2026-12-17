@@ -1,5 +1,5 @@
 /**
- * THE SEALED STATE TABLE AGAINST A REAL POSTGRESQL - migration 219 (sealed-names, slice E1a).
+ * THE SEALED STATE TABLE AGAINST A REAL POSTGRESQL - migration 220 (sealed-names, slice E1a).
  *
  * What a mock cannot see: the PARTIAL unique indexes (a NULL `channelId` defeats a plain unique
  * index, so the community's and the roles' records are keyed by a partial index of their own),
@@ -19,7 +19,7 @@ const URL = process.env.SOCIAL_IT_DATABASE_URL;
 const maybe = URL ? describe : describe.skip;
 
 const migration = readFileSync(
-  join(__dirname, '..', 'migrations', '219_sealed_state_records.sql'),
+  join(__dirname, '..', 'migrations', '220_sealed_state_records.sql'),
   'utf8'
 );
 
@@ -27,7 +27,7 @@ const WS = '00000000-0000-4000-8000-0000000002a1';
 const SALON = '00000000-0000-4000-8000-0000000002b1';
 const SALON_2 = '00000000-0000-4000-8000-0000000002b2';
 
-maybe('sealed state records against PostgreSQL (migration 219)', () => {
+maybe('sealed state records against PostgreSQL (migration 220)', () => {
   const schema = `seal_it_${Math.random().toString(36).slice(2, 10)}`;
   let admin: Client;
   let ds: DataSource;
@@ -62,7 +62,7 @@ maybe('sealed state records against PostgreSQL (migration 219)', () => {
       extra: { options: `-c search_path=${schema}`, application_name: schema, max: 6 },
     });
     await ds.initialize();
-    // The table as production holds it BEFORE 219 (none), then the migration - twice, as a deploy may.
+    // The table as production holds it BEFORE 220 (none), then the migration - twice, as a deploy may.
     await q(`CREATE EXTENSION IF NOT EXISTS pgcrypto`);
     await q(migration);
     await q(migration);

@@ -1,4 +1,4 @@
--- Migration 219: the table of sealed community state records (sealed-names, slice E1a; owner,
+-- Migration 220: the table of sealed community state records (sealed-names, slice E1a; owner,
 -- 2026-12-07: the community's name, slug and role labels, and each salon's name, sealed so the
 -- server cannot read them; docs/wiki/protocols/sealed-names.md, "Slice E1 - the design").
 --

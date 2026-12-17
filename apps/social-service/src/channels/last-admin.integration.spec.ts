@@ -309,7 +309,7 @@ maybe('the last admin against PostgreSQL', () => {
         ChannelMember,
         ChannelMessage,
         WorkspaceInvite,
-        // A community's deletion names its sealed state rows (migration 219) by hand.
+        // A community's deletion names its sealed state rows (migration 220) by hand.
         SealedStateRecord,
         ContentReport,
       ],
