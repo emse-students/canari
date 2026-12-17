@@ -1001,11 +1001,19 @@ export async function fetchComments(
   return request<CommentPage>(`/api/posts/${postId}/comments${buildCommentsSearchParams(opts)}`);
 }
 
+/**
+ * Sets (or, without `liked`, TOGGLES) the reader's heart on a comment. `liked` is the state wanted:
+ * the owed write names it so a replay lands on the same state. A server older than the field toggles.
+ */
 export async function likeComment(
   postId: string,
-  commentId: string
+  commentId: string,
+  liked?: boolean
 ): Promise<{ ok: boolean; comment: PostComment }> {
-  return request(`/api/posts/${postId}/comments/${commentId}/like`, { method: 'POST' });
+  return request(`/api/posts/${postId}/comments/${commentId}/like`, {
+    method: 'POST',
+    ...(liked === undefined ? {} : { body: JSON.stringify({ liked }) }),
+  });
 }
 
 export async function editComment(
@@ -1059,11 +1067,24 @@ export interface CommentDeleteAnswer {
   countedOut?: number;
 }
 
+/**
+ * Deletes a comment. `seenReplyIds` is sent by a REPLAYED owed delete only (never by a live one): the
+ * replies its writer saw, so the server refuses `COMMENT_CHANGED` when a reply it serves them was not
+ * among them. The list travels as a body, and the `owed=1` query flag marks the replay: it cannot be
+ * lost with the body, and the server refuses the flag without the list (400).
+ */
 export async function deleteComment(
   postId: string,
-  commentId: string
+  commentId: string,
+  opts: { seenReplyIds?: string[] } = {}
 ): Promise<CommentDeleteAnswer> {
-  return request(`/api/posts/${postId}/comments/${commentId}`, { method: 'DELETE' });
+  const owed = opts.seenReplyIds === undefined ? '' : '?owed=1';
+  return request(`/api/posts/${postId}/comments/${commentId}${owed}`, {
+    method: 'DELETE',
+    ...(opts.seenReplyIds === undefined
+      ? {}
+      : { body: JSON.stringify({ seenReplyIds: opts.seenReplyIds }) }),
+  });
 }
 
 /**

@@ -40,6 +40,7 @@ import * as crypto from 'crypto';
 import { Workspace } from './entities/workspace.entity';
 import { Channel } from './entities/channel.entity';
 import { ChannelRole } from './entities/channel-role.entity';
+import { SealedStateRecord } from './entities/sealed-state-record.entity';
 import { ChannelMember } from './entities/channel-member.entity';
 import { ChannelMessage } from './entities/channel-message.entity';
 import { WorkspaceInvite } from './entities/workspace-invite.entity';
@@ -294,6 +295,35 @@ export function channelIsReadableBy(
 ): boolean {
   if (!channel.isPrivate) return true;
   return (channel.allowedUsers || []).includes(userId.trim().toLowerCase());
+}
+
+/**
+ * Whether the member holding `roleIds` holds MANAGE_WORKSPACE among `roles` (the community's roles).
+ * One implementation for the salon listing and the sealed state records served beside it.
+ */
+export function rolesGrantManageWorkspace(
+  roleIds: readonly string[] | null | undefined,
+  roles: ReadonlyArray<Pick<ChannelRole, 'id' | 'permissions'>>
+): boolean {
+  if (!roleIds?.length) return false;
+  const held = new Set(roleIds);
+  // `standingOfPermissions` is the one place MANAGE_WORKSPACE becomes `canManage`.
+  return standingOfPermissions(roles.filter((r) => held.has(r.id)).flatMap((r) => r.permissions))
+    .canManage;
+}
+
+/**
+ * Whether a salon is LISTED to a viewer: they can read it, OR they manage the community (an
+ * administrator is shown a private salon they have not joined - its name, and the join button).
+ * THE ONE RULE of the salon list and of the sealed state records of a salon (sealed-names, owner
+ * 2026-12-16: an unjoined administrator keeps seeing the name), so the two cannot answer differently.
+ */
+export function channelIsListedFor(
+  channel: Pick<Channel, 'isPrivate' | 'allowedUsers'>,
+  userId: string,
+  viewerCanManage: boolean
+): boolean {
+  return viewerCanManage || channelIsReadableBy(channel, userId);
 }
 
 /**
@@ -1692,6 +1722,8 @@ export class ChannelService implements OnApplicationBootstrap {
       await this.assertDeletionPremiseLocked(mgr, workspaceId, reason, premise, 'final');
       if (groupIds.length > 0) await mgr.query(DELETE_GROUP_DEPARTURES_SQL, [groupIds]);
       await mgr.delete(ChannelMessage, { workspaceId });
+      // The community's sealed state records (migration 220): no foreign key, so named by hand.
+      await mgr.delete(SealedStateRecord, { workspaceId });
       // SALON ROWS BEFORE MEMBERSHIP ROWS, the order a private-salon grant locks them in
       // (`grantPrivateChannelAccess`): the reverse is a deadlock cycle, and losing it here would
       // abort a deletion whose distribution groups are already gone.
@@ -3371,15 +3403,10 @@ export class ChannelService implements OnApplicationBootstrap {
     let viewerCanModerate = false;
     let viewerCanManageChannels = false;
     if (viewerMember.roleIds?.length) {
-      const manageRoleIds = new Set(
-        roles
-          .filter((r) => r.permissions.includes(CHANNEL_PERMISSIONS.MANAGE_WORKSPACE))
-          .map((r) => r.id)
-      );
       const moderateRoleIds = new Set(
         roles.filter((r) => roleGrantsModeration(r.permissions)).map((r) => r.id)
       );
-      viewerCanManage = viewerMember.roleIds.some((id) => manageRoleIds.has(id));
+      viewerCanManage = rolesGrantManageWorkspace(viewerMember.roleIds, roles);
       viewerCanModerate = viewerMember.roleIds.some((id) => moderateRoleIds.has(id));
       const held = new Set(viewerMember.roleIds);
       viewerCanManageChannels = roles.some(
@@ -3403,7 +3430,7 @@ export class ChannelService implements OnApplicationBootstrap {
       // still says no. This row exists so the join is reachable, and it is the only thing that
       // leaks - a salon's existence, to someone who could add themselves to it in one click
       // anyway.
-      if (!hasAccess && !viewerCanManage) continue;
+      if (!channelIsListedFor(ch, normalizedUserId, viewerCanManage)) continue;
       // Projected field by field, never the entity: a channel row carries columns no caller needs,
       // and serializing the entity handed every one of them to the client.
       channels.push({
@@ -3622,9 +3649,7 @@ export class ChannelService implements OnApplicationBootstrap {
     const viewerCanManage = await this.memberHasWorkspaceManage(actorMember);
     const all = sortChannels(await this.channelRepo.find({ where: { workspaceId } }));
     const visible = new Set(
-      all
-        .filter((c) => viewerCanManage || this.canAccessChannel(c, actorMember, actorUserId))
-        .map((c) => c.id)
+      all.filter((c) => channelIsListedFor(c, actorUserId, viewerCanManage)).map((c) => c.id)
     );
     const unknown = orderedIds.filter((id) => !visible.has(id));
     if (unknown.length > 0) {
@@ -4658,6 +4683,8 @@ export class ChannelService implements OnApplicationBootstrap {
     // `channel_messages` is the only one keyed by channel - checked, not assumed.
     await this.channelRepo.manager.transaction(async (mgr) => {
       await mgr.delete(ChannelMessage, { channelId });
+      // The salon's sealed name record (migration 220), keyed by channel and not by a foreign key.
+      await mgr.delete(SealedStateRecord, { channelId });
       await mgr.delete(Channel, { id: channelId });
     });
 
@@ -4704,7 +4731,7 @@ export class ChannelService implements OnApplicationBootstrap {
       ? await this.roleRepo.find({ where: { id: In(member.roleIds) } })
       : [];
     const standing = standingOfPermissions(heldRoles.flatMap((r) => r.permissions));
-    const viewerCanManage = standing.canManage;
+    const viewerCanManage = rolesGrantManageWorkspace(member.roleIds, heldRoles);
     const channels = sortChannels(await this.channelRepo.find({ where: { workspaceId } }));
     const visible: Array<{
       id: string;
@@ -4717,7 +4744,7 @@ export class ChannelService implements OnApplicationBootstrap {
     }> = [];
     for (const channel of channels) {
       const hasAccess = this.canAccessChannel(channel, member, userId);
-      if (!hasAccess && !viewerCanManage) continue;
+      if (!channelIsListedFor(channel, userId, viewerCanManage)) continue;
       const writePolicy: ChannelWritePolicy = channel.writePolicy ?? 'everyone';
       visible.push({
         id: channel.id,
@@ -4736,7 +4763,7 @@ export class ChannelService implements OnApplicationBootstrap {
   private async memberHasWorkspaceManage(member: ChannelMember): Promise<boolean> {
     if (!member.roleIds?.length) return false;
     const roles = await this.roleRepo.find({ where: { id: In(member.roleIds) } });
-    return roles.some((r) => r.permissions.includes(CHANNEL_PERMISSIONS.MANAGE_WORKSPACE));
+    return rolesGrantManageWorkspace(member.roleIds, roles);
   }
 
   /**

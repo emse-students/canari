@@ -239,7 +239,7 @@
   data-removed={isRemoved}
   data-awaiting-admission={awaitingAdmission}
   data-selected={isSelected}
-  class="group focus-visible:ring-accent-icon flex h-18 w-full items-center gap-3 rounded-2xl px-3 text-left transition-all duration-200 outline-none focus-visible:ring-2 active:scale-[0.98] {isSelected
+  class="group focus-visible:ring-accent-icon flex h-18 w-full items-center gap-3 rounded-lg px-3 text-left transition-all duration-200 outline-none focus-visible:ring-2 active:scale-[0.98] {isSelected
     ? 'bg-cn-surface border border-black/5 shadow-sm dark:border-white/10 '
     : unreadCount > 0
       ? 'hover:bg-cn-surface border border-transparent bg-white/30 dark:hover:bg-white/10'

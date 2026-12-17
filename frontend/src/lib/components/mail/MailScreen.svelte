@@ -1239,7 +1239,7 @@
   />
 {/snippet}
 
-<!-- WIDE: the columns are the chat's own cards (`.sidebar-panel`, `.chat-thread-panel`: 12px corner,
+<!-- WIDE: the columns are the chat's own cards (`.sidebar-panel`, `.chat-thread-panel`: `--radius-panel` corner,
      gutters, opaque fill) on the app's tinted ground, so this tab is not a flat white sheet beside
      Discussions (owner, 2026-12-08). The phone keeps the full-bleed surface. -->
 <div
@@ -1253,7 +1253,7 @@
     {#if wide}
       <div class="flex min-h-0 flex-1" data-mail-layout="wide">
         <aside class="sidebar-panel bg-cn-surface flex w-60 shrink-0 flex-col gap-2 p-2">
-          <Button class="justify-start rounded-2xl" onclick={() => openCompose('new')}>
+          <Button class="justify-start rounded-lg" onclick={() => openCompose('new')}>
             <Pencil size={18} aria-hidden="true" />{m.mail_compose_open()}
           </Button>
           <div class="flex min-h-0 flex-1 flex-col overflow-y-auto">

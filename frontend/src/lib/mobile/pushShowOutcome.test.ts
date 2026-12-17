@@ -157,7 +157,7 @@ describe('every earlier end of a visible message push records its outcome', () =
     ],
     [
       'the wake foreground guard',
-      'if (MainActivity.isInForeground) {\n            Log.d(TAG, "[PUSH_WAKE]',
+      'if (MainActivity.isInForeground && !envelope) {\n            Log.d(TAG, "[PUSH_WAKE]',
       'SUPPRESSED_FOREGROUND_WAKE',
     ],
     ['a decrypt yielded to the foreground', 'if (outcome is PushDecrypt.Yielded)', 'YIELDED'],

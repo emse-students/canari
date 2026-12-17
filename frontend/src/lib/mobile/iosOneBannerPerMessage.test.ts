@@ -156,6 +156,24 @@ describe('iOS: one notification per message, whichever process draws it', () => 
     expect(lib).toContain('claim_message_announcement,');
   });
 
+  it('a wake the network refused claims its queue row, and the page asks with that row', () => {
+    // The extension: the "not loaded" notice notes `row:<id>` for the claim `finish` makes.
+    const failed = bodyOf(nse, 'case .failed(let stage):', '\n    }\n');
+    expect(failed).toContain('noteWakeNoticeAnnouncement(queuedMessageId: queuedMessageId)');
+    expect(failed.indexOf('noteWakeNoticeAnnouncement')).toBeLessThan(failed.indexOf('finish()'));
+    // Only a notice that REALLY alerts records its row: a silent (passive) wake or one with no sound
+    // rang nobody, and claiming it would make the page show a mention quietly.
+    expect(failed).toMatch(
+      /if !silent, content\.sound != nil \{\s*noteWakeNoticeAnnouncement\(queuedMessageId: queuedMessageId\)/
+    );
+    expect(nse).toContain('canari_announced_row_key(queuedMessageId)');
+    expect(ffi).toContain('pub unsafe extern "C" fn canari_announced_row_key(');
+    expect(nseFfi).toContain('char *canari_announced_row_key(const char *frame_id);');
+    // The page: the row id it already sends as `frameId` reaches the ledger claim.
+    expect(commands).toContain('.map(|m| (m.sender_id, m.at, m.frame_id))');
+    expect(announcedRs).toContain('wake_noticed(ledger, &keyed)');
+  });
+
   it('the removal by conversation is keyed on the thread the page now files under', () => {
     expect(
       bodyOf(push, 'static void CanariCancelConversationNotificationUpTo(', '\n}\n')

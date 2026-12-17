@@ -39,13 +39,21 @@ export interface PinRequest {
 /** A transport a test injects in place of the real one; it receives the URL built here. */
 export type PinTransport = (url: string, init: RequestInit) => Promise<Response>;
 
+/**
+ * The path of `route` on the server: the ONE place the PIN route prefix is written (the demo's fake
+ * API registers its answers through it, so no second copy of the path exists).
+ */
+export function pinRoutePath(route: string): string {
+  return `/api/mls/security/${route}`;
+}
+
 /** The URL of `route`, for `userId` where the route names the account. */
 function pinRouteUrl({ baseUrl, route, userId }: PinRequest): string {
   const namesAccount = ROUTES_NAMING_THE_ACCOUNT.has(route);
   if (namesAccount !== (userId !== undefined)) {
     throw new Error(`PIN route ${route} ${namesAccount ? 'needs' : 'takes no'} account id`);
   }
-  const path = `/api/mls/security/${route}`;
+  const path = pinRoutePath(route);
   return `${baseUrl}${path}${namesAccount ? `/${encodeURIComponent(userId ?? '')}` : ''}`;
 }
 

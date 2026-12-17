@@ -216,8 +216,8 @@ export function mayOpenEditBlock(block: EditBlock, rights: EditRights): boolean 
 export function kindHasBlock(kind: Association['type'], block: EditBlock): boolean {
   switch (block) {
     case 'audience':
-      // A list's audience stays the BDE's and is not drawn (see `EDIT_SECTIONS_BY_KIND`).
-      return kind !== 'list';
+      // Every kind has one: a list's is its BDE's to narrow, as an association's (owner, 2026-12-17).
+      return true;
     case 'lydia':
       return kind === 'association';
     case 'delegation':

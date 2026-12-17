@@ -1,0 +1,3 @@
+### Changed - comment likes, edits and deletes tapped offline are kept and sent later; forms, associations and the directory open offline; the admin console says it needs a connection
+
+A heart, an edit or a delete on a comment made with no network is kept on the phone, shown at once and sent when the network is back, even after the app was closed; a refusal is told and an edit's text is kept in the message, and a delete is not sent if the comment received replies you never saw. The forms list, a form to fill, the associations and the directory open from a saved copy ([offline](docs/wiki/offline.md#the-comment-writes-the-screen-copies-and-the-admin-pre-flight-1111)).

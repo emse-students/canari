@@ -5,6 +5,7 @@ import { createHmac } from 'crypto';
 import type { AddressInfo } from 'net';
 import { ROUTE_PARAMS_GUARD } from '../common/route-params';
 import { ChannelService } from './channel.service';
+import { SealedStateService } from './sealed-state.service';
 import { ChannelsController } from './channels.controller';
 
 /**
@@ -48,7 +49,11 @@ describe('channel path ids are declared', () => {
     @Module({
       imports: [ThrottlerModule.forRoot([{ ttl: 60_000, limit: 1000 }])],
       controllers: [ChannelsController],
-      providers: [ROUTE_PARAMS_GUARD, { provide: ChannelService, useValue: service }],
+      providers: [
+        ROUTE_PARAMS_GUARD,
+        { provide: ChannelService, useValue: service },
+        { provide: SealedStateService, useValue: {} },
+      ],
     })
     class RouteOnlyModule {}
 

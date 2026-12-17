@@ -67,7 +67,7 @@ peut-etre reformer un peu les espaces/audiences, je ne sais pas si on peut ameli
 | 7 | G1 | Parents for WP-D1: **Claude proposes an entity to parent-BDE list, the owner validates it on his private tracking page, and only then is it applied by a reviewed migration** | WP-D1, 2.7 |
 | 7 | G2 | Saint-etienne has **TWO distinct BDEs**: the main one (Autre, ICM, ISMIN, PDIS) and a FISA BDE (FISA only); not a duplicate. The second is renamed so the two are told apart; the exact name goes through the validated list (G1) | WP-D1 |
 | 7 | G3 | A list whose current parent is the BDS or the BDA (which govern no space): **the governing parent becomes the main BDE**; the link to the BDS or BDA stays as a display-only label ("liste pour le BDS") carrying no right, in a field distinct from the governing parent | 2.2, WP-D1 |
-| 7 | G4 | Gardanne: **MINITEL governs all five Gardanne spaces**. Owner: *"En fait, il n'y a en pratique pas d'ICM, FISA, PDIS a Gardanne."* | WP-D1 (parents list) |
+| 7 | G4 | Gardanne: **BDE - ISMIN governs all five Gardanne spaces, and MINITEL depends on it** (owner, 2026-12-17, [decision](decisions/2026-12-17/a-new-entity-takes-its-bdes-audience.md)). Owner: *"En fait, il n'y a en pratique pas d'ICM, FISA, PDIS a Gardanne."* | applied to production 2026-12-17 |
 | 7 | G5 | **A new admin interface to manage the existing campuses and each campus's formations**, including a formation spanning two campuses (*"peu utile mais on sait jamais"*) | WP-D1b (section 8) |
 | 7 | G6 | The 30 associations whose audience is the whole of saint-etienne take **the main BDE as parent** (it governs 4 of their 5 spaces) | WP-D1 (parents list) |
 | 7 | G7 | *"Aucun BDE n'a les droits de gestion sur une institution, mais c'est le BDE qui a tous les droits sur l'agenda des formations dont il est le BDE."* An institution's event is validated by the BDE of each space it targets (per slice under WP-E; the whole event until then), or by the platform admin where no BDE governs a targeted space | 2.3, section 4, WP-E |
@@ -306,15 +306,16 @@ EXISTS (SELECT 1 FROM associations gov_child
 
 - **Defaults derive from the parent.** At creation the parent is the creating BDE (B1); a creator
   holding `MANAGE_ASSO` in two BDEs picks one; a platform admin creating picks one or none; an
-  institution has none. The default audience is the spaces the parent governs (`smallestRules`);
-  with no parent, the creator's own spaces. Closes P4.
+  institution has none. **The default audience is a copy of
+  the parent BDE's own audience** (owner, 2026-12-17, [decision](decisions/2026-12-17/a-new-entity-takes-its-bdes-audience.md); it was the spaces the parent
+  governs), taken once at creation by `defaultRulesFromParent`; with no parent, the creator's campus.
 - **No silent change.** Changing a parent never writes an audience and vice versa: `setBde` stops
   inserting a rule, `setAudiences` stops re-adding governed spaces (`spaces.service.ts`).
 - **Mismatches are information**, shown on both panels, never refused: an entity reaching a space
-  its parent does not govern; a parent governing none of its child's audience; a parent that governs
+  its parent neither governs nor addresses; a parent governing none of its child's audience; a parent that governs
   nothing.
-- **D1, "Oui pour le parent"**: a parent BDE writing a child's audience stays inside its own spaces;
-  the platform admin may write any audience. Existing wider audiences stay (A2).
+- **D1, "Oui pour le parent"**: a parent BDE writing a child's audience stays inside the spaces it
+  governs or, since 2026-12-17, those its own audience reaches ([decision](decisions/2026-12-17/a-new-entity-takes-its-bdes-audience.md)); the platform admin may write any audience. Existing wider audiences stay (A2).
 
 ### 2.6 Audience bounds per space (A3, closes P3)
 
@@ -406,7 +407,7 @@ nothing reads the governing parent for governance until WP-D2.
   governs nothing are exactly the 26 BDS/BDA lists 130 moves. So after 130, 131's guard reads zero
   on production. Gardanne: only ISMIN is governed (by MINITEL); Autre, FISA, ICM and PDIS have no
   governor, and no audience rule of an entity that is neither an institution nor a BDE reaches those
-  four spaces - so G4 (MINITEL governs all five) changes nobody's rights today.
+  four spaces - so G4 (then: MINITEL governs all five) changes nobody's rights today.
 - **Service** (`spaces/dependency-rules.ts`, `SpacesService`): `PUT associations/spaces/dependencies/:id`
   and `GET associations/spaces/dependencies` (platform admin), every refusal a typed 409; a platform
   admin's `PATCH :id` with a parent goes through the same `setParent`, journaled; `setBde` takes an

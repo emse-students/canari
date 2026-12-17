@@ -826,7 +826,7 @@
 
     <!-- Conversation List -->
     <div
-      class="mobile-nav-inset flex-1 overflow-y-auto px-2.5 pb-2.5 {activeSidebarTab ===
+      class="mobile-nav-inset flex-1 overflow-y-auto px-2.5 pb-2.5 md:px-2 {activeSidebarTab ===
       'discussions'
         ? 'pt-0'
         : 'pt-2.5'}"

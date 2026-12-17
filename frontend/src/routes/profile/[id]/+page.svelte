@@ -32,7 +32,8 @@
     optimisticStatusAfter,
   } from '$lib/follows/followButton';
   import { refusalCode } from '$lib/utils/apiRefusal';
-  import { listBlockedUsers, blockUser, unblockUser } from '$lib/users/blocks';
+  import { listBlockedUsers } from '$lib/users/blocks';
+  import { tapUserBlock } from '$lib/users/blockWritesOwed';
   import { createReport, ModerationApiError } from '$lib/moderation/api';
   import type { ReportReason } from '$lib/moderation/reasons';
   import ReportReasonDialog from '$lib/components/moderation/ReportReasonDialog.svelte';
@@ -322,16 +323,23 @@
 
     blockLoading = true;
     try {
-      if (blocked) {
-        await unblockUser(profile.id);
-        blocked = false;
-        actionMessage = m.profile_unblock_done();
-      } else {
-        await blockUser(profile.id);
-        blocked = true;
+      const me = getSavedUserId() ?? '';
+      const wanted = !blocked;
+      // OWED: kept on the device first and sent at once; offline it goes at the reconnect (a kill
+      // included). A block is a safety act, so while it is owed the screen says it is NOT in force.
+      const result = await tapUserBlock(me, profile.id, wanted);
+      Log.d('profile.handleBlockToggle', `${wanted ? 'block' : 'unblock'} ${result}`);
+      if (result === 'dropped') {
+        // The server refused and told the reader (the owed write's toast): the state is unchanged.
+        return;
+      }
+      blocked = wanted;
+      if (wanted) {
         // The server severs both follows as part of blocking; reflect it rather than re-fetching.
-        followStatus = null;
-        actionMessage = m.profile_block_done();
+        if (result === 'sent') followStatus = null;
+        actionMessage = result === 'pending' ? m.profile_block_owed() : m.profile_block_done();
+      } else {
+        actionMessage = result === 'pending' ? m.profile_unblock_owed() : m.profile_unblock_done();
       }
     } catch (err) {
       Log.d('profile.handleBlockToggle failed', err);
