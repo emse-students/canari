@@ -531,6 +531,73 @@ describe('AssociationsService scoped event governance', () => {
     warn.mockRestore();
   });
 
+  it('names the event on the proposers notice of a validation or an update, never of a refusal or a deletion', async () => {
+    const { service, notifications } = makeGovernanceService({ managed: true });
+    Object.assign((service as unknown as { memberRepo: object }).memberRepo, {
+      find: jest.fn(() => Promise.resolve([{ userId: 'p1', permissions: -1 }])),
+    });
+    const notify = (
+      service as unknown as {
+        notifyAssocAdminsOfEventAction: (
+          a: string,
+          actor: string,
+          t: string,
+          action: string,
+          reason: string | undefined,
+          eventId: string
+        ) => Promise<void>;
+      }
+    ).notifyAssocAdminsOfEventAction.bind(service);
+    for (const action of ['validated', 'updated']) {
+      await notify('asso', 'actor', 'Maraude', action, undefined, 'ev1');
+      expect(notifications.createNotifications).toHaveBeenLastCalledWith(
+        expect.objectContaining({
+          type: `event_${action}`,
+          meta: { eventId: 'ev1' },
+          pushData: { associationId: 'asso', action, eventId: 'ev1' },
+        })
+      );
+    }
+    for (const action of ['rejected', 'deleted']) {
+      await notify('asso', 'actor', 'Maraude', action, undefined, 'ev1');
+      const sent = (
+        notifications.createNotifications.mock.calls[
+          notifications.createNotifications.mock.calls.length - 1
+        ] as unknown[]
+      )[0] as {
+        meta?: unknown;
+        pushData: Record<string, string>;
+      };
+      expect(sent.meta).toBeUndefined();
+      expect(sent.pushData.eventId).toBeUndefined();
+    }
+  });
+
+  it('reads one event through the agenda feed itself, at its own instant, never past it', async () => {
+    const { service } = makeGovernanceService({ managed: true });
+    const startsAt = new Date('2026-12-20T18:00:00.000Z');
+    Object.assign((service as unknown as { calendarRepo: object }).calendarRepo, {
+      findOne: jest.fn(({ where }: { where: { id: string } }) =>
+        Promise.resolve(where.id === 'ev1' ? { id: 'ev1', startsAt } : null)
+      ),
+    });
+    const feed = jest
+      .spyOn(service, 'listAggregatedCalendarFeed')
+      .mockResolvedValue([{ id: 'ev1' }] as never);
+    const opts = { includePending: true, viewer: { userId: 'u1', isGlobalAdmin: false } };
+    await expect(service.findCalendarEventForViewer('ev1', opts)).resolves.toEqual({ id: 'ev1' });
+    expect(feed).toHaveBeenCalledWith(startsAt.toISOString(), startsAt.toISOString(), undefined, {
+      ...opts,
+      eventId: 'ev1',
+    });
+    // Gone: no feed read at all. Not shown by the feed: the same null.
+    feed.mockClear();
+    await expect(service.findCalendarEventForViewer('nope', opts)).resolves.toBeNull();
+    expect(feed).not.toHaveBeenCalled();
+    feed.mockResolvedValueOnce([]);
+    await expect(service.findCalendarEventForViewer('ev1', opts)).resolves.toBeNull();
+  });
+
   it("never rejects the proposers' notice: a failure is logged at WARN with the association and its stack", async () => {
     const warn = jest.spyOn(Logger.prototype, 'warn').mockImplementation(() => undefined);
     const { service } = makeGovernanceService({ managed: true, admins: [] });

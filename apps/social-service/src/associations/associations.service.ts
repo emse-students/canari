@@ -4334,6 +4334,8 @@ export class AssociationsService {
        * withholds a "staff" event, and a "students" one is kept. Needs a full selection.
        */
       spaceReader?: boolean;
+      /** Keep only this event: `findCalendarEventForViewer`'s one-row read through the agenda's rules. */
+      eventId?: string;
     }
   ) {
     // FAIL CLOSED (review of #4342): `spaceReader` lifts the anonymous restriction, so without BOTH
@@ -4378,6 +4380,7 @@ export class AssociationsService {
     this.restrictToViewerSpaces(qb, opts?.viewer);
     this.restrictToSelection(qb, opts?.selection);
     this.restrictAnonymousToPublicReach(qb, opts);
+    if (opts?.eventId) qb.andWhere('e.id = :onlyEventId', { onlyEventId: opts.eventId });
     // Default: validated events only. Members allowed to propose can also see pending
     // events (greyed in UI); rejected events are never shown here.
     if (opts?.includePending) {
@@ -4477,6 +4480,37 @@ export class AssociationsService {
   }
 
   /**
+   * ONE EVENT, AS THE READER'S AGENDA WOULD SHOW IT (a notification or a push naming an event opens
+   * it by id): the answer goes through `listAggregatedCalendarFeed` itself, narrowed to the event's
+   * own instant, so the audience, the promo cutoff, the neutral masking and the pending rule are the
+   * agenda's and no second copy of them exists. A link never decides visibility: an event the
+   * reader may not see, or that is gone, answers null - the same answer.
+   */
+  async findCalendarEventForViewer(
+    eventId: string,
+    opts: { includePending: boolean; viewer: CalendarViewer }
+  ) {
+    this.logger.debug(`[AGENDA] one event ${sanitizeLog(eventId.slice(0, 8))} asked by id`);
+    const row = await this.calendarRepo.findOne({
+      where: { id: eventId },
+      select: { id: true, startsAt: true },
+    });
+    if (!row) {
+      this.logger.debug(`[AGENDA] event ${sanitizeLog(eventId.slice(0, 8))} is gone`);
+      return null;
+    }
+    const at = row.startsAt.toISOString();
+    const shown = await this.listAggregatedCalendarFeed(at, at, undefined, { ...opts, eventId });
+    const ev = shown.find((e) => e.id === eventId) ?? null;
+    if (!ev) {
+      this.logger.debug(
+        `[AGENDA] event ${sanitizeLog(eventId.slice(0, 8))} not shown to its asker`
+      );
+    }
+    return ev;
+  }
+
+  /**
    * Tells the association's proposers what a calendar manager did with their event.
    *
    * THE TYPE CARRIES THE VERB AND THE TEXT CARRIES THE TITLE - never a composed sentence. Until
@@ -4491,7 +4525,8 @@ export class AssociationsService {
     actorId: string,
     eventTitle: string,
     action: 'validated' | 'updated' | 'deleted' | 'rejected',
-    rejectionReason?: string
+    rejectionReason?: string,
+    eventId?: string
   ): Promise<void> {
     // NEVER REJECTS: every caller fires it with `void` after the write it reports has committed, and
     // a rejection nobody awaits is an unhandled one - which ends the process under bun. A failure is
@@ -4503,7 +4538,8 @@ export class AssociationsService {
         actorId,
         eventTitle,
         action,
-        rejectionReason
+        rejectionReason,
+        eventId
       );
     } catch (err) {
       this.logger.warn(
@@ -4519,7 +4555,8 @@ export class AssociationsService {
     actorId: string,
     eventTitle: string,
     action: 'validated' | 'updated' | 'deleted' | 'rejected',
-    rejectionReason?: string
+    rejectionReason?: string,
+    eventId?: string
   ): Promise<void> {
     const members = await this.memberRepo.find({
       where: { associationId },
@@ -4542,7 +4579,11 @@ export class AssociationsService {
           ? `${eventTitle}
 ${rejectionReason}`
           : eventTitle,
-      pushData: { associationId, action },
+      // A validated or updated event still exists: the row and the push name it so the tap opens it
+      // (`meta.eventId`, `socialDeepLink`). A refused or deleted one has no detail: the agenda.
+      ...(eventId && (action === 'validated' || action === 'updated')
+        ? { meta: { eventId }, pushData: { associationId, action, eventId } }
+        : { pushData: { associationId, action } }),
     });
   }
 
@@ -4659,7 +4700,7 @@ ${rejectionReason}`
         text: ev.title,
         // `eventId`: what the bell re-asks at every read (`BELL_ROW_GATE`, `eventPartySql`).
         meta: { eventId: ev.id },
-        pushData: { associationId: ev.associationId, action: 'pending' },
+        pushData: { associationId: ev.associationId, action: 'pending', eventId: ev.id },
       });
       this.logger.log(
         `[COORG_ACCEPTED] ${sanitizeLog(ev.id.slice(0, 8))}: ${written} party notice(s) written (accepted by ${sanitizeLog(actorId.slice(0, 8))})`
@@ -4696,7 +4737,7 @@ ${rejectionReason}`
       // `eventId`: what the bell re-asks at every read - a partner's row is shown while its reader
       // still holds PROPOSE_EVENT in an accepted co-organiser of THIS event (`BELL_ROW_GATE`).
       meta: { reason, eventId: ev.id },
-      pushData: { associationId: ev.associationId, action: 'pending', reason },
+      pushData: { associationId: ev.associationId, action: 'pending', reason, eventId: ev.id },
     });
     this.logger.debug(
       `[EVENT_REOPENED] ${sanitizeLog(ev.id.slice(0, 8))} (${reason}): ${written} organiser/partner notice(s) written`
@@ -5051,7 +5092,9 @@ ${rejectionReason}`
         saved.associationId,
         callerOpts.callerUserId,
         saved.title,
-        'updated'
+        'updated',
+        undefined,
+        saved.id
       );
     }
     return this.serializeCalendarEvent(saved, coOwners);
@@ -5381,7 +5424,14 @@ ${rejectionReason}`
     this.logger.debug(`Event validated: ${saved.id} by ${userId}`);
     void this.tellAdminQueues({ queue: 'agenda', associationId: saved.associationId });
     // Notify asso admins that their event has been validated
-    void this.notifyAssocAdminsOfEventAction(saved.associationId, userId, saved.title, 'validated');
+    void this.notifyAssocAdminsOfEventAction(
+      saved.associationId,
+      userId,
+      saved.title,
+      'validated',
+      undefined,
+      saved.id
+    );
     return this.serializeCalendarEvent(saved);
   }
 
