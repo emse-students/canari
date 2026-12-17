@@ -24,6 +24,7 @@ import { PurchaseRecord } from '../users/entities/purchase-record.entity';
 import { PurchaseRecordService } from '../users/purchase-record.service';
 import { PostNotification } from '../posts/entities/post-notification.entity';
 import { FormsService } from './forms.service';
+import { planPromotion } from './waitlist';
 import { takeLogged } from '../common/testing/integration-log-guard.it-fixture';
 
 const URL = process.env.SOCIAL_IT_DATABASE_URL;
@@ -163,8 +164,12 @@ maybe('a quota per option, against PostgreSQL', () => {
     return form.id;
   }
 
-  const send = (formId: string, userId: string, pick: string | string[] = 'o-yes') =>
-    service.submit(formId, { userId, answers: { 'q-bus': pick } } as any);
+  const send = (
+    formId: string,
+    userId: string,
+    pick: string | string[] = 'o-yes',
+    extra: Record<string, unknown> = {}
+  ) => service.submit(formId, { userId, answers: { 'q-bus': pick }, ...extra } as any);
 
   const row = async (
     formId: string,
@@ -353,6 +358,142 @@ maybe('a quota per option, against PostgreSQL', () => {
       await service.markPaid(ok);
       expect(await statusOf(ok)).toBe('paid');
       takeLogged('error', /^\[PurchaseRecord\] submission .* NO Business .*$/);
+    });
+  });
+  describe('a row that holds no place re-enters the count through ONE door', () => {
+    // Online, charged, with a cash deadline, and NO cap on the form: the option's quota alone refuses.
+    const paidForm = (quota = 1) =>
+      makeForm({
+        requiresPayment: true,
+        basePrice: 500,
+        allowCashPayment: true,
+        cashPaymentExpiryDays: 3,
+        items: [{ ...BUS[0], options: options(quota) }] as any,
+      });
+
+    // A released online answer as a real submit leaves it (its quote snapshot included), its request
+    // gone with the hold: the row a person resumes or switches to cash.
+    const released = async (formId: string, userId: string): Promise<string> => {
+      const sent: any = await send(formId, userId, 'o-yes', { payerEmail: 'a@example.org' });
+      await ds.query(
+        `UPDATE submissions SET "paymentStatus" = 'expired', "paymentRequestId" = NULL, "stripeSessionId" = NULL,
+           "lydiaOrderRef" = NULL, "lydiaVendorToken" = NULL WHERE id = $1`,
+        [sent.submissionId]
+      );
+      return sent.submissionId;
+    };
+
+    it('resumePayment: an expired answer paid again is refused over a full option, allowed with a place', async () => {
+      const formId = await paidForm();
+      const gone = await released(formId, U(1));
+      const taker = await row(formId, U(2), 'paid', { totalPaid: 500 });
+      expect(
+        await refusal(service.resumePayment(gone, U(1), { payerEmail: 'a@example.org' }))
+      ).toEqual({ status: 400, code: 'OPTION_FULL' });
+      expect(await statusOf(gone)).toBe('expired');
+      await ds.query(`UPDATE submissions SET "paymentStatus" = 'cancelled' WHERE id = $1`, [taker]);
+      await service.resumePayment(gone, U(1), { payerEmail: 'a@example.org' });
+      expect(await statusOf(gone)).toBe('pending');
+    });
+
+    it('switchToCash: a lapsed seat re-taken is refused over a full option, on an uncapped form', async () => {
+      const formId = await paidForm();
+      const gone = await released(formId, U(1));
+      const taker = await row(formId, U(2), 'pending_cash', {
+        totalPaid: 500,
+        paymentMethod: 'cash',
+      });
+      expect(
+        await refusal(service.switchToCash({ kind: 'member', submissionId: gone, userId: U(1) }))
+      ).toEqual({ status: 400, code: 'OPTION_FULL' });
+      expect(await statusOf(gone)).toBe('expired');
+      await ds.query(`UPDATE submissions SET "paymentStatus" = 'cancelled' WHERE id = $1`, [taker]);
+      await service.switchToCash({ kind: 'member', submissionId: gone, userId: U(1) });
+      expect(await statusOf(gone)).toBe('pending_cash');
+    });
+
+    it('the paid-over-capacity answer a waiting twin would convert stays over capacity when its option filled', async () => {
+      const formId = await makeForm({
+        maxSubmissions: 5,
+        waitlistEnabled: true,
+        items: [{ ...BUS[0], options: options(1) }] as any,
+      });
+      // Over capacity on "Oui" (somebody else holds the one place); the same person waits with "Non".
+      const over = await row(formId, U(1), 'paid_over_capacity', { totalPaid: 500 });
+      const waiting = await row(formId, U(1), 'waiting', {
+        answers: { 'q-bus': 'o-no' },
+        waitlistOrder: 1,
+      });
+      const taker = await row(formId, U(2), 'paid', { totalPaid: 500 });
+      const waitingRow = await ds.getRepository(Submission).findOneByOrFail({ id: waiting });
+      const logger = { warn: jest.fn() };
+      const plan = await ds.transaction((m) => planPromotion(m, waitingRow, logger));
+      expect(plan.paidRowId).toBeNull();
+      expect(plan.status).not.toBe('paid');
+      expect(logger.warn).toHaveBeenCalledWith(
+        expect.stringMatching(/not converted: option o-yes/)
+      );
+      // A place left: the conversion goes through, the waiting twin leaves the count with it.
+      await ds.query(`UPDATE submissions SET "paymentStatus" = 'cancelled' WHERE id = $1`, [taker]);
+      const again = await ds.transaction((m) => planPromotion(m, waitingRow, logger));
+      expect(again).toEqual({ status: 'paid', paidRowId: over });
+    });
+  });
+
+  it('a hidden conditional answer takes no place and is never refused', async () => {
+    const formId = await makeForm({
+      items: [
+        {
+          id: 'q-gate',
+          label: 'Tu viens ?',
+          type: 'single_choice',
+          required: true,
+          options: [
+            { id: 'g-yes', label: 'Oui', priceModifier: 0 },
+            { id: 'g-no', label: 'Non', priceModifier: 0 },
+          ],
+        },
+        {
+          id: 'q-bus',
+          label: 'Navette',
+          type: 'single_choice',
+          required: false,
+          dependsOn: 'q-gate',
+          dependsValue: 'g-yes',
+          options: options(1),
+        },
+      ] as any,
+    });
+    await row(formId, U(1), 'paid'); // takes the one place of "Oui"
+    // "Non" to the gate hides the bus question: its stale pick is neither counted nor refused ...
+    const hidden: any = await service.submit(formId, {
+      userId: U(2),
+      answers: { 'q-gate': 'g-no', 'q-bus': 'o-yes' },
+    } as any);
+    expect(
+      (await ds.query(`SELECT answers FROM submissions WHERE id = $1`, [hidden.submissionId]))[0]
+        .answers
+    ).toEqual({ 'q-gate': 'g-no' });
+    // ... and the place it did not take is still the full option's: a visible pick is refused.
+    expect(
+      await refusal(
+        service.submit(formId, {
+          userId: U(3),
+          answers: { 'q-gate': 'g-yes', 'q-bus': 'o-yes' },
+        } as any)
+      )
+    ).toEqual({ status: 400, code: 'OPTION_FULL' });
+  });
+
+  it('refuses a quota added to an anonymous form by an update, judged on the merged state', async () => {
+    const formId = await makeForm({
+      anonymous: true,
+      items: [{ ...BUS[0], options: options(undefined) }] as any,
+    });
+    const dto = { title: 'Sortie', items: [{ ...BUS[0], options: options(3) }] } as any;
+    expect(await refusal(service.update(formId, dto, OWNER, false))).toEqual({
+      status: 400,
+      code: 'FORM_ANONYMOUS_OPTION_QUOTA',
     });
   });
 });

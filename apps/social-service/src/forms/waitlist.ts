@@ -4,6 +4,7 @@ import { Form } from './entities/form.entity';
 import { Submission } from './entities/submission.entity';
 import { cashReminderDueAt } from './cash-reminder';
 import { lockFormSeats, countSeatsTaken } from './seat-hold';
+import { optionsOverbookedByRow } from './option-quota';
 import { acceptsCash, acceptsOnline } from './payment-offer';
 
 /**
@@ -104,17 +105,40 @@ export interface PromotionPlan {
  */
 export async function planPromotion(
   manager: EntityManager,
-  row: Pick<Submission, 'formId' | 'userId' | 'totalPaid' | 'paymentMethod'>
+  row: Pick<Submission, 'id' | 'formId' | 'userId' | 'totalPaid' | 'paymentMethod'>,
+  logger: Pick<Logger, 'warn'>
 ): Promise<PromotionPlan> {
   const paid = row.userId
     ? await manager.findOne(Submission, {
         where: { formId: row.formId, userId: row.userId, paymentStatus: 'paid_over_capacity' },
-        select: { id: true },
+        select: { id: true, answers: true },
         order: { createdAt: 'ASC' },
         lock: { mode: 'pessimistic_write' },
       })
     : null;
-  if (paid) return { status: 'paid', paidRowId: paid.id };
+  if (paid) {
+    // Converting it makes it a registration again, so it re-enters the count of an option's places
+    // (`option-quota.ts`, the one door) while the waiting twin, deleted in the same step, leaves it.
+    // An option filled meanwhile makes the conversion refuse ITSELF - the payment stays over capacity
+    // (a refund is owed) and the waiting answer is promoted as any other - rather than overbook.
+    const form = await manager.findOne(Form, {
+      where: { id: row.formId },
+      select: { id: true, items: true },
+    });
+    const full = await optionsOverbookedByRow(
+      manager,
+      row.formId,
+      form?.items ?? [],
+      paid,
+      'promotion',
+      [row.id]
+    );
+    if (full.length === 0) return { status: 'paid', paidRowId: paid.id };
+    logger.warn(
+      `[WAITLIST] paid-over-capacity answer ${paid.id.slice(0, 8)} not converted: option ${full[0].optionId} ` +
+        `is full (quota ${full[0].quota}); the waiting answer ${row.id.slice(0, 8)} is promoted on its own`
+    );
+  }
   return { status: promotedStatusOf(row), paidRowId: null };
 }
 
@@ -323,7 +347,7 @@ export async function promoteFromWaitlist(
   });
   const promoted: PromotedAnswer[] = [];
   for (const row of first) {
-    const plan = await planPromotion(manager, row);
+    const plan = await planPromotion(manager, row, logger);
     const status = plan.status;
     if (!(await promotionPayable(status, form, onlineCollects, manager))) {
       logger.warn(

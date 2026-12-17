@@ -158,16 +158,22 @@ export const OPTION_PICKS_SQL = `SELECT a.item_id AS "itemId", v.value AS "optio
       ELSE '[]'::jsonb END
   ) AS v(value)
   WHERE s."formId" = $1 AND a.item_id = ANY($2::text[])
-    AND ($3::uuid IS NULL OR s.id <> $3::uuid)
+    AND NOT (s.id = ANY($3::uuid[]))
     AND ${QUOTA_COUNTED_SQL}
   GROUP BY a.item_id, v.value`;
+
+/** The ids a count leaves out, as the statement's array parameter. */
+function exceptIds(except?: string | readonly string[] | null): string[] {
+  if (!except) return [];
+  return typeof except === 'string' ? [except] : [...except];
+}
 
 /** The places taken of each limited option, by {@link quotaKey}. The caller holds the form lock. */
 export async function countOptionPicks(
   manager: Pick<EntityManager, 'query'>,
   formId: string,
   limited: readonly QuotaOption[],
-  exceptSubmissionId?: string | null
+  exceptSubmissionId?: string | readonly string[] | null
 ): Promise<Map<string, number>> {
   const taken = new Map<string, number>();
   if (limited.length === 0) return taken;
@@ -175,7 +181,7 @@ export async function countOptionPicks(
   const rows = (await manager.query(OPTION_PICKS_SQL, [
     formId,
     itemIds,
-    exceptSubmissionId ?? null,
+    exceptIds(exceptSubmissionId),
   ])) as Array<{ itemId: string; optionId: string; n: number }>;
   for (const row of rows) taken.set(quotaKey(row.itemId, row.optionId), Number(row.n));
   return taken;
@@ -190,7 +196,7 @@ export async function overbookedOptions(
   formId: string,
   items: readonly QuotaItem[],
   answers: Record<string, unknown>,
-  exceptSubmissionId?: string | null
+  exceptSubmissionId?: string | readonly string[] | null
 ): Promise<QuotaOption[]> {
   const picked = pickedLimited(quotaOptionsOf(items), answers);
   if (picked.length === 0) return [];
@@ -198,6 +204,63 @@ export async function overbookedOptions(
   return picked.filter(
     (option) => (taken.get(quotaKey(option.itemId, option.optionId)) ?? 0) >= option.quota
   );
+}
+
+/** The moves that bring a stored row back into the count of places, for the log. */
+export type ReentryVia =
+  | 'submit'
+  | 'edit'
+  | 'resume'
+  | 'cash-switch'
+  | 'late-payment'
+  | 'promotion';
+
+/**
+ * THE ONE DOOR THROUGH WHICH A ROW THAT HOLDS NO PLACE RE-ENTERS THE COUNT (G-QUOTA).
+ *
+ * A row counts (`QUOTA_COUNTED_SQL`) or it does not; every write that moves a row from "does not"
+ * to "does" asks here first, UNDER THE FORM'S SEAT LOCK, the row itself left out of the count:
+ * `resumePayment` (an expired or cancelled answer paid again), `switchToCash` (a lapsed seat
+ * re-taken), `markPaid` (a late payment), `planPromotion` (a paid-over-capacity answer made a
+ * registration). A move that keeps a row counted (a promotion of a waiting answer, a cash answer
+ * validated, a pending one named) needs nothing. The full list, with who checks, is in forms.md.
+ *
+ * Returns the options the row would overbook; empty means it may re-enter. `exceptAlso` names rows
+ * that leave the count in the same step (a waiting answer deleted as its paid twin converts).
+ */
+export async function optionsOverbookedByRow(
+  manager: Pick<EntityManager, 'query'>,
+  formId: string,
+  items: readonly QuotaItem[],
+  row: { id: string; answers?: Record<string, unknown> | null },
+  via: ReentryVia,
+  exceptAlso: readonly string[] = []
+): Promise<QuotaOption[]> {
+  const full = await overbookedOptions(manager, formId, items, row.answers ?? {}, [
+    row.id,
+    ...exceptAlso,
+  ]);
+  if (full.length > 0) {
+    logger.log(
+      `[OPTION_QUOTA] ${via}: row ${row.id.slice(0, 8)} of form ${formId.slice(0, 8)} would overbook ` +
+        `option ${full[0].optionId} of question ${full[0].itemId} (quota ${full[0].quota})`
+    );
+  }
+  return full;
+}
+
+/** {@link optionsOverbookedByRow}, refusing `OPTION_FULL` (a person's own act: resume, cash switch). */
+export async function assertRowReenters(
+  manager: Pick<EntityManager, 'query'>,
+  formId: string,
+  items: readonly QuotaItem[],
+  row: { id: string; answers?: Record<string, unknown> | null },
+  via: ReentryVia
+): Promise<void> {
+  await assertOptionPlaces(manager, formId, items, row.answers ?? {}, {
+    exceptSubmissionId: row.id,
+    via,
+  });
 }
 
 /**
@@ -210,7 +273,12 @@ export async function assertOptionPlaces(
   formId: string,
   items: readonly QuotaItem[],
   answers: Record<string, unknown>,
-  context: { exceptSubmissionId?: string | null; alreadyHeld?: Record<string, unknown> | null }
+  context: {
+    exceptSubmissionId?: string | null;
+    alreadyHeld?: Record<string, unknown> | null;
+    /** What brought the row to this count, for the log line. */
+    via?: ReentryVia;
+  }
 ): Promise<void> {
   const full = await overbookedOptions(manager, formId, items, answers, context.exceptSubmissionId);
   const kept = new Set(
@@ -222,7 +290,7 @@ export async function assertOptionPlaces(
   if (refused.length === 0) return;
   const first = refused[0];
   logger.log(
-    `[OPTION_QUOTA] refused on form ${formId.slice(0, 8)}: option ${first.optionId} of question ` +
+    `[OPTION_QUOTA] refused (${context.via ?? 'submit'}) on form ${formId.slice(0, 8)}: option ${first.optionId} of question ` +
       `${first.itemId} has no place left (quota ${first.quota}, ${refused.length} full pick(s))`
   );
   throw formRefusal(OPTION_FULL, 'This option has no place left.', first.itemId);

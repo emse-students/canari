@@ -179,12 +179,15 @@ import {
   type AnswerWords,
 } from './answer-text';
 import { normaliseChoiceNotes, settleAnswerNotes } from './choice-notes';
+import { paymentMethodOf } from './payment-method';
 import {
   assertOptionPlaces,
+  assertRowReenters,
+  OPTION_FULL,
   fullOptionsOf,
   hasOptionQuota,
   normaliseOptionQuotas,
-  overbookedOptions,
+  optionsOverbookedByRow,
 } from './option-quota';
 import type { AnswerFormatRule } from './answer-format';
 import {
@@ -4195,6 +4198,9 @@ export class FormsService {
         }
       }
     }
+    // The option's places, judged BEFORE the settle too (the one door, `option-quota.ts`): a row
+    // holding its own seat excludes itself and passes. Repeated under the lock below.
+    await assertRowReenters(this.submissionRepo.manager, form.id, form.items ?? [], row, 'resume');
     // The old request, settled at Lydia before anything new exists. A row naming none (its request
     // was never issued, `releaseUnissuedRow`) has nothing payable to settle - unless it holds an
     // order_ref, read above (`settleIssueUnknown`).
@@ -4272,6 +4278,10 @@ export class FormsService {
             throw formRefusal(FORM_FULL, 'Form is full');
           }
         }
+        // The row re-enters the count of an option's places (`option-quota.ts`, the one door): a
+        // promoted answer within its hold or a live pending one already counts, so only a released
+        // row asks. Capped or not.
+        if (!ownSeat) await assertRowReenters(manager, form.id, form.items ?? [], locked, 'resume');
         // Pending, naming NO request until Lydia answers (what a concurrent caller refuses on), and
         // its hold restarted on the database clock. Named columns, never a whole-entity save.
         await manager.update(Submission, submissionId, {
@@ -4441,6 +4451,16 @@ export class FormsService {
       await this.assertGuestCeiling(this.submissionRepo.manager, form, submissionId, visitorKey);
     }
 
+    // The option's places too, judged BEFORE the irreversible cancel at Lydia and again under the lock
+    // (a row holding its seat excludes itself, so this never refuses it).
+    await assertRowReenters(
+      this.submissionRepo.manager,
+      form.id,
+      form.items ?? [],
+      row,
+      'cash-switch'
+    );
+
     // The claim THIS press created, the only one its refusal may clear (an adopted one is another
     // press's, which may still be mid-call: clearing it would expose that press's seat).
     let claim: string | null = null;
@@ -4516,11 +4536,13 @@ export class FormsService {
         ? (err.getResponse() as { code?: string } | string)
         : undefined;
     // A released answer's FORM_FULL is the plain refusal: it held no seat before the call either.
-    const full = heldAtClaim && typeof code === 'object' && code?.code === FORM_FULL;
+    const optionFull = typeof code === 'object' && code?.code === OPTION_FULL;
+    const full =
+      (heldAtClaim && typeof code === 'object' && code?.code === FORM_FULL) || optionFull;
     if (!full && !(err instanceof NotFoundException)) return err;
     this.logger.warn(
       `[Forms] switchToCash ${submissionId} refused after its request was cancelled at Lydia: ` +
-        `${full ? 'the form filled up after the hold lapsed' : 'the form or its association closed'} mid-call`
+        `${full ? 'the form or an option filled up after the hold lapsed' : 'the form or its association closed'} mid-call`
     );
     return new ConflictException({
       code: CASH_SWITCH_LOST_AFTER_CANCEL,
@@ -4669,6 +4691,10 @@ export class FormsService {
             );
             throw formRefusal(FORM_FULL, 'Form is full');
           }
+        }
+        // A lapsed seat re-taken re-enters the count of an option's places, capped form or not.
+        if (!holdsSeat) {
+          await assertRowReenters(manager, form.id, form.items ?? [], locked, 'cash-switch');
         }
         if (who.visitorKey) {
           await this.assertGuestCeiling(
@@ -6357,12 +6383,12 @@ export class FormsService {
           // A late payment whose limited option was filled meanwhile takes no place of it: the
           // money landed, the place did not (`option-quota.ts`), the same outcome as a full form.
           if (status === 'paid' && form && hasOptionQuota(form.items)) {
-            const full = await overbookedOptions(
+            const full = await optionsOverbookedByRow(
               manager,
               submission.formId,
               form.items ?? [],
-              submission.answers ?? {},
-              submissionId
+              submission,
+              'late-payment'
             );
             if (full.length > 0) {
               status = 'paid_over_capacity';
@@ -7498,7 +7524,7 @@ export class FormsService {
           message: 'This answer is no longer on the waiting list.',
         });
       }
-      const plan = await planPromotion(m, row);
+      const plan = await planPromotion(m, row, this.logger);
       const status = plan.status;
       if (!(await promotionPayable(status, form, this.onlineCollects, m))) {
         this.logger.warn(
@@ -8353,15 +8379,16 @@ export class FormsService {
         row.status = label ?? sub.paymentStatus;
       }
       if (accountingWords) {
-        // A method with no word is written as stored and accused, like a status; none is blank.
-        const method = sub.paymentMethod;
+        // DERIVED, never copied: only cash is stored in `paymentMethod` (`payment-method.ts`).
+        // A method with no word is written as its key and accused, like a status; none is blank.
+        const method = paymentMethodOf(sub);
         const methodWord = method ? labels.methods?.[method] : '';
         if (method && methodWord === undefined)
           this.logger.warn(
             `exportSubmissions: no label for payment method "${method}" - writing it raw (form ${formId})`
           );
         row.method = method ? (methodWord ?? method) : '';
-        row.reference = sub.paymentRequestId ?? '';
+        row.reference = method === 'online' ? (sub.paymentRequestId ?? '') : '';
       }
       if (editedColumn) row.editedAt = sub.editedAt ? new Date(sub.editedAt) : null;
 

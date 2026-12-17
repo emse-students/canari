@@ -1,4 +1,5 @@
 import {
+  fullOptionsOf,
   isValidQuota,
   normaliseOptionQuotas,
   OPTION_QUOTA_MAX,
@@ -64,5 +65,14 @@ describe('pickedLimited', () => {
     expect(pickedLimited(limited, { q1: ['b', 'zzz'] })).toEqual([limited[1]]);
     expect(pickedLimited(limited, { q2: 'a' })).toEqual([]);
     expect(pickedLimited(limited, null)).toEqual([]);
+  });
+});
+
+describe('fullOptionsOf', () => {
+  it('asks the database nothing when no option has a quota', async () => {
+    const query = jest.fn();
+    const items = [choice([{ id: 'a' }, { id: 'b' }])];
+    await expect(fullOptionsOf({ query }, 'form-1', items)).resolves.toEqual([]);
+    expect(query).not.toHaveBeenCalled();
   });
 });

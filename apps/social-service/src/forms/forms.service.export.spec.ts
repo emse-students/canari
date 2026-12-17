@@ -129,20 +129,68 @@ describe('FormsService.exportSubmissions', () => {
       ...LABELS,
       method: 'Moyen',
       reference: 'Reference',
+      statuses: { ...LABELS.statuses, pending_cash: 'Cash attendu' },
       methods: { online: 'Lydia', cash: 'Sur place' },
     };
 
-    it('writes the method and the Lydia request id of each answer, after the status', async () => {
-      const service = makeService({
-        requiresPayment: true,
-        submissions: [
-          submission({
-            paymentStatus: 'paid',
-            paymentMethod: 'online',
-            paymentRequestId: 'req_42',
-          }),
-        ],
-      });
+    /** Every data row of the first sheet as [status, method, reference] (columns found by header). */
+    async function accounting(service: FormsService, labels = ACCOUNTING): Promise<string[][]> {
+      const { buffer } = await service.exportSubmissions('f1', labels);
+      const workbook = new ExcelJS.Workbook();
+      await workbook.xlsx.load(buffer as unknown as ArrayBuffer);
+      const sheet = workbook.worksheets[0];
+      const head = (sheet.getRow(1).values as unknown[]).slice(1).map(String);
+      const at = (name: string) => head.indexOf(name) + 1;
+      const out: string[][] = [];
+      for (let n = 2; n <= sheet.rowCount; n += 1) {
+        const r = sheet.getRow(n);
+        out.push(
+          [at('Statut'), at('Moyen'), at('Reference')].map((i) => String(r.getCell(i).value ?? ''))
+        );
+      }
+      return out.sort();
+    }
+
+    // The rows have the shape the database REALLY holds: an online payment stores paymentMethod NULL
+    // and names its Lydia request, only cash stores 'cash', a free or fully discounted one stores
+    // neither. A fixture with paymentMethod: 'online' hid the blank column of the first version.
+    const REAL = [
+      submission({
+        id: 's-online',
+        paymentStatus: 'paid',
+        totalPaid: 1500,
+        paymentMethod: null,
+        paymentRequestId: 'req_42',
+        stripeSessionId: 'sess_42',
+        createdAt: new Date(2026, 8, 20, 15, 1),
+      }),
+      submission({
+        id: 's-cash',
+        paymentStatus: 'pending_cash',
+        totalPaid: 800,
+        paymentMethod: 'cash',
+        createdAt: new Date(2026, 8, 20, 15, 2),
+      }),
+      submission({
+        id: 's-discounted',
+        paymentStatus: 'free',
+        totalPaid: 0,
+        paymentMethod: null,
+        createdAt: new Date(2026, 8, 20, 15, 3),
+      }),
+      submission({
+        id: 's-unpaid',
+        paymentStatus: 'pending',
+        totalPaid: 1500,
+        paymentMethod: null,
+        paymentRequestId: 'req_43',
+        stripeSessionId: 'sess_43',
+        createdAt: new Date(2026, 8, 20, 15, 4),
+      }),
+    ];
+
+    it('writes the method and the Lydia request id after the status', async () => {
+      const service = makeService({ requiresPayment: true, submissions: REAL });
       expect(await headers(service, ACCOUNTING)).toEqual([
         'Date',
         'Prenom',
@@ -153,24 +201,18 @@ describe('FormsService.exportSubmissions', () => {
         'Reference',
         'Ton association',
       ]);
-      const { buffer } = await service.exportSubmissions('f1', ACCOUNTING);
-      const workbook = new ExcelJS.Workbook();
-      await workbook.xlsx.load(buffer as unknown as ArrayBuffer);
-      const row = (workbook.worksheets[0].getRow(2).values as unknown[]).slice(1);
-      expect(row).toContain('Lydia');
-      expect(row).toContain('req_42');
     });
 
-    it('leaves a cash or a method-less row without a reference', async () => {
-      const service = makeService({
-        requiresPayment: true,
-        submissions: [submission({ paymentStatus: 'pending_cash', paymentMethod: 'cash' })],
-      });
-      const { buffer } = await service.exportSubmissions('f1', ACCOUNTING);
-      const workbook = new ExcelJS.Workbook();
-      await workbook.xlsx.load(buffer as unknown as ArrayBuffer);
-      const row = (workbook.worksheets[0].getRow(2).values as unknown[]).slice(1);
-      expect(row).toContain('Sur place');
+    it('derives the method from the row: Lydia for online (method NULL), cash, nothing for free', async () => {
+      const service = makeService({ requiresPayment: true, submissions: REAL });
+      expect(await accounting(service)).toEqual(
+        [
+          ['Paye', 'Lydia', 'req_42'],
+          ['Cash attendu', 'Sur place', ''],
+          ['Gratuit', '', ''],
+          ['En attente', 'Lydia', 'req_43'],
+        ].sort()
+      );
     });
 
     it('draws neither column on a free form, whatever words came', async () => {
@@ -192,17 +234,12 @@ describe('FormsService.exportSubmissions', () => {
       expect(debug).toHaveBeenCalledWith(expect.stringContaining('[LEGACY]'));
     });
 
-    it('writes a method it has no word for raw and says so', async () => {
-      const service = makeService({
-        requiresPayment: true,
-        submissions: [submission({ paymentMethod: 'cheque' })],
-      });
+    it('writes a method it has no word for as its key and says so', async () => {
+      const service = makeService({ requiresPayment: true, submissions: REAL });
       const warn = jest.spyOn((service as any).logger, 'warn').mockImplementation(() => undefined);
-      const { buffer } = await service.exportSubmissions('f1', ACCOUNTING);
-      const workbook = new ExcelJS.Workbook();
-      await workbook.xlsx.load(buffer as unknown as ArrayBuffer);
-      expect((workbook.worksheets[0].getRow(2).values as unknown[]).slice(1)).toContain('cheque');
-      expect(warn).toHaveBeenCalledWith(expect.stringContaining('cheque'));
+      const rows = await accounting(service, { ...ACCOUNTING, methods: { cash: 'Sur place' } });
+      expect(rows).toContainEqual(['Paye', 'online', 'req_42']);
+      expect(warn).toHaveBeenCalledWith(expect.stringContaining('online'));
     });
   });
 

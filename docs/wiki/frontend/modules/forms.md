@@ -4538,6 +4538,29 @@ the form. The rule is `apps/social-service/src/forms/option-quota.ts`; the clien
   `markPaid` (a late payment whose option was filled meanwhile lands `paid_over_capacity`, ERROR line "refund
   owed", the outcome of a full form). A refusal is `400 OPTION_FULL` naming the question (`itemId`); **a full
   option refuses, it never joins the waiting list** (the list queues for seats of the FORM; an option has no queue).
+- **ONE DOOR for a row that re-enters the count** (review of #5002). A row that holds no place (expired, cancelled,
+  over capacity, a lapsed hold) counts again the moment a write makes it `pending`, `pending_cash`, `paid`, `free`
+  or `payment_due`. Every such write asks `option-quota.ts` first, UNDER `lockFormSeats`, with the row itself left
+  out of the count: `optionsOverbookedByRow` (answers the options that would be overbooked) and its refusing twin
+  `assertRowReenters` (`OPTION_FULL`). Every transition from a NOT counted status to a counted one, and who checks:
+
+  | Transition | Writer | Checked by |
+  | --- | --- | --- |
+  | (none) -> `pending` / `free` / `pending_cash` / `payment_due` | `submit` (a new row, or the reused pending one, itself excluded) | `assertOptionPlaces` |
+  | counted -> counted, a changed pick | `editAnswer` | `assertOptionPlaces`, only for a pick not already held |
+  | `expired` / `cancelled` / lapsed `pending` or `payment_due` -> `pending` | `resumePayment` | `assertRowReenters`, before the settle at Lydia AND under the lock, capped form or not |
+  | `expired` / `cancelled` / lapsed -> `pending_cash` | `switchToCash` | `assertRowReenters`, before the cancel at Lydia AND under the lock (`finishCashSwitch`), capped form or not |
+  | `expired` / `cancelled` / lapsed -> `paid` | `markPaid`, so the Lydia callback, the return page, the reconciliation sweep and the late-payment path | `optionsOverbookedByRow` in the `!holdsSeat` branch: lands `paid_over_capacity` |
+  | `paid_over_capacity` -> `paid` (its waiting twin deleted) | `planPromotion`, the choke point of the automatic AND the manual promotion | `optionsOverbookedByRow`, the waiting twin excluded too: a filled option leaves it over capacity (WARN) and promotes the waiting answer on its own |
+  | `waiting` -> `free` / `pending_cash` / `payment_due` | the promotion | nothing: `waiting` already counts (QUOTA_COUNTED_SQL) |
+  | `pending_cash` -> `paid`, `pending` -> `payment_due`, any counted -> `cancelled` / `expired` / `refunded` | manager actions, the expiry job, refunds, account erasure | nothing: counted to counted, or only a release |
+
+  There is no manager "mark paid" and no "refund undone" write. A new writer of `paymentStatus` that moves a row
+  INTO the counted statuses calls the door, or the quota is oversold. **Judgement calls**: `waiting` rows count
+  toward a quota (they are promised a seat); and a `paid_over_capacity` answer whose option filled stays over
+  capacity when its turn comes (a refund stays owed) instead of overbooking. The person and the managers are told
+  of a `paid_over_capacity` by the same channels whatever its cause (return page, responses list, organiser bell,
+  guest receipt), and since #5002 those texts name "the form or an option" instead of "the form".
 - **Not on an anonymous form**: its answers wait in `form_answer_held` for their batch, outside the rows counted.
   One more pair of the shared option rule, `FORM_ANONYMOUS_OPTION_QUOTA` (`anonymous` with `hasOptionQuota`), both
   copies byte for byte, so the editor shuts the switch and the save bar says why, in either order of clicks.
@@ -4556,19 +4579,25 @@ the form. The rule is `apps/social-service/src/forms/option-quota.ts`; the clien
 **Tests.** `option-quota.spec.ts` (the pure rules), `option-quota.integration.spec.ts` (PostgreSQL: each status,
 single and multiple choice, a lapsed hold, a retry's own row, three concurrent submits taking ONE place, an edit
 that keeps and one that switches, a late payment over and under the quota; mutation-checked: the submit call, the
-edit call, the late-payment block and the waiting rows each removed makes it fail), `optionQuota.test.ts`,
+edit call, the late-payment block, the waiting rows, the resume check, the cash-switch check and the promotion
+check each removed makes it fail; also a hidden conditional answer counted nowhere, an update of an anonymous form
+carrying a quota refused, a duplicate keeping the quota, `fullOptions` asking the database nothing with no quota), `optionQuota.test.ts`,
 `itemsPayload.test.ts`, `FormQuestion.svelte.test.ts`, `ChoiceOptionsEditor.svelte.test.ts`,
 `formOptionRules.test.ts`. **Not read on a phone or on dev.**
 
 ## The accounting columns of the export (G-EXPORT, 2026-12-17)
 
-A paid form's sheet gains two columns after "Statut": **how it was paid** (`paymentMethod`: Lydia, sur place) and
-**the Lydia reference** (`paymentRequestId`, the request id Lydia's own statement names), so a treasurer reconciles
-the sheet with the statement row by row. A free form has neither column. The words travel as every other (the
-server owns none): `ExportLabels.method`, `.reference` and `.methods` (stored method to word), built by
-`exportLabels()`. A build older than the columns sends none, and the export is then written without them, with a
-`[LEGACY]` debug line (never a refusal: an organiser on an old app still gets the file). A method with no word is
-written as stored and accused at warn, like a status. The per-option totals of the audit's G-EXPORT already exist
-for a priced grid (the "Articles" and "Totaux" sheets) and as the managers' summary (G-RESULTS); a total per
-option of a plain choice question is the summary's, not the sheet's. Tests: `forms.service.export.spec.ts`,
+A paid form's sheet gains two columns after "Statut": **how it was paid** and **the Lydia reference**, so a
+treasurer reconciles the sheet with the statement row by row. A free form has neither column. **The method is
+DERIVED from the row** (`payment-method.ts`, review of #5002), because the database stores `'cash'` for cash alone:
+an online payment leaves `paymentMethod` NULL and names `paymentRequestId` / `stripeSessionId`, a free or fully
+discounted row names nothing. So: `cash` -> cash; status `free` -> blank (nothing was paid); a request id on the
+row, or a paid / over-capacity / refunded row with `totalPaid > 0` -> `online`; anything else (an unpaid pending
+row, a charge never issued) -> blank. The reference is the Lydia request id, written for an online row only. The
+words travel as every other (the server owns none): `ExportLabels.method`, `.reference` and `.methods` (derived
+method to word), built by `exportLabels()`. A build older than the columns sends none, and the export is then
+written without them, with a `[LEGACY]` debug line (never a refusal). A method with no word is written as its key
+and accused at warn, like a status. The per-option totals of the audit's G-EXPORT already exist for a priced grid
+(the "Articles" and "Totaux" sheets) and as the managers' summary (G-RESULTS). **Not fixed here, seen on the way**:
+the responses table's "Payé · Lydia" pill reads `paymentMethod` truthy, which no online row has. Tests: `forms.service.export.spec.ts` (fixtures with the real stored shape), `payment-method.spec.ts`,
 `export-labels.spec.ts`, `exportLabels.test.ts`.

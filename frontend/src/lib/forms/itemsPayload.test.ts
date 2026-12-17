@@ -49,6 +49,19 @@ describe('toFormItemsPayload', () => {
     expect(item.options?.[1]).not.toHaveProperty('quota');
   });
 
+  it('keeps a stored quota through an edit that never touches it (load, then save)', () => {
+    const stored = [
+      {
+        id: 'q1',
+        type: 'single_choice',
+        label: 'Navette',
+        options: [{ id: 'o1', label: 'A', priceModifier: 0, quota: 30 }],
+      },
+    ];
+    const [saved] = toFormItemsPayload(fromFormItems(stored, false), false);
+    expect(saved.options?.[0].quota).toBe(30);
+  });
+
   it('sends no quota for a question that is not a choice', () => {
     const [item] = toFormItemsPayload(
       [{ id: 'q1', type: 'matrix_single', options: [{ id: 'o1', label: 'A', quota: 30 }] }],
