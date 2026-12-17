@@ -6,6 +6,7 @@
   and the editor SAYS that every holder then pays the full price - nothing computes a complement.
 -->
 <script lang="ts">
+  import Input from '$lib/components/ui/Input.svelte';
   import Picker from '$lib/components/ui/Picker.svelte';
   import type { PickerOption } from '$lib/components/ui/picker';
   import {
@@ -101,7 +102,7 @@
       <span>{m.asso_cotisations_rise_sentence_moves_to()}</span>
       <strong class="font-semibold">{toName}</strong>
       <span>{m.asso_cotisations_rise_sentence_pays()}</span>
-      <input
+      <Input
         id="{idPrefix}-rise-amount"
         type="number"
         min="0"
@@ -109,7 +110,7 @@
         inputmode="decimal"
         bind:value={riseEuros}
         aria-label={m.asso_cotisations_rise_amount_aria()}
-        class="border-cn-border w-24 rounded-xl border bg-transparent px-3 py-2 text-sm tabular-nums"
+        class="w-24"
       />
       <span>{m.asso_cotisations_rise_sentence_instead({ full: tierPriceLabel(fullCents) })}</span>
     </div>

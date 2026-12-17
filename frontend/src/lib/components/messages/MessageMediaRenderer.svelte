@@ -428,8 +428,8 @@
 
 {#snippet orphanDelete()}
   {#if onCancelUpload}
-    <button
-      type="button"
+    <Button
+      variant="bare"
       onclick={(e) => {
         e.stopPropagation();
         onCancelUpload();
@@ -439,7 +439,7 @@
       class="ui-icon-button rounded-xl outline-none hover:bg-current/10 focus-visible:ring-2 focus-visible:ring-current"
     >
       <Trash2 size={18} strokeWidth={2.5} />
-    </button>
+    </Button>
   {/if}
 {/snippet}
 
@@ -499,8 +499,8 @@
         >
           {#snippet children(frame)}
             {#if blobUrl && mediaRef.type === 'image'}
-              <button
-                type="button"
+              <Button
+                variant="bare"
                 onclick={openLightbox}
                 onpointerdown={(e) => e.stopPropagation()}
                 aria-label={m.msg_open_image_fullscreen_label()}
@@ -512,7 +512,7 @@
                   onload={frame.onLoad}
                   class="h-full w-full cursor-zoom-in object-cover object-center transition-transform duration-500 md:group-hover/media:scale-[1.02]"
                 />
-              </button>
+              </Button>
             {:else if blobUrl}
               <!-- CANARI'S PLAYER, NOT THE ENGINE'S (2026-10-01): played when asked, its sound its
                  own, a tap opening the viewer (`VideoPlayer` `chat`). ITS OWN SHAPE, NEVER
@@ -559,8 +559,8 @@
                 <CircleAlert size={22} class="text-red-500" />
                 <p class="text-2xs leading-tight font-semibold">{uploadFailedLabel}</p>
                 {#if onCancelUpload}
-                  <button
-                    type="button"
+                  <Button
+                    variant="bare"
                     onclick={(e) => {
                       e.stopPropagation();
                       onCancelUpload();
@@ -570,7 +570,7 @@
                     class="ui-icon-button rounded-xl outline-none hover:bg-current/10 focus-visible:ring-2 focus-visible:ring-current"
                   >
                     <Trash2 size={18} strokeWidth={2.5} />
-                  </button>
+                  </Button>
                 {/if}
               </div>
             {:else if orphan}
@@ -862,22 +862,22 @@
         {#if isPdf && blobUrl}
           <!-- The row opens the document; the download button beside it is carved out of the
                clickable area, which is why this button wraps the content rather than the row. -->
-          <button
-            type="button"
+          <Button
+            variant="bare"
             onclick={openPdfViewer}
             class="flex min-w-0 flex-1 cursor-pointer items-center gap-3 rounded-xl outline-none focus-visible:ring-2 focus-visible:ring-current"
             aria-label={m.pdf_open_document_label()}
           >
             {@render fileRowContent()}
-          </button>
+          </Button>
         {:else}
           {@render fileRowContent()}
         {/if}
 
         <!-- Actions -->
         {#if blobUrl}
-          <button
-            type="button"
+          <Button
+            variant="bare"
             onclick={(e) => {
               e.stopPropagation();
               downloadBlob(blobUrl!, mediaRef!.fileName ?? 'fichier');
@@ -891,7 +891,7 @@
               strokeWidth={2.5}
               class="opacity-70 transition-opacity group-hover/file:opacity-100"
             />
-          </button>
+          </Button>
         {:else if failure === 'expired'}
           <span
             class="text-2xs shrink-0 rounded-md bg-red-500/10 px-2 py-1 font-bold text-red-600 dark:text-red-400"
@@ -899,8 +899,8 @@
             {m.msg_expired_label()}
           </span>
         {:else if failure && onRetry && isRetryableMediaFailure(failure)}
-          <button
-            type="button"
+          <Button
+            variant="bare"
             onclick={(e) => {
               e.stopPropagation();
               onRetry();
@@ -910,12 +910,12 @@
             class="ui-icon-button rounded-xl text-red-500 transition-all outline-none hover:bg-current/10 focus-visible:ring-2 focus-visible:ring-current"
           >
             <RotateCw size={18} strokeWidth={2.5} />
-          </button>
+          </Button>
         {:else if failure}
           <CircleAlert size={18} class="shrink-0 text-red-500 opacity-50" />
         {:else if uploadFailed || orphan}
-          <button
-            type="button"
+          <Button
+            variant="bare"
             disabled={!onCancelUpload}
             onclick={(e) => {
               e.stopPropagation();
@@ -926,7 +926,7 @@
             class="ui-icon-button rounded-xl text-red-500 outline-none hover:bg-current/10 focus-visible:ring-2 focus-visible:ring-current"
           >
             <Trash2 size={18} strokeWidth={2.5} />
-          </button>
+          </Button>
         {:else if upload}
           <UploadAction view={upload} onCancel={onCancelUpload} onRetry={onRetryUpload} />
         {:else}

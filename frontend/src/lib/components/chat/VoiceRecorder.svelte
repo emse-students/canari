@@ -1,4 +1,5 @@
 <script lang="ts">
+  import Button from '$lib/components/ui/Button.svelte';
   /**
    * A VOICE NOTE IS ONE GESTURE: HOLD, SLIDE, RELEASE.
    *
@@ -515,7 +516,8 @@
 
     {#if phase === 'locked'}
       <span class="voice-recorder-hint">{m.chat_voice_locked_hint()}</span>
-      <button
+      <Button
+        variant="bare"
         type="button"
         class="ui-icon-button chat-composer-icon-button"
         onclick={() => finish(false, 'bin pressed while locked')}
@@ -523,8 +525,9 @@
         title={m.chat_cancel_recording_label()}
       >
         <Trash2 size={20} strokeWidth={2} />
-      </button>
-      <button
+      </Button>
+      <Button
+        variant="bare"
         type="button"
         class="ui-icon-button chat-composer-send-button"
         onclick={() => finish(true, 'send pressed while locked')}
@@ -532,7 +535,7 @@
         title={m.chat_stop_and_send_title()}
       >
         <Send size={18} strokeWidth={2.5} class="mt-0.5 ml-0.5" />
-      </button>
+      </Button>
     {:else}
       <!-- The chevron says WHICH WAY: a hint in words alone left people sliding the wrong way or not
            at all (user, 2026-09-30). It nudges towards the bin until the finger takes over. -->
@@ -553,8 +556,9 @@
   {/if}
 
   {#if phase !== 'locked'}
-    <button
-      bind:this={thumbEl}
+    <Button
+      variant="bare"
+      bind:el={thumbEl}
       type="button"
       class="voice-recorder-thumb {isActive ? 'is-recording' : ''} {willCancel
         ? 'is-cancelling'
@@ -570,6 +574,6 @@
       title={m.chat_record_voice_message_label()}
     >
       <Mic size={20} strokeWidth={2} />
-    </button>
+    </Button>
   {/if}
 </div>

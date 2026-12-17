@@ -1,4 +1,5 @@
 <script lang="ts">
+  import Button from '$lib/components/ui/Button.svelte';
   import { untrack } from 'svelte';
   import { listMembers, setLydiaResponsable, type AssociationMember } from '$lib/associations/api';
   import { toE164Phone } from '$lib/associations/lydiaPhone';
@@ -6,7 +7,7 @@
   import { m } from '$lib/paraglide/messages';
   import { getSavedUserId } from '$lib/stores/user';
   import Input from '$lib/components/ui/Input.svelte';
-  import { CONTROL_LABEL_CLASS, controlClass } from '$lib/components/ui/controlClasses';
+  import Select from '$lib/components/ui/Select.svelte';
 
   interface Props {
     associationId: string;
@@ -40,6 +41,10 @@
     const full = [member.firstName, member.lastName].filter(Boolean).join(' ');
     return member.displayName || full || member.userId;
   }
+
+  const memberOptions = $derived(
+    members.map((member) => ({ value: member.userId, label: memberLabel(member) }))
+  );
 
   $effect(() => {
     if (untrack(() => fixedUserId)) return;
@@ -93,19 +98,14 @@
       <p class="text-text-muted text-sm">{m.asso_lydia_resp_members_empty()}</p>
     {:else}
       <div>
-        <label for="lydia-resp-member-{mode}" class={CONTROL_LABEL_CLASS}>
-          {m.asso_lydia_resp_member_label()}
-        </label>
-        <select
+        <Select
           id="lydia-resp-member-{mode}"
-          bind:value={userId}
+          label={m.asso_lydia_resp_member_label()}
+          value={userId}
+          options={memberOptions}
           disabled={sending}
-          class={controlClass(false, 'default', false, true)}
-        >
-          {#each members as member (member.userId)}
-            <option value={member.userId}>{memberLabel(member)}</option>
-          {/each}
-        </select>
+          onValueChange={(v) => (userId = v)}
+        />
       </div>
     {/if}
   {/if}
@@ -119,14 +119,9 @@
     error={phoneError}
     disabled={sending}
   />
-  <button
-    type="button"
-    onclick={() => void submit()}
-    disabled={sending || !phone.trim() || !userId}
-    class="bg-accent text-on-accent hover:bg-accent-hover rounded-xl px-5 py-2.5 text-sm font-bold shadow-sm disabled:opacity-50"
-  >
+  <Button onclick={() => void submit()} disabled={sending || !phone.trim() || !userId}>
     {sending ? m.asso_lydia_resp_sending() : submitLabel}
-  </button>
+  </Button>
   {#if error}
     <p class="text-red-err text-sm" role="alert">{error}</p>
   {/if}

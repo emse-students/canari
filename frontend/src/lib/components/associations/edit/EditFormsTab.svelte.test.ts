@@ -97,6 +97,10 @@ describe('EditFormsTab', () => {
     const link = target.querySelector('[data-testid="payments-link"]')!;
     expect(link.classList).toContain('inline');
     expect(link.classList).toContain('p-0');
-    expect(link.nextSibling?.textContent?.trim()).toBe('.');
+    // Svelte leaves empty anchor comments after a component: the full stop is the next NODE with text.
+    let next = link.nextSibling;
+    while (next && (next.nodeType === Node.COMMENT_NODE || !next.textContent?.trim()))
+      next = next.nextSibling;
+    expect(next?.textContent?.trim()).toBe('.');
   });
 });

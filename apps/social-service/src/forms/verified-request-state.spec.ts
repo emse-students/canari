@@ -35,6 +35,15 @@ describe('readVerifiedRequestState', () => {
     });
   });
 
+  it('keeps the unprovable verdict of an order_ref read: it is no mismatch and no unknown', async () => {
+    answer({ ok: true, verification: 'unprovable', state: 'paid', raw: '1' });
+    await expect(readVerifiedRequestState({ orderRef: 'o' }, 'v', 1)).resolves.toEqual({
+      verification: 'unprovable',
+      state: 'paid',
+      raw: '1',
+    });
+  });
+
   it('keeps not-found, and reads a state it does not know as unknown', async () => {
     answer({ ok: true, verification: 'unsigned', state: 'not-found', raw: 'error 2' });
     await expect(readVerifiedRequestState({ orderRef: 'o' }, 'v', 1)).resolves.toMatchObject({

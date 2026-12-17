@@ -1,4 +1,5 @@
 <script lang="ts">
+  import Button from '$lib/components/ui/Button.svelte';
   /**
    * A CanaReel received in a conversation: a 9:16 tile, never a player
    * ([reels-in-chat](docs/wiki/frontend/modules/reels-in-chat.md), Snapchat's).
@@ -120,8 +121,8 @@
           {uploadFailed ? uploadFailedLabel : m.media_orphan_label()}
         </p>
         {#if onCancelUpload}
-          <button
-            type="button"
+          <Button
+            variant="bare"
             onclick={(e) => {
               e.stopPropagation();
               onCancelUpload();
@@ -131,7 +132,7 @@
             class="ui-icon-button rounded-xl outline-none hover:bg-current/10 focus-visible:ring-2 focus-visible:ring-current"
           >
             <Trash2 size={18} strokeWidth={2.5} />
-          </button>
+          </Button>
         {/if}
       {:else if upload}
         <UploadAction view={upload} onCancel={onCancelUpload} onRetry={onRetryUpload} />
@@ -143,8 +144,8 @@
              sender's to withdraw, so the cancel is offered here too, never only once bytes move. -->
         <VideoIcon size={32} class="animate-pulse opacity-40" />
         {#if onCancelUpload}
-          <button
-            type="button"
+          <Button
+            variant="bare"
             onclick={(e) => {
               e.stopPropagation();
               onCancelUpload();
@@ -154,13 +155,13 @@
             class="ui-icon-button bg-cn-scrim/50 rounded-full outline-none focus-visible:ring-2 focus-visible:ring-current"
           >
             <X size={18} strokeWidth={2.5} />
-          </button>
+          </Button>
         {/if}
       {/if}
     </div>
   {:else}
-    <button
-      type="button"
+    <Button
+      variant="bare"
       onclick={(e) => {
         e.stopPropagation();
         onOpen();
@@ -183,6 +184,6 @@
           {duration}
         </span>
       {/if}
-    </button>
+    </Button>
   {/if}
 </MediaFrame>

@@ -412,25 +412,25 @@
 
   {#snippet monthNav()}
     <div class="flex items-center justify-between gap-2">
-      <button
-        type="button"
+      <Button
+        variant="secondary"
+        icon
         onclick={agenda.prevMonth}
-        class="ui-icon-button border-cn-border text-text-main hover:bg-cn-bg rounded-xl border transition-colors"
         aria-label={m.asso_calendar_prev_month_label()}
       >
         <ChevronLeft size={20} />
-      </button>
+      </Button>
       <p class="text-text-main flex-1 text-center text-base font-bold capitalize">
         {agenda.titleMonth}
       </p>
-      <button
-        type="button"
+      <Button
+        variant="secondary"
+        icon
         onclick={agenda.nextMonth}
-        class="ui-icon-button border-cn-border text-text-main hover:bg-cn-bg rounded-xl border transition-colors"
         aria-label={m.asso_calendar_next_month_label()}
       >
         <ChevronRight size={20} />
-      </button>
+      </Button>
     </div>
   {/snippet}
 
@@ -550,24 +550,24 @@
               {m.common_validate_button()}
             </Button>
             {#if canRewrite}
-              <button
-                type="button"
+              <Button
+                variant="secondary"
+                icon
                 onclick={() => openEdit(ev)}
-                class="ui-icon-button border-cn-border hover:bg-cn-bg text-text-main rounded-xl border"
                 title={m.common_edit_label()}
               >
                 <Pencil size={16} />
-              </button>
+              </Button>
             {/if}
             {#if ev.associationId === associationId}
-              <button
-                type="button"
+              <Button
+                variant="danger-outline"
+                icon
                 onclick={() => removeEvent(ev.id)}
-                class="ui-icon-button border-red-err/30 text-red-err hover:bg-red-err/10 rounded-xl border"
                 title={m.common_delete_button()}
               >
                 <Trash2 size={16} />
-              </button>
+              </Button>
             {/if}
           </div>
         </div>
@@ -600,14 +600,14 @@
           </div>
           <div class="flex shrink-0 items-center gap-1">
             {#if ev.associationId === associationId}
-              <button
-                type="button"
+              <Button
+                variant="danger-outline"
+                icon
                 onclick={() => removeEvent(ev.id)}
-                class="ui-icon-button border-red-err/30 text-red-err hover:bg-red-err/10 rounded-xl border"
                 title={m.common_delete_button()}
               >
                 <Trash2 size={16} />
-              </button>
+              </Button>
             {/if}
           </div>
         </div>

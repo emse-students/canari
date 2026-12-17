@@ -306,7 +306,7 @@ const REVIEWED_GROUPS: [string, string[]][] = [
       'admission.rs|previous.map_or("unclassified", AdmissionPolicy::as_str)',
       'owed_welcome.rs|match other { PendingSubmissionRead::None => "no record", PendingSubmissionRead::Unreadable => "unre',
       'CanariApplication.kt|installer ?: "(none - sideload)"',
-      'CanariFirebaseMessagingService.kt|"[PUSH_WAKE] fetch FAILED queued=$queuedMessageId stage=${outcome.stage} silent=$silent mentionsOnly',
+      'CanariFirebaseMessagingService.kt|"[PUSH_WAKE] fetch FAILED $wakeId stage=${outcome.stage} silent=$silent mentionsOnly=$mentionsOnly -',
       '2x CanariFirebaseMessagingService.kt|base.scopeKind',
       'CanariFirebaseMessagingService.kt|missing.joinToString(",").ifEmpty { "none" }',
       'CanariFirebaseMessagingService.kt|outcome.detail',

@@ -1,4 +1,5 @@
 <script lang="ts">
+  import Button from '$lib/components/ui/Button.svelte';
   import EmojiText from '$lib/components/shared/EmojiText.svelte';
   import type { ConversationType } from '$lib/types';
   import ConversationAvatar from './ConversationAvatar.svelte';
@@ -232,14 +233,15 @@
   the day the selected style is restyled, which is the badge mistake in another costume. Selection
   is a fact the component already holds; published, it survives a repaint.
 -->
-<button
+<Button
+  variant="bare"
   onclick={onClick}
   data-conversation-tile={conversationId}
   data-ready={isReady}
   data-removed={isRemoved}
   data-awaiting-admission={awaitingAdmission}
   data-selected={isSelected}
-  class="group focus-visible:ring-accent-icon flex h-18 w-full items-center gap-3 rounded-2xl px-3 text-left transition-all duration-200 outline-none focus-visible:ring-2 active:scale-[0.98] {isSelected
+  class="group focus-visible:ring-accent-icon flex h-18 w-full items-center gap-3 rounded-lg px-3 text-left transition-all duration-200 outline-none focus-visible:ring-2 active:scale-[0.98] {isSelected
     ? 'bg-cn-surface border border-black/5 shadow-sm dark:border-white/10 '
     : unreadCount > 0
       ? 'hover:bg-cn-surface border border-transparent bg-white/30 dark:hover:bg-white/10'
@@ -336,4 +338,4 @@
       />
     </div>
   </div>
-</button>
+</Button>
