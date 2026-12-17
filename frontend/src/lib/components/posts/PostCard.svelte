@@ -35,6 +35,7 @@
     reactionRefusedLocally,
     toggledReactions,
   } from '$lib/posts/postReaction';
+  import { applyOwedCommentsToPost, commentWritesOwed } from '$lib/posts/commentWritesOwed';
   import {
     applyOwedToPost,
     onPostPolls,
@@ -529,15 +530,26 @@
     const id = postId;
     untrack(() => {
       const owed = currentUserId ? postWritesOwed(currentUserId, id) : [];
-      if (owed.length === 0) return;
-      Log.d('PostCard.owed', `${id}: ${owed.length} owed write(s) laid over the copy`);
-      localPost = applyOwedToPost(localPost, currentUserId, owed);
+      const owedComments = currentUserId ? commentWritesOwed(currentUserId, id) : [];
+      if (owed.length === 0 && owedComments.length === 0) return;
+      Log.d(
+        'PostCard.owed',
+        `${id}: ${owed.length + owedComments.length} owed write(s) laid over the copy`
+      );
+      localPost = applyOwedCommentsToPost(
+        applyOwedToPost(localPost, currentUserId, owed),
+        currentUserId,
+        owedComments
+      );
       // The STATE is always the reader's. The "kept" note only when nothing can deliver it now: online
       // the session-start flush is already sending it, and saying "pending" would be a guess.
       if (connectivity.isOffline) {
-        actionMessage = owed.some((e) => e.kind === 'post-vote')
-          ? m.post_vote_owed()
-          : m.post_reaction_owed();
+        actionMessage =
+          owed.length === 0
+            ? m.post_comment_owed()
+            : owed.some((e) => e.kind === 'post-vote')
+              ? m.post_vote_owed()
+              : m.post_reaction_owed();
       }
     });
   });

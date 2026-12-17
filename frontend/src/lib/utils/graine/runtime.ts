@@ -1,4 +1,5 @@
 import { GraineSealUnavailableError } from './sealUnavailable';
+import { stateScopeOf } from './stateScope';
 import type { BulkIngestObserver, IMlsService } from '$lib/mls-client/IMlsService';
 import type { IStorage, StoredGraineSession } from '$lib/db/types';
 import type { GraineHistoryVisibility } from '$lib/crypto/graineConstants';
@@ -302,6 +303,15 @@ export const graineRepairHoldObserver: BulkIngestObserver = {
  * @see holdGraineRepairs
  */
 export function announceGraineRepair(channelIds: string[]): void {
+  // A state record is no conversation: handing its text to the listener would make the background
+  // service load a `channel_state1:...` history that does not exist. E2 reads records by its own path.
+  const conversations = channelIds.filter((id) => stateScopeOf(id) === null);
+  if (conversations.length !== channelIds.length) {
+    console.debug(
+      `[STATE] ${channelIds.length - conversations.length} repaired state record(s) are not announced as a conversation`
+    );
+  }
+  channelIds = conversations;
   if (channelIds.length === 0) return;
   if (repairHoldDepth > 0) {
     for (const id of channelIds) heldRepairs.add(id);
@@ -515,7 +525,7 @@ function releaseSeedsAwaitingListing(channel: string, isPrivate: boolean): void 
 
 /** The community a channel belongs to, or null when this session has never loaded it. */
 export function workspaceForChannel(channelId: string): string | null {
-  return scopeByChannel.get(rawChannelId(channelId))?.workspaceId ?? null;
+  return scopeForChannel(channelId)?.workspaceId ?? null;
 }
 
 /**
@@ -527,7 +537,29 @@ export function workspaceForChannel(channelId: string): string | null {
  * and refused the ciphertext.
  */
 export function scopeForChannel(channelId: string): DistributionScope | null {
+  // A sealed state record (sealed-names, slice E1) is placed by what it NAMES: a salon's record goes
+  // where its salon's seeds go, a community's or its roles' on the community's group (the one parser
+  // is `stateScopeOf`; nothing here reads the reserved text itself).
+  const state = stateScopeOf(channelId);
+  if (state) {
+    if (state.kind === 'salon') {
+      // EVERY salon's record rides the COMMUNITY's group, a private salon's included (owner,
+      // 2026-12-16): the seal hides names from the server, not from the community.
+      const own = scopeByChannel.get(state.channelId);
+      return own ? workspaceScope(own.workspaceId) : null;
+    }
+    return isCommunityListed(state.workspaceId) ? workspaceScope(state.workspaceId) : null;
+  }
   return scopeByChannel.get(rawChannelId(channelId)) ?? null;
+}
+
+/**
+ * The scope a salon was REGISTERED under (its own channel scope when private, the community's when
+ * public), or null when this session never loaded it. Unlike {@link scopeForChannel} it is the
+ * salon's roster, not the group a state record of it rides.
+ */
+export function registeredScopeOfSalon(salonId: string): DistributionScope | null {
+  return scopeByChannel.get(rawChannelId(salonId)) ?? null;
 }
 
 /**

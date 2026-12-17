@@ -98,26 +98,31 @@ function fillPlaceholderGradient(
   ctx.fillRect(0, 0, side, side);
 }
 
+/** The web's `ring-2` around each face of an unnamed group, in CSS pixels. */
+const FACE_RING = 2;
+
 /**
- * `root` (the node the web avatar is drawn in) as a PNG data URL, or null when it shows nothing
- * yet. The circle is the pill's; a square photo is cropped to it like `object-cover`.
+ * Paints the avatar `root` shows into the circle of diameter `side` whose top-left corner is `(x, y)`
+ * of `ctx`: the photo when one has loaded, the glyph when it is an icon, otherwise the initials on
+ * their own background. Returns false (nothing painted) when `root` shows nothing yet.
  */
-export async function renderedAvatarPng(root: HTMLElement): Promise<string | null> {
-  const side = SIDE * SCALE;
-  const canvas = document.createElement('canvas');
-  canvas.width = side;
-  canvas.height = side;
-  const ctx = canvas.getContext('2d');
-  if (!ctx) throw new Error('no 2d canvas to rasterise an avatar');
-
-  ctx.save();
-  ctx.beginPath();
-  ctx.arc(side / 2, side / 2, side / 2, 0, Math.PI * 2);
-  ctx.clip();
-
+async function paintAvatarCircle(
+  ctx: CanvasRenderingContext2D,
+  root: HTMLElement,
+  x: number,
+  y: number,
+  side: number
+): Promise<boolean> {
   const photo = loadedPhoto(root);
   const svg = photo ? null : root.querySelector('svg');
   const initials = photo || svg ? null : initialsBox(root);
+  if (!photo && !svg && !initials) return false;
+
+  ctx.save();
+  ctx.translate(x, y);
+  ctx.beginPath();
+  ctx.arc(side / 2, side / 2, side / 2, 0, Math.PI * 2);
+  ctx.clip();
   if (photo) {
     const crop = Math.min(photo.naturalWidth, photo.naturalHeight);
     ctx.drawImage(
@@ -136,7 +141,8 @@ export async function renderedAvatarPng(root: HTMLElement): Promise<string | nul
     if (stops) fillPlaceholderGradient(ctx, side, stops);
     // A glyph (a channel's `#`) sits in the middle of the circle at the size the web gives it.
     const image = await svgImage(svg);
-    const glyph = (svg.getBoundingClientRect().width || SIDE * 0.56) * SCALE;
+    const glyph =
+      (svg.getBoundingClientRect().width || SIDE * 0.56) * SCALE * (side / (SIDE * SCALE));
     ctx.drawImage(image, (side - glyph) / 2, (side - glyph) / 2, glyph, glyph);
   } else if (initials) {
     const style = getComputedStyle(initials);
@@ -155,12 +161,63 @@ export async function renderedAvatarPng(root: HTMLElement): Promise<string | nul
     ctx.textAlign = 'center';
     ctx.textBaseline = 'middle';
     ctx.fillText((initials.textContent ?? '').trim(), side / 2, side / 2);
-  } else {
-    ctx.restore();
+  }
+  ctx.restore();
+  return true;
+}
+
+/**
+ * The faces of an UNNAMED group (`GroupAvatar`: the first member top-left, the second bottom-right,
+ * each two thirds of the circle, a `ring-2` gap around it), painted the way the header draws them.
+ * The gap is transparent, like the presence dot's, so the glass shows through where the web paints
+ * its surface colour. Returns false when no face shows anything yet.
+ */
+async function paintUnnamedGroupFaces(
+  ctx: CanvasRenderingContext2D,
+  faces: HTMLElement[],
+  side: number
+): Promise<boolean> {
+  Log.d('avatarBitmap', `an unnamed group: ${faces.length} face(s) drawn, not the first only`);
+  const face = (side * 2) / 3;
+  let painted = false;
+  for (const [i, node] of faces.entries()) {
+    const x = i === 0 ? 0 : side - face;
+    const y = i === 0 ? 0 : side - face;
+    if (i > 0) {
+      ctx.save();
+      ctx.globalCompositeOperation = 'destination-out';
+      ctx.beginPath();
+      ctx.arc(x + face / 2, y + face / 2, face / 2 + FACE_RING * SCALE, 0, Math.PI * 2);
+      ctx.fill();
+      ctx.restore();
+    }
+    painted = (await paintAvatarCircle(ctx, node, x, y, face)) || painted;
+  }
+  return painted;
+}
+
+/**
+ * `root` (the node the web avatar is drawn in) as a PNG data URL, or null when it shows nothing
+ * yet. The circle is the pill's; a square photo is cropped to it like `object-cover`. An unnamed
+ * group draws its member faces, like the web header ([paintUnnamedGroupFaces]).
+ */
+export async function renderedAvatarPng(root: HTMLElement): Promise<string | null> {
+  const side = SIDE * SCALE;
+  const canvas = document.createElement('canvas');
+  canvas.width = side;
+  canvas.height = side;
+  const ctx = canvas.getContext('2d');
+  if (!ctx) throw new Error('no 2d canvas to rasterise an avatar');
+
+  const faces = [...root.querySelectorAll<HTMLElement>('[data-unnamed-group-face]')];
+  const painted =
+    faces.length > 0
+      ? await paintUnnamedGroupFaces(ctx, faces, side)
+      : await paintWholeCircle(ctx, root, side);
+  if (!painted) {
     Log.d('avatarBitmap', 'the avatar draws nothing yet');
     return null;
   }
-  ctx.restore();
 
   // The presence dot, where the web draws it: bottom right, with a transparent gap around it so
   // the glass shows through - where the web draws that gap as a ring in the surface colour.
@@ -179,4 +236,13 @@ export async function renderedAvatarPng(root: HTMLElement): Promise<string | nul
     ctx.fill();
   }
   return canvas.toDataURL('image/png');
+}
+
+/** One avatar filling the whole bitmap. */
+function paintWholeCircle(
+  ctx: CanvasRenderingContext2D,
+  root: HTMLElement,
+  side: number
+): Promise<boolean> {
+  return paintAvatarCircle(ctx, root, 0, 0, side);
 }

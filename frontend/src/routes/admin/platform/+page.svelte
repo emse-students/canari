@@ -560,6 +560,7 @@
         </p>
         {#if savedProvider !== 'disabled'}
           <Button
+            requiresServer
             variant="secondary"
             class="mt-1"
             id="release-withheld"
@@ -815,11 +816,16 @@
       {/if}
 
       <div class="flex flex-wrap gap-2">
-        <Button type="submit" disabled={saving}>
+        <Button requiresServer type="submit" disabled={saving}>
           <Save size={16} />
           {saving ? m.common_saving_label() : m.common_save_button()}
         </Button>
-        <Button variant="secondary" disabled={loading || saving} onclick={() => void loadConfig()}>
+        <Button
+          requiresServer
+          variant="secondary"
+          disabled={loading || saving}
+          onclick={() => void loadConfig()}
+        >
           <RefreshCw size={16} />
           {m.common_reload_button()}
         </Button>
@@ -944,12 +950,13 @@
       {/if}
 
       <div class="flex flex-wrap gap-2">
-        <Button type="submit" disabled={announcementSaving || !announcementComplete}>
+        <Button requiresServer type="submit" disabled={announcementSaving || !announcementComplete}>
           <Save size={16} />
           {announcementSaving ? m.common_saving_label() : m.admin_announcement_publish_button()}
         </Button>
         {#if announcement}
           <Button
+            requiresServer
             variant="danger-outline"
             disabled={announcementSaving}
             onclick={() => void retireAnnouncement()}

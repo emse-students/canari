@@ -104,6 +104,8 @@ describe('the per-account key list is the one list', () => {
       'a record in CanariDBMls_<id> - deleted with that database by accountIndexedDbNames',
     'lib/utils/deviceKeyVault.ts:`${SLOT_PREFIX}${userId}':
       'the vault slot - removed by clearDeviceKey, which the account wipe calls',
+    'lib/utils/chat/owedWrites.ts:`canari-owed-writes:${userId}':
+      'a Web Lock name (one owed write target at a time), which holds nothing once released',
     'lib/posts/publishQueue/publishQueue.svelte.ts:`canari-publish-queue-${userId}':
       'a Web Lock name, which holds nothing once released',
     'lib/utils/chat/notepadMigration.ts:`canari-notepad-move:${userId}':

@@ -40,6 +40,8 @@ import {
   ListCommentsQueryDto,
   AddReactionDto,
   EditCommentDto,
+  LikeCommentDto,
+  DeleteCommentDto,
   UpdatePostDto,
   WithdrawPostDto,
   MarkNotificationsReadDto,
@@ -591,14 +593,15 @@ export class PostsController {
     return this.service.withdrawEdit(postId, editId, xUserId, body?.mediaIds ?? [], ga === 'true');
   }
 
-  /** Toggles a like from the calling user on a specific comment. */
+  /** Toggles a like from the calling user on a specific comment, or sets it when `liked` is sent. */
   @UseGuards(NginxAuthGuard)
   @HttpPost(':postId/comments/:commentId/like')
   async likeComment(
     @Headers('x-user-id') xUserId: string,
     @Headers('x-global-admin') xGlobalAdmin: string | undefined,
     @Param('postId') postId: string,
-    @Param('commentId') commentId: string
+    @Param('commentId') commentId: string,
+    @Body() body?: LikeCommentDto
   ) {
     // A comment like is participation, so the mute covers ADDING one (decision 9); taking one back
     // adds nothing and goes through. Which of the two this call is depends on the stored state, so
@@ -607,6 +610,8 @@ export class PostsController {
     await this.service.assertVisible(postId, xUserId, 'COMMENT');
     return this.interactions.likeComment(postId, commentId, xUserId, xGlobalAdmin === 'true', {
       muted,
+      // Absent: a toggle (old clients). Present: the state wanted, which makes a replay harmless.
+      ...(typeof body?.liked === 'boolean' ? { liked: body.liked } : {}),
     });
   }
 
@@ -669,13 +674,36 @@ export class PostsController {
   /** Deletes a comment the caller may delete (`commentRights`). */
   @UseGuards(NginxAuthGuard)
   @Delete(':postId/comments/:commentId')
-  deleteComment(
+  async deleteComment(
     @Headers('x-user-id') xUserId: string,
     @Headers('x-global-admin') xGlobalAdmin: string | undefined,
     @Param('postId') postId: string,
-    @Param('commentId') commentId: string
+    @Param('commentId') commentId: string,
+    @Query('owed') owed?: string,
+    @Body() body?: DeleteCommentDto
   ) {
-    return this.interactions.deleteComment(postId, commentId, xUserId, xGlobalAdmin === 'true');
+    // Only an owed (offline) delete names what its writer saw. The MARKER is a query flag, which
+    // cannot be lost with a body a proxy or a client dropped: the flag without the list is refused
+    // 400, never read as a live delete (it would destroy replies nobody saw). The blocks are the
+    // READER's own, asked the way the comment page asks them.
+    let precondition: { seenReplyIds: string[]; blockedIds: string[] } | undefined;
+    if (owed === '1') {
+      if (!Array.isArray(body?.seenReplyIds)) {
+        this.logger.warn(
+          `[OWED] comment delete refused: flagged owed but carries no list of seen replies post=${postId.slice(0, 8)}`
+        );
+        throw new BadRequestException('An owed delete must carry seenReplyIds');
+      }
+      const { blockedIds } = await this.service.assertVisible(postId, xUserId, 'COMMENT');
+      precondition = { seenReplyIds: body.seenReplyIds, blockedIds: blockedIds ?? [] };
+    }
+    return this.interactions.deleteComment(
+      postId,
+      commentId,
+      xUserId,
+      xGlobalAdmin === 'true',
+      precondition
+    );
   }
 
   /** Clears the anonymous flag on a post, revealing its author again. Content moderators. */

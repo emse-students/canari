@@ -220,6 +220,14 @@ describe('no donation outlives the account it named (review of #3938)', () => {
     const intent = capture(nse, /static func messageIntent\(([\s\S]*?)\n {2}\}\n/);
     expect(intent).toContain('suggestionType: .none)');
   });
+
+  it('the sender is never offered as a contact either: a share-sheet suggestion outlives the sign-out', () => {
+    const intent = capture(nse, /static func messageIntent\(([\s\S]*?)\n {2}\}\n/);
+    const sender = /let sender = INPerson\(([\s\S]*?)suggestionType: \.none\)/.exec(intent);
+    expect(sender, 'the sender INPerson carries suggestionType: .none').not.toBeNull();
+    // Both INPersons (the sender and a group's stand-in) opt out: two `.none`, none left to default.
+    expect(intent.match(/suggestionType: \.none\)/g)?.length).toBe(2);
+  });
 });
 
 describe('the sign-out erases what the extension donated', () => {

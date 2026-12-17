@@ -245,9 +245,10 @@ import {
 import {
   assertAudienceAllowedForType,
   defaultCampusRules,
-  defaultSpacesFromParent,
+  defaultRulesFromParent,
+  spansCampuses,
 } from '../spaces/audience-policy';
-import { normaliseRules, smallestRules } from '../spaces/spaces.service';
+import { normaliseRules } from '../spaces/spaces.service';
 import { writeDependencyJournal } from '../spaces/dependency-journal';
 import {
   DEPENDENCY_INSTITUTION,
@@ -1077,23 +1078,23 @@ export class AssociationsService {
         return saved;
       }
       if (dependency.parentId !== null) {
-        // The default audience derives from the parent (reform 2.5, closes P4): the spaces it
-        // governs, in the grid's smallest form - never a whole campus another BDE shares.
-        const governed = await manager.find(Space, {
-          where: { bdeAssociationId: dependency.parentId },
+        // The same audience as the parent BDE (owner, 2026-12-17), copied once: the parent's later
+        // changes never rewrite it. The creator's campus is read only when the parent reaches two.
+        const parentRules = await manager.find(AssociationAudience, {
+          where: { associationId: dependency.parentId },
         });
-        // One campus per association or list (decision 3): a parent governing spaces of two
-        // campuses hands its child the ones of the CREATOR's campus, read only then. A creator
-        // whose profile names neither is refused, typed; thrown here, the row saved above rolls back.
-        const spansCampuses = new Set(governed.map((s) => s.campus)).size > 1;
-        const [creator] = spansCampuses
+        const [creator] = spansCampuses(parentRules)
           ? ((await manager.query(READER_PROFILE_SQL, [userId])) as { campus: string | null }[])
           : [];
-        const fromParent = smallestRules(
-          defaultSpacesFromParent(governed, creator?.campus ?? null)
-        );
+        const fromParent = defaultRulesFromParent(parentRules, creator?.campus ?? null);
+        if (fromParent.length === 0) {
+          this.logger.warn(
+            `[spaces] ${saved.id} reaches its members only: its parent ${dependency.parentId} has no audience to hand down`
+          );
+          return saved;
+        }
         this.logger.log(
-          `[spaces] ${saved.id} reaches its parent's spaces: ${fromParent.map((r) => `${r.formation ?? '*'}|${r.campus ?? '*'}`).join(', ')}`
+          `[spaces] ${saved.id} takes its parent's audience: ${fromParent.map((r) => `${r.formation ?? '*'}|${r.campus ?? '*'}`).join(', ')}`
         );
         await manager.insert(
           AssociationAudience,

@@ -4,6 +4,7 @@ import { ThrottlerModule } from '@nestjs/throttler';
 import { createHmac } from 'crypto';
 import type { AddressInfo } from 'net';
 import { ChannelService } from './channel.service';
+import { SealedStateService } from './sealed-state.service';
 import { ChannelsController } from './channels.controller';
 
 /**
@@ -39,7 +40,10 @@ describe('the removed channels-MVP members/join route', () => {
       // The release routes carry a per-user throttler, which needs its module to resolve.
       imports: [ThrottlerModule.forRoot([{ ttl: 60_000, limit: 1000 }])],
       controllers: [ChannelsController],
-      providers: [{ provide: ChannelService, useValue: service }],
+      providers: [
+        { provide: ChannelService, useValue: service },
+        { provide: SealedStateService, useValue: {} },
+      ],
     })
     class RouteOnlyModule {}
 

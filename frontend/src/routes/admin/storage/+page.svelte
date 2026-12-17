@@ -1,4 +1,5 @@
 <script lang="ts">
+  import { needsConnectionNow } from '$lib/utils/needsConnection';
   import { resolve } from '$app/paths';
   import { Log } from '$lib/utils/Log';
   import { onMount } from 'svelte';
@@ -169,7 +170,7 @@
     <button
       type="button"
       onclick={() => void load()}
-      disabled={loading}
+      disabled={loading || needsConnectionNow()}
       class="border-cn-border text-text-main hover:border-accent/40 inline-flex items-center gap-1.5 rounded-xl border px-3 py-1.5 text-sm font-bold transition-all disabled:opacity-50"
     >
       <RefreshCw size={14} class={loading ? 'animate-spin' : ''} />

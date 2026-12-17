@@ -1,4 +1,5 @@
 import { invoke } from '@tauri-apps/api/core';
+import { isStateChannelId } from './stateScope';
 import type { StoredGraineSession } from '$lib/db/types';
 import { isTauriRuntime } from '$lib/utils/openExternal';
 
@@ -35,6 +36,11 @@ export async function mirrorGraineSeed(
   accountId: string
 ): Promise<void> {
   if (!isTauriRuntime()) return;
+  // A sealed state record's seed is never mirrored: no push is composed from a record.
+  if (isStateChannelId(session.channelId)) {
+    console.debug(`[GRAINE_MIRROR] not mirroring state session ${session.sessionId.slice(0, 8)}`);
+    return;
+  }
   try {
     await invoke('store_graine_seed', {
       seed: {
