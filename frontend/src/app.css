@@ -282,14 +282,14 @@
   --color-cq-skin-6-shade: #889ff2;
   --color-cq-skin-7: #ffb347;
   --color-cq-skin-7-shade: #f29a2e;
-  --color-cq-hair-0: #2a1d17;
+  --color-cq-hair-0: #33241c;
   --color-cq-hair-1: #5b3a1e;
   --color-cq-hair-2: #e8c15a;
   --color-cq-hair-3: #c2502a;
   --color-cq-hair-4: #ff6fae;
   --color-cq-hair-5: #4f7bff;
   --color-cq-hair-6: #3fcf8e;
-  --color-cq-hair-7: #f2f2f2;
+  --color-cq-hair-7: #d9dde6;
   --color-cq-outfit-0: #ff5a5f;
   --color-cq-outfit-1: #7b5cff;
   --color-cq-outfit-2: #12b5a5;
@@ -311,13 +311,9 @@
   --color-cq-coat: #f7f9fc;
   --color-cq-coat-pocket: #dfe5ee;
   --color-cq-coat-shade: #e6ebf2;
-  --color-cq-coat-tie: #4fb3ff;
-  --color-cq-collar-skin: #ffd0b0;
   --color-cq-cowboy: #b87333;
   --color-cq-cowboy-brim: #a0612c;
   --color-cq-dark-grey: #333;
-  --color-cq-dino-belly: #c8f5d8;
-  --color-cq-dino-shade: #36b87c;
   --color-cq-glasses-iron: #3a3f4c;
   --color-cq-gold: #f6c232;
   --color-cq-gold-shade: #d9a520;
@@ -326,29 +322,23 @@
   --color-cq-helmet: #9aa3b5;
   --color-cq-helmet-shade: #7f899c;
   --color-cq-hero-blue: #2f6bff;
-  --color-cq-hero-blue-shade: #2a5ee0;
-  --color-cq-horn-shade: #dbe1e8;
+  --color-cq-horn: #f0e2b8;
+  --color-cq-horn-shade: #c9b27a;
+  --color-cq-hair-edge: rgb(110 118 135 / 0.55);
   --color-cq-ink: #0b0e18;
-  --color-cq-lit-05: rgb(255 255 255 / 0.05);
   --color-cq-lit-12: rgb(255 255 255 / 0.12);
   --color-cq-mouth: #b5524a;
   --color-cq-mouth-open: #8a2f2a;
   --color-cq-navy: #151a2b;
   --color-cq-navy-lit: #1c2236;
-  --color-cq-orange: #ff8a5b;
   --color-cq-paper: #f4f6f8;
   --color-cq-party-red: #ff5a5f;
   --color-cq-party-red-shade: #e84a4f;
   --color-cq-pink: #ff6fae;
   --color-cq-pupil: #1b1f2e;
-  --color-cq-raincoat: #ffd400;
-  --color-cq-raincoat-seam: #e0b300;
-  --color-cq-raincoat-shade: #f2c500;
   --color-cq-red: #e5484d;
-  --color-cq-red-shade: #c93a3f;
   --color-cq-shade-06: rgb(0 0 0 / 0.06);
   --color-cq-shade-12: rgb(0 0 0 / 0.12);
-  --color-cq-stripe-blue: #2a4bd0;
   --color-cq-stripe-white: #eef2ff;
   --color-cq-teal: #12b5a5;
   --color-cq-top-hat: #1b1b22;
@@ -359,7 +349,6 @@
   --color-cq-white: #ffffff;
   --color-cq-wizard: #6b3fd4;
   --color-cq-wizard-shade: #5a32b8;
-  --color-cq-yellow-soft: #ffe066;
 }
 
 @theme {

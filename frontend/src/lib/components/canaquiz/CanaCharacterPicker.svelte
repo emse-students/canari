@@ -14,6 +14,7 @@
     type CharacterMood,
   } from '$lib/canaquiz/character';
   import { loadMyCharacter, saveMyCharacter } from '$lib/canaquiz/characterApi';
+  import { slotsDrawn } from '$lib/canaquiz/characterArt';
   import CanaCharacter from './CanaCharacter.svelte';
 
   /** Called with the saved spec once the server has stored it on the account. */
@@ -22,6 +23,8 @@
   let character = $state<CanaquizCharacter>({ ...DEFAULT_CHARACTER });
   let mood = $state<CharacterMood>('happy');
   let saving = $state(false);
+  /** A row that would change nothing for the choices made so far is not offered (its value is kept). */
+  const rows = $derived(slotsDrawn(CHARACTER_SLOTS, character));
 
   onMount(async () => {
     Log.d('CANAQUIZ', 'character picker opened');
@@ -66,7 +69,7 @@
   </div>
 
   <ul class="flex w-full flex-col gap-2">
-    {#each CHARACTER_SLOTS as slot (slot.field)}
+    {#each rows as slot (slot.field)}
       <li class="flex items-center justify-between gap-2">
         <Button
           variant="soft"
