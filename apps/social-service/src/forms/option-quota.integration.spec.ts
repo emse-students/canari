@@ -24,7 +24,7 @@ import { PurchaseRecord } from '../users/entities/purchase-record.entity';
 import { PurchaseRecordService } from '../users/purchase-record.service';
 import { PostNotification } from '../posts/entities/post-notification.entity';
 import { FormsService } from './forms.service';
-import { planPromotion } from './waitlist';
+import { planPromotion, promoteFromWaitlist } from './waitlist';
 import { takeLogged } from '../common/testing/integration-log-guard.it-fixture';
 
 const URL = process.env.SOCIAL_IT_DATABASE_URL;
@@ -412,7 +412,7 @@ maybe('a quota per option, against PostgreSQL', () => {
       expect(await statusOf(gone)).toBe('pending_cash');
     });
 
-    it('the paid-over-capacity answer a waiting twin would convert stays over capacity when its option filled', async () => {
+    it('a waiting answer whose paid twin cannot convert STAYS waiting, and the next in line is promoted', async () => {
       const formId = await makeForm({
         maxSubmissions: 5,
         waitlistEnabled: true,
@@ -422,21 +422,51 @@ maybe('a quota per option, against PostgreSQL', () => {
       const over = await row(formId, U(1), 'paid_over_capacity', { totalPaid: 500 });
       const waiting = await row(formId, U(1), 'waiting', {
         answers: { 'q-bus': 'o-no' },
-        waitlistOrder: 1,
+        waitlistOrder: '1',
+      });
+      const next = await row(formId, U(3), 'waiting', {
+        answers: { 'q-bus': 'o-no' },
+        waitlistOrder: '2',
       });
       const taker = await row(formId, U(2), 'paid', { totalPaid: 500 });
-      const waitingRow = await ds.getRepository(Submission).findOneByOrFail({ id: waiting });
-      const logger = { warn: jest.fn() };
-      const plan = await ds.transaction((m) => planPromotion(m, waitingRow, logger));
-      expect(plan.paidRowId).toBeNull();
-      expect(plan.status).not.toBe('paid');
-      expect(logger.warn).toHaveBeenCalledWith(
-        expect.stringMatching(/not converted: option o-yes/)
+      const logger = { log: jest.fn(), debug: jest.fn(), warn: jest.fn() };
+      const promoted = await ds.transaction((m) =>
+        promoteFromWaitlist(m, formId, 'refund', logger as any, async () => true)
       );
-      // A place left: the conversion goes through, the waiting twin leaves the count with it.
+      // The head stays (nobody is asked to pay twice, a refund is owed), the next in line is promoted.
+      expect(promoted.map((p) => p.submissionId)).toEqual([next]);
+      expect(await statusOf(waiting)).toBe('waiting');
+      expect(await statusOf(over)).toBe('paid_over_capacity');
+      expect(await statusOf(next)).toBe('free');
+      expect(logger.warn).toHaveBeenCalledWith(expect.stringMatching(/STAYS waiting/));
+      // By hand, the manager is refused with a typed answer, nothing moves.
+      const waitingRow = await ds.getRepository(Submission).findOneByOrFail({ id: waiting });
+      expect(await ds.transaction((m) => planPromotion(m, waitingRow, logger))).toBeNull();
+      // A place left on the option: the conversion goes through, the waiting twin leaves with it.
       await ds.query(`UPDATE submissions SET "paymentStatus" = 'cancelled' WHERE id = $1`, [taker]);
-      const again = await ds.transaction((m) => planPromotion(m, waitingRow, logger));
-      expect(again).toEqual({ status: 'paid', paidRowId: over });
+      expect(await ds.transaction((m) => planPromotion(m, waitingRow, logger))).toEqual({
+        status: 'paid',
+        paidRowId: over,
+      });
+    });
+
+    it('a row that already holds its seat is never refused by a quota lowered afterwards', async () => {
+      const formId = await paidForm();
+      // Two live picks of a one-place option (the manager lowered the quota after both were taken).
+      const sent: any = await send(formId, U(1), 'o-yes', { payerEmail: 'a@example.org' });
+      const held = sent.submissionId as string;
+      await ds.query(
+        `UPDATE submissions SET "paymentStatus" = 'payment_due', "paymentRequestId" = NULL,
+           "stripeSessionId" = NULL, "lydiaOrderRef" = NULL, "lydiaVendorToken" = NULL,
+           "paymentRequestedAt" = now(), "promotedAt" = now() WHERE id = $1`,
+        [held]
+      );
+      await row(formId, U(2), 'paid', { totalPaid: 500 });
+      const err = await service
+        .resumePayment(held, U(1), { payerEmail: 'a@example.org' })
+        .then(() => null)
+        .catch((e) => e);
+      expect(err?.getResponse?.()?.code).not.toBe('OPTION_FULL');
     });
   });
 

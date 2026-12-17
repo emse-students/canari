@@ -1,4 +1,4 @@
-import { LessThanOrEqual, type EntityManager } from 'typeorm';
+import { In, LessThanOrEqual, Not, type EntityManager } from 'typeorm';
 import type { Logger } from '@nestjs/common';
 import { Form } from './entities/form.entity';
 import { Submission } from './entities/submission.entity';
@@ -100,14 +100,16 @@ export interface PromotionPlan {
 }
 
 /**
- * Reads what `row`, a waiting answer, becomes (`PromotionPlan`), locking the same person's
+ * Reads what `row`, a waiting answer, becomes (`PromotionPlan`), or NULL when it must STAY waiting
+ * (its twin is paid over capacity and cannot convert: promoting it would ask the person to pay
+ * twice, and `resumePayment` would refuse it as an answer already given), locking the same person's
  * `paid_over_capacity` answer when there is one. THE CALLER HOLDS THE FORM'S SEAT LOCK.
  */
 export async function planPromotion(
   manager: EntityManager,
   row: Pick<Submission, 'id' | 'formId' | 'userId' | 'totalPaid' | 'paymentMethod'>,
   logger: Pick<Logger, 'warn'>
-): Promise<PromotionPlan> {
+): Promise<PromotionPlan | null> {
   const paid = row.userId
     ? await manager.findOne(Submission, {
         where: { formId: row.formId, userId: row.userId, paymentStatus: 'paid_over_capacity' },
@@ -136,8 +138,10 @@ export async function planPromotion(
     if (full.length === 0) return { status: 'paid', paidRowId: paid.id };
     logger.warn(
       `[WAITLIST] paid-over-capacity answer ${paid.id.slice(0, 8)} not converted: option ${full[0].optionId} ` +
-        `is full (quota ${full[0].quota}); the waiting answer ${row.id.slice(0, 8)} is promoted on its own`
+        `is full (quota ${full[0].quota}); the waiting answer ${row.id.slice(0, 8)} STAYS waiting ` +
+        `(a refund is owed, nobody is asked to pay twice)`
     );
+    return null;
   }
   return { status: promotedStatusOf(row), paidRowId: null };
 }
@@ -339,26 +343,42 @@ export async function promoteFromWaitlist(
       return [];
     }
   }
-  const first = await manager.find(Submission, {
-    where: { formId, paymentStatus: WAITING },
-    order: { waitlistOrder: 'ASC' },
-    take: free,
-    lock: { mode: 'pessimistic_write' },
-  });
   const promoted: PromotedAnswer[] = [];
-  for (const row of first) {
-    const plan = await planPromotion(manager, row, logger);
-    const status = plan.status;
-    if (!(await promotionPayable(status, form, onlineCollects, manager))) {
-      logger.warn(
-        `[WAITLIST] ${trigger}: form ${formId.slice(0, 8)} list FROZEN at ${row.id.slice(0, 8)}: ` +
-          `it would be ${status}, and the form can take no ${status === PAYMENT_DUE ? 'online' : 'cash'} ` +
-          `payment now - nobody behind it is promoted past it until that payment mode is payable ` +
-          `again or a manager removes it`
-      );
-      break;
+  // An answer that STAYS waiting (`planPromotion` answers null) takes no place, so the next in line
+  // is read in its stead: the head of the list never blocks it. Read again, never past those seen.
+  const stayed: string[] = [];
+  let frozen = false;
+  while (!frozen && promoted.length < free) {
+    const batch = await manager.find(Submission, {
+      where: {
+        formId,
+        paymentStatus: WAITING,
+        ...(stayed.length > 0 ? { id: Not(In(stayed)) } : {}),
+      },
+      order: { waitlistOrder: 'ASC' },
+      take: free - promoted.length,
+      lock: { mode: 'pessimistic_write' },
+    });
+    if (batch.length === 0) break;
+    for (const row of batch) {
+      const plan = await planPromotion(manager, row, logger);
+      if (!plan) {
+        stayed.push(row.id);
+        continue;
+      }
+      const status = plan.status;
+      if (!(await promotionPayable(status, form, onlineCollects, manager))) {
+        logger.warn(
+          `[WAITLIST] ${trigger}: form ${formId.slice(0, 8)} list FROZEN at ${row.id.slice(0, 8)}: ` +
+            `it would be ${status}, and the form can take no ${status === PAYMENT_DUE ? 'online' : 'cash'} ` +
+            `payment now - nobody behind it is promoted past it until that payment mode is payable ` +
+            `again or a manager removes it`
+        );
+        frozen = true;
+        break;
+      }
+      promoted.push(await promoteWaitingRow(manager, row, form, plan));
     }
-    promoted.push(await promoteWaitingRow(manager, row, form, plan));
   }
   if (promoted.length > 0) {
     logger.log(

@@ -10,6 +10,9 @@ import type { ExportLabels } from './export-labels';
  * and a status column reading `free` on every row. Neither is a claim about a header constant -
  * they are claims about the bytes, so these tests parse the workbook that comes out.
  */
+/** Rows compared as text: the order of the sheet is not under test, only its content. */
+const byRow = (a: string[], b: string[]) => a.join('|').localeCompare(b.join('|'));
+
 describe('FormsService.exportSubmissions', () => {
   const LABELS: ExportLabels = {
     date: 'Date',
@@ -148,7 +151,7 @@ describe('FormsService.exportSubmissions', () => {
           [at('Statut'), at('Moyen'), at('Reference')].map((i) => String(r.getCell(i).value ?? ''))
         );
       }
-      return out.sort();
+      return out.sort(byRow);
     }
 
     // The rows have the shape the database REALLY holds: an online payment stores paymentMethod NULL
@@ -211,7 +214,7 @@ describe('FormsService.exportSubmissions', () => {
           ['Cash attendu', 'Sur place', ''],
           ['Gratuit', '', ''],
           ['En attente', 'Lydia', 'req_43'],
-        ].sort()
+        ].sort(byRow)
       );
     });
 
