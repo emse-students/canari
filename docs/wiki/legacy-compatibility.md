@@ -440,7 +440,8 @@ a device's call presence changed) are content-free frames the feed card and the 
 ([live](frontend/modules/live.md#the-feed-card-is-told-not-polling-2026-12-17), [chat-delivery](services/chat-delivery.md)).
 **What an old app does:** it routes neither prefix, so each frame costs one unhandled-type line in ITS in-app
 log and nothing else; it keeps its own poll of `GET /api/lives` and its own sibling check on resume, so it loses
-no behaviour. **Removal:** nothing to delete on the server (the frames are the design); the old polls leave with
+no behaviour. **A NEW client on an OLD server** (a client built before the server that sends the frames is deployed, or a server rolled back): no frame ever comes, so the live card appears at the next feed load or socket reopen instead of within seconds, and the sibling-call notice at the next session start or socket reopen; nothing breaks, it is only later. That is the assumption, accepted: the estates deploy the server first.
+**Removal:** nothing to delete on the server (the frames are the design); the old polls leave with
 the client that carries them, at the floor raise past the release shipping the signal.
 
 ### Media batch fields 19 and 20 (2026-12-09)

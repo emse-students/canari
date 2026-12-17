@@ -15,6 +15,7 @@ import type { OpenLivesOutcome } from '$lib/live/openLives';
 import type { LivePosterLoad } from '$lib/live/livePosterView';
 import { m } from '$lib/paraglide/messages';
 import { liveListChanged } from '$lib/live/liveListSignal';
+import { connectivity } from '$lib/stores/connectivity.svelte';
 
 vi.mock('$lib/components/shared/Avatar.svelte', async () => ({
   default: (await import('../reels/AvatarStub.test-helper.svelte')).default,
@@ -67,11 +68,14 @@ async function settle() {
 }
 
 function render(
-  outcomes: OpenLivesOutcome[],
+  outcomes: (OpenLivesOutcome | (() => Promise<OpenLivesOutcome>))[],
   previewPeriodMs?: number,
   opts: { onScreenAtMount?: boolean } = {}
 ) {
-  const load = vi.fn(async () => outcomes.shift() ?? { kind: 'kept' as const });
+  const load = vi.fn(async (): Promise<OpenLivesOutcome> => {
+    const next = outcomes.shift();
+    return typeof next === 'function' ? next() : (next ?? { kind: 'kept' as const });
+  });
   const onOpen = vi.fn();
   const fetchLimits = vi.fn(async () => ({ previewPeriodMs }) as never);
   let report: (v: boolean) => void = () => {};
@@ -347,6 +351,52 @@ describe('LiveFeedCard', () => {
     expect(load).toHaveBeenCalledTimes(1);
     expect(cards()).toHaveLength(0);
     liveListChanged('frame');
+    await settle();
+    expect(load).toHaveBeenCalledTimes(2);
+    expect(cards()).toHaveLength(1);
+  });
+
+  it('a FAILED read of an empty list is re-run by the link coming back, and by nothing else (no timer)', async () => {
+    vi.useFakeTimers();
+    const warn = vi.spyOn(console, 'warn');
+    const { load } = render(
+      [{ kind: 'kept' }, { kind: 'answered', lives: [item('l1', 'u1')] }],
+      15_000,
+      { onScreenAtMount: true }
+    );
+    await settle();
+    expect(load).toHaveBeenCalledTimes(1);
+    expect(warn).toHaveBeenCalledWith(expect.stringContaining('a read is owed'));
+    await vi.advanceTimersByTimeAsync(3_600_000);
+    expect(load).toHaveBeenCalledTimes(1);
+    // eslint-disable-next-line @typescript-eslint/no-explicit-any
+    (connectivity as any).emitReconnect();
+    await settle();
+    expect(load).toHaveBeenCalledTimes(2);
+    expect(cards()).toHaveLength(1);
+    // Nothing is owed any more: a second reconnect asks nothing.
+    // eslint-disable-next-line @typescript-eslint/no-explicit-any
+    (connectivity as any).emitReconnect();
+    await settle();
+    expect(load).toHaveBeenCalledTimes(2);
+  });
+
+  it('a change told while the FIRST read is still out is not lost when that read answers unwatched', async () => {
+    vi.useFakeTimers();
+    let release!: (o: OpenLivesOutcome) => void;
+    const { load, onScreen } = render(
+      [
+        () => new Promise<OpenLivesOutcome>((r) => (release = r)),
+        { kind: 'answered', lives: [item('l1', 'u1')] },
+      ],
+      15_000
+    );
+    await settle();
+    liveListChanged('frame'); // told before the card ever read
+    release({ kind: 'answered', lives: [] }); // an answer that predates the start
+    await settle();
+    expect(load).toHaveBeenCalledTimes(1);
+    onScreen(true);
     await settle();
     expect(load).toHaveBeenCalledTimes(2);
     expect(cards()).toHaveLength(1);

@@ -39,6 +39,7 @@ import { LIVE_KEY_ENCRYPTION_SECRET_ENV } from './live-key-at-rest';
 import { LiveRetentionScheduler } from './live-retention.scheduler';
 import { LiveReportAgeScheduler } from './live-report-age.scheduler';
 import { LiveAnnouncer, liveAudienceSql } from './live-announcer';
+import { LiveListSignal } from './live-list-signal';
 import { derivePosterKey } from './live-poster-key';
 import { LiveSeatRefused, seatMember, type LiveSeats } from './live-seats';
 import type { LivePurgeResult, LiveSegmentStore, LiveTrimResult } from './live-segment-store';
@@ -2655,6 +2656,25 @@ maybe('lives against PostgreSQL (migrations 091, 094, 097, 098, 099, 110, 139)',
       await lives.ingest(ALICE, live.id, 1, segment(1));
       await lives.announcementsSettled();
       expect(frames).toHaveLength(1);
+    });
+
+    it('the one-account signal tells the accepted follower only while the broadcaster is on air', async () => {
+      const signal = new LiveListSignal(ds, feedCache);
+      await follow(BOB, ALICE);
+      expect(await signal.toAccount(BOB, ALICE)).toBe(false); // not on air yet
+      expect(frames).toEqual([]);
+
+      const live = await start();
+      await lives.ingest(ALICE, live.id, 0, segment(0));
+      await lives.announcementsSettled();
+      frames.length = 0;
+      expect(await signal.toAccount(BOB, ALICE)).toBe(true);
+      expect(frames).toEqual([['live.list.changed', {}, [BOB]]]);
+
+      await lives.end(ALICE, live.id);
+      frames.length = 0;
+      expect(await signal.toAccount(CAROL, ALICE)).toBe(false); // ended
+      expect(frames).toEqual([]);
     });
 
     it('a live whose push slot is taken is still told to the card (listed, never pushed)', async () => {

@@ -227,6 +227,8 @@ export interface SiblingCallStatusResponse {
   deviceId?: string;
   callId?: string;
   groupId?: string;
+  /** When the claim was written (ms): the identity of a call that names no id. */
+  since?: number;
 }
 
 /** The longest call a room binding outlives: past it the room id names nothing. */
@@ -1249,6 +1251,7 @@ export class CallsService implements OnModuleInit, OnModuleDestroy {
         deviceId: parsed.deviceId,
         callId: parsed.callId,
         groupId: parsed.groupId,
+        since: parsed.updatedAt,
       };
     } catch {
       return { active: false };

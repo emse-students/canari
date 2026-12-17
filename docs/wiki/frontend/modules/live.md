@@ -1792,6 +1792,8 @@ with no card of its own. **With nothing listed the card asks nothing**: no timer
 the place (an empty list stays empty until told), no `GET /api/lives/limits` (they only name the preview
 period). The timer and the entry read run only while a live is listed (`lives.length > 0`).
 
+**An account that gains the live later.** An accepted follow request tells that one account at once when the broadcaster is on air (`LiveListSignal.toAccount`); the other audience changes (a space joined, a read grant, a block lifted) heal at the next feed load or socket reopen ([decision](../../decisions/2026-12-17/boot-and-polling-told-not-asked.md)). A read that fails (transport, 5xx, rate limit) with an empty list is re-run by the link coming back, the place watched again or the next frame, never a timer.
+
 **What is not built, on purpose.** A frame for the END (a second hook on every ending path: the broadcaster,
 the sweeps, a cut); the timer covers it while a live is listed. Old installed apps ignore the frame: the routing
 prefix `live.` is unknown to them, so each frame costs one `Unhandled channel event type` line in THEIR in-app

@@ -31,6 +31,7 @@
   import { fetchLiveLimits } from '$lib/live/api';
   import { livesForTab, loadOpenLivesForFeed } from '$lib/live/openLives';
   import { followLiveListChanges } from '$lib/live/liveListSignal';
+  import { connectivity } from '$lib/stores/connectivity.svelte';
   import type { PostFeed } from '$lib/posts/api';
   import { forgetLivePostersExcept, type loadLivePoster } from '$lib/live/livePosterView';
   import type { LiveListItem } from '$lib/live/types';
@@ -123,6 +124,13 @@
     // A refusal is an answer; a lost answer (kept) is neither: the list shown is still unknown.
     const known = outcome.kind === 'answered' || outcome.kind === 'hidden';
     needsEntryRead = !known || (!watching && lives.length > 0);
+    if (!known) {
+      // A FALLBACK IS A SIGNAL: with an empty list nothing else would run the owed read, and there is
+      // no timer. The facts that will: the link coming back, the place watched again, the next frame.
+      console.warn(
+        '[LIVE] feed card: the list could not be read - a read is owed, run by the link coming back, the place watched again or the next frame'
+      );
+    }
     console.debug(
       `[LIVE] feed card: read ${outcome.kind} while ${watching ? 'watched' : 'not watched'} (entry read owed: ${needsEntryRead})`
     );
@@ -148,10 +156,23 @@
         void refresh(`told: ${why}`);
         return;
       }
+      // A read in flight may predate what we were told: dropping it as superseded (it owes a read
+      // itself) is what keeps its answer from clearing the debt below.
+      generation++;
       needsEntryRead = true;
       console.debug(`[LIVE] feed card: told (${why}) while not watched - read on the next watch`);
     });
   });
+
+  // THE LINK COMING BACK runs a read that failed (`needsEntryRead` stays true after a lost answer or a
+  // server fault) when the place is watched: the one fact that can re-run it for an empty list, which
+  // has no timer. Idempotent: it only reads while a read is owed and none is out.
+  $effect(() =>
+    connectivity.onReconnect(() => {
+      if (!needsEntryRead || !watching || inFlight > 0) return;
+      void refresh('link back, read owed');
+    })
+  );
 
   // The limits are read once, the first time the place is watched WITH a live listed: they only
   // name the preview period, which only a listed live needs, so a quiet account never asks.

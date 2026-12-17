@@ -673,6 +673,7 @@ describe('CallsService', () => {
       deviceId: 'device-a',
       callId: 'call-1',
       groupId: 'group-1',
+      since: expect.any(Number),
     });
 
     const sameDevice = await service.getSiblingCallStatus('user-1', 'device-a');

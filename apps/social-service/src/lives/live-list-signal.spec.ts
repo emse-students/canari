@@ -2,6 +2,7 @@ import {
   LIVE_LIST_CHANGED_EVENT,
   LIVE_LIST_FRAME_BATCH,
   signalLiveListChanged,
+  signalLiveListToAccount,
 } from './live-list-signal';
 import { liveAudienceSql, liveListAudienceSql } from './live-announcer';
 
@@ -81,5 +82,38 @@ describe('signalLiveListChanged', () => {
     expect(liveListAudienceSql()).toContain('SELECT u.id FROM users u');
     expect(liveListAudienceSql()).toContain('rg_grant');
     expect(liveAudienceSql(true)).not.toContain('rg_grant');
+  });
+});
+
+describe('signalLiveListToAccount', () => {
+  it('tells ONE account when the broadcaster has a live on air', async () => {
+    const query = jest.fn().mockResolvedValue([{ '?column?': 1 }]);
+    const publishChannelEvent = jest.fn().mockResolvedValue(undefined);
+    expect(await signalLiveListToAccount({ query }, { publishChannelEvent }, 'bob', 'alice')).toBe(
+      true
+    );
+    expect(query.mock.calls[0][1]).toEqual(['alice']);
+    expect(publishChannelEvent).toHaveBeenCalledWith(LIVE_LIST_CHANGED_EVENT, {}, ['bob']);
+  });
+
+  it('sends nothing when the broadcaster is not on air, and never throws', async () => {
+    const publishChannelEvent = jest.fn();
+    expect(
+      await signalLiveListToAccount(
+        { query: jest.fn().mockResolvedValue([]) },
+        { publishChannelEvent },
+        'bob',
+        'alice'
+      )
+    ).toBe(false);
+    expect(
+      await signalLiveListToAccount(
+        { query: jest.fn().mockRejectedValue(new Error('down')) },
+        { publishChannelEvent },
+        'bob',
+        'alice'
+      )
+    ).toBe(false);
+    expect(publishChannelEvent).not.toHaveBeenCalled();
   });
 });

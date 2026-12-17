@@ -1,6 +1,7 @@
-import { Logger } from '@nestjs/common';
+import { Global, Injectable, Logger, Module } from '@nestjs/common';
+import { InjectDataSource } from '@nestjs/typeorm';
 import type { DataSource } from 'typeorm';
-import type { RedisService } from '../common/redis/redis.service';
+import { RedisService } from '../common/redis/redis.service';
 import { liveListAudienceSql } from './live-announcer';
 import { short } from './live-log';
 
@@ -70,3 +71,63 @@ export async function signalLiveListChanged(
     return 0;
   }
 }
+
+/**
+ * ONE account's list gained a live that is already on air: a broadcaster's follow request was ACCEPTED
+ * (the accepted follower now passes `liveVisibleToUserSql`). If the broadcaster has an open live, that
+ * account alone gets the same content-free frame, so its card shows the live at once instead of at its
+ * next feed load. The other audience changes after segment 0 (a space joined, a read grant, a block
+ * lifted) are not signalled and heal at the next feed load or socket reopen
+ * ([decision](docs/wiki/decisions/2026-12-17/boot-and-polling-told-not-asked.md)). Never throws.
+ */
+export async function signalLiveListToAccount(
+  db: Pick<DataSource, 'query'>,
+  redis: Pick<RedisService, 'publishChannelEvent'>,
+  accountId: string,
+  broadcasterId: string
+): Promise<boolean> {
+  logger.debug(
+    `[LIVE_LIST] ${short(accountId)} may now see ${short(broadcasterId)}: looking for a live on air`
+  );
+  try {
+    const open: unknown[] = await db.query(
+      `SELECT 1 FROM lives WHERE "broadcasterId" = $1 AND "endedAt" IS NULL AND "announcedAt" IS NOT NULL LIMIT 1`,
+      [broadcasterId]
+    );
+    if (open.length === 0) {
+      logger.debug(`[LIVE_LIST] ${short(broadcasterId)} has no live on air, no frame`);
+      return false;
+    }
+    await redis.publishChannelEvent(LIVE_LIST_CHANGED_EVENT, {}, [accountId]);
+    logger.log(`[LIVE_LIST] told ${short(accountId)}: ${short(broadcasterId)} is on air`);
+    return true;
+  } catch (e) {
+    logger.error(
+      `[LIVE_LIST] the frame for ${short(accountId)} was NOT sent - ${e instanceof Error ? e.message : String(e)}`
+    );
+    return false;
+  }
+}
+
+/**
+ * The signal as an injectable, for the services whose writes change who may see a live that is already
+ * on air (`FollowRequestsService.accept`). Taken by PROPERTY there, so a hand-built spec needs no new
+ * argument; `live-list-signal.wiring.spec` asserts the dependency is declared and not optional.
+ */
+@Injectable()
+export class LiveListSignal {
+  constructor(
+    @InjectDataSource() private readonly db: DataSource,
+    private readonly redis: RedisService
+  ) {}
+
+  /** See {@link signalLiveListToAccount}. Never throws. */
+  toAccount(accountId: string, broadcasterId: string): Promise<boolean> {
+    return signalLiveListToAccount(this.db, this.redis, accountId, broadcasterId);
+  }
+}
+
+/** Global, so a service outside the lives module reaches it without a module edge (or a cycle). */
+@Global()
+@Module({ providers: [LiveListSignal], exports: [LiveListSignal] })
+export class LiveListSignalModule {}
