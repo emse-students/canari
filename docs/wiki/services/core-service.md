@@ -249,6 +249,25 @@ refused ([community-open-slowness](../frontend/community-open-slowness-mi9t-2026
 - **Not on `users/batch`, deliberately**: names would wait on MiGallery's health (4 s budget per batch
   during an outage). A separate list question costs the same one request and couples nothing.
 
+**The version in the address (2026-12-17).** The presence answer also carries `versions: { id: v }` - MiGallery
+states, per face, 16 hex of a SHA-256 over the asset id its avatar ETag is keyed on (hashed: the asset id
+never leaves it). Core forwards it beside `withPhoto` (dropping any version that is not 16 hex or whose id
+has no photo; a member who chose "no photo" loses it with the photo), and the client puts it in the address
+as `?v=`. Core serves a versioned address `private, max-age=31536000, immutable` ONLY after proving the body
+IS that version (the body's own ETag hashed the same way); on a mismatch it drops its held copy (an hour
+old at most), asks MiGallery once more, and if the body still differs answers `public, no-cache` like an
+unversioned address. NEVER AN OLD PHOTO FOR EVER: the client forgets a face's version with its bytes (idle
+past `AVATAR_WARM_MS`), so the next mount asks presence again - one batched request replacing one 304 per
+face - and a changed photo is a new address; a removed one is absent from presence and never requested.
+No request is added: the version rides on the request that already existed. Without a version (older
+MiGallery or core, or a dev account) everything is as before.
+**The avatar token stays in the address**: an `<img>` or a cross-origin native `fetch` cannot carry a
+header, and a cookie would be ambient (sent by any page) where the token proves THIS session; so the
+browser cache is per UTC day, and a version spares the revalidation within that day. **Deploy order is
+free**: an old client ignores `versions`, a new client with an old core or gallery gets none and
+revalidates. Pinned by `avatar-version.spec.ts` (core), `avatarVersioning.test.ts`, `avatarUrl.test.ts`
+(client) and `tests/avatar-presence.test.ts` (MiGallery, same hash vector).
+
 Pinned by `avatar-presence.spec.ts` (core), `avatarPresence.test.ts` and `userAvatarCache.test.ts`
 (client), `tests/avatar-presence.test.ts` (MiGallery).
 
