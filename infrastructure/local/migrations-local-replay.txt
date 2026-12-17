@@ -333,3 +333,4 @@ replay apps/social-service/src/migrations/217_minesweeper_achievements.sql SET t
 skip apps/social-service/src/migrations/218_calendar_month_project_spaces.sql INSERT INTO calendar_month_project_spaces is not schema-only
 replay apps/social-service/src/migrations/219_product_checkout_confirm_callback_at.sql SET timeout, ADD COLUMN IF NOT EXISTS
 replay apps/social-service/src/migrations/220_sealed_state_records.sql SET timeout, CREATE TABLE, CREATE INDEX
+skip apps/social-service/src/migrations/221_minesweeper_super8_topgun_catchup.sql WITH best AS is not schema-only

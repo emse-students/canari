@@ -47,7 +47,7 @@ describe('the achievement catalogue', () => {
     expect(card?.chips.map((c) => c.text)).toEqual([
       m.minesweeper_ach_chip_guess_one({ n: '1' }),
       m.minesweeper_ach_chip_guess_many({ n: '5' }),
-      m.minesweeper_ach_chip_guess_many({ n: '10' }),
+      m.minesweeper_ach_chip_guess_many({ n: '15' }),
     ]);
   });
 
