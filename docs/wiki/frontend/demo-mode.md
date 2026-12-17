@@ -1,6 +1,6 @@
 # Demo mode - the interface with fictional data
 
-`cd frontend && bun install && bun run demo` serves the whole interface on a machine with only bun
+`cd frontend && bun install && bun run demo` builds the demo (about a minute) and serves the whole interface on a machine with only bun
 and git: no Docker, no Rust, no wasm-pack. It signs in a fictional student ("Camille Fictif") on a
 clock frozen at Monday 2026-12-14 10:00 (Paris). Real messaging still needs the full install
 ([development](../development.md)).
@@ -31,8 +31,25 @@ Generated protobuf (`bun run proto:gen`, bun only, 2 s) is generated for real; o
 
 ## Cold start
 
-The first `vite dev` in a fresh checkout makes Paraglide write its message files (minutes on a
-slow disk, once); later starts take about a minute.
+`bun run demo` is a BUILD plus a static server, not the vite dev server. Measured 2026-12-17 on the
+Windows PC of the project (Defender on, nothing cached: no `.svelte-kit`, no `build`, no generated
+translations, dependencies installed): **50 s** from the command to the line "ok: the demo build
+carries the demo". The first `vite dev` of the same checkout took **about 12 minutes**: it writes the
+~4,500 Paraglide message modules once, then serves modules one by one, and Windows Defender scans each.
+(The compile itself is 3 s with the CLI; the cost was the dev server's.) `bun run demo:dev` keeps
+the dev server for hot reload and is documented as slow on a first start.
+
+Every build ends with `check-no-demo.mjs --expect-demo`: the demo build must carry its markers, so the
+production guard (`check-no-demo.mjs` with none allowed, chained at the end of `bun run build`) can never
+go blind.
+
+## No network
+
+Every build-time host variable (`VITE_*_URL`, `_URI`; the list is `DEMO_URL_ENV`) is replaced by a
+reserved `.invalid` origin, and `fakeNetwork.ts` refuses any request to another origin (fetch,
+XMLHttpRequest, beacon; WebSocket and EventSource are replaced), so a contributor whose `.env` names a
+real estate cannot reach it. `fakeNetwork.test.ts` proves a foreign-origin fetch never reaches the real
+fetch; `demoBuild.test.ts` fails when `src/` reads a host variable the list lacks.
 
 ## Not covered
 

@@ -11,7 +11,7 @@
  *
  * Usage: `bun scripts/check-no-demo.mjs [dir] [--expect-demo]`. Exits non-zero with what it found.
  */
-import { existsSync, readdirSync, readFileSync, statSync } from 'node:fs';
+import { existsSync, readdirSync, readFileSync } from 'node:fs';
 import { dirname, join, relative } from 'node:path';
 import { fileURLToPath } from 'node:url';
 
@@ -29,8 +29,7 @@ export function outputFiles(dir) {
   for (const entry of readdirSync(dir, { withFileTypes: true })) {
     const full = join(dir, entry.name);
     if (entry.isDirectory()) out.push(...outputFiles(full));
-    else if (/\.(js|mjs|html|json|css|map)$/.test(entry.name) && statSync(full).size < 20e6)
-      out.push(full);
+    else if (/\.(js|mjs|html|json|css|map)$/.test(entry.name)) out.push(full);
   }
   return out;
 }

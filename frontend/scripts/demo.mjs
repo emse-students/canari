@@ -6,19 +6,28 @@
  * service and the WASM bindings with stand-ins and answers the app's network calls itself
  * (`src/lib/demo/fakeApi.ts`). Real messaging still needs the full install (docs/wiki/development.md).
  *
- * What it does, in order: generates the protobuf module when absent (plain JavaScript, a second),
- * then starts the dev server with `CANARI_DEMO=1` in ITS environment only. `bun run demo:build`
- * writes the same build as static files (`build/`, used by the screenshot job).
+ *   bun run demo         builds the demo into `build/` and serves it (about a minute; no dev server)
+ *   bun run demo:build   the same build, without serving (the screenshot job uses it)
+ *   bun run demo:dev     the vite dev server, with hot reload (the first start is MUCH slower)
  *
- * Usage: `bun run demo [-- --port 1420]`, `bun run demo build`.
+ * WHY THE DEFAULT IS A BUILD AND NOT THE DEV SERVER: the dev server hands the browser every module
+ * one by one (the 4,500 translation files included) and the first start measured 12 minutes on a
+ * Windows machine; the build is one minute and the result is a handful of files.
+ * Every build ends by checking it DOES carry the demo markers (`check-no-demo.mjs --expect-demo`),
+ * so the guard that production carries none of them can never go blind.
+ *
+ * Usage: `bun run demo [-- --port 4173]`, `bun run demo:build`, `bun run demo:dev`.
  */
 import { existsSync } from 'node:fs';
 import { dirname, join } from 'node:path';
 import { fileURLToPath } from 'node:url';
+import { serveSpa } from './serve-spa.mjs';
 
 const root = dirname(dirname(fileURLToPath(import.meta.url)));
-const mode = process.argv[2] === 'build' ? 'build' : 'dev';
-const rest = process.argv.slice(process.argv[2] === 'build' ? 3 : 2).filter((a) => a !== '--');
+const mode = ['build', 'dev'].includes(process.argv[2]) ? process.argv[2] : 'serve';
+const rest = process.argv
+  .slice(['build', 'dev'].includes(process.argv[2]) ? 3 : 2)
+  .filter((a) => a !== '--');
 
 /**
  * Runs `bun <args>` in the frontend, inheriting the console, and exits the process on failure.
@@ -48,15 +57,19 @@ if (!existsSync(join(root, 'src/lib/proto/canari.js'))) {
   console.log('[demo] generating the protobuf module (no Rust needed)');
   await bun(['run', 'proto:gen']);
 }
-if (!existsSync(join(root, 'src/lib/paraglide/runtime.js'))) {
-  console.log('[demo] compiling the translations');
-  await bun(['run', 'paraglide:compile']);
-}
+// The vite plugin compiles the translations itself (and skips the work when nothing changed): a
+// second compile here would only invalidate its cache.
 
 const demoEnv = { CANARI_DEMO: '1' };
-if (mode === 'build') {
-  await bun(['run', 'vite', 'build', ...rest], demoEnv);
-} else {
+if (mode === 'dev') {
   console.log('[demo] fictional data, no network: open the address below');
   await bun(['run', 'vite', 'dev', ...rest], demoEnv);
+} else {
+  await bun(['run', 'vite', 'build'], demoEnv);
+  await bun(['scripts/check-no-demo.mjs', 'build', '--expect-demo']);
+  if (mode === 'serve') {
+    const at = rest.indexOf('--port');
+    const server = serveSpa(join(root, 'build'), at > -1 ? Number(rest[at + 1]) : 4173);
+    console.log(`[demo] fictional data, no network: open http://127.0.0.1:${server.port}`);
+  }
 }

@@ -5,11 +5,29 @@ import { Log } from '$lib/utils/Log';
 import { DEMO_MARKER } from './marker';
 import { DEMO_API_ORIGIN } from './origin';
 
-/** Paths the app asks of its own origin that the demo answers; everything else passes through to the dev server. */
+/** Paths the app asks of its own origin that the demo answers; every other own-origin path is the dev server's. */
 const API_PREFIXES = ['/api/', '/ws', '/media/'];
 
-function isApiPath(pathname: string): boolean {
-  return API_PREFIXES.some((p) => pathname.startsWith(p));
+/** What the demo does with a request: answer it from the fixtures, let the page's own server serve it, or refuse it. */
+export type Destination = 'fixture' | 'own-server' | 'foreign';
+
+/**
+ * Decides where a request goes. THE DEMO NEVER TOUCHES A NETWORK: an origin that is neither the
+ * page's nor {@link DEMO_API_ORIGIN} is refused (a contributor's `.env` may name a real estate), and
+ * only the page's own origin reaches its own server, for the dev paths and static assets.
+ */
+export function destinationOf(url: URL, pageOrigin: string): Destination {
+  if (url.origin === DEMO_API_ORIGIN) return 'fixture';
+  if (url.origin !== pageOrigin) return 'foreign';
+  return API_PREFIXES.some((p) => url.pathname.startsWith(p)) ? 'fixture' : 'own-server';
+}
+
+/** Says, at warning level, that a request to another origin was refused. */
+function refuse(what: string, url: URL): void {
+  Log.w(
+    'DEMO',
+    `refused ${what} to a foreign origin ${url.origin}${url.pathname} (the demo has no network)`
+  );
 }
 
 /** A JSON answer, with the headers the app's API reader looks for. */
@@ -31,9 +49,11 @@ async function demoFetch(realFetch: typeof fetch, input: RequestInfo | URL, init
     request ? request.url : typeof input === 'string' ? input : input.toString(),
     window.location.origin
   );
-  const ownOrigin = url.origin === window.location.origin || url.origin === DEMO_API_ORIGIN;
-  if (!ownOrigin || !isApiPath(url.pathname)) {
-    return realFetch(input, init);
+  const destination = destinationOf(url, window.location.origin);
+  if (destination === 'own-server') return realFetch(input, init);
+  if (destination === 'foreign') {
+    refuse('fetch', url);
+    return jsonResponse(404, { message: `[demo] no network: ${url.origin}` });
   }
   const method = (init?.method ?? request?.method ?? 'GET').toUpperCase();
   let body: unknown;
@@ -98,6 +118,24 @@ class SilentSocket extends EventTarget {
   }
 }
 
+/** An EventSource that never connects: the demo has no live stream, and a real one would leave the page. */
+class SilentEventSource extends EventTarget {
+  readonly CONNECTING = 0;
+  readonly OPEN = 1;
+  readonly CLOSED = 2;
+  readyState = 1;
+  onopen: ((e: Event) => void) | null = null;
+  onerror: ((e: Event) => void) | null = null;
+  onmessage: ((e: MessageEvent) => void) | null = null;
+  constructor(readonly url: string) {
+    super();
+    Log.d('DEMO', 'silent event source opened');
+  }
+  close(): void {
+    this.readyState = 2;
+  }
+}
+
 /** Installs the frozen clock, the fake fetch and the silent socket on `window`. Called once, by `boot.ts`. */
 export function installFakeNetwork(): void {
   freezeClock();
@@ -105,5 +143,26 @@ export function installFakeNetwork(): void {
   window.fetch = ((input: RequestInfo | URL, init?: RequestInit) =>
     demoFetch(realFetch, input, init)) as typeof fetch;
   window.WebSocket = SilentSocket as unknown as typeof WebSocket;
+  window.EventSource = SilentEventSource as unknown as typeof EventSource;
+  // XHR and beacons: a foreign origin is refused here too; the page's own server is left alone.
+  const realOpen = XMLHttpRequest.prototype.open;
+  XMLHttpRequest.prototype.open = function (
+    this: XMLHttpRequest,
+    method: string,
+    target: string | URL,
+    ...rest: unknown[]
+  ) {
+    const url = new URL(String(target), window.location.origin);
+    if (destinationOf(url, window.location.origin) !== 'own-server') {
+      refuse('XMLHttpRequest', url);
+      throw new DOMException('the demo has no network', 'NetworkError');
+    }
+    return (realOpen as (...a: unknown[]) => void).call(this, method, target, ...rest);
+  } as typeof XMLHttpRequest.prototype.open;
+  navigator.sendBeacon = (target: string | URL) => {
+    const url = new URL(String(target), window.location.origin);
+    Log.w('DEMO', `dropped a beacon to ${url.origin}${url.pathname}`);
+    return false;
+  };
   Log.i('DEMO', `${DEMO_MARKER} - fictional data, no network, clock frozen`);
 }

@@ -9,7 +9,7 @@ import {
 } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join, relative } from 'node:path';
-import { DEMO_ENV, DEMO_SWAPS, isDemoBuild } from '../../../demo/vitePlugin.js';
+import { DEMO_ENV, DEMO_SWAPS, DEMO_URL_ENV, isDemoBuild } from '../../../demo/vitePlugin.js';
 import { problemsOf } from '../../../scripts/check-no-demo.mjs';
 import { DEMO_MARKER } from './marker';
 
@@ -107,4 +107,18 @@ describe('the demo API origin', () => {
     const { DEMO_VERSION } = await import('./routes/session');
     expect(parseServerVersionInfo(DEMO_VERSION)?.version).toBe(DEMO_VERSION.version);
   });
+});
+
+describe('no real host can be reached from a demo build', () => {
+  it('replaces every VITE_*_URL, _ORIGIN and _URI the app reads', () => {
+    const named = new Set<string>();
+    for (const file of sources(SRC)) {
+      if (relative(SRC, file).startsWith('lib/demo')) continue;
+      for (const m of readFileSync(file, 'utf8').matchAll(
+        /import\.meta\.env\.(VITE_[A-Z_]*(?:URL|ORIGIN|URI))\b/g
+      ))
+        named.add(m[1]);
+    }
+    expect([...named].filter((n) => !DEMO_URL_ENV.includes(n))).toEqual([]);
+  }, 120_000);
 });

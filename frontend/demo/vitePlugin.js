@@ -7,6 +7,24 @@ const demoDir = path.join(root, 'src/lib/demo');
 /** The origin the demo's fake network answers besides the page's own: a reserved name no DNS resolves. */
 export const DEMO_API_ORIGIN = 'https://api.demo.canari.invalid';
 
+/**
+ * EVERY build-time variable that names a host the app would call. A contributor's `.env` may name the
+ * dev or the production estate; in a demo build each is replaced by {@link DEMO_API_ORIGIN}, which the
+ * fake network answers, so no real request can leave. `demoBuild.test.ts` fails when `src/` reads a
+ * `VITE_*_URL`, `_ORIGIN` or `_URI` this list lacks.
+ */
+export const DEMO_URL_ENV = [
+  'VITE_AUTHENTIK_REDIRECT_URI',
+  'VITE_AUTHENTIK_URL',
+  'VITE_CALL_URL',
+  'VITE_CORE_URL',
+  'VITE_DELIVERY_URL',
+  'VITE_FRONTEND_URL',
+  'VITE_GATEWAY_URL',
+  'VITE_MEDIA_URL',
+  'VITE_SOCIAL_URL',
+];
+
 /** The one environment variable that selects a demo build. Read ONCE, by `vite.config.js`, at build time. */
 export const DEMO_ENV = 'CANARI_DEMO';
 
@@ -59,9 +77,11 @@ export function demoBuild() {
     // The file watcher must not crawl `node_modules`: on a fresh Windows checkout it walked ~300
     // packages for tens of minutes before the server listened, and a demo has no use for HMR on them.
     config: () => ({
-      // `ChannelService` addresses `VITE_SOCIAL_URL` and falls back to a relative path the app's own
-      // fetch refuses; the demo names a reserved `.invalid` origin, which `fakeNetwork.ts` answers.
-      define: { 'import.meta.env.VITE_SOCIAL_URL': JSON.stringify(DEMO_API_ORIGIN) },
+      // Every host the app would call is named, so a `.env` of a real estate cannot reach the demo
+      // (and `ChannelService` would fall back to a relative path the app's own fetch refuses); the demo names a reserved `.invalid` origin, which `fakeNetwork.ts` answers.
+      define: Object.fromEntries(
+        DEMO_URL_ENV.map((name) => [`import.meta.env.${name}`, JSON.stringify(DEMO_API_ORIGIN)])
+      ),
       server: { watch: { ignored: ['**/node_modules/**', '**/.svelte-kit/**', '**/build/**'] } },
     }),
     async resolveId(source, importer, options) {
