@@ -411,6 +411,7 @@ describe('AlumniMergeSiteJobsService', () => {
       id,
       duplicateUsername: `dup-${id}`,
       targetUuid: `target-${id}`,
+      targetUserId: `user-${id}`,
       mode: 'auto',
       reason: null,
       completedAt: new Date('2026-11-26T18:30:57Z'),
@@ -435,6 +436,9 @@ describe('AlumniMergeSiteJobsService', () => {
       // The page: its display bound, then the warning on each merge `isJobless` names.
       const warned = (await service.closedMerges(20)).filter(isJobless).map((m) => m.id);
       expect(warned).toEqual(['bbbbbbbb-2', 'cccccccc-3']);
+      expect((await service.closedMerges(20))[0]).toEqual(
+        expect.objectContaining({ targetUserId: expect.stringMatching(/^user-/) })
+      );
 
       expect(await service.report()).toEqual(expect.objectContaining({ jobless: 2 }));
       const accused = log.error.mock.calls

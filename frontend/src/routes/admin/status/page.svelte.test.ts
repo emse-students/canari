@@ -104,7 +104,9 @@ it('draws no list of people or devices, and no identifier', async () => {
   seed();
   const page = await render();
 
-  expect(page.querySelector('table')).toBeNull();
+  // The only table is the platform chart's screen-reader twin: platforms and counts, no row per person.
+  const tables = [...page.querySelectorAll('table')];
+  expect(tables.every((t) => t.closest('[data-testid="status-platforms"]') !== null)).toBe(true);
   expect(page.textContent).not.toContain('must-not-render');
 });
 
@@ -248,4 +250,19 @@ it('asks the gateway for the period the reader picks, and drops the old curves m
       'true'
     )
   );
+});
+
+it('says "not measured" for the connections when the gateway does not answer, and never a zero', async () => {
+  seed();
+  const fetch = await mockedFetch();
+  fetch.mockImplementation(() => Promise.resolve(new Response('{}', { status: 503 })));
+  const page = await render();
+  await vi.waitFor(() =>
+    expect(page.querySelector('[data-testid="status-unmeasured"]')).not.toBeNull()
+  );
+  for (const id of ['status-users', 'status-devices']) {
+    const text = page.querySelector(`[data-testid="${id}"]`)!.textContent!.trim();
+    expect(text).toMatch(/non mesur|not measured/);
+  }
+  expect(page.querySelector('[data-testid="status-history-unmeasured"]')).not.toBeNull();
 });

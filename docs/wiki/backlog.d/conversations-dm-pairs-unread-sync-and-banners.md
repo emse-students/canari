@@ -1,6 +1,6 @@
 ## P2 - Conversations: DM pairs, mark-all-read sync, banners and list previews
 
-target: 1.11.1
+target: 1.11.2
 
 ### P2 - "Tout marquer comme lu" on Discussions does not reach the member's other devices
 

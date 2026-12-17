@@ -4,6 +4,7 @@
   import { Log } from '$lib/utils/Log';
   import PageHeader from '$lib/components/layout/PageHeader.svelte';
   import PresenceLineChart from '$lib/components/admin/PresenceLineChart.svelte';
+  import BarChart, { type Bar } from '$lib/components/admin/BarChart.svelte';
   import { onMount, onDestroy } from 'svelte';
   import { goto } from '$app/navigation';
   import { isGlobalAdmin } from '$lib/stores/user';
@@ -146,6 +147,17 @@
     platformOrder.map((p) => ({ platform: p, devices: platforms.find(([k]) => k === p)?.[1] ?? 0 }))
   );
   const versions = $derived(census ? versionShares(census) : []);
+  const notMeasured = $derived(m.admin_observatory_not_measured());
+  /** Devices per platform on the shared bar chart, in the platform's own colour. */
+  const platformBars = $derived<Bar[]>(
+    orderedPlatforms.map((p) => ({
+      key: p.platform,
+      label: platformLabel(p.platform),
+      value: p.devices,
+      valueLabel: String(p.devices),
+      color: platformColor(p.platform),
+    }))
+  );
   const percent = (share: number) =>
     new Intl.NumberFormat(intlLocale(), {
       style: 'percent',
@@ -185,8 +197,8 @@
 
 {#if loading}
   <div class="text-text-muted">{m.common_loading_label()}</div>
-{:else if census}
-  <!-- Right now -->
+{:else}
+  <!-- Right now: a service that did not answer is "not measured", never a zero and never a hidden page -->
   <section class="mb-8" aria-labelledby="status-now">
     <h2 id="status-now" class="text-text-muted mb-3 text-xs font-semibold">
       {m.admin_status_now_heading()}
@@ -194,33 +206,35 @@
     <div class="grid grid-cols-2 gap-3">
       <div class="border-cn-border rounded-xl border bg-(--cn-surface) p-4">
         <p class="text-text-main text-3xl font-semibold" data-testid="status-users">
-          {census.users}
+          {census ? census.users : notMeasured}
         </p>
         <p class="text-text-muted text-sm">{m.admin_status_total_users()}</p>
       </div>
       <div class="border-cn-border rounded-xl border bg-(--cn-surface) p-4">
         <p class="text-text-main text-3xl font-semibold" data-testid="status-devices">
-          {census.devices}
+          {census ? census.devices : notMeasured}
         </p>
         <p class="text-text-muted text-sm">{m.admin_status_total_devices()}</p>
       </div>
     </div>
-    {#if orderedPlatforms.length > 0}
-      <ul class="mt-3 flex flex-wrap gap-2">
-        {#each orderedPlatforms as p (p.platform)}
-          <li
-            class="border-cn-border text-text-main flex items-center gap-2 rounded-full border bg-(--cn-surface) px-3 py-1 text-sm"
-          >
-            <span
-              class="inline-block size-2.5 rounded-full"
-              style:background-color={platformColor(p.platform)}
-              aria-hidden="true"
-            ></span>
-            {platformLabel(p.platform)}
-            <span class="text-text-muted">{p.devices}</span>
-          </li>
-        {/each}
-      </ul>
+    {#if !census}
+      <p class="text-text-muted mt-3 text-sm" data-testid="status-unmeasured">
+        {m.admin_status_not_measured_hint()}
+      </p>
+    {:else if orderedPlatforms.length > 0}
+      <div class="mt-3" data-testid="status-platforms">
+        <BarChart
+          bars={platformBars}
+          orientation="rows"
+          ariaLabel={m.admin_status_total_devices()}
+          notMeasuredLabel={notMeasured}
+          emptyLabel={m.admin_status_versions_chart_empty()}
+          columnLabels={{
+            name: m.admin_status_chart_col_platform(),
+            value: m.admin_status_chart_col_devices(),
+          }}
+        />
+      </div>
     {/if}
   </section>
 
@@ -265,6 +279,8 @@
       </h3>
       <PresenceLineChart {history} axis="version" />
       <p class="text-text-muted mt-3 text-xs">{m.admin_status_chart_gap_hint()}</p>
+    {:else if historyFailed}
+      <p class="text-text-muted text-sm" data-testid="status-history-unmeasured">{notMeasured}</p>
     {:else}
       <div class="text-text-muted text-sm">{m.common_loading_label()}</div>
     {/if}
@@ -281,7 +297,9 @@
         {m.admin_status_versions_unknown_explainer()}
       </p>
     {/if}
-    {#if versions.length === 0}
+    {#if !census}
+      <p class="text-text-muted text-sm">{notMeasured}</p>
+    {:else if versions.length === 0}
       <p class="text-text-muted text-sm">{m.admin_status_versions_empty()}</p>
     {:else}
       <ul class="border-cn-border divide-cn-border divide-y rounded-xl border bg-(--cn-surface)">
