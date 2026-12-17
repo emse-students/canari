@@ -559,14 +559,14 @@ between the broadcaster and a member keeps that member from watching (no seat, s
 block between two VIEWERS hides neither from the other's count - the same stance as online presence,
 which a block does not hide either (register C18, [moderation-and-blocking](../moderation-and-blocking.md#what-a-block-does-not-do)).
 A number names nobody, so there is nothing for a block to withhold. **No second tracker and no new state**: the
-count is read from `live:seats`, in Redis, by the scripts of `live-seats.ts`:
+count is read from the seats, in Redis, by the scripts of `live-seats.ts`:
 
 - **a viewer's poll**: `TAKE_SEAT_LUA` answers `{1, seated, watching}`, `watching` counted in the
   SAME script as the grant, after the sweep - so it never disagrees with the cap, and a lapsed seat is
-  gone from it before it is counted;
+  gone from it before it is counted (`ZCARD` of the live's own set, see below);
 - **the broadcaster's poll** (its chat loop, `chat=1`, the one request it already makes):
-  `COUNT_LIVE_SEATS_LUA`, read-only, the seats renewed within the lease on Redis's clock - exactly
-  the ones the next sweep keeps. Its KEY read (`GET /:id`, on a return from the background) shows no
+  `COUNT_LIVE_SEATS_LUA`, read-only, one `ZCOUNT` of the live's own set over the seats renewed within
+  the lease on Redis's clock - exactly the ones the next sweep keeps. Its KEY read (`GET /:id`, on a return from the background) shows no
   count and runs none (`viewerCount` is asked by the manifest only).
 
 **The members are read INSIDE the script** and only a number leaves Redis, so no viewer's id reaches
@@ -575,12 +575,29 @@ viewer's nor the broadcaster's manifest carries another viewer's id; `live-seats
 count against a real Redis (two lives, a renewal not counted twice, a leave, a lapsed lease, a
 refusal carrying no count).
 
-**It rides the poll both sides already make** - the manifest, once a second; no new loop, no new
-route, and the cost per viewer is the one script it already ran, now also walking the set. That walk is
-linear in the set, which the cap bounds (24 members across every live). **When the cap goes** ([the
-plan](../frontend/modules/live.md#uncapped-audience---the-plan-2026-10-20)), a poll walking every
-seat of the estate is N x N: the seats move to one set PER LIVE (`ZCARD`), which is that plan's own
-"the set only COUNTS" step.
+**It rides the poll both sides already make** - the manifest, at the pace the server tells
+(`pollAfterMs`, [below](#the-poll-interval-the-server-tells-2026-12-17)); no new loop, no new route.
+**ONE SET PER LIVE (2026-12-17, live-scaling F1).** Every seat is written twice by the same script:
+into `live:seats`, the host's set that keeps the cap (`ZCARD`, O(1)), and into the live's OWN set
+`{live:seats}:live:<liveId>` (`liveSeatsKey`), same member and score, which carries a `PEXPIRE` of one
+lease. A live's count is `ZCARD` (take) or `ZCOUNT` over the lease (reads) of ITS set, O(log n): the
+walk of every seat of the estate per poll (N viewers x S seats a second) is gone. The release, the bar
+and the releasing close remove the member from both sets, the close deletes the live's set, the purge's
+forget deletes it as well; a lapsed seat leaves the host's set at the next take of ANY live and the
+live's set at the next take of THAT live, and the read-only counts never see it either way (they count
+within the lease). `live-seats.spec.ts` proves the two sets stay in step against a real Redis.
+
+### The poll interval the server tells (2026-12-17)
+
+The manifest carries `pollAfterMs` (`livePollAfterMs`, a pure function of the viewer count,
+`LIVE_POLL_TIERS`): 1 s up to 100 viewers, 2 s up to 300, 3 s above. The client waits that long
+(clamped to 0.5-5 s, `liveManifestPoll.ts`) and gives the number to its buffer policy, whose target
+grows with the poll; a server that sends none (an installed 1.8.6 app talking to a newer server, or a
+new app to an older one) leaves the 1 s default, so no installed client changes behaviour. The chat and
+the reactions ride the poll, so above 100 viewers they arrive up to 2-3 s later: a reversible choice (the
+table is one constant), taken for the cost curve and not measured - the first many-viewer run re-reads it
+([live-scaling](../frontend/modules/live-scaling.md#4-the-follow-ups-this-design-writes-and-does-not-build)).
+A broadcaster's own chat loop follows the same field.
 
 **If the count does not answer.** A viewer's take fails closed as it always did (`503
 LIVE_SEATS_UNAVAILABLE`; no count is ever made up). The broadcaster's read is its CHAT poll too, which
