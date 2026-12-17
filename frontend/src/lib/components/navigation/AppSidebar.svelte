@@ -303,7 +303,7 @@
         data-app-place={place.href}
         title={isExpanded ? undefined : place.label()}
         aria-current={isActive ? 'page' : undefined}
-        class="group relative flex h-12 w-full items-center gap-4 overflow-hidden rounded-lg px-3 text-left transition-all duration-200
+        class="group relative flex h-12 w-full items-center gap-4 overflow-hidden rounded-lg px-4 text-left transition-all duration-200
  {isActive
           ? 'bg-accent/15 text-accent-text shadow-accent/5 hover:bg-accent/25 shadow-sm'
           : 'text-text-muted hover:text-text-main hover:bg-black/10 dark:hover:bg-white/10'}"
@@ -361,7 +361,7 @@
           aria-expanded={moreMenu.open}
           data-active={moreActive ? 'true' : undefined}
           onclick={() => moreMenu.toggle()}
-          class="group relative flex h-12 w-full items-center gap-4 overflow-hidden rounded-lg px-3 text-left transition-all duration-200
+          class="group relative flex h-12 w-full items-center gap-4 overflow-hidden rounded-lg px-4 text-left transition-all duration-200
  {moreActive
             ? 'bg-accent/15 text-accent-text shadow-accent/5 hover:bg-accent/25 shadow-sm'
             : 'text-text-muted hover:text-text-main hover:bg-black/10 dark:hover:bg-white/10'}"
@@ -400,7 +400,7 @@
         use:preloadRouteOnView={'/settings'}
         title={isExpanded ? undefined : m.settings_page_title()}
         aria-current={settingsActive ? 'page' : undefined}
-        class="group relative mt-auto flex h-12 w-full items-center gap-4 overflow-hidden rounded-lg px-3 text-left transition-all duration-200
+        class="group relative mt-auto flex h-12 w-full items-center gap-4 overflow-hidden rounded-lg px-4 text-left transition-all duration-200
    {settingsActive
           ? 'bg-accent/15 text-accent-text shadow-accent/5 hover:bg-accent/25 shadow-sm'
           : 'text-text-muted hover:text-text-main hover:bg-black/10 dark:hover:bg-white/10'}"

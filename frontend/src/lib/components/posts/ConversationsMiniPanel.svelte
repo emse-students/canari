@@ -248,7 +248,7 @@
   or the element moves by the difference).
 -->
 <aside
-  class="bg-cn-surface sticky top-(--page-column-top) hidden max-h-[calc(var(--app-viewport-height,100dvh)-var(--app-content-top)-2*var(--page-column-top))] w-[22rem] shrink-0 flex-col self-start overflow-hidden rounded-[1rem] shadow-sm transition-all duration-300 xl:flex"
+  class="bg-cn-surface rounded-panel sticky top-(--page-column-top) hidden max-h-[calc(var(--app-viewport-height,100dvh)-var(--app-content-top)-2*var(--page-column-top))] w-[22rem] shrink-0 flex-col self-start overflow-hidden shadow-sm transition-all duration-300 xl:flex"
 >
   <!-- Header. -->
   <div

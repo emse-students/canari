@@ -621,7 +621,7 @@
 
     <!-- Text area + image preview. -->
     <div
-      class="relative mb-2 rounded-[1rem] border border-black/5 bg-black/5 p-2 shadow-inner transition-colors dark:border-white/10 dark:bg-black/40"
+      class="rounded-panel relative mb-2 border border-black/5 bg-black/5 p-2 shadow-inner transition-colors dark:border-white/10 dark:bg-black/40"
     >
       <MarkdownComposerField
         bind:this={editorField}

@@ -128,6 +128,28 @@ And the one that carries the most ergonomic information:
 **A 4px corner is how Messenger says "same speaker, same minute".** The grouping is expressed
 entirely in the corner radius, with no separator, no repeated avatar and no repeated name.
 
+### 4.1 Canari's radius scale, and the concentric rule (owner, 2026-12-17)
+
+The scale is `--radius-*` in `app.css`. It departs from the measured reference in ONE place: the large desktop panels.
+
+| token | value | what has it |
+| --- | --- | --- |
+| `--radius-lg` / `--radius-xl` | 8 px | card, menu, button, and every item that sits inside a panel or a popover |
+| `--radius-2xl` | 12 px | the larger card, a popover or a segmented track (8 px item + 4 px padding) |
+| `--radius-3xl`, `--radius-bubble` | 18 px | the message bubble |
+| `--radius-panel` | **16 px** | every large desktop panel (8 px item + 8 px padding) |
+| `rounded-full` | 999 px | pill |
+
+**`--radius-panel` is ONE token for ALL the large panels of the desktop grid** (owner, 2026-12-17: they were 12 px, the navigation rail alone had gone to 16 px and the neighbours would have stayed 12): the rail (`.app-nav-rail`), the list (`.sidebar-panel`, mail folders and mail list included), the thread (`.chat-thread-panel`), `.side-panel`, `.side-panel-column`, `.app-drawer-panel`, the discussions mini panel, and the post-edit media tray. The reference measures 12 px there; Canari chose 16 px so that an 8 px item with 8 px of padding is concentric. Never write a literal (`1rem`, `rounded-[1rem]`) for one of these: use the token (`rounded-panel` in a class list), so they cannot drift apart. `concentricCorners.test.ts` reads the token and every panel rule.
+
+**The concentric rule: when a rounded item touches the edge of a rounded container, outer radius = inner radius + padding.**
+
+- Segmented controls and the theme and language pickers (`SegmentedControl.svelte`, `SettingsPreferencesSection.svelte`): track `rounded-2xl` (12) with `p-1` (4) around `rounded-lg` (8) tabs.
+- Popovers (`FloatingSurface.svelte` and `MenuList.svelte`): popover `rounded-2xl` (12) with `p-1` (4) around `rounded-lg` (8) items.
+- Desktop rail (`AppSidebar.svelte`): panel 16, `p-2` (8) around `rounded-lg` (8) items. The items carry `px-4` so that, with the 8 px of padding, the icon stays exactly where it was with the old `p-3` + `px-3`.
+- Discussions mini panel and the conversation list (`ConversationsMiniPanel.svelte`, `Sidebar.svelte`, `ConversationTile.svelte`): panel 16, 8 px of padding (`px-2` / `p-2`, `md:` only in the list so the phone does not move), `rounded-lg` tiles and call to action.
+- Post-edit tray (`EditPostForm.svelte`): tray 16, `p-2` (8) around `rounded-lg` (8) thumbnails.
+
 ## 5. The reference geometry - the bubble and the composer
 
 Measured on the live thread:
@@ -3654,14 +3676,6 @@ puts a `CAGradientLayer` mask on the title's label, over its last `2em`, only wh
 is wider than the label, mirrored for right-to-left. Every layout pass decides it from the measure,
 so no timer. NOT YET READ ON A DEVICE: the label is found by walking the subviews, which the
 configuration API does not expose. The "Ajouter un commentaire..." placeholder is not a name and stays.
-
-### Concentric nested corners (2026-12-12)
-
-When a rounded element sits inside a rounded container at the container's edge, the outer radius must equal the inner radius plus the padding between them (`R_outer = R_inner + padding`):
-
-- **Segmented controls & theme/language pickers** (`SegmentedControl.svelte`, `SettingsPreferencesSection.svelte`): outer track `rounded-2xl` (12 px) with `p-1` (4 px) and inner tabs `rounded-lg` (8 px).
-- **Popovers** (`FloatingSurface.svelte` + `MenuList.svelte`): popover `rounded-2xl` (12 px) with `p-1` (4 px) and menu items `rounded-lg` (8 px).
-- **Desktop navigation rail & discussions mini-panel** (`AppSidebar.svelte`, `app.css` `.app-nav-rail`, `ConversationsMiniPanel.svelte`, `ConversationTile.svelte`, `EditPostForm.svelte` media tray): outer surface `1rem` (16 px) with `8 px` padding (`p-2` / `px-2`) and inner items/buttons `rounded-lg` (8 px).
 
 ## The mail composer follows Gmail Android's compose screen (owner, 2026-12-14)
 
