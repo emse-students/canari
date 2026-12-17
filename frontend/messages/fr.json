@@ -8743,6 +8743,8 @@
   "minesweeper_ach_infinity_desc": "Gagner des parties classées.",
   "minesweeper_ach_back_name": "I'll be back",
   "minesweeper_ach_back_desc": "Battre son propre record.",
+  "minesweeper_ach_youllbeback_name": "You'll be back",
+  "minesweeper_ach_youllbeback_desc": "Repasser devant quelqu'un qui t'avait dépassé.",
   "minesweeper_ach_topgun_name": "Top Gun",
   "minesweeper_ach_topgun_desc": "Entrer dans le top 10 du classement général.",
   "minesweeper_ach_highlander_name": "Il ne peut en rester qu'un",

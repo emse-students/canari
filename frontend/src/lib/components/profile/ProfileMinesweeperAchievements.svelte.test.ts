@@ -76,7 +76,7 @@ describe('the profile minesweeper achievements', () => {
     // The 26 other public ones stay visible, greyed.
     expect(
       document.querySelectorAll('[data-testid="minesweeper-achievement-locked-public"]')
-    ).toHaveLength(26);
+    ).toHaveLength(27);
     const locked = document.querySelectorAll('[data-testid="minesweeper-achievement-locked"]');
     expect(locked).toHaveLength(2);
     expect(locked[0].textContent).toContain(m.minesweeper_ach_locked_title());

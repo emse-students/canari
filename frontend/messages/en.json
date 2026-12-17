@@ -8743,6 +8743,8 @@
   "minesweeper_ach_infinity_desc": "Win ranked games.",
   "minesweeper_ach_back_name": "I'll be back",
   "minesweeper_ach_back_desc": "Beat your own record.",
+  "minesweeper_ach_youllbeback_name": "You'll be back",
+  "minesweeper_ach_youllbeback_desc": "Pass someone who had passed you.",
   "minesweeper_ach_topgun_name": "Top Gun",
   "minesweeper_ach_topgun_desc": "Enter the top 10 of the overall ranking.",
   "minesweeper_ach_highlander_name": "There can be only one",

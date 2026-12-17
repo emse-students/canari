@@ -83,3 +83,25 @@ ranking; the "N succes" counter still opens the player page.
 
 `GET minesweeper/stats` stays on the server for installed builds that call it ([legacy](../../legacy-compatibility.md)); this
 build does not.
+
+## "You'll be back" (owner, 2026-12-17)
+
+A new EVENT, not secret: a win that is the player's new best AND passes, in the general ranking, a rival who had passed them
+before. Fr "Repasser devant quelqu'un qui t'avait dépassé.", en "Pass someone who had passed you." (charter principle 3: it
+rewards a moment, it brings nobody back).
+
+- **"Had passed" is read from the stored scores and their `verifiedAt`, never from a rank log.** For a rival R and the win W of
+  player P: P's best was strictly ahead of R's best at some instant (an instant of either player's scores, both having a best), then
+  a later score of R beat P's best, and W now beats R's best. Strict everywhere: an equal time passes nobody; behind from the start
+  counts for nothing; a banned rival (or one across the review cohort) is no rival; a removed score is simply not a row.
+- **Judged in `awardEvents`** (`/* ach:youllbeback */`), one bounded query over the players who scored before the win; credited to
+  the win's score, gone only with it (like `back` and `topgun`).
+- **Caught up once, silently, in migration 231** (the only number granted): to each player's EARLIEST qualifying win, credited to
+  that score and dated by its `verifiedAt`; `ON CONFLICT DO NOTHING`, so a replay adds nothing. The review cohort is not known to SQL
+  there (it holds no real player). The local replay list marks 231 `skip` (not schema-only), like 221.
+- **The meta "any%" is now sticky.** It is "every other achievement held", so adding one would have taken it from every holder who
+  lacks the newcomer. A held `anypct` row now stays held (the meta of someone who earned it is not revoked by a later addition).
+  The cost: a removed score no longer revokes it. Accepted, it is a milestone and nobody loses what they had.
+- The art is a simple powdered white wig (a placeholder; the medal comes from the later design work). Tests: PostgreSQL
+  `minesweeper.youllbeback.integration.spec.ts` (passed then repassed, behind from the start, banned rival, removed score, two
+  rivals, equal time, the catch-up and its replay).

@@ -457,6 +457,11 @@ describe('the judge', () => {
       expect(keys([], [], everyOther)).toContain('anypct:0');
       expect(keys([], [], everyOther.slice(1))).not.toContain('anypct:0');
     });
+
+    it('"Any%" is never lost to an achievement added after it was earned', () => {
+      // The held meta itself is passed in: the catalogue grew ("You\'ll be back") and this player lacks the newcomer.
+      expect(keys([], [], [...everyOther.slice(1), 'anypct:0'])).toContain('anypct:0');
+    });
   });
 
   it('the secret ones are the nine of the owner and only those', () => {
@@ -464,7 +469,7 @@ describe('the judge', () => {
       ['ban', 'chief', 'lounes', 'midi', 'og', 'paris', 'super8', 'tchao', 'trap'].sort()
     );
     expect(isSecretAchievement('kachow')).toBe(false);
-    expect(CATALOGUE).toHaveLength(36);
+    expect(CATALOGUE).toHaveLength(37);
   });
 });
 

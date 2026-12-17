@@ -237,7 +237,11 @@ export class MinesweeperAchievementsService {
       held
         .filter((h) => {
           const kind = achievementDef(h.achievement)?.kind;
-          return (kind === 'event' && h.scoreId !== null) || kind === 'declared';
+          return (
+            (kind === 'event' && h.scoreId !== null) ||
+            kind === 'declared' ||
+            h.achievement === 'anypct'
+          );
         })
         .map((h) => achievementKey({ id: h.achievement, tier: h.tier }))
     );
@@ -392,6 +396,46 @@ export class MinesweeperAchievementsService {
       [userId, scoreId]
     )) as unknown[];
     if (beaten.length > 0) await award('back', scoreId);
+
+    // "You'll be back": this win is the player's new best AND takes the place back from a rival who had passed them.
+    // "Had passed" is read from the stored scores (their `verifiedAt`), not from a rank log: at some earlier instant
+    // the player's best was strictly ahead of the rival's, then a later score of the rival beat the player's best,
+    // and now this win beats the rival's best. Strict everywhere (an equal time passes nobody), behind from the start
+    // counts for nothing, a banned rival or one on the other side of the review cohort is no rival, and a removed
+    // score is simply not a row. One bounded query: the rivals are the players who scored before this win.
+    const repassed = (await em.query(
+      `/* ach:youllbeback */
+       SELECT w.id FROM minesweeper_scores w
+       WHERE w.id = $2 AND w."userId" = $1
+         AND w."durationMs" < (SELECT MIN(p."durationMs") FROM minesweeper_scores p
+                               WHERE p."userId" = $1 AND p."verifiedAt" < w."verifiedAt")
+         AND EXISTS (
+           SELECT 1 FROM (
+             SELECT DISTINCT s."userId" AS rid FROM minesweeper_scores s
+             WHERE s."userId" <> $1 AND s."verifiedAt" <= w."verifiedAt"
+               AND NOT EXISTS (SELECT 1 FROM minesweeper_bans b WHERE b."userId" = s."userId")
+               AND ${sameSideAsSql(userId, 's."userId"')}
+           ) rv
+           WHERE w."durationMs" < (SELECT MIN(x."durationMs") FROM minesweeper_scores x
+                                   WHERE x."userId" = rv.rid AND x."verifiedAt" <= w."verifiedAt")
+             AND EXISTS (
+               SELECT 1 FROM minesweeper_scores r
+               WHERE r."userId" = rv.rid AND r."verifiedAt" < w."verifiedAt"
+                 AND r."durationMs" < (SELECT MIN(p."durationMs") FROM minesweeper_scores p
+                                       WHERE p."userId" = $1 AND p."verifiedAt" < r."verifiedAt")
+                 AND EXISTS (
+                   SELECT 1 FROM minesweeper_scores pu
+                   WHERE pu."userId" IN ($1, rv.rid) AND pu."verifiedAt" < r."verifiedAt"
+                     AND (SELECT MIN(p."durationMs") FROM minesweeper_scores p
+                          WHERE p."userId" = $1 AND p."verifiedAt" <= pu."verifiedAt")
+                       < (SELECT MIN(x."durationMs") FROM minesweeper_scores x
+                          WHERE x."userId" = rv.rid AND x."verifiedAt" <= pu."verifiedAt")
+                 )
+             )
+         )`,
+      [userId, scoreId]
+    )) as unknown[];
+    if (repassed.length > 0) await award('youllbeback', scoreId);
 
     const overall = await this.standingAt(em, userId, scoreId, 'overall');
     // "Top Gun" and "Il ne peut en rester qu'un" reward a win that IS the player's best at that moment: a slower win

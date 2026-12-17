@@ -57,6 +57,7 @@ export const CATALOGUE: readonly AchievementDef[] = [
   def('magritte', 'win'),
   def('infinity', 'win', 3),
   def('back', 'event'),
+  def('youllbeback', 'event'),
   def('topgun', 'event'),
   def('highlander', 'event'),
   def('king', 'event'),
@@ -513,7 +514,9 @@ export function derivedAchievements(
       ? have.has(`${d.id}:${d.tiers}`)
       : have.has(`${d.id}:0`) || (d.id === 'goldmine' && out.has('goldmine:0'))
   );
-  if (everyOther) grant('anypct', 0, null);
+  // Sticky: the catalogue grows, and a player who held the meta when it did must not lose it to a newcomer they
+  // could not have earned yet ("You'll be back" was added after the meta existed).
+  if (everyOther || held.has('anypct:0')) grant('anypct', 0, null);
   return [...out.values()];
 }
 
