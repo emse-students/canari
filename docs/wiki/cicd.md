@@ -4111,10 +4111,10 @@ Both names live ONCE, in the workflow's top-level `env` (`MAINTAINER_LOGIN`, `RE
 
 | Author | Event | Armed? |
 | --- | --- | --- |
-| the maintainer's account, Dependabot, the App's lockfile refresh | opened, ready, push | as before: yes, no label and no approval needed. A label or a review on their pull request does nothing, and taking the label off never undoes it |
+| the maintainer's account, Dependabot, the App's lockfile refresh | opened, ready, push | as before: yes, no label and no approval needed. A label on their pull request does nothing, and taking the label off never undoes it |
 | anyone else with write access | opened or push, **no label** | no; the run summary says "waits for the `ready-to-merge` label" |
 | same | label, **no approval of the current head** | no; the summary says a maintainer has not approved the current commit yet |
-| same | label put by a login with write access, then a maintainer approves (`pull_request_review`) | yes, armed by the review: the arming is judged again whichever of the two came first |
+| same | label put by a login with write access, then a maintainer approves | **no, until the label is put on again** (take it off and back on): an approval raises no run, see below |
 | same | approval first, then the label | yes, armed by the label |
 | same | label put by a login with only triage or read access | no, said in the summary: the LATEST label event decides, so a triage relabel after the author's label is not believed |
 | same | label removed (`unlabeled`) | disarmed, if armed |
@@ -4148,8 +4148,10 @@ commit status **`Maintainer approval`** on the head (`success` for the three aut
 needed" - and for a valid approval; `pending`, never red, otherwise), and it hands the verdict and the
 head it judged to the arming step through its outputs. That step arms only on `true` for the SAME head it
 arms, and the direct merge of an already mergeable pull request is inside that step, so **the arming and
-the direct merge wait for the one function**. A review raises `pull_request_review`, which runs the same
-job in the same concurrency group, so an approval arrives as an arming when the label was already there.
+the direct merge wait for the one function**. **A review raises no run** (2026-12-17): the `pull_request_review` trigger was removed because every run it raised ended in `startup_failure`
+(no job, no message) whatever the file said - on #5005 a minimal file at `arm-auto-merge.yml` failed on that event while its byte-identical copy at another
+path ran, so the cause is that workflow's identity on GitHub's side, not its content, and the file cannot fix it. So the label, not the approval, re-judges the arming:
+approve the last commit, THEN label (or relabel).
 **The decision is a function of the STATE, never of the event**: last label event `unlabeled`, or a verdict that is not `true`
 (or a label put by a triage account) = disarm if armed; never labelled = a writer's own arming is left alone. And **nothing is
 cancelled** (`cancel-in-progress: false`; GitHub keeps the newest pending run, which reads the state after every older one):
@@ -4207,8 +4209,7 @@ follows the approval of its LAST commit, and a maintainer merges it with GitHub'
   boolean comparison of two repository names). The `approval` step reads the reviews through the API and
   posts `Maintainer approval` on the head it read: `success` only for an approval of that very head by a
   maintainer who is neither the author nor a pusher, `pending` otherwise. A fork is never exempt (the
-  owner's login included). A `pull_request_review` event from a fork carries a read-only token and no
-  secrets, so the job is skipped for it: the status is refreshed by the next `synchronize`, `labeled`,
+  owner's login included). No review event runs this job (see above): the status is refreshed by the next `synchronize`, `labeled`,
   `unlabeled` or `reopened` run, which is why the maintainer labels after approving (steps below).
 - **A push after the approval drops it.** The `synchronize` run posts `pending` on the new head and the
   old head's `success` stays on the old commit: the new head has no approving status, so GitHub's merge
@@ -4238,7 +4239,7 @@ follows the approval of its LAST commit, and a maintainer merges it with GitHub'
 - **Withdrawing an approval on a fork**: dismiss the review (or request changes), THEN remove and add
   the label back: the `labeled` run re-reads the live reviews and posts `pending`. Until then the status
   still says `success` on that commit, so do not merge. (Re-running the latest run does not work: after a
-  review it is the skipped `pull_request_review` run.)
+  review there is no run to re-run: only a label event refreshes it.)
 - **First-time contributors** need a maintainer's click on "Approve and run workflows" before `ci.yml`
   starts on their first pull request; that click is the CI's, and no part of the arming.
 - **Who can enable auto-merge or merge** (read from the ruleset on 2026-12-17, nothing changed): the
