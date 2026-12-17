@@ -4169,7 +4169,7 @@ approval of the head is read, so the second maintainer must dismiss or review ag
 not hide another valid one; if no valid one exists the verdict is `unknown`, which fails closed. The step
 is not named like the context it posts, so a green job can never satisfy the required check.
 `maintainer-approval.test.sh` and `arm-auto-merge-app.test.sh` (B39) pin each case and a mutation of each
-gate. The review runs of Dependabot's pull requests and of forks are skipped (no secrets, read-only token); a fork's approval is seen by the `labeled` run instead (see the fork rows above and [the fork path](#a-forks-pull-request-merges-by-itself-the-same-two-keys-2026-12-17)).
+gate. The review runs of Dependabot's pull requests and of forks are skipped (no secrets, read-only token); a fork's approval is seen by the `labeled` run instead (see the fork rows above and [the fork path](#a-forks-pull-request-merges-by-itself-with-the-same-two-keys-2026-12-17)).
 
 **The exact ruleset change (the owner makes it, after this merges and after one pull request showed the
 status on its head).** Ruleset `22152902`, rule "Require status checks to pass": ADD the context

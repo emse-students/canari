@@ -4,7 +4,7 @@ Decision of 2026-12-17, requested by the lead after #4973: the ruleset of `main`
 status `Maintainer approval`, and the arming job skipped forks, so a student's fork pull request could
 only be merged with an admin bypass. Charter: principle 5 (community: a newcomer's first contribution
 must work) and principle 7 (simplicity: one function judges everybody). Mechanism and the truth table:
-[cicd](../../cicd.md#a-forks-pull-request-merges-by-itself-the-same-two-keys-2026-12-17).
+[cicd](../../cicd.md#a-forks-pull-request-merges-by-itself-with-the-same-two-keys-2026-12-17).
 
 1. **A fork is judged, not skipped.** On `pull_request_target` (base context) the same steps run:
    a maintainer's approval of the current head and the `ready-to-merge` label put on by a login with
