@@ -54,6 +54,7 @@ export type WaitlistTrigger =
   | 'hold-release'
   | 'refund'
   | 'form-edit'
+  | 'answer-edit'
   | 'collection-resumed'
   | 'by-hand';
 

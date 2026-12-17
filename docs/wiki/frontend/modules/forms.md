@@ -4554,6 +4554,7 @@ the form. The rule is `apps/social-service/src/forms/option-quota.ts`; the clien
   | `expired` / `cancelled` / lapsed -> `paid` | `markPaid`, so the Lydia callback, the return page, the reconciliation sweep and the late-payment path | `optionsOverbookedByRow` in the `!holdsSeat` branch: lands `paid_over_capacity` |
   | `paid_over_capacity` -> `paid` (its waiting twin deleted) | `planPromotion`, the choke point of the automatic AND the manual promotion | `optionsOverbookedByRow`, the waiting twin excluded too: a filled option leaves it over capacity (WARN, refund owed) and the waiting twin STAYS waiting (see below) |
   | `pending` -> `payment_due` (restore, a resume of a promoted answer that could not issue its request) | `releaseUnissuedRow` / `moveLockedSubmission` | nothing: the row counted while `pending`, and comes back with its hold counted from the PROMOTION, so a lapsed one is simply no longer counted - it never re-enters |
+  | a pick moved OFF a limited option (frees a place) | `editAnswer` | promotes the waiting list in the SAME transaction (`promoteFromWaitlist`, trigger `answer-edit`), told after the commit, like every freeing that writes a row |
   | `waiting` -> `free` / `pending_cash` / `payment_due` | the promotion | nothing: `waiting` already counts (QUOTA_COUNTED_SQL) |
   | `pending_cash` -> `paid`, `pending` -> `payment_due`, any counted -> `cancelled` / `expired` / `refunded` | manager actions, the expiry job, refunds, account erasure | nothing: counted to counted, or only a release |
 
@@ -4568,8 +4569,7 @@ the form. The rule is `apps/social-service/src/forms/option-quota.ts`; the clien
   before it converts, so the conversion cannot overbook. The same check guards a plain waiting answer: one whose own
   option filled meanwhile (a quota lowered, a refunded twin whose pick counts again) stays waiting too. The
   automatic promotion passes to the NEXT in line (the list is read again past the answers that stayed, so the head
-  never blocks it); the promotion by hand answers 409 `WAITLIST_PAID_TWIN_FULL` (the client shows its generic
-  refusal) and moves nothing; nobody is told, since the notice follows a promotion. **The state is accused ONCE, where
+  never blocks it); the promotion by hand answers 409 `WAITLIST_PAID_TWIN_FULL` (the client words it: `form_refusal_waitlist_paid_twin_full`) and moves nothing; nobody is told, since the notice follows a promotion. **The state is accused ONCE, where
   it is entered**: `markPaid` logs the refund owed at ERROR when the payment lands over capacity; each promotion
   pass only logs at debug that the answer stays. **The manager's list says it**: `getSubmissions` marks such an
   answer `paidTwinOverCapacity` and the status pill reads "En attente · a deja paye, remboursement du".
@@ -4580,8 +4580,10 @@ the form. The rule is `apps/social-service/src/forms/option-quota.ts`; the clien
   `OPTION_FULL` raised before the settle of a row that names a request first READS that request (read-only,
   `paidBeforeFullRefusal`): read paid, it is recorded like a callback (`markPaid`, over capacity when nothing is
   left: a refund is owed) and the payer is answered `alreadyPaid`; read open, declined or cancelled, the refusal
-  stands; a read that fails or answers `unknown` is `PREVIOUS_PAYMENT_OPEN`, as the settle itself answers an unknown
-  state - never "no place left" over money that may have left the account. **The hold is judged again under the
+  stands; a read that fails NOW or answers `unknown` is `PREVIOUS_PAYMENT_OPEN`, as the settle itself answers an unknown
+  state; a request that can NEVER be read (no `request_uuid`, written before migration 084, or no recorded Business)
+  is `PREVIOUS_PAYMENT_UNVERIFIED` (accused at WARN: no promise of a wait, the payer is sent to the organisers, as for
+  any earlier request that stays unverifiable) - never "no place left" over money that may have left the account. **The hold is judged again under the
   lock** (`resumePayment`, database clock): one that lapsed during the call to Lydia asks for the form's capacity
   AND the option's places again, so it cannot re-enter over a full quota (the old "decided once" rule, which
   let it, is gone; a refusal then comes after the request was cancelled, nothing charged, the answer retryable). The person and the managers are told

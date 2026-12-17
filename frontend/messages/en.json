@@ -3421,6 +3421,7 @@
   "form_status_payment_due": "Payment due",
   "form_refusal_waitlist_not_waiting": "This answer is no longer on the waiting list.",
   "form_refusal_waitlist_no_payment_path": "This person would pay by a method the form no longer accepts. Turn it back on, or remove their answer.",
+  "form_refusal_waitlist_paid_twin_full": "This person already paid when their option was full: a refund is owed, and their answer cannot be seated until their option has a place. Refund them, or wait for a place to free up.",
   "form_waitlist_join_button": "Join the waiting list",
   "form_waitlist_join_note": "The form is full. Join the waiting list: if a spot opens up, you will be registered automatically and notified.",
   "form_waitlist_joined": "You are on the waiting list.",

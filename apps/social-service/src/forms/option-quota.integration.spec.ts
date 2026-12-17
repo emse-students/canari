@@ -462,6 +462,21 @@ maybe('a quota per option, against PostgreSQL', () => {
         takeLogged('warn', /^\[Forms\] Payment on submission .* landed OVER CAPACITY .*$/);
       });
 
+      it('a request that can never be read is PREVIOUS_PAYMENT_UNVERIFIED, no promise of a wait', async () => {
+        const formId = await paidForm();
+        const gone = await expiredWithRequest(formId, U(1));
+        await ds.query(`UPDATE submissions SET "stripeSessionId" = NULL WHERE id = $1`, [gone]);
+        await row(formId, U(2), 'paid', { totalPaid: 500 });
+        expect(
+          await refusal(service.resumePayment(gone, U(1), { payerEmail: 'a@example.org' }))
+        ).toEqual({ status: 409, code: 'PREVIOUS_PAYMENT_UNVERIFIED' });
+        takeLogged(
+          'warn',
+          /^\[Forms\] submission .*: refused OPTION_FULL, but its request can NEVER be read \(no request_uuid\).*$/
+        );
+        expect(await statusOf(gone)).toBe('expired');
+      });
+
       it('a request read open still refuses OPTION_FULL, and an unreadable one is PREVIOUS_PAYMENT_OPEN', async () => {
         const formId = await paidForm();
         const gone = await expiredWithRequest(formId, U(1));
@@ -577,6 +592,28 @@ maybe('a quota per option, against PostgreSQL', () => {
       const waitingRow = await ds.getRepository(Submission).findOneByOrFail({ id: waiting });
       const logger = { warn: jest.fn(), debug: jest.fn() };
       expect(await ds.transaction((m) => planPromotion(m, waitingRow, logger))).toBeNull();
+    });
+
+    it('an answer change that frees a limited option promotes the waiting list in the same step', async () => {
+      const formId = await makeForm({
+        maxSubmissions: 5,
+        waitlistEnabled: true,
+        allowAnswerEdit: true,
+        items: [{ ...BUS[0], options: options(1) }] as any,
+      });
+      const holder: any = await send(formId, U(1)); // takes the one place of "Oui"
+      const waiting = await row(formId, U(3), 'waiting', { waitlistOrder: '1' });
+      // The waiting answer wants "Oui" too: its option is full, so it stays waiting.
+      await service.promoteWaitlist(formId, 'by-hand');
+      expect(await statusOf(waiting)).toBe('waiting');
+      // The holder moves to "Non": the place of "Oui" is free, the waiting answer is promoted.
+      await service.editAnswer(formId, holder.submissionId, U(1), { 'q-bus': 'o-no' });
+      expect(await statusOf(waiting)).toBe('free');
+      // This harness wires no notifier: the notice is owed, and said so.
+      takeLogged(
+        'error',
+        /^\[WAITLIST\] 1 promotion\(s\) committed with no notifier wired - their notices are owed$/
+      );
     });
 
     it('a row that already holds its seat is never refused by a quota lowered afterwards', async () => {

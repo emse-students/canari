@@ -188,6 +188,8 @@ import {
   hasOptionQuota,
   normaliseOptionQuotas,
   optionsOverbookedByRow,
+  pickedLimited,
+  quotaOptionsOf,
 } from './option-quota';
 import type { AnswerFormatRule } from './answer-format';
 import {
@@ -5516,54 +5518,81 @@ export class FormsService {
     }
     const { stored, newFiles } = await this.judgeEdit(form, before, answersIn, tag);
 
-    return this.submissionRepo.manager.transaction('READ COMMITTED', async (manager) => {
-      // The association BEFORE the form: the lock order its delete takes (association first).
-      await this.assertAssociationLiveUnderLock(manager, form, 'answer edit');
-      await lockFormSeats(manager, formId);
-      const row = await manager.findOne(Submission, {
-        where: { id: submissionId, formId },
-        lock: { mode: 'pessimistic_write' },
-      });
-      if (!row || row.userId !== userId) throw answerNotFound();
-      const isAnswer = await manager.count(Submission, {
-        where: answerHoldingWhere(formId, { id: row.id }),
-      });
-      if (isAnswer === 0) {
-        this.logger.log(`[FORM_EDIT] refused ${tag}: the row is ${row.paymentStatus}, no answer`);
-        throw answerNotEditable();
-      }
-      // The invariant, on the row as it is NOW: every locked answer is written back unchanged. A
-      // retry that re-priced the row, or a grant that locked one more question, since the read above
-      // is seen here and refuses rather than overwrites.
-      for (const itemId of rowLockedItemIds(form, row)) {
-        if (!sameAnswer(stored[itemId], row.answers?.[itemId])) {
-          this.logger.warn(`[FORM_EDIT] refused ${tag}: locked ${itemId} moved under the edit`);
-          throw answerLocked(itemId);
+    let promoted: PromotedAnswer[] = [];
+    const outcome = await this.submissionRepo.manager.transaction(
+      'READ COMMITTED',
+      async (manager) => {
+        // The association BEFORE the form: the lock order its delete takes (association first).
+        await this.assertAssociationLiveUnderLock(manager, form, 'answer edit');
+        await lockFormSeats(manager, formId);
+        const row = await manager.findOne(Submission, {
+          where: { id: submissionId, formId },
+          lock: { mode: 'pessimistic_write' },
+        });
+        if (!row || row.userId !== userId) throw answerNotFound();
+        const isAnswer = await manager.count(Submission, {
+          where: answerHoldingWhere(formId, { id: row.id }),
+        });
+        if (isAnswer === 0) {
+          this.logger.log(`[FORM_EDIT] refused ${tag}: the row is ${row.paymentStatus}, no answer`);
+          throw answerNotEditable();
         }
+        // The invariant, on the row as it is NOW: every locked answer is written back unchanged. A
+        // retry that re-priced the row, or a grant that locked one more question, since the read above
+        // is seen here and refuses rather than overwrites.
+        for (const itemId of rowLockedItemIds(form, row)) {
+          if (!sameAnswer(stored[itemId], row.answers?.[itemId])) {
+            this.logger.warn(`[FORM_EDIT] refused ${tag}: locked ${itemId} moved under the edit`);
+            throw answerLocked(itemId);
+          }
+        }
+        // A pick of a limited option the row did not hold takes a place of it: judged under the lock,
+        // like a submit (`option-quota.ts`). A pick it already held stays, whatever the quota says now.
+        await assertOptionPlaces(manager, formId, form.items ?? [], stored, {
+          exceptSubmissionId: row.id,
+          alreadyHeld: row.answers,
+        });
+        const claimed = newFiles.filter((file) => row.answers?.[file.itemId] !== file.fileId);
+        if (claimed.length > 0) {
+          await this.formFiles.attach(manager, row, formId, userId, claimed);
+        }
+        await manager.update(Submission, row.id, {
+          answers: stored as Record<string, any>,
+          editedAt: () => 'now()',
+        });
+        const written = await manager.findOne(Submission, {
+          where: { id: row.id },
+          select: { id: true, editedAt: true },
+        });
+        this.logger.log(
+          `[FORM_EDIT] answer changed ${tag} status=${row.paymentStatus} files=${claimed.length}`
+        );
+        // A pick moved OFF a limited option frees a place of it: the answers waiting for it are
+        // promoted in THIS transaction, as every freeing that writes a row does (`waitlist.ts`), and
+        // told after the commit. Judged on the picks of the limited options only.
+        const limited = quotaOptionsOf(form.items ?? []);
+        const freed =
+          limited.length > 0 &&
+          pickedLimited(limited, row.answers ?? {}).some(
+            (option) => !pickedLimited(limited, stored).includes(option)
+          );
+        if (freed) {
+          this.logger.log(
+            `[FORM_EDIT] ${tag}: a limited option was freed - promoting the waiting list`
+          );
+          promoted = await promoteFromWaitlist(
+            manager,
+            formId,
+            'answer-edit',
+            this.logger,
+            this.onlineCollects
+          );
+        }
+        return { submissionId: row.id, editedAt: written?.editedAt ?? null };
       }
-      // A pick of a limited option the row did not hold takes a place of it: judged under the lock,
-      // like a submit (`option-quota.ts`). A pick it already held stays, whatever the quota says now.
-      await assertOptionPlaces(manager, formId, form.items ?? [], stored, {
-        exceptSubmissionId: row.id,
-        alreadyHeld: row.answers,
-      });
-      const claimed = newFiles.filter((file) => row.answers?.[file.itemId] !== file.fileId);
-      if (claimed.length > 0) {
-        await this.formFiles.attach(manager, row, formId, userId, claimed);
-      }
-      await manager.update(Submission, row.id, {
-        answers: stored as Record<string, any>,
-        editedAt: () => 'now()',
-      });
-      const written = await manager.findOne(Submission, {
-        where: { id: row.id },
-        select: { id: true, editedAt: true },
-      });
-      this.logger.log(
-        `[FORM_EDIT] answer changed ${tag} status=${row.paymentStatus} files=${claimed.length}`
-      );
-      return { submissionId: row.id, editedAt: written?.editedAt ?? null };
-    });
+    );
+    await this.tellPromoted(promoted);
+    return outcome;
   }
 
   /**
@@ -6075,7 +6104,9 @@ export class FormsService {
    * - read PAID: recorded as a callback would record it (`markPaid`: over capacity, a refund owed)
    *   and `true` is answered, the caller answers `alreadyPaid`;
    * - read open, declined or cancelled: the refusal stands (rethrown, nothing was paid);
-   * - the read FAILS, cannot be made (no uuid, no Business) or answers `unknown`: the state is UNKNOWN, answered as
+   * - a request that can NEVER be read (no uuid, no Business): `PREVIOUS_PAYMENT_UNVERIFIED`, which
+   *   promises no wait and sends the payer to the organisers;
+   * - the read FAILS now or answers `unknown`: the state is UNKNOWN, answered as
    *   `settleRequestAtProvider` answers one - `PREVIOUS_PAYMENT_OPEN`, never "full".
    * A row naming no request has nothing to read: the refusal stands.
    */
@@ -6097,13 +6128,27 @@ export class FormsService {
     this.logger.log(
       `[Forms] ${row.id}: refused ${code} before settling, but the row names a request: reading it first`
     );
+    // CAN NEVER BE READ (a request with no uuid to read it by - written before migration 084 - or
+    // no recorded Business): retrying changes nothing, so no "try again in 30 minutes". Answered as
+    // the older-unverified rows elsewhere are (`paymentUnverified`): a typed 409 that promises no
+    // wait and sends the payer to the organisers, accused at WARN.
+    const connectAccountId = form.associationId
+      ? await requestAccountOf(this.submissionRepo, row.id, 'refusalRead')
+      : null;
+    if (!connectAccountId || !row.stripeSessionId) {
+      this.logger.warn(
+        `[Forms] submission ${row.id}: refused ${code}, but its request can NEVER be read ` +
+          `(${!row.stripeSessionId ? 'no request_uuid' : 'no recorded Business'}) - a payment may exist ` +
+          `unseen, the payer is sent to the organisers`
+      );
+      throw new ConflictException({
+        code: PREVIOUS_PAYMENT_UNVERIFIED,
+        message: 'A previous payment of this answer could not be verified with Lydia.',
+      });
+    }
+    // CANNOT BE READ NOW (a failed call): the state is unknown, the next try asks again.
     let state: RequestState;
     try {
-      const connectAccountId = form.associationId
-        ? await requestAccountOf(this.submissionRepo, row.id, 'refusalRead')
-        : null;
-      if (!connectAccountId) throw new Error('the row records no Business to read it with');
-      if (!row.stripeSessionId) throw new Error('no request_uuid to read the state by');
       ({ state } = await this.readRequestState(row.stripeSessionId, connectAccountId));
     } catch (err: unknown) {
       throw this.previousPaymentOpen(row.id, err instanceof Error ? err.message : String(err));
