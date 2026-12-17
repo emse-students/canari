@@ -317,6 +317,18 @@ describe('a conversation read in one TAB of a browser', () => {
     expect(follower2.get('g1')!.unreadCount).toBe(0);
   });
 
+  it('a relay whose seed is NOT raised (duplicate or late) never zeroes a row newer than the seed', () => {
+    const other = dmDevice(true);
+    const c0 = other.get('g1')!;
+    // This tab already holds the seed 1000 (saved before a reload) and counts m2 (2000) as unread.
+    other.set('g1', { ...c0, localReadSeed: 1000, unreadCount: 1 });
+    // The same clear arrives again; readAt is the leader's newest row, which is not newer than here.
+    publishConversationRead('g1', 2000, undefined, 1000);
+    for (const event of tabChannel) deliverOne(event, other, 'me', () => false);
+    expect(other.get('g1')!.unreadCount).toBe(1);
+    expect(other.get('g1')!.localReadSeed).toBe(1000);
+  });
+
   it('a STALE relay (older seed than the one held here) never lowers the seed or raises the count', () => {
     const other = dmDevice(true);
     const c0 = other.get('g1')!;

@@ -37,12 +37,12 @@ of `publishConversationRead`.
    (accepted: its badges stay until read there, as before).
 6. **Catch-up is the per-device queue, and ONLY it.** Every device holds its own delivery queue, so a
    device that was offline gets the frame when it reconnects, like any control frame. A mutation frame is
-   durable in the group's log, but a replay of that log (a device restoring from it, or re-reading it after
-   a state loss) carries no delivery time of the frame (as `commitReplay.ts` carries none for commits), and
-   decision 2 refuses a `discussions_cleared` without it, so a replayed frame is refused, logged, never
-   guessed at with the receiver's clock. What a
-   device restoring from the log gets is every row counted from its own state (its seeds and watermarks):
-   the badges the other device cleared come back there, a stale badge and never a hidden message.
+   durable in the group's log, but a replay of that log is not the
+   live path: `applyReplaySystemEvent` (`utils/chat/historySystemEvents.ts`) has no branch for
+   `discussions_cleared` and ignores it, and a replayed frame would lack the server delivery time the live
+   handler requires (decision 2), so it could not be applied safely anyway. What a device restoring from
+   the log gets is every row counted from its own state (its seeds and watermarks): the badges the other
+   device cleared come back there, a stale badge and never a hidden message.
 7. **Old installed apps** ignore the unknown event and ACK it ([legacy-compatibility](../../legacy-compatibility.md)):
    their badges stay until read there, as before.
 
@@ -52,7 +52,7 @@ A device applying the frame tells its other tabs through the count-only form of 
 `routeTabReadEvent` used to zero a follower's badge whenever its newest row was not newer than the
 event's `readAt`, whatever the seed covered, so a row newer than `upTo` (kept counted by the leader) was
 shown read in every other tab. A follower now recounts from a raised seed with the SAME function the
-leader uses (`recountUnderSeed` in `readState.ts`); with no raised seed the old "selection" rule stands.
+leader uses (`recountUnderSeed` in `readState.ts`); an event carrying a seed recounts whether or not it raises it (a duplicate or late relay never zeroes a newer row); only a seedless selection keeps the old "nothing newer than readAt" rule.
 The frame names the group id; the receiver resolves it to its map key (`resolveConversationKey`), since a
 direct conversation is keyed by its contact, or a legacy `self::sender` key, on many devices.
 

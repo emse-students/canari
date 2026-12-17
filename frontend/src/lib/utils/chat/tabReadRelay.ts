@@ -117,16 +117,17 @@ export function routeTabReadEvent<C extends ReadConversation>(
     // recounts from the messages (old count + 1) and this tab's own save writes the row WITHOUT it.
     let base = target;
     const seed = parseLocalReadSeed(event.seed);
-    const raised = seed !== null && seed > (parseLocalReadSeed(target.localReadSeed) ?? 0);
-    if (raised) {
-      base = { ...target, localReadSeed: seed };
-      // A SEED SPEAKS FOR WHAT IT COVERS, NOT FOR `readAt`: a clear that names a time older than the
-      // newest row (`discussions_cleared` from another device) must leave a newer row counted, so the
-      // count is recounted from the seed exactly as the leader recounted it (`withSeedRaisedTo`).
-      conversations.set(event.conversationId, {
-        ...base,
-        unreadCount: recountUnderSeed(base, me),
-      });
+    if (seed !== null) {
+      // A SEED SPEAKS FOR WHAT IT COVERS, NOT FOR `readAt`, raised or not: a duplicate, a late relay or
+      // a tab that reloaded with the seed already saved must still leave a row newer than the seed
+      // counted. The count is recounted from the higher of the two seeds exactly as the leader
+      // recounted it (`withSeedRaisedTo`), and it only ever falls.
+      const held = parseLocalReadSeed(target.localReadSeed) ?? 0;
+      if (seed > held) base = { ...target, localReadSeed: seed };
+      const count = recountUnderSeed(base, me);
+      if (base !== target || count !== (target.unreadCount ?? 0)) {
+        conversations.set(event.conversationId, { ...base, unreadCount: count });
+      }
     } else if ((target.lastMessageAt ?? 0) <= event.readAt) {
       conversations.set(event.conversationId, { ...base, unreadCount: 0 });
     }
