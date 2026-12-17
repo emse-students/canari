@@ -208,6 +208,11 @@ pub(crate) async fn recharger_mls_au_resume(
     })
     .await
     .map_err(|e| e.to_string())?
+    // THE HAND-OFF ENDS ONLY WHEN THE RELOAD ANSWERED: what ran while it held is said by name now. A
+    // reload that failed keeps counting, so the retry still names every leak of the absence.
+    .inspect(|_| {
+        crate::concurrency::end_hand_off("resume reload");
+    })
 }
 
 /// The resume reload's critical section, in the lock order the comment above sets out: the
@@ -413,6 +418,10 @@ pub(crate) fn mls_foreground_heartbeat() {
 #[tauri::command]
 pub(crate) fn pause_mls_foreground() {
     crate::concurrency::mark_foreground_inactive();
+    // The leave's order is export, THEN this: from here a foreground command that advances state is
+    // a leak (`note_foreground_advance`), named at the resume reload.
+    #[cfg(any(target_os = "android", target_os = "ios"))]
+    crate::concurrency::mark_handed_off();
 }
 
 /// The memo of background Welcomes the server refused as stale, keyed by the digest of `mls.bin`
@@ -1766,6 +1775,32 @@ mod tests {
                 .process_incoming_message(gid, &frame)
                 .is_err(),
             "the installed snapshot holds the spent generation"
+        );
+        std::fs::remove_dir_all(&dir).ok();
+    }
+
+    /// A GROUP CREATED AFTER THE LAST WRITE IS NEVER INSTALLED OVER (#4966 round 3).
+    ///
+    /// The live manager holds a group (a distribution group whose base is already public) that no
+    /// checkpoint wrote; `mls.bin` is from before it. A creation is not a ratchet advance, so the
+    /// ratchet guard says nothing - the EPOCH guard is what refuses: a live group absent from the
+    /// candidate reads as a regression, the live state is kept, and the page persists it. This is the
+    /// fact that lets the hand-off's reload stay as it is: it cannot install a file older than a
+    /// structural change the live manager holds.
+    #[test]
+    fn a_reload_never_installs_a_file_without_a_group_the_live_manager_created() {
+        let dir = temp_dir("resume-created-group");
+        let path = dir.join("mls.bin");
+        let mut live_manager = MlsManager::load_or_create("u-created", "d1", None).unwrap();
+        persist(&live_manager, &path);
+        live_manager.create_group("g-created".to_string()).unwrap();
+
+        let mut live: Option<MlsManager> = Some(live_manager);
+        let outcome = reload_into(&mut live, &path, "u-created", "d1", DEV_KEY_B64).unwrap();
+        assert_eq!(outcome, ReloadOutcome::EpochRegression);
+        assert!(
+            live.as_ref().unwrap().get_epoch("g-created").is_ok(),
+            "the live manager keeps the group it created"
         );
         std::fs::remove_dir_all(&dir).ok();
     }

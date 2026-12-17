@@ -275,6 +275,86 @@ pub(crate) fn mark_foreground_inactive() {
     foreground_active_until().store(0, Ordering::SeqCst);
 }
 
+/// Whether the foreground has handed the MLS state to the background engines and not taken it back:
+/// set by the leave's `pause_mls_foreground`, cleared by the resume reload or the end of the session.
+fn handed_off_flag() -> &'static AtomicBool {
+    static HANDED_OFF: AtomicBool = AtomicBool::new(false);
+    &HANDED_OFF
+}
+
+/// The foreground commands that ran while the state was handed off, by name: each advanced a ratchet
+/// or wrote `mls.bin` after the leave's export, which the page's hand-off gate exists to prevent.
+fn advances_while_handed_off() -> &'static Mutex<std::collections::BTreeMap<&'static str, u32>> {
+    static ADVANCES: OnceLock<Mutex<std::collections::BTreeMap<&'static str, u32>>> =
+        OnceLock::new();
+    ADVANCES.get_or_init(|| Mutex::new(std::collections::BTreeMap::new()))
+}
+
+/// The leave handed the state to the background engines (mobile only: desktop has none, and nothing
+/// would ever clear the flag there, since no resume reload runs).
+#[cfg(any(target_os = "android", target_os = "ios", test))]
+pub(crate) fn mark_handed_off() {
+    // ONLY OVER A LIVE MANAGER: a page at the PIN gate holds nothing to hand off, and a mark set there
+    // would accuse the login that follows.
+    if !live_manager_flag().load(Ordering::SeqCst) {
+        log::debug!("[MLS] the foreground paused with no manager loaded - nothing handed off");
+        return;
+    }
+    log::debug!("[MLS] the foreground handed the state to the background engines");
+    handed_off_flag().store(true, Ordering::SeqCst);
+}
+
+/// A foreground command that advances a ratchet, changes the key store or writes `mls.bin` calls this
+/// first. While the state is handed off it is a LEAK: counted under `op` and said at ERROR, so the next
+/// ungated path is accused by name at the resume reload ([`end_hand_off`]) instead of being found as a
+/// `live-ahead` regression. Never refuses: the page's gate is where this is prevented, and a refusal
+/// here would strand a command the page believes is ordered.
+pub(crate) fn note_foreground_advance(op: &'static str) {
+    if !handed_off_flag().load(Ordering::SeqCst) {
+        return;
+    }
+    let mut counts = advances_while_handed_off()
+        .lock()
+        .unwrap_or_else(|poisoned| poisoned.into_inner());
+    *counts.entry(op).or_insert(0) += 1;
+    log::error!(
+        "[MLS] UNGATED {op} ran while the state is handed off to the background engines - it advances state after the leave's export"
+    );
+}
+
+/// `name xN, name xN`: the commands of a hand-off's leaks, for the one line that reports them.
+fn describe_advances(taken: &[(&'static str, u32)]) -> String {
+    taken
+        .iter()
+        .map(|(command, times)| format!("{command} x{times}"))
+        .collect::<Vec<_>>()
+        .join(", ")
+}
+
+/// Ends the hand-off (the resume reload answered, or the session ended) and returns the commands that
+/// ran during it, by name, for the caller to say. Clears both.
+pub(crate) fn end_hand_off(why: &str) -> Vec<(&'static str, u32)> {
+    let was = handed_off_flag().swap(false, Ordering::SeqCst);
+    let mut counts = advances_while_handed_off()
+        .lock()
+        .unwrap_or_else(|poisoned| poisoned.into_inner());
+    let taken: Vec<(&'static str, u32)> = std::mem::take(&mut *counts).into_iter().collect();
+    if was {
+        log::debug!(
+            "[MLS] hand-off ended ({why}): {} ungated command(s)",
+            taken.len()
+        );
+    }
+    if !taken.is_empty() {
+        let commands = describe_advances(&taken);
+        log::error!(
+            // log-safe: fixed command names of this crate with their call counts, never user content.
+            "[MLS] the state was handed off and these foreground commands advanced it anyway ({why}): {commands}"
+        );
+    }
+    taken
+}
+
 /// Whether THIS PROCESS holds a foreground manager loaded from `mls.bin` - set by
 /// [`foreground_load_mls_bin`] before the read, cleared only by [`end_native_session`] (a sign-out,
 /// an account switch, a sweep, or a failed install) together with the manager it describes.
@@ -306,6 +386,8 @@ pub(crate) fn forget_live_manager_for_test() {
 /// Marks the foreground active and this process warm - the half of [`foreground_load_mls_bin`] a
 /// login whose caller SUPPLIED the bytes (old-PIN recovery) can still do before installing them.
 pub(crate) fn mark_foreground_manager_loading() {
+    // A manager installed by a login is the page owning the state: no hand-off outlives it.
+    end_hand_off("a manager was loaded");
     live_manager_flag().store(true, Ordering::SeqCst);
     mark_foreground_active();
 }
@@ -485,6 +567,8 @@ fn end_session(
         "[MLS] ending the native MLS session ({why}, state files {})",
         if sweep_dir.is_some() { "swept" } else { "kept" }
     );
+    // The session a hand-off belonged to is gone: nothing is handed off, and nothing is owed a report.
+    end_hand_off("the session ended");
     let waited = std::time::Instant::now();
     let _ordered = foreground_checkpoint_lock();
     let mut slot = manager_state.lock().unwrap_or_else(|poisoned| {
@@ -955,6 +1039,75 @@ mod tests {
         assert!(
             !foreground_is_active(),
             "Drop runs while unwinding, so a dead checkpoint cannot strand background delivery"
+        );
+    }
+
+    /// The hand-off gate's native counter: a foreground command that advances state while the leave
+    /// has handed it off is accused BY NAME, once per call, and the resume reload reports and clears it.
+    #[test]
+    fn a_command_that_advances_state_while_handed_off_is_named_at_the_resume() {
+        let _s = serialise();
+        end_hand_off("test setup");
+        live_manager_flag().store(true, Ordering::SeqCst);
+
+        mark_handed_off();
+        note_foreground_advance("creer_groupe");
+        note_foreground_advance("creer_groupe");
+        note_foreground_advance("generer_key_packages_et_persister");
+
+        let named = end_hand_off("resume reload");
+        assert_eq!(
+            named,
+            vec![
+                ("creer_groupe", 2),
+                ("generer_key_packages_et_persister", 1)
+            ],
+            "each ungated command is named with how many times it ran"
+        );
+        assert!(
+            end_hand_off("again").is_empty(),
+            "the report is taken once: the next hand-off starts from zero"
+        );
+    }
+
+    /// Outside a hand-off the same commands are ordinary foreground work and cost nothing.
+    #[test]
+    fn a_command_that_advances_state_with_no_hand_off_is_not_counted() {
+        let _s = serialise();
+        end_hand_off("test setup");
+
+        note_foreground_advance("envoyer_message_bytes");
+
+        assert!(end_hand_off("resume reload").is_empty());
+    }
+
+    /// A pause with no manager loaded (the PIN gate) hands nothing off, so the login that follows is not accused.
+    #[test]
+    fn a_pause_with_no_manager_loaded_hands_nothing_off() {
+        let _s = serialise();
+        end_hand_off("test setup");
+        forget_live_manager_for_test();
+
+        mark_handed_off();
+        note_foreground_advance("trailer_welcome");
+
+        assert!(end_hand_off("resume reload").is_empty());
+    }
+
+    /// A session that ends owes no report: the hand-off it belonged to went with it.
+    #[test]
+    fn ending_a_hand_off_without_a_reload_drops_the_count() {
+        let _s = serialise();
+        live_manager_flag().store(true, Ordering::SeqCst);
+        mark_handed_off();
+        note_foreground_advance("trailer_welcome");
+
+        end_hand_off("the session ended");
+
+        mark_handed_off();
+        assert!(
+            end_hand_off("next resume").is_empty(),
+            "a stale count must never be charged to the next hand-off"
         );
     }
 

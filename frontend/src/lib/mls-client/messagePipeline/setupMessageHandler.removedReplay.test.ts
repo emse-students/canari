@@ -62,6 +62,10 @@ vi.mock('$lib/utils/chat/recovery', () => ({
 
 import { setupMessageHandler } from './setupMessageHandler';
 import { NotAGroupMemberError } from '$lib/mls-client/mlsDeliveryApi';
+import type { IMlsService } from '$lib/mls-client/IMlsService';
+import type { MlsHostCallOutcome } from '$lib/mls-client/mlsHost/mlsHostConnection';
+import { MlsHostCallError, createPortMlsHost } from '$lib/mls-client/mlsHost/mlsHostPort';
+import { createMlsHostServiceRunner } from '$lib/mls-client/mlsHost/mlsHostService';
 import {
   clearEpochGap,
   isInEpochGap,
@@ -105,14 +109,17 @@ function baseDeps(overrides: Record<string, unknown> = {}) {
 describe('setupMessageHandler - an epoch-gap replay refused as a non-member', () => {
   beforeEach(() => resetEpochGapRegistry());
 
-  async function gapFrame(removal: { kind: string; at?: number }) {
+  async function gapFrame(
+    removal: { kind: string; at?: number },
+    refusal: Error = new NotAGroupMemberError(groupId)
+  ) {
     const deps = baseDeps();
     const mls = deps.mlsService as any;
     mls.getLocalGroups = vi.fn().mockReturnValue([groupId]);
     mls.processIncomingMessage = vi
       .fn()
       .mockRejectedValue(new Error('Process error: epoch gap [msg_epoch=5, group_epoch=4]'));
-    mls.fetchCommitsSince = vi.fn().mockRejectedValue(new NotAGroupMemberError(groupId));
+    mls.fetchCommitsSince = vi.fn().mockRejectedValue(refusal);
     mls.ownRemovalAt = vi.fn().mockResolvedValue(removal);
     setupMessageHandler(deps as any);
     const cb = mls.onMessage.mock.calls[0][0];
@@ -125,6 +132,41 @@ describe('setupMessageHandler - an epoch-gap replay refused as a non-member', ()
     expect(mls.ownRemovalAt).toHaveBeenCalledWith(groupId);
     expect((deps.conversations as Map<string, any>).get(groupId).lifecycle).toBe('removed');
     expect(isInEpochGap(groupId)).toBe(false);
+  });
+
+  it('retires it too when the refusal CROSSED THE MLS WORKER PORT: the typed code, not the class, decides', async () => {
+    // The worker answers the throw as an outcome; the page's port host raises it as a MlsHostCallError.
+    const outcome = await createMlsHostServiceRunner({
+      create: async () =>
+        ({
+          fetchCommitsSince: async () => {
+            throw new NotAGroupMemberError(groupId);
+          },
+        }) as unknown as IMlsService,
+      log: () => {},
+    }).run({ member: 'fetchCommitsSince', args: [groupId, 4] }, {});
+    const host = createPortMlsHost(
+      { call: async () => outcome as MlsHostCallOutcome },
+      () => {}
+    ) as unknown as { fetchCommitsSince(g: string, e: number): Promise<unknown> };
+    const crossed = await host.fetchCommitsSince(groupId, 4).catch((e: unknown) => e);
+    expect(crossed).toBeInstanceOf(MlsHostCallError);
+    expect(crossed).not.toBeInstanceOf(NotAGroupMemberError);
+
+    const { deps, mls } = await gapFrame({ kind: 'at', at: 1000 }, crossed as Error);
+
+    expect(mls.ownRemovalAt).toHaveBeenCalledWith(groupId);
+    expect((deps.conversations as Map<string, any>).get(groupId).lifecycle).toBe('removed');
+  });
+
+  it('does NOT retire on a port failure of another kind: only the typed answer is a question for the server', async () => {
+    const { deps, mls } = await gapFrame(
+      { kind: 'at', at: 1000 },
+      new MlsHostCallError('fetchCommitsSince', 'worker-gone', 'the worker died; may have run')
+    );
+    expect(mls.ownRemovalAt).not.toHaveBeenCalled();
+    expect((deps.conversations as Map<string, any>).get(groupId).lifecycle).toBe('active');
+    clearEpochGap(groupId);
   });
 
   it('keeps the gap ladder when the server holds no removal of this device', async () => {

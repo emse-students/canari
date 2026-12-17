@@ -1679,6 +1679,124 @@ failures, the accusation, the release), `storage.rs`
 hand-off to the background engines`), and `screenPauseWiring.test.ts` (the leave order, the heartbeat
 stopped only after the release, the reload step's failure path).
 
+**The hand-off gate has ONE door in the Tauri port (2026-12-16).** Every native command of
+`TauriMlsService` goes through `native()`, typed by `nativeMlsCommands.ts`: a command with no class does
+not compile, and `nativeMlsCommands.test.ts` fails on a raw `invoke`, on a `#[tauri::command]` of
+`commands/mls.rs` that is neither classified nor declared unused, on a name Rust does not register, and on
+an advancing command that forgot the native counter. The class is what the door does while the state is
+handed off:
+
+| Class | Commands | At the door, with the hand-off held |
+| --- | --- | --- |
+| `read` | epochs, membership, exports, the queues the manager hands out, `obtenir_epoch`... | nothing |
+| `lifecycle` | `initialiser_mls`, `recharger_mls_au_resume` (THE reload), the keystore refresh, the push context | nothing: the reload cannot wait for the hand-off it ends |
+| `serialized` | send, decrypt, commits, joins, Welcomes, `skip_send_generations`, the key-package mint and forget, `oublier_groupe`, `creer_groupe`, `definir_politique_admission` | ACCUSED by name (`UNGATED <op>`), counted, summed at the take-back |
+| `export` | `sauvegarder_mls_et_persister` | accused once the leave closed the export (below) |
+
+**Why not park everything at the door, as the entry proposed.** Parking is only safe for a caller that holds
+nothing the leave's export or the reload waits for, and most advancing ops do: a decrypt calls the door with
+a row owed (`RowsOwedLedger.owe`, nothing awaited between), and the export's `hold()` waits for that mark; a
+mint runs inside a checkpoint turn and both row holds; a re-seal holds the EXCLUSIVE turn, so the export's
+shared turn would queue behind it; a forget is TRACKED, and `persistState` awaits every tracked mutation.
+A wait at the door there is "the export waits for the reload that waits for the export". So the gate sits
+where nothing is held, and the door only accuses what slipped past it:
+
+- the mint and the forget (`checkpointWithChange`) and the re-seal (`changeDeviceKey`) park at their TOP, before
+  any turn or hold; `forgetGroup` updates its caches at once and defers (untracked) its native half;
+- the others are ordered by the MLS mutex and the catch-up gate, which the hold takes: whatever was in flight
+  settles before the hold resolves, whatever comes later parks at the mutex or the gate.
+
+**The export is CLOSED by the leave, never inferred (review round 2).** An earlier cut took "the first
+checkpoint that starts under the hold" for the export. That fails when the leave exports nothing (a clean
+persister writes nothing: `startFlight` returns on `!dirtyEncrypted`) or when the export fails: a later page
+checkpoint (a late HTTP answer reaching `dropGroupState`, a drain closing) was then taken for the export and
+wrote the OLD live state over what an engine wrote, and `write_mls_state_blob` has no compare-and-swap. So the
+leave runs checkpoint, then `closeHandOffExport()` (always, whether the checkpoint wrote, had nothing to
+write or failed), then the release. After the close, until the reload answered, `persistCheckpoint` writes
+NOTHING and throws the typed `MlsCheckpointNotWrittenError('handed-off')`; a bare state write is accused.
+Tested through a really clean persister (`TauriMlsService.handOffGate.test.ts`), not by calling
+`persistCheckpoint` directly.
+
+**A refused checkpoint is a typed "not written", and it is owed.** It is not a success: the persister
+(`mlsStatePersister.ts`) sees the throw, stays dirty and says nothing (a deferral is not a failure); the
+service marks a checkpoint owed and writes it once the reload answered (`settleOwedCheckpoint`; the
+`live-ahead` branch takes the owed flag because its own persist covers it). Every awaiter of a checkpoint
+treats the typed throw as "did not land": the persister's flight (stays dirty, retried), `sessionStatePersisterEnd`
+and `sessionWatchdogs` (a final flush that fails is logged, as any failed flush), the structural checkpoints
+(`persistMlsStructuralCheckpoint` callers in `dropGroupState`, `admissionState`, `groupActions`, a join: they
+already treat a thrown checkpoint as not durable and keep their group marked structural), and the key-package
+mint (it does not publish what it could not persist). **A device identity rotation parks BEFORE it changes
+anything** (`parkWhileHandedOff`, its `initialiser_mls` included): letting it reach the refusal after storing
+the new device id would leave `mls.bin` on the old identity while the old device was deleted server-side.
+
+**The forgets of a group are LISTED, then applied by the reload.** `forgetGroup` updates its caches at once and,
+handed off, records the group in a list (neither parked nor tracked). The reload applies the list right
+after the swap, BEFORE the cache sync and the release, then owes a structural checkpoint. Applied after the
+release, the reload would have put the group back in the caches, a waiting `externalJoin` would have answered
+"already held", and the deferred native forget would then have deleted the group with nothing marking the
+persister dirty. WHAT IS DURABLE, AND WHEN, for "leave the group, then home, then kill": the server holds the
+leave and the caches are right at once; the manager and `mls.bin` follow at the return. A kill before the
+return restores the group from the engine's state, with no `minEpoch`, and the next cold start reconciles
+it as it did before the gate. A reload that fails keeps the list for the next one.
+
+**Round 3 (review of the second cut).**
+
+- **A forget made while the return finishes is not listed.** `forgetGroup` lists only while the state is handed off AND the
+  reload has not answered (`isHandedOffAwaitingReload`); once it answered, the forget goes straight to the manager.
+  Listed then, it waited for the NEXT absence: the caches dropped the group, the manager kept it, a checkpoint wrote it
+  back, a fork's `externalJoin` met `GROUP_ALREADY_HELD`, and the stale forget later deleted the healed group. The
+  list also records the epoch at listing, and the reload SKIPS a forget whose tree was replaced since (an epoch-0
+  re-bootstrap Welcome) or is gone.
+- **A structural change marks the persister dirty BY CONSTRUCTION.** The leave's flush writes nothing for a clean
+  persister, and `createGroup` (a distribution group whose base is already public, a conversation before its first
+  commit), an external join's build and a staged commit never marked it. `nativeMlsCommands.ts` lists the structural
+  commands (`NATIVE_MLS_STRUCTURAL_COMMANDS`) and the gated ones that are not; `native` marks the persister dirty and
+  structural when a structural one settles, and `nativeMlsCommands.test.ts` fails on a gated command in neither list.
+  A deferral is not reported as a failure where it is met (the persister, the bulk ingest, `dropGroupState`, the
+  leave, `externalJoin`, the distribution group): it is logged at INFO as owed.
+- **Can `reloaded` install a file older than an unsaved structural change? No, from two facts.** (1) A change the
+  epoch guard can see (a group created, an epoch moved) is refused by `reload_is_monotonic`: a live group absent from
+  the candidate is a regression (`a_reload_never_installs_a_file_without_a_group_the_live_manager_created`), and the
+  ratchet guard covers a send or a receive. (2) What neither sees (a policy, a staged commit) was in the file because
+  the export wrote it: the door marked the persister, and after the close nothing structural runs (parked, or
+  accused as UNGATED). A kill during the absence still loses a change made after the last write, which is the
+  price of a state handed to the engines.
+- **The close is strict.** `closeHandOffExport` waits for every checkpoint already past its hand-off check, resets
+  `answered` (an earlier return whose cache sync threw must not let a new absence's checkpoints through), and says
+  nothing on a platform with no hand-off. The owed checkpoint is cleared only once ITS write succeeded (a stamp: a debt
+  incurred meanwhile stays). The identity rotation and a re-seal that must finish are COUNTED past the gate (the
+  latter skips only the wait), so a hold waits for them.
+
+**Round 4 (last review).** `createGroup` and `setAdmissionPolicy` are no longer a door class that parks
+(that class is gone): they pass the counted gate at their top, so a creation already in flight when the user leaves
+(`groupCreation.ts` holds no mutex) is waited for by the hold and ends up in the export. A park at the DOOR while
+counted would deadlock (the hold waits for the counter, the door waits for the hold). `ensureDistributionGroup`
+calls `createGroup` under the MLS mutex, and the hold takes the mutex BEFORE it installs the hand-off, so a
+creation inside the mutex ends before a hold begins and a later one waits at the mutex: no deadlock. The init's
+first write of `mls.bin` goes through `persistCheckpoint` too. A structural change calls the persister's
+`noteStructuralChange` (dirty and urgent, no receive generation counted). The deferred forgets read which groups the
+manager holds from `lister_groupes`, never from an error: a failed read is "unknown" and the forget stays listed.
+
+**The writers past the gate are counted.** A mint or forget that passed the top gate a turn before the hold
+must not run under the export: `withinHandOffGate` waits for `handOff` and increments the writers counter in
+ONE turn (nothing awaited between the last read and the increment), and the hold waits for the counter to
+drain before it resolves. No deadlock is added: a writer past the gate awaits only the shared and exclusive
+turns, the row holds, `awaitRustMutations` and native calls, none of which waits on the hold, and none nests
+another gated writer (the rotation parks without counting for that reason).
+
+**A PIN change is parked before the key moves.** `pointUnattendedUnlockAt` (the keystore step of a PIN change) waits
+at `parkWhileHandedOff`: a background engine opens the state with the KEYSTORE's key and `SendProspect::of_state_load`
+answers `Never` on a state sealed under another key, which gives a queued send up. A leave strictly between the
+keystore step and the re-seal is the residual window: the re-seal is then let through the hold on purpose (it
+must finish to fix the mismatch), accused by name, and named in the log (`keystoreMovedAwaitingReseal`).
+
+**The typed refusal across the MLS worker port.** An error CLASS does not cross a port, so `fetchCommitsSince`'s
+`NotAGroupMemberError` (a 403 for this caller: an ANSWER) carries `portCode = 'not-a-group-member'`, which the
+worker's runner turns into the outcome's `refusal` (`typedRefusalOf`); the page's `MlsHostCallError` keeps it,
+and `isNotAGroupMember` (`notAGroupMember.ts`) matches the class OR that code - never the name or the message
+(an error merely NAMED so stays `failed`). The epoch-gap arm of `setupMessageHandler.ts` uses it, so a client
+behind the worker still asks the removal record instead of falling back silently to the gap ladder.
+
 Option (a) - pause only the socket at `onPause`, and hand the outbox back and release the guard at
 `onStop` - was not taken: the page would need a second native fact (paused vs stopped) next to the
 screen edge, and the spells this reading found may themselves be paused-not-stopped ones in which the

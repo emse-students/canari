@@ -390,12 +390,17 @@ export class MlsStateWriteRefusedError extends Error {
  */
 export class MlsCheckpointNotWrittenError extends Error {
   constructor(
-    readonly step: 'rows' | 'export' | 'store',
+    readonly step: 'rows' | 'export' | 'store' | 'handed-off',
     readonly cause: unknown
   ) {
     super(`the MLS checkpoint failed at its ${step} - nothing was stored: ${String(cause)}`);
     this.name = 'MlsCheckpointNotWrittenError';
   }
+}
+
+/** A checkpoint refused because the MLS state is handed off: owed after the return, never a failure to report. */
+export function isCheckpointDeferredByHandOff(e: unknown): boolean {
+  return e instanceof MlsCheckpointNotWrittenError && e.step === 'handed-off';
 }
 
 /**
