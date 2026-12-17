@@ -7,7 +7,6 @@ import {
   IsIn,
   IsInt,
   IsNotEmpty,
-  IsObject,
   IsOptional,
   IsString,
   IsUUID,
@@ -17,8 +16,10 @@ import {
   MaxLength,
   Min,
   ValidateIf,
+  ValidateNested,
 } from 'class-validator';
 import { Type } from 'class-transformer';
+import { InstitutionReachDto } from '../../spaces/institution-reach.dto';
 import {
   PURCHASE_CLOSING_OUTCOMES,
   type PurchaseClosingOutcome,
@@ -371,8 +372,9 @@ export class CreateAssociationCalendarEventDto {
    * `resolveInstitutionReachWrite`, the posts' own decision.
    */
   @IsOptional()
-  @IsObject()
-  reach?: Record<string, unknown>;
+  @ValidateNested()
+  @Type(() => InstitutionReachDto)
+  reach?: InstitutionReachDto;
 
   /**
    * Associations ASKED to co-organise this event (D39): each gets a `coorganise` proposal and
@@ -436,8 +438,9 @@ export class UpdateAssociationCalendarEventDto {
    * filing. The event does not go back to validation, and nobody is told again.
    */
   @IsOptional()
-  @IsObject()
-  reach?: Record<string, unknown>;
+  @ValidateNested()
+  @Type(() => InstitutionReachDto)
+  reach?: InstitutionReachDto;
 
   /** Changes how the event is presented; the organiser side only. Omit to leave it unchanged. */
   @IsOptional()
