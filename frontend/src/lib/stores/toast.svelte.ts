@@ -1,6 +1,6 @@
 /**
  * Global in-app notice store ("toast"), ONE small pill at a time (owner decision 2026-12-10,
- * `docs/wiki/decisions/2026-12-10/discreet-notices.md`).
+ * `docs/wiki/decisions/2026-12-10/every-notice-is-a-small-pill-and-a-sent-mail-can-be-taken-back.md`).
  *
  * Usage: call `showToast(message)` (an error) or `showToast(message, 'info')` (a plain notice) from
  * anywhere; ToastContainer in +layout.svelte draws the current one and this store ends it.
