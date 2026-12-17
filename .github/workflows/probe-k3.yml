@@ -1,0 +1,11 @@
+name: probe-k3
+on:
+  pull_request_review:
+    types: [submitted, dismissed]
+permissions:
+  contents: read
+jobs:
+  arm:
+    runs-on: ubuntu-24.04
+    steps:
+      - run: echo probe

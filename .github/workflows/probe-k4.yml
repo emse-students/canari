@@ -1,0 +1,12 @@
+name: probe-k4
+on:
+  pull_request_review:
+    types: [submitted, dismissed]
+permissions:
+  contents: read
+jobs:
+  j:
+    name: Arm auto-merge
+    runs-on: ubuntu-24.04
+    steps:
+      - run: echo probe
