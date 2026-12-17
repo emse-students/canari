@@ -32,7 +32,7 @@ export interface ReactorsTriggerParams {
    * list; `rest` (hover or keyboard focus) only for the short preview, which is a convenience and
    * never the only way to the list.
    */
-  open: (anchor: HTMLElement, source: ReactorsOpenSource) => void;
+  open: (anchor: HTMLElement, source: ReactorsOpenSource) => boolean | void;
   /** Close the list again - the pointer left the badge, or focus did. */
   close: () => void;
 }
@@ -48,6 +48,8 @@ export function reactorsTrigger(node: HTMLElement, initial: ReactorsTriggerParam
   let restOpened = false;
 
   // Every pointer holds, a mouse included (Discord's badge); the native menu is refused.
+  // `open` answering `false` means it took nothing (no list to show): the hold then leaves the click
+  // alone, so a tap-and-hold on an empty badge still activates it.
   const hold = longPress(node, { onHold: (anchor) => params.open(anchor, 'hold') });
 
   function cancelRest() {
@@ -87,9 +89,10 @@ export function reactorsTrigger(node: HTMLElement, initial: ReactorsTriggerParam
   // The keyboard's way to the full list: a hover preview cannot be the only path (WCAG 1.4.13).
   const onKey = (e: KeyboardEvent) => {
     if (e.key !== 'Enter' || !e.shiftKey) return;
-    e.preventDefault();
     cancelRest();
-    params.open(node, 'hold');
+    // Nothing to show: the key keeps its ordinary meaning.
+    if (params.open(node, 'hold') === false) return;
+    e.preventDefault();
   };
 
   node.addEventListener('keydown', onKey);
