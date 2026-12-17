@@ -46,8 +46,18 @@
     };
   });
 
-  const groups = $derived(view ? listAchievements(view.earned) : []);
-  const locked = $derived(view?.lockedSecrets ?? 0);
+  /**
+   * What another member sees is what was ACHIEVED: only the earned cards, and no placeholder for what is locked (owner,
+   * 2026-12-17: never a "not yet"). The player's own list keeps every card, the greyed ones and the locked secrets.
+   */
+  const groups = $derived(
+    view
+      ? listAchievements(view.earned)
+          .map((g) => (self ? g : { ...g, cards: g.cards.filter((c) => c.earned) }))
+          .filter((g) => g.cards.length > 0)
+      : []
+  );
+  const locked = $derived(self ? (view?.lockedSecrets ?? 0) : 0);
 </script>
 
 <!--

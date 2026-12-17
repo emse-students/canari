@@ -24,7 +24,7 @@ import {
   fetchMinesweeperBans,
   fetchMinesweeperLeaderboard,
   fetchMinesweeperReplay,
-  fetchMinesweeperStats,
+  fetchMinesweeperPlayerProfile,
   MinesweeperBannedError,
   MinesweeperUpdateRequiredError,
   removeMinesweeperScore,
@@ -122,12 +122,16 @@ describe('minesweeper leaderboard and stats client', () => {
     expect((await fetchMinesweeperLeaderboard()).total).toBe(2);
   });
 
-  it('reads the stats, and a refusal is an error', async () => {
-    apiFetch.mockResolvedValue(ok({ played: 3, won: 1 }));
-    expect(await fetchMinesweeperStats()).toEqual({ played: 3, won: 1 });
-    expect(apiFetch).toHaveBeenCalledWith('/api/minesweeper/stats');
+  it("reads a player's profile by id, and a refusal is an error", async () => {
+    apiFetch.mockResolvedValue(ok({ visible: true, self: true, won: 1 }));
+    expect(await fetchMinesweeperPlayerProfile('u 1')).toEqual({
+      visible: true,
+      self: true,
+      won: 1,
+    });
+    expect(apiFetch).toHaveBeenCalledWith('/api/minesweeper/users/u%201/profile');
     apiFetch.mockResolvedValue(refused(500));
-    await expect(fetchMinesweeperStats()).rejects.toBeInstanceOf(Error);
+    await expect(fetchMinesweeperPlayerProfile('u1')).rejects.toBeInstanceOf(Error);
   });
 });
 

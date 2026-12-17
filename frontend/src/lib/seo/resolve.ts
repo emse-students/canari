@@ -243,9 +243,9 @@ export function resolveSeoForPath(pathname: string): SeoMeta {
     return appPageSeo(path, m.minesweeper_replay_open());
   }
 
-  // A player's minesweeper achievements: named for what it is, never for the user id it carries.
+  // A player's minesweeper profile: named for what it is, never for the user id it carries.
   if (path.startsWith('/games/player/')) {
-    return appPageSeo(path, m.minesweeper_ach_profile_title());
+    return appPageSeo(path, m.minesweeper_player_title());
   }
 
   // One game's rhythm profile (a global admin's page): named for what it is, never for the score id it carries.

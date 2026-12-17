@@ -19,7 +19,7 @@ vi.mock('$lib/minesweeper/api', async (importOriginal) => ({
   fetchMinesweeperLeaderboard: api.board,
   fetchMinesweeperMe: api.me,
   fetchMinesweeperPromos: api.promos,
-  fetchMinesweeperStats: api.stats,
+  fetchMinesweeperPlayerProfile: api.stats,
   fetchMyMinesweeperAchievements: api.achievements,
 }));
 vi.mock('$lib/stores/user', () => ({ currentUserId: () => 'u-1' }));
@@ -29,6 +29,7 @@ vi.mock('svelte/transition', () => ({
 }));
 
 import Page from './+page.svelte';
+import { setCurrentUserId } from '$lib/stores/userState.svelte';
 import { m } from '$lib/paraglide/messages';
 
 let component: ReturnType<typeof mount> | null = null;
@@ -51,6 +52,7 @@ const entry = (rank: number, userId = `u${rank}`) => ({
 
 beforeEach(() => {
   vi.clearAllMocks();
+  setCurrentUserId('u-1');
   api.me.mockResolvedValue({ personalBestMs: 61_000, rank: 3 });
   api.promos.mockResolvedValue({
     promos: [
@@ -61,6 +63,19 @@ beforeEach(() => {
   });
   api.achievements.mockResolvedValue({ earned: [], total: 36 });
   api.stats.mockResolvedValue({
+    visible: true,
+    self: true,
+    totals: {
+      countedWins: 3,
+      wins: 3,
+      minesFound: 450,
+      cellsCleared: 1278,
+      playTimeMs: 600_000,
+      flagsPlaced: 10,
+      guessesSurvived: 1,
+      winsWithoutFlag: 0,
+      fastestPace: 2.5,
+    },
     played: 5,
     won: 3,
     lost: 2,
@@ -78,7 +93,8 @@ beforeEach(() => {
     total: promo === undefined ? 2 : 1,
   }));
 });
-afterEach(() => {
+afterEach(async () => {
+  (await import('$lib/utils/users/absentUsers')).forgetAbsentUsers();
   if (component) unmount(component);
   component = null;
   document.body.innerHTML = '';
@@ -151,6 +167,34 @@ describe('the games page', () => {
     expect(api.stats).toHaveBeenCalledOnce();
     expect(document.querySelector('[data-testid="games-stats"]')?.textContent).toContain('60 %');
     expect(document.querySelector('[data-testid="games-ranking"]')).toBeNull();
+  });
+
+  it('makes the name area of every row a link to the player profile, and leaves the replay a separate control', async () => {
+    component = mount(Page, { target: document.body });
+    await settle();
+    const links = [
+      ...document.querySelectorAll<HTMLAnchorElement>('[data-testid="games-player-link"]'),
+    ];
+    expect(links.map((a) => a.getAttribute('href'))).toEqual([
+      expect.stringContaining('/games/player/u1'),
+      expect.stringContaining('/games/player/u2'),
+    ]);
+    // The link holds the rank, the name and the date, and no button nests in it.
+    expect(links[0].textContent).toContain('Player 1');
+    expect(links[0].textContent).toContain('#1');
+    expect(links[0].querySelector('button, a')).toBeNull();
+    const replay = document.querySelector<HTMLElement>(`a[href*="/games/replay/s1"]`);
+    expect(replay).not.toBeNull();
+    expect(links[0].contains(replay)).toBe(false);
+  });
+
+  it('draws a deleted account as plain text, never a dead link', async () => {
+    const { noteAbsentUser } = await import('$lib/utils/users/absentUsers');
+    noteAbsentUser('u2');
+    component = mount(Page, { target: document.body });
+    await settle();
+    expect(document.querySelectorAll('[data-testid="games-player-link"]')).toHaveLength(1);
+    expect(document.body.textContent).toContain('Player 2');
   });
 });
 

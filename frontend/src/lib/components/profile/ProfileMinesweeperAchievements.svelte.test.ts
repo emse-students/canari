@@ -38,24 +38,39 @@ afterEach(() => {
 const at = '2026-12-15T10:00:00.000Z';
 
 describe('the profile minesweeper achievements', () => {
-  it('lists every public one, the earned secret one, and the locked secrets without a name', async () => {
-    api.other.mockResolvedValue({
-      earned: [
-        { id: 'film', tier: 0, earnedAt: at, secret: false },
-        {
-          id: 'hidden_one',
-          tier: 0,
-          earnedAt: at,
-          secret: true,
-          label: 'Name from the server',
-          art: '<svg></svg>',
-        },
-      ],
-      lockedSecrets: 2,
-      total: 36,
-    });
+  const view = {
+    earned: [
+      { id: 'film', tier: 0, earnedAt: at, secret: false },
+      {
+        id: 'hidden_one',
+        tier: 0,
+        earnedAt: at,
+        secret: true,
+        label: 'Name from the server',
+        art: '<svg></svg>',
+      },
+    ],
+    lockedSecrets: 2,
+    total: 36,
+  };
+
+  it("shows ANOTHER member the earned ones only: no greyed condition, no placeholder, never a 'not yet'", async () => {
+    api.other.mockResolvedValue(view);
     await render();
     expect(api.other).toHaveBeenCalledWith('u1');
+    expect(document.querySelectorAll('[data-testid="minesweeper-achievement"]')).toHaveLength(2);
+    expect(
+      document.querySelectorAll('[data-testid="minesweeper-achievement-locked-public"]')
+    ).toHaveLength(0);
+    expect(
+      document.querySelectorAll('[data-testid="minesweeper-achievement-locked"]')
+    ).toHaveLength(0);
+    expect(document.body.textContent).toContain('Name from the server');
+  });
+
+  it("lists every public one, the earned secret one, and the locked secrets without a name, on the player's own list", async () => {
+    api.own.mockResolvedValue(view);
+    await render(true);
     // 1 public earned + 1 secret earned.
     expect(document.querySelectorAll('[data-testid="minesweeper-achievement"]')).toHaveLength(2);
     // The 26 other public ones stay visible, greyed.

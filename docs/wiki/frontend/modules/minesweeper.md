@@ -1302,12 +1302,7 @@ tier chips; a tap shows the date; an earned secret one shows image and name only
 profile only shows the small "N succes" counter (`ProfileMinesweeperAchievementCount`) linking to it. `MinesweeperAchievementBanner`
 is the ONLY announcement: the end-of-game banner, fed by the submit's `achievements` and by what the phone declared.
 
-**The Stats tab** (`MinesweeperStats`) leads with the personal record and what it gained since the first ranked win
-(`firstMs - bestMs`), then the rank now with the best rank ever, the rank inside the player's promo (a tile shown only with a promo and a win: `promo`, `promoRank`, SQL `/* stats:promorank */`), wins, played with the win rate, losses; the last 20 wins as a
-chart whose record bar is gold; and the strip of earned achievements ("7 sur 36"). It carries no average and no median (owner,
-2026-12-16: they hid the progress; the server stopped computing them). `stats()` returns `firstMs` (oldest verified win) and
-`bestRank` (each personal-best-setting win ranked against the others' bests at that moment; banned players excluded; later
-removals not replayed). All three are SQL (`/* stats:first */`, `/* stats:bestrank */`, `/* stats:promorank */`) that the unit suite's fake does not run; `minesweeper.achievements.integration.spec.ts` (REAL PostgreSQL, gated on `SOCIAL_IT_DATABASE_URL`, run by CI) runs them, with migration 217 and the three `/* ach:* */` rank queries, `declare` and the revocation on a removed score.
+**The Stats tab** (`MinesweeperStats`) loads the player's own profile and draws it with the ONE figures component, then the strip of earned achievements ("7 sur 36"): see [the player profile](#the-player-profile-owner-2026-12-17). `GET minesweeper/stats` (the old read of this tab) stays for installed builds ([legacy](../../legacy-compatibility.md)); its `firstMs` and `bestRank` come from `rankedRecord` (SQL `/* stats:first */`, `/* stats:bestrank */`, `/* stats:promorank */`) that the unit suite's fake does not run; `minesweeper.achievements.integration.spec.ts` (REAL PostgreSQL, gated on `SOCIAL_IT_DATABASE_URL`, run by CI) runs them, with migration 217 and the three `/* ach:* */` rank queries, `declare` and the revocation on a removed score.
 
 **Declaration ordering and ownership.** A declaration that reaches the server before the first-dig ping set `playedAt` is answered with a typed 409 (`code: challenge_not_started`), which the client keeps owed (`declareSettled` in `api.ts`, by the code, never the message); every other 4xx is a verdict. The owed list is stored per account (`owedDeclaresKey`), so one account's debt is never sent as another's after a re-login. With no signed-in account there is no bucket: `oweDeclare` logs a warning and drops the declaration (an `.anonymous` bucket was never resent, so it would be owed for ever). **A game that never starts settles by its own date:** the owed entry carries `until` (the challenge's `expiresAt`, a fact the phone holds), and the expected `challenge_not_started` refusal is logged at debug, never warned; once `until` has passed the game can no longer start and the debt is settled. No counter: the date is the proof of termination. The settings page posts `legacy_entry` only when the account does not already hold `og`.
 
@@ -1326,3 +1321,22 @@ logs a refusal. A declaration is DURABLE: written to `canari.minesweeper.owed-de
 The judge only ran at a game event, so an old win was credited at the player's NEXT game, and its banner then named the older credits too. Now `settle` runs a catch-up (insert-only `reconcileIn` under the per-player lock) on the owner's own read (`ownAchievements`), and `judgeNewWin` / `declare` run the same catch-up BEFORE the award, with the facts of the new game left out, so the end-of-game banner names only what that game earned. Chosen over a data migration: the judge (Paris days, speed tiers, meta achievements, rank standing) exists only in TypeScript, and a SQL copy would drift. It is idempotent (primary key), costs three reads under a lock, and `earnedAt` of a caught-up credit is the time of the read. Other players' views do not write, so they show it once the owner has opened the game or profile.
 
 Two details of the catch-up. **The judged game stays in the facts as a boundary** (`excluded` on `WinFacts` / `LossFacts`): it ends a run of losses and caps the span of the loss before it, but credits and counts nothing, so the catch-up never over-credits what the full reconcile of the same transaction would revoke. **A credit that comes from a score is dated by that score's `verifiedAt`**, not by the day of the read (history and meta ones have no score and read the day they are credited). **Event achievements (ranks, records) cannot be credited to past wins**: they are the standing of a moment, written when that win was judged, and a standing cannot be rebuilt for a past date, so only the derived ones are caught up.
+
+## The player profile (owner, 2026-12-17)
+
+`/games/player/[id]` (the route, the face and name through `Avatar` / `UserName`, the ranking badge, a link to the Canari profile) and the Stats tab draw
+the SAME figures: `MinesweeperPlayerFigures.svelte` (warm medal hero with the record and its gain, rank tiles, totals tiles, the last 20 wins as bars with the record in
+gold, the ranked-only note). The page adds the achievements by family (`ProfileMinesweeperAchievements`: the player's own list keeps greyed and locked cards, another
+member's shows earned ones only). A name in the ranking opens the page (the name area of the row is the link; the replay and moderator buttons are siblings; an absent account is plain
+text). Decision, the definition of every figure and what others see: [decision](../../decisions/2026-12-17/minesweeper-player-profile.md).
+
+**Server.** `GET minesweeper/users/:userId/profile` (`MinesweeperPlayerService.profile`, pure shaping in `minesweeper.player.ts`): `{ visible: false }` for a banned player, across the
+review cohort, or with no win; otherwise `rankedRecord` (the part of `stats` made of wins: best, ranks, first win, 20 latest wins) plus `totals`. `played`, `lost`, `winRate` exist
+in the JSON only for the player (`shapeProfile`). Totals are ONE aggregate (`/* player:totals */`) over the wins joined to their challenges; the replay-derived ones count only the rows
+whose `flagsPlaced` (migration 231) is set and the answer says how many (`countedWins` of `wins`). `replayFacts` replays a win with the same observers as the submit; `drain` fills the
+older rows (20 a query, the player's own read starts it, detached, one per player). A replay costs about 380 ms, hence stored rather than computed at read time.
+
+**Tests.** `minesweeper.player.spec.ts` (the facts of a known replay, the shape for self and others), `minesweeper.player.integration.spec.ts` (REAL PostgreSQL: migration 231 twice,
+the totals and their coverage, the drain, an old row without facts, no loss fact for another member, ban and unban, no win, a removed score, an unreadable replay),
+`minesweeper.achievements.spec.ts` (the loss achievements left out of another member's view; `flagsPlaced`); client `MinesweeperPlayerFigures.svelte.test.ts`, `MinesweeperStats.svelte.test.ts`,
+`routes/games/player/[id]/page.svelte.test.ts`, `routes/games/page.svelte.test.ts` (the row link).
