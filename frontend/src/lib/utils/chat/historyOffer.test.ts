@@ -7,7 +7,8 @@ import {
   isHistoryCarriedRow,
   sendableBefore,
   sendGrantsPerPerson,
-  sortedByLastName,
+  rowsBefore,
+  isMemberAddedRow,
   storeHoldsSendableBefore,
 } from './historyOffer';
 
@@ -109,21 +110,40 @@ describe('the people of one addition', () => {
     );
   const id = (s: string) => s.toLowerCase();
 
+  const added = (target: string, at: number) =>
+    text(`add-${target}-${at}`, at, {
+      senderId: 'system',
+      content: serializeEnvelope(
+        mkNoticeEnvelope('added', { event: 'memberAdded', actor: 'alice', targets: [target] })
+      ),
+    });
+  const granted = (target: string, at: number) =>
+    text(`grant-${target}-${at}`, at, {
+      senderId: 'system',
+      content: grantedNotice(target),
+    });
+
   it('reads a grant already given from the notices held, and a person off the roster as gone', () => {
-    const granted = grantedNewcomersIn([{ content: grantedNotice('Bob') }, { content: 'x' }], id);
-    expect(granted).toEqual(new Set(['bob']));
-    expect(grantStanding('bob', { onRoster: true, grantedTo: granted })).toBe('received');
-    expect(grantStanding('carl', { onRoster: true, grantedTo: granted })).toBe('available');
-    expect(grantStanding('bob', { onRoster: false, grantedTo: granted })).toBe('left');
+    const got = grantedNewcomersIn([added('bob', T), granted('Bob', T + 1), text('x', T + 2)], id);
+    expect(got).toEqual(new Set(['bob']));
+    expect(grantStanding('bob', { onRoster: true, grantedTo: got })).toBe('received');
+    expect(grantStanding('carl', { onRoster: true, grantedTo: got })).toBe('available');
+    expect(grantStanding('bob', { onRoster: false, grantedTo: got })).toBe('left');
   });
 
-  it('orders by last name, then first name', () => {
-    const out = sortedByLastName([
-      { id: 'a', name: 'Zoe Martin' },
-      { id: 'b', name: 'Ana Durand' },
-      { id: 'c', name: 'Bea Durand' },
-    ]);
-    expect(out.map((p) => p.id)).toEqual(['b', 'c', 'a']);
+  it('scopes "received" to the LATEST addition: removed then added again is a new window', () => {
+    const rows = [added('bob', T), granted('bob', T + 1), added('bob', T + 5)];
+    expect(grantedNewcomersIn(rows, id).has('bob')).toBe(false);
+    expect(grantedNewcomersIn([...rows, granted('bob', T + 6)], id).has('bob')).toBe(true);
+  });
+
+  it('counts the rows dated before a notice, which a live row never changes', () => {
+    const rows = [text('a', T), text('b', T + 1), notice('n', T + 5)];
+    expect(rowsBefore(rows, T + 5)).toBe(2);
+    expect(rowsBefore([...rows, text('live', T + 9)], T + 5)).toBe(2);
+    expect(rowsBefore([text('old', T - 1), ...rows], T + 5)).toBe(3);
+    expect(isMemberAddedRow(added('bob', T))).toBe(true);
+    expect(isMemberAddedRow(granted('bob', T))).toBe(false);
   });
 
   it('sends per person: a failure stops no one and a retry never sends twice', async () => {

@@ -64,12 +64,16 @@ async function setup(rows: StoredMessage[], pageSize: number) {
   } as unknown as Conversation);
   convs.selectedContact = NAME;
   convs.groupMembers = ['me', 'bob'];
-  const ctx = { storage, deviceKeyB64: KEY, log: vi.fn() };
-  const offered = (id: string) => convs.canSendHistoryTo('bob', 'me', id, ctx);
+  const ctx = { storage, deviceKeyB64: KEY, userId: 'me', log: vi.fn() };
+  const offered = (id: string) => convs.canSendHistoryTo('bob', 'me', id);
   // Settled when the store read has ANSWERED (it logs its verdict), never after a delay.
-  const settle = () =>
-    vi.waitFor(() => expect(ctx.log).toHaveBeenCalledWith(expect.stringContaining('addition - ')));
-  return { storage, offered, settle };
+  const settle = async () => {
+    convs.startHistoryOfferReads(ctx);
+    await vi.waitFor(() =>
+      expect(ctx.log).toHaveBeenCalledWith(expect.stringContaining('addition - '))
+    );
+  };
+  return { storage, offered, settle, convs, ctx };
 }
 
 it('is hidden at the very start of the group: only system lines precede the addition', async () => {
@@ -125,5 +129,25 @@ it('does not count a deleted message as something to send', async () => {
   expect(offered('added')).toBe(false);
   await settle();
   expect(offered('added')).toBe(false);
+  await storage.close();
+});
+
+it('a live message never re-walks the store: the same rows before the notice keep their answer', async () => {
+  const { storage, offered, settle, convs, ctx } = await setup(
+    [note('created', T0), note('added', T0 + 1)],
+    50
+  );
+  await settle();
+  const reads = ctx.log.mock.calls.filter(([l]) => String(l).includes('reading the store')).length;
+  const convo = convs.conversations.get(NAME)!;
+  convs.conversations.set(NAME, {
+    ...convo,
+    messages: [...convo.messages, ...mapStoredMessagesToChatMessages([row('live', T0 + 50)], 'me')],
+  });
+  convs.startHistoryOfferReads(ctx);
+  expect(offered('added')).toBe(false);
+  expect(ctx.log.mock.calls.filter(([l]) => String(l).includes('reading the store')).length).toBe(
+    reads
+  );
   await storage.close();
 });

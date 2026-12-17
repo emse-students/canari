@@ -12,6 +12,23 @@ vi.mock('$lib/stores/globalChatSingleton.svelte', () => ({
   getGlobalChat: () => null,
 }));
 
+vi.mock('$lib/stores/user', () => {
+  const names: Record<string, { firstName: string; lastName: string }> = {
+    z: { firstName: 'Zoe', lastName: 'Martin' },
+    a: { firstName: 'Ana', lastName: 'Durand' },
+    r: { firstName: 'Rita', lastName: 'Bernard' },
+    l: { firstName: 'Leo', lastName: 'Petit' },
+  };
+  return {
+    fetchUserProfile: vi.fn(async (id: string) => names[id]),
+    currentUserId: vi.fn(() => 'u-me'),
+    getSavedDisplayName: vi.fn(() => null),
+    isAbsentUserError: () => false,
+    isDeletedAccountError: () => false,
+    MalformedUserIdError: class MalformedUserIdError extends Error {},
+  };
+});
+
 import HistoryGrantDialog from './HistoryGrantDialog.svelte';
 import { flushMacrotask } from '../../../test/flush';
 
@@ -36,8 +53,9 @@ const crowd = [
   { id: 'l', name: 'Leo Petit', standing: 'left' as const },
 ];
 
-it('lists the people by last name, ticks only who can receive, and says why the others are not', () => {
+it('lists the people by last name, ticks only who can receive, and says why the others are not', async () => {
   const app = open(crowd, async () => {});
+  await flushMacrotask();
   flushSync();
   const rows = q<HTMLInputElement>('[data-testid="history-grant-person"]');
   const names = rows.map((r) => r.closest('label')!.querySelector('span')!.textContent);
@@ -57,6 +75,7 @@ it('sends one grant per ticked person, and nobody who was unticked', async () =>
     },
     onClose
   );
+  await flushMacrotask();
   flushSync();
   const zoe = q<HTMLInputElement>('[data-testid="history-grant-person"]').find((r) =>
     r.closest('label')!.textContent!.includes('Zoe')
@@ -83,6 +102,7 @@ it('says the failure for that person, still sends the others, and a retry sends 
     },
     onClose
   );
+  await flushMacrotask();
   flushSync();
   const send = () => q<HTMLButtonElement>('[data-testid="history-grant-send"]')[0].click();
   send();
@@ -94,14 +114,17 @@ it('says the failure for that person, still sends the others, and a retry sends 
   aFails = false;
   send();
   await flushMacrotask();
+  flushSync();
+  expect(q('[role="alert"]')).toHaveLength(0);
   expect(sent).toEqual(['z', 'a']);
   expect(onClose).toHaveBeenCalledOnce();
   unmount(app);
   err.mockRestore();
 });
 
-it('for one person shows no list and speaks of them by name', () => {
+it('for one person shows no list and speaks of them by name', async () => {
   const app = open([{ id: 'a', name: 'Ana Durand', standing: 'available' }], async () => {});
+  await flushMacrotask();
   flushSync();
   expect(q('[data-testid="history-grant-people"]')).toHaveLength(0);
   expect(document.body.textContent).toContain('Ana Durand');

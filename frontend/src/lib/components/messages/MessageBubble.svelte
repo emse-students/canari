@@ -424,6 +424,16 @@
       : []
   );
   /**
+   * Everyone this addition named but the viewer: the dialog lists them all, and says for each one
+   * who already has the history or left (the button itself is drawn only while someone can still
+   * receive it).
+   */
+  let historyGrantPeople = $derived(
+    (notice?.targets ?? []).filter(
+      (t) => t.trim().toLowerCase() !== currentUserId?.trim().toLowerCase()
+    )
+  );
+  /**
    * A call row with a typed outcome is worded from it, in the active locale (`callRecordDisplayText`);
    * a missed one names its starter, fetched by the same resolver as a notice's names.
    */
@@ -1277,7 +1287,7 @@
             variant="soft"
             size="compact"
             data-testid="history-grant-button"
-            onclick={() => onSendHistory?.(notice?.targets ?? [])}
+            onclick={() => onSendHistory?.(historyGrantPeople)}
           >
             <History size={12} strokeWidth={2.5} />
             {historyGrantTargets.length === 1

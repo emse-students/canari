@@ -415,6 +415,12 @@
    */
   let historyGrantTargets = $state<string[] | null>(null);
 
+  // The "Envoyer l'historique" button needs the store's word when no message on screen precedes an
+  // addition. The read starts HERE, from an effect - never from the render that asks (it writes).
+  $effect(() => {
+    convs.startHistoryOfferReads(convCtx());
+  });
+
   /** Sends ONE person's grant the dialog confirmed; throws to the dialog when it could not be sent. */
   async function sendHistoryGrant(target: string, since: number) {
     log(`[HISTORY_GRANT] grant to ${target.slice(0, 8)} confirmed`);
@@ -1953,7 +1959,7 @@
             ? () => void startCallForCurrentConversation(false)
             : undefined}
           offerHistoryTo={(userId, noticeId) =>
-            convs.canSendHistoryTo(userId, session.userId ?? '', noticeId, convCtx())}
+            convs.canSendHistoryTo(userId, session.userId ?? '', noticeId)}
           onSendHistory={(userIds) => (historyGrantTargets = userIds)}
           isLoadingHistory={convs.isLoadingHistory}
           isCatchingUpMessages={messaging.isMessageCatchupActive}

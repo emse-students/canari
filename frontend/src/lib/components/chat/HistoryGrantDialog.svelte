@@ -13,11 +13,8 @@
   import Modal from '$lib/components/shared/Modal.svelte';
   import { m } from '$lib/paraglide/messages';
   import { grantSinceFor, grantSinceForDate, type GrantPreset } from '$lib/utils/chat/historyGrant';
-  import {
-    sendGrantsPerPerson,
-    sortedByLastName,
-    type GrantPerson,
-  } from '$lib/utils/chat/historyOffer';
+  import { membersByFamilyName } from '$lib/utils/users/memberOrder.svelte';
+  import { sendGrantsPerPerson, type GrantPerson } from '$lib/utils/chat/historyOffer';
   import { Log } from '$lib/utils/Log';
 
   interface Props {
@@ -34,7 +31,14 @@
   let { people, onClose, onSend }: Props = $props();
 
   const single = $derived(people.length === 1);
-  const ordered = $derived(sortedByLastName(people));
+  // By family name, like every member list (`membersByFamilyName`): a row is drawn once its name is
+  // known, then never moves.
+  const memberOrder = membersByFamilyName(() => people.map((p) => p.id));
+  const ordered = $derived(
+    memberOrder.current
+      .map((id) => people.find((p) => p.id === id))
+      .filter((p): p is GrantPerson => p !== undefined)
+  );
   const name = $derived(people[0]?.name ?? '');
   /** Ticked at first: whoever can still receive it. Untick to leave someone out. */
   // svelte-ignore state_referenced_locally
@@ -71,6 +75,7 @@
     Log.i('HISTORY_GRANT', `grant confirmed: ${choice}, ${ids.length} person(s)`);
     busy = true;
     error = null;
+    failedIds = [];
     try {
       const failed = await sendGrantsPerPerson(ids, done, (id) => onSend(id, since));
       failedIds = [...failed.keys()];

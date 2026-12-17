@@ -85,31 +85,41 @@ export function grantStanding(
   return facts.grantedTo.has(who) ? 'received' : 'available';
 }
 
-/** `rows`' `historyGranted` notices, as the canonical ids of the people they named. */
+/** How many rows are dated strictly before `at`: what tells a store read's verdict is still current. */
+export function rowsBefore(rows: readonly OfferRow[], at: number): number {
+  let n = 0;
+  for (const row of rows) if (messageTime(row) < at) n++;
+  return n;
+}
+
+/** Is this row the notice of an ADDITION (`memberAdded`)? */
+export function isMemberAddedRow(row: Pick<StoredMessage, 'content'>): boolean {
+  const env = parseEnvelope(row.content);
+  return env.kind === 'system' && env.notice?.event === 'memberAdded';
+}
+
+/**
+ * The people who hold a grant for THEIR LATEST ADDITION, read from the notices in `rows`: a
+ * `historyGranted` notice marks its people, and a later `memberAdded` naming them clears the mark -
+ * removed then added again is a new window that the earlier grant did not cover.
+ */
 export function grantedNewcomersIn(
-  rows: readonly Pick<StoredMessage, 'content'>[],
+  rows: readonly OfferRow[],
   canon: (id: string) => string
 ): Set<string> {
   const out = new Set<string>();
-  for (const row of rows) {
+  const ordered = [...rows].sort((a, b) => messageTime(a) - messageTime(b));
+  for (const row of ordered) {
     const env = parseEnvelope(row.content);
-    if (env.kind !== 'system' || env.notice?.event !== 'historyGranted') continue;
-    for (const t of env.notice.targets ?? []) out.add(canon(t));
+    if (env.kind !== 'system') continue;
+    const event = env.notice?.event;
+    if (event !== 'historyGranted' && event !== 'memberAdded') continue;
+    for (const t of env.notice?.targets ?? []) {
+      if (event === 'historyGranted') out.add(canon(t));
+      else out.delete(canon(t));
+    }
   }
   return out;
-}
-
-/** The people ordered by last name (the last word of the display name), then first name, then id. */
-export function sortedByLastName<T extends { id: string; name: string }>(
-  people: readonly T[]
-): T[] {
-  const last = (name: string) => name.trim().split(/\s+/).at(-1) ?? '';
-  return [...people].sort(
-    (a, b) =>
-      last(a.name).localeCompare(last(b.name), 'fr', { sensitivity: 'base' }) ||
-      a.name.localeCompare(b.name, 'fr', { sensitivity: 'base' }) ||
-      a.id.localeCompare(b.id)
-  );
 }
 
 /**
