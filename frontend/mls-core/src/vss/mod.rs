@@ -1,0 +1,113 @@
+//! VSS dossiers: reports of sexist and sexual violence that only the named referents can open.
+//!
+//! THE DESIGN IS `docs/wiki/protocols/vss-dossiers.md`, and the rules here are FROZEN per label: two
+//! app releases that judged one entry differently would disagree on who reads a dossier. Changing a
+//! rule means a new label, never an edit.
+//!
+//! - [`keys`]: the follow-up code, the device keys, the seals and the content encryption;
+//! - [`chain`]: the signed list of referents a depositor's app trusts instead of the server;
+//! - [`dossier`]: one report and its chat, a signed log sealed to the readers it owes;
+//! - [`work`]: what an anonymous deposit costs its sender.
+//!
+//! An entry that breaks a rule is VOID ([`Verdict::Void`]): it keeps its place in the hash chain and
+//! changes nothing. Only a broken hash chain or an unknown version stops a replay ([`VssError`]).
+
+pub mod chain;
+pub mod codec;
+pub mod dossier;
+pub mod keys;
+pub mod work;
+
+#[cfg(test)]
+mod tests;
+#[cfg(test)]
+mod vectors;
+
+/// Why an operation failed - a TYPE, classified by the JS side on [`VssError::code`].
+#[derive(Debug, Clone, Copy, PartialEq, Eq, thiserror::Error)]
+pub enum VssError {
+    /// Bytes that are not the structure they claim to be.
+    #[error("malformed VSS bytes")]
+    Malformed,
+    /// A label or an entry type this build does not know: the app must be updated.
+    #[error("VSS entry from a newer version")]
+    UpdateRequired,
+    /// The numbering, the previous hash or the dispositif of an entry does not follow.
+    #[error("broken VSS hash chain")]
+    BrokenChain,
+    /// The chain is not the one this app release pins.
+    #[error("VSS chain does not match its pin")]
+    PinMismatch,
+    /// A dossier entry quotes a chain longer than the one held: fetch the rest.
+    #[error("referent chain is behind")]
+    ChainBehind,
+    /// Well-formed, and it does not open: another key, another place, or changed bytes.
+    #[error("VSS ciphertext does not open")]
+    Refused,
+    /// A key was sealed to this reader and it is not the one its commitment names.
+    #[error("VSS seal does not match its commitment")]
+    SealFault,
+    /// The follow-up code is not one: wrong length, symbol or check symbol.
+    #[error("not a follow-up code")]
+    BadCode,
+    /// The current key has a reader no longer owed: a rekey comes first.
+    #[error("VSS rekey needed first")]
+    RekeyFirst,
+    /// The entry this device was about to send would be void.
+    #[error("VSS entry would be void: {0:?}")]
+    WouldBeVoid(VoidReason),
+    /// The platform could not produce randomness.
+    #[error("no randomness")]
+    Randomness,
+}
+
+impl VssError {
+    /// A stable code for the JS side.
+    pub fn code(&self) -> &'static str {
+        match self {
+            Self::Malformed => "malformed",
+            Self::UpdateRequired => "update-required",
+            Self::BrokenChain => "broken-chain",
+            Self::PinMismatch => "pin-mismatch",
+            Self::ChainBehind => "chain-behind",
+            Self::Refused => "refused",
+            Self::SealFault => "seal-fault",
+            Self::BadCode => "bad-code",
+            Self::RekeyFirst => "rekey-first",
+            Self::WouldBeVoid(_) => "would-be-void",
+            Self::Randomness => "randomness",
+        }
+    }
+}
+
+/// The rule a void entry broke.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum VoidReason {
+    /// The payload of a known type does not parse.
+    Payload,
+    /// The signature does not verify.
+    Signature,
+    /// The author is not in post, or not a reader, at that point.
+    Author,
+    /// The author is in post and this act is not theirs.
+    Authority,
+    /// The act's object is not in the state it needs (already there, gone, the root, the last device).
+    Subject,
+    /// A device did not consent, or its id was already used.
+    Device,
+    /// A proposal unknown, already used, withdrawn, overtaken, or approved by its own author.
+    Proposal,
+    /// The quoted referent chain went backwards or is not ours.
+    Head,
+    /// The generation is not the one this entry must carry.
+    Generation,
+    /// The seals are not exactly those owed.
+    Readers,
+}
+
+/// What an entry did.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Verdict {
+    Applied,
+    Void(VoidReason),
+}
