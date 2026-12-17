@@ -30,6 +30,13 @@ What applies to every task, whatever the area, is in `CLAUDE.md`.
 
 ## The areas
 
+Some areas span two page families with similar names. Touching push or notifications on a phone? Open
+[mobile-push-and-notifications](durable-rules-mobile-push-and-notifications.md) AND
+[native-push-and-native-state](durable-rules-native-push-and-native-state.md). Touching a workflow, a
+release or a dependency? Open the `release-*` pages AND the `ci-*` pages. Touching a screen? Open the
+`ui-*` pages AND the `screens-*` pages. Touching a contract, a test or the rig? Open the `contracts-*`
+pages AND the `contracts-tests-*` pages.
+
 ### Keys, state and membership (MLS)
 
 - [durable-rules-mls-membership-admission](durable-rules-mls-membership-admission.md): Who may enter a group, how seats and admission are checked, how re-admission differs from eviction, and which dead ends are deliberate.
