@@ -75,6 +75,7 @@ import {
 import { pushOutcomeForReport, reconcilePushRegistration } from './PushNotificationService';
 import { sanitizeForLog } from '$lib/utils/logSanitize';
 import {
+  isCheckpointDeferredByHandOff,
   MlsCheckpointNotWrittenError,
   toBase64,
   toHex,
@@ -1098,6 +1099,13 @@ export class TauriMlsService extends BaseMlsService {
     // and the row holds apply to every write of `mls.bin` (the rotation above does the same).
     const savePromise = timeBootSpan('mls-save-state', this.persistCheckpoint()).catch(
       (e: unknown) => {
+        if (isCheckpointDeferredByHandOff(e)) {
+          // A leave during the login handed the state off: expected, owed, and written at the return.
+          console.info(
+            '[MLS][Tauri] the checkpoint right after init is deferred by the hand-off - owed after the return'
+          );
+          return;
+        }
         console.warn('[MLS][Tauri] the checkpoint written right after init failed:', String(e));
       }
     );
@@ -1198,6 +1206,7 @@ export class TauriMlsService extends BaseMlsService {
   /** Tauri-native `invoke` wrapper - calls `creer_groupe` in Rust and updates the local known-groups cache. */
   protected async createGroupImpl(groupId: string): Promise<void> {
     await this.native('creer_groupe', { groupId });
+    this.dropListedForgetOfInstalledGroup(groupId);
     this._knownGroups.add(groupId);
     await this.refreshEpochCache(groupId);
   }
@@ -2095,6 +2104,7 @@ export class TauriMlsService extends BaseMlsService {
         groupInfoBytes: Array.from(groupInfoBytes),
       }
     );
+    this.dropListedForgetOfInstalledGroup(groupId);
     this._knownGroups.add(groupId);
     await this.refreshEpochCache(groupId);
     return { groupId, commit: new Uint8Array(commit) };
@@ -2106,6 +2116,7 @@ export class TauriMlsService extends BaseMlsService {
       welcomeBytes: Array.from(welcomeBytes),
       ratchetTreeBytes: ratchetTreeBytes ? Array.from(ratchetTreeBytes) : null,
     });
+    this.dropListedForgetOfInstalledGroup(groupId);
     this._knownGroups.add(groupId);
     await this.refreshEpochCache(groupId);
     return groupId;
@@ -2377,7 +2388,22 @@ export class TauriMlsService extends BaseMlsService {
       );
       return;
     }
+    // A listed forget of this group (an unknown failure at an earlier return kept it) is replaced by this
+    // direct one: left listed, it would delete the group again at the next return, healthy or re-joined.
+    this.pendingForgets.delete(groupId);
     this.forgetGroupNatively(groupId, minEpoch);
+  }
+
+  /**
+   * A group installed (created, joined, Welcomed) is a NEW tree: a forget still listed for it belongs to
+   * the tree it replaced and must never delete this one at a later return.
+   */
+  private dropListedForgetOfInstalledGroup(groupId: string): void {
+    if (this.pendingForgets.delete(groupId)) {
+      console.log(
+        `[MLS][Tauri] listed forget of ${groupId.slice(0, 8)}... dropped: the group was installed again`
+      );
+    }
   }
 
   /** The forgets asked while the state was handed off, applied by the reload after the swap. */

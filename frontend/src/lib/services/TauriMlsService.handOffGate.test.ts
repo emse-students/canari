@@ -9,6 +9,7 @@ vi.mock('@tauri-apps/plugin-websocket', () => ({ default: { connect: vi.fn() } }
 vi.mock('$lib/mls-client/mlsSessionLoss', () => ({ reportMlsSessionLost: vi.fn() }));
 
 import { TauriMlsService } from './TauriMlsService';
+import { isCheckpointDeferredByHandOff } from '$lib/utils/hex';
 import { createMlsStatePersister } from '$lib/mls-client/mlsStatePersister';
 import {
   registerMlsStatePersister,
@@ -47,6 +48,7 @@ interface Internals {
   changeDeviceKey(key: string): Promise<void>;
   forgetKeyPackages(kps: Uint8Array[]): Promise<number>;
   forgetGroup(groupId: string, minEpoch?: number): void;
+  processWelcome(w: Uint8Array): Promise<string>;
   setAdmissionPolicy(groupId: string, policy: 'closed' | 'open'): Promise<void>;
   mergePendingCommit(groupId: string): Promise<void>;
   destroy(): void;
@@ -698,5 +700,55 @@ describe('TauriMlsService - the hand-off gate', () => {
     svc.releaseHandOff('test');
     await creating;
     expect(count('creer_groupe')).toBe(1);
+  });
+
+  it('a forget kept listed by an unknown failure is dropped by a direct forget and by a re-join: the next return deletes nothing', async () => {
+    const svc = makeService();
+    svc._epochByGroupId.set('g1', 4);
+    svc._knownGroups.add('g1');
+    svc._epochByGroupId.set('g2', 4);
+    svc._knownGroups.add('g2');
+    invoke.mockImplementation(async (cmd: string) => {
+      if (cmd === 'lister_groupes') return ['g1', 'g2'];
+      if (cmd === 'obtenir_epoch') throw new Error('transient');
+      if (cmd === 'trailer_welcome') return 'g2';
+      return cmd === 'recharger_mls_au_resume' ? 'nothing-on-disk' : 3;
+    });
+    // Return 1: both forgets stay listed (unknown epoch).
+    await svc.holdForHandOff();
+    svc.forgetGroup('g1');
+    svc.forgetGroup('g2');
+    await svc.reloadStateFromDisk();
+    expect(count('oublier_groupe')).toBe(0);
+
+    // Meanwhile g1 is forgotten directly, and g2 re-joined by a Welcome at a higher epoch.
+    svc.forgetGroup('g1');
+    await settle();
+    expect(count('oublier_groupe')).toBe(1);
+    await svc.processWelcome(new Uint8Array([1]));
+    invoke.mockImplementation(async (cmd: string) => {
+      if (cmd === 'lister_groupes') return ['g1', 'g2'];
+      if (cmd === 'obtenir_epoch') return 9;
+      return cmd === 'recharger_mls_au_resume' ? 'nothing-on-disk' : 3;
+    });
+
+    // Return 2: the stale listed forgets must delete nothing.
+    await svc.holdForHandOff();
+    await svc.reloadStateFromDisk();
+    expect(count('oublier_groupe')).toBe(1);
+  });
+
+  it('a leave during the login refuses the init write as a deferral (expected), and the return writes it', async () => {
+    const svc = makeService();
+    await svc.holdForHandOff();
+    await svc.closeHandOffExport();
+    const refused = await svc.persistCheckpoint().catch((e: unknown) => e);
+    expect(isCheckpointDeferredByHandOff(refused)).toBe(true);
+    invoke.mockImplementation(async (cmd: string) =>
+      cmd === 'recharger_mls_au_resume' ? 'nothing-on-disk' : 3
+    );
+    await svc.reloadStateFromDisk();
+    await settle();
+    expect(count('sauvegarder_mls_et_persister')).toBe(1);
   });
 });
