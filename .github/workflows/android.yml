@@ -136,13 +136,9 @@ jobs:
       # classpath too; a debug-only fill let `error_prone_annotations` 429 on a key HIT):
       # docs/wiki/cicd.md#the-android-release-build-resolves-from-a-cache-ci-completes-and-proves-offline-2026-11-25
       - name: Restore Gradle downloads (written by main)
-        uses: actions/cache/restore@v6
+        uses: ./.github/actions/gradle-app-cache
         with:
-          path: |
-            ~/.gradle/caches
-            ~/.gradle/wrapper
-          key: gradle-app-${{ runner.os }}-${{ hashFiles('frontend/src-tauri/gen/android/**/*.gradle*', 'frontend/src-tauri/gen/android/**/*.kts', 'frontend/src-tauri/gen/android/gradle/wrapper/gradle-wrapper.properties', '.github/scripts/android-app-compile.sh') }}
-          restore-keys: gradle-app-${{ runner.os }}-
+          save: 'false'
 
       - name: Setup Bun
         uses: oven-sh/setup-bun@0c5077e51419868618aeaa5fe8019c62421857d6 # v2.2.0
