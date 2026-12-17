@@ -1740,6 +1740,34 @@ leave and the caches are right at once; the manager and `mls.bin` follow at the 
 return restores the group from the engine's state, with no `minEpoch`, and the next cold start reconciles
 it as it did before the gate. A reload that fails keeps the list for the next one.
 
+**Round 3 (review of the second cut).**
+
+- **A forget made while the return finishes is not listed.** `forgetGroup` lists only while the state is handed off AND the
+  reload has not answered (`isHandedOffAwaitingReload`); once it answered, the forget goes straight to the manager.
+  Listed then, it waited for the NEXT absence: the caches dropped the group, the manager kept it, a checkpoint wrote it
+  back, a fork's `externalJoin` met `GROUP_ALREADY_HELD`, and the stale forget later deleted the healed group. The
+  list also records the epoch at listing, and the reload SKIPS a forget whose tree was replaced since (an epoch-0
+  re-bootstrap Welcome) or is gone.
+- **A structural change marks the persister dirty BY CONSTRUCTION.** The leave's flush writes nothing for a clean
+  persister, and `createGroup` (a distribution group whose base is already public, a conversation before its first
+  commit), an external join's build and a staged commit never marked it. `nativeMlsCommands.ts` lists the structural
+  commands (`NATIVE_MLS_STRUCTURAL_COMMANDS`) and the gated ones that are not; `native` marks the persister dirty and
+  structural when a structural one settles, and `nativeMlsCommands.test.ts` fails on a gated command in neither list.
+  A deferral is not reported as a failure where it is met (the persister, the bulk ingest, `dropGroupState`, the
+  leave, `externalJoin`, the distribution group): it is logged at INFO as owed.
+- **Can `reloaded` install a file older than an unsaved structural change? No, from two facts.** (1) A change the
+  epoch guard can see (a group created, an epoch moved) is refused by `reload_is_monotonic`: a live group absent from
+  the candidate is a regression (`a_reload_never_installs_a_file_without_a_group_the_live_manager_created`), and the
+  ratchet guard covers a send or a receive. (2) What neither sees (a policy, a staged commit) was in the file because
+  the export wrote it: the door marked the persister, and after the close nothing structural runs (parked, or
+  accused as UNGATED). A kill during the absence still loses a change made after the last write, which is the
+  price of a state handed to the engines.
+- **The close is strict.** `closeHandOffExport` waits for every checkpoint already past its hand-off check, resets
+  `answered` (an earlier return whose cache sync threw must not let a new absence's checkpoints through), and says
+  nothing on a platform with no hand-off. The owed checkpoint is cleared only once ITS write succeeded (a stamp: a debt
+  incurred meanwhile stays). The identity rotation and a re-seal that must finish are COUNTED past the gate (the
+  latter skips only the wait), so a hold waits for them.
+
 **The writers past the gate are counted.** A mint or forget that passed the top gate a turn before the hold
 must not run under the export: `withinHandOffGate` waits for `handOff` and increments the writers counter in
 ONE turn (nothing awaited between the last read and the increment), and the hold waits for the counter to

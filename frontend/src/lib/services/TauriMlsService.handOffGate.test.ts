@@ -10,7 +10,15 @@ vi.mock('$lib/mls-client/mlsSessionLoss', () => ({ reportMlsSessionLost: vi.fn()
 
 import { TauriMlsService } from './TauriMlsService';
 import { createMlsStatePersister } from '$lib/mls-client/mlsStatePersister';
-import { NATIVE_MLS_COMMANDS, type NativeMlsCommand } from './nativeMlsCommands';
+import {
+  registerMlsStatePersister,
+  unregisterMlsStatePersister,
+} from '$lib/mls-client/mlsStatePersisterRegistry';
+import {
+  NATIVE_MLS_COMMANDS,
+  NATIVE_MLS_STRUCTURAL_COMMANDS,
+  type NativeMlsCommand,
+} from './nativeMlsCommands';
 
 /**
  * THE HAND-OFF GATE OF THE TAURI PORT: every native command passes `native`, and its class says
@@ -31,6 +39,10 @@ interface Internals {
   releaseHandOff(why: string): void;
   persistCheckpoint(): Promise<void>;
   closeHandOffExport(): Promise<void>;
+  markHandOffAnswered(): void;
+  checkpointOwedStamp(): number | null;
+  keystoreMovedAwaitingReseal: boolean;
+  rotateDeviceIdentity(k: string, why: string): Promise<unknown>;
   reloadStateFromDisk(): Promise<void>;
   changeDeviceKey(key: string): Promise<void>;
   forgetKeyPackages(kps: Uint8Array[]): Promise<number>;
@@ -229,6 +241,7 @@ describe('TauriMlsService - the hand-off gate', () => {
     invoke.mockImplementation(async (cmd: string, args?: { groupId?: string }) => {
       if (cmd === 'oublier_groupe') held.delete(args?.groupId ?? '');
       if (cmd === 'lister_groupes') return [...held];
+      if (cmd === 'obtenir_epoch') return 4;
       return cmd === 'recharger_mls_au_resume' ? 'reloaded' : 3;
     });
     await svc.holdForHandOff();
@@ -388,4 +401,233 @@ describe('TauriMlsService - the hand-off gate', () => {
       'definir_politique_admission',
     ]);
   });
+
+  it('a forget made while the return is finishing (lister_groupes pending) goes straight to the manager, not to the next absence', async () => {
+    const svc = makeService();
+    svc._knownGroups.add('g2');
+    svc._epochByGroupId.set('g2', 5);
+    let answerList: (v: string[]) => void = () => {};
+    invoke.mockImplementation(async (cmd: string) => {
+      if (cmd === 'lister_groupes') return new Promise<string[]>((r) => (answerList = r));
+      return cmd === 'recharger_mls_au_resume' ? 'reloaded' : 3;
+    });
+    await svc.holdForHandOff();
+    const reloading = svc.reloadStateFromDisk();
+    await settle();
+    expect(svc.isHandedOff).toBe(true);
+
+    svc.forgetGroup('g2');
+    await settle();
+    // Applied now: the reload has answered, so nothing waits for a later absence.
+    expect(count('oublier_groupe')).toBe(1);
+
+    answerList(['g2']);
+    await reloading;
+    // The sync of the reload had listed g2 before the forget settled: the cache stamp of the forget wins.
+    expect(svc._knownGroups.has('g2')).toBe(false);
+    // The next absence applies nothing stale.
+    await svc.holdForHandOff();
+    invoke.mockImplementation(async (cmd: string) =>
+      cmd === 'recharger_mls_au_resume' ? 'nothing-on-disk' : 3
+    );
+    await svc.reloadStateFromDisk();
+    expect(count('oublier_groupe')).toBe(1);
+  });
+
+  it('a listed forget is skipped when the tree was REPLACED since (an epoch-0 re-bootstrap), or is gone', async () => {
+    const svc = makeService();
+    svc._epochByGroupId.set('g1', 9);
+    svc._knownGroups.add('g1');
+    svc._epochByGroupId.set('g3', 9);
+    svc._knownGroups.add('g3');
+    invoke.mockImplementation(async (cmd: string, args?: { groupId?: string }) => {
+      if (cmd === 'obtenir_epoch') {
+        if (args?.groupId === 'g3') throw new Error('no such group');
+        return 0;
+      }
+      return cmd === 'recharger_mls_au_resume' ? 'nothing-on-disk' : 3;
+    });
+    await svc.holdForHandOff();
+    svc.forgetGroup('g1');
+    svc.forgetGroup('g3');
+
+    await svc.reloadStateFromDisk();
+
+    expect(count('oublier_groupe')).toBe(0);
+  });
+
+  it('a structural change (a group created, a policy set) marks the persister dirty, so the leave EXPORTS it', async () => {
+    const svc = makeService();
+    const persister = createMlsStatePersister({
+      mlsService: svc as unknown as Parameters<typeof createMlsStatePersister>[0]['mlsService'],
+    });
+    registerMlsStatePersister(persister);
+    try {
+      // The persister is clean; the live manager then changes structurally (no persister call of its own).
+      await svc.setAdmissionPolicy('g-new', 'open');
+      await svc.holdForHandOff();
+
+      await persister.flushEncrypted();
+
+      expect(count('sauvegarder_mls_et_persister')).toBe(1);
+      svc.releaseHandOff('test');
+    } finally {
+      unregisterMlsStatePersister();
+    }
+  });
+
+  it('a plain read does NOT mark the persister: a clean leave stays free', async () => {
+    const svc = makeService();
+    const persister = createMlsStatePersister({
+      mlsService: svc as unknown as Parameters<typeof createMlsStatePersister>[0]['mlsService'],
+    });
+    registerMlsStatePersister(persister);
+    try {
+      await (svc as unknown as { refreshEpochCache(g: string): Promise<void> }).refreshEpochCache?.(
+        'g'
+      );
+      await svc.holdForHandOff();
+      await persister.flushEncrypted();
+      expect(count('sauvegarder_mls_et_persister')).toBe(0);
+      svc.releaseHandOff('test');
+    } finally {
+      unregisterMlsStatePersister();
+    }
+  });
+
+  it('a new leave starts UNANSWERED: an earlier answered flag cannot let a checkpoint through', async () => {
+    const svc = makeService();
+    await svc.holdForHandOff();
+    svc.markHandOffAnswered();
+    await svc.closeHandOffExport();
+    await expect(svc.persistCheckpoint()).rejects.toMatchObject({ step: 'handed-off' });
+  });
+
+  it('the close WAITS for a checkpoint already past its check, so nothing writes after it', async () => {
+    const svc = makeService();
+    await svc.holdForHandOff();
+    let finish: () => void = () => {};
+    invoke.mockImplementation(async (cmd: string) => {
+      if (cmd === 'sauvegarder_mls_et_persister') await new Promise<void>((r) => (finish = r));
+      return 8;
+    });
+    const writing = svc.persistCheckpoint();
+    await settle();
+    let closed = false;
+    const closing = svc.closeHandOffExport().then(() => {
+      closed = true;
+    });
+    await settle();
+    expect(closed).toBe(false);
+
+    finish();
+    await writing;
+    await closing;
+    expect(closed).toBe(true);
+    await expect(svc.persistCheckpoint()).rejects.toMatchObject({ step: 'handed-off' });
+  });
+
+  it('the owed checkpoint stays owed when its write FAILS, and is cleared once it lands', async () => {
+    const svc = makeService();
+    await svc.holdForHandOff();
+    await svc.closeHandOffExport();
+    await expect(svc.persistCheckpoint()).rejects.toMatchObject({ step: 'handed-off' });
+    invoke.mockImplementation(async (cmd: string) => {
+      if (cmd === 'recharger_mls_au_resume') return 'nothing-on-disk';
+      if (cmd === 'sauvegarder_mls_et_persister') throw new Error('disk full');
+      return 3;
+    });
+    await svc.reloadStateFromDisk();
+    await settle();
+    expect(svc.checkpointOwedStamp()).not.toBeNull();
+
+    invoke.mockImplementation(async () => 8);
+    await svc.persistCheckpoint();
+    // A write that landed does not by itself clear a debt: only the settle that carried its stamp does.
+    await svc.holdForHandOff();
+    await svc.closeHandOffExport();
+    invoke.mockImplementation(async (cmd: string) =>
+      cmd === 'recharger_mls_au_resume' ? 'nothing-on-disk' : 3
+    );
+    await svc.reloadStateFromDisk();
+    await settle();
+    expect(svc.checkpointOwedStamp()).toBeNull();
+  });
+
+  it('a re-seal whose keystore step already ran is COUNTED past the gate: the hold waits for it, though it skips the wait', async () => {
+    const svc = makeService();
+    svc.keystoreMovedAwaitingReseal = true;
+    let finish: () => void = () => {};
+    invoke.mockImplementation(async (cmd: string) => {
+      if (cmd === 'sauvegarder_mls_et_persister') await new Promise<void>((r) => (finish = r));
+      return 8;
+    });
+    const resealing = svc.changeDeviceKey('c'.repeat(44));
+    await settle();
+    let held = false;
+    const hold = svc.holdForHandOff().then(() => {
+      held = true;
+    });
+    await settle();
+    expect(held).toBe(false);
+
+    finish();
+    await resealing;
+    await hold;
+    expect(held).toBe(true);
+    svc.releaseHandOff('test');
+  });
+
+  it('an identity rotation already past the gate is COUNTED: the hold waits for it', async () => {
+    const svc = makeService();
+    let finish: () => void = () => {};
+    invoke.mockImplementation(async (cmd: string) => {
+      if (cmd === 'initialiser_mls') await new Promise<void>((r) => (finish = r));
+      return 8;
+    });
+    const rotating = svc.rotateDeviceIdentity('a'.repeat(44), 'test');
+    rotating.catch(() => {});
+    await settle();
+    let held = false;
+    const hold = svc.holdForHandOff().then(() => {
+      held = true;
+    });
+    await settle();
+    expect(held).toBe(false);
+
+    finish();
+    await rotating.catch(() => {});
+    await hold;
+    expect(held).toBe(true);
+    svc.destroy();
+  });
+
+  // ONE CASE PER STRUCTURAL COMMAND: a group created (a distribution group, a conversation before its
+  // first commit), an external join's build, a commit staged or settled, a Welcome, a forget.
+  it.each([...NATIVE_MLS_STRUCTURAL_COMMANDS])(
+    'the structural command %s marks the persister dirty and structural when it settles',
+    async (command) => {
+      const svc = makeService();
+      const persister = {
+        persistNow: vi.fn(),
+        scheduleDeferred: vi.fn(),
+        noteReceivedFrame: vi.fn(),
+        markStructural: vi.fn(),
+        flush: vi.fn(),
+        flushEncrypted: vi.fn(),
+        onBulkIngestStart: vi.fn(),
+        onBulkIngestEnd: vi.fn(),
+      };
+      registerMlsStatePersister(persister);
+      try {
+        await (
+          svc as unknown as { native(c: NativeMlsCommand, a?: object): Promise<unknown> }
+        ).native(command, {});
+        expect(persister.markStructural).toHaveBeenCalledTimes(1);
+        expect(persister.scheduleDeferred).toHaveBeenCalledTimes(1);
+      } finally {
+        unregisterMlsStatePersister();
+      }
+    }
+  );
 });

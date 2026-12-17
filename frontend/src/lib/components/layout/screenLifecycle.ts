@@ -22,6 +22,8 @@
  * socket open off screen while a step settles.
  */
 
+import { isCheckpointDeferredByHandOff } from '$lib/utils/hex';
+
 /** One step of the return's preparation. `'stop'` ends the return there (a lost MLS session). */
 export interface ResumeStep {
   readonly name: string;
@@ -150,7 +152,11 @@ export async function runLeave(steps: LeaveSteps, isLatestEdge: () => boolean): 
   } catch (e) {
     // Loud, and the release still happens: holding the guard on a failed checkpoint would strand
     // background delivery entirely, which is a worse failure than the one above.
-    steps.error('[MLS] Checkpoint before backgrounding failed:', e);
+    if (isCheckpointDeferredByHandOff(e)) {
+      steps.log(
+        '[MLS] Checkpoint before backgrounding deferred: a previous leave still holds the hand-off.'
+      );
+    } else steps.error('[MLS] Checkpoint before backgrounding failed:', e);
   } finally {
     try {
       await steps.closeExport();

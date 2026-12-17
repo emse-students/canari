@@ -82,6 +82,18 @@ export async function flushActiveMlsStateEncrypted(): Promise<void> {
   await activePersister?.flushEncrypted();
 }
 
+/**
+ * Marks the session persister dirty (and the next checkpoint structural) without writing: a structural
+ * change of the live MLS state that no caller checkpointed yet. The leave's export writes nothing for a
+ * clean persister, so a change that never marked it would stay in memory only through the absence.
+ */
+export function markPersisterDirtyForStructuralChange(source: string): void {
+  if (!activePersister) return;
+  console.debug(`[MLS] structural change by ${source}: the persister is marked dirty`);
+  activePersister.markStructural();
+  activePersister.scheduleDeferred();
+}
+
 /** Fallback when the registry persister is not registered (tests / pre-pipeline). */
 export interface MlsStructuralCheckpointFallback {
   mlsService: Pick<IMlsService, 'persistCheckpoint'>;

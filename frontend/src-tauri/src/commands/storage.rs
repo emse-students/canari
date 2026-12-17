@@ -1779,6 +1779,32 @@ mod tests {
         std::fs::remove_dir_all(&dir).ok();
     }
 
+    /// A GROUP CREATED AFTER THE LAST WRITE IS NEVER INSTALLED OVER (#4966 round 3).
+    ///
+    /// The live manager holds a group (a distribution group whose base is already public) that no
+    /// checkpoint wrote; `mls.bin` is from before it. A creation is not a ratchet advance, so the
+    /// ratchet guard says nothing - the EPOCH guard is what refuses: a live group absent from the
+    /// candidate reads as a regression, the live state is kept, and the page persists it. This is the
+    /// fact that lets the hand-off's reload stay as it is: it cannot install a file older than a
+    /// structural change the live manager holds.
+    #[test]
+    fn a_reload_never_installs_a_file_without_a_group_the_live_manager_created() {
+        let dir = temp_dir("resume-created-group");
+        let path = dir.join("mls.bin");
+        let mut live_manager = MlsManager::load_or_create("u-created", "d1", None).unwrap();
+        persist(&live_manager, &path);
+        live_manager.create_group("g-created".to_string()).unwrap();
+
+        let mut live: Option<MlsManager> = Some(live_manager);
+        let outcome = reload_into(&mut live, &path, "u-created", "d1", DEV_KEY_B64).unwrap();
+        assert_eq!(outcome, ReloadOutcome::EpochRegression);
+        assert!(
+            live.as_ref().unwrap().get_epoch("g-created").is_ok(),
+            "the live manager keeps the group it created"
+        );
+        std::fs::remove_dir_all(&dir).ok();
+    }
+
     /// THE RESUME RELOAD WAITS FOR A CHECKPOINT THAT HAS EXPORTED BUT NOT WRITTEN (2026-10-13).
     ///
     /// The checkpoint releases the manager after its export, and the export cleared the ratchet

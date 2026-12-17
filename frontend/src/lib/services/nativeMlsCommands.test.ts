@@ -3,6 +3,8 @@ import { resolve } from 'node:path';
 import {
   NATIVE_MLS_COMMANDS,
   NATIVE_MLS_COMMANDS_NOT_USED_BY_THE_PORT,
+  NATIVE_MLS_NOT_STRUCTURAL_COMMANDS,
+  NATIVE_MLS_STRUCTURAL_COMMANDS,
   type NativeCommandClass,
 } from './nativeMlsCommands';
 
@@ -33,7 +35,7 @@ describe('the native command table', () => {
     const raw = [...code(portSource).matchAll(/(?<![\w.`'])invoke\s*[<(]/g)];
     // The one call inside `native` itself.
     expect(raw).toHaveLength(1);
-    expect(code(portSource)).toMatch(/return invoke<T>\(command, args\);/);
+    expect(code(portSource)).toMatch(/const run = invoke<T>\(command, args\);/);
   });
 
   it('every command the port names is classified', () => {
@@ -91,5 +93,16 @@ describe('the native command table', () => {
     for (const name of counted) {
       expect(name in NATIVE_MLS_COMMANDS, `${name} is counted but unclassified`).toBe(true);
     }
+  });
+
+  it('every gated command says whether it is a structural change: the persister is marked dirty by construction', () => {
+    const gated = Object.entries(NATIVE_MLS_COMMANDS)
+      .filter(([, c]) => c === 'parks' || c === 'serialized')
+      .map(([name]) => name)
+      .sort();
+    const structural = [...NATIVE_MLS_STRUCTURAL_COMMANDS] as string[];
+    const not = [...NATIVE_MLS_NOT_STRUCTURAL_COMMANDS] as string[];
+    expect([...structural, ...not].sort()).toEqual(gated);
+    expect(new Set([...structural, ...not]).size).toBe(structural.length + not.length);
   });
 });

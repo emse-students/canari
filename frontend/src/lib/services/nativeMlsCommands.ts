@@ -106,6 +106,50 @@ export const NATIVE_MLS_COMMANDS = {
   sauvegarder_mls_et_persister: 'export',
 } as const satisfies Record<string, NativeCommandClass>;
 
+/**
+ * THE COMMANDS THAT CHANGE WHAT `mls.bin` MUST HOLD BUT ARE NOT A RATCHET ADVANCE: a group created, a
+ * member or a device changed, a commit staged or settled, a join, a Welcome, a policy, a forget. The
+ * door marks the session persister DIRTY when one of them settles (`TauriMlsService.native`), so the
+ * leave's export - which writes nothing for a clean persister - cannot skip a structural change the
+ * live manager holds and the file does not (a distribution group created just before the leave, its
+ * base already public, was lost that way). By construction, not per call site: a command of a gated
+ * class that is in neither list fails `nativeMlsCommands.test.ts`.
+ */
+export const NATIVE_MLS_STRUCTURAL_COMMANDS = [
+  'creer_groupe',
+  'definir_politique_admission',
+  'ajouter_membres_bulk',
+  'remplacer_appareil',
+  'retirer_membres',
+  'retirer_membres_par_appareil',
+  'rafraichir_feuille',
+  'confirmer_commit_welcome_du',
+  'welcome_remis',
+  'confirmer_commit',
+  'annuler_commit',
+  'rejoindre_par_commit_externe',
+  'trailer_welcome',
+  'oublier_groupe',
+] as const satisfies readonly NativeMlsCommand[];
+
+/**
+ * The gated commands that are NOT structural: a ratchet advance (the native unsaved-ratchet flag and the
+ * pipeline's own checkpoints cover it) or a write that checkpoints itself.
+ */
+export const NATIVE_MLS_NOT_STRUCTURAL_COMMANDS = [
+  'skip_send_generations',
+  'envoyer_message_bytes',
+  'recevoir_message_bytes',
+  'recevoir_messages_batch',
+  'generer_key_packages_et_persister',
+  'oublier_key_packages',
+] as const satisfies readonly NativeMlsCommand[];
+
+/** True when `command` is structural ({@link NATIVE_MLS_STRUCTURAL_COMMANDS}). */
+export function isStructuralNativeCommand(command: NativeMlsCommand): boolean {
+  return (NATIVE_MLS_STRUCTURAL_COMMANDS as readonly string[]).includes(command);
+}
+
 /** A command of the port: the type `TauriMlsService.native` takes, so an unclassified one cannot compile. */
 export type NativeMlsCommand = keyof typeof NATIVE_MLS_COMMANDS;
 

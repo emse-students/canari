@@ -214,6 +214,7 @@ import {
 import { holdLeadWhile, takeLeadHold } from '$lib/mls-client/leadHolds';
 import {
   checkpointWroteNothing,
+  isCheckpointDeferredByHandOff,
   fromBase64,
   MlsCheckpointNotWrittenError,
   MlsStateWriteRefusedError,
@@ -2779,7 +2780,12 @@ export abstract class BaseMlsService implements IMlsService {
   private writersPastHandOffGateDrained: Array<() => void> = [];
 
   /** A checkpoint was refused because the export was closed: owed to the page once it owns the state again. */
-  private checkpointOwedAfterHandOff = false;
+  private checkpointOwedSeq = 0;
+  private checkpointOwedClearedSeq = 0;
+
+  /** Checkpoints past the hand-off check, not settled: {@link closeHandOffExport} waits for them. */
+  private checkpointsPastHandOffCheck = 0;
+  private checkpointsPastHandOffCheckDrained: Array<() => void> = [];
 
   /**
    * The device key is moved in the keystore and the state is not re-sealed yet (a PIN change in
@@ -2796,6 +2802,11 @@ export abstract class BaseMlsService implements IMlsService {
   /** Whether the state is handed to the background engines now (read by the resume reload). */
   protected get isHandedOff(): boolean {
     return this.handOff !== null;
+  }
+
+  /** Handed off AND the return reload has not answered: the window in which work is listed, not run. */
+  protected get isHandedOffAwaitingReload(): boolean {
+    return this.handOff !== null && !this.handOff.answered;
   }
 
   /**
@@ -2969,12 +2980,18 @@ export abstract class BaseMlsService implements IMlsService {
    * owed, and is written after the return. A no-op when no hand-off is held.
    */
   async closeHandOffExport(): Promise<void> {
+    // A no-op on a platform with no hand-off (web, desktop): nothing to say there.
     const held = this.handOff;
-    if (!held?.held) {
-      console.log('[MLS] hand-off export not closed: no hand-off is held');
-      return;
+    if (!held?.held) return;
+    // A CHECKPOINT ALREADY PAST ITS CHECK settles first, so "nothing writes after the close" is strictly
+    // true. The loop re-reads: one that started while this waited also passed its check.
+    while (this.checkpointsPastHandOffCheck > 0) {
+      await new Promise<void>((wake) => this.checkpointsPastHandOffCheckDrained.push(wake));
     }
     held.exported = true;
+    // A NEW ABSENCE STARTS UNANSWERED: an earlier return whose reload answered but whose cache sync
+    // threw left the flag up, and this leave's guard would let checkpoints through.
+    held.answered = false;
     console.log(
       '[MLS] hand-off export closed: no page write reaches the state until the return reload'
     );
@@ -2987,14 +3004,21 @@ export abstract class BaseMlsService implements IMlsService {
 
   /** Marks a checkpoint owed once the page owns the state again. */
   protected oweCheckpointAfterHandOff(): void {
-    this.checkpointOwedAfterHandOff = true;
+    this.checkpointOwedSeq += 1;
   }
 
-  /** Takes (and clears) the owed checkpoint; true when one is owed. */
-  protected takeCheckpointOwedAfterHandOff(): boolean {
-    const owed = this.checkpointOwedAfterHandOff;
-    this.checkpointOwedAfterHandOff = false;
-    return owed;
+  /**
+   * A stamp for the owed checkpoint, or null when none is owed. The debt is cleared by
+   * {@link clearCheckpointOwed} only AFTER the write succeeded, and only up to this stamp: a write that
+   * fails (or is refused again by a new absence) leaves it owed, and a debt incurred while it ran stays.
+   */
+  protected checkpointOwedStamp(): number | null {
+    return this.checkpointOwedSeq > this.checkpointOwedClearedSeq ? this.checkpointOwedSeq : null;
+  }
+
+  /** Clears the debt up to `stamp` ({@link checkpointOwedStamp}), once its write landed. */
+  protected clearCheckpointOwed(stamp: number): void {
+    this.checkpointOwedClearedSeq = Math.max(this.checkpointOwedClearedSeq, stamp);
   }
 
   /**
@@ -3003,23 +3027,38 @@ export abstract class BaseMlsService implements IMlsService {
    * the loop's last read of `handOff` and the increment have nothing awaited between them.
    */
   protected async withinHandOffGate<T>(op: string, fn: () => Promise<T>): Promise<T> {
-    if (this.handOff) {
+    const leave = await this.enterHandOffGate(op);
+    try {
+      return await fn();
+    } finally {
+      leave();
+    }
+  }
+
+  /**
+   * The two halves of {@link withinHandOffGate}: waits for the return (unless `passWhileHeld`, the one
+   * re-seal that must finish, which is COUNTED all the same) and returns what ends the count. A caller
+   * that cannot wrap its body (the identity rotation) calls it directly and ends it in a `finally`.
+   */
+  protected async enterHandOffGate(op: string, passWhileHeld = false): Promise<() => void> {
+    if (this.handOff && !passWhileHeld) {
       console.log(
         `[MLS] ${op} parked: the state is handed off to the background engines - it runs after the return reload`
       );
       while (this.handOff) await this.handOff.takenBack;
     }
     this.writersPastHandOffGate += 1;
-    try {
-      return await fn();
-    } finally {
+    let ended = false;
+    return () => {
+      if (ended) return;
+      ended = true;
       this.writersPastHandOffGate -= 1;
       if (this.writersPastHandOffGate === 0) {
         const waiting = this.writersPastHandOffGateDrained;
         this.writersPastHandOffGateDrained = [];
         for (const wake of waiting) wake();
       }
-    }
+    };
   }
 
   /** The ungated ops accused in the hand-off held now (tests, the log). */
@@ -5764,7 +5803,21 @@ export abstract class BaseMlsService implements IMlsService {
   ): Promise<string> {
     // PARKED BEFORE ANYTHING CHANGES: the new id, the fresh state (`initialiser_mls`) and the old
     // device's deletion on the server all follow the identity, and none may run behind an export.
-    await this.parkWhileHandedOff('device identity rotation');
+    // AND COUNTED past the gate, so a hold waits for it as for a mint: none of what follows waits on the
+    // hand-off (the load is a lifecycle command, the checkpoint is refused rather than parked).
+    const leaveGate = await this.enterHandOffGate('device identity rotation');
+    try {
+      return await this.rotateDeviceIdentityBody(deviceKeyB64, reason, replacing);
+    } finally {
+      leaveGate();
+    }
+  }
+
+  private async rotateDeviceIdentityBody(
+    deviceKeyB64: string,
+    reason: string,
+    replacing?: Uint8Array
+  ): Promise<string> {
     const oldDeviceId = this.deviceId;
     console.warn(`[MLS] Rotating device identity (${reason}), abandoning ${oldDeviceId}`);
     this.deviceId = this.generateDeviceId(this.userId);
@@ -6780,7 +6833,7 @@ export abstract class BaseMlsService implements IMlsService {
     // delete the old device, a mint does not publish, the persister stays dirty), and one is owed to the
     // page once it owns the state again. Parking would hang a sign-out's final checkpoint.
     if (this.handOff?.exported && !this.handOff.answered) {
-      this.checkpointOwedAfterHandOff = true;
+      this.oweCheckpointAfterHandOff();
       console.log(
         '[MLS] checkpoint not written: the state is handed off to the background engines - it is written after the return'
       );
@@ -6791,7 +6844,20 @@ export abstract class BaseMlsService implements IMlsService {
     }
     // A TURN BEFORE ANYTHING IS READ: a re-seal asked earlier runs first, and the key read below is
     // the one it left ({@link CheckpointTurns}).
-    const endTurn = await this.checkpointTurns.shared();
+    this.checkpointsPastHandOffCheck += 1;
+    // A local function, not a method: the settle runs on every exit and must work on any receiver.
+    const settledPastCheck = (): void => {
+      this.checkpointsPastHandOffCheck -= 1;
+      if (this.checkpointsPastHandOffCheck === 0) {
+        const waiting = this.checkpointsPastHandOffCheckDrained;
+        this.checkpointsPastHandOffCheckDrained = [];
+        for (const wake of waiting) wake();
+      }
+    };
+    const endTurn = await this.checkpointTurns.shared().catch((e: unknown) => {
+      settledPastCheck();
+      throw e;
+    });
     try {
       await this.checkpointBody(
         'checkpoint',
@@ -6830,6 +6896,7 @@ export abstract class BaseMlsService implements IMlsService {
       throw e;
     } finally {
       endTurn();
+      settledPastCheck();
     }
   }
 
@@ -7189,16 +7256,20 @@ export abstract class BaseMlsService implements IMlsService {
         endTurn();
       }
     };
-    if (this.keystoreMovedAwaitingReseal) {
-      if (this.handOff) {
-        console.error(
-          '[MLS] re-seal runs while the state is handed off: the keystore already holds the new key, and a state sealed under the old one cannot be opened by a background engine'
-        );
-      }
-      await run();
-      return;
+    const mustFinish = this.keystoreMovedAwaitingReseal;
+    if (mustFinish && this.handOff) {
+      console.error(
+        '[MLS] re-seal runs while the state is handed off: the keystore already holds the new key, and a state sealed under the old one cannot be opened by a background engine'
+      );
     }
-    await this.withinHandOffGate('re-seal', run);
+    // COUNTED EITHER WAY: the one that must finish skips only the wait, so a hold in progress still
+    // waits for it before it is held.
+    const leaveGate = await this.enterHandOffGate('re-seal', mustFinish);
+    try {
+      await run();
+    } finally {
+      leaveGate();
+    }
   }
 
   /**
@@ -10941,11 +11012,19 @@ export abstract class BaseMlsService implements IMlsService {
               checkpointed = await persistMlsStructuralCheckpoint();
             } catch (e) {
               checkpointed = false;
-              console.error(
-                `[MLS] externalJoin FAILED to checkpoint ${short}... - a reload before the next write` +
-                  ` would rejoin and fork the group:`,
-                String(e).slice(0, 120)
-              );
+              if (isCheckpointDeferredByHandOff(e)) {
+                // OWED, NOT LOST: the structural change marked the persister dirty when it was made, so the
+                // leave's export carried it, and the page writes the rest after the return.
+                console.info(
+                  `[MLS] externalJoin checkpoint of ${short}... deferred by the hand-off - owed after the return`
+                );
+                checkpointed = true;
+              } else
+                console.error(
+                  `[MLS] externalJoin FAILED to checkpoint ${short}... - a reload before the next write` +
+                    ` would rejoin and fork the group:`,
+                  String(e).slice(0, 120)
+                );
             }
             // The join stands either way - it is accepted server-side and usable for this session, and
             // refusing it here would discard a membership the rest of the group can already see. What
@@ -11096,10 +11175,16 @@ export abstract class BaseMlsService implements IMlsService {
           checkpointed = await persistMlsStructuralCheckpoint();
         } catch (e) {
           checkpointed = false;
-          console.error(
-            `[GRAINE] the published distribution group ${groupId.slice(0, 8)}... FAILED to checkpoint:`,
-            String(e).slice(0, 120)
-          );
+          if (isCheckpointDeferredByHandOff(e)) {
+            console.info(
+              `[GRAINE] the published distribution group ${groupId.slice(0, 8)}... checkpoint deferred by the hand-off - owed after the return`
+            );
+            checkpointed = true;
+          } else
+            console.error(
+              `[GRAINE] the published distribution group ${groupId.slice(0, 8)}... FAILED to checkpoint:`,
+              String(e).slice(0, 120)
+            );
         }
         if (!checkpointed) {
           // Accused, as an external join's is: the base is public, and this device's half of it

@@ -32,6 +32,9 @@ function makeCtx(overrides: Record<string, unknown> = {}) {
   return {
     userId: 'u',
     parkWhileHandedOff: async () => {},
+    enterHandOffGate: async () => () => {},
+    rotateDeviceIdentityBody: (BaseMlsService.prototype as unknown as Record<string, unknown>)
+      .rotateDeviceIdentityBody,
     deviceId: 'd-revoked',
     delivery: { userId: 'u', deviceId: 'd-revoked' },
     generateDeviceId: vi.fn().mockReturnValue('d-fresh'),

@@ -5,7 +5,12 @@ import type { HistorySealEngine } from '$lib/crypto/historySeal';
 import { getClientAppVersion } from '$lib/utils/appVersion';
 import { isChannelEventFrame, isHeartbeatFrame } from '$lib/mls-client/channelEventTypes';
 import { invoke } from '@tauri-apps/api/core';
-import { nativeCommandClass, type NativeMlsCommand } from '$lib/services/nativeMlsCommands';
+import { markPersisterDirtyForStructuralChange } from '$lib/mls-client/mlsStatePersisterRegistry';
+import {
+  isStructuralNativeCommand,
+  nativeCommandClass,
+  type NativeMlsCommand,
+} from '$lib/services/nativeMlsCommands';
 import { fetch } from '@tauri-apps/plugin-http';
 import NativeWebSocket, { type Message as WsMessage } from '@tauri-apps/plugin-websocket';
 import {
@@ -262,7 +267,14 @@ export class TauriMlsService extends BaseMlsService {
       default:
         break;
     }
-    return invoke<T>(command, args);
+    const run = invoke<T>(command, args);
+    if (isStructuralNativeCommand(command)) {
+      // MARKED WHEN IT SETTLES, success or not (a refusal may have changed part of the state): the
+      // continuation is registered before the caller's, so the persister is dirty before it goes on.
+      const mark = (): void => markPersisterDirtyForStructuralChange(command);
+      void run.then(mark, mark);
+    }
+    return run;
   }
 
   /** Tracks a native invoke so `saveState` can wait for Rust before persisting mls.bin. */
@@ -1335,19 +1347,26 @@ export class TauriMlsService extends BaseMlsService {
         // answered, so the parked work runs against the live state, and the checkpoint takes it too.
         this.releaseHandOff(`resume reload: ${outcome}`);
         // The persist below covers whatever was owed.
-        this.takeCheckpointOwedAfterHandOff();
-        await this.persistCheckpoint().catch((e) => {
-          // REFUSED KEEPS ITS MEANING: a refusal at `rows` leaves the file behind the frames whose
-          // rows are not stored, which the server still lists - the next checkpoint writes the rest.
-          // That refusal was said at ERROR where it was decided (`holdRowsForExport`): one line.
-          if (e instanceof MlsCheckpointNotWrittenError && e.step === 'rows') {
-            console.info(
-              '[MLS][Tauri] The live state after a skipped reload is not written yet: its rows come first (said above)'
+        const owedStamp = this.checkpointOwedStamp();
+        await this.persistCheckpoint()
+          .then(() => {
+            if (owedStamp !== null) this.clearCheckpointOwed(owedStamp);
+          })
+          .catch((e) => {
+            // REFUSED KEEPS ITS MEANING: a refusal at `rows` leaves the file behind the frames whose
+            // rows are not stored, which the server still lists - the next checkpoint writes the rest.
+            // That refusal was said at ERROR where it was decided (`holdRowsForExport`): one line.
+            if (e instanceof MlsCheckpointNotWrittenError && e.step === 'rows') {
+              console.info(
+                '[MLS][Tauri] The live state after a skipped reload is not written yet: its rows come first (said above)'
+              );
+              return;
+            }
+            console.error(
+              '[MLS][Tauri] Persist of the live state after a skipped reload failed:',
+              e
             );
-            return;
-          }
-          console.error('[MLS][Tauri] Persist of the live state after a skipped reload failed:', e);
-        });
+          });
         return;
       } else {
         console.log(`[MLS][Tauri] Resume reload not applied (${outcome}) - live state kept.`);
@@ -2326,6 +2345,8 @@ export class TauriMlsService extends BaseMlsService {
     // A forget is a cache write like any reading: stamped, so a sync or refresh that started
     // before it cannot bring the group back (see `_cacheStamp`).
     this._cacheStamp.set(groupId, this.nextCacheStamp(groupId));
+    // The epoch the page believed at the listing: the reload skips a tree replaced since.
+    const epochAtListing = this._epochByGroupId.get(groupId) ?? 0;
     this._epochByGroupId.delete(groupId);
     // Keep `_knownGroups` in sync synchronously (Web reads WASM live via get_groups()).
     this._knownGroups.delete(groupId);
@@ -2337,8 +2358,17 @@ export class TauriMlsService extends BaseMlsService {
     // WHAT IS DURABLE, AND WHEN: the caches now; the manager and `mls.bin` at the return. A kill
     // before the return restores the group from the engine's state, with no `minEpoch` - the server
     // already holds the leave, and the next cold start reconciles it as it did before the gate.
-    if (this.isHandedOff) {
-      this.pendingForgets.set(groupId, Math.max(minEpoch, this.pendingForgets.get(groupId) ?? 0));
+    // LISTED ONLY WHILE THE RELOAD HAS NOT ANSWERED: once it did, the page owns the state again and a
+    // forget made while the return finishes (the list applied, the caches syncing, the hold not yet
+    // released) goes straight to the manager. Listed then, it would wait for the NEXT absence: the caches
+    // drop the group, the manager keeps it, the next checkpoint writes it back, and a stale forget deletes
+    // the healed group.
+    if (this.isHandedOffAwaitingReload) {
+      const listed = this.pendingForgets.get(groupId);
+      this.pendingForgets.set(groupId, {
+        minEpoch: Math.max(minEpoch, listed?.minEpoch ?? 0),
+        epoch: Math.max(epochAtListing, listed?.epoch ?? 0),
+      });
       console.log(
         `[MLS] forgetGroup ${groupId.slice(0, 8)}... listed: the state is handed off, the native forget follows the reload`
       );
@@ -2348,7 +2378,7 @@ export class TauriMlsService extends BaseMlsService {
   }
 
   /** The forgets asked while the state was handed off, applied by the reload after the swap. */
-  private pendingForgets = new Map<string, number>();
+  private pendingForgets = new Map<string, { minEpoch: number; epoch: number }>();
 
   /**
    * Applies the forgets listed during the hand-off to the manager the reload just installed (or kept),
@@ -2360,8 +2390,29 @@ export class TauriMlsService extends BaseMlsService {
     const listed = [...this.pendingForgets];
     this.pendingForgets.clear();
     console.log(`[MLS][Tauri] applying ${listed.length} forget(s) listed during the hand-off`);
-    for (const [groupId, minEpoch] of listed) {
+    for (const [groupId, { minEpoch, epoch }] of listed) {
       try {
+        // A TREE REPLACED SINCE THE LISTING is not the one the forget was asked of: an epoch-0
+        // re-bootstrap (a Welcome for the same group id) restarts below the listed epoch. A group the
+        // manager no longer holds has nothing to forget either.
+        const held = await this.native<number>('obtenir_epoch', { groupId }).catch((e: unknown) => {
+          console.log(
+            `[MLS][Tauri] epoch of ${groupId.slice(0, 8)}... unreadable at the deferred forget: ${String(e)}`
+          );
+          return null;
+        });
+        if (held === null) {
+          console.log(
+            `[MLS][Tauri] deferred forget of ${groupId.slice(0, 8)}... skipped: the manager holds no such group`
+          );
+          continue;
+        }
+        if (held < epoch) {
+          console.warn(
+            `[MLS][Tauri] deferred forget of ${groupId.slice(0, 8)}... skipped: the tree was replaced since (epoch ${held} < ${epoch})`
+          );
+          continue;
+        }
         await this.native('oublier_groupe', { groupId, minEpoch });
       } catch (e) {
         console.warn(`[MLS] deferred forget of ${groupId.slice(0, 8)}... failed:`, e);
@@ -2372,9 +2423,12 @@ export class TauriMlsService extends BaseMlsService {
 
   /** Writes the checkpoint a deferral or a forget owes, once the page owns the state again. */
   private settleOwedCheckpoint(): void {
-    if (!this.takeCheckpointOwedAfterHandOff()) return;
-    void this.persistCheckpoint().catch((e: unknown) =>
-      console.error('[MLS][Tauri] the checkpoint owed after the hand-off failed:', e)
+    const stamp = this.checkpointOwedStamp();
+    if (stamp === null) return;
+    void this.persistCheckpoint().then(
+      () => this.clearCheckpointOwed(stamp),
+      (e: unknown) =>
+        console.error('[MLS][Tauri] the checkpoint owed after the hand-off failed - still owed:', e)
     );
   }
 
