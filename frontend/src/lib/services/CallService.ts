@@ -373,7 +373,13 @@ export async function inboundAudioPackets(pc: RTCPeerConnection): Promise<number
  * every frame to its leg by them.
  */
 export type SignalFrame =
-  | { type: 'Joined'; room_id?: string; resume_token?: string; others?: number }
+  | {
+      type: 'Joined';
+      room_id?: string;
+      resume_token?: string;
+      others?: number;
+      handoff?: boolean;
+    }
   | { type: 'PeerReady'; initiator: boolean; resumed?: boolean; peer?: string }
   | { type: 'PeerLeft'; peer?: string }
   | { type: 'PeerAway'; peer?: string; disposition?: string }
@@ -538,6 +544,18 @@ export class CallService {
    * the seat back after the old one dropped. Replaced by every `Joined`.
    */
   private resumeToken: string | null = null;
+  /**
+   * The last `Joined` was a HAND-OFF: the replica holding this seat is leaving and is about to close
+   * the socket, and the seat travels in `resumeToken` to the replica that replaces it. The first
+   * resume attempt then runs at once, not after the ladder's first rung.
+   */
+  private handedOff = false;
+  /**
+   * This device answered a group call, was told `others: 0`, and the server still holds the call
+   * joinable: the caller is on its way back (a hand-off), so the call waits for a pairing instead of
+   * ending. Ends on the caller's own hangup or on the relay's statement that the room is empty.
+   */
+  private waitsForCaller = false;
   /**
    * Who else holds a seat in this call's room, as the relay's frames say it - never as this
    * device's legs say it (a leg that failed is not a participant gone). A group call's answer into
@@ -1249,15 +1267,27 @@ export class CallService {
    * call's ring, is untouched: its own hangups end it.
    */
   public endRingFromServer(callId: string, reason: 'room-empty'): void {
+    const state = get(this.callState);
     const ringing =
-      get(this.callState) === 'incoming' &&
+      state === 'incoming' && this.currentCallId === callId && this.incomingKind === 'group';
+    // The same statement also ends a call this device answered into an empty room and waits in,
+    // alone, for a caller that is not coming back ({@link waitsForCaller}): the relay says the room
+    // it was told about is over. Never a call with a participant: the room is then not empty.
+    const waitingAlone =
+      this.waitsForCaller &&
       this.currentCallId === callId &&
-      this.incomingKind === 'group';
+      state !== 'idle' &&
+      state !== 'ended' &&
+      this.room.leavesEmpty;
     appendLog(
-      `[Call] server ring-end call=${callId} reason=${reason} - ${ringing ? 'the ring stops here' : 'no such ring on this device, ignored'}`
+      `[Call] server ring-end call=${callId} reason=${reason} - ${ringing ? 'the ring stops here' : waitingAlone ? 'this device waits alone in the room, the call ends here' : 'no such ring on this device, ignored'}`
     );
-    if (!ringing) return;
-    this.missIncomingGroupCall(callId, 'stopped ringing: the relay states the room is empty');
+    if (ringing) {
+      this.missIncomingGroupCall(callId, 'stopped ringing: the relay states the room is empty');
+    } else if (waitingAlone) {
+      showToast(m.call_group_already_over(), 'info');
+      this.endCall(true);
+    }
   }
 
   /**
@@ -1569,6 +1599,21 @@ export class CallService {
     appendLog(
       `[Call] group call ${callMsg.callId}: hangup from ${senderNorm} (outcome=${outcome ?? 'answered'}${callMsg.roomEmpty ? ', room empty' : ''}) - ${verdict}`
     );
+    if (
+      !ringing &&
+      this.waitsForCaller &&
+      this.currentCallId === callMsg.callId &&
+      senderNorm === this.incomingCallerId &&
+      this.room.leavesEmpty
+    ) {
+      // The caller we were waiting for ended its call: nobody is coming, and this device is alone.
+      appendLog(
+        `[Call] group call ${callMsg.callId}: the caller hung up while this device waited alone - the call ends here`
+      );
+      showToast(m.call_group_already_over(), 'info');
+      this.endCall(true);
+      return;
+    }
     if (stop === 'caller-ended') {
       // Remote origin: `handleCallSignalForChat` writes this call's record from the same frame.
       this.endCall(false, outcome, true);
@@ -2057,7 +2102,7 @@ export class CallService {
       this.installBackgroundHandler();
       await this.timedStep('join', () => this.joinRoom(callId, seq));
       this.assertSetupLive(seq, 'after the join');
-      if (this.endIfAnsweredIntoEmptyRoom(callId)) return;
+      if (await this.endIfAnsweredIntoEmptyRoom(callId)) return;
       if (opts.awaitCallGroup) {
         appendLog(`[CallAccept] timing: joined the room${this.sinceNativeTap()}`);
       }
@@ -2107,7 +2152,7 @@ export class CallService {
    * older than the count states nothing, and the call waits for a pairing as it always did.
    * Returns whether the call was ended.
    */
-  private endIfAnsweredIntoEmptyRoom(callId: string): boolean {
+  private async endIfAnsweredIntoEmptyRoom(callId: string): Promise<boolean> {
     if (!this.groupCall) return false;
     const others = this.room.statedAtJoin;
     if (others === null) {
@@ -2118,6 +2163,22 @@ export class CallService {
     }
     if (others > 0) {
       appendLog(`[Call] group call ${callId}: answered, ${others} other seat(s) held in the room`);
+      return false;
+    }
+    // `others: 0` is the replica's word about ITS room. A caller handed to this replica by a release
+    // has not re-joined yet (its socket was closed with a token), so the room reads empty while the
+    // call is alive - and the replica cannot tell the two apart. The server can: a call whose room
+    // emptied is marked over (the relay's own statement), and one that is not is still the caller's.
+    const groupId = this.currentGroupId;
+    const stillHeld =
+      groupId !== null && (await this.findOngoingGroupCall(groupId))?.callId === callId;
+    // The ask took a round trip: a call that ended or changed meanwhile is nothing to decide on.
+    if (this.currentCallId !== callId || get(this.callState) === 'idle') return true;
+    if (stillHeld) {
+      this.waitsForCaller = true;
+      appendLog(
+        `[Call] group call ${callId}: answered into an empty room (others=0) but the server still holds the call - its caller may be handed to this replica, waiting for the pairing`
+      );
       return false;
     }
     appendLog(
@@ -2528,6 +2589,8 @@ export class CallService {
     this.dropCallKeys();
     this.keyMismatchShown = false;
     this.currentRoomToken = null;
+    this.handedOff = false;
+    this.waitsForCaller = false;
     this.iceServers = null;
     this.turnWithheldCode = null;
     this.incomingHasVideo = false;
@@ -3254,6 +3317,7 @@ export class CallService {
           joined = true;
           this.signallingLost = false;
           this.resumeToken = frame.resume_token ?? null;
+          this.handedOff = frame.handoff === true;
           appendLog(
             `[Call] p2p room ready (${frame.room_id ?? roomId})${frame.resume_token ? '' : ' - WARN no resume token: a network blip will end this call'}`
           );
@@ -3609,9 +3673,14 @@ export class CallService {
       return;
     }
     this.resumeAttempts = attempt;
-    const delay = cappedReconnectDelayMs(attempt - 1, CALL_SIGNALLING_RESUME_MAX_DELAY_MS);
+    // A hand-off is a deploy telling this seat where to go: its first attempt is immediate. Every
+    // later one (the new replica not yet answering) climbs the ladder as after any lost socket.
+    const delay =
+      this.handedOff && attempt === 1
+        ? 0
+        : cappedReconnectDelayMs(attempt - 1, CALL_SIGNALLING_RESUME_MAX_DELAY_MS);
     appendLog(
-      `[Call] signalling resume attempt ${attempt}/${CALL_SIGNALLING_RESUME_ATTEMPTS} in ${delay} ms`
+      `[Call] signalling resume attempt ${attempt}/${CALL_SIGNALLING_RESUME_ATTEMPTS} in ${delay} ms${this.handedOff && attempt === 1 ? ' (a hand-off: at once)' : ''}`
     );
     this.resumeTimer = window.setTimeout(() => {
       this.resumeTimer = null;

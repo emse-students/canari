@@ -105,6 +105,8 @@ const server = {
   /** The successive `waitMs` answers of `answered-on-ring` (late-answer fix); empty = nobody. */
   answeredOnRing: [] as (number | null)[],
   answeredOnRingStatus: 200,
+  /** The group call `GET /api/calls/ongoing` lists as joinable; null = none (the call is over). */
+  ongoing: null as { callId: string; callerId: string; hasVideo: boolean } | null,
 };
 /** The order in which the service talked to the server (`api:<path>`) and to the group (`mls`). */
 const order: string[] = [];
@@ -148,6 +150,7 @@ vi.mock('$lib/utils/apiFetch', () => ({
       );
     if (url.includes('/api/calls/ice-servers'))
       return json({ iceServers: ICE, turn: server.iceTurn }, server.iceStatus);
+    if (url.includes('/api/calls/ongoing')) return json({ ongoing: server.ongoing });
     if (url.includes('/api/calls/answered-on-ring'))
       return json({ waitMs: server.answeredOnRing.shift() ?? null }, server.answeredOnRingStatus);
     if (url.includes('/api/calls/ring-end')) return json({});
@@ -751,6 +754,7 @@ beforeEach(() => {
   server.ringHold = null;
   server.tokenHold = null;
   server.seats = null;
+  server.ongoing = null;
   server.mode = null;
   server.answeredOnRing = [];
   server.answeredOnRingStatus = 200;
@@ -3682,6 +3686,38 @@ describe('a network blip does not end the call', () => {
     const ws3 = await resumeAttempt(1);
     ws3.open();
     expect(ws3.sent[0]).toMatchObject({ type: 'Join', room_token: 'resume-2' });
+  });
+
+  it('re-joins AT ONCE when the socket closes right after a hand-off Joined', async () => {
+    // A release hands the ringing caller to the next replica: the Joined says so, the socket closes.
+    const handed = new CallService(fakeMls);
+    const started = handed.startCall('group-1', false);
+    await settle();
+    const ws = FakeSocket.instances[0];
+    ws.open();
+    ws.deliver({ type: 'Joined', room_id: 'room-1', resume_token: 'handoff-1', handoff: true });
+    await started;
+    const before = FakeSocket.instances.length;
+    ws.drop();
+    await vi.advanceTimersByTimeAsync(0);
+    await settle();
+    expect(FakeSocket.instances).toHaveLength(before + 1);
+    FakeSocket.instances[before].open();
+    expect(FakeSocket.instances[before].sent[0]).toMatchObject({
+      type: 'Join',
+      room_token: 'handoff-1',
+    });
+  });
+
+  it('an ordinary lost socket still waits its first rung', async () => {
+    const plain = new CallService(fakeMls);
+    const { ws } = await connectedCaller(plain);
+    const before = FakeSocket.instances.length;
+    ws.drop();
+    await vi.advanceTimersByTimeAsync(0);
+    await settle();
+    expect(FakeSocket.instances).toHaveLength(before);
+    await resumeAttempt(1);
   });
 
   it('caps the resume ladder at 4 s: a call cannot wait 8 or 16 s for a network that is back', () => {
@@ -7349,6 +7385,53 @@ describe('a group call, client side (WP-GC2)', () => {
     // This device answered: its record is an answered call's (no outcome), never a missed one.
     expect(chat.onCallEnded).toHaveBeenCalledTimes(1);
     expect(chat.onCallEnded.mock.calls[0][3]).toBeUndefined();
+  });
+
+  it("an answer into an empty room the server still holds waits for its caller, and ends on the caller's own hangup", async () => {
+    // A release handed the ringing caller to this replica: its seat is not here yet, so the room
+    // reads empty while the call is alive. The server is the witness that tells the two apart.
+    server.ongoing = { callId: 'room-1', callerId: 'bob', hasVideo: false };
+    const service = new CallService(fakeMls);
+    await answeredMember(service, { others: 0 });
+
+    expect(get(service.callState)).toBe('incall');
+    const { showToast } = await import('$lib/stores/toast.svelte');
+    vi.mocked(showToast).mockClear();
+
+    // The caller never returns and ends its own call: this device, alone, ends with it.
+    await service.handleCallSignal(
+      'bob',
+      'group-1',
+      { callId: 'room-1', hangup: true } as never,
+      'alice',
+      'device-1',
+      true
+    );
+    expect(get(service.callState)).toBe('ended');
+    expect(showToast).toHaveBeenCalledWith(m.call_group_already_over(), 'info');
+  });
+
+  it("the relay's room-empty statement ends a call waiting alone, never one with a participant", async () => {
+    server.ongoing = { callId: 'room-1', callerId: 'bob', hasVideo: false };
+    const alone = new CallService(fakeMls);
+    await answeredMember(alone, { others: 0 });
+    expect(get(alone.callState)).toBe('incall');
+    alone.endRingFromServer('room-1', 'room-empty');
+    expect(get(alone.callState)).toBe('ended');
+
+    const withBob = new CallService(fakeMls);
+    const ws = await answeredMember(withBob, { others: 0 });
+    ws.deliver({ type: 'PeerReady', initiator: false, peer: 'bob' });
+    await settle();
+    withBob.endRingFromServer('room-1', 'room-empty');
+    expect(get(withBob.callState)).toBe('incall');
+  });
+
+  it('an answer into an empty room the server no longer lists ends at once', async () => {
+    server.ongoing = null;
+    const service = new CallService(fakeMls);
+    await answeredMember(service, { others: 0 });
+    expect(get(service.callState)).toBe('ended');
   });
 
   it('an answer into a room others still hold waits for their pairings', async () => {

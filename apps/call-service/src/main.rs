@@ -836,6 +836,14 @@ enum SignalMessage {
         /// by design. Ignored by a client older than the field.
         #[serde(default, skip_serializing_if = "Option::is_none")]
         others: Option<usize>,
+        /// `true` only on the `Joined` of a HAND-OFF ([`hand_seat_off`]): this replica is leaving,
+        /// the socket is about to be closed, and the seat is carried by the token to the replica
+        /// that replaces this one. The client then re-joins AT ONCE instead of climbing its ladder
+        /// from the first rung, so the window in which a member answering on the new replica finds
+        /// the room without its caller is the re-join's own round trip. Absent (false) everywhere
+        /// else; a client older than the field ignores it.
+        #[serde(default, skip_serializing_if = "is_false")]
+        handoff: bool,
     },
     /// P2P only, server -> client: the room now holds both parties. `initiator` makes the offer
     /// and is the impolite side; the other answers and yields on a collision. Sent again to the
@@ -2092,6 +2100,7 @@ async fn handle_signal(
                     room_id: room_id.clone(),
                     resume_token: None,
                     others: Some(others),
+                    handoff: false,
                 })
                 .await
             {
@@ -2675,6 +2684,7 @@ fn hand_seat_off(state: &Arc<AppState>, room_id: &str, peer: &P2pPeer, max_seats
         resume_token: Some(token),
         // No `others`: this replica no longer states the room, the next one will at the re-join.
         others: None,
+        handoff: true,
     };
     if let Err(reason) = p2p::deliver(&peer.tx, joined) {
         warn!(
@@ -2764,6 +2774,7 @@ fn p2p_send_joined(
             room_id: room_id.to_string(),
             resume_token: mint_resume_token(state, room_id, user_id, group_id, peer_id),
             others: Some(others),
+            handoff: false,
         },
         room_id,
         peer_id,
@@ -4163,6 +4174,28 @@ mod tests {
         state.handing_off.load(Ordering::SeqCst)
     }
 
+    /// The hand-off flag is on the wire only when it is true: every other `Joined` (a 1:1's included)
+    /// is byte for byte what it was, so a client older than the field sees nothing new.
+    #[test]
+    fn only_a_hand_off_joined_carries_the_handoff_flag() {
+        let plain = serde_json::to_value(SignalMessage::Joined {
+            room_id: "r".to_string(),
+            resume_token: None,
+            others: Some(1),
+            handoff: false,
+        })
+        .unwrap();
+        assert!(plain.get("handoff").is_none(), "{plain}");
+        let handed = serde_json::to_value(SignalMessage::Joined {
+            room_id: "r".to_string(),
+            resume_token: None,
+            others: None,
+            handoff: true,
+        })
+        .unwrap();
+        assert_eq!(handed["handoff"], true);
+    }
+
     /// The normal path: the seat is told (its hand-off `Joined`, then `Shutdown`) and counted, and
     /// the count returns to 0 when the socket task's session - the ledger's last owner - ends.
     #[test]
@@ -4175,6 +4208,7 @@ mod tests {
             Ok(SignalMessage::Joined {
                 resume_token: Some(_),
                 others: None,
+                handoff: true,
                 ..
             })
         ));

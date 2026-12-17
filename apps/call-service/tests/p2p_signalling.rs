@@ -1720,6 +1720,10 @@ async fn ringing_caller_handed_off(room: &str) -> String {
     assert_eq!(handed["type"], "Joined", "{handed}");
     assert_eq!(handed["room_id"], room, "{handed}");
     assert!(handed.get("others").is_none(), "{handed}");
+    assert_eq!(
+        handed["handoff"], true,
+        "the hand-off says it is one, so the client re-joins at once: {handed}"
+    );
     old.logged(&["stop requested", "1 p2p room(s) that never paired"])
         .await;
     old.logged(&["Drained"]).await;

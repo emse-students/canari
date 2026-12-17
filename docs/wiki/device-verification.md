@@ -117,7 +117,7 @@ The lead read the group-call mesh on dev (`group_calls_mode = mesh`, relay none)
 | Caps (room full) | PASS |
 | Empty-room ring (a, b, c first half) | PASS; second half of (c), read 2026-12-14 on dev 1.10.3-alpha.1: PASS. A caller first, a participant last, and the killed Mi 9T rang its full 60 s window. |
 | One device per user | PASS |
-| Late join | Not built ([the entry](backlog.d/group-calls-roster-resume-and-ios-ring.md#p2---an-active-group-call-can-be-joined) stays) |
+| Late join | Built 2026-12-17 (a bar in the conversation, [calls](frontend/modules/calls.md#the-relay-states-an-emptied-group-room-and-an-ongoing-group-call-is-joined-2026-12-17)); its reading is owed there |
 | Old-app UX | Not read; considered passed by the owner on 2026-12-15 (reading it would downgrade a bench phone, risking its data), entry deleted |
 | D1 | Defect: answering a group call after an account switch in the same process threw `CallServiceRetiredError` (fixed; read 2026-12-15, see above) |
 | D2 | Defect: a group call that never rang once, unexplained (watched, not open work: reopen on a next occurrence, explained from the server's `call_ring` and `[PUSH_SEND]` lines by call id and the callee's `[Call]` log lines) |

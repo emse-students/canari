@@ -3028,7 +3028,9 @@ describe('CallsService', () => {
           await service.onRoomEmptyStated(roomId);
 
           groupMemberRepo.findOne.mockResolvedValue({ groupId: 'group-1', userId: 'c' });
-          await expect(service.requestRoomToken('c', 'group-1', roomId, '2')).rejects.toThrow();
+          await expect(service.requestRoomToken('c', 'group-1', roomId, '2')).rejects.toThrow(
+            GoneException
+          );
         });
       });
 
