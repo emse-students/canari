@@ -237,6 +237,7 @@ an allowlist: pixels only, orientation applied by the decode, no EXIF, XMP, GPS,
 
 ## Rules in force
 
+- **Never force `copy` on a drop whose source is move-only**: `dropEffectFor` (`utils/composerDropZone.ts`) follows the source's `effectAllowed`, because forcing `copy` on a move-only web image makes the browser refuse the drop.
 - **Never fetch a dropped web image with credentials or through the HTTP plugin**: `fetchWebImageFile` (`utils/composerTransfer.ts`) uses `webViewFetch` (`utils/fetchRouting.ts`) on every platform, because the Tauri `window.fetch` replacement sends third-party hosts through the HTTP plugin, and only origins the enforced `connect-src` allows are fetched at all (`composerDrop.ts` refuses the rest).
 - **Never share composer state across conversations**: text, reply, staged files and HD flag are keyed by
   conversation, because a draft or share left in one was posted into the next

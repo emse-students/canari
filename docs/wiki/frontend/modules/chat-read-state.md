@@ -98,13 +98,11 @@ Callers:
 | Path | Mechanism |
 | --- | --- |
 | DM or group read on A -> B, live, or B catching up from a pending pull | `read_watermark` reaches every leaf, own devices included; `withOwnReadAdvanced` follows the mark |
-
 | salon read on A -> B | `channel.read` (audience includes the reader); the count falls whether or not B holds the rows |
 | salon, B reconnects | `unread-counts`, merged; the salon B is READING is skipped (see rules) |
 | shade "mark as read" -> the phone's own badge (Android) | `read_watermarks.ndjson`, merged at login and at resume |
 | Android resumed on an open conversation | `appForegroundState` re-runs the receipt effect on the foreground edge |
 | iOS resumed on an open conversation | the shell publishes the same `canari:foreground` edge; `visibilitychange` also fires |
-
 | any read -> a FOLLOWER tab | `read_state` on the tab channel |
 | salon counts re-read by the leader -> a follower | `unread_counts` on the tab channel |
 | a read in one tab -> the other tab's thread | `conversation_read` carrying `mark` |

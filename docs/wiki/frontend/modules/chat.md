@@ -34,8 +34,8 @@ Conversation state lives in a `SvelteMap<string, Conversation>` local to the com
 | Question | Page |
 |---|---|
 | How an inbound message is drained, deduplicated and applied | [inbound pipeline](chat-inbound-pipeline.md) |
-| Why a decrypted row is stored before the ratchet advance | [rows before ratchet](chat-rows-before-ratchet.md) |
-| How a send is queued, which tab flushes, how failures are classified | [outbox: leader tab](chat-outbox-leader.md), [outbox: sending](chat-outbox-sending.md) |
+| Why a decrypted row is stored before the ratchet advance | [rows before ratchet](chat-rows-before-ratchet.md), [the archive walk and poison rows](chat-rows-walk-and-poison.md) |
+| How a send is queued, which tab flushes, how failures are classified | [outbox: leader tab](chat-outbox-leader.md), [tab commit delegation](chat-tab-commit-delegation.md), [outbox: sending](chat-outbox-sending.md) |
 | The message envelope, system events, reactions, edits, deletes | [envelope and events](chat-envelope-and-events.md) |
 | Channels, deep links, joining, leaving, role names | [channels and membership](chat-channels-and-membership.md) |
 | The new discussion panel, group names, nicknames, Mes notes | [new conversations](chat-new-conversations.md) |

@@ -104,33 +104,9 @@ A frame that decrypted and whose dispatch threw is not acknowledged and asks no 
 
 The row is written or kept BEFORE any effect that may throw: the live add renders, writes (or keeps), then runs each effect (cross-tab announcement, salon read signal, tone, notification) on its own (`afterTheRow`), so a failed tone never costs the message. `tabMessageSync.post` never throws into its caller.
 
-### The archive walk
+### The archive walk and poison rows
 
-The archive replay (`utils/chat/history.ts`) uses a decrypt session. A crypto-worker session advances the live client only at `finish`, after the rows; a sequential session (Tauri, web fallback) decrypts in place (`advancesLiveState` true) and advances the live ratchet at `decryptPage`. For an in-place session:
-
-- One owed mark per page (`settlePage`), taken right before `decryptPage`, settled once every frame of the page has left its local effect in the walk's buffers; the `catch` and `finally` settle it too. A mark never spans a request.
-- The walk's buffers are a row buffer of every checkpoint (`addRowBuffer`, no window): `holdRowsForExport` stores them after the owed rows and before the export. The write is `writeWalkRows`: queued rows, conversation-level state, post-save mutation pass, deferred mutations. It is idempotent, serialised with the walk's end and incremental.
-- Every event the replay handles awaits no request and is applied under the mark (`REPLAY_EVENTS_UNDER_THE_MARK`, an allowlist; a test fails unless every event `historySystemEvents.ts` branches on is listed). Notices name people from what the device holds (`knownDisplayNameOrId`); a bundle's one request (`readOwnWithheldWindows`) is made once per in-place walk before the first page's mark, and the filter under the mark is pure (`keepOutsideOwnWindows`).
-- A walk that throws after decrypting still writes its buffers; if that write fails the buffer stays registered and every checkpoint retries it first (refused at `rows` until it lands). The failure is said once (`walkWriteFailing`).
-- Marks wait: the walk keeps its seen marks in its own set (`markSeen`) and `publishWalkMarks` adds them to the shared set only when every row write returned AND `finish()` resolved `true` (the advance is the live client's). Otherwise they are dropped, said once, and the next replay walks those rows again. A walk whose advance was not installed commits no stream cursor.
-- A buffer is dropped only on a positive removal fact: `IStorage.wasConversationDeleted`. A merely absent conversation, or a DM moved under a joined group's key (`movedKeyOf`), writes under the group id.
-- A deletion owns the walk's writes: the store gate runs `deleteConversation` through `deleteConversationOwningWriters`, which marks the conversation synchronously, waits for every write a registered writer already started, then commits. A walk write starting after the mark refuses itself with `ConversationBeingDeletedError` (transient, buffer kept) and its retry finds the deletion record and drops the rows.
-
-### Poison rows
-
-A kept write is retried by every checkpoint and refuses them while it fails. That is right for a transient failure and wrong for a row the store refuses for what it is. Classification is at the throw, by type (`rowWriteFailure.ts`):
-
-- The store wraps the refusal of ONE message row's own request in `RowRefusedError` and aborts that write whole.
-- `classifyRowWriteFailure` calls POISON only a `RowRefusedError` named `DataError` or `DataCloneError` on IndexedDB.
-- SQLite (`db/sqlite.ts`) types a CONSTRAINT, MISMATCH or TOOBIG primary result code as a refusal (`sqliteRefusalOf`, never the prose).
-- Everything else is transient and kept; a busy store or full disk stays transient.
-- A conversation-row refusal is `ConversationRefusedError`.
-
-A poison row owes:
-
-- A single-row write is dropped; a multi-row write is isolated, each row once on its own (`writeRowsIsolatingRefused`, `saveMessagesIfAbsentIsolated`, `mergeMessagesIsolated`).
-- The poison ones are dropped at ERROR (`[DB] POISON ROW ... DROPPED`, counted) and the rest stored.
-- The row is then shown in memory only and its frame acknowledged, so it is lost from this device at the next reload (the sender and other devices keep it): accepted, because the alternative is no checkpoint for good.
+The archive replay decrypts in place and has its own write path; a message that can never be stored is dropped, not kept. Both are on [the walk and poison rows page](chat-rows-walk-and-poison.md).
 
 ### Server rate
 
@@ -138,6 +114,7 @@ Withheld-ack episodes and poison drops are reported to `POST mls/row-health` (`r
 
 ## Rules in force
 
+- **The Tauri re-seal moves its own key field (`_deviceKeyB64` in `TauriMlsService.ts`) only once its write landed**, because set before it, a rejected write left the next forget sealing `mls.bin` under a key the vault never received.
 - **Never export the MLS state while a decrypted row is only in memory**: because the export makes the generation durable and marks the frame seen, so the frame is never decrypted or replayed again. Owner: `persistCheckpoint` / `checkpointBody`; `BaseMlsService.rowsBeforeRatchet.test.ts`.
 - **Hold the ledger first, then the buffers, then export**: because buffers may be filled by handlers that were mid-decrypt. Owner: `RowsOwedLedger`; `rowsOwed.test.ts`.
 - **A row that cannot be stored refuses the checkpoint (`rows`)**: because a checkpoint that lands past it is the loss.

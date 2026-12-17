@@ -113,54 +113,9 @@ The lead is given up when the count reaches zero (`createLeadPublisher`), each h
 
 The one steal left is the hand-over's, under the serving lock.
 
-### A follower's commits are run by the leader
+### A follower's commits
 
-A follower never commits: it hands the gesture to the leader and the leader answers by value. The role is read before anything is asked (`mlsGestureHost().handsOver()`), never learnt from a refusal; `FollowerTabCommitError` stays as the guard for a tab demoted in between.
-
-| Kind of request (`DelegatedCommitOp`) | Run by the leader as |
-| --- | --- |
-| `create-group`, `create-self`, `start-direct` | `createNewGroup`, `createSelfConversation`, `startNewConversation` |
-| `invite`, `remove` | `inviteMembersToGroup`, `removeMemberAndBroadcast` (a thrown type becomes data) |
-| `enter-community-key-group`, `enter-salon-group` | `ensureCommunityDistributionGroup`, `enterPrivateSalonGroup` |
-| `emit-frame`, `seal-salon-message`, `note-missing-seeds` | one MLS frame sent, one salon message sealed, the missing Graine seeds asked for |
-
-**Transport**, in order:
-
-1. The follower takes the record's requester lock and writes the record `pending` to its account's IndexedDB (`CanariDBTabCommit_<userId>`).
-2. Once that write has committed, it posts `tab_commit_requested`.
-3. The leader drains every record, decides each under its run lock and marks it `running`.
-4. It runs the executor, writes `done` and posts `tab_commit_settled`.
-5. The follower reads the outcome and deletes the record.
-
-Every state change is a read-check-write in one IndexedDB transaction, re-read under the run lock. A lost signal costs the next drain. The records are per account (listed in `accountIndexedDbNames`, deleted by the account wipe; a wiped account's store refuses to reopen with `TabCommitAccountWipedError`). Only an `emit-frame` or salon payload is sealed under the device key.
-
-**Only a state loaded as the leader runs a request** (`stateAuthority.ts`). `noteMlsStateLoaded` records the role the state was loaded with. A document runs a request only if it leads and loaded as the leader (`servesFollowerCommits`). A leader whose login has not loaded a state may only answer a refusal (`answersFollowerCommits`). A promoted-in-place document does neither, and also refuses its own commits and key packages (`FollowerTabKeyPackageError`) until its reload. A promotion during a login throws `LoginStoppedForPromotionError` and reloads (`reloadForPromotion`).
-
-**Readiness decides the answer.**
-
-| Leader readiness | A pending request |
-| --- | --- |
-| `ready` | run |
-| `starting` | kept `pending` until the login ends |
-| `unavailable` | kept `pending`: that leader gives the lead up as soon as its holds settle and the next leader runs it |
-
-Readiness, load fact and account are read again after the claim, right before the executor runs. A session that ended or a lead that left in between hands the claim back to `pending`. A `pending` record whose requester lock is free (its tab closed or signed out) is deleted unrun. A kind with no executor is `not-delegable`.
-
-**A leader that dies mid-request cannot double-commit.** A record found `running` whose run lock is free was claimed by a document that ended without settling it: the free lock is the proof, no heartbeat. It is answered `leader-gone` and never run again, since the dead leader may have reached the server. A record whose run lock is held is waited for.
-
-**Adoption across a promotion reload.** When the asker is the tab the lead goes to, its reload frees its requester locks. The tab carries its requester identity across that one reload (`carryTabCommitRequesterAcrossReload`, `sessionStorage`, honoured only by a page whose navigation is a reload) and the new page adopts its own earlier requests (`onAdoption`):
-
-- run: group, invite, remove, key-group entries and frames with durable effect;
-- dropped: a call's transport frame, and a salon seal its caller's queue resends (`resentByQueue`);
-- any other salon seal carries its post (`postIfAdopted`); the adopting leader seals and posts it (`postSealedChannelMessage`).
-
-**Refusals, typed and shown with Paraglide** (`chat_error_follower_tab`, `chat_error_main_tab_unavailable`, `chat_error_main_tab_gone`, `chat_error_main_tab_failed`):
-
-- `not-delegable`: no Web Locks, or the leader is signed in to another account (the lock is per browser).
-- `leader-unavailable`: exactly four branches of `tabCommitDelegation.ts`: the asking tab is signed out; its session ended; the record's account differs while the leader has no account yet reads as serving; the leader's account changed between claim and run.
-- `leader-gone`: above.
-- `failed`: an executor threw instead of answering by value, logged once at error in the leader.
-
+A follower tab never commits MLS group changes: it hands them to the leader. That mechanism has its own page: [tab commit delegation](chat-tab-commit-delegation.md).
 
 ### The flusher resolves its token and does not run while offline
 

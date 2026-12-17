@@ -151,13 +151,13 @@ the serial of the ack naming it, and a pull records its flush's serial as `liste
 
 ### Adds are not serialized
 
+In plain words: the pipeline applies incoming frames one at a time, but many other parts of the app also add messages to a conversation at the same moment. This section says how those adds stay correct without a lock. Background on the encrypted groups the messages come from: [MLS protocol](../../protocols/mls-protocol.md).
+
 - The drain applies one frame at a time, so two frames never interleave.
 - But many writers call `addMessageToChat` outside the drain: send paths and placeholders, own visible notices, the outbox's lines,
   the salon event handler.
 - An inbound add awaits the store (`getMessagesByIds`, then `settleWithPending`) between reading the conversation and rendering.
 - No lock exists; every add that awaits re-reads after its last await and renders onto the row as it stands.
-
-After that re-read, the entry's decisions are taken again when the gap changed what they read:
 
 After that re-read, the decisions the entry took are taken again when the gap changed what they read:
 

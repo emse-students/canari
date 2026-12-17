@@ -166,6 +166,7 @@ The queue is best-effort at every step, so each swallowed branch logs `[OUTBOX]`
 
 ## Rules in force
 
+- **Picked-file copies are swept by the next process (`PickedFiles.sweepOnce`, from `MainActivity.onCreate`), never under a page that may still read one**, because a video encoder reads its copy after the pick.
 - **One flusher; add a trigger, never a flusher**, because every gate lives in `runFlush`; `outbox.test.ts` pins the four external sites so a fifth must be argued for.
 - **Bind a retry to the condition that blocked it**, never a nearby event or timer, because a retry firing while the gate is shut is refused.
 - **Order is per conversation, by construction**, because a failed message must not be overtaken.
