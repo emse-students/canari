@@ -8,7 +8,7 @@ import { get, post } from '../registry';
 import { DEMO_PROFILE } from './session';
 
 /** A fictional classmate's public profile. */
-export function profileOf(id: string): UserProfile | null {
+function profileOf(id: string): UserProfile | null {
   if (id === DEMO_PROFILE.id) return DEMO_PROFILE;
   const p = DEMO_PEOPLE.find((x) => x.id === id);
   if (!p) return null;
@@ -37,7 +37,7 @@ post<{ statuses: Record<string, never> }>('/api/posts/me/follow-statuses', () =>
 }));
 
 /** The student is a member of the BDE and of the photo club. */
-const MINE: Association[] = DEMO_ASSOCIATIONS.slice(0, 2).map((a, i) => ({
+const MINE: Association[] = DEMO_ASSOCIATIONS.slice(0, 2).map((a) => ({
   ...a,
   role: 'member',
   permissions: 0,
