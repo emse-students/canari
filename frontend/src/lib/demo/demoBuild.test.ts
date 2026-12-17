@@ -55,7 +55,9 @@ describe('the demo is chosen when the bundle is built, never at runtime', () => 
   it('is wired into vite.config.js behind isDemoBuild() and nowhere else', () => {
     const config = readFileSync(join(FRONTEND, 'vite.config.js'), 'utf8');
     expect(config).toContain('...(isDemoBuild() ? [demoBuild()] : [])');
-    expect(config.match(/demoBuild\(\)/g)).toHaveLength(1);
+    // The plugin list and the worker passes: every use is behind the same guard.
+    expect(config.match(/demoBuild\(\)/g)).toHaveLength(2);
+    expect(config.match(/isDemoBuild\(\) \? \[demoBuild\(\)\]/g)).toHaveLength(2);
   });
 });
 
@@ -127,5 +129,10 @@ describe('the demo dev server', () => {
   it('has no proxy to a local backend: the fixtures answer, a real service must never be reached', () => {
     const config = readFileSync(join(FRONTEND, 'vite.config.js'), 'utf8');
     expect(config).toMatch(/proxy:\s*isDemoBuild\(\)\s*\?\s*undefined/);
+  });
+
+  it('swaps the WASM modules in the worker passes too, or a checkout without Rust cannot build', () => {
+    const config = readFileSync(join(FRONTEND, 'vite.config.js'), 'utf8');
+    expect(config).toMatch(/worker:\s*\{\s*plugins:[^\n]*isDemoBuild\(\)\s*\?\s*\[demoBuild\(\)\]/);
   });
 });

@@ -4,6 +4,7 @@ import { dayAt } from '../clock';
 import { DEMO_USER } from '../fixtures/people';
 import { demoAccessToken } from '../session';
 import { get, post } from '../registry';
+import { pinRoutePath } from '$lib/composables/session/pinServer';
 
 /** The estate's `/api/version` answer: everything on that the demo has a screen for. */
 export const DEMO_VERSION = {
@@ -40,6 +41,6 @@ get('/api/users/me', () => DEMO_PROFILE);
 get('/api/users/me/help-seen', () => ({ seen: [...HELP_IDS], ageSeconds: {} }));
 get('/api/users/me/announcement', () => ({ announcement: null }));
 get('/api/users/avatar-presence', () => ({ withPhoto: [] }));
-get('/api/mls/security/pin-status/:id', () => ({ registered: true }));
-get('/api/mls/security/pin-salt/:id', () => ({ salt: 'ZGVtby1zYWx0LW5vdC1hLXNlY3JldA==' }));
-post('/api/mls/security/pin-check', () => ({ status: 'ok' }));
+get(pinRoutePath('pin-status/:id'), () => ({ registered: true }));
+get(pinRoutePath('pin-salt/:id'), () => ({ salt: 'ZGVtby1zYWx0LW5vdC1hLXNlY3JldA==' }));
+post(pinRoutePath('pin-check'), () => ({ status: 'ok' }));
