@@ -9,7 +9,7 @@ const invoke = vi.fn<(cmd: string, args?: unknown) => Promise<unknown>>();
 vi.mock('@tauri-apps/api/core', () => ({
   invoke: (cmd: string, args?: unknown) => invoke(cmd, args),
 }));
-let platform: 'android' | 'ios' | null = 'android';
+let platform = 'android' as 'android' | 'ios' | null;
 vi.mock('$lib/utils/appVersion', () => ({
   isAndroidTauriRuntime: () => platform === 'android',
   isIosTauriRuntime: () => platform === 'ios',

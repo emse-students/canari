@@ -572,3 +572,19 @@ Owner screenshot, web, production: the Drafts folder listed his draft as "Expéd
 - **Part references survive a re-id** (contract for the autosave). A server-held attachment of the draft is a `forwardedParts` entry whose `messageId` is the sentinel `OWN_DRAFT` (`'@draft'`, `mailTypes.ts`); `ownDraftParts` (`zimbraRequests.ts`) resolves it to the CURRENT `draftId` when `attach.mp` is built, and drops it with a warning when there is no id. Nothing rewrites `forwardedParts` on a save, so an autosave fingerprint needs no part ids, and it must only call `adoptSavedId(saved)` after each save that returns a new id.
 - **Keyboard** next/previous is off in Drafts (it navigates threads, which a draft is not).
 - Tests: `MailScreen.drafts.svelte.test.ts` (row, resume, replace-on-save with the part, untouched close, Inbox unchanged, newest of several drafts), `MailCompose.svelte.test.ts` (server newer than the copy, slot follows the id), `zimbraRequests.test.ts` (sentinel resolution), `mailCompose.test.ts`, `mailLocalDraft.test.ts`, `mailFont.test.ts`, `mailFormat.test.ts`, `zimbraParse.test.ts`.
+
+## The attachments of a message being written can be opened and saved (owner, 2026-12-16)
+
+A chip of the composer (a file attached here, or a file of a reopened draft) opens in the SAME viewers as a
+received attachment and saves through the SAME path: `mailAttachmentView.svelte.ts` (`AttachmentViewer`: open in
+`MailAttachmentViewer` or, with no viewer for the type, save; `save` = `downloadDecryptedFile`, the document picker
+where the platform offers it, Android's `save_staged_document_as` path included, a toast with the outcome). `MailThread`
+and `MailCompose` both use it, so there is one implementation, not two. Where the bytes come from stays with the caller:
+the reader downloads the part, the composer reads the `File` it kept (`sources`) or, for a file of a reopened draft not
+fetched yet, downloads it from the draft once (`fetchKept`, kept for the first replacing save and for the next open); a
+failed fetch is told ("... was not attached", `mail_attach_failed`) and logged, and opens nothing. Chips: the name
+opens (or saves, for a type with no viewer), a download icon saves, the cross removes. No file name is logged.
+
+**Uploads are sliced and show real progress** ([transport](mail-client-transport.md#an-upload-is-sent-slice-by-slice-owner-2026-12-16)):
+the chip of a file being sent shows the percentage of the bytes that really left and a cross that stops it between two slices.
+Tests: `MailCompose.svelte.test.ts` ("attachments: opened, saved and sent slice by slice"), `MailThread.svelte.test.ts`.

@@ -1,5 +1,7 @@
 import { swallowed } from '$lib/utils/swallowed';
 import type { HistoryPage } from '$lib/mls-client/historyTypes';
+import { startVisibleStopwatch } from '$lib/utils/visibleClock';
+import type { WalkPhase } from './historyReplayMeter';
 import { fromBase64 } from '$lib/utils/hex';
 import type { IStorage, StoredMessage } from '$lib/db';
 import type { StoredMessagePatch } from '$lib/db/types';
@@ -873,6 +875,11 @@ export async function replayConversationHistory(params: {
   log: (msg: string) => void;
   /** First page already fetched (e.g. login batch history) - skipped on the first loop iteration. */
   primedFirstPage?: HistoryPage;
+  /**
+   * Told how long the walk waited in each place it can wait, so a slow boot replay names its cause
+   * (`HistoryReplayMeter`). Visible milliseconds; absent for a replay nobody is measuring.
+   */
+  onWalkPhase?: (phase: WalkPhase, visibleMs: number) => void;
 }): Promise<MlsReplayCommit | undefined> {
   const {
     mlsService,
@@ -887,7 +894,18 @@ export async function replayConversationHistory(params: {
     messageReactions,
     log,
     primedFirstPage,
+    onWalkPhase,
   } = params;
+  /** Runs `work` and reports its visible duration under `phase`, whatever way it ends. */
+  const timedWalk = async <T>(phase: WalkPhase, work: () => Promise<T>): Promise<T> => {
+    if (!onWalkPhase) return work();
+    const watch = startVisibleStopwatch();
+    try {
+      return await work();
+    } finally {
+      onWalkPhase(phase, watch.visibleMs());
+    }
+  };
 
   // Stale-behind detection: a group present in local WASM whose replay hits an epoch gap
   // (missing commit) is forked behind the server. We capture the epoch on entry to tell a real
@@ -1515,7 +1533,7 @@ export async function replayConversationHistory(params: {
      * unregisters it.
      */
     const openSession = async (): Promise<MlsDecryptSession> => {
-      const opened = await mlsService.createDecryptSession(id);
+      const opened = await timedWalk('session', () => mlsService.createDecryptSession(id));
       if (opened.advancesLiveState) registerRowBuffer();
       return opened;
     };
@@ -1661,11 +1679,15 @@ export async function replayConversationHistory(params: {
      * the archive walk and the delivery queue hand MLS the same ciphertext, which is the
      * `Duplicate delivery ... already read by the archive replay` line the paragraph above is about.
      */
-    pendingPrimedPage ??= await mlsService.fetchHistory(id, fetchCursor, undefined, undefined);
+    pendingPrimedPage ??= await timedWalk('fetch', () =>
+      mlsService.fetchHistory(id, fetchCursor, undefined, undefined)
+    );
     walkHead = pendingPrimedPage.head;
-    await mlsService
-      .waitForMessageQueueIdle('archive replay', null)
-      .catch(swallowed('HISTORY', 'waiting for the delivery queue before the archive replay'));
+    await timedWalk('queue', () =>
+      mlsService
+        .waitForMessageQueueIdle('archive replay', null)
+        .catch(swallowed('HISTORY', 'waiting for the delivery queue before the archive replay'))
+    );
 
     while (true) {
       let page: HistoryPage;
@@ -1673,10 +1695,13 @@ export async function replayConversationHistory(params: {
         page = pendingPrimedPage;
         pendingPrimedPage = undefined;
       } else if (prefetchedNextPage) {
-        page = await prefetchedNextPage;
+        const awaited = prefetchedNextPage;
+        page = await timedWalk('fetch', () => awaited);
         prefetchedNextPage = null;
       } else {
-        page = await mlsService.fetchHistory(id, fetchCursor, undefined, walkHead);
+        page = await timedWalk('fetch', () =>
+          mlsService.fetchHistory(id, fetchCursor, undefined, walkHead)
+        );
       }
       // First page only: every later fetch already carried it, and the server echoes it back.
       walkHead ??= page.head;

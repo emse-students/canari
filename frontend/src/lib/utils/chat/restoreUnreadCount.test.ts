@@ -334,6 +334,12 @@ describe('the unread count a load derives', () => {
         /^\[RESTORE\] unread census: 0 conversation\(s\) counted from the upgrade's local read seed, 0 with a badge, 0 unread in all, 0 removed or pending \(they take no mark\) - the history replay of 1 conversation\(s\) took \d+ ms on screen, \d+ ms hidden$/
       )
     );
+    // The line after it says where that time went (the owner's 17-112 s had only a total).
+    expect(log).toHaveBeenCalledWith(
+      expect.stringMatching(
+        /^\[RESTORE\] replay breakdown \(on-screen ms\): groups \d+, batch \d+, repair \d+, stored \d+, replay \d+ \(queue \d+, session \d+, fetch \d+, decrypt and writes \d+\); \d+ walked, \d+ with something new, \d+ with nothing, \d+ failed/
+      )
+    );
   });
 });
 

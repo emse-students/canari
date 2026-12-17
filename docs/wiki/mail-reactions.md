@@ -91,28 +91,97 @@ answer. It takes one line, under what it reacts to, never a card in the thread.
   where the initial layout is computed (so the last open message is the last REAL one, and where the report
   is logged) and one child element per row kind. The visible texts are memoised per message object. The list row's preview ("<name> reacted...") is not touched.
 
-## The design, sending side (NOT built: the backlog entry carries it)
+## The design, sending side (built, second PR, 1.11.1)
 
-- A reaction button on a message offers the app's chat reactions, `QUICK_REACTION_EMOJIS` in
-  `lib/utils/chat/messageActions.ts` (heart, laughing, surprised, sad, thumbs up, angry): one tap, no free
-  picker in the first version. Only thumbs up is in RFC 9078's base vocabulary; the RFC allows any emoji.
-- It sends a message with `In-Reply-To` and `References` naming the target, subject `Re: <subject>`, ONE
-  multipart whose FIRST part is the RFC 9078 part (`text/plain; charset=utf-8`, `Content-Disposition:
-  reaction`, the emoji and CRLF: the RFC places it first), followed by a `multipart/alternative` holding a
-  `text/plain` fallback "<me> a reagi avec 👍" (the sender's language: the recipient's is unknown) and a
-  `text/html` twin. Clients that read the part show the reaction, others read the text. The receiving
-  side folds this shape back (placed first, nothing but the fallback sentence).
-- Recipients: the target's `Reply-To` else `From` ONLY, never reply-all, never a list address (an Outlook
-  reaction to a list reached every member as a reply-all, reported anecdotally: a reaction is not worth
-  that), and the button is absent on a message carrying `x-ms-reactions: disallow` (the header joins
-  `REQUESTED_HEADERS`) or a `List-Id`.
-- It goes through the existing send path and its undo window (a mis-tap on an emoji is the most likely
-  mistake of all; the pill's wording is reused, not edited here).
-- **Feasibility to settle first:** whether `SendMsgRequest` can carry a part with a custom
-  `Content-Disposition`. `zimbraRequests.ts` builds parts as `{ ct, content }`; whether Zimbra's `mp` accepts
-  a `cd` attribute is NOT confirmed. If it does not, the options are a raw RFC 822 sent through the upload
-  servlet, or a reaction sent as the plain fallback only (still readable, not machine-readable).
-  This is why the send side is a second slice and waits for the check.
+**Feasibility verdict (2026-12-16): FEASIBLE, through a raw RFC 822 message, not through `mp`.** Read from
+zm-mailbox (the open-source server Partage runs), NOT measured on Partage:
+
+- `SendMsgRequest`'s `mp` parts carry only `ct`, `content`, `ci` and `attach`: `ParseMimeMessage` reads
+  `A_CONTENT_TYPE`, `E_CONTENT` and `A_CONTENT_ID` and nothing else. There is NO `cd` on send, so a
+  `Content-Disposition: reaction` part cannot be built that way.
+- The SOAP documentation (`soap.txt`) lists `<m aid="{uploaded-MIME-body-ID}" [origid rt]/>`, and `SendMsg`
+  reads `A_ATTACHMENT_ID` and calls `parseUploadedMessage`: the message is then sent as uploaded, headers
+  and parts untouched. So the client uploads the finished RFC 822 text through `/service/upload` (the path
+  the attachments already use) and sends it by `aid`.
+- **Not measured:** what Partage does to such a message (whether it rewrites `From`, adds a `Message-ID`,
+  files a copy in Sent, keeps the part order). That is the reading owed (below).
+
+What is built:
+
+- `lib/mail/mailReactionSend.ts`: `reactionTarget(message, self)` says whether a message may be reacted to
+  and to whom; `buildReactionMime` builds the message; `reactionMessage` returns an `OutgoingMessage` with a
+  `reaction: { emoji, mime }` field. Pure and logged.
+- **Shape: ONE flat `multipart/alternative` of three parts, the way Gmail sends it:** the RFC 9078 part
+  (`text/plain; charset=utf-8`, `Content-Disposition: reaction`, the emoji and CRLF) FIRST, then a
+  `text/plain` fallback ("<me> a réagi avec 👍", the sender's language: the recipient's is unknown) and a
+  `text/html` twin. Every part is base64 in 76-column lines, the Subject is RFC 2047 encoded (`Re: <subject>`),
+  `In-Reply-To` and `References` name the target, `Message-ID` is `<reaction-{uid}@{domain}>`. This replaces the
+  nested shape this page first sketched; the receiving side reads it back (a test folds the built message).
+- **Recipients: the target's `From` ONLY** (the first sketch said `Reply-To` else `From`: a reaction must not
+  follow a `Reply-To` to someone the sender never named), never reply-all, never a list. Refused, with the
+  reason logged: no `Message-ID`, an unsafe `Message-ID` (header injection), the account's own message, no
+  sender, `X-MS-Reactions: disallow`, a `List-Id`, and, **no reaction when in doubt** (owner, 2026-12-16,
+  [decision](decisions/2026-12-16/mail-reaction-two-gestures-and-no-reaction-in-doubt.md)), a sender that may not be
+  one person: `Precedence: bulk|list|junk`, `List-Unsubscribe`, `List-Post`, `Auto-Submitted` other than `no`, a
+  `Reply-To` naming someone other than the sender. Each is a typed reason with a test. The headers join
+  `REQUESTED_HEADERS` (`zimbraRequests.ts`) and `MailMessage` (`zimbraParse.ts`). **Not checked:** a From the school
+  directory knows as a list or alias (the autocomplete answer carries no such flag). **No confirmation dialog:** two
+  gestures and the undo window are enough (same decision).
+- **Review of 2026-12-16, built:** no reaction to a message that is itself a reaction (`is-reaction`); `References`
+  carries the target's own chain (well-formed ids only, last 20) then its `Message-ID`; a long ASCII subject is
+  folded at 66 characters, an id never cut; **a double tap is one send**: the `suid` is derived from (target
+  Message-ID, emoji) (`reactionSuid`), and `MailOutbox.send` answers `duplicate` while that `suid` is queued or in
+  flight (memory set for the gap before the entry is written), so the same emoji can be sent again once delivered or cancelled.
+- **The refusals FAIL CLOSED while the headers are unproven (2026-12-17).** An absent header and a header the server did not
+  return read the same, so `reactionTarget` refuses everything (`headers-unproven`) until a read of this document has
+  SEEN the mailbox return a requested header on some message (a reply carries `In-Reply-To`/`References`):
+  `mailHeaderProof.svelte.ts`, set by `messageOf` in `zimbraParse.ts`. Cost: a reaction is offered only after one reply
+  (or any message carrying one of the eight requested headers) was read in the session. **The proof is session-wide** (one
+  message proves it for every message) **and no reaction is offered until one message proves it**; in memory, so a new document
+  proves it again. Tests: `mailReactionSend.test.ts`, `zimbraParse.test.ts`, `MailThread.svelte.test.ts`.
+- **Documented limit:** the reaction is sent from the account's main address; send-as identities (an alias the
+  original was addressed to) are not offered.
+- `mailApi.ts`: `send()` of an `OutgoingMessage` with `reaction` uploads `reaction.eml` as `message/rfc822`,
+  then `sendRawMsgRequest` (`m: { aid, origid, rt: 'r' }`).
+- UI: `MailReactionPicker.svelte` (the chat's six `QUICK_REACTION_EMOJIS`, one tap, no free picker) in the
+  message actions of `MailThread.svelte`, shown only when `reactionTarget(...).ok`; `MailScreen.svelte`
+  sends it through `outbox.send(..., { undoWindowMs: UNDO_SEND_MS })`, so the undo pill applies. The chat's
+  quick-reaction bar is inline markup in three chat components with no shared picker to reuse, so the mail
+  picker reads the same constant, `EmojiText` and `msg_react_*` strings and leaves the chat alone.
+- **Cancelling a reaction keeps no draft** (`cancelSend` and `undoSendPill`): there is no composer to give
+  back, the pill says "Reaction cancelled". A reaction the server refuses and the user retakes ("Reprendre")
+  falls to the composer holding the fallback text: a degraded path, accepted.
+
+### A reaction already sent is shown as sent and is never sent twice (owner, 2026-12-16)
+
+The old rule only stopped a double tap while the reaction was queued or in flight, so the same emoji could be sent
+again once delivered, and a reopened mail offered it again. Now **the durable fact decides, never a timer and never
+the end of a pending pill**:
+
+- **The ledger** (`mailSentReactions.ts`, `ACCOUNT_KEY.mailSentReactions`): the outbox writes the reaction's `suid` (a
+  hash of the target's Message-ID and the emoji: no address, no subject) the moment the mailbox ANSWERS its send, BEFORE
+  it removes the owed entry (`MailOutbox.recordAnswered`, in the drain and in a direct send). Capped at 2000, erased
+  with the closed mailbox (D8, `mailLocalKeys`).
+- **The guards, all on that fact:** `MailOutbox.send` answers `duplicate` with `already: 'sent'` before writing
+  anything; the drain drops an owed reaction entry whose `suid` is in the ledger (a kill between the answer and the
+  entry's removal) without sending; the thread never offers it (below). `MailScreen.react` tells the reader in a toast
+  ("Cette réaction est déjà envoyée" / "déjà en route").
+- **The picker** (`MailReactionPicker` `sent`): an emoji already sent on the message is pressed, disabled and labelled "Réaction 👍
+  envoyée" (`mail_reaction_sent`). `MailThread.sentEmojis` reads TWO durable facts: the ledger, and the account's OWN chip
+  in the folded thread (a reaction sent from another device, or before this device remembered). A pick of a sent emoji
+  is ignored and logged even if a stale picker showed it.
+- **Not recorded:** a reaction cancelled in its window, refused (held) or uncertain (answer unreadable): none is known
+  to have left, so it may be sent. **Residual:** a kill between the server's answer and the ledger write leaves the entry owed;
+  (the DIRECT path, used only when nothing can be queued - no remembered password or no device key - has no sealed place to write
+  an intent before the send, so there the window exists and Zimbra's suid memory is the only net;) it is replayed under the same `suid`, which Zimbra de-duplicates in memory (last five), and the thread's chip, once the
+  Sent copy is read, shows it as sent.
+- Tests: `mailOutbox.svelte.test.ts` ("a reaction the mailbox answered is never sent twice", including a restart, a direct
+  send, the leftover entry and the not-recorded cases; mutating either guard or the ledger write fails four of them),
+  `MailThread.svelte.test.ts` (ledger, own chip, free emoji, nothing sent), `mailLocalData.test.ts`.
+
+**Readings (owner, 2026-12-16: "Publie, je testerai en prod").** What the former `Reading owed` entry settled (Partage lets the
+raw message through unchanged; how Outlook and Gmail draw it) is no longer a gate on a
+stable: the owner reads it in production after the release. A failure is a pull request, not a note. **The `From` of the raw-message send and how Outlook and Gmail draw the reaction are tested by the owner in production.**
 
 ## Principles and refusals
 

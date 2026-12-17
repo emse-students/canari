@@ -122,11 +122,17 @@ export class FakeStream implements PlaintextStream {
   private waiting: ((v: Uint8Array | null) => void) | null = null;
   /** Called on each write, so a test can answer a request as it is sent. */
   onWrite: ((request: string) => void) | null = null;
+  /** Called on each write with the raw bytes (a sliced body arrives as several writes). */
+  onWriteBytes: ((data: Uint8Array) => void) | null = null;
+  /** A write that waits on this promise until it settles, so a test holds a slice "on the wire". */
+  writeGate: (() => Promise<void>) | null = null;
 
   async write(data: Uint8Array): Promise<void> {
     const s = text(data);
     this.written.push(s);
     this.onWrite?.(s);
+    this.onWriteBytes?.(data);
+    if (this.writeGate) await this.writeGate();
   }
   read(): Promise<Uint8Array | null> {
     const next = this.pending.shift();
@@ -226,7 +232,21 @@ export class FakeZimbra {
   readonly openStream = async (): Promise<PlaintextStream> => {
     if (this.refuseOpen) throw this.refuseOpen;
     const stream = new FakeStream();
-    stream.onWrite = (raw) => {
+    // A request may arrive as several writes (the head, then the slices of an upload): it is whole
+    // once the bytes after the head reach its Content-Length.
+    let held = new Uint8Array(0);
+    stream.onWriteBytes = (data) => {
+      const joined = new Uint8Array(held.length + data.length);
+      joined.set(held, 0);
+      joined.set(data, held.length);
+      held = joined;
+      const raw = text(held);
+      const split = raw.indexOf('\r\n\r\n');
+      if (split < 0) return;
+      const length = /content-length:\s*(\d+)/i.exec(raw.slice(0, split))?.[1];
+      const headBytes = bytes(raw.slice(0, split + 4)).length;
+      if (held.length - headBytes < Number(length ?? 0)) return;
+      held = new Uint8Array(0);
       const request = FakeZimbra.parse(raw);
       this.requests.push(request);
       const answered = this.answer(request);

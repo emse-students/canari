@@ -1,5 +1,6 @@
 import { Log } from '$lib/utils/Log';
 import { MailError } from './mailErrors';
+import { noteHeaders } from './mailHeaderProof.svelte';
 import { parseReactionLine } from './mailReaction';
 import { ROOT_FOLDER_ID } from './zimbraRequests';
 import type {
@@ -362,6 +363,7 @@ function draftOriginOf(m: Json): MailMessage['draftOrigin'] {
 function messageOf(m: Json): MailMessage {
   const summary = messageSummaryOf(m);
   if (!summary) throw new MailError('server', 'malformed-message-id');
+  noteHeaders(list(m.header).length > 0);
   return {
     ...summary,
     cc: addresses(m.e, 'c'),
@@ -370,6 +372,13 @@ function messageOf(m: Json): MailMessage {
     replyTo: addresses(m.e, 'r'),
     messageIdHeader: str(m.mid),
     inReplyTo: requestedHeader(m, 'In-Reply-To'),
+    reactionsPolicy: requestedHeader(m, 'X-MS-Reactions'),
+    listId: requestedHeader(m, 'List-Id'),
+    references: requestedHeader(m, 'References'),
+    precedence: requestedHeader(m, 'Precedence'),
+    listUnsubscribe: requestedHeader(m, 'List-Unsubscribe'),
+    listPost: requestedHeader(m, 'List-Post'),
+    autoSubmitted: requestedHeader(m, 'Auto-Submitted'),
     ...readParts(summary.id, list(m.mp)),
   };
 }

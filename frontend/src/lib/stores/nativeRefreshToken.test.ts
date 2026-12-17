@@ -25,8 +25,28 @@ vi.mock('$lib/utils/apiUrl', () => ({ coreUrl: () => coreUrl() }));
 const deviceOs = vi.fn(() => 'ios');
 vi.mock('$lib/mls-client/mlsPlatform', () => ({ detectRuntimeDeviceOs: () => deviceOs() }));
 
-const { onlyCarriedCredentialCanExist, usesBodyRefreshTransport } =
-  await import('$lib/stores/nativeRefreshToken');
+/** An in-memory stand-in for the plugin store, with a switch to make it unreadable. */
+const storeData = new Map<string, unknown>();
+let storeBroken = false;
+vi.mock('@tauri-apps/plugin-store', () => ({
+  load: async () => {
+    if (storeBroken) throw new Error('store unavailable');
+    return {
+      get: async (k: string) => storeData.get(k),
+      set: async (k: string, v: unknown) => void storeData.set(k, v),
+      delete: async (k: string) => void storeData.delete(k),
+      save: async () => {},
+    };
+  },
+}));
+
+const {
+  clearNativeRefreshToken,
+  onlyCarriedCredentialCanExist,
+  usesBodyRefreshTransport,
+  whyNoNativeRefreshToken,
+  writeNativeRefreshToken,
+} = await import('$lib/stores/nativeRefreshToken');
 
 /** Puts the document on a scheme, the way each platform's WebView serves the app. */
 function servedOver(protocol: string) {
@@ -127,5 +147,33 @@ describe('onlyCarriedCredentialCanExist - where an empty store proves there is n
     isTauriRuntime.mockReturnValue(false);
     servedOver('tauri:');
     expect(onlyCarriedCredentialCanExist()).toBe(false);
+  });
+});
+
+describe('whyNoNativeRefreshToken - the cause of an empty credential store', () => {
+  afterEach(() => {
+    storeData.clear();
+    storeBroken = false;
+  });
+
+  it('says never-written on an install that has no record', async () => {
+    expect(await whyNoNativeRefreshToken()).toBe('never-written');
+  });
+
+  it('says signed-out after this device erased it', async () => {
+    await writeNativeRefreshToken('t');
+    await clearNativeRefreshToken();
+    expect(await whyNoNativeRefreshToken()).toBe('signed-out');
+  });
+
+  it('says lost when it was written and the credential is gone anyway', async () => {
+    await writeNativeRefreshToken('t');
+    storeData.delete('refresh_token'); // the OS or a failed write took it, no sign-out did
+    expect(await whyNoNativeRefreshToken()).toBe('lost');
+  });
+
+  it('never throws on an unreadable store', async () => {
+    storeBroken = true;
+    expect(await whyNoNativeRefreshToken()).toBe('never-written');
   });
 });
