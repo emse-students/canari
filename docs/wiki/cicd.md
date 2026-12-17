@@ -4126,7 +4126,7 @@ Both names live ONCE, in the workflow's top-level `env` (`MAINTAINER_LOGIN`, `RE
 | same | approval AFTER the label | **take the label off and put it back** (one gesture, said in CONTRIBUTING): a review from a fork has a read-only token and no secrets, so the job is skipped for it, and a `workflow_run` would be a trusted run triggered by an untrusted one for one event |
 | same | push after the approval | disarmed; the new head has the status `pending` from its own `synchronize` run, and the old head's `success` is on the old commit only |
 | same | the approval is dismissed, or changes are requested, after the label | nothing is seen (no review event): the maintainer takes the label off, which disarms and is the one documented way |
-| same | changes anything under `.github/` (rename out counts) | **never**, label and approval or not: the owner's hand, as for his own files. An armed one is disarmed |
+| same | changes ANY path outside the fork allowlist (below), by either name of a rename, or a file that is not a regular file | **not armed**, label and approval or not; an armed one is disarmed (not a maintainer's own hand-made arming). The `Maintainer approval` status still follows the approval, and a maintainer who has read it merges with the button. The run summary names the path |
 | anyone | the pull request touches the owner's files | never, label and approval or not |
 | an author with triage or read access | any | never: the author check refuses them first |
 | any other label | `labeled` / `unlabeled` | the approval, mint and guard steps are skipped (and nothing is cancelled anyway) |
@@ -4223,9 +4223,39 @@ left their pull requests without it, mergeable only by an admin bypass. The job 
   put it back (two clicks, two events). Alternatives refused: polling (a timer is load-bearing), and a
   `workflow_run` (a fourth trigger on a privileged run fed by an untrusted one: its payload names no
   pull request for a fork, so it would have to search by head SHA and trust it).
-- **`.github/**` from a fork is never armed**: the stricter reading. Any file or rename source under
-  `.github/` leaves the pull request to the owner's hand, as the owner's files in the guard do; the same
-  list read is used, so the cap and an unreadable list fail closed.
+- **A fork may have armed only an ALLOWLIST of paths** (lead's decision after the security review of
+  #4986; an allowlist, so a path nobody thought of is not armed). `.github/` is NOT where the dangerous
+  code lives alone: workflows run `infrastructure/`, `scripts/` and `tools/` from `main` on runners with
+  production reach, and lifecycle scripts, `build.rs`, the Makefile, `.husky` and the Dockerfiles run in
+  trusted contexts after the merge. Written once, in the guard step (`fork_allowed`):
+
+  | Allowed | Why it is narrower than the prefix |
+  | --- | --- |
+  | `frontend/src/**` as `.ts .svelte .css .json` and images | not `lib/security/` (its `.js` is imported by `kit.config.js` at build); not `lib/wasm/`, `lib/proto/` (generated, never committed); no `.js .mjs .cjs .sh` (config and scripts run at build). `src-tauri/` is a different directory |
+  | `frontend/messages/*.json` | Paraglide compiles them into the app |
+  | `apps/<name>/src/**/*.ts` | not a test or spec file, not `migrations/` (the deploy applies it), no Rust. The app's own code runs on the self-hosted CI runner when `main` is tested (`boot-nest-apps`): the approver reads it as such |
+  | `docs/**` as `.md` and images | not `docs/wiki/backlog.d/` nor `docs/wiki/backlog.md`: a release gate reads which readings are owed, and deleting an entry would lift it |
+  | `changelog.d/<name>.md` | not its README |
+
+  Everything else is refused, including `infrastructure/`, `scripts/`, `tools/`, `.github/`, `.husky/`,
+  the Makefile, Dockerfiles, any `package.json`, `build.rs`, a migration and an unknown top-level file.
+  Both `filename` and `previous_filename` must be allowed (a rename out of or into a refused path is
+  refused), a path must be plain ASCII (no space, backslash or quote, no `..`), and a changed file that
+  is not a regular file (mode other than 100644 or 100755 in the head's tree: a symlink, a submodule)
+  is refused. The head's tree is read through `git/trees/<head>?recursive=1`; unreadable, truncated or
+  missing a changed file fails closed (disarmed, run red). **A refused path is not a refused pull
+  request**: the approval still posts its status, and the maintainer merges with the button. **For the
+  maintainer: approving such a pull request authorizes code that will run on trusted machines (CI
+  runners, deploy hosts, builds with secrets): read it as that.** The run summary says it. A
+  maintainer's own `auto_merge_enabled` on a refused fork is left alone (their explicit gesture); the
+  owner's files are still refused first, for every author.
+- **No `edited` trigger, and why.** An approval is of a HEAD, read against the base it has when the run
+  reads it. Listening to `edited` would run the whole judgement on every title or body edit. A base
+  change fails closed on its own: `branches: [main]` raises no run for a pull request not based on
+  `main`, so one retargeted to `main` has no status and no label event after it, and is armed by
+  nothing until a maintainer toggles the label (which re-reads everything on the current head). A base
+  moved away from `main` keeps an arming whose merge goes to an unprotected branch, and nothing of
+  `main` is touched.
 - **First-time contributors' CI** waits for a maintainer's click ("Approve and run workflows") on the
   pull request: documented in CONTRIBUTING. That click is the CI's, not the arming's.
 - **Not provable without a real fork**: that GitHub accepts a status on a fork's head from the base

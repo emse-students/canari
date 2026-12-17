@@ -1130,90 +1130,189 @@ fi
 # Same two keys as a contributor's - a label put on by somebody with write access (the author has
 # none, so a maintainer) and a maintainer's approval of THIS head - and a fork that changes .github/
 # is never armed. CASE_FORK=true is what the workflow binds IS_FORK to (head repo is not this repo).
-fork_case() { CASE_FORK=true run_case false "${1:-stranger}" 'patch-1'; }
+# The fork's files: `ffix` is the well-formed fork (one allowed file), `ffiles` replaces its list, and
+# `fork_case` serves the head's tree for it (every changed file a regular one) before the run.
+ffiles() { jq -n '$ARGS.positional | map({filename: .})' --args "$@" >"$work/fix/pulls_5_files_per_page_100.json"; }
+ffix() { fixtures; ffiles frontend/src/lib/a.ts; }
+fork_case() {
+  if [ -z "${CASE_NO_TREE:-}" ]; then
+    jq -c --arg modes "${CASE_MODE:-}" --arg drop "${CASE_DROP_FROM_TREE:-}" --argjson trunc "$([ -n "${CASE_TRUNCATED:-}" ] && echo true || echo false)" \
+      '{truncated: $trunc, tree: [.[] | select(.status != "removed") | select(.filename != $drop)
+        | {path: .filename, mode: ((($modes | split("=")) as $m | if $m[0] == .filename then $m[1] else null end) // "100644")}]}' \
+      "$work/fix/pulls_5_files_per_page_100.json" >"$work/fix/git_trees_${M2}_recursive_1.json"
+  fi
+  CASE_FORK=true run_case false "${1:-stranger}" 'patch-1'
+}
 fork_wf_env="$(grep -c 'IS_FORK: \${{ github.event.pull_request.head.repo.full_name != github.repository }}' "$wf")"
 if [ "$fork_wf_env" = 2 ]; then pass "B41 IS_FORK is bound twice (approval, guard), each to head repo != this repo, a boolean and no pull request text"; else fail "B41 IS_FORK is not bound as expected ($fork_wf_env)"; fi
-fixtures
+ffix
 FAKE_PERMS="boss=admin" fork_case
 if [ "$st" = 0 ] && ! armed && grep -q "waits for the $READY label" <<<"$out"; then pass "B41 a fork with no label is not armed"; else fail "B41 an unlabeled fork was armed (exit $st)" "$out"; fi
 if ! grep -q 'collaborators/stranger/permission' "$work/gh.log"; then pass "B41 the fork author's own permission is never asked"; else fail "B41 the guard asked the fork author's permission"; fi
-fixtures; events labeled boss
+ffix; events labeled boss
 CASE_ACTION=labeled CASE_APPROVED=true FAKE_PERMS="boss=admin" fork_case
 if [ "$st" = 0 ] && armed_on_label; then pass "B41 a fork: maintainer's label + approval of the head arms it"; else fail "B41 a labeled and approved fork was not armed (exit $st)" "$out"; fi
-fixtures; events labeled boss
+ffix; events labeled boss
 CASE_ACTION=labeled CASE_APPROVED=false FAKE_PERMS="boss=admin" fork_case
 if [ "$st" = 0 ] && ! armed; then pass "B41 a fork: the label without an approval arms nothing"; else fail "B41 a labeled, unapproved fork was armed (exit $st)" "$out"; fi
-fixtures; events labeled stranger
+ffix; events labeled stranger
 CASE_ACTION=labeled CASE_APPROVED=true FAKE_PERMS="stranger=read" fork_case
 if [ "$st" = 0 ] && ! armed && grep -q 'only write access counts' <<<"$out"; then pass "B41 a fork author's own label (no write access) counts for nothing, approval or not"; else fail "B41 a fork author armed their own pull request (exit $st)" "$out"; fi
-fixtures; events labeled triager
+ffix; events labeled triager
 CASE_ACTION=labeled CASE_APPROVED=true FAKE_PERMS="triager=read" fork_case
 not_armed "B41 a label put by a triage user never suffices, even with an approval verdict"
-fixtures; events labeled boss unlabeled boss labeled triager
+ffix; events labeled boss unlabeled boss labeled triager
 CASE_ACTION=labeled CASE_APPROVED=true FAKE_PERMS="boss=admin triager=read" fork_case
 not_armed "B41 the LATEST label event decides: a triage relabel after the maintainer's is not believed"
-fixtures; events labeled boss
+ffix; events labeled boss
 armed_pr
 CASE_ACTION=synchronize CASE_APPROVED=false FAKE_PERMS="boss=admin" fork_case
 if [ "$st" = 0 ] && ! armed && disarmed; then pass "B41 a push to a fork after the approval disarms it: the new head has no approval"; else fail "B41 a fork stayed armed after a push (exit $st)" "$out"; fi
-fixtures; events labeled boss
+ffix; events labeled boss
 CASE_APPROVED=true CASE_APPROVED_HEAD="$M1" FAKE_PERMS="boss=admin" fork_case
 not_armed "B41 a fork: an approval of another commit than the head this run arms counts for nothing"
-fixtures; events labeled boss; armed_pr
+ffix; events labeled boss; armed_pr
 CASE_APPROVED=unknown FAKE_PERMS="boss=admin" fork_case
 if [ "$st" != 0 ] && ! armed && disarmed; then pass "B41 a fork: an unreadable approval verdict fails closed (disarmed, run red)"; else fail "B41 a fork with an unreadable verdict was trusted (exit $st)" "$out"; fi
-fixtures; events labeled boss unlabeled boss; armed_pr
+ffix; events labeled boss unlabeled boss; armed_pr
 CASE_ACTION=unlabeled FAKE_PERMS="boss=admin" fork_case
 if [ "$st" = 0 ] && ! armed && disarmed; then pass "B41 a fork: taking the label off disarms it"; else fail "B41 an unlabeled fork stayed armed (exit $st)" "$out"; fi
 # The owner's login is no exemption for a fork, and a label on it is read, not ignored.
-fixtures; events labeled boss
+ffix; events labeled boss
 CASE_ACTION=labeled CASE_APPROVED=true FAKE_PERMS="boss=admin" fork_case "$MAINT"
 if [ "$st" = 0 ] && armed_on_label; then pass "B41 a fork carrying the owner's login is judged like any other (label read, not ignored)"; else fail "B41 the owner's login made a fork exempt (exit $st)" "$out"; fi
-fixtures
+ffix
 FAKE_PERMS="boss=admin" fork_case "$MAINT"
 not_armed "B41 a fork carrying the owner's login does not arm itself without the label"
-# `.github/` : never, label and approval or not; an armed one is disarmed; a rename out counts.
-for f in '.github/workflows/ci.yml' '.github/scripts/x.sh'; do
-  fixtures; events labeled boss
-  edit pulls_5_files_per_page_100 ". += [{filename: \"$f\"}]"
+# THE ALLOWLIST (owner, 2026-12-17; lead's decision after the security review): one case per allowed
+# family, one per refused family, the look-alikes, renames, modes. Each refusal says which path.
+allowed_fork() { # <name> <file>... : label + approval + only these files -> armed
+  local name="$1"; shift
+  ffix; events labeled boss; ffiles "$@"
   CASE_ACTION=labeled CASE_APPROVED=true FAKE_PERMS="boss=admin" fork_case
-  if [ "$st" = 0 ] && ! armed && grep -q "changes $f" <<<"$out"; then pass "B41 a fork changing $f is never armed, label and approval or not"; else fail "B41 a fork changing $f was armed (exit $st)" "$out"; fi
-done
-fixtures; events labeled boss; armed_pr
-edit pulls_5_files_per_page_100 '. += [{filename: "docs/x.md", previous_filename: ".github/CODEOWNERS-old"}]'
-CASE_ACTION=synchronize CASE_APPROVED=true FAKE_PERMS="boss=admin" fork_case
-if [ "$st" = 0 ] && ! armed && disarmed; then pass "B41 a fork renaming a file out of .github/ is refused and disarmed"; else fail "B41 a rename out of .github/ passed (exit $st)" "$out"; fi
-fixtures; events labeled alice
-edit pulls_5_files_per_page_100 '. += [{filename: ".github/workflows/ci.yml"}]'
-CASE_ACTION=labeled CASE_APPROVED=true FAKE_PERMS="alice=write" run_case false alice 'fix/x'
-if [ "$st" = 0 ] && armed_on_label; then pass "B41 control: the .github/ rule is the FORK's (a writer's own branch with the label and approval still arms)"; else fail "B41 the .github/ rule touched a same-repo contributor (exit $st)" "$out"; fi
-fixtures; events labeled boss
-edit pulls_5_files_per_page_100 '. += [{filename: "docs/wiki/cicd.md"}, {filename: "frontend/.github-like/x"}]'
+  if [ "$st" = 0 ] && armed_on_label; then pass "B41 allowed: $name"; else fail "B41 $name was not armed (exit $st)" "$out"; fi
+}
+refused_fork() { # <name> <file>... : the same, but outside the list -> not armed, said in the summary
+  local name="$1"; shift
+  ffix; events labeled boss; ffiles "$@"
+  CASE_ACTION=labeled CASE_APPROVED=true FAKE_PERMS="boss=admin" fork_case
+  if [ "$st" = 0 ] && ! armed && grep -q 'outside what a fork may have armed' <<<"$out" && grep -q 'approval authorizes code that will run on trusted machines\|Approving it authorizes code' "$work/summary"; then pass "B41 refused: $name"; else fail "B41 $name was armed or not explained (exit $st)" "$out"; fi
+}
+allowed_fork "frontend/src .ts" frontend/src/lib/utils/a.ts
+allowed_fork "frontend/src .svelte route with brackets and parentheses" 'frontend/src/routes/(app)/[id]/+page.svelte'
+allowed_fork "frontend/src .css, .json and an image" frontend/src/app.css frontend/src/lib/utils/emojiSvgNames.json frontend/src/lib/a.svg
+allowed_fork "frontend/messages json" frontend/messages/fr.json
+allowed_fork "apps/<name>/src .ts" apps/core-service/src/auth/x.ts
+allowed_fork "docs markdown and an image" docs/wiki/cicd.md docs/user-guide/a.png
+allowed_fork "changelog.d fragment" changelog.d/my-fix.md
+refused_fork "a workflow" .github/workflows/ci.yml
+refused_fork "a script of .github" .github/scripts/x.sh
+refused_fork "infrastructure" infrastructure/local/nginx.conf
+refused_fork "scripts/" scripts/bump-app-version.sh
+refused_fork "tools/" tools/backlog-plan/plan.mjs
+refused_fork "the Makefile" Makefile
+refused_fork "a husky hook" .husky/pre-commit
+refused_fork "a Dockerfile" infrastructure/local/Dockerfile.frontend
+refused_fork "package.json" frontend/package.json
+refused_fork "a package.json inside an allowed prefix family" apps/core-service/package.json
+refused_fork "build.rs" frontend/src-tauri/build.rs
+refused_fork "a migration" apps/core-service/src/migrations/1700000000000-x.ts
+refused_fork "a migration directory deeper" apps/core-service/src/db/migrations/x.ts
+refused_fork "an unknown top-level file" SOMETHING.md
+refused_fork "a test of an app" apps/core-service/src/auth/x.spec.ts
+refused_fork "an app Rust file" apps/core-service/src/main.rs
+refused_fork "a security module of the frontend (imported by the build config)" frontend/src/lib/security/cspPolicy.js
+refused_fork "a .js under frontend/src" frontend/src/lib/a.js
+refused_fork "a .mjs under frontend/src" frontend/src/lib/a.mjs
+refused_fork "a generated wasm directory" frontend/src/lib/wasm/x.ts
+refused_fork "a backlog entry (a release gate reads them)" docs/wiki/backlog.d/x.md
+refused_fork "the changelog README" changelog.d/README.md
+refused_fork "a docs script" docs/x.sh
+refused_fork "the Tauri crate, which only resembles frontend/src" frontend/src-tauri/src/main.rs
+refused_fork "docs.sh, which only resembles docs/" docs.sh
+refused_fork "frontend/src2, which only resembles frontend/src/" frontend/src2/a.ts
+refused_fork "a path with a space" 'frontend/src/lib/a b.ts'
+refused_fork "a path with a dot-dot" 'frontend/src/../../x.ts'
+refused_fork "an uppercase extension" frontend/src/lib/A.TS
+refused_fork "one refused file among allowed ones" frontend/src/lib/a.ts docs/a.md infrastructure/x.yml
+# Renames: BOTH names are judged.
+ffix; events labeled boss
+edit pulls_5_files_per_page_100 '. = [{filename: "frontend/src/lib/new.ts", previous_filename: "infrastructure/old.sh"}]'
 CASE_ACTION=labeled CASE_APPROVED=true FAKE_PERMS="boss=admin" fork_case
-if [ "$st" = 0 ] && armed_on_label; then pass "B41 a fork changing files that merely resemble .github/ is armed normally"; else fail "B41 the .github/ prefix is too broad (exit $st)" "$out"; fi
+if [ "$st" = 0 ] && ! armed && grep -q 'infrastructure/old.sh' <<<"$out"; then pass "B41 refused: a rename from a refused path to an allowed one"; else fail "B41 a rename out of infrastructure/ passed (exit $st)" "$out"; fi
+ffix; events labeled boss
+edit pulls_5_files_per_page_100 '. = [{filename: "scripts/new.sh", previous_filename: "frontend/src/lib/old.ts"}]'
+CASE_ACTION=labeled CASE_APPROVED=true FAKE_PERMS="boss=admin" fork_case
+if [ "$st" = 0 ] && ! armed && grep -q 'scripts/new.sh' <<<"$out"; then pass "B41 refused: a rename from an allowed path to a refused one"; else fail "B41 a rename into scripts/ passed (exit $st)" "$out"; fi
+ffix; events labeled boss
+edit pulls_5_files_per_page_100 '. = [{filename: "frontend/src/lib/new.ts", previous_filename: "frontend/src/lib/old.ts"}]'
+CASE_ACTION=labeled CASE_APPROVED=true FAKE_PERMS="boss=admin" fork_case
+if [ "$st" = 0 ] && armed_on_label; then pass "B41 allowed: a rename inside the allowlist"; else fail "B41 an allowed rename was refused (exit $st)" "$out"; fi
+# A deleted file is not in the head's tree, and is not asked to be.
+ffix; events labeled boss
+edit pulls_5_files_per_page_100 '. = [{filename: "frontend/src/lib/gone.ts", status: "removed"}, {filename: "frontend/src/lib/a.ts"}]'
+CASE_ACTION=labeled CASE_APPROVED=true FAKE_PERMS="boss=admin" fork_case
+if [ "$st" = 0 ] && armed_on_label; then pass "B41 allowed: a deleted file under an allowed prefix (no mode to read)"; else fail "B41 a deletion was refused (exit $st)" "$out"; fi
+# A refused path disarms an armed pull request, except on a maintainer's own hand-made arming event.
+ffix; events labeled boss; ffiles infrastructure/local/x.sh; armed_pr
+CASE_ACTION=synchronize CASE_APPROVED=true FAKE_PERMS="boss=admin" fork_case
+if [ "$st" = 0 ] && ! armed && disarmed; then pass "B41 a push bringing a refused path to an armed fork disarms it"; else fail "B41 a refused push left the fork armed (exit $st)" "$out"; fi
+ffix; events labeled boss; ffiles infrastructure/local/x.sh; armed_pr
+CASE_ACTION=auto_merge_enabled CASE_APPROVED=true FAKE_PERMS="boss=admin" fork_case
+if [ "$st" = 0 ] && ! armed && ! disarmed; then pass "B41 a maintainer's own arming of a refused fork is left alone (their explicit gesture)"; else fail "B41 the maintainer's own arming was undone (exit $st)" "$out"; fi
+# Modes: a symlink or a submodule in the head's tree is never armed; an unreadable, truncated or incomplete tree fails closed.
+for mode in 120000 160000 040000 100664; do
+  ffix; events labeled boss
+  CASE_MODE="frontend/src/lib/a.ts=$mode" CASE_ACTION=labeled CASE_APPROVED=true FAKE_PERMS="boss=admin" fork_case
+  if [ "$st" = 0 ] && ! armed && grep -q 'not a regular file' <<<"$out"; then pass "B41 refused: an allowed path whose mode is $mode"; else fail "B41 mode $mode was armed (exit $st)" "$out"; fi
+done
+ffix; events labeled boss; armed_pr
+rm -f "$work/fix/git_trees_${M2}_recursive_1.json"
+CASE_ACTION=labeled CASE_APPROVED=true FAKE_PERMS="boss=admin" CASE_NO_TREE=1 fork_case
+if [ "$st" != 0 ] && ! armed && disarmed && grep -q 'could not be read' <<<"$out"; then pass "B41 an unreadable tree fails closed (disarmed, run red)"; else fail "B41 an unreadable tree was trusted (exit $st)" "$out"; fi
+ffix; events labeled boss
+CASE_TRUNCATED=1 CASE_ACTION=labeled CASE_APPROVED=true FAKE_PERMS="boss=admin" fork_case
+if [ "$st" != 0 ] && ! armed && grep -q 'TRUNCATED' <<<"$out"; then pass "B41 a truncated tree fails closed"; else fail "B41 a truncated tree was trusted (exit $st)" "$out"; fi
+ffix; events labeled boss
+CASE_DROP_FROM_TREE=frontend/src/lib/a.ts CASE_ACTION=labeled CASE_APPROVED=true FAKE_PERMS="boss=admin" fork_case
+if [ "$st" != 0 ] && ! armed && grep -q 'MISSING' <<<"$out"; then pass "B41 a changed file absent from the tree fails closed"; else fail "B41 a file missing from the tree was trusted (exit $st)" "$out"; fi
 # The owner's files stay out of reach for a fork too (the guard reads them first, for every author).
-fixtures; events labeled boss
+ffix; events labeled boss
 edit pulls_5_files_per_page_100 ". += [{filename: \"$APPROVALS\"}]"
 CASE_ACTION=labeled CASE_APPROVED=true FAKE_PERMS="boss=admin" fork_case
 not_armed "B41 a fork touching the owner's files is not armed either"
 # The race: the head moves between the event and the reads - nothing is armed here, whatever the verdict.
-fixtures; events labeled boss
+ffix; events labeled boss
 CASE_ACTION=labeled CASE_APPROVED=true CASE_HEAD="$O1" FAKE_PERMS="boss=admin" fork_case
 if [ "$st" = 0 ] && ! armed && grep -q 'head moved' <<<"$out"; then pass "B41 a fork whose head moved after the event is not armed on the stale one"; else fail "B41 a stale fork head was armed (exit $st)" "$out"; fi
 
-case_fork_ready() { fixtures; events labeled boss; CASE_ACTION=labeled CASE_APPROVED=true FAKE_PERMS="boss=admin" fork_case; }
-case_fork_github() { fixtures; events labeled boss; edit pulls_5_files_per_page_100 '. += [{filename: ".github/workflows/ci.yml"}]'; CASE_ACTION=labeled CASE_APPROVED=true FAKE_PERMS="boss=admin" fork_case; }
-case_fork_owner_login() { fixtures; events labeled boss; CASE_ACTION=labeled CASE_APPROVED=false FAKE_PERMS="boss=admin" fork_case "$MAINT"; }
+case_fork_ready() { ffix; events labeled boss; CASE_ACTION=labeled CASE_APPROVED=true FAKE_PERMS="boss=admin" fork_case; }
+case_fork_owner_login() { ffix; events labeled boss; CASE_ACTION=labeled CASE_APPROVED=false FAKE_PERMS="boss=admin" fork_case "$MAINT"; }
 mutant_flips "fork-road" 's/admin \| maintain \| write \| fork\)/admin | maintain | write)/' case_fork_ready not
-mutant_flips "fork-author-not-asked" 's/if \[ "\$\{IS_FORK:-false\}" = .true. \]; then echo fork; else/if false; then echo fork; else/' case_fork_ready not
-mutant_flips "fork-github-prefix" 's/grep -E .\^\\\.github\/. <<<"\$touched"/grep -E "^zzz" <<<"$touched"/' case_fork_github armed
+mutant_flips "fork-author-not-asked" 's/if \[ "\$\{IS_FORK:\?\}" = .true. \]; then echo fork; else/if false; then echo fork; else/' case_fork_ready not
 # A fork by the owner's login must reach the label read: with the no-op gate for automatic authors
 # applied to it, the label event is ignored and a fork armed on its approval is not armed.
-sed -E 's/if \[ "\$\{IS_FORK:-false\}" != .true. \]; then/if true; then/' "$work/step.raw" >"$work/mutant.raw"
+sed -E 's/if \[ "\$\{IS_FORK:\?\}" != .true. \]; then/if true; then/' "$work/step.raw" >"$work/mutant.raw"
 if cmp -s "$work/step.raw" "$work/mutant.raw"; then fail "B38 the fork-not-exempt gate was not found"; else
-  fixtures; events labeled boss; STEP_RAW="$work/mutant.raw" CASE_ACTION=labeled CASE_APPROVED=true FAKE_PERMS="boss=admin" fork_case "$MAINT"
+  ffix; events labeled boss; STEP_RAW="$work/mutant.raw" CASE_ACTION=labeled CASE_APPROVED=true FAKE_PERMS="boss=admin" fork_case "$MAINT"
   if ! armed; then pass "B38 without the fork-not-exempt gate the owner's login would hide a fork's label"; else fail "B38 the fork-exempt mutation changed nothing" "$out"; fi
 fi
+
+# Mutations of the allowlist: each gate cut out must flip the case that needs it.
+case_refused_infra() { ffix; events labeled boss; ffiles infrastructure/local/x.sh; CASE_ACTION=labeled CASE_APPROVED=true FAKE_PERMS="boss=admin" fork_case; }
+case_refused_migration() { ffix; events labeled boss; ffiles apps/core-service/src/migrations/x.ts; CASE_ACTION=labeled CASE_APPROVED=true FAKE_PERMS="boss=admin" fork_case; }
+case_refused_lookalike() { ffix; events labeled boss; ffiles frontend/src-tauri/src/x.ts; CASE_ACTION=labeled CASE_APPROVED=true FAKE_PERMS="boss=admin" fork_case; }
+case_refused_rename_out() {
+  ffix; events labeled boss
+  edit pulls_5_files_per_page_100 '. = [{filename: "frontend/src/lib/new.ts", previous_filename: "infrastructure/old.sh"}]'
+  CASE_ACTION=labeled CASE_APPROVED=true FAKE_PERMS="boss=admin" fork_case
+}
+case_symlink() { ffix; events labeled boss; CASE_MODE="frontend/src/lib/a.ts=120000" CASE_ACTION=labeled CASE_APPROVED=true FAKE_PERMS="boss=admin" fork_case; }
+mutant_flips "fork-allowlist" 's#fork_allowed "\$path" \|\| fork_refusal#true || fork_refusal#' case_refused_infra armed
+mutant_flips "fork-migrations" 's#\[\[ "\$p" =~ \(\^\|/\)migrations/ \]\] && return 1#true#' case_refused_migration armed
+mutant_flips "fork-prefix-anchor" 's#frontend/src/\*\) \[\[#frontend/src*) [[#' case_refused_lookalike armed
+mutant_flips "fork-previous-name" 's#done <<<"\$touched"#done < <(cut -f1 <<<"$listing")#' case_refused_rename_out armed
+mutant_flips "fork-file-mode" 's#select\(\.mode != "100644" and \.mode != "100755"\)#select(false)#' case_symlink armed
 
 # ── B20: `pull_request_target` runs with the base repository's secrets: it never checks out ───────
 if grep -qE '^\s*-?\s*uses:\s*actions/checkout' "$wf"; then

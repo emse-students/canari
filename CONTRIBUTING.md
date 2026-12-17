@@ -24,9 +24,18 @@ request (s'il l'a approuvee apres avoir pose le label, il retire le label et le 
 geste). Alors elle se fusionne toute seule quand `CI passed` est vert, comme les autres. Si tu pousses
 apres son approbation, il doit relire et reposer le label. Deux regles de plus pour un fork : (a) la
 **premiere** pull request d'un nouveau contributeur attend qu'un mainteneur clique "Approve and run
-workflows" avant que la CI ne demarre (c'est normal, ca prend le temps qu'il passe) ; (b) une pull
-request qui modifie le dossier `.github/` n'est jamais fusionnee toute seule : le proprietaire la
-fusionne lui-meme.
+workflows" avant que la CI ne demarre (c'est normal, ca prend le temps qu'il passe) ; (b) une
+pull request d'un fork ne se fusionne toute seule que si elle ne touche que : le code de
+`frontend/src/` (`.ts`, `.svelte`, `.css`, `.json`, images, sauf `lib/security/`), les textes
+`frontend/messages/*.json`, le code des services `apps/*/src/*.ts` (ni tests, ni migrations), la
+documentation `docs/` (`.md`, images, sauf `docs/wiki/backlog.d/`) et `changelog.d/*.md`. Tout le reste
+(`.github/`, `infrastructure/`, `scripts/`, `tools/`, `Makefile`, `package.json`, `.husky/`, les
+Dockerfiles, les migrations, les fichiers inconnus, les liens symboliques) n'est pas arme : un
+mainteneur qui l'a lue la fusionne avec le bouton. Ca reste une approbation, pas un refus.
+**Mainteneur** : approuver une telle pull request autorise du code qui tournera sur des machines de
+confiance (runners de CI, deploiements, builds avec secrets) : relis-la comme telle. Pour retirer une
+approbation sur un fork, retire le label (c'est le seul moyen : une relecture d'un fork ne declenche
+rien).
 
 ## Le chemin d'un changement
 

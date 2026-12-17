@@ -231,7 +231,7 @@ flips "current-head" 's/\[ "\$commit" = "\$head" \]/true/' success alice "alice=
 FAKE_COMMITS_JSON='[{"author": {"login": "zed"}, "committer": {"login": "web-flow"}}]' flips "not-the-author" 's/\[ "\$\{login,,\} " != "\$\{AUTHOR,,\}" \] \|\| continue/true/; s/\[ "\$\{login,,\}" != "\$\{AUTHOR,,\}" \] \|\| continue/true/' success alice "alice=admin" "$(review alice APPROVED "$HEAD")"
 flips "maintainer-role" 's/\[ "\$role" = "\$allowed" \]/true/' success alice "alice=write reader=read" "$(review reader APPROVED "$HEAD")"
 flips "latest-review" 's/last\[\$1\] = \$0/last[NR] = $0/' success alice "alice=write boss=admin" "$(review boss APPROVED "$HEAD")" "$(review boss DISMISSED "$HEAD")"
-CASE_FORK=true flips "fork-not-exempt" 's/\[ "\$\{IS_FORK:-false\}" != .true. \] && //' success "$MAINT" "$MAINT=admin"
+CASE_FORK=true flips "fork-not-exempt" 's/\[ "\$\{IS_FORK:\?\}" != .true. \] && //' success "$MAINT" "$MAINT=admin"
 flips "exempt-author" 's/\[ "\$\{AUTHOR,,\}" = "\$\{MAINTAINER_LOGIN,,\}" \]/false/' pending "$MAINT" "$MAINT=admin"
 FAKE_COMMITS_JSON='[{"author": {"login": "boss"}, "committer": {"login": "web-flow"}}]' flips "not-a-pusher" 's/if \[ -n "\$pushed" \]; then/if false; then/' success alice "alice=write boss=admin" "$(review boss APPROVED "$HEAD")"
 FAKE_ROLE_FAIL=aflaky flips "unreadable-approver-skips" 's/unreadable="\$login"/unreadable="$login"; break/' pending alice "alice=write boss=admin" "$(review aflaky APPROVED "$HEAD")" "$(review boss APPROVED "$HEAD")"
