@@ -561,7 +561,7 @@ export class CallService {
    * device's legs say it (a leg that failed is not a participant gone). A group call's answer into
    * an empty room and its `roomEmpty` hangup are read from it.
    */
-  private readonly room = new CallRoomOccupancy();
+  private readonly room = new CallRoomOccupancy(() => this.publishWaitingForCaller());
   /**
    * How this call's media travels, as its room token says (`roomTokenMode`): `p2p` until a token
    * said otherwise. `cloudflare` = ONE connection to the relay, no call socket ({@link relay}).
@@ -769,7 +769,8 @@ export class CallService {
   /**
    * This device answered a group call into an empty room the server still holds, and waits for its
    * caller ({@link waitsForCaller}): the call screen says so, so the way out (hang up) is obvious
-   * when the caller never comes. Mirrors the private flag; false outside that wait.
+   * when the caller never comes. DERIVED, never kept in step by hand: {@link waitsForCaller} AND the
+   * room still reads empty ({@link publishWaitingForCaller}), so it drops the moment anyone arrives.
    */
   public waitingForCaller = writable<boolean>(false);
   /**
@@ -1261,6 +1262,18 @@ export class CallService {
       currentDeviceId,
       true
     );
+  }
+
+  /**
+   * Re-derives {@link waitingForCaller} from the two facts the guards already read: this device
+   * answered into a room the server still holds ({@link waitsForCaller}), and the relay's roster
+   * still says nobody else is seated (`room.leavesEmpty`). Called on every roster change.
+   */
+  private publishWaitingForCaller(): void {
+    const waiting = this.waitsForCaller && this.room.leavesEmpty;
+    if (get(this.waitingForCaller) === waiting) return;
+    appendLog(`[Call] waiting alone for the caller: ${waiting}`);
+    this.waitingForCaller.set(waiting);
   }
 
   /**
@@ -2182,7 +2195,7 @@ export class CallService {
     if (this.currentCallId !== callId || get(this.callState) === 'idle') return true;
     if (stillHeld) {
       this.waitsForCaller = true;
-      this.waitingForCaller.set(true);
+      this.publishWaitingForCaller();
       appendLog(
         `[Call] group call ${callId}: answered into an empty room (others=0) but the server still holds the call - its caller may be handed to this replica, waiting for the pairing`
       );
@@ -2598,7 +2611,7 @@ export class CallService {
     this.currentRoomToken = null;
     this.handedOff = false;
     this.waitsForCaller = false;
-    this.waitingForCaller.set(false);
+    this.publishWaitingForCaller();
     this.iceServers = null;
     this.turnWithheldCode = null;
     this.incomingHasVideo = false;

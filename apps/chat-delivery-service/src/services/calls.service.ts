@@ -1805,7 +1805,7 @@ export class CallsService implements OnModuleInit, OnModuleDestroy {
     const marked = await this.writeEndedMark(callId, 'room-empty', true);
     if (marked !== 'OK') {
       this.logger.log(
-        `[ring] room-empty stated for room=${callId}: the ring had already ended - nothing more to end`
+        `[ring] room-empty stated for room=${callId}: ${marked === 'no-binding' ? 'the binding is gone' : 'the ring had already ended'} - nothing more to end`
       );
       return { notified: null };
     }
@@ -2284,21 +2284,25 @@ export class CallsService implements OnModuleInit, OnModuleDestroy {
    * (`ongoingGroupCall`) and refused (`requestRoomToken`) for as long as the binding could still name
    * it. ONE fact, keyed by the room's own uuid: a replay or a late statement can only repeat the end
    * of THAT room (`nx` keeps the first cause), and cannot touch another call. A binding already gone
-   * needs no mark - every join answers 410 without it. Returns `OK`, or `null` when nx found a mark
-   * or no binding is left to outlive.
+   * needs no mark - every join answers 410 without it. Returns `OK`, `no-binding` when none is left to
+   * outlive, or `already-marked` when nx found a mark.
    */
-  private async writeEndedMark(callId: string, reason: string, nx: boolean): Promise<'OK' | null> {
+  private async writeEndedMark(
+    callId: string,
+    reason: string,
+    nx: boolean
+  ): Promise<'OK' | 'no-binding' | 'already-marked'> {
     const remainingMs = await this.redis.pttl(callRoomKey(callId));
     if (remainingMs <= 0) {
       this.logger.log(
         `[ring-end] call=${callId} has no binding left (pttl=${remainingMs}) - nothing to mark`
       );
-      return null;
+      return 'no-binding';
     }
     const written = nx
       ? await this.redis.set(callRingEndedKey(callId), reason, 'PX', remainingMs, 'NX')
       : await this.redis.set(callRingEndedKey(callId), reason, 'PX', remainingMs);
-    return written === 'OK' ? 'OK' : null;
+    return written === 'OK' ? 'OK' : 'already-marked';
   }
 
   /**

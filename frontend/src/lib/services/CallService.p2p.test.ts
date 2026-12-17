@@ -7429,6 +7429,23 @@ describe('a group call, client side (WP-GC2)', () => {
     expect(get(withBob.callState)).toBe('incall');
   });
 
+  it('the waiting-alone line is derived from the roster: gone on an arrival, back when the room empties again', async () => {
+    server.ongoing = { callId: 'room-1', callerId: 'bob', hasVideo: false };
+    const service = new CallService(fakeMls);
+    const ws = await answeredMember(service, { others: 0 });
+    expect(get(service.waitingForCaller)).toBe(true);
+
+    // The caller arrives: nobody is waiting alone any more.
+    ws.deliver({ type: 'PeerReady', initiator: false, peer: 'bob' });
+    await settle();
+    expect(get(service.waitingForCaller)).toBe(false);
+
+    // It leaves again: the room is empty once more and the line is back.
+    ws.deliver({ type: 'PeerLeft', peer: 'bob' });
+    await settle();
+    expect(get(service.waitingForCaller)).toBe(true);
+  });
+
   it('an answer into an empty room the server no longer lists ends at once', async () => {
     server.ongoing = null;
     const service = new CallService(fakeMls);

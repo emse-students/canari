@@ -2926,6 +2926,19 @@ describe('CallsService', () => {
           expect(await service.onRoomEmptyStated(roomId)).toEqual({ notified: null });
         });
 
+        it('a statement racing the binding expiry says the binding is gone, not that the ring had ended', async () => {
+          const log = jest.spyOn(Logger.prototype, 'log').mockImplementation(() => {});
+          jest.spyOn(Logger.prototype, 'warn').mockImplementation(() => {});
+          const roomId = await openWithJoiner();
+          // The binding read succeeded, then its key expired before the mark could outlive it.
+          redis.pttl.mockResolvedValueOnce(-2);
+
+          expect(await service.onRoomEmptyStated(roomId)).toEqual({ notified: null });
+          const said = log.mock.calls.map((c) => String(c[0])).join('\n');
+          expect(said).toContain('the binding is gone');
+          expect(said).not.toContain('the ring had already ended');
+        });
+
         it('a relayed room (sfu, cloudflare) is never listed nor joined past its ring window', async () => {
           jest.spyOn(Logger.prototype, 'log').mockImplementation(() => {});
           jest.spyOn(Logger.prototype, 'warn').mockImplementation(() => {});
