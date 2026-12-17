@@ -538,17 +538,41 @@ HOLDS them must do, and what the page's lifecycle did for them from a document. 
   own destroy must behave as it always did). **With the switch off nothing changes:** the field is
   false for the life of a client nothing fences, and `fenceCommits` has one caller family (the worker's
   runner); the whole frontend suite and the `twoTabCommit` gestures run unchanged, and a test pins that
-  a commit after `destroy()` still reaches the commit. A commit batch queued BEFORE the fence is not refused (it passed the entry):
-  the member drain awaits the batches a member enqueued (that promise IS the call), and the lead-hold
-  barrier that follows covers the ones the service enqueued itself. A real-worker reading of that last
-  claim is owed to 4b. Tests: `BaseMlsService.commitFence.test.ts` (each
-  gesture, an external join, a creation, a commit already running is not cut, `destroy()` alone does not fence), and the
+  a commit after `destroy()` still reaches the commit. A commit batch queued BEFORE the fence needs no reading, it is PROVEN
+  clean for `handed-over` (deep review of `7787ec60d5`): from its entry check to the commit-lock
+  waiters queue `runCommitTransaction` is synchronous, so a batch past the entry is already queued, and
+  the lock grants the next waiter BEFORE the hold of the previous one drops - the lead-hold count never
+  reads zero between two queued batches, so the barrier waits through all of them. **An external join
+  is the one commit that parks BEFORE the lock with no hold**: it reads the fence again under the lock
+  just before `joinByExternalCommit` and again before `submitCommit`, on every attempt (an instance
+  built and not yet sent is dropped in memory, never posted), and `settleEach` stops its loop once
+  fenced; a join fenced there leaves as `CommitsFencedError`, never as `build_failed`. Tests: `BaseMlsService.commitFence.test.ts` (each
+  gesture, an external join, a creation, a commit already running is not cut, `destroy()` alone does not fence; a join parked on its fetch and fenced, handed-over and lost; the
+  runner fencing a member that is running when the lock is lost; `settleEach`), and the
   close order `fence, holds, flush, destroy` in `mlsHostWorkerSocket.test.ts`.
   **OPEN GATE, belongs to pull request 4a/4b:** the worker has NO persister today - the persister is
   created by `setupMessageHandler`, which runs where the pipeline runs - so until the pipeline (or an
   equivalent registration) runs in the worker, every final checkpoint is accused at error and none is
   taken. That is correct accusation of a real durability hole, and it must be closed before the
   switch goes on: no switch without a persister in the worker (4a/4b).
+  **OPEN GATES BEFORE THE SWITCH GOES ON, from the deep review of `7787ec60d5` (4a/4b; none is closed
+  by this pull request, and each names its mechanism):**
+  - **B2, `CommitsFencedError` has no consumer by type.** `processBulkAddition` (`groupCreation.ts`) answers
+    `'failed'` to it, so `drainOwedInvitationsOnce` DELETES the owed invitations and announces a failure.
+    It must mean "waiting": the loop stops, the entry survives for the successor. Recovery
+    (`recovery.ts`) must return instead of asking for a Welcome. The tab mapping of the refusal is
+    "not-owner". Enumerate every consumer of the three entries, never just the ones that mention it.
+  - **N3, a destroyed client must post nothing.** After `lost` then a re-election,
+    `persistMlsStructuralCheckpoint` uses the MODULE-GLOBAL persister, so the old client's queued batch
+    can be posted with its stage on no disk. Either a destroyed client posts nothing, or the persister
+    is bound to its service (the unconditional `forgetWorkerPersister` is the stopgap, not the fix).
+  - **`await building` in `closeService` is not raced against the loss.** A build that never settles
+    keeps a close past `lost`; race it against `lostSignal` like every other step.
+  - **`retired` after `writer-ended` must behave like `lost` when the served build is unreadable**
+    (`mlsHostCore.ts`, the null guard of `reelect`): the null guard keeps a `retired` worker out, but a
+    writer-ended retirement is not a statement about the served build.
+  - **Re-election on `online`**, or a tested 4b contract that says which member act re-elects when the
+    only open tab never calls again.
 - **Three reasons to close, three closes.** `handed-over` (a waiter of the served build): all of the
   above. `writer-ended` (the service's own write was refused as stale): the same without the flush,
   its writes being latched already. `lost` (the owner lock was STOLEN, so another writer may exist):
@@ -610,7 +634,7 @@ against the code on 2026-12-17):
 | Gate | State | Test or reason |
 | --- | --- | --- |
 | `close()` FLUSHES a final checkpoint, then destroys (2b, recorded for 3) | CLOSED here, the persister's EXISTENCE is an open gate (4a/4b) | `drains the calls, pauses the socket, settles the writers, flushes the final checkpoint, THEN destroys`; `AWAITS the final checkpoint` (a deferred flush holds `retiring` and both locks); `waits for the commits the service started itself`; `fences the service commits BEFORE it waits for them` (N1: the barrier alone waited for a first zero, the next commit of a loop was granted while the final checkpoint was written); `BaseMlsService.commitFence.test.ts` (a fenced client grants no new commit, a running one is not cut, `destroy()` alone does NOT fence); `close(lost) fences the commits, then destroys, in the same turn` (N2); a flush with no persister is accused (`mlsHostCheckpoint.test.ts`); the persister is forgotten at the destroy; no persister exists in the worker until the pipeline does |
-| No commit is granted once the close began (N1, N2 of the delta review) | CLOSED here | `fenceCommits()` before the waits, and before every destroy the runner performs; typed `CommitsFencedError`; mutation-checked (no fence call, no entry check). Nothing changes with the switch off: see the fence paragraph above |
+| No commit is granted once the close began (N1, N2, B1 of the delta reviews) | CLOSED for what the fence reaches: the entry of a commit transaction, of an external join (re-read under the lock and before the submit), of a creation, and `settleEach`; the CONSUMERS of the refusal are OPEN gates below | `fenceCommits()` before the waits, and before every destroy the runner performs; typed `CommitsFencedError`; mutation-checked. Nothing changes with the switch off: see the fence paragraph above |
 | A `lost` worker closes or destroys its service (2b) | CLOSED here | `destroys it at once...`; `cuts short a retirement...`; `close(lost) destroys the built service SYNCHRONOUSLY` (runner level, mutation-checked); `while the final checkpoint is still being written`; `while the service writers are settling`; `a call parked on the build when the lock is stolen is refused` |
 | A self-abandoned worker has no successor (2b) | CLOSED here, generalised to `lost` and `superseded` | `ONE open tab: its next mls call is the event...`; `a new tab's hello re-elects too`; `a retirement to a build the server still serves stays terminal; once the server serves THIS build again it re-elects`; `a lost worker re-elects once the thief is gone, behind it while it stays`; `a stale service's late writer-ended signal is ignored (generation)` |
 | PAUSE THE SOCKET before `whenWritesSettled` (2b) | CLOSED here | the order test above (`pause` before `writers`); mutation: removing the pause fails it |

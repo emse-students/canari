@@ -12,6 +12,8 @@ vi.mock('$lib/mls-client/tabLeader', () => ({
 
 import { BaseMlsService } from './BaseMlsService';
 import { CommitsFencedError, FollowerTabCommitError } from '$lib/mls-client/commitSubmission';
+import { createMlsHostServiceRunner } from '$lib/mls-client/mlsHost/mlsHostService';
+import type { IMlsService } from '$lib/mls-client/IMlsService';
 import { noteMlsStateLoaded, resetStateAuthorityForTests } from '$lib/mls-client/stateAuthority';
 
 /**
@@ -157,5 +159,60 @@ describe('destroy() does NOT fence: a tab client behaves as it always did (the s
     svc.destroy();
     await expect(svc.addMember('g', device)).rejects.toBe(stop);
     expect(reached.commits).toBe(1);
+  });
+});
+
+describe('a member running when the lock is lost can post no commit (N2, through the runner)', () => {
+  it('close(lost) fences and destroys while addMember waits, and its commit is refused, never staged', async () => {
+    const { svc, reached } = client();
+    let vetted!: () => void;
+    Object.assign(svc, {
+      // addMember vets the key package before it reaches the commit: parked there, it is a member
+      // RUNNING when the lock is stolen - exactly the one that used to post its second commit.
+      vetKeyPackage: () => new Promise<string>((resolve) => (vetted = () => resolve('pinned'))),
+      pauseSocket: () => {},
+      destroy: () => {},
+    });
+    const runner = createMlsHostServiceRunner({
+      create: async () => svc as unknown as IMlsService,
+      log: () => {},
+    });
+    const running = runner.run({ member: 'addMember', args: ['g', device] }, {});
+    await vi.waitFor(() => expect(vetted).toBeTypeOf('function'));
+    runner.close('lost');
+    vetted();
+    const outcome = await running;
+    expect(outcome).toMatchObject({ ok: false, errorName: 'CommitsFencedError' });
+    expect(reached.commits).toBe(0);
+  });
+});
+
+describe('settleEach stops its loop once the commits are fenced', () => {
+  const settle = (ctx: unknown, pending: string[]) =>
+    (
+      BaseMlsService.prototype as unknown as { settleEach: (p: string[]) => Promise<void> }
+    ).settleEach.call(ctx, pending);
+
+  it('settles every staged commit unfenced, and none once fenced (the stages stay kept for the successor)', async () => {
+    const ran: string[] = [];
+    const ctx = {
+      runCommitUnderMlsLock: async (groupId: string) => {
+        ran.push(groupId);
+        return 'none';
+      },
+      commitsFenced: false,
+    };
+    await settle(ctx, ['a', 'b']);
+    expect(ran).toEqual(['a', 'b']);
+
+    ran.length = 0;
+    // Fenced while the first is being settled: the second is not started.
+    ctx.runCommitUnderMlsLock = async (groupId: string) => {
+      ran.push(groupId);
+      ctx.commitsFenced = true;
+      return 'none';
+    };
+    await settle(ctx, ['a', 'b', 'c']);
+    expect(ran).toEqual(['a']);
   });
 });
