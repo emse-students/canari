@@ -7860,6 +7860,7 @@
   "minesweeper_controls_action_flag": "flag",
   "minesweeper_controls_touch": "Short press: {short} · long press: {long}",
   "minesweeper_controls_mouse": "Left click: {short} · right click: {long}",
+  "minesweeper_controls_keys": "On a keyboard: A digs, Z flags, on the cell under the mouse.",
   "minesweeper_controls_invert": "Swap",
   "mail_quote_attribution": "On {date}, {sender} wrote:",
   "mail_forward_header": "---------- Forwarded message ----------",

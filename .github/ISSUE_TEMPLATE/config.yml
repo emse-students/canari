@@ -1,0 +1,5 @@
+blank_issues_enabled: false
+contact_links:
+  - name: Faille de securite (prive, jamais dans un ticket public)
+    url: https://github.com/emse-students/canari/security/advisories/new
+    about: Signale-la en prive par un avis de securite GitHub. La marche a suivre est dans SECURITY.md.

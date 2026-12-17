@@ -528,6 +528,7 @@ export class MinesweeperService {
       wastedMoves: achievementTally.wastedMoves,
       wrongFlags: achievementTally.wrongFlags,
       allMinesFlagged: allMinesFlagged(achievementTally),
+      hasEight: achievementTally.hasEight,
     });
     // ONE TRANSACTION: the status and the score land together or not at all, so a failed save leaves
     // the challenge submittable for the retry instead of `submitted` with no score.

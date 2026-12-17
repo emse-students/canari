@@ -10,6 +10,16 @@ vi.mock('$lib/utils/userAvatarCache', () => ({
   resolveUserAvatarDisplay: async () => ({ kind: 'none' as const }),
   releaseUserAvatarDisplay: () => {},
 }));
+/** The name columns the order is read from; the seeded display names only label the rows. */
+const families: Record<string, { firstName: string; lastName: string }> = {
+  me: { firstName: 'Moi', lastName: 'Meme' },
+  bob: { firstName: 'Bob', lastName: 'Martin' },
+  ann: { firstName: 'Ann', lastName: 'Durand' },
+};
+vi.mock('$lib/stores/user', async (orig) => ({
+  ...(await orig<typeof import('$lib/stores/user')>()),
+  fetchUserProfile: async (id: string) => ({ id, displayName: null, ...families[id] }),
+}));
 vi.mock('$lib/utils/apiFetch', () => ({
   apiFetch: vi.fn(() => Promise.resolve(new Response('[]', { status: 200 }))),
 }));
@@ -80,8 +90,8 @@ async function render(props: Record<string, unknown>) {
     } as never,
   });
   mounted.push(() => void unmount(c));
-  await tick();
-  flushSync();
+  // A row is drawn once its profile lookup has settled (`membersByFamilyName`).
+  await settle();
 }
 
 const row = (id: string) => document.querySelector(`[data-nickname-row="${id}"]`) as HTMLElement;
@@ -93,6 +103,18 @@ async function settle() {
 }
 
 describe('NicknamesPanel in a group', () => {
+  it('lists the members by family name, whatever the nickname or the order given', async () => {
+    applyNickname('g1', 'me', { nickname: 'Aaa', setBy: 'me', at: 1 });
+    await render({
+      members: ['me', 'bob', 'ann'],
+      place: { kind: 'group', scope: 'g1', send: async () => true },
+    });
+    const order = [...document.querySelectorAll<HTMLElement>('[data-nickname-row]')].map(
+      (el) => el.dataset.nicknameRow
+    );
+    expect(order).toEqual(['ann', 'bob', 'me']);
+  });
+
   it('shows the nickname, the profile name and who set it', async () => {
     applyNickname('g1', 'bob', { nickname: 'Capitaine', setBy: 'ann', at: 1 });
     await render({ place: { kind: 'group', scope: 'g1', send: async () => true } });

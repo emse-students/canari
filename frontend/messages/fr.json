@@ -7860,6 +7860,7 @@
   "minesweeper_controls_action_flag": "drapeau",
   "minesweeper_controls_touch": "Appui court : {short} · appui long : {long}",
   "minesweeper_controls_mouse": "Clic gauche : {short} · clic droit : {long}",
+  "minesweeper_controls_keys": "Au clavier : A creuse, Z pose un drapeau, sur la case sous la souris.",
   "minesweeper_controls_invert": "Inverser",
   "mail_quote_attribution": "Le {date}, {sender} a écrit :",
   "mail_forward_header": "---------- Message transféré ----------",

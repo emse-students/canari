@@ -60,18 +60,3 @@ differences, [authentik](../infrastructure/authentik.md#the-configuration-is-cod
 Candidates, each to be MEASURED on the current authentik: the brand's custom CSS or a banner shown in the admin;
 the blueprint's description or managed metadata as the admin displays it; a notice in each managed object's name
 or description. If one is cheap and clearly correct, build it directly and delete this entry.
-
-### P3 - the identity provider's PostgreSQL pin moves by hand, in its own window
-
-`infrastructure/authentik/compose.yml` still pins `postgres:18-alpine@sha256:898c60cb...` (18.6) while Canari's
-compose files and CI moved on (latest: `sha256:5a7b763f...`, 18.7 on Alpine 3.25, 2026-12-16; that digest or a
-newer one is what this move takes). A Canari release never deploys the identity provider: its compose is brought
-up by hand on the shared host ([authentik](../infrastructure/authentik.md)), and the move is a stop and start of
-the sign-in database that every site waits for.
-
-**The move:** same major, so no dump and restore (the cluster on `miconnect_database_18` is reused). Pull the new
-digest first, change the one `image:` line, `up -d postgresql`, then the checks the 16 -> 18 cut-over named:
-health, OIDC discovery and JWKS, one real sign-in
-([authentik](../infrastructure/authentik.md#postgresql-16---18-2026-10-31)). The postgres-scoped image-scan
-allowlist entries that only the old build needs retire with this move. **Owed:** the window, chosen by the owner,
-and the one-line pull request recording the digest it ran.

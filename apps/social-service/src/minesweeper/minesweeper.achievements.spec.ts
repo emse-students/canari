@@ -64,6 +64,7 @@ const win = (n: number, over: Partial<WinFacts> = {}): WinFacts => {
     wastedMoves: 2,
     wrongFlags: 0,
     allMinesFlagged: false,
+    hasEight: false,
     ...over,
   };
 };
@@ -169,6 +170,26 @@ describe('the replay tally', () => {
     expect(chorded).toMatchObject({ flagActions: 1, wastedMoves: 0 });
   });
 
+  it('"Super 8" is seen on any board that holds a safe cell with eight mine neighbours, and only then', () => {
+    const { board, at } = started();
+    const tally = createAchievementTally();
+    observeAchievementMove(tally, board, { type: 'reveal', ...at(0) });
+    expect(tally.hasEight).toBe(false);
+    // A MINE showing 8 is no "8": the number is a safe cell's.
+    const mine = board.cells.findIndex((c) => c.mine);
+    board.cells[mine].adjacent = 8;
+    observeAchievementMove(tally, board, { type: 'reveal', ...at(0) });
+    expect(tally.hasEight).toBe(false);
+    const safe = board.cells.findIndex((c) => !c.mine && c.state === 'hidden');
+    board.cells[safe].adjacent = 8;
+    observeAchievementMove(tally, board, { type: 'reveal', ...at(0) });
+    expect(tally.hasEight).toBe(true);
+    // Sticky: a later board that no longer shows it does not take it back.
+    board.cells[safe].adjacent = 1;
+    observeAchievementMove(tally, board, { type: 'reveal', ...at(0) });
+    expect(tally.hasEight).toBe(true);
+  });
+
   it('reads "every mine flagged" on the board BEFORE the move, and a partial set is not enough', () => {
     const { board, at } = started();
     const mines = board.cells.map((c, i) => (c.mine ? i : -1)).filter((i) => i >= 0);
@@ -193,6 +214,7 @@ describe('the judge', () => {
       wastedMoves: null,
       wrongFlags: null,
       allMinesFlagged: null,
+      hasEight: null,
       guessCount: null,
     });
     expect(keys([unknown])).toEqual(['first_step:0']);
@@ -206,9 +228,22 @@ describe('the judge', () => {
     );
   });
 
-  it('"Enjoy ton ban" is under 90 seconds', () => {
-    expect(keys([win(1, { durationMs: 90_000 })])).not.toContain('ban:0');
-    expect(keys([win(1, { durationMs: 89_999 })])).toContain('ban:0');
+  it('"Enjoy ton ban" is under 120 seconds (90 s was unreachable at 3.5 moves a second)', () => {
+    expect(keys([win(1, { durationMs: 120_000 })])).not.toContain('ban:0');
+    expect(keys([win(1, { durationMs: 119_999 })])).toContain('ban:0');
+    // The old limit is inside the new one: 100 s earns it now.
+    expect(keys([win(1, { durationMs: 100_000 })])).toContain('ban:0');
+  });
+
+  it('"Super 8" needs a recorded eight on the board: false and NULL earn nothing', () => {
+    expect(keys([win(1, { hasEight: true })])).toContain('super8:0');
+    expect(keys([win(1, { hasEight: false })])).not.toContain('super8:0');
+    expect(keys([win(1, { hasEight: null })])).not.toContain('super8:0');
+  });
+
+  it('"Super 8" is credited to the win that held the eight', () => {
+    const got = derivedAchievements([win(1), win(2, { hasEight: true })], [], NOW);
+    expect(got.find((d) => d.id === 'super8')?.scoreId).toBe('s2');
   });
 
   it("the long games: one hour is a film, two hours a director's cut", () => {
@@ -238,9 +273,11 @@ describe('the judge', () => {
     );
   });
 
-  it('"Gamble" is counted across games, at 1, 5 and 10 guesses', () => {
-    expect(GAMBLE_TIERS).toEqual([1, 5, 10]);
-    const wins = [win(1, { guessCount: 4 }), win(2, { guessCount: 1 }), win(3, { guessCount: 5 })];
+  it('"Gamble" is counted across games, at 1, 5 and 15 guesses', () => {
+    expect(GAMBLE_TIERS).toEqual([1, 5, 15]);
+    const wins = [win(1, { guessCount: 4 }), win(2, { guessCount: 1 }), win(3, { guessCount: 10 })];
+    // Ten guesses in all was gold; it is silver now.
+    expect(keys(wins.slice(0, 2).concat(win(3, { guessCount: 5 })))).not.toContain('gamble:3');
     expect(keys(wins.slice(0, 1))).toContain('gamble:1');
     expect(keys(wins.slice(0, 1))).not.toContain('gamble:2');
     expect(keys(wins.slice(0, 2))).toContain('gamble:2');
@@ -419,12 +456,12 @@ describe('the judge', () => {
     });
   });
 
-  it('the secret ones are the eight of the owner and only those', () => {
+  it('the secret ones are the nine of the owner and only those', () => {
     expect([...SECRET_ACHIEVEMENT_IDS].sort()).toEqual(
-      ['ban', 'chief', 'lounes', 'midi', 'og', 'paris', 'tchao', 'trap'].sort()
+      ['ban', 'chief', 'lounes', 'midi', 'og', 'paris', 'super8', 'tchao', 'trap'].sort()
     );
     expect(isSecretAchievement('kachow')).toBe(false);
-    expect(CATALOGUE).toHaveLength(35);
+    expect(CATALOGUE).toHaveLength(36);
   });
 });
 
@@ -586,6 +623,7 @@ function build(
       wastedMoves: 2,
       wrongFlags: 0,
       allMinesFlagged: false,
+      hasEight: false,
       ...over,
     } as MinesweeperScore;
     scoreRows.set(s.id, s);
@@ -636,7 +674,14 @@ describe('the award', () => {
     const { service, addScore, rows } = build();
     addScore(1, { durationMs: 100_000, flagActions: 0 });
     const first = await service.reconcile('u1');
-    expect(ids(first)).toEqual(['first_step:0', 'force:0', 'kachow:1', 'kachow:2', 'kachow:3']);
+    expect(ids(first)).toEqual([
+      'ban:0',
+      'first_step:0',
+      'force:0',
+      'kachow:1',
+      'kachow:2',
+      'kachow:3',
+    ]);
     const size = rows.size;
     expect(await service.reconcile('u1')).toEqual([]);
     expect(rows.size).toBe(size);
@@ -773,6 +818,30 @@ describe('the award', () => {
     expect(rows.has('u1|cheer|0')).toBe(false);
   });
 
+  it('a gold "Gamble" held at 10 guesses is revoked by the next reconcile, silently, and silver stays', async () => {
+    const { service, addScore, rows } = build();
+    addScore(1, { guessCount: 12 });
+    const stamp = new Date('2026-12-10T10:00:00Z');
+    for (const tier of [1, 2, 3])
+      rows.set(`u1|gamble|${tier}`, {
+        userId: 'u1',
+        achievement: 'gamble',
+        tier,
+        scoreId: 's1',
+        earnedAt: stamp,
+      } as MinesweeperAchievement);
+    const warn = Logger.prototype.warn as unknown as jest.Mock;
+    warn.mockClear();
+    const unlocked = await service.reconcile('u1');
+    expect(ids(unlocked)).not.toContain('gamble:3');
+    expect(rows.has('u1|gamble|3')).toBe(false);
+    expect(rows.has('u1|gamble|2')).toBe(true);
+    expect(rows.get('u1|gamble|2')?.earnedAt).toBe(stamp);
+    expect(warn.mock.calls.map((c) => String(c[0]))).toEqual(
+      expect.arrayContaining([expect.stringMatching(/revoked user=u1 id=gamble tier=3/)])
+    );
+  });
+
   it('a failure of the award never fails the win', async () => {
     const { service, addScore, failOn } = build();
     addScore(1);
@@ -900,6 +969,7 @@ describe('the accepted win length', () => {
         wastedMoves: 2,
         wrongFlags: 0,
         allMinesFlagged: false,
+        hasEight: false,
       } as MinesweeperScore);
       (challengeRows.get('run') as MinesweeperChallenge).status = 'submitted';
       await service.judgeNewWin('u1', 'sw');
@@ -1055,7 +1125,7 @@ describe('the two writers of a player never interleave', () => {
     await Promise.all([service.judgeNewWin('u1', 's1'), service.reconcile('u1')]);
     expect(sessionsOf(journal)).toEqual(['t1', 't2']);
     // The second one found everything inserted by the first and added nothing.
-    expect(rows.size).toBe(5);
+    expect(rows.size).toBe(6);
   });
 
   it('a removal that holds the lock keeps an award out until it commits', async () => {

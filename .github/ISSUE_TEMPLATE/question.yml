@@ -1,0 +1,13 @@
+name: Question
+description: Comprendre comment ca marche ou comment contribuer
+labels: [question]
+body:
+  - type: markdown
+    attributes:
+      value: Cherche d'abord dans le wiki (docs/wiki/index.md, en anglais) et dans CONTRIBUTING.md.
+  - type: textarea
+    id: question
+    attributes:
+      label: Ta question
+    validations:
+      required: true

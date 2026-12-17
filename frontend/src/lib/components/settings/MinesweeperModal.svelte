@@ -95,7 +95,13 @@
   } from '@lucide/svelte';
   import { resolve } from '$app/paths';
   import { SAFE_LEFT, SAFE_RIGHT, sideSafePadding } from '$lib/utils/sideSafeArea';
-  import { loadFlagPrimary, saveFlagPrimary } from '$lib/minesweeper/controls';
+  import {
+    cellKeyTarget,
+    createPointerTrail,
+    loadFlagPrimary,
+    playedByTouch,
+    saveFlagPrimary,
+  } from '$lib/minesweeper/controls';
   import {
     GAME_PACE_MIN_MOVES,
     cheatVerdict,
@@ -220,7 +226,11 @@
    * Escape while it is open, so nothing here answers then.
    */
   function onWindowKeydown(e: KeyboardEvent) {
-    if (e.key !== 'Escape' || e.defaultPrevented || showModeModal) return;
+    if (e.key !== 'Escape') {
+      onCellKey(e);
+      return;
+    }
+    if (e.defaultPrevented || showModeModal) return;
     if (showSettings) {
       console.debug('[minesweeper] Escape closes the settings panel');
       showSettings = false;
@@ -697,6 +707,7 @@
     void afterBoardChange();
     const userId = currentUserId();
     // The browser's own input events, seen at the window before any handler: what a dig is judged against.
+    const stopTrail = pointerTrail.attach();
     const seeInput = (e: Event) => {
       const trusted = isTrustedEvent(e);
       noteInput(inputWitness, trusted, performance.now());
@@ -732,6 +743,7 @@
     return () => {
       for (const type of INPUT_EVENTS)
         window.removeEventListener(type, seeInput, { capture: true });
+      stopTrail();
       stopSettled();
       stopDomWatch();
       stopTimer();
@@ -868,6 +880,49 @@
     return el ? Number(el.dataset.cell) : null;
   }
 
+  /**
+   * Every tap is counted, the one that starts the game included (no challenge exists yet at that tap); the
+   * declaration waits for the tap that reaches the count, by when the challenge is known.
+   */
+  function countCellTap(i: number) {
+    if (noteCellClick(cellTaps, i)) {
+      if (rankedMode && challengeId) void declareEvent('cell_clicks_100', challengeId);
+      else
+        console.debug(
+          '[minesweeper] hundred taps on one cell in a game that is not ranked: not declared'
+        );
+    }
+  }
+
+  /** Where the mouse last was, to give the keys a cell (`controls.ts`). */
+  const pointerTrail = createPointerTrail();
+
+  /**
+   * THE KEYS (owner, 2026-12-17): `A` digs and `Z` flags the cell under the mouse, whatever the short press does. They
+   * run the actions the clicks run (`digWithSeedIfNeeded`, `flag`, the tap count), so the first move, its challenge,
+   * the chord, the haptics and the animations are the same. Nothing acts under a modal, a settings panel, a pan, a
+   * press in progress or a finished game.
+   */
+  function onCellKey(e: KeyboardEvent) {
+    if (showModeModal || showSettings || vp.panning || vp.pointerCount > 0) return;
+    if (board.status !== 'playing') return;
+    const target = cellKeyTarget(e, pointerTrail, gridEl);
+    if (!target) return;
+    e.preventDefault();
+    const { x, y } = { x: target.index % board.width, y: Math.floor(target.index / board.width) };
+    console.debug('[minesweeper] key', target.action, { index: target.index });
+    if (target.action === 'dig') {
+      countCellTap(target.index);
+      void digWithSeedIfNeeded(x, y);
+    } else if (!board.minesPlaced) {
+      // As a right click: the very first action of a game always digs.
+      void digWithSeedIfNeeded(x, y);
+    } else if (board.cells[target.index].state !== 'revealed') {
+      buzz(HAPTIC_FLAG);
+      flag(x, y);
+    }
+  }
+
   /** Tap or left click. A second quick touch-tap on the same cell that dug zooms instead of acting again. */
   function handleGridClick(e: MouseEvent) {
     const i = cellIndexOf(e);
@@ -886,15 +941,7 @@
     } else {
       vp.resetTap();
     }
-    // EVERY tap is counted, the one that starts the game included (no challenge exists yet at that tap);
-    // the declaration waits for the tap that reaches the count, by when the challenge is known.
-    if (noteCellClick(cellTaps, i)) {
-      if (rankedMode && challengeId) void declareEvent('cell_clicks_100', challengeId);
-      else
-        console.debug(
-          '[minesweeper] hundred taps on one cell in a game that is not ranked: not declared'
-        );
-    }
+    countCellTap(i);
     primaryAction(i % board.width, Math.floor(i / board.width));
   }
 
@@ -1301,6 +1348,12 @@
           >
             {m.minesweeper_tutorial_open()}
           </a>
+          <!-- The two keys, for a mouse or a touchpad only: a finger has no keyboard to name. -->
+          {#if !playedByTouch()}
+            <p class="text-text-muted px-1 text-sm" data-testid="minesweeper-keys-hint">
+              {m.minesweeper_controls_keys()}
+            </p>
+          {/if}
           <button
             type="button"
             role="switch"
