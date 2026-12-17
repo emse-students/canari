@@ -186,6 +186,17 @@ export interface CreateParentField {
   fixed: ParentChoice | null;
   /** A BDE must be picked before submitting (a non-admin managing several). */
   required: boolean;
+  /** The BDEs among the options: what tells a governing parent from a label. */
+  bdeIds: readonly string[];
+}
+
+/**
+ * The BDE the new entity will DEPEND on given what is picked, hence whose audience it takes: the
+ * picked BDE, else the default one (a picked label is not a parent). `null` when there is none - a
+ * platform admin naming no BDE, or a pick still owed.
+ */
+export function governingParentId(field: CreateParentField, picked: string): string | null {
+  return field.bdeIds.includes(picked) ? picked : (field.fixed?.id ?? null);
 }
 
 /**
@@ -201,6 +212,7 @@ export function createParentField(
   bdes: readonly ParentChoice[],
   labels: readonly ParentChoice[]
 ): CreateParentField {
+  const bdeIds = bdes.map((b) => b.id);
   const bdeOptions = bdes.map((b) => ({
     value: b.id,
     label: b.name,
@@ -217,6 +229,7 @@ export function createParentField(
       initial: '',
       fixed: null,
       required: false,
+      bdeIds,
     };
   }
   if (several) {
@@ -225,6 +238,7 @@ export function createParentField(
       initial: '',
       fixed: null,
       required: true,
+      bdeIds,
     };
   }
   const only = bdes[0] ?? null;
@@ -237,6 +251,7 @@ export function createParentField(
     initial: '',
     fixed: only,
     required: false,
+    bdeIds,
   };
 }
 

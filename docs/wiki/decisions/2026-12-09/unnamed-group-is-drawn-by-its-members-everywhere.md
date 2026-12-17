@@ -8,4 +8,4 @@ resolver (`resolveConversationListPresentation`); a named group keeps its own. P
 on the device from what it already holds. Mechanism:
 [chat](../../frontend/modules/chat-new-conversations.md).
 
-**Known gap (2026-12-10):** the NATIVE glass pill of the phone header rasterises only the first member's face (`renderedAvatarPng`, `avatarBitmap.ts`); it shows the two-face stack from `1.10.1` ([entry](../../backlog.d/ios-native-share-theme-glass-and-traces.md#p3---the-native-glass-pill-draws-an-unnamed-groups-faces-not-its-first-face-only)).
+**The native glass pill (closed 2026-12-17):** `renderedAvatarPng` (`avatarBitmap.ts`) now paints the same two-face stack, the second face ringed by a transparent gap so the glass shows through, instead of the first member's face only.

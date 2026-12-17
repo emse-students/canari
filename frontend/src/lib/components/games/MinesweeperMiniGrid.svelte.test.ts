@@ -323,3 +323,63 @@ describe('MinesweeperMiniGrid', () => {
     }
   });
 });
+
+describe('the keys: A digs and Z flags the cell under the mouse (owner, 2026-12-17)', () => {
+  /** A real mouse over cell `i`: the pointer moves, and the point resolves to that cell at key time. */
+  const hover = (i: number | null, pointerType = 'mouse') => {
+    window.dispatchEvent(
+      new PointerEvent('pointermove', { pointerType, clientX: 3, clientY: 4, bubbles: true })
+    );
+    vi.spyOn(document, 'elementFromPoint').mockReturnValue(i === null ? null : cell(i));
+  };
+  const press = (key: string, init: KeyboardEventInit = {}) => {
+    const e = new KeyboardEvent('keydown', { key, bubbles: true, cancelable: true, ...init });
+    window.dispatchEvent(e);
+    flushSync();
+    return e;
+  };
+
+  it('Z flags and A digs, whatever the short press does (flag first, then dig first)', () => {
+    for (const flagPrimary of [true, false]) {
+      const { onSolved } = open('counter', null, flagPrimary);
+      hover(5);
+      press('z'); // the mine
+      expect(counter(), `flagPrimary ${flagPrimary}`).toBe('0');
+      for (const i of [7, 1, 9]) {
+        hover(i);
+        press('a');
+      }
+      expect(onSolved, `flagPrimary ${flagPrimary}`).toHaveBeenCalledOnce();
+      unmountAll();
+      document.body.innerHTML = '';
+      vi.restoreAllMocks();
+      vi.spyOn(console, 'debug').mockImplementation(() => {});
+    }
+  });
+
+  it('reads the letter case-insensitively', () => {
+    open('flag');
+    hover(8);
+    press('Z');
+    expect(counter()).toBe('0');
+  });
+
+  it('does nothing with no mouse over a cell, or when a touch pointer was the last', () => {
+    open('flag');
+    hover(null);
+    press('z');
+    expect(counter()).toBe('1');
+    hover(8, 'touch');
+    press('z');
+    expect(counter()).toBe('1');
+  });
+
+  it("ignores a repeat, a shortcut and a key that is not the game's", () => {
+    open('flag');
+    hover(8);
+    press('z', { repeat: true });
+    press('z', { ctrlKey: true });
+    press('x');
+    expect(counter()).toBe('1');
+  });
+});

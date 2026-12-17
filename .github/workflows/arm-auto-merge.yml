@@ -12,6 +12,12 @@
 # result), AND an approval by a MAINTAINER (not the author, not somebody who pushed to the branch) on
 # the CURRENT head commit. Arming and the direct merge below both wait for the two, and a review
 # re-evaluates the arming, whichever of the label and the approval came first.
+# A FORK'S PULL REQUEST IS NEVER ARMED BY THIS WORKFLOW (owner, 2026-12-17), whatever its files or its
+# labels. This workflow still judges it, for ONE reason: the `Maintainer approval` status that the ruleset
+# requires follows the approval of its LAST commit, and a maintainer then merges it with GitHub's own
+# button (or enables auto-merge by hand, which waits for the status). A push after the approval leaves
+# the new head with no approving status. On a fork the `ready-to-merge` label REFRESHES that status (a
+# review from a fork cannot: read-only token) and merges nothing: approve the last commit, THEN label.
 # Truth table in docs/wiki/cicd.md (arming); the cases are pinned in arm-auto-merge-app.test.sh.
 #
 # WHY IT IS ITS OWN FILE, AND WHY `pull_request_target`. Until 2026-09-04 arming was split in two -
@@ -124,15 +130,21 @@ jobs:
     name: Arm auto-merge
     # WHOSE PULL REQUESTS, AND WHY NOT EVERY ONE:
     #
-    #   * ONLY A BRANCH THAT LIVES IN THIS REPOSITORY. `head.repo.full_name == github.repository` is
-    #     the trust boundary and not a formality: creating a branch here requires push access, so
-    #     the author is somebody the repository already trusts. A pull request from a FORK is armed
-    #     by nobody and merged by a human, which is the correct answer for code from outside.
+    #   * A BRANCH THAT LIVES IN THIS REPOSITORY, or (Canari only, 2026-12-17) A FORK ON A
+    #     `pull_request_target` EVENT. `head.repo.full_name == github.repository` is the trust
+    #     boundary for the first: creating a branch here requires push access. A fork's pull request
+    #     is code from outside, so it is NEVER armed (the guard step stops it), but its approval status
+    #     is still posted on a `pull_request_target` event; a review event from a fork is skipped
+    #     because it carries a read-only token and no secrets.
     #   * NOT a draft. A draft is a pull request whose author has said it is not ready.
     #
     # These two stay a job-level `if:` because they need no API call. WHO may be armed does now -
     # see the step below for why `author_association` left this condition entirely.
-    if: >
+    # THE CANARI LINE IS `T && D || D && R` = `D && (T || R)` (draft D, target event T, same-repo R),
+    # written so that ONE shared line is replaced: a `#` line cannot sit inside the folded scalar the
+    # siblings keep, and the two lines after it are theirs, unchanged.
+    # canari-only:shared if: >
+    if: github.event_name == 'pull_request_target' && github.event.pull_request.draft == false ||
       github.event.pull_request.draft == false &&
       github.event.pull_request.head.repo.full_name == github.repository
     runs-on: ubuntu-24.04
@@ -171,6 +183,9 @@ jobs:
           REPO: ${{ github.repository }}
           PR: ${{ github.event.pull_request.number }}
           AUTHOR: ${{ github.event.pull_request.user.login }}
+          # A fork is NEVER exempt, whatever login it carries: a boolean from a comparison, no pull
+          # request text is interpolated (a deleted fork reads as a fork).
+          IS_FORK: ${{ github.event.pull_request.head.repo.full_name != github.repository }}
         run: |
           set -euo pipefail
           context='Maintainer approval'
@@ -190,7 +205,7 @@ jobs:
             exit 0
           fi
           out "head=$head"
-          if [ "$AUTHOR" = 'dependabot[bot]' ] || [ "$AUTHOR" = 'canari-auto-merge[bot]' ] || [ "${AUTHOR,,}" = "${MAINTAINER_LOGIN,,}" ]; then
+          if [ "${IS_FORK:?}" != 'true' ] && { [ "$AUTHOR" = 'dependabot[bot]' ] || [ "$AUTHOR" = 'canari-auto-merge[bot]' ] || [ "${AUTHOR,,}" = "${MAINTAINER_LOGIN,,}" ]; }; then
             echo "$AUTHOR's pull requests arm themselves: no approval is asked."
             out "approved=exempt"
             post success "Not needed: an automatic author" || exit 1
@@ -302,6 +317,8 @@ jobs:
           IS_DEPENDABOT: ${{ github.event.pull_request.user.login == 'dependabot[bot]' }}
           # canari-only:begin
           PR: ${{ github.event.pull_request.number }}
+          # `true` for a pull request whose head is not in this repository (a boolean, see `approval`).
+          IS_FORK: ${{ github.event.pull_request.head.repo.full_name != github.repository }}
           HEAD_REF: ${{ github.event.pull_request.head.ref }}
           HEAD_SHA: ${{ github.event.pull_request.head.sha }}
           EVENT_ACTION: ${{ github.event.action }}
@@ -331,10 +348,13 @@ jobs:
           }
           case "$EVENT_ACTION" in
             labeled | unlabeled)
-              if [ "$IS_DEPENDABOT" = 'true' ] || [ "$AUTHOR" = 'canari-auto-merge[bot]' ] || [ "${AUTHOR,,}" = "${MAINTAINER_LOGIN,,}" ]; then
-                echo "#$PR: the $READY_LABEL label does not decide the arming of $AUTHOR's pull requests - nothing to do."
-                echo "armable=false" >> "$GITHUB_OUTPUT"
-                exit 0
+              # Never for a fork (never exempt, see `approval`): its label is answered below.
+              if [ "${IS_FORK:?}" != 'true' ]; then
+                if [ "$IS_DEPENDABOT" = 'true' ] || [ "$AUTHOR" = 'canari-auto-merge[bot]' ] || [ "${AUTHOR,,}" = "${MAINTAINER_LOGIN,,}" ]; then
+                  echo "#$PR: the $READY_LABEL label does not decide the arming of $AUTHOR's pull requests - nothing to do."
+                  echo "armable=false" >> "$GITHUB_OUTPUT"
+                  exit 0
+                fi
               fi
               ;;
           esac
@@ -353,8 +373,8 @@ jobs:
           # `release-chain.test.sh`). Armed, such a pull request would merge itself on a green CI,
           # and the yes - or the rule behind it - would be anybody's. So automation never merges it.
           # WHAT THIS DOES NOT COVER, accepted by the owner on 2026-11-01: a person with write access
-          # can still merge one BY HAND, and a fork's pull request is skipped by this job and merged
-          # by hand anyway (docs/wiki/cicd.md). `arm-auto-merge-app.test.sh` B32 pins the list.
+          # can still merge one BY HAND, and so can a maintainer a fork's pull request, which this job
+          # never arms (docs/wiki/cicd.md). `arm-auto-merge-app.test.sh` B32 pins the list.
           # Read FIRST, for every author and on every event, by pull request number only (no branch
           # name, no checkout); a rename counts by either name. An unreadable file list refuses and
           # disarms, and so does one at GitHub's 3000-file cap, which may have cut the list short; a
@@ -405,6 +425,31 @@ jobs:
               fi
               echo "::warning::#$PR: auto-merge is disabled."
             fi
+            exit 0
+          fi
+          # A FORK'S PULL REQUEST IS NEVER ARMED HERE (owner, 2026-12-17), AFTER the owner's-files guard
+          # above, which refuses and disarms for every author. An allowlist of paths was tried and
+          # dropped: a third review kept finding a path that weakens a gate (a guard helper, a shared
+          # snapshot), and such a list can never be complete. The label buys nothing on a fork: a
+          # maintainer approves anyway, and GitHub's own "Enable auto-merge" / "Squash and merge" button is
+          # the same one click. So nothing is armed, a maintainer's own auto-merge is LEFT ALONE (it waits
+          # for the `Maintainer approval` status of the current head, which the `approval` step posted),
+          # and a label is answered plainly in the summary - not a warning, nothing to fix. THE LABEL
+          # REFRESHES THE STATUS: a review event from a fork cannot run the `approval` step (read-only
+          # token), the `labeled` event can, so the maintainer approves, THEN puts the label on (off and
+          # on again if it is there); the summary says what the status became.
+          if [ "${IS_FORK:?}" = 'true' ]; then
+            echo "#$PR comes from a fork: this workflow never arms it (the approval status is posted; a maintainer merges it with GitHub's button)."
+            if [ "$EVENT_ACTION" = 'labeled' ]; then
+              if [ "$APPROVED" = 'true' ] && [ "$APPROVED_HEAD" = "$HEAD_SHA" ]; then
+                summary "The $READY_LABEL label refreshed the approval status (it merges nothing on a fork): a maintainer's approval of the last commit ${HEAD_SHA:0:7} was found, so Maintainer approval is green. You can merge now, with Squash or Enable auto-merge."
+              elif [ "$APPROVED" = 'true' ] || [ "$APPROVED" = 'false' ]; then
+                summary "The $READY_LABEL label refreshed the approval status (it merges nothing on a fork): there is no maintainer approval of the last commit ${HEAD_SHA:0:7} yet, so Maintainer approval stays pending. Approve this commit (after reading its tests and scripts too), then put the label on again (remove it and add it back)."
+              else
+                summary "The $READY_LABEL label could not refresh the approval status (verdict '${APPROVED:-missing}'): Maintainer approval stays pending. Check the log of the approval step."
+              fi
+            fi
+            echo "armable=false" >> "$GITHUB_OUTPUT"
             exit 0
           fi
           # An arming made elsewhere (`auto_merge_enabled`) on a pull request that does not touch

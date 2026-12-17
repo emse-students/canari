@@ -710,7 +710,7 @@ pub(crate) fn learn_group_name(
     if let Some(new_users) = &new_users {
         // ONLY THE NEWCOMER can be missing the name: an existing member holds it, and a frame that
         // does not add this device's user is nothing for it to learn from.
-        if !new_users.iter().any(|u| *u == viewer) {
+        if !new_users.contains(&viewer) {
             log::debug!(
                 "[GROUP_NAME_MIRROR] a relayed name for a frame adding someone else - ignored"
             );

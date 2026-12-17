@@ -352,6 +352,8 @@ devraient pas etre enseignes direct, mais plutot rester dans l'onglet patterns"*
 two corners it first carried are the annex's: a lesson there is a reading of the board, and the tutorial's job is to
 make a player able to play one. Its header and its closing screen lead to the catalogue.
 
+**THE KEYS (owner, 2026-12-17): `A` digs and `Z` flags the cell UNDER THE MOUSE, in the game and in the tutorial grid**, whatever the short press does ([decision](../../decisions/2026-12-17/minesweeper-keys-dig-and-flag.md); `controls.ts`: `cellKeyAction`, `createPointerTrail`, `cellKeyTarget`).
+
 **The gestures are the game's, and the player chooses them once** (owner, 2026-11-27: *"expliquer les actions au
 debut (clic gauche/droit sur pc, et appui court/long sur telephone), ainsi que laisser a l'utilisateur decider la
 premiere fois ce qu'il prefere -> synchroniser avec les parametres pour la suite du jeu"*). The mini-grid plays as
@@ -1233,14 +1235,16 @@ screen and nowhere else; the stats strip, the Minesweeper profile, the locked se
 a second account's view match the design, in light and dark; removing the score removed the cards it had earned. Not read: a
 ban, the banner in dark.
 
-Decisions: [public and earned only](../../decisions/2026-12-15/minesweeper-achievements-are-public-and-earned-only.md), [verified by the server](../../decisions/2026-12-15/minesweeper-achievements-are-verified-by-the-server.md), [announced on the end screen only](../../decisions/2026-12-15/minesweeper-achievements-are-announced-on-the-end-screen-only.md), [moderation](../../decisions/2026-12-15/minesweeper-achievements-moderation.md), [secret text on the server](../../decisions/2026-12-15/minesweeper-achievements-secret-text-lives-on-the-server.md); of 2026-12-16: [the catalogue of 35](../../decisions/2026-12-16/minesweeper-achievements-catalogue-of-35.md), [who judges what](../../decisions/2026-12-16/minesweeper-achievements-who-judges-what.md), [where the list lives](../../decisions/2026-12-16/minesweeper-achievements-where-the-list-lives.md), [what a loss counts as play time](../../decisions/2026-12-16/minesweeper-achievements-loss-play-time.md), [long wins](../../decisions/2026-12-16/minesweeper-long-wins-are-accepted.md). Charter principle 3: nothing here brings a player back.
+Decisions: [public and earned only](../../decisions/2026-12-15/minesweeper-achievements-are-public-and-earned-only.md), [verified by the server](../../decisions/2026-12-15/minesweeper-achievements-are-verified-by-the-server.md), [announced on the end screen only](../../decisions/2026-12-15/minesweeper-achievements-are-announced-on-the-end-screen-only.md), [moderation](../../decisions/2026-12-15/minesweeper-achievements-moderation.md), [secret text on the server](../../decisions/2026-12-15/minesweeper-achievements-secret-text-lives-on-the-server.md); of 2026-12-17: [the thresholds tuned, "Super 8", Top Gun caught up](../../decisions/2026-12-17/minesweeper-achievements-tuned.md); of 2026-12-16: [the catalogue of 35](../../decisions/2026-12-16/minesweeper-achievements-catalogue-of-35.md), [who judges what](../../decisions/2026-12-16/minesweeper-achievements-who-judges-what.md), [where the list lives](../../decisions/2026-12-16/minesweeper-achievements-where-the-list-lives.md), [what a loss counts as play time](../../decisions/2026-12-16/minesweeper-achievements-loss-play-time.md), [long wins](../../decisions/2026-12-16/minesweeper-long-wins-are-accepted.md). Charter principle 3: nothing here brings a player back.
 
-**Where the judging lives.** `apps/social-service/src/minesweeper/minesweeper.achievements.ts` (pure: the `CATALOGUE` of 35, the thresholds,
+**Where the judging lives.** `apps/social-service/src/minesweeper/minesweeper.achievements.ts` (pure: the `CATALOGUE` of 36, the thresholds,
 the per-move tally and `derivedAchievements`) and `minesweeper.achievements.service.ts` (storage, `reconcile`, `awardEvents`, `declare`, the read).
 The replay of a ranked win already runs `verifySolve` with an `observe` hook on the board BEFORE each move; the achievement
-tally rides on it and the score row keeps five nullable facts (migration 217): `guessCount`, `flagActions`, `wastedMoves`,
-`wrongFlags`, `allMinesFlagged` (read on the board BEFORE the last move: the engine flags the rest at the win). NULL (a score
-written before) never earns the achievement that reads it.
+tally rides on it and the score row keeps six nullable facts (migrations 217 and 221): `guessCount`, `flagActions`, `wastedMoves`,
+`wrongFlags`, `allMinesFlagged` (read on the board BEFORE the last move: the engine flags the rest at the win) and `hasEight`
+(a safe cell with eight mine neighbours was on the replayed board, for "Super 8"). NULL (a score written before) never earns
+the achievement that reads it. Thresholds: "Gamble !" 1 / 5 / 15 guesses, "Enjoy ton ban" strictly under 120 s (the
+anti-cheat's 3.5 moves a second makes 90 s unreachable: [decision](../../decisions/2026-12-17/minesweeper-achievements-tuned.md)).
 
 **Five kinds.** `win` (credited to the win that justifies it, re-credited when that score is removed), `history` (a function of
 every ranked game, wins AND losses: play time, streaks, same-day counts), `event` (rank and record at the moment of a win,
@@ -1255,7 +1259,7 @@ ordered by their first dig. Play time: a win counts its duration, a loss the spa
 
 **Events** (`back`, `topgun`, `highlander`, `king`) are awarded in `judgeNewWin`, before the reconcile (so the meta ones see them), by
 SQL tagged `/* ach:back */`, `/* ach:overall */`, `/* ach:promo */`. They stay events on purpose (accepted: a later unban of a rival, or a
-faster rival score removed or restored, neither grants nor revokes them) and are credited to the player's best score of that moment; `topgun` and `highlander` are granted only on a win that IS that best.
+faster rival score removed or restored, neither grants nor revokes them) and are credited to the player's best score of that moment; `topgun` and `highlander` are granted only on a win that IS that best. Migration 221 gave `topgun` ONCE, silently, to the top ten at the time of the update (credited to each player's best score, banned players left out).
 
 **Declarations.** `POST minesweeper/achievements/declare { event, challengeId? }` (`DECLARE_EVENTS` maps the event to the id; the trap's
 event is the neutral `loss_note`, [decision](../../decisions/2026-12-16/minesweeper-achievements-trap-event.md)): the event must be declarable, the
@@ -1288,7 +1292,7 @@ PostgreSQL and is not covered by the suite.
 **The screens.** `achievements.ts` is the 27 PUBLIC achievements' catalogue (name, condition, tier chips; Paraglide) and the
 list builder: every public one is drawn, earned in colour and the others greyed with their condition, by family in the owner's
 order (Debut, Chrono, Doigte, Podium, Endurance, Defaite, Ultime), then a "Secret" section holding the earned secret ones and a
-generic placeholder per locked one (the server sends a COUNT). The 8 secret ones (id, name, art) live on the server only:
+generic placeholder per locked one (the server sends a COUNT). The 9 secret ones (id, name, art) live on the server only:
 they arrive as `label` and `art` once earned, and `achievementsSecretText.test.ts` fails if an id, a name or a picture
 reaches the messages, the catalogue or `achievementArt.ts`, or if a colour token of the server art is missing from `app.css`.
 `MinesweeperAchievementBadge` is the ONE art component (a medal gradient from the family's `--color-ach-fam-*` tokens, the
@@ -1300,7 +1304,7 @@ is the ONLY announcement: the end-of-game banner, fed by the submit's `achieveme
 
 **The Stats tab** (`MinesweeperStats`) leads with the personal record and what it gained since the first ranked win
 (`firstMs - bestMs`), then the rank now with the best rank ever, the rank inside the player's promo (a tile shown only with a promo and a win: `promo`, `promoRank`, SQL `/* stats:promorank */`), wins, played with the win rate, losses; the last 20 wins as a
-chart whose record bar is gold; and the strip of earned achievements ("7 sur 35"). It carries no average and no median (owner,
+chart whose record bar is gold; and the strip of earned achievements ("7 sur 36"). It carries no average and no median (owner,
 2026-12-16: they hid the progress; the server stopped computing them). `stats()` returns `firstMs` (oldest verified win) and
 `bestRank` (each personal-best-setting win ranked against the others' bests at that moment; banned players excluded; later
 removals not replayed). All three are SQL (`/* stats:first */`, `/* stats:bestrank */`, `/* stats:promorank */`) that the unit suite's fake does not run; `minesweeper.achievements.integration.spec.ts` (REAL PostgreSQL, gated on `SOCIAL_IT_DATABASE_URL`, run by CI) runs them, with migration 217 and the three `/* ach:* */` rank queries, `declare` and the revocation on a removed score.

@@ -31,7 +31,7 @@
  *   next load already knows nothing of the group.
  */
 
-import { MlsStateWriteRefusedError } from '$lib/utils/hex';
+import { MlsStateWriteRefusedError, isCheckpointDeferredByHandOff } from '$lib/utils/hex';
 import type { IMlsService } from '$lib/mls-client/IMlsService';
 import { persistMlsStructuralCheckpoint } from '$lib/mls-client/mlsStatePersisterRegistry';
 import { clearEpochGap } from './epochGapRegistry';
@@ -92,7 +92,11 @@ export async function dropGroupState(
   // `'deferred'` drop cannot become a drop with no checkpoint at all.
   const durable = persistMlsStructuralCheckpoint({ mlsService }).catch((e: unknown) => {
     // A follower tab's copy is never written (`persistCheckpoint`, said once there): expected.
-    if (!(e instanceof MlsStateWriteRefusedError && e.outcome === 'follower-tab')) {
+    if (isCheckpointDeferredByHandOff(e)) {
+      write(
+        `[MLS] checkpoint after dropping ${short}... deferred by the hand-off - owed after the return`
+      );
+    } else if (!(e instanceof MlsStateWriteRefusedError && e.outcome === 'follower-tab')) {
       write(`[MLS] checkpoint after dropping ${short}... FAILED: ` + String(e));
     }
     return false;

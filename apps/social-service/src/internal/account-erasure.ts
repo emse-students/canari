@@ -216,6 +216,15 @@ export const ACCOUNT_ERASURE_COVERAGE: Record<string, ErasureDisposition> = {
   'quiz_games.questions': NO_ACCOUNT(
     'the snapshot of a quiz questions: prompts and choices, no account'
   ),
+  // The reporting scheme (migration 222): who opened it, and the referent asked to sign its first
+  // entry. Both are read until that entry exists, then the signed chain says them.
+  'vss_dispositifs.rootUserId': { action: 'anonymise' },
+  'vss_dispositifs.createdBy': { action: 'anonymise' },
+  'vss_chain_entries.entry': {
+    action: 'kept',
+    reason:
+      'the signed list of who could read the reports: an entry cannot be changed without voiding every later one, and it names referents by opaque account id alone',
+  },
   // A consumed code must stay consumed: NULL would hand it to the next student. The replacement is
   // unique PER ROW because `(cardId, claimedByUserId)` is a partial unique index.
   'partnership_codes.claimedByUserId': { action: 'anonymise' },
@@ -922,6 +931,14 @@ export const ERASURE_ROW_STATEMENTS: readonly ErasureStatement[] = [
   { label: 'quizzes', sql: `UPDATE quizzes SET "ownerId" = $2 WHERE "ownerId" = $1` },
   { label: 'quiz_players', sql: `DELETE FROM quiz_players WHERE "userId" = $1` },
   { label: 'quiz_games', sql: `UPDATE quiz_games SET "hostId" = $2 WHERE "hostId" = $1` },
+  {
+    label: 'vss_dispositifs_root',
+    sql: `UPDATE vss_dispositifs SET "rootUserId" = $2 WHERE "rootUserId" = $1`,
+  },
+  {
+    label: 'vss_dispositifs_creator',
+    sql: `UPDATE vss_dispositifs SET "createdBy" = $2 WHERE "createdBy" = $1`,
+  },
   {
     label: 'form_item_images',
     sql: `UPDATE form_item_images SET "uploaderId" = $2 WHERE "uploaderId" = $1`,

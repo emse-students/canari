@@ -9,7 +9,7 @@ import type {
   WelcomeRequestAnswer,
   InvitationReportOutcome,
 } from '$lib/mls-client/IMlsService';
-import { NotAGroupMemberError } from '$lib/mls-client/mlsDeliveryApi';
+import { isNotAGroupMember } from '$lib/mls-client/notAGroupMember';
 import type { IStorage } from '$lib/db';
 import type { Conversation } from '$lib/types';
 import type { SvelteMap } from 'svelte/reactivity';
@@ -887,7 +887,7 @@ export async function requestReAdd(
     // join and no point asking a member to re-add us - the group's own roster is what refused. This
     // is the proof this loop never had: the refusal used to arrive as a bare `false`, land in the
     // welcome_request fallback below, and come back every minute until the group was deleted.
-    if (e instanceof NotAGroupMemberError) {
+    if (isNotAGroupMember(e)) {
       await stopRecovering(groupId, 'server holds no membership row for us', deps);
       return;
     }
@@ -939,7 +939,7 @@ export async function requestReAdd(
         ...newPersonDoor,
       });
     } catch (e) {
-      if (e instanceof NotAGroupMemberError) {
+      if (isNotAGroupMember(e)) {
         await stopRecovering(groupId, 'server holds no membership row for us', deps);
         return;
       }

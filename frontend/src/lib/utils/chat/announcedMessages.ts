@@ -45,13 +45,15 @@ export type AnnouncementClaim = {
   byExtension: number;
   /** Messages this app had announced (the same frame delivered twice). */
   byPage: number;
+  /** Raise without an alert: a wake notice already alerted for every fresh message (its row). */
+  quiet?: boolean;
   /** The keys the banner covers - stamped on it so the extension can replace it. */
   keys: string[];
 };
 
 /** What the page does with its banner, decided from the claim alone. */
 export type AnnouncementDecision =
-  | { raise: true; announces: string; line: string }
+  | { raise: true; announces: string; line: string; quiet?: boolean }
   | { raise: false; line: string };
 
 /**
@@ -80,7 +82,10 @@ export function announcementDecision(
   return {
     raise: true,
     announces: claim.keys.join(' '),
-    line: `[NOTIF] Raised for ${convKey} - ${claim.fresh} message(s) nobody had announced.`,
+    line: claim.quiet
+      ? `[NOTIF] Raised quietly for ${convKey} - ${claim.fresh} message(s) a wake notice had alerted for, now with their text.`
+      : `[NOTIF] Raised for ${convKey} - ${claim.fresh} message(s) nobody had announced.`,
+    ...(claim.quiet ? { quiet: true } : {}),
   };
 }
 
@@ -99,7 +104,7 @@ export async function claimMessageAnnouncement(
       conversationId,
       messages: messages
         .filter((m) => m.senderId !== '' && Number.isFinite(m.at) && m.at > 0)
-        .map((m) => ({ senderId: m.senderId, at: Math.trunc(m.at) })),
+        .map((m) => ({ senderId: m.senderId, at: Math.trunc(m.at), frameId: m.frameId ?? '' })),
     });
     return { claim };
   } catch (e) {

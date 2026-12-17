@@ -1575,7 +1575,7 @@ restore) would replay the same way. And a declared change means the app must re-
 Compose-less WebView text scaling already does through the system. The defect was the replay, so the
 replay is fixed where it starts.
 
-**Reading owed:** [the reading](../backlog.d/android-native-and-the-tauri-shell.md#p2---a-recreated-android-activity-still-logs-destroyed-webview-calls-session-is-kept).
+The guard is the vendored wry client's (#4756); the re-read on the Mi 9T is a procedure in the pull request that closed its backlog entry.
 
 ### The install-source probe
 
@@ -2313,8 +2313,8 @@ theme change (redrawn when the DOM's colours differ from those the held glyphs w
 refused pass after one succeeded keeps the native bar** at error level, with its last good list, and
 is not retried until the next change; only a refusal before any pass hands the bottom to the web
 bar. **A pass that outlives a destroy configures nothing**, and the mount's setup removes a bar the
-plugin already holds, since `onDestroy` removed none while the status was `pending`. The visible 4-then-5 rebuild of every cold start remains - the gate is `off` until the
-live answer - and is its own entry, [mail mode at cold start](../backlog.d/ios-native-share-theme-glass-and-traces.md#p3---the-ios-tab-bar-is-built-with-four-tabs-then-five-on-every-cold-start-the-servers-mail-mode-is-not-known-until-apiversion-answers).
+plugin already holds, since `onDestroy` removed none while the status was `pending`. The visible 4-then-5 rebuild of every cold start was the gate being `off` until the
+live answer; it is closed by the persisted mail-mode hint ([mail-client](../mail-client.md#the-tab-offline-2026-12-06)).
 Android has no native bar: `BottomNav` draws `places` in one synchronous `{#each}`, so there is no
 second read to disagree with the first.
 
@@ -4103,7 +4103,7 @@ identity (below), and the author sees a SYSTEM NOTIFICATION or nothing - never a
 | Force-stopped (`am force-stop`, "Force stop" in Settings) | **nothing until the app is next opened** | none: Android delivers no FCM to a force-stopped app. An OS rule, not a Canari defect |
 | Foreground, ANOTHER screen (feed, another conversation) | notification | the frame trigger (the push is suppressed by `MainActivity.isInForeground`) |
 | Foreground, THAT conversation open | **nothing, by design** | the bubble on screen carries the reaction; both triggers stand down |
-| Reactor OFFLINE when reacting | the reaction is durable, **the push is dropped** | [p3 entry](../backlog.d/owed-writes-and-offline-copies.md#p3---creating-a-conversation-or-adding-a-member-offline-is-told-after-the-tap-and-the-reaction-notice-to-the-author-is-dropped-2026-11-30) (`notifyReaction` is fire-and-forget) |
+| Reactor OFFLINE when reacting | the reaction is durable, **the push is dropped** | [p3 entry](../backlog.d/owed-writes-and-offline-copies.md#p3---the-reaction-notice-to-the-author-is-dropped-when-the-reaction-is-made-offline-2026-11-30) (`notifyReaction` is fire-and-forget) |
 
 A reaction by the author on their own message notifies nobody (the server drops it, MUT-13). A removal
 notifies nobody (a second tap on the same emoji toggles it off). On the web and desktop there is no
@@ -6966,3 +6966,30 @@ for every size, and nothing whole in the page above what the server could take a
   Swift build on the Windows bench.
 
 **Read on `1.10.3-alpha.3` (iPhone 12, 2026-12-15): PASS.** A 3:42 4K60 HEVC video (335 916 076 bytes) was picked, attached after the compression and published with the WebContent alive. The system copy took about 2 min 18 s, against 2 min 16 s on `1.10.2`: `.current` did not shorten it. The compression-end and upload lines are missing from the pulled ring (the leave-screen write was cut by the iOS suspension, held open since, [the in-app log](#the-in-app-log)); [readings](../device-verification.md).
+
+## Native residuals closed together (2026-12-17)
+
+- **iOS share sheet.** The notification extension's sender `INPerson` carries `suggestionType: .none`
+  (as a group's stand-in already did), so a donated message never makes its sender a share-sheet
+  contact: a suggestion that outlived every delete (reads of 2026-11-26 and 2026-12-11) is never made.
+- **iOS factory wipe.** `wipe_app_group` ends with `wipe_group_remainder`: the App Group STORE
+  (`app_group_dir`, not the container root) is emptied but for `graine_seeds.lock`, the seed writers'
+  lock; a file an extension starts keeping later is covered without a second list. The store's backup
+  flag is an attribute of the directory and the sign-out mark lives in the app data directory, so the
+  store opening needs nothing else.
+- **iOS wake notice.** A wake whose fetch is refused claims `row:<queuedMessageId>` in the announced
+  ledger (`announced::row_key`) ONLY when its notice really alerts (not silent, a sound present). The page sends the row it decrypted as `frameId`; a message whose row
+  was claimed is raised QUIETLY (`PageClaim::quiet`, a silent notification): the notice said only "not
+  loaded", so the real text still reaches the reader (principle 2) and nothing alerts twice. The
+  notice itself stays beside it: the app cannot know the extension's request identifier, and
+  replacing it needs the delivered-notification match on `canariAnnounceKey`, a native step not built.
+- **Android quick reply.** The native handler records the reply (`InFlightReplyStore`) before the
+  enqueue and clears it after its decision. Each record names its writing process and account: the
+  start-of-process sweep takes only ANOTHER process's records of the signed-in account
+  (`InFlightReplies.plan`, so a reply that starts the process is never swept by its own sweep), drops
+  the rest unread, and a sign-out clears them all (`clearAccountNotifications`).
+- **Android shortcut at sign-out.** `ConversationShortcuts.push` reads the signed-in account before and
+  after the platform took the shortcut, under the lock the erase takes (`ShortcutPublishGuard`), and
+  withdraws what an overtaking sign-out would leave behind.
+- **Glass pill.** `renderedAvatarPng` paints every face of an unnamed group, the second ringed by a
+  transparent gap, like the header.

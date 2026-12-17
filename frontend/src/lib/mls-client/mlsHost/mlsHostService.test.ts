@@ -2,6 +2,7 @@ import { describe, expect, it, vi } from 'vitest';
 import type { IMlsService } from '$lib/mls-client/IMlsService';
 import { MLS_HOST_MEMBERS } from './mlsHostInPage';
 import type { MlsHostMlsCall } from './mlsHostProtocol';
+import { NotAGroupMemberError } from '$lib/mls-client/mlsDeliveryApi';
 import { MLS_HOST_NOT_CROSSABLE, createMlsHostServiceRunner, crossesPort } from './mlsHostService';
 
 const DEFAULT_TAB = {};
@@ -119,6 +120,32 @@ describe('the worker side of the mls op', () => {
       refusal: 'failed',
       detail: 'SessionExpiredError: bad',
       errorName: 'SessionExpiredError',
+    });
+  });
+
+  it('keeps the typed code of an answer the error carries: a 403 for this caller is not-a-group-member', async () => {
+    const { runner } = setup({
+      fetchCommitsSince: async () => {
+        throw new NotAGroupMemberError('g1');
+      },
+    });
+    expect(await runner.run({ member: 'fetchCommitsSince', args: ['g1', 3] })).toMatchObject({
+      ok: false,
+      refusal: 'not-a-group-member',
+      errorName: 'NotAGroupMemberError',
+    });
+  });
+
+  it('answers failed, not the typed code, for an error that only SOUNDS like it (never matched by name)', async () => {
+    const lookalike = Object.assign(new Error('bad'), { name: 'NotAGroupMemberError' });
+    const { runner } = setup({
+      fetchCommitsSince: async () => {
+        throw lookalike;
+      },
+    });
+    expect(await runner.run({ member: 'fetchCommitsSince', args: ['g1', 3] })).toMatchObject({
+      ok: false,
+      refusal: 'failed',
     });
   });
 

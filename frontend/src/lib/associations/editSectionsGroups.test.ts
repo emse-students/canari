@@ -249,7 +249,7 @@ describe('the hub layout and view', () => {
       rights: editRights(admin, 'list'),
       memberCount: 0,
     });
-    expect(listView.groups[0].rows[0].guideAnchor).toBeUndefined();
+    expect(listView.groups[0].rows[0].guideAnchor).toBe('asso.edit.audience');
     expect(listView.groups[2].rows[2].href).toBe('/lists/liste/edit/collection');
   });
 });

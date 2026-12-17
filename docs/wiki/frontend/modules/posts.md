@@ -772,8 +772,8 @@ count are taken off - the banner is its progress line and the comment arrives, u
 `publishPostComments` when the queue lands it, exactly as a comment with a picture does. A device that
 cannot hold the record says why and hands the text back. It is gated by `serverQueuedWrites()`: an
 estate that does not store the id keeps the old behaviour (no id sent, rolled back and told), since an
-older server would drop it and double a replay. **Still open**: the edit and the delete of a comment
-(the entry [p2-a-comment-edit-or-delete-tapped-offline](../../backlog.d/owed-writes-and-offline-copies.md#p2---a-comments-edit-or-delete-tapped-offline-is-refused-it-must-be-an-owed-write-on-the-comments-client-id-2026-12-08)).
+older server would drop it and double a replay. **Since 1.11.1** the like, the edit and the delete of a comment are owed writes too
+([the comment writes, owed since 1.11.1](../../offline-comment-writes-and-saved-copies.md)).
 
 **An edit with nothing to upload is NOT queued.** It is one small request, sent and answered in the
 editor (nothing to defer, so no second path: `EditPostForm.submitEdit`). The editor closes through

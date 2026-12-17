@@ -983,6 +983,54 @@ server {\n\
     proxy_set_header X-Forwarded-For $proxy_add_x_forwarded_for;\n\
     proxy_set_header X-Forwarded-Proto $http_x_forwarded_proto;\n\
     }\n\
+    # THE REPORTING SCHEME, THE DEPOSITOR'S SIDE (docs/wiki/protocols/vss-dossiers-anonymous-path.md, "The anonymous path"). Longer than\n\
+    # /api/public/, so it wins, and it keeps what that one passes on FROM reaching\n\
+    # anybody: no access line, no error line carrying a request, no client address, cookie, token or\n\
+    # user agent upstream. The errors nginx makes go to a location that logs nothing either: the\n\
+    # server-level ones would write the line this location does not.\n\
+    location ^~ /api/public/vss/ {\n\
+    access_log off;\n\
+    error_log /var/log/nginx/error.log crit;\n\
+    error_page 413 429 500 502 503 504 @vss_unavailable;\n\
+    if ($request_method = OPTIONS) {\n\
+    add_header Access-Control-Allow-Origin "*" always;\n\
+    add_header Access-Control-Allow-Methods "GET, POST, OPTIONS" always;\n\
+    add_header Access-Control-Allow-Headers "Content-Type" always;\n\
+    add_header Access-Control-Max-Age 3600 always;\n\
+    add_header Content-Length 0;\n\
+    return 204;\n\
+    }\n\
+    proxy_hide_header Access-Control-Allow-Origin;\n\
+    proxy_hide_header Access-Control-Allow-Credentials;\n\
+    add_header Access-Control-Allow-Origin "*" always;\n\
+    add_header Cache-Control "no-store" always;\n\
+    # A report stays in memory: a larger buffer, so it is never written to a temporary file.\n\
+    client_max_body_size 1m;\n\
+    client_body_buffer_size 1m;\n\
+    proxy_set_header X-User-Id "";\n\
+    proxy_set_header X-User-Logged-In "false";\n\
+    proxy_set_header X-Global-Admin "false";\n\
+    proxy_set_header X-Internal-Token "";\n\
+    proxy_set_header X-Session-Id "";\n\
+    proxy_set_header X-Internal-Secret "";\n\
+    proxy_set_header Cookie "";\n\
+    proxy_set_header Authorization "";\n\
+    proxy_set_header User-Agent "";\n\
+    proxy_set_header Referer "";\n\
+    proxy_set_header X-Real-IP "";\n\
+    proxy_set_header X-Forwarded-For "";\n\
+    proxy_pass http://$target_social_service;\n\
+    proxy_set_header Host $host;\n\
+    proxy_set_header X-Forwarded-Proto $http_x_forwarded_proto;\n\
+    }\n\
+    location @vss_unavailable {\n\
+    access_log off;\n\
+    error_log /var/log/nginx/error.log crit;\n\
+    default_type application/json;\n\
+    add_header Access-Control-Allow-Origin "*" always;\n\
+    add_header Cache-Control "no-store" always;\n\
+    return 503 "{\\"code\\":\\"unavailable\\"}";\n\
+    }\n\
     location /api/public/ {\n\
     if ($request_method = OPTIONS) {\n\
     add_header Access-Control-Allow-Origin "*" always;\n\
@@ -1489,6 +1537,31 @@ server {\n\
     \n\
     # CanaQuiz authoring API (social-service): quizzes and their questions, 404 while CANAQUIZ_ENABLED is off
     location /api/canaquiz {\n\
+    auth_request /internal/auth/verify;\n\
+    auth_request_set $user_id $upstream_http_x_user_id;\n\
+    auth_request_set $user_logged_in $upstream_http_x_logged_in;\n\
+    auth_request_set $global_admin $upstream_http_x_global_admin;\n\
+    auth_request_set $internal_token $upstream_http_x_internal_token;\n\
+    auth_request_set $session_id $upstream_http_x_session_id;\n\
+    proxy_set_header X-User-Id $user_id;\n\
+    proxy_set_header X-User-Logged-In $user_logged_in;\n\
+    proxy_set_header X-Global-Admin $global_admin;\n\
+    proxy_set_header X-Internal-Token $internal_token;\n\
+    proxy_set_header X-Session-Id $session_id;\n\
+    proxy_set_header X-Internal-Secret "";\n\
+    proxy_pass http://$target_social_service;\n\
+    proxy_set_header Host $host;\n\
+    proxy_set_header X-Real-IP $remote_addr;\n\
+    proxy_set_header X-Forwarded-For $proxy_add_x_forwarded_for;\n\
+    proxy_set_header X-Forwarded-Proto $http_x_forwarded_proto;\n\
+    }\n\
+    \n\
+    # The reporting scheme, the referents' side (social-service), 404 while VSS_ENABLED is off
+    location /api/vss/ {\n\
+    # No access line: it would say which referent opened which dossier, and when.\n\
+    access_log off;\n\
+    error_log /var/log/nginx/error.log crit;\n\
+    client_body_buffer_size 1m;\n\
     auth_request /internal/auth/verify;\n\
     auth_request_set $user_id $upstream_http_x_user_id;\n\
     auth_request_set $user_logged_in $upstream_http_x_logged_in;\n\
