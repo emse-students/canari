@@ -1,4 +1,5 @@
 <script lang="ts">
+  import Button from '$lib/components/ui/Button.svelte';
   import { scale } from 'svelte/transition';
   import { portal } from '$lib/actions/portal';
   import { bindFixedPopover } from '$lib/actions/fixedPopover';
@@ -80,14 +81,15 @@
           {m.msg_recent_reactions_label()}
         </span>
         {#each recentEmojis as emoji (emoji)}
-          <button
+          <Button
+            variant="bare"
             type="button"
             onclick={(e) => handleEmojiClick(emoji, e.shiftKey)}
             class="inline-flex h-8 w-8 cursor-pointer items-center justify-center rounded-xl text-lg shadow-sm transition-all hover:scale-110 hover:bg-black/10 hover:shadow-md dark:hover:bg-white/10"
             aria-label={m.chat_insert_emoji_label({ emoji })}
           >
             <EmojiText text={emoji} />
-          </button>
+          </Button>
         {/each}
       </div>
     {/if}

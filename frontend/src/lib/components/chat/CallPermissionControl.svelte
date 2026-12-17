@@ -1,4 +1,5 @@
 <script lang="ts">
+  import Button from '$lib/components/ui/Button.svelte';
   /**
    * Calls allowed / not allowed for ONE private conversation - the per-conversation call
    * permission, drawn beside the notification level (`NotificationLevelControl`) and built the same
@@ -51,7 +52,8 @@
     >
       {#each options as option (option.value)}
         {@const Icon = option.icon}
-        <button
+        <Button
+          variant="bare"
           type="button"
           role="radio"
           aria-checked={allowed === option.value}
@@ -64,7 +66,7 @@
         >
           <Icon size={18} strokeWidth={2.5} />
           {option.label()}
-        </button>
+        </Button>
       {/each}
     </div>
   {/if}

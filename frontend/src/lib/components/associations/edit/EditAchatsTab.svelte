@@ -1,4 +1,5 @@
 <script lang="ts">
+  import Input from '$lib/components/ui/Input.svelte';
   import { intlLocale } from '$lib/utils/intlLocale';
   import Button from '$lib/components/ui/Button.svelte';
   import { onMount } from 'svelte';
@@ -35,6 +36,7 @@
   import { downloadDecryptedFile } from '$lib/utils/fileDownload';
   import PurchaseRefundCell from './PurchaseRefundCell.svelte';
   import { statementCsv } from '$lib/associations/refundWording';
+  import EmptyState from '$lib/components/shared/EmptyState.svelte';
 
   interface Props {
     asso: Association;
@@ -355,7 +357,7 @@
           <label for="grant-amount" class="text-text-muted mb-1 block text-xs font-semibold"
             >{m.asso_achats_grant_amount_label()}</label
           >
-          <input
+          <Input
             id="grant-amount"
             type="number"
             min="0"
@@ -364,7 +366,7 @@
             placeholder={grantQuote?.kind === 'priced'
               ? (grantQuote.amountCents / 100).toFixed(2)
               : '0.00'}
-            class="border-cn-border w-full rounded-xl border bg-transparent px-3 py-2.5 text-sm"
+            class="w-full"
             required={grantNeedsAmount}
           />
         </div>
@@ -412,7 +414,7 @@
       ></div>
     </div>
   {:else if filteredPurchases.length === 0}
-    <p class="text-text-muted py-8 text-center text-sm">{m.asso_achats_no_purchases()}</p>
+    <EmptyState layout="inline" titleLevel="p" title={m.asso_achats_no_purchases()} />
   {:else}
     <div class="border-cn-border/70 overflow-x-auto rounded-xl border">
       <table class="w-full text-sm">
@@ -470,24 +472,24 @@
                       </span>
                     {/if}
                     <span class="mt-1 flex flex-wrap gap-1">
-                      <button
-                        type="button"
+                      <Button
+                        variant="secondary"
+                        size="compact"
                         disabled={closingId === purchase.id}
                         onclick={() => handleClose(purchase, 'refunded')}
-                        class="border-cn-border text-text-main hover:bg-cn-bg rounded-full border px-2 py-0.5 text-xs font-semibold disabled:opacity-50"
                       >
                         {m.asso_achats_close_refunded_button()}
-                      </button>
+                      </Button>
                       <!-- The server refuses such a grant: only a refund can close it. -->
                       {#if !purchase.grantRefusal}
-                        <button
-                          type="button"
+                        <Button
+                          variant="secondary"
+                          size="compact"
                           disabled={closingId === purchase.id}
                           onclick={() => handleClose(purchase, 'granted')}
-                          class="border-cn-border text-text-main hover:bg-cn-bg rounded-full border px-2 py-0.5 text-xs font-semibold disabled:opacity-50"
                         >
                           {m.asso_achats_close_granted_button()}
-                        </button>
+                        </Button>
                       {/if}
                     </span>
                   {/if}

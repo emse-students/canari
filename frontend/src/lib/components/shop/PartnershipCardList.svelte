@@ -16,6 +16,7 @@
   import { copyText } from '$lib/utils/clipboard';
   import { showToast } from '$lib/stores/toast.svelte';
   import { m } from '$lib/paraglide/messages';
+  import EmptyState from '$lib/components/shared/EmptyState.svelte';
 
   interface Props {
     cards: PartnershipCard[];
@@ -135,7 +136,7 @@
 </script>
 
 {#if cards.length === 0}
-  <p class="text-text-muted py-6 text-center text-sm">{m.shop_partnership_none()}</p>
+  <EmptyState layout="inline" titleLevel="p" title={m.shop_partnership_none()} />
 {:else}
   <div class={CARD_GRID}>
     {#each cards as card (card.id)}

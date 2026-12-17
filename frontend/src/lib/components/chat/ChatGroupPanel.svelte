@@ -1,4 +1,5 @@
 <script lang="ts">
+  import Input from '$lib/components/ui/Input.svelte';
   import Button from '$lib/components/ui/Button.svelte';
   import NeedsConnectionNote from '$lib/components/ui/NeedsConnectionNote.svelte';
   import { uploadFailureText } from '$lib/utils/mediaRequestLimits';
@@ -361,7 +362,8 @@
     class="bg-cn-surface flex items-center gap-4 rounded-2xl border border-black/5 px-4 py-4 shadow-sm dark:border-white/10"
   >
     {#if isGroupConversation}
-      <button
+      <Button
+        variant="bare"
         type="button"
         onclick={() => (showPhotoCropper = true)}
         disabled={imageUploading}
@@ -385,7 +387,7 @@
             <Camera size={18} strokeWidth={2.5} />
           {/if}
         </span>
-      </button>
+      </Button>
     {:else}
       <Avatar userId={contactName} size="lg" fallbackLabel={effectiveDisplayName} />
     {/if}
@@ -427,12 +429,12 @@
         {m.chat_group_name_label()}
       </label>
       <div class="flex flex-col gap-3 @md:flex-row">
-        <input
+        <Input
           id="group-rename-input"
           type="text"
           bind:value={renameInput}
           onkeydown={handleRenameKey}
-          class="text-text-main bg-cn-surface min-w-0 flex-1 rounded-xl border border-black/10 px-4 py-3 text-sm font-semibold shadow-inner transition-all outline-none dark:border-white/10"
+          class="min-w-0 flex-1"
         />
         <Button onclick={submitRename} aria-label={m.chat_group_validate_rename_label()}>
           <Check size={16} strokeWidth={3} />
@@ -505,25 +507,21 @@
       </p>
       {#if shareLink}
         <div class="flex items-center gap-2">
-          <input
-            type="text"
-            readonly
-            value={shareLink}
-            class="border-cn-border text-text-main min-w-0 flex-1 rounded-xl border bg-(--cn-surface) px-3 py-2 text-xs"
-          />
+          <Input type="text" readonly value={shareLink} class="min-w-0 flex-1" />
           <Button variant="secondary" size="compact" class="shrink-0" onclick={generateShareLink}>
             {m.chat_group_regenerate_button()}
           </Button>
         </div>
       {:else}
-        <button
-          type="button"
+        <Button
+          variant="soft"
+          size="compact"
           onclick={generateShareLink}
           disabled={shareLoading}
-          class="text-2xs bg-accent/10 text-accent-text hover:bg-accent/20 self-start rounded-xl px-3 py-1.5 font-bold transition-colors disabled:opacity-50"
+          class="self-start"
         >
           {shareLoading ? m.common_generating_label() : m.chat_group_generate_link_button()}
-        </button>
+        </Button>
       {/if}
       {#if shareError}
         <p class="text-xs font-medium text-red-600 dark:text-red-400">{shareError}</p>
@@ -539,16 +537,16 @@
           <Users size={14} />
           {m.chat_group_members_count_label({ count: groupMembers.length })}
         </span>
-        <button
-          type="button"
+        <Button
+          variant="soft"
+          size="compact"
           onclick={() => {
             showInviteModal = true;
           }}
-          class="text-2xs bg-accent/10 text-accent-text hover:bg-accent/20 focus-visible:ring-accent-icon inline-flex items-center gap-1.5 rounded-lg px-3 py-1.5 font-bold transition-colors outline-none focus-visible:ring-2"
         >
           <UserPlus size={14} strokeWidth={2.5} />
           {m.common_add_button()}
-        </button>
+        </Button>
       </div>
 
       {#if groupMembers.length > 0 || pendingDisplay.length > 0}
@@ -626,7 +624,8 @@
                           later, or a member leaves or is removed elsewhere. The GUARANTEE is the
                           confirmation, which names the member this row carries.
                         -->
-                  <button
+                  <Button
+                    variant="bare"
                     data-remove-member={member}
                     aria-describedby={withoutDevice.has(member) || joiningDevice.has(member)
                       ? `member-state-${member}`
@@ -640,7 +639,7 @@
                     class="ui-icon-button text-text-muted rounded-xl bg-black/5 transition-all outline-none hover:bg-red-500/10 hover:text-red-500 focus-visible:ring-2 focus-visible:ring-red-500 active:scale-95 disabled:opacity-40 dark:bg-white/5"
                   >
                     <UserMinus size={16} />
-                  </button>
+                  </Button>
                 {/if}
               </li>
             {/each}
@@ -711,15 +710,16 @@
             >
               {m.common_cancel_button()}
             </Button>
-            <button
+            <Button
+              variant="danger"
               onclick={() => {
                 onGroupLeave?.();
                 closePanel();
               }}
-              class="flex-1 rounded-2xl bg-orange-500 px-4 py-3.5 font-bold text-white shadow-md shadow-orange-500/20 transition-all outline-none hover:bg-orange-600 focus-visible:ring-2 focus-visible:ring-orange-500 active:scale-[0.98]"
+              class="flex-1"
             >
               {m.common_leave_button()}
-            </button>
+            </Button>
           </div>
         </div>
       {/if}
