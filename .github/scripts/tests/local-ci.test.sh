@@ -453,6 +453,12 @@ git init -q -b main "$scratch/maint/work/guard"
 rc=0
 out=$(cd "$scratch/maint/work/guard" && env -u DOCS_PRIVATE_DENYLIST_FILE bun "$guard" "$scratch/maint/work/guard" 2>&1) || rc=$?
 check "a machine holding the private notes is refused when the variable is unset, with the exact none line" "an unset variable passed on a maintainer machine (rc=$rc): $out" test "$rc" -ne 0 -a -n "$(grep -F 'export DOCS_PRIVATE_DENYLIST_FILE=none' <<<"$out" || true)"
+# A worktree at ANOTHER depth resolves the notes from the main checkout, so it still refuses.
+git -C "$scratch/maint/work/guard" -c user.name=t -c user.email=t@example.invalid commit -q --allow-empty -m init
+git -C "$scratch/maint/work/guard" worktree add -q "$scratch/elsewhere/deep/er/wt" -b wt-branch
+rc=0
+out=$(cd "$scratch/elsewhere/deep/er/wt" && env -u DOCS_PRIVATE_DENYLIST_FILE bun "$guard" "$scratch/elsewhere/deep/er/wt" 2>&1) || rc=$?
+check "a worktree at another depth still finds the private notes through the main checkout" "a worktree escaped the refusal (rc=$rc): $out" test "$rc" -ne 0
 rc=0
 out=$(cd "$scratch/maint/work/guard" && DOCS_PRIVATE_DENYLIST_FILE=none bun "$guard" "$scratch/maint/work/guard" 2>&1) || rc=$?
 check "and the same machine passes when it says none on purpose" "none was refused on a maintainer machine (rc=$rc): $out" test "$rc" -eq 0

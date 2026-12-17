@@ -580,7 +580,7 @@ fi
 # THE auto_merge_enabled RUN HAS ITS OWN CONCURRENCY GROUP: the arming this workflow makes raises that
 # event, and a shared group would let the run it starts cancel the run that armed.
 if grep -qE "^  group: arm-auto-merge-\\$\\{\\{ github.event.pull_request.number \\}\\}-\\$\\{\\{ github.event.pull_request.draft \\}\\}-\\$\\{\\{ github.event.action == 'auto_merge_enabled' \\}\\}" "$wf" &&
-  grep -qE '^  cancel-in-progress: true$' "$wf"; then
+  grep -qE '^  cancel-in-progress: false$' "$wf"; then
   pass "B32 the auto_merge_enabled run has a concurrency group of its own"
 else
   fail "B32 the auto_merge_enabled run shares the arming run's concurrency group - it would cancel the run that armed"
@@ -944,7 +944,7 @@ if [ "$st" = 0 ] && ! armed && disarmed && grep -q "Disarmed" "$work/summary"; t
 fixtures; events labeled alice unlabeled alice
 CASE_ACTION=unlabeled FAKE_PERMS="alice=write" run_case false alice 'fix/x'
 if [ "$st" = 0 ] && ! armed && ! disarmed; then pass "B37 removing the label from a pull request that was not armed disarms nothing"; else fail "B37 an unarmed pull request was disarmed (exit $st)" "$out"; fi
-fixtures; events labeled alice unlabeled alice
+fixtures # never labelled
 echo '{"autoMergeRequest": {"mergeMethod": "SQUASH"}}' >"$work/fix/armed.json"
 CASE_ACTION=synchronize FAKE_PERMS="alice=write" run_case false alice 'fix/x'
 if [ "$st" = 0 ] && ! armed && ! disarmed; then pass "B37 a push without the label leaves a hand-made arming alone (its own explicit gesture)"; else fail "B37 a push disarmed a hand-made arming (exit $st)" "$out"; fi
@@ -1080,7 +1080,7 @@ mutant_flips "label-required" 's/if \[ "\$\{AUTHOR,,\}" != "\$\{MAINTAINER_LOGIN
 mutant_flips "labeler-write-access" '/case "\$lperm" in/{n;s/admin \| maintain \| write\)/*)/}' case_triage_label armed
 mutant_flips "latest-label-event" 's/tail -n 1\)"; then/head -n 1)"; then/' case_relabeled_off armed
 # The disarm mutation must show as 'still armed': read the log instead of the arming verdict.
-sed -E "s/if \[ \"\\\$EVENT_ACTION\" = 'unlabeled' \]; then/if false; then/" "$work/step.raw" >"$work/mutant.raw"
+sed -E "s/'unlabeled '\*\) disarm_if_armed/never) disarm_if_armed/" "$work/step.raw" >"$work/mutant.raw"
 STEP_RAW="$work/mutant.raw" case_unlabeled_armed
 if ! disarmed; then pass "B38 without the disarm gate an unlabeled armed pull request is NOT disarmed"; else fail "B38 the disarm mutation still disarmed" "$out"; fi
 sed -E 's/\[ "\$IS_DEPENDABOT" = .true. \] \|\| \[ "\$AUTHOR" = .canari-auto-merge\[bot\]. \] \|\| \[ "\$\{AUTHOR,,\}" = "\$\{MAINTAINER_LOGIN,,\}" \]/false/' "$work/step.raw" >"$work/mutant.raw"
@@ -1088,6 +1088,24 @@ if cmp -s "$work/step.raw" "$work/mutant.raw"; then fail "B38 the no-op gate was
   fixtures; STEP_RAW="$work/mutant.raw" CASE_ACTION=unlabeled FAKE_PERMISSION=write run_case false "$MAINT" 'fix/x'
   if ! grep -q 'nothing to do' <<<"$out"; then pass "B38 without the automatic-author gate a label event is no longer ignored"; else fail "B38 the no-op mutation changed nothing" "$out"; fi
 fi
+
+# ── B40: THE DECISION IS A FUNCTION OF THE STATE, NEVER OF THE EVENT (nothing is cancelled, so the run that
+# finally reads the state may have been raised by anything: a review, a push, another label) ───────
+armed_pr() { echo '{"autoMergeRequest": {"mergeMethod": "SQUASH"}}' >"$work/fix/armed.json"; }
+fixtures; events labeled alice unlabeled alice; armed_pr
+CASE_ACTION=submitted CASE_APPROVED=true FAKE_PERMS="alice=write" run_case false alice 'fix/x'
+if [ "$st" = 0 ] && ! armed && disarmed; then pass "B40 unlabel, then a stranger's review: the run raised by the review still disarms"; else fail "B40 a review hid the unlabel (exit $st)" "$out"; fi
+fixtures; events labeled alice unlabeled alice labeled alice; armed_pr
+CASE_ACTION=labeled CASE_APPROVED=false FAKE_PERMS="alice=write" run_case false alice 'fix/x'
+if [ "$st" = 0 ] && ! armed && disarmed; then pass "B40 dismissal, then the label toggled: the labeled run disarms what no approval covers"; else fail "B40 a labeled run left an unapproved pull request armed (exit $st)" "$out"; fi
+fixtures; events labeled alice unlabeled alice; armed_pr
+CASE_ACTION=synchronize FAKE_PERMS="alice=write" run_case false alice 'fix/x'
+if [ "$st" = 0 ] && ! armed && disarmed; then pass "B40 a push run disarms a pull request whose label is gone"; else fail "B40 a push run left an unlabelled pull request armed (exit $st)" "$out"; fi
+# A stale review (an old head) after the owner's push: judged on the current head, arms nothing on the old one.
+fixtures
+CASE_ACTION=submitted CASE_HEAD="$O1" FAKE_PERMISSION=write run_case false "$MAINT" 'fix/x'
+if [ "$st" = 0 ] && ! armed && grep -q 'head moved' <<<"$out"; then pass "B40 a stale review run neither arms the old head nor fails"; else fail "B40 a stale-head run armed or failed (exit $st)" "$out"; fi
+if grep -qE '^  cancel-in-progress: false$' "$wf" && grep -qF '# canari-only:shared cancel-in-progress: true' "$wf"; then pass "B40 nothing is cancelled, and the siblings' line stays declared"; else fail "B40 the concurrency no longer says nothing is cancelled"; fi
 
 # The approval gates (B39): each one cut out must flip the case that depends on it.
 case_label_no_approval() { fixtures; events labeled alice; CASE_ACTION=labeled CASE_APPROVED=false FAKE_PERMS="alice=write" run_case false alice 'fix/x'; }
@@ -1101,7 +1119,7 @@ if cmp -s "$work/step.raw" "$work/mutant.raw"; then fail "B38 the fail-closed di
   STEP_RAW="$work/mutant.raw" case_unknown_verdict
   if ! disarmed; then pass "B38 without the fail-closed gate an unreadable verdict leaves the pull request armed"; else fail "B38 the fail-closed mutation still disarmed" "$out"; fi
 fi
-sed -E 's/synchronize \| submitted \| dismissed\) disarm_if_armed/never) disarm_if_armed/' "$work/step.raw" >"$work/mutant.raw"
+sed -E 's/disarm_if_armed "its approval does not cover the current commit"/true/' "$work/step.raw" >"$work/mutant.raw"
 if cmp -s "$work/step.raw" "$work/mutant.raw"; then fail "B38 the withdraw-on-push gate was not found"; else
   STEP_RAW="$work/mutant.raw" case_push_unapproved
   if ! disarmed; then pass "B38 without the withdraw gate a push after the approval stays armed"; else fail "B38 the withdraw mutation still disarmed" "$out"; fi

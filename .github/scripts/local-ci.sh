@@ -426,7 +426,8 @@ require_tools() {
   # Said before a run of minutes, not three minutes into it. docs-private-guard decides: it refuses an
   # unset variable only where the private notes folder exists (a maintainer's machine), else it says so.
   if [ -z "${DOCS_PRIVATE_DENYLIST_FILE:-}" ]; then
-    if [ -d "$ROOT/../../canari-private-docs" ]; then
+    main_checkout="$(cd "$(git rev-parse --path-format=absolute --git-common-dir)/.." && pwd)"
+    if [ -d "$main_checkout/../../canari-private-docs" ]; then
       say "local-ci: DOCS_PRIVATE_DENYLIST_FILE is not set and this machine holds the private notes: the push will be refused until it names the list, or says: export DOCS_PRIVATE_DENYLIST_FILE=none"
     else
       say "local-ci: DOCS_PRIVATE_DENYLIST_FILE is not set: the named-infrastructure half of the private-data scan DID NOT RUN here (the pattern half did). CI runs the pattern half on every pull request; set the variable to the out-of-repo list if you hold one."

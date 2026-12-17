@@ -4026,7 +4026,7 @@ Every check dropped from the hooks is covered by the CI job named for it in the 
 
 **The push merges nothing any more.** It used to merge `origin/main` into the branch so the run tested what CI tests, which rewrote the contributor's history and made every push after a main move fail once ("push again"). CI tests the pull request MERGED onto the current main anyway (GitHub's merge ref) and shows a conflict on the page, so the merge earned nothing the hook needed: the range is the branch's own commits since it left main (`git merge-base HEAD origin/main`), or, for a release branch or a tag, since what the remote holds under that name. A push to `main` is refused by name.
 
-**The denylist half of the private-data scan is local and optional.** `DOCS_PRIVATE_DENYLIST_FILE` names the out-of-repo list of infrastructure names; `none`, `docs-private-guard.test.mjs` runs its pattern half only and says on stderr that the named half DID NOT RUN (a missing FILE is still refused). **Unset is refused only on a machine that holds the private notes** - a fact read locally, the folder `../../canari-private-docs` (relative to the repository) exists, and only a maintainer has it: the refusal gives the exact line, `export DOCS_PRIVATE_DENYLIST_FILE=none`, or the path of the list. Any other machine (a contributor's first push) is told the named half did not run and goes on. The push prints the same notice beforehand. A maintainer who holds the list sets the variable once; CI declares `none`. Before 2026-12-16 an unset variable refused every push, which stopped every first push of a contributor.
+**The denylist half of the private-data scan is local and optional.** `DOCS_PRIVATE_DENYLIST_FILE` names the out-of-repo list of infrastructure names; `none`, `docs-private-guard.test.mjs` runs its pattern half only and says on stderr that the named half DID NOT RUN (a missing FILE is still refused). **Unset is refused only on a machine that holds the private notes** - a fact read locally, the folder `../../canari-private-docs` (relative to the MAIN checkout, found through `git rev-parse --git-common-dir`, so a worktree at any depth counts) exists, and only a maintainer has it: the refusal gives the exact line, `export DOCS_PRIVATE_DENYLIST_FILE=none`, or the path of the list. Any other machine (a contributor's first push) is told the named half did not run and goes on. The push prints the same notice beforehand. A maintainer who holds the list sets the variable once; CI declares `none`. Before 2026-12-16 an unset variable refused every push, which stopped every first push of a contributor.
 
 **The complete local plan is a command, not a hook:** `bash .github/scripts/local-ci.sh all` (`make run-ci`) runs everything a workstation can (the WASM through the machine cache, `frontend-lint`, the related vitest run, the services, the crates), for whoever wants it before a risky change. No hook calls it, and the `ready` / `ready-check` commands and the draft/ready weights are gone: a pull request is made ready with `gh pr ready`, and `CI passed` is the verdict.
 
@@ -4118,7 +4118,7 @@ Both names live ONCE, in the workflow's top-level `env` (`MAINTAINER_LOGIN`, `RE
 | a fork | any | never armed (the job's own `if`); a maintainer merges it by hand with the admin role. A review on a fork's pull request skips the job: no red run |
 | anyone | the pull request touches the owner's files | never, label and approval or not |
 | an author with triage or read access | any | never: the author check refuses them first |
-| any other label | `labeled` / `unlabeled` | the approval, mint and guard steps are skipped, and the event has its own concurrency group so it cannot cancel a run that arms |
+| any other label | `labeled` / `unlabeled` | the approval, mint and guard steps are skipped (and nothing is cancelled anyway) |
 
 **Who may put the label on.** The author, or anybody else with write access to the repository (the same
 people who could enable auto-merge by hand): the label is believed only when its latest `labeled` event
@@ -4140,13 +4140,21 @@ needed" - and for a valid approval; `pending`, never red, otherwise), and it han
 head it judged to the arming step through its outputs. That step arms only on `true` for the SAME head it
 arms, and the direct merge of an already mergeable pull request is inside that step, so **the arming and
 the direct merge wait for the one function**. A review raises `pull_request_review`, which runs the same
-job in the same concurrency group, so an approval arrives as an arming when the label was already there. The
+job in the same concurrency group, so an approval arrives as an arming when the label was already there.
+**The decision is a function of the STATE, never of the event**: last label event `unlabeled`, or a verdict that is not `true`
+(or a label put by a triage account) = disarm if armed; never labelled = a writer's own arming is left alone. And **nothing is
+cancelled** (`cancel-in-progress: false`; GitHub keeps the newest pending run, which reads the state after every older one):
+a cancelled run could be the one about to disarm, and its successor, seeing the label already gone, would do nothing. That
+queued run is also the re-check after an arming: any label, review or push that lands after the verdict raises its own run,
+which runs after the current one and disarms if the state changed. It also removes the case of an old head's review run
+cancelling the owner's push run. The
 rules: the latest review of each login that says something counts (a comment changes nothing); it must be
 `APPROVED`, on the head commit as read NOW; by a login other than the author and other than anybody who
 authored or committed a commit of the branch (a maintainer who pushed reviews their own work); whose
 repository `role_name` is in `MAINTAINER_ROLES` (`admin maintain`, the roles, not a list of logins: the
-yearly handover is a settings change). A dismissed approval, a later change request, a reader's or a plain
-write account's approval do not count. An approver whose role cannot be read is skipped and said, and does
+yearly handover is a settings change). A dismissed approval, the same maintainer's later change request, a reader's or a plain
+write account's approval do not count. **A change request by ANOTHER maintainer does not cancel an approval**: only the
+approval of the head is read, so the second maintainer must dismiss or review again (a known limit, stated rather than hidden). An approver whose role cannot be read is skipped and said, and does
 not hide another valid one; if no valid one exists the verdict is `unknown`, which fails closed. The step
 is not named like the context it posts, so a green job can never satisfy the required check.
 `maintainer-approval.test.sh` and `arm-auto-merge-app.test.sh` (B39) pin each case and a mutation of each
@@ -4169,8 +4177,8 @@ App's direct merge reads the same verdict as the arming, not the ruleset. **Pull
 that moment** carry no such status on their head, so the ruleset would hold them at "Expected": close and
 reopen each (the `reopened` event posts it), or post it by hand for an exempt author
 (`gh api repos/emse-students/canari/statuses/<head sha> -f state=success -f context="Maintainer approval"
--f description="Not needed: an automatic author"`). A fork's pull request gets no status from its
-reviews (the job is skipped): its maintainer merges it by hand with the admin role, as today. Pull
+-f description="Not needed: an automatic author"`). A fork's pull request gets no status at all (the job is skipped): once the ruleset requires it, it shows
+"Expected" and a maintainer merges it by hand with the admin role, as today. Pull
 requests opened by a workflow with `GITHUB_TOKEN` raise no event and would never get the status: none
 exists (the lockfile refresh opens its own with the App token, which raises it).
 

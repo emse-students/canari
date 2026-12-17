@@ -104,8 +104,22 @@ function refuse(message) {
  * maintainer has it. Such a machine must name the list, or say `none` on purpose; any other machine
  * declares the absence like `none` does (CI, owner 2026-10-28: CI holds no copy).
  */
-/** The folder that marks a machine as holding the private operations notes (a maintainer's). */
-export const PRIVATE_NOTES_DIR = resolve(ROOT, '..', '..', 'canari-private-docs');
+/**
+ * The folder that marks a machine as holding the private operations notes (a maintainer's). It is
+ * resolved from the MAIN checkout (`git rev-parse --git-common-dir`), so a worktree at any depth finds
+ * the same folder; outside a git repository the given root stands in.
+ */
+function privateNotesDir() {
+  let main = ROOT;
+  try {
+    const common = execFileSync('git', ['rev-parse', '--path-format=absolute', '--git-common-dir'], { cwd: ROOT, encoding: 'utf8' }).trim();
+    main = resolve(common, '..');
+  } catch (error) {
+    console.error(`docs-private-guard: no git common dir under ${ROOT} (${error.message.split('\n')[0]}); the root stands in for the main checkout`);
+  }
+  return resolve(main, '..', '..', 'canari-private-docs');
+}
+export const PRIVATE_NOTES_DIR = privateNotesDir();
 function loadDenylist() {
   const file = process.env.DOCS_PRIVATE_DENYLIST_FILE;
   if (!file) {

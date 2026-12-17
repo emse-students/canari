@@ -63,7 +63,7 @@ case "$2" in
     for kv in ${FAKE_ROLES:-}; do [ "${kv%%=*}" = "$login" ] && { echo "${kv#*=}"; exit 0; }; done
     echo read
     ;;
-  repos/o/r/statuses/*) ;;
+  repos/o/r/statuses/*) if [ "${FAKE_POST_FAIL:-}" = 1 ]; then echo "HTTP 403" >&2; exit 1; fi ;;
   *) echo "unexpected $*" >&2; exit 1 ;;
 esac
 SH
@@ -171,6 +171,12 @@ expect "and neither does one who only committed them" pending
 fixtures "$(review boss APPROVED "$HEAD")" "$(review other APPROVED "$HEAD")"; echo '[{"author": {"login": "alice"}, "committer": {"login": "boss"}}]' >"$work/fix/commits.json"
 FAKE_ROLES="alice=write boss=admin other=maintain" run_case alice
 expect "another maintainer's approval still counts when the pusher's does not" success
+# A status that cannot be posted is not a verdict: unknown for a contributor (the guard fails closed),
+# a red step for an automatic author.
+fixtures "$(review boss APPROVED "$HEAD")"; FAKE_POST_FAIL=1 FAKE_ROLES="alice=write boss=admin" run_case alice
+if [ "$verdict" = unknown ]; then pass "a status that cannot be posted turns even an approval into verdict unknown"; else fail "a failed post kept the verdict '$verdict'" "$out"; fi
+fixtures; FAKE_POST_FAIL=1 run_case "$MAINT"
+if [ "$st" != 0 ]; then pass "an automatic author whose status cannot be posted fails the step"; else fail "an unposted exempt status passed" "$out"; fi
 # ── the roles are configuration, written once ─────────────────────────────────────────────────────
 if [ "$ROLES" = "admin maintain" ] && [ "$(grep -c '^  MAINTAINER_ROLES:' "$wf")" = 1 ]; then pass "the maintainer roles are 'admin maintain', written once in the workflow env"; else fail "MAINTAINER_ROLES is '$ROLES' or repeated"; fi
 # The only job is the arming one, named unlike the status it posts (a green job named like a required
