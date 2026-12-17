@@ -1,0 +1,47 @@
+name: Gradle cache of the Android app
+description: >-
+  The ~/.gradle downloads of the Android app build, under ONE key. `ci.yml` (compile-android-app)
+  saves it from main, `android.yml` (the release) restores it read-only: the key lives here so the two
+  can never disagree on what it covers (docs/wiki/cicd.md, "The Gradle cache key names every file that
+  declares an Android dependency").
+
+inputs:
+  save:
+    description: "'true' restores and saves (CI), 'false' only restores (a release)"
+    required: false
+    default: 'true'
+
+runs:
+  using: composite
+  steps:
+    # EVERY FILE THAT DECLARES AN ANDROID DEPENDENCY is hashed, not only the app's: a plugin's
+    # `build.gradle.kts` (frontend/src-tauri/plugins, patches) adds dependencies the app's own files do
+    # not mention. A key that left them out HIT the cache of main with a new dependency missing from
+    # it (activity-ktx pulled kotlinx-coroutines 1.7.3 into the gallery plugin), so the build
+    # downloaded it from Maven Central and met a 429 - on every pull request, until the key moved.
+    - name: Name the cache key
+      id: key
+      shell: bash
+      env:
+        KEY: gradle-app-${{ runner.os }}-${{ hashFiles('frontend/src-tauri/gen/android/**/*.gradle*', 'frontend/src-tauri/gen/android/**/*.kts', 'frontend/src-tauri/gen/android/gradle/wrapper/gradle-wrapper.properties', 'frontend/src-tauri/plugins/**/*.gradle*', 'frontend/src-tauri/plugins/**/*.kts', 'frontend/src-tauri/patches/**/*.gradle*', 'frontend/src-tauri/patches/**/*.kts', '.github/scripts/android-app-compile.sh') }}
+      run: echo "key=$KEY" >> "$GITHUB_OUTPUT"
+
+    - name: Restore and save the Gradle downloads
+      if: ${{ inputs.save == 'true' }}
+      uses: actions/cache@v6
+      with:
+        path: |
+          ~/.gradle/caches
+          ~/.gradle/wrapper
+        key: ${{ steps.key.outputs.key }}
+        restore-keys: gradle-app-${{ runner.os }}-
+
+    - name: Restore the Gradle downloads (written by main)
+      if: ${{ inputs.save != 'true' }}
+      uses: actions/cache/restore@v6
+      with:
+        path: |
+          ~/.gradle/caches
+          ~/.gradle/wrapper
+        key: ${{ steps.key.outputs.key }}
+        restore-keys: gradle-app-${{ runner.os }}-
