@@ -1,4 +1,5 @@
 <script lang="ts">
+  import Button from '$lib/components/ui/Button.svelte';
   /**
    * The Tous / Mentions / Aucune control - ONE component for a salon (`ChannelSettingsPanel`) and a
    * private conversation (`ChatGroupPanel`), which have the same three levels. It draws and reports
@@ -65,7 +66,8 @@
     >
       {#each options as option (option.value)}
         {@const Icon = option.icon}
-        <button
+        <Button
+          variant="bare"
           type="button"
           role="radio"
           aria-checked={level === option.value}
@@ -78,7 +80,7 @@
         >
           <Icon size={18} strokeWidth={2.5} />
           {option.label()}
-        </button>
+        </Button>
       {/each}
     </div>
   {/if}

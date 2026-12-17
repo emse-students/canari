@@ -1,4 +1,5 @@
 <script lang="ts">
+  import Button from '$lib/components/ui/Button.svelte';
   import { MonitorSmartphone } from '@lucide/svelte';
   import { resolve } from '$app/paths';
   import { dismissDeviceNotice, type OwnDeviceNotice } from '$lib/utils/chat/deviceNotices.svelte';
@@ -76,18 +77,13 @@
         class="bg-cn-surface-alt text-text-main hover:bg-accent/30 inline-flex min-h-11 items-center rounded-full px-4 font-semibold"
         onclick={() => dismissDeviceNotice(notice.key)}>{m.device_notice_view()}</a
       >
-      <button
-        type="button"
-        class="bg-cn-surface-alt text-text-main hover:bg-accent/30 inline-flex min-h-11 items-center rounded-full px-4 font-semibold disabled:opacity-50"
-        disabled={revoking}
-        data-device-notice-not-me
-        onclick={notMe}>{m.device_notice_not_me()}</button
+      <Button variant="soft" disabled={revoking} data-device-notice-not-me onclick={notMe}
+        >{m.device_notice_not_me()}</Button
       >
-      <button
-        type="button"
-        class="bg-cn-surface-alt text-text-muted inline-flex min-h-11 items-center rounded-full px-4 font-semibold"
+      <Button
+        variant="soft"
         data-device-notice-dismiss
-        onclick={() => dismissDeviceNotice(notice.key)}>{m.device_notice_dismiss()}</button
+        onclick={() => dismissDeviceNotice(notice.key)}>{m.device_notice_dismiss()}</Button
       >
     </div>
   </div>

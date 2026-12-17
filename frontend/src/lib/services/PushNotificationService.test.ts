@@ -61,6 +61,10 @@ describe('startPushService - rotation de token FCM', () => {
     // Android takes a wake-up push, and every registration says so: the server writes
     // `push_token.wakeCapable` from it, false when absent.
     expect(JSON.parse((vi.mocked(globalThis.fetch).mock.calls[0][1] as any).body).wake).toBe(true);
+    // At version 2 (WP-W4): it takes the envelope wake too, so a sendPushToUser push may be a wake.
+    expect(JSON.parse((vi.mocked(globalThis.fetch).mock.calls[0][1] as any).body).wakeVersion).toBe(
+      2
+    );
     // And the group-call protocol it carries (WP-GC2): the server rings it for a group call only so.
     expect(
       JSON.parse((vi.mocked(globalThis.fetch).mock.calls[0][1] as any).body).groupCallVersion
@@ -99,6 +103,7 @@ describe('startPushService - rotation de token FCM', () => {
     // The owner's order of 2026-11-02: no wake-up push on iOS until its notification P1 is closed,
     // so an iPhone says `false` and keeps the full push whatever `push_mode` holds.
     expect(body.wake).toBe(false);
+    expect(body.wakeVersion).toBe(0);
   });
 
   it('desktop (ni Android ni iOS) est un noop : aucune registration', async () => {

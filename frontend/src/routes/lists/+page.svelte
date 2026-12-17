@@ -1,4 +1,5 @@
 <script lang="ts">
+  import Button from '$lib/components/ui/Button.svelte';
   import { Log } from '$lib/utils/Log';
   import PageContainer from '$lib/components/layout/PageContainer.svelte';
   import { CARD_GRID } from '$lib/components/layout/cardGrid';
@@ -16,8 +17,9 @@
   import MyMembershipsSection from '$lib/components/associations/MyMembershipsSection.svelte';
   import { groupAssociationsForSelect } from '$lib/associations/selectGroups';
   import AssociationTile from '$lib/components/associations/AssociationTile.svelte';
-  import { ChevronDown } from '@lucide/svelte';
+  import { ChevronDown, ClipboardList } from '@lucide/svelte';
   import { m } from '$lib/paraglide/messages';
+  import EmptyState from '$lib/components/shared/EmptyState.svelte';
 
   let lists = $state<Association[]>([]);
   let myAssociations = $state<Association[]>([]);
@@ -89,13 +91,14 @@
       />
 
       {#if activeLists.length === 0}
-        <div
-          class="border-cn-border bg-cn-surface rounded-2xl border-2 border-dashed py-16 text-center"
-        >
-          <div class="mb-3 text-5xl">📋</div>
-          <h3 class="text-text-main mb-1 text-lg font-bold">{m.list_empty_title()}</h3>
-          <p class="text-text-muted text-sm">{m.list_empty_desc()}</p>
-        </div>
+        <EmptyState
+          layout="inline"
+          titleLevel="h3"
+          icon={ClipboardList}
+          title={m.list_empty_title()}
+          description={m.list_empty_desc()}
+          class="border-cn-border bg-cn-surface rounded-2xl border-2 border-dashed"
+        />
       {:else}
         {#each shelves as shelf (shelf.year)}
           <section class="space-y-3">
@@ -123,8 +126,8 @@
       <!-- Archived lists (collapsed by default) -->
       {#if archivedLists.length > 0}
         <section>
-          <button
-            type="button"
+          <Button
+            variant="bare"
             onclick={() => (showArchived = !showArchived)}
             class="text-text-muted hover:text-text-main flex w-full items-center gap-2 text-base font-bold transition-colors"
             aria-expanded={showArchived}
@@ -134,7 +137,7 @@
               class="transition-transform {showArchived ? 'rotate-180' : ''}"
             />
             {m.list_archived_heading({ count: archivedLists.length })}
-          </button>
+          </Button>
           {#if showArchived}
             <div class="mt-3 {CARD_GRID}">
               {#each archivedLists as list (list.id)}

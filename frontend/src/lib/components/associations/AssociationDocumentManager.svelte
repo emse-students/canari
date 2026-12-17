@@ -53,6 +53,7 @@
   import { composerDropZone } from '$lib/utils/composerDropZone';
   import DropOverlay from '$lib/components/shared/DropOverlay.svelte';
   import { formatFileSize } from '$lib/utils/fileSize';
+  import EmptyState from '$lib/components/shared/EmptyState.svelte';
 
   interface Props {
     associationId: string;
@@ -567,7 +568,7 @@
 
     <!-- Document list -->
     {#if stats.documents.length === 0}
-      <p class="text-text-muted py-8 text-center text-sm">{m.asso_doc_no_documents()}</p>
+      <EmptyState layout="inline" titleLevel="p" title={m.asso_doc_no_documents()} />
     {:else}
       <ul class="space-y-2">
         {#each stats.documents as doc (doc.id)}
@@ -588,8 +589,8 @@
               </p>
             </div>
             <div class="flex shrink-0 items-center gap-2">
-              <button
-                type="button"
+              <Button
+                variant="bare"
                 onclick={() => toggleVisibility(doc)}
                 disabled={isProtected(doc) || visibilityBusyId === doc.id}
                 title={isProtected(doc)
@@ -597,8 +598,8 @@
                   : doc.visibility === 'public'
                     ? m.asso_doc_visibility_make_private_title()
                     : m.asso_doc_visibility_make_public_title()}
-                class="inline-flex items-center gap-1.5 rounded-xl border px-2.5 py-2 text-xs font-bold transition-colors disabled:opacity-40
- {doc.visibility === 'public' && !isProtected(doc)
+                class="inline-flex items-center gap-1.5 rounded-xl border px-2.5 py-2 text-xs font-bold transition-colors disabled:opacity-40 {doc.visibility ===
+                  'public' && !isProtected(doc)
                   ? 'border-green-ok/40 bg-green-ok/10 text-green-ok'
                   : 'border-cn-border text-text-muted hover:text-text-main bg-(--cn-surface)'}"
               >
@@ -609,21 +610,21 @@
                   <EyeOff size={14} />
                   <span class="hidden sm:inline">{m.asso_doc_visibility_private()}</span>
                 {/if}
-              </button>
-              <button
-                type="button"
+              </Button>
+              <Button
+                variant="secondary"
+                icon
                 onclick={() => openRename(doc)}
                 title={m.asso_doc_rename_title()}
-                class="ui-icon-button border-cn-border text-text-muted hover:text-text-main rounded-xl border bg-(--cn-surface) transition-colors"
               >
                 <Pencil size={15} />
-              </button>
-              <button
-                type="button"
+              </Button>
+              <Button
+                variant="secondary"
+                icon
                 onclick={() => handleDownload(doc)}
                 disabled={downloadingId === doc.id}
                 title={m.asso_doc_download_title()}
-                class="ui-icon-button border-cn-border text-text-muted hover:text-text-main rounded-xl border bg-(--cn-surface) transition-colors disabled:opacity-40"
               >
                 {#if downloadingId === doc.id}
                   <div
@@ -632,15 +633,15 @@
                 {:else}
                   <Download size={15} />
                 {/if}
-              </button>
-              <button
-                type="button"
+              </Button>
+              <Button
+                variant="danger-outline"
+                icon
                 onclick={() => handleDelete(doc)}
                 title={m.common_delete_button()}
-                class="ui-icon-button border-red-err/30 bg-red-err/10 text-red-err hover:bg-red-err/20 rounded-xl border transition-colors"
               >
                 <Trash2 size={15} />
-              </button>
+              </Button>
             </div>
           </li>
         {/each}

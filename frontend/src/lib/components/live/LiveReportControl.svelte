@@ -1,4 +1,5 @@
 <script lang="ts">
+  import Button from '$lib/components/ui/Button.svelte';
   /**
    * THE VIEWER'S REPORT CONTROL (WP-L8, client half; Apple guideline 1.2 and the Play UGC policy ask
    * for a way to report objectionable content AND to block its author, from the content itself).
@@ -90,8 +91,8 @@
 </script>
 
 {#if !ownLive}
-  <button
-    type="button"
+  <Button
+    variant="bare"
     class="ui-icon-button focus-visible:ring-accent-icon rounded-full bg-black/30 outline-none hover:bg-black/50 focus-visible:ring-2"
     aria-label={m.live_report_button()}
     title={m.live_report_button()}
@@ -103,7 +104,7 @@
     data-live-report
   >
     <Flag size={22} aria-hidden="true" />
-  </button>
+  </Button>
 
   <ReportReasonDialog
     {open}
