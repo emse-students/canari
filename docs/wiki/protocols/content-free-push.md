@@ -1,7 +1,7 @@
 # Content-free push - the whole design (2026-11-04)
 
 **Step 1 built (switch OFF); WP-W3, the server half of step 2 (the envelope), built 2026-11-07
-behind the same switch and inert until a client declares version 2 (WP-W4); WP-W6 (`call_ring_end`
+behind the same switch and inert until a client declares version 2 (**WP-W4, the Android client, built 2026-12-16**: it declares 2); WP-W6 (`call_ring_end`
 without `groupId`) built 2026-11-17, unswitched; everything else is design.** Owner, 2026-11-04: start with the design. Goal: what
 Google (FCM) and Apple (APNs) receive is a wake-up and nothing they can read beyond it; the device
 fetches the rest from our server over our own TLS, decrypts it locally and builds the notification
@@ -127,11 +127,12 @@ the same way: it has nothing to admit.
   envelope answer carries (`internalAndroidFields`) - inert, since the Kotlin branch reads only its
   three ids and nothing in `dispatchPush` reads `title` or `body` before it. (`buildEnvelopeAnswer`
   would answer iOS exactly the four fields, but no iOS token is sent this push.)
-- **What WP-W4 must do before any version-2 Android token exists with the switch on**, or a woken
-  member's phone would admit no one: `onWakePush` handles `envelopeId`, fetches the envelope and
-  routes the `push` answer into `dispatchPush`; the welcome branch runs from that wake path in its
-  `WakeOrder` turn (pinned in `WakeAnswerTest`); `PUSH_WAKE_DECLARED.android = 2`. Until then no
-  token is at version 2, so the switch on changes nothing for this push.
+- **What WP-W4 owed before any version-2 Android token exists with the switch on**, or a woken
+  member's phone would admit no one, **BUILT 2026-12-16** ([as built](#wp-w4-as-built-2026-12-16)):
+  `onWakePush` handles `envelopeId`, fetches the envelope and routes the `push` answer into
+  `dispatchPush`; the welcome branch runs from that wake path in its `WakeOrder` turn (pinned in
+  `WakeAnswerTest`); `PUSH_WAKE_DECLARED.android = 2`. A token reaches version 2 only with the build
+  that carries this, so the order holds by construction.
 - **The send line is `[WELCOME_REQ] FCM welcome_request_pending ... mode=wake envelope=<8>`** (and
   `mode=full` for a full push), so the "sends minus served" count of section 5 sums it with
   `[SOCIAL_PUSH] sent ... mode=wake`; the fetch is the same `[PUSH_WAKE] served|gone envelope=<8>`.
@@ -489,6 +490,106 @@ Read PASS on the Mi 9T and the iPhone 12 on `1.7.0-alpha.10` ([readings](../devi
   The wake reads it exactly as a full push does, and a seed a wake's frame yields is stamped by the
   same decrypt, so the label needs nothing from the wake.
 
+### WP-W4 as built (2026-12-16)
+
+The Android client of the envelope wake. **Switch untouched, nothing server-side changed**: the server
+already answered `GET /mls/push/wake?envelopeId=`; this is the declaration and the receiver.
+
+- **The declaration.** `PUSH_WAKE_DECLARED` is now a version per platform (`android: 2`, `ios: 0`).
+  The registration sends `wakeVersion` and, beside it, `wake: true` for a server that predates
+  versions. The token's `wakeVersion` becomes 2 only once a build carrying this registers.
+- **One identity, two sources** (`WakeAnswer.refOf`, `WakeAnswer.Source`). A wake names exactly one of
+  `queuedMessageId` (an MLS row, answered `frame`) and `envelopeId` (answered `push`); neither, or
+  both, is a server defect logged at ERROR with nothing fetched. The request names the id parameter of
+  its source (`WakeAnswer.query`; the server refuses both together), and each source refuses the other's
+  answer status.
+- **How each envelope type is routed.** The answer is the full push's data map, so it enters
+  `dispatchPush` and `routePush` takes it by `type`, in the wake's `WakeOrder` turn: `welcome_request_pending`
+  -> `runSerializedWithWakeLock("welcome_bg")` -> `processWelcomeRequestBackground` (the full background
+  admission, in arrival order with every other push); `social` and `form_reminder` -> the simple
+  notification branch (reactions and join asks are `social`); `channel` -> `handleChannelMessage` on the
+  lane; `channel_read` -> the cancellation on `WS_NOTIF_LANE`. `WakeAnswer.ENVELOPE_TYPES` lists exactly
+  these; a type outside it is refused at classification (`push-unknown-type`, ERROR) because it would
+  fall through `routePush` into the MLS decrypt ladder. `pushWakeCompiled.test.ts` asserts every entry has
+  a `routePush` branch. `call_ring` and `call_ring_end` never travel as envelopes.
+- **In front the envelope is still fetched**: a wake names no kind, and a post, a form reminder and a
+  salon read act in front (`ForegroundGuard`), which only the fetched type can tell; `routePush`'s guard
+  then drops what must not act. A queued row keeps its early return (the WebSocket drains it).
+- **The account is bound at arrival and asked at dispatch** (`WakeAnswer.sameAccount`): a switch in
+  between drops the map at WARN `[PUSH_WAKE] account-switched`, so a welcome request is never admitted
+  against the other account's state. A held envelope is checked the same way at replay.
+- **A held envelope is replayed** like a queued wake (a server that never answered, or a window that
+  closed): the same store, job, pass and `WakeOrder` ticket; `HeldFrames.WakeStep.Dispatch` runs the
+  replayed answer through `dispatchPush` instead of an MLS decrypt, and a visible one's "could not be
+  loaded" line is withdrawn as a drawn one's.
+- **What it does NOT change in the measure (G6).** The device report (`X-Canari-Wake-Report`) counts the
+  visible MLS wakes only: an envelope wake bumps none of `received`, `foreground`, `held`, `failed`,
+  `recovered`. The server counts an envelope under its own code (`envelope` in `push_wake_daily`,
+  already the case since WP-W3), so `message/visible` and `message/silent` read as before. An owed
+  report still rides an envelope fetch (the server counts it on that route too), which only delivers
+  counts of earlier MLS wakes sooner.
+- **A drawing envelope is dispatched once, by its id; the admission is not ledgered** (reviews of
+  #4963). The ledger sits in the DRAWING branches of `routePush`, never in `dispatchEnvelope`, because
+  only the branch knows when the work ended: `WakeAnswer.ledgered(type)` is `social` (a reaction
+  included), `form_reminder`, `channel`. The claim is taken INSIDE the work's own thread or lane task
+  (one that never starts leaves none) and settled exactly once on every exit, in a `finally`:
+  recorded when the work ENDED, given back when it threw. Social ends when the banner was posted or
+  notifications are off for the app (a final decision; a throw is not). A channel push returns a
+  `ChannelEnd`: `ENDED` (a banner, or a deliberate non-draw: foreground, read elsewhere, already
+  alerted), `NOT_ENDED` (claim given back), or `HANDED_ON` when it re-queued itself behind a Welcome
+  and the LANE TOOK the re-queue (the requeued run owns the claim; a refused submit returns
+  `NOT_ENDED`, so nothing stays BUSY). A generic banner posted while the seed is late is a draw: the
+  held frame redraws it in place (`supersedes = stamp`), so a refused redelivery adds no second banner.
+  The claim is never a "done": a process that dies mid-work leaves a claim another run re-takes.
+- **`welcome_request_pending` and `channel_read` are NOT ledgered, so a redelivery and a replay always
+  run them.** The admission is idempotent by construction: the Add is staged in `mls.bin`, one Redis
+  add-lock serializes it, and the server accepts one commit per epoch, so a second run finds the member
+  already staged or already added and does nothing; the full push had no ledger either and already ran it
+  once per delivery. A salon read is a pure cancellation.
+- **One table of types** (`WakeAnswer.ROUTES`): `ENVELOPE_TYPES`, `ledgered` and `dispatchVerdict` all
+  read it. `routePush` (a chain of `msgType ==` tests) cannot, so `pushWakeCompiled.test.ts` asserts its
+  branches name exactly the table's keys.
+- **Envelope ids have their own book** (`DrawnWakes.Book.ENVELOPES`, `envelope_draws.json`, capped at
+  200) beside the message book (`wake_draws.json`, 500): a burst of envelopes can never evict a message
+  id, and both caps are asserted in `HeldFramesTest`. A live success settles a held copy of the same
+  envelope (`supersedeHeldWake`), so "copy A held, redelivery B succeeded, A's replay" cannot draw
+  twice. The notification tag = `envelopeId` of the plan is not built: the ledger is what dedupes.
+- **A held VISIBLE envelope is cleared by a PROVEN foreground session, never by a resume** (second
+  review of #4963). A resume proves nothing: the app may open offline, or stop at the PIN gate, and a
+  settled wake would be a notice lost for good. The proof is a registration the server ANSWERED (it
+  sweeps the server's envelopes) in the SAME foreground session: the page asks `canariWakes.begin()`
+  before sending (a counter bumped at every `onResume`), and calls `canariWakes.proven(begun)` only when
+  the answer came with a row written (`PushNotificationService`, `wakeSession.ts`; a skipped, failed or
+  superseded registration proves nothing, and a registration needs the unlocked session, so the PIN gate
+  never proves). Native accepts it only if `HeldFrames.sessionProven` holds (same session, in front,
+  phone unlocked), then `HeldFrameWorker.sessionProven` settles the held envelopes that would draw
+  (`clearedBySyncedSession`). The SILENT admission is never cleared. `takenOverByApp` (the resume)
+  cancels the jobs and settles nothing; the "could not be loaded" line is withdrawn there only while no
+  envelope wake is held (`retireWakeLine`), else with the proof. No timer, no heuristic. A registration
+  skipped because nothing changed (a WARM resume) sends nothing and proves nothing: the wake then
+  replays when the app leaves the front, at worst one banner for content the app already showed. No
+  safe second proof exists today: the one authoritative read the page makes in that session, the
+  notification bell's list (`postNotifStore.load`), has no row for every social push (a live start, a
+  join request have none) and none for a salon message, so clearing on it could lose a notice. Left
+  documented, not guessed.
+- **What the proof settles, and what keeps the line** (third review of #4963): only the wakes held
+  BEFORE the session's `begin()`, by a durable hold sequence (`HeldFrame.seq`, bumped at every hold,
+  recorded by `canariWakes.begin()`, compared as `seq <= beforeSeq`; a redelivery takes the newer
+  number), never a clock. The "could not be loaded" line stays only while a held VISIBLE envelope
+  wake is (`HeldFrames.visibleEnvelopeWakesHeld`): a held silent admission draws nothing, so it never
+  keeps the line up.
+- **The failure line of an envelope** (`WakeAnswer.failureLine`, decided at failure time). In front: none
+  (the full push was dropped silently by the foreground guard, and the open app has the content), but a
+  network failure still HOLDS the wake. In the background: drawn on the SILENT channel (ANY failed background envelope line is quiet, unmuted conversations included), because an
+  envelope wake carries no `notifLevel` (it names no kind, so the server cannot say whether the
+  conversation is muted or mentions-only) - a muted conversation never rings. No level was added to the
+  wake, so what Google sees is unchanged. A queued row keeps its level.
+- **A replay reports what happened** (`HeldFrames.Replay`): `UPGRADED` (a notification was drawn),
+  `HANDLED` (dispatched, nothing drawn: an admission, a salon read, a silent push), `GONE` (drawn by an
+  earlier copy, or signed out), `DRAWING` (another copy is dispatching it), `FOREGROUND` (the app is in
+  front and the type does not act there, `ForegroundGuard`: kept for the hand-back). The "could not be
+  loaded" line is withdrawn for every verdict that made it false.
+
 ### Who writes `push_context.json`, and when (2026-11-07)
 
 Every background reader - `MlsContextLoader.readPushContext` (Android), the NSE and `canari_push.mm`
@@ -558,7 +659,8 @@ biometric sign-in.
   would otherwise be woken. Removed with `wakeCapable`. A registration body says `wakeVersion`
   (an integer, capped at 2 - versions are cumulative, so a newer binary is woken for what this server
   can send) or the step-1 `wake: true` (= 1); an unreadable `wakeVersion` is stored 0 and accused.
-  The clients still send `wake: true` - WP-W4 makes Android send `wakeVersion: 2`.
+  Android sends `wakeVersion: 2` and `wake: true` together since WP-W4 (2026-12-16), so a server that
+  predates versions reads it as 1; iOS sends `wakeVersion: 0` and `wake: false`.
 - **Order, as the owner set it on 2026-11-02**: Android first, on dev, then production; iOS declares
   only once its extension readings are taken. The iOS constant stays `false` until then.
 - **Legacy rows** ([legacy-compatibility](../legacy-compatibility.md)): the `legacyTitle` /
@@ -630,7 +732,7 @@ both platforms and deletes the full builders, `push_mode` and the legacy-sentenc
 | WP-W3 | **BUILT 2026-11-07, switch OFF** (see section 3.2 "as built"): `push_envelope` (one table - Q2 revised), `wakeVersion` ADDED (no backfill - section 8), `sendPushToUser` stores and wakes when `push_mode = wake` and `wakeVersion >= 2`, the fetch answers `{status: 'push', fields, presentation}`; the step-1 MLS answer gains `presentation` too | **Passed**: jest (`push-payload.spec.ts`: the fetched map the same key/value set as the full push for a salon, a social comment, a chat reaction, a salon read and a join ask, on both platforms, and `presentation` equal to the full push's `aps`; `messaging.push-envelope.spec.ts`: every branch of the send decision; `push.controller.wake.spec.ts`: register and fetch) and PostgreSQL (`046_push_envelope.integration.spec.ts`: the migration replayed twice; a lost response fetched again is `served` twice, never `gone`; each of the three deaths deletes exactly its rows; the cap evicts served first, then silent, and WARNs only for an unserved banner, and takes a new silent envelope at once on a full device; same-salon `channel_read` collapses; `foreign` for another registration; a registration deleted under a store costs that device alone, and two concurrent stores keep one read envelope per salon and never pass the cap, both proven with a second session holding the row lock; store, serve and `buildEnvelopeAnswer` give the same key/value set as `buildInternalAndroidHalf` and the APNs custom keys through jsonb). The orphan-body gate fell with the body table. **Owed before the switch moves for a version-2 device**: the production volume counts of section 9, written here |
 | WP-W3b | **BUILT 2026-11-21, switch OFF** (section 2, "as built"): `sendFcmWelcomeRequestPending` stores its map in an envelope and sends a silent wake to `wakeVersion >= 2` Android tokens (no client declares 2 yet); never sent to an iPhone, nor to the requester's own device (decided under delegation, principle 1) | **Passed**: jest (`messaging.push-envelope.spec.ts`: a version-2 Android token receives `type=wake`, `envelopeId`, `silent=true` and nothing naming the group or the requester; an iOS token of any version receives nothing in either mode; the requester's own device nothing; a version-1 token, or the switch at `full`, the full push exactly; a mixed version-1 + version-2 account each its own; the switch read ONCE per send and an unreadable one accused once; one account stored at a time; `evicted` and `registration-gone` not woken, each with only `storeEnvelopes`'s one line. `push-payload.spec.ts`: the fetched map is the four fields, plus the empty `title` / `body` of every Android answer). **Owed**: WP-W4's three obligations (section 2) before any version-2 token exists with the switch on; on the Mi 9T, a new device's admission still wakes a closed member's phone - read with WP-W4's sitting |
 | WP-W3c | The held migration that DROPS `push_token.wakeCapable` | no reader of `wakeCapable` left in any shipped server; the approval line merged by the owner or the lead under the delegation, before the release carrying it |
-| WP-W4 | Android: envelope wakes (`envelopeId` -> fetch -> `dispatchPush`), the notification tag = `envelopeId` so a repeat answer redraws and never adds, the account bound at arrival and checked at dispatch, `PUSH_WAKE_DECLARED.android = 2` | `:app:compileArmDebugKotlin`; JVM tests (`WakeAnswerTest` for `push`, a repeated answer for one `envelopeId` drawing one notification, `WakeOrderTest` for an envelope ticket between a Welcome and its salon, a switch between arrival and dispatch); vitest `pushWakeCompiled.test.ts` extended; then on the Mi 9T: a salon text, a comment, a chat reaction, each with content; the blind-banner `not-inlined` reason reads zero on wake |
+| WP-W4 | **BUILT 2026-12-16, not yet read on a phone** ([as built](#wp-w4-as-built-2026-12-16)). Android: envelope wakes (`envelopeId` -> fetch -> `dispatchPush`), the notification tag = `envelopeId` so a repeat answer redraws and never adds, the account bound at arrival and checked at dispatch, `PUSH_WAKE_DECLARED.android = 2` | `:app:compileArmDebugKotlin`; JVM tests (`WakeAnswerTest` for `push`, a repeated answer for one `envelopeId` drawing one notification, `WakeOrderTest` for an envelope ticket between a Welcome and its salon, a switch between arrival and dispatch); vitest `pushWakeCompiled.test.ts` extended; then on the Mi 9T: a salon text, a comment, a chat reaction, each with content; the blind-banner `not-inlined` reason reads zero on wake |
 | WP-W5 | iOS: envelope wakes in the extension and in `canari_push.mm`, applying the answer's `presentation` (thread, sound, interruption level), the notification identifier = `envelopeId`, the account check, the first-unlock cause evidence, `PUSH_WAKE_DECLARED.ios = 2` | the compile-only iOS job ([p2](../cicd.md#a-pull-request-compiles-the-ios-app-unsigned-compile-ios-app-2026-11-04)) green; iPhone 12: reading 2 of the backlog entry for DMs, then salons and social, `[NSE_OUTCOME] kind=wake outcome=decrypted`, `peakMB` read for the largest salon; two reactions to one post and two salon messages stack under ONE thread each with their own sounds (the grouping a full push gives today) |
 | WP-W6 | **BUILT 2026-11-17** (section 6): `call_ring_end` drops `groupId` (N2: the ring itself is unchanged) | jest: the ring-end payload's keys are exactly `type`, `callId`, `reason`; the Android and iOS ring-end handlers find the ring by `callId` alone (a test that would fail if either still read `groupId`); one ring hung up by the caller, read on both phones locked |
 | WP-W7 | Retire the `full` path (N3): raise `minClientVersion` to the first stable declaring version 2 on both platforms; the register and the privacy policy say "a wake-up and an opaque id" for every push but a ring | the two readings of section 8.1 under their thresholds, written into the `legacy-compatibility.md` row; then the full builders, `push_mode` and the legacy-sentence shim deleted in one pull request |

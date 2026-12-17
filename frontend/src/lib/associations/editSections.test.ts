@@ -236,8 +236,12 @@ describe('which sections a reader may open', () => {
     ]);
     const plain = editRights(none, 'list');
     expect(visibleEditSections(plain, LIST_EDIT_SECTIONS)).toEqual(['profile']);
-    // A list's audience stays the BDE's: no block of its profile.
-    expect(kindHasBlock('list', 'audience')).toBe(false);
+    // Its audience is a block of its profile, drawn for its BDE and the platform admin only.
+    expect(kindHasBlock('list', 'audience')).toBe(true);
+    expect(mayOpenEditBlock('audience', plain)).toBe(false);
+    expect(mayOpenEditBlock('audience', editRights({ ...none, isSuperAdmin: true }, 'list'))).toBe(
+      true
+    );
   });
 
   it('moves a payout-only member off the refused shop (the legacy payments link) to collection', () => {

@@ -110,14 +110,18 @@ export const CALLS_VIDEO_ENABLED = CALLS_ENABLED;
 export const LIVE_ENABLED = true;
 
 /**
- * Whether THIS build declares, per platform, that it takes a content-free wake-up push (owner,
- * 2026-11-02; docs/wiki/backlog.d/push-payloads-content-free-push.md). Sent as
- * `wake` in every push registration, and the server writes `push_token.wakeCapable` from it - the
- * second lock beside the estate's `push_mode`, so a platform declared `false` keeps the full push
- * whatever the switch says.
+ * Which content-free wake-up push THIS build takes, per platform (the `wakeVersion` of its push
+ * registration; owner, 2026-11-02; docs/wiki/backlog.d/push-payloads-content-free-push.md). Sent as
+ * `wakeVersion` in every push registration (and `wake: true` beside it for a server that predates
+ * versions), and the server writes `push_token.wakeVersion` / `wakeCapable` from it - the second lock
+ * beside the estate's `push_mode`, so a platform declared `0` keeps the full push whatever the
+ * switch says. Versions are cumulative, as the server reads them (`push-mode.ts`): `1` takes an MLS
+ * frame as a wake (`queuedMessageId`), `2` also takes an envelope (`envelopeId`: the `sendPushToUser`
+ * pushes and the welcome request).
  *
- * - `android: true` - the service's `onWakePush` takes it.
- * - `ios: false` - **the owner's order of 2026-11-02**: the wake push goes on in production for
+ * - `android: 2` - the service's `onWakePush` takes both ids (WP-W4, 2026-12-16): it fetches the
+ *   envelope and routes its type, the welcome request included.
+ * - `ios: 0` - **the owner's order of 2026-11-02**: the wake push goes on in production for
  *   Android ONLY until the iOS "notifications without content" P1 is closed
  *   (its backlog entry was withdrawn by the owner on 2026-11-03); the wake would make the
  *   extension the only source of content and hide that measurement behind a second cause. The
@@ -126,11 +130,11 @@ export const LIVE_ENABLED = true;
  *
  * A compile-time fact, honest only because the web bundle ships INSIDE the store binary
  * (`frontendDist`): the TypeScript that registers is always the build whose native code receives.
- * `pushWakeCompiled.test.ts` asserts the native handlers of every platform declared `true` exist.
+ * `pushWakeCompiled.test.ts` asserts the native handlers of every platform declared above `0` exist.
  */
-export const PUSH_WAKE_DECLARED: Readonly<Record<'android' | 'ios', boolean>> = {
-  android: true,
-  ios: false,
+export const PUSH_WAKE_DECLARED: Readonly<Record<'android' | 'ios', 0 | 1 | 2>> = {
+  android: 2,
+  ios: 0,
 };
 
 /**

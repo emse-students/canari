@@ -11,21 +11,30 @@
   import type { PickerOption } from '$lib/components/ui/picker';
   import {
     createAssociation,
+    getAssociationAudiences,
     listAssociations,
     listDependencies,
     listMyAssociations,
     setAssociationAudiences,
     type Association,
+    type AudienceRule,
   } from '$lib/associations/api';
   import {
     createParentField,
     creatorBdes,
     dependencyRefusalMessage,
+    governingParentId,
     labelCandidates,
     parentCandidates,
     type CreateParentField,
   } from '$lib/associations/dependencies';
-  import { reachChoiceToRules, type Cell, type ReachChoice } from '$lib/associations/audienceRules';
+  import {
+    inheritedRules,
+    reachChoiceToRules,
+    type Cell,
+    type ReachChoice,
+  } from '$lib/associations/audienceRules';
+  import { audienceLine } from '$lib/associations/audienceText';
   import CellPicker from '$lib/components/associations/CellPicker.svelte';
   import {
     CAMPUSES,
@@ -75,7 +84,13 @@
     initial: '',
     fixed: null,
     required: false,
+    bdeIds: [],
   });
+  /** The creator's campus: what an entity with no parent BDE addresses. */
+  let myCampus = $state<Campus | ''>('');
+  /** Who will see the new association or list; `null` while unknown (nothing is shown then). */
+  let audience = $state<AudienceRule[] | null>(null);
+  let parentLoaded = $state(false);
   /** Institutions only: the ceiling of their reach, written right after the creation. */
   let reach = $state<ReachChoice>('none');
   let reachCampus = $state<Campus | ''>('');
@@ -196,13 +211,39 @@
     if (kind !== 'institution') {
       try {
         const me = await fetchMyProfile();
-        campusMissing = !CAMPUSES.some((c) => c === me.campus);
+        myCampus = CAMPUSES.find((c) => c === me.campus) ?? '';
+        campusMissing = !myCampus;
       } catch (err) {
         // Unknown is not "missing": the server's typed refusal still answers on submit.
         Log.d('create.profile failed', err);
       }
     }
     if (kind !== 'institution') await loadParentField(kind);
+  });
+
+  /**
+   * Shows the audience the server will give: a copy of the parent BDE's, or the creator's campus
+   * with no parent (`AssociationsService.create`). Read again when another parent is picked; an
+   * answer for a parent no longer picked is dropped.
+   */
+  $effect(() => {
+    if (kind === 'institution' || !parentLoaded) return;
+    const parentId = governingParentId(parentField, parentAssociationId);
+    const campus = myCampus;
+    audience = null;
+    if (parentId === null) {
+      if (!parentField.required && campus) audience = [{ formation: null, campus }];
+      return;
+    }
+    let stale = false;
+    getAssociationAudiences(parentId)
+      .then((rules) => {
+        if (!stale) audience = inheritedRules(rules, campus);
+      })
+      .catch((err: unknown) => Log.d('create.audience read failed', err));
+    return () => {
+      stale = true;
+    };
   });
 
   /**
@@ -225,6 +266,7 @@
         parentField = createParentField(of, false, creatorBdes(mine), labels);
       }
       parentAssociationId = parentField.initial;
+      parentLoaded = true;
       Log.d(
         `create.parents (${of}): ${parentField.options.length} option(s), fixed ${parentField.fixed?.id ?? 'none'}, required ${parentField.required}`
       );
@@ -342,6 +384,13 @@
         <p class="text-text-muted text-sm" data-create-parent-fixed>
           {m.create_parent_only({ name: parentField.fixed.name })}
         </p>
+      {/if}
+
+      {#if audience}
+        <div class="text-text-muted space-y-1 text-sm" data-create-audience>
+          <p>{audienceLine(audience)}</p>
+          <p class="text-xs">{m.create_audience_hint()}</p>
+        </div>
       {/if}
 
       <Textarea

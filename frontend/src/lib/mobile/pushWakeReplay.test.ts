@@ -47,7 +47,7 @@ describe("a held wake's replay", () => {
   it('fetches OFF the lane through the arrival itself, and hands the frame over in its turn (SHOULD 2)', () => {
     // A pass (WakeReplayPasses) re-arrives each held wake through arriveHeldWake, into the arrival itself.
     expect(body(service, 'rearriveHeldWakes')).toContain('WAKE_PASSES.trigger(');
-    expect(body(service, 'arriveHeldWake')).toContain('arriveWake(held.frameKey');
+    expect(body(service, 'arriveHeldWake')).toContain('arriveWake(ref, held.fields');
     const arrive = body(service, 'arriveWake');
     expect(arrive).toContain('val ticket = WAKE_ORDER.arrive(');
     expect(arrive).toContain('WAKE_FETCH_POOL.execute');
@@ -126,11 +126,9 @@ describe("a held wake's replay", () => {
 
   it('a wake is drawn once, whichever copy decrypts first, and its draw is recorded where it is posted', () => {
     const fetched = body(service, 'onWakeFetched');
-    expect(fetched.indexOf('HeldFrameWorker.claimDraw(this, queuedMessageId)')).toBeGreaterThan(0);
-    expect(fetched.indexOf('HeldFrameWorker.claimDraw(this, queuedMessageId)')).toBeLessThan(
-      fetched.indexOf(
-        'dispatchPush(outcome.fields + (HeldFrames.LIVE_WAKE_KEY to queuedMessageId))'
-      )
+    expect(fetched.indexOf('HeldFrameWorker.claimDraw(this, ref.id)')).toBeGreaterThan(0);
+    expect(fetched.indexOf('HeldFrameWorker.claimDraw(this, ref.id)')).toBeLessThan(
+      fetched.indexOf('dispatchPush(outcome.fields + (HeldFrames.LIVE_WAKE_KEY to ref.id))')
     );
     // The live draw is recorded at the POST, and the held copy settled only then; a frame stopped
     // before its post gives its claim back, in a finally, on the lane and before it.

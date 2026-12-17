@@ -6,6 +6,7 @@ import { Channel } from './entities/channel.entity';
 import { ChannelRole } from './entities/channel-role.entity';
 import { ChannelMember } from './entities/channel-member.entity';
 import { ChannelMessage } from './entities/channel-message.entity';
+import { SealedStateRecord } from './entities/sealed-state-record.entity';
 import { WorkspaceInvite } from './entities/workspace-invite.entity';
 import { RedisService } from '../common/redis';
 
@@ -168,6 +169,8 @@ describe('ChannelService.deleteChannel', () => {
 
     expect(mgrDelete).toHaveBeenCalledWith(ChannelMessage, { channelId: PUBLIC_CHANNEL.id });
     expect(mgrDelete).toHaveBeenCalledWith(Channel, { id: PUBLIC_CHANNEL.id });
+    // MUTATION: dropping the delete leaves the salon's sealed name record behind (no foreign key).
+    expect(mgrDelete).toHaveBeenCalledWith(SealedStateRecord, { channelId: PUBLIC_CHANNEL.id });
     // THE OLD BEHAVIOUR, NAMED SO IT CANNOT COME BACK QUIETLY. `save` was how the salon was
     // archived, and a reintroduced `channel.archived = true` beside a delete would pass every other
     // assertion in this file.
@@ -183,6 +186,7 @@ describe('ChannelService.deleteChannel', () => {
       'delivery DELETE channel/ch-staff',
       'transaction',
       'delete ChannelMessage {"channelId":"ch-staff"}',
+      'delete SealedStateRecord {"channelId":"ch-staff"}',
       'delete Channel {"id":"ch-staff"}',
       'publish channel.deleted',
     ]);

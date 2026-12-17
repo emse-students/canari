@@ -139,6 +139,11 @@ export const ACCOUNT_KEY = {
    */
   historyHeldNothing: (userId: string) => `canari_graine_history_held_nothing:v1:${userId}`,
   /**
+   * `graine/stateSeedNotes.ts`: per community, per sealed state record, the counter and session id
+   * of the record this device has OPENED - the only state sessions the retention sweep keeps.
+   */
+  stateSeedNotes: (userId: string) => `canari_graine_state_seed_notes:v1:${userId}`,
+  /**
    * `chat/joinPush.ts`: the Welcomes this device has already sent its join push for - group, device
    * and a fingerprint of the Welcome's bytes, a bounded FIFO.
    */
@@ -203,6 +208,8 @@ export const ACCOUNT_KEY = {
    * account's next session and never sent under another.
    */
   owedWrites: (userId: string) => `canari.owed-writes.${userId.toLowerCase()}`,
+  /** `chat/owedWrites.ts`: the client ids of owed writes the server REFUSED, read by the other tabs. */
+  owedWritesRefused: (userId: string) => `${ACCOUNT_KEY.owedWrites(userId)}:refused`,
   /** `salonReadMarkQueue.ts`: the salon read marks still owed to the server (lower-cased). */
   salonReadMarks: (userId: string) => `canari.salonReadMarks.${userId.toLowerCase()}`,
   /**
@@ -445,6 +452,7 @@ function exactKeys(userId: string): string[] {
     ACCOUNT_KEY.workspaceSnapshot(userId),
     ACCOUNT_KEY.notificationPreferences(userId),
     ACCOUNT_KEY.historyHeldNothing(userId),
+    ACCOUNT_KEY.stateSeedNotes(userId),
     ACCOUNT_KEY.joinPushesSent(userId),
     ACCOUNT_KEY.registerOwed(userId),
     ACCOUNT_KEY.historyJoinAsks(userId),
@@ -457,6 +465,7 @@ function exactKeys(userId: string): string[] {
     ACCOUNT_KEY.salonUnsent(userId),
     ACCOUNT_KEY.salonUnsentFiles(userId),
     ACCOUNT_KEY.owedWrites(userId),
+    ACCOUNT_KEY.owedWritesRefused(userId),
     ACCOUNT_KEY.salonReadMarks(userId),
     ACCOUNT_KEY.dmReadMarks(userId),
     ACCOUNT_KEY.dmServerReadMarks(userId),

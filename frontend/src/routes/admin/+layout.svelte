@@ -13,6 +13,7 @@
   } from '$lib/stores/user';
   import { adminScopeLabels, ensureMayOpenAdmin } from '$lib/admin/access';
   import { adminTrail, mayOpenAdminPath, type AdminTiers } from '$lib/admin/adminSections';
+  import NeedsConnectionNote from '$lib/components/ui/NeedsConnectionNote.svelte';
   import { Shield, ArrowLeft } from '@lucide/svelte';
   import { m } from '$lib/paraglide/messages';
 
@@ -118,6 +119,9 @@
       </header>
     {:else if trail}
       <Breadcrumb crumbs={trail} />
+      <!-- The console acts on the server's CURRENT view: a verdict is never queued (decision 12 of
+           2026-11-30), so every screen says so up front, and its action buttons are `requiresServer`. -->
+      <NeedsConnectionNote />
     {/if}
 
     {#if allowed}

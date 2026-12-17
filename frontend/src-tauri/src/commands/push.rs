@@ -905,6 +905,12 @@ pub(crate) fn read_graine_mirror(
         .map_err(MirrorReadError::Unparsable)
 }
 
+/// The reserved text a sealed community state record carries where a salon's id would go
+/// (`frontend/src/lib/utils/graine/stateScope.ts`, the one parser on the WebView side). Native code
+/// only needs to RECOGNISE it, to leave such a seed out of the mirror.
+#[cfg(any(target_os = "android", target_os = "ios", test))]
+pub(crate) const STATE_CHANNEL_PREFIX: &str = "state1:";
+
 /// Writes the seeds a background decrypt found in a key-material frame - the `seeds` array of a
 /// `graine-key-material` refusal - into the mirror, and says how many it kept.
 ///
@@ -941,6 +947,17 @@ pub(crate) fn store_graine_seeds_json(
             log::warn!("[GRAINE_PUSH] incomplete seed entry skipped");
             continue;
         };
+        // A SEALED STATE RECORD'S SEED IS NEVER MIRRORED (sealed-names, slice E1): no push is ever
+        // composed from a record, so a native copy would be key material for nothing. It is left to
+        // the app, which stores it in its own store.
+        if entry.channel_id.starts_with(STATE_CHANNEL_PREFIX) {
+            log::debug!(
+                "[GRAINE_PUSH] a state record's seed is not mirrored (session {})",
+                entry.session_id
+            );
+            left_to_the_app += 1;
+            continue;
+        }
         // A RELAYED SEED (a bundle's) ONLY FOR A SALON THIS ACCOUNT ALREADY READS. Native code does
         // not know which salons are private, nor which key group carried the frame, so it cannot make
         // the app's scope check (`storeIncomingSeed`); a salon the mirror holds a session of LABELLED
@@ -964,7 +981,7 @@ pub(crate) fn store_graine_seeds_json(
     }
     if left_to_the_app > 0 {
         log::info!(
-            "[GRAINE_PUSH] {left_to_the_app} relayed seed(s) for salon(s) this device has never read - not mirrored, left to the app"
+            "[GRAINE_PUSH] {left_to_the_app} seed(s) not mirrored, left to the app (relayed for salon(s) this device has never read, or a sealed state record)"
         );
     }
     log::debug!("[GRAINE_PUSH] stored {stored}/{} seed(s)", seeds.len());
@@ -3652,6 +3669,36 @@ mod graine_mirror_tests {
                 left_to_the_app: 0
             })
         );
+        std::fs::remove_dir_all(&dir).ok();
+    }
+
+    /// A SEALED STATE RECORD'S SEED IS LEFT OUT OF THE MIRROR, and the ordinary seeds of the same
+    /// payload are still stored: it is counted as left to the app, never lost.
+    #[test]
+    fn a_state_records_seed_is_not_mirrored_and_costs_its_neighbours_nothing() {
+        let dir = std::env::temp_dir().join(format!("graine-seeds-state-{}", std::process::id()));
+        std::fs::remove_dir_all(&dir).ok();
+        std::fs::create_dir_all(&dir).unwrap();
+        let bundle = serde_json::json!([
+            { "channelId": "state1:salon:0b9f6a53-1c2d-4e7f-8a90-123456789abc", "sessionId": "s-state", "seedB64": "c2VlZA==", "createdAt": 1 },
+            { "channelId": "chan", "sessionId": "s-1", "seedB64": "c2VlZA==", "createdAt": 2 },
+        ]);
+        assert_eq!(
+            store_graine_seeds_json(&dir, Some(&KEY), &bundle.to_string()),
+            Some(SeedsStored {
+                stored: 1,
+                left_to_the_app: 1
+            })
+        );
+        assert!(matches!(
+            read_graine_seed(
+                &dir,
+                Some(&KEY),
+                "state1:salon:0b9f6a53-1c2d-4e7f-8a90-123456789abc",
+                "s-state"
+            ),
+            Ok(None)
+        ));
         std::fs::remove_dir_all(&dir).ok();
     }
 
