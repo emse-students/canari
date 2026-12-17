@@ -38,7 +38,7 @@ looks like an app defect or hides one. Phone-specific traps are in [Android](dev
 - Rig sweeps that reload the app 17-27 times a minute under one account spend the per-account `listRevokedLeaves` throttle
   (600/min) and log thousands of `[THROTTLE] REFUSED` lines: a method artefact. `GET /api/users/me/notes -> 410` on a fresh
   device's first load is intentional (the account holds no notepad) and makes the HEAL-NEW run read PASS-DIRTY. The
-  `[MLS] key package worker state DISCARDED` guard line is expected ([key-package-pool](key-package-pool.md)).
+  `[MLS] key package worker state DISCARDED` guard line is expected ([key-package-pool](protocols/key-package-pool.md)).
 - Two conversations of a seat with one title make `--to` ambiguous (click the tile by title and preview, then `send.mjs`
   without `--to`). The rig's names file lives in the main checkout: `launch.mjs`, `send.mjs`, `recv.mjs` run from there.
   A click on the label "Publier" also matches the account picker ("Publier en tant que"): match the exact text.
