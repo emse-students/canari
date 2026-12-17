@@ -875,7 +875,10 @@ export class PostInteractionsService {
               c.id !== commentId &&
               c.removedByModeration !== true &&
               !seen.has(c.id) &&
-              commentShownDespiteBlocks(c, blocked)
+              commentShownDespiteBlocks(
+                c as Parameters<typeof commentShownDespiteBlocks>[0],
+                blocked
+              )
           );
           if (unseen.length > 0) {
             this.logger.warn(
