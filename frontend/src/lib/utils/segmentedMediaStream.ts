@@ -1344,6 +1344,8 @@ function openConsumer(
     }
   })();
   run.catch((e: unknown) => {
+    // The loop is gone: nothing would serve a jump any more, so no later seek may ask for one.
+    jumpable = false;
     rejectDone(e);
     // After `done` settled the consumer no longer listens: a failure serving a seek is said here.
     if (finished && !closed) {
