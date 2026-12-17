@@ -114,12 +114,13 @@ describe('the play page after a reload', () => {
 });
 
 describe('leaving the play page', () => {
-  const leave = (type = 'link') => {
+  const leave = (type = 'link', delta?: number) => {
     const nav = {
       type,
+      delta,
       willUnload: false,
       cancel: vi.fn(),
-      to: { url: new URL('https://x.test/canaquiz?a=1') },
+      to: { url: new URL('https://x.test/canaquiz?a=1'), route: { id: '/canaquiz' } },
     };
     h.before!(nav);
     return nav;
@@ -166,5 +167,35 @@ describe('leaving the play page', () => {
     // The confirmed way out is not asked a second time.
     const again = leave();
     expect(again.cancel).not.toHaveBeenCalled();
+    // ...and only once: the next way out is asked again.
+    expect(leave().cancel).toHaveBeenCalled();
+  });
+
+  it("walks history by the Back's own delta once confirmed, asked once", async () => {
+    h.state.mockResolvedValue(lobby);
+    h.confirm.mockResolvedValue(true);
+    const go = vi.spyOn(history, 'go').mockImplementation(() => {});
+    open('?game=g1');
+    await vi.waitFor(() => expect(document.body.textContent).toContain('Player'));
+    const nav = leave('popstate', -1);
+    expect(nav.cancel).toHaveBeenCalled();
+    await vi.waitFor(() => expect(go).toHaveBeenCalledWith(-1));
+    expect(h.confirm).toHaveBeenCalledTimes(1);
+    expect(h.gotoApp).not.toHaveBeenCalled();
+    // The popstate the replay raises passes unasked.
+    expect(leave('popstate', -1).cancel).not.toHaveBeenCalled();
+    expect(h.confirm).toHaveBeenCalledTimes(1);
+    go.mockRestore();
+  });
+
+  it('asks again after a confirmed exit that failed', async () => {
+    h.state.mockResolvedValue(lobby);
+    h.confirm.mockResolvedValue(true);
+    h.gotoApp.mockRejectedValueOnce(new Error('no route'));
+    open('?game=g1');
+    await vi.waitFor(() => expect(document.body.textContent).toContain('Player'));
+    leave();
+    await vi.waitFor(() => expect(h.gotoApp).toHaveBeenCalled());
+    await vi.waitFor(() => expect(leave().cancel).toHaveBeenCalled());
   });
 });

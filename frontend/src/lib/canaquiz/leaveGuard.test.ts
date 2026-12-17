@@ -1,7 +1,7 @@
 import { describe, expect, it } from 'vitest';
 import { shouldConfirmLeave } from './leaveGuard';
 import { companionsOf } from './companions';
-import { DEFAULT_CHARACTER, validateCharacter } from './character';
+import { CHARACTER_SIZES, DEFAULT_CHARACTER, validateCharacter } from './character';
 
 const elsewhere = { willUnload: false, to: { url: { pathname: '/canaquiz' } } };
 const inGame = (status: string, removed = false) =>
@@ -35,6 +35,11 @@ describe('companionsOf', () => {
     expect(validateCharacter(b).ok).toBe(true);
     expect(a).not.toEqual(DEFAULT_CHARACTER);
     expect(a).not.toEqual(b);
+    for (const field of ['skin', 'hair', 'hairColor', 'hat', 'outfit', 'outfitColor'] as const) {
+      expect(CHARACTER_SIZES[field]).toBeGreaterThanOrEqual(3);
+      expect(new Set([DEFAULT_CHARACTER[field], a[field], b[field]]).size).toBe(3);
+    }
+    expect(a.accessory).toBe(DEFAULT_CHARACTER.accessory);
     expect(companionsOf({ ...DEFAULT_CHARACTER })).toEqual([a, b]);
   });
 });

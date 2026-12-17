@@ -1,21 +1,29 @@
-import { stepCharacter, type CanaquizCharacter } from './character';
+import { CHARACTER_SIZES, type CanaquizCharacter, type CharacterField } from './character';
+
+/** The slots a friend must not share with the player nor with the other friend. */
+const DISTINCT: readonly CharacterField[] = [
+  'skin',
+  'hair',
+  'hairColor',
+  'hat',
+  'outfit',
+  'outfitColor',
+];
+
+/** The player's character moved `by` options along every distinct slot (wrapping), the accessory kept. */
+function shifted(own: CanaquizCharacter, by: number): CanaquizCharacter {
+  const next = { ...own };
+  for (const field of DISTINCT) next[field] = (own[field] + by) % CHARACTER_SIZES[field];
+  return next;
+}
 
 /**
- * TWO CHARACTERS THAT KEEP A PLAYER'S OWN COMPANY on a wide screen (the code screen, the lobby):
- * the player's character with another skin, hair colour and outfit, so they read as friends and never as
- * clones. Derived by stepping the catalogue, never random, so a server render and a hydration draw the
- * same pair and a screenshot is reproducible. Pure: the catalogue sizes come from `character.ts`.
+ * TWO CHARACTERS THAT KEEP A PLAYER'S OWN COMPANY on a wide screen (the code screen): the friends differ
+ * from the player AND from each other in skin, hair, hair colour, hat, outfit and outfit colour (one and
+ * two options along each slot, every slot having at least three), so the default character never gets two
+ * bald clones in the same uniform. Derived, never random, so a server render and a hydration draw the same
+ * pair and a screenshot is reproducible. Pure: the catalogue sizes come from `character.ts`.
  */
 export function companionsOf(own: CanaquizCharacter): [CanaquizCharacter, CanaquizCharacter] {
-  const first = stepCharacter(
-    stepCharacter(stepCharacter(own, 'skin', 1), 'hairColor', 1),
-    'outfitColor',
-    1
-  );
-  const second = stepCharacter(
-    stepCharacter(stepCharacter(own, 'skin', -1), 'hairColor', -1),
-    'outfitColor',
-    -1
-  );
-  return [first, second];
+  return [shifted(own, 1), shifted(own, 2)];
 }

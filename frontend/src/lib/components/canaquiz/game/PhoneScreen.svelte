@@ -170,7 +170,13 @@
   }
 </script>
 
-<PlayStage {surface} {character} {backHref} ambient="shapes" still={calm}>
+<PlayStage
+  {surface}
+  {character}
+  {backHref}
+  ambient={view === 'question' || view === 'sent' ? 'sides' : 'shapes'}
+  still={calm}
+>
   <div class="scr" data-view={view} data-surface={surface}>
     {#if view === 'removed'}
       <div class="mid">
@@ -580,9 +586,14 @@
     font-weight: 800;
     font-size: 1rem;
   }
+  /* A darker chip on the green and red reveals, so its white text keeps its contrast. */
+  .scr[data-surface='win'] .pill,
+  .scr[data-surface='lose'] .pill {
+    background: rgb(0 0 0 / 0.24);
+  }
   .pill.hot {
     background: var(--cq-a);
-    color: var(--cq-white);
+    color: var(--cq-on-accent);
   }
   .score {
     font-family: var(--font-display);
@@ -595,7 +606,7 @@
     color: var(--text-muted);
   }
   .scr[data-surface='party'] .after {
-    color: var(--cq-ink);
+    color: var(--cq-on-accent);
     opacity: 0.8;
   }
   @media (prefers-reduced-motion: reduce) {

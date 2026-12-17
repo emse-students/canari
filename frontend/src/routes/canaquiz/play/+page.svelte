@@ -69,11 +69,16 @@
 
   /** The structural parent: where the arrow goes when Canari has no history to give (a QR link, a reload). */
   const BACK_TO = '/canaquiz';
+  /** A confirmed way out: the ONE navigation it triggers passes the guard, then the flag is spent. */
   let leaveConfirmed = false;
 
   /** A player in a running game is asked before any way out (arrow, system back, link); a no is a no. */
   beforeNavigate((nav) => {
-    if (leaveConfirmed || !shouldConfirmLeave(game, nav, page.url.pathname)) return;
+    if (leaveConfirmed) {
+      leaveConfirmed = false;
+      return;
+    }
+    if (!shouldConfirmLeave(game, nav, page.url.pathname)) return;
     nav.cancel();
     void confirmLeaving(nav);
   });
@@ -85,16 +90,25 @@
       danger: true,
     });
     if (!leave || !nav.to) {
-      Log.i('CANAQUIZ', 'the player stayed in the game');
+      Log.i(
+        'CANAQUIZ',
+        `the player stayed in the game, a ${nav.type} navigation to route ${nav.to?.route.id ?? 'none'} was dropped`
+      );
       return;
     }
     Log.i('CANAQUIZ', 'the player confirmed leaving a running game');
     leaveConfirmed = true;
-    if (nav.type === 'popstate' && nav.delta) history.go(nav.delta);
-    else
-      await gotoAppPath(
-        appPathFromPathname(nav.to.url.pathname) + nav.to.url.search + nav.to.url.hash
-      );
+    try {
+      if (nav.type === 'popstate' && nav.delta) history.go(nav.delta);
+      else
+        await gotoAppPath(
+          appPathFromPathname(nav.to.url.pathname) + nav.to.url.search + nav.to.url.hash
+        );
+    } catch (err) {
+      // The exit failed before any navigation spent the flag: the next way out must be asked again.
+      leaveConfirmed = false;
+      Log.w('CANAQUIZ', 'the confirmed exit failed, the player stays in the game', err);
+    }
   }
 
   async function join(code: string, pseudonym: string): Promise<void> {

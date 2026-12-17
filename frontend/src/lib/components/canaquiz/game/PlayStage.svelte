@@ -21,10 +21,11 @@
     /** The colour of the whole viewport: the reveal and the final screen take over the page. */
     surface?: '' | 'win' | 'lose' | 'party';
     /**
-     * `shapes`: the four answer shapes drift behind the column. `full`: also the characters beside it on a
-     * wide screen. `none`: a screen that needs every pixel for the question.
+     * `shapes`: the four answer shapes drift behind the column. `sides`: the same, but only OUTSIDE the column
+     * (a wide screen), so nothing sits behind a question, its timer or its tiles. `full`: shapes, and the
+     * characters beside the column on a wide screen. `none`: nothing.
      */
-    ambient?: 'none' | 'shapes' | 'full';
+    ambient?: 'none' | 'shapes' | 'sides' | 'full';
     /** The player's own character, one of the three that keep company on a wide screen. */
     character?: CanaquizCharacter;
     /**
@@ -47,8 +48,14 @@
   }: Props = $props();
 
   let reduced = $state(false);
+  /** The document is hidden: nothing drifts for nobody (the animations are paused, not removed). */
+  let hidden = $state(false);
   onMount(() => {
     reduced = window.matchMedia('(prefers-reduced-motion: reduce)').matches;
+    const sync = () => (hidden = document.hidden);
+    sync();
+    document.addEventListener('visibilitychange', sync);
+    return () => document.removeEventListener('visibilitychange', sync);
   });
   const calm = $derived(still || reduced);
   const friends = $derived(companionsOf(character));
@@ -64,7 +71,7 @@
   ] as const;
 </script>
 
-<div class="stage {surface}" data-surface={surface} data-ambient={ambient}>
+<div class="stage {surface}" class:paused={hidden} data-surface={surface} data-ambient={ambient}>
   <div class="ambient" aria-hidden="true">
     {#if ambient !== 'none'}
       {#each SCATTER as spot, i (i)}
@@ -151,14 +158,15 @@
   }
   .stage.win {
     --stage-ink: var(--cq-white);
-    background: var(--cq-ok);
+    background: var(--cq-win-surface);
   }
   .stage.lose {
     --stage-ink: var(--cq-white);
-    background: var(--cq-bad);
+    background: var(--cq-lose-surface);
   }
   .stage.party {
-    --stage-ink: var(--cq-ink);
+    /* The party gradient is light in BOTH themes, so its text is the fixed dark ink, never the theme's. */
+    --stage-ink: var(--cq-on-accent);
     background: linear-gradient(160deg, var(--cq-party-1), var(--cq-party-2));
   }
 
@@ -172,7 +180,7 @@
     width: 100%;
     max-width: 26rem;
     margin: 0 auto;
-    padding: 1rem 1.2rem 1.4rem;
+    padding: 1rem 1.2rem calc(1.4rem + var(--safe-area-inset-bottom, 0px));
     box-sizing: border-box;
   }
   .col.has-back {
@@ -181,7 +189,7 @@
   @media (min-width: 48rem) {
     .col {
       max-width: 32rem;
-      padding-block: 2.5rem;
+      padding-block: 2.5rem calc(2.5rem + var(--safe-area-inset-bottom, 0px));
     }
     .col.has-back {
       padding-top: 2.5rem;
@@ -224,6 +232,19 @@
   }
   .drift.calm {
     animation: none;
+  }
+  .paused .drift,
+  .paused :global(.friend.bob) {
+    animation-play-state: paused;
+  }
+  /* Behind a question nothing may sit: its shapes live only beside the column, so none on a phone. */
+  .stage[data-ambient='sides'] .drift {
+    display: none;
+  }
+  @media (min-width: 64rem) {
+    .stage[data-ambient='sides'] .drift {
+      display: block;
+    }
   }
   .drift.s1 {
     width: 1.5rem;
