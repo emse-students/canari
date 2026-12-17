@@ -3,7 +3,7 @@
  * THE ANSWER BUTTONS LIVE IN EACH MESSAGE'S HEADER (owner, 2026-12-09): reply, reply all (only when
  * the message has other recipients) and forward, once per message - none under the thread.
  */
-import { afterEach, describe, expect, it, vi } from 'vitest';
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { flushSync, mount, unmount } from 'svelte';
 import type { MailConversation, MailMessage } from '$lib/mail/mailTypes';
 vi.mock('./MailSenderAvatar.svelte', async () => ({
@@ -17,10 +17,13 @@ vi.mock('./MailAttachmentViewer.svelte', async () => ({
 }));
 
 import { reactionSuid } from '$lib/mail/mailReactionSend';
+import { noteHeaders, resetHeaderProof } from '$lib/mail/mailHeaderProof.svelte';
 import MailThread from './MailThread.svelte';
 
 const mounted: (() => void)[] = [];
+beforeEach(() => noteHeaders(true));
 afterEach(() => {
+  resetHeaderProof();
   while (mounted.length) mounted.pop()!();
   document.body.innerHTML = '';
 });
@@ -254,6 +257,12 @@ describe('MailThread shows a reaction already sent as sent (owner, 2026-12-16)',
 });
 
 describe('MailThread reaction button', () => {
+  it('is absent while no read has shown the mailbox returning headers (fail closed)', async () => {
+    resetHeaderProof();
+    const { target } = await render([message('1', 1)]);
+    expect(target.querySelector('[data-mail-reaction-picker]')).toBeNull();
+  });
+
   it('is offered on a plain received mail, and absent on list mail, disallowed mail and the own mail', async () => {
     const plain = await render([message('1', 1)]);
     expect(plain.target.querySelector('[data-mail-reaction-picker]')).not.toBeNull();

@@ -83,7 +83,7 @@ and never sent twice** (1.11.1). What is left:
 1. **The reads on a school mailbox, taken by the owner in production after the release** (owner, 2026-12-16: "Publie, je
    testerai en prod": no longer a gate on a stable, [decision](../decisions/2026-12-16/mail-composer-follow-up.md)): Partage returns
    `In-Reply-To` for a `header` read, `cd: reaction` for an RFC 9078 part and its content, the French Outlook fallback
-   wording, and the list headers the refusals depend on; the raw-message send keeps `From`, files a Sent copy and keeps the
+   wording, and the raw-message send keeps `From`, files a Sent copy and keeps the
    RFC 9078 part first; Outlook and Gmail draw the reaction. Until then every failure shows the message as today and logs it.
 2. No new-mail notification (and no list-row count) for a reaction: today both still treat it as a new
    mail. (The chip on a collapsed message line is built: a compact emoji run on the folded row.)

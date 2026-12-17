@@ -18,9 +18,10 @@ the durable fact and never by a timer. And, to the question of the two readings 
 3. **A reaction is recorded when the mailbox answers it, before the owed entry goes**; the picker shows it sent; the outbox and the
    drain refuse a second send ([mail-reactions](../../mail-reactions.md#a-reaction-already-sent-is-shown-as-sent-and-is-never-sent-twice-owner-2026-12-16)).
 4. **The two school-mailbox readings are no longer gates.** The `Reading owed` entry for sending a reaction (Outlook and
-   Gmail) is deleted; part (c) of the download-picker reading (opening a received mail attachment in the viewer) is
-   dropped from that entry. The owner reads both in production after the release; a failure is a pull request. The part
-   of that entry that needs only the Mi 9T bench (a picker left open past 90 s) stays.
+   Gmail) and the download-picker one are deleted (the lead's instruction, 2026-12-17: the Mi 9T parts passed, the
+   school-mailbox parts are the owner's, read in production after the release; a failure is a pull request). Its safety half
+   is built instead of read: **the reaction refusals now fail closed while the headers are unproven**
+   ([mail-reactions](../../mail-reactions.md)).
 
 Charter: principle 2 (the essential is never lost: a failed or cancelled upload says which file was not attached, a
 sent reaction is never lost nor doubled), principle 3 (attention: a reaction does not become a second mail), principle 7

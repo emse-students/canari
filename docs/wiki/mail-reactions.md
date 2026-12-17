@@ -132,9 +132,12 @@ What is built:
   folded at 66 characters, an id never cut; **a double tap is one send**: the `suid` is derived from (target
   Message-ID, emoji) (`reactionSuid`), and `MailOutbox.send` answers `duplicate` while that `suid` is queued or in
   flight (memory set for the gap before the entry is written), so the same emoji can be sent again once delivered or cancelled.
-- **The refusals depend on Partage returning the headers.** A header Zimbra omits reads as absent, so a mail from a
-  list or a machine whose `List-Id`, `Precedence`, `List-Unsubscribe`, `List-Post` or `Auto-Submitted` is not returned
-  would be offered a reaction (the policy FAILS OPEN on a missing header). The owed reading confirms Partage returns them.
+- **The refusals FAIL CLOSED while the headers are unproven (2026-12-17).** An absent header and a header the server did not
+  return read the same, so `reactionTarget` refuses everything (`headers-unproven`) until a read of this document has
+  SEEN the mailbox return a requested header on some message (a reply carries `In-Reply-To`/`References`):
+  `mailHeaderProof.svelte.ts`, set by `messageOf` in `zimbraParse.ts`. Cost: a reaction is offered only after one reply
+  (or any message carrying one of the eight requested headers) was read in the session; in memory, so a new document
+  proves it again. Tests: `mailReactionSend.test.ts`, `zimbraParse.test.ts`, `MailThread.svelte.test.ts`.
 - **Documented limit:** the reaction is sent from the account's main address; send-as identities (an alias the
   original was addressed to) are not offered.
 - `mailApi.ts`: `send()` of an `OutgoingMessage` with `reaction` uploads `reaction.eml` as `message/rfc822`,
@@ -175,7 +178,7 @@ the end of a pending pill**:
   `MailThread.svelte.test.ts` (ledger, own chip, free emoji, nothing sent), `mailLocalData.test.ts`.
 
 **Readings (owner, 2026-12-16: "Publie, je testerai en prod").** What the former `Reading owed` entry settled (Partage lets the
-raw message through unchanged; how Outlook and Gmail draw it; the list headers Partage returns) is no longer a gate on a
+raw message through unchanged; how Outlook and Gmail draw it) is no longer a gate on a
 stable: the owner reads it in production after the release. A failure is a pull request, not a note.
 
 ## Principles and refusals
