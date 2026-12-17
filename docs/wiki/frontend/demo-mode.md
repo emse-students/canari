@@ -85,7 +85,7 @@ the job and is said in the comment.
 - **Where the pictures live**: the branch `ci-screenshots` of this repository (`pr-<n>/<run>/{before,after}/`),
   served by raw.githubusercontent.com, which renders in the comment of a public repository. The branch
   holds ONE amended commit, so it never grows a history; each run replaces its pull request's directory
-  and removes those of pull requests no longer open (no `closed` trigger, which would run the whole suite
+  and removes those of MERGED or CLOSED pull requests (an unreadable state keeps them) (no `closed` trigger, which would run the whole suite
   on every close). **Rejected: a hosted preview or image service** (owner, 2026-12-16: no hosted site).
   **Rejected: the workflow artifact alone**: it cannot be embedded in a comment, needs a login and expires.
   **Rejected: base64 in the comment**: a comment is capped at 65,536 characters, one picture is far more.

@@ -65,6 +65,19 @@ on:
   # is a claim the file makes about itself that is not true, and six expressions were written around
   # it.
 
+# A NEWER PUSH TO A PULL REQUEST REPLACES THE RUN OF ITS OLD HEAD: nothing reads that run any more,
+# and it holds hosted runners the queue is waiting for. The group is the pull request's number, so
+# it is one run per pull request. EVERY OTHER EVENT GETS A GROUP OF ITS OWN (the run id) and is
+# never cancelled: a `push` on `main` and a `workflow_dispatch` are what `release-preflight.sh`
+# reads as the verdict on a commit, so they are neither cancelled nor serialised. The cancelled
+# run's `CI passed` is on the OLD head (a check belongs to a commit): the new head has its own, and
+# `arm-auto-merge.yml` reads the newest `CI passed` ON THE HEAD IT ARMS. This file does not run on
+# `ready_for_review` and reads no draft flag, so taking a draft out of draft starts nothing and
+# cancels nothing.
+concurrency:
+  group: ${{ github.event_name == 'pull_request' && format('ci-pr-{0}', github.event.pull_request.number) || format('ci-run-{0}', github.run_id) }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+
 env:
   CARGO_TERM_COLOR: always
 
@@ -1111,13 +1124,7 @@ jobs:
           build-warnings: ''
 
       - name: Cache Gradle
-        uses: actions/cache@v6
-        with:
-          path: |
-            ~/.gradle/caches
-            ~/.gradle/wrapper
-          key: gradle-app-${{ runner.os }}-${{ hashFiles('frontend/src-tauri/gen/android/**/*.gradle*', 'frontend/src-tauri/gen/android/**/*.kts', 'frontend/src-tauri/gen/android/gradle/wrapper/gradle-wrapper.properties', '.github/scripts/android-app-compile.sh') }}
-          restore-keys: gradle-app-${{ runner.os }}-
+        uses: ./.github/actions/gradle-app-cache
 
       - name: Compile the Android app module
         run: bash .github/scripts/android-app-compile.sh
@@ -1824,7 +1831,7 @@ jobs:
   visual-shoot:
     name: Visual diff - shoot
     needs: [changes]
-    if: ${{ github.event_name == 'pull_request' && needs.changes.outputs.run-visual == 'true' }}
+    if: ${{ github.event_name == 'pull_request' && needs.changes.outputs.run-visual == 'true' && github.actor != 'dependabot[bot]' }}
     runs-on: ubuntu-24.04
     timeout-minutes: 20
     permissions:
@@ -1836,10 +1843,12 @@ jobs:
         with:
           ref: ${{ github.sha }}
           path: head
+          persist-credentials: false
       - uses: actions/checkout@v7
         with:
           ref: ${{ github.event.pull_request.base.sha }}
           path: base
+          persist-credentials: false
 
       - name: Setup Bun
         uses: oven-sh/setup-bun@0c5077e51419868618aeaa5fe8019c62421857d6 # v2.2.0
@@ -1905,14 +1914,19 @@ jobs:
   visual-comment:
     name: Visual diff - comment
     needs: [changes, visual-shoot]
-    # `always()`: a crashed shooter is the one case that most needs a word on the pull request. A fork's
-    # token cannot write, and its code must not be given one.
-    if: ${{ always() && github.event_name == 'pull_request' && needs.changes.outputs.run-visual == 'true' && github.event.pull_request.head.repo.full_name == github.repository }}
+    # `!cancelled()`: a crashed shooter is the one case that most needs a word on the pull request, but
+    # a CANCELLED run (a newer push replaced it) says nothing: the script reads the shoot result and
+    # only `failure` is a crash. A fork's token cannot write, and its code must not be given one; a
+    # Dependabot run has no interface change worth a comment.
+    if: ${{ !cancelled() && github.event_name == 'pull_request' && needs.changes.outputs.run-visual == 'true' && github.event.pull_request.head.repo.full_name == github.repository && github.actor != 'dependabot[bot]' }}
     runs-on: ubuntu-24.04
     timeout-minutes: 10
-    # One publisher at a time: the pictures live on one branch.
+    # One publisher per pull request, and none ever cancelled or dropped: a group holds ONE pending run,
+    # so a single shared group would drop a third pull request's publish. Two pull requests may push
+    # the pictures branch at once: the script's push is a compare-and-swap that refetches and redoes the
+    # publish when it loses, with no timer.
     concurrency:
-      group: visual-diff-publish
+      group: visual-diff-publish-${{ github.event.pull_request.number }}
       cancel-in-progress: false
     permissions:
       contents: write
@@ -1924,6 +1938,7 @@ jobs:
         with:
           ref: ${{ github.event.pull_request.base.sha }}
           path: trusted
+          persist-credentials: false
 
       - name: Setup Bun
         uses: oven-sh/setup-bun@0c5077e51419868618aeaa5fe8019c62421857d6 # v2.2.0

@@ -384,9 +384,10 @@ test-ci-scripts: lint-ci-scripts
 	@bash .github/scripts/tests/mls-forward-compat.test.sh
 	@bash .github/scripts/tests/android-scope.test.sh
 	@bash .github/scripts/tests/visual-scope.test.sh
-	@bun .github/scripts/tests/gradle-cache-key.test.mjs
+	@bash .github/scripts/tests/visual-diff-pictures.test.sh
 	@bun .github/scripts/tests/changes-outputs.test.mjs
 	@bun .github/scripts/tests/ci-passed-gate.test.mjs
+	@bun .github/scripts/tests/gradle-cache-key.test.mjs
 	@bun .github/scripts/tests/smoke-login.test.mjs
 	@bun .github/scripts/tests/ssr-routes.test.mjs
 	@bash .github/scripts/tests/dependabot-cargo-reach.test.sh

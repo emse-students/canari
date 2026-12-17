@@ -47,6 +47,11 @@ export function labelOf(file) {
  * @param {{imageUrl: (side: 'before'|'after', name: string) => string, runUrl: string, note?: string}} opts
  */
 export function renderComment(report, { imageUrl, runUrl, note }) {
+  // The report is data from the pull request's job: a count that is not a plain number must not be
+  // written into the comment.
+  if (!Number.isInteger(report.identical) || report.identical < 0) {
+    throw new Error('the report has an invalid identical count');
+  }
   const differing = report.differing.filter(isShotName);
   const oneSided = report.missing.filter(isShotName);
   const lines = [MARKER, '### Différences visibles (mode démo)', ''];

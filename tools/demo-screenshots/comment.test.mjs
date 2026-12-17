@@ -34,4 +34,10 @@ describe('the visual diff comment', () => {
     expect(md).toContain(MARKER);
     expect(md).toContain("L'outil de captures a échoué");
   });
+
+  test('refuses a report whose identical count is not a non-negative integer', () => {
+    for (const bad of ['40', -1, 1.5, '<b>x</b>', null, undefined]) {
+      expect(() => renderComment({ differing: [], identical: bad, missing: [] }, { imageUrl: url, runUrl: 'x' })).toThrow();
+    }
+  });
 });
