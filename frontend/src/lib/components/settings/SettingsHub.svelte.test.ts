@@ -15,6 +15,7 @@ vi.mock('$lib/minesweeper/api', () => ({
   fetchMyMinesweeperAchievements: held,
 }));
 vi.mock('$app/paths', () => ({ resolve: (p: string) => p }));
+vi.mock('$app/state', () => ({ page: { url: new URL('http://localhost/settings') } }));
 
 const { default: Page } = await import('./SettingsHub.svelte');
 
@@ -36,7 +37,7 @@ describe('the settings hub sign-out row', () => {
     signOutByChoice.mockImplementation(() => new Promise<void>((r) => (finish = r)));
     host = document.createElement('div');
     document.body.append(host);
-    component = mount(Page, { target: host });
+    component = mount(Page, { target: host, props: { detailOpen: false } });
     flushSync();
 
     const buttons = [...host.querySelectorAll('button')];
@@ -55,7 +56,7 @@ describe('the legacy entry (five taps on the page header)', () => {
   function mountHub(): HTMLElement {
     host = document.createElement('div');
     document.body.append(host);
-    component = mount(Page, { target: host });
+    component = mount(Page, { target: host, props: { detailOpen: false } });
     flushSync();
     return host.querySelector('[role="presentation"]') as HTMLElement;
   }

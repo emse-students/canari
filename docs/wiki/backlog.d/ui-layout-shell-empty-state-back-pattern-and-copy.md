@@ -49,7 +49,6 @@ the system back.
 
 ### P3 - the app says "tu" everywhere
 
-`frenchVoice.test.ts` holds the conversion and lists what is left, by exact count: `form_` (101 strings, with the forms
-pull request #5002), `mail_` (2, #5006), `admin_` (5, #5001). Left outside the guard: the native strings (Android `strings.xml`,
-the iOS strings, `push_text.rs`) still say "vous" and are verified by compiling. The legal texts, the privacy policy and the
-store texts keep their own voice for good (owner, 2026-12-17).
+The French file is converted and guarded (`frenchVoice.test.ts`, no count exemption). Left: the native strings (Android
+`strings.xml`, the iOS strings, `push_text.rs`) still say "vous" and are verified by compiling. The legal texts, the privacy
+policy and the store texts keep their own voice for good (owner, 2026-12-17).

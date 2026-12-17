@@ -54,10 +54,6 @@ const ALLOWED: Record<string, { count: number; why: string }> = {
     count: 3,
     why: 'form pages are in a pull request of their own (#5002); migrate with them',
   },
-  'routes/admin/moderation/+page.svelte': {
-    count: 10,
-    why: 'admin pages are in a pull request of their own (#5001); migrate with them',
-  },
 };
 
 function found(): Record<string, number> {

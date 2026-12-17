@@ -6,7 +6,6 @@
   import PageContainer from '$lib/components/layout/PageContainer.svelte';
   import MasterDetail from '$lib/components/layout/MasterDetail.svelte';
   import SettingsHub from '$lib/components/settings/SettingsHub.svelte';
-  import { m } from '$lib/paraglide/messages';
   import { currentUserId } from '$lib/stores/user';
 
   let { children } = $props();
@@ -30,9 +29,9 @@
 <!-- THE SETTINGS ARE A MASTER-DETAIL (owner, 2026-12-08): the hub at the left and the open section
      beside it from `lg` up, one or the other on a phone. -->
 <PageContainer width="grid">
-  <MasterDetail {detailOpen} masterLabel={m.settings_page_title()}>
+  <MasterDetail {detailOpen} detailKey={page.route.id ?? ''}>
     {#snippet master()}
-      <SettingsHub />
+      <SettingsHub {detailOpen} />
     {/snippet}
     {#snippet detail()}
       {@render children?.()}

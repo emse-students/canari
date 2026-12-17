@@ -13,6 +13,13 @@
     fetchMyMinesweeperAchievements,
   } from '$lib/minesweeper/api';
 
+  interface Props {
+    /** A section is open beside the hub: its page heading is the document's h1, the hub's is a level 2. */
+    detailOpen: boolean;
+  }
+
+  let { detailOpen }: Props = $props();
+
   /** Consecutive taps needed on the page header to unlock the easter egg. */
   const EASTER_EGG_TAPS = 5;
   /** Max gap between taps (ms); slower sequences reset the counter. */
@@ -77,7 +84,11 @@
 <!-- The 5-tap easter egg lives on the page header now: the raw device id that used to carry it was
      internal text on a user surface (design audit Q9, owner rule of 2026-10-31). -->
 <div role="presentation" class="select-none" onclick={onHeaderTap}>
-  <PageHeader title={m.settings_page_title()} subtitle={m.settings_page_subtitle()} />
+  <PageHeader
+    title={m.settings_page_title()}
+    subtitle={m.settings_page_subtitle()}
+    headingLevel={detailOpen ? 2 : 1}
+  />
 </div>
 
 <SectionHub {rows} label={m.settings_page_title()} />

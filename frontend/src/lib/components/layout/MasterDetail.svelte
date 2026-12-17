@@ -1,5 +1,6 @@
 <script lang="ts">
-  import type { Snippet } from 'svelte';
+  import { tick, type Snippet } from 'svelte';
+  import { Log } from '$lib/utils/Log';
   import { PAGE_WIDTHS } from './pageWidth';
 
   interface Props {
@@ -12,11 +13,39 @@
      * master otherwise. From `lg` up both show, side by side.
      */
     detailOpen: boolean;
-    /** Names the two regions for assistive technology (Paraglide, from the caller). */
-    masterLabel: string;
+    /**
+     * Identifies the open detail (the route id): when it CHANGES, focus moves to the detail's heading, so
+     * a keyboard or screen-reader reader who picked a row lands on what it opened, not on the row.
+     */
+    detailKey: string;
   }
 
-  let { master, detail, detailOpen, masterLabel }: Props = $props();
+  let { master, detail, detailOpen, detailKey }: Props = $props();
+
+  let detailPane = $state<HTMLElement | null>(null);
+  /** The key the focus was last moved for; the first run only records it (a page load is not a pick). */
+  let lastKey: string | null = null;
+
+  $effect(() => {
+    const key = detailKey;
+    const open = detailOpen;
+    if (lastKey === null || key === lastKey) {
+      lastKey = key;
+      return;
+    }
+    lastKey = key;
+    if (!open) return;
+    void tick().then(() => {
+      const heading = detailPane?.querySelector<HTMLElement>('h1, h2');
+      if (!heading) {
+        Log.d('MasterDetail', `no heading in the detail of ${key}: focus left where it is`);
+        return;
+      }
+      heading.tabIndex = -1;
+      heading.focus({ preventScroll: true });
+      Log.d('MasterDetail', `focus moved to the heading of the detail ${key}`);
+    });
+  });
 </script>
 
 <!--
@@ -27,6 +56,8 @@
   centred; the master pins at the column's top (`--page-column-top`, the token a sticky aside must
   pin at) so a long detail does not scroll the list away.
 
+  The master is a plain block, NOT a landmark: the list inside it already carries the one name.
+
   Below `lg` it is the phone's page-by-page navigation, unchanged: the list OR the detail, chosen by
   the route (`detailOpen`), never by a width read in script - two renderings of one tree, no
   `matchMedia`, so a resize cannot desynchronise them (section-navigation.md stays as decided).
@@ -35,16 +66,19 @@
   class="lg:grid lg:grid-cols-[20rem_minmax(0,42.5rem)] lg:items-start lg:justify-center lg:gap-8"
   data-master-detail
 >
-  <section
-    aria-label={masterLabel}
+  <div
     data-master
     class="{detailOpen
       ? 'hidden lg:block'
       : ''} lg:sticky lg:top-(--page-column-top) lg:max-h-[calc(100dvh-var(--page-column-top)*2)] lg:overflow-y-auto"
   >
     {@render master()}
-  </section>
-  <div data-detail class="min-w-0 {PAGE_WIDTHS.reading} {detailOpen ? '' : 'hidden lg:block'}">
+  </div>
+  <div
+    bind:this={detailPane}
+    data-detail
+    class="min-w-0 {PAGE_WIDTHS.reading} {detailOpen ? '' : 'hidden lg:block'}"
+  >
     {@render detail()}
   </div>
 </div>

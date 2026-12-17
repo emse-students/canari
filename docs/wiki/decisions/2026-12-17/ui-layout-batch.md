@@ -12,7 +12,7 @@ All three choices are reversible; each is held by a test, so a reversal is a vis
   [section-navigation](../../frontend/section-navigation.md) is untouched.
 - **Settings is the first user**: the layout draws `SettingsHub` (the former index page) as the master beside every section and
   `principes`; `/settings` itself shows only a "pick a section" `EmptyState` on the detail side, which a phone never sees.
-  Proof: `MasterDetail.svelte.test.ts`, `settingsShell.test.ts`.
+  Accessibility: one h1 at desktop width (the hub's heading is announced as a level 2 beside an open section, `PageHeader` `headingLevel`), `aria-current="page"` on the open row (`SectionHub`), focus moved to the detail's heading when a pick changes the open section (never on a first render), and no second landmark (the master is a plain block, the list inside carries the name). Proof: `MasterDetail.svelte.test.ts`, `settingsShell.test.ts`, `SectionNavigation.svelte.test.ts`.
 - **Directory, forms and shop are not migrated in this batch** (settings was the shape that needed no new route: it already
   has a hub and one route per section). The directory opens a contact card rather than a route; forms and shop were not
   examined for a route-driven detail. Left in the backlog entry.
@@ -31,12 +31,15 @@ to 50-60%, which is 2.4:1 in LIGHT; the test skips light until the owner picks a
 
 ## The tu voice
 
-434 strings of `messages/fr.json` converted (chat, calls, posts, profile, associations, bookings, shop, calendar, live,
-moderation, guides, notifications, sidebar, offline notices). `styles/frenchVoice.test.ts` fails on a vous/votre/vos/veuillez in
-any French value, except `legal_*` and `seo_legal*` (formal for good: legal texts, privacy policy, store texts, owner 2026-12-17)
-and three families listed BY EXACT COUNT because their pull requests were in flight: `form_` (101), `mail_` (2), `admin_` (5).
-Reciprocal sentences were reworded rather than left plural (a block between two people reads "ton compte et le sien"). **Left:**
-the Android `strings.xml`, the iOS strings and `push_text.rs` (native, verified by compiling) still say vous.
+Every French string of `messages/fr.json` outside `legal_*` and `seo_legal*` (the legal texts, the privacy policy and the store
+texts keep their own formal voice for good, owner 2026-12-17) says tu: the pronouns, AND the second person plural verbs and
+imperatives that carry no pronoun ("Réessayez", "choisissez-en"), plural variants included. `styles/frenchVoice.test.ts` walks every
+string of a value (a plural variant hides in an array) and fails on a pronoun or on any -ez word, faites, dites, êtes, except an
+explicit non-verb list (chez, assez, nez...) and a participle after ont / sont / sauvegardes. **No count-based exemption**: a family
+left for later breaks when another pull request merges into the same file. Reciprocal sentences were reworded rather than left
+plural. The conversion was done by a re-runnable script (rule table plus per-key overrides, read key by key), so a fresh merge of
+main is converted by running it again. **Left:** the Android `strings.xml`, the iOS strings and `push_text.rs` (native, verified by
+compiling) still say vous.
 
 ## Back arrow: what moved, what waits
 

@@ -3,65 +3,98 @@
  *
  * Canari's register is "tu", like the Mail screens, Sky, Le Cercle and MiConnect. About 550 older
  * strings still said "vous" and nothing reported a new one: a translator, or an agent copying the
- * nearest string, writes "vous" because the line above it did. This reads `messages/fr.json` and
- * fails on a "vous", "votre", "vos", "veuillez" in a value, EXCEPT:
+ * nearest string, writes "vous" because the line above it did. This reads EVERY string of
+ * `messages/fr.json` - a plural variant (`match`) too, which an array-valued message hides from a
+ * naive read - and fails on:
  *
- *  - the legal texts, the privacy policy and the store texts, which keep their own formal voice
- *    (owner, 2026-12-17: not to be touched) - `legal_*` and `seo_legal*`, exempt for good;
- *  - the families listed in RATCHET, BY EXACT COUNT: they belong to a pull request in flight when
- *    the conversion was made. The count may only fall, and a family that reached zero fails until
- *    its line is deleted, so the list cannot go stale.
+ *  - the pronoun and its possessives (vous, votre, vos, veuillez);
+ *  - a second person plural VERB, which the pronoun check cannot see because an imperative has none
+ *    ("Réessayez", "choisissez-en", "vous" absent). Any word ending in -ez, plus faites, dites, êtes,
+ *    except `NOT_A_VERB` below and a past participle after ont / sont / sauvegardes.
  *
- * "rendez-vous" is a noun, not the pronoun: a hyphen before the word is not a match.
+ * EXEMPT FOR GOOD: `legal_*` and `seo_legal*` (the legal texts, the privacy policy and the store texts
+ * keep their own formal voice, owner 2026-12-17). There is NO count-based exemption: a family left to
+ * convert later breaks the moment another pull request merges into the same file.
+ *
+ * A sentence TRULY addressed to several people is listed in `SEVERAL` by key, with the reason.
  */
 import { readFileSync } from 'node:fs';
 import { resolve } from 'node:path';
 import { describe, expect, it } from 'vitest';
 
-const VOUS = /(?<![\w-])(?:vous|votre|vos|veuillez|vôtres?)(?![\w-])/i;
+const PRONOUN = /(?<![\p{L}\p{N}_-])(?:vous|votre|vos|veuillez|vôtres?)(?![\p{L}\p{N}_-])/iu;
 
-/** Key prefixes in the formal voice for good. */
+/** A -ez word, or faites / dites / êtes, unless it follows ont / sont / sauvegardes (a participle). */
+const PLURAL_VERB =
+  /(?<![\p{L}-])(?:[\p{L}]+ez|(?<!(?:ont|sont|sauvegardes) )faites|dites|êtes)(?![\p{L}])/giu;
+
+/** -ez words that are not a second person plural verb. */
+const NOT_A_VERB = new Set(['chez', 'assez', 'nez', 'rez', 'lez']);
+
+/** Legal and store texts: formal for good. */
 const LEGAL = /^(?:legal_|seo_legal)/;
 
-/** Families still to convert, with the exact number of strings left in each and why. */
-const RATCHET: Record<string, { count: number; why: string }> = {
-  form_: {
-    count: 101,
-    why: 'the forms pages are in a pull request of their own; convert with them (guests answer these)',
-  },
-  mail_: { count: 2, why: 'the mail screens are in a pull request of their own' },
-  admin_: { count: 5, why: 'the admin pages are in a pull request of their own' },
-};
+/** Keys truly addressed to several people, with why. None today. */
+const SEVERAL: Record<string, string> = {};
+
+/** Every string of a message value, plural variants included, never the code in `declarations`. */
+function strings(value: unknown): string[] {
+  if (typeof value === 'string') return [value];
+  if (Array.isArray(value)) return value.flatMap(strings);
+  if (value && typeof value === 'object') {
+    return Object.entries(value as Record<string, unknown>)
+      .filter(([k]) => k !== 'declarations' && k !== 'selectors')
+      .flatMap(([, v]) => strings(v));
+  }
+  return [];
+}
+
+/** The offences of one sentence: pronouns first, then plural verbs. */
+function offences(text: string): string[] {
+  const found: string[] = [];
+  if (PRONOUN.test(text)) found.push('pronoun');
+  for (const m of text.matchAll(PLURAL_VERB)) {
+    if (NOT_A_VERB.has(m[0].toLowerCase())) continue;
+    // "rendez-vous" is the noun, "rendez" before a hyphen and "vous" is not an imperative here.
+    if (/^rendez$/i.test(m[0]) && text.slice(m.index + m[0].length).startsWith('-vous')) continue;
+    found.push(m[0]);
+  }
+  return found;
+}
 
 const fr = JSON.parse(
   readFileSync(resolve(import.meta.dirname, '../../../messages/fr.json'), 'utf8')
 ) as Record<string, unknown>;
 
-/** The keys whose French value says "vous", split into the exempt and the rest. */
-function vousKeys(): string[] {
-  return Object.entries(fr)
-    .filter(([key, value]) => typeof value === 'string' && VOUS.test(value) && !LEGAL.test(key))
-    .map(([key]) => key);
-}
-
 describe('the French voice is "tu"', () => {
-  it('knows a pronoun from a noun', () => {
-    expect(VOUS.test('Vous avez déjà signalé ce post')).toBe(true);
-    expect(VOUS.test('Entrez votre code')).toBe(true);
-    expect(VOUS.test('Veuillez réessayer')).toBe(true);
-    expect(VOUS.test('Salles et rendez-vous')).toBe(false);
-    expect(VOUS.test('Tu as déjà signalé ce post')).toBe(false);
+  it('knows a pronoun and a plural imperative from a noun', () => {
+    expect(offences('Vous avez déjà signalé ce post')).toContain('pronoun');
+    expect(offences('Entrez votre code')).toEqual(['pronoun', 'Entrez']);
+    expect(offences('Réessayez dans un instant')).toEqual(['Réessayez']);
+    expect(offences('Connecte-toi, puis choisissez-en un')).toEqual(['choisissez']);
+    expect(offences('Salles et rendez-vous')).toEqual([]);
+    expect(offences('Passé chez nous, assez, le nez')).toEqual([]);
+    expect(offences('Défaites glorieuses ; les sauvegardes faites avant')).toEqual([]);
+    expect(offences('Réessaie dans un instant, choisis-en un')).toEqual([]);
   });
 
-  it('has no "vous" outside the legal texts and the listed families', () => {
-    const outside = vousKeys().filter(
-      (key) => !Object.keys(RATCHET).some((p) => key.startsWith(p))
-    );
-    expect(outside, 'say "tu" (te, toi, ton, ta, tes); a legal text is `legal_*`').toEqual([]);
+  it('reads the plural variants of a message, not only its plain strings', () => {
+    const plural = [{ match: { 'n=one': 'Réessayez', 'n=other': 'ok' }, declarations: ['x'] }];
+    expect(strings(plural)).toEqual(['Réessayez', 'ok']);
   });
 
-  it.each(Object.entries(RATCHET))('%s still holds exactly its listed strings', (prefix, entry) => {
-    expect(vousKeys().filter((key) => key.startsWith(prefix)).length).toBe(entry.count);
-    expect(entry.why.length).toBeGreaterThan(20);
+  it('has no "vous" and no plural verb outside the legal texts', () => {
+    const bad: string[] = [];
+    for (const [key, value] of Object.entries(fr)) {
+      if (LEGAL.test(key) || key in SEVERAL) continue;
+      for (const text of strings(value)) {
+        const o = offences(text);
+        if (o.length > 0) bad.push(`${key}: ${o.join(', ')}`);
+      }
+    }
+    expect(
+      bad,
+      'say "tu" (te, toi, ton, ta, tes) and the singular imperative; legal text is `legal_*`'
+    ).toEqual([]);
   });
 });
