@@ -409,6 +409,47 @@ describe('LydiaReconciliationService.reconcileCheckout', () => {
   });
 });
 
+describe('LydiaReconciliationService.reconcileCheckout, an answer read by order_ref', () => {
+  // What Lydia signs on an order_ref read is unmeasured: core answers `unprovable`, which is no
+  // accusation of another key or amount and never settles money.
+  it('NEVER settles a paid answer read by order_ref, never closes the attempt, and does not cry mismatch', async () => {
+    const { service, productsService } = makeService();
+    read.mockResolvedValue({ verification: 'unprovable', state: 'paid', raw: '1' });
+    await expect(service.reconcileCheckout(checkout({ requestUuid: null }))).resolves.toBe(
+      'refused'
+    );
+    expect(productsService.applyRequestState).not.toHaveBeenCalled();
+    expect(productsService.expireUnprovenCheckout).not.toHaveBeenCalled();
+    expect(productsService.cancelStillOpenCheckout).not.toHaveBeenCalled();
+    const errors = logs.error.mock.calls.map((c) => String(c[0]));
+    expect(errors.some((line) => line.includes('does NOT verify'))).toBe(false);
+  });
+
+  it('releases a declined or ended request read by order_ref: no money can move on it', async () => {
+    const { service, productsService } = makeService();
+    const row = checkout({ requestUuid: null });
+    for (const state of ['declined', 'cancelled-or-expired'] as const) {
+      productsService.applyRequestState.mockClear();
+      read.mockResolvedValue({ verification: 'unprovable', state, raw: '6' });
+      await expect(service.reconcileCheckout(row)).resolves.toBe('released');
+      expect(productsService.applyRequestState).toHaveBeenCalledWith(row, state, '6');
+    }
+    expect(productsService.expireUnprovenCheckout).not.toHaveBeenCalled();
+  });
+
+  it('leaves an open or unknown request read by order_ref for the next tick', async () => {
+    const { service, productsService } = makeService();
+    for (const state of ['open', 'unknown'] as const) {
+      read.mockResolvedValue({ verification: 'unprovable', state, raw: '0' });
+      await expect(service.reconcileCheckout(checkout({ requestUuid: null }))).resolves.toBe(
+        'refused'
+      );
+    }
+    expect(productsService.applyRequestState).not.toHaveBeenCalled();
+    expect(productsService.expireUnprovenCheckout).not.toHaveBeenCalled();
+  });
+});
+
 describe('LydiaReconciliationService sweeps', () => {
   const saved = process.env.LYDIA_RECONCILE_ENABLED;
   beforeEach(() => {
