@@ -68,8 +68,8 @@ cap = floor(LIVE_HOST_EGRESS_BPS x LIVE_EGRESS_SHARE / LIVE_VIEWER_BITRATE_BPS) 
 All three constants are in `live.constants.ts` and served by `/limits`; the egress is the figure to replace first (basis:
 [realtime-media-feasibility](../infrastructure/realtime-media-feasibility.md)).
 
-**A seat** (`live-seats.ts`): ONE Redis sorted set per estate, `live:seats`, member `<liveId>:<viewerId>`, score the Redis clock of the last
-renewal (one set for all lives, because they share one link). The key read (`GET /:id`) takes a seat and every manifest poll renews it, in ONE Lua
+**A seat** (`live-seats.ts`): a sorted set member `<liveId>:<viewerId>`, score the Redis clock of the last
+renewal, written twice by the same script: into the host's set `live:seats` (it keeps the cap: `ZCARD`, O(1)) and into the live's OWN set `{live:seats}:live:<liveId>` (`liveSeatsKey`, `PEXPIRE` of one lease), so a live's count never walks the estate's seats. The key read (`GET /:id`) takes a seat and every manifest poll renews it, in ONE Lua
 script: sweep seats older than the lease (30 s), then grant if the viewer holds one or the count is under the cap. The script makes the check and write
 atomic across instances and uses Redis's own `TIME`. The seat is taken AFTER the watch rule, so a blocked, removed or ended answer is never masked as
 "full"; the broadcaster takes none; a message costs no seat. `live-seats.spec.ts` (real Redis, `SOCIAL_IT_REDIS_URL`) proves 40 simultaneous takes at a cap
@@ -113,14 +113,19 @@ loss of Redis").
 
 The count of viewers is shown to viewers and the broadcaster alike, EXACT and not rounded (with at most 24 seats a bucket wide enough to hide one arrival makes
 the number useless and only moves the tell to the edge of the bucket). A viewer is a SEAT: accounts, not devices; the broadcaster is never counted; a block
-between two viewers hides neither from the other's count (a number names nobody). No second tracker: it is read from `live:seats`.
+between two viewers hides neither from the other's count (a number names nobody). No second tracker: it is read from the live's own seat set.
 
-- A viewer's poll: `TAKE_SEAT_LUA` answers `{1, seated, watching}`, counted in the SAME script as the grant after the sweep.
-- The broadcaster's poll (`chat=1`): `COUNT_LIVE_SEATS_LUA`, read-only. The key read shows no count (`viewerCount` is asked by the manifest only).
+- A viewer's poll: `TAKE_SEAT_LUA` answers `{1, seated, watching}`, counted in the SAME script as the grant after the sweep (`ZCARD` of the live's set).
+- The broadcaster's poll (`chat=1`): `COUNT_LIVE_SEATS_LUA`, read-only, one `ZCOUNT` over the lease. The key read shows no count (`viewerCount` is asked by the manifest only).
 - Members are read inside the script and only a number leaves Redis; `lives.integration.spec.ts` asserts no manifest carries another viewer's id.
 - If the count cannot be read, a viewer's take fails closed (`503`); the broadcaster's `watching` is `null`, logged at error (`[LIVE_SEAT] ... the viewer
   count did not answer`), because a display number must not take down its chat poll.
-- The walk is linear in the set, which the cap bounds; lifting the cap moves seats to one set per live.
+- The release, the bar and the releasing close remove the member from both sets; the close and the purge delete the live's set; a lapsed seat leaves the host's set at the next take of ANY live and the live's at the next take of THAT live. `live-seats.spec.ts` keeps the two in step against a real Redis.
+- Rolling deploy: an old replica writes only the host's set, so displayed counts are off for one lease; the end's purge counts with `COUNT_LIVE_SEATS_PURGE_LUA` (the larger of both views) and a releasing close walks the host's set by prefix, so neither frees nor deletes anything under an old replica's viewers.
+
+### The poll interval the server tells
+
+The manifest carries `pollAfterMs` (`livePollAfterMs`, a pure function of the viewer count, `LIVE_POLL_TIERS`): 1 s up to 100 viewers, 2 s up to 300, 3 s above. The client waits that long (clamped to 0.5-5 s, `liveManifestPoll.ts`) and gives it to its buffer policy; a broadcaster's chat loop follows the same field. A server that sends none (an older server, or an installed 1.8.6 app) leaves the 1 s default, so no installed client changes behaviour. Chat and reactions ride the poll, so above 100 viewers they arrive up to 2-3 s later: a reversible choice (one constant), not yet measured.
 
 ### Arrival lines
 

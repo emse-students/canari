@@ -39,8 +39,7 @@ contributor is [CONTRIBUTING](../../../../CONTRIBUTING.md).
    the owner's own pull requests. **The arming and the direct merge of an already mergeable pull request
    (the App bypasses the ruleset) read the same verdict**, judged once by the first step of the arming
    job from the reviews themselves (never from the status, which a writer could post), failing closed on
-   an unreadable answer; a review re-evaluates the arming, so label-then-approval and approval-then-label
-   both arm, and a push after the approval withdraws it. A maintainer who pushed to the branch is not its
+   an unreadable answer; approval-then-label arms (a review raises no run since 2026-12-17: `pull_request_review` always ended in `startup_failure`, so after label-then-approval the label is put on again), and a push after the approval withdraws it. A DISMISSED approval or a requested change raises no run, so it does not disarm: the maintainer takes the label off (which disarms and posts `pending`). A maintainer who pushed to the branch is not its
    approver. Write access is a trust the maintainers grant one person at a time; the status guards
    against an accident, not against somebody they trusted. "Maintainer" is read from the repository role (`admin` or
    `maintain`), not from a list of logins, so the yearly handover is a settings change.
