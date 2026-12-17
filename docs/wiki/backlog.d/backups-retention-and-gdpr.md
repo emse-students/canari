@@ -2,19 +2,9 @@
 
 target: 1.11.1
 
-_Consolidated by chantier (owner decision, 14 December 2026): each section below is a former entry of this area, its substance unchanged. Readings that carry the `Reading owed - ` title stay separate entries._
-
 ### P2 - Coherent campus backups: one design, archive encryption, a nightly restore test, one report
 
-
-_2026-12-10: retargeted from `1.10.1`: that version holds the work in flight and the P1 entries only (owner, 2026-12-10)._
-
-_2026-12-09: moved to 1.10.1 (was 1.9.2; 1.10.0 holds in-flight work only)._
-
-_2026-12-05: moved to 1.9.2 when 1.9.0 was cut to a weekly size (owner, 2026-12-05)._
-
-Today each service grew its own backup, so the guarantees differ by service. One design for all of
-them, decided 2026-12-03 ([decisions](../decisions/owner-decisions-of-2026-12-03.md)):
+Each service grew its own backup, so the guarantees differ. One design for all, decided 2026-12-03 ([decisions](../decisions/owner-decisions-of-2026-12-03.md)); not built yet beyond the daily report's coverage of the Canari archive, media, Le Cercle and the hypervisor mirror (Sky and the NAS dumps are read by nothing, [map](../infrastructure/every-backup-and-who-holds-its-copy.md)):
 
 - **Where**: on campus only. No third-party cloud. Immich photos are NOT added (the mirror suffices).
 - **Archive encryption**: every archive is encrypted at rest. Backup passwords stay on the servers for
@@ -23,20 +13,13 @@ them, decided 2026-12-03 ([decisions](../decisions/owner-decisions-of-2026-12-03
   checked (row counts, a sentinel), so a backup is believed because it restored, not because it was
   written ([testing-methodology](../testing-methodology.md)).
 - **One unified report**: `backup-report.sh` is the one place that says, per service, when the last
-  good archive was made, whether it is encrypted, and when it last restored. It already covers Le
-  Cercle's offsite copy (fixed 2026-12-03, #4404); the rest join it.
+  good archive was made, whether it is encrypted, and when it last restored. The rest join it.
 
-Related: [the map of every backup and its reader](../infrastructure/every-backup-and-who-holds-its-copy.md).
 Host names and routes stay in the private operations notes; none belongs here.
 
 ### P2 - Erasure of owed Le Cercle top-ups: four windows still open
 
-
-Re-filed from the closed entry "an erased account's owed top-ups are stranded under `[deleted]`" (its
-core is fixed: owed rows are delivered before an erasure that names no successor, and a row still owed
-is kept under the id with `erasedAt` set and anonymised by the send that settles it, see
-[account-erasure](../account-erasure.md)). Four windows around the Alumni merge's successor (D52) stay
-open, recorded from the review of #4271:
+The core is fixed ([account-erasure](../account-erasure.md)). Four windows around the Alumni merge's successor (D52) stay open:
 
 - **A send already in flight when the duplicate's erasure moves the rows** goes out under the
   duplicate's id. Whether that money reaches the target depends on Le Cercle: a CREDIT lands on the
@@ -59,15 +42,4 @@ open, recorded from the review of #4271:
 
 ### P2 - GDPR compliance: the open items of the register (2026-10-16)
 
-
-_2026-12-10: retargeted from `1.10.1`: that version holds the work in flight and the P1 entries only (owner, 2026-12-10)._
-
-_2026-12-09: moved to 1.10.1 (was 1.9.1; 1.10.0 holds in-flight work only)._
-
-_2026-12-05: moved to 1.9.1 when 1.9.0 was cut to a weekly size (owner, 2026-12-05)._
-
-_2026-12-01: moved to 1.8.5 when 1.8.4 shipped._
-
-P2. From the owner's GDPR review; the substance is [register-of-processing](../compliance/register-of-processing.md#9-open-items-summary), and what only the school's DPO can answer is [dso-dossier](../compliance/dso-dossier.md). OPEN, each with its page: (a) the school's role (joint controller or provider) and a written hosting agreement with the DSI, including incident notice ([dso-dossier](../compliance/dso-dossier.md)); (b) the transfer safeguards of Google FCM, Apple APNs, Cloudflare, Google Safe Browsing and KLIPY, documented or left "to be confirmed" in the privacy policy section 5; (c) the HOST's logs and security tooling kept 90 days at most, the DSI's (the application side shipped in `v1.2.9`, #1959/#1962, and Authentik's `event_retention` is `days=90` since 2026-10-17); (e) the database dumps encrypted; (g) the legacy cotisations' end date, the DPO's opinion (the dev estate's full copy was wiped on 2026-10-24); (d) and (f) shipped: account erasure (#1965, `v1.2.9`, with #2059 and #2258, [account-erasure](../account-erasure.md)) and the GIF search through the server with `klipy_cid` retired (#1960, #2016; the privacy page names the route); (h) a retention rule for `submissions`; (i) MiGallery's DPIA measures ([dpia-migallery-faces](../compliance/dpia-migallery-faces.md#6-open-measures)), controller MiTV - option C decided 2026-10-24 ([MiGallery faces](../compliance/dpia-migallery-faces.md#6-open-measures)); (j) Le Cercle: its controller, a privacy page, the leaderboards' visibility; (k) Portail-etu's legal notice fields; (l) where the request log and the breach register live off-repository; (m) unclassified media: the minting path is fixed and the classification pass is built (2026-12-08), to run on production, and a restriction flag (the `submissions.email` count is closed: 0 of 1580 on production, read 2026-12-14, the column unmapped 2026-12-08, dropped by migration 213) for Art. 18; (n) the "Jeu BDE" MiConnect client (2026-11-30, [register M1](../compliance/register-of-processing.md)): what the game keeps of the e-mail address it receives, and for how long, is its operator's (the student office) to state - no answer yet. **The privacy policy is the public face of the register: a change to one is a change to the other.**
-
----
+P2. From the owner's GDPR review; the substance is [register-of-processing](../compliance/register-of-processing.md#9-open-items-summary), and what only the school's DPO can answer is [dso-dossier](../compliance/dso-dossier.md). Open items, each with its page (d and f shipped): (a) the school's role (joint controller or provider) and a written hosting agreement with the DSI, including incident notice ([dso-dossier](../compliance/dso-dossier.md)); (b) the transfer safeguards of Google FCM, Apple APNs, Cloudflare, Google Safe Browsing and KLIPY, documented or left "to be confirmed" in the privacy policy section 5; (c) the HOST's logs and security tooling kept 90 days at most, the DSI's (the application side and Authentik's `event_retention` are done); (e) the database dumps encrypted; (g) the legacy cotisations' end date, the DPO's opinion (the dev estate's full copy was wiped on 2026-10-24); (h) a retention rule for `submissions`; (i) MiGallery's DPIA measures ([dpia-migallery-faces](../compliance/dpia-migallery-faces.md#6-open-measures)), controller MiTV - option C decided 2026-10-24 ([MiGallery faces](../compliance/dpia-migallery-faces.md#6-open-measures)); (j) Le Cercle: its controller, a privacy page, the leaderboards' visibility; (k) Portail-etu's legal notice fields; (l) where the request log and the breach register live off-repository; (m) unclassified media: the minting path is fixed and the classification pass is built (2026-12-08), to run on production, and a restriction flag for Art. 18; (n) the "Jeu BDE" MiConnect client (2026-11-30, [register M1](../compliance/register-of-processing.md)): what the game keeps of the e-mail address it receives, and for how long, is its operator's (the student office) to state - no answer yet. **The privacy policy is the public face of the register: a change to one is a change to the other.**

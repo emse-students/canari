@@ -123,6 +123,13 @@ maybe('the Lydia reconciliation sweep, against PostgreSQL', () => {
       `${readFileSync(join(__dirname, '../migrations/112_product_checkouts_held_tier.sql'), 'utf8')}
 RESET lock_timeout;`
     );
+    await ds.query(
+      readFileSync(
+        join(__dirname, '../migrations/219_product_checkout_confirm_callback_at.sql'),
+        'utf8'
+      )
+    );
+    await ds.query('RESET lock_timeout');
     // `associations` is the entity's own table (built above): the sweep's key test reads its Lydia
     // columns, and the tier settlement reads its slug and cotisation mode.
     // The one column of `spaces` the association's derived `isBdeAssociation` reads.
@@ -428,6 +435,36 @@ RESET lock_timeout;`
       );
     });
 
+    it('records ONE purchase, with its request id, when the evidence sweep and settlements race', async () => {
+      // A verified confirm Lydia still read open: evidence kept on a still-live attempt.
+      const row = await attempt({
+        expiresAt: new Date(Date.now() + 10 * 60_000),
+        confirmCallbackAt: new Date(Date.now() - 5 * 60_000),
+      });
+      await Promise.all([
+        sweep.sweepConfirmedCallbacks(),
+        sweep.sweepConfirmedCallbacks(),
+        (products as any).settlePaidCheckout(row.id),
+        products.confirmCheckout(ASSO, PRODUCT, row.id, row.userId),
+      ]);
+      expect(await statusOf(row.id)).toBe('paid');
+      const records = await ds.query(
+        `SELECT "stripePaymentIntentId" FROM purchase_records WHERE "userId" = $1`,
+        [row.userId]
+      );
+      expect(records).toEqual([{ stripePaymentIntentId: row.requestId }]);
+      // Rotated: the evidence was stamped as read.
+      const [after] = await ds.query(
+        `SELECT "confirmCallbackReadAt" FROM product_checkouts WHERE id = $1`,
+        [row.id]
+      );
+      expect(after.confirmCallbackReadAt).not.toBeNull();
+      takeLogged(
+        'error',
+        /^\[SHOP\] checkout [0-9a-f]{6,8}: product [0-9a-f]{6,8} no longer exists - payment recorded paid_not_granted, nothing delivered; a refund is owed$/
+      );
+    });
+
     it('records ONE purchase when the sweep and seven payer returns settle one attempt at once', async () => {
       const row = await attempt();
       await Promise.all([
@@ -514,7 +551,10 @@ RESET lock_timeout;`
 
       takeLogged(
         'error',
-        /^\[RECONCILE\] checkout [0-9a-f-]{36} \(request aaaaaaaaaaaaaaaaaaaaaaaaaaaaa3f1\): the read was REFUSED by Lydia \(error test-only-final\) - nothing settled$/
+        // The attempt's own request id, never a literal: a test added above must not shift it.
+        new RegExp(
+          String.raw`^\[RECONCILE\] checkout [0-9a-f-]{36} \(request ${row.requestUuid}\): the read was REFUSED by Lydia \(error test-only-final\) - nothing settled$`
+        )
       );
       takeLogged(
         'error',
@@ -600,7 +640,10 @@ RESET lock_timeout;`
 
       takeLogged(
         'warn',
-        /^\[RECONCILE\] checkout [0-9a-f-]{36} \(request aaaaaaaaaaaaaaaaaaaaaaaaaaaaa3f5\): still OPEN at Lydia past the expire_time Canari sent it - cancelling it there, then closing it$/
+        // The attempt's own request id, never a literal: a test added above must not shift it.
+        new RegExp(
+          String.raw`^\[RECONCILE\] checkout [0-9a-f-]{36} \(request ${row.requestUuid}\): still OPEN at Lydia past the expire_time Canari sent it - cancelling it there, then closing it$`
+        )
       );
       takeLogged(
         'error',
@@ -632,7 +675,10 @@ RESET lock_timeout;`
 
       takeLogged(
         'warn',
-        /^\[RECONCILE\] checkout [0-9a-f-]{36} \(request aaaaaaaaaaaaaaaaaaaaaaaaaaaaa3f6\): still OPEN at Lydia past the expire_time Canari sent it - cancelling it there, then closing it$/
+        // The attempt's own request id, never a literal: a test added above must not shift it.
+        new RegExp(
+          String.raw`^\[RECONCILE\] checkout [0-9a-f-]{36} \(request ${row.requestUuid}\): still OPEN at Lydia past the expire_time Canari sent it - cancelling it there, then closing it$`
+        )
       );
       takeLogged(
         'error',
@@ -650,7 +696,10 @@ RESET lock_timeout;`
 
       takeLogged(
         'warn',
-        /^\[RECONCILE\] checkout [0-9a-f-]{36} \(request aaaaaaaaaaaaaaaaaaaaaaaaaaaaa3f7\): still OPEN at Lydia past the expire_time Canari sent it - cancelling it there, then closing it$/
+        // The attempt's own request id, never a literal: a test added above must not shift it.
+        new RegExp(
+          String.raw`^\[RECONCILE\] checkout [0-9a-f-]{36} \(request ${row.requestUuid}\): still OPEN at Lydia past the expire_time Canari sent it - cancelling it there, then closing it$`
+        )
       );
     });
 
@@ -685,7 +734,10 @@ RESET lock_timeout;`
 
       takeLogged(
         'warn',
-        /^\[RECONCILE\] checkout [0-9a-f-]{36} \(request aaaaaaaaaaaaaaaaaaaaaaaaaaaaa3f8\): Lydia's answer \(paid, code 1\) is unsigned, not verified - nothing settled$/
+        // The attempt's own request id, never a literal: a test added above must not shift it.
+        new RegExp(
+          String.raw`^\[RECONCILE\] checkout [0-9a-f-]{36} \(request ${unproven.requestUuid}\): Lydia's answer \(paid, code 1\) is unsigned, not verified - nothing settled$`
+        )
       );
       takeLogged(
         'error',

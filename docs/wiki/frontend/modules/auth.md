@@ -2292,7 +2292,7 @@ What is built instead, in four parts.
     - No record keeps the old reading and logs a WARN that it could not tell.
   - **A vault login (web) writes no record**, because it derives no key. Such a session cannot be
     told about a reset by the check either; it is told by the frame alone, until its next PIN unlock
-    writes the record.
+    writes the record. A vault login writes no sealing-salt record; this closes as users PIN-unlock.
 
 **An interrupted re-seal never ends the session** (review of #4381). The PIN change ends an
 interrupted move into the recovery, where the OLD PIN finishes it, because a change keeps the salt.

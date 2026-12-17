@@ -987,7 +987,7 @@ One pull request, because `adapter-node@6` requires `@sveltejs/kit@3` and `kit@3
 
 The vitest stub of `$app/paths` matches against `src/routes` for the same reason: a stub matching nothing would send every caller down the document branch and test nothing.
 
-**Still a fallback, and why it stays:** the checkout return in `hooks.client.ts` (`navigate`) catches any `goto` failure and assigns `window.location.href`. Its targets are `AppPath`, so a missing route is no longer what it catches; what is left is a navigation failing for another reason on the payment return, which nothing here has observed. It is filed in [backlog](../backlog.d/browser-storage-and-frontend-hygiene.md#p3---sveltekit-3-what-the-audit-of-2613-left-open-2026-10-28) rather than removed blind.
+The checkout return in `routes/shop/+page.svelte` strips its query with a shallow `goto`; no `window.location.href` fallback remains.
 
 ## A draggable card never starts a drag from a field (2026-11-06)
 
