@@ -20,7 +20,7 @@ Paths are under `frontend/src/lib/` unless stated.
 
 ### Group and community: two entry points, two names
 
-"Nouvelle discussion" (`SidebarNewChatModal`, `onCreateGroup`) creates an MLS group; the rail's dashed "+"
+"Nouvelle discussion" (`SidebarNewChatModal`, `onCreateGroup`) creates an MLS group (below `md`, `phoneViewport()`, its first panel is drawn in the shared `CommentsDrawer` bottom sheet, from `md` up in the centred dialog; the name step stays a `Modal`; test `SidebarNewChatModal.sheet.svelte.test.ts`); the rail's dashed "+"
 (`SidebarNewCommunityModal`, `onCreateWorkspace`) creates a community (workspace with channels). The words never overlap in
 either language: English never says "club" for a community; "club" stays only where it names an association (the `asso_*`,
 `admin_*`, `posts_*`, `payout_*`, `dependency_*` message families). Communities are not offered in the discussion panel.
