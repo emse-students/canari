@@ -16,9 +16,10 @@ import {
   type MlsHostSnapshot,
   type MlsHostMlsCall,
   type MlsHostOutcome,
+  type MlsHostSignal,
   type TabToHost,
 } from './mlsHostProtocol';
-import type { MlsHostServiceRunner } from './mlsHostService';
+import type { MlsHostCloseReason, MlsHostServiceRunner } from './mlsHostService';
 
 /** What the host needs from its scope; injected so tests run two tabs over one lock model. */
 export interface MlsHostCoreDeps {
@@ -86,9 +87,16 @@ export class MlsHostCore {
   /** Set once this worker queued for the locks: only a queued worker speaks or answers. */
   private queued = false;
   /** Withdraws the queued serving request when ownership ends before it is granted. */
-  private readonly servingWait = new AbortController();
+  private servingWait = new AbortController();
   /** Withdraws the queued owner request when this waiter stands down. */
-  private readonly ownerWait = new AbortController();
+  private ownerWait = new AbortController();
+  /**
+   * Why a `retired` worker retired. `served-build`: the locks went to a waiter of the build the
+   * server serves, terminal (its tabs reload into that build). `writer-ended`: the service's own
+   * write was refused as stale, so the worker gave the locks up with NO successor of its build -
+   * and re-elects itself at the next tab that attaches ({@link reelect}).
+   */
+  private retiredAs: 'served-build' | 'writer-ended' | null = null;
   /** Lets go of the serving lock this worker holds; `null` when it holds none. */
   private releaseServing: (() => void) | null = null;
   /** Lets go of the owner lock this worker holds; `null` when it holds none. */
@@ -197,6 +205,7 @@ export class MlsHostCore {
         this.releaseServing?.();
         this.releaseServing = null;
         if (this.snapshot.phase !== 'lost') this.change({ kind: 'phase', phase: 'lost' });
+        void this.closeLostService();
       });
     this.announce('successor-waiting');
   }
@@ -242,7 +251,7 @@ export class MlsHostCore {
           this.deps.log(`[MLS-HOST] a waiter of ${message.build}: served build unreadable, kept`);
         } else if (served === message.build && served !== this.deps.build) {
           this.deps.log(`[MLS-HOST] the served build ${served} waits: retiring`);
-          await this.retire();
+          await this.retire('handed-over');
         } else if (served === this.deps.build && message.build !== this.deps.build) {
           this.deps.log(`[MLS-HOST] a waiter of ${message.build}, not served: telling it`);
           this.deps.channel.postMessage({
@@ -295,11 +304,12 @@ export class MlsHostCore {
    * successor takes the leader lock, then the serving lock. A drain a member never ends keeps the
    * locks held, visibly (`retiring`) and never a clock: no second writer is the point.
    */
-  private async retire(): Promise<void> {
+  private async retire(reason: Exclude<MlsHostCloseReason, 'lost'> = 'handed-over'): Promise<void> {
+    this.retiredAs = reason === 'handed-over' ? 'served-build' : 'writer-ended';
     this.change({ kind: 'phase', phase: 'retiring' });
-    this.deps.log('[MLS-HOST] retiring: draining the service before the locks move');
+    this.deps.log(`[MLS-HOST] retiring (${reason}): draining the service before the locks move`);
     try {
-      await this.deps.service?.close();
+      await this.deps.service?.close(reason);
     } catch (error) {
       // `close` never rejects by contract; a custom runner that does must not pin the locks.
       this.deps.log(`[MLS-HOST] ERROR closing the service threw: ${String(error)}`);
@@ -313,14 +323,29 @@ export class MlsHostCore {
   }
 
   /**
+   * The lock was STOLEN (an old build's tab won a hand-over, or the request was rejected while
+   * queued): another writer may exist from now on, so this worker's service must not write again -
+   * not even a final checkpoint. It is destroyed at once (no drain, no flush), which latches every
+   * write, and the worker stays `lost` for good. Never rejects.
+   */
+  private async closeLostService(): Promise<void> {
+    try {
+      await this.deps.service?.close('lost');
+    } catch (error) {
+      this.deps.log(`[MLS-HOST] ERROR closing a lost worker's service threw: ${String(error)}`);
+    }
+  }
+
+  /**
    * The service ended its own writing (a state write the disk refused as stale: another writer
    * exists, so this worker is no longer THE writer). In a page that ends the document by reloading
    * it; a worker has no reload, and staying `owner` while latched would keep every tab served by a
    * worker that persists nothing, silently, while ratchet advances never reach the disk. So it says
    * so at error, leaves `owner` (every tab hears the phase change in this turn and every new call
    * is refused `not-owner`), and gives the locks up through the one retirement path. Only an
-   * owner has anything to give up. A retired worker of the served build is terminal: nothing here
-   * elects a successor of the same build (a gate before the switch, `mls-shared-worker.md`).
+   * owner has anything to give up. The worker has no successor of its own build, so it re-elects
+   * ITSELF at the next tab that attaches ({@link reelect}) - an event, never a timer: a worker that
+   * re-queued by itself would loop on a cause that persists.
    */
   private async abandonOwnership(reason: string): Promise<void> {
     if (this.snapshot.phase !== 'owner') {
@@ -332,7 +357,25 @@ export class MlsHostCore {
     this.deps.log(
       `[MLS-HOST] ERROR the service ended its writing (${reason}): giving up ownership, the tabs hear it by the phase (a retired worker of the served build has no same-build successor)`
     );
-    await this.retire();
+    await this.retire('writer-ended');
+  }
+
+  /**
+   * A worker that gave its locks up because its writer ended (`retired`, {@link retiredAs}
+   * `writer-ended`) takes the next tab that attaches as the event to try again: it goes back to
+   * `waiting-for-lock`, queues for the locks like a new worker, and builds a FRESH service (loaded
+   * from disk) when it owns them. If another writer still holds the locks it simply waits behind
+   * it. A `served-build` retirement is terminal and never reaches here.
+   */
+  private reelect(why: string): void {
+    this.deps.log(`[MLS-HOST] re-electing after a writer that ended (${why})`);
+    this.retiredAs = null;
+    this.queued = false;
+    this.ownerWait = new AbortController();
+    this.servingWait = new AbortController();
+    this.deps.service?.reopen();
+    this.change({ kind: 'phase', phase: 'waiting-for-lock' });
+    void this.queueIfServed();
   }
 
   /** The second half of ownership: the lock a hand-over steal needs. */
@@ -375,6 +418,26 @@ export class MlsHostCore {
   /** The current snapshot, copied. */
   currentSnapshot(): MlsHostSnapshot {
     return { ...this.snapshot };
+  }
+
+  /**
+   * Hands one gateway SIGNAL to every attached tab (`gateway-open`, a live game's frame): the
+   * worker holds the socket, so no tab does, and what a screen needs from it arrives over the same
+   * ordered port as the updates. Not a snapshot change and not versioned: a signal means "ask the
+   * server again", carries no state, and a tab that attaches later has nothing to catch up on. One
+   * port that cannot take it (closed under us) never starves the others.
+   */
+  broadcastSignal(signal: MlsHostSignal): void {
+    this.deps.log(`[MLS-HOST] signal ${signal.kind} to ${this.ports.size} tab(s)`);
+    for (const port of this.ports) {
+      try {
+        this.post(port, { kind: 'signal', signal });
+      } catch (error) {
+        this.deps.log(
+          `[MLS-HOST] ERROR signal ${signal.kind} could not be posted: ${String(error)}`
+        );
+      }
+    }
   }
 
   /** Registers a tab's port (the worker's `connect` event). */
@@ -437,6 +500,9 @@ export class MlsHostCore {
           this.post(port, { kind: 'unavailable', reason: 'alive-lock-refused' });
           return;
         }
+        if (this.snapshot.phase === 'retired' && this.retiredAs === 'writer-ended') {
+          this.reelect(`hello of tab ${message.tabId}`);
+        }
         this.ports.add(port);
         this.watchTab(port, message.tabId, message.tabLock);
         this.deps.log(`[MLS-HOST] hello tab=${message.tabId} build=${message.build}`);
@@ -480,6 +546,12 @@ export class MlsHostCore {
       .request(tabLock, {}, () => {
         this.ports.delete(port);
         this.deps.log(`[MLS-HOST] tab ${tabId} gone (${this.ports.size} port(s))`);
+        // THE LAST TAB LEAVING IS THE WORKER'S `pagehide`: a worker lives while it has clients, and
+        // the page's lifecycle flush (`mlsStatePersisterLifecycle.ts`) has no document here. The
+        // fact is the lock's grant, never a goodbye; best effort, as the page's flush is.
+        if (this.ports.size === 0 && this.snapshot.phase === 'owner') {
+          void this.deps.service?.flush('the last tab left');
+        }
       })
       .catch((error: unknown) => {
         this.deps.log(`[MLS-HOST] ERROR tab ${tabId} lock watch failed: ${String(error)}`);
@@ -589,6 +661,20 @@ export class MlsHostCore {
     if (typeof call?.member !== 'string' || !Array.isArray(call.args)) {
       return refuse('unknown-op', 'malformed mls call');
     }
-    answer(await this.deps.service.run({ member: call.member, args: call.args }, port));
+    try {
+      answer(await this.deps.service.run({ member: call.member, args: call.args }, port));
+    } catch (error) {
+      // The runner answers every failure itself; one that rejects anyway (a runner of another
+      // shape) must still answer, or the tab waits for ever on a call nobody will finish.
+      this.deps.log(
+        `[MLS-HOST] ERROR call ${id} mls: the service runner rejected: ${String(error)}`
+      );
+      answer({
+        ok: false,
+        refusal: 'failed',
+        detail: String(error),
+        errorName: error instanceof Error ? error.name : undefined,
+      });
+    }
   }
 }
