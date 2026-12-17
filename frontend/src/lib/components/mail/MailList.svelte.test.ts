@@ -142,7 +142,7 @@ describe('MailList day headings and preview length', () => {
   it('a heading opens each run of the same day group, newest first, one per group', () => {
     const today = startOfToday() + 1000;
     const yesterday = startOfToday() - 3_600_000;
-    const heads = renderRows([today, today + 5, yesterday, yesterday - 5, 1000]).querySelectorAll(
+    const heads = renderRows([today + 5, today, yesterday, yesterday - 5, 1000]).querySelectorAll(
       '[data-mail-day-group]'
     );
     expect([...heads].map((h) => h.getAttribute('data-mail-day-group'))).toEqual([
@@ -153,8 +153,14 @@ describe('MailList day headings and preview length', () => {
     expect(heads[1].textContent?.trim()).toBe(m.mail_date_yesterday());
   });
 
+  it('a list that is not newest first has no heading at all, never a repeated or false one', () => {
+    const root = renderRows([startOfToday() - 3_600_000, startOfToday() + 1000]);
+    expect(root.querySelectorAll('[data-mail-day-group]')).toHaveLength(0);
+    expect(root.querySelectorAll('[data-conversation-id]')).toHaveLength(2);
+  });
+
   it('an empty list draws no heading, and the rows are still all there', () => {
-    const root = renderRows([startOfToday() + 1000, startOfToday() + 2000]);
+    const root = renderRows([startOfToday() + 2000, startOfToday() + 1000]);
     expect(root.querySelectorAll('[data-mail-day-group]')).toHaveLength(1);
     expect(root.querySelectorAll('[data-conversation-id]')).toHaveLength(2);
   });

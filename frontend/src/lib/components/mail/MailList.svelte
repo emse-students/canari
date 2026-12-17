@@ -34,6 +34,7 @@
     MAIL_LIST_FILTERS,
     mailDayGroup,
     mailDayGroupLabel,
+    newestFirst,
     type MailListFilter,
   } from '$lib/mail/mailFormat';
   import {
@@ -195,6 +196,9 @@
     onQuery('', filter);
   }
 
+  /** Headings only where they are true: a list that is not newest first (a local move, another source) has none. */
+  const headed = $derived(newestFirst(store.conversations.map((c) => c.date)));
+
   const empty = $derived(!store.loading && !store.error && store.conversations.length === 0);
 </script>
 
@@ -295,7 +299,7 @@
           <!-- A STICKY DAY HEADING where the day group changes (Material 3, Outlook "Today /
                Yesterday"): the list is newest first, so a group is one run. The row keeps its own date. -->
           {@const group = mailDayGroup(conversation.date, now)}
-          {#if index === 0 || group !== mailDayGroup(store.conversations[index - 1].date, now)}
+          {#if headed && (index === 0 || group !== mailDayGroup(store.conversations[index - 1].date, now))}
             <li class="bg-cn-surface sticky top-0 z-10" data-mail-day-group={group}>
               <h3 class="text-text-muted px-4 py-1.5 text-xs font-bold">
                 {mailDayGroupLabel(group)}

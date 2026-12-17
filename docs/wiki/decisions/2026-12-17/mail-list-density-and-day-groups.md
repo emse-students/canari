@@ -6,7 +6,7 @@ and could be built and proven without a real mailbox. Mechanism: [mail-client](.
 
 **Day headings (Material 3, Outlook "Today / Yesterday").** A sticky heading opens each run of one group:
 Aujourd'hui, Hier, Cette semaine (the days `mailListDate` writes as a weekday), Ce mois-ci, Plus ancien
-(`mailDayGroup`). The row KEEPS its own date: the benchmark replaces it, but a row read alone (a search result,
+(`mailDayGroup`), only when the list runs newest first (`newestFirst`: a list that does not has no headings rather than a false one). The row KEEPS its own date: the benchmark replaces it, but a row read alone (a search result,
 a forwarded screenshot) would lose the day, and a date is the one fact a mail owes (charter 2, the essential is
 never lost). A date in the future (a clock ahead) is "today", never a heading the reader cannot place.
 
@@ -19,7 +19,7 @@ Three lines, not five: a Discussions-sized row is the app's own rhythm, and past
 **A reaction makes no banner (charter 3, your attention is not for sale).** The watcher drops a new mail from
 what it notifies when the START of its body (the fragment of the list read, never a body fetch) is a reaction
 sentence: Outlook's "<name> reacted to your message:", Gmail's "<name> reacted via Gmail" or Canari's own "<name> a
-réagi avec <emoji>", the name name-shaped and at most six words, nothing after it but a quote marker. The cursor
+réagi avec <emoji>", the name name-shaped and at most six words, only emoji and blanks before it (a quoted or forwarded `>` or a digit notifies), and after it at most one final punctuation mark, then the end or a quote marker (`>`, "..."). Prose after the sentence ("X reacted via Gmail. Aussi, la réunion est annulée") is a mail, and so is a fragment the server cut: a doubtful case notifies. The blank class is spelled out on both sides (NBSP included), since Java's `\s` is ASCII only. The cursor
 moves past it as for any mail, so it is never reconsidered, and the mail stays in the list, unread. **A false
 negative notifies as today; a false positive costs one banner for a mail that is still there**: "Ana reacted to
 your message: she liked the plan" and "FYI, Ana reacted ..." are mails. The page (`isReactionNotice`) and the
@@ -35,8 +35,8 @@ would download it. A picture that does not decode falls back to the bare chip, s
 ## Not built, and why
 
 - **Search in the header (Gmail).** It moves the search field out of `MailList` into the screen's header, i.e. a
-  large edit of `MailScreen.svelte`, which two pull requests (corners, raw controls) were about to change: left for
-  the pull request after them.
+  move of the search state between `MailList` and the shared header, with the `/` shortcut, the guided-help anchor and
+  their tests: not a contained change once the two pull requests (corners, raw controls) had merged, and the look wants a phone.
 - **Collapsing the signature in the reader.** A signature has no marker the quote detector can trust (a plain
   "-- " line is not used by every client, and a mail whose text ends with a contact line is the content);
   hiding it risks hiding the answer (charter 2). Gmail itself collapses quotes only. The quote is already behind

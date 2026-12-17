@@ -242,9 +242,16 @@ class NativeMailWatchTest {
             "Ana reacted via Gmail",
             "Ana a r\u00e9agi avec \uD83D\uDC4D",
             "Ana reacted with \uD83D\uDC4D\uD83D\uDC4D",
+            "Ana reacted via Gmail.",
+            "Ana\u00a0reacted via Gmail\u00a0",
+            "\uD83D\uDC4D\uD83C\uDFFD Ana reacted via Gmail... Re: sujet",
         )) assertTrue(reaction, nativeIsReactionFragment(reaction))
         for (mail in listOf(
             "Ana reacted to your message: she liked the plan",
+            "Ana reacted via Gmail. Aussi, la r\u00e9union est annul\u00e9e",
+            "> Ana reacted via Gmail",
+            "3 Ana reacted via Gmail",
+            "Ana reacted via Gmail, la r\u00e9union est annul\u00e9e",
             "FYI, Ana reacted to your message:",
             "Ana a r\u00e9agi avec enthousiasme \u00e0 ton projet",
             "Ana reacted via Gmail and wrote a long answer",

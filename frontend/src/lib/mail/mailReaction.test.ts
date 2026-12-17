@@ -291,12 +291,19 @@ describe('isReactionNotice', () => {
     'Ana reacted via Gmail',
     'Ana a réagi avec \u{1F44D}',
     'Ana reacted with \u{1F44D}\u{1F44D}',
+    'Ana reacted via Gmail.',
+    'Ana\u00a0reacted via Gmail\u00a0',
+    '\u{1F44D}\u{1F3FD} Ana reacted via Gmail... Re: sujet',
   ])('is a reaction: %s', (fragment) => {
     expect(isReactionNotice(fragment)).toBe(true);
   });
 
   it.each([
     'Ana reacted to your message: she liked the plan',
+    'Ana reacted via Gmail. Aussi, la réunion est annulée',
+    '> Ana reacted via Gmail',
+    '3 Ana reacted via Gmail',
+    'Ana reacted via Gmail, la réunion est annulée',
     'FYI, Ana reacted to your message:',
     'Ana a réagi avec enthousiasme à ton projet',
     'Ana reacted via Gmail and wrote a long answer',

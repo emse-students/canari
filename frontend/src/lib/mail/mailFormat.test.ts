@@ -8,6 +8,7 @@ import {
   isSelf,
   MAIL_LIST_FILTERS,
   mailDayGroup,
+  newestFirst,
   mailListDate,
   mailListQuery,
   sendersLine,
@@ -216,5 +217,13 @@ describe('mailDayGroup', () => {
     // days < 7: six days ago is still "week", seven is not.
     expect(mailDayGroup(at(2026, 10, 21), now)).toBe('week');
     expect(mailDayGroup(at(2026, 10, 20), now)).not.toBe('week');
+  });
+});
+
+describe('newestFirst', () => {
+  it('holds for a non-increasing run, not for a rise', () => {
+    expect(newestFirst([])).toBe(true);
+    expect(newestFirst([5, 5, 3])).toBe(true);
+    expect(newestFirst([3, 5])).toBe(false);
   });
 });

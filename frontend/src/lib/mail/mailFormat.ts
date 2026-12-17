@@ -337,3 +337,12 @@ export function chipThumbEligible(contentType: string, size: number): boolean {
     size <= CHIP_THUMB_MAX_BYTES
   );
 }
+
+/**
+ * Whether `dates` run newest first (never increasing): the one order the day headings are true in. Every
+ * conversation list is asked `dateDesc`, but a row moved locally or a source that is not date-sorted would
+ * make a heading repeat or lie, so a list that is not newest first simply has no headings.
+ */
+export function newestFirst(dates: readonly number[]): boolean {
+  return dates.every((date, i) => i === 0 || date <= dates[i - 1]);
+}

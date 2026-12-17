@@ -24,10 +24,9 @@
     2: m.mail_preview_lines_choice_2,
     3: m.mail_preview_lines_choice_3,
   };
-  const options = MAIL_PREVIEW_LINES.map((value) => ({
-    value: String(value),
-    label: LABELS[value](),
-  }));
+  const options = $derived(
+    MAIL_PREVIEW_LINES.map((value) => ({ value: String(value), label: LABELS[value]() }))
+  );
 
   function change(value: string) {
     const choice = parseMailPreviewLines(value);
