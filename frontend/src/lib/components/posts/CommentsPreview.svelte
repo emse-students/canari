@@ -131,6 +131,8 @@
           <CommentLikeButton
             liked={latest.likes?.includes(currentUserId) ?? false}
             count={latest.likes?.length ?? 0}
+            likerIds={latest.likes ?? []}
+            {currentUserId}
             onLike={() => onLike(latest.id)}
             enabled={canLike || (latest.likes?.includes(currentUserId) ?? false)}
             class="mt-0.5 shrink-0"
