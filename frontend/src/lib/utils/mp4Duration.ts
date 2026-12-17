@@ -351,15 +351,17 @@ export type Mp4TailReading =
   /** The tail cannot say: `why` names what was missing, for the caller's log. */
   | { kind: 'unreadable'; why: string };
 
-/** The `tfra` facts of one track: when its last random-access fragment starts, and where it is. */
-interface TrackRandomAccess {
-  lastTime: number;
-  lastMoof: number;
+/** One `tfra` entry: a random-access fragment's start time and where its `moof` begins. */
+interface RandomAccessEntry {
+  /** Presentation time, in the track's timescale. */
+  time: number;
+  /** Absolute file offset of the fragment's `moof`. */
+  moof: number;
 }
 
-/** Reads every `tfra` of an `mfra` (ISO/IEC 14496-12, 8.8.10). */
-function readRandomAccess(view: DataView, mfra: Box): Map<number, TrackRandomAccess> {
-  const out = new Map<number, TrackRandomAccess>();
+/** Reads every entry of every `tfra` of an `mfra` (ISO/IEC 14496-12, 8.8.10), by track id. */
+function readRandomAccessEntries(view: DataView, mfra: Box): Map<number, RandomAccessEntry[]> {
+  const out = new Map<number, RandomAccessEntry[]>();
   for (const tfra of childBoxes(view, mfra.body, mfra.end).filter((b) => b.type === 'tfra')) {
     const wide = view.getUint8(tfra.body) === 1;
     const trackId = view.getUint32(tfra.body + 4);
@@ -370,13 +372,137 @@ function readRandomAccess(view: DataView, mfra: Box): Map<number, TrackRandomAcc
     const stride = (wide ? 16 : 8) + tail;
     if (count === 0 || tfra.body + 16 + count * stride > tfra.end) continue;
     const read = (at: number) => (wide ? Number(view.getBigUint64(at)) : view.getUint32(at));
-    const last = tfra.body + 16 + (count - 1) * stride;
-    out.set(trackId, {
-      lastTime: read(last),
-      lastMoof: read(last + (wide ? 8 : 4)),
-    });
+    const entries: RandomAccessEntry[] = [];
+    for (let k = 0; k < count; k++) {
+      const at = tfra.body + 16 + k * stride;
+      entries.push({ time: read(at), moof: read(at + (wide ? 8 : 4)) });
+    }
+    out.set(trackId, entries);
   }
   return out;
+}
+
+/** The `tfra` facts of one track: when its last random-access fragment starts, and where it is. */
+interface TrackRandomAccess {
+  lastTime: number;
+  lastMoof: number;
+}
+
+/** Each track's LAST random-access entry. */
+function readRandomAccess(view: DataView, mfra: Box): Map<number, TrackRandomAccess> {
+  const out = new Map<number, TrackRandomAccess>();
+  for (const [id, entries] of readRandomAccessEntries(view, mfra)) {
+    const last = entries[entries.length - 1];
+    out.set(id, { lastTime: last.time, lastMoof: last.moof });
+  }
+  return out;
+}
+
+/**
+ * Finds the `mfra` in a file's tail: the `mfro` closing the file says how long it is.
+ *
+ * @returns The box, or `earlier` with the absolute offset the tail must reach back to, or why there
+ *   is none.
+ */
+function locateMfra(
+  tail: Uint8Array,
+  tailStart: number
+):
+  | { kind: 'found'; view: DataView; mfra: Box; mfraAt: number }
+  | { kind: 'earlier'; from: number }
+  | { kind: 'unreadable'; why: string } {
+  const view = new DataView(tail.buffer, tail.byteOffset, tail.byteLength);
+  const n = tail.byteLength;
+  if (n < 16 || String.fromCharCode(...tail.subarray(n - 12, n - 8)) !== 'mfro') {
+    return { kind: 'unreadable', why: 'no mfro at the end of the file' };
+  }
+  const mfraSize = view.getUint32(n - 4);
+  const mfraAt = n - mfraSize;
+  if (mfraSize < 16) return { kind: 'unreadable', why: 'the mfra overruns the tail' };
+  if (mfraAt < 0) return { kind: 'earlier', from: tailStart + mfraAt };
+  const mfra = childBoxes(view, mfraAt, n)[0];
+  if (!mfra || mfra.type !== 'mfra' || mfra.end !== n) {
+    return { kind: 'unreadable', why: 'the mfro does not point at an mfra' };
+  }
+  return { kind: 'found', view, mfra, mfraAt };
+}
+
+/** One track's random-access fragments, ascending. */
+export interface SeekTrack {
+  /** Start times in seconds and the absolute offsets of the `moof`s. */
+  fragments: Array<{ seconds: number; moof: number }>;
+}
+
+/** What a stream needs to turn a time into a byte offset: every track's fragment starts. */
+export interface Mp4SeekIndex {
+  tracks: SeekTrack[];
+}
+
+/** What {@link readMp4SeekIndex} found in a file's last bytes. */
+export type Mp4SeekIndexReading =
+  | { kind: 'index'; index: Mp4SeekIndex }
+  /** The `mfra` starts before the tail: bytes from `from` (an absolute offset) are needed. */
+  | { kind: 'earlier'; from: number }
+  | { kind: 'unreadable'; why: string };
+
+/**
+ * THE TIME-TO-BYTE INDEX OF A STREAMED FRAGMENTED MP4, from its head and its tail only: the `moov`
+ * gives each track's timescale, the closing `mfra` lists every random-access fragment (time and
+ * `moof` offset). A seek ahead of the download reads the one fragment it needs from there instead
+ * of every segment before it (`segmentedMediaStream.ts`).
+ *
+ * @param head The file's first bytes, holding the complete `moov`.
+ * @param tail The file's last bytes, ending exactly where the file ends.
+ * @param tailStart The absolute offset of `tail`'s first byte.
+ */
+export function readMp4SeekIndex(
+  head: Uint8Array,
+  tail: Uint8Array,
+  tailStart: number
+): Mp4SeekIndexReading {
+  try {
+    const headView = new DataView(head.buffer, head.byteOffset, head.byteLength);
+    const moov = childBoxes(headView, 0, head.byteLength).find((b) => b.type === 'moov');
+    if (!moov) return { kind: 'unreadable', why: 'no moov in the head' };
+    const timescales = readTracks(headView, moov);
+    const located = locateMfra(tail, tailStart);
+    if (located.kind !== 'found') return located;
+    const tracks: SeekTrack[] = [];
+    for (const [id, entries] of readRandomAccessEntries(located.view, located.mfra)) {
+      const timescale = timescales.get(id)?.timescale ?? 0;
+      if (timescale <= 0) continue;
+      const fragments = entries
+        .map((e) => ({ seconds: e.time / timescale, moof: e.moof }))
+        .sort((a, b) => a.seconds - b.seconds);
+      tracks.push({ fragments });
+    }
+    if (tracks.length === 0) return { kind: 'unreadable', why: 'the mfra lists no fragment' };
+    return { kind: 'index', index: { tracks } };
+  } catch (e) {
+    return { kind: 'unreadable', why: `the index could not be walked: ${String(e)}` };
+  }
+}
+
+/**
+ * The file offset to start appending from so that `seconds` plays: for EVERY track, the last
+ * random-access fragment starting at or before it, and the earliest of those offsets - a video
+ * fragment starts on a keyframe, and an audio track must not be left without samples at the target.
+ *
+ * @returns The offset, or `null` when `seconds` precedes the first fragment of some track (the
+ *   file's head already holds it).
+ */
+export function seekOffsetFor(index: Mp4SeekIndex, seconds: number): number | null {
+  let offset = Infinity;
+  for (const track of index.tracks) {
+    let found: number | null = null;
+    for (const f of track.fragments) {
+      if (f.seconds > seconds) break;
+      found = f.moof;
+    }
+    if (found === null) return null;
+    offset = Math.min(offset, found);
+  }
+  return Number.isFinite(offset) ? offset : null;
 }
 
 /**
@@ -415,19 +541,13 @@ export function readMp4TailDuration(
     if (!moov) return { kind: 'unreadable', why: 'no moov in the head' };
     const tracks = readTracks(headView, moov);
 
-    const view = new DataView(tail.buffer, tail.byteOffset, tail.byteLength);
-    const n = tail.byteLength;
-    if (n < 16 || String.fromCharCode(...tail.subarray(n - 12, n - 8)) !== 'mfro') {
-      return { kind: 'unreadable', why: 'no mfro at the end of the file' };
-    }
-    const mfraSize = view.getUint32(n - 4);
-    const mfraAt = n - mfraSize;
-    if (mfraSize < 16 || mfraAt < 0)
+    const located = locateMfra(tail, tailStart);
+    if (located.kind === 'unreadable') return located;
+    // The tail length read here is the last fragments' own, so a longer `mfra` is not chased.
+    if (located.kind === 'earlier') {
       return { kind: 'unreadable', why: 'the mfra overruns the tail' };
-    const mfra = childBoxes(view, mfraAt, n)[0];
-    if (!mfra || mfra.type !== 'mfra' || mfra.end !== n) {
-      return { kind: 'unreadable', why: 'the mfro does not point at an mfra' };
     }
+    const { view, mfra, mfraAt } = located;
     const access = readRandomAccess(view, mfra);
     if (access.size === 0) return { kind: 'unreadable', why: 'the mfra lists no fragment' };
 

@@ -350,6 +350,39 @@ It hands the length to `MediaSource.duration` **inside the append chain**: the s
   `ManagedMediaSource` (17.1+), chosen by `chooseSegmentedPlayback` (`managed`). Both take the same
   path - `duration` is the same attribute - but neither is read on a device yet (below).
 
+### A seek ahead of the download reads its own fragment (2026-12-17)
+
+A stream used to append 1 MiB segments in order, so a seek to 90 % of a 60 MB video fetched 54 MB
+before the target. A fragmented MP4 (every video Canari uploads) now carries its own index: the
+`mfra` at the end of the file lists each track's random-access fragments (time and `moof` offset).
+`segmentedMediaStream.ts` reads it ONCE, from the last segments through the feed (`readSeekIndex`,
+`readMp4SeekIndex` and `seekOffsetFor` in `mp4Duration.ts`), on the first seek out of the buffer.
+
+- **The decision is a fact of the element and the cursor**: the element fired `seeking`, its target is
+  in no `buffered` range, and the fragment's segment is behind the held segments or at least 3 ahead of
+  the fetch cursor (the index read costs up to 3 segments; nearer than that is reached in order for no
+  more). While the plan is open the in-order fetch waits, so no segment is started that the jump makes
+  useless.
+- **The jump** (`requestJump`, applied in the append chain so no append is cut in half): the fetch
+  cursor moves to the segment holding the target `moof`, `SourceBuffer.abort()` resets the parser
+  (segments are byte ranges, so it may stand inside a fragment; an ENDED source needs no abort, the
+  spec refuses it, and the next append reopens it), and the first segment is appended from the
+  `moof`'s byte. The offset taken is the EARLIEST over the tracks of the last fragment starting at or
+  before the target, so no track starts without samples.
+- **The gap** the jump skipped is not fetched by playing. A seek back into it (or before a quota trim)
+  is another jump; the whole copy (`done`, the lightbox and the download) is the only thing that fills
+  it, once `fetchAll` lifts the pacing, from the feed's blobs. At the end of the file with a gap the
+  source is ended, so the element finishes cleanly.
+- **No floor**: an indexed stream sets `StreamProgress.indexedSeek`, and `streamSeekFloor` is then 0 -
+  the player's clamp to what is still buffered would otherwise refuse the seek back into the gap.
+- **Without an index** (a WebM, an MP4 with no readable `mfra`, an index that did not arrive) the
+  stream stays in order and logs a warning once (`no seek index`); a network failure of the index
+  read is retried by the next seek.
+- **Reading owed** (phone): a seek to 90 % of a long streamed video on a weak link, in the log one
+  `seek to ... reads from segment` line and a request count of the head, the tail and the target
+  segment; Mi 9T WebView and iPhone 12 (`ManagedMediaSource`, where eviction under pressure is the
+  open question).
+
 ### Readings owed (both phones, a pre-release carrying this)
 
 - a feed tap on a post video and on a CanaReel opens the CanaReels viewer at the time it had reached;

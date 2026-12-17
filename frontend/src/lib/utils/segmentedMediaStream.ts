@@ -53,20 +53,23 @@
  * 2026-11-11): the element just waits, as it would for any slow byte. The link is measured in `httpRangeSource`, after the request
  * gate granted the slot. Mechanism and numbers: `docs/wiki/frontend/modules/video-player.md`.
  *
- * # What is NOT here yet
+ * # Seeking, and what is NOT here yet
  *
- * - SEEKING AHEAD of the download waits for it: segments are appended in order. The reader can fetch
- *   any one segment (`SegmentedMediaReader.segmentForOffset`), but mapping a TIME to a byte offset
- *   needs the container's index (a WebM `Cues`, an MP4 `sidx`), and that belongs with the capture
- *   that writes the container (R3).
+ * - A SEEK AHEAD of the download of a fragmented MP4 is served from the fragment holding its target
+ *   (the file's `mfra`, read once from its last segments: `readMp4SeekIndex`): the fetch loop jumps
+ *   there, the parser is reset (`SourceBuffer.abort()`) and the segment is appended from the
+ *   fragment's `moof`. The segments skipped are a GAP: a seek back into it jumps again, and only the
+ *   whole copy (`fetchAll`) pays for it. A WebM, or an MP4 with no readable index, has none: a seek
+ *   ahead there still waits for the download.
  * - A closed stream re-fetches its head when it is opened again: the segments it had are not kept
  *   anywhere but the element it fed, which closing released - unless the reel viewer's look-ahead
  *   still holds that head (`mediaHeadStore.ts`), which the feed then joins.
  * - A range the ENGINE EVICTS from the buffer is not fetched again: segments go in once, in order. A
  *   `ManagedMediaSource` (iPhone) may evict under memory pressure and stall there - the pacing
- *   honours its `streaming` flag, but re-fetching an evicted range needs the time-to-segment index
- *   above. Not observed on a device. Until then a seek before the cut is CLAMPED to what is still
- *   buffered ({@link streamSeekFloor}, read by `VideoPlayer.seekTo`) rather than left to stall.
+ *   honours its `streaming` flag, and an evicted range is re-fetched only by a seek INTO it, through the
+ *   index above (an indexed stream has no floor, {@link streamSeekFloor}). Without an index a seek
+ *   before the cut is CLAMPED to what is still buffered (`VideoPlayer.seekTo`) rather than left to
+ *   stall. Not observed on a device.
  * - Nothing is trimmed BEHIND the playhead: a feed video LOOPS from its own buffer, which trimming
  *   would break (the loop would need a re-fetch), so the engine's own buffer quota and eviction
  *   bound it.
@@ -75,7 +78,14 @@
 import { SEGMENTED_MEDIA_ENCODING, SEGMENTED_MEDIA_SEGMENT_BYTES } from '$lib/mediaSegmented';
 import type { MediaRef } from '$lib/media';
 import { httpRangeSource, openSegmentedMedia } from './segmentedMediaReader';
-import { isMp4Type, readMp4TailDuration, writeMvhdDuration } from './mp4Duration';
+import {
+  isMp4Type,
+  readMp4SeekIndex,
+  readMp4TailDuration,
+  seekOffsetFor,
+  writeMvhdDuration,
+  type Mp4SeekIndex,
+} from './mp4Duration';
 import { LinkRateMeter, sessionLinkRate } from './linkRate';
 import { headedRangeSource, joinMediaHead } from './mediaHeadStore';
 import { GateRank } from './requestGate';
@@ -278,6 +288,11 @@ export interface StreamProgress {
    * ever be buffered again: a seek there would wait for ever ({@link streamSeekFloor}).
    */
   trimmedBefore: number;
+  /**
+   * The stream can read any fragment of the file by its time (the `mfra` index was read): a seek is
+   * served from the fragment holding it, so no time is out of reach ({@link streamSeekFloor}).
+   */
+  indexedSeek: boolean;
 }
 
 /**
@@ -292,9 +307,11 @@ export interface StreamProgress {
  * @param buffered The element's `buffered` ranges.
  */
 export function streamSeekFloor(
-  progress: Pick<StreamProgress, 'trimmedBefore'> | undefined,
+  progress: Pick<StreamProgress, 'trimmedBefore' | 'indexedSeek'> | undefined,
   buffered: Pick<TimeRanges, 'length' | 'start'>
 ): number {
+  // An indexed stream fetches the fragment of any time it is asked for: nothing is out of reach.
+  if (progress?.indexedSeek) return 0;
   const cut = progress?.trimmedBefore ?? 0;
   const head = buffered.length > 0 ? buffered.start(0) : 0;
   return Math.max(cut, head);
@@ -621,17 +638,68 @@ async function wholeFile(ref: MediaRef, parts: Blob[], seconds: number): Promise
   return new Blob([patched, ...parts.slice(1)], { type: ref.mimeType });
 }
 
-/** How many segments, at most, the length is read from at the end of a file (`readTailSeconds`). */
+/** How many segments, at most, the length is read from at the end of a file (`readTail`). */
 const TAIL_SEGMENTS_MAX = 3;
+
+/**
+ * A seek jumps to its fragment only when that skips at least this many segments: reading the index
+ * costs up to {@link TAIL_SEGMENTS_MAX} segments once, so a target nearer than that is reached in
+ * order for no more.
+ */
+const JUMP_MIN_SKIP_SEGMENTS = TAIL_SEGMENTS_MAX;
+
+/** What a fetch races a jump against: the jump won. */
+const JUMPED = Symbol('jumped');
+
+/** What a parser of a file's head and tail answers ({@link readTail}). */
+type TailParse<T> = (
+  head: Uint8Array,
+  tail: Uint8Array,
+  tailStart: number,
+  fileBytes: number
+) =>
+  | { kind: 'found'; value: T }
+  | { kind: 'earlier'; from: number }
+  | { kind: 'unreadable'; why: string };
+
+/**
+ * READS WHAT A FILE KEEPS AT ITS END, FROM ITS HEAD AND ITS LAST SEGMENTS: the segments come through
+ * the feed, so the in-order fetch later takes them from memory - nothing is downloaded twice. Reaches
+ * back one segment at a time while the parser says its box starts earlier, up to
+ * {@link TAIL_SEGMENTS_MAX}. A read BEHIND PLAYBACK (`behind`) goes through the gate's background
+ * lane and is cancelled when `signal` aborts; a read the reader is waiting for (a seek's index) does
+ * not.
+ *
+ * @returns What `parse` found and the segment size, or why nothing could be read.
+ */
+async function readTail<T>(
+  feed: SegmentFeed,
+  count: number,
+  signal: AbortSignal,
+  behind: boolean,
+  parse: TailParse<T>
+): Promise<{ value: T; segmentBytes: number } | { why: string }> {
+  // Segment 0 is the head, already appended by the in-order loop: taken from the feed.
+  const head = new Uint8Array(await (await feed.segment(0)).arrayBuffer());
+  // Every segment but the last holds exactly the first one's size (`mediaSegmented.ts`).
+  const segmentBytes = head.byteLength;
+  const parts: Blob[] = [];
+  let fileBytes = 0;
+  for (let first = count - 1; first >= Math.max(1, count - TAIL_SEGMENTS_MAX); first--) {
+    parts.unshift(await feed.segment(first, behind ? { signal } : undefined));
+    if (first === count - 1) fileBytes = first * segmentBytes + parts[0].size;
+    const tail = new Uint8Array(await new Blob(parts).arrayBuffer());
+    const reading = parse(head, tail, first * segmentBytes, fileBytes);
+    if (reading.kind === 'found') return { value: reading.value, segmentBytes };
+    if (reading.kind === 'unreadable') return { why: reading.why };
+  }
+  return { why: `the last fragment starts more than ${TAIL_SEGMENTS_MAX} segments from the end` };
+}
 
 /**
  * THE LENGTH OF AN UNDECLARED CLIP, READ FROM ITS HEAD AND ITS LAST SEGMENTS (owner, 2026-11-11: a
  * CanaReel streamed by segments drew no seek line - its engine read `Infinity` until the last
- * segment, which a paced viewer may never fetch). The segments come through the feed, so the
- * in-order fetch later takes them from memory: nothing is downloaded twice. Reaches back one segment
- * at a time while the last fragment starts earlier, up to {@link TAIL_SEGMENTS_MAX}. Every tail
- * segment is read BEHIND PLAYBACK (`SegmentFeed.segment`'s `behind`): the gate's background lane,
- * cancelled when `signal` aborts.
+ * segment, which a paced viewer may never fetch). Every tail segment is read BEHIND PLAYBACK.
  *
  * @returns The seconds, or why they could not be read.
  */
@@ -640,21 +708,27 @@ async function readTailSeconds(
   count: number,
   signal: AbortSignal
 ): Promise<{ seconds: number } | { why: string }> {
-  // Segment 0 is the head, already appended by the in-order loop: taken from the feed.
-  const head = new Uint8Array(await (await feed.segment(0)).arrayBuffer());
-  // Every segment but the last holds exactly the first one's size (`mediaSegmented.ts`).
-  const segmentBytes = head.byteLength;
-  const parts: Blob[] = [];
-  let fileBytes = 0;
-  for (let first = count - 1; first >= Math.max(1, count - TAIL_SEGMENTS_MAX); first--) {
-    parts.unshift(await feed.segment(first, { signal }));
-    if (first === count - 1) fileBytes = first * segmentBytes + parts[0].size;
-    const tail = new Uint8Array(await new Blob(parts).arrayBuffer());
-    const reading = readMp4TailDuration(head, tail, first * segmentBytes, fileBytes);
-    if (reading.kind === 'seconds') return { seconds: reading.seconds };
-    if (reading.kind === 'unreadable') return { why: reading.why };
-  }
-  return { why: `the last fragment starts more than ${TAIL_SEGMENTS_MAX} segments from the end` };
+  const read = await readTail(feed, count, signal, true, (head, tail, from, fileBytes) => {
+    const reading = readMp4TailDuration(head, tail, from, fileBytes);
+    return reading.kind === 'seconds' ? { kind: 'found', value: reading.seconds } : reading;
+  });
+  return 'why' in read ? read : { seconds: read.value };
+}
+
+/**
+ * THE TIME-TO-BYTE INDEX OF A STREAMED MP4 (its `mfra`), read from the file's last segments for a
+ * seek ahead of the download. Read in the foreground: the reader is waiting for it.
+ */
+async function readSeekIndex(
+  feed: SegmentFeed,
+  count: number,
+  signal: AbortSignal
+): Promise<{ index: Mp4SeekIndex; segmentBytes: number } | { why: string }> {
+  const read = await readTail(feed, count, signal, false, (head, tail, from) => {
+    const reading = readMp4SeekIndex(head, tail, from);
+    return reading.kind === 'index' ? { kind: 'found', value: reading.index } : reading;
+  });
+  return 'why' in read ? read : { index: read.value, segmentBytes: read.segmentBytes };
 }
 
 /** How long a finished stream lasts: what the engine measured, else what the sender declared. */
@@ -690,6 +764,7 @@ function openConsumer(
     appended: 0,
     bytes: 0,
     trimmedBefore: 0,
+    indexedSeek: false,
   };
   progressByUrl.set(url, progress);
   let closed = false;
@@ -712,9 +787,33 @@ function openConsumer(
   /** Every append, in order, whoever releases it - the fetch loop or an element's event. */
   let appendChain: Promise<void> = Promise.resolve();
   let buffer: SourceBuffer | null = null;
-  // The segments are kept as the feed's BLOBS: the `ArrayBuffer` read for the append is dropped
-  // once appended, so the whole file never sits in the JS heap (see `wholeFile`).
-  const parts: Blob[] = [];
+  /** The next segment the fetch loop takes: moved by a seek ahead of the download. */
+  let cursor = 0;
+  /** Bumped by every jump: a fetch that started before one belongs to a stale position. */
+  let epoch = 0;
+  /** A jump decided and not yet applied: the segment to read from, and the bytes of it to skip. */
+  let jump: { index: number; skip: number } | null = null;
+  /** The jump's first segment is appended from this byte: where the target fragment's `moof` is. */
+  let skipAt: { index: number; bytes: number } | null = null;
+  /** Segments the loop took from the feed: those missing are a gap a jump left behind. */
+  const fetched = new Set<number>();
+  /** A jump happened: bytes appended no longer say how much of the file is behind the playhead. */
+  let jumped = false;
+  /**
+   * A seek may jump to its fragment: a paced MP4 video, whose `mfra` is read once on the first seek
+   * out of the buffer. Turned off when that index cannot be read (said once).
+   */
+  let jumpable = !!pacing && ref.type === 'video' && isMp4Type(ref.mimeType);
+  let seekIndexRead: Promise<{ index: Mp4SeekIndex; segmentBytes: number } | null> | null = null;
+  /** The latest `seeking` event's number: an older one gives way to it. */
+  let seekSeq = 0;
+  /**
+   * A seek out of the buffer is being planned (the index is read, the target segment chosen): the
+   * in-order fetch waits, so no segment is started that the jump is about to make useless.
+   */
+  let planning = false;
+  /** Wakes a loop waiting on a segment, so a jump does not wait for that fetch. */
+  const jumpWaiters = new Set<() => void>();
   /** Wakes a fetch loop waiting for demand; replaced on every wait. */
   let wake: (() => void) | null = null;
   const poke = () => wake?.();
@@ -737,6 +836,7 @@ function openConsumer(
     if (!paced || !pacing || index < pacing.headSegments) return true;
     if (playback.managed && managedSource.streaming === false) return false;
     if (!element) return false;
+    if (planning) return false;
     // A seek past what is buffered on a PAUSED element is a demand too: without it the picture
     // stays black until the reader presses play (`seeking` is true until the data is in).
     if (element.paused && !(element as { seeking?: boolean }).seeking) return false;
@@ -760,7 +860,13 @@ function openConsumer(
       return ref.size / (ref.durationMs / 1000);
     }
     const ranges = element?.buffered;
-    if (!ranges || ranges.length === 0 || progress.trimmedBefore > 0 || progress.bytes <= 0) {
+    if (
+      !ranges ||
+      ranges.length === 0 ||
+      progress.trimmedBefore > 0 ||
+      jumped ||
+      progress.bytes <= 0
+    ) {
       return null;
     }
     const seconds = ranges.end(ranges.length - 1) - ranges.start(0);
@@ -809,7 +915,10 @@ function openConsumer(
     const total =
       ref.size > 0 ? ref.size : (progress.segmentCount ?? 0) * SEGMENTED_MEDIA_SEGMENT_BYTES;
     const target = holdTargetSeconds({
-      unfetchedBytes: Math.max(0, total - progress.bytes - heldBytes),
+      unfetchedBytes: Math.max(
+        0,
+        total - (jumped ? cursor * SEGMENTED_MEDIA_SEGMENT_BYTES : progress.bytes + heldBytes)
+      ),
       linkBytesPerSecond: rates.link,
       mediaBytesPerSecond: rates.media,
       capSeconds: slowAheadCapSeconds(pacing.aheadSeconds, rates.media),
@@ -862,7 +971,6 @@ function openConsumer(
       heldBytes -= segment.size;
       progress.appended += 1;
       progress.bytes += part.byteLength;
-      parts.push(segment);
     }
   }
 
@@ -870,22 +978,156 @@ function openConsumer(
   function onElementEvent(event: Event): void {
     if (event.type === 'waiting') starved = true;
     else if (event.type === 'playing' || event.type === 'pause') starved = false;
+    else if (event.type === 'seeking') onSeeking();
     release();
     poke();
     maybeLearnLength();
   }
 
   /** Resolves once segment `index` is wanted; rejects when the stream is closed meanwhile. */
-  async function demand(index: number): Promise<void> {
-    if (wanted(index)) return;
+  async function demand(index: number, startEpoch: number): Promise<void> {
+    if (wanted(index) || epoch !== startEpoch) return;
     console.debug(`[media-seg] stream ${ref.mediaId}: holding at segment ${index} (paced)`);
-    while (!wanted(index)) {
+    while (!wanted(index) && epoch === startEpoch) {
       if (abort.signal.aborted) throw new DOMException('stream closed', 'AbortError');
       await new Promise<void>((resolve) => (wake = resolve));
       wake = null;
     }
     if (abort.signal.aborted) throw new DOMException('stream closed', 'AbortError');
+    if (epoch !== startEpoch) return;
     console.debug(`[media-seg] stream ${ref.mediaId}: resuming at segment ${index}`);
+  }
+
+  /** Resolves with {@link JUMPED} as soon as a jump is requested, else with what `p` resolves to. */
+  function raceJump<T>(p: Promise<T>): Promise<T | typeof JUMPED> {
+    let wakeUp!: () => void;
+    const jumpedFirst = new Promise<typeof JUMPED>((resolve) => {
+      wakeUp = () => resolve(JUMPED);
+      jumpWaiters.add(wakeUp);
+    });
+    return Promise.race([p, jumpedFirst]).finally(() => jumpWaiters.delete(wakeUp));
+  }
+
+  /**
+   * The time-to-byte index, read once from the file's tail (the first seek out of the buffer asks
+   * for it). `null` when it cannot be read: seeking then stays in order, and the warning says why
+   * - once, since the answer will not change. A read that failed on the NETWORK is asked again by
+   * the next seek.
+   */
+  function ensureSeekIndex(): Promise<{ index: Mp4SeekIndex; segmentBytes: number } | null> {
+    if (seekIndexRead) return seekIndexRead;
+    const count = progress.segmentCount ?? 0;
+    const reading = (async () => {
+      console.debug(`[media-seg] ${label} ${ref.mediaId}: reading the seek index from its tail`);
+      try {
+        const found = await readSeekIndex(feed, count, abort.signal);
+        if ('why' in found) {
+          // A FALLBACK, SO IT ACCUSES: a seek ahead now downloads every segment before its target.
+          console.warn(
+            `[media-seg] ${label} ${ref.mediaId}: no seek index (${found.why}) - a seek ahead reads in order`
+          );
+          jumpable = false;
+          return null;
+        }
+        progress.indexedSeek = true;
+        console.info(
+          `[media-seg] ${label} ${ref.mediaId}: seek index read - ${found.index.tracks.map((t) => t.fragments.length).join('+')} fragment(s)`
+        );
+        return found;
+      } catch (e) {
+        if (!closed) {
+          console.warn(`[media-seg] ${label} ${ref.mediaId}: the seek index did not arrive`, e);
+        }
+        seekIndexRead = null;
+        return null;
+      }
+    })();
+    seekIndexRead = reading;
+    return reading;
+  }
+
+  /**
+   * A seek out of the buffer: serve it from the fragment that holds the target instead of every
+   * segment before it. Decided from facts - the element's own `buffered`, the index, the fetch
+   * cursor - never from a clock.
+   */
+  function onSeeking(): void {
+    if (!jumpable || closed || !paced || !element || progress.segmentCount === null) return;
+    const el = element as PacingElement & { seeking?: boolean };
+    if (!el.seeking || isTimeBuffered(el.buffered, el.currentTime)) return;
+    const seq = ++seekSeq;
+    planning = true;
+    planJump(seq)
+      .catch((e: unknown) => {
+        console.warn(`[media-seg] ${label} ${ref.mediaId}: a seek could not be planned`, e);
+      })
+      .finally(() => {
+        // A newer seek keeps the plan open: the last one to finish lets the in-order fetch go on.
+        if (seq !== seekSeq) return;
+        planning = false;
+        poke();
+      });
+  }
+
+  async function planJump(seq: number): Promise<void> {
+    const found = await ensureSeekIndex();
+    const el = element as (PacingElement & { seeking?: boolean }) | null;
+    if (!found || closed || !paced || !el || seq !== seekSeq) return;
+    // The seek may have landed meanwhile (the in-order fetch reached it): nothing to jump to.
+    if (isTimeBuffered(el.buffered, el.currentTime)) return;
+    const target = el.currentTime;
+    const offset = seekOffsetFor(found.index, target);
+    if (offset === null) {
+      console.debug(
+        `[media-seg] ${label} ${ref.mediaId}: seek to ${target.toFixed(1)} s is before the first indexed fragment - in order`
+      );
+      return;
+    }
+    const index = Math.floor(offset / found.segmentBytes);
+    // Segments held (fetched, not appended) and the next few are about to be appended anyway: the
+    // index read costs about as much as skipping fewer than JUMP_MIN_SKIP_SEGMENTS segments.
+    if (index >= cursor - held.length && index < cursor + JUMP_MIN_SKIP_SEGMENTS) {
+      console.debug(
+        `[media-seg] ${label} ${ref.mediaId}: seek to ${target.toFixed(1)} s is in segment ${index}, at the cursor (${cursor}) - in order`
+      );
+      return;
+    }
+    requestJump({ index, skip: offset - index * found.segmentBytes }, target);
+  }
+
+  /** Moves the fetch loop to a fragment, in the append chain (no append is cut in half). */
+  function requestJump(to: { index: number; skip: number }, target: number): void {
+    epoch += 1;
+    jump = to;
+    jumped = true;
+    console.info(
+      `[media-seg] ${label} ${ref.mediaId}: seek to ${target.toFixed(1)} s - reads from segment ${to.index} (cursor ${cursor}), byte ${to.skip} of it`
+    );
+    appendChain = appendChain.then(applyJump);
+    appendChain.catch(() => {});
+    poke();
+    for (const wakeUp of [...jumpWaiters]) wakeUp();
+  }
+
+  /**
+   * Drops what was fetched for the old position and starts the new one: segments are byte ranges,
+   * so the parser may stand in the middle of a fragment - `abort()` resets it, and the next append
+   * starts at a `moof`. An ENDED source has appended its last byte and is at a box boundary, and the
+   * spec refuses `abort()` on it: the append alone reopens it.
+   */
+  async function applyJump(): Promise<void> {
+    const to = jump;
+    jump = null;
+    if (!to || closed) return;
+    held.length = 0;
+    heldBytes = 0;
+    if (buffer) {
+      await settled(buffer);
+      if (source.readyState === 'open') buffer.abort();
+      await settled(buffer);
+    }
+    cursor = to.index;
+    skipAt = { index: to.index, bytes: to.skip };
   }
 
   /**
@@ -999,10 +1241,47 @@ function openConsumer(
     progress.segmentCount = segmentCount;
     // An undeclared clip's length is read from its tail once the buffer can spare it.
     if (learnsLength(segmentCount)) lengthOf = segmentCount;
-    for (let i = 0; i < segmentCount; i++) {
-      await demand(i);
-      const segment = await feed.segment(i);
+    // A seek past the buffer needs the index: the file must be long enough for it to pay.
+    if (segmentCount <= JUMP_MIN_SKIP_SEGMENTS) jumpable = false;
+    for (;;) {
+      // A jump decided meanwhile is applied here, in the chain, before the next segment is chosen.
+      await appendChain;
       if (closed) throw new DOMException('stream closed', 'AbortError');
+      if (cursor >= segmentCount) {
+        if (fetched.size >= segmentCount) break;
+        // A jump left a GAP: the element is let to finish what it has, seeks back into the gap are
+        // served by a jump, and only the whole copy (`fetchAll`) pays for the gap.
+        if (source.readyState === 'open') source.endOfStream();
+        if (!paced) {
+          console.debug(
+            `[media-seg] ${label} ${ref.mediaId}: ${segmentCount - fetched.size} segment(s) skipped by a seek are fetched for the whole copy`
+          );
+          for (let i = 0; i < segmentCount; i++) {
+            if (fetched.has(i)) continue;
+            await feed.segment(i);
+            fetched.add(i);
+          }
+          break;
+        }
+        await new Promise<void>((resolve) => (wake = resolve));
+        wake = null;
+        continue;
+      }
+      const startEpoch = epoch;
+      const i = cursor;
+      await demand(i, startEpoch);
+      if (epoch !== startEpoch) continue;
+      const got = await raceJump(feed.segment(i));
+      if (got === JUMPED || epoch !== startEpoch) continue;
+      if (closed) throw new DOMException('stream closed', 'AbortError');
+      fetched.add(i);
+      cursor = i + 1;
+      // The first segment after a jump starts at the target fragment's `moof`.
+      let segment: Blob = got;
+      if (skipAt && skipAt.index === i) {
+        segment = got.slice(skipAt.bytes);
+        skipAt = null;
+      }
       held.push(segment);
       heldBytes += segment.size;
       // Appended at once - unless a starved element on a slow link is being held, in which case
@@ -1017,6 +1296,10 @@ function openConsumer(
     await appendChain;
     if (source.readyState === 'open') source.endOfStream();
     console.debug(`[media-seg] ${label} ${ref.mediaId}: ${segmentCount} segment(s) appended`);
+    // The whole file, from the feed's blobs: every one is in it by now, a seek's gap included.
+    const parts = await Promise.all(
+      Array.from({ length: segmentCount }, (_, i) => feed.segment(i))
+    );
     return wholeFile(ref, parts, playedSeconds(source, ref));
   })();
 
