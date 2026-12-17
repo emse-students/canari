@@ -130,15 +130,18 @@ describe('a pending device the gate did not admit', () => {
     expect(lines).toContain('2 more invitation(s) of it retired this sweep from that answer');
   });
 
-  it('an `expired` answer is NOT carried over - the device may publish before the next group', async () => {
+  it('an `expired` answer is asked ONCE for the whole sweep too, and every row is still retired', async () => {
+    // Its rows are retired in every group either way (the device re-creates them when it next
+    // connects), so asking per group learned nothing: 344 asks for one device in a production day.
     const mlsService = makeMls({
       fetchDeviceKeyPackage: vi.fn().mockResolvedValue({ kind: 'none', reason: 'expired' }),
     } as Partial<IMlsService>);
 
     const lines = await sweep(mlsService);
 
-    expect(mlsService.fetchDeviceKeyPackage).toHaveBeenCalledTimes(3);
-    expect(lines).not.toContain('more invitation(s) of it retired');
+    expect(mlsService.fetchDeviceKeyPackage).toHaveBeenCalledTimes(1);
+    expect(mlsService.deleteDeviceMembership).toHaveBeenCalledTimes(3);
+    expect(lines).toContain('2 more invitation(s) of it retired this sweep from that answer');
   });
 
   it('an admitted device is welcomed in every group, as before', async () => {

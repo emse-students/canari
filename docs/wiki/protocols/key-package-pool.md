@@ -865,6 +865,13 @@ The line is then written only when an adder claims (creation, admission, the swe
 reason it does not know, so a new reason that should retire anything does so only once
 `minClientVersion` admits only builds that know it. The rule is also written at the server's throw.
 
+**ONE ANSWER PER DEVICE PER SWEEP (2026-12-17).** The refusal is about the DEVICE, not the group, and a
+sweep meets one device pending in many groups. `revoked` and `unregistered` were already carried over
+the sweep (`cannotBeAdded`); `expired` was not, so each group asked again and then retired its row
+anyway: 344 asks for ONE device from five clients in a production day. It is carried now, every row is
+still retired, and the pending `Add` in a group keeps claiming one package per group (one-time
+packages are spent per Add, that is correct). Pinned by `actions.pendingNotAdmitted.test.ts`.
+
 ## A COUNT NOBODY GAVE IS NOT A ZERO (2026-11-25)
 
 `MlsDeliveryApi.fetchPrekeyCount` read a request with no answer, a non-2xx and a 2xx without a
