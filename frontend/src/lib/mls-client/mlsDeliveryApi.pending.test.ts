@@ -380,6 +380,150 @@ describe('MlsDeliveryApi.pullPendingMessagesJson', () => {
     }
   });
 
+  describe('the keyset cursor', () => {
+    const withHeaders = (body: unknown, headers: Record<string, string>) =>
+      new Response(JSON.stringify(body), {
+        status: 200,
+        headers: { 'Content-Type': 'application/json', ...headers },
+      });
+    const params = (call: unknown[]) => new URL(String(call[0])).searchParams;
+
+    it('asks the first page in the keyset form, follows the token, and stops on the end marker without one more request', async () => {
+      const fetchFn = vi
+        .fn()
+        .mockResolvedValueOnce(withHeaders(page(2, 'a'), { 'X-Pull-Cursor': 'k1.one' }))
+        .mockResolvedValueOnce(
+          withHeaders(page(1, 'b'), { 'X-Pull-Cursor': 'k1.two', 'X-Pull-End': '1' })
+        );
+      const pages: number[] = [];
+
+      await api(fetchFn).pullPendingMessagesJson({
+        onPage: (rows) => void pages.push(rows.length),
+      });
+
+      expect(pages).toEqual([2, 1]);
+      // Two requests: the end marker made the empty confirmation page unnecessary.
+      expect(fetchFn).toHaveBeenCalledTimes(2);
+      expect(params(fetchFn.mock.calls[0]).get('cursor')).toBe('start');
+      expect(params(fetchFn.mock.calls[0]).has('after')).toBe(false);
+      expect(params(fetchFn.mock.calls[1]).get('cursor')).toBe('k1.one');
+      expect(params(fetchFn.mock.calls[1]).has('after')).toBe(false);
+    });
+
+    it('keeps going through an EMPTY page whose cursor is still ahead (every row withheld server-side)', async () => {
+      const fetchFn = vi
+        .fn()
+        .mockResolvedValueOnce(withHeaders([], { 'X-Pull-Cursor': 'k1.one' }))
+        .mockResolvedValueOnce(
+          withHeaders(page(1, 'b'), { 'X-Pull-Cursor': 'k1.two', 'X-Pull-End': '1' })
+        );
+      const pages: number[] = [];
+
+      await api(fetchFn).pullPendingMessagesJson({
+        onPage: (rows) => void pages.push(rows.length),
+      });
+
+      expect(pages).toEqual([1]);
+      expect(fetchFn).toHaveBeenCalledTimes(2);
+    });
+
+    it('stops on an empty page with no token (an empty queue)', async () => {
+      const fetchFn = vi.fn().mockResolvedValueOnce(withHeaders([], { 'X-Pull-End': '1' }));
+
+      expect(await api(fetchFn).pullPendingMessagesJson()).toEqual([]);
+
+      expect(fetchFn).toHaveBeenCalledTimes(1);
+    });
+
+    it('refuses a server that answers the same cursor again, instead of looping', async () => {
+      const error = vi.spyOn(console, 'error').mockImplementation(() => undefined);
+      const fetchFn = vi
+        .fn()
+        .mockResolvedValue(withHeaders(page(1, 'a'), { 'X-Pull-Cursor': 'k1.stuck' }))
+        .mockResolvedValueOnce(withHeaders(page(1, 'a'), { 'X-Pull-Cursor': 'k1.stuck' }));
+
+      await expect(api(fetchFn).pullPendingMessagesJson()).rejects.toBeInstanceOf(
+        PendingPullIncompleteError
+      );
+
+      // The first page moves the cursor from `start` to `k1.stuck`; the second repeats it: stop.
+      expect(fetchFn).toHaveBeenCalledTimes(2);
+      error.mockRestore();
+    });
+
+    it('falls back to the date form against a server that sends no token, and says so ONCE', async () => {
+      const warn = vi.spyOn(console, 'warn').mockImplementation(() => undefined);
+      const fetchFn = vi
+        .fn()
+        .mockResolvedValueOnce(json(page(2, '2026-01-01T00:00:00.000Z')))
+        .mockResolvedValueOnce(json(page(2, '2026-01-01T00:01:00.000Z')))
+        .mockResolvedValueOnce(json([]));
+
+      await api(fetchFn).pullPendingMessagesJson();
+
+      expect(params(fetchFn.mock.calls[1]).get('after')).toBe('2026-01-01T00:00:00.000Z');
+      expect(params(fetchFn.mock.calls[1]).has('cursor')).toBe(false);
+      expect(
+        warn.mock.calls.filter(([m]) => String(m).includes('predates the keyset form'))
+      ).toHaveLength(1);
+      warn.mockRestore();
+    });
+
+    /**
+     * THE CLIENT AGAINST A FAITHFUL KEYSET SERVER, at every page size: an in-memory queue answering
+     * exactly as `pullMessages` does (rows strictly after the token's (instant, id), a byte-ish cap
+     * by row count, the end marker only on a short read), with rows acknowledged and inserted
+     * between two pages. The server's own SQL is proved on PostgreSQL
+     * (`messaging.pull-keyset.integration.spec.ts`); this pins what the client does with the answer.
+     */
+    it.each([1, 2, 3, 7, 500])(
+      'lists every row exactly once when the server caps a page at %i, under churn',
+      async (limit) => {
+        type Row = { id: string; createdAt: string; micros: number };
+        // Rows sharing an instant (tie groups of 3), many inside one millisecond.
+        let queue: Row[] = Array.from({ length: 40 }, (_, i) => ({
+          id: `r${String(i).padStart(3, '0')}`,
+          createdAt: '2026-01-01T00:00:00.000Z',
+          micros: Math.floor(i / 3) * 7,
+        }));
+        const key = (r: Row) => `${String(r.micros).padStart(9, '0')}|${r.id}`;
+        const sorted = () => [...queue].sort((a, b) => (key(a) < key(b) ? -1 : 1));
+        let served = 0;
+        const fetchFn = vi.fn().mockImplementation(async (url: string) => {
+          const q = new URL(url).searchParams;
+          const asked = Number(q.get('limit'));
+          const from = q.get('cursor');
+          const after = from && from !== 'start' ? from.slice('k1.'.length) : null;
+          const rest = sorted().filter((r) => after === null || key(r) > after);
+          // `limit` stands for the server's own cap (rows or bytes): it may answer fewer than asked.
+          const rows = rest.slice(0, Math.min(asked, limit));
+          const headers: Record<string, string> = {};
+          if (rows.length > 0) headers['X-Pull-Cursor'] = `k1.${key(rows[rows.length - 1])}`;
+          if (rows.length === rest.length) headers['X-Pull-End'] = '1';
+          served += 1;
+          // Between two pages: the device acks the first page's rows; a row lands ahead of the cursor.
+          if (served === 1 && rows.length > 0) {
+            const acked = new Set(rows.map((r) => r.id));
+            queue = queue.filter((r) => !acked.has(r.id));
+            queue.push({ id: 'zz-late', createdAt: 'x', micros: 10_000 });
+          }
+          return withHeaders(rows, headers);
+        });
+        const seen: string[] = [];
+
+        await api(fetchFn).pullPendingMessagesJson({
+          onPage: (rows) => void seen.push(...(rows as Row[]).map((r) => r.id)),
+        });
+
+        expect(new Set(seen).size).toBe(seen.length);
+        // A pull that fits in ONE page ends before the row lands: it is the next pull's. Any
+        // longer pull meets it ahead of its cursor, in order, once.
+        expect(seen.includes('zz-late')).toBe(limit < 40);
+        expect(seen).toHaveLength(limit < 40 ? 41 : 40);
+      }
+    );
+  });
+
   it('abandons a page that goes silent, then asks a smaller one', async () => {
     vi.useFakeTimers();
     try {

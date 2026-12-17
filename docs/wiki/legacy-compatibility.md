@@ -718,6 +718,13 @@ delete the `?? counts[key]` fallback in `news`, the `accusedOlderServer` branch 
 their test (`accuses the whole-queue fallback of an older server, once`). Nothing to wait for on the
 users' side: no installed app sends anything to this server that an old server needed.
 
+### Removal once `minClientVersion` passes the release carrying the keyset pull cursor - the pull's `after` date form (2026-12-17)
+
+**Sites:** server, `MessagingService.pullMessages` (`legacyAfter`, the `date_trunc('milliseconds', ...)` comparison and the `sameInstant` tie rule) and the `after` query parameter of `GET /api/mls/messages/:userId/:deviceId`; client, the date fallback at the end of `MlsDeliveryApi.pullPendingMessagesJson` (`afterCreatedAt`, `olderServerReported`), pinned by `messaging.pending-page.spec.ts`, `messaging.pull-keyset.integration.spec.ts` and `mlsDeliveryApi.pending.test.ts`.
+**What it humours:** an installed app older than the release carrying the keyset cursor resumes its pull with `after=<createdAt of the last row as a JSON date>` and knows no `cursor`; and a current client talking to a server older than that release gets no `X-Pull-Cursor` and pages by date. The date form cannot name a row, so its pages keep the rule that never ends inside a group of rows sharing one instant.
+**The cost while it stands:** one query branch and one comparison on the server, one fallback branch and one warning on the client, and the two test groups.
+**Removal condition:** `minClientVersion` is raised past the release carrying the cursor (planned `1.12.0`, [roadmap](roadmap.md)), per the floor rule above, and no rollback can go below it. Then delete the `after` parameter, the legacy comparison and tie rule, the client's date fallback and its warning, and the date-form tests; `cursor` becomes required.
+
 ### Removal once both estates serve 1.8.4 - the client still declaring `admin-queues-1` (2026-11-29)
 
 **Site:** `ADMIN_QUEUES_CAPABILITY` and its place in `SOCKET_CAPABILITIES`

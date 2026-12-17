@@ -178,6 +178,13 @@ export function boundAddLockWait(stated: number | undefined): number | undefined
  */
 const PENDING_PAGE_STALL_MS = 10_000;
 
+/** The pull's query parameter for the keyset form, and the value of a first page's (server: `pull-cursor.ts`). */
+const PULL_CURSOR_PARAM = 'cursor';
+const PULL_CURSOR_START = 'start';
+/** Response headers of a page: the token to resume after it, and the end-of-queue marker. */
+const PULL_CURSOR_HEADER = 'X-Pull-Cursor';
+const PULL_END_HEADER = 'X-Pull-End';
+
 /**
  * The largest number of groups `POST /api/mls/history/batch` will accept in one request.
  *
@@ -1449,6 +1456,9 @@ export class MlsDeliveryApi {
     );
   }
 
+  /** Whether the once-per-session line about a server without the keyset cursor was written. */
+  private olderServerReported = false;
+
   /**
    * Raw JSON rows from `GET /api/mls/messages/:userId/:deviceId` (pending queue), page by page.
    *
@@ -1463,6 +1473,11 @@ export class MlsDeliveryApi {
    * deadline and the halving below are a detector and a response, not two answers to one question:
    * the deadline decides when to stop waiting, the ladder decides what to ask next, and neither can
    * do the other's job.
+   *
+   * RESUMING is by the server's keyset token (`X-Pull-Cursor`, sent back as `cursor`) and ENDS on its
+   * own marker (`X-Pull-End`), so no row is listed twice or skipped whatever shares an instant or
+   * changes between two pages. Against a server that sends no token the pull pages by date, as it
+   * always did, and says so once.
    *
    * @throws {PendingPullIncompleteError} A page answered non-2xx: the pull is INCOMPLETE, never a
    *   drained mailbox (pages already handed to `onPage` stay handed on).
@@ -1480,12 +1495,20 @@ export class MlsDeliveryApi {
     const stallTimeoutMs = opts?.stallTimeoutMs ?? PENDING_PAGE_STALL_MS;
     const all: unknown[] = [];
     let pageLimit = 500;
+    /**
+     * THE RESUME POINT, in one of two forms (docs/wiki/legacy-compatibility.md, "the pull's
+     * `after`"). The keyset token the server hands back in `X-Pull-Cursor`, which starts as
+     * `start` ("I speak the keyset form"); or, against a server that predates it (no header on a
+     * page), the last row's `createdAt` as the older servers want it.
+     */
+    let cursor: string | undefined = PULL_CURSOR_START;
     let afterCreatedAt: string | undefined;
 
     while (true) {
       const url = new URL(`${this.historyUrl}/api/mls/messages/${this.userId}/${this.deviceId}`);
       url.searchParams.set('limit', String(pageLimit));
-      if (afterCreatedAt) url.searchParams.set('after', afterCreatedAt);
+      if (cursor) url.searchParams.set(PULL_CURSOR_PARAM, cursor);
+      else if (afterCreatedAt) url.searchParams.set('after', afterCreatedAt);
       // The same declaration the socket makes: the server hands an ADDRESSED row only to a session
       // that applies rule 5 (history-answer-addressing, rule 6), and withholds it from any other.
       url.searchParams.set('caps', ADDRESSED_HISTORY_CAPABILITY);
@@ -1598,10 +1621,16 @@ export class MlsDeliveryApi {
         throw new PendingPullIncompleteError(page.status, page.origin);
       }
       const batch = page.body;
-      if (!Array.isArray(batch) || batch.length === 0) break;
+      // WHAT THE SERVER SAYS ABOUT PAGING, read before the body is judged: a page whose every row
+      // the server withheld (a tombstoned group) is an EMPTY body with a cursor still ahead.
+      const nextCursor = page.headers.get(PULL_CURSOR_HEADER) ?? undefined;
+      const reachedEnd = page.headers.get(PULL_END_HEADER) === '1';
+      if (!Array.isArray(batch)) break;
 
-      if (opts?.onPage) await opts.onPage(batch);
-      else all.push(...batch);
+      if (batch.length > 0) {
+        if (opts?.onPage) await opts.onPage(batch);
+        else all.push(...batch);
+      }
 
       // TERMINATION IS AN EMPTY PAGE, never a short one. A short page used to mean "the queue is
       // exhausted", which was an INFERENCE from the row limit being the only thing that bounded a
@@ -1611,6 +1640,32 @@ export class MlsDeliveryApi {
       // 870 frames still waiting. It would have taken one reconnection per page. An empty page is
       // the only answer that PROVES there is nothing left, and it costs one extra request.
 
+      // THE KEYSET FORM: the server's own end marker terminates (a read that came up short with no
+      // cap cut in), and the token it hands back is the whole resume point. A token that does not
+      // move would repeat the same page for ever, so it is refused as the server's defect.
+      if (cursor !== undefined && nextCursor !== undefined) {
+        if (reachedEnd) break;
+        if (nextCursor === cursor) {
+          console.error(
+            '[PENDING] the server answered the same pull cursor again - pull stopped, never looped'
+          );
+          throw new PendingPullIncompleteError(page.status, 'gateway');
+        }
+        cursor = nextCursor;
+        continue;
+      }
+      if (batch.length === 0) break;
+
+      // NO TOKEN ON A PAGE WITH ROWS: a server that predates the keyset cursor (the estates run
+      // different versions for a while). It pages by date, as before, and says so once - a
+      // fallback is a signal, and one line per session is what makes its rate readable.
+      if (cursor !== undefined && !this.olderServerReported) {
+        this.olderServerReported = true;
+        console.warn(
+          '[PENDING] the server sent no pull cursor - it predates the keyset form; paging by createdAt'
+        );
+      }
+      cursor = undefined;
       const lastCreatedAt = batch[batch.length - 1]?.createdAt;
       if (!lastCreatedAt || lastCreatedAt === afterCreatedAt) break;
       afterCreatedAt = lastCreatedAt;
