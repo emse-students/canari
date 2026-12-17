@@ -178,9 +178,10 @@ function newTick() {
  * NOTHING UNVERIFIED IS ACTED ON. The read asks core to verify Lydia's signature with the Business
  * key over the row's OWN amount (`readVerifiedRequestState`). A mismatch is logged at ERROR and
  * settles nothing. An attempt with no request uuid is read by order_ref, whose signature cannot be
- * proven (`unprovable`, `unprovableCheckout`): never settled paid, never accused of a mismatch. The one unsigned answer acted on is a boutique attempt read by its order_ref that
- * Lydia answers NOT FOUND (core's verdict `unsigned`: an error answer carries no signature): no
- * request exists, no money moved - it is closed `cancelled`, exactly as the return closes it.
+ * proven (`unprovable`, `unprovableCheckout`): never settled paid, never accused of a mismatch.
+ * The one unsigned answer acted on is a boutique attempt read by its order_ref that Lydia answers
+ * NOT FOUND (core's verdict `unsigned`: an error answer carries no signature): no request exists,
+ * no money moved - it is closed `cancelled`, exactly as the return closes it.
  */
 @Injectable()
 export class LydiaReconciliationService {
@@ -372,6 +373,9 @@ export class LydiaReconciliationService {
       .createQueryBuilder('c')
       .where(`c.status = 'open'`)
       .andWhere(`c."confirmCallbackAt" IS NOT NULL`)
+      // Only a request read BY UUID can be proven: an order_ref read answers `unprovable` (never
+      // verified), so asking it here is a read known in advance to settle nothing.
+      .andWhere(`c."requestUuid" IS NOT NULL`)
       .andWhere(`c."confirmCallbackAt" <= now() - interval '1 minute'`)
       .andWhere(this.businessKeyExists(true))
       // The longest-unread first: 50 attempts Lydia keeps answering `open` cannot starve the others.

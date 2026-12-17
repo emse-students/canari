@@ -389,7 +389,16 @@ sweep** (`LydiaReconciliationService`, social-service, since 2026-10-27) is the 
      lasts; its confirm callback or the payer's return, which read by order_ref without verifying, still
      record the payment - no payer loses money to this); `declined` or ended releases it (no money can
      move); `open` waits. The "not found" order_ref answer (unsigned) still closes `cancelled`. Forms
-     are always read by uuid. Obtaining the uuid another way is not built: the confirm callback carries
+     are always read by uuid. **A uuid CAN be missing on a new
+     attempt** (`request/do` timed out, crashed, or answered 2xx without an id: `ProductsService`
+     leaves it open "to be read by its order_ref"), so the case is real though rare (none of the 28). Such
+     an attempt reported `paid` stays open and is re-read each tick with no bound of its own; a bound
+     needs durable state (a column, so a migration: e.g. stamp the first unprovable `paid` and let the
+     expiry accuse it once, never a timer) and is PROPOSED, not built - the callback and the payer's
+     return settle it meanwhile. The confirmed-callback second look reads only rows with a uuid.
+     **The sweep's "one clean day of dev logs" owed item was dropped**: the by-uuid read was verified
+     28/28 on real production requests, read-only, which settles what that day would have shown.
+     Obtaining the uuid another way is not built: the confirm callback carries
      `request_id` (the numeric id), whose signed composition is unmeasured too.
   3. **What the first tick reads:** the 13 ended boutique attempts, all unpaid; the first tick closes
      them and nobody loses money. 0 pending Lydia form answers.
