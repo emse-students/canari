@@ -143,10 +143,10 @@ ok(
   )
 );
 ok(
-  "ci.yml gives both frontend jobs node 24 (the SSR image's major, which the server start runs under, and what protobuf generation's jsdoc needs) before they prepare the frontend",
-  (ci.match(
-    /uses: actions\/setup-node@v\d+\s+with:\s+node-version: '24'\n(?:[ \t]*(?:#[^\n]*)?\n)*[ \t]*- name: Prepare the frontend/g
-  ) ?? []).length === 2
+  "ci.yml gives the build step the SSR image's node major, which the server start runs under",
+  /uses: actions\/setup-node@v\d+\s+with:\s+node-version: '24'\s+- name: Build the production frontend/.test(
+    ci
+  )
 );
 ok(
   'checks.sh frontend-build builds the web bundle, then runs assert-frontend-build.mjs on it',

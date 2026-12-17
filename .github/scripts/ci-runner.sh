@@ -16,7 +16,7 @@
 #
 # Inputs (environment): EVENT_NAME, HEAD_REPO (the pull request's head repository, empty for any
 # other event), REPO (this repository), SWITCH (the variable's value, empty when unset).
-# See docs/wiki/cicd.md#the-short-linux-jobs-run-on-a-self-hosted-runner-when-the-switch-is-on-2026-12-16.
+# See docs/wiki/cicd.md#the-short-linux-jobs-run-on-a-self-hosted-runner-when-the-switch-is-on.
 set -euo pipefail
 
 event="${EVENT_NAME:-}"

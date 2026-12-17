@@ -989,6 +989,7 @@ maybe('lives against PostgreSQL (migrations 091, 094, 097, 098, 099, 110, 139)',
     it('a live under 30 s keeps no replay and is purged as before (D4)', async () => {
       const live = await start();
       await lives.ingest(ALICE, live.id, 0, segment(0));
+      await lives.announcementsSettled(); // read before the end, see finishedLive
       await expect(lives.end(ALICE, live.id)).resolves.toMatchObject({ keepsReplay: false });
       expect(await q(`SELECT count(*)::int AS n FROM posts`)).toEqual([{ n: 0 }]);
       expect(await q(`SELECT 1 FROM lives WHERE id = $1`, [live.id])).toEqual([]);
@@ -998,6 +999,7 @@ maybe('lives against PostgreSQL (migrations 091, 094, 097, 098, 099, 110, 139)',
     it('THE END WRITES THE VERDICT: a short live judged at its end never publishes, whatever its row says later', async () => {
       const live = await start();
       await lives.ingest(ALICE, live.id, 0, segment(0));
+      await lives.announcementsSettled(); // read before the end, see finishedLive
       await lives.get(BOB, live.id); // a seat: the end drains instead of purging at once
       await expect(lives.end(ALICE, live.id)).resolves.toMatchObject({ keepsReplay: false });
       expect(await q(`SELECT "keepsReplay" FROM lives WHERE id = $1`, [live.id])).toEqual([
