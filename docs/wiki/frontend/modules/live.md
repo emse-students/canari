@@ -1766,6 +1766,38 @@ A push event (a server-sent start/end) would remove that poll; it is not built (
 channel). Tests: `LiveFeedCard.svelte.test.ts` (a start with no card drawn; an end read on re-entry).
 Read on the Mi 9T on `1.7.0-alpha.7` (2026-11-17, [readings](../../device-verification.md#the-mi-9t-readings-of-2026-11-17-170-alpha7-the-envoyer-a-retakes-on-section-22s-screens)): start, end and a backgrounded app all followed with no relaunch; the entry is deleted.
 
+
+## The feed card is told, not polling (2026-12-17)
+
+Owner web log `1.8.3`, an account with nothing on air: 307 `GET /api/lives` in two days (a read every 10 s
+while the card's place was watched), none answering differently. The 2026-11-16 design above read the list on
+a timer whenever the place was watched, because "there is no socket event for a live". There is one now.
+
+**The signal.** Segment 0 of a live, once stored, publishes ONE content-free `live.list.changed` frame
+(`signalLiveListChanged`, `apps/social-service/src/lives/live-list-signal.ts`, over `chat:channel_events` like
+`admin.queues.changed`) to every account whose own list may carry that live. **The audience is the list's, not
+the push's**: `liveListAudienceSql()` is `liveAudienceSql(true, { readGrants: true })`, the predicate of
+`GET /api/lives` (`liveVisibleToViewerSql`) over every account, minus blocks and removed viewers - a member's
+live reaches whoever shares a space with them, not only their followers, and read grants count. It is sent
+whether or not the push was claimed (an association's 6 h slot may be taken: listed, never pushed), batched by
+500 accounts per frame. The integration spec pins it: the audience equals the accounts whose own `listOpen`
+carries the live. The END of a live is NOT a frame: while a live is listed the card still reads on the preview
+period and sees the end there.
+
+**The client.** `LiveFeedCard` follows `followLiveListChanges` (`frontend/src/lib/live/liveListSignal.ts`): a
+frame, or the gateway socket (re)opening (`syncConnectionAfterWsOpen`: a frame sent while it was down is never
+replayed), reads the list at once when the place is watched and owes the entry read otherwise. On the web only
+the leader tab holds the socket, so it tells the others over a `BroadcastChannel` (`canari-live-list`), even
+with no card of its own. **With nothing listed the card asks nothing**: no timer, no entry read on a return to
+the place (an empty list stays empty until told), no `GET /api/lives/limits` (they only name the preview
+period). The timer and the entry read run only while a live is listed (`lives.length > 0`).
+
+**What is not built, on purpose.** A frame for the END (a second hook on every ending path: the broadcaster,
+the sweeps, a cut); the timer covers it while a live is listed. Old installed apps ignore the frame: the routing
+prefix `live.` is unknown to them, so each frame costs one `Unhandled channel event type` line in THEIR in-app
+log, and their own poll still reads the list
+([legacy-compatibility](../../legacy-compatibility.md#frames-an-old-app-does-not-route-2026-12-17)).
+
 ## The broadcaster's controls are one right-edge column (owner, 2026-11-19)
 
 Seen on the iPhone 12 (390x844 pt, portrait, on air): the shared wrapping top bar

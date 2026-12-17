@@ -111,19 +111,6 @@ queue to find it in ([moderation-authority](../moderation-authority.md)). The re
 **Check (bench phones and dev):** a co-holder ends a live and hides a line on a phone; a moderator hides a
 reported line after the end from the queue.
 
-### P3 - `/api/lives` is polled every 10 s with nothing on air, and sibling-status and admin-queues are asked again on every web focus (owner web log `1.8.3`)
-
-**Wrong:** over two days on one account, 307 `GET /api/lives` (a poll every 10 s with no live on air),
-118 `GET /api/calls/sibling-status` and 141 `GET /api/moderation/admin-queues`, the last two asked again on
-every web tab focus. No answer changed between two asks.
-
-**Build:** the start of a live and a change of the admin queues are events the server publishes on the
-socket; replace the poll and the focus re-ask with them (the poll kept only while the socket is down, if
-at all), so a quiet account asks nothing.
-
-**Check:** a quiet account's network log shows none of the three calls; a live start and a queue change
-still reach it.
-
 ### P3 - a replay's card length is short by about 6 s and a saved replay is indexed at about 2 s by the Gallery
 
 **Wrong:**

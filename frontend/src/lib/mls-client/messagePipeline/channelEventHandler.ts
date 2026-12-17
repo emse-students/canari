@@ -17,6 +17,8 @@ import { channelSystemEnvelope } from '$lib/utils/chat/channelNotice';
 import { parseServerTimestampMs } from '$lib/mls-client/incomingDelivery';
 import { setTyping } from '$lib/stores/typingStore.svelte';
 import { ADMIN_QUEUES_CHANGED_FRAME, adminQueuesChanged } from '$lib/admin/adminQueueCounts.svelte';
+import { LIVE_LIST_CHANGED_FRAME, liveListChanged } from '$lib/live/liveListSignal';
+import { SIBLING_CALL_CHANGED_FRAME, siblingCallChanged } from '$lib/utils/siblingCallSignal';
 import { CANAQUIZ_GAME_FRAME, publishGameSignal } from '$lib/canaquiz/gameSignal';
 import { applyPin } from '$lib/stores/pinStore.svelte';
 import { applyChannelEdit } from '$lib/utils/chat/channelEdit';
@@ -149,6 +151,20 @@ export async function handleChannelEvent(event: any, ctx: ChannelEventContext): 
   // the badges ask the server for their counts.
   if (event.type === ADMIN_QUEUES_CHANGED_FRAME) {
     adminQueuesChanged('frame');
+    return;
+  }
+
+  // A live went on air (2026-12-17): the frame carries nothing, the feed's live card reads the list.
+  if (event.type === LIVE_LIST_CHANGED_FRAME) {
+    liveListChanged('frame');
+    return;
+  }
+
+  // Another device of this account reported its call presence (2026-12-17): the frame names it, the
+  // "another device is in a call" check asks the server once.
+  if (event.type === SIBLING_CALL_CHANGED_FRAME) {
+    const from = (event.data as { deviceId?: unknown } | undefined)?.deviceId;
+    siblingCallChanged('frame', typeof from === 'string' && from ? from : undefined);
     return;
   }
 

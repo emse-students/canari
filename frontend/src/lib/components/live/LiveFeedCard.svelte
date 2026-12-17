@@ -6,19 +6,22 @@
    * title reads "X est en live". A tap opens the viewer.
    *
    * It asks `GET /api/lives` (no seat taken) whenever `refreshKey` changes - the feed bumps it when
-   * it asks for its own first page - AND, while the card's place is on screen in a visible page,
-   * once on each ENTRY into that state (a tab brought back, the feed scrolled back to the top: what
-   * happened meanwhile is read at once, not a period later) and then every `previewPeriodMs` the
-   * server's limits name - the SAME period the broadcaster sends a preview on, so each read can
-   * name a new still and none is read twice - so the preview and the count move. THE READ DOES NOT
-   * DEPEND ON WHAT IS DRAWN: the watched place is an anchor that exists with no live on air too, so
-   * a live that STARTS appears and an ended one leaves with no relaunch (1.7.0-alpha.6: the list was
-   * read only while a card was drawn, so a start was never seen, and an end outlived a hidden tab).
-   * Each answered list drops the kept stills of the lives it no longer names. That period is a cost
-   * knob only: were it wrong, the picture would be staler or the list read more often; nothing is
-   * decided from it, and no request is in flight twice (the next read is scheduled when the last
-   * one answered). Off screen or in a hidden page, no timer runs
-   * ([live](docs/wiki/frontend/modules/live.md#the-feed-card-follows-the-live-2026-11-16)).
+   * it asks for its own first page - AND WHEN IT IS TOLD the list changed: the server's
+   * `live.list.changed` frame (a live went on air) or the socket reopening
+   * ({@link followLiveListChanges}), so a quiet account with nothing on air asks NOTHING between two
+   * feed loads (owner web log 1.8.3: 307 asks in two days, none answering differently). While a live
+   * is LISTED and the card's place is on screen in a visible page, it also reads once on each ENTRY
+   * into that state (what ended meanwhile is read at once, not a period later) and then every
+   * `previewPeriodMs` the server's limits name - the SAME period the broadcaster sends a preview on,
+   * so each read can name a new still and none is read twice - so the preview, the count and the end
+   * move. The end of a live is not a frame: the timer that runs while one is listed sees it. THE READ
+   * DOES NOT DEPEND ON WHAT IS DRAWN: the watched place is an anchor that exists with no live on air
+   * too, so a live that STARTS appears with no relaunch (1.7.0-alpha.6). Each answered list drops the
+   * kept stills of the lives it no longer names. That period is a cost knob only: were it wrong, the
+   * picture would be staler or the list read more often; nothing is decided from it, and no request
+   * is in flight twice (the next read is scheduled when the last one answered). Off screen, in a
+   * hidden page, or with nothing listed, no timer runs
+   * ([live](docs/wiki/frontend/modules/live.md#the-feed-card-is-told-2026-12-17)).
    */
   import { onDestroy } from 'svelte';
   import { Radio } from '@lucide/svelte';
@@ -27,6 +30,7 @@
   import LiveViewerCount from './LiveViewerCount.svelte';
   import { fetchLiveLimits } from '$lib/live/api';
   import { livesForTab, loadOpenLivesForFeed } from '$lib/live/openLives';
+  import { followLiveListChanges } from '$lib/live/liveListSignal';
   import type { PostFeed } from '$lib/posts/api';
   import { forgetLivePostersExcept, type loadLivePoster } from '$lib/live/livePosterView';
   import type { LiveListItem } from '$lib/live/types';
@@ -78,11 +82,13 @@
   let inFlight = 0;
   /**
    * Whether the list on screen is NOT known to be what the reader is about to see. Durable state,
-   * no clock: it is set at mount, whenever a read answers while the place is not watched (the list
-   * may be hours old when it is first shown), whenever a read fails or is dropped, and whenever the
-   * place stops being watched; it is cleared by a read that answers WHILE watched. A mount that is
-   * already on screen therefore reads once (its answer arrives watched), and a hidden mount, a
-   * failed read or a return to the place owes one entry read.
+   * no clock: it is set at mount, whenever a read fails or is dropped, whenever the server says the
+   * list changed while the place is not watched, and - ONLY while a live is listed, since an empty
+   * list stays empty until the server says otherwise - whenever a read answers while the place is not
+   * watched or the place stops being watched (the listed live may have ended); it is cleared by a read
+   * that answers WHILE watched. A mount that is already on screen therefore reads once (its answer
+   * arrives watched), and a failed read, a change heard unwatched or a return to a place that listed
+   * a live owes one entry read.
    */
   let needsEntryRead = true;
 
@@ -116,7 +122,7 @@
     } else if (outcome.kind === 'hidden') lives = [];
     // A refusal is an answer; a lost answer (kept) is neither: the list shown is still unknown.
     const known = outcome.kind === 'answered' || outcome.kind === 'hidden';
-    needsEntryRead = !known || !watching;
+    needsEntryRead = !known || (!watching && lives.length > 0);
     console.debug(
       `[LIVE] feed card: read ${outcome.kind} while ${watching ? 'watched' : 'not watched'} (entry read owed: ${needsEntryRead})`
     );
@@ -134,10 +140,23 @@
   /** The card's place is on screen in a visible page: the only state in which the list is watched. */
   const watching = $derived(onScreen && pageVisible);
 
-  // The limits are read once, the first time the place is watched (never for a reader who never
-  // sees the top of the feed). A live may start at any time, so this cannot wait for one on air.
+  // THE SERVER SAID THE LIST MAY HAVE CHANGED (a live went on air, or the socket reopened and a frame
+  // may have been lost): read now if the place is watched, owe the entry read otherwise.
   $effect(() => {
-    if (!watching || limitsAsked) return;
+    return followLiveListChanges((why) => {
+      if (watching) {
+        void refresh(`told: ${why}`);
+        return;
+      }
+      needsEntryRead = true;
+      console.debug(`[LIVE] feed card: told (${why}) while not watched - read on the next watch`);
+    });
+  });
+
+  // The limits are read once, the first time the place is watched WITH a live listed: they only
+  // name the preview period, which only a listed live needs, so a quiet account never asks.
+  $effect(() => {
+    if (!watching || lives.length === 0 || limitsAsked) return;
     limitsAsked = true;
     void fetchLimits().then(
       (limits) => {
@@ -164,7 +183,8 @@
   // is read the moment it is watched again, not one period later.
   $effect(() => {
     if (!watching) {
-      needsEntryRead = true;
+      // An empty list stays empty until the server says otherwise; a listed live may have ended.
+      if (lives.length > 0) needsEntryRead = true;
       return;
     }
     if (!needsEntryRead) {
@@ -176,10 +196,12 @@
     void refresh('watched, entry read');
   });
 
-  // The on-screen refresh: one timer, armed only while the place is watched, re-armed after each answer.
+  // The on-screen refresh: one timer, armed only while the place is watched AND a live is listed
+  // (the preview, the count and the end move; with nothing listed there is nothing to follow, and a
+  // start is told), re-armed after each answer.
   $effect(() => {
     const period = refreshMs;
-    if (!period || !watching) return;
+    if (!period || !watching || lives.length === 0) return;
     let stopped = false;
     let timer: ReturnType<typeof setTimeout> | undefined;
     const arm = () => {

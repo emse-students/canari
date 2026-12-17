@@ -4,7 +4,8 @@
  * ONE live is a large card (preview, EN DIRECT, viewer count, title, who broadcasts); SEVERAL are a
  * carousel of cards; no title reads "X est en live". A tap opens the viewer; a lost answer keeps the
  * cards, a refusal removes them; and the list is re-read on a timer ONLY while the card's place is on screen
- * in a visible page, and once on each entry into that state.
+ * in a visible page with a live listed, and once on each entry into that state; with nothing on air it
+ * is read only when the server says a live went on air.
  */
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { flushSync, mount, tick, unmount } from 'svelte';
@@ -13,6 +14,7 @@ import type { LiveListItem } from '$lib/live/types';
 import type { OpenLivesOutcome } from '$lib/live/openLives';
 import type { LivePosterLoad } from '$lib/live/livePosterView';
 import { m } from '$lib/paraglide/messages';
+import { liveListChanged } from '$lib/live/liveListSignal';
 
 vi.mock('$lib/components/shared/Avatar.svelte', async () => ({
   default: (await import('../reels/AvatarStub.test-helper.svelte')).default,
@@ -295,7 +297,62 @@ describe('LiveFeedCard', () => {
     expect(load).toHaveBeenCalledTimes(1);
   });
 
-  it('a mount while hidden answers unwatched, so the first watch reads once more', async () => {
+  it('a mount while hidden that listed a live answers unwatched, so the first watch reads once more', async () => {
+    vi.useFakeTimers();
+    const { load, onScreen } = render(
+      [
+        { kind: 'answered', lives: [item('l0', 'u0')] },
+        { kind: 'answered', lives: [item('l1', 'u1')] },
+      ],
+      15_000
+    );
+    await settle();
+    expect(load).toHaveBeenCalledTimes(1);
+    // Hours later, in a background tab that finally shows: the listed live may have ended.
+    await vi.advanceTimersByTimeAsync(3_600_000);
+    onScreen(true);
+    await settle();
+    expect(load).toHaveBeenCalledTimes(2);
+    expect(cards()).toHaveLength(1);
+  });
+
+  it('a QUIET account asks nothing between two feed loads: no timer, no entry read, no limits (owner web log 1.8.3)', async () => {
+    vi.useFakeTimers();
+    const { load, onScreen, fetchLimits } = render([{ kind: 'answered', lives: [] }], 10_000);
+    await settle();
+    expect(load).toHaveBeenCalledTimes(1);
+    onScreen(true);
+    await settle();
+    await vi.advanceTimersByTimeAsync(3_600_000);
+    onScreen(false);
+    await settle();
+    onScreen(true);
+    await settle();
+    await vi.advanceTimersByTimeAsync(3_600_000);
+    expect(load).toHaveBeenCalledTimes(1);
+    expect(fetchLimits).not.toHaveBeenCalled();
+  });
+
+  it('a live that goes on air is TOLD to a watched card: it reads at once and shows it', async () => {
+    vi.useFakeTimers();
+    const { load } = render(
+      [
+        { kind: 'answered', lives: [] },
+        { kind: 'answered', lives: [item('l1', 'u1')] },
+      ],
+      15_000,
+      { onScreenAtMount: true }
+    );
+    await settle();
+    expect(load).toHaveBeenCalledTimes(1);
+    expect(cards()).toHaveLength(0);
+    liveListChanged('frame');
+    await settle();
+    expect(load).toHaveBeenCalledTimes(2);
+    expect(cards()).toHaveLength(1);
+  });
+
+  it('a change told while the place is not watched is read on the next watch, and not before', async () => {
     vi.useFakeTimers();
     const { load, onScreen } = render(
       [
@@ -305,9 +362,9 @@ describe('LiveFeedCard', () => {
       15_000
     );
     await settle();
+    liveListChanged('socket-open');
+    await settle();
     expect(load).toHaveBeenCalledTimes(1);
-    // Hours later, in a background tab that finally shows.
-    await vi.advanceTimersByTimeAsync(3_600_000);
     onScreen(true);
     await settle();
     expect(load).toHaveBeenCalledTimes(2);
@@ -328,11 +385,10 @@ describe('LiveFeedCard', () => {
     expect(cards()).toHaveLength(1);
   });
 
-  it('a live that STARTS while no card is drawn appears with no relaunch (alpha.6 oddity b)', async () => {
+  it('a live that STARTS while no card is drawn appears with no relaunch (alpha.6 oddity b), told by the server', async () => {
     vi.useFakeTimers();
     const { load, onScreen } = render(
       [
-        { kind: 'answered', lives: [] },
         { kind: 'answered', lives: [] },
         { kind: 'answered', lives: [item('l1', 'u1'), item('l2', 'u2')] },
       ],
@@ -344,11 +400,12 @@ describe('LiveFeedCard', () => {
     expect(document.querySelector('[data-live-feed-anchor]')).not.toBeNull();
     onScreen(true);
     await settle();
-    await vi.advanceTimersByTimeAsync(15_000);
+    await vi.advanceTimersByTimeAsync(60_000);
+    // Nothing on air, nothing asked: the start is TOLD, never polled for.
+    expect(load).toHaveBeenCalledTimes(1);
+    liveListChanged('frame');
     await settle();
-    await vi.advanceTimersByTimeAsync(15_000);
-    await settle();
-    expect(load.mock.calls.length).toBeGreaterThanOrEqual(2);
+    expect(load).toHaveBeenCalledTimes(2);
     expect(cards()).toHaveLength(2);
     expect(
       document.querySelector('[data-live-feed-card]')?.getAttribute('data-live-feed-layout')

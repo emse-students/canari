@@ -31,6 +31,7 @@
    * persists across all routes, not only /chat.
    */
   import { onMount, untrack } from 'svelte';
+  import { followSiblingCallChanges } from '$lib/utils/siblingCallSignal';
   import { SvelteSet } from 'svelte/reactivity';
   import {
     hardwareHeldKeyApplies,
@@ -1563,6 +1564,15 @@
     void warnIfSiblingDeviceInCall(deviceId);
   }
 
+  // The "another device is in a call" check runs at a session start (`onMlsReady`) and when the server
+  // or the socket says the answer may have changed (`siblingCallSignal`) - never on a bare focus.
+  onMount(() =>
+    followSiblingCallChanges(({ fromDeviceId }) => {
+      if (fromDeviceId && fromDeviceId === globalSession.myDeviceId) return;
+      void checkSiblingCallWarning();
+    })
+  );
+
   /**
    * Erases a community from local state, then clears the chat panel if the conversation on
    * screen belonged to it. The channel ids have to be read BEFORE the purge, which is exactly
@@ -2755,7 +2765,9 @@
       // the preparation keeps the pause.
       resumeConnection: (prepared) => {
         void globalSession.resumeConnection(sessionCb(), prepared);
-        void checkSiblingCallWarning();
+        // The sibling-call check is no longer asked here, on every resume and web focus: a change is
+        // TOLD (`calls.sibling.changed`, or the socket reopening this resume always causes on a native
+        // shell) and reaches `followSiblingCallChanges` below.
       },
       log: appendLog,
       error: (line, cause) => console.error(line, cause),
