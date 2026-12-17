@@ -921,8 +921,9 @@ an empty sheet.
 `PublishedMonthDownloads.svelte`, first in the agenda page's `exportActions` snippet - so in the
 desktop rail under the filters, and on a phone in the card above the list, where `focusDate` follows
 the month scrolled to. It renders NOTHING until `GET published` answers a sheet for that month (no
-disabled button, no placeholder); one label per sheet, the space named only when a reader reaches
-several. **A signed-out reader asks nothing** (no saved user id): the route has no anonymous answer,
+disabled button, no placeholder); one label per sheet, which ALWAYS names the spaces it covers: a
+platform admin is listed every space's sheet, and one published for the wrong space looked like
+everybody's (2026-12-17). **A signed-out reader asks nothing** (no saved user id): the route has no anonymous answer,
 and an anonymous `/calendar` would only collect a 401 per month. The download goes through
 `downloadDecryptedFile`, so a phone app gets the OS save dialog. The officers' own ad-hoc export link
 stays beside it.
