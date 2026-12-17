@@ -20,6 +20,9 @@ ciborium = "0.2.2"
 openmls_basic_credential = "0.6.0"
 log = "0.4.29"
 zeroize = { version = "1", features = ["zeroize_derive"] }
+# The VSS keys: a signing pair rebuilt from a derived seed, which the MLS provider cannot do (it only
+# draws new ones). Already in the tree through `openmls_rust_crypto`, at this version.
+ed25519-dalek = { version = "2.2", features = ["zeroize"] }
 
 [features]
 test-keystore = []
@@ -28,6 +31,8 @@ test-keystore = []
 # Already a runtime dependency; the integration test `state_weight` re-reads a saved state to
 # weigh it by storage label, which needs the same decoder the writer used.
 ciborium = "0.2.2"
+# Makes the signatures only a lax verifier accepts (`vss/tests.rs`). The version `ed25519-dalek` uses.
+curve25519-dalek = "4.1"
 criterion = { version = "0.8", features = ["html_reports"] }
 
 [[bench]]

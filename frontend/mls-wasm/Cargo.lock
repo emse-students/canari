@@ -1232,6 +1232,7 @@ dependencies = [
  "base64",
  "chacha20poly1305 0.11.0",
  "ciborium",
+ "ed25519-dalek",
  "log",
  "openmls",
  "openmls_basic_credential",

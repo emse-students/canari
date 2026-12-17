@@ -1,0 +1,153 @@
+import { readFileSync } from 'node:fs';
+import { join } from 'node:path';
+import { VssChain } from './vss-chain';
+import { VssRefusal } from './vss-codec';
+import { VssDossier } from './vss-dossier';
+import { bitsFor, isPaid, isPriceOf, isWork, mintChallenge } from './vss-work';
+
+/**
+ * THE SERVER JUDGES AS THE APPS DO. The vectors were written by Rust, and Rust's own suite reads the
+ * same file (`frontend/mls-core/src/vss/vectors.rs`): every entry, with the verdict it must get.
+ */
+const FILE = join(__dirname, '../../../../frontend/mls-core/tests/fixtures/vss-vectors.txt');
+const lines = readFileSync(FILE, 'utf8')
+  .trim()
+  .split(/\r?\n/)
+  .map((line) => line.split(' '));
+const of = (kind: string) => lines.filter(([k]) => k === kind);
+const listed = (text: string) => text.slice(1, -1).split(',').filter(Boolean);
+
+/** Some entries of the vectors that stand, and what each is for. */
+const NEEDS = [
+  'depositor open owed',
+  'depositor message ordinary',
+  'referent message ordinary',
+  'referent admit owed',
+  // After his own rekey, which had reached that phone.
+  'referent admit idle',
+  'depositor exclude owed',
+  'referent seal-fault repair',
+  'depositor rotate-depositor owed',
+];
+
+function verdict(push: () => unknown): string {
+  try {
+    push();
+    return 'applied';
+  } catch (e) {
+    if (!(e instanceof VssRefusal)) throw e;
+    return e.code.startsWith('void:') ? e.code : `error:${e.code}`;
+  }
+}
+
+const dispositif = of('dispositif')[0][1];
+const chain = new VssChain(dispositif);
+const chainVerdicts = of('chain').map(([, , hex]) =>
+  verdict(() => chain.push(Buffer.from(hex, 'hex')))
+);
+
+describe('the vectors shared with mls-core', () => {
+  it('gives every chain entry its verdict', () => {
+    expect(chainVerdicts.length).toBeGreaterThan(30);
+    expect(chainVerdicts).toEqual(of('chain').map(([, v]) => v));
+  });
+
+  it('owes a dossier to the same devices, at every point and for every exclusion', () => {
+    const owed = of('owed');
+    expect(owed.length).toBeGreaterThan(200);
+    for (const [, length, root, excluded, ids] of owed) {
+      expect(chain.rootAt(Number(length))).toBe(root);
+      expect(
+        chain.owed(Number(length), { accounts: new Set(listed(excluded)), kept: new Set() })
+      ).toEqual(listed(ids));
+    }
+  });
+
+  it('gives every dossier entry its verdict, and ends with the same readers', () => {
+    const [told, judged]: string[][] = [[], []];
+    let dossier = new VssDossier(dispositif, '');
+    for (const [kind, ...words] of lines) {
+      if (kind === 'dossier') dossier = new VssDossier(dispositif, words[0]);
+      if (kind === 'entry') {
+        told.push(words[0]);
+        judged.push(verdict(() => dossier.push(chain, Buffer.from(words[1], 'hex'))));
+      }
+      if (kind === 'state') {
+        told.push(words.join(' '));
+        const { depositor, access, readers } = dossier;
+        judged.push(`${depositor} ${access?.locator} [${readers.join(',')}]`);
+      }
+    }
+    expect(told.length).toBeGreaterThan(20);
+    expect(judged).toEqual(told);
+  });
+
+  it('tells what an entry is for, so a full dossier still takes what must go through', () => {
+    const needs: string[] = [];
+    let dossier = new VssDossier(dispositif, '');
+    for (const [kind, ...words] of lines) {
+      if (kind === 'dossier') dossier = new VssDossier(dispositif, words[0]);
+      if (kind !== 'entry') continue;
+      verdict(() => {
+        const { action, room } = dossier.push(chain, Buffer.from(words[1], 'hex'));
+        needs.push(`${room.byDepositor ? 'depositor' : 'referent'} ${action.kind} ${room.need}`);
+      });
+    }
+    expect(needs).toEqual(expect.arrayContaining(NEEDS));
+    expect(needs.filter((n) => n.includes(' rekey '))).toEqual(['referent rekey owed']);
+  });
+
+  it('counts what an account writes, unless it is root', () => {
+    expect(chain.writtenBy('ana').entries).toBeGreaterThan(4);
+    expect(chain.writtenBy('friend').entries).toBe(1);
+    expect(chain.writtenBy('root').entries).toBe(0);
+  });
+
+  it('accepts the work Rust found', () => {
+    const [[, challenge, bits, nonce]] = of('work');
+    const work = (n: bigint) => isWork(Buffer.from(challenge, 'hex'), n, Number(bits));
+    expect(work(BigInt(nonce))).toBe(true);
+    expect(work(BigInt(nonce) - 1n)).toBe(false);
+  });
+});
+
+describe('the proof of work of a deposit', () => {
+  const saved = process.env.JWT_SECRET;
+  beforeAll(() => {
+    process.env.JWT_SECRET = 'a-test-secret';
+  });
+  afterAll(() => {
+    if (saved === undefined) delete process.env.JWT_SECRET;
+    else process.env.JWT_SECRET = saved;
+  });
+
+  it('costs more as reports pour in, up to a bound', () => {
+    expect([0, 29, 30, 60, 180, 5000].map(bitsFor)).toEqual([18, 18, 19, 20, 24, 24]);
+  });
+
+  it('cannot be bought before the flood', () => {
+    const cheap = mintChallenge(dispositif, 'a'.repeat(64), bitsFor(0));
+    expect(isPriceOf(cheap, 59)).toBe(true);
+    expect(isPriceOf(cheap, 60)).toBe(false);
+    expect(isPriceOf(Buffer.alloc(0), 0)).toBe(false);
+  });
+
+  it('is worth this entry alone, in time', () => {
+    const [openHash, other] = ['a'.repeat(64), 'b'.repeat(64)];
+    const challenge = mintChallenge(dispositif, openHash, 10, 0);
+    let nonce = 0n;
+    while (!isWork(challenge, nonce, 10)) nonce++;
+    const hour = 60 * 60 * 1000;
+    expect(isPaid(dispositif, openHash, challenge, nonce, hour)).toBe(true);
+    expect(isPaid(dispositif, openHash, challenge, nonce, hour + 1)).toBe(false);
+    expect(isPaid(dispositif, other, challenge, nonce, 0)).toBe(false);
+    expect(isPaid('0'.repeat(32), openHash, challenge, nonce, 0)).toBe(false);
+    // Neither the hour nor the price can be changed.
+    for (const at of [7, 8]) {
+      const forged = Buffer.from(challenge);
+      forged[at] ^= 1;
+      expect(isPaid(dispositif, openHash, forged, nonce, 0)).toBe(false);
+    }
+    expect(isPaid(dispositif, openHash, Buffer.alloc(3), nonce, 0)).toBe(false);
+  });
+});

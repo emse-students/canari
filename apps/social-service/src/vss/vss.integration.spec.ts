@@ -1,0 +1,286 @@
+/**
+ * THE REPORTING SCHEME AGAINST A REAL POSTGRESQL - migration 222 and the store.
+ *
+ * The bytes are those real apps would send: Rust wrote `vss-story.txt`, a whole case from the first
+ * referent to a new follow-up code (`frontend/mls-core/src/vss/vectors.rs`). This receives them in
+ * order, and at each stage asks who sees what.
+ *
+ * GATED ON `SOCIAL_IT_DATABASE_URL`, like the other integration files; CI's `test-social-integration`
+ * sets it. Locally:
+ *
+ *   SOCIAL_IT_DATABASE_URL=postgres://user:pass@localhost:5432/scratch bun run test -- vss.integration
+ */
+import { readFileSync } from 'node:fs';
+import { join } from 'node:path';
+import { HttpException } from '@nestjs/common';
+import { Client } from 'pg';
+import { DataSource } from 'typeorm';
+import { takeLogged } from '../common/testing/integration-log-guard.it-fixture';
+import { sha256 } from './vss-codec';
+import { isWork } from './vss-work';
+import { VssService, weekOf } from './vss.service';
+
+const URL = process.env.SOCIAL_IT_DATABASE_URL;
+const maybe = URL ? describe : describe.skip;
+
+const FIXTURES = join(__dirname, '../../../../frontend/mls-core/tests/fixtures');
+const story = readFileSync(join(FIXTURES, 'vss-story.txt'), 'utf8')
+  .trim()
+  .split(/\r?\n/)
+  .map((line) => line.split(' '));
+const ID = '07070707-0707-0707-0707-070707070707';
+const base64 = (hex: string) => Buffer.from(hex, 'hex').toString('base64');
+
+maybe('the reporting scheme against PostgreSQL (migration 222)', () => {
+  const schema = `vss_it_${Math.random().toString(36).slice(2, 10)}`;
+  const savedSecret = process.env.JWT_SECRET;
+  let admin: Client;
+  let db: DataSource;
+  let vss: VssService;
+  /** Reports the counter says were filed this hour. */
+  let filed = 0;
+  const idle: string[][] = [];
+  /** The next line of the story, and the document the next chain entry publishes. */
+  let next = 1;
+  let document: string | undefined;
+  const opened: { id: string; entry: string }[] = [];
+  const codes: { locator: string; token: string }[] = [];
+
+  /** The HTTP status and code of a refusal. One with a code is logged, by that code; a 404 is not. */
+  async function refusal(run: Promise<unknown>): Promise<[number, string | undefined]> {
+    try {
+      await run;
+    } catch (e) {
+      if (!(e instanceof HttpException)) throw e;
+      const { code } = e.getResponse() as { code?: string };
+      if (code === 'too-many') takeLogged('error', /^\[VSS\] \d+ reports filed this hour/);
+      else if (e.getStatus() === 409) takeLogged('warn', /^\[VSS\] .* starts again: /);
+      else if (code) takeLogged('warn', new RegExp(`^\\[VSS\\] .*refused: ${code}$`));
+      return [e.getStatus(), code];
+    }
+    throw new Error('it was accepted');
+  }
+
+  async function paid(entry: string) {
+    const openHash = sha256(Buffer.from(entry, 'hex'));
+    const { challenge, bits } = await vss.challenge(ID, openHash);
+    let nonce = 0n;
+    while (!isWork(Buffer.from(challenge, 'base64'), nonce, bits)) nonce++;
+    return { entry: base64(entry), challenge, nonce: nonce.toString(16).padStart(16, '0') };
+  }
+
+  async function send([kind, ...words]: string[]) {
+    if (kind === 'chain') {
+      await vss.appendChain(words[0], ID, { entry: base64(words[1]), document });
+      document = undefined;
+    } else if (kind === 'document') {
+      document = words[0];
+    } else if (kind === 'open') {
+      await vss.deposit(ID, await paid(words[1]));
+      opened.push({ id: words[0], entry: words[1] });
+    } else if (kind === 'idle') {
+      idle.push(words);
+    } else if (kind === 'referent') {
+      await vss.referentAppend(words[0], words[1], base64(words[2]));
+    } else {
+      const code = { locator: words[0], token: words[1] };
+      codes.push(code);
+      await vss.depositorAppend({ ...code, entry: base64(words[2]) });
+    }
+  }
+
+  /** Receives the story up to a stage. */
+  async function playTo(stage: string) {
+    for (; story[next][0] !== 'stage'; next++) await send(story[next]);
+    expect(story[next++][1]).toBe(stage);
+  }
+
+  const sees = async (account: string) =>
+    (await vss.listDossiers(account, ID))
+      .map((d) => opened.findIndex((o) => o.id === d.id))
+      .sort((a, b) => a - b);
+
+  beforeAll(async () => {
+    process.env.JWT_SECRET = 'a-test-secret';
+    admin = new Client({ connectionString: URL });
+    await admin.connect();
+    await admin.query(`CREATE SCHEMA ${schema}`);
+    db = new DataSource({
+      type: 'postgres',
+      url: URL,
+      synchronize: false,
+      extra: { options: `-c search_path=${schema},public` },
+    });
+    await db.initialize();
+    const migration = readFileSync(join(__dirname, '../migrations/222_vss_dossiers.sql'), 'utf8');
+    await db.query(migration);
+    await db.query(migration); // idempotent: a second run is a no-op
+    vss = new VssService(db, {
+      evalScript: async () => ++filed,
+      get: async () => String(filed),
+    } as never);
+  });
+
+  afterAll(async () => {
+    if (savedSecret === undefined) delete process.env.JWT_SECRET;
+    else process.env.JWT_SECRET = savedSecret;
+    await db?.destroy();
+    await admin?.query(`DROP SCHEMA IF EXISTS ${schema} CASCADE`);
+    await admin?.end();
+  });
+
+  it('waits for the root the administrator named, then takes reports', async () => {
+    const { id } = await vss.create('admin', { name: 'Test', root: 'root', demonstration: true });
+    await db.query('UPDATE vss_dispositifs SET "id" = $1 WHERE "id" = $2', [ID, id]);
+    expect(await vss.listOpen()).toEqual([]);
+    expect(await vss.listMine('root')).toMatchObject([{ id: ID, opened: false }]);
+    expect(await refusal(vss.open(ID))).toEqual([404, undefined]);
+
+    const genesis = { entry: base64(story[1][2]) };
+    expect(await refusal(vss.appendChain('ana', ID, genesis))).toEqual([400, 'not-as-created']);
+    expect(await vss.listMine('admin')).toEqual([]);
+
+    await playTo('filed');
+    expect(await vss.listOpen()).toMatchObject([{ id: ID, name: 'Test' }]);
+    const open = await vss.open(ID);
+    expect(open.chain).toHaveLength(4);
+    expect(open.document).toBe('{"questions":[]}');
+  });
+
+  it('shows each referent the dossiers they read, and no trace of another', async () => {
+    expect(await sees('ana')).toEqual([0, 1]);
+    expect(await sees('root')).toEqual([0, 1]);
+    expect(await sees('bob')).toEqual([1]);
+    for (const account of ['admin', 'nobody']) expect(await sees(account)).toEqual([]);
+    const [quiet] = opened;
+    expect(await refusal(vss.referentRead('bob', quiet.id))).toEqual([404, undefined]);
+    expect(await refusal(vss.referentRead('bob', 'f'.repeat(64)))).toEqual([404, undefined]);
+    expect(await refusal(vss.referentAppend('bob', quiet.id, 'AAAA'))).toEqual([404, undefined]);
+    const read = await vss.referentRead('ana', quiet.id);
+    expect(read).toEqual({ dispositif: ID, entries: [base64(quiet.entry)], length: 1 });
+  });
+
+  it('takes a report once, paid for, and as it was signed', async () => {
+    const [quiet] = opened;
+    const deposit = await paid(quiet.entry);
+    expect(filed).toBe(2);
+    await vss.deposit(ID, deposit); // the answer was lost: the same one again
+    expect(await sees('root')).toEqual([0, 1]);
+
+    const free = { ...deposit, nonce: '0'.repeat(16) };
+    expect(await refusal(vss.deposit(ID, free))).toEqual([400, 'work']);
+    const bent = `${quiet.entry.slice(0, -2)}${quiet.entry.endsWith('00') ? '01' : '00'}`;
+    expect(await refusal(vss.deposit(ID, await paid(bent)))).toEqual([422, 'void:Signature']);
+    // A refused report is not counted, or sixty forgeries would close the door to everybody.
+    expect(filed).toBe(2);
+  });
+
+  it('keeps no key nobody needed', async () => {
+    const [[account, dossier, entry]] = idle;
+    expect(await refusal(vss.referentAppend(account, dossier, base64(entry)))).toEqual([
+      400,
+      'idle',
+    ]);
+  });
+
+  it('gives a form by its hash, and nothing under another', async () => {
+    const hash = sha256(Buffer.from('{"questions":[]}'));
+    expect(await vss.document(ID, hash)).toEqual({ content: '{"questions":[]}' });
+    expect(await refusal(vss.document(ID, 'f'.repeat(64)))).toEqual([404, undefined]);
+  });
+
+  it('refuses a name no chain could sign', async () => {
+    const dto = { name: '\u20ac'.repeat(100), root: 'root', demonstration: true };
+    expect(await refusal(vss.create('admin', dto))).toEqual([400, 'name']);
+  });
+
+  it('lets in a newcomer by an admission, and answers a depositor by their code alone', async () => {
+    await playTo('admitted');
+    expect(await sees('cleo')).toEqual([1]);
+    const [mine] = codes;
+    const read = await vss.depositorRead(mine);
+    expect(read.id).toBe(opened[0].id);
+    expect(read.entries).toHaveLength(3);
+    expect((await vss.depositorRead({ ...mine, from: 2 })).entries).toEqual(read.entries.slice(2));
+    expect((await vss.depositorRead({ ...mine, from: 3 })).entries).toEqual([]);
+    expect(read.length).toBe(3);
+    const wrong = { ...mine, token: '0'.repeat(64) };
+    expect(await refusal(vss.depositorRead(wrong))).toEqual([404, undefined]);
+
+    // A referent may not write as the depositor, nor with a colleague's phone.
+    const byAna = story.find(([kind, who]) => kind === 'referent' && who === 'ana')!;
+    expect(await vss.referentAppend('ana', byAna[2], base64(byAna[3]))).toEqual({ length: 3 });
+    const late = story.find(([kind, who]) => kind === 'referent' && who === 'root')!;
+    expect(await refusal(vss.referentAppend('root', late[2], base64(late[3])))).toEqual([
+      409,
+      'chain-behind',
+    ]);
+  });
+
+  it('shuts out an excluded referent and a departed one at once', async () => {
+    await playTo('departed');
+    expect(await sees('cleo')).toEqual([]);
+    expect(await sees('ana')).toEqual([]);
+    expect(await refusal(vss.referentRead('cleo', opened[1].id))).toEqual([404, undefined]);
+    expect(await refusal(vss.referentRead('ana', opened[0].id))).toEqual([404, undefined]);
+    expect(await vss.listMine('ana')).toEqual([]);
+    expect(await sees('root')).toEqual([0, 1]);
+  });
+
+  it('moves a dossier to its new code, and the old one opens nothing', async () => {
+    await playTo('rotated');
+    const [old, , latest] = codes.slice(1);
+    expect(await refusal(vss.depositorRead(old))).toEqual([404, undefined]);
+    const read = await vss.depositorRead(latest);
+    expect(read.id).toBe(opened[1].id);
+    expect(read.entries).toHaveLength(5);
+  });
+
+  it('keeps no time finer than a week', async () => {
+    const columns: { data_type: string }[] = await db.query(
+      `SELECT data_type FROM information_schema.columns
+        WHERE table_schema = $1 AND table_name LIKE 'vss_dossier%'`,
+      [schema]
+    );
+    expect(columns.length).toBeGreaterThan(8);
+    expect(columns.filter((c) => c.data_type.startsWith('timestamp'))).toEqual([]);
+    const weeks = await db.query('SELECT DISTINCT "week"::text FROM vss_dossier_entries');
+    expect(weeks).toEqual([{ week: weekOf(new Date()) }]);
+    expect(weekOf(new Date('2026-12-20T23:59:59Z'))).toBe('2026-12-14');
+    expect(weekOf(new Date('2026-12-21T00:00:00Z'))).toBe('2026-12-21');
+  });
+
+  it('answers a long log in pages', async () => {
+    const { id } = opened[1];
+    const mine = codes[codes.length - 1];
+    const { length } = await vss.depositorRead(mine);
+    await db.query(
+      `INSERT INTO vss_dossier_entries ("dossierId", "seq", "entry", "week")
+       SELECT $1, n, decode(repeat('ab', 600000), 'hex'), '2026-12-14' FROM generate_series($2::int, $2::int + 2) n`,
+      [Buffer.from(id, 'hex'), length]
+    );
+    const page = await vss.depositorRead({ ...mine, from: length });
+    expect(page.entries).toHaveLength(2);
+    expect(page.length).toBe(length + 3);
+    const rest = await vss.depositorRead({ ...mine, from: length + 2 });
+    expect(rest.entries).toHaveLength(1);
+  });
+
+  it('refuses a price paid before the flood', async () => {
+    filed = 0;
+    const cheap = await paid(opened[0].entry.replace(/..$/, 'ff'));
+    filed = 90;
+    await expect(vss.deposit(ID, cheap)).rejects.toMatchObject({
+      status: 409,
+      response: { code: 'price-rose' },
+    });
+  });
+
+  it('stops at the hourly wall', async () => {
+    filed = 500;
+    // Not filed yet as far as the store knows: the same report under a changed signature.
+    const [quiet] = opened;
+    const bent = `${quiet.entry.slice(0, -2)}${quiet.entry.endsWith('00') ? '01' : '00'}`;
+    expect(await refusal(vss.deposit(ID, await paid(bent)))).toEqual([429, 'too-many']);
+  });
+});
