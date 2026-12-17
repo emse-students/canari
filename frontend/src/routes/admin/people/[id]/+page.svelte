@@ -1,6 +1,9 @@
 <script lang="ts">
   /**
-   * ONE PERSON, FOR A PLATFORM ADMINISTRATOR (S4, v1, owner decisions of 2026-12-06).
+   * ONE PERSON, FOR A PLATFORM ADMINISTRATOR (S4, v1, owner decisions of 2026-12-06), in the five
+   * tabs of decision 1 (S7, `?tab=`): Profil (the history of edits), Acces (the admin flag),
+   * Corrections (this person's requests), Alumni (the duplicates that touch the account, with the
+   * Alumni e-mail and last sign-in) and Moderation (the account restriction).
    *
    * Built on the public profile read, the server-searched admin list (asked for this one id, it
    * carries the admin flag), the edit form's write and the profile change history (S5: which fields
@@ -13,12 +16,25 @@
   import { goto } from '$app/navigation';
   import { resolve } from '$app/paths';
   import { page } from '$app/state';
-  import { Copy, ExternalLink, UserPen } from '@lucide/svelte';
+  import {
+    Copy,
+    ExternalLink,
+    GraduationCap,
+    ShieldCheck,
+    ShieldAlert,
+    User,
+    UserPen,
+  } from '@lucide/svelte';
   import ProfileHeader from '$lib/components/profile/ProfileHeader.svelte';
   import ProfileSummaryLine from '$lib/components/profile/ProfileSummaryLine.svelte';
   import ProfileEditForm from '$lib/components/profile/ProfileEditForm.svelte';
   import Button from '$lib/components/ui/Button.svelte';
   import Toggle from '$lib/components/ui/Toggle.svelte';
+  import SegmentedControl from '$lib/components/ui/SegmentedControl.svelte';
+  import CorrectionsQueue from '$lib/components/admin/people/CorrectionsQueue.svelte';
+  import AlumniDuplicatesQueue from '$lib/components/admin/people/AlumniDuplicatesQueue.svelte';
+  import PersonModerationTab from '$lib/components/admin/people/PersonModerationTab.svelte';
+  import { parsePersonTab, personTabQuery, type PersonTab } from '$lib/admin/peopleViews';
   import { apiFetch } from '$lib/utils/apiFetch';
   import { coreUrl } from '$lib/utils/apiUrl';
   import { copyId } from '$lib/utils/copyId';
@@ -51,6 +67,24 @@
   let changesMoreBusy = $state(false);
   let names = $state<{ id: string; displayName: string | null }[]>([]);
   let namesFailed = $state(false);
+
+  const tab = $derived(parsePersonTab(page.url.searchParams.get('tab')));
+  const tabItems = $derived([
+    { key: 'profile' as const, label: m.admin_person_tab_profile(), icon: User },
+    { key: 'rights' as const, label: m.admin_person_tab_rights(), icon: ShieldCheck },
+    { key: 'corrections' as const, label: m.admin_person_tab_corrections(), icon: UserPen },
+    { key: 'alumni' as const, label: m.admin_person_tab_alumni(), icon: GraduationCap },
+    { key: 'moderation' as const, label: m.admin_person_tab_moderation(), icon: ShieldAlert },
+  ]);
+
+  /** A tab is an address: the change replaces the history entry, so Back leaves the person. */
+  function selectTab(next: PersonTab) {
+    Log.d(`admin.person tab -> ${next}`);
+    void goto(
+      resolve('/admin/people/[id]', { id: encodeURIComponent(id) }) + personTabQuery(next),
+      { replaceState: true, keepFocus: true, noScroll: true }
+    );
+  }
 
   const own = $derived(id === getSavedUserId());
   const name = $derived(person?.displayName?.trim() || id);
@@ -199,49 +233,73 @@
       </ProfileHeader>
     </section>
 
-    <section class="space-y-3" data-testid="admin-person-rights">
-      <h2 class="text-text-main text-sm font-bold">{m.admin_person_rights_title()}</h2>
-      <div
-        class="bg-cn-surface flex items-center justify-between gap-3 rounded-2xl border border-black/5 px-4 py-3 shadow-sm dark:border-white/10"
-      >
-        <p class="text-text-muted min-w-0 text-sm">
-          {own ? m.admin_person_rights_self_hint() : m.admin_person_rights_admin_hint()}
-        </p>
-        <Toggle
-          bind:checked={isAdmin}
-          label={m.admin_person_rights_admin_label()}
-          disabled={own}
-          busy={saving}
-          onchange={(checked) => void toggleAdmin(checked)}
-        />
-      </div>
-    </section>
+    <SegmentedControl
+      items={tabItems}
+      value={tab}
+      onSelect={selectTab}
+      label={m.admin_person_tabs_label()}
+      tone="yellow"
+      idPrefix="admin-person-"
+    />
 
-    <section class="space-y-2" data-testid="admin-person-changes">
-      <h2 class="text-text-main text-sm font-bold">{m.admin_person_changes_title()}</h2>
-      {#if changesError}
-        <p class="text-red-err text-sm">{m.admin_person_changes_load_error()}</p>
-      {:else if changes.length === 0}
-        <p class="text-text-muted text-sm">{m.admin_person_changes_empty()}</p>
-      {:else}
-        <ul class="space-y-1">
-          {#each changes as row (row.id)}
-            <li class="text-text-main text-sm" data-testid="admin-person-change-row">
-              {m.admin_person_changes_line({
-                actor: journalPersonName(row.actorId, names, namesFailed),
-                fields: fieldsText(row.fields),
-              })}
-              <span class="text-text-muted text-xs">· {exactDate(row.at)}</span>
-            </li>
-          {/each}
-        </ul>
-        {#if changesNext}
-          <Button variant="secondary" onclick={loadMoreChanges} loading={changesMoreBusy}>
-            {m.admin_person_changes_more()}
-          </Button>
+    {#if tab === 'rights'}
+      <section class="space-y-3" data-testid="admin-person-rights">
+        <h2 class="text-text-main text-sm font-bold">{m.admin_person_rights_title()}</h2>
+        <div
+          class="bg-cn-surface flex items-center justify-between gap-3 rounded-2xl border border-black/5 px-4 py-3 shadow-sm dark:border-white/10"
+        >
+          <p class="text-text-muted min-w-0 text-sm">
+            {own ? m.admin_person_rights_self_hint() : m.admin_person_rights_admin_hint()}
+          </p>
+          <Toggle
+            bind:checked={isAdmin}
+            label={m.admin_person_rights_admin_label()}
+            disabled={own}
+            busy={saving}
+            onchange={(checked) => void toggleAdmin(checked)}
+          />
+        </div>
+      </section>
+    {:else if tab === 'corrections'}
+      <section class="space-y-3" data-testid="admin-person-corrections">
+        <h2 class="text-text-main text-sm font-bold">{m.admin_person_corrections_title()}</h2>
+        <CorrectionsQueue userId={id} />
+      </section>
+    {:else if tab === 'alumni'}
+      <section class="space-y-3" data-testid="admin-person-alumni">
+        <h2 class="text-text-main text-sm font-bold">{m.admin_person_alumni_title()}</h2>
+        <p class="text-text-muted text-sm">{m.admin_person_alumni_hint()}</p>
+        <AlumniDuplicatesQueue userId={id} />
+      </section>
+    {:else if tab === 'moderation'}
+      <PersonModerationTab userId={id} {name} />
+    {:else}
+      <section class="space-y-2" data-testid="admin-person-changes">
+        <h2 class="text-text-main text-sm font-bold">{m.admin_person_changes_title()}</h2>
+        {#if changesError}
+          <p class="text-red-err text-sm">{m.admin_person_changes_load_error()}</p>
+        {:else if changes.length === 0}
+          <p class="text-text-muted text-sm">{m.admin_person_changes_empty()}</p>
+        {:else}
+          <ul class="space-y-1">
+            {#each changes as row (row.id)}
+              <li class="text-text-main text-sm" data-testid="admin-person-change-row">
+                {m.admin_person_changes_line({
+                  actor: journalPersonName(row.actorId, names, namesFailed),
+                  fields: fieldsText(row.fields),
+                })}
+                <span class="text-text-muted text-xs">· {exactDate(row.at)}</span>
+              </li>
+            {/each}
+          </ul>
+          {#if changesNext}
+            <Button variant="secondary" onclick={loadMoreChanges} loading={changesMoreBusy}>
+              {m.admin_person_changes_more()}
+            </Button>
+          {/if}
         {/if}
-      {/if}
-    </section>
+      </section>
+    {/if}
   {/if}
 </div>
 

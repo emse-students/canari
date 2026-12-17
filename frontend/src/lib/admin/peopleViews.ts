@@ -36,3 +36,20 @@ export function peopleViewQuery(view: PeopleView, search = ''): string {
   const query = params.toString();
   return query ? `?${query}` : '';
 }
+
+/** The tabs of one person's page (S7), chosen by `?tab=`; the profile is the bare address. */
+export type PersonTab = 'profile' | 'rights' | 'corrections' | 'alumni' | 'moderation';
+
+const TABS: readonly PersonTab[] = ['profile', 'rights', 'corrections', 'alumni', 'moderation'];
+
+/** An unknown or missing value is the profile tab. */
+export function parsePersonTab(value: string | null | undefined): PersonTab {
+  const found = TABS.find((t) => t === value);
+  if (value && !found) Log.d(`admin.person unknown tab="${value.slice(0, 20)}" -> profile`);
+  return found ?? 'profile';
+}
+
+/** The query string of a tab (`''` for the profile), to append to the person's resolved address. */
+export function personTabQuery(tab: PersonTab): string {
+  return tab === 'profile' ? '' : `?tab=${tab}`;
+}
