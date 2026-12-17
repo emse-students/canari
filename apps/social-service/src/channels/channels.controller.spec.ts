@@ -87,7 +87,7 @@ describe('ChannelsController - what a refused send tells the client', () => {
       message: 'seedGroupId is not the key group of this channel',
     });
     const service = { sendMessage: jest.fn().mockRejectedValue(refusal) };
-    const controller = new ChannelsController(service as never);
+    const controller = new ChannelsController(service as never, {} as never);
 
     const thrown = await controller.sendMessage('u1', 'ch1', {} as never).then(
       () => null,
@@ -106,7 +106,7 @@ describe('ChannelsController - what a refused send tells the client', () => {
 describe('ChannelsController.markRead - the instant read', () => {
   function build() {
     const service = { markChannelRead: jest.fn().mockResolvedValue(undefined) };
-    return { service, controller: new ChannelsController(service as never) };
+    return { service, controller: new ChannelsController(service as never, {} as never) };
   }
 
   it('forwards a numeric body.at to the service, with the caller lower-cased', async () => {
@@ -124,5 +124,38 @@ describe('ChannelsController.markRead - the instant read', () => {
     const { service, controller } = build();
     await controller.markRead('u1', 'ch1', body as never);
     expect(service.markChannelRead).toHaveBeenCalledWith('ch1', 'u1', undefined);
+  });
+});
+
+describe('ChannelsController - the sealed state routes (sealed-names, slice E1a)', () => {
+  function build() {
+    const service = { liveGraineSessions: jest.fn().mockResolvedValue(['s-msg', 'both']) };
+    const sealedState = {
+      liveStateSessions: jest.fn().mockResolvedValue(['s-state', 'both']),
+      listForUser: jest.fn().mockResolvedValue([{ id: 'r1' }]),
+    };
+    return {
+      service,
+      sealedState,
+      controller: new ChannelsController(service as never, sealedState as never),
+    };
+  }
+
+  it('a session is live when a message names it OR a current state record does, once', async () => {
+    // MUTATION: dropping the second source deletes the name of a community not renamed for a year.
+    const { controller, sealedState } = build();
+
+    const answer = await controller.liveGraineSessions(' U1 ', { sessionIds: ['a'] } as never);
+
+    expect(answer.live.sort()).toEqual(['both', 's-msg', 's-state']);
+    expect(sealedState.liveStateSessions).toHaveBeenCalledWith('u1', ['a']);
+  });
+
+  it('lists the records of a community for the caller, lower-cased', async () => {
+    const { controller, sealedState } = build();
+
+    await expect(controller.listStateRecords(' U1 ', 'ws1')).resolves.toEqual([{ id: 'r1' }]);
+
+    expect(sealedState.listForUser).toHaveBeenCalledWith('ws1', 'u1');
   });
 });

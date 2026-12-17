@@ -139,6 +139,11 @@ export const ACCOUNT_KEY = {
    */
   historyHeldNothing: (userId: string) => `canari_graine_history_held_nothing:v1:${userId}`,
   /**
+   * `graine/stateSeedNotes.ts`: per community, per sealed state record, the counter and session id
+   * of the record this device has OPENED - the only state sessions the retention sweep keeps.
+   */
+  stateSeedNotes: (userId: string) => `canari_graine_state_seed_notes:v1:${userId}`,
+  /**
    * `chat/joinPush.ts`: the Welcomes this device has already sent its join push for - group, device
    * and a fingerprint of the Welcome's bytes, a bounded FIFO.
    */
@@ -447,6 +452,7 @@ function exactKeys(userId: string): string[] {
     ACCOUNT_KEY.workspaceSnapshot(userId),
     ACCOUNT_KEY.notificationPreferences(userId),
     ACCOUNT_KEY.historyHeldNothing(userId),
+    ACCOUNT_KEY.stateSeedNotes(userId),
     ACCOUNT_KEY.joinPushesSent(userId),
     ACCOUNT_KEY.registerOwed(userId),
     ACCOUNT_KEY.historyJoinAsks(userId),

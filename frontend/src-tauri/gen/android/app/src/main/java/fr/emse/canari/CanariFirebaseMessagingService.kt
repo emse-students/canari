@@ -10007,7 +10007,7 @@ class CanariFirebaseMessagingService : FirebaseMessagingService() {
             // check (Rust `store_graine_seeds_json`), so it is said apart and never counted as one.
             val leftToApp = parsed?.optInt("leftToApp", 0) ?: 0
             if (leftToApp > 0) {
-                Log.i(TAG, "absorbGraineSeeds: $leftToApp relayed seed(s) left to the app group=${ConversationRef.of(groupId)}")
+                Log.i(TAG, "absorbGraineSeeds: $leftToApp seed(s) left to the app (relayed for an unread salon, or a sealed state record) group=${ConversationRef.of(groupId)}")
             }
             if (stored < 0) {
                 Log.w(TAG, "absorbGraineSeeds: the native writer refused the payload group=${ConversationRef.of(groupId)}")
