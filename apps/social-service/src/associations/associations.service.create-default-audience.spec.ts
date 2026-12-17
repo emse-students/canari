@@ -1,4 +1,4 @@
-import { BadRequestException, ConflictException } from '@nestjs/common';
+import { BadRequestException, ConflictException, Logger } from '@nestjs/common';
 import { BDES_WHERE_USER_HOLDS_SQL } from '../spaces/bde';
 import {
   DEPENDENCY_INSTITUTION,
@@ -9,7 +9,6 @@ import {
 import { SLUG_EXHAUSTED } from './association-slug.util';
 import { AssociationsService } from './associations.service';
 import { AssociationAudience } from '../spaces/association-audience.entity';
-import { ruleInsideGovernedSpaces } from '../spaces/audience-policy';
 import { READER_PROFILE_SQL } from '../spaces/reader-spaces';
 
 /**
@@ -20,7 +19,7 @@ import { READER_PROFILE_SQL } from '../spaces/reader-spaces';
  */
 function makeService(
   campus: string | null,
-  /** Unused since WP-D1 (a non-admin's default audience is its parent's spaces); kept positional. */
+  /** Unused since WP-D1 (a non-admin's default audience is its parent's); kept positional. */
   _standings: unknown[] = [],
   /** Other associations' slugs and tier keys, read by the cotisation-stem guard. */
   stems: { slug: string; variantKey: string | null }[] = []
@@ -131,7 +130,7 @@ describe('AssociationsService.create - the default reach (campus, every formatio
 /**
  * THE PARENT A NEW ENTITY IS CREATED UNDER, AND THE DEFAULT AUDIENCE IT DERIVES (WP-D1, reform 2.5,
  * owner B1): the creating BDE, picked among several; a non-BDE named as parent becomes the G3 label;
- * an institution has none. The audience is the spaces the parent governs.
+ * an institution has none. The audience is a copy of the parent's (owner, 2026-12-17).
  */
 describe('AssociationsService.create - the governing parent and its default audience (WP-D1)', () => {
   /** Associations by id, as `manager.findOne` reads them; the ids of the spaces' governors. */
@@ -140,6 +139,8 @@ describe('AssociationsService.create - the governing parent and its default audi
       byId?: Record<string, { id: string; type: string }>;
       governing?: Record<string, { formation: string; campus: string }[]>;
       mine?: string[];
+      /** Each BDE's own audience rules. */
+      audience?: Record<string, { formation: string | null; campus: string | null }[]>;
       /** The creator's profile campus; Saint-Etienne by default. */
       campus?: string | null;
     } = {}
@@ -156,8 +157,8 @@ describe('AssociationsService.create - the governing parent and its default audi
         (opts.governing?.[where.bdeAssociationId] ?? []).length
     );
     manager.find = jest.fn(
-      async (_e: unknown, { where }: { where: { bdeAssociationId: string } }) =>
-        opts.governing?.[where.bdeAssociationId] ?? []
+      async (_e: unknown, { where }: { where: { associationId: string } }) =>
+        (opts.audience ?? audience)[where.associationId] ?? []
     );
     const base = manager.query.getMockImplementation() as (sql: string) => Promise<unknown>;
     manager.query.mockImplementation(async (sql: string) =>
@@ -171,6 +172,11 @@ describe('AssociationsService.create - the governing parent and its default audi
   const SCHOOL = { id: 'school', type: 'institution' };
   const SE = (formation: string) => ({ formation, campus: 'saint-etienne' });
   const governing = { bde: ['ICM', 'ISMIN', 'PDIS', 'Autre'].map(SE), fisa: [SE('FISA')] };
+  /** The production shape: the main BDE addresses its WHOLE campus, FISA included. */
+  const WHOLE_SE = { formation: null, campus: 'saint-etienne' };
+  const audience = { bde: [WHOLE_SE], fisa: [SE('FISA')] };
+  const rulesWritten = (manager: { insert: jest.Mock }) =>
+    (manager.insert.mock.calls as unknown[][]).find((c) => c[0] === AssociationAudience)?.[1];
 
   async function codeOf(p: Promise<unknown>): Promise<string | null> {
     const e = await p.then(
@@ -180,7 +186,7 @@ describe('AssociationsService.create - the governing parent and its default audi
     return e ? ((e as ConflictException).getResponse() as { code: string }).code : null;
   }
 
-  it("gives a non-admin creator's entity its only BDE as parent, journaled, and that BDE's spaces", async () => {
+  it("gives a non-admin creator's entity its only BDE as parent, journaled, and that BDE's own audience", async () => {
     const { service, manager, assoRepo } = withDependencies({ governing, mine: ['bde'] });
 
     await service.create(dto, 'star-1', false);
@@ -198,57 +204,68 @@ describe('AssociationsService.create - the governing parent and its default audi
       'create',
     ]);
     expect(manager.insert).toHaveBeenCalledWith(AssociationAudience, [
-      { associationId: 'new-asso', formation: 'ICM', campus: 'saint-etienne' },
-      { associationId: 'new-asso', formation: 'ISMIN', campus: 'saint-etienne' },
-      { associationId: 'new-asso', formation: 'PDIS', campus: 'saint-etienne' },
-      { associationId: 'new-asso', formation: 'Autre', campus: 'saint-etienne' },
+      { associationId: 'new-asso', formation: null, campus: 'saint-etienne' },
     ]);
   });
 
-  describe('a parent governing spaces of two campuses: the child gets ONE campus (decision 3)', () => {
-    const GA = (formation: string) => ({ formation, campus: 'gardanne' });
-    const ALL = ['ICM', 'ISMIN', 'FISA', 'PDIS', 'Autre'];
-    const rulesWritten = (manager: { insert: jest.Mock }) =>
-      (manager.insert.mock.calls as unknown[][]).find((c) => c[0] === AssociationAudience)?.[1];
+  it('gives a list the same, and formation rules as they are', async () => {
+    const some = { bde: [SE('ICM'), SE('PDIS')] };
+    const { service, manager } = withDependencies({ governing, mine: ['bde'], audience: some });
+    await service.create({ ...(dto as object), type: 'list' } as never, 'star-1', false);
+    expect(rulesWritten(manager)).toEqual([
+      { associationId: 'new-asso', formation: 'ICM', campus: 'saint-etienne' },
+      { associationId: 'new-asso', formation: 'PDIS', campus: 'saint-etienne' },
+    ]);
+  });
 
-    it("writes the parent's spaces of the CREATOR's campus, read from the profile only then", async () => {
-      const split = { bde: [SE('ICM'), SE('ISMIN'), GA('ICM')] };
-      const inGardanne = withDependencies({ governing: split, mine: ['bde'], campus: 'gardanne' });
+  it('writes no rule under a parent with no audience, and says so at WARN', async () => {
+    const warn = jest.spyOn(Logger.prototype, 'warn').mockImplementation(() => undefined);
+    const { service, manager } = withDependencies({ governing, mine: ['bde'], audience: {} });
+    await service.create(dto, 'star-1', false);
+    expect(rulesWritten(manager)).toBeUndefined();
+    expect(warn).toHaveBeenCalledWith(expect.stringContaining('no audience to hand down'));
+    warn.mockRestore();
+  });
+
+  describe('a parent addressing two campuses: the child gets ONE campus (decision 3)', () => {
+    const GA = (formation: string | null) => ({ formation, campus: 'gardanne' });
+
+    it("writes the parent's rules of the CREATOR's campus, read from the profile only then", async () => {
+      const split = { bde: [WHOLE_SE, GA('ICM')] };
+      const inGardanne = withDependencies({
+        governing,
+        audience: split,
+        mine: ['bde'],
+        campus: 'gardanne',
+      });
       await inGardanne.service.create(dto, 'star-1', false);
       expect(inGardanne.manager.query).toHaveBeenCalledWith(READER_PROFILE_SQL, ['star-1']);
       expect(rulesWritten(inGardanne.manager)).toEqual([
         { associationId: 'new-asso', formation: 'ICM', campus: 'gardanne' },
       ]);
 
-      const inSaintEtienne = withDependencies({ governing: split, mine: ['bde'] });
-      await inSaintEtienne.service.create(dto, 'star-1', false);
-      expect(rulesWritten(inSaintEtienne.manager)).toEqual([
-        { associationId: 'new-asso', formation: 'ICM', campus: 'saint-etienne' },
-        { associationId: 'new-asso', formation: 'ISMIN', campus: 'saint-etienne' },
-      ]);
-
       // A parent on one campus decides alone: the creator's profile is not read.
       const one = withDependencies({ governing, mine: ['bde'], campus: 'gardanne' });
       await one.service.create(dto, 'star-1', false);
       expect(one.manager.query).not.toHaveBeenCalledWith(READER_PROFILE_SQL, expect.anything());
+      expect(rulesWritten(one.manager)).toEqual([{ associationId: 'new-asso', ...WHOLE_SE }]);
     });
 
-    it('never writes everyone: a parent governing EVERY space gives the whole of the creator campus', async () => {
-      const every = { bde: [...ALL.map(SE), ...ALL.map(GA)] };
-      for (const type of ['association', 'list']) {
-        const { service, manager } = withDependencies({ governing: every, mine: ['bde'] });
-        await service.create({ ...(dto as object), type } as never, 'star-1', false);
-        expect(rulesWritten(manager)).toEqual([
-          { associationId: 'new-asso', formation: null, campus: 'saint-etienne' },
-        ]);
-      }
+    it('never hands down everyone: that rule becomes the whole of the creator campus', async () => {
+      const { service, manager } = withDependencies({
+        governing,
+        audience: { bde: [{ formation: null, campus: null }] },
+        mine: ['bde'],
+      });
+      await service.create(dto, 'star-1', false);
+      expect(rulesWritten(manager)).toEqual([{ associationId: 'new-asso', ...WHOLE_SE }]);
     });
 
     it('REFUSES, typed, a creator whose profile names neither campus - thrown inside the transaction, no rule written', async () => {
-      const split = { bde: [SE('ICM'), GA('ICM')] };
       for (const campus of [null, '', 'lyon']) {
         const { service, manager, assoRepo } = withDependencies({
-          governing: split,
+          governing,
+          audience: { bde: [SE('ICM'), GA('ICM')] },
           mine: ['bde'],
           campus,
         });
@@ -262,24 +279,6 @@ describe('AssociationsService.create - the governing parent and its default audi
         expect(rulesWritten(manager)).toBeUndefined();
       }
     });
-  });
-
-  it('gives a default audience its PARENT may edit rule by rule, and nothing of the other BDE (WP-D2)', async () => {
-    // Since WP-D2 the parent governs the child and writes inside its own spaces only, so the default
-    // must lie inside them: every rule editable by the parent, none on the FISA BDE's space.
-    const { service, manager } = withDependencies({ governing, mine: ['bde'] });
-
-    await service.create(dto, 'star-1', false);
-
-    const [, rules] = (manager.insert.mock.calls as unknown[][]).find(
-      (c) => c[0] === AssociationAudience
-    ) as [unknown, { formation: string; campus: string }[]];
-    const parentSpaces = ['ICM', 'ISMIN', 'PDIS', 'Autre', 'FISA'].map((formation) => ({
-      ...SE(formation),
-      governed: formation !== 'FISA',
-    }));
-    expect(rules.every((r) => ruleInsideGovernedSpaces(r, parentSpaces))).toBe(true);
-    expect(rules.some((r) => r.formation === 'FISA')).toBe(false);
   });
 
   it('makes a creator managing two BDEs pick one, and holds the pick to its own BDEs', async () => {

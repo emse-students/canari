@@ -222,6 +222,7 @@
 
 {#snippet notDuplicate(duplicate: AlumniAccount)}
   <Button
+    requiresServer
     size="compact"
     variant="secondary"
     disabled={busy}
@@ -242,6 +243,7 @@
     />
   {:else}
     <Button
+      requiresServer
       size="compact"
       variant="secondary"
       disabled={busy}
@@ -288,6 +290,7 @@
   <div class="flex items-center justify-between gap-2">
     <p class="text-text-muted text-sm">{m.alumni_duplicates_subtitle()}</p>
     <Button
+      requiresServer
       variant="ghost"
       icon
       onclick={load}
@@ -325,6 +328,7 @@
             <div class="flex flex-wrap items-center justify-between gap-2">
               {@render account(target, m.alumni_duplicates_target_label())}
               <Button
+                requiresServer
                 size="compact"
                 disabled={busy}
                 onclick={() => void askMerge(row.duplicate, target)}
@@ -368,12 +372,18 @@
           </div>
           <div class="flex gap-2">
             {#if open.status === 'requested'}
-              <Button size="compact" disabled={busy} onclick={() => void resume(open)}>
+              <Button
+                requiresServer
+                size="compact"
+                disabled={busy}
+                onclick={() => void resume(open)}
+              >
                 <RotateCcw size={14} />
                 {m.alumni_merges_resume()}
               </Button>
             {/if}
             <Button
+              requiresServer
               size="compact"
               variant="secondary"
               disabled={busy}
@@ -452,7 +462,7 @@
         <Button variant="secondary" onclick={() => (confirming = null)}>
           {m.common_cancel_button()}
         </Button>
-        <Button variant="danger" loading={busy} onclick={() => void merge()}>
+        <Button requiresServer variant="danger" loading={busy} onclick={() => void merge()}>
           {m.alumni_duplicates_confirm_button()}
         </Button>
       </div>

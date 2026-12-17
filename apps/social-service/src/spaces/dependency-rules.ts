@@ -40,9 +40,9 @@ export const SPACE_GOVERNOR_TYPE = 'SPACE_GOVERNOR_TYPE';
 /**
  * Why a dependency is shown as a MISMATCH on the Dependencies panel (reform 2.5: information, never
  * refused): the parent row is gone; the parent governs no space (the governance predicate of WP-D2,
- * `holdsBdeFlagOverSql`, treats it as no parent); the entity reaches a space its parent does not
- * govern; its parent governs none
- * of the spaces it reaches.
+ * `holdsBdeFlagOverSql`, treats it as no parent); the entity reaches a space its parent
+ * neither governs nor addresses (a child holding its BDE's own audience is the ordinary case, owner
+ * 2026-12-17); its parent governs none of the spaces it reaches.
  */
 export type DependencyMismatch =
   | 'parent_missing'
@@ -52,18 +52,20 @@ export type DependencyMismatch =
 
 /**
  * The mismatches of one entity that HAS a parent: `parentExists`, the ids of the spaces its parent
- * governs, the ids of the spaces its own audience reaches.
+ * governs, the ids of the spaces its own audience reaches, the ids of those its parent's reaches.
  */
 export function dependencyMismatches(
   parentExists: boolean,
   parentGoverns: readonly string[],
-  reaches: readonly string[]
+  reaches: readonly string[],
+  parentReaches: readonly string[] = []
 ): DependencyMismatch[] {
   if (!parentExists) return ['parent_missing'];
   if (parentGoverns.length === 0) return ['parent_governs_nothing'];
   const out: DependencyMismatch[] = [];
   const governed = new Set(parentGoverns);
-  if (reaches.some((id) => !governed.has(id))) out.push('reaches_outside_parent');
+  const open = new Set([...parentGoverns, ...parentReaches]);
+  if (reaches.some((id) => !open.has(id))) out.push('reaches_outside_parent');
   if (reaches.length > 0 && !reaches.some((id) => governed.has(id))) {
     out.push('parent_governs_none_of_audience');
   }

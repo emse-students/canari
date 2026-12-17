@@ -101,6 +101,7 @@
   <div class="flex items-center justify-between gap-2">
     <p class="text-text-muted text-sm">{m.profile_corrections_subtitle()}</p>
     <Button
+      requiresServer
       variant="ghost"
       icon
       onclick={load}
@@ -144,11 +145,16 @@
           </div>
           <p class="text-text-main text-sm whitespace-pre-wrap">{row.message}</p>
           <div class="flex flex-wrap gap-2">
-            <Button size="compact" onclick={() => void startEdit(row)}>
+            <Button requiresServer size="compact" onclick={() => void startEdit(row)}>
               <UserPen size={14} />
               {m.profile_corrections_apply()}
             </Button>
-            <Button size="compact" variant="secondary" onclick={() => (refusing = row)}>
+            <Button
+              requiresServer
+              size="compact"
+              variant="secondary"
+              onclick={() => (refusing = row)}
+            >
               <Ban size={14} />
               {m.profile_corrections_refuse()}
             </Button>
@@ -190,7 +196,7 @@
         <Button variant="secondary" onclick={() => (refusing = null)}>
           {m.common_cancel_button()}
         </Button>
-        <Button type="submit" variant="danger" loading={busy}>
+        <Button requiresServer type="submit" variant="danger" loading={busy}>
           {m.profile_corrections_refuse()}
         </Button>
       </div>

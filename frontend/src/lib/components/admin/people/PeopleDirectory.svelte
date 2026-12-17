@@ -225,10 +225,11 @@
         placeholder={m.admin_users_search_placeholder()}
       />
     </div>
-    <Button type="submit" variant="secondary" disabled={loading}>
+    <Button requiresServer type="submit" variant="secondary" disabled={loading}>
       {m.admin_people_search_button()}
     </Button>
     <Button
+      requiresServer
       variant="ghost"
       icon
       onclick={load}
@@ -325,7 +326,7 @@
       {/each}
     </ul>
     {#if next}
-      <Button variant="secondary" onclick={loadMore} loading={moreBusy}>
+      <Button requiresServer variant="secondary" onclick={loadMore} loading={moreBusy}>
         {m.admin_people_load_more()}
       </Button>
     {/if}
@@ -352,7 +353,12 @@
         {/each}
       </ul>
       {#if journalNext}
-        <Button variant="secondary" onclick={loadMoreJournal} loading={journalMoreBusy}>
+        <Button
+          requiresServer
+          variant="secondary"
+          onclick={loadMoreJournal}
+          loading={journalMoreBusy}
+        >
           {m.admin_users_journal_more()}
         </Button>
       {/if}

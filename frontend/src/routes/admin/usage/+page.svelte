@@ -205,7 +205,7 @@
           class="text-text-main mt-1 text-4xl font-semibold tabular-nums"
           data-testid="usage-accounts-active"
         >
-          {thisMonth ? thisMonth.people.all : notMeasured}
+          {loading ? m.common_loading_label() : thisMonth ? thisMonth.people.all : notMeasured}
         </p>
       </div>
     </div>

@@ -16,6 +16,11 @@ describe('the account totals of the observatory', () => {
     expect(growthMonths(new Date('2027-02-10T00:00:00Z'))[0]).toBe('2026-03');
   });
 
+  it('names the current month in Paris: 23:30 UTC on 30 November is already December there', () => {
+    expect(growthMonths(new Date('2026-11-30T23:30:00Z'))[11]).toBe('2026-12');
+    expect(growthMonths(new Date('2026-11-30T22:30:00Z'))[11]).toBe('2026-11');
+  });
+
   it('counts, fills the months nobody signed up in with a true zero, and asks from the first month', async () => {
     const run = jest.fn(async (sql: string) =>
       sql.includes('GROUP BY')

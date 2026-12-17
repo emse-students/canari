@@ -11,6 +11,8 @@ const goto = vi.hoisted(() => vi.fn());
 const roles = vi.hoisted(() => ({ global: true }));
 const answer = vi.hoisted(() => ({ status: 200, body: {} as unknown }));
 /** core-service's answer: the account totals, its own source. */
+/** While set, the usage service's answer waits on it: the page is mid-load. */
+const gate = vi.hoisted(() => ({ wait: null as Promise<void> | null }));
 const totalsAnswer = vi.hoisted(() => ({
   status: 200,
   body: { total: 1234, monthly: [{ month: '2026-11', created: 9 }] } as unknown,
@@ -23,9 +25,10 @@ vi.mock('$lib/utils/apiUrl', () => ({
   coreUrl: () => 'https://core.test',
 }));
 vi.mock('$lib/utils/apiFetch', () => ({
-  apiFetch: vi.fn((url: string) => {
+  apiFetch: vi.fn(async (url: string) => {
     const source = url.includes('account-totals') ? totalsAnswer : answer;
-    return Promise.resolve(new Response(JSON.stringify(source.body), { status: source.status }));
+    if (source === answer) await gate.wait;
+    return new Response(JSON.stringify(source.body), { status: source.status });
   }),
 }));
 
@@ -50,6 +53,7 @@ afterEach(() => {
   roles.global = true;
   answer.status = 200;
   totalsAnswer.status = 200;
+  gate.wait = null;
   totalsAnswer.body = { total: 1234, monthly: [{ month: '2026-11', created: 9 }] };
 });
 
@@ -345,4 +349,20 @@ it('never draws an identity the totals answer was fed', async () => {
   );
   expect(target.innerHTML).not.toContain('Ana Leak');
   expect(target.innerHTML).not.toContain('u-total-leak');
+});
+
+it('does not say "not measured" for the active people while the usage figures are still loading', async () => {
+  seed();
+  let release!: () => void;
+  gate.wait = new Promise<void>((r) => (release = r));
+  const target = await render();
+  await vi.waitFor(() =>
+    expect(target.querySelector('[data-testid="usage-accounts-total"]')?.textContent?.trim()).toBe(
+      '1234'
+    )
+  );
+  const active = () => target.querySelector('[data-testid="usage-accounts-active"]')!.textContent!;
+  expect(active()).not.toMatch(/non mesur|not measured/);
+  release();
+  await vi.waitFor(() => expect(active().trim()).toBe('42'));
 });

@@ -12,7 +12,7 @@
    * session, an address or a sign-in time. The server guards every endpoint (global admin only);
    * the check below is the courtesy of not drawing a page that would only answer 403.
    */
-  import { onMount, type ComponentProps } from 'svelte';
+  import { onMount, untrack, type ComponentProps } from 'svelte';
   import { goto } from '$app/navigation';
   import { resolve } from '$app/paths';
   import { page } from '$app/state';
@@ -90,7 +90,26 @@
   const own = $derived(id === getSavedUserId());
   const name = $derived(person?.displayName?.trim() || id);
 
+  /** Set once the admin check passed; the load below waits for it. */
+  let allowed = $state(false);
+
+  /** Forgets the previous person: going from A to B must never draw A's data under B's name. */
+  function reset() {
+    person = null;
+    isAdmin = false;
+    error = '';
+    changes = [];
+    changesNext = null;
+    changesError = false;
+    changesMoreBusy = false;
+    names = [];
+    namesFailed = false;
+    editing = false;
+    saving = false;
+  }
+
   async function load() {
+    const asked = id;
     Log.d(`admin.person load id=${id.slice(0, 8)}`);
     loading = true;
     error = '';
@@ -99,19 +118,25 @@
         apiFetch(`${coreUrl()}/api/users/${encodeURIComponent(id)}`),
         fetchAdminPeople({ q: id }),
       ]);
+      if (asked !== id) {
+        Log.d('admin.person load dropped: the page moved to another person');
+        return;
+      }
       if (profileRes.status === 404) {
         Log.d('admin.person not found');
         error = m.admin_person_not_found();
         return;
       }
       if (!profileRes.ok) throw new Error(`profile=${profileRes.status}`);
-      person = (await profileRes.json()) as Person;
+      const body = (await profileRes.json()) as Person;
+      if (asked !== id) return;
+      person = body;
       isAdmin = flagPage.rows.find((u) => u.id === id)?.admin ?? false;
     } catch (e) {
       Log.d('admin.person load failed', e);
-      error = m.admin_person_loading_error();
+      if (asked === id) error = m.admin_person_loading_error();
     } finally {
-      loading = false;
+      if (asked === id) loading = false;
     }
   }
 
@@ -120,15 +145,19 @@
     const known = new Set(names.map((n) => n.id));
     const missing = rows.map((r) => r.actorId).filter((a) => !known.has(a));
     if (missing.length === 0) return;
+    const asked = id;
     const found = await fetchPersonNames(missing);
+    if (asked !== id) return;
     names = [...names, ...found.names];
     namesFailed = found.failed;
   }
 
   /** The newest page of the profile history, replacing what is shown. */
   async function loadChanges() {
+    const asked = id;
     try {
       const page = await fetchProfileChanges(id);
+      if (asked !== id) return;
       changes = page.rows;
       changesNext = page.next;
       changesError = false;
@@ -143,8 +172,10 @@
   async function loadMoreChanges() {
     if (!changesNext || changesMoreBusy) return;
     changesMoreBusy = true;
+    const asked = id;
     try {
       const page = await fetchProfileChanges(id, changesNext);
+      if (asked !== id) return;
       changes = [...changes, ...page.rows];
       changesNext = page.next;
       await resolveNames(page.rows);
@@ -181,14 +212,23 @@
     }
   }
 
-  onMount(async () => {
+  onMount(() => {
     if (!isGlobalAdmin()) {
       Log.d('admin.person refused: not a global admin');
       goto(resolve('/'));
       return;
     }
-    await load();
-    if (person) await loadChanges();
+    allowed = true;
+  });
+
+  /** The page is KEYED ON THE ID: a new id (A to B in the same component) resets and reads again. */
+  $effect(() => {
+    if (!allowed) return;
+    void id;
+    untrack(() => {
+      reset();
+      void load().then(() => (person ? loadChanges() : undefined));
+    });
   });
 </script>
 
@@ -219,7 +259,12 @@
           </Button>
         {/snippet}
         {#snippet actions()}
-          <Button variant="secondary" class="min-h-11" onclick={() => (editing = true)}>
+          <Button
+            requiresServer
+            variant="secondary"
+            class="min-h-11"
+            onclick={() => (editing = true)}
+          >
             <UserPen size={16} class="shrink-0" />
             <span class="whitespace-nowrap">{m.admin_person_edit_profile_label()}</span>
           </Button>
@@ -243,64 +288,71 @@
       idPrefix="admin-person-"
     />
 
-    {#if tab === 'rights'}
-      <section class="space-y-3" data-testid="admin-person-rights">
-        <h2 class="text-text-main text-sm font-bold">{m.admin_person_rights_title()}</h2>
-        <div
-          class="bg-cn-surface flex items-center justify-between gap-3 rounded-2xl border border-black/5 px-4 py-3 shadow-sm dark:border-white/10"
-        >
-          <p class="text-text-muted min-w-0 text-sm">
-            {own ? m.admin_person_rights_self_hint() : m.admin_person_rights_admin_hint()}
-          </p>
-          <Toggle
-            bind:checked={isAdmin}
-            label={m.admin_person_rights_admin_label()}
-            disabled={own}
-            busy={saving}
-            onchange={(checked) => void toggleAdmin(checked)}
-          />
-        </div>
-      </section>
-    {:else if tab === 'corrections'}
-      <section class="space-y-3" data-testid="admin-person-corrections">
-        <h2 class="text-text-main text-sm font-bold">{m.admin_person_corrections_title()}</h2>
-        <CorrectionsQueue userId={id} />
-      </section>
-    {:else if tab === 'alumni'}
-      <section class="space-y-3" data-testid="admin-person-alumni">
-        <h2 class="text-text-main text-sm font-bold">{m.admin_person_alumni_title()}</h2>
-        <p class="text-text-muted text-sm">{m.admin_person_alumni_hint()}</p>
-        <AlumniDuplicatesQueue userId={id} />
-      </section>
-    {:else if tab === 'moderation'}
-      <PersonModerationTab userId={id} {name} />
-    {:else}
-      <section class="space-y-2" data-testid="admin-person-changes">
-        <h2 class="text-text-main text-sm font-bold">{m.admin_person_changes_title()}</h2>
-        {#if changesError}
-          <p class="text-red-err text-sm">{m.admin_person_changes_load_error()}</p>
-        {:else if changes.length === 0}
-          <p class="text-text-muted text-sm">{m.admin_person_changes_empty()}</p>
-        {:else}
-          <ul class="space-y-1">
-            {#each changes as row (row.id)}
-              <li class="text-text-main text-sm" data-testid="admin-person-change-row">
-                {m.admin_person_changes_line({
-                  actor: journalPersonName(row.actorId, names, namesFailed),
-                  fields: fieldsText(row.fields),
-                })}
-                <span class="text-text-muted text-xs">· {exactDate(row.at)}</span>
-              </li>
-            {/each}
-          </ul>
-          {#if changesNext}
-            <Button variant="secondary" onclick={loadMoreChanges} loading={changesMoreBusy}>
-              {m.admin_person_changes_more()}
-            </Button>
+    {#key id}
+      {#if tab === 'rights'}
+        <section class="space-y-3" data-testid="admin-person-rights">
+          <h2 class="text-text-main text-sm font-bold">{m.admin_person_rights_title()}</h2>
+          <div
+            class="bg-cn-surface flex items-center justify-between gap-3 rounded-2xl border border-black/5 px-4 py-3 shadow-sm dark:border-white/10"
+          >
+            <p class="text-text-muted min-w-0 text-sm">
+              {own ? m.admin_person_rights_self_hint() : m.admin_person_rights_admin_hint()}
+            </p>
+            <Toggle
+              bind:checked={isAdmin}
+              label={m.admin_person_rights_admin_label()}
+              disabled={own}
+              busy={saving}
+              onchange={(checked) => void toggleAdmin(checked)}
+            />
+          </div>
+        </section>
+      {:else if tab === 'corrections'}
+        <section class="space-y-3" data-testid="admin-person-corrections">
+          <h2 class="text-text-main text-sm font-bold">{m.admin_person_corrections_title()}</h2>
+          <CorrectionsQueue userId={id} />
+        </section>
+      {:else if tab === 'alumni'}
+        <section class="space-y-3" data-testid="admin-person-alumni">
+          <h2 class="text-text-main text-sm font-bold">{m.admin_person_alumni_title()}</h2>
+          <p class="text-text-muted text-sm">{m.admin_person_alumni_hint()}</p>
+          <AlumniDuplicatesQueue userId={id} />
+        </section>
+      {:else if tab === 'moderation'}
+        <PersonModerationTab userId={id} {name} />
+      {:else}
+        <section class="space-y-2" data-testid="admin-person-changes">
+          <h2 class="text-text-main text-sm font-bold">{m.admin_person_changes_title()}</h2>
+          {#if changesError}
+            <p class="text-red-err text-sm">{m.admin_person_changes_load_error()}</p>
+          {:else if changes.length === 0}
+            <p class="text-text-muted text-sm">{m.admin_person_changes_empty()}</p>
+          {:else}
+            <ul class="space-y-1">
+              {#each changes as row (row.id)}
+                <li class="text-text-main text-sm" data-testid="admin-person-change-row">
+                  {m.admin_person_changes_line({
+                    actor: journalPersonName(row.actorId, names, namesFailed),
+                    fields: fieldsText(row.fields),
+                  })}
+                  <span class="text-text-muted text-xs">· {exactDate(row.at)}</span>
+                </li>
+              {/each}
+            </ul>
+            {#if changesNext}
+              <Button
+                requiresServer
+                variant="secondary"
+                onclick={loadMoreChanges}
+                loading={changesMoreBusy}
+              >
+                {m.admin_person_changes_more()}
+              </Button>
+            {/if}
           {/if}
-        {/if}
-      </section>
-    {/if}
+        </section>
+      {/if}
+    {/key}
   {/if}
 </div>
 

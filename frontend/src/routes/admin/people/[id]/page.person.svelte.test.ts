@@ -10,14 +10,19 @@ import { flushMacrotask } from '../../../../test/flush';
 
 const state = vi.hoisted(() => ({ admin: true, tab: '' }));
 vi.mock('$app/navigation', () => ({ goto: vi.fn(async () => {}) }));
-vi.mock('$app/state', () => ({
-  page: {
-    params: { id: 'u-ana' },
-    get url() {
-      return new URL(`https://canari.test/admin/people/u-ana${state.tab}`);
+vi.mock('$app/state', async () => {
+  // A reactive URL: the id is read from its path, so moving the path is the router moving persons.
+  const { SvelteURL } = await import('svelte/reactivity');
+  const url = new SvelteURL('https://canari.test/admin/people/u-ana');
+  return {
+    page: {
+      url,
+      get params() {
+        return { id: url.pathname.split('/')[3] };
+      },
     },
-  },
-}));
+  };
+});
 vi.mock('$lib/stores/user', async (orig) => ({
   ...(await orig<typeof import('$lib/stores/user')>()),
   isGlobalAdmin: () => state.admin,
@@ -45,6 +50,8 @@ const patches = () => api.apiFetch.mock.calls.filter(([, init]) => init?.method 
 
 const mounted: (() => void)[] = [];
 async function render() {
+  const { page } = await import('$app/state');
+  (page.url as { href: string }).href = `https://canari.test/admin/people/u-ana${state.tab}`;
   const target = document.body.appendChild(document.createElement('div'));
   const app = mount(Page, { target });
   mounted.push(() => void unmount(app));
@@ -85,6 +92,7 @@ beforeEach(() => {
     }
     if (url.endsWith('/admin/people/names')) return json([{ id: 'me-id', displayName: 'Moi' }]);
     if (url.endsWith('/api/users/u-ana')) return json({ id: 'u-ana', displayName: 'Ana Dupont' });
+    if (url.endsWith('/api/users/u-bob')) return json({ id: 'u-bob', displayName: 'Bob Martin' });
     return json({}, 404);
   });
 });
@@ -247,5 +255,20 @@ describe('the admin person page', () => {
         api.apiFetch.mock.calls.filter(([u]) => String(u).endsWith('/u-ana/unmute'))
       ).toHaveLength(1)
     );
+  });
+
+  it('going from one person to another never shows the first one under the second', async () => {
+    const target = await render();
+    expect(target.textContent).toContain('Ana Dupont');
+    expect(target.querySelectorAll('[data-testid="admin-person-change-row"]')).toHaveLength(1);
+    // The router moves to Bob while the same component stays mounted.
+    const { page } = await import('$app/state');
+    (page.url as { pathname: string }).pathname = '/admin/people/u-bob';
+    flushSync();
+    await vi.waitFor(() => expect(target.textContent).toContain('Bob Martin'));
+    expect(target.textContent).not.toContain('Ana Dupont');
+    const urls = api.apiFetch.mock.calls.map(([u]) => String(u));
+    expect(urls.some((u) => u.endsWith('/api/users/u-bob'))).toBe(true);
+    expect(urls.some((u) => u.includes('/admin/people/u-bob/profile-changes'))).toBe(true);
   });
 });

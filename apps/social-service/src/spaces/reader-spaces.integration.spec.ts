@@ -36,7 +36,6 @@ import {
   readerSpaces,
   type SpacePair,
 } from './reader-spaces';
-import { smallestRules } from './spaces.service';
 import { FollowRequestsService } from '../follows/follow-requests.service';
 
 const URL = process.env.SOCIAL_IT_DATABASE_URL;
@@ -688,42 +687,6 @@ maybe('reader spaces against PostgreSQL (migration 071 included)', () => {
       expect(rows[0].n).toBe(0);
     } finally {
       await client.query(`DELETE FROM associations WHERE id = $1`, [lone]);
-    }
-  });
-
-  it("a new association reaches exactly its creator's spaces (D36)", async () => {
-    const created = '00000000-0000-4000-8000-0000000000a8';
-    await client.query(`INSERT INTO associations (id, name) VALUES ($1, 'new')`, [created]);
-    try {
-      // What `AssociationsService.create` writes, from the same two functions.
-      for (const creator of ['isminGa', 'admin'] as const) {
-        await client.query(`DELETE FROM association_audiences WHERE "associationId" = $1`, [
-          created,
-        ]);
-        const spaces = (await client.query(READER_SPACES_SQL, [creator])).rows as SpacePair[];
-        for (const r of smallestRules(spaces)) {
-          await client.query(
-            `INSERT INTO association_audiences ("associationId", formation, campus) VALUES ($1, $2, $3)`,
-            [created, r.formation, r.campus]
-          );
-        }
-        const reached: string[] = [];
-        for (const id of EVERYONE) {
-          const { rows } = await client.query(
-            `SELECT ${associationVisibleToViewerSql('$2', '$1')} AS v`,
-            [id, created]
-          );
-          if (rows[0].v === true) reached.push(id);
-        }
-        // isminGa's spaces are ISMIN x gardanne; an admin with no space writes no rule at all.
-        expect({ creator, reached }).toEqual({
-          creator,
-          reached: creator === 'isminGa' ? ['isminGa'] : [],
-        });
-      }
-    } finally {
-      await client.query(`DELETE FROM association_audiences WHERE "associationId" = $1`, [created]);
-      await client.query(`DELETE FROM associations WHERE id = $1`, [created]);
     }
   });
 

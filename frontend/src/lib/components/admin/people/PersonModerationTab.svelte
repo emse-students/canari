@@ -100,7 +100,13 @@
           {m.moderation_muted_on_label({ date: exactDate(standing.mutedAt) })}
         </p>
       {/if}
-      <Button class="mt-2" variant="secondary" loading={busy} onclick={() => void unmute()}>
+      <Button
+        requiresServer
+        class="mt-2"
+        variant="secondary"
+        loading={busy}
+        onclick={() => void unmute()}
+      >
         {m.moderation_demuter()}
       </Button>
     </div>
@@ -109,7 +115,7 @@
       class="bg-cn-surface space-y-1 rounded-2xl border border-black/5 p-4 shadow-sm dark:border-white/10"
     >
       <p class="text-text-main text-sm">{m.admin_person_moderation_free()}</p>
-      <Button class="mt-2" variant="danger-outline" onclick={() => (dialog = true)}>
+      <Button requiresServer class="mt-2" variant="danger-outline" onclick={() => (dialog = true)}>
         {m.admin_person_moderation_action_mute()}
       </Button>
     </div>
