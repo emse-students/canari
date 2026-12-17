@@ -1,4 +1,6 @@
 <script lang="ts">
+  import Input from '$lib/components/ui/Input.svelte';
+  import Button from '$lib/components/ui/Button.svelte';
   import { draggableCard } from '$lib/actions/draggableCard';
   import { onMount } from 'svelte';
   import {
@@ -236,15 +238,15 @@
         {m.asso_members_subtitle()}
       </p>
     </div>
-    <button
-      type="button"
+    <Button
+      variant="secondary"
       onclick={handleExportTrombinoscope}
       disabled={exportingPdf}
-      class="border-cn-border text-text-muted hover:text-text-main hover:bg-cn-bg inline-flex shrink-0 items-center gap-2 rounded-xl border px-4 py-2 text-sm font-semibold transition-colors disabled:opacity-50"
+      class="shrink-0"
     >
       <Download size={15} />
       {exportingPdf ? m.common_generating_label() : m.asso_members_pdf_button()}
-    </button>
+    </Button>
   </div>
   <div class="space-y-2">
     {#each members as member, idx (member.id)}
@@ -259,14 +261,14 @@
           ? 'opacity-40'
           : ''} {dragOverIdx === idx && draggedIdx !== idx ? 'ring-accent/60 ring-2' : ''}"
       >
-        <button
-          type="button"
+        <Button
+          variant="bare"
           aria-label={m.asso_members_drag_label()}
           data-drag-handle
           class="text-text-muted hover:text-text-main mt-3.5 shrink-0 cursor-grab touch-none transition-colors"
         >
           <GripVertical size={18} />
-        </button>
+        </Button>
         <div class="min-w-0 flex-1">
           <AssociationMemberRow
             {member}
@@ -304,11 +306,10 @@
           onSubmit={handleAddMember}
         />
       </div>
-      <input
-        type="text"
+      <Input
         bind:value={newMemberRole}
         placeholder={m.asso_members_role_placeholder()}
-        class="border-cn-border w-full rounded-xl border bg-(--cn-surface) px-3 py-2.5 text-sm lg:w-36"
+        class="w-full lg:w-36"
       />
       <div class="w-full shrink-0 lg:w-auto">
         <Picker
@@ -319,13 +320,9 @@
           variant="field"
         />
       </div>
-      <button
-        type="submit"
-        disabled={addingMember || !newMemberUserId.trim()}
-        class="bg-accent text-on-accent hover:bg-accent-hover rounded-xl px-5 py-2.5 text-sm font-bold disabled:opacity-50"
-      >
+      <Button type="submit" disabled={addingMember || !newMemberUserId.trim()}>
         {addingMember ? '…' : m.common_add_button()}
-      </button>
+      </Button>
     </form>
     {#if memberError}
       <p class="text-red-err mt-3 text-sm">{memberError}</p>

@@ -1,4 +1,5 @@
 <script lang="ts">
+  import Button from '$lib/components/ui/Button.svelte';
   import EmojiText from '$lib/components/shared/EmojiText.svelte';
   import {
     AtSign,
@@ -527,12 +528,12 @@
   const glyph = 11;
 </script>
 
-<button
-  type="button"
+<Button
+  variant="bare"
   disabled={isInert}
   aria-disabled={isInert}
   onclick={onOpen}
-  class="flex w-full items-start gap-3 rounded-lg px-2 py-2.5 text-left transition-colors {isInert
+  class="flex w-full items-start gap-3 rounded-lg px-2 py-2.5 text-left transition-colors disabled:opacity-100 aria-disabled:opacity-100 {isInert
     ? 'cursor-default'
     : 'hover:bg-black/5 dark:hover:bg-white/10'}"
 >
@@ -857,4 +858,4 @@
     aria-hidden="true"
     data-unread-dot-slot
   ></span>
-</button>
+</Button>

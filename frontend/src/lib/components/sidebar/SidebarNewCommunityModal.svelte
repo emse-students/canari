@@ -1,4 +1,6 @@
 <script lang="ts">
+  import Input from '$lib/components/ui/Input.svelte';
+  import Button from '$lib/components/ui/Button.svelte';
   import Modal from '../shared/Modal.svelte';
   import { tick } from 'svelte';
   import { m } from '$lib/paraglide/messages';
@@ -18,7 +20,7 @@
   }
 
   let { open, communityName, onClose, onNameChange, onSubmit }: Props = $props();
-  let nameInput: HTMLInputElement | undefined;
+  let nameInput = $state<HTMLInputElement | null>(null);
 
   $effect(() => {
     if (!open) return;
@@ -32,27 +34,28 @@
       <label for="new-community-name" class="text-text-main mb-1 block text-sm font-medium"
         >{m.chat_modal_community_name_label()}</label
       >
-      <input
-        bind:this={nameInput}
+      <Input
+        bind:el={nameInput}
         id="new-community-name"
         type="text"
         value={communityName}
         maxlength={COMMUNITY_NAME_MAX_LENGTH}
         oninput={(e) => onNameChange((e.target as HTMLInputElement).value)}
         placeholder={m.chat_modal_community_name_placeholder()}
-        class="bg-cn-surface w-full rounded-xl border border-white/60 px-4 py-2.5 text-sm outline-none dark:border-white/10"
+        class="w-full"
         onkeydown={(e) => e.key === 'Enter' && onSubmit()}
       />
     </div>
     <p class="text-text-muted px-4 text-center text-xs">
       {m.chat_modal_community_description()}
     </p>
-    <button
+    <Button
+      variant="bare"
       onclick={onSubmit}
       disabled={!communityName.trim()}
       class="text-on-accent bg-accent hover:bg-accent-hover w-full rounded-xl py-2.5 font-semibold transition-colors disabled:cursor-not-allowed disabled:opacity-50"
     >
       {m.chat_modal_create_community_button()}
-    </button>
+    </Button>
   </div>
 </Modal>
