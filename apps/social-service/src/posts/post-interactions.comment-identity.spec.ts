@@ -268,6 +268,18 @@ describe('PostInteractionsService - comment identity', () => {
       expect(post.comments).toEqual([]);
     });
 
+    it('a reply UNDER a reply of a blocked person was never served either: it does not count', async () => {
+      // r1 is a blocked account's reply (hidden), r3 sits under it: the page's own walk never reaches it.
+      const rows = [
+        { id: 'c1', userId: 'w', likes: [] },
+        { id: 'r1', userId: 'b', parentId: 'c1' },
+        { id: 'r3', userId: 'a', parentId: 'r1' },
+      ];
+      const { service, post } = owing(rows);
+      await service.deleteComment('p1', 'c1', 'w', false, pre([], ['b']));
+      expect(post.comments).toEqual([]);
+    });
+
     it('a reply the client never loaded (not among the seen) refuses, however deep', async () => {
       const rows = [...thread(), { id: 'r3', userId: 'a', parentId: 'r1' }];
       const { service } = owing(rows);

@@ -58,7 +58,7 @@ import { journalModerationAct, staffCapacity } from '../moderation/moderation-jo
 import { PostMediaRetentionService, commentMediaIds } from './post-media-retention.service';
 import { isExpiredPost } from './reel.constants';
 import { resolveReplyToId } from './comment-reply-target';
-import { commentShownDespiteBlocks } from './comment-page';
+import { servedThreadIds } from './comment-page';
 import {
   reactionContent,
   reactionTypeToEmoji,
@@ -809,7 +809,7 @@ export class PostInteractionsService {
    * may not (an institution's, another BDE's) must keep its context (lead, 2026-11-04).
    *
    * `precondition` is what an OWED delete (tapped offline, REPLAYED later) carries: the ids of the
-   * replies its writer SAW under the comment. A reply this reader is served (`commentShownDespiteBlocks`
+   * replies its writer SAW under the comment. A reply this reader is served (the page's own walk
    * with the reader's own blocks - the page's own rule, so a reply of a blocked account the writer never
    * saw does not count) that is not among them arrived, or was never loaded, since: the delete is refused
    * 409 `COMMENT_CHANGED` and nothing is written - a reply the writer never saw is not theirs to destroy.
@@ -870,15 +870,18 @@ export class PostInteractionsService {
         if (precondition) {
           const seen = new Set(precondition.seenReplyIds);
           const blocked = new Set(precondition.blockedIds);
+          // Served = reachable from the comment through shown replies, by the page's own walk.
+          const served = servedThreadIds(
+            comments as Parameters<typeof servedThreadIds>[0],
+            commentId,
+            blocked
+          );
           const unseen = [...planned.removed, ...planned.tombstoned.map((t) => t.before)].filter(
             (c) =>
               c.id !== commentId &&
               c.removedByModeration !== true &&
               !seen.has(c.id) &&
-              commentShownDespiteBlocks(
-                c as Parameters<typeof commentShownDespiteBlocks>[0],
-                blocked
-              )
+              served.has(c.id)
           );
           if (unseen.length > 0) {
             this.logger.warn(

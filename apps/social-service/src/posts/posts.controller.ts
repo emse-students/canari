@@ -679,12 +679,21 @@ export class PostsController {
     @Headers('x-global-admin') xGlobalAdmin: string | undefined,
     @Param('postId') postId: string,
     @Param('commentId') commentId: string,
+    @Query('owed') owed?: string,
     @Body() body?: DeleteCommentDto
   ) {
-    // Only an owed (offline) delete names what its writer saw. The blocks are the READER's own, asked
-    // the way the comment page asks them, so a reply they were never served does not count as unseen.
+    // Only an owed (offline) delete names what its writer saw. The MARKER is a query flag, which
+    // cannot be lost with a body a proxy or a client dropped: the flag without the list is refused
+    // 400, never read as a live delete (it would destroy replies nobody saw). The blocks are the
+    // READER's own, asked the way the comment page asks them.
     let precondition: { seenReplyIds: string[]; blockedIds: string[] } | undefined;
-    if (Array.isArray(body?.seenReplyIds)) {
+    if (owed === '1') {
+      if (!Array.isArray(body?.seenReplyIds)) {
+        this.logger.warn(
+          `[OWED] comment delete refused: flagged owed but carries no list of seen replies post=${postId.slice(0, 8)}`
+        );
+        throw new BadRequestException('An owed delete must carry seenReplyIds');
+      }
       const { blockedIds } = await this.service.assertVisible(postId, xUserId, 'COMMENT');
       precondition = { seenReplyIds: body.seenReplyIds, blockedIds: blockedIds ?? [] };
     }

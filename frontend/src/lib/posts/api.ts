@@ -1070,14 +1070,16 @@ export interface CommentDeleteAnswer {
 /**
  * Deletes a comment. `seenReplyIds` is sent by a REPLAYED owed delete only (never by a live one): the
  * replies its writer saw, so the server refuses `COMMENT_CHANGED` when a reply it serves them was not
- * among them. It travels as a body, the way a deletion's reason already does.
+ * among them. The list travels as a body, and the `owed=1` query flag marks the replay: it cannot be
+ * lost with the body, and the server refuses the flag without the list (400).
  */
 export async function deleteComment(
   postId: string,
   commentId: string,
   opts: { seenReplyIds?: string[] } = {}
 ): Promise<CommentDeleteAnswer> {
-  return request(`/api/posts/${postId}/comments/${commentId}`, {
+  const owed = opts.seenReplyIds === undefined ? '' : '?owed=1';
+  return request(`/api/posts/${postId}/comments/${commentId}${owed}`, {
     method: 'DELETE',
     ...(opts.seenReplyIds === undefined
       ? {}

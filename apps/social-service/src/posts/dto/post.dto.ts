@@ -718,10 +718,13 @@ export class LikeCommentDto {
  * Body of an OWED comment delete (tapped offline, replayed later): the ids of the replies its writer
  * saw. Absent, the delete is as it always was.
  */
+/** The most replies an owed delete may name as seen; the client refuses to owe a bigger one, saying so. */
+export const OWED_DELETE_MAX_SEEN = 2000;
+
 export class DeleteCommentDto {
   @IsOptional()
   @IsArray()
-  @ArrayMaxSize(500)
+  @ArrayMaxSize(OWED_DELETE_MAX_SEEN)
   @IsString({ each: true })
   seenReplyIds?: string[];
 }

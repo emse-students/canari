@@ -3,7 +3,6 @@ import { coreUrl } from '$lib/utils/apiUrl';
 import { Log } from '$lib/utils/Log';
 import { refusalFromResponse } from '$lib/utils/apiRefusalError';
 import { currentUserId } from '$lib/stores/userState.svelte';
-import { rememberBlockedIds } from '$lib/users/blockedIdsCopy';
 
 /** One person the signed-in user has blocked. */
 export interface BlockedUser {
@@ -85,7 +84,16 @@ export async function listBlockedUsers({ fresh = false }: { fresh?: boolean } = 
   Log.d('blocks.listBlockedUsers', { fresh });
   const rows = request<BlockedUser[]>('/api/users/me/blocks');
   // Every answer is kept sealed, so a saved copy of a screen of people can hide them offline.
-  void rows.then((list) => rememberBlockedIds(list.map((b) => b.userId))).catch(() => {});
+  void rows
+    // Loaded on demand: the copy module reaches the owed-writes base, which reaches this module back.
+    .then(async (list) => {
+      const { rememberBlockedIds } = await import('$lib/users/blockedIdsCopy');
+      rememberBlockedIds(list.map((b) => b.userId));
+    })
+    .catch((e) => {
+      // The read itself failing is the caller's to handle; only a failure to KEEP the copy is told here.
+      Log.d('blocks.listBlockedUsers: copy not kept', e);
+    });
   const entry = { owner, rows };
   blocksCache = entry;
   rows.catch(() => {

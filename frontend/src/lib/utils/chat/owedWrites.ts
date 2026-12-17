@@ -98,6 +98,8 @@ export class OwedWriteNotReadyError extends Error {
 }
 
 const handlers = new Map<string, OwedHandler>();
+/** Optional per-kind wait for a precondition, run BEFORE the lock is taken (it may take long). */
+const readiness = new Map<string, OwedHandler>();
 /**
  * Surfaces to tell when THEIR write ends in this page life (lost on a kill, which is expected),
  * keyed by CLIENT ID: a write that replaced an older one under the same `kind:target` is another
@@ -118,8 +120,10 @@ const memoryOnly = new Map<string, Map<string, OwedWrite>>();
 let stopStarted: (() => void) | null = null;
 
 /** Registers the handler of `kind`; a second registration replaces the first. */
-export function registerOwedHandler(kind: string, handler: OwedHandler): void {
+export function registerOwedHandler(kind: string, handler: OwedHandler, ready?: OwedHandler): void {
   handlers.set(kind, handler);
+  if (ready) readiness.set(kind, ready);
+  else readiness.delete(kind);
 }
 
 function storageKey(userId: string): string {
@@ -150,6 +154,35 @@ function writeAll(userId: string, entries: OwedWrite[]): void {
       `[OWED] ledger NOT written - ${entries.length} owed write(s) live in memory only, a kill now loses them: ${String(e)}`
     );
     memoryOnly.set(userId, new Map(entries.map((e2) => [e2.key, e2])));
+  }
+}
+
+const REFUSED_KEPT = 50;
+const refusedKey = (userId: string) => `${storageKey(userId)}:refused`;
+
+function readRefused(userId: string): string[] {
+  try {
+    const parsed: unknown = JSON.parse(localStorage.getItem(refusedKey(userId)) ?? '[]');
+    return Array.isArray(parsed) ? parsed.filter((x): x is string => typeof x === 'string') : [];
+  } catch (e) {
+    console.warn(`[OWED] refusal record unreadable: ${String(e)}`);
+    return [];
+  }
+}
+
+/**
+ * Records, on the device, that the server REFUSED the write `clientId`, so a tab that did not send it
+ * (another tab took the lock) can tell a refusal from a delivery once the entry has left the ledger.
+ * Durable state, bounded by count, never a clock.
+ */
+function recordRefused(userId: string, clientId: string): void {
+  try {
+    const next = [...readRefused(userId).filter((c) => c !== clientId), clientId].slice(
+      -REFUSED_KEPT
+    );
+    localStorage.setItem(refusedKey(userId), JSON.stringify(next));
+  } catch (e) {
+    console.error(`[OWED] refusal of ${clientId} NOT recorded for other tabs: ${String(e)}`);
   }
 }
 
@@ -250,22 +283,50 @@ function settle(userId: string, entry: OwedWrite): void {
 }
 
 /**
- * ONE SENDER PER ACCOUNT ACROSS TABS (Web Locks, no clock). The ledger lives in `localStorage`, shared
- * by every tab of the origin, so two tabs can both read an entry and both send it: an older write
- * (a heart, a block) could then land AFTER a newer one the other tab took over. Deliveries therefore
- * run one at a time per account under a lock, and each one RE-READS the ledger once it holds the lock:
- * an entry another tab settled or replaced meanwhile is skipped, never sent. Without `navigator.locks`
- * (an old webview, a test) the delivery runs directly, as before.
+ * ONE SENDER PER WRITE TARGET ACROSS TABS (Web Locks, no clock). The ledger lives in `localStorage`,
+ * shared by every tab of the origin, so two tabs can both read an entry and both send it: an older
+ * write (a heart, a block) could then land AFTER a newer one the other tab took over. The lock is per
+ * `kind:target` (the thing the order matters for), covers ONLY the re-check, the network send and the
+ * settle, and is never held while waiting for a precondition (a salon that never loads must not delay
+ * a block, here or in another tab). Without `navigator.locks` (an old webview, a test) the work runs
+ * directly, as before.
  */
-async function underAccountLock<T>(userId: string, work: () => Promise<T>): Promise<T> {
+async function underTargetLock<T>(userId: string, key: string, work: () => Promise<T>): Promise<T> {
   const locks = typeof navigator === 'undefined' ? undefined : navigator.locks;
   if (!locks?.request) return work();
-  return locks.request(`canari-owed-writes:${userId}`, work) as Promise<T>;
+  return locks.request(`canari-owed-writes:${userId}:${key}`, work) as Promise<T>;
+}
+
+/** What a failed attempt means for the entry: kept for a later trigger, or refused for good (dropped, told). */
+function afterFailure(userId: string, entry: OwedWrite, lk: string, error: unknown): void {
+  if (error instanceof OwedWriteNotReadyError) {
+    console.log(`[OWED] ${entry.key} kept for the next trigger: ${error.message}`);
+    keptOnce.add(lk);
+    return;
+  }
+  if (isTransportFailure(error)) {
+    console.warn(`[OWED] ${entry.key} kept: no answer (${String(error)})`);
+    keptOnce.add(lk);
+    return;
+  }
+  if (!isTerminalRefusal(error)) {
+    console.warn(`[OWED] ${entry.key} kept for the next trigger: not a verdict (${String(error)})`);
+    keptOnce.add(lk);
+    return;
+  }
+  console.error(`[OWED] ${entry.key} DROPPED: the server refused it - ${String(error)}`);
+  recordRefused(userId, entry.clientId);
+  settle(userId, entry);
+  keptOnce.delete(lk);
+  const live = listeners.get(lk);
+  listeners.delete(lk);
+  live?.({ kind: 'dropped', error });
 }
 
 /**
  * One delivery attempt. True when a write that had been KEPT after a failure was finally delivered
- * (the caller sounds once per sweep, never per write).
+ * (the caller sounds once per sweep, never per write). The handler's own `ready` step (a salon
+ * loading) is awaited OUTSIDE the lock; only the re-check, the send and the settle hold it.
  */
 async function deliverOne(userId: string, entry: OwedWrite): Promise<boolean> {
   const handler = handlers.get(entry.kind);
@@ -274,42 +335,37 @@ async function deliverOne(userId: string, entry: OwedWrite): Promise<boolean> {
     return false;
   }
   const lk = listenerKey(userId, entry.clientId);
-  try {
-    await handler(entry, userId);
-  } catch (error) {
-    if (error instanceof OwedWriteNotReadyError) {
-      console.log(`[OWED] ${entry.key} kept for the next trigger: ${error.message}`);
-      keptOnce.add(lk);
+  const ready = readiness.get(entry.kind);
+  if (ready) {
+    try {
+      await ready(entry, userId);
+    } catch (error) {
+      afterFailure(userId, entry, lk, error);
       return false;
     }
-    if (isTransportFailure(error)) {
-      console.warn(`[OWED] ${entry.key} kept: no answer (${String(error)})`);
-      keptOnce.add(lk);
-      return false;
-    }
-    if (!isTerminalRefusal(error)) {
-      console.warn(
-        `[OWED] ${entry.key} kept for the next trigger: not a verdict (${String(error)})`
+  }
+  return underTargetLock(userId, entry.key, async () => {
+    if (!isOwedEntryCurrent(userId, entry)) {
+      console.debug(
+        `[OWED] ${entry.key} skipped: another tab settled or replaced it while this one waited`
       );
-      keptOnce.add(lk);
       return false;
     }
-    console.error(`[OWED] ${entry.key} DROPPED: the server refused it - ${String(error)}`);
+    try {
+      await handler(entry, userId);
+    } catch (error) {
+      afterFailure(userId, entry, lk, error);
+      return false;
+    }
+    console.log(`[OWED] ${entry.key} delivered (client id ${entry.clientId})`);
     settle(userId, entry);
-    keptOnce.delete(lk);
+    // Finally delivered after having been kept: the CALLER sounds, once per sweep.
+    const wasKept = keptOnce.delete(lk);
     const live = listeners.get(lk);
     listeners.delete(lk);
-    live?.({ kind: 'dropped', error });
-    return false;
-  }
-  console.log(`[OWED] ${entry.key} delivered (client id ${entry.clientId})`);
-  settle(userId, entry);
-  // Finally delivered after having been kept: the CALLER sounds, once per sweep.
-  const wasKept = keptOnce.delete(lk);
-  const live = listeners.get(lk);
-  listeners.delete(lk);
-  live?.({ kind: 'sent' });
-  return wasKept;
+    live?.({ kind: 'sent' });
+    return wasKept;
+  });
 }
 
 /**
@@ -348,15 +404,7 @@ export async function flushOwedWrites(
       const flight = `${userId}|${entry.key}`;
       const run = (async () => {
         try {
-          const kept = await underAccountLock(userId, async () => {
-            if (!isOwedEntryCurrent(userId, entry)) {
-              console.debug(
-                `[OWED] ${entry.key} skipped: another tab settled or replaced it while this one waited`
-              );
-              return false;
-            }
-            return deliverOne(userId, entry);
-          });
+          const kept = await deliverOne(userId, entry);
           if (kept) deliveredAfterKept++;
         } catch (e) {
           console.error(`[OWED] ${entry.key} threw on delivery:`, e);
@@ -406,7 +454,17 @@ export async function oweAndSend(
   });
   await flushOwedWrites(userId, 'tap', entry.key);
   if (outcome) return outcome.kind === 'sent' ? 'sent' : 'dropped';
-  return isOwedEntryCurrent(userId, entry) ? 'pending' : 'superseded';
+  if (isOwedEntryCurrent(userId, entry)) return 'pending';
+  // Not owed any more and no word reached this page: ANOTHER TAB took the entry. Its refusal is on
+  // the device (this tab must roll back), a later write under the key means a later tap speaks, and
+  // otherwise the other tab delivered it.
+  if (readRefused(userId).includes(entry.clientId)) {
+    console.warn(`[OWED] ${entry.key} was refused by another tab: this tab rolls back`);
+    return 'dropped';
+  }
+  if (readAll(userId).some((e) => e.key === entry.key)) return 'superseded';
+  console.log(`[OWED] ${entry.key} was delivered by another tab`);
+  return 'sent';
 }
 
 /**
@@ -448,5 +506,8 @@ export function resetOwedWritesForTest(opts: { handlers?: boolean } = {}): void 
   inFlight.clear();
   keptOnce.clear();
   memoryOnly.clear();
-  if (opts.handlers) handlers.clear();
+  if (opts.handlers) {
+    handlers.clear();
+    readiness.clear();
+  }
 }

@@ -36,7 +36,12 @@ import {
   withDescendants,
   type CommentChange,
 } from '$lib/posts/commentChange';
-import { tapCommentDelete, tapCommentEdit, tapCommentLike } from '$lib/posts/commentWritesOwed';
+import {
+  OWED_DELETE_MAX_SEEN,
+  tapCommentDelete,
+  tapCommentEdit,
+  tapCommentLike,
+} from '$lib/posts/commentWritesOwed';
 import { showToast } from '$lib/stores/toast.svelte';
 import { publishPostComments } from '$lib/posts/commentBus';
 import { uploadCommentPicture, type PreparedPicture } from '$lib/posts/commentPicture';
@@ -515,6 +520,15 @@ export class PostCommentThread {
     const userId = this.host.userId();
     const before = this.host.read();
     const subtree = withDescendants(before.comments ?? [], commentId);
+    // An owed delete names every reply it saw, and the server takes a bounded list: a thread beyond
+    // it is NOT owed (it would be refused for good and lost silently). Said, nothing is removed.
+    if (subtree.size - 1 > OWED_DELETE_MAX_SEEN) {
+      console.warn(
+        `[COMMENT-OWED] delete of ${commentId.slice(0, 8)} not taken: ${subtree.size - 1} replies exceed ${OWED_DELETE_MAX_SEEN}`
+      );
+      this.host.fail(m.post_comment_delete_too_many_replies());
+      return;
+    }
     // The rows leave the screen now; the COUNT moves with the server's answer, so a delete that waits
     // for the network never leaves the count short.
     this.host.write({

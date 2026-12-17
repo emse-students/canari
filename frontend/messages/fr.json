@@ -927,6 +927,7 @@
   "post_comment_like_not_applied": "Votre like sur ce commentaire n'a pas pu être appliqué.",
   "post_comment_edit_not_applied": "Votre modification du commentaire n'a pas pu être appliquée. Votre texte : « {text} »",
   "post_comment_delete_not_applied": "Le commentaire n'a pas pu être supprimé : le serveur a refusé.",
+  "post_comment_delete_too_many_replies": "Ce commentaire a trop de réponses pour être supprimé d'un coup depuis l'appli.",
   "post_comment_delete_changed": "Le commentaire a reçu des réponses depuis votre demande : il n'a pas été supprimé. Relisez-le, puis supprimez-le de nouveau si besoin.",
   "post_vote_not_applied": "Votre vote n'a pas pu être appliqué.",
   "post_report_owed": "Signalement enregistré, il sera envoyé dès le retour du réseau.",

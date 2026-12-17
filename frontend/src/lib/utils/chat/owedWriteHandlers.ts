@@ -97,15 +97,24 @@ async function awaitSalonFor(channelId: string, userId: string): Promise<void> {
   throw new SalonNotLoadableError(gate.reason);
 }
 
+/**
+ * The READINESS of the salon kinds, run by the base BEFORE it takes the per-target lock: the wait for
+ * a salon to load is unbounded and must never hold another write back.
+ */
+const salonReady: OwedHandler = async (entry: OwedWrite, userId: string) => {
+  const p = entry.payload as { channelId: string };
+  await awaitSalonFor(p.channelId, userId);
+};
+
 const salonEdit: OwedHandler = async (entry: OwedWrite, userId: string) => {
   const p = entry.payload as SalonEditPayload;
-  await awaitSalonFor(p.channelId, userId);
+  assertSessionIs(userId);
   await sendChannelEdit(p.channelId, p.messageId, p.text, p.editedAt, entry.clientId);
 };
 
 const salonReaction: OwedHandler = async (entry: OwedWrite, userId: string) => {
   const p = entry.payload as SalonReactionPayload;
-  await awaitSalonFor(p.channelId, userId);
+  assertSessionIs(userId);
   await sendChannelReaction(
     p.channelId,
     p.messageId,
@@ -216,8 +225,8 @@ const userBlock: OwedHandler = async (entry: OwedWrite, userId: string) => {
 
 /** Binds every kind to its handler. Idempotent. */
 export function registerOwedWriteHandlers(): void {
-  registerOwedHandler(OWED_SALON_EDIT, salonEdit);
-  registerOwedHandler(OWED_SALON_REACTION, salonReaction);
+  registerOwedHandler(OWED_SALON_EDIT, salonEdit, salonReady);
+  registerOwedHandler(OWED_SALON_REACTION, salonReaction, salonReady);
   registerOwedHandler(OWED_REPORT, report);
   registerOwedHandler(OWED_SALON_POLL, salonPoll);
   registerOwedHandler(OWED_POST_REACTION, postReaction);
