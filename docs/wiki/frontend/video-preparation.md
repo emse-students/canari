@@ -198,7 +198,7 @@ format): that is a primary route chosen before any work, on facts, not a fallbac
 measurable here.
 
 **Limits.** The encoder is a desktop Chrome one, a phone's may differ; VMAF under-reports dark
-banding; clips are 10 s. Readings owed: [backlog](../backlog.d/video-encode-quality-phone-reading.md).
+banding; clips are 10 s. Phone reading PASSED 2026-12-17 (Mi 9T, 1.11.1-alpha.2): a 60 s 1280x720 clip (14 Mb/s, AAC 256 kb/s) came out H.264 High, key frames at exactly 0, 5, 10 ... 55 s, 3.0 Mb/s, AAC-LC 128 kb/s, 114 MB to 23.5 MB.
 
 ## Why WebCodecs + mediabunny, and not the alternatives
 

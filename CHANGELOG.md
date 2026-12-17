@@ -1950,7 +1950,7 @@ The deploy's housekeeping ran `image prune -af`, `container prune -f` and `build
 
 ### Added - one tap from Canari signs the user into Sky and Le Cercle
 
-Their `handoff` flags are on, as MiGallery's has been since 2026-11-14: both sites' redemption, its marked sessions and the step-up are live in production ([design note](docs/wiki/backlog.d/ecosystem-sign-in-handoff-sky-cercle-migallery.md#0-where-it-stands-2026-11-08)).
+Their `handoff` flags are on, as MiGallery's has been since 2026-11-14: both sites' redemption, its marked sessions and the step-up are live in production ([design note](docs/wiki/backlog.d/ecosystem-sign-in-handoff-sky-cercle-migallery.md)).
 
 ### Fixed - a device's last-resort KeyPackage no longer elapses on the server while the device is away, and its pool is topped up while connected
 

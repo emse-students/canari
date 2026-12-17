@@ -851,3 +851,7 @@ reverted (it defeats the worker's stale-receive-key guard), so a fix would have 
 new key id, not replace under the old one. **To answer**: can the delivery service ever accept a
 second commit at an epoch it already holds, or a device keep an unstored one across a rejoin? If
 not, delete this entry; if so, it becomes a backlog entry.
+
+### Broadcasting a PHONE's screen in a live (owner, 2026-11-14; no entry)
+
+Neither phone engine exposes `getDisplayMedia`, so it is native work (Android `MediaProjection` behind a foreground service, iOS ReplayKit upload extension, both changing the store review); first a design note weighing that against the use, see [live](frontend/modules/live.md#scenes-on-a-desktop-live-owner-2026-11-14).

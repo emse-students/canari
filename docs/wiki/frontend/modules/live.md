@@ -1432,7 +1432,7 @@ cam a partage d'ecran, mettre ma camera sur le live en meme temps que le partage
 deplacer etc). Inspire toi de ce que permet de faire OBS (en beaucoup plus simple)"*. His answers:
 ready-made SCENES switched in one click on air, not free layers; the camera overlay DRAGGED and
 SNAPPED to a corner, three sizes, round or rectangle; desktop first (a phone's screen is
-[its own entry](../../backlog.d/lives-replay-chat-cap-and-polling.md#p3---broadcasting-a-phones-screen-in-a-live-not-built)); the microphone and the camera
+[an open question](../../open-questions.md#broadcasting-a-phones-screen-in-a-live-owner-2026-11-14-no-entry)); the microphone and the camera
 switched off without ending; a "Je reviens" scene showing nothing by mistake. And from his reading of
 `1.6.12-alpha.2` the same day: a window RESIZED while shared turned the viewer's picture into smeared
 streaks for the rest of the live, and the preview, cropped, hid what was cut (*"pour éviter les angles
@@ -1622,7 +1622,7 @@ waits for is the reading, not more code. Re-read against the brief of 2026-11-16
   cost accepted: the frame is the viewers' decoders' and phones' size, and a larger one would raise
   every viewer's download for every scene.
 - **Mobile**: nothing - a phone records its camera directly, no scene bar. A phone's own screen is
-  [its own entry](../../backlog.d/lives-replay-chat-cap-and-polling.md#p3---broadcasting-a-phones-screen-in-a-live-not-built) (native work on both).
+  [an open question](../../open-questions.md#broadcasting-a-phones-screen-in-a-live-owner-2026-11-14-no-entry) (native work on both).
 - **The Tauri shell: nothing, DECIDED 2026-11-16 (reversible)**. No desktop app ships - the Linux
   AppImage is suspended ([cicd](../../cicd.md#the-linux-desktop-build-is-suspended-not-lost-2026-09-03))
   and no Windows or macOS bundle is released - so a desktop member broadcasts from a browser, and

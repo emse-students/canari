@@ -808,10 +808,11 @@ took the group to 5, W1's return logged `refused - cleared`, healed, and W5 neve
   itself only when the cause is nothing this code typed (`ApiRefusalError`, `CommitRefusedError`, a transport failure). The
   reporters only toast.
 
-Not covered, in [backlog](../backlog.md): a 1:1 creation and a group's own devices carry no
-invitation; a kept commit is settled only by a connection, while the toast promises "once it is
-back"; and a re-plan that dies between its merge and its Welcomes finds `already-in-tree` next
-time and sends none.
+Not covered, in [backlog](../backlog.md): a 1:1 creation carries no invitation, so a lost kept
+Add leaves the creator alone. Accepted, not built (they heal on the next connection, a
+`welcome_request` or the 30 s lock TTL): a kept commit settled only by a connection, a re-plan that
+dies between its merge and its Welcomes, the one add-lock marker per group, and two heartbeat-fallback
+tabs leading at once.
 
 ### Group reset - THERE IS NONE, AND EVERY PIECE THIS SECTION DESCRIBED IS GONE
 
@@ -2812,7 +2813,7 @@ guarantees at the one step that can do harm.
 re-fetched. That re-fetch pulls every row the server still holds for the group, including a frame
 live delivery read a moment earlier and has not acknowledged yet - a second read the client gives
 itself, which is a defect of its own, open in
-[backlog](../backlog.d/mls-joins-welcomes-and-the-add-lock.md#p3---a-re-fetch-after-a-late-welcome-re-reads-frames-the-live-socket-already-delivered-dup-2-2026-10-25).
+[backlog](../backlog.d/mls-joins-welcomes-and-the-add-lock.md#p3---the-fcm-decrypt-of-a-spent-generation-over-states-a-duplicate-dup-2-2026-10-25).
 What is fixed is what that second read was CALLED. MLS refuses it with `SecretReuseError`, which it
 can only reach after opening the frame's sender data under this device's copy of the epoch - so the
 frame is neither from a fork nor damaged. `messaging.rs` classifies it from the error's TYPE
@@ -3424,7 +3425,7 @@ FAILED `initialiser_mls` of B left them in place. The guarantee now:
   device's exit) logs at DEBUG.
 - **Open: the slot has no session generation** - a command of a destroyed client landing after the
   next `initialiser_mls` acts on the new manager, fenced only on the TypeScript side today
-  ([backlog](../backlog.d/mls-state-ownership-native-checkpoint-and-resume.md#p2---wp-checkpoint-cas-one-owner-of-the-mls-state-per-process-handed-over-by-the-platform-2026-10-27-design-reviewed-four-times-nothing-built)).
+  ([backlog](../backlog.d/mls-state-ownership-native-checkpoint-and-resume.md#p2---wp-checkpoint-cas-one-owner-of-the-mls-state-per-process-handed-over-by-the-platform-nothing-built)).
 
 The browser has no process-wide manager: the WASM client is a field of each `WebMlsService` instance,
 which the holder drops with its account, and the WASM module itself holds no manager or key.
@@ -3496,7 +3497,7 @@ has the before/after table).
   restart the browser and sign in again; meanwhile use the app or another browser, which are other
   devices and leave this one's state intact; ask support before any reset, which would erase it. The
   persistent case - what, if anything, the product offers after N starts - is an owed item
-  ([backlog](../backlog.d/mls-state-ownership-native-checkpoint-and-resume.md#p2---the-web-checkpoint-is-82--wasm-chacha20-seal---the-hardened-reader-merged-2074-the-writer-off-2026-10-12), item 5).
+  ([backlog](../backlog.d/mls-state-ownership-native-checkpoint-and-resume.md#p2---the-web-checkpoint-is-82--wasm-chacha20-seal---the-hardened-reader-merged-2074-the-writer-off), item 5).
 - **The seal runs on the calling thread, not the encrypt worker**: WebCrypto already runs the cipher
   off the JavaScript thread; what remains on it is the input copy, measured as the main thread's
   longest stall.
@@ -3521,7 +3522,7 @@ the release carrying the hardened reader ships with `MLS_STATE_SEAL_V2_WRITER_EN
 **the flip is its own later pull request, owed once BOTH floors are at or past the release tag that
 carries this reader**: production's `minClientVersion`, AND the lowest tag a web rollback is still
 allowed to reach. A tag, never a date ([durable-rules](../durable-rules.md)). Owed in
-[backlog](../backlog.d/mls-state-ownership-native-checkpoint-and-resume.md#p2---the-web-checkpoint-is-82--wasm-chacha20-seal---the-hardened-reader-merged-2074-the-writer-off-2026-10-12).
+[backlog](../backlog.d/mls-state-ownership-native-checkpoint-and-resume.md#p2---the-web-checkpoint-is-82--wasm-chacha20-seal---the-hardened-reader-merged-2074-the-writer-off).
 
 **Every reader, enumerated on `main` (2026-10-18), for the flip to rely on:** the web load
 (`loadAndInitWasm` -> `openMlsStateBlobV2`) is the ONE entry of the init, the PIN-recovery open
