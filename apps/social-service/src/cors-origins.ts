@@ -119,6 +119,22 @@ const DENIAL_LOG_BUDGET = 20;
 const deniedOrigins = new Set<string>();
 
 /**
+ * The request a denial line names: `METHOD /api/<area>`, nothing finer. Only the first two path
+ * segments of an API route are kept, the rest folds to one `:x`, and the query string is cut; a
+ * path outside `/api` keeps its first segment only. The line has to say WHICH AREA asked, so no
+ * word list is needed and no later segment, whatever it carries, can be written. A preflight
+ * shows as `OPTIONS`; the method it announces is not known to the delegate.
+ */
+export function describeCorsRequest(req: CorsRequest): string {
+  const raw = (req.originalUrl ?? req.url ?? '').split('?')[0];
+  const segments = raw.split('/').filter((segment) => segment !== '');
+  const keep = segments[0] === 'api' ? 2 : 1;
+  const kept = segments.slice(0, keep).map((segment) => segment.slice(0, 40));
+  const shape = `/${[...kept, ...(segments.length > keep ? [':x'] : [])].join('/')}`;
+  return `${req.method ?? 'UNKNOWN'} ${segments.length === 0 ? '(no path)' : shape}`;
+}
+
+/**
  * Builds the `cors.origin` delegate for `app.enableCors`.
  *
  * A denial is LOGGED, once per distinct origin. Nothing else in the request tells anyone this
@@ -138,10 +154,13 @@ const deniedOrigins = new Set<string>();
  * @param edgeOwned - The request's path is one the edge nginx answers CORS for: the verdict is
  *   still computed (the headers are hidden by nginx anyway) but a denial is not logged, because it
  *   names no failure.
+ * @param request - The request's method and path ({@link describeCorsRequest}), written into the
+ *   denial line so a refusal names the page that made it, not only its origin.
  */
 export function corsOriginDelegate(
   allowed: Set<string>,
-  edgeOwned = false
+  edgeOwned = false,
+  request = 'unknown request'
 ): (origin: string | undefined, callback: (err: Error | null, allow?: boolean) => void) => void {
   return (origin, callback) => {
     if (isAllowedOrigin(origin, allowed)) {
@@ -156,7 +175,7 @@ export function corsOriginDelegate(
     ) {
       deniedOrigins.add(origin);
       logger.warn(
-        `CORS DENIED origin "${origin}" - no Access-Control-Allow-Origin was sent, so a browser ` +
+        `CORS DENIED origin "${origin}" on ${request} - no Access-Control-Allow-Origin was sent, so a browser ` +
           `client sees a bare network failure (WebKit: "Load failed") and a preflight answers 404. ` +
           `If this is a Canari client, its origin belongs in TAURI_WEBVIEW_ORIGINS in all four ` +
           `services, or in this estate's own list. Allowed here: ${[...allowed].join(', ')}.`
@@ -194,7 +213,11 @@ export function corsOptions(
 ): CorsOptionsDelegate<CorsRequest> {
   return (req, callback) => {
     callback(null, {
-      origin: corsOriginDelegate(allowed, isEdgeOwnedCorsPath(req.originalUrl ?? req.url)),
+      origin: corsOriginDelegate(
+        allowed,
+        isEdgeOwnedCorsPath(req.originalUrl ?? req.url),
+        describeCorsRequest(req)
+      ),
       credentials: true,
       maxAge: CORS_PREFLIGHT_MAX_AGE_S,
       ...(exposedHeaders.length > 0 && { exposedHeaders }),
@@ -202,8 +225,9 @@ export function corsOptions(
   };
 }
 
-/** The part of the HTTP request {@link corsOptions} reads: the path, before and after Nest's prefix. */
+/** The part of the HTTP request {@link corsOptions} reads: the method and the path, before and after Nest's prefix. */
 export interface CorsRequest {
+  method?: string;
   originalUrl?: string;
   url?: string;
 }

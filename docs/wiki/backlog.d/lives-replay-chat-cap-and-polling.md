@@ -2,7 +2,7 @@
 
 target: 1.11.2
 
-Consolidated by chantier (owner, 2026-12-14). Readings that carry the `Reading owed - ` title stay separate entries.
+Consolidated by chantier (owner, 2026-12-14). Reduced 2026-12-17: the card length, the per-live seat sets and the told poll interval are built. Readings that carry the `Reading owed - ` title stay separate entries.
 
 ### `LIVE_HOST_EGRESS_BPS` (90 Mb/s) rests on the workstation's path, not on the host: re-derive it and the 24-seat cap
 
@@ -34,6 +34,10 @@ back in sync, as on Twitch (principle 1 of [principes](../../principes.md) is th
 replay post. A line is sealed under the live key (which social-service holds: integrity, not
 confidentiality against the server); reactions are plaintext counts per 2 s window; both carry
 `createdAt` on the database clock, like the replay's segments, so `atMs = createdAt - first createdAt`.
+
+**PARKED 2026-12-17** (a stored chat changes what is kept about people): the question and the recommendation
+are in [open-questions](../open-questions.md#the-chat-and-reactions-of-a-live-replayed-with-the-video-parked-2026-12-17); this
+entry keeps the design below.
 
 **Decided (owner, 2026-11-20, [decisions](../decisions/owner-decisions-of-2026-11-20.md)):** a fixed line
 under the composer on every live, "Vos messages peuvent être conservés avec la rediffusion", plus the
@@ -91,8 +95,10 @@ Charter: principles 4 and 7.
 
 1. Stage 0, a headless viewer swarm for the local estate (24 / 100 / 300 viewers polling: polls/s,
    social-service CPU, pool wait, Redis scripts/s, p95 manifest latency).
-2. Stage 1, the manifest stops costing a full check per poll (one seat set per live, the gate on a seat
-   lease, a server-told `pollAfterMs`), measured before and after with step 1.
+2. Stage 1, the manifest stops costing a full check per poll. **Built 2026-12-17:** one seat set per live (F1) and a
+   server-told `pollAfterMs` (F3, the field and the tiers). **Left:** the gate on a seat lease (F2) and the
+   per-live snapshot of the tail (F3's second half), then the before/after with step 1
+   ([live-scaling](../frontend/modules/live-scaling.md#4-the-follow-ups-this-design-writes-and-does-not-build)).
 3. S1, the bitrate measured in the app WebViews at the 2.0 Mb/s ask on both phones.
 4. Stage 3, the visible cap goes: seats count and never refuse, `LIVE_FULL` retired, admission rate and
    per-account limits in place, `limit_conn` per address deleted; then the first announced production live.
@@ -100,17 +106,17 @@ Charter: principles 4 and 7.
 **Check:** the swarm figures before and after each step; no viewer ever sees `live complet`.
 
 
-### P3 - a replay's card length is short by about 6 s and a saved replay is indexed at about 2 s by the Gallery
+### P3 - a saved replay is indexed at about 2 s by the Gallery
 
 **Wrong:**
 
-- `durationMs` is taken from the FIRST segment's arrival to the last, and the first three segments arrive
-  in one burst after the recorder's start-up, so their media is not counted (64.6 s on the card against
-  70.7 s of media on the Mi); the progress line's total jumps during play.
 - A saved replay is indexed by MediaStore at about 2 s: the Gallery plays the whole fragmented MP4 but the
   listed length and seek bar are wrong.
 
-**Build:** derive the length from the media (`atMs` of the last segment plus its length); write a moov
-duration or remux the saved part so the gallery's index agrees with the file.
+The card's length is DONE (2026-12-17, [live-replays](../live-replays.md#the-cards-length-2026-12-17)); a phone reading of it
+(card within 1 s of the media length) is owed on dev.
 
-**Check:** card length within 1 s of the media length; the Gallery's listed length matches.
+**Build:** write a moov duration or remux the saved part so the gallery's index agrees with the file (native save path,
+needs the Mi 9T).
+
+**Check:** the Gallery's listed length matches.

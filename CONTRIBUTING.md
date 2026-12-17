@@ -33,8 +33,8 @@ choses a savoir :
 
 1. relis-la, **tests et scripts compris** (ils tournent en CI puis sur nos machines), et
    **approuve son dernier commit** ;
-2. **pose le label `ready-to-merge`** (retire-le puis remets-le s'il y est deja) : une revue d'un fork
-   ne peut pas mettre le statut a jour, le label le peut ;
+2. **pose le label `ready-to-merge`** (retire-le puis remets-le s'il y est deja) : une revue ne declenche
+   aucun calcul (pour un fork comme pour les autres), seul le label met le statut a jour ;
 3. attends que `Maintainer approval` passe au vert (le resume du run dit "approbation trouvee" ou
    "pas encore d'approbation de ce commit") ;
 4. fusionne avec **Squash**, ou "Enable auto-merge" (il attend `CI passed`).
@@ -60,7 +60,7 @@ gh pr create --draft                       # brouillon : la CI tourne, rien ne s
 4. **Trois conditions, toutes necessaires.** (a) **ton** label `ready-to-merge` : c'est ton geste, il
    dit "je suis satisfait" ; (b) **l'approbation d'un mainteneur** (un compte "admin" ou "maintain" du
    depot, pas toi) sur le **dernier commit** : une poussee apres l'approbation en redemande une ;
-   (c) `CI passed` vert. Alors GitHub fusionne tout seul (squash) et supprime la branche. Retire le
+   (c) `CI passed` vert. Si l'approbation arrive apres ton label, retire-le puis remets-le (une revue ne relance rien : si un mainteneur retire son approbation, c'est lui qui retire le label, ce qui annule la fusion). Alors GitHub fusionne tout seul (squash) et supprime la branche. Retire le
    label et la fusion est annulee. Le statut "Maintainer approval" de la pull request dit si
    l'approbation manque ; il vaut aussi contre le bouton de fusion de GitHub. L'approbation vaut pour
    **un commit** : si tu pousses apres, la fusion est retiree et un mainteneur doit relire (le label,

@@ -9,9 +9,9 @@
 # CONTRIBUTORS (Canari only, owner, 2026-12-16): THE GESTURE IS OPENING THE PULL REQUEST FOR THE
 # MAINTAINER'S ACCOUNT AND DEPENDABOT. EVERY OTHER AUTHOR WHO CAN PUSH HERE NEEDS TWO THINGS - the
 # `ready-to-merge` label, put on by somebody with write access (the author, when happy with the
-# result), AND an approval by a MAINTAINER (not the author, not somebody who pushed to the branch) on
-# the CURRENT head commit. Arming and the direct merge below both wait for the two, and a review
-# re-evaluates the arming, whichever of the label and the approval came first.
+# result), AND an approval by a MAINTAINER (not the author, nor somebody who pushed to the branch, the owner's account excepted) on
+# the CURRENT head commit. Arming and the direct merge below both wait for the two, and the LABEL
+# re-evaluates the arming: approve the last commit, THEN label (a review raises no run here).
 # A FORK'S PULL REQUEST IS NEVER ARMED BY THIS WORKFLOW (owner, 2026-12-17), whatever its files or its
 # labels. This workflow still judges it, for ONE reason: the `Maintainer approval` status that the ruleset
 # requires follows the approval of its LAST commit, and a maintainer then merges it with GitHub's own
@@ -71,12 +71,12 @@ on:
     # canari-only:end
     # canari-only:shared types: [opened, reopened, synchronize, ready_for_review]
     types: [opened, reopened, synchronize, ready_for_review, auto_merge_enabled, labeled, unlabeled]
-  # canari-only:begin
-  # A review changes whether a pull request has the maintainer's approval (step `approval`, below),
-  # and the arming is judged again when it does.
-  pull_request_review:
-    types: [submitted, dismissed]
-  # canari-only:end
+  # NO `pull_request_review` TRIGGER (2026-12-17): every run of this file raised by it ended in
+  # `startup_failure` with no job and no message, whatever the file said (a minimal file at this path
+  # failed, the byte-identical copy at another path ran), so the trigger was removed. An approval no
+  # longer refreshes the `Maintainer approval` status by itself: the `ready-to-merge` label does,
+  # so approve the last commit, THEN put the label on (or take it off and put it back).
+  # `maintainer-approval.test.sh` pins that this trigger stays out.
 
 # READ ONLY AT THE TOP, because the write is not done with `GITHUB_TOKEN` at all - it is done with
 # the App token minted below. A `pull_request_target` run gets a WRITE `GITHUB_TOKEN` by default,
@@ -114,7 +114,7 @@ concurrency:
   # The `auto_merge_enabled` run (Canari only, see `types:`) has a group of its own: the arming this
   # workflow makes raises that event, and a shared group would let the guard run it starts cancel the
   # very run that armed - a red "cancelled" row on every pull request.
-  # A review, a label and a push share ONE group on purpose, and NOTHING IS CANCELLED: a run is judged
+  # A label and a push share ONE group on purpose, and NOTHING IS CANCELLED: a run is judged
   # from the live STATE (label history, approval, head), never from its event, and GitHub keeps the
   # newest pending run, which reads the state after every older one. A cancel would let a review or a
   # push kill the run that was about to disarm, and the next run - seeing the label already gone -
@@ -134,14 +134,14 @@ jobs:
     #     `pull_request_target` EVENT. `head.repo.full_name == github.repository` is the trust
     #     boundary for the first: creating a branch here requires push access. A fork's pull request
     #     is code from outside, so it is NEVER armed (the guard step stops it), but its approval status
-    #     is still posted on a `pull_request_target` event; a review event from a fork is skipped
-    #     because it carries a read-only token and no secrets.
+    #     is still posted on a `pull_request_target` event.
     #   * NOT a draft. A draft is a pull request whose author has said it is not ready.
     #
     # These two stay a job-level `if:` because they need no API call. WHO may be armed does now -
     # see the step below for why `author_association` left this condition entirely.
-    # THE CANARI LINE IS `T && D || D && R` = `D && (T || R)` (draft D, target event T, same-repo R),
-    # written so that ONE shared line is replaced: a `#` line cannot sit inside the folded scalar the
+    # THE CANARI LINE IS `T && D || D && R` = `D && (T || R)` (draft D, target event T, same-repo R). Every
+    # event of this file is a `pull_request_target`, so T is always true and the R half is inert; it stays
+    # only because the siblings' two lines must stay as they are. It is written so that ONE shared line is replaced: a `#` line cannot sit inside the folded scalar the
     # siblings keep, and the two lines after it are theirs, unchanged.
     # canari-only:shared if: >
     if: github.event_name == 'pull_request_target' && github.event.pull_request.draft == false ||
@@ -172,12 +172,11 @@ jobs:
       # unreadable answer (reviews, commits, a role) is verdict UNKNOWN: pending, loud, and the arming
       # fails closed on it. One unreadable approver does not hide another valid one.
       # NO CHECKOUT, as everywhere in this file: the step reads the API and runs nothing of the pull
-      # request. A review from a fork has a read-only token and is skipped by the job's condition (a
-      # maintainer merges a fork's pull request by hand); Dependabot's reviews likewise have no
-      # secrets, and its pull requests need no approval, so they are skipped here too.
+      # request. (A maintainer merges a fork's pull request by hand.) No review event runs this file:
+      # nothing re-judges the verdict when an approval is withdrawn except a label event or a push.
       - name: Judge the approval of the current head and post it as a status
         id: approval
-        if: (github.event_name == 'pull_request_target' || github.event_name == 'pull_request_review' && github.event.pull_request.user.login != 'dependabot[bot]') && (github.event.action != 'labeled' && github.event.action != 'unlabeled' || github.event.label.name == env.READY_LABEL)
+        if: (github.event.action != 'labeled' && github.event.action != 'unlabeled' || github.event.label.name == env.READY_LABEL)
         env:
           GH_TOKEN: ${{ github.token }}
           REPO: ${{ github.repository }}
@@ -271,7 +270,7 @@ jobs:
             echo "#$PR: no maintainer approval on ${head:0:7} - pending."
             out "approved=false"
             post pending "Waits for a maintainer's approval of ${head:0:7}" || true
-            summary "Waits for an approval by a maintainer (not the author, nobody who pushed to the branch) of the CURRENT commit ${head:0:7}. A later push asks again."
+            summary "Waits for an approval by a maintainer (not the author; somebody who pushed to the branch only if it is the owner's account) of the CURRENT commit ${head:0:7}. A later push asks again."
           fi
       # canari-only:end
 
@@ -280,9 +279,7 @@ jobs:
         # canari-only:begin
         # A label event for any label but READY_LABEL does nothing here (and its group, above, keeps
         # it from cancelling a run that does). The `if:` of the job cannot say so: it is shared.
-        # A review arms too (the approval may be what the label was waiting for), but not Dependabot's
-        # (no secrets on its review events; its pull requests arm themselves at `opened`).
-        if: (github.event_name == 'pull_request_target' || github.event_name == 'pull_request_review' && github.event.pull_request.user.login != 'dependabot[bot]') && (github.event.action != 'labeled' && github.event.action != 'unlabeled' || github.event.label.name == env.READY_LABEL)
+        if: (github.event.action != 'labeled' && github.event.action != 'unlabeled' || github.event.label.name == env.READY_LABEL)
         # canari-only:end
         uses: actions/create-github-app-token@v3
         with:
@@ -312,7 +309,7 @@ jobs:
       - name: Decide whether this author may be armed
         id: authz
         # canari-only:begin
-        if: (github.event_name == 'pull_request_target' || github.event_name == 'pull_request_review' && github.event.pull_request.user.login != 'dependabot[bot]') && (github.event.action != 'labeled' && github.event.action != 'unlabeled' || github.event.label.name == env.READY_LABEL)
+        if: (github.event.action != 'labeled' && github.event.action != 'unlabeled' || github.event.label.name == env.READY_LABEL)
         # canari-only:end
         env:
           GH_TOKEN: ${{ steps.app-token.outputs.token }}
@@ -439,8 +436,8 @@ jobs:
           # the same one click. So nothing is armed, a maintainer's own auto-merge is LEFT ALONE (it waits
           # for the `Maintainer approval` status of the current head, which the `approval` step posted),
           # and a label is answered plainly in the summary - not a warning, nothing to fix. THE LABEL
-          # REFRESHES THE STATUS: a review event from a fork cannot run the `approval` step (read-only
-          # token), the `labeled` event can, so the maintainer approves, THEN puts the label on (off and
+          # REFRESHES THE STATUS: no review event runs the `approval` step (the trigger always ended in
+          # `startup_failure`), a `labeled` or `unlabeled` event does, so the maintainer approves, THEN puts the label on (off and
           # on again if it is there); the summary says what the status became.
           if [ "${IS_FORK:?}" = 'true' ]; then
             echo "#$PR comes from a fork: this workflow never arms it (the approval status is posted; a maintainer merges it with GitHub's button)."
@@ -704,8 +701,8 @@ jobs:
                         fi
                         echo "armable=false" >> "$GITHUB_OUTPUT"
                         if [ "$APPROVED" = 'true' ] || [ "$APPROVED" = 'false' ]; then
-                          echo "#$PR carries $READY_LABEL but has no maintainer approval of $HEAD_SHA - not armed (a review arms it)."
-                          summary "Not armed: the $READY_LABEL label is there, but a maintainer (not the author, nobody who pushed to the branch) has not approved the CURRENT commit yet. The approval arms it as soon as it is given."
+                          echo "#$PR carries $READY_LABEL but has no maintainer approval of $HEAD_SHA - not armed (approve, then label again)."
+                          summary "Not armed: the $READY_LABEL label is there, but a maintainer (not the author; somebody who pushed to the branch only if it is the owner's account) has not approved the CURRENT commit yet. Approve, then take the label off and put it back: that arms it."
                           disarm_if_armed "its approval does not cover the current commit"
                           exit 0
                         fi
