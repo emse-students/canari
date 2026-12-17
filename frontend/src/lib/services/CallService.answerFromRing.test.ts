@@ -212,6 +212,20 @@ describe('an ongoing group call', () => {
     expect(get(service.callState)).toBe('incoming');
   });
 
+  it('is not joined from a tab that runs no MLS state (a follower)', async () => {
+    const host = await import('$lib/mls-client/mlsGestureHost');
+    const gate = vi
+      .spyOn(host, 'mlsGestureHost')
+      .mockReturnValue({ runsHere: () => false } as never);
+    const { service, accept } = serviceObservingTheJoin();
+
+    service.joinOngoingGroupCall('group-1', { callId: 'room-9', callerId: 'bob', hasVideo: false });
+
+    expect(accept).not.toHaveBeenCalled();
+    expect(get(service.callState)).toBe('idle');
+    gate.mockRestore();
+  });
+
   it('is not joined over a call this device is in', () => {
     const { service, accept } = serviceObservingTheJoin();
     service.joinOngoingGroupCall('group-1', { callId: 'room-9', callerId: 'bob', hasVideo: false });

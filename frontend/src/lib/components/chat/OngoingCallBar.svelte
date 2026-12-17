@@ -12,6 +12,7 @@
    * is the proof (`CallService.endIfAnsweredIntoEmptyRoom` ends a room found empty, with a toast).
    */
   import { Phone } from '@lucide/svelte';
+  import Button from '$lib/components/ui/Button.svelte';
   import { m } from '$lib/paraglide/messages';
   import { globalSession } from '$lib/stores/globalChatSingleton.svelte';
   import { appendLog } from '$lib/utils/sessionLog';
@@ -65,13 +66,8 @@
   >
     <Phone size={18} class="text-accent-icon shrink-0" aria-hidden="true" />
     <span class="min-w-0 flex-1 text-sm font-medium">{m.call_ongoing_bar_text()}</span>
-    <button
-      type="button"
-      class="text-on-accent bg-accent min-h-9 shrink-0 rounded-full px-4 text-sm font-semibold"
-      data-testid="ongoing-call-join"
-      onclick={join}
-    >
+    <Button class="shrink-0" size="compact" data-testid="ongoing-call-join" onclick={join}>
       {m.call_ongoing_bar_join()}
-    </button>
+    </Button>
   </div>
 {/if}

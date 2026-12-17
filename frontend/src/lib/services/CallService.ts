@@ -42,6 +42,7 @@ import {
   mlsReadyClient,
   whenMlsReady,
 } from '$lib/composables/session/mlsReadiness';
+import { mlsGestureHost } from '$lib/mls-client/mlsGestureHost';
 import { getTabLeadership } from '$lib/mls-client/tabLeader';
 import {
   CallGroupSessionEndedError,
@@ -1434,8 +1435,10 @@ export class CallService {
   public joinOngoingGroupCall(groupId: string, ongoing: OngoingGroupCall): void {
     if (!CALLS_ENABLED) return;
     appendLog(`[Call] joining the ongoing group call=${ongoing.callId} of group=${groupId}`);
-    if (getTabLeadership() === 'follower') {
-      appendLog(`[Call] ongoing call=${ongoing.callId}: this tab is a follower - not joined`);
+    // The join needs this document's own MLS state (the call's media key): a tab that does not run
+    // gestures on it (a follower) cannot join, and says so.
+    if (!mlsGestureHost().runsHere()) {
+      appendLog(`[Call] ongoing call=${ongoing.callId}: this tab runs no MLS state - not joined`);
       showToast(m.call_answer_not_joinable_here(), 'error');
       return;
     }
