@@ -43,6 +43,7 @@ import {
   postLiveReactions,
 } from './api';
 import { LIVE_MANIFEST_POLL_MS } from './constants';
+import { manifestPollMs } from './liveManifestPoll';
 import { liveRetryDelayMs } from './liveViewerState';
 import { liveViewerCount } from './liveViewerCount';
 import {
@@ -833,6 +834,7 @@ export class LiveBroadcasterChatPoller {
       if (gen !== this.generation) return;
       this.attempt = 0;
       this.onViewers?.(liveViewerCount(manifest));
+      wait = manifestPollMs(manifest);
       await this.session.receive(manifest.chat);
     } catch (e) {
       if (gen !== this.generation) return;

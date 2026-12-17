@@ -753,7 +753,10 @@ maybe('lives against PostgreSQL (migrations 091, 094, 097, 098, 099, 110, 139)',
       await expect(lives.listOpen(BOB)).resolves.toEqual([]);
 
       await expect(lives.get(CAROL, live.id)).resolves.toMatchObject({ key: KEY });
-      await expect(lives.manifest(CAROL, live.id)).resolves.toMatchObject({ nextIndex: 1 });
+      await expect(lives.manifest(CAROL, live.id)).resolves.toMatchObject({
+        nextIndex: 1,
+        pollAfterMs: 1_000,
+      });
     });
 
     it("opens a review account's live to an admin for the key and the manifest only - never its chat - and to no member", async () => {
@@ -968,6 +971,25 @@ maybe('lives against PostgreSQL (migrations 091, 094, 097, 098, 099, 110, 139)',
       await expect(sweeper.sweepOnce()).resolves.toMatchObject({ deleted: 0, replays: 0 });
       await expect(lives.purgeEnded(live.id)).resolves.toBe('kept');
       expect(await replays(live.id)).toHaveLength(1);
+    });
+
+    it("sets the card's length from the MEDIA kept, not the arrival span: a burst start is counted (P3)", async () => {
+      const live = await start(ALICE);
+      await q(`UPDATE lives SET "startedAt" = now() - interval '10 minutes' WHERE id = $1`, [
+        live.id,
+      ]);
+      // 40 segments (2 s of media each = 80 s) that reached the server together: the arrival span
+      // alone says a few seconds, 35 s once the first one is moved back.
+      for (let i = 0; i < 40; i++) await lives.ingest(ALICE, live.id, i, segment(i));
+      await lives.announcementsSettled();
+      await q(
+        `UPDATE live_segments SET "createdAt" = "createdAt" - interval '35 seconds'
+          WHERE "liveId" = $1 AND "index" = 0`,
+        [live.id]
+      );
+      await lives.end(ALICE, live.id);
+      const [replay] = await replays(live.id);
+      expect(replay.durationMs).toBe(80_000);
     });
 
     it('stamps the lifetime IN FORCE at the end, and a later change moves no replay (owner, 2026-11-14)', async () => {
