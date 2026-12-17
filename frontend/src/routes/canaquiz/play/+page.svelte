@@ -1,6 +1,6 @@
 <script lang="ts">
   import { onDestroy, onMount } from 'svelte';
-  import { goto } from '$app/navigation';
+  import { beforeNavigate, goto, type BeforeNavigate } from '$app/navigation';
   import { resolve } from '$app/paths';
   import { page } from '$app/state';
   import JoinFlow from '$lib/components/canaquiz/game/JoinFlow.svelte';
@@ -13,7 +13,10 @@
   import type { AnswerBody } from '$lib/canaquiz/gameTypes';
   import { joinedGameUrl, leftGameUrl, rejoinableGameId } from '$lib/canaquiz/playUrl';
   import { m } from '$lib/paraglide/messages';
-  import { internalPath } from '$lib/utils/internalPath';
+  import { appPathFromPathname, internalPath } from '$lib/utils/internalPath';
+  import { gotoAppPath } from '$lib/navigation/gotoAppPath';
+  import { shouldConfirmLeave } from '$lib/canaquiz/leaveGuard';
+  import { showConfirm } from '$lib/stores/confirm.svelte';
   import { Log } from '$lib/utils/Log';
 
   let session = $state<GameSession | null>(null);
@@ -64,6 +67,36 @@
     showInUrl(leftGameUrl(page.url));
   }
 
+  /** The structural parent: where the arrow goes when Canari has no history to give (a QR link, a reload). */
+  const BACK_TO = '/canaquiz';
+  let leaveConfirmed = false;
+
+  /** A player in a running game is asked before any way out (arrow, system back, link); a no is a no. */
+  beforeNavigate((nav) => {
+    if (leaveConfirmed || !shouldConfirmLeave(game, nav, page.url.pathname)) return;
+    nav.cancel();
+    void confirmLeaving(nav);
+  });
+
+  async function confirmLeaving(nav: BeforeNavigate): Promise<void> {
+    const leave = await showConfirm(m.canaquiz_game_leave_confirm(), {
+      confirmLabel: m.canaquiz_game_leave_button(),
+      cancelLabel: m.canaquiz_game_stay_button(),
+      danger: true,
+    });
+    if (!leave || !nav.to) {
+      Log.i('CANAQUIZ', 'the player stayed in the game');
+      return;
+    }
+    Log.i('CANAQUIZ', 'the player confirmed leaving a running game');
+    leaveConfirmed = true;
+    if (nav.type === 'popstate' && nav.delta) history.go(nav.delta);
+    else
+      await gotoAppPath(
+        appPathFromPathname(nav.to.url.pathname) + nav.to.url.search + nav.to.url.hash
+      );
+  }
+
   async function join(code: string, pseudonym: string): Promise<void> {
     const joined = await joinGame(code, pseudonym);
     // A session whose state never came (no network at the reload) is replaced, not left listening.
@@ -92,7 +125,14 @@
 </script>
 
 {#if game}
-  <PhoneScreen {game} {character} fetchedAt={session?.fetchedAt ?? 0} onAnswer={answer} {busy} />
+  <PhoneScreen
+    {game}
+    {character}
+    fetchedAt={session?.fetchedAt ?? 0}
+    onAnswer={answer}
+    {busy}
+    backHref={BACK_TO}
+  />
   {#if failure}<p class="fail" role="alert">{failure}</p>{/if}
 {:else if !resuming}
   <JoinFlow
@@ -102,6 +142,7 @@
       mine = await saveMyCharacter(c);
     }}
     onJoin={join}
+    backHref={BACK_TO}
     needsPseudonym={async (code) => (await joinAccess(code)).pseudonyms}
   />
 {/if}

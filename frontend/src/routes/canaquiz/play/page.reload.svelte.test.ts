@@ -12,6 +12,9 @@ const h = vi.hoisted(() => ({
   goto: vi.fn(async () => {}),
   state: vi.fn(),
   join: vi.fn(),
+  before: null as null | ((nav: unknown) => void),
+  confirm: vi.fn(),
+  gotoApp: vi.fn(async () => {}),
 }));
 vi.mock('$lib/utils/Log', () => ({ Log: { d: vi.fn(), i: vi.fn(), w: vi.fn() } }));
 vi.mock('$app/state', () => ({
@@ -21,7 +24,12 @@ vi.mock('$app/state', () => ({
     },
   },
 }));
-vi.mock('$app/navigation', () => ({ goto: h.goto }));
+vi.mock('$app/navigation', () => ({
+  goto: h.goto,
+  beforeNavigate: (cb: (nav: unknown) => void) => (h.before = cb),
+}));
+vi.mock('$lib/stores/confirm.svelte', () => ({ showConfirm: h.confirm }));
+vi.mock('$lib/navigation/gotoAppPath', () => ({ gotoAppPath: h.gotoApp }));
 vi.mock('$app/paths', () => ({ resolve: (p: string) => `/${p}` }));
 vi.mock('$lib/canaquiz/characterApi', () => ({
   loadMyCharacter: async () => null,
@@ -102,5 +110,61 @@ describe('the play page after a reload', () => {
     open('');
     expect(codeField()).not.toBeNull();
     expect(h.state).not.toHaveBeenCalled();
+  });
+});
+
+describe('leaving the play page', () => {
+  const leave = (type = 'link') => {
+    const nav = {
+      type,
+      willUnload: false,
+      cancel: vi.fn(),
+      to: { url: new URL('https://x.test/canaquiz?a=1') },
+    };
+    h.before!(nav);
+    return nav;
+  };
+
+  it('gives a member the arrow back to the hub, on the code screen and in the game', async () => {
+    open('');
+    await vi.waitFor(() => expect(codeField()).not.toBeNull());
+    expect(document.querySelector('[data-back-link]')?.getAttribute('href')).toBe('/canaquiz');
+    unmount(component!);
+    document.body.innerHTML = '';
+    h.state.mockResolvedValue(lobby);
+    open('?game=g1');
+    await vi.waitFor(() => expect(document.body.textContent).toContain('Player'));
+    expect(document.querySelector('[data-back-link]')).not.toBeNull();
+  });
+
+  it('lets the code screen go without a question', async () => {
+    open('');
+    await vi.waitFor(() => expect(codeField()).not.toBeNull());
+    const nav = leave();
+    expect(nav.cancel).not.toHaveBeenCalled();
+    expect(h.confirm).not.toHaveBeenCalled();
+  });
+
+  it('asks before a running game is left, and stays on a no', async () => {
+    h.state.mockResolvedValue(lobby);
+    h.confirm.mockResolvedValue(false);
+    open('?game=g1');
+    await vi.waitFor(() => expect(document.body.textContent).toContain('Player'));
+    const nav = leave();
+    expect(nav.cancel).toHaveBeenCalled();
+    await vi.waitFor(() => expect(h.confirm).toHaveBeenCalled());
+    expect(h.gotoApp).not.toHaveBeenCalled();
+  });
+
+  it('goes where the player was heading once they confirm', async () => {
+    h.state.mockResolvedValue(lobby);
+    h.confirm.mockResolvedValue(true);
+    open('?game=g1');
+    await vi.waitFor(() => expect(document.body.textContent).toContain('Player'));
+    leave();
+    await vi.waitFor(() => expect(h.gotoApp).toHaveBeenCalledWith('/canaquiz?a=1'));
+    // The confirmed way out is not asked a second time.
+    const again = leave();
+    expect(again.cancel).not.toHaveBeenCalled();
   });
 });
