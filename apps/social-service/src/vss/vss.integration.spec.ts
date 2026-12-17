@@ -300,10 +300,14 @@ maybe('the reporting scheme against PostgreSQL (migration 222)', () => {
   });
 
   it('stops at the hourly wall', async () => {
-    filed = 500;
-    // Not filed yet as far as the store knows: the same report under a changed signature.
+    // Not filed yet as far as the store knows: the same report under a changed signature. Paid in a
+    // quiet hour: the wall answers before the price, and a price of the flood is a search of random
+    // length that outlasted the test's minute in CI.
+    filed = 0;
     const [quiet] = opened;
     const bent = `${quiet.entry.slice(0, -2)}${quiet.entry.endsWith('00') ? '01' : '00'}`;
-    expect(await refusal(vss.deposit(ID, await paid(bent)))).toEqual([429, 'too-many']);
+    const deposit = await paid(bent);
+    filed = 500;
+    expect(await refusal(vss.deposit(ID, deposit))).toEqual([429, 'too-many']);
   });
 });
