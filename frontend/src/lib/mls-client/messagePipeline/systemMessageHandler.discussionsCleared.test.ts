@@ -88,6 +88,30 @@ describe('handleSystemEvent - discussions_cleared', () => {
     expect(ctx.conversations.get('g1').unreadCount).toBe(1);
   });
 
+  it('resolves the group id to the map key of a direct conversation keyed by its contact', async () => {
+    publishConversationRead.mockClear();
+    const ctx = makeCtx();
+    // The receiver keys this DM by the contact (or a legacy key), not by the group id the frame names.
+    ctx.conversations.set('alice', { ...ctx.conversations.get('g1'), id: 'dm-group' });
+    ctx.conversations.delete('g1');
+
+    await handleSystemEvent(
+      'discussions_cleared',
+      { marks: [{ c: 'dm-group', upTo: 2000 }] },
+      ctx as any
+    );
+
+    expect(ctx.conversations.get('alice').unreadCount).toBe(0);
+    expect(ctx.saveConversation).toHaveBeenCalledWith('alice');
+    // The tab channel speaks in map keys, so the follower tabs find the row too.
+    expect(publishConversationRead).toHaveBeenCalledWith(
+      'alice',
+      expect.anything(),
+      undefined,
+      2000
+    );
+  });
+
   it('refuses a frame from another member, even on the self thread id', async () => {
     const ctx = makeCtx({ senderNorm: 'peer' });
     await handleSystemEvent('discussions_cleared', frame, ctx as any);

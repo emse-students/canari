@@ -116,6 +116,7 @@ import {
   parseClearedMarks,
   withSeedRaisedTo,
 } from '$lib/utils/chat/discussionsClearedFrame';
+import { resolveConversationKey } from '$lib/utils/chat/openConversationFromId';
 import { recordNativeReadElsewhere } from '$lib/utils/nativeNotification';
 import {
   applyNameStatement,
@@ -799,6 +800,11 @@ function historyAskKey(
  * otherwise clear a badge), and unless it carries the server's time to bound it. Nothing here touches a
  * read mark or sends a receipt (principle 1). A conversation this device does not hold is logged and
  * skipped: the seed is local, and a row restored later is counted from its own state.
+ *
+ * KNOWN LIMIT: a frame arriving on a self row this device still types `group` (a Welcome whose group
+ * read failed, before `retaggedAsSelf` runs) is refused here and consumed, so that one clear is lost
+ * on this device. The server's `kind` is not known at frame time, and an own-sender check alone would
+ * let a clear ride any group; the cost is one badge that stays until the row is next read.
  */
 async function applyDiscussionsCleared(
   data: Record<string, unknown>,
@@ -823,21 +829,31 @@ async function applyDiscussionsCleared(
   if (dropped > 0) console.error(`${tag} ${dropped} unreadable entry(ies) dropped`);
   let applied = 0;
   for (const { c, upTo } of marks) {
-    const row = conversations.get(c);
-    if (!row) {
+    // `c` is the GROUP ID the sender's row carries; this device keys a direct conversation by its
+    // contact (or a legacy `self::sender` key), so the id is resolved to the map key the same way a
+    // notification or a deep link is (`resolveConversationKey`).
+    const key = resolveConversationKey(conversations, c);
+    const row = key === null ? undefined : conversations.get(key);
+    if (key === null || !row) {
       log(`${tag} ${c.slice(0, 8)}... is not held here, skipped`);
       continue;
     }
     const next = withSeedRaisedTo(row, userId, upTo, serverAt);
     if (next === row) continue;
-    conversations.set(c, next);
+    conversations.set(key, next);
     applied += 1;
-    // The follower tabs drop the badge too, with the seed (no mark: nobody learns anything).
-    publishConversationRead(c, next.lastMessageAt ?? 0, undefined, next.localReadSeed ?? undefined);
+    // The follower tabs drop the badge too, with the seed (no mark: nobody learns anything). They
+    // RECOUNT under it (`recountUnderSeed`): a row newer than `upTo` stays counted there as here.
+    publishConversationRead(
+      key,
+      next.lastMessageAt ?? 0,
+      undefined,
+      next.localReadSeed ?? undefined
+    );
     if (ctx.catchupWrites?.deferring()) {
-      ctx.catchupWrites.deferConversationSave(c, ctx.deliveryMeta?.queuedMessageId);
+      ctx.catchupWrites.deferConversationSave(key, ctx.deliveryMeta?.queuedMessageId);
     } else {
-      await saveConversation?.(c).catch((e: unknown) => {
+      await saveConversation?.(key).catch((e: unknown) => {
         console.error(`${tag} row ${c.slice(0, 8)}... not persisted: ${String(e)}`);
       });
     }

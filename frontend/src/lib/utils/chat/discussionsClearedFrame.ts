@@ -1,9 +1,5 @@
 import type { Conversation } from '$lib/types';
-import {
-  countingReadPoint,
-  countUnreadForUser,
-  parseLocalReadSeed,
-} from '$lib/utils/chat/readState';
+import { parseLocalReadSeed, recountUnderSeed } from '$lib/utils/chat/readState';
 import { Log } from '$lib/utils/Log';
 
 /**
@@ -78,7 +74,5 @@ export function withSeedRaisedTo(
     return convo;
   }
   const next = { ...convo, localReadSeed: bounded };
-  const point = countingReadPoint(next, userId.toLowerCase());
-  const recount = countUnreadForUser(convo.messages, point.stamped, point.server);
-  return { ...next, unreadCount: Math.min(convo.unreadCount ?? 0, recount) };
+  return { ...next, unreadCount: recountUnderSeed(next, userId) };
 }

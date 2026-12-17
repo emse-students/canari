@@ -282,6 +282,41 @@ describe('a conversation read in one TAB of a browser', () => {
     expect(c.unreadCount).toBe(0);
   });
 
+  it('a discussions_cleared recount reaches a follower tab: a row newer than upTo stays counted there, nothing newer goes to 0', async () => {
+    // The LEADER tab applies the frame (the real handler) and publishes to the channel the follower reads.
+    const leaderStore: Device = dmDevice(true);
+    leaderStore.set('self1', {
+      id: 'self1',
+      conversationType: 'self',
+      unreadCount: 0,
+      messages: [],
+    });
+    const ctx = { ...frameCtx(leaderStore, 'me', 'me', 5000), convoKey: 'self1' };
+    await handleSystemEvent('discussions_cleared', { marks: [{ c: 'g1', upTo: 1000 }] }, ctx);
+    // The leader keeps m2 (2000, newer than upTo 1000) counted.
+    expect(leaderStore.get('g1')!.unreadCount).toBe(1);
+
+    // A follower holding the same two messages: its newest row is NOT older than the leader's, so the
+    // selection rule alone ("nothing newer than readAt arrived") would have zeroed it.
+    const follower = dmDevice(true);
+    for (const event of tabChannel) deliverOne(event, follower, 'me', () => false);
+    expect(follower.get('g1')!.unreadCount).toBe(1);
+    expect(follower.get('g1')!.localReadSeed).toBe(1000);
+
+    // With nothing newer than the cleared point, the same relay brings the follower to 0.
+    tabChannel.length = 0;
+    const leaderAll: Device = dmDevice(true);
+    leaderAll.set('self1', { id: 'self1', conversationType: 'self', unreadCount: 0, messages: [] });
+    await handleSystemEvent(
+      'discussions_cleared',
+      { marks: [{ c: 'g1', upTo: 2000 }] },
+      { ...frameCtx(leaderAll, 'me', 'me', 5000), convoKey: 'self1' }
+    );
+    const follower2 = dmDevice(true);
+    for (const event of tabChannel) deliverOne(event, follower2, 'me', () => false);
+    expect(follower2.get('g1')!.unreadCount).toBe(0);
+  });
+
   it('a STALE relay (older seed than the one held here) never lowers the seed or raises the count', () => {
     const other = dmDevice(true);
     const c0 = other.get('g1')!;
