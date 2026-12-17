@@ -642,8 +642,8 @@
       {#if onAir}
         <!-- First of the column (owner, 2026-11-19), a compact X like the other controls, tinted red because it is destructive; its name is
            "Terminer" and the confirmation stays. -->
-        <button
-          type="button"
+        <Button
+          variant="bare"
           class="ui-icon-button rounded-full bg-red-600/80 outline-none hover:bg-red-600 focus-visible:ring-2 focus-visible:ring-white"
           aria-label={m.live_end_button()}
           title={m.live_end_button()}
@@ -651,7 +651,7 @@
           data-live-end
         >
           <X size={20} strokeWidth={2.75} />
-        </button>
+        </Button>
       {/if}
       {#if broadcast.phase === 'preview' && orientation.canRotate}
         <RotateButton onrotate={orientation.rotate} />
@@ -847,14 +847,14 @@
             {LIMITS_TEXT[broadcast.limitsProblem]()}
           </p>
           {#if broadcast.limitsProblem !== 'disabled'}
-            <button
-              type="button"
+            <Button
+              variant="bare"
               class="{pill} shrink-0 bg-white/15 hover:bg-white/25"
               onclick={() => void broadcast.loadLimits()}
             >
               <RefreshCcw size={16} strokeWidth={2.5} />
               {m.live_retry()}
-            </button>
+            </Button>
           {/if}
         </div>
       {:else if !broadcast.limits}
@@ -892,14 +892,14 @@
       {#if camera.phase === 'error' && camera.fault}
         <div class="flex items-center justify-between gap-3" role="alert">
           <p class="text-sm text-white/80">{CAMERA_FAULT_TEXT[camera.fault]()}</p>
-          <button
-            type="button"
+          <Button
+            variant="bare"
             class="{pill} shrink-0 bg-white/15 hover:bg-white/25"
             onclick={() => void camera.start()}
           >
             <RefreshCcw size={16} strokeWidth={2.5} />
             {m.reels_camera_retry()}
-          </button>
+          </Button>
         </div>
         {#if canOpenSettings && camera.fault === 'denied'}
           <Button
@@ -915,18 +915,18 @@
       {/if}
 
       {#if broadcast.rulesPending}
-        <button
-          type="button"
+        <Button
+          variant="bare"
           class="{pill} justify-center bg-white text-black hover:bg-white/90"
           onclick={() => broadcast.acceptRules()}
           data-live-rules-accept
         >
           <ShieldCheck size={18} strokeWidth={2.5} />
           {m.live_rules_accept()}
-        </button>
+        </Button>
       {:else}
-        <button
-          type="button"
+        <Button
+          variant="bare"
           class="{pill} justify-center bg-red-600 hover:bg-red-500"
           disabled={!broadcast.canStart}
           onclick={() => void broadcast.start()}
@@ -939,7 +939,7 @@
             <Radio size={18} strokeWidth={2.5} />
             {m.live_start_button()}
           {/if}
-        </button>
+        </Button>
       {/if}
     </div>
   {/if}
@@ -1033,15 +1033,15 @@
         <p class="text-sm text-white/70">{CAMERA_FAULT_TEXT[camera.fault]()}</p>
       {/if}
       {#if camera.phase !== 'starting'}
-        <button
-          type="button"
+        <Button
+          variant="bare"
           class="{pill} bg-white/15 hover:bg-white/25"
           onclick={() => void broadcast.reacquire()}
           data-live-retry-camera
         >
           <RefreshCcw size={16} strokeWidth={2.5} />
           {m.live_away_retry()}
-        </button>
+        </Button>
       {/if}
     </div>
   {/if}
@@ -1057,14 +1057,14 @@
       <!-- The wait is the network's alone (the camera is already given back), and bounded - but it
            is never the member's to sit through: leaving ends the live best-effort. -->
       <p class="text-xs text-white/70">{m.live_ending_waiting()}</p>
-      <button
-        type="button"
+      <Button
+        variant="bare"
         class="{pill} mt-2 bg-white/15 hover:bg-white/25"
         onclick={close}
         data-live-ending-leave
       >
         {m.live_ending_leave()}
-      </button>
+      </Button>
     </div>
   {/if}
 
@@ -1096,9 +1096,9 @@
           {/if}
         {/if}
       {/if}
-      <button type="button" class="{pill} mt-2 bg-white/15 hover:bg-white/25" onclick={close}>
+      <Button variant="bare" class="{pill} mt-2 bg-white/15 hover:bg-white/25" onclick={close}>
         {m.common_close_label()}
-      </button>
+      </Button>
     </div>
   {/if}
 </section>

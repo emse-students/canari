@@ -1,4 +1,5 @@
 <script lang="ts">
+  import Button from '$lib/components/ui/Button.svelte';
   import { X } from '@lucide/svelte';
   import { m } from '$lib/paraglide/messages';
   import ModalOverlay from '$lib/components/shared/ModalOverlay.svelte';
@@ -43,14 +44,15 @@
     }}
   >
     {#snippet trailing()}
-      <button
+      <Button
+        variant="bare"
         type="button"
         onclick={onClose}
         class="ui-icon-button text-text-muted rounded-xl hover:bg-black/5 dark:hover:bg-white/10"
         aria-label={m.common_close_label()}
       >
         <X size={18} />
-      </button>
+      </Button>
     {/snippet}
   </GifGrid>
 </ModalOverlay>

@@ -125,6 +125,17 @@ Checkboxes, radios, files, ranges, colours and the date family are never counted
 
 It runs inside `bun run test` / `make test-frontend`. No workflow was added for it.
 
+## One empty state (`shared/EmptyState.svelte`, `emptyStateGuard.test.ts`)
+
+A list or a page with nothing to show is ONE component: an icon, a title, one line and an optional action (a
+`ui/Button` passed as the children). `tone` picks the disc behind the glyph: `default` (the faint large icon of a
+blank pane), `success` (a check on the green token), `cancelled` (a neutral ban) and `error` (the red cross),
+so a cancelled payment never wears the 404's cross. `layout="fill"` centres in the room given, `inline` is the block
+inside a card or a list; `titleLevel="p"` is the one-line block, `announce` makes the text a polite status region
+for an answer that replaces a spinner (the payment return pages). `emptyBlock.ts` counts a hand-drawn block (a
+centred padded tag showing an empty-ish message, or a centred dashed card) and `emptyStateRatchet.json` lists what
+is left; lower it with `CANARI_RATCHET_WRITE=1 bun x vitest run src/lib/styles/emptyStateGuard.test.ts`.
+
 ## The inventory the day it began (2026-11-07, `main` at `1.6.7-alpha.1`)
 
 | | Before this change | After the foundation PR |
@@ -186,9 +197,9 @@ becomes absolute ([decision](../decisions/owner-decisions-of-2026-12-08-ui-homog
 with their files and counts:
 
 1. [posts and channels](../backlog.d/ui-raw-controls-drain-to-zero.md)
-2. [associations, institutions, shop](../backlog.d/ui-raw-controls-drain-to-zero.md#p2---controls-drain-28-associations-institutions-shop-92-raw-controls-33-files)
-3. [chat and sidebar](../backlog.d/ui-raw-controls-drain-to-zero.md#p2---controls-drain-38-chat-and-sidebar-98-raw-controls-24-files)
-4. [messages, live, notifications](../backlog.d/ui-raw-controls-drain-to-zero.md#p2---controls-drain-48-messages-live-notifications-83-raw-controls-26-files)
+2. associations, institutions, shop (drained 2026-12-17)
+3. chat and sidebar (drained 2026-12-17)
+4. messages, live, notifications (drained 2026-12-17)
 5. [forms and pricing](../backlog.d/ui-raw-controls-drain-to-zero.md#p2---controls-drain-58-forms-and-pricing-100-raw-controls-19-files)
 6. [bookings and reels](../backlog.d/ui-raw-controls-drain-to-zero.md#p2---controls-drain-68-bookings-and-reels-95-raw-controls-35-files)
 7. [administration, settings, moderation](../backlog.d/ui-raw-controls-drain-to-zero.md#p2---controls-drain-78-administration-settings-moderation-98-raw-controls-30-files)

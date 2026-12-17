@@ -1,4 +1,6 @@
 <script lang="ts">
+  import Input from '$lib/components/ui/Input.svelte';
+  import Button from '$lib/components/ui/Button.svelte';
   /**
    * ONE form for creating a partnership and for editing one.
    *
@@ -233,13 +235,7 @@
     <label for="partnership-title" class="text-text-muted text-xs font-semibold"
       >{m.asso_partnership_title_label()}</label
     >
-    <input
-      id="partnership-title"
-      type="text"
-      bind:value={title}
-      required
-      class="border-cn-border w-full rounded-xl border bg-transparent px-3 py-2 text-sm"
-    />
+    <Input id="partnership-title" bind:value={title} required class="w-full" />
   </div>
 
   <!--
@@ -270,12 +266,12 @@
     <label for="partnership-link" class="text-text-muted text-xs font-semibold"
       >{m.asso_partnership_link_label()}</label
     >
-    <input
+    <Input
       id="partnership-link"
       type="url"
       bind:value={link}
       placeholder={m.asso_partnership_link_placeholder()}
-      class="border-cn-border w-full rounded-xl border bg-transparent px-3 py-2 text-sm"
+      class="w-full"
     />
   </div>
 
@@ -283,13 +279,12 @@
     <label for="partnership-badge" class="text-text-muted text-xs font-semibold"
       >{m.asso_card_badge_label()}</label
     >
-    <input
+    <Input
       id="partnership-badge"
-      type="text"
       maxlength="30"
       bind:value={badgeText}
       placeholder={m.asso_card_badge_placeholder()}
-      class="border-cn-border w-full rounded-xl border bg-transparent px-3 py-2 text-sm"
+      class="w-full"
     />
   </div>
 
@@ -322,13 +317,7 @@
       <label for="partnership-shared-code" class="text-text-muted text-xs font-semibold"
         >{m.asso_partnership_shared_code_label()}</label
       >
-      <input
-        id="partnership-shared-code"
-        type="text"
-        bind:value={sharedCode}
-        required
-        class="border-cn-border w-full rounded-xl border bg-transparent px-3 py-2 text-sm"
-      />
+      <Input id="partnership-shared-code" bind:value={sharedCode} required class="w-full" />
     </div>
   {:else if claimMode === 'text'}
     <Textarea
@@ -355,20 +344,16 @@
   {/if}
 
   <div class="flex items-center gap-3 pt-1">
-    <button
-      type="submit"
-      disabled={saving || incomplete}
-      class="bg-accent text-on-accent hover:bg-accent-hover rounded-xl px-5 py-2.5 text-sm font-bold disabled:opacity-50"
-    >
+    <Button type="submit" disabled={saving || incomplete}>
       {#if saving}
         {isNew ? m.asso_partnership_creating() : m.common_saving_label()}
       {:else}
         {isNew ? m.asso_partnership_create_button() : m.common_save_button()}
       {/if}
-    </button>
-    <button type="button" onclick={onClose} class="text-text-muted hover:text-text-main text-sm">
+    </Button>
+    <Button variant="ghost" onclick={onClose}>
       {isNew ? m.common_cancel_button() : m.common_close_label()}
-    </button>
+    </Button>
   </div>
 
   <!-- WHAT NEEDS THE CARD TO EXIST. Below the save, because that is the order it becomes usable. -->
@@ -393,14 +378,13 @@
             label={m.asso_partnership_codes_paste_label()}
             placeholder={m.asso_partnership_codes_paste_placeholder()}
           />
-          <button
-            type="button"
+          <Button
+            size="compact"
             onclick={() => void handleAddCodes()}
             disabled={savingCodes || !codesPaste.trim()}
-            class="bg-accent text-on-accent rounded-lg px-4 py-2 text-xs font-bold disabled:opacity-50"
           >
             {m.asso_partnership_codes_add_button()}
-          </button>
+          </Button>
         </div>
 
         <div class="space-y-1">

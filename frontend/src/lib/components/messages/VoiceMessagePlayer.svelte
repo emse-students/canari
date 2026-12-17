@@ -1,4 +1,5 @@
 <script lang="ts">
+  import Button from '$lib/components/ui/Button.svelte';
   import { Pause, Play, Download } from '@lucide/svelte';
   import { untrack } from 'svelte';
   import { arbitratePlayback } from '$lib/actions/playbackArbiter';
@@ -334,21 +335,21 @@
     <div class="flex min-w-0 flex-1 items-center gap-2 opacity-70">
       <span class="text-xs font-medium">{m.msg_audio_format_unsupported_label()}</span>
       {#if onDownload}
-        <button
-          type="button"
+        <Button
+          variant="bare"
           onclick={(e) => {
             e.stopPropagation();
             onDownload?.();
           }}
           class="text-xs font-bold underline"
-          aria-label={m.msg_download_voice_message_label()}>{m.common_download_label()}</button
+          aria-label={m.msg_download_voice_message_label()}>{m.common_download_label()}</Button
         >
       {/if}
     </div>
   {:else}
     <!-- Bouton Play/Pause -->
-    <button
-      type="button"
+    <Button
+      variant="bare"
       onclick={(e) => {
         e.stopPropagation();
         togglePlay();
@@ -361,7 +362,7 @@
       {:else}
         <Play size={18} strokeWidth={2.5} class="ml-1" />
       {/if}
-    </button>
+    </Button>
 
     <!--
       THE WAVEFORM IS THE SCRUBBER: a `role="slider"` on pointer events, touch and mouse alike.
@@ -428,8 +429,8 @@
 
   <!-- Actions (Vitesse et Téléchargement) - masquées si format non supporté -->
   <div class="flex shrink-0 items-center gap-0.5" class:hidden={cannotPlay}>
-    <button
-      type="button"
+    <Button
+      variant="bare"
       onclick={(e) => {
         e.stopPropagation();
         cycleSpeed();
@@ -439,11 +440,11 @@
       title={m.msg_change_speed_title()}
     >
       x{speed}
-    </button>
+    </Button>
 
     {#if onDownload}
-      <button
-        type="button"
+      <Button
+        variant="bare"
         onclick={(e) => {
           e.stopPropagation();
           onDownload?.();
@@ -453,7 +454,7 @@
         title={m.common_download_label()}
       >
         <Download size={16} strokeWidth={2.5} />
-      </button>
+      </Button>
     {/if}
   </div>
 </div>
