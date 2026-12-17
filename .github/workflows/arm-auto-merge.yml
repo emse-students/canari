@@ -12,6 +12,11 @@
 # result), AND an approval by a MAINTAINER (not the author, not somebody who pushed to the branch) on
 # the CURRENT head commit. Arming and the direct merge below both wait for the two, and a review
 # re-evaluates the arming, whichever of the label and the approval came first.
+# A FORK'S PULL REQUEST (owner, 2026-12-17) NEEDS THE SAME TWO THINGS and no more: its author cannot
+# label (no write access), so a maintainer puts the label on AFTER approving, and that `labeled` event
+# is what the fork run reads (a review from a fork has a read-only token and no secrets: it cannot
+# post a status or arm, so the job is skipped for it). Approval given after the label: take the label
+# off and put it back. A fork that changes anything under `.github/` is never armed.
 # Truth table in docs/wiki/cicd.md (arming); the cases are pinned in arm-auto-merge-app.test.sh.
 #
 # WHY IT IS ITS OWN FILE, AND WHY `pull_request_target`. Until 2026-09-04 arming was split in two -
@@ -124,15 +129,21 @@ jobs:
     name: Arm auto-merge
     # WHOSE PULL REQUESTS, AND WHY NOT EVERY ONE:
     #
-    #   * ONLY A BRANCH THAT LIVES IN THIS REPOSITORY. `head.repo.full_name == github.repository` is
-    #     the trust boundary and not a formality: creating a branch here requires push access, so
-    #     the author is somebody the repository already trusts. A pull request from a FORK is armed
-    #     by nobody and merged by a human, which is the correct answer for code from outside.
+    #   * A BRANCH THAT LIVES IN THIS REPOSITORY, or (Canari only, 2026-12-17) A FORK ON A
+    #     `pull_request_target` EVENT. `head.repo.full_name == github.repository` is the trust
+    #     boundary for the first: creating a branch here requires push access. A fork's pull request
+    #     is code from outside, so it is judged by the steps below like any contributor's (label by
+    #     somebody with write access + a maintainer's approval of the head) and never by this
+    #     condition; its review events are skipped because they carry a read-only token.
     #   * NOT a draft. A draft is a pull request whose author has said it is not ready.
     #
     # These two stay a job-level `if:` because they need no API call. WHO may be armed does now -
     # see the step below for why `author_association` left this condition entirely.
-    if: >
+    # THE CANARI LINE IS `T && D || D && R` = `D && (T || R)` (draft D, target event T, same-repo R),
+    # written so that ONE shared line is replaced: a `#` line cannot sit inside the folded scalar the
+    # siblings keep, and the two lines after it are theirs, unchanged.
+    # canari-only:shared if: >
+    if: github.event_name == 'pull_request_target' && github.event.pull_request.draft == false ||
       github.event.pull_request.draft == false &&
       github.event.pull_request.head.repo.full_name == github.repository
     runs-on: ubuntu-24.04
@@ -171,6 +182,9 @@ jobs:
           REPO: ${{ github.repository }}
           PR: ${{ github.event.pull_request.number }}
           AUTHOR: ${{ github.event.pull_request.user.login }}
+          # A fork is NEVER exempt, whatever login it carries: a boolean from a comparison, no pull
+          # request text is interpolated (a deleted fork reads as a fork).
+          IS_FORK: ${{ github.event.pull_request.head.repo.full_name != github.repository }}
         run: |
           set -euo pipefail
           context='Maintainer approval'
@@ -190,7 +204,7 @@ jobs:
             exit 0
           fi
           out "head=$head"
-          if [ "$AUTHOR" = 'dependabot[bot]' ] || [ "$AUTHOR" = 'canari-auto-merge[bot]' ] || [ "${AUTHOR,,}" = "${MAINTAINER_LOGIN,,}" ]; then
+          if [ "${IS_FORK:-false}" != 'true' ] && { [ "$AUTHOR" = 'dependabot[bot]' ] || [ "$AUTHOR" = 'canari-auto-merge[bot]' ] || [ "${AUTHOR,,}" = "${MAINTAINER_LOGIN,,}" ]; }; then
             echo "$AUTHOR's pull requests arm themselves: no approval is asked."
             out "approved=exempt"
             post success "Not needed: an automatic author" || exit 1
@@ -302,6 +316,8 @@ jobs:
           IS_DEPENDABOT: ${{ github.event.pull_request.user.login == 'dependabot[bot]' }}
           # canari-only:begin
           PR: ${{ github.event.pull_request.number }}
+          # `true` for a pull request whose head is not in this repository (a boolean, see `approval`).
+          IS_FORK: ${{ github.event.pull_request.head.repo.full_name != github.repository }}
           HEAD_REF: ${{ github.event.pull_request.head.ref }}
           HEAD_SHA: ${{ github.event.pull_request.head.sha }}
           EVENT_ACTION: ${{ github.event.action }}
@@ -331,10 +347,13 @@ jobs:
           }
           case "$EVENT_ACTION" in
             labeled | unlabeled)
-              if [ "$IS_DEPENDABOT" = 'true' ] || [ "$AUTHOR" = 'canari-auto-merge[bot]' ] || [ "${AUTHOR,,}" = "${MAINTAINER_LOGIN,,}" ]; then
-                echo "#$PR: the $READY_LABEL label does not decide the arming of $AUTHOR's pull requests - nothing to do."
-                echo "armable=false" >> "$GITHUB_OUTPUT"
-                exit 0
+              # Never for a fork: it is never exempt (see `approval`), so its label is read below.
+              if [ "${IS_FORK:-false}" != 'true' ]; then
+                if [ "$IS_DEPENDABOT" = 'true' ] || [ "$AUTHOR" = 'canari-auto-merge[bot]' ] || [ "${AUTHOR,,}" = "${MAINTAINER_LOGIN,,}" ]; then
+                  echo "#$PR: the $READY_LABEL label does not decide the arming of $AUTHOR's pull requests - nothing to do."
+                  echo "armable=false" >> "$GITHUB_OUTPUT"
+                  exit 0
+                fi
               fi
               ;;
           esac
@@ -405,6 +424,16 @@ jobs:
               fi
               echo "::warning::#$PR: auto-merge is disabled."
             fi
+            exit 0
+          fi
+          # A FORK THAT CHANGES ANYTHING UNDER `.github/` IS NEVER ARMED (owner, 2026-12-17: the stricter
+          # reading). Workflows, the scripts the CI runs and the arming itself live there; a fork's
+          # change to them is merged by the OWNER's own hand after reading it. Fail closed: the list
+          # is the one read above (renames count by either name), and an armed one is disarmed.
+          if [ "${IS_FORK:-false}" = 'true' ] && hit="$(grep -E '^\.github/' <<<"$touched" | sed -n 1p)" && [ -n "$hit" ]; then
+            echo "::warning::#$PR comes from a fork and changes $hit - a fork's change under .github/ is merged by the OWNER's own hand, never armed (docs/wiki/cicd.md)."
+            echo "armable=false" >> "$GITHUB_OUTPUT"
+            disarm_if_armed "a fork changes .github/"
             exit 0
           fi
           # An arming made elsewhere (`auto_merge_enabled`) on a pull request that does not touch
@@ -613,7 +642,10 @@ jobs:
           fi
           # canari-only:end
 
-          permission="$(gh api "repos/$REPO/collaborators/$AUTHOR/permission" --jq '.permission')"
+          # A fork's author is not asked: they have no write access by definition, and the answer for a
+          # non-collaborator is not one this step should depend on. Its permission is the word `fork`.
+          # canari-only:shared permission="$(gh api "repos/$REPO/collaborators/$AUTHOR/permission" --jq '.permission')"
+          permission="$(if [ "${IS_FORK:-false}" = 'true' ]; then echo fork; else gh api "repos/$REPO/collaborators/$AUTHOR/permission" --jq '.permission'; fi)"
           # canari-only:begin
           # A CONTRIBUTOR WITH WRITE ACCESS IS ARMED BY THEIR OWN LABEL, AND ONLY THEN (owner,
           # 2026-12-16). The maintainer's account (MAINTAINER_LOGIN) falls through to the shared
@@ -626,9 +658,13 @@ jobs:
           # the pull request armed on the new head - the label is a standing yes, not a yes to one
           # commit. Taking it off (an `unlabeled` event) disarms; a hand-made `gh pr merge --auto`
           # by someone with write access stays allowed (the `auto_merge_enabled` branch leaves it).
+          # A FORK takes the same road (owner, 2026-12-17): its label must come from somebody with write
+          # access (the author has none, so a maintainer puts it on after approving), and the verdict
+          # of the `approval` step is the second key. Nothing is exempt for a fork, the owner's login
+          # included.
           case "$permission" in
-            admin | maintain | write)
-              if [ "${AUTHOR,,}" != "${MAINTAINER_LOGIN,,}" ]; then
+            admin | maintain | write | fork)
+              if [ "$permission" = 'fork' ] || [ "${AUTHOR,,}" != "${MAINTAINER_LOGIN,,}" ]; then
                 if ! last="$(gh api "repos/$REPO/issues/$PR/events?per_page=100" --paginate --jq '.[] | select((.event == "labeled" or .event == "unlabeled") and .label.name == $ENV.READY_LABEL) | .event + " " + (.actor.login // "")' | tail -n 1)"; then
                   echo "::error::#$PR: its label history could not be read, so nobody can say whether its author asked for the merge - not armed."
                   echo "armable=false" >> "$GITHUB_OUTPUT"

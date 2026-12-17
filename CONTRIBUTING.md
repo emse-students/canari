@@ -18,10 +18,15 @@ s'applique a tout le monde.
 3. Un changement de texte, de doc ou un petit correctif : modifie, ouvre une pull request en
    brouillon, la CI dit si c'est bon. Tu n'as rien a installer pour une page de `docs/`.
 
-Pas de droits d'ecriture sur le depot ? Fais un *fork* et ouvre la pull request depuis lui : la CI
-d'un fork attend le feu vert d'un mainteneur. Une pull request d'un fork n'est jamais fusionnee toute
-seule : un mainteneur la relit, puis la fusionne **lui-meme** (avec son role d'administrateur, qui
-passe la regle de la branche), et tu n'as rien d'autre a faire que repondre a ses commentaires.
+Pas de droits d'ecriture sur le depot ? Fais un *fork* et ouvre la pull request depuis lui. Tu ne
+peux pas poser le label toi-meme : c'est le mainteneur qui le pose, **apres** avoir approuve ta pull
+request (s'il l'a approuvee apres avoir pose le label, il retire le label et le remet : c'est un seul
+geste). Alors elle se fusionne toute seule quand `CI passed` est vert, comme les autres. Si tu pousses
+apres son approbation, il doit relire et reposer le label. Deux regles de plus pour un fork : (a) la
+**premiere** pull request d'un nouveau contributeur attend qu'un mainteneur clique "Approve and run
+workflows" avant que la CI ne demarre (c'est normal, ca prend le temps qu'il passe) ; (b) une pull
+request qui modifie le dossier `.github/` n'est jamais fusionnee toute seule : le proprietaire la
+fusionne lui-meme.
 
 ## Le chemin d'un changement
 
@@ -53,6 +58,7 @@ gh pr create --draft                       # brouillon : la CI tourne, rien ne s
 6. **Stable.** Une release `vX.Y.Z` (production et stores) n'est publiee que pour une alpha deja lue
    sur telephone, par un mainteneur. Details : [workflow-developpement](docs/user-guide/workflow-developpement.md).
 
+Les pull requests d'un fork suivent la meme regle (label d'un mainteneur + approbation + `CI passed`), voir plus haut.
 Les pull requests du proprietaire du depot et de Dependabot s'arment seules, sans label ni approbation. Une pull
 request qui touche aux fichiers reserves au proprietaire (migrations approuvees, workflow d'armement,
 garde de release) n'est jamais armee : un mainteneur la fusionne. Un mainteneur peut relire ta pull

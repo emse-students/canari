@@ -192,7 +192,7 @@ run_case() {
   : >"$work/output"
   : >"$work/gh.log"
   : >"$work/summary"
-  out="$(cd "$work" && PATH="$wbin:$PATH" GITHUB_OUTPUT="$work/output" IS_DEPENDABOT="$1" REPO=o/r PR=5 MAINTAINER_LOGIN="$MAINT" READY_LABEL="$READY" GITHUB_STEP_SUMMARY="$work/summary" AUTHOR="$2" HEAD_REF="$3" GH_TOKEN=x \
+  out="$(cd "$work" && PATH="$wbin:$PATH" GITHUB_OUTPUT="$work/output" IS_DEPENDABOT="$1" IS_FORK="${CASE_FORK:-false}" REPO=o/r PR=5 MAINTAINER_LOGIN="$MAINT" READY_LABEL="$READY" GITHUB_STEP_SUMMARY="$work/summary" AUTHOR="$2" HEAD_REF="$3" GH_TOKEN=x \
     HEAD_SHA="${CASE_HEAD:-$M2}" EVENT_ACTION="${CASE_ACTION:-synchronize}" APPROVED="${CASE_APPROVED-true}" APPROVED_HEAD="${CASE_APPROVED_HEAD:-${CASE_HEAD:-$M2}}" FIX="$work/fix" FAKE_GH_LOG="$work/gh.log" bash "$work/step.sh" 2>&1)"
   st=$?
 }
@@ -998,9 +998,10 @@ fixtures
 FAKE_PERMISSION=write run_case false "$(tr a-z A-Z <<<"$MAINT")" 'fix/x'
 if [ "$st" = 0 ] && armed; then pass "B37 the maintainer's login is compared without regard to case"; else fail "B37 the maintainer's login is case-sensitive (exit $st)" "$out"; fi
 
-# A fork is never armed, label or not: that stays the job's own condition.
-if grep -qE "^      github.event.pull_request.head.repo.full_name == github.repository" "$wf" && grep -qE "^      github.event.pull_request.draft == false &&" "$wf"; then
-  pass "B37 the job still skips drafts and forks, whatever label they carry"
+# The job-level condition is `D && (T || R)` (draft, target event, same repository), written `T && D || D && R`
+# so the siblings' two lines stay as they are (B41 pins what it means for a fork).
+if grep -qE "^    if: github.event_name == 'pull_request_target' && github.event.pull_request.draft == false \|\|$" "$wf" && grep -qE "^      github.event.pull_request.head.repo.full_name == github.repository" "$wf" && grep -qE "^      github.event.pull_request.draft == false &&" "$wf"; then
+  pass "B37 the job still skips drafts, and a review from a fork (a fork's pull_request_target event is judged by the steps)"
 else fail "B37 the job-level condition (draft, fork) changed"; fi
 # The owner's files stay out of reach of a label.
 fixtures; events labeled alice
@@ -1076,7 +1077,7 @@ case_unlabeled_armed() {
   CASE_ACTION=unlabeled FAKE_PERMS="alice=write" run_case false alice 'fix/x'
 }
 case_label_event_maintainer() { fixtures; CASE_ACTION=unlabeled FAKE_PERMISSION=write run_case false "$MAINT" 'fix/x'; }
-mutant_flips "label-required" 's/if \[ "\$\{AUTHOR,,\}" != "\$\{MAINTAINER_LOGIN,,\}" \]; then/if false; then/' case_no_label armed
+mutant_flips "label-required" 's/if \[ "\$permission" = .fork. \] \|\| \[ "\$\{AUTHOR,,\}" != "\$\{MAINTAINER_LOGIN,,\}" \]; then/if false; then/' case_no_label armed
 mutant_flips "labeler-write-access" '/case "\$lperm" in/{n;s/admin \| maintain \| write\)/*)/}' case_triage_label armed
 mutant_flips "latest-label-event" 's/tail -n 1\)"; then/head -n 1)"; then/' case_relabeled_off armed
 # The disarm mutation must show as 'still armed': read the log instead of the arming verdict.
@@ -1123,6 +1124,95 @@ sed -E 's/disarm_if_armed "its approval does not cover the current commit"/true/
 if cmp -s "$work/step.raw" "$work/mutant.raw"; then fail "B38 the withdraw-on-push gate was not found"; else
   STEP_RAW="$work/mutant.raw" case_push_unapproved
   if ! disarmed; then pass "B38 without the withdraw gate a push after the approval stays armed"; else fail "B38 the withdraw mutation still disarmed" "$out"; fi
+fi
+
+# ── B41: A FORK'S PULL REQUEST (owner, 2026-12-17) ───────────────────────────────────────────────
+# Same two keys as a contributor's - a label put on by somebody with write access (the author has
+# none, so a maintainer) and a maintainer's approval of THIS head - and a fork that changes .github/
+# is never armed. CASE_FORK=true is what the workflow binds IS_FORK to (head repo is not this repo).
+fork_case() { CASE_FORK=true run_case false "${1:-stranger}" 'patch-1'; }
+fork_wf_env="$(grep -c 'IS_FORK: \${{ github.event.pull_request.head.repo.full_name != github.repository }}' "$wf")"
+if [ "$fork_wf_env" = 2 ]; then pass "B41 IS_FORK is bound twice (approval, guard), each to head repo != this repo, a boolean and no pull request text"; else fail "B41 IS_FORK is not bound as expected ($fork_wf_env)"; fi
+fixtures
+FAKE_PERMS="boss=admin" fork_case
+if [ "$st" = 0 ] && ! armed && grep -q "waits for the $READY label" <<<"$out"; then pass "B41 a fork with no label is not armed"; else fail "B41 an unlabeled fork was armed (exit $st)" "$out"; fi
+if ! grep -q 'collaborators/stranger/permission' "$work/gh.log"; then pass "B41 the fork author's own permission is never asked"; else fail "B41 the guard asked the fork author's permission"; fi
+fixtures; events labeled boss
+CASE_ACTION=labeled CASE_APPROVED=true FAKE_PERMS="boss=admin" fork_case
+if [ "$st" = 0 ] && armed_on_label; then pass "B41 a fork: maintainer's label + approval of the head arms it"; else fail "B41 a labeled and approved fork was not armed (exit $st)" "$out"; fi
+fixtures; events labeled boss
+CASE_ACTION=labeled CASE_APPROVED=false FAKE_PERMS="boss=admin" fork_case
+if [ "$st" = 0 ] && ! armed; then pass "B41 a fork: the label without an approval arms nothing"; else fail "B41 a labeled, unapproved fork was armed (exit $st)" "$out"; fi
+fixtures; events labeled stranger
+CASE_ACTION=labeled CASE_APPROVED=true FAKE_PERMS="stranger=read" fork_case
+if [ "$st" = 0 ] && ! armed && grep -q 'only write access counts' <<<"$out"; then pass "B41 a fork author's own label (no write access) counts for nothing, approval or not"; else fail "B41 a fork author armed their own pull request (exit $st)" "$out"; fi
+fixtures; events labeled triager
+CASE_ACTION=labeled CASE_APPROVED=true FAKE_PERMS="triager=read" fork_case
+not_armed "B41 a label put by a triage user never suffices, even with an approval verdict"
+fixtures; events labeled boss unlabeled boss labeled triager
+CASE_ACTION=labeled CASE_APPROVED=true FAKE_PERMS="boss=admin triager=read" fork_case
+not_armed "B41 the LATEST label event decides: a triage relabel after the maintainer's is not believed"
+fixtures; events labeled boss
+armed_pr
+CASE_ACTION=synchronize CASE_APPROVED=false FAKE_PERMS="boss=admin" fork_case
+if [ "$st" = 0 ] && ! armed && disarmed; then pass "B41 a push to a fork after the approval disarms it: the new head has no approval"; else fail "B41 a fork stayed armed after a push (exit $st)" "$out"; fi
+fixtures; events labeled boss
+CASE_APPROVED=true CASE_APPROVED_HEAD="$M1" FAKE_PERMS="boss=admin" fork_case
+not_armed "B41 a fork: an approval of another commit than the head this run arms counts for nothing"
+fixtures; events labeled boss; armed_pr
+CASE_APPROVED=unknown FAKE_PERMS="boss=admin" fork_case
+if [ "$st" != 0 ] && ! armed && disarmed; then pass "B41 a fork: an unreadable approval verdict fails closed (disarmed, run red)"; else fail "B41 a fork with an unreadable verdict was trusted (exit $st)" "$out"; fi
+fixtures; events labeled boss unlabeled boss; armed_pr
+CASE_ACTION=unlabeled FAKE_PERMS="boss=admin" fork_case
+if [ "$st" = 0 ] && ! armed && disarmed; then pass "B41 a fork: taking the label off disarms it"; else fail "B41 an unlabeled fork stayed armed (exit $st)" "$out"; fi
+# The owner's login is no exemption for a fork, and a label on it is read, not ignored.
+fixtures; events labeled boss
+CASE_ACTION=labeled CASE_APPROVED=true FAKE_PERMS="boss=admin" fork_case "$MAINT"
+if [ "$st" = 0 ] && armed_on_label; then pass "B41 a fork carrying the owner's login is judged like any other (label read, not ignored)"; else fail "B41 the owner's login made a fork exempt (exit $st)" "$out"; fi
+fixtures
+FAKE_PERMS="boss=admin" fork_case "$MAINT"
+not_armed "B41 a fork carrying the owner's login does not arm itself without the label"
+# `.github/` : never, label and approval or not; an armed one is disarmed; a rename out counts.
+for f in '.github/workflows/ci.yml' '.github/scripts/x.sh'; do
+  fixtures; events labeled boss
+  edit pulls_5_files_per_page_100 ". += [{filename: \"$f\"}]"
+  CASE_ACTION=labeled CASE_APPROVED=true FAKE_PERMS="boss=admin" fork_case
+  if [ "$st" = 0 ] && ! armed && grep -q "changes $f" <<<"$out"; then pass "B41 a fork changing $f is never armed, label and approval or not"; else fail "B41 a fork changing $f was armed (exit $st)" "$out"; fi
+done
+fixtures; events labeled boss; armed_pr
+edit pulls_5_files_per_page_100 '. += [{filename: "docs/x.md", previous_filename: ".github/CODEOWNERS-old"}]'
+CASE_ACTION=synchronize CASE_APPROVED=true FAKE_PERMS="boss=admin" fork_case
+if [ "$st" = 0 ] && ! armed && disarmed; then pass "B41 a fork renaming a file out of .github/ is refused and disarmed"; else fail "B41 a rename out of .github/ passed (exit $st)" "$out"; fi
+fixtures; events labeled alice
+edit pulls_5_files_per_page_100 '. += [{filename: ".github/workflows/ci.yml"}]'
+CASE_ACTION=labeled CASE_APPROVED=true FAKE_PERMS="alice=write" run_case false alice 'fix/x'
+if [ "$st" = 0 ] && armed_on_label; then pass "B41 control: the .github/ rule is the FORK's (a writer's own branch with the label and approval still arms)"; else fail "B41 the .github/ rule touched a same-repo contributor (exit $st)" "$out"; fi
+fixtures; events labeled boss
+edit pulls_5_files_per_page_100 '. += [{filename: "docs/wiki/cicd.md"}, {filename: "frontend/.github-like/x"}]'
+CASE_ACTION=labeled CASE_APPROVED=true FAKE_PERMS="boss=admin" fork_case
+if [ "$st" = 0 ] && armed_on_label; then pass "B41 a fork changing files that merely resemble .github/ is armed normally"; else fail "B41 the .github/ prefix is too broad (exit $st)" "$out"; fi
+# The owner's files stay out of reach for a fork too (the guard reads them first, for every author).
+fixtures; events labeled boss
+edit pulls_5_files_per_page_100 ". += [{filename: \"$APPROVALS\"}]"
+CASE_ACTION=labeled CASE_APPROVED=true FAKE_PERMS="boss=admin" fork_case
+not_armed "B41 a fork touching the owner's files is not armed either"
+# The race: the head moves between the event and the reads - nothing is armed here, whatever the verdict.
+fixtures; events labeled boss
+CASE_ACTION=labeled CASE_APPROVED=true CASE_HEAD="$O1" FAKE_PERMS="boss=admin" fork_case
+if [ "$st" = 0 ] && ! armed && grep -q 'head moved' <<<"$out"; then pass "B41 a fork whose head moved after the event is not armed on the stale one"; else fail "B41 a stale fork head was armed (exit $st)" "$out"; fi
+
+case_fork_ready() { fixtures; events labeled boss; CASE_ACTION=labeled CASE_APPROVED=true FAKE_PERMS="boss=admin" fork_case; }
+case_fork_github() { fixtures; events labeled boss; edit pulls_5_files_per_page_100 '. += [{filename: ".github/workflows/ci.yml"}]'; CASE_ACTION=labeled CASE_APPROVED=true FAKE_PERMS="boss=admin" fork_case; }
+case_fork_owner_login() { fixtures; events labeled boss; CASE_ACTION=labeled CASE_APPROVED=false FAKE_PERMS="boss=admin" fork_case "$MAINT"; }
+mutant_flips "fork-road" 's/admin \| maintain \| write \| fork\)/admin | maintain | write)/' case_fork_ready not
+mutant_flips "fork-author-not-asked" 's/if \[ "\$\{IS_FORK:-false\}" = .true. \]; then echo fork; else/if false; then echo fork; else/' case_fork_ready not
+mutant_flips "fork-github-prefix" 's/grep -E .\^\\\.github\/. <<<"\$touched"/grep -E "^zzz" <<<"$touched"/' case_fork_github armed
+# A fork by the owner's login must reach the label read: with the no-op gate for automatic authors
+# applied to it, the label event is ignored and a fork armed on its approval is not armed.
+sed -E 's/if \[ "\$\{IS_FORK:-false\}" != .true. \]; then/if true; then/' "$work/step.raw" >"$work/mutant.raw"
+if cmp -s "$work/step.raw" "$work/mutant.raw"; then fail "B38 the fork-not-exempt gate was not found"; else
+  fixtures; events labeled boss; STEP_RAW="$work/mutant.raw" CASE_ACTION=labeled CASE_APPROVED=true FAKE_PERMS="boss=admin" fork_case "$MAINT"
+  if ! armed; then pass "B38 without the fork-not-exempt gate the owner's login would hide a fork's label"; else fail "B38 the fork-exempt mutation changed nothing" "$out"; fi
 fi
 
 # ── B20: `pull_request_target` runs with the base repository's secrets: it never checks out ───────

@@ -99,7 +99,7 @@ run_case() { # <author> [<dependabot true|false>]  (FAKE_ROLES etc. in the envir
   cp "${STEP_RAW:-$work/step.raw}" "$work/step.sh"
   : >"$work/gh.log"
   : >"$work/output"
-  out="$(cd "$work" && PATH="$wbin:$PATH" GITHUB_STEP_SUMMARY="$work/summary" GITHUB_OUTPUT="$work/output" REPO=o/r PR=5 AUTHOR="$1" \
+  out="$(cd "$work" && PATH="$wbin:$PATH" GITHUB_STEP_SUMMARY="$work/summary" GITHUB_OUTPUT="$work/output" REPO=o/r PR=5 AUTHOR="$1" IS_FORK="${CASE_FORK:-false}" \
     MAINTAINER_LOGIN="$MAINT" MAINTAINER_ROLES="$ROLES" GH_TOKEN=x FIX="$work/fix" FAKE_GH_LOG="$work/gh.log" bash "$work/step.sh" 2>&1)"
   st=$?
   state="$(sed -n 's/^api repos\/o\/r\/statuses\/[0-9a-f]* .*-f state=\([a-z]*\) .*/\1/p' "$work/gh.log" | tail -n 1)"
@@ -197,6 +197,26 @@ if grep -E '^  group: arm-auto-merge' "$wf" | grep "pull_request_review" >/dev/n
 approval_block="$(sed -n '/Judge the approval/,/^      - name: Mint/p' "$wf")"
 if grep -qE '^      statuses: write' "$wf" && grep -q 'GH_TOKEN: ${{ github.token }}' <<<"$approval_block"; then pass "the status is posted with the workflow's own token (statuses: write)"; else fail "the approval step's token or permission is not the workflow's own"; fi
 
+# ── a fork is never exempt, and its approval is judged exactly like any other (owner, 2026-12-17) ─
+# The status goes on the head the reviews were read for, so a push after the verdict leaves the new
+# head without one (pending from its own run) and never inherits it.
+fixtures; CASE_FORK=true run_case "$MAINT"; expect "a fork carrying the owner's login is NOT exempt: pending" pending
+fixtures; CASE_FORK=true run_case 'dependabot[bot]'; expect "a fork carrying Dependabot's login is NOT exempt: pending" pending
+fixtures "$(review boss APPROVED "$HEAD")"; CASE_FORK=true FAKE_ROLES="stranger=read boss=admin" run_case stranger
+expect "a fork approved by a maintainer on its head passes" success
+if [ "$posted_to" = "$HEAD" ] && [ "$judged" = "$HEAD" ]; then pass "a fork's verdict is posted on, and handed out for, the head it was read for"; else fail "a fork's verdict is bound to '$posted_to' / '$judged', not $HEAD"; fi
+fixtures "$(review boss APPROVED "$OLD")"; CASE_FORK=true FAKE_ROLES="stranger=read boss=admin" run_case stranger
+expect "a fork approved on an older commit stays pending" pending
+fixtures "$(review peer APPROVED "$HEAD")"; CASE_FORK=true FAKE_ROLES="stranger=read peer=write" run_case stranger
+expect "a fork approved by a plain writer stays pending" pending
+fixtures "$(review triager APPROVED "$HEAD")"; CASE_FORK=true FAKE_ROLES="stranger=read triager=triage" run_case stranger
+expect "a fork approved by a triage account stays pending" pending
+fixtures "$(review stranger APPROVED "$HEAD")"; CASE_FORK=true FAKE_ROLES="stranger=admin" run_case stranger
+expect "a fork author's approval of their own pull request stays pending" pending
+fixtures "$(review boss APPROVED "$HEAD")"; CASE_FORK=true FAKE_API_FAIL=1 FAKE_ROLES="boss=admin" run_case stranger
+expect "a fork with an unreadable API is never a success (no status: the ruleset keeps it blocked)" '' 0
+if [ "$verdict" = unknown ]; then pass "a fork with an unreadable API has the verdict unknown"; else fail "a fork's unreadable API gave '$verdict'"; fi
+
 # ── a MUTATION for every gate: the gate removed, the case that depends on it must flip ────────────
 flips() { # <name> <sed expression> <expected state once removed> <author> <roles> <review lines...>
   local name="$1" expr="$2" want="$3" author="$4" roles="$5"
@@ -211,6 +231,7 @@ flips "current-head" 's/\[ "\$commit" = "\$head" \]/true/' success alice "alice=
 FAKE_COMMITS_JSON='[{"author": {"login": "zed"}, "committer": {"login": "web-flow"}}]' flips "not-the-author" 's/\[ "\$\{login,,\} " != "\$\{AUTHOR,,\}" \] \|\| continue/true/; s/\[ "\$\{login,,\}" != "\$\{AUTHOR,,\}" \] \|\| continue/true/' success alice "alice=admin" "$(review alice APPROVED "$HEAD")"
 flips "maintainer-role" 's/\[ "\$role" = "\$allowed" \]/true/' success alice "alice=write reader=read" "$(review reader APPROVED "$HEAD")"
 flips "latest-review" 's/last\[\$1\] = \$0/last[NR] = $0/' success alice "alice=write boss=admin" "$(review boss APPROVED "$HEAD")" "$(review boss DISMISSED "$HEAD")"
+CASE_FORK=true flips "fork-not-exempt" 's/\[ "\$\{IS_FORK:-false\}" != .true. \] && //' success "$MAINT" "$MAINT=admin"
 flips "exempt-author" 's/\[ "\$\{AUTHOR,,\}" = "\$\{MAINTAINER_LOGIN,,\}" \]/false/' pending "$MAINT" "$MAINT=admin"
 FAKE_COMMITS_JSON='[{"author": {"login": "boss"}, "committer": {"login": "web-flow"}}]' flips "not-a-pusher" 's/if \[ -n "\$pushed" \]; then/if false; then/' success alice "alice=write boss=admin" "$(review boss APPROVED "$HEAD")"
 FAKE_ROLE_FAIL=aflaky flips "unreadable-approver-skips" 's/unreadable="\$login"/unreadable="$login"; break/' pending alice "alice=write boss=admin" "$(review aflaky APPROVED "$HEAD")" "$(review boss APPROVED "$HEAD")"
