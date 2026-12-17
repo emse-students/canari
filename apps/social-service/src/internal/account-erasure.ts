@@ -167,6 +167,18 @@ export const ACCOUNT_ERASURE_COVERAGE: Record<string, ErasureDisposition> = {
     action: 'kept',
     reason: 'a transient outbox entry, deleted at hand-off and with its message',
   },
+  // A sealed community state record (migration 220, sealed-names): the minter's id is read by a
+  // reader as the session's ENDORSED minter, bound into the sealed header (the AES-GCM additional
+  // data) and the endorsement, so the column is a copy of what the record itself carries. Rewriting
+  // the column would break only the reader's author check, never the sealed content; the record
+  // outlives its erased author until slice E1b settles how long an erased id may stay (a server
+  // deadline or a deletion, and a re-seal by a present device), which must be decided BEFORE the
+  // first row is written. Until then nothing writes the table, so the column is empty.
+  'sealed_state_records.minterUserId': {
+    action: 'kept',
+    reason:
+      'a copy of the minter bound in the sealed header; a reader checks it against the endorsed minter, so how long an erased id stays is settled by E1b before the first write',
+  },
   // How the account's key-group departures ended (migration 108). Once the account is gone no
   // device of it can take a seat, so the outcomes have nothing left to decide.
   'distribution_departures.userId': { action: 'delete' },

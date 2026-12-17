@@ -1079,6 +1079,9 @@ pub(crate) fn wipe_app_group(group: &std::path::Path) -> Result<(), String> {
     if kept > 0 {
         failures.push("the App Group quarantine was not removed".to_string());
     }
+    if let Err(e) = wipe_group_remainder(group) {
+        failures.push(e);
+    }
     if failures.is_empty() {
         Ok(())
     } else {
@@ -1086,10 +1089,65 @@ pub(crate) fn wipe_app_group(group: &std::path::Path) -> Result<(), String> {
     }
 }
 
+/// What a factory wipe leaves in the App Group STORE (`app_group::app_group_dir`, the `store`
+/// directory the app and its extensions share - not the container root, which holds the OS's own
+/// files): the lock the seed mirror's writers take (deleting it under a writer would let two of them
+/// hold "the" lock). The store's backup flag is an attribute of the directory itself, and the
+/// sign-out mark the opening reads lives in the app's data directory, so neither is an entry here.
+/// A total wipe names what SURVIVES and deletes the rest ([durable rules](docs/wiki/durable-rules.md)):
+/// every file an extension starts keeping later is then covered without a second list to forget.
+#[cfg(any(target_os = "ios", test))]
+const GROUP_KEPT_AT_TOP_LEVEL: [&str; 1] = ["graine_seeds.lock"];
+
+/// The remainder of the App Group store wipe: every top-level entry of `group` that is not in
+/// [`GROUP_KEPT_AT_TOP_LEVEL`] (the account files `push_context.json` with its bearer, the wake
+/// cache, the outbox and watermark files, the device-notice ledger, the donation ledger...). Every
+/// entry is attempted; a failure is logged and counted.
+#[cfg(any(target_os = "ios", test))]
+pub(crate) fn wipe_group_remainder(group: &std::path::Path) -> Result<(), String> {
+    log::debug!(
+        "[RESET] App Group remainder: sweeping what the store holds beyond the named copies"
+    );
+    let (mut removed, mut failures) = (0usize, 0usize);
+    let entries = match std::fs::read_dir(group) {
+        Ok(e) => e,
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound => return Ok(()),
+        Err(e) => {
+            log::error!("[RESET] the App Group store could not be read: {e}");
+            return Err("the App Group store could not be read".to_string());
+        }
+    };
+    for entry in entries {
+        let path = match entry {
+            Ok(e) => e.path(),
+            Err(e) => {
+                log::error!("[RESET] an App Group entry was unreadable: {e}");
+                failures += 1;
+                continue;
+            }
+        };
+        let name = path
+            .file_name()
+            .and_then(|n| n.to_str())
+            .unwrap_or_default()
+            .to_string();
+        if GROUP_KEPT_AT_TOP_LEVEL.contains(&name.as_str()) {
+            log::debug!("[RESET] App Group: leaving {name} to its owner");
+        } else {
+            remove_entry(&path, &mut removed, &mut failures);
+        }
+    }
+    log::info!("[RESET] App Group remainder: {removed} removed, {failures} failed");
+    if failures == 0 {
+        Ok(())
+    } else {
+        Err("the App Group remainder could not be entirely removed".to_string())
+    }
+}
+
 /// Removes the App Group copies of `display_names.json`, `conversation_nicknames.json` and `seen_posts.json`. A factory
-/// wipe forgets every account, so unlike the account deletion it is owner-agnostic. Only those three
-/// files: the other App Group copies
-/// (`push_context.json`, the extension's caches) are not this wipe's today, see the backlog.
+/// wipe forgets every account, so unlike the account deletion it is owner-agnostic. Only those
+/// named files: the rest of the container is [`wipe_group_remainder`]'s.
 #[cfg_attr(not(any(target_os = "ios", test)), allow(dead_code))]
 pub(crate) fn wipe_group_names(group: &std::path::Path) -> Result<(), String> {
     let (mut removed, mut failures) = (0usize, 0usize);
@@ -2333,8 +2391,48 @@ mod tests {
 
         assert!(!group.join("graine_seeds.json").exists());
         assert!(group.join("graine_seeds.lock").exists());
-        assert!(group.join("push_context.json").exists());
+        assert!(!group.join("push_context.json").exists());
         // Nothing to remove is a success, not a failure.
+        wipe_app_group(&group).unwrap();
+        std::fs::remove_dir_all(&group).ok();
+    }
+
+    /// The factory wipe empties the App Group container but for what it names as surviving: the
+    /// account files the deletion sweeps there (the bearer-carrying context, the wake cache, the
+    /// outbox), the device-notice ledger and a file nobody listed all go; the seed mirror's lock stays. Mutation: drop the call to
+    /// `wipe_group_remainder` and the first assertions fail.
+    #[test]
+    fn the_wipe_empties_the_app_group_but_for_what_it_names() {
+        let group = temp_dir("group-remainder");
+        for name in [
+            "push_context.json",
+            "fcm_message_cache.ndjson",
+            "outbox_pending.ndjson",
+            "message_donations_owner",
+            "a_file_added_after_this_wipe_was_written",
+        ] {
+            std::fs::write(group.join(name), b"x").unwrap();
+        }
+        std::fs::create_dir_all(group.join("device_notices/acct")).unwrap();
+        std::fs::write(group.join("device_notices/acct/n"), b"x").unwrap();
+        std::fs::write(group.join("graine_seeds.lock"), b"").unwrap();
+
+        wipe_app_group(&group).unwrap();
+
+        for gone in [
+            "push_context.json",
+            "fcm_message_cache.ndjson",
+            "outbox_pending.ndjson",
+            "message_donations_owner",
+            "a_file_added_after_this_wipe_was_written",
+            "device_notices",
+        ] {
+            assert!(!group.join(gone).exists(), "{gone} survived the wipe");
+        }
+        assert!(
+            group.join("graine_seeds.lock").exists(),
+            "the seed lock was wrongly removed"
+        );
         wipe_app_group(&group).unwrap();
         std::fs::remove_dir_all(&group).ok();
     }

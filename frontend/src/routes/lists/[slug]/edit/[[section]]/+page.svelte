@@ -20,6 +20,7 @@
   import { FolderLock } from '@lucide/svelte';
   import { m } from '$lib/paraglide/messages';
   import EditProfileTab from '$lib/components/associations/edit/EditProfileTab.svelte';
+  import EditAudienceTab from '$lib/components/associations/edit/EditAudienceTab.svelte';
   import EditMembersTab from '$lib/components/associations/edit/EditMembersTab.svelte';
   import EditDangerTab from '$lib/components/associations/edit/EditDangerTab.svelte';
   import AssociationDocumentManager from '$lib/components/associations/AssociationDocumentManager.svelte';
@@ -238,6 +239,10 @@
           canEditParent={rights.parent}
           onUpdated={(a) => (list = keepPaymentsReady(a, list))}
         />
+        <!-- Its BDE's and the platform admin's, never a member's own right. -->
+        {#if mayOpenEditBlock('audience', rights)}
+          <EditAudienceTab asso={list} isGlobalAdmin={isGlobalAdminUser} />
+        {/if}
       {/if}
 
       {#if editSection === 'members' && rights.members}

@@ -703,6 +703,32 @@ export class AddReactionDto {
   reactionType: string; // e.g. like, love, sad, laugh, angry, canari, hammer
 }
 
+/**
+ * Body of a comment like. `liked` names the state the caller WANTS (true = held, false = taken back):
+ * the write is then a SET, so a replay or a double delivery of an owed write lands on the same state.
+ * Absent, the call TOGGLES, as every client before the owed writes sent it.
+ */
+export class LikeCommentDto {
+  @IsOptional()
+  @IsBoolean()
+  liked?: boolean;
+}
+
+/**
+ * Body of an OWED comment delete (tapped offline, replayed later): the ids of the replies its writer
+ * saw. Absent, the delete is as it always was.
+ */
+/** The most replies an owed delete may name as seen; the client refuses to owe a bigger one, saying so. */
+export const OWED_DELETE_MAX_SEEN = 1000;
+
+export class DeleteCommentDto {
+  @IsOptional()
+  @IsArray()
+  @ArrayMaxSize(OWED_DELETE_MAX_SEEN)
+  @IsString({ each: true })
+  seenReplyIds?: string[];
+}
+
 export class EditCommentDto {
   @IsString()
   @IsNotEmpty()

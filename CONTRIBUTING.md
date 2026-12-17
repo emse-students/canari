@@ -64,7 +64,8 @@ gh pr create --draft                       # brouillon : la CI tourne, rien ne s
    label et la fusion est annulee. Le statut "Maintainer approval" de la pull request dit si
    l'approbation manque ; il vaut aussi contre le bouton de fusion de GitHub. L'approbation vaut pour
    **un commit** : si tu pousses apres, la fusion est retiree et un mainteneur doit relire (le label,
-   lui, reste). Un mainteneur qui a lui-meme pousse sur ta branche ne peut pas l'approuver. Le label
+   lui, reste). Un mainteneur qui a lui-meme pousse sur ta branche ne peut pas l'approuver, sauf le
+   proprietaire du depot. Le label
    peut etre pose par toi ou par quelqu'un qui a les droits d'ecriture ; un compte sans ces droits
    (lecture, triage) ne compte pas. Les droits d'ecriture sont donnes un par un par les mainteneurs,
    sur demande, a quelqu'un qu'ils connaissent : au debut, passe par un fork.
