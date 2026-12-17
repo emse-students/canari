@@ -917,7 +917,7 @@
     } else if (!board.minesPlaced) {
       // As a right click: the very first action of a game always digs.
       void digWithSeedIfNeeded(x, y);
-    } else {
+    } else if (board.cells[target.index].state !== 'revealed') {
       buzz(HAPTIC_FLAG);
       flag(x, y);
     }

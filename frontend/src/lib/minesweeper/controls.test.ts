@@ -109,6 +109,23 @@ describe('the keys A and Z', () => {
       expect(trail.cellUnder(g)).toBeNull();
     });
 
+    it('is nothing once the mouse left the window, until it comes back', () => {
+      vi.spyOn(console, 'debug').mockImplementation(() => {});
+      const { g, c } = grid();
+      vi.spyOn(document, 'elementFromPoint').mockReturnValue(c);
+      const trail = createPointerTrail();
+      const stop = trail.attach();
+      const over = () =>
+        window.dispatchEvent(new PointerEvent('pointermove', { pointerType: 'mouse' }));
+      over();
+      expect(trail.cellUnder(g)).toBe(12);
+      document.documentElement.dispatchEvent(new PointerEvent('pointerleave'));
+      expect(trail.cellUnder(g)).toBeNull();
+      over();
+      expect(trail.cellUnder(g)).toBe(12);
+      stop();
+    });
+
     it('cellKeyTarget pairs the action with the cell, or is null', () => {
       vi.spyOn(console, 'debug').mockImplementation(() => {});
       const { g, c } = grid();

@@ -79,11 +79,18 @@ export function createPointerTrail(): PointerTrail {
     },
     attach() {
       const note = (e: Event) => trail.note(e as PointerEvent);
+      // A mouse gone from the window is over no cell, even when the grid touches the edge.
+      const leave = () => {
+        last = null;
+      };
+      const root = document.documentElement;
       window.addEventListener('pointermove', note, { capture: true, passive: true });
       window.addEventListener('pointerdown', note, { capture: true, passive: true });
+      root.addEventListener('pointerleave', leave, { passive: true });
       return () => {
         window.removeEventListener('pointermove', note, { capture: true });
         window.removeEventListener('pointerdown', note, { capture: true });
+        root.removeEventListener('pointerleave', leave);
       };
     },
   };
