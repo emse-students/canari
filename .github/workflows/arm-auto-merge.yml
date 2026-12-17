@@ -12,11 +12,11 @@
 # result), AND an approval by a MAINTAINER (not the author, not somebody who pushed to the branch) on
 # the CURRENT head commit. Arming and the direct merge below both wait for the two, and a review
 # re-evaluates the arming, whichever of the label and the approval came first.
-# A FORK'S PULL REQUEST (owner, 2026-12-17) NEEDS THE SAME TWO THINGS and no more: its author cannot
-# label (no write access), so a maintainer puts the label on AFTER approving, and that `labeled` event
-# is what the fork run reads (a review from a fork has a read-only token and no secrets: it cannot
-# post a status or arm, so the job is skipped for it). Approval given after the label: take the label
-# off and put it back. A fork is armed only for the paths of an allowlist (guard step); the rest waits for a maintainer's button.
+# A FORK'S PULL REQUEST IS NEVER ARMED BY THIS WORKFLOW (owner, 2026-12-17), whatever its files or its
+# labels. This workflow still judges it, for ONE reason: the `Maintainer approval` status that the ruleset
+# requires follows the approval of its LAST commit, and a maintainer then merges it with GitHub's own
+# button (or enables auto-merge by hand, which waits for the status). A push after the approval leaves
+# the new head with no approving status. The `ready-to-merge` label does nothing on a fork.
 # Truth table in docs/wiki/cicd.md (arming); the cases are pinned in arm-auto-merge-app.test.sh.
 #
 # WHY IT IS ITS OWN FILE, AND WHY `pull_request_target`. Until 2026-09-04 arming was split in two -
@@ -132,9 +132,9 @@ jobs:
     #   * A BRANCH THAT LIVES IN THIS REPOSITORY, or (Canari only, 2026-12-17) A FORK ON A
     #     `pull_request_target` EVENT. `head.repo.full_name == github.repository` is the trust
     #     boundary for the first: creating a branch here requires push access. A fork's pull request
-    #     is code from outside, so it is judged by the steps below like any contributor's (label by
-    #     somebody with write access + a maintainer's approval of the head) and never by this
-    #     condition; its review events are skipped because they carry a read-only token.
+    #     is code from outside, so it is NEVER armed (the guard step stops it), but its approval status
+    #     is still posted on a `pull_request_target` event; a review event from a fork is skipped
+    #     because it carries a read-only token and no secrets.
     #   * NOT a draft. A draft is a pull request whose author has said it is not ready.
     #
     # These two stay a job-level `if:` because they need no API call. WHO may be armed does now -
@@ -347,7 +347,7 @@ jobs:
           }
           case "$EVENT_ACTION" in
             labeled | unlabeled)
-              # Never for a fork: it is never exempt (see `approval`), so its label is read below.
+              # Never for a fork (never exempt, see `approval`): its label is answered below.
               if [ "${IS_FORK:?}" != 'true' ]; then
                 if [ "$IS_DEPENDABOT" = 'true' ] || [ "$AUTHOR" = 'canari-auto-merge[bot]' ] || [ "${AUTHOR,,}" = "${MAINTAINER_LOGIN,,}" ]; then
                   echo "#$PR: the $READY_LABEL label does not decide the arming of $AUTHOR's pull requests - nothing to do."
@@ -426,140 +426,21 @@ jobs:
             fi
             exit 0
           fi
-          # A FORK MAY HAVE ARMED ONLY WHAT IS ON THIS ALLOWLIST, AND EVERYTHING ELSE IS NOT ARMED
-          # (owner, 2026-12-17; an allowlist, not a denylist: a path nobody thought of is refused).
-          # Written ONCE, here. Why a fork's pull request is judged by paths at all: after the merge,
-          # code runs where a fork author never was - workflows, `scripts/`, `tools/`,
-          # `infrastructure/`, the Makefile, `.husky`, Dockerfiles, `package.json` lifecycle scripts and
-          # `build.rs` run on the owner's runners and deploy hosts, and the GATES themselves (tests,
-          # ratchets, baselines, allowlists, lint and compiler config) decide what merges later; a
-          # maintainer's approval authorizes what the approver READ. A refused path is not a refusal
-          # of the pull request: the status still follows the approval, and a maintainer who has read
-          # the change merges it with the button. EVERY exclusion is matched on the LOWERCASED path
-          # (a case-insensitive checkout must not walk round it); an inclusion is exact.
-          #   frontend/src/        .ts .svelte .css .json and png/jpg/webp (no svg), NOT any `.js`, `.mjs`,
-          #                        `.cjs`, `.sh` (config and scripts run at build), NOT `test/` (the
-          #                        vitest setup and the source walk), NOT `lib/security/`, `lib/wasm/`,
-          #                        `lib/proto/`, `lib/styles/markupSources.ts`, and NOT any file a tool
-          #                        imports DIRECTLY (the list below; B42 of
-          #                        `arm-auto-merge-app.test.sh` recomputes it from the tools and fails if
-          #                        one imports another file this function accepts). What THOSE files
-          #                        import in turn is not followed: it is the same app code the
-          #                        maintainer's approval reads
-          #   frontend/messages/   `*.json` (Paraglide compiles them into the app)
-          #   apps/<name>/src/     `.ts`, NOT anything under `migrations/` (the deploy applies it)
-          #   docs/                `.md` and png/jpg/webp, NOT `docs/wiki/backlog.d/`, `backlog.md` (a
-          #                        release gate reads which readings are owed), `docs/wiki/decisions/`
-          #                        and `docs/wiki/durable-rules.md` (agents read them as authority)
-          #   changelog.d/         `<name>.md`, NOT its README
-          # EVERYWHERE: not a `package.json`, a `tsconfig*.json` or an `.oxlintrc*`, and not a file whose
-          # path says `ratchet`, `allowlist` or `baseline` (they are the gates' own numbers).
-          # A TEST (`*.test.*`, `*.spec.*`, `*-spec.*`) MAY ONLY BE ADDED: a contributor must be able to
-          # bring one, and a modified, deleted or renamed test is a gate weakened. An added test under
-          # `apps/` runs on the self-hosted CI runner only AFTER the merge, i.e. after the maintainer's
-          # approval of it, so the approver reads it as code that will run there.
-          # A path counts only when it is plain ASCII (no space, backslash or quote) and BOTH its
-          # `filename` and its `previous_filename` are judged (the old name of a rename as a removal), so
-          # a rename in or out is judged by either end. A file that is not a regular file (a symlink, a
-          # submodule, anything but mode 100644 or 100755 in the head's tree) is never armed, and a tree
-          # that cannot be read or is truncated fails closed. Unmatched names, `src-tauri`, `docs.sh`,
-          # `frontend/src2/`: refused.
-          fork_tool_imports='
-          frontend/src/lib/live/constants.ts
-          frontend/src/lib/mediacrypto.ts
-          frontend/src/lib/mls-client/mlsstateseal.ts
-          frontend/src/lib/security/csppolicy.js
-          frontend/src/lib/services/callsfuleg.ts
-          frontend/src/lib/styles/markupsources.ts
-          frontend/src/lib/utils/callaudio.ts
-          frontend/src/lib/utils/calle2ereport.ts
-          frontend/src/lib/utils/callkeys.ts
-          frontend/src/lib/utils/callnoisesuppression.ts
-          frontend/src/lib/utils/callvideo.ts
-          frontend/src/lib/utils/callvideoframe.ts
-          frontend/src/lib/utils/callvideoquality.ts
-          frontend/src/lib/utils/emojisvg.ts
-          frontend/src/lib/utils/soundpalette.ts
-          frontend/src/lib/utils/useravatarcache.ts
-          frontend/src/lib/utils/users/displayname.ts
-          frontend/src/lib/video/preparevideoforupload.ts
-          frontend/src/lib/video/videoencodertuning.ts
-          frontend/src/lib/video/videoencodingplan.ts
-          '
-          fork_why='changes or renames'
-          fork_allowed() { # <path> <status of that path: added, modified, removed, renamed ...>
-            local p="$1" st="$2" lp="${1,,}" base
-            fork_why='changes or renames'
-            [[ "$p" =~ ^[][A-Za-z0-9_./@+()=,~-]+$ ]] || return 1
-            [[ "$p" == *..* ]] && return 1
-            base="${lp##*/}"
-            case "$base" in package.json | tsconfig*.json | .oxlintrc*) return 1 ;; esac
-            case "$lp" in
-              *ratchet* | *allowlist* | *baseline*) return 1 ;;
-              frontend/src/test/* | frontend/src/lib/security/* | frontend/src/lib/wasm/* | frontend/src/lib/proto/* | frontend/src/lib/styles/markupsources.ts) return 1 ;;
-              docs/wiki/backlog.d/* | docs/wiki/backlog.md | docs/wiki/decisions/* | docs/wiki/durable-rules.md | changelog.d/readme.md) return 1 ;;
-              */migrations/* | migrations/*) return 1 ;;
-            esac
-            grep -qxF -- "$lp" <<<"$fork_tool_imports" && return 1
-            # An existing test is a gate: only an ADDED one is armed.
-            case "$base" in
-              *.test.* | *.spec.* | *-spec.*)
-                if [ "$st" != 'added' ]; then fork_why='modifies, deletes or renames the existing test'; return 1; fi
-                ;;
-            esac
-            case "$p" in
-              frontend/src/*) [[ "$p" =~ \.(ts|svelte|css|json|png|jpg|jpeg|webp)$ ]] ;;
-              frontend/messages/*) [[ "$p" =~ ^frontend/messages/[^/]+\.json$ ]] ;;
-              apps/*/src/*) [[ "$p" =~ ^apps/[^/]+/src/.+\.ts$ ]] ;;
-              docs/*) [[ "$p" =~ \.(md|png|jpg|jpeg|webp)$ ]] ;;
-              changelog.d/*) [[ "$p" =~ ^changelog.d/[^/]+\.md$ ]] ;;
-              *) return 1 ;;
-            esac
-          }
-          fork_refusal() { # <path> <why>
-            echo "::warning::#$PR comes from a fork and $2 $1 - outside what a fork may have armed (docs/wiki/cicd.md); a maintainer merges it with the button after reading it."
-            summary "Not armed: this pull request comes from a fork and $2 $1, which is outside what a fork may have armed. The Maintainer approval status still follows the approval; a maintainer who has read the change merges it with the button. Approving it authorizes code that will run on trusted machines (CI runners, deploys): read it as such."
-            echo "armable=false" >> "$GITHUB_OUTPUT"
-            # A maintainer's own hand-made arming is their explicit gesture: left alone on its own event.
-            if [ "$EVENT_ACTION" != 'auto_merge_enabled' ]; then disarm_if_armed "a fork's change is outside the arming allowlist"; fi
-            exit 0
-          }
+          # A FORK'S PULL REQUEST IS NEVER ARMED HERE (owner, 2026-12-17), AFTER the owner's-files guard
+          # above, which refuses and disarms for every author. An allowlist of paths was tried and
+          # dropped: a third review kept finding a path that weakens a gate (a guard helper, a shared
+          # snapshot), and such a list can never be complete. The label buys nothing on a fork: a
+          # maintainer approves anyway, and GitHub's own "Enable auto-merge" / "Squash and merge" button is
+          # the same one click. So nothing is armed, a maintainer's own auto-merge is LEFT ALONE (it waits
+          # for the `Maintainer approval` status of the current head, which the `approval` step posted),
+          # and a label is answered plainly in the summary - not a warning, nothing to fix.
           if [ "${IS_FORK:?}" = 'true' ]; then
-            # `|` between the three fields, and a row that is not exactly three fields is refused: a
-            # path holding the separator cannot shift one field into the next.
-            if ! rows="$(gh api "repos/$REPO/pulls/$PR/files?per_page=100" --paginate --jq '.[] | [.filename, (.previous_filename // ""), (.status // "")] | join("|")')"; then
-              echo "::error::#$PR: its changed files could not be read again for their status and modes - not armed."
-              echo "armable=false" >> "$GITHUB_OUTPUT"
-              disarm_if_armed "the file modes could not be read"
-              exit 1
+            echo "#$PR comes from a fork: this workflow never arms it (the approval status is posted; a maintainer merges it with GitHub's button)."
+            if [ "$EVENT_ACTION" = 'labeled' ]; then
+              summary "The $READY_LABEL label does nothing on a pull request from a fork: this workflow never arms one. A maintainer who has read it (tests and scripts included) approves its LAST commit, then merges it with GitHub's button or \"Enable auto-merge\"; the Maintainer approval status says whether the approval covers the current commit."
             fi
-            if ! tree="$(gh api "repos/$REPO/git/trees/$head_before?recursive=1" --jq '{truncated, tree: [.tree[] | {path, mode}]}')"; then
-              echo "::error::#$PR: the tree of ${head_before:0:7} could not be read, so nobody can say its files are regular files - not armed."
-              echo "armable=false" >> "$GITHUB_OUTPUT"
-              disarm_if_armed "the tree could not be read"
-              exit 1
-            fi
-            while IFS='|' read -r f prev st rest; do
-              [ -n "$f$prev$st$rest" ] || continue
-              if [ -n "$rest" ] || [[ ! "$st" =~ ^[a-z]+$ ]]; then fork_refusal "$f|$prev|$st" "has a file row that cannot be read:"; fi
-              fork_allowed "$f" "$st" || fork_refusal "$f" "$fork_why"
-              if [ -n "$prev" ]; then fork_allowed "$prev" removed || fork_refusal "$prev" "$fork_why"; fi
-            done <<<"$rows"
-            changed="$(awk -F'|' '$3 != "removed" { print $1 }' <<<"$rows")"
-            names="$(jq -Rn '[inputs | select(length > 0)]' <<<"$changed")"
-            irregular="$(jq -r --argjson names "$names" 'if .truncated then "TRUNCATED" else ([.tree[] | select(.path as $p | $names | index($p))]) as $t
-              | if ($t | length) != ($names | length) then "MISSING"
-                else ([$t[] | select(.mode != "100644" and .mode != "100755") | .path] | first // "") end end' <<<"$tree")" || irregular=UNREADABLE
-            case "$irregular" in
-              '') ;;
-              TRUNCATED | MISSING | UNREADABLE)
-                echo "::error::#$PR: the modes of its files could not be established ($irregular) - not armed."
-                echo "armable=false" >> "$GITHUB_OUTPUT"
-                disarm_if_armed "the file modes could not be established"
-                exit 1
-                ;;
-              *) fork_refusal "$irregular" "adds or changes a file that is not a regular file (a symlink or a submodule):" ;;
-            esac
+            echo "armable=false" >> "$GITHUB_OUTPUT"
+            exit 0
           fi
           # An arming made elsewhere (`auto_merge_enabled`) on a pull request that does not touch
           # them is not this workflow's to judge or to repeat: it is already armed.
@@ -767,10 +648,7 @@ jobs:
           fi
           # canari-only:end
 
-          # A fork's author is not asked: they have no write access by definition, and the answer for a
-          # non-collaborator is not one this step should depend on. Its permission is the word `fork`.
-          # canari-only:shared permission="$(gh api "repos/$REPO/collaborators/$AUTHOR/permission" --jq '.permission')"
-          permission="$(if [ "${IS_FORK:?}" = 'true' ]; then echo fork; else gh api "repos/$REPO/collaborators/$AUTHOR/permission" --jq '.permission'; fi)"
+          permission="$(gh api "repos/$REPO/collaborators/$AUTHOR/permission" --jq '.permission')"
           # canari-only:begin
           # A CONTRIBUTOR WITH WRITE ACCESS IS ARMED BY THEIR OWN LABEL, AND ONLY THEN (owner,
           # 2026-12-16). The maintainer's account (MAINTAINER_LOGIN) falls through to the shared
@@ -783,13 +661,9 @@ jobs:
           # the pull request armed on the new head - the label is a standing yes, not a yes to one
           # commit. Taking it off (an `unlabeled` event) disarms; a hand-made `gh pr merge --auto`
           # by someone with write access stays allowed (the `auto_merge_enabled` branch leaves it).
-          # A FORK takes the same road (owner, 2026-12-17): its label must come from somebody with write
-          # access (the author has none, so a maintainer puts it on after approving), and the verdict
-          # of the `approval` step is the second key. Nothing is exempt for a fork, the owner's login
-          # included.
           case "$permission" in
-            admin | maintain | write | fork)
-              if [ "$permission" = 'fork' ] || [ "${AUTHOR,,}" != "${MAINTAINER_LOGIN,,}" ]; then
+            admin | maintain | write)
+              if [ "${AUTHOR,,}" != "${MAINTAINER_LOGIN,,}" ]; then
                 if ! last="$(gh api "repos/$REPO/issues/$PR/events?per_page=100" --paginate --jq '.[] | select((.event == "labeled" or .event == "unlabeled") and .label.name == $ENV.READY_LABEL) | .event + " " + (.actor.login // "")' | tail -n 1)"; then
                   echo "::error::#$PR: its label history could not be read, so nobody can say whether its author asked for the merge - not armed."
                   echo "armable=false" >> "$GITHUB_OUTPUT"

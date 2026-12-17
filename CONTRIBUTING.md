@@ -18,27 +18,21 @@ s'applique a tout le monde.
 3. Un changement de texte, de doc ou un petit correctif : modifie, ouvre une pull request en
    brouillon, la CI dit si c'est bon. Tu n'as rien a installer pour une page de `docs/`.
 
-Pas de droits d'ecriture sur le depot ? Fais un *fork* et ouvre la pull request depuis lui. Tu ne
-peux pas poser le label toi-meme : c'est le mainteneur qui le pose, **apres** avoir approuve ta pull
-request (s'il l'a approuvee apres avoir pose le label, il retire le label et le remet : c'est un seul
-geste). Alors elle se fusionne toute seule quand `CI passed` est vert, comme les autres. Si tu pousses
-apres son approbation, il doit relire et reposer le label. Deux regles de plus pour un fork : (a) la
-**premiere** pull request d'un nouveau contributeur attend qu'un mainteneur clique "Approve and run
-workflows" avant que la CI ne demarre (c'est normal, ca prend le temps qu'il passe) ; (b) une
-pull request d'un fork ne se fusionne toute seule que si elle ne touche que : le code de
-`frontend/src/` (`.ts`, `.svelte`, `.css`, `.json`, images png/jpg/webp), les textes
-`frontend/messages/*.json`, le code des services `apps/*/src/*.ts` (hors migrations), la documentation
-`docs/` (`.md`, images) et `changelog.d/*.md`. **Tu peux ajouter des tests** (`*.test.ts`, `*.spec.ts` :
-seulement des fichiers *nouveaux* ; en modifier ou en supprimer un n'est pas arme). Tout le reste n'est
-pas arme : `.github/`, `infrastructure/`, `scripts/`, `tools/`, `Makefile`, `package.json`,
-`tsconfig*.json`, `.husky/`, les Dockerfiles, les migrations, `frontend/src/test/`, les fichiers de
-garde (nom contenant `ratchet`, `allowlist`, `baseline`), les fichiers que des outils importent, les
-decisions et regles du wiki (`docs/wiki/decisions/`, `durable-rules.md`, `backlog.d/`), les fichiers
-inconnus, les liens symboliques. Un mainteneur qui l'a lue la fusionne alors avec le bouton : ca reste
-une approbation, pas un refus. **Mainteneur** : approuver une telle pull request autorise du code qui tournera sur des machines de
-confiance (runners de CI, deploiements, builds avec secrets) : relis-la comme telle. Pour retirer une
-approbation sur un fork, retire le label (c'est le seul moyen : une relecture d'un fork ne declenche
-rien).
+Pas de droits d'ecriture sur le depot ? Fais un *fork* et ouvre la pull request depuis lui. Deux
+choses a savoir :
+
+- **La premiere** pull request d'un nouveau contributeur attend qu'un mainteneur clique "Approve and
+  run workflows" avant que la CI ne demarre : c'est normal, ca prend le temps qu'il passe.
+- **Une pull request d'un fork n'est jamais fusionnee toute seule** : le label `ready-to-merge` ne
+  fait rien (tu ne peux d'ailleurs pas le poser). Un mainteneur la relit, l'approuve, puis la fusionne
+  avec le bouton de GitHub. Le statut "Maintainer approval" dit si son approbation couvre ton **dernier**
+  commit : si tu pousses apres, il doit relire. Tu n'as rien d'autre a faire que repondre a ses
+  commentaires.
+
+**Mainteneur** : approuver une pull request d'un fork, c'est avoir relu **aussi les tests et les
+scripts**, parce qu'ils tournent en CI puis sur nos machines. Pour retirer une approbation, ecarte la
+revue **puis** relance le dernier run "Arm auto-merge" de la pull request (Actions, "Re-run all jobs") :
+le statut repasse en attente ; avant cela, ne fusionne pas.
 
 ## Le chemin d'un changement
 
@@ -70,7 +64,6 @@ gh pr create --draft                       # brouillon : la CI tourne, rien ne s
 6. **Stable.** Une release `vX.Y.Z` (production et stores) n'est publiee que pour une alpha deja lue
    sur telephone, par un mainteneur. Details : [workflow-developpement](docs/user-guide/workflow-developpement.md).
 
-Les pull requests d'un fork suivent la meme regle (label d'un mainteneur + approbation + `CI passed`), voir plus haut.
 Les pull requests du proprietaire du depot et de Dependabot s'arment seules, sans label ni approbation. Une pull
 request qui touche aux fichiers reserves au proprietaire (migrations approuvees, workflow d'armement,
 garde de release) n'est jamais armee : un mainteneur la fusionne. Un mainteneur peut relire ta pull
