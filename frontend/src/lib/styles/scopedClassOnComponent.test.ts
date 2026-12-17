@@ -90,8 +90,7 @@ describe('the scoped-class helpers', () => {
   });
 
   it('catches a scoped class handed to a component, and ignores the style block itself', () => {
-    const text =
-      '<Button class="glass">t</Button><style>.glass { color: red } .x::after { content: "<Fake class=\"glass\">" }</style><Card class="plain" />';
+    const text = `<Button class="glass">t</Button><style>.glass { color: red } .x::after { content: "<Fake class="glass">" }</style><Card class="plain" />`;
     const scoped = scopedClassesOf(text);
     const handed = componentClassTokens(text)
       .map((t) => t.token)
