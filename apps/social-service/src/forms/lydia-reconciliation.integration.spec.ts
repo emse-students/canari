@@ -551,7 +551,10 @@ RESET lock_timeout;`
 
       takeLogged(
         'error',
-        /^\[RECONCILE\] checkout [0-9a-f-]{36} \(request aaaaaaaaaaaaaaaaaaaaaaaaaaaaa3f1\): the read was REFUSED by Lydia \(error test-only-final\) - nothing settled$/
+        // The attempt's own request id, never a literal: a test added above must not shift it.
+        new RegExp(
+          String.raw`^\[RECONCILE\] checkout [0-9a-f-]{36} \(request ${row.requestUuid}\): the read was REFUSED by Lydia \(error test-only-final\) - nothing settled$`
+        )
       );
       takeLogged(
         'error',
@@ -637,7 +640,10 @@ RESET lock_timeout;`
 
       takeLogged(
         'warn',
-        /^\[RECONCILE\] checkout [0-9a-f-]{36} \(request aaaaaaaaaaaaaaaaaaaaaaaaaaaaa3f5\): still OPEN at Lydia past the expire_time Canari sent it - cancelling it there, then closing it$/
+        // The attempt's own request id, never a literal: a test added above must not shift it.
+        new RegExp(
+          String.raw`^\[RECONCILE\] checkout [0-9a-f-]{36} \(request ${row.requestUuid}\): still OPEN at Lydia past the expire_time Canari sent it - cancelling it there, then closing it$`
+        )
       );
       takeLogged(
         'error',
@@ -669,7 +675,10 @@ RESET lock_timeout;`
 
       takeLogged(
         'warn',
-        /^\[RECONCILE\] checkout [0-9a-f-]{36} \(request aaaaaaaaaaaaaaaaaaaaaaaaaaaaa3f6\): still OPEN at Lydia past the expire_time Canari sent it - cancelling it there, then closing it$/
+        // The attempt's own request id, never a literal: a test added above must not shift it.
+        new RegExp(
+          String.raw`^\[RECONCILE\] checkout [0-9a-f-]{36} \(request ${row.requestUuid}\): still OPEN at Lydia past the expire_time Canari sent it - cancelling it there, then closing it$`
+        )
       );
       takeLogged(
         'error',
@@ -687,7 +696,10 @@ RESET lock_timeout;`
 
       takeLogged(
         'warn',
-        /^\[RECONCILE\] checkout [0-9a-f-]{36} \(request aaaaaaaaaaaaaaaaaaaaaaaaaaaaa3f7\): still OPEN at Lydia past the expire_time Canari sent it - cancelling it there, then closing it$/
+        // The attempt's own request id, never a literal: a test added above must not shift it.
+        new RegExp(
+          String.raw`^\[RECONCILE\] checkout [0-9a-f-]{36} \(request ${row.requestUuid}\): still OPEN at Lydia past the expire_time Canari sent it - cancelling it there, then closing it$`
+        )
       );
     });
 
@@ -722,7 +734,10 @@ RESET lock_timeout;`
 
       takeLogged(
         'warn',
-        /^\[RECONCILE\] checkout [0-9a-f-]{36} \(request aaaaaaaaaaaaaaaaaaaaaaaaaaaaa3f8\): Lydia's answer \(paid, code 1\) is unsigned, not verified - nothing settled$/
+        // The attempt's own request id, never a literal: a test added above must not shift it.
+        new RegExp(
+          String.raw`^\[RECONCILE\] checkout [0-9a-f-]{36} \(request ${unproven.requestUuid}\): Lydia's answer \(paid, code 1\) is unsigned, not verified - nothing settled$`
+        )
       );
       takeLogged(
         'error',

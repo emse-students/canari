@@ -392,7 +392,11 @@ export class LydiaReconciliationService {
         const repeatMismatch = read.verification === 'mismatch' && row.confirmCallbackMismatchAt;
         const verified = repeatMismatch ? null : this.verified(what, read, row.amountCents);
         if (read.verification === 'mismatch' && !row.confirmCallbackMismatchAt) {
-          await this.checkoutRepo.update({ id: row.id }, { confirmCallbackMismatchAt: new Date() });
+          await this.checkoutRepo
+            .update({ id: row.id }, { confirmCallbackMismatchAt: new Date() })
+            .catch((e: unknown) =>
+              this.logger.error(`[RECONCILE] ${what}: mismatch stamp FAILED: ${errorText(e)}`)
+            );
         }
         if (verified?.state === 'paid') {
           await this.productsService.applyRequestState(row, 'paid', verified.raw);
