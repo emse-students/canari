@@ -15,6 +15,8 @@ import { ChannelMessageFanout } from './entities/channel-message-fanout.entity';
 import { Workspace } from './entities/workspace.entity';
 import { WorkspaceInvite } from './entities/workspace-invite.entity';
 import { DistributionDeparture } from './entities/distribution-departure.entity';
+import { SealedStateRecord } from './entities/sealed-state-record.entity';
+import { SealedStateService } from './sealed-state.service';
 
 @Module({
   imports: [
@@ -27,6 +29,7 @@ import { DistributionDeparture } from './entities/distribution-departure.entity'
       ChannelMessage,
       ChannelMessageFanout,
       WorkspaceInvite,
+      SealedStateRecord,
     ]),
     HttpModule,
   ],
@@ -36,6 +39,7 @@ import { DistributionDeparture } from './entities/distribution-departure.entity'
     ChannelRetentionScheduler,
     ChatReelMediaClient,
     CommunityNicknamesService,
+    SealedStateService,
   ],
   exports: [ChannelService],
 })

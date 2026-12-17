@@ -70,13 +70,23 @@ describe('the ask', () => {
         args: {
           conversationId: 'g',
           messages: [
-            { senderId: 'a', at: 5 },
-            { senderId: 'b', at: 9 },
+            { senderId: 'a', at: 5, frameId: '' },
+            { senderId: 'b', at: 9, frameId: '' },
           ],
         },
       },
     ]);
     expect('claim' in asked && asked.claim.raise).toBe(true);
+  });
+
+  it('sends the queue row id: the wake notice is recognised by it, never by sender and instant', async () => {
+    invoked.length = 0;
+    ios = true;
+    await claimMessageAnnouncement('g', [{ senderId: 'a', at: 5, frameId: 'queue-row-1' }]);
+    expect(invoked[0].args).toEqual({
+      conversationId: 'g',
+      messages: [{ senderId: 'a', at: 5, frameId: 'queue-row-1' }],
+    });
   });
 
   it('is never asked off an iPhone', async () => {

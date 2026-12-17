@@ -11,6 +11,7 @@ import fr.emse.canari.push.ChannelReadMark
 import fr.emse.canari.push.ConversationRef
 import fr.emse.canari.CanariFirebaseMessagingService.Companion.ReplyLine
 import fr.emse.canari.push.HandedQuickReplies
+import fr.emse.canari.push.InFlightReplies
 import fr.emse.canari.push.QuickReplyRoute
 import fr.emse.canari.push.throwableSite
 import org.json.JSONObject
@@ -128,6 +129,16 @@ class CanariNotificationActionReceiver : BroadcastReceiver() {
         // running beside it (the retry worker, 5 ms apart on a Mi 9T) - says so, and this handler
         // decides on that, never on a guess.
         CanariFirebaseMessagingService.awaitReplyDelivery(messageId)
+        // RECORDED BEFORE IT IS QUEUED, CLEARED AFTER THE DECISION: a process killed in between leaves
+        // the banner spinning with its actions gone, and the next process ends that from this record
+        // ([InFlightReplyStore.sweepAtStart]).
+        InFlightReplyStore.record(
+            context,
+            InFlightReplies.Entry(
+                messageId, groupId, text, sentAt, notifiedAt, notifiedServerAt,
+                accountId = pushCtx.userId, ownerProcess = InFlightReplyStore.PROCESS_ID,
+            ),
+        )
         try {
             val queued = CanariFirebaseMessagingService.enqueueOutboxMirror(
                 context,
@@ -198,6 +209,7 @@ class CanariNotificationActionReceiver : BroadcastReceiver() {
             CanariFirebaseMessagingService.repostReplyPending(context, groupId, messageId, text, notifiedAt, notifiedServerAt)
                 ?.let { late -> replyAnswered(context, groupId, pushCtx, messageId, text, sentAt, late, notifiedAt, notifiedServerAt) }
         } finally {
+            InFlightReplyStore.clear(context, messageId)
             CanariFirebaseMessagingService.settleReplyDelivery(messageId)
         }
     }

@@ -25,6 +25,7 @@ import { BookingsModule } from './bookings/bookings.module';
 import { LivesModule } from './lives/lives.module';
 import { UsageModule } from './usage/usage.module';
 import { BirthdaysModule } from './birthdays/birthdays.module';
+import { VssModule } from './vss/vss.module';
 import { HealthController } from './health.controller';
 import { typeormSynchronize } from './typeorm-synchronize';
 import { ROUTE_PARAMS_GUARD } from './common/route-params';
@@ -86,6 +87,8 @@ import { ROUTE_PARAMS_GUARD } from './common/route-params';
     LivesModule,
     // Birthdays on profiles (docs/wiki/birthdays.md): the date, its visibility, the ring, the notice.
     BirthdaysModule,
+    // The VSS reporting scheme (docs/wiki/vss-reporting.md), every route behind VSS_ENABLED.
+    VssModule,
   ],
   controllers: [HealthController],
   // The one global guard: it validates declared path parameters before any other guard runs.

@@ -21,6 +21,7 @@ pub mod pending_submission;
 pub mod self_update;
 pub mod state;
 pub mod state_blob;
+pub mod vss;
 pub mod welcome;
 
 #[cfg(test)]

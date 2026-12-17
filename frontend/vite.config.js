@@ -7,6 +7,7 @@ import kitConfig from './kit.config.js';
 import tailwindcss from '@tailwindcss/vite';
 import { paraglideVitePlugin } from '@inlang/paraglide-js';
 import { workerStandIns } from './workerStandIns.js';
+import { demoBuild, isDemoBuild } from './demo/vitePlugin.js';
 
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
 const appPackage = JSON.parse(readFileSync(path.join(__dirname, 'package.json'), 'utf8'));
@@ -158,7 +159,8 @@ if (!WEB_BUILD) throw new Error('kit.config.js names no version: the web build h
 export default defineConfig(async () => ({
   resolve: { alias: [LIB_ALIAS] },
   // The page modules a worker cannot load are replaced by stand-ins in the WORKER passes only.
-  worker: { plugins: () => [workerStandIns()] },
+  // A demo build swaps the WASM modules in the worker passes too: three workers import the loader.
+  worker: { plugins: () => [workerStandIns(), ...(isDemoBuild() ? [demoBuild()] : [])] },
   build: {
     // The app's shared chunk measures 1,058.59 kB (2026-12-08), the largest after it is the lazy
     // mediabunny encoder at 763.69 kB. The limit is that measured size rounded up, so the warning
@@ -175,6 +177,9 @@ export default defineConfig(async () => ({
     'import.meta.env.VITE_WEB_BUILD': JSON.stringify(WEB_BUILD),
   },
   plugins: [
+    // `bun run demo` ONLY: fictional MLS service, WASM stubs, fake network. Chosen here, when the
+    // config loads, and never carried into a bundle (docs/wiki/frontend/demo-mode.md).
+    ...(isDemoBuild() ? [demoBuild()] : []),
     platformMlsService(),
     tailwindcss(),
     // Paraglide must compile before SvelteKit so the generated runtime in
@@ -303,19 +308,22 @@ export default defineConfig(async () => ({
     // path it has ever served is `/api/channels/...`, and no line of the frontend asks for the bare
     // one. The rule pointed a path nobody requests at a service that would have 404'd it. Deleted
     // with the branch it was supposed to justify.
-    proxy: {
-      '/api': {
-        target: `http://localhost:${devApiPort}`,
-        changeOrigin: true,
-        ws: true,
-      },
-      '/ws': {
-        target: 'ws://localhost:3000',
-        ws: true,
-        changeOrigin: true,
-        rewrite: () => '/api/ws',
-      },
-    },
+    // A demo build (CANARI_DEMO=1) answers from fixtures: it must never proxy to a local backend.
+    proxy: isDemoBuild()
+      ? undefined
+      : {
+          '/api': {
+            target: `http://localhost:${devApiPort}`,
+            changeOrigin: true,
+            ws: true,
+          },
+          '/ws': {
+            target: 'ws://localhost:3000',
+            ws: true,
+            changeOrigin: true,
+            rewrite: () => '/api/ws',
+          },
+        },
     watch: {
       // 3. tell Vite to ignore watching `src-tauri` and all Rust build artifacts.
       // mls-core/target and mls-wasm/target contain hundreds of thousands of files

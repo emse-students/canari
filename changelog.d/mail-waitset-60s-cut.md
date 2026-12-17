@@ -1,3 +1,0 @@
-### Fixed - new mail was seen up to 5 minutes late on the web, and the sealed-draft log was one line per keystroke
-
-The new-mail wait asked Zimbra for 60 s and a hop in front of the relay cut a silent connection at exactly 60 s, so every wait ended as a transport failure and the retry ladder climbed to 5 minutes. The wait now asks for 30 s (answered after ~33 s, under the smallest hop bound), the relay pings an idle connection every 20 s, and a wait cut after blocking is the normal cycle that reopens at once instead of a rung of the ladder ([bound chain](docs/wiki/mail-client-transport.md#the-bound-chain)). The mail being written is now logged as kept once per composition, not on every keystroke.

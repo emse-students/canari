@@ -41,6 +41,8 @@
   import { refusalCode } from '$lib/utils/apiRefusal';
   import { describeRefusalCode } from '$lib/utils/refusalCodes';
   import { searchDirectory, type DirectoryUserRow } from '$lib/profile/api';
+  import { searchDirectoryCopied } from '$lib/profile/directoryCopy';
+  import SavedCopyNotice from '$lib/components/layout/SavedCopyNotice.svelte';
   import { listAssociationDirectory, type Association } from '$lib/associations/api';
   import { currentUserId, fetchMyProfile } from '$lib/stores/user';
   import { m } from '$lib/paraglide/messages';
@@ -108,6 +110,8 @@
   let loading = $state(false);
   let loadingMore = $state(false);
   let error = $state('');
+  /** True while the results drawn are the device's saved copy (the server was unreachable). */
+  let fromCopy = $state(false);
   /** A failed "Voir plus": its own line under the button, the list stays on screen. */
   let moreError = $state('');
   /** The last search was emptied of every criterion: say why the list went away. */
@@ -270,6 +274,7 @@
       searched = false;
       results = [];
       total = 0;
+      fromCopy = false;
       loading = false;
       return;
     }
@@ -277,16 +282,18 @@
     searched = true;
     cleared = false;
     try {
-      const res = await searchDirectory({ ...paramsOf(next), limit: PAGE_SIZE });
+      const read = await searchDirectoryCopied({ ...paramsOf(next), limit: PAGE_SIZE });
       if (!latest.isCurrent(mine)) return;
-      results = res.users;
-      total = res.total;
+      results = read.value.users;
+      total = read.value.total;
+      fromCopy = read.fromCopy;
     } catch (err) {
       if (!latest.isCurrent(mine)) return;
       Log.d('directory', 'search failed', err);
       error = describeRefusalCode(refusalCode(err)) ?? m.directory_search_error_fallback();
       results = [];
       total = 0;
+      fromCopy = false;
     } finally {
       if (latest.isCurrent(mine)) loading = false;
     }
@@ -510,6 +517,9 @@
       {/if}
     {/snippet}
 
+    {#if fromCopy && !error && !loading}
+      <SavedCopyNotice />
+    {/if}
     {#if error}
       <p class="text-red-err text-sm" role="alert">{error}</p>
     {:else if loading}

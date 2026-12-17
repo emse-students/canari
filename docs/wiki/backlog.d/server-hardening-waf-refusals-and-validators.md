@@ -32,17 +32,6 @@ free-form objects in `social-service` (2026-12-15: `ReorderMembersDto.userIds`, 
 baseline line, and the guard fails if a line is left behind. Mechanism and rule:
 [request-body-ceiling](../infrastructure/request-body-ceiling.md).
 
-### P3 - Four readers still answer "is this caller a member of this group"
-
-
-The group-keyed gates of `members.controller.ts` and `invitations.controller.ts` now share ONE read,
-`standingOnGroupById` (`utils/group-membership.ts`), with a spec per gate
-(`group-caller-standing.spec.ts`). What remains: it sits beside `callerSeatStanding` (the seat),
-`standingOnGroupOfKind` (the acting read, admits a key group from an active device row) and
-`assertCallerActsOnGroup`, and the two families answer a key-distribution group DIFFERENTLY on purpose
-(the gates are roster-keyed and refuse it, the acting read admits it). Fold `standingOnGroupById` into
-`standingOnGroupOfKind` as one function taking the intent (roster gate or acting route), so a group-keyed
-route has one answer, and keep a spec per route.
 
 ### P3 - what the production log read of the `1.7.0` stable day left unexplained: one line remains (2026-11-18)
 

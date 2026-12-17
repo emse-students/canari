@@ -703,28 +703,12 @@ export type GroupStandingRepos = {
 };
 
 /**
- * Where `userId` stands on `groupId`, asked of the table that records membership for the group's
- * KIND: a key-distribution group (`distributionWorkspaceId` or `distributionChannelId` set) is
- * recorded per DEVICE and never on the user roster, so it answers `admitted` from an ACTIVE device
- * row and has no `awaiting` state; every other group answers {@link callerSeatStanding}.
- *
- * THE ONE KIND-AWARE READ: `MessagingService.memberOfGroupKind` and
- * {@link assertCallerActsOnGroup} both go through it, so the two cannot disagree about a key group.
- *
- * @param group the `dm_groups` row when the caller already read it, `null` when it is absent.
+ * How a key-distribution group is answered: `device` reads its ACTIVE device row (membership of the
+ * group for the MLS routes), `no-roster` answers `key_distribution` WITHOUT reading any row (the
+ * roster-keyed gates: an active device there is an entitled community member, never a member of a
+ * roster that does not exist, so it may not remove others, mint links or vouch).
  */
-export async function standingOnGroupOfKind(
-  repos: Pick<GroupStandingRepos, 'seats' | 'devices'>,
-  group: Pick<Group, 'distributionWorkspaceId' | 'distributionChannelId'> | null,
-  groupId: string,
-  userId: string
-): Promise<SeatStanding | null> {
-  if (isKeyDistributionGroup(group)) {
-    const device = await repos.devices.findOne({ where: { groupId, userId, status: 'active' } });
-    return device ? 'admitted' : null;
-  }
-  return callerSeatStanding(repos.seats, groupId, userId);
-}
+export type KeyGroupReading = 'device' | 'no-roster';
 
 /**
  * Where a caller stands on a group the group-keyed controllers (members, invitations) gate: a roster
@@ -733,6 +717,51 @@ export async function standingOnGroupOfKind(
  * `mls/distribution-groups` ones. Typed at the source so no gate reads it as a membership.
  */
 export type GroupGateStanding = SeatStanding | 'key_distribution' | null;
+
+/**
+ * Where `userId` stands on `groupId`, asked of the table that records membership for the group's
+ * KIND: a key-distribution group (`distributionWorkspaceId` or `distributionChannelId` set) is
+ * recorded per DEVICE and never on the user roster, so it answers `admitted` from an ACTIVE device
+ * row (`keyGroups: 'device'`, the default) or `key_distribution` (`'no-roster'`); every other
+ * group answers {@link callerSeatStanding}.
+ *
+ * THE ONE KIND-AWARE READ: `MessagingService.memberOfGroupKind`, {@link assertCallerActsOnGroup} and
+ * {@link standingOnGroupById} all go through it, so they cannot disagree about a key group.
+ *
+ * @param group the `dm_groups` row when the caller already read it, `null` when it is absent.
+ */
+export async function standingOnGroupOfKind(
+  repos: Pick<GroupStandingRepos, 'seats' | 'devices'>,
+  group: Pick<Group, 'distributionWorkspaceId' | 'distributionChannelId'> | null,
+  groupId: string,
+  userId: string,
+  keyGroups?: 'device'
+): Promise<SeatStanding | null>;
+export async function standingOnGroupOfKind(
+  repos: Pick<GroupStandingRepos, 'seats'>,
+  group: Pick<Group, 'distributionWorkspaceId' | 'distributionChannelId'> | null,
+  groupId: string,
+  userId: string,
+  keyGroups: 'no-roster'
+): Promise<GroupGateStanding>;
+export async function standingOnGroupOfKind(
+  repos: Pick<GroupStandingRepos, 'seats'> & Partial<Pick<GroupStandingRepos, 'devices'>>,
+  group: Pick<Group, 'distributionWorkspaceId' | 'distributionChannelId'> | null,
+  groupId: string,
+  userId: string,
+  keyGroups: KeyGroupReading = 'device'
+): Promise<GroupGateStanding> {
+  if (isKeyDistributionGroup(group)) {
+    if (keyGroups === 'no-roster') return 'key_distribution';
+    // The overloads guarantee it: only the 'device' reading carries the device repository.
+    if (!repos.devices) {
+      throw new Error('standingOnGroupOfKind: the device reading needs the devices repository');
+    }
+    const device = await repos.devices.findOne({ where: { groupId, userId, status: 'active' } });
+    return device ? 'admitted' : null;
+  }
+  return callerSeatStanding(repos.seats, groupId, userId);
+}
 
 /**
  * The standing of a caller that holds only the group's ID, for the ROSTER-KEYED gates (member add,
@@ -760,9 +789,7 @@ export async function standingOnGroupById(
           where: { id: groupId },
           select: { id: true, distributionWorkspaceId: true, distributionChannelId: true },
         })) ?? null);
-  const standing: GroupGateStanding = isKeyDistributionGroup(group)
-    ? 'key_distribution'
-    : await callerSeatStanding(repos.seats, groupId, userId);
+  const standing = await standingOnGroupOfKind(repos, group, groupId, userId, 'no-roster');
   logger.debug(
     `[STANDING] group=${groupId.slice(0, 8)} user=${cutUserId(userId)} standing=${standing ?? 'none'}`
   );

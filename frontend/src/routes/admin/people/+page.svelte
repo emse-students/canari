@@ -217,6 +217,7 @@
 <PageHeader title={m.admin_card_users_label()} subtitle={m.admin_users_subtitle()}>
   {#snippet actions()}
     <Button
+      requiresServer
       variant="ghost"
       icon
       onclick={load}
@@ -244,7 +245,7 @@
         placeholder={m.admin_users_search_placeholder()}
       />
     </div>
-    <Button type="submit" variant="secondary" disabled={loading}>
+    <Button requiresServer type="submit" variant="secondary" disabled={loading}>
       {m.admin_people_search_button()}
     </Button>
   </form>
@@ -314,6 +315,7 @@
 
           <div class="flex shrink-0 items-center gap-3">
             <Button
+              requiresServer
               variant="ghost"
               icon
               onclick={() => void startEdit(user)}
@@ -334,7 +336,7 @@
       {/each}
     </ul>
     {#if next}
-      <Button variant="secondary" onclick={loadMore} loading={moreBusy}>
+      <Button requiresServer variant="secondary" onclick={loadMore} loading={moreBusy}>
         {m.admin_people_load_more()}
       </Button>
     {/if}
@@ -361,7 +363,12 @@
         {/each}
       </ul>
       {#if journalNext}
-        <Button variant="secondary" onclick={loadMoreJournal} loading={journalMoreBusy}>
+        <Button
+          requiresServer
+          variant="secondary"
+          onclick={loadMoreJournal}
+          loading={journalMoreBusy}
+        >
           {m.admin_users_journal_more()}
         </Button>
       {/if}
