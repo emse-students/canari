@@ -1,4 +1,5 @@
 <script module lang="ts">
+  import Button from '$lib/components/ui/Button.svelte';
   /**
    * The bar's layout, by CSS alone (owner, 2026-11-19): a column in portrait, where the width is the
    * scarce side, a ROW in landscape (desktop and a phone held sideways), where the height is - five
@@ -34,8 +35,8 @@
   data-live-reactions
 >
   {#each LIVE_REACTION_KINDS as kind (kind)}
-    <button
-      type="button"
+    <Button
+      variant="bare"
       class="ui-icon-button bg-cn-scrim/50 hover:bg-cn-scrim/70 rounded-full text-xl outline-none focus-visible:ring-2 focus-visible:ring-white motion-safe:active:scale-90"
       aria-label={m.live_reaction_send({ name: liveReactionLabel(kind) })}
       title={liveReactionLabel(kind)}
@@ -43,6 +44,6 @@
       data-live-reaction={kind}
     >
       <EmojiText text={liveReactionEmoji(kind)} />
-    </button>
+    </Button>
   {/each}
 </div>

@@ -1,4 +1,5 @@
 <script lang="ts">
+  import Button from '$lib/components/ui/Button.svelte';
   import { Keyboard, X } from '@lucide/svelte';
   import { coversScreen } from '$lib/actions/coversScreen.svelte';
   import { m } from '$lib/paraglide/messages';
@@ -79,7 +80,8 @@
     <GifGrid {active} {onPick} {onSearchFocusChange}>
       {#snippet trailing()}
         {#if fullscreen}
-          <button
+          <Button
+            variant="bare"
             type="button"
             onmousedown={keepFocus}
             onclick={onClose}
@@ -88,9 +90,10 @@
             class="ui-icon-button text-text-muted rounded-xl hover:bg-black/5 dark:hover:bg-white/10"
           >
             <X size={20} />
-          </button>
+          </Button>
         {:else}
-          <button
+          <Button
+            variant="bare"
             type="button"
             onclick={onKeyboard}
             aria-label={m.chat_gif_back_to_keyboard_label()}
@@ -98,7 +101,7 @@
             class="ui-icon-button text-text-muted rounded-xl hover:bg-black/5 dark:hover:bg-white/10"
           >
             <Keyboard size={20} />
-          </button>
+          </Button>
         {/if}
       {/snippet}
     </GifGrid>

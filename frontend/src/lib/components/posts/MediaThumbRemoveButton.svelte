@@ -15,9 +15,11 @@
     label: string;
     title?: string;
     onclick: () => void;
+    /** Where it sits: the corner of its thumbnail by default, or any placement a tile of its own needs. */
+    class?: string;
   }
 
-  let { label, title, onclick }: Props = $props();
+  let { label, title, onclick, class: placement = 'absolute top-1 right-1' }: Props = $props();
 </script>
 
 <Button
@@ -25,7 +27,7 @@
   {onclick}
   aria-label={label}
   {title}
-  class="absolute top-1 right-1 flex size-7 items-center justify-center rounded-full bg-black/60 text-white outline-none before:absolute before:-inset-2 before:content-[''] hover:bg-red-500 focus-visible:ring-2 focus-visible:ring-red-400"
+  class="{placement} flex size-7 items-center justify-center rounded-full bg-black/60 text-white outline-none before:absolute before:-inset-2 before:content-[''] hover:bg-red-500 focus-visible:ring-2 focus-visible:ring-red-400"
 >
   <X size={14} strokeWidth={2.5} />
 </Button>

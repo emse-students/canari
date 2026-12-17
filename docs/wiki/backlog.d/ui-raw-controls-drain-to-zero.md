@@ -16,19 +16,7 @@ button becomes `{@attach fromAction(action, () => params)}`.
 
 **Check:** in `frontend/`, `CANARI_RATCHET_WRITE=1 bun x vitest run src/lib/styles/controlsGuard.test.ts`
 and commit the lowered ratchet file; every file of the zone must be gone from it, or the pull request says
-which component is missing. Zone 1/8 (posts and channels) shipped.
-
-### P2 - Controls drain 2/8: associations, institutions, shop (92 raw controls, 33 files)
-
-Zone: the association pages and their edit hubs, lists, institutions, the shop, the join pages (partly shipped: `shop/AmountPicker`, `PartnershipCardList`, `ProductPurchaseButton`, see `changelog.d/raw-controls-drain-moderation-settings-shop.md`). Done when its files are gone from the ratchet file.
-
-### P2 - Controls drain 3/8: chat and sidebar (98 raw controls, 24 files)
-
-Zone: chat and sidebar. Done when its files are gone from the ratchet file.
-
-### P2 - Controls drain 4/8: messages, live, notifications (83 raw controls, 26 files)
-
-Zone: messages, live, notifications. Done when its files are gone from the ratchet file.
+which component is missing. Zones 1/8 (posts and channels) and 2/8, 3/8, 4/8 (associations and shop, chat and sidebar, messages, live and notifications) shipped; `animate:` and `transition:` cannot sit on a component, so the element carrying them is a wrapping `div`.
 
 ### P2 - Controls drain 5/8: forms and pricing (100 raw controls, 19 files)
 

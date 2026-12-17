@@ -1,4 +1,5 @@
 <script lang="ts">
+  import Button from '$lib/components/ui/Button.svelte';
   /**
    * THE AUTHOR'S INBOX OF REPUBLICATION REQUESTS (D38b).
    *
@@ -33,6 +34,7 @@
   import { showToast } from '$lib/stores/toast.svelte';
   import { Log } from '$lib/utils/Log';
   import { m } from '$lib/paraglide/messages';
+  import EmptyState from '$lib/components/shared/EmptyState.svelte';
 
   let requests = $state<RepublicationRequest[]>([]);
   let loading = $state(true);
@@ -119,10 +121,12 @@
       ></div>
     </div>
   {:else if requests.length === 0}
-    <div class="text-text-muted flex flex-col items-center gap-3 py-16">
-      <Inbox size={40} strokeWidth={1.5} class="opacity-40" />
-      <p class="text-sm">{m.republication_requests_empty()}</p>
-    </div>
+    <EmptyState
+      layout="inline"
+      titleLevel="p"
+      icon={Inbox}
+      title={m.republication_requests_empty()}
+    />
   {:else}
     <ul class="space-y-3">
       {#each requests as request (request.id)}
@@ -178,22 +182,19 @@
             <p class="text-text-muted text-sm italic">{m.asso_republications_subject_gone()}</p>
           {/if}
           <div class="flex justify-end gap-2">
-            <button
-              type="button"
-              class="text-text-muted rounded-lg px-4 py-2 text-sm font-semibold transition-colors hover:bg-black/5 disabled:opacity-40"
+            <Button
+              variant="ghost"
               disabled={busy !== null}
               onclick={() => answer(request, 'refuse')}
             >
               {m.republication_requests_refuse()}
-            </button>
-            <button
-              type="button"
-              class="bg-accent text-on-accent hover:bg-accent-hover rounded-lg px-4 py-2 text-sm font-semibold transition-colors disabled:opacity-40"
+            </Button>
+            <Button
               disabled={busy !== null || !request.details}
               onclick={() => answer(request, 'accept')}
             >
               {m.republication_requests_accept()}
-            </button>
+            </Button>
           </div>
         </li>
       {/each}

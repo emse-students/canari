@@ -76,6 +76,7 @@ describe('an icon-only control names itself with ONE key when the hint and the n
    * honest without breaking when one of them is reworded.
    */
   it('actually finds the two-key elements it claims to check', () => {
-    expect(PAIRS.length).toBeGreaterThan(20);
+    // 20 measured 2026-12-17, three fewer since the composer crosses became `MediaThumbRemoveButton` (one `label`, one `title`).
+    expect(PAIRS.length).toBeGreaterThan(14);
   });
 });

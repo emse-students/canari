@@ -1,4 +1,6 @@
 <script lang="ts">
+  import { fromAction } from 'svelte/attachments';
+  import Button from '$lib/components/ui/Button.svelte';
   import { retryMediaOnReconnect } from '$lib/composables/useMediaReconnectRetry.svelte';
   import { MediaService } from '$lib/media';
   import type { MediaRef } from '$lib/media';
@@ -91,10 +93,11 @@
   });
 </script>
 
-<button
+<Button
+  variant="bare"
   type="button"
   onclick={onClick}
-  use:nearViewport={{ onnear: () => (isNear = true) }}
+  {@attach fromAction(nearViewport, () => ({ onnear: () => (isNear = true) }))}
   class="focus-visible:ring-accent-icon relative aspect-square w-full overflow-hidden rounded-lg bg-black/5 transition-opacity outline-none hover:opacity-90 focus-visible:ring-2 dark:bg-white/10"
   aria-label={failureLabel ?? label ?? m.chat_open_media_label()}
   title={failureLabel}
@@ -122,4 +125,4 @@
   {:else}
     <div class="h-full w-full animate-pulse bg-black/10 dark:bg-white/10"></div>
   {/if}
-</button>
+</Button>
