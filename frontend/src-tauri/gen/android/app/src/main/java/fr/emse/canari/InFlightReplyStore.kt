@@ -62,7 +62,10 @@ internal object InFlightReplyStore {
      */
     fun sweepAtStart(context: Context) {
         val all = prefs(context).all.mapNotNull { (id, value) -> (value as? String)?.let { parse(id, it) } }
-        val plan = InFlightReplies.plan(all, PROCESS_ID, MlsContextLoader.signedInUserId(context))
+        val plan = InFlightReplies.plan(all, PROCESS_ID, MlsContextLoader.readSignedIn(context))
+        if (plan.decide.isEmpty() && plan.drop.isEmpty() && all.isNotEmpty() && all.any { it.ownerProcess != PROCESS_ID }) {
+            Log.w(TAG, "sweepAtStart: the signed-in account could not be read - the records are kept for the next start")
+        }
         for (entry in plan.drop) {
             Log.w(TAG, "sweepAtStart: reply id=${entry.replyId.take(8)} belongs to an account no longer signed in - dropped, never re-posted")
             clear(context, entry.replyId)

@@ -1229,7 +1229,14 @@ class NotificationService: UNNotificationServiceExtension {
       NseLog.log.error("[CanariNSE] [PUSH_WAKE] ERROR fetch failed stage=\(stage, privacy: .public) - drawn as not loaded")
       noteCause("wake-\(stage)")
       trace?.outcome = "fallback"
-      noteWakeNoticeAnnouncement(queuedMessageId: queuedMessageId)
+      // THE ROW IS RECORDED AS ALERTED ONLY WHEN THE NOTICE REALLY ALERTS: a silent (passive) wake, or
+      // one carrying no sound, rang nobody - claiming its row would make the page show the real
+      // message quietly, and a mention would never ring.
+      if !silent, content.sound != nil {
+        noteWakeNoticeAnnouncement(queuedMessageId: queuedMessageId)
+      } else {
+        NseLog.log.notice("[CanariNSE] [ANNOUNCED] the wake notice is silent - its row is not claimed, the page alerts for the message")
+      }
       applyWakeUnavailable(content: content, locale: ctx.locale)
       finish()
     }

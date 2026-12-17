@@ -6978,7 +6978,7 @@ for every size, and nothing whole in the page above what the server could take a
   flag is an attribute of the directory and the sign-out mark lives in the app data directory, so the
   store opening needs nothing else.
 - **iOS wake notice.** A wake whose fetch is refused claims `row:<queuedMessageId>` in the announced
-  ledger (`announced::row_key`). The page sends the row it decrypted as `frameId`; a message whose row
+  ledger (`announced::row_key`) ONLY when its notice really alerts (not silent, a sound present). The page sends the row it decrypted as `frameId`; a message whose row
   was claimed is raised QUIETLY (`PageClaim::quiet`, a silent notification): the notice said only "not
   loaded", so the real text still reaches the reader (principle 2) and nothing alerts twice. The
   notice itself stays beside it: the app cannot know the extension's request identifier, and

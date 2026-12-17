@@ -32,6 +32,13 @@ object InFlightReplies {
         val ownerProcess: String,
     )
 
+    /** Who is signed in, as far as `push_context.json` could be read. */
+    sealed interface SignedIn {
+        data class Account(val id: String) : SignedIn
+        object Nobody : SignedIn
+        object Unknown : SignedIn
+    }
+
     /** What a start-of-process sweep does with the records it found. */
     data class Plan(val decide: List<Entry>, val drop: List<Entry>)
 
@@ -42,7 +49,11 @@ object InFlightReplies {
      * impossible by construction, not by timing. A record of another process is a dead handler's:
      * decided when it is the signed-in account's, dropped (its text never re-posted) when it is not.
      */
-    fun plan(records: List<Entry>, thisProcess: String, signedInAccount: String?): Plan {
+    fun plan(records: List<Entry>, thisProcess: String, signedIn: SignedIn): Plan {
+        // An account that could not be READ proves nothing: every record is kept for the next start,
+        // never dropped on a guess (the banner repair would be lost).
+        if (signedIn is SignedIn.Unknown) return Plan(emptyList(), emptyList())
+        val signedInAccount = (signedIn as? SignedIn.Account)?.id
         val dead = records.filter { it.ownerProcess != thisProcess }
         return Plan(
             decide = dead.filter { it.accountId == signedInAccount },

@@ -99,15 +99,23 @@ object MlsContextLoader {
      * (`ShortcutPublishGuard`). An unreadable file answers null and says so: refusing a shortcut is
      * the safe side.
      */
-    fun signedInUserId(context: Context): String? {
+    fun signedInUserId(context: Context): String? =
+        (readSignedIn(context) as? fr.emse.canari.push.InFlightReplies.SignedIn.Account)?.id
+
+    /** [signedInUserId] with the third answer an unreadable file deserves: unknown, not "nobody". */
+    fun readSignedIn(context: Context): fr.emse.canari.push.InFlightReplies.SignedIn {
         val file = File(tauriDataDir(context), "push_context.json")
-        if (!file.exists()) return null
+        if (!file.exists()) return fr.emse.canari.push.InFlightReplies.SignedIn.Nobody
         return try {
             val j = JSONObject(file.readText())
-            if (PushContextVerdict.of { j.optString(it) } == PushContextVerdict.Usable) j.optString("userId") else null
+            if (PushContextVerdict.of { j.optString(it) } == PushContextVerdict.Usable) {
+                fr.emse.canari.push.InFlightReplies.SignedIn.Account(j.optString("userId"))
+            } else {
+                fr.emse.canari.push.InFlightReplies.SignedIn.Nobody
+            }
         } catch (e: Exception) {
-            Log.w("MlsContextLoader", "signedInUserId: push_context.json unreadable (${e.javaClass.simpleName}) - taken as signed out")
-            null
+            Log.w("MlsContextLoader", "readSignedIn: push_context.json unreadable (${e.javaClass.simpleName}) - unknown")
+            fr.emse.canari.push.InFlightReplies.SignedIn.Unknown
         }
     }
 

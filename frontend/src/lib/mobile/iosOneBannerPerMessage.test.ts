@@ -161,6 +161,11 @@ describe('iOS: one notification per message, whichever process draws it', () => 
     const failed = bodyOf(nse, 'case .failed(let stage):', '\n    }\n');
     expect(failed).toContain('noteWakeNoticeAnnouncement(queuedMessageId: queuedMessageId)');
     expect(failed.indexOf('noteWakeNoticeAnnouncement')).toBeLessThan(failed.indexOf('finish()'));
+    // Only a notice that REALLY alerts records its row: a silent (passive) wake or one with no sound
+    // rang nobody, and claiming it would make the page show a mention quietly.
+    expect(failed).toMatch(
+      /if !silent, content\.sound != nil \{\s*noteWakeNoticeAnnouncement\(queuedMessageId: queuedMessageId\)/
+    );
     expect(nse).toContain('canari_announced_row_key(queuedMessageId)');
     expect(ffi).toContain('pub unsafe extern "C" fn canari_announced_row_key(');
     expect(nseFfi).toContain('char *canari_announced_row_key(const char *frame_id);');
