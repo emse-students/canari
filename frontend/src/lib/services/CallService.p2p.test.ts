@@ -7395,6 +7395,8 @@ describe('a group call, client side (WP-GC2)', () => {
     await answeredMember(service, { others: 0 });
 
     expect(get(service.callState)).toBe('incall');
+    // The call screen says it waits alone, so the way out is plain.
+    expect(get(service.waitingForCaller)).toBe(true);
     const { showToast } = await import('$lib/stores/toast.svelte');
     vi.mocked(showToast).mockClear();
 

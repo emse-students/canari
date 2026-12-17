@@ -658,6 +658,7 @@
   "call_group_already_over": "Cet appel de groupe est déjà terminé.",
   "call_ongoing_bar_text": "Un appel de groupe est en cours ici",
   "call_ongoing_bar_join": "Rejoindre",
+  "call_waiting_for_caller": "Personne d'autre n'est là pour l'instant. Raccroche si l'appelant ne vient pas.",
   "call_group_client_too_old": "Mettez l'application à jour pour rejoindre cet appel de groupe.",
   "call_setup_failed": "L'appel n'a pas pu démarrer. Réessayez dans un instant.",
   "call_group_send_held": "Votre micro et votre caméra sont suspendus dans cet appel : le groupe a changé et le chiffrement de l'appel n'a pas encore pu suivre. Cela reprend tout seul, sinon raccrochez et rappelez.",

@@ -84,6 +84,19 @@ describe('CallsService', () => {
     sendVoipPush: jest.fn(),
   };
   const redisStore = new Map<string, string>();
+  /**
+   * When each key written WITH a TTL dies (epoch ms on `Date.now()`, which a test controls). A key
+   * set without one lives for ever; an expired key is read as absent, as Redis does.
+   */
+  const redisExpiry = new Map<string, number>();
+  const alive = (key: string): boolean => {
+    const at = redisExpiry.get(key);
+    if (at !== undefined && Date.now() >= at) {
+      redisStore.delete(key);
+      redisExpiry.delete(key);
+    }
+    return redisStore.has(key);
+  };
   /** The sets (`SADD`) the ring ledgers use; cleared with the store. */
   const redisSets = new Map<string, Set<string>>();
   const redis = {
@@ -100,18 +113,28 @@ describe('CallsService', () => {
     ),
     /** The gateway's subscriber count; one per publish unless a test says nobody listens. */
     publish: jest.fn((_channel: string, _message: string) => Promise.resolve(1)),
-    get: jest.fn((key: string) => Promise.resolve(redisStore.get(key) ?? null)),
-    exists: jest.fn((key: string) => Promise.resolve(redisStore.has(key) ? 1 : 0)),
+    get: jest.fn((key: string) =>
+      Promise.resolve(alive(key) ? (redisStore.get(key) ?? null) : null)
+    ),
+    exists: jest.fn((key: string) => Promise.resolve(alive(key) ? 1 : 0)),
     // Honours `NX` as Redis does: no write, and `null`, when the key already exists.
     set: jest.fn((key: string, value: string, ...args: (string | number)[]) => {
-      if (args.includes('NX') && redisStore.has(key)) return Promise.resolve(null);
+      if (args.includes('NX') && alive(key)) return Promise.resolve(null);
       redisStore.set(key, value);
+      redisExpiry.delete(key);
+      const unit = args.indexOf('EX') >= 0 ? 'EX' : args.indexOf('PX') >= 0 ? 'PX' : null;
+      if (unit) {
+        const n = Number(args[args.indexOf(unit) + 1]);
+        redisExpiry.set(key, Date.now() + (unit === 'EX' ? n * 1000 : n));
+      }
       return Promise.resolve('OK');
     }),
     /** Every key in this fake lives the binding's full TTL; a missing key is -2, as in Redis. */
-    pttl: jest.fn((key: string) =>
-      Promise.resolve(redisStore.has(key) ? (60 + 4 * 60 * 60) * 1000 : -2)
-    ),
+    pttl: jest.fn((key: string) => {
+      if (!alive(key)) return Promise.resolve(-2);
+      const at = redisExpiry.get(key);
+      return Promise.resolve(at === undefined ? (60 + 4 * 60 * 60) * 1000 : at - Date.now());
+    }),
     /** The window's hold and release scripts, emulated step by step (each is atomic in Redis). */
     eval: jest.fn((script: string, _n: number, ...args: Array<string | number>) => {
       if (script.includes("'incr'")) {
@@ -188,6 +211,7 @@ describe('CallsService', () => {
   beforeEach(async () => {
     jest.clearAllMocks();
     redisStore.clear();
+    redisExpiry.clear();
     redisSets.clear();
     callsMode = 'audio_video';
     groupCallsMode = 'off';
@@ -2882,6 +2906,41 @@ describe('CallsService', () => {
           const { roomToken } = await service.requestRoomToken('c', 'group-1', roomId, '2');
 
           expect(typeof roomToken).toBe('string');
+        });
+
+        it('an ended call stays refused and unlisted far past the 60 s the mark once lived', async () => {
+          jest.spyOn(Logger.prototype, 'log').mockImplementation(() => {});
+          jest.spyOn(Logger.prototype, 'warn').mockImplementation(() => {});
+          const roomId = await openWithJoiner();
+          pushTokenRepo.find.mockResolvedValue([]);
+          await service.onRoomEmptyStated(roomId);
+          groupMemberRepo.findOne.mockResolvedValue({ groupId: 'group-1', userId: 'c' });
+
+          // An hour later: the ring window and the old 60 s mark are long gone, the binding is not.
+          jest.spyOn(Date, 'now').mockReturnValue(Date.now() + 60 * 60 * 1000);
+          expect(await service.ongoingGroupCall('c', 'group-1', '2')).toEqual({ ongoing: null });
+          await expect(service.requestRoomToken('c', 'group-1', roomId, '2')).rejects.toThrow(
+            GoneException
+          );
+          // A late replay of the statement revives nothing and ends nothing else.
+          expect(await service.onRoomEmptyStated(roomId)).toEqual({ notified: null });
+        });
+
+        it('a relayed room (sfu, cloudflare) is never listed nor joined past its ring window', async () => {
+          jest.spyOn(Logger.prototype, 'log').mockImplementation(() => {});
+          jest.spyOn(Logger.prototype, 'warn').mockImplementation(() => {});
+          groupCallsMode = 'mesh';
+          callRelay = 'call-service';
+          pushTokenRepo.find.mockResolvedValue([]);
+          const { roomId } = await service.initiateCall('caller', 'group-1', false, 3);
+          await service.ringGroup('caller', 'group-1', roomId, false);
+          pastTheWindow();
+          groupMemberRepo.findOne.mockResolvedValue({ groupId: 'group-1', userId: 'c' });
+
+          expect(await service.ongoingGroupCall('c', 'group-1', '3')).toEqual({ ongoing: null });
+          await expect(service.requestRoomToken('c', 'group-1', roomId, '3')).rejects.toThrow(
+            GoneException
+          );
         });
 
         it('refuses it once the call is over, however the end was stated', async () => {

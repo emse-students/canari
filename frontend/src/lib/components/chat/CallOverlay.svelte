@@ -912,6 +912,11 @@
             {statusText}
           </p>
         {/if}
+        {#if call.waitingForCaller}
+          <p class="mt-1 text-sm text-white/75" data-testid="call-waiting-for-caller">
+            {m.call_waiting_for_caller()}
+          </p>
+        {/if}
         {#if micNotice}
           <p
             class="text-accent-text mt-1 inline-flex max-w-full items-center gap-2 text-sm"

@@ -631,7 +631,7 @@ export class CallsService implements OnModuleInit, OnModuleDestroy {
       );
       throw new GoneException('This call is over');
     }
-    if (Date.now() > answerBy && binding.maxSeats !== undefined) {
+    if (Date.now() > answerBy && binding.maxSeats !== undefined && binding.mode === undefined) {
       // A GROUP call is joined while it lasts, not only while it rings: the window is the ring's,
       // and the room outlives it. What ends the call is a FACT, never this clock: the caller's
       // ring-end, or the relay's statement that the room is empty ({@link onRoomEmptyStated}), both
@@ -705,7 +705,16 @@ export class CallsService implements OnModuleInit, OnModuleDestroy {
     const roomId = await this.redis.get(callGroupLiveKey(groupId));
     if (!roomId) return none;
     const binding = await this.readRoomBinding(roomId);
-    if (!binding || binding.groupId !== groupId || binding.maxSeats === undefined) return none;
+    // Only the MESH is listed: a relayed room (`sfu`, `cloudflare`) never states its emptiness, so
+    // nothing durable would end it and it stays an answer-window call.
+    if (
+      !binding ||
+      binding.groupId !== groupId ||
+      binding.maxSeats === undefined ||
+      binding.mode !== undefined
+    ) {
+      return none;
+    }
     const [answerBy, ringEnded] = await Promise.all([
       this.redis.get(callAnswerByKey(roomId)),
       this.redis.get(callRingEndedKey(roomId)),
@@ -1793,13 +1802,7 @@ export class CallsService implements OnModuleInit, OnModuleDestroy {
       );
       return { notified: null };
     }
-    const marked = await this.redis.set(
-      callRingEndedKey(callId),
-      'room-empty',
-      'EX',
-      CALL_RING_TIMEOUT_SEC,
-      'NX'
-    );
+    const marked = await this.writeEndedMark(callId, 'room-empty', true);
     if (marked !== 'OK') {
       this.logger.log(
         `[ring] room-empty stated for room=${callId}: the ring had already ended - nothing more to end`
@@ -2271,7 +2274,31 @@ export class CallsService implements OnModuleInit, OnModuleDestroy {
       this.logger.debug(`[ring-end] call=${callId} names no room of group=${groupId} - not marked`);
       return;
     }
-    await this.redis.set(callRingEndedKey(callId), reason, 'EX', CALL_RING_TIMEOUT_SEC);
+    await this.writeEndedMark(callId, reason, false);
+  }
+
+  /**
+   * WRITES THE END OF A CALL AS A DURABLE FACT: the `ring_ended` mark lives exactly as long as the
+   * room's binding (its remaining TTL, read here), never the 60 s ring window. A group room is
+   * joinable past its window, so the mark is the only thing that keeps a finished call unlisted
+   * (`ongoingGroupCall`) and refused (`requestRoomToken`) for as long as the binding could still name
+   * it. ONE fact, keyed by the room's own uuid: a replay or a late statement can only repeat the end
+   * of THAT room (`nx` keeps the first cause), and cannot touch another call. A binding already gone
+   * needs no mark - every join answers 410 without it. Returns `OK`, or `null` when nx found a mark
+   * or no binding is left to outlive.
+   */
+  private async writeEndedMark(callId: string, reason: string, nx: boolean): Promise<'OK' | null> {
+    const remainingMs = await this.redis.pttl(callRoomKey(callId));
+    if (remainingMs <= 0) {
+      this.logger.log(
+        `[ring-end] call=${callId} has no binding left (pttl=${remainingMs}) - nothing to mark`
+      );
+      return null;
+    }
+    const written = nx
+      ? await this.redis.set(callRingEndedKey(callId), reason, 'PX', remainingMs, 'NX')
+      : await this.redis.set(callRingEndedKey(callId), reason, 'PX', remainingMs);
+    return written === 'OK' ? 'OK' : null;
   }
 
   /**

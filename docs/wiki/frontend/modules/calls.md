@@ -2657,9 +2657,17 @@ a call is never left ringing for a room nobody holds).
 **2. An ongoing group call can be joined.**
 
 - **Server**: a GROUP room is joinable while it LASTS, not while its ring window lasts
-  (`requestRoomToken`: the window check is skipped for a group room). What ends a call is a fact,
-  never that clock: the caller's ring-end or the relay's statement above, both of which mark the ring
-  ended, which `room-token` still refuses (410). `GET /api/calls/ongoing?groupId=` (`ongoingGroupCall`)
+  (`requestRoomToken`: the window check is skipped for a MESH group room). What ends a call is a fact,
+  never that clock: the caller's ring-end or the relay's statement above, both of which write the
+  `ring_ended` mark, which `room-token` still refuses (410) and the list hides.
+  **THE MARK LIVES AS LONG AS THE BINDING** (`writeEndedMark`: `PX` = the binding's remaining TTL,
+  about 4 h, never the 60 s ring window; review of #5007: a 60 s mark let a finished call be listed
+  and tokened again at T+61 s). One fact, not two: it is keyed by the room's own uuid, written `NX`
+  (the first cause wins), so a replay or a late statement can only repeat the end of THAT room and
+  can neither revive it nor end another call; a binding already gone needs no mark (every join is a
+  410). **Relayed rooms (`sfu`, `cloudflare`) are neither listed nor joined past their ring window**:
+  they never state their emptiness, so nothing durable would end them. Pinned by a Redis fake that
+  honours TTLs on a controlled clock (`an ended call stays refused and unlisted far past the 60 s`). `GET /api/calls/ongoing?groupId=` (`ongoingGroupCall`)
   lists the conversation's one live group room whose ring has not ended and whose join this member
   would not be refused.
 - **Decision (reversible, 2026-12-17):** the list says JOINABLE, not OCCUPIED. The seat query the entry
@@ -2685,7 +2693,21 @@ a call is never left ringing for a room nobody holds).
   member WAITS for the pairing (`waitsForCaller`) instead of ending. It then ends on the caller's own
   hangup, or on the relay's statement; it never waits past a participant arriving.
 - **Left, named:** a call whose statement was lost and whose caller hung up before the answer is waited
-  in alone until the user hangs up (the statement failure is logged at error in call-service).
+  in alone until the user hangs up (the statement failure is logged at error in call-service). The
+  call screen says so while it lasts (`CallService.waitingForCaller`, `call_waiting_for_caller`), so
+  the exit is plain; nothing ends it on a clock.
+- **During a deploy overlap a room can be split across two replicas** (a seat taken by a replica that
+  is draining, another on its replacement): the lone replica would state emptiness for the shared room
+  id while the other half is alive. call-service holds no fact that tells this from a true emptiness
+  (the replicas share nothing, by design), so it is NOT refused there; the cost is a premature end of
+  the rings of a live call, bounded to the overlap window. Accepted and documented.
+- **Old builds (1.8.6 to 1.11.1), read in the code 2026-12-17:** the push is the existing
+  `call_ring_end` (Android `CanariFirebaseMessagingService` and iOS `CanariHandleBackgroundFrame` read
+  `callId` only; `reason` is logged), so native rings stop on any build. The realtime control frame of
+  the same type reaches only the page's dispatcher: an old bundle has no branch and logs the one
+  `frame type "call_ring_end" reached no handler` warning, nothing else. **A missed record cannot be
+  written twice** by `endRingFromServer` and the caller's later hangup: the final record writers refuse
+  a call id already in `endedCallIds` (`callSystemMessages.ts`).
 - **Owed (readings):** (a) on dev, three phones in a group call, the last two hang up together: the
   third's ring (CallKit on the iPhone 12, full-screen on the Mi 9T, app killed) stops; (b) a member
   who declined the ring joins the call from the bar of the conversation; (c) a release during a

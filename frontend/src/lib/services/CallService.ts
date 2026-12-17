@@ -767,6 +767,12 @@ export class CallService {
    */
   public ringingOut = writable<boolean>(false);
   /**
+   * This device answered a group call into an empty room the server still holds, and waits for its
+   * caller ({@link waitsForCaller}): the call screen says so, so the way out (hang up) is obvious
+   * when the caller never comes. Mirrors the private flag; false outside that wait.
+   */
+  public waitingForCaller = writable<boolean>(false);
+  /**
    * THE UI's "Reconnexion..." flag (`m.call_reconnecting()`): `true` while a call that had
    * connected is getting its connection back - this device's signalling is being resumed, the
    * other party's is (`PeerAway`), or the media path is down and being restarted. A network blip
@@ -2176,6 +2182,7 @@ export class CallService {
     if (this.currentCallId !== callId || get(this.callState) === 'idle') return true;
     if (stillHeld) {
       this.waitsForCaller = true;
+      this.waitingForCaller.set(true);
       appendLog(
         `[Call] group call ${callId}: answered into an empty room (others=0) but the server still holds the call - its caller may be handed to this replica, waiting for the pairing`
       );
@@ -2591,6 +2598,7 @@ export class CallService {
     this.currentRoomToken = null;
     this.handedOff = false;
     this.waitsForCaller = false;
+    this.waitingForCaller.set(false);
     this.iceServers = null;
     this.turnWithheldCode = null;
     this.incomingHasVideo = false;
