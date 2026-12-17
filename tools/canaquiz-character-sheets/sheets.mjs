@@ -97,6 +97,7 @@ h1{font-size:13px;margin:0 0 6px}.row{display:flex;align-items:flex-end}.lab{wid
 .clab{flex:none;margin-right:4px;font-size:10px;overflow:hidden;white-space:nowrap}.cell{flex:none;margin:0 4px 4px 0;background:${theme === 'dark' ? '#1c1c1c' : '#f0f2f5'};border-radius:6px}
 .cell svg{display:block;width:100%;height:100%}.cq-prop{animation:none}</style><body>${s.html}`;
 
+let failures = 0;
 const profile = join(outDir, '.chrome-profile');
 for (const [name, s] of sheets) {
   if (only && !only.includes(name)) continue;
@@ -107,7 +108,12 @@ for (const [name, s] of sheets) {
     // Chrome is started on its own throwaway profile and has exited when spawnSync returns.
     const r = spawnSync(defaultChrome(), ['--headless=new', '--disable-gpu', `--user-data-dir=${profile}`, '--no-first-run', `--window-size=${s.width},${s.height + 40}`, '--hide-scrollbars', `--screenshot=${png}`, 'file:///' + file.replace(/\\/g, '/')], { stdio: 'ignore', timeout: 60000 });
     rmSync(file);
+    if (r.status !== 0) failures++;
     console.log(r.status === 0 ? 'ok' : 'FAILED', png);
   }
 }
 rmSync(profile, { recursive: true, force: true });
+if (failures > 0) {
+  console.error(`${failures} sheets could not be rendered`);
+  process.exit(1);
+}

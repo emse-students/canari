@@ -1,6 +1,7 @@
 import { Log } from '$lib/utils/Log';
 import {
   DEFAULT_CHARACTER,
+  UNIFORM_NAVY_COLOUR,
   validateCharacter,
   type CanaquizCharacter,
   type CharacterField,
@@ -224,7 +225,7 @@ function hairFront(
 
 /* ================================ HATS ================================ */
 
-interface HatDef {
+export interface HatDef {
   /** `cover`: squashes the hair into a band under it; `perch`: sits on top of the hair, lifted by its volume. */
   mode: 'cover' | 'perch';
   /** Where the hat's lower edge lies (y) at a given x, for a covering hat. */
@@ -415,7 +416,7 @@ const halves = (dark: boolean): string => (dark ? P(LEFT_HALF, LIT) : P(RIGHT_HA
 const pair = (left: string, right: string, lit: string, shade: string): string =>
   P(left, lit) + P(right, shade);
 
-interface OutfitDef {
+export interface OutfitDef {
   /** The outfit is drawn in the outfit colour. */
   takesColour: boolean;
   /** A hood: worn up it replaces the hair it covers. */
@@ -436,7 +437,9 @@ const OUTFITS: readonly OutfitDef[] = [
     art: (c, _s, i) =>
       P(
         BODY,
-        i === 0 ? 'var(--color-cq-navy)' : `color-mix(in srgb, var(--color-cq-navy) 52%, ${c})`
+        i === UNIFORM_NAVY_COLOUR
+          ? 'var(--color-cq-navy)'
+          : `color-mix(in srgb, var(--color-cq-navy) 52%, ${c})`
       ) +
       P(
         '100,134 134,134 154,146 150,240 100,240',
@@ -739,6 +742,11 @@ function inlineTokenPaints(svg: string): string {
     const bare = tag.replace(
       /\s(fill|stroke)="(var\([^"]*\)|color-mix\([^"]*\))"/g,
       (_all, property: string, value: string) => {
+        // A colour the engine may not know (`color-mix`) comes after a plain `var()` it falls back to.
+        const fallback = value.startsWith('color-mix')
+          ? /var\([^)]*\)/.exec(value)?.[0]
+          : undefined;
+        if (fallback) declarations.push(property + ':' + fallback);
         declarations.push(property + ':' + value);
         return '';
       }
@@ -755,10 +763,24 @@ function inlineTokenPaints(svg: string): string {
  * eyebrows take it; the outfit colour only when the outfit or the hat is drawn in it. The ONE
  * declaration is `takesColour` on the outfit and hat tables above.
  */
-export function characterDrawsField(spec: CanaquizCharacter, field: CharacterField): boolean {
+export function characterDrawsField(
+  spec: CanaquizCharacter,
+  field: CharacterField,
+  tables: CharacterTables = CHARACTER_TABLES
+): boolean {
   if (field !== 'outfitColor') return true;
-  return (OUTFITS[spec.outfit]?.takesColour ?? false) || (HATS[spec.hat]?.takesColour ?? false);
+  return (
+    (tables.outfits[spec.outfit]?.takesColour ?? false) ||
+    (tables.hats[spec.hat]?.takesColour ?? false)
+  );
 }
+
+/** The tables the drawing reads; a test passes stubs to prove the picker logic against an outfit that takes no colour. */
+export interface CharacterTables {
+  hats: readonly (HatDef | null)[];
+  outfits: readonly OutfitDef[];
+}
+export const CHARACTER_TABLES: CharacterTables = { hats: HATS, outfits: OUTFITS };
 
 /**
  * The picker rows that have something to offer for `spec`, in their order. A hidden row keeps its
@@ -772,7 +794,11 @@ export function slotsDrawn<T extends { field: CharacterField }>(
 }
 
 /** The one drawing: a character as an SVG string, viewBox `22 -44 156 228`. Built only from catalogue indices and tokens. */
-export function characterSvg(requested: CanaquizCharacter, mood: CharacterMood): string {
+export function characterSvg(
+  requested: CanaquizCharacter,
+  mood: CharacterMood,
+  tables: CharacterTables = CHARACTER_TABLES
+): string {
   // A spec this build cannot draw (a stale or hostile value) is the default character, said at warn,
   // never an exception inside a render.
   const checked = validateCharacter(requested);
@@ -783,8 +809,8 @@ export function characterSvg(requested: CanaquizCharacter, mood: CharacterMood):
   const hc = HAIR_COLORS[spec.hairColor];
   const oc = OUTFIT_COLORS[spec.outfitColor];
   const m = FACES[mood] ?? FACES.happy;
-  const hat = HATS[spec.hat];
-  const outfit = OUTFITS[spec.outfit];
+  const hat = tables.hats[spec.hat];
+  const outfit = tables.outfits[spec.outfit];
   // A hat rides on a hair with volume (an afro is never squashed: no hat removes hair); on any other
   // hair a covering hat turns it into a band under the hat, a perching one leaves the dome.
   const rides = hat !== null && (hat.mode === 'perch' || HAIR_LIFT[spec.hair] > 0);

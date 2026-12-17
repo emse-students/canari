@@ -1,4 +1,5 @@
 import { readFileSync } from 'node:fs';
+import { m } from '$lib/paraglide/messages';
 import { join } from 'node:path';
 import { describe, expect, it, vi } from 'vitest';
 
@@ -13,6 +14,7 @@ import {
   CHARACTER_SIZES,
   CHARACTER_SLOTS,
   GAME_SLOTS,
+  characterOptionName,
   characterPageState,
   DEFAULT_CHARACTER,
   randomCharacter,
@@ -20,7 +22,7 @@ import {
   stepGameCharacter,
   validateCharacter,
 } from './character';
-import { characterDrawsField, characterSvg, slotsDrawn } from './characterArt';
+import { CHARACTER_TABLES, characterDrawsField, characterSvg, slotsDrawn } from './characterArt';
 
 const contractDir = join(process.cwd(), '..', 'libs', 'contracts');
 const CONTRACT = JSON.parse(readFileSync(join(contractDir, 'canaquiz-character.json'), 'utf8'));
@@ -179,6 +181,39 @@ describe('the rows the picker offers', () => {
               differs(spec, field)
             );
         }
+  });
+
+  it('hides the colour row for an outfit that takes none (a stub table, since every real outfit takes one)', () => {
+    const steel = {
+      takesColour: false,
+      art: () => '<polygon points="0,0 1,1 2,0" fill="var(--color-cq-armour)"/>',
+    };
+    const stub = {
+      hats: CHARACTER_TABLES.hats,
+      outfits: CHARACTER_TABLES.outfits.map((o, i) => (i === 7 ? steel : o)),
+    };
+    for (let hat = 0; hat < CHARACTER_SIZES.hat; hat++) {
+      const spec = { ...DEFAULT_CHARACTER, hat, outfit: 7 };
+      const changes = [1, 2, 3, 4, 5].some(
+        (c) =>
+          characterSvg({ ...spec, outfitColor: c }, 'happy', stub) !==
+          characterSvg(spec, 'happy', stub)
+      );
+      expect(characterDrawsField(spec, 'outfitColor', stub), `hat ${hat}`).toBe(changes);
+      // Only a hat that takes the colour keeps the row; the real tables keep it for the armour.
+      expect(characterDrawsField(spec, 'outfitColor')).toBe(true);
+    }
+    expect(slotsDrawn(CHARACTER_SLOTS, { ...DEFAULT_CHARACTER, outfit: 7 }).length).toBe(7);
+  });
+
+  it('names the navy of the uniform, and the real colour elsewhere', () => {
+    const slot = CHARACTER_SLOTS.find((x) => x.field === 'outfitColor')!;
+    expect(characterOptionName(slot, { ...DEFAULT_CHARACTER, outfit: 0, outfitColor: 0 })).toBe(
+      m.canaquiz_char_outfitcolor_navy()
+    );
+    expect(characterOptionName(slot, { ...DEFAULT_CHARACTER, outfit: 3, outfitColor: 0 })).toBe(
+      m.canaquiz_char_outfitcolor_0()
+    );
   });
 
   it('keeps the stored value of a hidden row and offers every slot to "Au hasard"', () => {

@@ -6,13 +6,14 @@
  * those pixels missing with the hat is the loss; anything over the threshold is listed and the run
  * fails, except the declared exceptions below.
  *
- *   bun tools/canaquiz-character-sheets/hair-loss.mjs [workDir]
+ *   bun tools/canaquiz-character-sheets/hair-loss.mjs
  *
  * Runs a headless Chrome of its own on a throwaway profile, exits when it has the answer.
  */
 import { spawnSync } from 'node:child_process';
-import { mkdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
-import { join, resolve } from 'node:path';
+import { mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
 import { defaultChrome } from '../headless-chrome/chrome.mjs';
 import { CHARACTER_SIZES, DEFAULT_CHARACTER, characterSvg, root } from './load.mjs';
 
@@ -26,8 +27,12 @@ const CRESTED = new Set(['crown', 'flowers']);
 const exempt = (hair, hat) =>
   PRESSES.has(`${hair}:*`) ? !(hair === 2 && CRESTED.has(HATS[hat])) : PRESSES.has(`${hair}:${HATS[hat]}`);
 
-const work = resolve(process.argv[2] ?? join(root, '..', 'canaquiz-hair-loss'));
-mkdirSync(work, { recursive: true });
+// A fresh directory of our own: the only thing this script ever deletes, on every exit path.
+const work = mkdtempSync(join(tmpdir(), 'canaquiz-hair-loss-'));
+const finish = (code) => {
+  rmSync(work, { recursive: true, force: true });
+  process.exit(code);
+};
 const css = readFileSync(join(root, 'frontend/src/app.css'), 'utf8');
 const tokens = Object.fromEntries([...css.matchAll(/^\s*(--color-cq-[a-z0-9-]+):\s*([^;]+);/gm)].map((x) => [x[1], x[2].trim()]));
 const resolveTokens = (svg, hair) =>
@@ -89,11 +94,10 @@ const r = spawnSync(
   ['--headless=new', '--disable-gpu', `--user-data-dir=${profile}`, '--no-first-run', '--virtual-time-budget=120000', '--dump-dom', 'file:///' + join(work, 'index.html').replace(/\\/g, '/')],
   { encoding: 'utf8', maxBuffer: 64 * 1024 * 1024, timeout: 180000 }
 );
-rmSync(profile, { recursive: true, force: true });
 const m = /RESULT(\[.*?\])END/s.exec(r.stdout ?? '');
 if (!m) {
   console.error('the browser gave no answer', r.status, (r.stderr ?? '').slice(0, 300));
-  process.exit(2);
+  finish(2);
 }
 let failed = 0;
 for (const row of JSON.parse(m[1])) {
@@ -106,5 +110,4 @@ for (const row of JSON.parse(m[1])) {
   }
 }
 console.log(failed === 0 ? 'no hat removes hair beyond the declared exceptions' : `${failed} combinations lose hair`);
-rmSync(work, { recursive: true, force: true });
-process.exit(failed === 0 ? 0 : 1);
+finish(failed === 0 ? 0 : 1);

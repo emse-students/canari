@@ -7,6 +7,7 @@
   import { Log } from '$lib/utils/Log';
   import {
     CHARACTER_SLOTS,
+    characterOptionName,
     DEFAULT_CHARACTER,
     randomCharacter,
     stepCharacter,
@@ -80,7 +81,7 @@
         >
         <div class="min-w-0 flex-1 text-center">
           <p class="text-text-muted text-xs">{slot.label()}</p>
-          <p class="truncate font-semibold">{slot.names[character[slot.field]]()}</p>
+          <p class="truncate font-semibold">{characterOptionName(slot, character)}</p>
         </div>
         <Button
           variant="soft"
