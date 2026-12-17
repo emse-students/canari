@@ -29,6 +29,10 @@
   } from '$lib/admin/usageDashboard';
   import { versionLabel } from '$lib/admin/presencePlatforms';
   import LineChart from '$lib/components/admin/LineChart.svelte';
+  import BarChart, { type Bar } from '$lib/components/admin/BarChart.svelte';
+  import { fetchAccountTotals, type AccountTotals } from '$lib/admin/accountTotals';
+  import { monthLabel } from '$lib/admin/storageObservatory';
+  import { getLocale } from '$lib/paraglide/runtime';
 
   /**
    * THE USAGE DASHBOARD (owner, 2026-11-16 and 2026-11-19; docs/wiki/usage-dashboard.md): who uses
@@ -39,6 +43,15 @@
   let view = $state<UsageView | null>(null);
   let loading = $state(true);
   let failed = $state(false);
+
+  /** The account totals, from core-service; `null` once read means NOT MEASURED, never zero. */
+  let totals = $state<AccountTotals | null>(null);
+  let totalsRead = $state(false);
+
+  async function loadTotals() {
+    totals = await fetchAccountTotals();
+    totalsRead = true;
+  }
 
   /** How many days the activity table shows; the charts take the reader's range. */
   const ACTIVITY_DAYS = 14;
@@ -72,6 +85,7 @@
       return;
     }
     void load();
+    void loadTotals();
   });
 
   const dayFmt = $derived(
@@ -109,6 +123,17 @@
     value <= 0 || hourMax <= 0
       ? 'var(--surface-elevated)'
       : `color-mix(in srgb, var(--chart-series-1) ${Math.round(15 + (85 * value) / hourMax)}%, var(--cn-surface))`;
+
+  const notMeasured = $derived(m.admin_observatory_not_measured());
+  /** New accounts per month: a measured month with no signup is a zero bar, a missing series is none. */
+  const growthBars = $derived<Bar[]>(
+    (totals?.monthly ?? []).map((row) => ({
+      key: row.month,
+      label: monthLabel(row.month, getLocale()),
+      value: row.created,
+      valueLabel: String(row.created),
+    }))
+  );
 
   const categoryRows = $derived(
     [
@@ -155,6 +180,56 @@
     logName="usage {axis}"
   />
 {/snippet}
+
+<!-- THE ACCOUNTS (owner, 2026-12-06): totals from core-service, which owns the account table; the
+     active figure is the usage service's calendar month. Each is its own source, so one failing says
+     "not measured" without hiding the other. Aggregates only, never an account. -->
+{#if totalsRead}
+  <section class="mb-8" aria-labelledby="usage-accounts" data-testid="usage-accounts">
+    <h2 id="usage-accounts" class="text-text-muted mb-3 text-xs font-semibold">
+      {m.admin_usage_accounts_heading()}
+    </h2>
+    <div class="grid grid-cols-1 gap-3 sm:grid-cols-2">
+      <div class="border-cn-border rounded-xl border bg-(--cn-surface) p-4">
+        <p class="text-text-muted text-sm">{m.admin_usage_accounts_total()}</p>
+        <p
+          class="text-text-main mt-1 text-4xl font-semibold tabular-nums"
+          data-testid="usage-accounts-total"
+        >
+          {totals ? totals.total : notMeasured}
+        </p>
+      </div>
+      <div class="border-cn-border rounded-xl border bg-(--cn-surface) p-4">
+        <p class="text-text-muted text-sm">{m.admin_usage_accounts_active_month()}</p>
+        <p
+          class="text-text-main mt-1 text-4xl font-semibold tabular-nums"
+          data-testid="usage-accounts-active"
+        >
+          {thisMonth ? thisMonth.people.all : notMeasured}
+        </p>
+      </div>
+    </div>
+    <h3 class="text-text-main mt-5 mb-1 text-sm font-semibold">
+      {m.admin_usage_accounts_growth_title()}
+    </h3>
+    <p class="text-text-muted mb-3 text-xs">{m.admin_usage_accounts_growth_hint()}</p>
+    {#if totals}
+      <BarChart
+        bars={growthBars}
+        orientation="columns"
+        ariaLabel={m.admin_usage_accounts_growth_title()}
+        notMeasuredLabel={notMeasured}
+        emptyLabel={m.admin_usage_empty()}
+        columnLabels={{
+          name: m.admin_usage_accounts_col_month(),
+          value: m.admin_usage_accounts_col_created(),
+        }}
+      />
+    {:else}
+      <p class="text-text-muted text-sm" data-testid="usage-accounts-unmeasured">{notMeasured}</p>
+    {/if}
+  </section>
+{/if}
 
 {#if failed}
   <div

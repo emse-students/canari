@@ -10,14 +10,23 @@ import { mount, unmount } from 'svelte';
 const goto = vi.hoisted(() => vi.fn());
 const roles = vi.hoisted(() => ({ global: true }));
 const answer = vi.hoisted(() => ({ status: 200, body: {} as unknown }));
+/** core-service's answer: the account totals, its own source. */
+const totalsAnswer = vi.hoisted(() => ({
+  status: 200,
+  body: { total: 1234, monthly: [{ month: '2026-11', created: 9 }] } as unknown,
+}));
 
 vi.mock('$app/navigation', () => ({ goto }));
 vi.mock('$lib/stores/user', () => ({ isGlobalAdmin: () => roles.global }));
-vi.mock('$lib/utils/apiUrl', () => ({ socialUrl: () => 'https://social.test' }));
+vi.mock('$lib/utils/apiUrl', () => ({
+  socialUrl: () => 'https://social.test',
+  coreUrl: () => 'https://core.test',
+}));
 vi.mock('$lib/utils/apiFetch', () => ({
-  apiFetch: vi.fn(() =>
-    Promise.resolve(new Response(JSON.stringify(answer.body), { status: answer.status }))
-  ),
+  apiFetch: vi.fn((url: string) => {
+    const source = url.includes('account-totals') ? totalsAnswer : answer;
+    return Promise.resolve(new Response(JSON.stringify(source.body), { status: source.status }));
+  }),
 }));
 
 import Page from './+page.svelte';
@@ -40,6 +49,8 @@ afterEach(() => {
   vi.clearAllMocks();
   roles.global = true;
   answer.status = 200;
+  totalsAnswer.status = 200;
+  totalsAnswer.body = { total: 1234, monthly: [{ month: '2026-11', created: 9 }] };
 });
 
 const activity = (messages: number) => ({
@@ -282,4 +293,56 @@ it('keeps a gap as null in every line and widens the window with the range butto
   await vi.waitFor(() =>
     expect(target.querySelectorAll('[data-testid="usage-day-gap"]')).toHaveLength(88)
   );
+});
+
+it('draws the account total, this month active people and the monthly growth', async () => {
+  seed();
+  const target = await render();
+  await vi.waitFor(() =>
+    expect(target.querySelector('[data-testid="usage-accounts-total"]')?.textContent?.trim()).toBe(
+      '1234'
+    )
+  );
+  await vi.waitFor(() =>
+    expect(target.querySelector('[data-testid="usage-accounts-active"]')?.textContent?.trim()).toBe(
+      '42'
+    )
+  );
+  expect(apiFetch).toHaveBeenCalledWith('https://core.test/api/users/admin/account-totals');
+  expect(target.querySelectorAll('[data-testid="bar-chart-columns"] > div')).toHaveLength(1);
+});
+
+it('says "not measured" for accounts when core-service fails, and still draws the usage figures', async () => {
+  seed();
+  totalsAnswer.status = 503;
+  totalsAnswer.body = { error: 'down' };
+  const target = await render();
+  await vi.waitFor(() =>
+    expect(target.querySelector('[data-testid="usage-accounts-unmeasured"]')).not.toBeNull()
+  );
+  expect(target.querySelector('[data-testid="usage-accounts-total"]')?.textContent?.trim()).toMatch(
+    /non mesur|not measured/
+  );
+  expect(target.querySelector('[data-testid="usage-accounts-total"]')?.textContent).not.toContain(
+    '0'
+  );
+  await vi.waitFor(() =>
+    expect(target.querySelector('[data-testid="usage-people-today"]')?.textContent?.trim()).toBe(
+      '5'
+    )
+  );
+});
+
+it('never draws an identity the totals answer was fed', async () => {
+  seed();
+  totalsAnswer.body = {
+    total: 3,
+    monthly: [{ month: '2026-11', created: 1, displayName: 'Ana Leak', id: 'u-total-leak' }],
+  };
+  const target = await render();
+  await vi.waitFor(() =>
+    expect(target.querySelector('[data-testid="usage-accounts-total"]')).not.toBeNull()
+  );
+  expect(target.innerHTML).not.toContain('Ana Leak');
+  expect(target.innerHTML).not.toContain('u-total-leak');
 });
