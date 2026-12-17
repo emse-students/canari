@@ -2,6 +2,7 @@ import { ACCOUNT_KEY } from '$lib/utils/accountLocalKeys';
 import { Log } from '$lib/utils/Log';
 import { sealedDraftStore, type SealedWrite } from '$lib/utils/sealedDraftStore';
 import { classifyMailFailure, MailError, type MailErrorKind } from './mailErrors';
+import { readSentReactions, recordSentReaction } from './mailSentReactions';
 import { eraseMailLocalCopy } from './mailLocalCopy';
 import { takenBackDraftOf, takenBackSlot, type MailDraftStore } from './mailLocalDraft';
 import type { MailApi } from './mailApi';
@@ -145,14 +146,15 @@ export type OutboxEvent =
  * What a press of "Envoyer" came to: `sent`; `queued` (owed, with the failure that holds it, for the
  * `uncertain` (held: the answer could not be read, the outbox shows it); `undoable` (written with a
  * not-before time: it leaves after `notBefore` unless {@link MailOutbox.cancelSend} takes it back);
- * `duplicate` (a reaction with the same `suid` is already queued or in flight: nothing was added).
+ * `duplicate` (a reaction with the same `suid` is already queued or in flight, or was already
+ * answered by the mailbox - `already` says which: nothing was added).
  */
 export type SendOutcome =
   | { kind: 'sent' }
   | { kind: 'undoable'; slot: string; notBefore: number }
   | { kind: 'queued'; cause: MailErrorKind }
   | { kind: 'uncertain' }
-  | { kind: 'duplicate' };
+  | { kind: 'duplicate'; already: 'sent' | 'queued' };
 
 /** How long "Envoyé · Annuler" can take a send back, in milliseconds (owner, 2026-12-10). */
 export const UNDO_SEND_MS = 5000;
@@ -371,6 +373,7 @@ export class MailOutbox {
 
   constructor(private readonly deps: MailOutboxDeps) {
     this.storage = deps.storage ?? localStorage;
+    this.sentReactions = readSentReactions(deps.userId, this.storage);
   }
 
   /** Whether an item may be queued now ({@link MailOutboxDeps.queueMailbox}). */
@@ -404,12 +407,18 @@ export class MailOutbox {
     // A reaction is idempotent per (target, emoji) while it is in flight or queued (its suid names that
     // pair): a double tap adds nothing. The memory set closes the gap before the entry is written.
     const suid = message.suid;
+    // NEVER TWICE: the mailbox already answered this reaction (the ledger is the durable fact, read
+    // before anything is written - a reopened mail, a new session, a tap on an old pill all land here).
+    if (this.reactionSent(suid)) {
+      Log.i('MAIL-OUTBOX', 'a reaction the mailbox already answered - the repeat is dropped');
+      return { kind: 'duplicate', already: 'sent' };
+    }
     const queued = this.slots().some(
       (slot) => outboxSlotKind(slot) === 'send' && slot.split(':').slice(2).join(':') === suid
     );
     if (queued || this.reactionsInFlight.has(suid)) {
       Log.i('MAIL-OUTBOX', 'a reaction already queued or in flight - the repeat is dropped');
-      return { kind: 'duplicate' };
+      return { kind: 'duplicate', already: 'queued' };
     }
     this.reactionsInFlight.add(suid);
     try {
@@ -417,6 +426,24 @@ export class MailOutbox {
     } finally {
       this.reactionsInFlight.delete(suid);
     }
+  }
+
+  /** The reactions the mailbox answered, by `suid`: what `mailSentReactions.ts` keeps on the device. */
+  private sentReactions = $state<string[]>([]);
+
+  /** Whether the mailbox already answered the reaction named by `suid` (reactive: the pickers read it). */
+  reactionSent(suid: string): boolean {
+    // The state makes a template re-run; the STORAGE decides, so another tab's answer is seen too.
+    return (
+      this.sentReactions.includes(suid) ||
+      readSentReactions(this.deps.userId, this.storage).includes(suid)
+    );
+  }
+
+  /** Writes the reaction `message` carries to the ledger: its send was ANSWERED. No-op for a mail. */
+  private recordAnswered(message: OutgoingMessage): void {
+    if (!message.reaction) return;
+    this.sentReactions = recordSentReaction(this.deps.userId, message.suid, this.storage);
   }
 
   /** The reaction `suid`s whose send is between the call and the written entry (see {@link send}). */
@@ -434,7 +461,11 @@ export class MailOutbox {
         'MAIL-OUTBOX',
         'send not queueable (password not remembered, or key not held) - direct'
       );
+      // Direct path (nothing can be queued: no remembered password or no device key, so there is no sealed
+      // place to write an intent in). A kill between the answer and the ledger write can let a second tap send
+      // again; Zimbra's suid memory is the only net (documented in mail-reactions.md).
       await this.deps.api.send(message);
+      this.recordAnswered(message);
       this.tellAnswered(message);
       return { kind: 'sent' };
     }
@@ -919,6 +950,21 @@ export class MailOutbox {
         this.armWake(entry.notBefore);
         continue;
       }
+      if (
+        entry.kind === 'send' &&
+        entry.message.reaction &&
+        this.reactionSent(entry.message.suid)
+      ) {
+        // The mailbox answered this reaction (a kill came between its answer and the removal of the
+        // entry): it is never sent again. The entry is only the leftover.
+        Log.w(
+          'MAIL-OUTBOX',
+          'drain: a reaction already answered is owed again - dropped, not sent'
+        );
+        this.heldInMemory.delete(slot);
+        store.clear(this.deps.userId, slot, this.storage);
+        continue;
+      }
       if (entry.kind === 'send') {
         if (entry.attempts > 0) {
           Log.w(
@@ -992,7 +1038,9 @@ export class MailOutbox {
         } else this.tell({ kind: 'send_held', hold });
         continue;
       }
-      // ANSWERED: nothing is owed any more.
+      // ANSWERED: nothing is owed any more. A reaction is written to the ledger BEFORE its entry goes,
+      // so a kill between the two leaves both and the guard above drops the entry, never sends it again.
+      if (entry.kind === 'send') this.recordAnswered(entry.message);
       this.heldInMemory.delete(slot);
       store.clear(this.deps.userId, slot, this.storage);
       if (entry.kind === 'send') this.tellAnswered(entry.message);

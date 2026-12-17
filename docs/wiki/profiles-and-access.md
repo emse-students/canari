@@ -971,7 +971,7 @@ colle - proven in production on 2026-11-23 with a real alumni account.
 
 **WP8 re-decided - what the Alumni SSO is for (owner, 2026-11-23).** It replaces D28's "a date the
 user sets" with a rule per promo, and adds the cotisant gate. Planned in `1.8.0`
-([backlog](backlog.d/alumni-merge-sso-window-and-notices.md#p2---the-alumni-sso-the-free-window-the-link-due-mid-second-year-the-cotisant-gate-the-merge)).
+([backlog](#the-work-packages-in-order)).
 
 - **D42 - The free window.** A person whose cursus has entry year P signs in without any alumni
   condition until 31 August of P+5 (promo 2024: until 2029-08-31). The promo is trustworthy enough

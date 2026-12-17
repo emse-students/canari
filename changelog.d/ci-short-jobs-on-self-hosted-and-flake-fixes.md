@@ -1,0 +1,3 @@
+### Fixed - CI: a flaky live-announcement spec ordered by construction, only the short jobs on the self-hosted runners
+
+The lives specs that read the "not announced" warning now wait for the announcement's read before they end the live, so the sweep can no longer win the race. With `CANARI_SELF_HOSTED` on, only the short Linux jobs take the self-hosted runners, never for a fork nor for an event outside an allowlist; the long ones stay hosted. The TS backend jest runs take an explicit worker count, and the SSR route self-test no longer needs node on the machine ([cicd](docs/wiki/cicd.md#the-short-linux-jobs-run-on-a-self-hosted-runner-when-the-switch-is-on)).

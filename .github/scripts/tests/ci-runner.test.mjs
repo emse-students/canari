@@ -2,7 +2,7 @@
 /**
  * DOES THE RUNNER ROUTING REFUSE A FORK, AND IS IT DECIDED IN ONE PLACE?
  *
- * The long Linux jobs of `ci.yml` run on the self-hosted runner only when `ci-runner.sh` says so:
+ * The short Linux jobs of `ci.yml` run on the self-hosted runner only when `ci-runner.sh` says so:
  * the run is not a pull request from a fork AND the repository variable CANARI_SELF_HOSTED is `on`.
  * This repository is PUBLIC, so the first half is a security boundary: a fork's code on that box
  * would be a stranger's code on a machine inside the estate. Asserted here:
@@ -59,6 +59,12 @@ const cases = [
   ['push on main, switch off', { EVENT_NAME: 'push', REPO, SWITCH: 'off' }, HOSTED],
   ['workflow_dispatch, switch on', { EVENT_NAME: 'workflow_dispatch', REPO, SWITCH: 'on' }, SELF],
   ['no event at all', { REPO, SWITCH: 'on' }, HOSTED],
+  ['pull_request_target, switch on (an event outside the allowlist)', { EVENT_NAME: 'pull_request_target', HEAD_REPO: 'someone/canari', REPO, SWITCH: 'on' }, HOSTED],
+  ['pull_request_target with the head left empty, switch on', { EVENT_NAME: 'pull_request_target', REPO, SWITCH: 'on' }, HOSTED],
+  ['workflow_run, switch on', { EVENT_NAME: 'workflow_run', REPO, SWITCH: 'on' }, HOSTED],
+  ['issue_comment, switch on', { EVENT_NAME: 'issue_comment', REPO, SWITCH: 'on' }, HOSTED],
+  ['schedule, switch on', { EVENT_NAME: 'schedule', REPO, SWITCH: 'on' }, HOSTED],
+  ['a fork whose owner differs only by case', { EVENT_NAME: 'pull_request', HEAD_REPO: 'Emse-Students/canari', REPO, SWITCH: 'on' }, HOSTED],
 ];
 for (const [name, env, want] of cases) {
   const got = decide(env);
@@ -82,9 +88,11 @@ check(
   `a compiled-output cache key is shared between hosted and self-hosted runners: ${nativeKeys.filter((k) => !k.includes('runner.environment')).join(' | ') || 'too few keys found'}`,
 );
 
-const routed = [
-  'test-rust', 'boot-nest-apps', 'test-social-integration', 'test-chat-delivery-integration',
-  'test-typescript-backend', 'test-frontend', 'test-frontend-shards', 'test-ci-scripts',
+// ONLY THE SHORT JOBS ARE ROUTED: a long job runs 1.1-1.5x slower on the box than hosted, so routing
+// it lengthens the run (docs/wiki/cicd.md). The split is asserted both ways.
+const routed = ['boot-nest-apps', 'test-chat-delivery-integration', 'test-typescript-backend'];
+const staysHosted = [
+  'test-rust', 'test-social-integration', 'test-frontend', 'test-frontend-shards', 'test-ci-scripts',
 ];
 function runsOn(job) {
   const start = jobs.indexOf(`\n  ${job}:\n`);
@@ -99,12 +107,17 @@ for (const job of routed) {
   if (r === null) bad(`${job}: not found or without runs-on`);
   else check(r.includes('needs.changes.outputs.runner'), `${job} reads needs.changes.outputs.runner`, `${job} does not read the shared runner output (runs-on: ${r})`);
 }
-const rust = runsOn('test-rust') ?? '';
-check(/matrix\.component\.tauri == true && 'ubuntu-24\.04'/.test(rust), 'the Tauri crate stays on a GitHub-hosted runner (GUI libraries)', 'the Tauri crate is no longer pinned hosted');
+for (const job of staysHosted) {
+  const r = runsOn(job);
+  if (r === null) bad(`${job}: not found or without runs-on`);
+  else check(r === 'ubuntu-24.04', `${job} is a literal ubuntu-24.04 (long: it stays hosted)`, `${job} reads something other than ubuntu-24.04 (runs-on: ${r}): a long job on the box lengthens the run`);
+}
+const tsBackend = runsOn('test-typescript-backend') ?? '';
+check(/matrix\.service == 'apps\/social-service' && 'ubuntu-24\.04' \|\|/.test(tsBackend), 'the social-service entry of Test TS Backend (159 s, long) stays hosted', 'the social-service entry of Test TS Backend is routed to the box');
 check(/id: runner[\s\S]{0,400}ci-runner\.sh/.test(ci), '`changes` computes the output with ci-runner.sh', '`changes` has no step running ci-runner.sh');
 check(/SWITCH: \$\{\{ vars\.CANARI_SELF_HOSTED \}\}/.test(ci), 'the switch is the repository variable CANARI_SELF_HOSTED', 'the switch is not read from vars.CANARI_SELF_HOSTED');
 
-for (const job of ['compile-ios-app', 'compile-android-app', 'security', 'ci-passed']) {
+for (const job of ['changes', 'compile-ios-app', 'compile-android-app', 'security', 'ci-passed']) {
   const r = runsOn(job);
   if (r !== null) check(!r.includes('outputs.runner'), `${job} stays off the routed runner`, `${job} was routed: it must stay on GitHub`);
 }
