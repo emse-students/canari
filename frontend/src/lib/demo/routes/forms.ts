@@ -5,7 +5,7 @@ import { get } from '../registry';
 const at = minutesAgo;
 
 /** Two fictional forms: a free sign-up sheet and a paid one, enough to fill the list. */
-export const DEMO_FORMS: Form[] = [
+const DEMO_FORMS: Form[] = [
   {
     id: 'd7000000-0000-4000-8000-000000000001',
     title: 'Inscription à la soirée d’intégration',

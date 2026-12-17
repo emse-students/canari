@@ -20,7 +20,7 @@ const chan = (n: number, name: string): ChannelDto => ({
 });
 
 /** The one fictional community and its salons. */
-export const DEMO_WORKSPACE: WorkspaceDto = {
+const DEMO_WORKSPACE: WorkspaceDto = {
   _id: wid,
   id: wid,
   slug: 'promo-fictive',
@@ -31,7 +31,7 @@ export const DEMO_WORKSPACE: WorkspaceDto = {
   viewerCanModerate: false,
   viewerCanManageChannels: false,
 };
-export const DEMO_CHANNELS: ChannelDto[] = [
+const DEMO_CHANNELS: ChannelDto[] = [
   chan(1, 'général'),
   chan(2, 'annonces'),
   chan(3, 'entraide-cours'),
