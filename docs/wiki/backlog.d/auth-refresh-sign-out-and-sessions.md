@@ -61,21 +61,6 @@ the custom-scheme redirect comes off the providers and core-service refuses a ca
 Check first, on the bench phones (no gate sees it): that `ASWebAuthenticationSession` and the Custom Tab hand an
 `https` callback on a claimed host back to the app.
 
-### P3 - a native app asks for a refresh carrying no credential at all, and nothing says why its store is empty
-
-core-service logs `Refresh refused for the NATIVE app: no canari_refresh cookie. cookies=[] x-canari-refresh=absent`
-at WARN. A client on `tauri://localhost` carries its own credential
-([sessions](../sessions.md#the-credential-a-client-carries-itself)), so `absent` from a build at or past
-`1.8.6-alpha.1` means the app believed it had a session while its credential store came back empty (the cause
-`auth.controller.ts` calls a defect). Old builds are already answered at DEBUG by `isPreGuardNativeRefresh`.
-Seen unexplained on Android `1.7.0-alpha.1` (dev, twice) and an iPhone `1.6.6` (production), both right after a
-deploy.
-
-**Missing: the client-side report that separates the causes** (store write failed, store cleared by the OS, app
-signed out locally but still asked). Build: when the client asks for a refresh with nothing to carry, log why it
-holds nothing (never written, read failed, cleared), so the next occurrence names its cause. Same family as the
-iPhone entry above: one fix may close both.
-
 ### P3 - a sign-out that never reached the server leaves a restore key alive in the Google backup
 
 A restore key dies with the session that registered it (`ON DELETE CASCADE`), and a sign-out revokes that

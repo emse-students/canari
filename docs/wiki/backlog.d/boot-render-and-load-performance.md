@@ -26,12 +26,6 @@ SQLite FTS5 is refused: it would hold every word in clear (charter principle 1; 
 
 **Passes when** the Mi 9T reopens the search with the first pass costing one decrypt per conversation, the snapshot is unreadable without the device key, and a message deleted while the search was closed is never found.
 
-### P3 - A jump to an old message loads a window around it, not the distance to it
-
-`ChatArea.jumpToMessage` reaches a stored message through the thread's contiguous older-history paging: it ends by proof at any size, but its memory cost is the distance to the message (every page between is decrypted and held). Both the attachment tap and the search hit share `navigateToMessageEnsureLoaded` (search lost its 120-page cap in #4748).
-
-The O(1) shape is a window around the message: `getMessage` for its key, one page below and one above (a "newer than a key" store read does not exist yet), merged, with the newer-side gap explicit in the thread (its own "load newer" and "back to latest"; `oldestPageKey` and live appends assume contiguity to the tail). Build both store reads, the gap state and tests together, or not at all.
-
 ### P3 - every load of a web tab repeats the full boot: each community's distribution group and member list
 
 Owner log `1.8.3`: 14 loads and 141 `GET /api/channels/workspaces/<id>/distribution-group`, one per community per load, each with its member list; a follower tab and the leader ask the same nine communities within the same second.

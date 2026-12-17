@@ -114,12 +114,3 @@ differing header-extension ids between legs, H264 fmtp, Cloudflare TURN as produ
 Re-check against the group-call SFU: a dead track is never removed from `Room.tracks`; a Join racing
 `publish_track` can subscribe the same peer twice (peer inserted in `room.peers` before the `tracks` lock);
 gathering is IPv4 only.
-
-### P3 - One call-resume edge left (F7), bounded and not built (2026-10-20)
-
-**F7 - a resume whose `Joined` and `PeerReady { resumed }` straddle an ICE `failed` charges TWO restart
-units.** ICE `failed` between the two frames restarts on the OLD pairing (offer charged, then lost when
-`PeerReady` opens a new pairing), and the resume restarts again. Bounded (one unit of three, refunded on
-packet evidence once audio flows). Fix: defer an ICE-triggered restart while a resume is joined but not yet
-paired; or close as accepted. Mechanism:
-[calls](../frontend/modules/calls.md#what-the-131-alpha2-bench-reading-found-2026-10-19-and-the-fix).

@@ -42,16 +42,6 @@ in production. **Left:** the dev and test stacks' `gate absent` rows of `infrast
 (until 2026-12-31) leave when those stacks run the gate; the date moves only with a reason written here. Delete this
 entry when the rows are gone.
 
-### P3 - Bump authentik when a release ships Debian's libbrotli1 1.1.0-2+deb13u1 (2026-10-24)
-
-The authentik image (`infrastructure/authentik/compose.yml`, pinned at 2026.11.0, not built here) carries findings
-that `.github/image-scan-allowlist.yaml` allowlists by purl, each retiring itself through the image scan
-([cicd](../cicd.md#container-images-are-scanned-2026-10-23)); the Dependabot bump to a release without them deletes
-them. Done when none is left. **Still reporting (read 2026-12-05):** setuptools 70.3.0 (`CVE-2025-47273`, vendored
-by the system pip) and the Debian OpenSSL `3.5.7-1~deb13u3` pair (`CVE-2026-107494`, `CVE-2026-124709`, fixed in
-`3.5.10-1~deb13u1`) on `openssl`, `openssl-provider-legacy`, `libssl3t64`, `libssl-dev`. The libbrotli1 finding of
-the title is retired already.
-
 ### P3 - MiConnect's unused Docker service connection fails its monitor every few minutes (owner decided 2026-10-31: delete it; the lead does it)
 
 Authentik keeps a "Local Docker connection" object although the Docker socket left the worker on 2026-09-24

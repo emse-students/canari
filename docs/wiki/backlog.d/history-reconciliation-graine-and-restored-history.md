@@ -123,12 +123,9 @@ Owed:
   (`infrastructure/docker-compose.prod.yml:293`), a pull request flipping it in a later release, then one
   re-measure of the queue's bytes ([chat-delivery](../services/chat-delivery.md#a-key-group-frame-is-stored-once-migration-034-2026-10-22)).
 
-### P3 - an unsigned restored message is only marked, and a history bundle has no byte cap per chunk
+### P3 - a history bundle has no byte cap per chunk
 
-- **The floor:** unsigned messages are only MARKED. No admitted client sends one any more, so refusing them
-  waits only on the oldest unsigned message a device may still hold (native retention 5 years, owner
-  2026-11-11, [history-reconciliation](../protocols/history-reconciliation.md#two-boundaries-not-one)).
-- **A history bundle has no byte cap per chunk, only a message count**, and each message now carries body and
+**A history bundle has no byte cap per chunk, only a message count**, and each message now carries body and
   proof beside its content (about 2.5x). A byte cap is owed before bundles of long messages are common.
 
 ### P3 - Device-local rows written as `system` are relayed into other members' timelines

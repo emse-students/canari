@@ -1137,7 +1137,7 @@ URL, as `?t=<avatar token>`, decided owner 2026-11-02.
 - **Its cost is a cold face once a day, from phase 1 on.** The token is a pure function of (session,
   UTC day) - every refresh of the day answers the same one - but it differs per viewer and per day,
   so each viewer's first load of each face each day misses the edge and the browser cache. The Mi 9T
-  community-open reading with cold avatars is owed BEFORE the phase-1 stable
+  community-open reading with cold avatars is owed BEFORE the phase-2 stable (phase 1 shipped in v1.6.3)
   ([backlog](backlog.d/avatars-and-media-credentials.md#the-cold-avatar-cost)).
 - **Who is exempt: a service, by credential.** chat-delivery's notification face
   (`GET /api/mls/push/avatar/:id`) and social-service's public roster relay ask core on behalf of a

@@ -56,12 +56,9 @@ Precondition of lifting `FURTHER_DEVICE_SELF_JOIN_OPEN` (still `false`, `device-
 
 **Build (recommended):** a frame lends nothing while its application persists an encrypted checkpoint: return the loan before a `history_bundle` system event is APPLIED, not bound it by a clock. Test: a bundle under a loan never delays the lender's merge. MLS locking, adversarial review.
 
-### P3 - A re-fetch after a late Welcome re-reads frames the live socket already delivered (DUP-2, 2026-10-25)
+### P3 - The FCM decrypt of a spent generation over-states a duplicate (DUP-2, 2026-10-25)
 
-**Wrong:** after a late Welcome
-([mls-protocol](../protocols/mls-protocol.md#a-joiner-whose-first-frame-beats-its-welcome-waits-for-it-dup-2-2026-10-25)) the client re-fetches the `unknown-group` frames, including an epoch-4 frame live delivery read a moment earlier and had not acknowledged. MLS refuses the second read (`SecretReuseError`) and the ledger ACKs it silently. Nothing is lost; the client spends a decrypt to learn what it knew. The background FCM decrypt meets the same refusal (`CanariFCM: decryptProto ... kind=SecretReuse`, shown as a suppressed fallback notification), logged WARN with "no catch-up or retry can read it", which over-states a duplicate.
-
-**Build:** the re-fetch skips, or does not hand to MLS, a row the live socket delivered this session; first read whether re-fetch and live drain share a per-row identity (`queuedMessageId`). Also soften the FCM line for a spent generation.
+**Wrong:** after a late Welcome the background FCM decrypt can meet a duplicate (`CanariFCM: decryptProto ... kind=SecretReuse`), logged WARN with "no catch-up or retry can read it", which over-states a duplicate. **Fix:** soften that wording and the level for a spent generation (one line).
 
 ### P3 - A refused Welcome's leaf stays in a private salon's tree, and the next Add reads it as "already holds a leaf" (RM-5, `1.4.1-alpha.6`, 2026-10-26)
 
@@ -75,16 +72,9 @@ Precondition of lifting `FURTHER_DEVICE_SELF_JOIN_OPEN` (still `false`, `device-
 
 **Build:** a renew route per rebuild attempt (plus its push-controller twin), or the server answering `add-lock-busy` on the commit itself. A client-side bound by the TTL needs a clock and is refused by the no-timer rule.
 
-### P3 - The edges of the lost-invitation re-plan and its add lock (reviews of #2426, 2026-10-25)
+### P3 - A 1:1 creation carries no invitation: a kept-then-lost Add leaves the creator alone (reviews of #2426, 2026-10-25)
 
-None built ([mls-protocol](../protocols/mls-protocol.md#an-invitation-whose-kept-commit-did-not-land-is-re-planned-or-the-member-is-told-2026-10-25)):
-
-- **A kept commit is settled only by a connection.** If the socket stayed open through a lost HTTP answer, nothing settles it until the next reconnect, yet the `outcome-unknown` toast promises "once it is back". Candidate: settle on the next commit or send in that group.
-- **A 1:1 creation and a group's own-device Add carry no invitation**; a kept-then-lost one is cleared silently (read from the code, not measured). Own devices recover through their own `welcome_request`; the 1:1 contact does NOT (registered only after the merge, `performDirectAdd`), leaving the creator alone in the conversation.
-- **One add-lock marker per group; a put-back overwrites** (`markAddLock`, `addLockMarkers.ts`): an unanswered release's put-back of `t1` can land after a concurrent acquire marked `t2`, losing `t2`'s marker; bounded 30 s delay, no safety impact. Candidate: one marker per token.
-- **Markers live in the per-account store the tabs share; on the heartbeat fallback (no Web Locks, WebKitGTK) two tabs can lead at once**, and one tab's release could name the other's token and free its LIVE lock mid-Add (H1 class; never observed). Candidate: key each marker by page as well as group.
-- **A re-plan that dies between its merge and its Welcomes sends no Welcome**: the next re-plan finds every device `already-in-tree` and sends none; the invitee depends on its own `welcome_request`. `owed_welcome.rs` covers only a settled merge.
-- A pre-existing remainder of the group-route authorization audit on the add-lock door is tracked privately.
+Not built ([mls-protocol](../protocols/mls-protocol.md#an-invitation-whose-kept-commit-did-not-land-is-re-planned-or-the-member-is-told-2026-10-25)): a 1:1 creation carries no invitation, so a kept-then-lost Add is cleared silently (read from the code, not measured). The creator's own devices recover through their own `welcome_request`; the 1:1 contact does NOT (registered only after the merge, `performDirectAdd`), leaving the creator alone in the conversation.
 
 ### P3 - Three Welcome paths still end in a conversation row or skip a key-group step (2026-10-25)
 

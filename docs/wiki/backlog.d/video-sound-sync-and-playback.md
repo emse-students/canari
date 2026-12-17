@@ -20,10 +20,6 @@ Build: read the `mfra` index once (the `tfra` entries are each fragment's start 
 
 Fixed in #3058 ([video-preparation](../frontend/video-preparation.md#constant-frame-rate-and-the-audio-holes-the-decoder-closes)); shipped in `v1.6.6`. Owed: the `tools/video-av-sync` rows through the Mi 9T's and iPhone 12's own encoders and decoders (the restore rests on one decoded chunk per packet, checked by a `console.error` never observed there) and the pre-pass decode timed on a phone; no row is recorded in device-verification. Also a committed AAC source so a copied-audio row runs in CI: Chrome on Linux has no AAC encoder, so the rig must take a committed source instead of encoding one (`tools/video-av-sync/README.md`).
 
-### P3 - the gated `video-switch` and `video-off-on` call rows read 19.6-25 fps against a threshold of 27
-
-Found in the noise-suppression run ([calls](../frontend/modules/calls.md#noise-suppression-rnnoise---decided-2026-10-31-built-its-clean-speech-row-fails)). Three runs on `1.7.3-alpha.6` at about 60 % host CPU read 4 PASS and 2 FAIL at 25.7-26.3 fps (the same row passing and failing), and a busier host read 16.2 and 12.1 fps: the rows are LOAD-SENSITIVE, not a steady regression. The threshold stays. Left: write into the rig README that these two rows need a quiet host to gate (nothing there says so yet), then close.
-
 ### P3 - the video speaker does not follow the device volume (owner, 2026-11-09)
 
 The owner's sound decision: follow the device volume where the platform exposes it (struck glyph at volume 0, like Instagram on the Mi 9T), WITHOUT writing the reader's stored choice. No WebView exposes the system volume, so each phone needs a native producer: Android `AudioManager.getStreamVolume(STREAM_MUSIC)` plus the volume-changed broadcast, iOS `AVAudioSession.outputVolume` by KVO, each posted to the page like the theme bridge (`themeStore.svelte.ts`). The consumer is `videoSound` (`stores/videoSound.svelte.ts`, which says "NOT YET"): an `effective muted` reading volume 0 as muted for the glyph. Nothing exists in `frontend/src-tauri` ([video-player](../frontend/modules/video-player.md#the-sound-state)).

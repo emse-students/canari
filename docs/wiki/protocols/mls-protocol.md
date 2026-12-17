@@ -808,10 +808,11 @@ took the group to 5, W1's return logged `refused - cleared`, healed, and W5 neve
   itself only when the cause is nothing this code typed (`ApiRefusalError`, `CommitRefusedError`, a transport failure). The
   reporters only toast.
 
-Not covered, in [backlog](../backlog.md): a 1:1 creation and a group's own devices carry no
-invitation; a kept commit is settled only by a connection, while the toast promises "once it is
-back"; and a re-plan that dies between its merge and its Welcomes finds `already-in-tree` next
-time and sends none.
+Not covered, in [backlog](../backlog.md): a 1:1 creation carries no invitation, so a lost kept
+Add leaves the creator alone. Accepted, not built (they heal on the next connection, a
+`welcome_request` or the 30 s lock TTL): a kept commit settled only by a connection, a re-plan that
+dies between its merge and its Welcomes, the one add-lock marker per group, and two heartbeat-fallback
+tabs leading at once.
 
 ### Group reset - THERE IS NONE, AND EVERY PIECE THIS SECTION DESCRIBED IS GONE
 
@@ -2812,7 +2813,7 @@ guarantees at the one step that can do harm.
 re-fetched. That re-fetch pulls every row the server still holds for the group, including a frame
 live delivery read a moment earlier and has not acknowledged yet - a second read the client gives
 itself, which is a defect of its own, open in
-[backlog](../backlog.d/mls-joins-welcomes-and-the-add-lock.md#p3---a-re-fetch-after-a-late-welcome-re-reads-frames-the-live-socket-already-delivered-dup-2-2026-10-25).
+[backlog](../backlog.d/mls-joins-welcomes-and-the-add-lock.md#p3---the-fcm-decrypt-of-a-spent-generation-over-states-a-duplicate-dup-2-2026-10-25).
 What is fixed is what that second read was CALLED. MLS refuses it with `SecretReuseError`, which it
 can only reach after opening the frame's sender data under this device's copy of the epoch - so the
 frame is neither from a fork nor damaged. `messaging.rs` classifies it from the error's TYPE
