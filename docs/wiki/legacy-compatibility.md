@@ -640,6 +640,17 @@ Commentaire` header. Refusing it would lock that organiser out of the export (le
 comment, and the `[LEGACY]` line is absent for a week. Then make `comment` required where the column
 is written, delete the branch, its test and this entry.
 
+### Removal once `minClientVersion` passes the release carrying G-EXPORT - an export asked without the payment method and reference words (2026-12-17)
+
+**Site:** `FormsService.exportSubmissions`, where `labels.method` or `labels.reference` is absent on a paid
+form, logged `[LEGACY] export of ... without the accounting words`.
+**What it humours:** a store build older than the accounting columns sends neither word. Refusing it would lock that
+organiser out of the export; the file is written without the two columns instead.
+**The cost while it stands:** one branch; such an export lacks the method and reference columns.
+**Removal condition:** `minClientVersion` on both estates passes the first stable carrying them, and the
+`[LEGACY]` line is absent for a week. Then make `method`, `reference` and `methods` required, delete the branch,
+its test and this entry.
+
 ### Removal once `minClientVersion` passes `1.7.0` - an answer from a build that cannot draw the declared questions (2026-11-16)
 
 **Site:** `predatesDeclaredFields` and the `olderClient` branch of `declaredIdentityFor`

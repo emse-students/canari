@@ -4513,3 +4513,62 @@ left alone, a label never rewritten, no old id left in a rich fixture, the exact
 `FormsManagerList.svelte.test.ts` (the action, one copy for two taps, the refusal branch). The reading on dev PASSED on `1.8.5-alpha.3` (2026-12-02, [sitting](../../device-verification.md#the-web-and-dev-readings-of-2026-12-02-185-alpha3-seats-on-dev-and-read-only-production)).
 
 **The fill page's Back arrow returns to where it was opened (2026-12-13).** In the native shell `openFormView(href, from)` and the editor's "Voir le formulaire" navigate in place with the opening page as `?redirect=` (`formViewHrefFrom`), which `leaveForm` in `routes/forms/[id]/+page.svelte` already honoured; without it Back landed on the feed. Test: `openFormView.test.ts`.
+
+## A quota per option (G-QUOTA, 2026-12-17)
+
+"Navette : 50 places", "menu vegetarien : 30". A CHOICE question's option may carry `quota`, a whole number from 1
+to 100000 (absent: no limit). It is a second ceiling beside `maxSubmissions`, counted by the SAME writers under the
+SAME lock (`lockFormSeats`), so two people cannot take the last place of an option any more than the last seat of
+the form. The rule is `apps/social-service/src/forms/option-quota.ts`; the client reads it through
+`frontend/src/lib/forms/optionQuota.ts` and never counts.
+
+- **Stored in `forms.items` (jsonb): no migration.** `FormOptionDto.quota` (`@IsInt @Min(1) @Max`); the save
+  (`normaliseOptionQuotas`, beside `normaliseChoiceNotes`) drops it, with a warn line, from a non-choice question,
+  an "Autre" option, an option with no id or a value out of range: the editor cannot draw those, so it is a
+  correction and not a refusal.
+- **Which answers hold a place of an option** (`QUOTA_COUNTED_SQL`): the rows that hold a seat (`seatHoldingWhere`:
+  paid, free, cash waiting, an online payment within its hold, a promoted one within its hold) AND the rows on the
+  waiting list (they are promised a seat, so a pick of a limited option is theirs). A `paid_over_capacity`,
+  cancelled, expired or refunded row frees its pick. The hold's own clock (`PENDING_HOLD_CUTOFF_SQL`) is read in the
+  statement, so a lapsed hold frees its place with no job. Single choices and multiple choices are both counted
+  (`jsonb_array_elements_text`, one pick per element).
+- **Three writers, one count.** `submit` (after the form's own capacity check, the row a retry reuses excluded by
+  id, so a person never counts against themselves), `editAnswer` (only a pick the row did NOT already hold takes a
+  place: lowering a quota below the picks that exist never locks anybody out of correcting another question) and
+  `markPaid` (a late payment whose option was filled meanwhile lands `paid_over_capacity`, ERROR line "refund
+  owed", the outcome of a full form). A refusal is `400 OPTION_FULL` naming the question (`itemId`); **a full
+  option refuses, it never joins the waiting list** (the list queues for seats of the FORM; an option has no queue).
+- **Not on an anonymous form**: its answers wait in `form_answer_held` for their batch, outside the rows counted.
+  One more pair of the shared option rule, `FORM_ANONYMOUS_OPTION_QUOTA` (`anonymous` with `hasOptionQuota`), both
+  copies byte for byte, so the editor shuts the switch and the save bar says why, in either order of clicks.
+- **The page is told which options are full**: `fullOptions: [{ itemId, optionId }]` on `check` (`hasSubmission`) and
+  on the public read (`getPublic`, on the allowlist). `FormQuestion` greys a full option, badges it "Complet" and
+  suffixes it in a drop-down; the member page keeps open a full option the person already holds while changing their
+  answer (`isOptionShutFor`). A refusal `OPTION_FULL` re-reads the list (the option filled while they typed) and says
+  "Cette option est complete" (`form_option_full_refused`).
+- **The editor**: a "Places" field per option in `ChoiceOptionsEditor`, offered where the forms service stores the
+  answers (`offerChoiceNotes`: not a booking space), never on "Autre"; `quotaPayload` sends no key for an empty,
+  zero, fractional or huge field.
+- **[LEGACY]** An app older than this sends a full option's answer like any other and reads `400 OPTION_FULL` as the
+  generic "answer refused" sentence (the code is unknown to it); an old editor round-trips `quota` through its
+  `...option` spread, so it never erases one.
+
+**Tests.** `option-quota.spec.ts` (the pure rules), `option-quota.integration.spec.ts` (PostgreSQL: each status,
+single and multiple choice, a lapsed hold, a retry's own row, three concurrent submits taking ONE place, an edit
+that keeps and one that switches, a late payment over and under the quota; mutation-checked: the submit call, the
+edit call, the late-payment block and the waiting rows each removed makes it fail), `optionQuota.test.ts`,
+`itemsPayload.test.ts`, `FormQuestion.svelte.test.ts`, `ChoiceOptionsEditor.svelte.test.ts`,
+`formOptionRules.test.ts`. **Not read on a phone or on dev.**
+
+## The accounting columns of the export (G-EXPORT, 2026-12-17)
+
+A paid form's sheet gains two columns after "Statut": **how it was paid** (`paymentMethod`: Lydia, sur place) and
+**the Lydia reference** (`paymentRequestId`, the request id Lydia's own statement names), so a treasurer reconciles
+the sheet with the statement row by row. A free form has neither column. The words travel as every other (the
+server owns none): `ExportLabels.method`, `.reference` and `.methods` (stored method to word), built by
+`exportLabels()`. A build older than the columns sends none, and the export is then written without them, with a
+`[LEGACY]` debug line (never a refusal: an organiser on an old app still gets the file). A method with no word is
+written as stored and accused at warn, like a status. The per-option totals of the audit's G-EXPORT already exist
+for a priced grid (the "Articles" and "Totaux" sheets) and as the managers' summary (G-RESULTS); a total per
+option of a plain choice question is the summary's, not the sheet's. Tests: `forms.service.export.spec.ts`,
+`export-labels.spec.ts`, `exportLabels.test.ts`.
