@@ -21,7 +21,32 @@ export interface HttpRequest {
   path: string;
   headers?: Record<string, string>;
   body?: Uint8Array;
+  /**
+   * A body too large to hold in one piece (an attachment's upload), sent SLICE BY SLICE: instead of
+   * `body`, never both. See {@link HttpBodyStream}.
+   */
+  bodyStream?: HttpBodyStream;
 }
+
+/**
+ * A request body sent in slices of at most {@link BODY_SLICE_BYTES}. The connection asks for the NEXT
+ * slice only once the previous one has been handed to the stream and its write has settled, so one
+ * slice is ever held in memory whatever the length (owner, 2026-12-16).
+ */
+export interface HttpBodyStream {
+  /** The exact length in bytes: it is the request's `Content-Length`, so a source answering another amount is refused. */
+  length: number;
+  /** The bytes `[offset, offset + size)`. Called once per slice, in order, never ahead of the write before it. */
+  read(offset: number, size: number): Promise<Uint8Array>;
+  /**
+   * Called after each slice's write settled, with the bytes that have really left (`sent`) out of
+   * `total`: the only figure a progress display may show. A throw is logged and swallowed.
+   */
+  onSent?(sent: number, total: number): void;
+}
+
+/** The most bytes of a body held and written at once: 256 KiB, the size the relay itself reads at a time. */
+export const BODY_SLICE_BYTES = 256 * 1024;
 
 /** A whole response. Header names are lowercase; repeated headers are joined with `, `. */
 export interface HttpResponse {
@@ -85,9 +110,24 @@ const encoder = new TextEncoder();
 /** Header lines are ASCII by the standard; latin1 keeps any stray byte one character. */
 const headerDecoder = new TextDecoder('latin1');
 
-/** Serialises `request` for `host`, `Content-Length` included whenever a body is sent. */
+/** Serialises `request` for `host` whole: its head, then its `body` (a sliced `bodyStream` is refused). */
 export function serializeRequest(host: string, request: HttpRequest): Uint8Array {
+  if (request.bodyStream) {
+    throw new HttpProtocolError('malformed', 'a sliced body is written by the connection');
+  }
   const body = request.body ?? new Uint8Array(0);
+  const head = serializeHead(host, request, body.length);
+  const out = new Uint8Array(head.length + body.length);
+  out.set(head, 0);
+  out.set(body, head.length);
+  return out;
+}
+
+/**
+ * The request line, the headers and the blank line for `host`; `bodyLength` is the length of the body
+ * that follows (whole or sliced), and `Content-Length` is written whenever there is one.
+ */
+function serializeHead(host: string, request: HttpRequest, bodyLength: number): Uint8Array {
   if (!NO_SPACE_PRINTABLE.test(host)) {
     throw new HttpProtocolError('malformed', 'a host with a space, a line break or a control byte');
   }
@@ -104,12 +144,8 @@ export function serializeRequest(host: string, request: HttpRequest): Uint8Array
     }
     lines.push(`${name}: ${value}`);
   }
-  if (request.method === 'POST' || body.length > 0) lines.push(`Content-Length: ${body.length}`);
-  const head = encoder.encode(`${lines.join('\r\n')}\r\n\r\n`);
-  const out = new Uint8Array(head.length + body.length);
-  out.set(head, 0);
-  out.set(body, head.length);
-  return out;
+  if (request.method === 'POST' || bodyLength > 0) lines.push(`Content-Length: ${bodyLength}`);
+  return encoder.encode(`${lines.join('\r\n')}\r\n\r\n`);
 }
 
 /** The bytes received and not yet consumed, kept as the chunks they arrived in. */
@@ -392,10 +428,13 @@ export class Http1Connection {
     return this.drainedPromise;
   }
 
-  /** Sends `request` once its turn comes and resolves with the whole response. */
-  request(request: HttpRequest): Promise<HttpResponse> {
+  /**
+   * Sends `request` once its turn comes and resolves with the whole response. `signal` stops a sliced
+   * body BETWEEN two slices (the slice being written is never recalled).
+   */
+  request(request: HttpRequest, signal?: AbortSignal): Promise<HttpResponse> {
     this.pending++;
-    const run = this.queue.then(() => this.exchange(request));
+    const run = this.queue.then(() => this.exchange(request, signal));
     // The next request waits for this one to settle, whatever its outcome.
     this.queue = run.catch(() => undefined);
     const settle = () => {
@@ -410,15 +449,82 @@ export class Http1Connection {
     return run;
   }
 
-  private async exchange(request: HttpRequest): Promise<HttpResponse> {
+  /**
+   * Writes the head, then the sliced body: ONE slice is read, written and settled before the next is
+   * read, so memory holds one slice. A stop (`signal`) is honoured between two slices; the request is
+   * then half on the wire, so the connection is closed - nothing else could be framed on it.
+   */
+  private async writeSliced(
+    request: HttpRequest,
+    body: HttpBodyStream,
+    signal?: AbortSignal
+  ): Promise<void> {
+    await this.stream.write(serializeHead(this.host, request, body.length));
+    let sent = 0;
+    try {
+      while (sent < body.length) {
+        if (signal?.aborted) {
+          Log.d('MAIL-HTTP', `body stopped between two slices at ${sent} of ${body.length} bytes`);
+          throw new HttpProtocolError('closed_by_us', 'cancelled between two slices');
+        }
+        const size = Math.min(BODY_SLICE_BYTES, body.length - sent);
+        const slice = await body.read(sent, size);
+        if (slice.length !== size) {
+          throw new HttpProtocolError(
+            'malformed',
+            `a body source answered ${slice.length} bytes for a slice of ${size}`
+          );
+        }
+        // A stop that came while the slice was being read: the slice is dropped, never written.
+        if (signal?.aborted) {
+          Log.d(
+            'MAIL-HTTP',
+            `body stopped before a slice left, at ${sent} of ${body.length} bytes`
+          );
+          throw new HttpProtocolError('closed_by_us', 'cancelled between two slices');
+        }
+        await this.stream.write(slice);
+        sent += size;
+        try {
+          body.onSent?.(sent, body.length);
+        } catch (err) {
+          Log.w('MAIL-HTTP', 'a body progress callback threw', err);
+        }
+      }
+    } catch (err) {
+      // The head is on the wire and the body is not whole: the server would wait for the rest and
+      // read the next request as body, so this stream ends here.
+      if (!this.stream.ended) {
+        Log.d('MAIL-HTTP', `a half-written request: the connection is closed (${sent} bytes sent)`);
+        this.stream.close();
+      }
+      throw err;
+    }
+  }
+
+  private async exchange(request: HttpRequest, signal?: AbortSignal): Promise<HttpResponse> {
     if (this.spent || this.stream.ended) {
       // Queued behind an answer that closed the connection: nothing of it left this device.
       Log.d('MAIL-HTTP', `${request.method} ${request.path} not sent: the connection is spent`);
       throw new HttpProtocolError('not_sent', 'the connection was spent before its turn');
     }
-    Log.d('MAIL-HTTP', `${request.method} ${request.path} (${request.body?.length ?? 0} bytes)`);
+    if (request.bodyStream && signal?.aborted) {
+      // Cancelled while queued behind another call: nothing of it was written, the connection is intact.
+      Log.d(
+        'MAIL-HTTP',
+        `${request.method} ${request.path} cancelled before its turn - nothing written`
+      );
+      throw new HttpProtocolError('closed_by_us', 'cancelled before it was written');
+    }
+    const bodyLength = request.bodyStream?.length ?? request.body?.length ?? 0;
+    Log.d('MAIL-HTTP', `${request.method} ${request.path} (${bodyLength} bytes)`);
     try {
-      await this.stream.write(serializeRequest(this.host, request));
+      if (request.bodyStream) {
+        if (request.body) {
+          throw new HttpProtocolError('malformed', 'a request with both a body and a sliced body');
+        }
+        await this.writeSliced(request, request.bodyStream, signal);
+      } else await this.stream.write(serializeRequest(this.host, request));
       const { response, keepAlive } = await this.reader.response(request.method);
       if (!keepAlive) {
         this.spent = true;

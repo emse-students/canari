@@ -63,7 +63,8 @@
   import { retakenMessage, UNDO_SEND_MS, type OutboxEvent } from '$lib/mail/mailOutbox.svelte';
   import { createUndoSendPill } from '$lib/mail/undoSendPill';
   import { classifyMailFailure, type MailErrorKind } from '$lib/mail/mailErrors';
-  import { mailErrorText } from '$lib/mail/mailErrorText';
+  import { mailErrorText, mailSendQueuedText } from '$lib/mail/mailErrorText';
+  import { reactionMessage } from '$lib/mail/mailReactionSend';
   import { mailListQuery, type MailListFilter } from '$lib/mail/mailFormat';
   import { markMailScreenOpen } from '$lib/mail/mailScreenOpen.svelte';
   import { reaskUnmatchedMailSenders } from '$lib/mail/mailSenderFaces.svelte';
@@ -941,6 +942,45 @@
     compose = { initial, title: m.mail_compose_new() };
   }
 
+  /**
+   * An emoji reaction to `original`: sent to its sender only, through the outbox and the same undo
+   * window as a mail ("Envoye · Annuler" cancels it, nothing is kept).
+   */
+  async function react(original: MailMessage, emoji: string) {
+    Log.d('MAIL-UI', 'a reaction is sent');
+    const mine = account;
+    if (!mine) {
+      Log.w('MAIL-UI', 'ERROR: a reaction without a signed-in account - not sent');
+      return;
+    }
+    const outgoing = reactionMessage(original, emoji, {
+      self: mine,
+      fallback: (name, e) => m.mail_reaction_fallback({ name, emoji: e }),
+      now: Date.now(),
+      uid: crypto.randomUUID(),
+    });
+    // Not offered (reactionMessage said why in the log): the button is hidden for it, so this is a race.
+    if (!outgoing) return;
+    try {
+      const outcome = await client.outbox.send(outgoing, { undoWindowMs: UNDO_SEND_MS });
+      if (outcome.kind === 'undoable') undoPill.announce(outcome.slot);
+      else if (outcome.kind === 'sent') showToast(m.mail_sent(), 'info');
+      else if (outcome.kind === 'queued') showToast(mailSendQueuedText(outcome.cause), 'info');
+      else if (outcome.kind === 'duplicate') {
+        Log.d('MAIL-UI', `the same reaction is already ${outcome.already}`);
+        showToast(
+          outcome.already === 'sent'
+            ? m.mail_reaction_already_sent()
+            : m.mail_reaction_on_its_way(),
+          'info'
+        );
+      } else showToast(m.mail_outbox_uncertain_toast());
+    } catch (err) {
+      Log.w('MAIL-UI', `ERROR: a reaction was refused: ${classifyMailFailure(err).kind}`);
+      showToast(mailErrorText(classifyMailFailure(err).kind));
+    }
+  }
+
   async function signIn(mailbox: string, password: string, remember: boolean) {
     await client.session.signIn(mailbox, password, remember);
   }
@@ -1195,6 +1235,7 @@
     onMore={(ids, flagged) => (sheet = { kind: 'more', ids, flagged })}
     onCompose={(kind, message) => openCompose(kind, message)}
     onComposeMessage={openComposeWith}
+    onReact={(message, emoji) => void react(message, emoji)}
   />
 {/snippet}
 

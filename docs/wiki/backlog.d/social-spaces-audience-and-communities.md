@@ -184,19 +184,6 @@ Re-read 2026-11-11: the four edges are unchanged in code; re-read again 2026-12-
 
 ([social-service](../services/social-service.md#removals-are-bounded-by-the-actor-and-so-is-hiding-a-salon-2026-10-24))
 
-### P3 - The who-reacted dialog: the likers of a comment
-
-
-_2026-12-10: retargeted from `1.10.1`: that version holds the work in flight and the P1 entries only (owner, 2026-12-10)._
-
-_2026-12-10: retargeted from `1.10.0` (shipped 2026-12-10)._
-
-_2026-12-08: retargeted from `1.9.0` (shipped 2026-12-08)._
-
-The dialog and its hover preview are built ([who reacted](../frontend/modules/posts.md#who-reacted-a-dialog-with-a-short-hover-preview-owner-2026-12-06)).
-The phone and desktop readings were dropped (owner, 2026-12-10: no reading owed before the stable). Not done: a comment like is a heart and a count with no list of likers on the client,
-so "who liked this comment" needs a server field before the dialog can serve it.
-
 ### P3 - "Seen up to": one server-side date per account, for the "Nouveau" badge and a real "unseen" first in Pour toi (owner, 2026-11-10, after 1.6.9)
 
 

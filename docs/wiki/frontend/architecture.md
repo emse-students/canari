@@ -683,7 +683,7 @@ answer and pins every line of it.
 | Fault | What happens | Is that right? |
 |---|---|---|
 | Tauri, SQLite open fails (no space left) | `getStorage` throws | **Now.** It used to catch and answer with IndexedDB in the same webview |
-| Web, IndexedDB open fails | rejects with `StorageOpenError`, `cause` = the DOMException | **Now.** It used to reject with the string `'IndexedDB open error'` |
+| Web, IndexedDB open fails | rejects with `StorageOpenError` (a `LocalizedError`: its message is the reader's sentence, "the storage of this browser does not answer, it is not your connection", or "another tab holds it" when blocked; `detail` is the log line), `cause` = the DOMException | **Now.** It used to reject with the string `'IndexedDB open error'` |
 | Web, upgrade blocked by another tab | rejects, and says which tabs to close | **Now.** `onblocked` had no handler, so `init()` never settled at all |
 | Web, a write hits the quota | the rejection reaches the caller | Yes - a message that was never persisted must not be reported as sent |
 | Web, the browser evicted the store | opens clean, reads empty | Yes, and it cannot be otherwise - see below |
@@ -987,7 +987,7 @@ One pull request, because `adapter-node@6` requires `@sveltejs/kit@3` and `kit@3
 
 The vitest stub of `$app/paths` matches against `src/routes` for the same reason: a stub matching nothing would send every caller down the document branch and test nothing.
 
-**Still a fallback, and why it stays:** the checkout return in `hooks.client.ts` (`navigate`) catches any `goto` failure and assigns `window.location.href`. Its targets are `AppPath`, so a missing route is no longer what it catches; what is left is a navigation failing for another reason on the payment return, which nothing here has observed. It is filed in [backlog](../backlog.d/browser-storage-and-frontend-hygiene.md#p3---sveltekit-3-what-the-audit-of-2613-left-open-2026-10-28) rather than removed blind.
+The checkout return in `routes/shop/+page.svelte` strips its query with a shallow `goto`; no `window.location.href` fallback remains.
 
 ## A draggable card never starts a drag from a field (2026-11-06)
 

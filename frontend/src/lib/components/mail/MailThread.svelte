@@ -29,6 +29,8 @@
   import MailActionBar from './MailActionBar.svelte';
   import MailHtmlFrame from './MailHtmlFrame.svelte';
   import MailReactionChips from './MailReactionChips.svelte';
+  import MailReactionPicker from './MailReactionPicker.svelte';
+  import { MAIL_REACTION_EMOJIS, reactionSuid, reactionTarget } from '$lib/mail/mailReactionSend';
   import { foldReactions, logFoldReport } from '$lib/mail/mailReaction';
   import MailStatePanel from './MailStatePanel.svelte';
   import { m } from '$lib/paraglide/messages';
@@ -37,9 +39,7 @@
   import { conversationAfter } from '$lib/mail/mailStore.svelte';
   import { mailErrorRetryable, mailErrorText } from '$lib/mail/mailErrorText';
   import {
-    attachmentFileName,
     attachmentViewKind,
-    type AttachmentViewKind,
     displayNameOf,
     foldRecipients,
     isSelf,
@@ -64,8 +64,8 @@
   } from '$lib/mail/mailTypes';
   import type { MailUiAction } from '$lib/mail/mailView';
   import { formatFileSize } from '$lib/utils/fileSize';
-  import { downloadDecryptedFile } from '$lib/utils/fileDownload';
   import MailAttachmentViewer from './MailAttachmentViewer.svelte';
+  import { AttachmentViewer, attachmentBlob } from '$lib/mail/mailAttachmentView.svelte';
   import { showToast } from '$lib/stores/toast.svelte';
   import { Log } from '$lib/utils/Log';
 
@@ -93,6 +93,8 @@
     onCompose: (kind: 'reply' | 'reply_all' | 'forward', message: MailMessage) => void;
     /** A `mailto:` link of a mail was pressed: a new message, prefilled from it. */
     onComposeMessage: (initial: OutgoingMessage) => void;
+    /** An emoji reaction to a message (sent to its sender only, through the undo window). */
+    onReact: (message: MailMessage, emoji: string) => void;
   }
 
   let {
@@ -106,6 +108,7 @@
     onMore,
     onCompose,
     onComposeMessage,
+    onReact,
   }: Props = $props();
 
   let conversation = $state<MailConversation | null>(null);
@@ -365,7 +368,7 @@
   async function fetchAttachment(attachment: AttachmentRef): Promise<Blob | null> {
     try {
       const bytes = await client.api.download(attachment);
-      return new Blob([bytes as Uint8Array<ArrayBuffer>], { type: attachment.contentType });
+      return attachmentBlob(bytes, attachment.contentType);
     } catch (err) {
       const kind = classifyMailFailure(err).kind;
       Log.w('MAIL-UI', `attachment fetch failed (${kind})`);
@@ -375,49 +378,53 @@
   }
 
   /**
-   * Saves one attachment through the one reporting path every download uses
-   * (`downloadDecryptedFile`: where the picker offers it, a toast with the outcome, an error toast).
+   * The emoji this account already reacted with on `message`, from the two durable facts: the outbox's
+   * ledger of reactions the mailbox answered, and the account's own chip in the folded thread (a
+   * reaction sent from another device, or before this one remembered). Never a timer, never the
+   * pending pill.
    */
+  function sentEmojis(message: MailMessage): string[] {
+    const header = message.messageIdHeader?.trim();
+    const ledger = header
+      ? MAIL_REACTION_EMOJIS.filter((e) => client.outbox.reactionSent(reactionSuid(header, e)))
+      : [];
+    const chips = (folded.chips.get(message.id) ?? [])
+      .filter((chip) => chip.emoji && chip.from.some((who) => isSelf(who, self)))
+      .map((chip) => chip.emoji as string);
+    return [...new Set([...ledger, ...chips])];
+  }
+
+  /** A pick on the picker: an emoji already sent is never sent again, whatever the picker showed. */
+  function react(message: MailMessage, emoji: string) {
+    if (sentEmojis(message).includes(emoji)) {
+      Log.i('MAIL-UI', 'a reaction already sent was picked again - not sent');
+      return;
+    }
+    onReact(message, emoji);
+  }
+
+  /** The viewer and the save path, shared with the composer (`mailAttachmentView.svelte.ts`). */
+  const attachmentViewer = new AttachmentViewer();
+
+  // Teardown only: a thread closed while a viewer is open must not leak its object URL.
+  $effect(() => () => attachmentViewer.close());
+
+  /** Saves one attachment through the one reporting path every download uses. */
   async function download(message: MailMessage, index: number) {
     const attachment = message.attachments[index];
     Log.i('MAIL-UI', 'attachment save started');
     const blob = await fetchAttachment(attachment);
     if (!blob) return;
-    await downloadDecryptedFile(blob, attachmentFileName(attachment.filename));
-  }
-
-  /** The attachment open in the in-app viewer, its object URL owned (and revoked) here. */
-  let viewing = $state<{ url: string; fileName: string; kind: AttachmentViewKind } | null>(null);
-
-  // Teardown only (the empty tracked read is the point: the cleanup runs once, when the thread
-  // unmounts): a thread closed while a viewer is open must not leak its object URL.
-  $effect(() => () => {
-    if (viewing) URL.revokeObjectURL(viewing.url);
-  });
-
-  function closeViewer() {
-    if (viewing) URL.revokeObjectURL(viewing.url);
-    viewing = null;
+    await attachmentViewer.save(blob, attachment.filename);
   }
 
   /** Opens an attachment in the viewer the app already has for its type, without saving it. */
   async function openAttachment(message: MailMessage, index: number) {
     const attachment = message.attachments[index];
-    const kind = attachmentViewKind(attachment.contentType, attachment.filename);
-    if (!kind) {
-      Log.i('MAIL-UI', 'attachment has no viewer, saving instead');
-      await download(message, index);
-      return;
-    }
-    Log.i('MAIL-UI', `attachment open started (${kind})`);
+    Log.i('MAIL-UI', 'attachment open started');
     const blob = await fetchAttachment(attachment);
     if (!blob) return;
-    closeViewer();
-    viewing = {
-      url: URL.createObjectURL(blob),
-      fileName: attachmentFileName(attachment.filename),
-      kind,
-    };
+    await attachmentViewer.open(blob, attachment.filename, attachment.contentType);
   }
 </script>
 
@@ -611,6 +618,12 @@
                     >
                       <Forward size={20} />
                     </Button>
+                    {#if reactionTarget(message, self).ok}
+                      <MailReactionPicker
+                        sent={sentEmojis(message)}
+                        onPick={(emoji) => react(message, emoji)}
+                      />
+                    {/if}
                   </div>
                 </div>
 
@@ -718,11 +731,11 @@
   </div>
 </div>
 
-{#if viewing}
+{#if attachmentViewer.viewing}
   <MailAttachmentViewer
-    url={viewing.url}
-    fileName={viewing.fileName}
-    kind={viewing.kind}
-    onClose={closeViewer}
+    url={attachmentViewer.viewing.url}
+    fileName={attachmentViewer.viewing.fileName}
+    kind={attachmentViewer.viewing.kind}
+    onClose={attachmentViewer.close}
   />
 {/if}

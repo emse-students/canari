@@ -1,6 +1,7 @@
 import { Log } from '$lib/utils/Log';
 import type { HttpResponse } from './http1';
 import { MailError } from './mailErrors';
+import { uploadBody, uploadByteLength, type UploadBytes } from './mailUploadBody';
 import type { MailSession } from './mailSession';
 import type {
   AttachmentRef,
@@ -43,6 +44,7 @@ import {
   saveDraftRequest,
   searchRequest,
   sendMsgRequest,
+  sendRawMsgRequest,
   type ActionTarget,
   type SearchOptions,
 } from './zimbraRequests';
@@ -64,7 +66,8 @@ const SAFE_CONTENT_TYPE = /^[\w.+-]+\/[\w.+-]+$/;
 export interface FileToUpload {
   filename: string;
   contentType: string;
-  bytes: Uint8Array;
+  /** The bytes, or the `File` itself: a `Blob` is read a slice at a time, never whole (`mailUploadBody.ts`). */
+  bytes: UploadBytes;
 }
 
 /**
@@ -211,8 +214,26 @@ export class MailApi {
   /** Sends `message` (and deletes its draft). Resolves with the sent message's id. */
   async send(message: OutgoingMessage): Promise<string> {
     Log.d('MAIL-API', `send (${message.attachments.length} attachment(s))`);
+    if (message.reaction) return this.sendReaction(message, message.reaction.mime);
     return parseWrittenMessageId(
       await this.session.call(sendMsgRequest(message)),
+      'SendMsgResponse'
+    );
+  }
+
+  /**
+   * A reaction: its RFC 822 text is uploaded whole, then sent by its upload id. The upload is made
+   * again on every attempt (an upload id is short-lived), the `suid` keeps a resend one send.
+   */
+  private async sendReaction(message: OutgoingMessage, mime: string): Promise<string> {
+    Log.d('MAIL-API', 'send a reaction (raw MIME: Zimbra mp cannot carry its disposition)');
+    const uploaded = await this.upload({
+      filename: 'reaction.eml',
+      contentType: 'message/rfc822',
+      bytes: new TextEncoder().encode(mime),
+    });
+    return parseWrittenMessageId(
+      await this.session.call(sendRawMsgRequest(message, uploaded.uploadId)),
       'SendMsgResponse'
     );
   }
@@ -226,9 +247,17 @@ export class MailApi {
     );
   }
 
-  /** Uploads a file to attach to the next send or save. */
-  async upload(file: FileToUpload, signal?: AbortSignal): Promise<UploadedAttachment> {
-    Log.d('MAIL-API', `upload (${file.bytes.length} bytes)`);
+  /**
+   * Uploads a file to attach to the next send or save, SLICE BY SLICE (256 KiB, the next one read only
+   * once the previous one has left: memory stays bounded whatever the size). `onProgress` receives the
+   * bytes that really left. A cancel (`signal`) stops between two slices.
+   */
+  async upload(
+    file: FileToUpload,
+    signal?: AbortSignal,
+    onProgress?: (sent: number, total: number) => void
+  ): Promise<UploadedAttachment> {
+    Log.d('MAIL-API', `upload (${uploadByteLength(file.bytes)} bytes)`);
     const contentType = SAFE_CONTENT_TYPE.test(file.contentType)
       ? file.contentType
       : 'application/octet-stream';
@@ -241,7 +270,7 @@ export class MailApi {
           'Content-Disposition': `attachment; filename="${uploadFilename(file.filename)}"`,
           Cookie: `ZM_AUTH_TOKEN=${token}`,
         },
-        body: file.bytes,
+        bodyStream: uploadBody(file.bytes, onProgress),
       }),
       readUpload,
       signal

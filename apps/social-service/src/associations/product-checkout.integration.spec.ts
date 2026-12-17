@@ -67,6 +67,12 @@ maybe('product checkout attempts against PostgreSQL', () => {
     await admin.query(
       readFileSync(join(__dirname, '../migrations/112_product_checkouts_held_tier.sql'), 'utf8')
     );
+    await admin.query(
+      readFileSync(
+        join(__dirname, '../migrations/219_product_checkout_confirm_callback_at.sql'),
+        'utf8'
+      )
+    );
     await admin.query('RESET lock_timeout');
 
     service = Object.assign(Object.create(ProductsService.prototype) as object, {

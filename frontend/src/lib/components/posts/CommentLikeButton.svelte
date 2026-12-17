@@ -1,6 +1,9 @@
 <script lang="ts">
   import Button from '$lib/components/ui/Button.svelte';
   import { Heart } from '@lucide/svelte';
+  import { fromAction } from 'svelte/attachments';
+  import ReactorsHost from '$lib/components/shared/ReactorsHost.svelte';
+  import { reactorsTrigger } from '$lib/actions/reactorsTrigger';
   import { m } from '$lib/paraglide/messages';
 
   /**
@@ -22,9 +25,32 @@
      */
     enabled?: boolean;
     class?: string;
+    /**
+     * Who liked the comment (the ids the thread already carries). With at least one, a hold, a
+     * hover rest or Shift+Enter on the heart shows the "who reacted" list shared with posts and chat;
+     * a tap still only likes. Absent or empty: the heart is a plain control.
+     */
+    likerIds?: string[];
+    /** The reader: their own like leads the list and can be taken back from it. */
+    currentUserId?: string | null;
   }
 
-  let { liked, count, onLike, enabled = true, class: className = '' }: Props = $props();
+  let {
+    liked,
+    count,
+    onLike,
+    enabled = true,
+    class: className = '',
+    likerIds = [],
+    currentUserId = null,
+  }: Props = $props();
+
+  let host = $state<ReactorsHost | null>(null);
+  /** A comment like is one reaction: the heart. */
+  const LIKE_KEY = 'like';
+  const groups = $derived(
+    likerIds.length > 0 ? [{ key: LIKE_KEY, emoji: '\u2764\uFE0F', userIds: likerIds }] : []
+  );
 </script>
 
 <Button
@@ -33,6 +59,17 @@
   disabled={!enabled}
   title={enabled ? undefined : m.post_like_muted_label()}
   aria-pressed={liked}
+  {@attach fromAction(reactorsTrigger, () => ({
+    open: (anchor, source) => {
+      // Nobody liked it: nothing taken, so a hold or Shift+Enter still likes.
+      if (groups.length === 0) return false;
+      host?.show(LIKE_KEY, anchor, source);
+      return true;
+    },
+    close: () => host?.hidePreview(),
+  }))}
+  aria-describedby={host?.describedBy(LIKE_KEY)}
+  aria-keyshortcuts={groups.length > 0 ? 'Shift+Enter' : undefined}
   aria-label={count > 0 ? m.post_likes_count_label({ count }) : m.post_like_label()}
   class="tap-target text-2xs focus-visible:ring-accent-icon flex items-center gap-1 font-bold transition-colors outline-none focus-visible:ring-2 {enabled
     ? ''
@@ -43,3 +80,7 @@
   <Heart size={15} strokeWidth={2.25} class={liked ? 'fill-current' : ''} />
   {#if count > 0}<span class="tabular-nums">{count}</span>{/if}
 </Button>
+
+{#if groups.length > 0}
+  <ReactorsHost bind:this={host} {groups} {currentUserId} onRemove={() => onLike()} />
+{/if}

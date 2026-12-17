@@ -97,6 +97,7 @@ import {
   onlyCarriedCredentialCanExist,
   readNativeRefreshToken,
   usesBodyRefreshTransport,
+  whyNoNativeRefreshToken,
   writeNativeRefreshToken,
 } from '$lib/stores/nativeRefreshToken';
 
@@ -1679,9 +1680,17 @@ async function _doRefresh(fetchImpl: typeof fetch, why?: string): Promise<string
   // still made - the header is added only when we actually hold a copy, and it is authoritative
   // when present.
   const bodyTransport = usesBodyRefreshTransport();
-  const carried = bodyTransport ? await readNativeRefreshToken() : null;
-  if (bodyTransport)
-    alog(`refresh carries=${carried ? 'stored credential' : 'nothing (cookie only)'}`);
+  let carried: string | null = null;
+  if (bodyTransport) {
+    try {
+      carried = await readNativeRefreshToken();
+    } catch (e) {
+      awarn(`refresh: the carried credential could not be read (cause=read-failed): ${String(e)}`);
+      throw e;
+    }
+    if (carried) alog('refresh carries=stored credential');
+    else alog(`refresh carries=nothing (cookie only), cause=${await missingCredentialCause()}`);
+  }
   // The stored credential is read across an await, during which a sign-out may have begun.
   const droppedBeforeSend = supersededBySignOut('request');
   if (droppedBeforeSend) throw droppedBeforeSend;
@@ -2188,6 +2197,16 @@ async function clearAuthUnderway(
   await flushAndroidCookies('logout');
   // And the copy we carry ourselves, which no `Set-Cookie` can clear.
   if (usesBodyRefreshTransport()) await clearNativeRefreshToken();
+}
+
+/** The recorded cause of an empty credential store (`whyNoNativeRefreshToken`), never throwing. */
+async function missingCredentialCause(): Promise<string> {
+  try {
+    return await whyNoNativeRefreshToken();
+  } catch (e) {
+    awarn(`refresh: the cause of the empty credential store could not be named: ${String(e)}`);
+    return 'unknown';
+  }
 }
 
 /**
