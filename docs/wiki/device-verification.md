@@ -7,6 +7,10 @@ store at once); this page asks "does this native path work on hardware at all", 
 
 The history of past readings (per alpha, per sitting, with verdicts) is in git: `git show 72d746cd14:docs/wiki/device-verification.md`.
 
+## The web and dev readings of 2026-12-02 (1.8.5-alpha3): seats on dev and read-only production
+
+A past sitting, kept in git history only (the command above); the plan entries that cite it carry its verdict.
+
 ## The pages
 
 | Need | Page |
