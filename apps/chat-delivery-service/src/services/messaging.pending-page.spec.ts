@@ -1,5 +1,6 @@
 /// <reference types="jest" />
 
+import { BadRequestException } from '@nestjs/common';
 import { Test, TestingModule } from '@nestjs/testing';
 import { getRepositoryToken } from '@nestjs/typeorm';
 import { MessagingService } from './messaging.service';
@@ -31,20 +32,31 @@ import { PENDING_FETCH_CHUNK_ROWS, PENDING_PAGE_MAX_BYTES } from '../retention.c
 describe('MessagingService.fetchMessages - the page is bounded in bytes', () => {
   let service: MessagingService;
 
-  /** Every chunk the service asked for, as `skip`/`take` pairs, in order. */
-  let asked: Array<{ skip: number; take: number }>;
+  /** Every chunk the service asked for, as the keyset row it resumed after (by name) and its `take`, in order. */
+  let asked: Array<{ after: string | null; take: number }>;
   /** The whole queue this fake table holds, oldest first. */
   let table: Array<Partial<QueuedMessage>>;
 
   const BASE = Date.UTC(2026, 0, 1, 0, 0, 0);
+
+  /** A row's name as a UUID the cursor can carry: the hex of its characters, order-preserving. */
+  const uid = (name: string) =>
+    `00000000-0000-4000-8000-${Buffer.from(name).toString('hex').padStart(12, '0')}`;
+  const nameOf = (id: string) => Buffer.from(id.slice(24).replace(/^(00)+/, ''), 'hex').toString();
+  /** What the database would spell for a row: the instant at microseconds, plus its id. */
+  const positionOf = (r: Partial<QueuedMessage>) => ({
+    instant: (r.createdAt as Date).toISOString().slice(0, 23).replace('Z', '') + '000',
+    id: r.id as string,
+  });
+  const names = (page: Array<{ id: string }>) => page.map((m) => nameOf(m.id));
 
   /**
    * One queued row. `atMs` is its `createdAt` offset from the base instant, and it matters: the
    * page must never end inside a group of rows sharing one `createdAt`, so tests that do not mean
    * to exercise that case must give every row its own instant.
    */
-  const row = (id: string, bytes: number, atMs: number): Partial<QueuedMessage> => ({
-    id,
+  const row = (name: string, bytes: number, atMs: number): Partial<QueuedMessage> => ({
+    id: uid(name),
     // `proto` is base64 text and the service sizes a row by its length, so a string of N
     // characters is a row of N bytes for the purpose being tested.
     proto: 'x'.repeat(bytes),
@@ -63,14 +75,24 @@ describe('MessagingService.fetchMessages - the page is bounded in bytes', () => 
   let conditions: string[];
 
   const queryBuilder = () => {
-    const state = { skip: 0, take: 0, hideAddressed: false, order: [] as string[] };
+    const state = {
+      take: 0,
+      hideAddressed: false,
+      order: [] as string[],
+      keyset: null as { instant: string; id: string } | null,
+    };
     const qb = {
       leftJoinAndSelect: () => qb,
+      addSelect: () => qb,
       where: () => qb,
-      // The one condition this fake honours: the SQL filter that withholds addressed rows.
-      andWhere: (condition: string) => {
+      // The conditions this fake honours: the filter that withholds addressed rows, and the KEYSET
+      // (the pair strictly after which the chunk reads, evaluated the way the database would).
+      andWhere: (condition: string, params?: { pullInstant?: string; pullId?: string }) => {
         conditions.push(condition);
         if (/q\.addressed = false/.test(condition)) state.hideAddressed = true;
+        if (/q\."createdAt", q\."id"\) >/.test(condition)) {
+          state.keyset = { instant: params?.pullInstant ?? '', id: params?.pullId ?? '' };
+        }
         return qb;
       },
       orderBy: (key: string) => {
@@ -81,18 +103,13 @@ describe('MessagingService.fetchMessages - the page is bounded in bytes', () => 
         state.order.push(key);
         return qb;
       },
-      // `offset`/`limit`, the SQL ones: the payload join is many-to-one, so it cannot multiply rows
-      // and TypeORM's two-query `skip`/`take` pagination would only double the read.
-      offset: (n: number) => {
-        state.skip = n;
-        return qb;
-      },
       limit: (n: number) => {
         state.take = n;
         return qb;
       },
-      getMany: async () => {
-        asked.push({ skip: state.skip, take: state.take });
+      // There is NO `offset` on this fake: the service must never page by one.
+      getRawAndEntities: async () => {
+        asked.push({ after: state.keyset ? nameOf(state.keyset.id) : null, take: state.take });
         let rows = state.hideAddressed ? table.filter((r) => !r.addressed) : table;
         if (honourOrder) {
           const flip = reads++ % 2 === 1;
@@ -108,7 +125,18 @@ describe('MessagingService.fetchMessages - the page is bounded in bytes', () => 
             return (table.indexOf(a) - table.indexOf(b)) * (flip ? -1 : 1);
           });
         }
-        return rows.slice(state.skip, state.skip + state.take);
+        const { keyset } = state;
+        if (keyset) {
+          rows = rows.filter((r) => {
+            const p = positionOf(r);
+            return p.instant > keyset.instant || (p.instant === keyset.instant && p.id > keyset.id);
+          });
+        }
+        const entities = rows.slice(0, state.take);
+        return {
+          entities,
+          raw: entities.map((r) => ({ q_id: r.id, pull_instant: positionOf(r).instant })),
+        };
       },
     };
     return qb;
@@ -205,8 +233,8 @@ describe('MessagingService.fetchMessages - the page is bounded in bytes', () => 
       'addressed-history-1'
     );
 
-    expect(older.map((m) => m.id)).toEqual(['a', 'c']);
-    expect(current.map((m) => m.id)).toEqual(['a', 'b', 'c']);
+    expect(names(older)).toEqual(['a', 'c']);
+    expect(names(current)).toEqual(['a', 'b', 'c']);
     expect(queuedMessageRepo.delete).not.toHaveBeenCalled();
   });
 
@@ -239,7 +267,7 @@ describe('MessagingService.fetchMessages - the page is bounded in bytes', () => 
 
     const page = await fetch(500);
 
-    expect(page.map((m) => m.id)).toEqual(['huge']);
+    expect(names(page)).toEqual(['huge']);
   });
 
   it('reads the table in small chunks, so answering never loads the whole backlog', async () => {
@@ -251,7 +279,7 @@ describe('MessagingService.fetchMessages - the page is bounded in bytes', () => 
 
     expect(asked.every((a) => a.take <= PENDING_FETCH_CHUNK_ROWS)).toBe(true);
     // 1 MB of 100 kB rows is reached inside the first chunk, so exactly one read happens.
-    expect(asked).toEqual([{ skip: 0, take: PENDING_FETCH_CHUNK_ROWS }]);
+    expect(asked).toEqual([{ after: null, take: PENDING_FETCH_CHUNK_ROWS }]);
   });
 
   it('keeps paging across chunks while the rows are small, up to the row limit', async () => {
@@ -264,10 +292,11 @@ describe('MessagingService.fetchMessages - the page is bounded in bytes', () => 
     expect(page).toHaveLength(120);
     // Chunks are a fixed size: the read cannot be clamped to what is left of the row limit, because
     // the page may have to reach PAST that limit to finish a group of rows sharing one instant.
+    // Each chunk resumes after the last row of the one before it - never by an OFFSET.
     expect(asked).toEqual([
-      { skip: 0, take: 50 },
-      { skip: 50, take: 50 },
-      { skip: 100, take: 50 },
+      { after: null, take: 50 },
+      { after: 'm49', take: 50 },
+      { after: 'm99', take: 50 },
     ]);
   });
 
@@ -299,7 +328,7 @@ describe('MessagingService.fetchMessages - the page is bounded in bytes', () => 
 
     const page = await fetch(500);
 
-    expect(page.map((m) => m.id)).toEqual([
+    expect(names(page)).toEqual([
       'm0',
       'm1',
       'm2',
@@ -334,7 +363,7 @@ describe('MessagingService.fetchMessages - the page is bounded in bytes', () => 
 
     const page = await fetch(5);
 
-    expect(page.map((m) => m.id)).toEqual(['m0', 'm1', 'm2', 'm3', 'tie1', 'tie2']);
+    expect(names(page)).toEqual(['m0', 'm1', 'm2', 'm3', 'tie1', 'tie2']);
   });
 
   it('hands every row exactly once when a createdAt tie spans a chunk boundary - the id breaks it', async () => {
@@ -352,10 +381,10 @@ describe('MessagingService.fetchMessages - the page is bounded in bytes', () => 
 
     const page = await fetch(1000);
 
-    const ids = page.map((m) => m.id as string);
+    const ids = names(page);
     expect(asked.length).toBeGreaterThan(2);
     expect(new Set(ids).size).toBe(ids.length);
-    expect([...ids].sort()).toEqual(table.map((r) => r.id as string).sort());
+    expect([...ids].sort()).toEqual(table.map((r) => nameOf(r.id as string)).sort());
   });
 
   it('serves a shared record with its payload, and WITHHOLDS one whose payload is gone', async () => {
@@ -375,13 +404,168 @@ describe('MessagingService.fetchMessages - the page is bounded in bytes', () => 
 
     const page = await fetch(500);
 
-    expect(page.map((m) => [m.id, m.proto])).toEqual([
+    expect(page.map((m) => [nameOf(m.id), m.proto])).toEqual([
       ['shared', 'U0hBUkVE'],
       ['inline', 'x'.repeat(10)],
     ]);
-    expect(errorSpy.mock.calls.map(([m]) => String(m)).join('\n')).toContain('orphan->p-gone');
+    expect(errorSpy.mock.calls.map(([m]) => String(m)).join('\n')).toContain(
+      `${uid('orphan')}->p-gone`
+    );
     expect(queuedMessageRepo.delete).not.toHaveBeenCalled();
     errorSpy.mockRestore();
+  });
+
+  describe('the keyset cursor', () => {
+    const pull = (limit: number, cursor?: string, after?: string) =>
+      service.pullMessages('u1', 'd1', 'u1', limit, after, undefined, cursor);
+    /** The first page of the keyset form, as a current client asks it. */
+    const start = (limit: number) => pull(limit, 'start');
+
+    /** Pages a whole queue by the token alone, the way the client does; returns the pages' names. */
+    const walk = async (limit: number): Promise<string[][]> => {
+      const pages: string[][] = [];
+      let cursor = 'start';
+      for (let guard = 0; guard < 500; guard++) {
+        const page = await pull(limit, cursor);
+        pages.push(names(page.rows));
+        if (page.end || !page.next) return pages;
+        cursor = page.next;
+      }
+      throw new Error('the walk did not terminate');
+    };
+
+    it('may end a page INSIDE a group of rows sharing one createdAt, and resumes after the last row', async () => {
+      // The date form cannot: it must carry the whole group. The token names a ROW, so it can.
+      table = [
+        row('a', 10, 0),
+        row('t1', 10, 5),
+        row('t2', 10, 5),
+        row('t3', 10, 5),
+        row('z', 10, 9),
+      ];
+
+      const first = await start(2);
+      expect(names(first.rows)).toEqual(['a', 't1']);
+      expect(first.end).toBe(false);
+
+      const second = await pull(2, first.next as string);
+      expect(names(second.rows)).toEqual(['t2', 't3']);
+
+      const third = await pull(2, second.next as string);
+      expect(names(third.rows)).toEqual(['z']);
+      expect(third.end).toBe(true);
+    });
+
+    it('lists every row exactly once at any limit, with ties, across several chunks', async () => {
+      honourOrder = true;
+      const tied = PENDING_FETCH_CHUNK_ROWS * 2 + 7;
+      table = [
+        ...Array.from({ length: tied }, (_, i) =>
+          row(`r${String((i * 37) % tied).padStart(3, '0')}`, 10, 5)
+        ),
+        row('s000', 10, 6),
+        row('s001', 10, 6),
+      ];
+
+      for (const limit of [1, 2, 7, 50, 51, 500]) {
+        const pages = await walk(limit);
+        const all = pages.flat();
+        expect(new Set(all).size).toBe(all.length);
+        expect([...all].sort()).toEqual(table.map((r) => nameOf(r.id as string)).sort());
+      }
+    });
+
+    it('does not move when rows are acknowledged between two pages', async () => {
+      table = Array.from({ length: 8 }, (_, i) => row(`m${i}`, 10, i));
+
+      const first = await start(3);
+      // The device ACKs what it got (and one it never saw: a deletion elsewhere in the queue).
+      table = table.filter((r) => !['m0', 'm1', 'm2', 'm5'].includes(nameOf(r.id as string)));
+      const second = await pull(3, first.next as string);
+
+      // An OFFSET of 3 over the shrunk table would have skipped m3, m4 and m6.
+      expect(names(second.rows)).toEqual(['m3', 'm4', 'm6']);
+    });
+
+    it('lists a row inserted after the cursor, and never one behind it twice', async () => {
+      table = [row('a', 10, 0), row('b', 10, 1)];
+      const first = await start(1);
+      table.push(row('c', 10, 2));
+      const rest = await pull(10, first.next as string);
+
+      expect(names(first.rows)).toEqual(['a']);
+      expect(names(rest.rows)).toEqual(['b', 'c']);
+    });
+
+    it('proves the end only by a read that came up short, and says nothing at a cap', async () => {
+      table = Array.from({ length: 4 }, (_, i) => row(`m${i}`, 10, i));
+
+      const capped = await start(2);
+      expect(capped.end).toBe(false);
+      expect(capped.next).not.toBeNull();
+
+      const all = await start(500);
+      expect(all.end).toBe(true);
+      expect(all.rows).toHaveLength(4);
+
+      table = [];
+      const empty = await start(500);
+      expect(empty).toEqual({ rows: [], next: null, end: true });
+    });
+
+    it('continues past a chunk made only of withheld rows', async () => {
+      // 50 rows whose payload is gone, then a good one: the next chunk must start after the
+      // withheld ones (they are rows of the table), and the page still reaches the good row.
+      const gone = Array.from({ length: PENDING_FETCH_CHUNK_ROWS }, (_, i) => ({
+        ...row(`g${String(i).padStart(2, '0')}`, 0, i),
+        proto: undefined,
+        payloadId: 'p-gone',
+        payload: null,
+      })) as Array<Partial<QueuedMessage>>;
+      table = [...gone, row('good', 10, 99)];
+      const errorSpy = jest.spyOn(service['logger'], 'error').mockImplementation(() => undefined);
+
+      const page = await start(500);
+
+      expect(names(page.rows)).toEqual(['good']);
+      expect(page.end).toBe(true);
+      errorSpy.mockRestore();
+    });
+
+    it('never pages by OFFSET: the chunk reads resume after the last row they read', async () => {
+      table = Array.from({ length: 120 }, (_, i) => row(`m${i}`, 10, i));
+
+      await start(500);
+
+      expect(asked.map((a) => a.after)).toEqual([null, 'm49', 'm99']);
+    });
+
+    it('wins over the date form when both are sent', async () => {
+      table = [row('a', 10, 0), row('b', 10, 1), row('c', 10, 2)];
+      const first = await start(1);
+
+      const page = await pull(500, first.next as string, '2026-01-01T00:00:00.001Z');
+
+      expect(names(page.rows)).toEqual(['b', 'c']);
+      expect(conditions.some((c) => c.includes(':after'))).toBe(false);
+    });
+
+    it('refuses a token it did not mint, as a client error and before any read', async () => {
+      table = [row('a', 10, 0)];
+
+      await expect(pull(500, 'k1.garbage')).rejects.toThrow(BadRequestException);
+
+      expect(asked).toEqual([]);
+    });
+
+    it('leaves the date form as it was for an installed app: a page never ends inside a tie', async () => {
+      table = [row('a', 10, 0), row('t1', 10, 5), row('t2', 10, 5), row('z', 10, 9)];
+
+      const page = await pull(2, undefined, '2025-12-31T23:59:59.000Z');
+
+      // Cut at 'a' + 't1' by the row limit, but t2 shares t1's instant: it travels too.
+      expect(names(page.rows)).toEqual(['a', 't1', 't2']);
+    });
   });
 
   it('returns what the queue holds and stops, when that is less than a page', async () => {
@@ -389,9 +573,9 @@ describe('MessagingService.fetchMessages - the page is bounded in bytes', () => 
 
     const page = await fetch(500);
 
-    expect(page.map((m) => m.id)).toEqual(['a', 'b']);
+    expect(names(page)).toEqual(['a', 'b']);
     // The short chunk proves the end of the queue; there is no second read to make.
-    expect(asked).toEqual([{ skip: 0, take: PENDING_FETCH_CHUNK_ROWS }]);
+    expect(asked).toEqual([{ after: null, take: PENDING_FETCH_CHUNK_ROWS }]);
   });
 
   it('returns nothing, and asks once, for a device with an empty queue', async () => {

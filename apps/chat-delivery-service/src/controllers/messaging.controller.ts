@@ -35,6 +35,7 @@ import {
   sanitizeQueryValue,
 } from '../utils/sanitize';
 import { entrantEntryKey } from '../utils/uninvited-entries';
+import { PULL_CURSOR_HEADER, PULL_END_HEADER } from '../utils/pull-cursor';
 import { RouteParams } from '../common/route-params';
 import { reactionCollapseId } from '../services/push-payload';
 
@@ -691,17 +692,26 @@ export class MessagingController {
     @Query('after') after?: string,
     @Headers('x-user-id') headerUserId?: string,
     // What the fetching session declares, as on its socket (history-answer-addressing, rule 6).
-    @Query('caps') caps?: string
+    @Query('caps') caps?: string,
+    // The keyset token of the previous page's `X-Pull-Cursor`; `after` is the installed apps' form.
+    @Query('cursor') cursor?: string,
+    @Res({ passthrough: true }) res?: Response
   ): Promise<QueuedMessage[]> {
     const limit = limitRaw ? parseInt(limitRaw, 10) : 500;
-    return this.messagingService.fetchMessages(
+    const page = await this.messagingService.pullMessages(
       userId,
       deviceId,
       headerUserId,
       Number.isFinite(limit) ? limit : 500,
       after,
-      caps
+      caps,
+      cursor
     );
+    // The body stays the bare array every deployed client parses; the paging answer rides in
+    // headers an older client simply ignores (as `X-History-Head`).
+    if (page.next) res?.setHeader(PULL_CURSOR_HEADER, page.next);
+    if (page.end) res?.setHeader(PULL_END_HEADER, '1');
+    return page.rows;
   }
 
   @UseGuards(HeaderAuthGuard)
