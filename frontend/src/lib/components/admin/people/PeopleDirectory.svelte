@@ -306,6 +306,7 @@
 
           <div class="flex shrink-0 items-center gap-3">
             <Button
+              requiresServer
               variant="ghost"
               icon
               onclick={() => void startEdit(user)}
