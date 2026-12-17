@@ -29,6 +29,7 @@ import fr.emse.canari.mail.nativeCursorText
 import fr.emse.canari.mail.nativeDeltaStep
 import fr.emse.canari.mail.nativeFaultOf
 import fr.emse.canari.mail.nativeInboxPageRequest
+import fr.emse.canari.mail.nativeIsReactionFragment
 import fr.emse.canari.mail.nativeItemNumber
 import fr.emse.canari.mail.nativeNextHighest
 import fr.emse.canari.mail.nativeNoticeOf
@@ -227,8 +228,31 @@ class NativeMailWatchTest {
             {"cid":"-12","cm":true,"d":12000,"e":[{"t":"f","a":"prof@emse.fr","p":"La Prof"}],"f":"u","fr":"…","id":"12","l":"2","rev":5,"s":100,"sf":"12","su":"Examen"},
             {"cid":"-11","d":11000,"e":[{"t":"t","a":"me@emse.fr"}],"f":"","id":"11","l":"2","su":""}]}"""))
         assertTrue(page.more)
-        assertEquals(NativeInboxItem("12", "-12", "La Prof", "prof@emse.fr", "Examen", unread = true), page.items[0])
+        assertEquals(NativeInboxItem("12", "-12", "La Prof", "prof@emse.fr", "Examen", unread = true, fragment = "…"), page.items[0])
         assertEquals(NativeInboxItem("11", "-11", null, null, null, unread = false), page.items[1])
+    }
+
+    @Test
+    fun `a reaction's fallback sentence is told from a mail - the page's isReactionNotice cases`() {
+        for (reaction in listOf(
+            "\uD83D\uDC4D Ana Martin reacted to your message:",
+            "Ana Martin reacted to your message: ...",
+            "Ana a r\u00e9agi \u00e0 votre message :",
+            "Ana a r\u00e9agi \u00e0 ton message : > Salut",
+            "Ana reacted via Gmail",
+            "Ana a r\u00e9agi avec \uD83D\uDC4D",
+            "Ana reacted with \uD83D\uDC4D\uD83D\uDC4D",
+        )) assertTrue(reaction, nativeIsReactionFragment(reaction))
+        for (mail in listOf(
+            "Ana reacted to your message: she liked the plan",
+            "FYI, Ana reacted to your message:",
+            "Ana a r\u00e9agi avec enthousiasme \u00e0 ton projet",
+            "Ana reacted via Gmail and wrote a long answer",
+            "Un a deux trois quatre cinq six sept reacted to your message:",
+            "Salut, \u00e7a va ?",
+            "",
+        )) assertFalse(mail, nativeIsReactionFragment(mail))
+        assertFalse(nativeIsReactionFragment(null))
     }
 
     @Test

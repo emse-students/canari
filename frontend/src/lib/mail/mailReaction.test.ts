@@ -3,6 +3,7 @@ import { describe, expect, it } from 'vitest';
 import type { MailAddress, MailMessage } from './mailTypes';
 import {
   foldReactions,
+  isReactionNotice,
   parseReactionLine,
   reactionOf,
   reactionVerdict,
@@ -278,5 +279,31 @@ describe('foldReactions', () => {
       reactionPart: { emojis: [thumbs], placed: true },
     });
     expect(foldReactions([self]).messages).toHaveLength(1);
+  });
+});
+
+describe('isReactionNotice', () => {
+  it.each([
+    '\u{1F44D} Ana Martin reacted to your message:',
+    'Ana Martin reacted to your message: ...',
+    'Ana a réagi à votre message :',
+    'Ana a réagi à ton message : > Salut',
+    'Ana reacted via Gmail',
+    'Ana a réagi avec \u{1F44D}',
+    'Ana reacted with \u{1F44D}\u{1F44D}',
+  ])('is a reaction: %s', (fragment) => {
+    expect(isReactionNotice(fragment)).toBe(true);
+  });
+
+  it.each([
+    'Ana reacted to your message: she liked the plan',
+    'FYI, Ana reacted to your message:',
+    'Ana a réagi avec enthousiasme à ton projet',
+    'Ana reacted via Gmail and wrote a long answer',
+    'Un a deux trois quatre cinq six sept reacted to your message:',
+    'Salut, ça va ?',
+    '',
+  ])('is a mail: %s', (fragment) => {
+    expect(isReactionNotice(fragment)).toBe(false);
   });
 });

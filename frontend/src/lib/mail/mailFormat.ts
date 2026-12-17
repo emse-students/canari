@@ -320,3 +320,20 @@ export function attachmentViewKind(
   if (dot < 0) return null;
   return VIEW_EXTENSIONS[filename.slice(dot + 1).toLowerCase()] ?? null;
 }
+
+/** The largest picture a composer chip decodes for its thumbnail: a bigger one keeps its icon-less chip. */
+export const CHIP_THUMB_MAX_BYTES = 8 * 1024 * 1024;
+
+/**
+ * Whether an attachment of `contentType` and `size` bytes gets a thumbnail on its chip in the composer:
+ * a raster picture the webview draws on its own (never an SVG, which is a document), not too big to
+ * decode for a 40 px square.
+ */
+export function chipThumbEligible(contentType: string, size: number): boolean {
+  const type = contentType.split(';')[0].trim().toLowerCase();
+  return (
+    ['image/png', 'image/jpeg', 'image/webp', 'image/gif'].includes(type) &&
+    size > 0 &&
+    size <= CHIP_THUMB_MAX_BYTES
+  );
+}

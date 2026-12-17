@@ -364,8 +364,11 @@ class NativeMailRun(private val ports: NativeMailPorts) {
             ports.error("the cursor was not written - nothing notified, the next read retries")
             return
         }
-        val fresh = above.filter { it.unread }
-        ports.log("delta: ${above.size} above the cursor, ${fresh.size} unread, cursor ${cursor.highest} -> $highest")
+        val unread = above.filter { it.unread }
+        // A reaction is a nod, not a mail to open (principle 3): no notice. The cursor moved past it already.
+        val reactionCount = unread.count { nativeIsReactionFragment(it.fragment) }
+        val fresh = unread.filterNot { nativeIsReactionFragment(it.fragment) }
+        ports.log("delta: ${above.size} above the cursor, ${unread.size} unread ($reactionCount reaction(s) not notified), cursor ${cursor.highest} -> $highest")
         if (fresh.isEmpty()) return
         ensureArmed()
         ports.notify(fresh)

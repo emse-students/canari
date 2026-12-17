@@ -267,3 +267,29 @@ export function foldReactions(messages: readonly MailMessage[]): FoldedThread {
   }
   return { messages: kept, chips, report };
 }
+
+/**
+ * The start of a reaction mail's body, as a LIST READ carries it (the message's `fragment`): optional
+ * emoji, a name-shaped run, then Outlook's fallback sentence ("<name> reacted to your message:"), or
+ * Gmail's and Canari's own ("<name> reacted via Gmail", "<name> a reagi avec <emoji>"). It is only the
+ * START of the body: the tail check below decides what may follow.
+ */
+const REACTION_FRAGMENT = new RegExp(
+  `^[^\\p{L}]*([\\p{L}][\\p{L}\\p{M}.'\\u2019 -]{0,80}?)\\s+(?:${OUTLOOK_PHRASE}\\s*:|(?:reacted|a réagi)\\s+(?:via\\s+\\p{L}+|(?:avec|with)\\s+[^\\p{L}\\p{N}\\s]+))(?=\\s*(?:$|[>.\\u2026]))`,
+  'u'
+);
+
+/**
+ * Whether the preview of a NEW mail is a reaction's fallback sentence - the new-mail notice of such a
+ * mail is not posted (charter principle 3, your attention is not for sale: a reaction is a nod, not a
+ * mail to open). The decision rests on the fragment only, since the notice is made from a list read
+ * with no body: it holds only when the whole fragment is the sentence, optionally followed by a quote
+ * marker ("..." or a ">"), with a name-shaped name of at most six words ("FYI, Ana reacted ..." and
+ * "Ana reacted to your message: she liked the plan" stay mails). A false negative notifies as today;
+ * a false positive costs one banner for a mail that is still in the list, unread. Pure.
+ */
+export function isReactionNotice(fragment: string): boolean {
+  const match = REACTION_FRAGMENT.exec(fragment.trim());
+  if (match === null) return false;
+  return (match[1] ?? '').trim().split(/\s+/).length <= MAX_NAME_WORDS;
+}

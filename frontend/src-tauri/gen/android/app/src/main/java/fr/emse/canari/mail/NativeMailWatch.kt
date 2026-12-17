@@ -265,6 +265,8 @@ data class NativeInboxItem(
     val senderAddress: String?,
     val subject: String?,
     val unread: Boolean,
+    /** The start of the body (`fr`), only ever READ by [nativeIsReactionFragment]; never shown, never logged. */
+    val fragment: String? = null,
 )
 
 /** One page of the inbox, and whether the server holds more below it. */
@@ -285,9 +287,30 @@ fun inboxPageOf(envelope: JSONObject): NativeInboxPage {
             senderAddress = from?.optString("a", "")?.takeIf { it.isNotBlank() },
             subject = msg.optString("su", "").takeIf { it.isNotBlank() },
             unread = msg.optString("f", "").contains('u'),
+            fragment = msg.optString("fr", "").takeIf { it.isNotBlank() },
         )
     }
     return NativeInboxPage(items, r.optBoolean("more", false))
+}
+
+/** The reactor's name: a letter, then name-shaped characters - the page's `REACTION_FRAGMENT` (mailReaction.ts). */
+private val REACTION_FRAGMENT = Regex(
+    "^[^\\p{L}]*(\\p{L}[\\p{L}\\p{M}.'\\u2019 -]{0,80}?)\\s+" +
+        "(?:(?:reacted to your message|a r\u00e9agi \u00e0 votre message|a r\u00e9agi \u00e0 ton message)\\s*:" +
+        "|(?:reacted|a r\u00e9agi)\\s+(?:via\\s+\\p{L}+|(?:avec|with)\\s+[^\\p{L}\\p{N}\\s]+))" +
+        "(?=\\s*(?:$|[>.\\u2026]))",
+)
+
+private const val REACTION_MAX_NAME_WORDS = 6
+
+/**
+ * Whether the start of a new mail's body is a reaction's fallback sentence (Outlook's, Gmail's or
+ * Canari's own): its notice is not posted (principle 3) - the page's `isReactionNotice`, the same rules
+ * and the same cases (`MailReactionNoticeTest`). Only the fragment is read; it is never logged.
+ */
+fun nativeIsReactionFragment(fragment: String?): Boolean {
+    val match = REACTION_FRAGMENT.find((fragment ?: "").trim()) ?: return false
+    return match.groupValues[1].trim().split(Regex("\\s+")).size <= REACTION_MAX_NAME_WORDS
 }
 
 /**
