@@ -428,7 +428,7 @@ function locateMfra(
 }
 
 /** One track's random-access fragments, ascending. */
-export interface SeekTrack {
+interface SeekTrack {
   /** Start times in seconds and the absolute offsets of the `moof`s. */
   fragments: Array<{ seconds: number; moof: number }>;
 }
