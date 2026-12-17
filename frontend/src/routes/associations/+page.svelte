@@ -5,12 +5,11 @@
   import AssociationsHeader from '$lib/components/associations/AssociationsHeader.svelte';
   import { onMount } from 'svelte';
   import {
-    listAssociationDirectory,
-    listMyAssociations,
-    AssociationPermissionFlag,
-    holdsBdeFlag,
-    type Association,
-  } from '$lib/associations/api';
+    readAssociationDirectoryCopied,
+    readMyAssociationsCopied,
+  } from '$lib/associations/associationsCopy';
+  import SavedCopyNotice from '$lib/components/layout/SavedCopyNotice.svelte';
+  import { AssociationPermissionFlag, holdsBdeFlag, type Association } from '$lib/associations/api';
   import { currentUserId, isGlobalAdmin } from '$lib/stores/user';
   import MyMembershipsSection from '$lib/components/associations/MyMembershipsSection.svelte';
   import AssociationTile from '$lib/components/associations/AssociationTile.svelte';
@@ -22,6 +21,8 @@
   let associations = $state<Association[]>([]);
   let myAssociations = $state<Association[]>([]);
   let loading = $state(true);
+  /** True while a list drawn is the device's saved copy (the server was unreachable). */
+  let fromCopy = $state(false);
   let error = $state('');
   let showArchived = $state(false);
   let isLoggedIn = $derived(!!currentUserId());
@@ -34,11 +35,14 @@
     try {
       // Institutions and lists have their own tab (/institutions, /lists), each with its own "Mes ...".
       const [all, mine] = await Promise.all([
-        listAssociationDirectory('association'),
-        isLoggedIn ? listMyAssociations() : Promise.resolve([]),
+        readAssociationDirectoryCopied(),
+        isLoggedIn
+          ? readMyAssociationsCopied()
+          : Promise.resolve({ value: [] as Association[], fromCopy: false }),
       ]);
-      associations = all;
-      myAssociations = mine;
+      associations = all.value;
+      myAssociations = mine.value;
+      fromCopy = all.fromCopy || mine.fromCopy;
     } catch (err) {
       error = m.assoc_list_load_error_fallback();
     } finally {
@@ -73,6 +77,9 @@
         {error}
       </div>
     {:else}
+      {#if fromCopy}
+        <SavedCopyNotice />
+      {/if}
       <MyMembershipsSection
         heading={m.assoc_list_mine_heading()}
         items={myAssos}

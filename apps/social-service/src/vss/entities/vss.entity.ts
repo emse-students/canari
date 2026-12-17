@@ -1,0 +1,133 @@
+import {
+  Column,
+  CreateDateColumn,
+  Entity,
+  Index,
+  JoinColumn,
+  ManyToOne,
+  PrimaryColumn,
+  PrimaryGeneratedColumn,
+} from 'typeorm';
+
+/*
+ * The tables of migration 222, which says what each is for and why a dossier carries no time finer
+ * than a week. The service reads and writes them in SQL; these classes hold the schema.
+ */
+
+/** One reporting scheme. */
+@Entity('vss_dispositifs')
+export class VssDispositifRow {
+  @PrimaryGeneratedColumn('uuid', { primaryKeyConstraintName: 'vss_dispositifs_pkey' })
+  id: string;
+
+  @Column({ type: 'varchar', length: 100 })
+  name: string;
+
+  @Column({ type: 'varchar', length: 255 })
+  rootUserId: string;
+
+  @Column({ type: 'varchar', length: 255 })
+  createdBy: string;
+
+  @Column({ type: 'boolean' })
+  demonstration: boolean;
+
+  @CreateDateColumn({ type: 'timestamptz' })
+  createdAt: Date;
+}
+
+/** An entry of the referent chain. */
+@Entity('vss_chain_entries')
+export class VssChainEntryRow {
+  @PrimaryColumn({ type: 'uuid', primaryKeyConstraintName: 'vss_chain_entries_pkey' })
+  dispositifId: string;
+
+  @ManyToOne(() => VssDispositifRow, { onDelete: 'RESTRICT' })
+  @JoinColumn({
+    name: 'dispositifId',
+    foreignKeyConstraintName: 'vss_chain_entries_dispositifId_fkey',
+  })
+  dispositif?: VssDispositifRow;
+
+  @PrimaryColumn({ type: 'int', primaryKeyConstraintName: 'vss_chain_entries_pkey' })
+  seq: number;
+
+  @Column({ type: 'bytea' })
+  entry: Buffer;
+}
+
+/** A text the chain signs by its hash. */
+@Entity('vss_documents')
+export class VssDocumentRow {
+  @PrimaryColumn({ type: 'uuid', primaryKeyConstraintName: 'vss_documents_pkey' })
+  dispositifId: string;
+
+  @ManyToOne(() => VssDispositifRow, { onDelete: 'RESTRICT' })
+  @JoinColumn({ name: 'dispositifId', foreignKeyConstraintName: 'vss_documents_dispositifId_fkey' })
+  dispositif?: VssDispositifRow;
+
+  @PrimaryColumn({ type: 'bytea', primaryKeyConstraintName: 'vss_documents_pkey' })
+  hash: Buffer;
+
+  @Column({ type: 'text' })
+  content: string;
+}
+
+/** A report. */
+@Entity('vss_dossiers')
+export class VssDossierRow {
+  @PrimaryColumn({ type: 'bytea', primaryKeyConstraintName: 'vss_dossiers_pkey' })
+  id: Buffer;
+
+  @Column({ type: 'uuid' })
+  dispositifId: string;
+
+  @ManyToOne(() => VssDispositifRow, { onDelete: 'RESTRICT' })
+  @JoinColumn({ name: 'dispositifId', foreignKeyConstraintName: 'vss_dossiers_dispositifId_fkey' })
+  dispositif?: VssDispositifRow;
+
+  @Index('vss_dossiers_locator', { unique: true })
+  @Column({ type: 'bytea' })
+  locator: Buffer;
+
+  @Column({ type: 'bytea' })
+  tokenHash: Buffer;
+
+  @Column({ type: 'date' })
+  week: string;
+}
+
+/** An entry of a dossier's log. */
+@Entity('vss_dossier_entries')
+export class VssDossierEntryRow {
+  @PrimaryColumn({ type: 'bytea', primaryKeyConstraintName: 'vss_dossier_entries_pkey' })
+  dossierId: Buffer;
+
+  @ManyToOne(() => VssDossierRow, { onDelete: 'CASCADE' })
+  @JoinColumn({ name: 'dossierId', foreignKeyConstraintName: 'vss_dossier_entries_dossierId_fkey' })
+  dossier?: VssDossierRow;
+
+  @PrimaryColumn({ type: 'int', primaryKeyConstraintName: 'vss_dossier_entries_pkey' })
+  seq: number;
+
+  @Column({ type: 'bytea' })
+  entry: Buffer;
+
+  @Column({ type: 'date' })
+  week: string;
+}
+
+/** A referent device that holds a dossier's current key. */
+@Entity('vss_dossier_readers')
+export class VssDossierReaderRow {
+  @PrimaryColumn({ type: 'bytea', primaryKeyConstraintName: 'vss_dossier_readers_pkey' })
+  dossierId: Buffer;
+
+  @ManyToOne(() => VssDossierRow, { onDelete: 'CASCADE' })
+  @JoinColumn({ name: 'dossierId', foreignKeyConstraintName: 'vss_dossier_readers_dossierId_fkey' })
+  dossier?: VssDossierRow;
+
+  @Index('vss_dossier_readers_device')
+  @PrimaryColumn({ type: 'bytea', primaryKeyConstraintName: 'vss_dossier_readers_pkey' })
+  device: Buffer;
+}

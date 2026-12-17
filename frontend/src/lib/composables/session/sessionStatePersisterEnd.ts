@@ -6,7 +6,7 @@ import {
 import { uninstallMlsStatePersisterLifecycle } from '$lib/mls-client/mlsStatePersisterLifecycle';
 import { disposeMlsEncryptWorker } from '$lib/mls-client/mlsEncryptWorkerSession';
 import { holdLeadWhile } from '$lib/mls-client/leadHolds';
-import { MlsStateWriteRefusedError } from '$lib/utils/hex';
+import { MlsStateWriteRefusedError, isCheckpointDeferredByHandOff } from '$lib/utils/hex';
 
 /**
  * The final write of the LAST session ended in this document - see {@link whenEndedSessionStateWritten}.
@@ -62,6 +62,14 @@ export function endSessionStatePersister(
       // A REFUSAL HAS BEEN SAID WHERE IT WAS DECIDED (the version guard, or a follower tab, which
       // owns no MLS state to write); only an unexplained failure is said here.
       if (e instanceof MlsStateWriteRefusedError) return;
+      // HANDED OFF: the state is owed to the page after the return, not lost - and a sign-out under a
+      // hand-off is said once, at INFO, by the service.
+      if (isCheckpointDeferredByHandOff(e)) {
+        console.info(
+          '[SESSION] Final MLS checkpoint deferred: the state is handed off, it is owed after the return'
+        );
+        return;
+      }
       console.error(`[SESSION] Final MLS checkpoint failed: ${String(e)}`);
     })
   ).then(release);

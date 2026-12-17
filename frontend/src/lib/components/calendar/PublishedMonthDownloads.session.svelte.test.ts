@@ -65,6 +65,10 @@ describe('the published month sheets', () => {
     await render();
     expect(mocks.listPublishedMonthSheets).toHaveBeenCalledWith('2026-11');
     expect(document.querySelectorAll('[data-testid="published-month-sheet"]')).toHaveLength(1);
+    // Named even alone: an admin sees every space's sheet, and must know whose this one is.
+    expect(
+      document.querySelector('[data-testid="published-month-sheet"] p')?.textContent
+    ).toContain(monthSpacesLabel([{ formation: 'ICM', campus: 'saint-etienne' }]));
   });
 
   it('name every space of ONE sheet when several are listed', async () => {

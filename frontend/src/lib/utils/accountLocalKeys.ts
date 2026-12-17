@@ -203,6 +203,8 @@ export const ACCOUNT_KEY = {
    * account's next session and never sent under another.
    */
   owedWrites: (userId: string) => `canari.owed-writes.${userId.toLowerCase()}`,
+  /** `chat/owedWrites.ts`: the client ids of owed writes the server REFUSED, read by the other tabs. */
+  owedWritesRefused: (userId: string) => `${ACCOUNT_KEY.owedWrites(userId)}:refused`,
   /** `salonReadMarkQueue.ts`: the salon read marks still owed to the server (lower-cased). */
   salonReadMarks: (userId: string) => `canari.salonReadMarks.${userId.toLowerCase()}`,
   /**
@@ -457,6 +459,7 @@ function exactKeys(userId: string): string[] {
     ACCOUNT_KEY.salonUnsent(userId),
     ACCOUNT_KEY.salonUnsentFiles(userId),
     ACCOUNT_KEY.owedWrites(userId),
+    ACCOUNT_KEY.owedWritesRefused(userId),
     ACCOUNT_KEY.salonReadMarks(userId),
     ACCOUNT_KEY.dmReadMarks(userId),
     ACCOUNT_KEY.dmServerReadMarks(userId),

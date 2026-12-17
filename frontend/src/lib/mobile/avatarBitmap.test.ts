@@ -142,6 +142,33 @@ describe('renderedAvatarPng', () => {
     expect(calls.some((c) => c.startsWith('drawImage'))).toBe(true);
   });
 
+  it('draws every face of an unnamed group, not the first only', async () => {
+    const root = document.createElement('span');
+    root.setAttribute('data-unnamed-group-faces', '');
+    for (const id of ['u1', 'u2']) {
+      const face = document.createElement('span');
+      face.setAttribute('data-unnamed-group-face', id);
+      face.appendChild(photo(`blob:tauri://localhost/${id}`));
+      root.appendChild(face);
+    }
+    expect(await renderedAvatarPng(root)).toBe('data:image/png;base64,x');
+    // One photo per face (the old path painted the whole node once, so the second face was lost),
+    // and a transparent gap cut around the second face like the web's ring: two clips plus the gap.
+    expect(calls.filter((c) => c.startsWith('drawImage'))).toHaveLength(2);
+    expect(calls.filter((c) => c.startsWith('arc'))).toHaveLength(3);
+  });
+
+  it('draws the one face an unnamed group has so far, with no gap', async () => {
+    const root = document.createElement('span');
+    const face = document.createElement('span');
+    face.setAttribute('data-unnamed-group-face', 'u1');
+    face.appendChild(photo('blob:tauri://localhost/u1'));
+    root.appendChild(face);
+    await renderedAvatarPng(root);
+    expect(calls.filter((c) => c.startsWith('drawImage'))).toHaveLength(1);
+    expect(calls.filter((c) => c.startsWith('arc'))).toHaveLength(1);
+  });
+
   it('adds the presence dot when the web shows one', async () => {
     const root = document.createElement('span');
     const initials = document.createElement('div');

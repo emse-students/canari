@@ -464,8 +464,7 @@ or the file is reverted. That is the design: the yes is asked where it can no lo
   owner's file). And the arming itself names that commit (`expectedHeadOid` on the
   `enablePullRequestAutoMerge` mutation; `--match-head-commit` on the explicit merge), so a push between the guard and the arming call makes GitHub
   refuse it: that run fails, and the run the push raised judges the new head.
-- **An arming made by hand is undone too, except on a fork's pull request** (which the job skips by
-  its `if:`). The workflow listens to `auto_merge_enabled` (Canari only; `tools/ecosystem-shape` reads
+- **An arming made by hand is undone too** (a fork's pull request is judged by the owner's-files guard as well, and a maintainer's own arming of one is otherwise left alone, 2026-12-17). The workflow listens to `auto_merge_enabled` (Canari only; `tools/ecosystem-shape` reads
   it as a declared `# canari-only:shared` line), so a writer's own `gh pr merge --auto` on such a pull
   request is disarmed again; elsewhere that event does nothing. Its concurrency group is its own, so
   the event the workflow's own arming raises cannot cancel the run that armed.
@@ -478,8 +477,8 @@ or the file is reverted. That is the design: the yes is asked where it can no lo
   owner". A CODEOWNERS file with the ruleset's "Require review from Code Owners" would close it, and
   was refused that day: agents open pull requests under the owner's account, GitHub never counts an
   author's own review, so every such merge would need his admin bypass - reserved for emergencies -
-  and it would bring back the review requests he asked to be rid of on 2026-09-04 (below). A pull
-  request from a fork is skipped by the job and merged by a human anyway.
+  and it would bring back the review requests he asked to be rid of on 2026-09-04 (below). A fork's
+  pull request is never armed by the workflow and is merged by a maintainer's button (2026-12-17, below).
 
 **Where it is asked, twice.**
 - **Gate 6 of the release preflight** (`held_migrations_since` in `release-preconditions.sh`): every
@@ -4122,7 +4121,7 @@ Both names live ONCE, in the workflow's top-level `env` (`MAINTAINER_LOGIN`, `RE
 | same | draft, label or not | never (the job's own `if`); taking the draft out of draft arms it when the label and the approval are there |
 | same | someone with write access enables auto-merge by hand | allowed: their own explicit gesture (the `auto_merge_enabled` event leaves it alone) |
 | anyone but the three automatic authors | any, merge button included | needs the `Maintainer approval` status (below), once the ruleset requires it |
-| a fork | any | never armed (the job's own `if`); a maintainer merges it by hand with the admin role. A review on a fork's pull request skips the job: no red run |
+| a fork | any event, label or not, approval or not | **never armed by the workflow** (2026-12-17, [below](#a-forks-pull-request-is-never-armed-the-approval-status-is-what-works-2026-12-17)); the `Maintainer approval` status follows the approval of its LAST commit and a maintainer merges it with GitHub's button. A review event from a fork skips the job (read-only token): no red run |
 | anyone | the pull request touches the owner's files | never, label and approval or not |
 | an author with triage or read access | any | never: the author check refuses them first |
 | any other label | `labeled` / `unlabeled` | the approval, mint and guard steps are skipped (and nothing is cancelled anyway) |
@@ -4184,14 +4183,70 @@ App's direct merge reads the same verdict as the arming, not the ruleset. **Pull
 that moment** carry no such status on their head, so the ruleset would hold them at "Expected": close and
 reopen each (the `reopened` event posts it), or post it by hand for an exempt author
 (`gh api repos/emse-students/canari/statuses/<head sha> -f state=success -f context="Maintainer approval"
--f description="Not needed: an automatic author"`). A fork's pull request gets no status at all (the job is skipped): once the ruleset requires it, it shows
-"Expected" and a maintainer merges it by hand with the admin role, as today. Pull
+-f description="Not needed: an automatic author"`). A fork's pull request gets the status from its `opened`, `synchronize`, `reopened` and `labeled` runs like any other (see below). Pull
 requests opened by a workflow with `GITHUB_TOKEN` raise no event and would never get the status: none
 exists (the lockfile refresh opens its own with the App token, which raises it).
 
 The file has no checkout, as before. For the sibling repositories (the workflow is shared through the
 `canari-only` markers that `tools/ecosystem-shape` cuts before comparing) the gate stays Canari's until
 they adopt it: [ecosystem-convergence](ecosystem-convergence.md).
+
+### A fork's pull request is never armed; the approval status is what works (2026-12-17)
+
+**Decision**: [decisions](decisions/2026-12-17/a-forks-pull-request-is-never-armed-the-approval-status-follows-the-last-commit.md).
+Since `Maintainer approval` became a required status, a fork's pull request (a student without write
+access) needed an admin bypass, because the job skipped forks and never posted it. **The rule, in one
+sentence: a fork's pull request is never armed by the workflow, whatever its files or labels; the status
+follows the approval of its LAST commit, and a maintainer merges it with GitHub's button.**
+
+- **What runs.** The job runs on a fork's `pull_request_target` events (base context: secrets, a
+  write-capable token) with NO checkout and nothing from the pull request interpolated (`IS_FORK` is a
+  boolean comparison of two repository names). The `approval` step reads the reviews through the API and
+  posts `Maintainer approval` on the head it read: `success` only for an approval of that very head by a
+  maintainer who is neither the author nor a pusher, `pending` otherwise. A fork is never exempt (the
+  owner's login included). A `pull_request_review` event from a fork carries a read-only token and no
+  secrets, so the job is skipped for it: the status is refreshed by the next `synchronize`, `labeled`,
+  `unlabeled` or `reopened` run, which is why the maintainer labels after approving (steps below).
+- **A push after the approval drops it.** The `synchronize` run posts `pending` on the new head and the
+  old head's `success` stays on the old commit: the new head has no approving status, so GitHub's merge
+  button, or an auto-merge enabled by hand, WAITS for a new approval. (`maintainer-approval.test.sh`
+  pins that a review of another commit counts for nothing and that the status is bound to the head read.)
+- **The guard.** For a fork the guard step reads the owner's files first, for every author (refuses and
+  disarms), then stops: `armable=false`, nothing is armed or disarmed. A maintainer's own
+  `Enable auto-merge` on a fork is therefore left alone unless the owner's-files guard refuses.
+- **The label refreshes the status on a fork; it merges nothing.** A review event from a fork cannot run
+  the job (read-only token, no secrets), but the `labeled` event can, and it runs the `approval` step.
+  Hence ONE gesture, the same as for a contributor's branch, as numbered steps for the maintainer:
+  1. read the pull request, tests and scripts included, and **approve its LAST commit**;
+  2. **add the `ready-to-merge` label** (remove it and add it back if it is already there);
+  3. wait for `Maintainer approval` to turn green: the run summary says "approval found, you can merge
+     now", or "no approval of this commit yet, approve and put the label again";
+  4. merge with **Squash**, or "Enable auto-merge" (it waits for `CI passed`).
+  The owner's own pull request from a fork needs another maintainer's approval too (nobody approves
+  their own, and a fork is never exempt).
+- **Why not an allowlist of paths** (tried on #4986, dropped the same day). Three reviews each found a
+  path that weakens a gate through an allowed prefix (guard helpers such as `lib/styles/markupTree.ts`, an
+  added test rewriting a shared snapshot); a list of "safe" paths can never be complete, and a human who
+  reads the diff is the only complete check.
+- **For the maintainer: approving means having read the tests and the scripts too**, because they run in
+  CI and later on our machines (the self-hosted runner tests `main` after the merge, and `scripts/`,
+  `tools/` and workflows run with the owner's reach). A fork's workflow changes need the owner's hand, as
+  the owner's files always did.
+- **Withdrawing an approval on a fork**: dismiss the review (or request changes), THEN remove and add
+  the label back: the `labeled` run re-reads the live reviews and posts `pending`. Until then the status
+  still says `success` on that commit, so do not merge. (Re-running the latest run does not work: after a
+  review it is the skipped `pull_request_review` run.)
+- **First-time contributors** need a maintainer's click on "Approve and run workflows" before `ci.yml`
+  starts on their first pull request; that click is the CI's, and no part of the arming.
+- **Who can enable auto-merge or merge** (read from the ruleset on 2026-12-17, nothing changed): the
+  repository allows auto-merge (`allow_auto_merge: true`); ruleset `22152902` has no restriction on who
+  enables it, so any account with write access or more may click "Enable auto-merge" on a fork's pull
+  request, and it merges (squash is not forced: the three methods are allowed, so say "Squash") when `CI passed`
+  and `Maintainer approval` are both green on the head. The "Squash and merge" button itself is available at
+  once only to the bypass actors (the admin role, and the arming App): a maintainer who is not an admin
+  gets "Enable auto-merge" and waits for the checks, which is the intended gesture.
+- **Not provable without a real fork**: that the base token can post a status on a fork's head SHA (it
+  is documented to work: statuses attach to the commit); the first fork pull request is the test.
 
 ### The repository policy that lets `pull_request_target` run (2026-12-02)
 

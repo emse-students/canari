@@ -141,9 +141,9 @@ describe('the moderation journal: every moderation route is listed (decision 13)
       .filter((key) => !(key in ROUTES));
     const platformOnly = unlisted.filter((key) => /GlobalAdminGuard/.test(handlers.get(key) ?? ''));
     // The platform admin's console routes that are not moderation (an association's settings, a
-    // space's, usage, the legacy dues, read grants): guarded by the claim, they moderate no one.
+    // space's, usage, the legacy dues, read grants, the creation of a reporting scheme): guarded by the claim, they moderate no one.
     const notModeration = platformOnly.filter((key) =>
-      /^(associations\/admin-associations|spaces\/spaces|usage\/usage|users\/legacy-cotisations-admin|read-grants\/read-grants)\.controller\.ts#/.test(
+      /^(associations\/admin-associations|spaces\/spaces|usage\/usage|users\/legacy-cotisations-admin|read-grants\/read-grants|vss\/vss)\.controller\.ts#/.test(
         key
       )
     );

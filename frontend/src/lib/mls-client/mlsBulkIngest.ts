@@ -1,7 +1,7 @@
 import type { IMlsService } from './IMlsService';
 import type { MlsStatePersister } from './mlsStatePersister';
 import { activeMlsStatePersister } from './mlsStatePersisterRegistry';
-import { MlsStateWriteRefusedError } from '$lib/utils/hex';
+import { MlsStateWriteRefusedError, isCheckpointDeferredByHandOff } from '$lib/utils/hex';
 
 /**
  * Runs `fn` inside an MLS bulk-ingest window so disk persistence is deferred and a single
@@ -100,7 +100,12 @@ async function commitOnceCheckpointed(
     await persister.flushEncrypted();
   } catch (e) {
     // A version-guard refusal has been said once, by the guard; this branch adds no second line.
-    if (!(e instanceof MlsStateWriteRefusedError)) {
+    if (isCheckpointDeferredByHandOff(e)) {
+      // Expected: the page is away. The markers stay withheld and the checkpoint is owed after the return.
+      console.info(
+        '[MLS] The checkpoint covering a bulk ingest is deferred by the hand-off - progress markers withheld until it is written'
+      );
+    } else if (!(e instanceof MlsStateWriteRefusedError)) {
       console.warn(
         `[MLS] The checkpoint covering a bulk ingest failed - progress markers withheld, so they stay behind the state: ${String(e)}`
       );

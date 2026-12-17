@@ -1,0 +1,79 @@
+import {
+  Body,
+  Controller,
+  DefaultValuePipe,
+  Get,
+  Headers,
+  HttpCode,
+  Param,
+  ParseIntPipe,
+  Post,
+  Query,
+  UseGuards,
+} from '@nestjs/common';
+import { GlobalAdminGuard } from '../common/guards/global-admin.guard';
+import { NginxAuthGuard } from '../common/guards/nginx-auth.guard';
+import { RouteParams } from '../common/route-params';
+import { ChainEntryDto, CreateDispositifDto, DossierEntryDto } from './dto/vss.dto';
+import { VssEnabledGuard } from './vss-enabled.guard';
+import { hex32OrNotFound } from './vss-params';
+import { VssService } from './vss.service';
+
+/**
+ * The referents' side, signed in. The account says whose devices ask; what they may read is decided
+ * by the signed chain and the dossier's own log. A global administrator creates a scheme and gets
+ * nothing else here: no route of this controller shows them a dossier.
+ */
+@RouteParams({ id: 'uuid', dossier: 'opaque' })
+@Controller('vss')
+@UseGuards(VssEnabledGuard, NginxAuthGuard)
+export class VssController {
+  constructor(private readonly vss: VssService) {}
+
+  /** The schemes this account serves. */
+  @Get('dispositifs')
+  mine(@Headers('x-user-id') userId: string) {
+    return this.vss.listMine(userId);
+  }
+
+  /** Creates a scheme, whose root referent must then sign its first entry. */
+  @Post('dispositifs')
+  @UseGuards(GlobalAdminGuard)
+  create(@Headers('x-user-id') userId: string, @Body() dto: CreateDispositifDto) {
+    return this.vss.create(userId, dto);
+  }
+
+  /** Appends a signed act to the list of referents. */
+  @Post('dispositifs/:id/chain')
+  @HttpCode(200)
+  act(@Headers('x-user-id') userId: string, @Param('id') id: string, @Body() dto: ChainEntryDto) {
+    return this.vss.appendChain(userId, id, dto);
+  }
+
+  /** The dossiers this account reads. */
+  @Get('dispositifs/:id/dossiers')
+  dossiers(@Headers('x-user-id') userId: string, @Param('id') id: string) {
+    return this.vss.listDossiers(userId, id);
+  }
+
+  /** One dossier's log, from entry `from`. */
+  @Get('dossiers/:dossier/entries')
+  read(
+    @Headers('x-user-id') userId: string,
+    @Param('dossier') dossier: string,
+    @Query('from', new DefaultValuePipe(0), ParseIntPipe) from: number
+  ) {
+    return this.vss.referentRead(userId, hex32OrNotFound(dossier), from);
+  }
+
+  /** Writes in a dossier. */
+  @Post('dossiers/:dossier/entries')
+  @HttpCode(200)
+  append(
+    @Headers('x-user-id') userId: string,
+    @Param('dossier') dossier: string,
+    @Body() dto: DossierEntryDto
+  ) {
+    return this.vss.referentAppend(userId, hex32OrNotFound(dossier), dto.entry);
+  }
+}

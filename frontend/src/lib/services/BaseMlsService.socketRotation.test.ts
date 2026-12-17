@@ -216,7 +216,11 @@ describe('the gateway socket across a device identity rotation', () => {
     await openUnderOldId(svc);
     const expired = new Error('session expired');
     expired.name = 'SessionExpiredError';
-    getToken.mockRejectedValueOnce(expired);
+    // A real token fetch takes a network round trip: the refusal arrives after the rotation returned
+    // (microtask counts inside the rotation are not what this test is about).
+    getToken.mockImplementationOnce(
+      () => new Promise((_, reject) => setTimeout(() => reject(expired), 0))
+    );
 
     await internals.rotateDeviceIdentity('key', 'saved state lost');
 

@@ -37,6 +37,7 @@
     readPreset,
     type AudiencePreset,
   } from '$lib/associations/audiencePresets';
+  import { audienceRuleText } from '$lib/associations/audienceText';
   import { audienceRefusalMessage } from '$lib/associations/audienceRefusal';
   import { reachedCells, toRules, type Cell } from '$lib/associations/audienceRules';
   import {
@@ -254,16 +255,7 @@
         <p>{m.audience_locked_rules()}</p>
         <ul class="list-inside list-disc">
           {#each lockedRules as rule (`${rule.formation ?? '*'}|${rule.campus ?? '*'}`)}
-            <li>
-              {#if rule.formation}
-                {formationLabel(rule.formation)}
-              {:else if rule.campus}
-                {m.audience_rule_whole_campus()}
-              {:else}
-                {m.audience_rule_everyone()}
-              {/if}
-              {#if rule.campus}- {campusLabel(rule.campus)}{/if}
-            </li>
+            <li>{audienceRuleText(rule)}</li>
           {/each}
         </ul>
       </div>

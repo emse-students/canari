@@ -18,17 +18,18 @@ import { m } from '$lib/paraglide/messages';
 import { MutedError, assertNotMuted } from '$lib/moderation/muteCheck';
 import { showToast } from '$lib/stores/toast.svelte';
 import {
-  flushOwedWrites,
   isOwedEntryCurrent,
   isTerminalRefusal,
   listOwedWrites,
-  oweWrite,
-  type OwedOutcome,
+  oweAndSend,
   type OwedWrite,
+  type SetWriteResult,
 } from '$lib/utils/chat/owedWrites';
 import { applyPostPollVote } from '$lib/posts/pollVote';
 import { PostListeners } from '$lib/posts/postListeners';
 import { publishPostReactions } from '$lib/posts/postReaction';
+
+export type { SetWriteResult };
 
 /** Owed kind of a post reaction; target is the post id. */
 export const OWED_POST_REACTION = 'post-reaction';
@@ -47,9 +48,6 @@ interface PostVotePayload {
   pollId: string;
   optionIds: string[];
 }
-
-/** How a tap on a set write ended; see the module header. */
-export type SetWriteResult = 'sent' | 'pending' | 'dropped' | 'superseded';
 
 /** Cards listening for the polls the server served after a vote, by post id. */
 const pollListeners = new PostListeners<[polls: PostEntity['polls']]>('post-poll', 'polls');
@@ -137,28 +135,6 @@ export async function deliverPostVote(entry: OwedWrite, userId: string): Promise
     }
     pollListeners.publish(p.postId, served.polls);
   });
-}
-
-/** Owes the write (device first), attempts it, and says how this tap's entry ended. */
-async function oweAndSend(
-  userId: string,
-  spec: {
-    kind: string;
-    target: string;
-    payload: unknown;
-  }
-): Promise<SetWriteResult> {
-  if (!userId.trim()) {
-    console.warn(`[POST-OWED] ${spec.kind}:${spec.target} not owed: no signed-in account`);
-    return 'dropped';
-  }
-  let outcome: OwedOutcome | undefined;
-  const entry = oweWrite(userId, spec, (o) => {
-    outcome = o;
-  });
-  await flushOwedWrites(userId, 'tap', entry.key);
-  if (outcome) return outcome.kind === 'sent' ? 'sent' : 'dropped';
-  return isOwedEntryCurrent(userId, entry) ? 'pending' : 'superseded';
 }
 
 /** A tap on a reaction: `reactionType` is the state wanted, `null` takes the reaction back. */

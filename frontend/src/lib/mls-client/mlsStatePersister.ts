@@ -1,7 +1,7 @@
 import type { BulkIngestPhase, IMlsService } from './IMlsService';
 import { recordMlsSaveStateMs } from './catchupBenchmark';
 import { yieldToMainThread } from '$lib/utils/scheduling/yieldToMainThread';
-import { MlsStateWriteRefusedError } from '$lib/utils/hex';
+import { MlsStateWriteRefusedError, isCheckpointDeferredByHandOff } from '$lib/utils/hex';
 import { Log } from '$lib/utils/Log';
 
 /** Configuration for coalesced MLS state persistence. */
@@ -39,6 +39,12 @@ export interface MlsStatePersister {
    * is off. `structural` is a commit: it makes the next drain checkpoint, never be skipped.
    */
   noteReceivedFrame(structural: boolean): void;
+  /**
+   * A structural change of the live state that no caller checkpointed (a group created, a join built, a
+   * policy set): marks the state dirty and the next checkpoint structural, WITHOUT counting a receive
+   * generation (the checkpoint's log and the skip switch count frames, and this is not one).
+   */
+  noteStructuralChange(): void;
   /**
    * Marks the NEXT checkpoint as covering a structural change (a join, a drop, a commit merged by
    * `persistMlsStructuralCheckpoint`): if it fails, the retry is owed and no receive-only drain may
@@ -189,7 +195,9 @@ export function createMlsStatePersister(config: MlsStatePersisterConfig): MlsSta
         dirtyEncrypted = true;
         // A REFUSAL BY THE VERSION GUARD HAS ALREADY BEEN SAID, by the guard, in the one line that
         // names both versions; repeating it here was the second of four lines per refusal.
-        if (!(e instanceof MlsStateWriteRefusedError)) {
+        // A CHECKPOINT DEFERRED BY THE HAND-OFF is not a failure: the state stays dirty (set above) and
+        // the page writes it after the return; the service said so once.
+        if (!(e instanceof MlsStateWriteRefusedError) && !isCheckpointDeferredByHandOff(e)) {
           if (skippedAtStart > 0) {
             // ACCUSING, AND ONLY HERE: the write that was to cover the skipped drains did not land,
             // so the disk is still behind by every one of them. The next trigger retries it.
@@ -254,6 +262,11 @@ export function createMlsStatePersister(config: MlsStatePersisterConfig): MlsSta
     framesSinceCheckpoint += 1;
   }
 
+  function noteStructuralChange(): void {
+    dirtyEncrypted = true;
+    urgentSinceCheckpoint = true;
+  }
+
   function markStructural(): void {
     urgentSinceCheckpoint = true;
   }
@@ -287,6 +300,7 @@ export function createMlsStatePersister(config: MlsStatePersisterConfig): MlsSta
     persistNow,
     scheduleDeferred,
     noteReceivedFrame,
+    noteStructuralChange,
     markStructural,
     flush: flushOnRequest,
     flushEncrypted: flushOnRequest,

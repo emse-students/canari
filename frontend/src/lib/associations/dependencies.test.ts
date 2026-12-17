@@ -9,6 +9,7 @@ import {
 import {
   DEPENDENCY_REFUSAL,
   createParentField,
+  governingParentId,
   creatorBdes,
   dependencyRefusalCode,
   dependencyRefusalMessage,
@@ -142,6 +143,18 @@ describe('the parent field of the create form (reform 2.5, B1)', () => {
     const field = createParentField('list', true, [bde, fisa], [bds]);
     expect(field).toMatchObject({ fixed: null, required: false, initial: '' });
     expect(field.options.map((o) => o.value)).toEqual(['', 'bde', 'fisa', 'bds']);
+  });
+
+  it('names the BDE whose audience the new entity takes: the pick, else the default, never a label', () => {
+    const one = createParentField('list', false, [bde], [bds]);
+    expect(governingParentId(one, '')).toBe('bde');
+    expect(governingParentId(one, 'bds')).toBe('bde');
+    const several = createParentField('list', false, [bde, fisa], [bds]);
+    expect(governingParentId(several, '')).toBeNull();
+    expect(governingParentId(several, 'fisa')).toBe('fisa');
+    const admin = createParentField('list', true, [bde, fisa], [bds]);
+    expect(governingParentId(admin, 'bde')).toBe('bde');
+    expect(governingParentId(admin, 'bds')).toBeNull();
   });
 
   it("keeps only the creator's own parentless BDEs where it holds MANAGE_ASSO", () => {
