@@ -305,8 +305,10 @@ reader's associations, including those they cannot validate. Asked:
   sent while the socket was down is never replayed - the gateway restarting, an idle socket killed).
   On the web only the leader tab holds the socket (`tabLeader.ts`), so that entry passes the word
   on over a `BroadcastChannel` (`canari-admin-queues`, content-free) and every other tab that
-  follows asks for its own counts. A frame heard while the app is HIDDEN asks nothing: the return
-  to the foreground (`visibilitychange`) asks anyway, as does the link coming back
+  follows asks for its own counts. A frame heard while the app is HIDDEN asks nothing at once and is owed to the return
+  to the foreground (`askedWhileHidden`, durable state): the `visibilitychange` edge asks ONLY then, never on a
+  bare focus (owner web log `1.8.3`: 141 asks in two days, one per focus, none answering differently; the
+  socket, the link edge below and the frames already tell a tab everything). The link coming back asks too
   (`connectivity.onReconnect`). Nothing is asked for a reader who follows no badge. A reload or
   another device is right from the server's answer, since nothing is kept;
 - afresh when the hub or the dashboard opens;

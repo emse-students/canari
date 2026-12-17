@@ -1683,11 +1683,25 @@ export async function replayConversationHistory(params: {
       mlsService.fetchHistory(id, fetchCursor, undefined, undefined)
     );
     walkHead = pendingPrimedPage.head;
-    await timedWalk('queue', () =>
-      mlsService
-        .waitForMessageQueueIdle('archive replay', null)
-        .catch(swallowed('HISTORY', 'waiting for the delivery queue before the archive replay'))
-    );
+    /**
+     * THE BARRIER IS OWED ONLY TO A WALK THAT HAS A ROW TO PROCESS (2026-12-17).
+     *
+     * It orders the archive against the delivery queue for the rows the walk reads. A first page that
+     * is EMPTY has none, so the walk ends without touching MLS and nothing overlaps: waiting for the
+     * WHOLE mailbox first made every one of 189 conversations pay it (and, at boot, the drain of every
+     * other conversation's frames) to learn there was nothing new. Taken lazily, on the first page
+     * that carries a row, still BEFORE the session opens and after the head is pinned.
+     */
+    let queueBarrierTaken = false;
+    const takeQueueBarrier = async (): Promise<void> => {
+      if (queueBarrierTaken) return;
+      queueBarrierTaken = true;
+      await timedWalk('queue', () =>
+        mlsService
+          .waitForMessageQueueIdle('archive replay', null)
+          .catch(swallowed('HISTORY', 'waiting for the delivery queue before the archive replay'))
+      );
+    };
 
     while (true) {
       let page: HistoryPage;
@@ -1709,6 +1723,7 @@ export async function replayConversationHistory(params: {
       if (history.length === 0) {
         break;
       }
+      await takeQueueBarrier();
       fetchedAnyPage = true;
       noteServerTime(userId, newestServerRowTime(history));
 

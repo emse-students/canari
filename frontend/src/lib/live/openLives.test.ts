@@ -39,6 +39,22 @@ describe('loadOpenLivesForFeed', () => {
     expect(out).toEqual({ kind: 'kept' });
   });
 
+  it('keeps what the card shows, and owes a read, when the server faults (5xx, rate limit)', async () => {
+    vi.spyOn(console, 'warn').mockImplementation(() => {});
+    for (const e of [
+      new LiveRefusalError(503, null, 'x', 'unavailable', null, null, null),
+      new LiveRefusalError(429, null, 'x', 'rate-limited', null, null, null),
+    ]) {
+      const out = await loadOpenLivesForFeed(
+        'me',
+        vi.fn(async () => {
+          throw e;
+        })
+      );
+      expect(out).toEqual({ kind: 'kept' });
+    }
+  });
+
   it('hides the card when the switch is off or the list is refused', async () => {
     const disabled = new LiveRefusalError(404, null, 'x', 'disabled', null, null, null);
     const refused = new LiveRefusalError(400, 'X', 'x', 'refused', null, null, null);

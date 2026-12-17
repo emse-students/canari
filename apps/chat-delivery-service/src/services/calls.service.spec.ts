@@ -673,6 +673,7 @@ describe('CallsService', () => {
       deviceId: 'device-a',
       callId: 'call-1',
       groupId: 'group-1',
+      since: expect.any(Number),
     });
 
     const sameDevice = await service.getSiblingCallStatus('user-1', 'device-a');
@@ -681,6 +682,53 @@ describe('CallsService', () => {
     await service.reportCallPresence('user-1', 'device-a', { active: false });
     const afterClear = await service.getSiblingCallStatus('user-1', 'device-b');
     expect(afterClear).toEqual({ active: false });
+  });
+
+  describe('the account is TOLD when a device reports its call presence (owner web log 1.8.3)', () => {
+    const siblingFrames = () =>
+      redis.publish.mock.calls
+        .filter(([channel]) => channel === 'chat:channel_events')
+        .map(([, message]) => JSON.parse(message) as Record<string, unknown>);
+
+    beforeEach(() => redis.publish.mockClear());
+
+    it('a set presence sends one content-free frame to the account, naming the reporting device', async () => {
+      await service.reportCallPresence('user-1', 'device-a', { active: true, callId: 'call-1' });
+
+      const frames = siblingFrames();
+      expect(frames).toHaveLength(1);
+      expect(frames[0]).toMatchObject({
+        type: 'calls.sibling.changed',
+        data: { deviceId: 'device-a' },
+        userIds: ['user-1'],
+      });
+    });
+
+    it("a clear of the device's own claim is told too (a sibling resets its notice); another device's clear and an empty clear are not", async () => {
+      await service.reportCallPresence('user-1', 'device-a', { active: true, callId: 'call-1' });
+      redis.publish.mockClear();
+
+      await service.reportCallPresence('user-1', 'device-b', { active: false });
+      expect(siblingFrames()).toHaveLength(0);
+
+      await service.reportCallPresence('user-1', 'device-a', { active: false });
+      expect(siblingFrames()).toHaveLength(1);
+
+      redis.publish.mockClear();
+      await service.reportCallPresence('user-1', 'device-a', { active: false });
+      expect(siblingFrames()).toHaveLength(0);
+    });
+
+    it('a frame that cannot be published never fails the presence write, and is said', async () => {
+      const warn = jest.spyOn(Logger.prototype, 'warn').mockImplementation(() => {});
+      redis.publish.mockRejectedValueOnce(new Error('redis down'));
+
+      await expect(
+        service.reportCallPresence('user-1', 'device-a', { active: true, callId: 'call-1' })
+      ).resolves.toEqual({ ok: true });
+      expect(warn).toHaveBeenCalledWith(expect.stringContaining('sibling-call frame NOT sent'));
+      expect(redisStore.has('call:user_active:user-1')).toBe(true);
+    });
   });
 
   it('does not believe a presence whose call has no live room binding, and clears it', async () => {
