@@ -61,11 +61,15 @@
   aria-pressed={liked}
   {@attach fromAction(reactorsTrigger, () => ({
     open: (anchor, source) => {
-      if (groups.length > 0) host?.show(LIKE_KEY, anchor, source);
+      // Nobody liked it: nothing taken, so a hold or Shift+Enter still likes.
+      if (groups.length === 0) return false;
+      host?.show(LIKE_KEY, anchor, source);
+      return true;
     },
     close: () => host?.hidePreview(),
   }))}
   aria-describedby={host?.describedBy(LIKE_KEY)}
+  aria-keyshortcuts={groups.length > 0 ? 'Shift+Enter' : undefined}
   aria-label={count > 0 ? m.post_likes_count_label({ count }) : m.post_like_label()}
   class="tap-target text-2xs focus-visible:ring-accent-icon flex items-center gap-1 font-bold transition-colors outline-none focus-visible:ring-2 {enabled
     ? ''
