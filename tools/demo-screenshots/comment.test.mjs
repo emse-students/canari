@@ -40,4 +40,15 @@ describe('the visual diff comment', () => {
       expect(() => renderComment({ differing: [], identical: bad, missing: [] }, { imageUrl: url, runUrl: 'x' })).toThrow();
     }
   });
+
+  test('never embeds a picture the publisher skipped: it says "image absente"', () => {
+    const md = renderComment(
+      { differing: ['feed-dark-phone.png'], identical: 39, missing: [] },
+      { imageUrl: url, runUrl: 'x', published: new Set(['before/feed-dark-phone.png']) }
+    );
+    expect(md).toContain('https://img.example/before/feed-dark-phone.png');
+    expect(md).not.toContain('https://img.example/after/feed-dark-phone.png');
+    expect(md).toContain('image absente');
+    expect(md.match(/<img/g)).toHaveLength(1);
+  });
 });

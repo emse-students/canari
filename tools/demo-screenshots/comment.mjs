@@ -44,9 +44,15 @@ export function labelOf(file) {
 /**
  * The markdown of the comment. Only screens that differ are drawn, each as a before and an after.
  * @param {{differing: string[], identical: number, missing: string[]}} report
- * @param {{imageUrl: (side: 'before'|'after', name: string) => string, runUrl: string, note?: string}} opts
+ * @param {{imageUrl: (side: 'before'|'after', name: string) => string, runUrl: string, note?: string, published?: Set<string>}} opts
+ *   `published` holds `side/name` of every picture the publisher actually put on the branch: a picture
+ *   it skipped (too large, not a PNG, missing) is never embedded, the cell says "image absente".
  */
-export function renderComment(report, { imageUrl, runUrl, note }) {
+export function renderComment(report, { imageUrl, runUrl, note, published }) {
+  const cell = (side, name) =>
+    !published || published.has(`${side}/${name}`)
+      ? `<img src="${imageUrl(side, name)}" width="320">`
+      : 'image absente';
   // The report is data from the pull request's job: a count that is not a plain number must not be
   // written into the comment.
   if (!Number.isInteger(report.identical) || report.identical < 0) {
@@ -63,11 +69,9 @@ export function renderComment(report, { imageUrl, runUrl, note }) {
       ''
     );
     for (const name of differing) {
-      const before = imageUrl('before', name);
-      const after = imageUrl('after', name);
       lines.push(`<details><summary>${labelOf(name)}</summary>`, '');
       lines.push('| Avant | Après |', '| --- | --- |');
-      lines.push(`| <img src="${before}" width="320"> | <img src="${after}" width="320"> |`, '', '</details>', '');
+      lines.push(`| ${cell('before', name)} | ${cell('after', name)} |`, '', '</details>', '');
     }
   }
   if (oneSided.length) {
@@ -115,11 +119,17 @@ if (import.meta.main) {
   } else {
     const report = JSON.parse(readFileSync(arg('report'), 'utf8'));
     const base = arg('images-base');
+    // The publisher's list of what it really put on the branch; without one every picture is trusted.
+    const publishedFile = arg('published');
+    const published = publishedFile
+      ? new Set(readFileSync(publishedFile, 'utf8').split('\n').filter(Boolean))
+      : undefined;
     process.stdout.write(
       renderComment(report, {
         imageUrl: (side, name) => `${base}/${side}/${name}`,
         runUrl,
         note: arg('note') || undefined,
+        published,
       })
     );
   }

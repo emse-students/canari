@@ -95,9 +95,7 @@ the job and is said in the comment.
   rasteriser is software with no sub-pixel text or hinting and one colour profile (`RASTER_FLAGS` in
   `session.mjs`); the shot is taken once several consecutive frames are byte-identical (6, more for the busiest
   screens); fonts are awaited; the per-place "seen" markers are cleared so the unread dot never depends on
-  screen order; a Chrome launch that never answers a screenshot is retried whole. Known residue: the open
-  conversation shot on the desktop width occasionally differs by a few hundred pixels between two shoots of
-  the SAME build (a list row race, not yet explained), so that one screen may show a false difference; a screen waits for text that proves it is drawn; a screen whose
+  screen order; a Chrome launch that never answers a screenshot is retried whole. the open conversation is clicked with a REAL pointer (`realClick`: trusted `Input.dispatchMouseEvent`, a move with a delta, then press and release), because the app marks a conversation read only for an attended, focused window and a script's `click()` is neither (the unread badge of its row flickered between shoots; 10 shoots in a row are byte-identical in all four combinations), and the shot waits for the PROOF (`proof`: the row's badge is gone) instead of counting frames; a screen waits for text that proves it is drawn; a screen whose
   data no fixture answers ("[DEMO] unhandled request") fails the shoot by name instead of being compared.
 - Run it by hand: `cd frontend && bun run demo:build`, then
   `bun tools/demo-screenshots/shoot.mjs --build frontend/build --out shots/after`, the same on a checkout

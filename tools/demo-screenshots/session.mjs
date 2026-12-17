@@ -143,4 +143,20 @@ export function sendWithin(cdp, method, params = {}, ms = 30_000) {
   ]).finally(() => clearTimeout(timer));
 }
 
+/**
+ * A click by a person: the pointer moves (twice, so the second move has a delta), presses and releases
+ * through the DevTools `Input` domain, which makes TRUSTED events. The app treats a window as attended
+ * only after a trusted gesture and as read-capable only when the document has focus; a script's
+ * `element.click()` gives neither, so what the shooter showed depended on whether headless Chrome
+ * happened to emit one (the open conversation's unread badge flickered between shoots).
+ */
+export async function realClick(cdp, { x, y }) {
+  const at = (type, px, py, extra = {}) =>
+    sendWithin(cdp, 'Input.dispatchMouseEvent', { type, x: px, y: py, button: 'none', ...extra }, 15_000);
+  await at('mouseMoved', x - 40, y - 25);
+  await at('mouseMoved', x, y);
+  await at('mousePressed', x, y, { button: 'left', buttons: 1, clickCount: 1 });
+  await at('mouseReleased', x, y, { button: 'left', buttons: 0, clickCount: 1 });
+}
+
 export { closeChrome, until };

@@ -82,7 +82,8 @@ png "$case_dir/art/before/feed-dark-phone.png"
 png "$case_dir/art/after/feed-dark-phone.png" y
 if publish 7 100 feed-dark-phone.png \
   && [[ "$(tree)" == *"pr-7/100/before/feed-dark-phone.png"* && "$(tree)" == *"pr-7/100/after/feed-dark-phone.png"* ]] \
-  && [[ "$(count)" == 1 ]]; then ok "the branch is created with one commit holding both pictures"; else bad "first publish failed: $(tail -3 "$case_dir/out.log")"; fi
+  && [[ "$(count)" == 1 ]] \
+  && grep -qx "before/feed-dark-phone.png" "$case_dir/published.txt" && grep -qx "after/feed-dark-phone.png" "$case_dir/published.txt"; then ok "the branch is created with one commit holding both pictures, both listed as published"; else bad "first publish failed: $(tail -3 "$case_dir/out.log")"; fi
 
 echo "second publish:"
 echo "8=OPEN" >> "$FAKE_DIR/states"
@@ -144,6 +145,20 @@ if publish 1 401 feed-dark-phone.png \
   && [[ "$(tree)" == *"pr-1/401/"* && "$(tree)" == *"pr-2/500/"* ]] && grep -q "lost the race" "$case_dir/out.log"; then
   ok "a publish that loses the compare-and-swap redoes itself and keeps the competitor's pictures"; else bad "the race lost a picture: $(tree | tr '\n' ' ') / $(tail -3 "$case_dir/out.log")"; fi
 
+echo "other refusal:"
+new_case refuse
+png "$case_dir/art/before/feed-dark-phone.png"
+png "$case_dir/art/after/feed-dark-phone.png"
+publish 1 700 feed-dark-phone.png
+echo "1=OPEN" > "$FAKE_DIR/states"
+refuse_tip="$(tip)"
+mkdir -p "$case_dir/remote.git/hooks"
+printf '#!/bin/sh\necho "policy: no" >&2\nexit 1\n' > "$case_dir/remote.git/hooks/pre-receive"
+chmod +x "$case_dir/remote.git/hooks/pre-receive"
+if ! publish 1 701 feed-dark-phone.png && [[ "$(tip)" == "$refuse_tip" ]] \
+  && grep -q "refused for another reason" "$case_dir/out.log" && ! grep -q "attempt 1 of" "$case_dir/out.log"; then
+  ok "a refusal that is not a lost race fails at once, with its own message"; else bad "another refusal was retried or hidden: $(tail -4 "$case_dir/out.log")"; fi
+
 echo "hostile input:"
 new_case hostile
 echo "not a png" > "$case_dir/art/before/feed-dark-phone.png"
@@ -151,8 +166,9 @@ head -c 2200000 /dev/zero > "$case_dir/art/after/feed-dark-phone.png"
 png "$case_dir/art/before/chats-dark-phone.png"
 png "$case_dir/art/after/chats-dark-phone.png"
 if publish 3 600 feed-dark-phone.png chats-dark-phone.png \
-  && [[ "$(tree)" != *"feed-dark-phone"* && "$(tree)" == *"pr-3/600/before/chats-dark-phone.png"* ]]; then
-  ok "a non-PNG and an oversized file are skipped, a real PNG is kept"; else bad "hostile files reached the branch: $(tree | tr '\n' ' ')"; fi
+  && [[ "$(tree)" != *"feed-dark-phone"* && "$(tree)" == *"pr-3/600/before/chats-dark-phone.png"* ]] \
+  && ! grep -q "feed-dark-phone" "$case_dir/published.txt" && grep -qx "before/chats-dark-phone.png" "$case_dir/published.txt"; then
+  ok "a non-PNG and an oversized file are skipped and not listed as published, a real PNG is kept"; else bad "hostile files reached the branch: $(tree | tr '\n' ' ')"; fi
 
 echo
 if [ "$FAIL" -gt 0 ]; then echo "FAILED: $FAIL case(s)"; exit 1; fi

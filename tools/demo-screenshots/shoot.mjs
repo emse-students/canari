@@ -13,8 +13,8 @@
 import { mkdirSync, writeFileSync } from 'node:fs';
 import { join, resolve } from 'node:path';
 import { serveSpa } from './serve.mjs';
-import { SCREENS, clickText, textShown } from './screens.mjs';
-import { VIEWPORTS, closeChrome, openDemo, sendWithin, unlockIfGated, until, visit } from './session.mjs';
+import { SCREENS, centerOfText, textShown } from './screens.mjs';
+import { VIEWPORTS, closeChrome, openDemo, realClick, sendWithin, unlockIfGated, until, visit } from './session.mjs';
 
 const THEMES = ['light', 'dark'];
 
@@ -65,8 +65,12 @@ export async function shootAll({ base, out, theme, viewport, profileDir, only })
       // a screenshot issued mid-swap never answers.
       if (await unlockIfGated(side)) await visit(side, base, s.path);
       try {
-        if (s.click) await until(() => side.cdp.eval(clickText(s.click)), `click ${s.click}`, 30_000);
+        if (s.click) {
+          const spot = await until(() => side.cdp.eval(centerOfText(s.click)), `find ${s.click}`, 30_000);
+          await realClick(side.cdp, spot);
+        }
         await until(() => side.cdp.eval(textShown(s.ready)), `text "${s.ready}"`, 30_000);
+        if (s.proof) await until(() => side.cdp.eval(s.proof), `proof of ${s.name}`, 30_000);
         // Every font the page asked for is loaded: line boxes (the header's height, so the rail's) depend on
         // the font that drew them, to a fraction of a pixel.
         await side.cdp.eval('document.fonts.ready.then(() => document.fonts.status)');

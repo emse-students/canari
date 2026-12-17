@@ -15,12 +15,15 @@
 #   read (gh failing, rate limit) keeps the directory and is logged.
 # - The push is a compare-and-swap (`--force-with-lease` on the tip that was fetched): when another
 #   pull request published meanwhile it is refused, and the whole publish is redone from a fresh fetch
-#   (no timer, at most MAX_ATTEMPTS tries).
+#   (no timer, at most MAX_ATTEMPTS tries). ONLY a non-fast-forward or a stale lease is that race; any
+#   other refusal (a hook, a permission, a protected branch) stops the run with its own message.
 # - Only a real PNG (magic bytes), at most 2 MiB each and 20 MiB per pull request, is copied.
 #
 # Inputs (environment): REPO PR RUN_ID NAMES (a file of picture names, one per line, already
 # validated by comment.mjs) and, for CI, GH_TOKEN. Optional: ART (default art), WORK (default pages),
-# PAGES_REMOTE (default the repository over https), GH_BIN (default gh).
+# PAGES_REMOTE (default the repository over https), GH_BIN (default gh), PUBLISHED (default
+# published.txt: where `side/name` of every picture really copied is written, so the comment embeds
+# only those).
 set -euo pipefail
 log() { echo "[visual-diff] $*"; }
 
@@ -33,8 +36,21 @@ MAX_FILE=2097152
 MAX_PR=20971520
 MAX_ATTEMPTS=3
 PNG_MAGIC="89504e470d0a1a0a"
+PUBLISHED="${PUBLISHED:-published.txt}"
 
 g() { git -C "$WORK" -c user.name="github-actions[bot]" -c user.email="41898282+github-actions[bot]@users.noreply.github.com" "$@"; }
+
+# What a refused push means, read from git's own words: prints 10 (lost the race, redo) for a
+# non-fast-forward, a stale lease or "fetch first", and 3 (fatal) for anything else, after logging it.
+push_refused() {
+  if grep -qE '\((stale info|non-fast-forward|fetch first)\)' <<< "$1"; then
+    log "the push lost the race: another publish got there first" >&2
+    echo 10
+  else
+    log "ERROR the push was refused for another reason: $1" >&2
+    echo 3
+  fi
+}
 
 # One publish from a fresh fetch. 0 = pushed, 10 = lost the race (redo), anything else = fatal.
 attempt() {
@@ -84,6 +100,7 @@ attempt() {
   g rm -rq --ignore-unmatch -- "pr-$PR"
   rm -rf "$WORK/pr-$PR"
   local dest="$WORK/pr-$PR/$RUN_ID" name side src size total=0
+  : > "$PUBLISHED"
   mkdir -p "$dest/before" "$dest/after"
   while IFS= read -r name; do
     [[ -n "$name" ]] || continue
@@ -103,24 +120,20 @@ attempt() {
         continue
       fi
       cp "$src" "$dest/$side/$name"
+      echo "$side/$name" >> "$PUBLISHED"
       total=$((total + size))
     done
   done < "$NAMES"
 
   g add -A
   local msg="Pictures of the open pull requests (generated, amended on every run)"
+  local out
   if [[ -n "$old" ]]; then
     g commit -q --amend --allow-empty -m "$msg"
-    g push -q --force-with-lease="refs/heads/$BRANCH:$old" origin "HEAD:refs/heads/$BRANCH" || {
-      log "the push was refused: another publish got there first"
-      return 10
-    }
+    out="$(g push -q --force-with-lease="refs/heads/$BRANCH:$old" origin "HEAD:refs/heads/$BRANCH" 2>&1)" || return "$(push_refused "$out")"
   else
     g commit -q --allow-empty -m "$msg"
-    g push -q origin "HEAD:refs/heads/$BRANCH" || {
-      log "the push was refused: the branch appeared meanwhile"
-      return 10
-    }
+    out="$(g push -q origin "HEAD:refs/heads/$BRANCH" 2>&1)" || return "$(push_refused "$out")"
   fi
   return 0
 }

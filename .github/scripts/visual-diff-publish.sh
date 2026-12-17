@@ -48,12 +48,14 @@ elif [[ "$status" == "ok" ]]; then
   bun "$TOOLS/comment.mjs" --names art/report.json > names.txt
   if [[ -s names.txt ]]; then
     log "publishing $(wc -l < names.txt) differing picture(s)"
-    NAMES=names.txt bash "$(dirname "$0")/visual-diff-pictures.sh"
+    NAMES=names.txt PUBLISHED=published.txt bash "$(dirname "$0")/visual-diff-pictures.sh"
   else
     log "nothing differs: no picture to publish"
   fi
   base_url="https://raw.githubusercontent.com/${REPO}/${BRANCH}/pr-${PR}/${RUN_ID}"
-  bun "$TOOLS/comment.mjs" --report art/report.json --images-base "$base_url" --run-url "$RUN_URL" > "$body"
+  published=()
+  [[ -f published.txt ]] && published=(--published published.txt)
+  bun "$TOOLS/comment.mjs" --report art/report.json --images-base "$base_url" --run-url "$RUN_URL" "${published[@]}" > "$body"
 fi
 
 # One comment, found by its hidden marker and updated in place.
