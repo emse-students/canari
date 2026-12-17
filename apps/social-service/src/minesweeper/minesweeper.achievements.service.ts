@@ -18,6 +18,7 @@ import {
   DECLARABLE_WITHOUT_CHALLENGE,
   LOSS_CAUSE_IDS,
   PROMO_FIRST_MIN_PLAYERS,
+  LOSS_ACHIEVEMENT_IDS,
   SECRET_ACHIEVEMENT_IDS,
   TOPGUN_RANK,
   achievementDef,
@@ -528,10 +529,15 @@ export class MinesweeperAchievementsService {
     }
     // The player's OWN read credits what their older wins justify before it answers (see `settle`).
     if (settle) await this.settle(userId);
-    const rows = await this.achievements.find({
+    const everyRow = await this.achievements.find({
       where: { userId },
       order: { earnedAt: 'ASC' },
     });
+    // ANOTHER member sees what was achieved, never a defeat: the achievements that tell of losses stay the player's own.
+    const others = viewerId !== undefined && viewerId !== userId;
+    const rows = others
+      ? everyRow.filter((r) => !LOSS_ACHIEVEMENT_IDS.includes(r.achievement))
+      : everyRow;
     const earned: EarnedAchievement[] = rows.map((r) => {
       const secret = isSecretAchievement(r.achievement);
       // A secret's name and picture leave the server only now that it is earned (the name in the caller's locale).

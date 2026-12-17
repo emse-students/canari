@@ -106,7 +106,7 @@ describe('the replay tally', () => {
     const i = board.cells.findIndex((c) => c.mine && c.state === 'hidden');
     const tally = createAchievementTally();
     observeAchievementMove(tally, board, { type: 'flag', ...at(i) });
-    expect(tally).toMatchObject({ flagActions: 1, wastedMoves: 0 });
+    expect(tally).toMatchObject({ flagActions: 1, flagsPlaced: 1, wastedMoves: 0 });
   });
 
   it('a flag on a safe cell, a lifted flag and a flag on an open cell are wasted', () => {
@@ -118,7 +118,8 @@ describe('the replay tally', () => {
     toggleFlag(board, at(safe).x, at(safe).y);
     observeAchievementMove(tally, board, { type: 'flag', ...at(safe) });
     observeAchievementMove(tally, board, { type: 'flag', ...at(open) });
-    expect(tally).toMatchObject({ flagActions: 3, wastedMoves: 3, wrongFlags: 1 });
+    // Only the first flag was PUT: the second lifts it, the third lands on an open cell.
+    expect(tally).toMatchObject({ flagActions: 3, flagsPlaced: 1, wastedMoves: 3, wrongFlags: 1 });
   });
 
   it('a dig on a flagged cell and a chord that does nothing are wasted', () => {
@@ -167,7 +168,9 @@ describe('the replay tally', () => {
         break;
       }
     }
+    // The chord put as many flags as the number had hidden neighbours (every one of them a mine).
     expect(chorded).toMatchObject({ flagActions: 1, wastedMoves: 0 });
+    expect((chorded as unknown as { flagsPlaced: number }).flagsPlaced).toBeGreaterThanOrEqual(1);
   });
 
   it('"Super 8" is seen on any board that holds a safe cell with eight mine neighbours, and only then', () => {
@@ -1092,6 +1095,22 @@ describe('what a client may read', () => {
       lockedSecrets: SECRET_ACHIEVEMENT_IDS.length,
       total: CATALOGUE.length,
     });
+  });
+
+  it('another member never sees an achievement that tells of defeats; the player keeps them', async () => {
+    const { service, rows } = build();
+    for (const id of ['cheer', 'phoenix', 'chill', 'granny', 'tchao', 'first_step']) {
+      rows.set(`u1|${id}|0`, {
+        userId: 'u1',
+        achievement: id,
+        tier: 0,
+        scoreId: null,
+        earnedAt: new Date(),
+      } as never);
+    }
+    const own = (await service.view('u1', 'u1')).earned.map((e) => e.id);
+    expect(own).toEqual(expect.arrayContaining(['cheer', 'phoenix', 'chill', 'granny', 'tchao']));
+    expect((await service.view('u1', 'viewer')).earned.map((e) => e.id)).toEqual(['first_step']);
   });
 
   it('a banned player shows nothing, and the unban restores it (rows are kept)', async () => {

@@ -335,13 +335,17 @@ function around(board: WatchedBoard, i: number): number[] {
 /**
  * What a reveal on an OPEN cell does, as the game's chord does it (`chordCell`): on a number whose flags make its
  * count, it OPENS its hidden neighbours (`opens`, never empty); on a number whose hidden neighbours are exactly
- * the mines it still lacks, it FLAGS them; anything else (a blank, a number that is neither) does nothing. A
+ * the mines it still lacks, it FLAGS them (`placed` of them); anything else (a blank, a number that is neither) does nothing. A
  * reveal on a cell that is not open is no chord: null.
  */
 export function chordEffect(
   board: WatchedBoard,
   index: number
-): { kind: 'opens'; opens: number[] } | { kind: 'flags' } | { kind: 'none' } | null {
+):
+  | { kind: 'opens'; opens: number[] }
+  | { kind: 'flags'; placed: number }
+  | { kind: 'none' }
+  | null {
   const cell = board.cells[index];
   if (cell?.state !== 'revealed') return null;
   if (cell.adjacent === 0) return { kind: 'none' };
@@ -349,7 +353,7 @@ export function chordEffect(
   const flagged = near.filter((n) => board.cells[n].state === 'flagged').length;
   const hidden = near.filter((n) => board.cells[n].state === 'hidden');
   const lacking = cell.adjacent - flagged;
-  if (lacking > 0 && lacking === hidden.length) return { kind: 'flags' };
+  if (lacking > 0 && lacking === hidden.length) return { kind: 'flags', placed: hidden.length };
   if (lacking === 0 && hidden.length > 0) return { kind: 'opens', opens: hidden };
   return { kind: 'none' };
 }

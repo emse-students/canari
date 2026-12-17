@@ -106,6 +106,14 @@ export class MinesweeperScore {
   @Column({ type: 'int', nullable: true })
   flagActions!: number | null;
 
+  /**
+   * Flags the player PUT on the board in this win (a flag set on a hidden cell, and the mines a chord flagged; a lifted
+   * flag is not subtracted) (migration 231). NULL until the win's replay has been read: the profile's replay-derived totals
+   * count only the rows where it is set.
+   */
+  @Column({ type: 'int', nullable: true })
+  flagsPlaced!: number | null;
+
   /** Moves that changed nothing useful (migration 217, `minesweeper.achievements.ts`). NULL before. */
   @Column({ type: 'int', nullable: true })
   wastedMoves!: number | null;

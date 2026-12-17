@@ -108,6 +108,20 @@ export function isSecretAchievement(id: string): boolean {
  */
 export const ACCEPTED_WIN_MS = 6 * 3_600_000;
 
+/**
+ * The achievements that tell of DEFEATS (a streak of losses, a count of lost games, a win right after a streak, a loss's
+ * cause). What OTHER members see is what a player achieved, never a defeat (owner, 2026-12-15 / 2026-12-17: the
+ * profile): the public view leaves these out, the player's own list keeps them.
+ */
+export const LOSS_ACHIEVEMENT_IDS: readonly string[] = [
+  'cheer',
+  'believe',
+  'phoenix',
+  'chill',
+  'granny',
+  ...['tchao', 'lounes', 'trap'],
+];
+
 /** The ids a phone may DECLARE (`kind: 'declared'`). */
 export const DECLARABLE_IDS: readonly string[] = CATALOGUE.filter((d) => d.kind === 'declared').map(
   (d) => d.id
@@ -216,6 +230,8 @@ export interface LossFacts {
 /** What one replay counts, move by move. */
 interface AchievementTally {
   flagActions: number;
+  /** Flags the player PUT on the board: a flag set on a hidden cell, and the mines a chord flagged. Lifts are not counted. */
+  flagsPlaced: number;
   /** "Mission : Impossible" is "no useless click": see {@link observeAchievementMove}. */
   wastedMoves: number;
   /** Flags set on a hidden cell that is not a mine. */
@@ -231,6 +247,7 @@ interface AchievementTally {
 export function createAchievementTally(): AchievementTally {
   return {
     flagActions: 0,
+    flagsPlaced: 0,
     wastedMoves: 0,
     wrongFlags: 0,
     flaggedMines: 0,
@@ -272,6 +289,7 @@ export function observeAchievementMove(
   if (!cell) return;
   if (move.type === 'flag') {
     tally.flagActions++;
+    if (cell.state === 'hidden') tally.flagsPlaced++;
     if (cell.state === 'revealed') tally.wastedMoves++;
     else if (cell.state === 'flagged') tally.wastedMoves++;
     else if (board.minesPlaced && !cell.mine) {
@@ -286,8 +304,10 @@ export function observeAchievementMove(
   }
   if (cell.state === 'hidden') return;
   const chord = chordEffect(board, index);
-  if (chord?.kind === 'flags') tally.flagActions++;
-  else if (chord?.kind !== 'opens') tally.wastedMoves++;
+  if (chord?.kind === 'flags') {
+    tally.flagActions++;
+    tally.flagsPlaced += chord.placed;
+  } else if (chord?.kind !== 'opens') tally.wastedMoves++;
 }
 
 const clock = (at: Date) =>

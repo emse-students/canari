@@ -7,6 +7,7 @@ import { MinesweeperReplay } from './entities/minesweeper-replay.entity';
 import { MinesweeperScore } from './entities/minesweeper-score.entity';
 import { MinesweeperController } from './minesweeper.controller';
 import { MinesweeperAchievementsService } from './minesweeper.achievements.service';
+import { MinesweeperPlayerService } from './minesweeper.player.service';
 import { MinesweeperService } from './minesweeper.service';
 
 /** Ranked Minesweeper challenges, verified scores, and leaderboard. */
@@ -21,6 +22,6 @@ import { MinesweeperService } from './minesweeper.service';
     ]),
   ],
   controllers: [MinesweeperController],
-  providers: [MinesweeperService, MinesweeperAchievementsService],
+  providers: [MinesweeperService, MinesweeperAchievementsService, MinesweeperPlayerService],
 })
 export class MinesweeperModule {}
