@@ -110,13 +110,13 @@ describe('MinesweeperStats', () => {
   it('says how many achievements are earned, and keeps the stats when that read fails', async () => {
     api.achievements.mockResolvedValue({
       earned: [{ id: 'first_step', tier: null, earnedAt: '2026-12-01T10:00:00Z', secret: false }],
-      total: 35,
+      total: 36,
     });
     component = mount(MinesweeperStats, { target: document.body });
     await settle();
     expect(
       document.querySelector('[data-testid="games-stats-achievements"]')?.textContent
-    ).toContain('1 sur 35');
+    ).toContain('1 sur 36');
     unmount(component);
     document.body.innerHTML = '';
     api.achievements.mockRejectedValue(new Error('500'));
@@ -129,7 +129,7 @@ describe('MinesweeperStats', () => {
   it('names each strip badge, links the strip to the own profile, and draws no broken link without a user id', async () => {
     api.achievements.mockResolvedValue({
       earned: [{ id: 'first_step', tier: null, earnedAt: '2026-12-01T10:00:00Z', secret: false }],
-      total: 35,
+      total: 36,
     });
     setCurrentUserId('alice');
     component = mount(MinesweeperStats, { target: document.body });

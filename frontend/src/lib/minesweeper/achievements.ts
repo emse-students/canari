@@ -2,7 +2,7 @@
  * The minesweeper achievements on the client (owner, 2026-12-16; charter principle 3: nothing here pushes, nags or
  * counts a streak). The SERVER judges and awards them; this file only NAMES what it sends and groups it for display.
  *
- * The 27 public achievements are drawn here (name, condition, art, tier chips). The 8 secret ones are NOT: their id,
+ * The 27 public achievements are drawn here (name, condition, art, tier chips). The 9 secret ones are NOT: their id,
  * name and picture live on the SERVER ONLY and arrive as `label` and `art` once earned, and a locked one is a generic
  * placeholder ([decision](docs/wiki/decisions/2026-12-16/minesweeper-achievements-catalogue-of-35.md)). Nothing in
  * this file or in the Paraglide messages names one (`achievementsSecretText.test.ts` fails otherwise).
@@ -91,7 +91,7 @@ const CATALOGUE: Record<string, AchievementEntry> = {
   gamble: {
     name: () => m.minesweeper_ach_gamble_name(),
     desc: () => m.minesweeper_ach_gamble_desc(),
-    chips: { kind: 'guesses', values: [1, 5, 10] },
+    chips: { kind: 'guesses', values: [1, 5, 15] },
   },
   force: { name: () => m.minesweeper_ach_force_name(), desc: () => m.minesweeper_ach_force_desc() },
   mission: {
