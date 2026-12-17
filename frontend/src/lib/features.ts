@@ -150,3 +150,18 @@ export const PUSH_WAKE_DECLARED: Readonly<Record<'android' | 'ios', boolean>> = 
  * the lead's to flip under the release authority (`CLAUDE.md`).
  */
 export const SHARED_WORKER_MLS_COMPILED = false;
+
+/**
+ * The "Transcrire" action on voice notes, as the WEB build carries it: a small speech model that
+ * runs on the device after the user's consent (`lib/transcription/`, owner decision of 2026-12-16 -
+ * on the device only, never a server, never the browser's Web Speech API).
+ *
+ * **OFF** because the model files are not served yet: they are fetched at build time into the kit
+ * directory by `tools/transcription-assets` and copied into the image, which is a pipeline change
+ * that has to land first (`docs/wiki/frontend/voice-transcription.md`, "What is left").
+ *
+ * **Turn it on when** the deployed origin answers 200 for every file of
+ * `assets.manifest.json` under `/transcription/<version>/` AND the reading on the web build
+ * (download, transcribe, cancel, offline) has passed.
+ */
+export const VOICE_TRANSCRIPTION_COMPILED = false;

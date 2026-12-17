@@ -1,0 +1,227 @@
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+import { TranscriptionKitError, type KitStatus } from './assetStore';
+import { AudioDecodeError } from './audioSamples';
+import { TranscribeRunError } from './transcriber';
+import {
+  classify,
+  failureMessage,
+  VoiceTranscription,
+  type TranscriptionDeps,
+} from './voiceTranscription.svelte';
+
+const READY: KitStatus = { ready: true, missing: [], missingBytes: 0 };
+const MISSING: KitStatus = {
+  ready: false,
+  missing: [{ path: 'a', bytes: 5_000_000, sha256: 'x' }],
+  missingBytes: 5_000_000,
+};
+
+function makeDeps(over: Partial<TranscriptionDeps> = {}) {
+  const log = { consent: [] as string[], downloads: 0, remembered: [] as [string, string][] };
+  const deps: TranscriptionDeps = {
+    kitStatus: async () => READY,
+    downloadKit: async ({ onProgress }) => {
+      log.downloads++;
+      onProgress({ loadedBytes: 2_500_000, totalBytes: 5_000_000 });
+    },
+    removeKit: async () => undefined,
+    readNote: async () => new ArrayBuffer(4),
+    decode: async () => new Float32Array(16) as Float32Array<ArrayBuffer>,
+    transcribe: async (_s, _l, { onStage, onProgress }) => {
+      onStage('loading');
+      onStage('transcribing');
+      onProgress(1, 2);
+      return 'bonjour a tous';
+    },
+    askConsent: async (size) => {
+      log.consent.push(size);
+      return true;
+    },
+    recall: async () => null,
+    remember: async (id, text) => {
+      log.remembered.push([id, text]);
+    },
+    language: () => 'fr',
+    ...over,
+  };
+  return { deps, log };
+}
+
+beforeEach(() => {
+  vi.spyOn(console, 'debug').mockImplementation(() => undefined);
+  vi.spyOn(console, 'warn').mockImplementation(() => undefined);
+  vi.spyOn(console, 'error').mockImplementation(() => undefined);
+});
+afterEach(() => vi.restoreAllMocks());
+
+describe('VoiceTranscription', () => {
+  it('shows a stored transcript without any work', async () => {
+    const { deps } = makeDeps({ recall: async () => 'deja la' });
+    const flow = new VoiceTranscription('m1', deps);
+    await flow.load();
+    expect(flow.phase).toBe('done');
+    expect(flow.text).toBe('deja la');
+    expect(flow.kitOnDevice).toBe(true);
+  });
+
+  it('asks nothing when the model is already on the device, and keeps the text under the note id', async () => {
+    const { deps, log } = makeDeps();
+    const flow = new VoiceTranscription('m1', deps);
+    await flow.start();
+    expect(log.consent).toEqual([]);
+    expect(flow.phase).toBe('done');
+    expect(flow.text).toBe('bonjour a tous');
+    expect(log.remembered).toEqual([['m1', 'bonjour a tous']]);
+  });
+
+  it('names the size still to fetch in the consent and downloads only after a yes', async () => {
+    const { deps, log } = makeDeps({ kitStatus: async () => MISSING });
+    const flow = new VoiceTranscription('m1', deps);
+    await flow.start();
+    expect(log.consent).toHaveLength(1);
+    expect(log.consent[0]).toMatch(/4[.,]\d+|5/);
+    expect(log.downloads).toBe(1);
+    expect(flow.phase).toBe('done');
+  });
+
+  it('downloads nothing and transcribes nothing after a no', async () => {
+    const transcribe = vi.fn();
+    const { deps, log } = makeDeps({
+      kitStatus: async () => MISSING,
+      askConsent: async () => false,
+      transcribe,
+    });
+    const flow = new VoiceTranscription('m1', deps);
+    await flow.start();
+    expect(log.downloads).toBe(0);
+    expect(transcribe).not.toHaveBeenCalled();
+    expect(flow.phase).toBe('idle');
+    expect(flow.failure).toBeNull();
+  });
+
+  it('a cancel during the download ends idle, not failed', async () => {
+    let flow!: VoiceTranscription;
+    const { deps } = makeDeps({
+      kitStatus: async () => MISSING,
+      downloadKit: async ({ signal }) => {
+        flow.cancel();
+        expect(signal.aborted).toBe(true);
+        throw new TranscriptionKitError('aborted', 'a', 'aborted');
+      },
+    });
+    flow = new VoiceTranscription('m1', deps);
+    await flow.start();
+    expect(flow.phase).toBe('idle');
+    expect(flow.failure).toBeNull();
+  });
+
+  it('a cancel during the transcription goes back to the stored text when there is one', async () => {
+    let flow!: VoiceTranscription;
+    const { deps } = makeDeps({
+      recall: async () => 'avant',
+      transcribe: async (_s, _l, { signal }) => {
+        flow.cancel();
+        expect(signal.aborted).toBe(true);
+        throw new TranscribeRunError('aborted', 'cancelled');
+      },
+    });
+    flow = new VoiceTranscription('m1', deps);
+    await flow.load();
+    await flow.start();
+    expect(flow.phase).toBe('done');
+    expect(flow.text).toBe('avant');
+  });
+
+  it('types each failure and offers a sentence for it', async () => {
+    const cases: [Partial<TranscriptionDeps>, string][] = [
+      [
+        {
+          kitStatus: async () => MISSING,
+          downloadKit: async () => {
+            throw new TranscriptionKitError('not-found', 'a', '404');
+          },
+        },
+        'not-found',
+      ],
+      [
+        {
+          decode: async () => {
+            throw new AudioDecodeError('webm');
+          },
+        },
+        'decode',
+      ],
+      [
+        {
+          transcribe: async () => {
+            throw new TranscribeRunError('empty', 'no text');
+          },
+        },
+        'empty',
+      ],
+      [
+        {
+          transcribe: async () => {
+            throw new Error('something unforeseen');
+          },
+        },
+        'runtime',
+      ],
+    ];
+    for (const [over, expected] of cases) {
+      const flow = new VoiceTranscription('m1', makeDeps(over).deps);
+      await flow.start();
+      expect(flow.phase, expected).toBe('failed');
+      expect(flow.failure).toBe(expected);
+      expect(failureMessage(flow.failure!).length).toBeGreaterThan(5);
+    }
+  });
+
+  it('collapses a looping model output before it is shown and kept', async () => {
+    const { deps, log } = makeDeps({
+      transcribe: async () => 'salut ' + 'tu te remetras '.repeat(20) + 'fin',
+    });
+    const flow = new VoiceTranscription('m1', deps);
+    await flow.start();
+    expect(flow.text).toBe('salut tu te remetras fin');
+    expect(log.remembered[0][1]).toBe('salut tu te remetras fin');
+  });
+
+  it('ignores a second start while one runs', async () => {
+    let release!: () => void;
+    const gate = new Promise<void>((r) => (release = r));
+    const transcribe = vi.fn(async () => {
+      await gate;
+      return 'ok';
+    });
+    const { deps } = makeDeps({ transcribe });
+    const flow = new VoiceTranscription('m1', deps);
+    const first = flow.start();
+    await vi.waitFor(() => expect(flow.busy).toBe(true));
+    await flow.start();
+    release();
+    await first;
+    expect(transcribe).toHaveBeenCalledTimes(1);
+  });
+
+  it('hides and shows the text without deleting it, and removes the model on request', async () => {
+    const remove = vi.fn(async () => undefined);
+    const flow = new VoiceTranscription('m1', makeDeps({ removeKit: remove }).deps);
+    await flow.start();
+    flow.toggleShown();
+    expect(flow.shown).toBe(false);
+    expect(flow.text).toBe('bonjour a tous');
+    await flow.removeModel();
+    expect(remove).toHaveBeenCalled();
+    expect(flow.kitOnDevice).toBe(false);
+  });
+});
+
+describe('classify', () => {
+  it('reads the type, never a message', () => {
+    expect(classify(new TranscriptionKitError('integrity', 'a', 'whatever'))).toBe('integrity');
+    expect(classify(new AudioDecodeError('x'))).toBe('decode');
+    expect(classify(new TranscribeRunError('kit-missing', 'x'))).toBe('kit-missing');
+    expect(classify(new Error('integrity'))).toBe('runtime');
+  });
+});

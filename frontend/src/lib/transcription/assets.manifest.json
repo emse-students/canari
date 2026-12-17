@@ -1,0 +1,95 @@
+{
+  "version": "v1",
+  "model": "whisper-base",
+  "quantisation": "q8",
+  "ortPackageVersion": "1.31.0-dev.20260914-8d85527a0",
+  "files": [
+    {
+      "path": "whisper-base/config.json",
+      "bytes": 2243,
+      "sha256": "f4d0608f7d918166da7edb3e188de5ef1bfe70d9802e785d271fd88111e9cf4b",
+      "source": {
+        "kind": "huggingface",
+        "repo": "onnx-community/whisper-base",
+        "rev": "27a07b4b52b3a4c5886134bb4320e93e1a4bbc7c",
+        "file": "config.json"
+      }
+    },
+    {
+      "path": "whisper-base/generation_config.json",
+      "bytes": 3832,
+      "sha256": "61070cf8de25b1e9256e8e102ded49d8d24a8369ed36ef84fdf21549e68125a0",
+      "source": {
+        "kind": "huggingface",
+        "repo": "onnx-community/whisper-base",
+        "rev": "27a07b4b52b3a4c5886134bb4320e93e1a4bbc7c",
+        "file": "generation_config.json"
+      }
+    },
+    {
+      "path": "whisper-base/preprocessor_config.json",
+      "bytes": 339,
+      "sha256": "a6a76d28c93edb273669eb9e0b0636a2bddbb1272c3261e47b7ca6dfdbac1b8d",
+      "source": {
+        "kind": "huggingface",
+        "repo": "onnx-community/whisper-base",
+        "rev": "27a07b4b52b3a4c5886134bb4320e93e1a4bbc7c",
+        "file": "preprocessor_config.json"
+      }
+    },
+    {
+      "path": "whisper-base/tokenizer.json",
+      "bytes": 2480466,
+      "sha256": "27fc476bfe7f17299480be2273fc0608e4d5a99aba2ab5dec5374b4482d1a566",
+      "source": {
+        "kind": "huggingface",
+        "repo": "onnx-community/whisper-base",
+        "rev": "27a07b4b52b3a4c5886134bb4320e93e1a4bbc7c",
+        "file": "tokenizer.json"
+      }
+    },
+    {
+      "path": "whisper-base/tokenizer_config.json",
+      "bytes": 282682,
+      "sha256": "2e036e4dbacfdeb7242c7d4ec4149f4a16e86026048f94d1637e3a8ee9c6a573",
+      "source": {
+        "kind": "huggingface",
+        "repo": "onnx-community/whisper-base",
+        "rev": "27a07b4b52b3a4c5886134bb4320e93e1a4bbc7c",
+        "file": "tokenizer_config.json"
+      }
+    },
+    {
+      "path": "whisper-base/onnx/encoder_model_quantized.onnx",
+      "bytes": 23201314,
+      "sha256": "5862993336bf33acd23736071aae2b32261d3b1b2f37780194460d4ef974dd46",
+      "source": {
+        "kind": "huggingface",
+        "repo": "onnx-community/whisper-base",
+        "rev": "27a07b4b52b3a4c5886134bb4320e93e1a4bbc7c",
+        "file": "onnx/encoder_model_quantized.onnx"
+      }
+    },
+    {
+      "path": "whisper-base/onnx/decoder_model_merged_quantized.onnx",
+      "bytes": 53693315,
+      "sha256": "fa3ef9902734ce5ae6f9ef2bdb2ba9a6c4b5785b09f4f420ce036573dc9d090b",
+      "source": {
+        "kind": "huggingface",
+        "repo": "onnx-community/whisper-base",
+        "rev": "27a07b4b52b3a4c5886134bb4320e93e1a4bbc7c",
+        "file": "onnx/decoder_model_merged_quantized.onnx"
+      }
+    },
+    {
+      "path": "ort/ort-wasm-simd-threaded.wasm",
+      "bytes": 14264838,
+      "sha256": "06ba057753da3847e4c24f02d91ab133455b0817c69a44993a9a53a2146df9e3",
+      "source": {
+        "kind": "npm-package",
+        "pkg": "onnxruntime-web",
+        "file": "dist/ort-wasm-simd-threaded.wasm"
+      }
+    }
+  ]
+}

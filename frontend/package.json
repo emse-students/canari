@@ -47,6 +47,7 @@
     "@fontsource-variable/nunito": "^5.3.1",
     "@fontsource/chewy": "^5.3.1",
     "@fontsource/leckerli-one": "^5.3.1",
+    "@huggingface/transformers": "4.3.2",
     "@humanspeak/svelte-markdown": "^2.4.2",
     "@lucide/svelte": "^1.91.0",
     "@sosweetham/tauri-plugin-system-components-api": "0.1.8",

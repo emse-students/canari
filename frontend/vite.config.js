@@ -1,7 +1,7 @@
 import path from 'node:path';
 import { readFileSync } from 'node:fs';
 import { fileURLToPath } from 'node:url';
-import { defineConfig } from 'vite';
+import { defaultClientConditions, defineConfig } from 'vite';
 import { sveltekit } from '@sveltejs/kit/vite';
 import kitConfig from './kit.config.js';
 import tailwindcss from '@tailwindcss/vite';
@@ -147,6 +147,18 @@ const LIB_ALIAS = {
   replacement: path.resolve(__dirname, 'src/lib').split(path.sep).join('/'),
 };
 
+/**
+ * THE ON-DEVICE TRANSCRIPTION RUNTIME IS NOT PART OF THE BUNDLE (`lib/transcription`, the web path
+ * of the "Transcrire" action). `@huggingface/transformers` imports `onnxruntime-web/webgpu`, whose
+ * default build embeds `new URL("ort-wasm-...wasm", import.meta.url)`: Vite would emit a 27 MB
+ * WebAssembly file into every build, native apps included. The shipped model is quantised and runs on
+ * the CPU build only, so the import is pointed at `onnxruntime-web/wasm` and, through the
+ * `onnxruntime-web-use-extern-wasm` condition, at its EXTERNAL-wasm form: a loader that is handed its
+ * wasm (the consent-gated, hash-checked kit file) instead of fetching one. Only that package reads the
+ * condition, so nothing else resolves differently.
+ */
+const ORT_ALIAS = { find: /^onnxruntime-web\/webgpu$/, replacement: 'onnxruntime-web/wasm' };
+
 // https://vite.dev/config/
 /**
  * The web build's name, as `/_app/version.json` serves it (`kit.config.js`). Required: a bundle that
@@ -157,7 +169,10 @@ const WEB_BUILD = kitConfig.version?.name;
 if (!WEB_BUILD) throw new Error('kit.config.js names no version: the web build has no identity');
 
 export default defineConfig(async () => ({
-  resolve: { alias: [LIB_ALIAS] },
+  resolve: {
+    alias: [ORT_ALIAS, LIB_ALIAS],
+    conditions: ['onnxruntime-web-use-extern-wasm', ...defaultClientConditions],
+  },
   // The page modules a worker cannot load are replaced by stand-ins in the WORKER passes only.
   // A demo build swaps the WASM modules in the worker passes too: three workers import the loader.
   worker: { plugins: () => [workerStandIns(), ...(isDemoBuild() ? [demoBuild()] : [])] },
