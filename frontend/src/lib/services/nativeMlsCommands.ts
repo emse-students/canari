@@ -22,11 +22,10 @@
  *   queues the manager hands out). Runs at any time.
  * - `lifecycle`: starts, ends or re-keys the native session, or IS the resume reload that ends the
  *   hand-off. Never gated: the reload cannot wait for the hand-off it ends.
- * - `parks`: a free-standing writer, called holding nothing the leave's export or the reload needs.
- *   `native` waits for the return reload before issuing it.
  * - `serialized`: advances the ratchet or the key store, and is ordered against the hand-off by the
  *   MLS mutex and the catch-up gate (a send, a decrypt, a commit, a join), or by a gate its caller
- *   takes BEFORE any hold (`checkpointWithChange`, `changeDeviceKey`). It is NOT parked here: a
+ *   takes BEFORE any hold (`checkpointWithChange`, `changeDeviceKey`, `createGroup`, `setAdmissionPolicy`: a
+ *   counted gate the hold waits for). It is NOT parked here: a
  *   decrypt is called with a row owed (`RowsOwedLedger.owe`, nothing awaited between), so a wait there
  *   would hold the export's own wait. Reaching the call with the hand-off held is a leak, accused by
  *   name (`BaseMlsService.noteAdvanceWhileHandedOff`).
@@ -35,7 +34,7 @@
  *   (`BaseMlsService.persistCheckpoint` skips it). A write that did not come through that path while the
  *   hand-off is held is a leak, accused by name.
  */
-export type NativeCommandClass = 'read' | 'lifecycle' | 'parks' | 'serialized' | 'export';
+export type NativeCommandClass = 'read' | 'lifecycle' | 'serialized' | 'export';
 
 /** The classification itself: every command of the port, by name. */
 export const NATIVE_MLS_COMMANDS = {
@@ -80,10 +79,9 @@ export const NATIVE_MLS_COMMANDS = {
   supprimer_cle_appareil: 'lifecycle',
   store_device_identity: 'lifecycle',
   store_push_context: 'lifecycle',
-  // ---- parks ----
-  creer_groupe: 'parks',
-  definir_politique_admission: 'parks',
   // ---- serialized ----
+  creer_groupe: 'serialized',
+  definir_politique_admission: 'serialized',
   skip_send_generations: 'serialized',
   ajouter_membres_bulk: 'serialized',
   remplacer_appareil: 'serialized',

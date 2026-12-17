@@ -1690,8 +1690,7 @@ handed off:
 | --- | --- | --- |
 | `read` | epochs, membership, exports, the queues the manager hands out, `obtenir_epoch`... | nothing |
 | `lifecycle` | `initialiser_mls`, `recharger_mls_au_resume` (THE reload), the keystore refresh, the push context | nothing: the reload cannot wait for the hand-off it ends |
-| `parks` | `creer_groupe`, `definir_politique_admission` | waits for `releaseHandOff` |
-| `serialized` | send, decrypt, commits, joins, Welcomes, `skip_send_generations`, the key-package mint and forget, `oublier_groupe` | ACCUSED by name (`UNGATED <op>`), counted, summed at the take-back |
+| `serialized` | send, decrypt, commits, joins, Welcomes, `skip_send_generations`, the key-package mint and forget, `oublier_groupe`, `creer_groupe`, `definir_politique_admission` | ACCUSED by name (`UNGATED <op>`), counted, summed at the take-back |
 | `export` | `sauvegarder_mls_et_persister` | accused once the leave closed the export (below) |
 
 **Why not park everything at the door, as the entry proposed.** Parking is only safe for a caller that holds
@@ -1767,6 +1766,16 @@ it as it did before the gate. A reload that fails keeps the list for the next on
   nothing on a platform with no hand-off. The owed checkpoint is cleared only once ITS write succeeded (a stamp: a debt
   incurred meanwhile stays). The identity rotation and a re-seal that must finish are COUNTED past the gate (the
   latter skips only the wait), so a hold waits for them.
+
+**Round 4 (last review).** `createGroup` and `setAdmissionPolicy` are no longer a door class that parks
+(that class is gone): they pass the counted gate at their top, so a creation already in flight when the user leaves
+(`groupCreation.ts` holds no mutex) is waited for by the hold and ends up in the export. A park at the DOOR while
+counted would deadlock (the hold waits for the counter, the door waits for the hold). `ensureDistributionGroup`
+calls `createGroup` under the MLS mutex, and the hold takes the mutex BEFORE it installs the hand-off, so a
+creation inside the mutex ends before a hold begins and a later one waits at the mutex: no deadlock. The init's
+first write of `mls.bin` goes through `persistCheckpoint` too. A structural change calls the persister's
+`noteStructuralChange` (dirty and urgent, no receive generation counted). The deferred forgets read which groups the
+manager holds from `lister_groupes`, never from an error: a failed read is "unknown" and the forget stays listed.
 
 **The writers past the gate are counted.** A mint or forget that passed the top gate a turn before the hold
 must not run under the export: `withinHandOffGate` waits for `handOff` and increments the writers counter in

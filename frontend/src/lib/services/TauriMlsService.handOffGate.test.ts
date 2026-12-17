@@ -258,8 +258,8 @@ describe('TauriMlsService - the hand-off gate', () => {
     expect(order.indexOf('oublier_groupe')).toBeGreaterThan(
       order.indexOf('recharger_mls_au_resume')
     );
-    expect(order.indexOf('oublier_groupe')).toBeLessThan(order.indexOf('lister_groupes'));
-    expect(order.indexOf('lister_groupes')).toBeLessThan(
+    expect(order.indexOf('oublier_groupe')).toBeLessThan(order.lastIndexOf('lister_groupes'));
+    expect(order.lastIndexOf('lister_groupes')).toBeLessThan(
       order.indexOf('definir_politique_admission')
     );
     // The reload's cache sync does NOT put the group back, and the structural change is written.
@@ -440,11 +440,10 @@ describe('TauriMlsService - the hand-off gate', () => {
     svc._knownGroups.add('g1');
     svc._epochByGroupId.set('g3', 9);
     svc._knownGroups.add('g3');
-    invoke.mockImplementation(async (cmd: string, args?: { groupId?: string }) => {
-      if (cmd === 'obtenir_epoch') {
-        if (args?.groupId === 'g3') throw new Error('no such group');
-        return 0;
-      }
+    invoke.mockImplementation(async (cmd: string) => {
+      // g3 is no longer held by the manager (absent from the listing); g1 is held, at epoch 0.
+      if (cmd === 'lister_groupes') return ['g1'];
+      if (cmd === 'obtenir_epoch') return 0;
       return cmd === 'recharger_mls_au_resume' ? 'nothing-on-disk' : 3;
     });
     await svc.holdForHandOff();
@@ -612,6 +611,7 @@ describe('TauriMlsService - the hand-off gate', () => {
         persistNow: vi.fn(),
         scheduleDeferred: vi.fn(),
         noteReceivedFrame: vi.fn(),
+        noteStructuralChange: vi.fn(),
         markStructural: vi.fn(),
         flush: vi.fn(),
         flushEncrypted: vi.fn(),
@@ -623,11 +623,80 @@ describe('TauriMlsService - the hand-off gate', () => {
         await (
           svc as unknown as { native(c: NativeMlsCommand, a?: object): Promise<unknown> }
         ).native(command, {});
-        expect(persister.markStructural).toHaveBeenCalledTimes(1);
-        expect(persister.scheduleDeferred).toHaveBeenCalledTimes(1);
+        expect(persister.noteStructuralChange).toHaveBeenCalledTimes(1);
+        // Not a receive generation: the frame counter is untouched.
+        expect(persister.scheduleDeferred).not.toHaveBeenCalled();
       } finally {
         unregisterMlsStatePersister();
       }
     }
   );
+
+  it('an epoch read that FAILS for a held group is unknown, not absent: the forget stays listed and runs at the next return', async () => {
+    const svc = makeService();
+    svc._epochByGroupId.set('g1', 4);
+    svc._knownGroups.add('g1');
+    let epochWorks = false;
+    invoke.mockImplementation(async (cmd: string) => {
+      if (cmd === 'lister_groupes') return ['g1'];
+      if (cmd === 'obtenir_epoch') {
+        if (!epochWorks) throw new Error('transient');
+        return 4;
+      }
+      return cmd === 'recharger_mls_au_resume' ? 'nothing-on-disk' : 3;
+    });
+    await svc.holdForHandOff();
+    svc.forgetGroup('g1');
+
+    await svc.reloadStateFromDisk();
+    expect(count('oublier_groupe')).toBe(0);
+
+    epochWorks = true;
+    await svc.holdForHandOff();
+    await svc.reloadStateFromDisk();
+    expect(count('oublier_groupe')).toBe(1);
+  });
+
+  it('a group creation IN FLIGHT when the user leaves ends up in the export: the hold waits for it', async () => {
+    const svc = makeService();
+    let finish: () => void = () => {};
+    invoke.mockImplementation(async (cmd: string) => {
+      if (cmd === 'creer_groupe') await new Promise<void>((r) => (finish = r));
+      return 8;
+    });
+    const creating = (svc as unknown as { createGroup(g: string): Promise<void> }).createGroup(
+      'g-new'
+    );
+    await settle();
+    expect(count('creer_groupe')).toBe(1);
+    let held = false;
+    const hold = svc.holdForHandOff().then(() => {
+      held = true;
+    });
+    await settle();
+    expect(held).toBe(false);
+
+    finish();
+    await creating;
+    await hold;
+    await svc.persistCheckpoint();
+    const order = commands();
+    expect(order.indexOf('creer_groupe')).toBeLessThan(
+      order.indexOf('sauvegarder_mls_et_persister')
+    );
+    svc.releaseHandOff('test');
+  });
+
+  it('a group creation asked while handed off waits for the return, then runs', async () => {
+    const svc = makeService();
+    await svc.holdForHandOff();
+    const creating = (svc as unknown as { createGroup(g: string): Promise<void> }).createGroup(
+      'g-new'
+    );
+    await settle();
+    expect(count('creer_groupe')).toBe(0);
+    svc.releaseHandOff('test');
+    await creating;
+    expect(count('creer_groupe')).toBe(1);
+  });
 });

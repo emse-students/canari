@@ -244,7 +244,6 @@ export class TauriMlsService extends BaseMlsService {
    * the MLS state to the background engines ({@link NativeCommandClass}). A raw `invoke` in this file
    * is refused by `nativeMlsCommands.test.ts`, so an op added tomorrow is classified or does not build.
    *
-   * - `parks` waits for the return reload (a free-standing writer, holding nothing the export needs).
    * - `serialized` is accused by name when it runs with the hand-off held: it is ordered by the MLS
    *   mutex or by a gate its caller takes before any hold, and waiting HERE could hold the export's wait.
    * - `export` is accused unless it is the checkpoint the hold's export runs (`persistCheckpoint`).
@@ -255,9 +254,6 @@ export class TauriMlsService extends BaseMlsService {
     args?: Record<string, unknown>
   ): Promise<T> {
     switch (nativeCommandClass(command)) {
-      case 'parks':
-        await this.parkWhileHandedOff(command);
-        break;
       case 'serialized':
         this.noteAdvanceWhileHandedOff(command);
         break;
@@ -1098,8 +1094,12 @@ export class TauriMlsService extends BaseMlsService {
     // and it is started here while `lister_groupes` below IS awaited. If the native side serialises
     // these calls, the awaited one queues behind this write and the boot pays for it without any
     // line saying so. A span that is still open at `MLS ready` reports exactly that.
-    const savePromise = timeBootSpan('mls-save-state', this.persistState(deviceKeyB64)).catch(
-      () => {}
+    // THROUGH `persistCheckpoint`, never a bare `persistState`: the hand-off's close, the ledger staging
+    // and the row holds apply to every write of `mls.bin` (the rotation above does the same).
+    const savePromise = timeBootSpan('mls-save-state', this.persistCheckpoint()).catch(
+      (e: unknown) => {
+        console.warn('[MLS][Tauri] the checkpoint written right after init failed:', String(e));
+      }
     );
 
     // Save the session context the native background side reads (Android FCM service, iOS NSE;
@@ -2288,7 +2288,10 @@ export class TauriMlsService extends BaseMlsService {
 
   /** Classifies a group for the admission rule (`definir_politique_admission`). */
   async setAdmissionPolicy(groupId: string, policy: 'closed' | 'open'): Promise<void> {
-    await this.native<void>('definir_politique_admission', { groupId, policy });
+    // Gated and COUNTED like a creation: the policy is state the export must carry.
+    await this.withinHandOffGate('setAdmissionPolicy', () =>
+      this.native<void>('definir_politique_admission', { groupId, policy })
+    );
   }
 
   /** The tree's signature key for one leaf, or null when it has none (`graine_member_signature_key`). */
@@ -2390,32 +2393,48 @@ export class TauriMlsService extends BaseMlsService {
     const listed = [...this.pendingForgets];
     this.pendingForgets.clear();
     console.log(`[MLS][Tauri] applying ${listed.length} forget(s) listed during the hand-off`);
-    for (const [groupId, { minEpoch, epoch }] of listed) {
+    // WHICH GROUPS THE MANAGER HOLDS IS A FACT FROM THE LISTING, never read off an error: a failed epoch
+    // read is "unknown", not "absent". The two are told apart by what answered, not by a message.
+    let heldGroups: Set<string> | null = null;
+    try {
+      heldGroups = new Set(await this.native<string[]>('lister_groupes'));
+    } catch (e) {
+      console.warn(
+        '[MLS][Tauri] could not list the groups at the deferred forgets - they stay listed:',
+        e
+      );
+    }
+    for (const [groupId, entry] of listed) {
+      const { minEpoch, epoch } = entry;
+      const short = groupId.slice(0, 8);
+      if (heldGroups === null) {
+        this.pendingForgets.set(groupId, entry);
+        continue;
+      }
+      if (!heldGroups.has(groupId)) {
+        console.log(
+          `[MLS][Tauri] deferred forget of ${short}... skipped: the manager holds no such group`
+        );
+        continue;
+      }
       try {
         // A TREE REPLACED SINCE THE LISTING is not the one the forget was asked of: an epoch-0
-        // re-bootstrap (a Welcome for the same group id) restarts below the listed epoch. A group the
-        // manager no longer holds has nothing to forget either.
-        const held = await this.native<number>('obtenir_epoch', { groupId }).catch((e: unknown) => {
-          console.log(
-            `[MLS][Tauri] epoch of ${groupId.slice(0, 8)}... unreadable at the deferred forget: ${String(e)}`
-          );
-          return null;
-        });
-        if (held === null) {
-          console.log(
-            `[MLS][Tauri] deferred forget of ${groupId.slice(0, 8)}... skipped: the manager holds no such group`
-          );
-          continue;
-        }
+        // re-bootstrap (a Welcome for the same group id) restarts below the listed epoch. A group listed
+        // at epoch 0 (the page never read an epoch for it) cannot be told apart, and reaching that needs a
+        // group the page never read, forgotten during an absence in which the same id was re-bootstrapped:
+        // nearly unreachable, and the forget then does what it always did.
+        const held = await this.native<number>('obtenir_epoch', { groupId });
         if (held < epoch) {
           console.warn(
-            `[MLS][Tauri] deferred forget of ${groupId.slice(0, 8)}... skipped: the tree was replaced since (epoch ${held} < ${epoch})`
+            `[MLS][Tauri] deferred forget of ${short}... skipped: the tree was replaced since (epoch ${held} < ${epoch})`
           );
           continue;
         }
         await this.native('oublier_groupe', { groupId, minEpoch });
       } catch (e) {
-        console.warn(`[MLS] deferred forget of ${groupId.slice(0, 8)}... failed:`, e);
+        // UNKNOWN, so NOT skipped: the forget stays listed for the next return.
+        console.warn(`[MLS] deferred forget of ${short}... failed, it stays listed:`, e);
+        this.pendingForgets.set(groupId, entry);
       }
     }
     this.oweCheckpointAfterHandOff();

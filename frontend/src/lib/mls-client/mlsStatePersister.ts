@@ -40,6 +40,12 @@ export interface MlsStatePersister {
    */
   noteReceivedFrame(structural: boolean): void;
   /**
+   * A structural change of the live state that no caller checkpointed (a group created, a join built, a
+   * policy set): marks the state dirty and the next checkpoint structural, WITHOUT counting a receive
+   * generation (the checkpoint's log and the skip switch count frames, and this is not one).
+   */
+  noteStructuralChange(): void;
+  /**
    * Marks the NEXT checkpoint as covering a structural change (a join, a drop, a commit merged by
    * `persistMlsStructuralCheckpoint`): if it fails, the retry is owed and no receive-only drain may
    * skip it. Touches only the urgency flag, so it changes nothing while the switch is off.
@@ -256,6 +262,11 @@ export function createMlsStatePersister(config: MlsStatePersisterConfig): MlsSta
     framesSinceCheckpoint += 1;
   }
 
+  function noteStructuralChange(): void {
+    dirtyEncrypted = true;
+    urgentSinceCheckpoint = true;
+  }
+
   function markStructural(): void {
     urgentSinceCheckpoint = true;
   }
@@ -289,6 +300,7 @@ export function createMlsStatePersister(config: MlsStatePersisterConfig): MlsSta
     persistNow,
     scheduleDeferred,
     noteReceivedFrame,
+    noteStructuralChange,
     markStructural,
     flush: flushOnRequest,
     flushEncrypted: flushOnRequest,

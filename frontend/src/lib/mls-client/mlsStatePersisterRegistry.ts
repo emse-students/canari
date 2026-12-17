@@ -90,8 +90,7 @@ export async function flushActiveMlsStateEncrypted(): Promise<void> {
 export function markPersisterDirtyForStructuralChange(source: string): void {
   if (!activePersister) return;
   console.debug(`[MLS] structural change by ${source}: the persister is marked dirty`);
-  activePersister.markStructural();
-  activePersister.scheduleDeferred();
+  activePersister.noteStructuralChange();
 }
 
 /** Fallback when the registry persister is not registered (tests / pre-pipeline). */

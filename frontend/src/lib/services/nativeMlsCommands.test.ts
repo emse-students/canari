@@ -74,7 +74,7 @@ describe('the native command table', () => {
   });
 
   it('a command that advances state names itself to the native hand-off counter, and only those do', () => {
-    const advancing = new Set<NativeCommandClass>(['parks', 'serialized', 'export']);
+    const advancing = new Set<NativeCommandClass>(['serialized', 'export']);
     const counted = new Set(
       [...mlsRs.matchAll(/note_foreground_advance\("(\w+)"\)/g)].map((m) => m[1])
     );
@@ -97,7 +97,7 @@ describe('the native command table', () => {
 
   it('every gated command says whether it is a structural change: the persister is marked dirty by construction', () => {
     const gated = Object.entries(NATIVE_MLS_COMMANDS)
-      .filter(([, c]) => c === 'parks' || c === 'serialized')
+      .filter(([, c]) => c === 'serialized')
       .map(([name]) => name)
       .sort();
     const structural = [...NATIVE_MLS_STRUCTURAL_COMMANDS] as string[];

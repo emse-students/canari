@@ -7602,10 +7602,13 @@ export abstract class BaseMlsService implements IMlsService {
     }
     // A NEW GROUP IS NEW NATIVE STATE: created while the state is handed to the background engines,
     // it is absent from the checkpoint they start from and the return's reload reads the page as
-    // diverged (`epoch-regression`, 2026-12-09). Parked like every other operation, resumed by the
-    // reload. Checked with no await before the call.
-    while (this.handOff) await this.handOff.takenBack;
-    await this.createGroupImpl(groupId);
+    // diverged (`epoch-regression`, 2026-12-09). Parked before the call like every writer, and COUNTED
+    // past the gate while it runs: a creation already in flight when the user leaves (its callers in
+    // `groupCreation.ts` hold no mutex) is waited for by the hold, so the export carries it. No
+    // deadlock with `ensureDistributionGroup`, which calls this under the MLS mutex: the hold takes the
+    // mutex BEFORE it installs the hand-off, so a creation inside the mutex ends before a hold begins
+    // and one that starts after waits at the mutex, not here.
+    await this.withinHandOffGate('createGroup', () => this.createGroupImpl(groupId));
   }
 
   /** The platform half of {@link createGroup}. */
