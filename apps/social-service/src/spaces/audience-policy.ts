@@ -35,7 +35,7 @@ export const AUDIENCE_ERROR = {
   /** Rules on two campuses on anything but an institution (decision 3). */
   ONE_CAMPUS_ONLY: 'AUDIENCE_ONE_CAMPUS_ONLY',
   /**
-   * A creation under a parent that governs spaces of two campuses, by a creator whose profile names
+   * A creation under a parent that addresses two campuses, by a creator whose profile names
    * neither: the default cannot pick the campus. A platform admin creates it with a placement.
    */
   DEFAULT_CAMPUS_UNDECIDED: 'AUDIENCE_DEFAULT_CAMPUS_UNDECIDED',
@@ -79,27 +79,39 @@ export function assertAudienceAllowedForType(type: string, rules: readonly RuleL
   }
 }
 
+/** Do these rules reach more than one campus? Only then is the creator's campus needed to pick one. */
+export function spansCampuses(rules: readonly RuleLike[]): boolean {
+  return rules.some(isEveryoneRule) || new Set(rules.map((r) => r.campus)).size > 1;
+}
+
 /**
- * The spaces a new entity's default audience is derived from, out of the spaces its PARENT governs:
- * all of them when they lie on one campus; when they span two, the ones of the CREATOR's campus -
- * an association or a list addresses one campus (decision 3), and the creation form asks for none,
- * so the creator's own campus is the one fact that decides (taken by the lead under the owner's
- * absence rule, 2026-11-15, reversible). A creator whose profile names neither campus is refused,
- * typed, with what to do: the default is never guessed.
+ * The default audience of a new association or list: THE SAME AUDIENCE AS ITS PARENT BDE (owner,
+ * 2026-12-17, replacing "the spaces the parent governs"). A BDE may address more than it governs -
+ * the main BDE reaches its whole campus, the FISA formation included, which another BDE governs -
+ * and what is created under it addresses the same people. A copy taken at creation, never a link:
+ * changing the parent's audience later rewrites no child (D1, "correlated, never coupled").
+ *
+ * An association or a list addresses one campus (decision 3), so a parent reaching two hands down
+ * its rules on the CREATOR's campus only. A creator whose profile names none of them is refused,
+ * typed: the default is never guessed.
  */
-export function defaultSpacesFromParent<T extends { campus: string }>(
-  governed: readonly T[],
+export function defaultRulesFromParent<T extends RuleLike>(
+  parentRules: readonly T[],
   creatorCampus: string | null
-): T[] {
-  const campuses = new Set(governed.map((s) => s.campus));
-  if (campuses.size <= 1) return [...governed];
-  if (creatorCampus !== null && campuses.has(creatorCampus)) {
-    return governed.filter((s) => s.campus === creatorCampus);
-  }
+): { formation: T['formation']; campus: T['campus'] }[] {
+  const copy = (r: T) => ({ formation: r.formation, campus: r.campus });
+  if (!spansCampuses(parentRules)) return parentRules.map(copy);
+  const campus = SPACE_CAMPUSES.find((c) => c === creatorCampus);
+  const ofCampus = campus
+    ? parentRules
+        .filter((r) => r.campus === null || r.campus === campus)
+        .map((r) => ({ formation: r.formation, campus: campus as T['campus'] }))
+    : [];
+  if (ofCampus.length > 0) return ofCampus;
   throw new BadRequestException({
     code: AUDIENCE_ERROR.DEFAULT_CAMPUS_UNDECIDED,
     message:
-      'This BDE governs spaces on two campuses and your profile names neither: ask a platform admin to create it on the campus it belongs to.',
+      'This BDE addresses two campuses and your profile names neither: ask a platform admin to create it on the campus it belongs to.',
   });
 }
 
@@ -171,16 +183,17 @@ export function changedRules(
  * - **Writing** (here): the star must already GOVERN the entity (`governsEntity`, the governance
  *   predicate `holdsBdeFlagOverSql` at MANAGE_ASSO: MANAGE_ASSO in its PARENT, WP-D2 - never an
  *   institution, never another BDE), so it cannot take an entity over by adding its own space to it.
- *   Then every rule the write ADDS or REMOVES must lie inside the spaces of THAT parent
- *   (`governorSpaces`, `ENTITY_GOVERNOR_SPACE_STANDINGS_SQL`; D1 "Oui pour le parent") - never
- *   inside another BDE the same person also manages. A rule already in force that exceeds them - a
- *   whole-campus rule over a campus two BDEs share - is left as it is: the star can neither remove
+ *   Then every rule the write ADDS or REMOVES must lie inside the spaces open to THAT parent
+ *   (`governorSpaces`, `ENTITY_GOVERNOR_SPACE_STANDINGS_SQL`): the ones it governs and, for its
+ *   CHILDREN, the ones its own audience reaches (owner, 2026-12-17: a child is created with its
+ *   BDE's audience, so the BDE can narrow it and put it back) - never inside another BDE the same
+ *   person also manages. A rule already in force that exceeds them is left as it is: the star can neither remove
  *   nor widen it (`AUDIENCE_RULE_BEYOND_BDE_SPACES`); that is the platform admin's.
  *
  * @param readerSpaces Every space, governed when ANY BDE where the star holds MANAGE_ASSO governs
  *   it (`BDE_SPACE_STANDINGS_SQL`): the read bound.
- * @param governorSpaces Every space, governed when the entity's own governing BDE does and the star
- *   holds MANAGE_ASSO there: the write bound.
+ * @param governorSpaces Every space, `governed` when the entity's own governing BDE may write there
+ *   (see above) and the star holds MANAGE_ASSO in it: the write bound.
  */
 export function assertBdeMayWriteAudience(
   type: string,

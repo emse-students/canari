@@ -167,6 +167,18 @@ export const ACCOUNT_ERASURE_COVERAGE: Record<string, ErasureDisposition> = {
     action: 'kept',
     reason: 'a transient outbox entry, deleted at hand-off and with its message',
   },
+  // A sealed community state record (migration 220, sealed-names): the minter's id is read by a
+  // reader as the session's ENDORSED minter, bound into the sealed header (the AES-GCM additional
+  // data) and the endorsement, so the column is a copy of what the record itself carries. Rewriting
+  // the column would break only the reader's author check, never the sealed content; the record
+  // outlives its erased author until slice E1b settles how long an erased id may stay (a server
+  // deadline or a deletion, and a re-seal by a present device), which must be decided BEFORE the
+  // first row is written. Until then nothing writes the table, so the column is empty.
+  'sealed_state_records.minterUserId': {
+    action: 'kept',
+    reason:
+      'a copy of the minter bound in the sealed header; a reader checks it against the endorsed minter, so how long an erased id stays is settled by E1b before the first write',
+  },
   // How the account's key-group departures ended (migration 108). Once the account is gone no
   // device of it can take a seat, so the outcomes have nothing left to decide.
   'distribution_departures.userId': { action: 'delete' },
@@ -216,6 +228,15 @@ export const ACCOUNT_ERASURE_COVERAGE: Record<string, ErasureDisposition> = {
   'quiz_games.questions': NO_ACCOUNT(
     'the snapshot of a quiz questions: prompts and choices, no account'
   ),
+  // The reporting scheme (migration 222): who opened it, and the referent asked to sign its first
+  // entry. Both are read until that entry exists, then the signed chain says them.
+  'vss_dispositifs.rootUserId': { action: 'anonymise' },
+  'vss_dispositifs.createdBy': { action: 'anonymise' },
+  'vss_chain_entries.entry': {
+    action: 'kept',
+    reason:
+      'the signed list of who could read the reports: an entry cannot be changed without voiding every later one, and it names referents by opaque account id alone',
+  },
   // A consumed code must stay consumed: NULL would hand it to the next student. The replacement is
   // unique PER ROW because `(cardId, claimedByUserId)` is a partial unique index.
   'partnership_codes.claimedByUserId': { action: 'anonymise' },
@@ -922,6 +943,14 @@ export const ERASURE_ROW_STATEMENTS: readonly ErasureStatement[] = [
   { label: 'quizzes', sql: `UPDATE quizzes SET "ownerId" = $2 WHERE "ownerId" = $1` },
   { label: 'quiz_players', sql: `DELETE FROM quiz_players WHERE "userId" = $1` },
   { label: 'quiz_games', sql: `UPDATE quiz_games SET "hostId" = $2 WHERE "hostId" = $1` },
+  {
+    label: 'vss_dispositifs_root',
+    sql: `UPDATE vss_dispositifs SET "rootUserId" = $2 WHERE "rootUserId" = $1`,
+  },
+  {
+    label: 'vss_dispositifs_creator',
+    sql: `UPDATE vss_dispositifs SET "createdBy" = $2 WHERE "createdBy" = $1`,
+  },
   {
     label: 'form_item_images',
     sql: `UPDATE form_item_images SET "uploaderId" = $2 WHERE "uploaderId" = $1`,

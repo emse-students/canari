@@ -35,6 +35,7 @@ import { ChannelRole } from './entities/channel-role.entity';
 import { ChannelMember } from './entities/channel-member.entity';
 import { ChannelMessage } from './entities/channel-message.entity';
 import { WorkspaceInvite } from './entities/workspace-invite.entity';
+import { SealedStateRecord } from './entities/sealed-state-record.entity';
 import { ContentReport } from '../moderation/entities/content-report.entity';
 import type { RedisService } from '../common/redis';
 import { applyChannelSideTables } from '../common/testing/channel-schema.it-fixture';
@@ -308,6 +309,8 @@ maybe('the last admin against PostgreSQL', () => {
         ChannelMember,
         ChannelMessage,
         WorkspaceInvite,
+        // A community's deletion names its sealed state rows (migration 220) by hand.
+        SealedStateRecord,
         ContentReport,
       ],
       synchronize: false,

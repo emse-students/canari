@@ -39,6 +39,42 @@ export function commentShownDespiteBlocks(c: StoredComment, blocked: ReadonlySet
   );
 }
 
+/** The shown replies of each parent, by walking parentId links once: a reply to a reply stays in its thread. */
+function visibleChildren<T extends StoredComment>(
+  all: T[],
+  blocked: ReadonlySet<string>
+): Map<string, T[]> {
+  const children = new Map<string, T[]>();
+  for (const c of all) {
+    if (!c.parentId || !commentShownDespiteBlocks(c, blocked)) continue;
+    const list = children.get(c.parentId) ?? [];
+    list.push(c);
+    children.set(c.parentId, list);
+  }
+  return children;
+}
+
+function threadFrom<T extends StoredComment>(children: Map<string, T[]>, head: T): T[] {
+  const out: T[] = [head];
+  for (const child of children.get(head.id) ?? []) out.push(...threadFrom(children, child));
+  return out;
+}
+
+/**
+ * The ids of the comments under `rootId` that a reader with these blocks was SERVED: the page's own
+ * walk, so a reply under a hidden (blocked) reply, never served, is not in it. `rootId` itself is
+ * included. Used to judge what a writer saw before an owed delete (one rule, not a second copy).
+ */
+export function servedThreadIds<T extends StoredComment>(
+  all: T[],
+  rootId: string,
+  blocked: ReadonlySet<string>
+): Set<string> {
+  const root = all.find((c) => c.id === rootId);
+  if (!root) return new Set();
+  return new Set(threadFrom(visibleChildren(all, blocked), root).map((c) => c.id));
+}
+
 export interface CommentPage<T extends StoredComment> {
   /** Whole threads: each top-level comment followed by every one of its descendants. */
   comments: T[];
@@ -78,19 +114,8 @@ export function pageComments<T extends StoredComment>(
       : heads.filter((h) => (order === 'recent' ? h.pos < cursor : h.pos > cursor));
   const slice = rest.slice(0, limit);
 
-  // Descendants by walking parentId links once, so a reply to a reply stays in its thread.
-  const children = new Map<string, T[]>();
-  for (const c of all) {
-    if (!c.parentId || !visible(c)) continue;
-    const list = children.get(c.parentId) ?? [];
-    list.push(c);
-    children.set(c.parentId, list);
-  }
-  const thread = (head: T): T[] => {
-    const out: T[] = [head];
-    for (const child of children.get(head.id) ?? []) out.push(...thread(child));
-    return out;
-  };
+  const children = visibleChildren(all, blocked);
+  const thread = (head: T): T[] => threadFrom(children, head);
 
   return {
     comments: slice.flatMap((h) => thread(h.c)),

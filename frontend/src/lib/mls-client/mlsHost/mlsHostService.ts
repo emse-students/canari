@@ -1,6 +1,6 @@
 import type { IMlsService } from '$lib/mls-client/IMlsService';
 import { MLS_HOST_MEMBERS } from './mlsHostInPage';
-import type { MlsHostMlsCall, MlsHostOutcome } from './mlsHostProtocol';
+import { typedRefusalOf, type MlsHostMlsCall, type MlsHostOutcome } from './mlsHostProtocol';
 
 /**
  * The members that are `async` by type yet cannot cross a port, each for a reason the type does not
@@ -234,7 +234,9 @@ export function createMlsHostServiceRunner(deps: MlsHostServiceRunnerDeps): MlsH
       );
       return {
         ok: false,
-        refusal: 'failed',
+        // A typed ANSWER the error carries itself (a 403 for this caller) keeps its code across the
+        // port; every other throw is `failed`.
+        refusal: typedRefusalOf(error) ?? 'failed',
         detail: String(error),
         errorName: error instanceof Error ? error.name : undefined,
       };

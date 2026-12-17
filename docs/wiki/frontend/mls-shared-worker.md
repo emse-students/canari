@@ -373,6 +373,7 @@ Each is a draft pull request of its own, adversarially reviewed as MLS code.
         builds the service lazily at the first call (one build for concurrent first calls, a failed
         build retried and accused). `mlsHostPort.ts` is the port-backed `IMlsService`: each async
         member is one `mls` call. A result that does not clone after the member RAN is answered `ran-unanswered` (distinct from `failed`, so a caller never retries a commit or an encrypt that already advanced the ratchet), never silence. A call on a port that got no welcome (refused at hello) is `not-attached`. The stand-ins are linked into the MLS worker's bundle only (`workerStandIns.js` reads the bundle's entry), so a dedicated worker reaching the page still fails `workerScope.test.ts`.
+      - **A typed answer keeps its code across the port.** An error class does not cross, so an error that is an ANSWER carries `portCode` (`NotAGroupMemberError`: `not-a-group-member`), the runner answers it as that `refusal` (`typedRefusalOf`), and a page caller matches `isNotAGroupMember` (class or code, never the name or the message). The epoch-gap arm of `setupMessageHandler.ts` is the first user; a new answer a caller acts on adds its code to `ERROR_PORT_CODES`. See [the hand-off gate](offline-and-weak-network.md).
       - **The hand-off hold fails closed, at both ends** (entry
         the hand-off-hold failure, closed).
         A `holdForHandOff` the port rejects (worker gone, tab not open, or the worker's own failure)

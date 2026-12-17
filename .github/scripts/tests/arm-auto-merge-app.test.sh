@@ -192,7 +192,7 @@ run_case() {
   : >"$work/output"
   : >"$work/gh.log"
   : >"$work/summary"
-  out="$(cd "$work" && PATH="$wbin:$PATH" GITHUB_OUTPUT="$work/output" IS_DEPENDABOT="$1" REPO=o/r PR=5 MAINTAINER_LOGIN="$MAINT" READY_LABEL="$READY" GITHUB_STEP_SUMMARY="$work/summary" AUTHOR="$2" HEAD_REF="$3" GH_TOKEN=x \
+  out="$(cd "$work" && PATH="$wbin:$PATH" GITHUB_OUTPUT="$work/output" IS_DEPENDABOT="$1" IS_FORK="${CASE_FORK:-false}" REPO=o/r PR=5 MAINTAINER_LOGIN="$MAINT" READY_LABEL="$READY" GITHUB_STEP_SUMMARY="$work/summary" AUTHOR="$2" HEAD_REF="$3" GH_TOKEN=x \
     HEAD_SHA="${CASE_HEAD:-$M2}" EVENT_ACTION="${CASE_ACTION:-synchronize}" APPROVED="${CASE_APPROVED-true}" APPROVED_HEAD="${CASE_APPROVED_HEAD:-${CASE_HEAD:-$M2}}" FIX="$work/fix" FAKE_GH_LOG="$work/gh.log" bash "$work/step.sh" 2>&1)"
   st=$?
 }
@@ -998,9 +998,11 @@ fixtures
 FAKE_PERMISSION=write run_case false "$(tr a-z A-Z <<<"$MAINT")" 'fix/x'
 if [ "$st" = 0 ] && armed; then pass "B37 the maintainer's login is compared without regard to case"; else fail "B37 the maintainer's login is case-sensitive (exit $st)" "$out"; fi
 
-# A fork is never armed, label or not: that stays the job's own condition.
-if grep -qE "^      github.event.pull_request.head.repo.full_name == github.repository" "$wf" && grep -qE "^      github.event.pull_request.draft == false &&" "$wf"; then
-  pass "B37 the job still skips drafts and forks, whatever label they carry"
+# The job-level condition is `D && (T || R)` (draft, target event, same repository), written
+# `T && D || D && R` so the siblings' two lines stay as they are: a fork's pull_request_target event runs
+# the job (it posts the approval status), a review from a fork does not, a draft never does.
+if grep -qE "^    if: github.event_name == 'pull_request_target' && github.event.pull_request.draft == false \|\|$" "$wf" && grep -qE "^      github.event.pull_request.head.repo.full_name == github.repository" "$wf" && grep -qE "^      github.event.pull_request.draft == false &&" "$wf"; then
+  pass "B37 the job still skips drafts, and a review from a fork (its pull_request_target event runs the job)"
 else fail "B37 the job-level condition (draft, fork) changed"; fi
 # The owner's files stay out of reach of a label.
 fixtures; events labeled alice
@@ -1123,6 +1125,60 @@ sed -E 's/disarm_if_armed "its approval does not cover the current commit"/true/
 if cmp -s "$work/step.raw" "$work/mutant.raw"; then fail "B38 the withdraw-on-push gate was not found"; else
   STEP_RAW="$work/mutant.raw" case_push_unapproved
   if ! disarmed; then pass "B38 without the withdraw gate a push after the approval stays armed"; else fail "B38 the withdraw mutation still disarmed" "$out"; fi
+fi
+
+# ── B41: A FORK'S PULL REQUEST IS NEVER ARMED BY THIS WORKFLOW (owner, 2026-12-17) ───────────────
+# Whatever its files or labels. The `approval` step (maintainer-approval.test.sh) still posts the status
+# for the head; a maintainer merges with GitHub's button. CASE_FORK=true is what the workflow binds
+# IS_FORK to (the head repository is not this one).
+fork_case() { CASE_FORK=true run_case false "${1:-stranger}" 'patch-1'; }
+fork_binds="$(grep -c 'IS_FORK: \${{ github.event.pull_request.head.repo.full_name != github.repository }}' "$wf")"
+if [ "$fork_binds" = 2 ]; then pass "B41 IS_FORK is bound twice (approval, guard), a boolean comparison and no pull request text"; else fail "B41 IS_FORK is not bound as expected ($fork_binds)"; fi
+for act in opened synchronize ready_for_review reopened; do
+  fixtures; events labeled boss
+  CASE_ACTION=$act CASE_APPROVED=true FAKE_PERMS="boss=admin" fork_case
+  if [ "$st" = 0 ] && ! armed && grep -q 'comes from a fork' <<<"$out"; then pass "B41 a fork is never armed on '$act', label and approval or not"; else fail "B41 a fork was armed on $act (exit $st)" "$out"; fi
+done
+fixtures; events labeled boss
+CASE_ACTION=labeled CASE_APPROVED=true FAKE_PERMS="boss=admin" fork_case
+if [ "$st" = 0 ] && ! armed && grep -q "refreshed the approval status (it merges nothing on a fork)" "$work/summary" && grep -q 'Maintainer approval is green. You can merge now' "$work/summary" && ! grep -q '::warning::\|::error::' <<<"$out"; then pass "B41 the label on an approved fork says the approval was found and it can be merged now, with no noise (no warning, exit 0)"; else fail "B41 the label on an approved fork was armed, mis-said or noisy (exit $st)" "$out"; fi
+fixtures; events labeled boss
+CASE_ACTION=labeled CASE_APPROVED=false FAKE_PERMS="boss=admin" fork_case
+if [ "$st" = 0 ] && ! armed && grep -q 'no maintainer approval of the last commit' "$work/summary" && grep -q 'put the label on again' "$work/summary" && ! grep -q '::warning::\|::error::' <<<"$out"; then pass "B41 the label on an unapproved fork says to approve, then label again, with no noise"; else fail "B41 the label on an unapproved fork was mis-said (exit $st)" "$out"; fi
+fixtures; events labeled boss
+CASE_ACTION=labeled CASE_APPROVED=true CASE_APPROVED_HEAD="$M1" FAKE_PERMS="boss=admin" fork_case
+if [ "$st" = 0 ] && ! armed && grep -q 'no maintainer approval of the last commit' "$work/summary"; then pass "B41 the verdict of another commit than the head is read as no approval"; else fail "B41 a stale verdict was read as an approval (exit $st)" "$out"; fi
+fixtures; events labeled boss
+CASE_ACTION=labeled CASE_APPROVED=unknown FAKE_PERMS="boss=admin" fork_case
+if [ "$st" = 0 ] && ! armed && grep -q 'could not refresh the approval status' "$work/summary"; then pass "B41 an unreadable verdict is said, and arms nothing"; else fail "B41 an unreadable verdict was mis-said (exit $st)" "$out"; fi
+# A fork whose author has write access and carries the label is still not armed (the case that tells the gate apart).
+fixtures; events labeled alice
+CASE_ACTION=labeled CASE_APPROVED=true FAKE_PERMS="alice=write" fork_case alice
+not_armed "B41 a fork by an author with write access, labeled and approved, is not armed"
+# The owner's login is no exemption for a fork, and its label is answered, not ignored.
+fixtures; events labeled boss
+CASE_ACTION=labeled CASE_APPROVED=true FAKE_PERMS="boss=admin" fork_case "$MAINT"
+if [ "$st" = 0 ] && ! armed && grep -q "refreshed the approval status (it merges nothing on a fork)" "$work/summary"; then pass "B41 a fork carrying the owner's login is judged like any other (its label is answered)"; else fail "B41 the owner's login made a fork exempt (exit $st)" "$out"; fi
+# A maintainer's own auto-merge on a fork is left alone, and so is a push to it: the approval status, not
+# this run, holds it (the new head has no approving status).
+fixtures; echo '{"autoMergeRequest": {"mergeMethod": "SQUASH"}}' >"$work/fix/armed.json"
+for act in auto_merge_enabled synchronize labeled unlabeled; do
+  CASE_ACTION=$act CASE_APPROVED=false FAKE_PERMS="boss=admin" fork_case
+  if [ "$st" = 0 ] && ! armed && ! grep -q -- '^pr merge' "$work/gh.log"; then pass "B41 a maintainer's own auto-merge on a fork is left alone on '$act'"; else fail "B41 a fork's hand-made arming was touched on $act (exit $st)" "$out"; fi
+done
+# ... unless the owner's-files guard refuses it, which still holds for every author.
+fixtures
+edit pulls_5_files_per_page_100 ". += [{filename: \"$APPROVALS\"}]"
+echo '{"autoMergeRequest": {"mergeMethod": "SQUASH"}}' >"$work/fix/armed.json"
+CASE_ACTION=synchronize FAKE_PERMS="boss=admin" fork_case
+if [ "$st" = 0 ] && ! armed && disarmed; then pass "B41 a fork touching the owner's files is still refused, and its arming withdrawn"; else fail "B41 the owner's-files guard did not hold for a fork (exit $st)" "$out"; fi
+# Mutations: the fork gate cut out must arm the writer's fork; the fork-aware label no-op must hide the answer.
+case_fork_writer() { fixtures; events labeled alice; CASE_ACTION=labeled CASE_APPROVED=true FAKE_PERMS="alice=write" fork_case alice; }
+mutant_flips "fork-never-armed" 's#if \[ "\$\{IS_FORK:\?\}" = .true. \]; then#if false; then#' case_fork_writer armed
+sed -E 's/if \[ "\$\{IS_FORK:\?\}" != .true. \]; then/if true; then/' "$work/step.raw" >"$work/mutant.raw"
+if cmp -s "$work/step.raw" "$work/mutant.raw"; then fail "B38 the fork label gate was not found"; else
+  fixtures; events labeled boss; STEP_RAW="$work/mutant.raw" CASE_ACTION=labeled CASE_APPROVED=true FAKE_PERMS="boss=admin" fork_case "$MAINT"
+  if grep -q 'nothing to do' <<<"$out"; then pass "B38 without the fork gate the owner's login would swallow a fork's label"; else fail "B38 the fork label mutation changed nothing" "$out"; fi
 fi
 
 # ── B20: `pull_request_target` runs with the base repository's secrets: it never checks out ───────

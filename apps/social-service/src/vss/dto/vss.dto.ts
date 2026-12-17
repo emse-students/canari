@@ -1,0 +1,97 @@
+import {
+  IsBase64,
+  IsBoolean,
+  IsInt,
+  IsNotEmpty,
+  IsOptional,
+  IsString,
+  Matches,
+  Max,
+  MaxLength,
+  Min,
+} from 'class-validator';
+
+/** Half a mebibyte of entry: a long report and its seals, many times over. */
+export const ENTRY_MAX_BYTES = 512 * 1024;
+const BASE64_MAX = Math.ceil(ENTRY_MAX_BYTES / 3) * 4;
+/** The form, the emergency resources and the acknowledgement, as JSON text. */
+const DOCUMENT_MAX_CHARS = 128 * 1024;
+const HEX_32 = /^[0-9a-f]{64}$/;
+
+/** An administrator opens a dispositif; its root referent signs its first entry. */
+export class CreateDispositifDto {
+  @IsString()
+  @IsNotEmpty()
+  @MaxLength(100)
+  name: string;
+
+  /** The account of the salaried referent. */
+  @Matches(HEX_32)
+  root: string;
+
+  @IsBoolean()
+  demonstration: boolean;
+}
+
+/** The next entry of the referent chain. */
+export class ChainEntryDto {
+  @IsBase64()
+  @MaxLength(8 * 1024)
+  entry: string;
+
+  /** The text whose hash the entry publishes, for a `publish-form` alone. */
+  @IsOptional()
+  @IsString()
+  @MaxLength(DOCUMENT_MAX_CHARS)
+  document?: string;
+}
+
+/** The next entry of a dossier, by a referent. */
+export class DossierEntryDto {
+  @IsBase64()
+  @MaxLength(BASE64_MAX)
+  entry: string;
+}
+
+/** Asks what a deposit will cost, naming its entry by hash. */
+export class ChallengeDto {
+  @Matches(HEX_32)
+  openHash: string;
+}
+
+/** A report, and the work done for it. */
+export class DepositDto extends DossierEntryDto {
+  @IsBase64()
+  @MaxLength(64)
+  challenge: string;
+
+  @Matches(/^[0-9a-f]{16}$/)
+  nonce: string;
+}
+
+/**
+ * What the follow-up code gives. IN THE BODY, never in the URL: a URL is what proxies write down.
+ */
+export class DepositorDto {
+  @Matches(/^[0-9a-f]{32}$/)
+  locator: string;
+
+  @Matches(HEX_32)
+  token: string;
+}
+
+/** A depositor reads their dossier, from the entry they do not have yet. */
+export class DepositorReadDto extends DepositorDto {
+  @IsOptional()
+  @IsInt()
+  @Min(0)
+  @Max(1_000_000)
+  from?: number;
+}
+
+/** A depositor adds an entry to their dossier. */
+export class DepositorEntryDto extends DepositorDto {
+  @IsBase64()
+  @MaxLength(BASE64_MAX)
+  entry: string;
+}

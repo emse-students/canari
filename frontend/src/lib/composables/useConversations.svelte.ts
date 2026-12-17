@@ -95,7 +95,7 @@ import {
   recordEviction,
   type EvictionEvidence,
 } from '$lib/utils/chat/eviction';
-import { NotAGroupMemberError } from '$lib/mls-client/mlsDeliveryApi';
+import { isNotAGroupMember } from '$lib/mls-client/notAGroupMember';
 import { digestIdentity } from '$lib/utils/chat/historyDigestRendezvous';
 import {
   createNewGroup as createGroup,
@@ -2744,7 +2744,7 @@ export function useConversations() {
       // such distinction: it answered `true` to everything, so the server saying "you are not a
       // member" in the clearest way it has was read as "still a member". It failed in the unsafe
       // direction, on the exact input it was most likely to see.
-      if (e instanceof NotAGroupMemberError) {
+      if (isNotAGroupMember(e)) {
         cacheMembership(convo.id, false);
         return await surfaceRemoval(contactName, convo, 'server-refusal', ctx);
       }

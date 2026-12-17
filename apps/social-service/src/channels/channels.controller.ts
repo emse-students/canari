@@ -43,6 +43,7 @@ import {
 } from './dto/channel.dto';
 import { type SetRoleLabelDto, type SetRolePermissionDto } from './dto/channel-permission.dto';
 import { LiveGraineSessionsDto } from './dto/live-graine-sessions.dto';
+import { SealedStateService } from './sealed-state.service';
 import { CHANNEL_MESSAGE_RETENTION_DAYS } from './channel-retention.scheduler';
 
 /**
@@ -66,7 +67,10 @@ export const REMOVAL_RELEASES_PER_MINUTE = 60;
 export class ChannelsController {
   private readonly logger = new Logger(ChannelsController.name);
 
-  constructor(private readonly service: ChannelService) {}
+  constructor(
+    private readonly service: ChannelService,
+    private readonly sealedState: SealedStateService
+  ) {}
 
   /** Returns the health status of the channel service. */
   @Get('health')
@@ -932,9 +936,31 @@ export class ChannelsController {
     @Headers('x-user-id') xUserId: string,
     @Body() body: LiveGraineSessionsDto
   ): Promise<{ live: string[]; retentionDays: number }> {
-    return this.service
-      .liveGraineSessions(xUserId.trim().toLowerCase(), body.sessionIds ?? [])
-      .then((live) => ({ live, retentionDays: CHANNEL_MESSAGE_RETENTION_DAYS }));
+    const user = xUserId.trim().toLowerCase();
+    const sessionIds = body.sessionIds ?? [];
+    // A session named by a message is live (as always); so is the session of a CURRENT sealed state
+    // record the caller may read, which no message ever names (sealed-names, slice E1).
+    return Promise.all([
+      this.service.liveGraineSessions(user, sessionIds),
+      this.sealedState.liveStateSessions(user, sessionIds),
+    ]).then(([byMessage, byRecord]) => ({
+      live: [...new Set([...byMessage, ...byRecord])],
+      retentionDays: CHANNEL_MESSAGE_RETENTION_DAYS,
+    }));
+  }
+
+  /**
+   * The sealed state records (sealed-names, slice E1) of a community the caller may read: the
+   * community's and roles' records for a member, a salon's under the salon's own readability.
+   * Ciphertext only; read-only in E1a.
+   */
+  @UseGuards(NginxAuthGuard)
+  @Get('workspace/:workspaceId/state-records')
+  listStateRecords(
+    @Headers('x-user-id') xUserId: string,
+    @Param('workspaceId') workspaceId: string
+  ) {
+    return this.sealedState.listForUser(workspaceId, xUserId.trim().toLowerCase());
   }
 
   /**

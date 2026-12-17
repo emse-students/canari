@@ -22,7 +22,7 @@ const COMMAND = 'recuperer_cle_session_mls';
 
 describe('session device key command contract', () => {
   it('is the name TauriMlsService invokes', () => {
-    expect(tauriService).toContain(`invoke<string | null>('${COMMAND}')`);
+    expect(tauriService).toContain(`this.native<string | null>('${COMMAND}')`);
   });
 
   it('is defined as a Rust command', () => {

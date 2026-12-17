@@ -54,7 +54,7 @@ class WakeReplayPassesTest {
             released += wake.frameKey
             val replay = when (val step = HeldFrames.afterWakeFetch(outcome, foreground = false)) {
                 is HeldFrames.WakeStep.Done -> step.replay
-                is HeldFrames.WakeStep.Decrypt -> null
+                is HeldFrames.WakeStep.Decrypt, is HeldFrames.WakeStep.Dispatch -> null
             }
             if (replay != null) verdict.complete(replay) else verdict.complete(Replay.UPGRADED)
             settled.complete(replay)

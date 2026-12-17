@@ -30,25 +30,11 @@ garantir la disponibilite"*, scoped to availability rather than deliberate refus
 | `DE7` | a saved state that will not open | the ALTERED half rotates with no PIN since step 2 (PK1, #2001, `v1.3.0`); a LEGACY blob still offers only the old PIN or the reset until its first rewrite |
 | `G-E10` | `forgetCommunityGraine` with no runtime | warns, returns 0; seeds and joined groups stay |
 
-### P2 - during an MLS hand-off to background engines, ratchet-advancing ops still run: DM creation, the drain, applied/flush checkpoints
+### P2 - the hand-off gate is built: its phone reading is owed (not a separate entry)
 
+Built 2026-12-16 ([the gate](../frontend/offline-and-weak-network.md)): one classified door in the Tauri port, the checkpoint rule, the native counter. **Reading owed on a Mi 9T build carrying it:** three leave/return cycles (home, a message to a peer so the push engine advances, return) with DM creation and a key-package top-up attempted while backgrounded; the logcat/app log must show zero `UNGATED` lines and no `live-ahead` ERROR at the return, and the message the engine sent must read once on the peer. A `UNGATED <op>` line names the op that slipped past; a regression of the gate is that line, not a lost message. Delete this section when the reading passes.
 
-_2026-12-10: retargeted from `1.10.1`: that version holds the work in flight and the P1 entries only (owner, 2026-12-10)._
-
-_2026-12-09: found while fixing the duplicate 1:1 ([chat-delivery](../services/chat-delivery.md#one-live-11-per-creator-and-peer-2026-12-09)). Owner decision: the architectural gate ships in 1.10.1 after a deep review; 1.10.0 carries only the five-line `createGroup` park._
-
-`holdForHandOff` (`BaseMlsService.ts`, 2711-2815) takes the MLS mutex and the catch-up gate, so ops parked behind them wait for `releaseHandOff`. Ops that reach the native layer WITHOUT those gates advance the ratchet after the state was exported, and the return reload then reports `live-ahead` or `epoch-regression` (`TauriMlsService.ts:1272-1285`, the E-level "UNGATED path advanced the ratchet after its export").
-
-Entry points that skip the hold today:
-
-- **DM creation**: `BaseMlsService.createGroup` -> `TauriMlsService.createGroupImpl` (`TauriMlsService.ts:1147-1151`), a native `creer_groupe`. Parked in 1.10.0 by `while (this.handOff) await this.handOff.takenBack`.
-- **The drain**: checkpoints persisted with "Asked by: drain" during a hand-off (one seen 2026-12-07).
-- **Applied/flush checkpoints**: `persistCheckpoint` (`BaseMlsService.ts:6441`) and `writeCheckpoint`/`persistState` (`TauriMlsService.ts:1160-1166`) (one seen 2026-12-08, "applied x3, flush x1"). Two of 194 scanned checkpoints were persisted during a hand-off.
-- **Other native invokes** that mutate the ratchet or key store, for example `generer_key_packages_et_persister` (`TauriMlsService.ts:1673`); enumerate every `invoke` in the file, not only these.
-
-Proposed fix: ONE choke point in the Tauri port through which every ratchet-advancing `invoke` passes and awaits `handOff.takenBack`, so a new op cannot forget the gate; plus a native counter in `recharger_mls_au_resume` (`src-tauri/src/commands/storage.rs:151`) that names the op which advanced the ratchet while handed off, so the next leak is accused by name instead of found by a regression. No key handling changes. Needs a deep review (MLS).
-
-Related: the closed hand-off-hold failure (answered at the MLS port host).
+**Still open under the gate: a foreground checkpoint has no compare-and-swap.** `write_mls_state_blob` replaces `mls.bin` with no version or generation token, so after a refused resume reload (`EpochRegression`, `LiveAhead`) the persist of the live state can overwrite a SAME-EPOCH ratchet advance a background engine wrote (a send or a decrypt inside an epoch the live manager does not hold). `report_what_a_live_persist_erases` names staged commits and later epochs only: a ratchet generation cannot be read off a manager (`mls-core` exposes no per-group generation), so that case is silent. The gate keeps it rare (after the leave's export nothing of the page writes until the reload, and the reload refuses only when the live manager holds an advance of its own); closing it needs either a per-group generation readout in `mls-core` for the report, or a write token the engines and the page both check. Not cheap, so not done in the gate's pull request.
 
 ### P2 - a frame read before a browser kill is called "never read here" on the next cold start
 
@@ -84,11 +70,6 @@ _2026-11-17: moved to 1.7.1 by the owner's 2026-11-17 scope cut ([decisions](../
 **Web rig, 2026-11-16 (dev `1.7.0-alpha.2`, W6 alpha and W7 beta, a fresh three-member group): NOT REPRODUCED in 3 runs, cause still not established.** The shape of TAB-3b on two seats it can use: W6's browser crashed (`killBrowser`, a process stop), beta sent while it was down, W6 relaunched and its drain read the frame (the marker rendered), W6 crashed again 0-1 s after that read (plus the kill's own 1-2 s), relaunched, and its console was scanned for 30 s for `never read here`, `unreadable for good` and `SecretReuse`: 0 lines on the first start and 0 on the second in all three runs (273, 309 and 293 console lines on the first starts). **What the code says about the entry's question** (read, not run): since the KILL-2 fix of 2026-10-26 the seen set lives in the MLS state, not in `localStorage` (`stageSeenCipherHashes`, staged by `stagePendingHistoryMarks` into the checkpoint's export), so a mark is durable exactly when the checkpoint that carries it lands. `noteFrameConsumed` runs AFTER `processIncomingMessage` returns (`openDistributionFrame`, and the live path), so a checkpoint made INSIDE the decrypt advances the ratchet without the mark, and the mark waits for the next checkpoint: a crash between the two leaves a spent generation with no mark - the shape of the 2026-11-14 line. That would be a design gap (the mark must be registered before the checkpoint that persists the advance), but it is a reading of the order, not a measurement: the three runs above did not hit the window. **What the next reading needs:** TAB-3b itself (`archive/tab3b.mjs`, W1 and W2, five runs, a conversation that already holds thousands of marks) rerun on a build after `ad2053fc0`, with `[CHECKPOINT]`/`stagePendingHistoryMarks` lines read in the first start's console to see whether a checkpoint lands between the decrypt and the mark. Two seats of this sitting (W6, W7) cannot replace W1 and W2: they hold a few hundred frames, not the thousands that make the window wide.
 
 **2026-11-22, web rig (dev `1.7.3-alpha.5`, W3 owner and W7 peer, not W1/W2): partial, no verdict.** Three cold starts after a process kill: the outage message arrived once each time, catch-up 64-70 s. The fourth start came back signed out, so the runner stopped before recording and the console was not scanned for the `never read here` line. Still owed: five runs on W1 and W2 with the console read. A seat that loses its session after a few crash cycles is its own question (a refresh rotated and not flushed is the guess, unmeasured).
-
-### P3 - A refused commit replay must cross the MLS worker port as a typed code, not as an `instanceof`
-
-
-`fetchCommitsSince` raises `NotAGroupMemberError` and the epoch-gap arm of `setupMessageHandler.ts` matches it with `instanceof` (`retireIfServerRecordsRemoval`, [ladder](../protocols/mls-recovery-ladder.md)). An error class does not cross a worker port (`MlsHostCallError.errorName`, `mlsHostPort.ts`): once the MLS client moves to the shared worker, the arm would see a `MlsHostCallError` and never ask the removal record, falling back silently to the gap ladder. **Owed**: classify it at the port as a typed code (carried in `refusal`), match on that in the arm, with a test through the port double. Found in the review of the 2026-12-13 batch A pull request.
 
 ### P3 - A resubmission refused for a reason that can later flip is read as definitive (ADM-3 review, 2026-10-26)
 
