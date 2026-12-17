@@ -19,7 +19,7 @@
  * NAMES ARE NOT IN THIS FILE. Product names and host names of the school's own infrastructure are
  * exactly what this guard keeps out of the repository, so they cannot be committed as its denylist.
  * They are read, one per line (`#` comments allowed), from the file named by
- * `DOCS_PRIVATE_DENYLIST_FILE`, which lives outside the repository. UNSET, the test FAILS; set to
+ * `DOCS_PRIVATE_DENYLIST_FILE`, which lives outside the repository. UNSET or set to
  * `none`, that half of the scan is skipped and says so on stderr; nothing else is ever skipped.
  * THE DENYLIST HALF IS LOCAL-ONLY AND NOT ENFORCED IN CI, by the owner's decision (2026-10-28): CI
  * holds no copy of the list, so it declares `none` and runs the pattern half alone, and the names
@@ -96,18 +96,44 @@ function refuse(message) {
 /**
  * Reads the out-of-repo denylist: one literal per line, `#` comments and blanks ignored.
  *
- * THE ABSENCE IS DECLARED, NEVER INFERRED (2026-11-15). An UNSET variable throws: until that day it
- * skipped with one stderr line, so a workstation that had never been configured passed every run
- * and nobody noticed the names half had never run there. `none` is the declaration that this run
- * has no list on purpose - CI (owner, 2026-10-28: CI holds no copy) and a contributor without the
- * private notes - and returns null, which the caller reports on stderr.
+ * THE ABSENCE IS ALWAYS SAID (2026-11-15, relaxed 2026-12-16). A run with no list returns null, which
+ * the caller reports on stderr, so a machine that never configured one cannot pass unnoticed. Unset
+ * used to REFUSE; that stopped the first push of every contributor, who holds no private notes.
+ * UNSET NOW REFUSES ONLY ON A MACHINE THAT HOLDS THE PRIVATE NOTES, a fact readable locally: the
+ * folder `../../canari-private-docs` (relative to the repository, CLAUDE.md) exists there, and only a
+ * maintainer has it. Such a machine must name the list, or say `none` on purpose; any other machine
+ * declares the absence like `none` does (CI, owner 2026-10-28: CI holds no copy).
  */
+/**
+ * The folder that marks a machine as holding the private operations notes (a maintainer's). It is
+ * resolved from the MAIN checkout (`git rev-parse --git-common-dir`), so a worktree at any depth finds
+ * the same folder; outside a git repository the given root stands in.
+ */
+function privateNotesDir() {
+  let main = ROOT;
+  try {
+    const common = execFileSync('git', ['rev-parse', '--path-format=absolute', '--git-common-dir'], { cwd: ROOT, encoding: 'utf8' }).trim();
+    main = resolve(common, '..');
+  } catch (error) {
+    console.error(`docs-private-guard: no git common dir under ${ROOT} (${error.message.split('\n')[0]}); the root stands in for the main checkout`);
+  }
+  return resolve(main, '..', '..', 'canari-private-docs');
+}
+export const PRIVATE_NOTES_DIR = privateNotesDir();
 function loadDenylist() {
   const file = process.env.DOCS_PRIVATE_DENYLIST_FILE;
   if (!file) {
-    refuse(
-      "DOCS_PRIVATE_DENYLIST_FILE is not set. Point it at the out-of-repo denylist (one name per line), or set it to 'none' to declare that this run has no list (CI does) - see docs/wiki/cicd.md#checks-at-commit-at-push-and-in-ci-only"
+    if (existsSync(PRIVATE_NOTES_DIR)) {
+      refuse(
+        'DOCS_PRIVATE_DENYLIST_FILE is not set, and this machine holds the private notes, so the named-infrastructure half of the scan must run: set it to the out-of-repo list, or say you mean to skip it with: export DOCS_PRIVATE_DENYLIST_FILE=none'
+      );
+    }
+    // Unset is declared absent, loudly, never a refusal: a first push from a machine that holds no
+    // private list must work (2026-12-16). The pattern half still runs; CI declares `none` too.
+    console.error(
+      'docs-private-guard: DOCS_PRIVATE_DENYLIST_FILE is not set - the named-infrastructure half of the scan DID NOT RUN (set it to the out-of-repo list if you hold one)'
     );
+    return null;
   }
   if (file === 'none') return null;
   if (!existsSync(file)) refuse(`DOCS_PRIVATE_DENYLIST_FILE names a missing file: ${file}`);

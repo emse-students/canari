@@ -1,5 +1,7 @@
 <script lang="ts">
   import { onDestroy, onMount } from 'svelte';
+  import { goto } from '$app/navigation';
+  import { resolve } from '$app/paths';
   import { page } from '$app/state';
   import JoinFlow from '$lib/components/canaquiz/game/JoinFlow.svelte';
   import PhoneScreen from '$lib/components/canaquiz/game/PhoneScreen.svelte';
@@ -9,19 +11,25 @@
   import { loadMyCharacter, saveMyCharacter } from '$lib/canaquiz/characterApi';
   import { DEFAULT_CHARACTER, type CanaquizCharacter } from '$lib/canaquiz/character';
   import type { AnswerBody } from '$lib/canaquiz/gameTypes';
+  import { joinedGameUrl, leftGameUrl, rejoinableGameId } from '$lib/canaquiz/playUrl';
   import { m } from '$lib/paraglide/messages';
+  import { internalPath } from '$lib/utils/internalPath';
   import { Log } from '$lib/utils/Log';
 
   let session = $state<GameSession | null>(null);
   let mine = $state<CanaquizCharacter>({ ...DEFAULT_CHARACTER });
   let busy = $state(false);
   let failure = $state<string | null>(null);
+  /** True while the game named by the URL is read back: the code screen must not flash before it. */
+  let resuming = $state(rejoinableGameId(page.url.searchParams) !== null);
 
   const game = $derived(session?.state ?? null);
   const character = $derived(game?.me ? characterFor(game.characters, game.me.playerId) : mine);
 
   onMount(async () => {
     Log.d('CANAQUIZ', 'member play page opened');
+    const known = rejoinableGameId(page.url.searchParams);
+    if (known) void resume(known);
     try {
       const saved = await loadMyCharacter();
       if (saved) mine = saved;
@@ -29,10 +37,38 @@
       Log.w('CANAQUIZ', 'own character unreadable, the picker starts from the default', err);
     }
   });
-  onDestroy(() => session?.close());
+  let left = false;
+  onDestroy(() => {
+    left = true;
+    session?.close();
+  });
+
+  /** Writes the page's own address in place: no history entry, Back still leaves the game. */
+  function showInUrl(path: string): void {
+    void goto(resolve(internalPath(path)), { shallow: true, replace: true, state: page.state });
+  }
+
+  /** Comes back to the game a reload left; a refusal (not a player, game deleted) gives the code screen. */
+  async function resume(gameId: string): Promise<void> {
+    Log.i('CANAQUIZ', `coming back to game ${gameId.slice(0, 8)} after a reload`);
+    const s = new GameSession(gameId, memberClient);
+    session = s;
+    await s.open();
+    // The player left meanwhile: the address is another page's now, and not this one's to rewrite.
+    if (left) return;
+    resuming = false;
+    if (!s.isRefused()) return;
+    Log.i('CANAQUIZ', "the game of the URL is not this player's any more, back to the code");
+    s.close();
+    session = null;
+    showInUrl(leftGameUrl(page.url));
+  }
 
   async function join(code: string, pseudonym: string): Promise<void> {
     const joined = await joinGame(code, pseudonym);
+    // A session whose state never came (no network at the reload) is replaced, not left listening.
+    session?.close();
+    showInUrl(joinedGameUrl(page.url, joined.gameId));
     const s = new GameSession(joined.gameId, memberClient);
     session = s;
     await s.open();
@@ -58,7 +94,7 @@
 {#if game}
   <PhoneScreen {game} {character} fetchedAt={session?.fetchedAt ?? 0} onAnswer={answer} {busy} />
   {#if failure}<p class="fail" role="alert">{failure}</p>{/if}
-{:else}
+{:else if !resuming}
   <JoinFlow
     initialCode={page.url.searchParams.get('code') ?? ''}
     character={mine}

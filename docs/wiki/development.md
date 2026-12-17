@@ -282,14 +282,15 @@ from the source.
   `'oxlint' n'est pas reconnu` means `bun install` has not been run in that app directory.
 - **Work lands through a pull request; `main` is protected and refuses a direct push** (ruleset
   `22152902`, since 2026-09-03). `git switch -c`, commit, `gh pr create`, wait for the one required
-  check - `CI passed` - then `gh pr merge --squash --delete-branch`. No approval is required, so the
-  whole loop costs a minute; what it buys is a readable diff and a CI run on the MERGED result
+  check - `CI passed` - then `gh pr merge --squash --delete-branch`. The owner's and Dependabot's
+  pull requests need no approval, so the whole loop costs a minute; any OTHER author's needs the
+  `ready-to-merge` label AND a maintainer's approval of its last commit
+  ([who arms what](cicd.md#who-arms-a-pull-request-the-maintainer-and-dependabot-by-themselves-everyone-else-by-label-and-a-maintainers-approval-2026-12-16)). What the loop buys is a readable diff and a CI run on the MERGED result
   rather than on the branch alone. The admin role can bypass, and that is the emergency path only.
-- Before pushing, nothing by hand: the pre-push hook merges the latest `origin/main` into a feature
-  branch (never into a release branch or a tag, and a push to main is refused) and runs what the
-  pushed files touch - CI's own filters and commands, the full suites staying CI's
-  ([cicd](cicd.md#checks-at-commit-at-push-and-in-ci-only)). It refuses a dirty tree, so commit or
-  stash first; when it merged, it asks for the same `git push` once more.
+- Before pushing, nothing by hand: the pre-push hook runs the seconds-long checks of the pushed
+  range (CI's own filters and commands), merges nothing, and refuses a dirty tree and a push to main;
+  every complete suite is CI's ([cicd](cicd.md#checks-at-commit-at-push-and-in-ci-only)). The commit
+  formats and lints the staged files only. `make run-ci` runs the complete plan by hand.
 - Commit signing is on globally over SSH (`gpg.format ssh`,
   `user.signingkey ~/.ssh/id_ed25519.pub`). Every commit is Verified - do not disable it.
 - Driving several logged-in sessions at once (chrome-devtools MCP): `new_page` with

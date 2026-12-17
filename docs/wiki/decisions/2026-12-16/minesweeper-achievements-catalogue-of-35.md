@@ -1,5 +1,7 @@
 # The Minesweeper catalogue is 35 achievements in eight families (owner, 2026-12-16)
 
+Three thresholds moved and one achievement was added on 2026-12-17: [tuned](../2026-12-17/minesweeper-achievements-tuned.md) is the current word on them.
+
 Supersedes the batch of [2026-12-15](../2026-12-15/minesweeper-achievements-first-batch.md) and the secret list of
 [2026-12-15](../2026-12-15/minesweeper-achievements-secret-ones.md) (the rules of announcing, moderation and the
 server-only text still hold). Families: Premiers pas, Chrono, Doigte, Classement, Endurance, Farfelus, Defaites
