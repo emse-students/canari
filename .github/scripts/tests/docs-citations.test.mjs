@@ -89,6 +89,7 @@ for (const f of files) {
   if (!text.includes('docs/wiki/')) continue;
   for (const m of text.matchAll(CITE)) {
     const [, page, anchor, rawHead] = m;
+    if (page === 'docs/wiki/plan.md') continue; // generated where it is read, never committed
     const heads = headingsOf(page);
     if (heads === null) {
       found.push(`${f} -> ${page} (no such page)`);
