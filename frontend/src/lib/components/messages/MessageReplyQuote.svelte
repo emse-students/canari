@@ -1,4 +1,5 @@
 <script lang="ts">
+  import Button from '$lib/components/ui/Button.svelte';
   import EmojiText from '$lib/components/shared/EmojiText.svelte';
   /**
    * A QUOTED MESSAGE IS A SECOND BUBBLE STACKED FLUSH ABOVE THE REPLY, NOT A STRIP INSIDE IT.
@@ -46,7 +47,7 @@
    * ("A repondu a Bob" / "A repondu a son message"); otherwise it stays self-contained.
    *
    * THE QUOTED AUTHOR'S PROFILE LINK IS GONE, deliberately. It was an `<a>` nested inside the
-   * quote's `<button>` - invalid markup, and the reference has no such link either: the whole quote
+   * quote's `<Button variant="bare">` - invalid markup, and the reference has no such link either: the whole quote
    * is one target that jumps to the original message, whose own avatar opens the profile. The
    * affordance survives one hop away and the component no longer needs the author's id at all.
    */
@@ -188,8 +189,8 @@
     shape while nothing separates them - see `stackedQuotePosition`, which puts the reply's matching
     tail on the facing corner.
   -->
-  <button
-    type="button"
+  <Button
+    variant="bare"
     class="{getBubbleShapeClass(
       'start',
       isOwn
@@ -220,5 +221,5 @@
     {:else}
       <span class="text-fade block"><EmojiText text={previewText} /></span>
     {/if}
-  </button>
+  </Button>
 </div>

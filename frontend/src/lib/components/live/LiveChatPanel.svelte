@@ -1,4 +1,5 @@
 <script lang="ts">
+  import Button from '$lib/components/ui/Button.svelte';
   /**
    * THE LIVE CHAT, DRAWN (WP-L6): the lines over the bottom of the video and, for a viewer who may
    * write, the composer under them. Presentational - every decision is `LiveChatSession`
@@ -270,8 +271,8 @@
           {/snippet}
 
           {#if hasActions}
-            <button
-              type="button"
+            <Button
+              variant="bare"
               class="flex w-full items-start gap-2 rounded-lg text-start outline-none focus-visible:ring-2 focus-visible:ring-white"
               aria-expanded={openKey === key}
               aria-label={m.live_chat_line_actions({ name: nameOf(line) })}
@@ -279,12 +280,12 @@
               data-live-chat-line-toggle
             >
               {@render body()}
-            </button>
+            </Button>
             {#if openKey === key}
               <div class="mt-1 flex gap-2 ps-8" data-live-chat-actions>
                 {#if canReport}
-                  <button
-                    type="button"
+                  <Button
+                    variant="bare"
                     class="live-chat-action"
                     aria-label={m.live_chat_report({ name: nameOf(line) })}
                     onclick={() => {
@@ -295,11 +296,11 @@
                   >
                     <Flag size={14} />
                     {m.live_chat_action_report()}
-                  </button>
+                  </Button>
                 {/if}
                 {#if canHide && id !== null}
-                  <button
-                    type="button"
+                  <Button
+                    variant="bare"
                     class="live-chat-action"
                     aria-label={m.live_chat_hide({ name: nameOf(line) })}
                     onclick={() => {
@@ -310,7 +311,7 @@
                   >
                     <EyeOff size={14} />
                     {m.live_chat_action_hide()}
-                  </button>
+                  </Button>
                 {/if}
               </div>
             {/if}
@@ -319,8 +320,8 @@
               {@render body()}
               {#if line.status === 'failed'}
                 {#if line.failure === 'too-fast' || line.failure === 'network'}
-                  <button
-                    type="button"
+                  <Button
+                    variant="bare"
                     class="ui-icon-button shrink-0 rounded-full outline-none hover:bg-white/15 focus-visible:ring-2 focus-visible:ring-white"
                     aria-label={m.live_chat_retry()}
                     title={m.live_chat_retry()}
@@ -328,10 +329,10 @@
                     data-live-chat-retry
                   >
                     <RotateCcw size={18} />
-                  </button>
+                  </Button>
                 {/if}
-                <button
-                  type="button"
+                <Button
+                  variant="bare"
                   class="ui-icon-button shrink-0 rounded-full outline-none hover:bg-white/15 focus-visible:ring-2 focus-visible:ring-white"
                   aria-label={m.live_chat_discard()}
                   title={m.live_chat_discard()}
@@ -339,7 +340,7 @@
                   data-live-chat-discard
                 >
                   <Trash2 size={18} />
-                </button>
+                </Button>
               {/if}
             </div>
           {/if}
@@ -349,15 +350,15 @@
   </ol>
 
   {#if unseen > 0}
-    <button
-      type="button"
+    <Button
+      variant="bare"
       class="live-chat-glass absolute start-1/2 bottom-14 inline-flex min-h-9 -translate-x-1/2 items-center gap-1.5 rounded-full px-3 text-xs font-semibold outline-none focus-visible:ring-2 focus-visible:ring-white"
       onclick={jumpToNewest}
       data-live-chat-new
     >
       <ArrowDown size={14} strokeWidth={2.5} />
       {m.live_chat_new_messages()}
-    </button>
+    </Button>
   {/if}
 
   {#if canWrite}
@@ -389,7 +390,8 @@
           onkeydown={onComposerKeydown}
         />
       </div>
-      <button
+      <Button
+        variant="bare"
         type="submit"
         class="ui-icon-button bg-accent text-on-accent shrink-0 rounded-full outline-none focus-visible:ring-2 focus-visible:ring-white disabled:opacity-50"
         aria-label={m.live_chat_send()}
@@ -398,7 +400,7 @@
         data-live-chat-send
       >
         <SendHorizontal size={18} />
-      </button>
+      </Button>
     </form>
     {#if composerError !== null}
       <p id="live-chat-composer-error" class="text-banner-notice text-xs" role="alert">
@@ -460,7 +462,7 @@
     border: 1px solid color-mix(in srgb, white 22%, transparent);
     color: white;
   }
-  .live-chat-action {
+  :global(.live-chat-action) {
     display: inline-flex;
     min-height: 2rem;
     align-items: center;

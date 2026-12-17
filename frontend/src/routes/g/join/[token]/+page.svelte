@@ -1,4 +1,5 @@
 <script lang="ts">
+  import Button from '$lib/components/ui/Button.svelte';
   import { resolve } from '$app/paths';
   import { onMount } from 'svelte';
   import { Log } from '$lib/utils/Log';
@@ -145,14 +146,9 @@
           {groupName ?? m.group_join_group_fallback()}
         </h1>
       </div>
-      <button
-        type="button"
-        onclick={join}
-        disabled={joining}
-        class="bg-accent text-on-accent hover:bg-accent-hover w-full rounded-xl px-5 py-2.5 text-sm font-bold transition-colors disabled:opacity-50"
-      >
+      <Button onclick={join} disabled={joining} class="w-full">
         {joining ? m.common_sending_label() : m.group_join_btn()}
-      </button>
+      </Button>
       <a href={resolve('/chat')} class="text-text-muted hover:text-text-main block text-xs"
         >{m.common_cancel_button()}</a
       >

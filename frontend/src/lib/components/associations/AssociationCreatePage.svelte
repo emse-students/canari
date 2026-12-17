@@ -1,4 +1,5 @@
 <script lang="ts">
+  import Button from '$lib/components/ui/Button.svelte';
   import { resolve } from '$app/paths';
   import { goto } from '$app/navigation';
   import { onMount, untrack } from 'svelte';
@@ -427,13 +428,9 @@
         </div>
       {/if}
 
-      <button
-        type="submit"
-        disabled={submitting || !name.trim() || reachIncomplete}
-        class="bg-accent text-on-accent hover:bg-accent-hover w-full rounded-xl px-5 py-2.5 text-sm font-bold shadow-sm transition-all disabled:cursor-not-allowed disabled:opacity-50"
-      >
+      <Button type="submit" disabled={submitting || !name.trim() || reachIncomplete} class="w-full">
         {submitting ? m.common_creating_label() : copy.submit}
-      </button>
+      </Button>
     </form>
   {/if}
 </PageContainer>

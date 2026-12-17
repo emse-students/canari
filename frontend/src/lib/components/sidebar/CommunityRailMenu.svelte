@@ -1,4 +1,5 @@
 <script lang="ts">
+  import Button from '$lib/components/ui/Button.svelte';
   import { CheckCheck } from '@lucide/svelte';
   import { clickOutside } from '$lib/actions/clickOutside';
   import { portal } from '$lib/actions/portal';
@@ -72,7 +73,8 @@
 >
   <!-- `aria-disabled`, not `disabled`: a disabled button cannot take focus, and a menu whose only
        item is unfocusable leaves a keyboard user nowhere. Greyed and inert, as Discord's is. -->
-  <button
+  <Button
+    variant="bare"
     type="button"
     role="menuitem"
     aria-disabled={!hasUnread}
@@ -87,5 +89,5 @@
   >
     <CheckCheck size={16} strokeWidth={2.5} aria-hidden="true" />
     {m.sidebar_community_mark_read()}
-  </button>
+  </Button>
 </div>

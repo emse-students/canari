@@ -88,6 +88,7 @@
   import { isNarrowChatLayout, NARROW_CHAT_QUERY, onViewportChange } from '$lib/utils/viewport';
   import type { MentionRosterMember } from '$lib/utils/users/mentionRoster';
   import type { MediaLoudness } from '$lib/video/loudnessMeter';
+  import { placeholderDataUrl } from '$lib/utils/mediaPlaceholder';
 
   interface ReplyTo {
     id: string;
@@ -927,13 +928,14 @@
           </div>
         </div>
         {#if onCancelEdit}
-          <button
+          <Button
+            variant="bare"
             onclick={onCancelEdit}
             class="ui-icon-button text-text-muted hover:text-text-main focus-visible:ring-accent-icon ml-2 rounded-full bg-black/5 transition-all outline-none hover:bg-black/10 focus-visible:ring-2 active:scale-95 dark:bg-white/5 dark:hover:bg-white/10"
             aria-label={m.chat_cancel_edit_label()}
           >
             <X size={16} strokeWidth={2.5} />
-          </button>
+          </Button>
         {/if}
       </div>
     </div>
@@ -965,13 +967,14 @@
           {/if}
         </div>
         {#if onCancelReply}
-          <button
+          <Button
+            variant="bare"
             onclick={onCancelReply}
             class="ui-icon-button text-text-muted hover:text-text-main focus-visible:ring-accent-icon ml-2 rounded-full bg-black/5 transition-all outline-none hover:bg-black/10 focus-visible:ring-2 active:scale-95 dark:bg-white/5 dark:hover:bg-white/10"
             aria-label={m.chat_cancel_reply_label()}
           >
             <X size={16} strokeWidth={2.5} />
-          </button>
+          </Button>
         {/if}
       </div>
     </div>
@@ -1059,6 +1062,8 @@
                 entry.width && entry.height
                   ? mediaAspectStyle(entry.width, entry.height)
                   : 'aspect-ratio: 1'}
+              {@const hasThumb = (isImageFile(file) || isPdfFile(file)) && !!previewUrls[key]}
+              {@const poster = hasThumb ? null : placeholderDataUrl(entry.placeholder)}
               <!--
               A RECORDING IS NOT A FILE TILE. An 80px square with a document glyph and a generated
               `vocal_<timestamp>` name tells the reader nothing they can act on: they cannot see how
@@ -1083,7 +1088,8 @@
                     <VoiceMessagePlayer src={previewUrls[key]} />
                   {/if}
                   {#if onRemovePendingFile}
-                    <button
+                    <Button
+                      variant="bare"
                       type="button"
                       class="absolute -top-1.5 -right-1.5 inline-flex h-6 w-6 items-center justify-center rounded-full bg-black/50 text-white shadow-sm transition-all duration-200 outline-none hover:scale-105 hover:bg-red-500 focus-visible:ring-2 focus-visible:ring-red-500 active:scale-95"
                       onclick={() => onRemovePendingFile(index)}
@@ -1091,17 +1097,69 @@
                       title={m.common_remove_label()}
                     >
                       <X size={14} strokeWidth={2.5} />
-                    </button>
+                    </Button>
                   {/if}
                 </div>
               {:else}
                 <div
                   transition:scale={{ duration: 200, start: 0.9 }}
-                  class="group/file bg-cn-surface relative w-20 overflow-hidden rounded-3xl border border-black/5 shadow-md sm:w-24 dark:border-white/10"
-                  style="{thumbAspect}; max-height: 6rem;"
+                  class="group/file bg-cn-surface relative w-20 overflow-hidden rounded-3xl border border-black/5 shadow-md sm:w-24 dark:border-white/10 {hasThumb
+                    ? ''
+                    : 'flex min-h-20 flex-col'}"
+                  style={hasThumb ? `${thumbAspect}; max-height: 6rem;` : undefined}
                 >
-                  {#if isImageFile(file) && previewUrls[key]}
-                    <button
+                  {#if !hasThumb}
+                    <!--
+                    A TILE WITHOUT A THUMBNAIL (a video just prepared, a document) GIVES THE CROSS, THE
+                    GLYPH AND THE NAME EACH THEIR OWN ROW. The thumbnail tile stacks them on one picture
+                    with absolute positions; on a wide video's 80 x 44 box those three landed on top of
+                    one another. Here they are in flow, so the tile grows to hold them whatever the
+                    name's length (it truncates in its own row). The video's own placeholder, when the
+                    entry carries one, is the backdrop.
+                    -->
+                    {#if poster}
+                      <img
+                        src={poster}
+                        alt=""
+                        aria-hidden="true"
+                        class="pointer-events-none absolute inset-0 h-full w-full object-cover"
+                      />
+                      <div class="pointer-events-none absolute inset-0 bg-black/35"></div>
+                    {/if}
+                    <div class="relative flex justify-end p-1.5">
+                      {#if onRemovePendingFile}
+                        <Button
+                          variant="bare"
+                          type="button"
+                          class="inline-flex h-6 w-6 items-center justify-center rounded-full bg-black/50 text-white shadow-sm transition-all duration-200 outline-none hover:scale-105 hover:bg-red-500 focus-visible:ring-2 focus-visible:ring-red-500 active:scale-95"
+                          onclick={() => onRemovePendingFile(index)}
+                          aria-label={m.chat_remove_file_label()}
+                          title={m.common_remove_label()}
+                        >
+                          <X size={14} strokeWidth={2.5} />
+                        </Button>
+                      {:else}
+                        <span class="h-6"></span>
+                      {/if}
+                    </div>
+                    <div
+                      class="relative flex flex-1 items-center justify-center {poster
+                        ? 'text-white'
+                        : 'text-text-muted'}"
+                    >
+                      <FileText size={20} strokeWidth={1.5} />
+                    </div>
+                    <div
+                      class="text-2xs relative min-w-0 truncate px-2 pt-1 pb-1.5 font-medium {poster
+                        ? 'text-white drop-shadow-md'
+                        : 'text-text-main'}"
+                      title={file.name}
+                    >
+                      {file.name}
+                    </div>
+                  {:else if isImageFile(file) && previewUrls[key]}
+                    <Button
+                      variant="bare"
                       type="button"
                       class="block h-full w-full cursor-zoom-in border-0 p-0"
                       aria-label={m.chat_enlarge_preview_label()}
@@ -1116,7 +1174,7 @@
                         alt={file.name}
                         class="h-full w-full object-cover"
                       />
-                    </button>
+                    </Button>
                   {:else if isPdfFile(file) && previewUrls[key]}
                     <!--
                   RASTERISED BY pdf.js, never embedded. This was an `<embed type="application/pdf">`
@@ -1134,25 +1192,26 @@
                         {@render filePlaceholder()}
                       {/snippet}
                     </PdfThumbnail>
-                  {:else}
-                    {@render filePlaceholder()}
                   {/if}
 
                   <!-- Gradient overlay and file name. -->
-                  <div
-                    class="pointer-events-none absolute inset-x-0 bottom-0 bg-gradient-to-t from-black/80 to-transparent px-2 pt-4 pb-1.5"
-                  >
+                  {#if hasThumb}
                     <div
-                      class="text-2xs sm:text-2xs truncate font-medium text-white drop-shadow-md"
-                      title={file.name}
+                      class="pointer-events-none absolute inset-x-0 bottom-0 bg-gradient-to-t from-black/80 to-transparent px-2 pt-4 pb-1.5"
                     >
-                      {file.name}
+                      <div
+                        class="text-2xs sm:text-2xs truncate font-medium text-white drop-shadow-md"
+                        title={file.name}
+                      >
+                        {file.name}
+                      </div>
                     </div>
-                  </div>
+                  {/if}
 
                   <!-- Remove button. -->
-                  {#if onRemovePendingFile}
-                    <button
+                  {#if hasThumb && onRemovePendingFile}
+                    <Button
+                      variant="bare"
                       type="button"
                       class="absolute top-1.5 right-1.5 inline-flex h-6 w-6 scale-90 items-center justify-center rounded-full bg-black/50 text-white opacity-100 shadow-sm transition-all duration-200 outline-none hover:scale-105 hover:bg-red-500 focus-visible:opacity-100 focus-visible:ring-2 focus-visible:ring-red-500 active:scale-95 sm:opacity-0 sm:group-hover/file:opacity-100"
                       onclick={() => onRemovePendingFile(index)}
@@ -1160,7 +1219,7 @@
                       title={m.common_remove_label()}
                     >
                       <X size={14} strokeWidth={2.5} />
-                    </button>
+                    </Button>
                   {/if}
                 </div>
               {/if}
@@ -1199,7 +1258,8 @@
       <!-- The chevron that brings the folded group back. Takes the group's place, never adds to it. -->
       {#if !appChrome && controlsCollapsed && !actionsHidden}
         <div class="shrink-0">
-          <button
+          <Button
+            variant="bare"
             type="button"
             onclick={() => (controlsForcedOpen = true)}
             title={m.chat_show_composer_actions_title()}
@@ -1208,7 +1268,7 @@
             class="ui-icon-button chat-composer-icon-button chat-composer-chevron"
           >
             <ChevronRight size={20} strokeWidth={2.5} />
-          </button>
+          </Button>
         </div>
       {/if}
 
@@ -1267,21 +1327,23 @@
       {/if}
       {#if !isMobileViewport && !controlsCollapsed && !actionsHidden}
         <div class="shrink-0">
-          <button
+          <Button
+            variant="bare"
             onclick={() => openSource('files')}
             title={m.chat_attach_file_title()}
             aria-label={m.chat_attach_file_label()}
             class="ui-icon-button chat-composer-icon-button"
           >
             <Paperclip size={20} strokeWidth={2} />
-          </button>
+          </Button>
         </div>
       {/if}
 
       <!-- Poll button (communities only: parent provides onCreatePoll). -->
       {#if !appChrome && onCreatePoll && !controlsCollapsed && !actionsHidden}
         <div class="shrink-0">
-          <button
+          <Button
+            variant="bare"
             type="button"
             onclick={() => onCreatePoll()}
             title={m.chat_create_poll_label()}
@@ -1289,14 +1351,15 @@
             class="ui-icon-button chat-composer-icon-button"
           >
             <ChartColumn size={20} strokeWidth={2} />
-          </button>
+          </Button>
         </div>
       {/if}
 
       <!-- GIF button. Whether the estate has a provider key is the server's to say: the grid shows it. -->
       {#if !appChrome && onSendGif && !controlsCollapsed && !actionsHidden}
         <div class="shrink-0">
-          <button
+          <Button
+            variant="bare"
             type="button"
             onclick={openGif}
             title={m.chat_send_gif_label()}
@@ -1304,7 +1367,7 @@
             class="ui-icon-button chat-composer-icon-button text-2xs font-bold tracking-tight"
           >
             GIF
-          </button>
+          </Button>
         </div>
       {/if}
 
@@ -1383,7 +1446,8 @@
               callback: () => (showEmojiPicker = false),
             }}
           >
-            <button
+            <Button
+              variant="bare"
               type="button"
               onclick={() => (showEmojiPicker = !showEmojiPicker)}
               title={m.chat_emoji_picker_label()}
@@ -1391,7 +1455,7 @@
               class="ui-icon-button chat-composer-icon-button chat-composer-emoji-button"
             >
               <SmilePlus size={20} strokeWidth={2} />
-            </button>
+            </Button>
 
             <!--
               Rendered HERE, inside the same element `clickOutside` is bound to, even though
@@ -1413,7 +1477,8 @@
 
         <!-- Dynamic send button. -->
         <div class="shrink-0">
-          <button
+          <Button
+            variant="bare"
             onmousedown={(e) => e.preventDefault()}
             onclick={submit}
             disabled={isSendDisabled}
@@ -1426,7 +1491,7 @@
               <!-- Slight icon offset for optical centering. -->
               <Send size={18} strokeWidth={2.5} class={isSendDisabled ? '' : 'mt-0.5 ml-0.5'} />
             {/if}
-          </button>
+          </Button>
         </div>
       {/if}
     </div>

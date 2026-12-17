@@ -1,4 +1,5 @@
 <script lang="ts">
+  import Input from '$lib/components/ui/Input.svelte';
   import { intlLocale } from '$lib/utils/intlLocale';
   import Button from '$lib/components/ui/Button.svelte';
   import { onDestroy } from 'svelte';
@@ -62,6 +63,7 @@
   import { fetchFormations, type FormationOption } from '$lib/pricing/criteriaOptions';
   import { m } from '$lib/paraglide/messages';
   import { getUserDisplayNameSync } from '$lib/utils/users/displayName';
+  import EmptyState from '$lib/components/shared/EmptyState.svelte';
 
   interface Props {
     asso: Association;
@@ -908,14 +910,14 @@
                       </Button>
                       <!-- The last tier is not deletable: cotisation would break with none left. -->
                       {#if tierProducts.length > 1}
-                        <button
-                          type="button"
+                        <Button
+                          variant="danger-outline"
+                          icon
                           onclick={() => void handleDeleteTier(product)}
                           title={m.common_delete_button()}
-                          class="ui-icon-button border-red-err/30 bg-red-err/10 text-red-err hover:bg-red-err/20 rounded-xl border transition-colors"
                         >
                           <Trash2 size={14} />
-                        </button>
+                        </Button>
                       {/if}
                     </div>
                   </div>
@@ -935,12 +937,11 @@
                             class="text-text-muted text-xs font-semibold"
                             >{m.asso_cotisations_price_name_label()}</label
                           >
-                          <input
+                          <Input
                             id="tier-name-{product.id}"
-                            type="text"
                             bind:value={editingName}
                             required
-                            class="border-cn-border w-full rounded-xl border bg-transparent px-3 py-2 text-sm"
+                            class="w-full"
                           />
                         </div>
                         <!--
@@ -955,7 +956,7 @@
                               class="text-text-muted text-xs font-semibold"
                               >{m.asso_cotisations_price_amount_label()}</label
                             >
-                            <input
+                            <Input
                               id="tier-price-{product.id}"
                               type="number"
                               min="0.01"
@@ -963,7 +964,7 @@
                               inputmode="decimal"
                               bind:value={editingPriceEuros}
                               placeholder="10.00"
-                              class="border-cn-border w-full rounded-xl border bg-transparent px-3 py-2 text-sm"
+                              class="w-full"
                             />
                           </div>
                         {/if}
@@ -1053,20 +1054,19 @@
                   <label for="new-tier-name" class="text-text-muted text-xs font-semibold"
                     >{m.asso_cotisations_price_name_label()}</label
                   >
-                  <input
+                  <Input
                     id="new-tier-name"
-                    type="text"
                     bind:value={newTierName}
                     placeholder={m.asso_cotisations_tier_new_name_placeholder()}
                     required
-                    class="border-cn-border w-full rounded-xl border bg-transparent px-3 py-2 text-sm"
+                    class="w-full"
                   />
                 </div>
                 <div class="space-y-1">
                   <label for="new-tier-price" class="text-text-muted text-xs font-semibold"
                     >{m.asso_cotisations_price_amount_label()}</label
                   >
-                  <input
+                  <Input
                     id="new-tier-price"
                     type="number"
                     min="0.01"
@@ -1074,7 +1074,7 @@
                     inputmode="decimal"
                     bind:value={newTierPriceEuros}
                     placeholder="10.00"
-                    class="border-cn-border w-full rounded-xl border bg-transparent px-3 py-2 text-sm"
+                    class="w-full"
                   />
                 </div>
               </div>
@@ -1090,11 +1090,8 @@
                 <Button type="submit" disabled={addingTier || !newTierName.trim()}>
                   {addingTier ? m.common_saving_label() : m.asso_cotisations_tier_create_button()}
                 </Button>
-                <button
-                  type="button"
-                  onclick={resetAddTierForm}
-                  class="text-text-muted hover:text-text-main text-sm"
-                  >{m.common_cancel_button()}</button
+                <Button variant="ghost" onclick={resetAddTierForm}
+                  >{m.common_cancel_button()}</Button
                 >
               </div>
             </form>
@@ -1128,17 +1125,13 @@
         <p class="text-red-err text-sm">{exportError}</p>
       {/if}
 
-      <div class="relative">
-        <span class="text-text-muted pointer-events-none absolute top-1/2 left-3 -translate-y-1/2">
-          <Search size={15} />
-        </span>
-        <input
-          type="text"
-          bind:value={search}
-          placeholder={m.asso_cotisations_search_placeholder()}
-          class="border-cn-border w-full rounded-xl border bg-(--cn-surface) py-2.5 pr-4 pl-9 text-sm outline-none"
-        />
-      </div>
+      <Input
+        bind:value={search}
+        placeholder={m.asso_cotisations_search_placeholder()}
+        class="w-full"
+      >
+        {#snippet leading()}<Search size={15} />{/snippet}
+      </Input>
 
       {#if rosterError}
         <div
@@ -1155,7 +1148,7 @@
           ></div>
         </div>
       {:else if rosterItems.length === 0}
-        <p class="text-text-muted py-8 text-center text-sm">{m.asso_cotisations_no_cotisants()}</p>
+        <EmptyState layout="inline" titleLevel="p" title={m.asso_cotisations_no_cotisants()} />
       {:else}
         <div class="space-y-4">
           {#each rosterGroups as group (group.promo ?? 'none')}

@@ -164,3 +164,53 @@ describe('the HD switch of the staged photos (owner, 2026-11-29)', () => {
     expect(asked).toEqual([false]);
   });
 });
+
+describe('a pending file without a thumbnail', () => {
+  /** The tile holding this name: the cross, the glyph and the name are separate in-flow rows. */
+  function tileOf(name: string): HTMLElement {
+    const text = [...document.querySelectorAll<HTMLElement>('[title]')].find(
+      (e) => e.getAttribute('title') === name && (e.textContent ?? '').trim() === name
+    )!;
+    return text.closest<HTMLElement>('.group\\/file')!;
+  }
+
+  it.each(['clip.mp4', 'a-very-long-name-for-a-video-prepared-on-the-phone-2026-12-17.mp4'])(
+    'gives the cross, the glyph and the name each their own row (%s)',
+    (name) => {
+      mountWith([file(name, 'video/mp4')]);
+      const tile = tileOf(name);
+      expect(tile).toBeTruthy();
+      const rows = [...tile.children].filter((c) => !(c instanceof HTMLImageElement));
+      const cross = tile.querySelector('button[aria-label]')!;
+      const nameRow = [...tile.querySelectorAll<HTMLElement>('[title]')].find(
+        (e) => e.getAttribute('title') === name
+      )!;
+      // Nothing is positioned on top of another: neither the cross nor the name is absolute.
+      expect(cross.className).not.toContain('absolute');
+      expect(nameRow.className).not.toContain('absolute');
+      expect(nameRow.className).toContain('truncate');
+      // Three rows: the cross, the glyph, the name.
+      expect(rows.filter((r) => !r.className.includes('pointer-events-none'))).toHaveLength(3);
+      expect(tile.querySelector('svg')).not.toBeNull();
+    }
+  );
+
+  it('paints the video poster behind them when the entry carries a placeholder', () => {
+    withObjectUrls();
+    const target = document.createElement('div');
+    document.body.appendChild(target);
+    const app = mount(ChatComposer, {
+      target,
+      props: {
+        messageText: '',
+        onMessageChange: () => {},
+        onSend: () => {},
+        pendingFiles: [{ file: file('clip.mp4', 'video/mp4'), placeholder: 'YTkGJwaRhWUIt4W2' }],
+        onRemovePendingFile: () => {},
+      },
+    });
+    mounted.push(() => void unmount(app));
+    flushSync();
+    expect(tileOf('clip.mp4').querySelector('img[aria-hidden="true"]')).not.toBeNull();
+  });
+});

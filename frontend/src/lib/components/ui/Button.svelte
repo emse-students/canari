@@ -71,6 +71,10 @@
      * with `NeedsConnectionNote` where the reason must be visible, not only on hover.
      */
     requiresServer?: boolean;
+    /** Raw handlers a surface-like control needs, typed so a caller's `(e) =>` is not implicit any. */
+    onkeydown?: (e: KeyboardEvent) => void;
+    onpointerdown?: (e: PointerEvent) => void;
+    onmousedown?: (e: MouseEvent) => void;
     /** Bindable handle on the rendered element, for a caller that anchors a popover or moves focus. */
     el?: HTMLElement | null;
     [key: string]: unknown;

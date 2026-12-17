@@ -1,7 +1,9 @@
 <script lang="ts">
   import { page } from '$app/state';
   import { onMount } from 'svelte';
-  import { CircleCheck, CircleX, Loader } from '@lucide/svelte';
+  import { Loader } from '@lucide/svelte';
+  import EmptyState from '$lib/components/shared/EmptyState.svelte';
+  import Button from '$lib/components/ui/Button.svelte';
   import { m } from '$lib/paraglide/messages';
   import { cancelPendingSubmission, getSubmissionPayment } from '$lib/forms/api';
   import {
@@ -61,71 +63,45 @@
 </script>
 
 <div class="flex min-h-screen items-center justify-center px-4">
-  <div class="w-full max-w-md space-y-6 text-center">
-    {#if view === 'loading'}
-      <div class="flex justify-center">
-        <div class="bg-cn-border/30 animate-pulse rounded-full p-4">
-          <Loader size={48} class="text-text-muted animate-spin" />
-        </div>
-      </div>
-      <p class="text-text-muted">{m.form_success_verifying()}</p>
-    {:else if view === 'paid'}
-      <div class="flex justify-center">
-        <div class="bg-green-ok/15 rounded-full p-4">
-          <CircleCheck size={48} class="text-green-ok" />
-        </div>
-      </div>
-      <div>
-        <h1 class="text-text-main text-2xl font-bold">
-          {m.form_success_confirmed_heading()}
-        </h1>
-        <p class="text-text-muted mt-2">{m.form_success_confirmed_desc()}</p>
-      </div>
-    {:else if view === 'overCapacity'}
-      <div>
-        <h1 class="text-text-main text-2xl font-bold">
-          {m.form_success_over_capacity_heading()}
-        </h1>
-        <p class="text-text-muted mt-2">{overCapacityDescription(waitlisted)}</p>
-      </div>
-    {:else}
-      <div class="flex justify-center">
-        <div class="bg-red-err/20 rounded-full p-4">
-          <CircleX size={48} class="text-red-500" />
-        </div>
-      </div>
-      <div>
-        <h1 class="text-text-main text-2xl font-bold">
-          {#if view === 'stillOpen'}
-            {m.form_cancel_still_open_title()}
-          {:else if view === 'unconfirmed'}
-            {m.form_cancel_unconfirmed_title()}
+  <div class="w-full max-w-md">
+    <EmptyState
+      layout="inline"
+      tone={view === 'paid' ? 'success' : view === 'overCapacity' ? 'default' : 'cancelled'}
+      icon={view === 'loading' ? Loader : undefined}
+      iconClass={view === 'loading' ? 'animate-spin' : ''}
+      titleLevel={view === 'loading' ? 'p' : 'h1'}
+      title={view === 'loading'
+        ? m.form_success_verifying()
+        : view === 'paid'
+          ? m.form_success_confirmed_heading()
+          : view === 'overCapacity'
+            ? m.form_success_over_capacity_heading()
+            : view === 'stillOpen'
+              ? m.form_cancel_still_open_title()
+              : view === 'unconfirmed'
+                ? m.form_cancel_unconfirmed_title()
+                : m.form_cancel_title()}
+      description={view === 'loading'
+        ? undefined
+        : view === 'paid'
+          ? m.form_success_confirmed_desc()
+          : view === 'overCapacity'
+            ? overCapacityDescription(waitlisted)
+            : view === 'stillOpen'
+              ? m.form_previous_payment_open()
+              : view === 'unconfirmed'
+                ? m.form_cancel_unconfirmed_desc()
+                : m.form_cancel_desc()}
+    >
+      {#if view !== 'loading'}
+        <Button href={formId ? `/forms/${formId}` : '/forms'}>
+          {#if view === 'paid' || view === 'overCapacity'}
+            {m.form_success_back_to_form()}
           {:else}
-            {m.form_cancel_title()}
+            {formId ? m.common_retry_button() : m.form_cancel_back_button()}
           {/if}
-        </h1>
-        <p class="text-text-muted mt-2">
-          {#if view === 'stillOpen'}
-            {m.form_previous_payment_open()}
-          {:else if view === 'unconfirmed'}
-            {m.form_cancel_unconfirmed_desc()}
-          {:else}
-            {m.form_cancel_desc()}
-          {/if}
-        </p>
-      </div>
-    {/if}
-    {#if view !== 'loading'}
-      <a
-        href={formId ? `/forms/${formId}` : '/forms'}
-        class="bg-accent text-on-accent hover:bg-accent-hover inline-flex items-center gap-2 rounded-xl px-6 py-3 text-sm font-bold shadow-sm transition-all"
-      >
-        {#if view === 'paid' || view === 'overCapacity'}
-          {m.form_success_back_to_form()}
-        {:else}
-          {formId ? m.common_retry_button() : m.form_cancel_back_button()}
-        {/if}
-      </a>
-    {/if}
+        </Button>
+      {/if}
+    </EmptyState>
   </div>
 </div>

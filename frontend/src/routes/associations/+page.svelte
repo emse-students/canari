@@ -1,4 +1,5 @@
 <script lang="ts">
+  import Button from '$lib/components/ui/Button.svelte';
   import PageContainer from '$lib/components/layout/PageContainer.svelte';
   import { CARD_GRID } from '$lib/components/layout/cardGrid';
   import AssociationsHeader from '$lib/components/associations/AssociationsHeader.svelte';
@@ -14,8 +15,9 @@
   import MyMembershipsSection from '$lib/components/associations/MyMembershipsSection.svelte';
   import AssociationTile from '$lib/components/associations/AssociationTile.svelte';
   import { groupAssociationsForSelect } from '$lib/associations/selectGroups';
-  import { ChevronDown } from '@lucide/svelte';
+  import { ChevronDown, House } from '@lucide/svelte';
   import { m } from '$lib/paraglide/messages';
+  import EmptyState from '$lib/components/shared/EmptyState.svelte';
 
   let associations = $state<Association[]>([]);
   let myAssociations = $state<Association[]>([]);
@@ -81,13 +83,14 @@
       <section>
         <h2 class="text-text-main mb-3 text-base font-bold">{m.assoc_list_all_heading()}</h2>
         {#if activeAssociations.length === 0}
-          <div
-            class="border-cn-border bg-cn-surface rounded-2xl border-2 border-dashed py-16 text-center"
-          >
-            <div class="mb-3 text-5xl">🏠</div>
-            <h3 class="text-text-main mb-1 text-lg font-bold">{m.assoc_list_empty_title()}</h3>
-            <p class="text-text-muted text-sm">{m.assoc_list_empty_desc()}</p>
-          </div>
+          <EmptyState
+            layout="inline"
+            titleLevel="h3"
+            icon={House}
+            title={m.assoc_list_empty_title()}
+            description={m.assoc_list_empty_desc()}
+            class="border-cn-border bg-cn-surface rounded-2xl border-2 border-dashed"
+          />
         {:else}
           <div class={CARD_GRID}>
             {#each activeAssociations as asso (asso.id)}
@@ -104,8 +107,8 @@
       <!-- Archived associations (collapsed by default) -->
       {#if archivedAssociations.length > 0}
         <section>
-          <button
-            type="button"
+          <Button
+            variant="bare"
             onclick={() => (showArchived = !showArchived)}
             class="text-text-muted hover:text-text-main flex w-full items-center gap-2 text-base font-bold transition-colors"
             aria-expanded={showArchived}
@@ -115,7 +118,7 @@
               class="transition-transform {showArchived ? 'rotate-180' : ''}"
             />
             {m.assoc_list_archived_heading({ count: archivedAssociations.length })}
-          </button>
+          </Button>
           {#if showArchived}
             <div class="mt-3 {CARD_GRID}">
               {#each archivedAssociations as asso (asso.id)}

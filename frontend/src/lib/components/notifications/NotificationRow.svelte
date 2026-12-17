@@ -1,4 +1,5 @@
 <script lang="ts">
+  import Button from '$lib/components/ui/Button.svelte';
   import EmojiText from '$lib/components/shared/EmojiText.svelte';
   import {
     AtSign,
@@ -527,8 +528,8 @@
   const glyph = 11;
 </script>
 
-<button
-  type="button"
+<Button
+  variant="bare"
   disabled={isInert}
   aria-disabled={isInert}
   onclick={onOpen}
@@ -857,4 +858,4 @@
     aria-hidden="true"
     data-unread-dot-slot
   ></span>
-</button>
+</Button>

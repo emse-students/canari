@@ -1,4 +1,6 @@
 <script lang="ts">
+  import { fromAction } from 'svelte/attachments';
+  import Button from '$lib/components/ui/Button.svelte';
   import { coversScreen } from '$lib/actions/coversScreen.svelte';
   import { userDisplayName } from '$lib/utils/users/displayNames.svelte';
   import EmojiText from '$lib/components/shared/EmojiText.svelte';
@@ -620,13 +622,14 @@
 </script>
 
 {#if drawerMode}
-  <button
+  <Button
+    variant="bare"
     type="button"
     class="fixed inset-0 z-(--z-nav-drawer-scrim) bg-black/30 md:hidden"
-    use:coversScreen
+    {@attach fromAction(coversScreen, () => true)}
     onclick={() => onCloseDrawer?.()}
     aria-label={m.sidebar_close_panel_aria()}
-  ></button>
+  ></Button>
 {/if}
 
 <!--
@@ -672,15 +675,16 @@
                  library dispatches on `touchend` - so opening the menu never also switches
                  community. `select-none` and no touch callout: iOS would otherwise answer the same
                  hold with its own text-selection bubble. -->
-            <button
-              use:longPress={{
+            <Button
+              variant="bare"
+              {@attach fromAction(longPress, () => ({
                 pointerTypes: ['touch', 'pen'],
                 onHold: (anchor) =>
                   onMarkCommunityRead ? openRailMenu(workspace.id, anchor) : false,
                 onContextMenu: (anchor) => {
                   if (onMarkCommunityRead) openRailMenu(workspace.id, anchor);
                 },
-              }}
+              }))}
               aria-haspopup={onMarkCommunityRead ? 'menu' : undefined}
               aria-expanded={onMarkCommunityRead
                 ? railMenu?.workspaceId === workspace.id
@@ -707,7 +711,7 @@
                 name={workspace.name}
                 size="lg"
               />
-            </button>
+            </Button>
             <!-- A SIBLING OF THE BUTTON, NOT A CHILD: the button clips its avatar (`overflow-hidden`)
                  and would clip the dot with it. The state is spoken by the button's own label. -->
             {#if hasUnread}
@@ -737,7 +741,8 @@
            then the press is answered, not acted on (F1 preview). -->
       <div class="my-1 h-[2px] w-8 rounded-full bg-white/30 dark:bg-white/10"></div>
 
-      <button
+      <Button
+        variant="bare"
         onclick={() => {
           if (previewOnly) {
             console.log('[WORKSPACE-SNAPSHOT] add-community pressed before the session');
@@ -751,7 +756,7 @@
         aria-label={m.sidebar_add_community_title()}
       >
         <Plus size={24} />
-      </button>
+      </Button>
     </div>
   {/if}
 
@@ -798,7 +803,8 @@
             />
           {/if}
           {#if selectedCommunityWorkspace && !previewOnly}
-            <button
+            <Button
+              variant="bare"
               class="ui-icon-button text-text-muted hover:text-text-main hover:bg-cn-surface rounded-full transition-colors dark:hover:bg-black/30"
               onclick={() => {
                 showCommunityAdminPanel = true;
@@ -807,18 +813,19 @@
               aria-label={m.sidebar_community_settings_title()}
             >
               <Settings size={18} />
-            </button>
+            </Button>
           {/if}
 
           {#if drawerMode}
-            <button
+            <Button
+              variant="bare"
               type="button"
               onclick={() => onCloseDrawer?.()}
               class="ui-icon-button text-text-muted hover:bg-cn-surface rounded-full bg-transparent transition-colors dark:hover:bg-black/30"
               aria-label={m.common_close_label()}
             >
               <X size={18} />
-            </button>
+            </Button>
           {/if}
         </div>
       </div>
@@ -909,13 +916,14 @@
               {m.sidebar_no_conversations_title()}
             </p>
             <p class="mb-4 text-xs">{m.sidebar_start_writing()}</p>
-            <button
+            <Button
+              variant="bare"
               type="button"
               onclick={() => openNewChatModal('discussion')}
               class="text-on-accent bg-accent rounded-xl px-4 py-2 text-xs font-semibold transition-all active:scale-95"
             >
               {m.chat_new_discussion_label()}
-            </button>
+            </Button>
           </div>
         {/if}
       {:else}
@@ -967,74 +975,78 @@
                 has no messages yet. Same one-attribute cost as `data-conversation-tile`, same
                 reason. Measured 2026-09-05: twelve visible elements matched "general".
               -->
-                <button
-                  type="button"
-                  data-channel-row={channel.name}
-                  animate:flipShown={{ duration: 150 }}
-                  onkeydown={(e) =>
-                    canReorderChannels && handleChannelKeydown(e, currentWorkspace, channel)}
-                  aria-keyshortcuts={canReorderChannels ? 'Alt+ArrowUp Alt+ArrowDown' : undefined}
-                  aria-describedby={canReorderChannels ? 'channel-reorder-hint' : undefined}
-                  onclick={() => activateChannelRow(channel)}
-                  aria-current={selectedChannelId === channel.id ? 'true' : undefined}
-                  aria-label={unjoined
-                    ? m.chat_channel_join_as_admin_aria({ name: channel.name })
-                    : `${
-                        channel.isPrivate
-                          ? `${m.chat_channel_private_label()} ${channel.name}`
-                          : channel.name
-                      }${
-                        unreadCount
-                          ? `, ${m.chat_unread_messages_label({ count: unreadCount })}`
-                          : ''
-                      }`}
-                  class="flex w-full items-center gap-2 rounded-xl px-3 py-2 text-left transition-colors pointer-coarse:min-h-11 {selectedChannelId ===
-                  channel.id
-                    ? 'text-text-main bg-[color-mix(in_srgb,var(--accent)_16%,transparent)]'
-                    : 'text-text-muted hover:text-text-main hover:bg-cn-surface dark:hover:bg-black/20'}"
-                >
-                  <span class="opacity-70" aria-hidden="true">
-                    {#if channel.isPrivate}
-                      <Lock size={16} />
-                    {:else}
-                      <Hash size={16} />
-                    {/if}
-                  </span>
-                  <span class="text-fade min-w-0 flex-1 font-medium {unjoined ? 'opacity-60' : ''}"
-                    ><EmojiText text={channel.name} /></span
+                <div animate:flipShown={{ duration: 150 }}>
+                  <Button
+                    variant="bare"
+                    type="button"
+                    data-channel-row={channel.name}
+                    onkeydown={(e) =>
+                      canReorderChannels && handleChannelKeydown(e, currentWorkspace, channel)}
+                    aria-keyshortcuts={canReorderChannels ? 'Alt+ArrowUp Alt+ArrowDown' : undefined}
+                    aria-describedby={canReorderChannels ? 'channel-reorder-hint' : undefined}
+                    onclick={() => activateChannelRow(channel)}
+                    aria-current={selectedChannelId === channel.id ? 'true' : undefined}
+                    aria-label={unjoined
+                      ? m.chat_channel_join_as_admin_aria({ name: channel.name })
+                      : `${
+                          channel.isPrivate
+                            ? `${m.chat_channel_private_label()} ${channel.name}`
+                            : channel.name
+                        }${
+                          unreadCount
+                            ? `, ${m.chat_unread_messages_label({ count: unreadCount })}`
+                            : ''
+                        }`}
+                    class="flex w-full items-center gap-2 rounded-xl px-3 py-2 text-left transition-colors pointer-coarse:min-h-11 {selectedChannelId ===
+                    channel.id
+                      ? 'text-text-main bg-[color-mix(in_srgb,var(--accent)_16%,transparent)]'
+                      : 'text-text-muted hover:text-text-main hover:bg-cn-surface dark:hover:bg-black/20'}"
                   >
-                  <!-- The admin sees the salon EXISTS and can enter it in one click. Nothing else is
+                    <span class="opacity-70" aria-hidden="true">
+                      {#if channel.isPrivate}
+                        <Lock size={16} />
+                      {:else}
+                        <Hash size={16} />
+                      {/if}
+                    </span>
+                    <span
+                      class="text-fade min-w-0 flex-1 font-medium {unjoined ? 'opacity-60' : ''}"
+                      ><EmojiText text={channel.name} /></span
+                    >
+                    <!-- The admin sees the salon EXISTS and can enter it in one click. Nothing else is
                      served until they do: no message, no roster, no seed - all three go through
                      `canAccessChannel`, which says no while this row is showing. -->
-                  {#if unjoined}
-                    <span
-                      aria-hidden="true"
-                      class="border-text-muted/30 text-2xs rounded-full border px-2 py-0.5 font-semibold"
-                    >
-                      {m.chat_channel_join_as_admin_label()}
-                    </span>
-                  {/if}
-                  {#if unreadCount}
-                    <span
-                      aria-hidden="true"
-                      class="bg-cn-ink text-accent text-2xs inline-flex h-5 min-w-5 items-center justify-center rounded-full px-1 font-bold"
-                    >
-                      {unreadCount > 99 ? '99+' : unreadCount}
-                    </span>
-                  {/if}
-                </button>
+                    {#if unjoined}
+                      <span
+                        aria-hidden="true"
+                        class="border-text-muted/30 text-2xs rounded-full border px-2 py-0.5 font-semibold"
+                      >
+                        {m.chat_channel_join_as_admin_label()}
+                      </span>
+                    {/if}
+                    {#if unreadCount}
+                      <span
+                        aria-hidden="true"
+                        class="bg-cn-ink text-accent text-2xs inline-flex h-5 min-w-5 items-center justify-center rounded-full px-1 font-bold"
+                      >
+                        {unreadCount > 99 ? '99+' : unreadCount}
+                      </span>
+                    {/if}
+                  </Button>
+                </div>
               {/each}
             </div>
 
             {#if currentWorkspace?.viewerCanManage}
-              <button
+              <Button
+                variant="bare"
                 type="button"
                 onclick={() => openNewChatModal('channel')}
                 class="border-text-muted/30 text-text-muted hover:text-text-main hover:bg-cn-surface mt-2 flex w-full items-center gap-2 rounded-xl border border-dashed px-3 py-2 text-left transition-colors dark:hover:bg-black/20 pointer-coarse:min-h-11"
               >
                 <Plus size={16} aria-hidden="true" />
                 <span class="text-sm font-medium">{m.chat_add_channel_label()}</span>
-              </button>
+              </Button>
             {/if}
           </div>
         {:else}

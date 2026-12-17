@@ -1,7 +1,9 @@
 <script lang="ts">
   import { page } from '$app/state';
   import { onDestroy, onMount, untrack } from 'svelte';
-  import { CircleCheck, CircleX, Loader } from '@lucide/svelte';
+  import { Loader } from '@lucide/svelte';
+  import EmptyState from '$lib/components/shared/EmptyState.svelte';
+  import Button from '$lib/components/ui/Button.svelte';
   import { m } from '$lib/paraglide/messages';
   import { confirmSubmissionPayment } from '$lib/forms/api';
   import { pollPaymentReturn } from '$lib/forms/paymentReturnPoll';
@@ -103,90 +105,57 @@
   screen reader hears. The icon and the link stay OUTSIDE it: a status reads its text, not a way out.
 -->
 <div class="flex min-h-screen items-center justify-center px-4">
-  <div class="w-full max-w-md space-y-6 text-center">
-    {#if status === 'loading'}
-      <div class="flex justify-center">
-        <div class="bg-cn-border/30 animate-pulse rounded-full p-4">
-          <Loader size={48} class="text-text-muted animate-spin" />
-        </div>
-      </div>
-    {:else if status === 'confirmed'}
-      <div class="flex justify-center">
-        <div class="bg-green-ok/15 rounded-full p-4">
-          <CircleCheck size={48} class="text-green-ok" />
-        </div>
-      </div>
-    {:else if status === 'error' || status === 'declined' || status === 'ended'}
-      <div class="flex justify-center">
-        <div class="bg-red-err/20 rounded-full p-4">
-          <CircleX size={48} class="text-red-500" />
-        </div>
-      </div>
-    {/if}
-
-    <div role="status" data-payment-answer>
-      {#if status === 'loading'}
-        <p class="text-text-muted">{m.form_success_verifying()}</p>
-      {:else}
-        <h1 class="text-text-main text-2xl font-bold">
-          {STATUS_TITLE[status]()}
-        </h1>
-        <p class="text-text-muted mt-2">
-          {status === 'confirmed'
-            ? m.form_success_confirmed_desc()
-            : status === 'pending'
-              ? m.form_success_pending_desc()
-              : status === 'overCapacity'
-                ? overCapacityDescription(waitlisted)
-                : status === 'declined'
-                  ? m.form_success_declined_desc()
-                  : status === 'ended'
-                    ? m.form_success_ended_desc()
-                    : status === 'cash'
-                      ? m.form_success_cash_desc()
-                      : status === 'handed'
-                        ? m.form_payment_handed_desc()
-                        : m.form_success_not_found_desc()}
-        </p>
+  <div class="w-full max-w-md">
+    <!-- ONE instance for every state, so the status region survives the answer replacing the spinner. -->
+    <EmptyState
+      layout="inline"
+      announce
+      data-payment-answer
+      tone={status === 'confirmed'
+        ? 'success'
+        : status === 'error' || status === 'declined' || status === 'ended'
+          ? 'error'
+          : 'default'}
+      icon={status === 'loading' ? Loader : undefined}
+      iconClass={status === 'loading' ? 'animate-spin' : ''}
+      titleLevel={status === 'loading' ? 'p' : 'h1'}
+      title={status === 'loading' ? m.form_success_verifying() : STATUS_TITLE[status]()}
+      description={status === 'loading'
+        ? undefined
+        : status === 'confirmed'
+          ? m.form_success_confirmed_desc()
+          : status === 'pending'
+            ? m.form_success_pending_desc()
+            : status === 'overCapacity'
+              ? overCapacityDescription(waitlisted)
+              : status === 'declined'
+                ? m.form_success_declined_desc()
+                : status === 'ended'
+                  ? m.form_success_ended_desc()
+                  : status === 'cash'
+                    ? m.form_success_cash_desc()
+                    : status === 'handed'
+                      ? m.form_payment_handed_desc()
+                      : m.form_success_not_found_desc()}
+    >
+      {#if status === 'pending' || status === 'confirmed' || status === 'cash'}
+        <Button href={formId ? `/forms/${formId}` : '/forms'}>
+          {m.form_success_back_to_form()}
+        </Button>
+      {:else if status === 'declined' || status === 'ended'}
+        <!-- The answer is released: the form's own pay button is the retry, one tap away. -->
+        <Button href={formId ? `/forms/${formId}` : '/forms'}>{m.form_success_retry()}</Button>
+      {:else if status === 'overCapacity'}
+        <Button variant="secondary" href={formId ? `/forms/${formId}` : '/forms'}>
+          {m.form_success_back_to_form()}
+        </Button>
+      {:else if status === 'handed' && submissionId}
+        <Button href={formPaymentReturnDeepLink(submissionId)}
+          >{m.form_payment_open_canari()}</Button
+        >
+      {:else if status === 'error'}
+        <Button variant="secondary" href="/forms">{m.form_success_back_to_forms()}</Button>
       {/if}
-    </div>
-
-    {#if status === 'pending' || status === 'confirmed' || status === 'cash'}
-      <a
-        href={formId ? `/forms/${formId}` : '/forms'}
-        class="bg-accent text-on-accent hover:bg-accent-hover inline-flex items-center gap-2 rounded-xl px-6 py-3 text-sm font-bold shadow-sm transition-all"
-      >
-        {m.form_success_back_to_form()}
-      </a>
-    {:else if status === 'declined' || status === 'ended'}
-      <!-- The answer is released: the form's own pay button is the retry, one tap away. -->
-      <a
-        href={formId ? `/forms/${formId}` : '/forms'}
-        class="bg-accent text-on-accent hover:bg-accent-hover inline-flex items-center gap-2 rounded-xl px-6 py-3 text-sm font-bold shadow-sm transition-all"
-      >
-        {m.form_success_retry()}
-      </a>
-    {:else if status === 'overCapacity'}
-      <a
-        href={formId ? `/forms/${formId}` : '/forms'}
-        class="bg-cn-border/40 text-text-main hover:bg-cn-border/60 inline-flex items-center gap-2 rounded-xl px-6 py-3 text-sm font-bold transition-all"
-      >
-        {m.form_success_back_to_form()}
-      </a>
-    {:else if status === 'handed' && submissionId}
-      <a
-        href={formPaymentReturnDeepLink(submissionId)}
-        class="bg-accent text-on-accent hover:bg-accent-hover inline-flex items-center gap-2 rounded-xl px-6 py-3 text-sm font-bold shadow-sm transition-all"
-      >
-        {m.form_payment_open_canari()}
-      </a>
-    {:else if status === 'error'}
-      <a
-        href="/forms"
-        class="bg-cn-border/40 text-text-main hover:bg-cn-border/60 inline-flex items-center gap-2 rounded-xl px-6 py-3 text-sm font-bold transition-all"
-      >
-        {m.form_success_back_to_forms()}
-      </a>
-    {/if}
+    </EmptyState>
   </div>
 </div>

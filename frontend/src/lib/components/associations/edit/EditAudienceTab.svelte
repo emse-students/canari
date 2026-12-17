@@ -1,4 +1,5 @@
 <script lang="ts">
+  import Button from '$lib/components/ui/Button.svelte';
   /**
    * The audience editor of an association or a list (audiences chantier, WP-B, user 2026-10-07):
    * THREE presets instead of the raw grid, for a BDE star and for a global admin. `everyone` is an
@@ -191,18 +192,19 @@
     <div class="space-y-2" role="radiogroup" aria-label={m.audience_heading()}>
       {#each presets as option (option)}
         {@const on = preset === option}
-        <button
-          type="button"
+        <Button
+          variant="bare"
           role="radio"
           aria-checked={on}
           data-audience-preset={option}
           onclick={() => (preset = option)}
-          class="flex w-full flex-col items-start gap-0.5 rounded-xl border px-4 py-3 text-left transition-colors
- {on ? 'border-accent-icon bg-accent/15' : 'border-cn-border hover:bg-cn-bg'}"
+          class="flex w-full flex-col items-start gap-0.5 rounded-xl border px-4 py-3 text-left transition-colors {on
+            ? 'border-accent-icon bg-accent/15'
+            : 'border-cn-border hover:bg-cn-bg'}"
         >
           <span class="text-text-main text-sm font-bold">{presetCopy[option].label}</span>
           <span class="text-text-muted text-xs">{presetCopy[option].desc}</span>
-        </button>
+        </Button>
       {/each}
     </div>
 
@@ -273,14 +275,9 @@
       <p class="text-text-muted text-xs" role="status">{m.audience_current_unknown()}</p>
     {/if}
 
-    <button
-      type="button"
-      disabled={!canSave}
-      onclick={save}
-      class="bg-accent text-on-accent hover:bg-accent-hover w-full rounded-xl px-5 py-2.5 text-sm font-bold shadow-sm transition-all disabled:cursor-not-allowed disabled:opacity-50"
-    >
+    <Button disabled={!canSave} onclick={save} class="w-full">
       {m.audience_save()}
-    </button>
+    </Button>
 
     {#if isGlobalAdmin}
       <a

@@ -1,4 +1,5 @@
 <script lang="ts">
+  import Button from '$lib/components/ui/Button.svelte';
   import { m } from '$lib/paraglide/messages';
   import { composerDropZone } from '$lib/utils/composerDropZone';
   import DropOverlay from '$lib/components/shared/DropOverlay.svelte';
@@ -310,25 +311,19 @@
 
     <div class="flex flex-wrap justify-end gap-2">
       {#if onCancel}
-        <button
-          type="button"
+        <Button
+          variant="ghost"
           onclick={() => {
             revoke();
             onCancel();
           }}
-          class="text-text-muted hover:text-text-main rounded-xl px-4 py-2 text-sm font-semibold"
         >
           {m.common_cancel_button()}
-        </button>
+        </Button>
       {/if}
-      <button
-        type="button"
-        onclick={exportBlob}
-        disabled={!loaded}
-        class="bg-accent text-on-accent hover:bg-accent-hover rounded-xl px-4 py-2 text-sm font-bold disabled:opacity-50"
-      >
+      <Button onclick={exportBlob} disabled={!loaded}>
         {m.asso_logo_use_image_button()}
-      </button>
+      </Button>
     </div>
   {:else}
     <p class="text-text-muted text-sm">{m.asso_logo_pick_hint()}</p>

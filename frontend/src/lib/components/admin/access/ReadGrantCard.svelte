@@ -6,6 +6,7 @@
    * sideways (user, 2026-10-16). The cells are edited in `ReadGrantSheet`; this card only reads.
    */
   import { Pencil } from '@lucide/svelte';
+  import Button from '$lib/components/ui/Button.svelte';
   import type { ReadGrant } from '$lib/associations/api';
   import { groupGrantsByCampus } from '$lib/admin/readAccess';
   import { campusLabel, formationLabel } from '$lib/profile/miconnectProfile';
@@ -54,13 +55,13 @@
       {seesComments ? m.readaccess_card_comments_on() : m.readaccess_card_comments_off()}
     </p>
   </div>
-  <button
-    type="button"
+  <Button
+    variant="secondary"
+    size="compact"
     onclick={onEdit}
     aria-label={m.readaccess_edit_aria({ name })}
-    class="border-cn-border text-text-main hover:bg-cn-surface-alt inline-flex shrink-0 items-center gap-1.5 rounded-lg border px-3 py-2 text-sm font-semibold transition-colors"
   >
     <Pencil size={14} />
     {m.common_edit_label()}
-  </button>
+  </Button>
 </li>

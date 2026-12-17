@@ -1,4 +1,6 @@
 <script lang="ts">
+  import { fromAction } from 'svelte/attachments';
+  import Button from '$lib/components/ui/Button.svelte';
   import { Plus, X, Shield } from '@lucide/svelte';
   import { m } from '$lib/paraglide/messages';
   import SearchRow from '$lib/components/search/SearchRow.svelte';
@@ -45,8 +47,9 @@
   {#if activeSidebarTab === 'discussions' && onMarkAllRead}
     <SidebarMarkAllReadButton {hasUnread} {onMarkAllRead} />
   {/if}
-  <button
-    use:guideAnchor={'chat.new'}
+  <Button
+    variant="bare"
+    {@attach fromAction(guideAnchor, () => 'chat.new')}
     onclick={onOpenNewChat}
     class="ui-icon-button text-text-main bg-cn-surface rounded-full border border-white/45 transition-colors hover:bg-black/5 dark:border-white/10 dark:hover:bg-black/40"
     title={activeSidebarTab === 'channels'
@@ -57,9 +60,10 @@
       : m.chat_new_discussion_label()}
   >
     <Plus size={16} />
-  </button>
+  </Button>
   {#if activeSidebarTab === 'channels'}
-    <button
+    <Button
+      variant="bare"
       type="button"
       onclick={() => onOpenCommunityAdmin?.()}
       class="ui-icon-button text-text-main bg-cn-surface rounded-full border border-white/45 transition-colors hover:bg-black/5 dark:border-white/10 dark:hover:bg-black/40"
@@ -67,17 +71,18 @@
       title={m.chat_manage_community_roles_label()}
     >
       <Shield size={15} />
-    </button>
+    </Button>
   {/if}
   {#if drawerMode}
-    <button
+    <Button
+      variant="bare"
       type="button"
       onclick={() => onCloseDrawer?.()}
       class="ui-icon-button text-text-muted bg-cn-surface rounded-lg border border-white/45 dark:border-white/10"
       aria-label={m.common_close_label()}
     >
       <X size={16} />
-    </button>
+    </Button>
   {/if}
 {/snippet}
 
