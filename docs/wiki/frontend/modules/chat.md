@@ -341,8 +341,13 @@ notification is raised, no `POST /read` leaves; reader returns: count cleared, o
 A "Tout marquer comme lu" ICON button (`SidebarMarkAllReadButton`, `CheckCheck`, the same box and skin as the "+") in the sidebar HEADER, never a list row (owner, 2026-12-10, [decision](../../decisions/2026-12-10/mark-all-read-is-a-header-icon-not-a-list-row.md)): Discussions put it in `SidebarHeaderControls` beside the "+", Communautes in the community header beside the settings cog. It is always rendered and `disabled` while nothing is unread, so an unread message moves nothing. Test: `Sidebar.markAllRead.svelte.test.ts`. **No receipt, ever** (principle 1). Decision: [mark-all-read-is-one-local-action-per-list](../../decisions/2026-12-09/mark-all-read-is-one-local-action-per-list.md).
 Discussions: `markAllDiscussionsRead` (`useConversations`, pure part `utils/chat/discussionsRead.ts`)
 raises each DM/group/self thread's count-only `localReadSeed` over the unread rows it holds (an undated
-row only up to the server time seen), moves no watermark, saves the row; THIS DEVICE ONLY, other
-devices keep their badge until read there. The button and the clear share ONE predicate (a row is
+row only up to the server time seen), moves no watermark, saves the row, then tells the member's OTHER devices with ONE silent `discussions_cleared`
+control frame on the self thread ("Mes notes", created silently when absent): `{ marks: [{ c: group id, upTo: seed }] }`,
+applied by each device as a seed raise bounded by the frame's server time, from the account's own frame on its
+self thread only, no mark and no receipt ([decision](../../decisions/2026-12-17/mark-all-read-reaches-the-other-devices.md);
+`utils/chat/discussionsClearedFrame.ts`, `applyDiscussionsCleared` in `systemMessageHandler.ts`, `sendDiscussionsCleared`
+in `messaging.ts`; tests `systemMessageHandler.discussionsCleared.test.ts`, `messaging.discussionsCleared.test.ts`, `discussionsClearedFrame.test.ts`).
+An old installed app ignores the frame. The button and the clear share ONE predicate (a row is
 enabled only if the clear would change it; rows the list hides and undated rows ahead of the server
 clock never enable it), the user id is lowercased like the rest of the read state, a failed save of one
 row is logged and the loop goes on (one toast at the end), and the other TABS of this browser drop the
@@ -8762,6 +8767,13 @@ A user in the English app wanted a GROUP and created a COMMUNITY: the community 
 **English never says "club" for a community** (the `chat_*` strings about a community's settings, invitation and deletion now say "community"). "Club" stays where it names an ASSOCIATION (the `asso_*`, `admin_*`, `posts_*`, `payout_*` and `dependency_*` families): there it is the English word for the French "association", a different object from a community.
 
 ### One new discussion panel
+
+**On a phone it is the shared bottom sheet (2026-12-17, UI-homogeneity programme):** below `md` (`phoneViewport()`)
+`SidebarNewChatModal` draws its first panel in `CommentsDrawer` (a handle, a drag down to close, the system Back
+through its history entry, a tap above it; 90 % of the screen, standing on the keyboard) with the "Nouvelle discussion"
+title and the one action in the drawer's footer, instead of the full-page `Modal`; from `md` up the centred dialog stays.
+`CommentsDrawer` takes `title`, `closeLabel`, `heightClass` and `footer` (defaults: the comments). The name step stays a
+`Modal` over either. Test: `SidebarNewChatModal.sheet.svelte.test.ts`; the Mi 9T and iPhone readings with the keyboard open are the lead's.
 
 The owner, 2026-11-17: creating a group took "Nouvelle discussion", then the "Groupe" tab, then a name, then an
 EMPTY group whose members were added afterwards from its own panel. Now there is one panel
