@@ -222,174 +222,34 @@ vulnerabilities:
       - "usr/local/bin/gosu"
     statement: "Go stdlib (net/http MaxBytesReader header race in HTTP/1 SERVERS, GO-2026-6859) in gosu, which runs an HTTP server nowhere: it only drops privileges at container start and exec()s postgres. Upstream postgres image: gosu 1.20 is the newest release and is still built with Go 1.24.6, and postgres:18-alpine pushed 2026-11-18 ships it."
 
-  # --- brotli-libs 1.2.0-r1, in the Alpine 3.24 images (decided 2026-10-24) ---------------------
-  # Reported in adminer, nginx:1.31.8-alpine (the edge), nginx:stable-alpine (the frontend base) and
-  # postgres:18-alpine. Every one of those pins was already the newest upstream build: Alpine shipped
-  # the fix (1.2.1-r0) on 2026-10-22 and the official images were rebuilt that day still carrying
-  # 1.2.0-r1, so there was no patched digest to move to. Scoped by purl to that one package version,
-  # so a later brotli build is NOT covered and the rescan retires the entry the day the pins move.
-  # What was verified (Trivy's package inventory of each image): the only packages depending on
-  # brotli-libs are libcurl (all four) and freetype (both nginx). Nothing verified which processes
-  # call them at runtime.
-  - id: CVE-2026-111497
-    purls:
-      - "pkg:apk/alpine/brotli-libs@1.2.0-r1"
-    statement: "brotli-libs 1.2.0-r1 in adminer, nginx:1.31.8-alpine, nginx:stable-alpine and postgres:18-alpine, pulled in only by libcurl (all four) and freetype (nginx): it decodes brotli in HTTP responses curl fetches and in WOFF2 fonts, not in request bodies these servers accept - the dependency graph was verified, runtime use was not. No patched upstream image yet (Alpine fixed 2026-10-22; official nginx/postgres/adminer images rebuilt only with 1.2.0); remove when the pins are rebuilt."
-
-  # --- curl 8.22.0-r0, in the same four Alpine 3.24 images (2026-10-26) -------------------------
-  # CVE-2026-92392 (HTTP/2 upload use-after-free), fixed by Alpine in 8.23.0-r0. Reported as `curl`
-  # in adminer, nginx:1.31.8-alpine and nginx:stable-alpine, and as `libcurl` in postgres:18-alpine.
-  # Measured with Trivy 0.75.0 on 2026-10-26: adminer:latest and nginx:1.31.8-alpine are still the
-  # pinned digests, nginx:stable-alpine and postgres:18-alpine (a newer digest than the pin) were
-  # rescanned and carry the same 8.22.0-r0, so there was no patched digest to move to. Scoped by purl,
-  # so a later curl build is NOT covered and the rescan retires each half the day its pin moves.
-  # The `curl` half was retired on 2026-11-12 (#3260): adminer 3a07decd carries no curl 8.22.0-r0,
-  # and the scan of that run reported it in no other image. Only postgres's `libcurl` is left.
-  - id: CVE-2026-92392
-    purls:
-      - "pkg:apk/alpine/libcurl@8.22.0-r0"
-    statement: "libcurl 8.22.0-r0 (postgres:18-alpine): HTTP/2 upload use-after-free in a client library postgres does not call on request data; which processes load it was not verified. No patched upstream image yet (Alpine ships 8.23.0-r0); remove when the postgres pin is rebuilt."
-
-  # --- krb5-libs 1.22.2-r1 and libxslt 1.1.43-r3, Alpine 3.24 (2026-11-10) ---------------------
-  # Reported HIGH with a fix in Alpine (krb5 1.22.3-r0, libxslt 1.1.43-r4) but in no official image:
-  # on 2026-11-10 the newest postgres:18-alpine (sha256:123b1799...), nginx:1.31.8-alpine
-  # (sha256:713fc2eb...) and nginx:stable-alpine (sha256:583b7f2f...) still carry the vulnerable
-  # builds, and no Dockerfile of ours sits between compose and these images. Scoped by purl, so the
-  # rescan retires each entry the day its pin moves. Allowed by the owner, 2026-11-10.
-  - id: CVE-2026-107364
-    purls:
-      - "pkg:apk/alpine/krb5-libs@1.22.2-r1"
-    statement: "krb5-libs 1.22.2-r1 in postgres:18-alpine: the advisories are in the KDC and kadmind, which the image does not ship (it carries the client library only), and no pg_hba rule uses GSSAPI (production and dev answer scram-sha-256 only, read 2026-11-10). No patched upstream image yet (Alpine ships 1.22.3-r0; postgres:18-alpine sha256:123b1799 still carries 1.22.2-r1); remove when the pin is rebuilt."
-  - id: CVE-2026-112315
-    purls:
-      - "pkg:apk/alpine/krb5-libs@1.22.2-r1"
-    statement: "krb5-libs 1.22.2-r1 in postgres:18-alpine: the advisories are in the KDC and kadmind, which the image does not ship (it carries the client library only), and no pg_hba rule uses GSSAPI (production and dev answer scram-sha-256 only, read 2026-11-10). No patched upstream image yet (Alpine ships 1.22.3-r0; postgres:18-alpine sha256:123b1799 still carries 1.22.2-r1); remove when the pin is rebuilt."
-  - id: CVE-2026-112316
-    purls:
-      - "pkg:apk/alpine/krb5-libs@1.22.2-r1"
-    statement: "krb5-libs 1.22.2-r1 in postgres:18-alpine: the advisories are in the KDC and kadmind, which the image does not ship (it carries the client library only), and no pg_hba rule uses GSSAPI (production and dev answer scram-sha-256 only, read 2026-11-10). No patched upstream image yet (Alpine ships 1.22.3-r0; postgres:18-alpine sha256:123b1799 still carries 1.22.2-r1); remove when the pin is rebuilt."
-  - id: CVE-2026-112317
-    purls:
-      - "pkg:apk/alpine/krb5-libs@1.22.2-r1"
-    statement: "krb5-libs 1.22.2-r1 in postgres:18-alpine: the advisories are in the KDC and kadmind, which the image does not ship (it carries the client library only), and no pg_hba rule uses GSSAPI (production and dev answer scram-sha-256 only, read 2026-11-10). No patched upstream image yet (Alpine ships 1.22.3-r0; postgres:18-alpine sha256:123b1799 still carries 1.22.2-r1); remove when the pin is rebuilt."
-  - id: CVE-2026-112318
-    purls:
-      - "pkg:apk/alpine/krb5-libs@1.22.2-r1"
-    statement: "krb5-libs 1.22.2-r1 in postgres:18-alpine: the advisories are in the KDC and kadmind, which the image does not ship (it carries the client library only), and no pg_hba rule uses GSSAPI (production and dev answer scram-sha-256 only, read 2026-11-10). No patched upstream image yet (Alpine ships 1.22.3-r0; postgres:18-alpine sha256:123b1799 still carries 1.22.2-r1); remove when the pin is rebuilt."
-  - id: CVE-2026-112319
-    purls:
-      - "pkg:apk/alpine/krb5-libs@1.22.2-r1"
-    statement: "krb5-libs 1.22.2-r1 in postgres:18-alpine: the advisories are in the KDC and kadmind, which the image does not ship (it carries the client library only), and no pg_hba rule uses GSSAPI (production and dev answer scram-sha-256 only, read 2026-11-10). No patched upstream image yet (Alpine ships 1.22.3-r0; postgres:18-alpine sha256:123b1799 still carries 1.22.2-r1); remove when the pin is rebuilt."
-  - id: CVE-2026-112320
-    purls:
-      - "pkg:apk/alpine/krb5-libs@1.22.2-r1"
-    statement: "krb5-libs 1.22.2-r1 in postgres:18-alpine: the advisories are in the KDC and kadmind, which the image does not ship (it carries the client library only), and no pg_hba rule uses GSSAPI (production and dev answer scram-sha-256 only, read 2026-11-10). No patched upstream image yet (Alpine ships 1.22.3-r0; postgres:18-alpine sha256:123b1799 still carries 1.22.2-r1); remove when the pin is rebuilt."
-  - id: CVE-2026-112321
-    purls:
-      - "pkg:apk/alpine/krb5-libs@1.22.2-r1"
-    statement: "krb5-libs 1.22.2-r1 in postgres:18-alpine: the advisories are in the KDC and kadmind, which the image does not ship (it carries the client library only), and no pg_hba rule uses GSSAPI (production and dev answer scram-sha-256 only, read 2026-11-10). No patched upstream image yet (Alpine ships 1.22.3-r0; postgres:18-alpine sha256:123b1799 still carries 1.22.2-r1); remove when the pin is rebuilt."
-  - id: CVE-2026-112322
-    purls:
-      - "pkg:apk/alpine/krb5-libs@1.22.2-r1"
-    statement: "krb5-libs 1.22.2-r1 in postgres:18-alpine: the advisories are in the KDC and kadmind, which the image does not ship (it carries the client library only), and no pg_hba rule uses GSSAPI (production and dev answer scram-sha-256 only, read 2026-11-10). No patched upstream image yet (Alpine ships 1.22.3-r0; postgres:18-alpine sha256:123b1799 still carries 1.22.2-r1); remove when the pin is rebuilt."
-  - id: CVE-2026-112323
-    purls:
-      - "pkg:apk/alpine/krb5-libs@1.22.2-r1"
-    statement: "krb5-libs 1.22.2-r1 in postgres:18-alpine: the advisories are in the KDC and kadmind, which the image does not ship (it carries the client library only), and no pg_hba rule uses GSSAPI (production and dev answer scram-sha-256 only, read 2026-11-10). No patched upstream image yet (Alpine ships 1.22.3-r0; postgres:18-alpine sha256:123b1799 still carries 1.22.2-r1); remove when the pin is rebuilt."
-  - id: CVE-2026-118380
-    purls:
-      - "pkg:apk/alpine/krb5-libs@1.22.2-r1"
-    statement: "krb5-libs 1.22.2-r1 in postgres:18-alpine: the advisories are in the KDC and kadmind, which the image does not ship (it carries the client library only), and no pg_hba rule uses GSSAPI (production and dev answer scram-sha-256 only, read 2026-11-10). No patched upstream image yet (Alpine ships 1.22.3-r0; postgres:18-alpine sha256:123b1799 still carries 1.22.2-r1); remove when the pin is rebuilt."
-  - id: CVE-2026-119079
-    purls:
-      - "pkg:apk/alpine/krb5-libs@1.22.2-r1"
-    statement: "krb5-libs 1.22.2-r1 in postgres:18-alpine: the advisories are in the KDC and kadmind, which the image does not ship (it carries the client library only), and no pg_hba rule uses GSSAPI (production and dev answer scram-sha-256 only, read 2026-11-10). No patched upstream image yet (Alpine ships 1.22.3-r0; postgres:18-alpine sha256:123b1799 still carries 1.22.2-r1); remove when the pin is rebuilt."
-  - id: CVE-2026-40355
-    purls:
-      - "pkg:apk/alpine/krb5-libs@1.22.2-r1"
-    statement: "krb5-libs 1.22.2-r1 in postgres:18-alpine: the advisories are in the KDC and kadmind, which the image does not ship (it carries the client library only), and no pg_hba rule uses GSSAPI (production and dev answer scram-sha-256 only, read 2026-11-10). No patched upstream image yet (Alpine ships 1.22.3-r0; postgres:18-alpine sha256:123b1799 still carries 1.22.2-r1); remove when the pin is rebuilt."
-  - id: CVE-2026-40356
-    purls:
-      - "pkg:apk/alpine/krb5-libs@1.22.2-r1"
-    statement: "krb5-libs 1.22.2-r1 in postgres:18-alpine: the advisories are in the KDC and kadmind, which the image does not ship (it carries the client library only), and no pg_hba rule uses GSSAPI (production and dev answer scram-sha-256 only, read 2026-11-10). No patched upstream image yet (Alpine ships 1.22.3-r0; postgres:18-alpine sha256:123b1799 still carries 1.22.2-r1); remove when the pin is rebuilt."
-  - id: CVE-2026-71199
-    purls:
-      - "pkg:apk/alpine/krb5-libs@1.22.2-r1"
-    statement: "krb5-libs 1.22.2-r1 in postgres:18-alpine: the advisories are in the KDC and kadmind, which the image does not ship (it carries the client library only), and no pg_hba rule uses GSSAPI (production and dev answer scram-sha-256 only, read 2026-11-10). No patched upstream image yet (Alpine ships 1.22.3-r0; postgres:18-alpine sha256:123b1799 still carries 1.22.2-r1); remove when the pin is rebuilt."
-  - id: CVE-2026-71200
-    purls:
-      - "pkg:apk/alpine/krb5-libs@1.22.2-r1"
-    statement: "krb5-libs 1.22.2-r1 in postgres:18-alpine: the advisories are in the KDC and kadmind, which the image does not ship (it carries the client library only), and no pg_hba rule uses GSSAPI (production and dev answer scram-sha-256 only, read 2026-11-10). No patched upstream image yet (Alpine ships 1.22.3-r0; postgres:18-alpine sha256:123b1799 still carries 1.22.2-r1); remove when the pin is rebuilt."
-  - id: CVE-2026-87636
-    purls:
-      - "pkg:apk/alpine/libxslt@1.1.43-r3"
-    statement: "libxslt 1.1.43-r3 in postgres:18-alpine, nginx:1.31.8-alpine and nginx:stable-alpine: reached only through nginx's optional xslt module, which no configuration loads (nginx -T on the production frontend and edge, 2026-11-10: no load_module, no xslt directive), and postgres's contrib xml2 extension, which no database creates. No patched upstream image yet (Alpine ships 1.1.43-r4); remove when the pins are rebuilt."
-  - id: CVE-2026-9947
-    purls:
-      - "pkg:apk/alpine/libxslt@1.1.43-r3"
-    statement: "libxslt 1.1.43-r3 in postgres:18-alpine, nginx:1.31.8-alpine and nginx:stable-alpine: reached only through nginx's optional xslt module, which no configuration loads (nginx -T on the production frontend and edge, 2026-11-10: no load_module, no xslt directive), and postgres's contrib xml2 extension, which no database creates. No patched upstream image yet (Alpine ships 1.1.43-r4); remove when the pins are rebuilt."
-  # CVE-2026-125350 (2026-11-12): a third advisory on the same libxslt build, same reach. Read that
-  # day: nginx:1.31.8-alpine (sha256:713fc2eb...) and nginx:stable-alpine (sha256:583b7f2f...) are
-  # the digests measured on 2026-11-10, not rebuilt; postgres:18-alpine has a newer digest
-  # (sha256:9ba53c7d..., pushed 2026-11-11) whose content is NOT measured here - moving that pin is
-  # its own change, and this purl stops covering it the day it carries 1.1.43-r4.
-  - id: CVE-2026-125350
-    purls:
-      - "pkg:apk/alpine/libxslt@1.1.43-r3"
-    statement: "libxslt 1.1.43-r3 in postgres:18-alpine, nginx:1.31.8-alpine and nginx:stable-alpine: reached only through nginx's optional xslt module, which no configuration loads (nginx -T on the production frontend and edge, 2026-11-10: no load_module, no xslt directive), and postgres's contrib xml2 extension, which no database creates. No patched upstream image yet (Alpine ships 1.1.43-r4); remove when the pins are rebuilt."
-
-  # --- libxml2 2.13.9-r2, Alpine 3.24 (2026-11-20) ----------------------------------------------
-  # CVE-2026-86144 (HIGH), fixed by Alpine in 2.13.9-r3, reported in the five Alpine images on every
-  # pull request from 20:10Z. The two images this repository BUILDS ship the fix (`apk upgrade` in
-  # Dockerfile.adminer and Dockerfile.frontend, each asserting `libxml2>=2.13.9-r3`), so they are not
-  # covered here. What is left is the upstream images compose runs as-is: both postgres:18-alpine pins
-  # and the nginx:1.31.8-alpine edge. Read from Docker Hub's layers that evening, the NEWEST
-  # postgres:18-alpine (sha256:ff64c9e3..., built 2026-11-18), nginx:1.31.8-alpine (still fed7e14b...),
-  # nginx:1.31-alpine and nginx:stable-alpine (built 2026-11-18) all carry 2.13.9-r2: no digest to move
-  # to. Scoped by purl, so the rescan retires it the day the pins move to a build with 2.13.9-r3.
-  - id: CVE-2026-86144
-    purls:
-      - "pkg:apk/alpine/libxml2@2.13.9-r2"
-    statement: "libxml2 2.13.9-r2 in postgres:18-alpine (both pins) and nginx:1.31.8-alpine (the edge): nginx reaches libxml2 only through libxslt, i.e. the optional xslt module no configuration loads (nginx -T, 2026-11-10); postgres parses XML only for the xml type and its functions, which no schema or service query of ours uses (the one xpath() is a dev reset script counting rows over our own query_to_xml), and its SQL is reached only by our services and the admin console. No patched upstream image yet (Alpine ships 2.13.9-r3; newest postgres:18-alpine ff64c9e3 and nginx:1.31.8-alpine fed7e14b carry r2); remove when the pins are rebuilt."
-
-  # --- libxml2 2.13.9-r2, Alpine 3.24 (2026-11-27) ----------------------------------------------
-  # Six more HIGH advisories on the same package, fixed by Alpine in 2.13.9-r4/r5. The images this
-  # repository BUILDS ship r5 (Dockerfile.adminer and Dockerfile.frontend assert `libxml2>=2.13.9-r5`,
-  # #4189). Left: the upstream images compose runs as-is - both postgres:18-alpine pins and the
-  # nginx:1.31.9-alpine edge - whose newest digests still carry r2 (read 2026-11-27). Same exposure as
-  # CVE-2026-86144 above; scoped by purl, so the rescan retires them the day the pins move.
-  # MiConnect's gate moved to nginx:1.31.10-alpine (2026-12-05, #4229), whose digest carries r3 - the
-  # CI scan of that pin reported these six on r3 - so each entry covers r3 too, the same exposure.
+  # --- libxml2 2.13.9-r3, in nginx:1.31.10-alpine (2026-11-27) ------------------------------------
+  # Six HIGH advisories fixed by Alpine in 2.13.9-r4/r5. The images this repository BUILDS ship r5
+  # (Dockerfile.adminer and Dockerfile.frontend assert `libxml2>=2.13.9-r5`, #4189); this upstream one
+  # still carries r3. Scoped by purl, so the rescan retires them the day the pin moves.
   - id: CVE-2026-11979
     purls:
-      - "pkg:apk/alpine/libxml2@2.13.9-r2"
       - "pkg:apk/alpine/libxml2@2.13.9-r3"
-    statement: "libxml2 2.13.9-r2 in postgres:18-alpine (both pins) and nginx:1.31.9-alpine (the edge), r3 in nginx:1.31.10-alpine (MiConnect's gate, whose generated configuration loads no module either): nginx reaches libxml2 only through libxslt, i.e. the optional xslt module no configuration loads; postgres parses XML only for the xml type and its functions, which no schema or service query of ours uses, and its SQL is reached only by our services and the admin console. No patched upstream image yet (Alpine ships 2.13.9-r5; the newest postgres:18-alpine and nginx:1.31.9-alpine digests carry r2); remove when the pins are rebuilt."
+    statement: "libxml2 2.13.9-r3 in nginx:1.31.10-alpine (the edge and MiConnect's gate): nginx reaches libxml2 only through libxslt, i.e. the optional xslt module no configuration loads. Fixed in Alpine 2.13.9-r5, not in an upstream build of this tag; remove when the pin is rebuilt."
   - id: CVE-2026-86138
     purls:
-      - "pkg:apk/alpine/libxml2@2.13.9-r2"
       - "pkg:apk/alpine/libxml2@2.13.9-r3"
-    statement: "libxml2 2.13.9-r2 in postgres:18-alpine (both pins) and nginx:1.31.9-alpine (the edge), r3 in nginx:1.31.10-alpine (MiConnect's gate, whose generated configuration loads no module either): nginx reaches libxml2 only through libxslt, i.e. the optional xslt module no configuration loads; postgres parses XML only for the xml type and its functions, which no schema or service query of ours uses, and its SQL is reached only by our services and the admin console. No patched upstream image yet (Alpine ships 2.13.9-r5; the newest postgres:18-alpine and nginx:1.31.9-alpine digests carry r2); remove when the pins are rebuilt."
+    statement: "libxml2 2.13.9-r3 in nginx:1.31.10-alpine (the edge and MiConnect's gate): nginx reaches libxml2 only through libxslt, i.e. the optional xslt module no configuration loads. Fixed in Alpine 2.13.9-r5, not in an upstream build of this tag; remove when the pin is rebuilt."
   - id: CVE-2026-86139
     purls:
-      - "pkg:apk/alpine/libxml2@2.13.9-r2"
       - "pkg:apk/alpine/libxml2@2.13.9-r3"
-    statement: "libxml2 2.13.9-r2 in postgres:18-alpine (both pins) and nginx:1.31.9-alpine (the edge), r3 in nginx:1.31.10-alpine (MiConnect's gate, whose generated configuration loads no module either): nginx reaches libxml2 only through libxslt, i.e. the optional xslt module no configuration loads; postgres parses XML only for the xml type and its functions, which no schema or service query of ours uses, and its SQL is reached only by our services and the admin console. No patched upstream image yet (Alpine ships 2.13.9-r5; the newest postgres:18-alpine and nginx:1.31.9-alpine digests carry r2); remove when the pins are rebuilt."
+    statement: "libxml2 2.13.9-r3 in nginx:1.31.10-alpine (the edge and MiConnect's gate): nginx reaches libxml2 only through libxslt, i.e. the optional xslt module no configuration loads. Fixed in Alpine 2.13.9-r5, not in an upstream build of this tag; remove when the pin is rebuilt."
   - id: CVE-2026-86140
     purls:
-      - "pkg:apk/alpine/libxml2@2.13.9-r2"
       - "pkg:apk/alpine/libxml2@2.13.9-r3"
-    statement: "libxml2 2.13.9-r2 in postgres:18-alpine (both pins) and nginx:1.31.9-alpine (the edge), r3 in nginx:1.31.10-alpine (MiConnect's gate, whose generated configuration loads no module either): nginx reaches libxml2 only through libxslt, i.e. the optional xslt module no configuration loads; postgres parses XML only for the xml type and its functions, which no schema or service query of ours uses, and its SQL is reached only by our services and the admin console. No patched upstream image yet (Alpine ships 2.13.9-r5; the newest postgres:18-alpine and nginx:1.31.9-alpine digests carry r2); remove when the pins are rebuilt."
+    statement: "libxml2 2.13.9-r3 in nginx:1.31.10-alpine (the edge and MiConnect's gate): nginx reaches libxml2 only through libxslt, i.e. the optional xslt module no configuration loads. Fixed in Alpine 2.13.9-r5, not in an upstream build of this tag; remove when the pin is rebuilt."
   - id: CVE-2026-86142
     purls:
-      - "pkg:apk/alpine/libxml2@2.13.9-r2"
       - "pkg:apk/alpine/libxml2@2.13.9-r3"
-    statement: "libxml2 2.13.9-r2 in postgres:18-alpine (both pins) and nginx:1.31.9-alpine (the edge), r3 in nginx:1.31.10-alpine (MiConnect's gate, whose generated configuration loads no module either): nginx reaches libxml2 only through libxslt, i.e. the optional xslt module no configuration loads; postgres parses XML only for the xml type and its functions, which no schema or service query of ours uses, and its SQL is reached only by our services and the admin console. No patched upstream image yet (Alpine ships 2.13.9-r5; the newest postgres:18-alpine and nginx:1.31.9-alpine digests carry r2); remove when the pins are rebuilt."
+    statement: "libxml2 2.13.9-r3 in nginx:1.31.10-alpine (the edge and MiConnect's gate): nginx reaches libxml2 only through libxslt, i.e. the optional xslt module no configuration loads. Fixed in Alpine 2.13.9-r5, not in an upstream build of this tag; remove when the pin is rebuilt."
   - id: CVE-2026-86143
     purls:
-      - "pkg:apk/alpine/libxml2@2.13.9-r2"
       - "pkg:apk/alpine/libxml2@2.13.9-r3"
-    statement: "libxml2 2.13.9-r2 in postgres:18-alpine (both pins) and nginx:1.31.9-alpine (the edge), r3 in nginx:1.31.10-alpine (MiConnect's gate, whose generated configuration loads no module either): nginx reaches libxml2 only through libxslt, i.e. the optional xslt module no configuration loads; postgres parses XML only for the xml type and its functions, which no schema or service query of ours uses, and its SQL is reached only by our services and the admin console. No patched upstream image yet (Alpine ships 2.13.9-r5; the newest postgres:18-alpine and nginx:1.31.9-alpine digests carry r2); remove when the pins are rebuilt."
+    statement: "libxml2 2.13.9-r3 in nginx:1.31.10-alpine (the edge and MiConnect's gate): nginx reaches libxml2 only through libxslt, i.e. the optional xslt module no configuration loads. Fixed in Alpine 2.13.9-r5, not in an upstream build of this tag; remove when the pin is rebuilt."
 
   # --- the identity provider, ghcr.io/goauthentik/server:2026.11.0 ------------------------------
   # An upstream image this repository cannot rebuild. Which one RUNS is the pin of
@@ -488,16 +348,23 @@ vulnerabilities:
       - "pkg:deb/debian/passwd@4.17.4-2+deb13u1"
     statement: "shadow 4.17.4-2+deb13u1 (login.defs, passwd) in authentik 2026.11.0's Debian base: a local privilege escalation through AccountsService and a symlink race in the prefix handling of the shadow tools. Not reachable: the container has no AccountsService, no interactive user and nobody who can run passwd or useradd inside it (no shell access, no setuid use by authentik)."
 
-  # --- krb5-libs in the identity provider's postgres, sqlite-libs in adminer (2026-12-16) ----------
-  # Both published that day. Canari's own postgres pin MOVED to the build carrying krb5 1.22.4-r0. The
-  # identity provider's pin moves by hand, in a window the owner picks (backlog: "the identity
-  # provider's PostgreSQL pin moves by hand"), so its older build is what the first entry covers.
+  # --- sqlite-libs in adminer (2026-12-16) ------------------------------------------------------
   # adminer's newest digest (95472ae7..., pushed that morning) still carries sqlite-libs 3.54.1-r0.
-  - id: CVE-2026-137717
-    purls:
-      - "pkg:apk/alpine/krb5-libs@1.22.2-r1"
-    statement: "krb5-libs 1.22.2-r1 in the identity provider's postgres:18-alpine (sha256:898c60cb): a denial of service by stack exhaustion in the KDC, which the image does not ship (it carries the client library only). Fixed in Alpine 1.22.4-r0; retires when that pin moves."
   - id: CVE-2026-119586
     purls:
       - "pkg:apk/alpine/sqlite-libs@3.54.1-r0"
     statement: "sqlite-libs 3.54.1-r0 in adminer:6.3.2 (sha256:95472ae7): a command injection in the `.recover` command of the sqlite3 command-line shell, which the image does not ship (no sqlite3 binary, read 2026-12-16; PHP links the library only). Fixed in Alpine 3.54.1-r1; retires when the adminer pin is rebuilt."
+
+  # --- busybox in the upstream Alpine images (CVE-2026-38754, 2026-12-17) ---------------------------
+  # Published that day; every pull request went red. The newest digests of nginx:1.31.10-alpine and
+  # oven/bun:1.4.5-alpine are the pinned ones, so there is nothing to bump to. The images WE build
+  # upgrade busybox and assert the fixed version (`Dockerfile.frontend`).
+  - id: CVE-2026-38754
+    purls:
+      - "pkg:apk/alpine/busybox@1.37.0-r31"
+      - "pkg:apk/alpine/busybox-binsh@1.37.0-r31"
+      - "pkg:apk/alpine/ssl_client@1.37.0-r31"
+      - "pkg:apk/alpine/busybox@1.37.0-r30"
+      - "pkg:apk/alpine/busybox-binsh@1.37.0-r30"
+      - "pkg:apk/alpine/ssl_client@1.37.0-r30"
+    statement: "BusyBox 1.37.0-r31 in nginx:1.31.10-alpine and oven/bun:1.4.5-alpine, and 1.37.0-r30 in redis:8.12-alpine: a crash of the ash shell (`ifsbreakup`, word splitting) on a crafted input. In these images ash runs only the entrypoints and healthchecks written by the image or by our compose files, never a script or a value a user sends, and a crash there ends that shell alone. Fixed in Alpine's 1.37.0-r33 (3.24) and r32 (3.23), not yet in an upstream image of the first two (read 2026-12-17); remove when the pins are rebuilt - the rescan retires the entry itself."
