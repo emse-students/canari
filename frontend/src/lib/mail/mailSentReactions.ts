@@ -18,7 +18,7 @@ import { Log } from '$lib/utils/Log';
  */
 
 /** How many answered reactions a device remembers. */
-export const MAX_SENT_REACTIONS = 2000;
+const MAX_SENT_REACTIONS = 2000;
 
 /** The remembered `suid`s of `userId`, oldest first. An unreadable record is logged and read as empty. */
 export function readSentReactions(userId: string, storage: Storage = localStorage): string[] {
