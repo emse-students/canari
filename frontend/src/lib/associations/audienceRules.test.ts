@@ -4,6 +4,7 @@ import {
   campusCells,
   cellOf,
   coverage,
+  inheritedRules,
   offersCampus,
   offersEveryone,
   reachChoiceToRules,
@@ -127,5 +128,26 @@ describe('reachChoiceToRules', () => {
     expect(reachChoiceToRules('campus', '', '')).toEqual([]);
     expect(reachChoiceToRules('cell', 'gardanne', '')).toEqual([]);
     expect(reachChoiceToRules('cell', '', 'ICM')).toEqual([]);
+  });
+});
+
+/** The same cases as the server's `associations.service.create-default-audience.spec.ts`. */
+describe('inheritedRules', () => {
+  const whole = { formation: null, campus: 'saint-etienne' } as const;
+  const icmGardanne = { formation: 'ICM', campus: 'gardanne' } as const;
+
+  it('hands down a one-campus audience as it is, whatever the creator campus', () => {
+    expect(inheritedRules([whole], 'gardanne')).toEqual([whole]);
+    expect(inheritedRules([whole], '')).toEqual([whole]);
+    expect(inheritedRules([], '')).toEqual([]);
+  });
+
+  it('keeps the creator campus of a parent reaching two, and narrows everyone to it', () => {
+    expect(inheritedRules([whole, icmGardanne], 'gardanne')).toEqual([icmGardanne]);
+    expect(inheritedRules([{ formation: null, campus: null }], 'saint-etienne')).toEqual([whole]);
+  });
+
+  it('promises nothing when the server would refuse', () => {
+    expect(inheritedRules([whole, icmGardanne], '')).toBeNull();
   });
 });
