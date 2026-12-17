@@ -433,7 +433,13 @@ export class VssChain {
     });
   }
 
-  /** How many phones an account ever signed in for itself, its departures included. */
+  /** The account whose phone the last entry admitted, however it did. */
+  get joined(): string | null {
+    const last = this.devices[this.devices.length - 1];
+    return last?.from === this.length - 1 ? this.tenures[last.tenure].account : null;
+  }
+
+  /** How many phones ever acted for an account, whoever added them, its departures included. */
   phonesOf(account: string): number {
     return this.devices.filter((d) => this.tenures[d.tenure].account === account).length;
   }

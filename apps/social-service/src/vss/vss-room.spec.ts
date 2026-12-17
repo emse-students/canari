@@ -60,6 +60,9 @@ describe('the room of a dossier', () => {
       expect(dossierTakes({ ...said, need: 'owed', log, byDepositor: true })).toBe(true);
     }
     expect(dossierTakes({ ...said, need: 'owed', log: used(2001), byDepositor: true })).toBe(false);
+    // Their own words do not spend it either.
+    expect(dossierTakes({ ...said, log: used(1950), byDepositor: true })).toBe(true);
+    expect(dossierTakes({ ...said, log: used(1951), byDepositor: true })).toBe(false);
   });
 });
 

@@ -386,6 +386,31 @@ fn kept(w: &World, eve: &VssKeys, ana: &VssKeys) -> (Vec<u8>, Vec<Vec<u8>>) {
         entries.push(entry);
     }
     assert_eq!(dossier.readers().len(), key.seals.len());
+
+    // Ana excluded once her phone was kept: the exclusion wins. Then the same list out of order.
+    let after = keeping(&["ana", "friend2", "root"], &[eve, ana]);
+    let made = dossier.new_key(&w.chain, &reader(&me.keys), &after);
+    let action = |account: &str, kept| DossierAction::Exclude {
+        account: account.into(),
+        kept,
+        key: made.as_ref().unwrap().1.clone(),
+    };
+    let sorted = action("ana", [eve.id(), [0xff; 32]].into());
+    let entry = dossier.sign_entry(&w.chain, &me.keys, 2, &sorted, None);
+    let mut entry = entry.unwrap();
+    let at = entry.windows(32).rposition(|w| *w == [0xff; 32]).unwrap() - 32;
+    entry[at..at + 64].rotate_left(32);
+    let body = entry.len() - 64;
+    let signature = me.keys.sign(&entry[..body]);
+    entry[body..].copy_from_slice(&signature);
+    dossier.push(&w.chain, &entry).unwrap();
+    entries.push(entry);
+    let last = action("ana", BTreeSet::new());
+    let entry = dossier.sign_entry(&w.chain, &me.keys, 2, &last, None);
+    let entry = entry.unwrap();
+    assert_eq!(dossier.push(&w.chain, &entry), Ok(Verdict::Applied));
+    assert!(!dossier.readers().contains(&ana.id()));
+    entries.push(entry);
     (id.to_vec(), entries)
 }
 
@@ -415,7 +440,7 @@ fn unread(w: &World) -> (Vec<u8>, Vec<Vec<u8>>) {
 
 /// What each person's app sends, in order, for the server's own test to receive
 /// (`apps/social-service/src/vss/vss.integration.spec.ts`): `chain` and `referent` lines name the
-/// account, `depositor` lines the code's locator and token, `idle` lines what is refused, and `stage` lines where that test looks.
+/// account, `depositor` lines the code's locator and token, `idle` and `spare` lines what that test sends itself, and `stage` lines where that test looks.
 const STORY: &str = concat!(env!("CARGO_MANIFEST_DIR"), "/tests/fixtures/vss-story.txt");
 
 struct Story {
@@ -521,6 +546,8 @@ fn write_story() {
         .dossier
         .write_message(&s.world.chain, &me.keys, b"with the new code");
     s.depositor(&mut open, entry);
+    let spare = Case::open(&s.world, &[]);
+    s.tell(&["spare", &hex(&spare.entries[0])]);
     s.tell(&["stage", "rotated"]);
     std::fs::write(STORY, s.lines).unwrap();
 }

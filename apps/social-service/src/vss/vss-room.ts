@@ -20,13 +20,17 @@ const CHAIN_ENTRIES = 2000;
 const CHAIN_WITHOUT_ROOT = 1600;
 const CHAIN_ORDINARY = 1200;
 const CHAIN_SHARE: Volume = { entries: 150, bytes: MIB / 4 };
-/** Phones one account signs in for itself, over its whole life. One cycle of a phone costs every dossier two
- * entries nobody may refuse. */
+/**
+ * Phones of one account over its whole life, whoever added them: each one come and gone costs every dossier
+ * two entries nobody may refuse. The root may add more, so nobody is locked out by a colleague.
+ */
 const PHONES = 20;
 
 const DOSSIER: Volume = { entries: 2000, bytes: 16 * MIB };
 /** Past this only the depositor writes: an exclusion must always go through. */
 const DOSSIER_TEAM: Volume = { entries: 1800, bytes: 14 * MIB };
+/** The depositor's own messages stop here, so they never spend the room of an exclusion. */
+const DOSSIER_TALK: Volume = { entries: 1950, bytes: 15 * MIB };
 /** What the referents may say, all together. It never counts against the depositor. */
 const TALK_TEAM: Volume = { entries: 1400, bytes: 4 * MIB };
 /** One writer, however many phones they have. A new follow-up code starts again. */
@@ -69,7 +73,8 @@ export function chainTakes(need: Need, byRoot: boolean, length: number, mine: Vo
   return length <= wall && fits(mine, CHAIN_SHARE);
 }
 
-export const takesPhone = (everSignedIn: number): boolean => everSignedIn <= PHONES;
+/** Whether an account may have had that many phones, the last one included. */
+export const takesPhone = (ever: number): boolean => ever <= PHONES;
 
 /** A dossier as its last entry leaves it, that entry included. */
 export interface DossierRoom {
@@ -86,6 +91,10 @@ export interface DossierRoom {
 export function dossierTakes({ need, byDepositor, log, mine, team }: DossierRoom): boolean {
   if (!fits(log, byDepositor ? DOSSIER : DOSSIER_TEAM)) return false;
   if (need === 'repair') return mine.entries <= REPAIR_SHARE;
-  if (need === 'ordinary') return fits(mine, TALK_SHARE) && (byDepositor || fits(team, TALK_TEAM));
+  if (need === 'ordinary') {
+    return (
+      fits(mine, TALK_SHARE) && (byDepositor ? fits(log, DOSSIER_TALK) : fits(team, TALK_TEAM))
+    );
+  }
   return need === 'owed';
 }

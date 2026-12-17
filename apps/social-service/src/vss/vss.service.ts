@@ -178,7 +178,8 @@ export class VssService {
         if (!chainTakes(need, byRoot, chain.length, chain.writtenBy(account))) {
           throw this.refused('full');
         }
-        if (action.kind === 'add-own-device' && !takesPhone(chain.phonesOf(account))) {
+        const { joined } = chain;
+        if (joined !== null && !byRoot && !takesPhone(chain.phonesOf(joined))) {
           throw this.refused('phones');
         }
         const content = dto.document ?? null;
@@ -223,13 +224,9 @@ export class VssService {
       }
       const dossierId = dossierIdOf(entry);
       if (await this.isFiled(dossierId, entry)) return;
-      const filed = await this.filedThisHour(id);
-      if (filed >= DEPOSITS_PER_HOUR) {
-        this.logger.error(`[VSS] ${DEPOSITS_PER_HOUR} reports filed this hour in ${id} - refused`);
-        throw new HttpException({ code: 'too-many' }, HttpStatus.TOO_MANY_REQUESTS);
-      }
-      // The app pays again and files: no line, as for a lost race.
-      if (!isPriceOf(challenge, filed)) throw new ConflictException({ code: 'price-rose' });
+      const hour = this.hourKey(id);
+      this.checkFlood(id, challenge, await this.filedThisHour(id));
+      let counted = false;
       try {
         await this.db.transaction(async (m) => {
           await this.dispositif(m, id, 'FOR SHARE');
@@ -237,6 +234,11 @@ export class VssService {
           const dossier = new VssDossier(hexOf(id), dossierId);
           dossier.push(chain, entry);
           this.checkHead(chain, dossier);
+          // Counted only now that it is valid, so a forgery costs nobody else; and judged again on the
+          // count itself, so reports sent all at once do not each see an empty hour.
+          const nth = await this.countFiled(hour);
+          counted = true;
+          this.checkFlood(id, challenge, Math.max(0, nth - 1));
           const access = dossier.access!;
           const week = weekOf(new Date());
           await m.query(
@@ -246,12 +248,12 @@ export class VssService {
           await this.keep(m, dossier, entry, week);
         });
       } catch (e) {
+        if (counted) await this.uncount(hour);
         if (!isUniqueViolation(e)) throw e;
         // The same report sent twice at once: the other one filed it.
         if (await this.isFiled(dossierId, entry)) return;
         throw this.refused('taken');
       }
-      await this.countFiled(id);
     });
   }
 
@@ -486,17 +488,34 @@ export class VssService {
     return this.counted(async () => Number((await this.redis.get(this.hourKey(id))) ?? 0));
   }
 
-  /** Counts a report once it IS filed: a refused one costs its sender, and nobody else. */
-  private async countFiled(id: string): Promise<void> {
-    await this.counted(async () =>
-      Number(
-        await this.redis.evalScript(
-          "local n = redis.call('INCR', KEYS[1]) redis.call('EXPIRE', KEYS[1], 3600) return n",
-          [this.hourKey(id)],
-          []
-        )
-      )
+  /** Takes a place in the hour, and says which one. */
+  private async countFiled(hour: string): Promise<number> {
+    return this.onHour(
+      hour,
+      "local n = redis.call('INCR', KEYS[1]) redis.call('EXPIRE', KEYS[1], 3600) return n"
     );
+  }
+
+  /** Gives the place back: the report was not filed. Never below an hour that has since been forgotten. */
+  private async uncount(hour: string): Promise<void> {
+    await this.onHour(
+      hour,
+      "if redis.call('EXISTS', KEYS[1]) == 1 then return redis.call('DECR', KEYS[1]) end return 0"
+    );
+  }
+
+  private onHour(hour: string, script: string): Promise<number> {
+    return this.counted(async () => Number(await this.redis.evalScript(script, [hour], [])));
+  }
+
+  /** The wall, then the price, once `filed` reports were filed this hour. */
+  private checkFlood(id: string, challenge: Buffer, filed: number): void {
+    if (filed >= DEPOSITS_PER_HOUR) {
+      this.logger.error(`[VSS] ${DEPOSITS_PER_HOUR} reports filed this hour in ${id} - refused`);
+      throw new HttpException({ code: 'too-many' }, HttpStatus.TOO_MANY_REQUESTS);
+    }
+    // The app pays again and files: no line, as for a lost race.
+    if (!isPriceOf(challenge, filed)) throw new ConflictException({ code: 'price-rose' });
   }
 
   private hourKey(id: string): string {

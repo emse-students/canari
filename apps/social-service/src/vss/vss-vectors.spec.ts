@@ -97,6 +97,21 @@ describe('the vectors shared with mls-core', () => {
     expect(needs.filter((n) => n.includes(' rekey '))).toEqual(['referent rekey owed']);
   });
 
+  it('counts every phone an account ever had, whoever added it', () => {
+    const replay = new VssChain(dispositif);
+    const joined = new Map<string, number>();
+    for (const [, v, hex] of of('chain')) {
+      verdict(() => replay.push(Buffer.from(hex, 'hex')));
+      const { joined: who } = replay;
+      expect(who === null || v === 'applied').toBe(true);
+      if (who !== null) joined.set(who, (joined.get(who) ?? 0) + 1);
+    }
+    // Coopted, added by another, added by that phone, and by its owner; then twice coopted.
+    expect(joined.get('ana')).toBe(4);
+    expect(joined.get('bob')).toBe(2);
+    for (const [who, n] of joined) expect(replay.phonesOf(who)).toBe(n);
+  });
+
   it('counts what an account writes, unless it is root', () => {
     expect(chain.writtenBy('ana').entries).toBeGreaterThan(4);
     expect(chain.writtenBy('friend').entries).toBe(1);

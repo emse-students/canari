@@ -78,6 +78,8 @@ maybe('the reporting scheme against PostgreSQL (migration 222)', () => {
     } else if (kind === 'open') {
       await vss.deposit(ID, await paid(words[1]));
       opened.push({ id: words[0], entry: words[1] });
+    } else if (kind === 'spare') {
+      return;
     } else if (kind === 'idle') {
       idle.push(words);
     } else if (kind === 'referent') {
@@ -116,7 +118,7 @@ maybe('the reporting scheme against PostgreSQL (migration 222)', () => {
     await db.query(migration);
     await db.query(migration); // idempotent: a second run is a no-op
     vss = new VssService(db, {
-      evalScript: async () => ++filed,
+      evalScript: async (script: string) => (script.includes('DECR') ? --filed : ++filed),
       get: async () => String(filed),
     } as never);
   });
@@ -264,6 +266,27 @@ maybe('the reporting scheme against PostgreSQL (migration 222)', () => {
     expect(page.length).toBe(length + 3);
     const rest = await vss.depositorRead({ ...mine, from: length + 2 });
     expect(rest.entries).toHaveLength(1);
+  });
+
+  it('judges reports sent all at once one after the other', async () => {
+    // The hour looks quiet to every one of them, and only the count they take tells the truth.
+    const [, entry] = story.find(([kind]) => kind === 'spare')!;
+    const deposit = await paid(entry);
+    filed = 0;
+    const racing = new VssService(db, {
+      get: async () => '0',
+      evalScript: async (script: string) => (script.includes('DECR') ? --filed : ++filed),
+    } as never);
+    filed = 60;
+    await expect(racing.deposit(ID, deposit)).rejects.toMatchObject({
+      status: 409,
+      response: { code: 'price-rose' },
+    });
+    // Its place is given back, and nothing was kept.
+    expect(filed).toBe(60);
+    filed = 59;
+    await racing.deposit(ID, deposit);
+    expect(filed).toBe(60);
   });
 
   it('refuses a price paid before the flood', async () => {

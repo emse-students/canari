@@ -23,8 +23,10 @@ numbers the referents owe (retention, erase delay, form questions, emergency res
 
 Found while reviewing slice 1, for the slices that can act on them:
 
-- **Slice 2**: when an exclusion would block others, ask the depositor which of THEIR phones they still
-  trust ([the devices kept](../protocols/vss-dossiers.md#a-dossier-is-one-signed-log)).
+- **Slice 2**: when an exclusion would block others, ask the depositor which of those phones they
+  still trust, and show who would then read: keeping a phone also trusts everybody it brought. Send ONLY
+  phones the exclusion would block; the rule accepts any, and one sent needlessly survives a later
+  exclusion of whoever brought it ([the devices kept](../protocols/vss-dossiers.md#a-dossier-is-one-signed-log)).
 - **Slice 3**: tell the referents when a colleague's account is deleted: the chain keeps them in post
   until somebody removes them.
 - **Before the switch is flipped**: check that nothing in front of our nginx writes an access line for

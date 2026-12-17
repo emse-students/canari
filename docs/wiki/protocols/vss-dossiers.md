@@ -232,7 +232,8 @@ to its own copy of the code. An entry repeating the code would hand the referent
   hour and to its price. Nothing remembers it: one `open` creates one dossier. **The price rises with the
   flood**: 18 zero bits (about a second on a phone), one more for every 30 reports FILED in that
   dispositif this hour, up to 24. A refused report counts for nothing, or forgeries would close the scheme. A challenge
-  bought before the rise is refused (`price-rose`, the app pays again). It is a cost, not a guarantee: a
+  bought before the rise is refused (`price-rose`, the app pays again), and each report is judged on the
+  place it takes in the hour, so sending them all at once gains nothing. It is a cost, not a guarantee: a
   graphics card pays it in seconds.
 - At 500 reports in an hour a dispositif refuses, for the disk's sake: an error is logged and the app shows
   the emergency contacts. The counter lives in Redis, so no row dates a report.
@@ -251,15 +252,15 @@ over a clock:
 | | Ordinary entries stop at | One writer's share | Beyond that |
 | --- | --- | --- | --- |
 | Chain (2000) | 1200 | 150 and 256 KiB, unless root | two-person acts to 1600; the root, `leave` and removing one's own phone to the end |
-| Dossier (2000, 16 MiB) | the referents together: 1400, 4 MiB | 700, 2 MiB | handovers and owed rekeys to 1800, 14 MiB; the depositor alone to the end |
+| Dossier (2000, 16 MiB) | the referents together: 1400, 4 MiB | 700, 2 MiB | handovers and owed rekeys to 1800, 14 MiB; the depositor alone to the end, their messages to 1950, 15 MiB |
 
 - The referents' total never counts against the depositor, whose share starts again with a new code.
 - An admission is a handover when it gives a key the reader LACKS, the first time that writer admits them. A
   rekey often names a newcomer first: they hold the last key and not the past, so "holds the current key"
   is no test, in the app either (`owed_admissions`).
 - Faults and the repairs that follow have their own share, 50 a writer: a full talk must not stop a repair.
-- An account signs in 20 phones for itself over its life: each phone come and gone costs every dossier two
-  entries nobody may refuse.
+- An account has 20 phones over its life, whoever added them, unless the root adds one: each phone come and
+  gone costs every dossier two entries nobody may refuse.
 
 An entry that changes nothing is refused as `idle`: a fault told twice, a rekey when nobody has left
 and no fault is reported, an admission that gives nothing. A read answers about 1 MiB at a time with the log's length, and is asked again
