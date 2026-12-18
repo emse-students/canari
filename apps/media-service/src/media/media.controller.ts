@@ -109,6 +109,7 @@ import { SINGLE_REQUEST_MAX_BYTES, SingleRequestBodyGuard } from './single-reque
 import { handedRetention, mediaRetention, type MediaRetentionDays } from './retention-settings';
 import { requireUploadedFile, uploadedFileBuffer, uploadedFileMime } from './uploaded-file';
 import { RouteParams } from '../common/route-params';
+import { parsePublicAssetName, trueExtensionOf } from './public-asset-name';
 
 const CHUNK_MAX_BYTES = 50 * 1024 * 1024;
 
@@ -252,6 +253,11 @@ export class MediaController {
    * service states. Not its expiry: nginx and core authenticated the request when it arrived, and a
    * large file can outlast the token on the way ({@link datingAccessToken}). `undefined` when there is none, or it does not verify: the upload is then judged
    * old by the erased-owner record, which refuses it only for an erased owner.
+   *
+   * NO TOKEN IS THE NORMAL CASE FOR A GUEST (2026-12-17): a guest's file on a public form is stored
+   * under the synthetic owner `guest-form:<formId>`, social-service forwards no `Authorization`,
+   * and the upload is undated on purpose. That owner names no account, so it is never in the
+   * erased-owner record and the undated upload cannot be refused by it.
    */
   private formFileIssuedAt(authorization: string | undefined, ownerId: string): number | undefined {
     if (!authorization?.startsWith('Bearer ')) {
@@ -596,11 +602,38 @@ export class MediaController {
   // ---------------------------------------------------------------------------
   // GET /media/public/:id - no JWT (nginx should expose only this prefix publicly)
   // ---------------------------------------------------------------------------
+  /**
+   * Serves a public image under its bare id (`public/<id>`, the old address, kept for installed
+   * clients and stored URLs) or under its TRUE name (`public/<id>.webp`): the same object, the same
+   * headers. A name that carries the wrong extension is redirected to the right one, never served
+   * as spelt ({@link parsePublicAssetName}).
+   */
   @Get('public/:id')
-  async downloadPublic(@Param('id') id: string, @Res() res: Response): Promise<void> {
+  async downloadPublic(
+    @Param('id') name: string,
+    @Req() req: Request,
+    @Res() res: Response
+  ): Promise<void> {
+    const { id, extension } = parsePublicAssetName(name);
     const result = await this.mediaService.downloadPublic(id);
     if (result.status !== 'ok' || !result.data) {
       throw new NotFoundException('Media not found');
+    }
+    const truth = trueExtensionOf(result.contentType);
+    if (extension !== null && truth !== null && extension !== truth) {
+      // BUILT FROM A FIXED PREFIX, never from the request's own path: a trailing slash or any other
+      // spelling of the same route would otherwise be copied into the Location and loop for ever.
+      // The query (`?v=` buster) is kept; the 301 is as immutable as the 200 it points at.
+      const query = req.originalUrl.includes('?')
+        ? req.originalUrl.slice(req.originalUrl.indexOf('?'))
+        : '';
+      this.logger.debug(`public asset ${id} asked as .${extension}, it is .${truth} - redirected`);
+      res.setHeader(
+        'Cache-Control',
+        `public, max-age=${PUBLIC_ASSET_CACHE_MAX_AGE_SEC}, immutable`
+      );
+      res.redirect(301, `/api/media/public/${id}.${truth}${query}`);
+      return;
     }
     res.setHeader('Content-Type', result.contentType);
     res.setHeader('Content-Length', result.data.length);
@@ -1205,8 +1238,9 @@ export class MediaController {
   // POST /media/internal/form-file - store the file of a form's FILE question
   // ---------------------------------------------------------------------------
   /**
-   * Stores a form answer's file (a CV) as class `form-file`, PLAINTEXT, for the member named by
-   * `ownerId`. Sole consumer: social-service's `POST /forms/:id/files`, which authenticated the
+   * Stores a form answer's file (a CV) as class `form-file`, PLAINTEXT, for the uploader named by
+   * `ownerId`: a member, or - for a guest's file on a public form - the synthetic owner
+   * `guest-form:<formId>`, with no token. Sole consumer: social-service's `POST /forms/:id/files`, which authenticated the
    * member, checked the form and the question, the size and the type (read from the bytes) before
    * calling. No user JWT: the caller is a service. The object is readable only through
    * `GET internal/form-file/:id` - see `form-file` on {@link RetentionClass}.

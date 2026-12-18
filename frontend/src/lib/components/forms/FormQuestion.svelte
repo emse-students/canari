@@ -13,6 +13,10 @@
   import {
     FILE_RETENTION_DEFAULT_DAYS,
     FORM_FILE_ACCEPT,
+    FORM_FILE_MAX_BYTES,
+    GUEST_FILE_FORM_QUOTA,
+    GUEST_FILE_GLOBAL_QUOTA,
+    GUEST_FILE_MAX_BYTES,
     pickedFileProblem,
   } from '$lib/forms/fileQuestion';
   import { refusalCode, refusalStatus } from '$lib/utils/apiRefusal';
@@ -69,6 +73,8 @@
     ) => Promise<UploadedAnswerFile>;
     /** The line under a FILE picker: who reads the file and when it goes. Defaults to the form's. */
     fileHint?: string;
+    /** The largest file this question takes, in bytes: 8 MiB for a member, 5 MB for a guest. */
+    fileMaxBytes?: number;
     /** What a 429 (too many files uploaded and not sent) reads as. Defaults to the form's. */
     fileTooManyError?: string;
     /**
@@ -95,6 +101,7 @@
     uploadFile = (itemId, file, transport) => uploadFormAnswerFile(formId, itemId, file, transport),
     fileHint,
     fileTooManyError,
+    fileMaxBytes = FORM_FILE_MAX_BYTES,
     error = null,
   }: Props = $props();
 
@@ -139,7 +146,7 @@
   /** ONE answer file, picked or dropped: the same refusal, then the same upload. */
   async function takeFile(file: File) {
     if (disabled || uploading) return;
-    fileError = pickedFileProblem(file);
+    fileError = pickedFileProblem(file, fileMaxBytes);
     if (fileError) {
       Log.d(
         'FormQuestion',
@@ -177,11 +184,17 @@
       fileError =
         code === OWNER_ERASED
           ? m.form_file_error_account_erased()
-          : status === 413
-            ? m.form_file_error_size()
-            : status === 429
-              ? (fileTooManyError ?? m.form_file_error_too_many())
-              : m.form_file_error_generic();
+          : code === GUEST_FILE_FORM_QUOTA
+            ? m.form_file_error_guest_form_quota()
+            : code === GUEST_FILE_GLOBAL_QUOTA
+              ? m.form_file_error_guest_unavailable()
+              : status === 413
+                ? fileMaxBytes === GUEST_FILE_MAX_BYTES
+                  ? m.form_file_error_size_guest()
+                  : m.form_file_error_size()
+                : status === 429
+                  ? (fileTooManyError ?? m.form_file_error_too_many())
+                  : m.form_file_error_generic();
     } finally {
       if (upload?.controller === current.controller) upload = null;
     }

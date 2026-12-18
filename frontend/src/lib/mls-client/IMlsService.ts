@@ -2243,6 +2243,15 @@ export interface IMlsService {
    */
   getGroupRosters(groupIds: string[]): Promise<GroupRosterBatch>;
   /**
+   * Reads the rows of many groups in ONE request and hands each to the next
+   * {@link getGroupServerStatus} / {@link getGroupMeta} of that id, which then sends nothing. For a
+   * pass about to read one row per group: N distinct addresses become one. Never throws. The pass
+   * calls {@link releasePrimedGroupRows} when it ends. Absent on a service with no server behind it.
+   */
+  primeGroupRows?(groupIds: string[]): Promise<void>;
+  /** Drops the rows {@link primeGroupRows} read that no reader took. */
+  releasePrimedGroupRows?(groupIds: string[]): Promise<void>;
+  /**
    * Which of `identities` (leaves of `groupId`'s tree, `userId:deviceId`) belong to a revoked device
    * - the revocation read a KEY group has. Asked by `GET /api/mls/groups/:groupId/revoked-leaves`
    * (the group's device keys and the revoked ones among them, no tree sent), and by the chunked

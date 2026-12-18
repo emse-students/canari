@@ -78,7 +78,7 @@ describe('FormBuilder - a question image', () => {
     expect(upload).toHaveBeenCalledWith(file);
     expect(state.item.imageUrl).toBe(URL_A);
     const thumb = target.querySelector('img') as HTMLImageElement;
-    expect(thumb.getAttribute('src')).toMatch(/11111111-1111-4111-8111-111111111111$/);
+    expect(thumb.getAttribute('src')).toMatch(/11111111-1111-4111-8111-111111111111\.webp$/);
     // The preview shows the whole picture, never a crop.
     expect(thumb.className).toContain('object-contain');
     expect(thumb.className).not.toContain('object-cover');

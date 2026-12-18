@@ -11,9 +11,14 @@
   import {
     getPublicForm,
     submitPublicForm,
+    uploadPublicFormFile,
     PublicFormUnavailableError,
     type PublicForm,
+    type UploadedAnswerFile,
   } from '$lib/forms/api';
+  import { SvelteSet } from 'svelte/reactivity';
+  import { GUEST_FILE_MAX_BYTES, FILE_QUESTION_TYPE } from '$lib/forms/fileQuestion';
+  import type { XhrUploadOptions } from '$lib/utils/uploadXhr';
   import {
     firstMissingAnswer,
     formatAmount,
@@ -113,6 +118,39 @@
   /** The promo and formation, status, campus the form asks a guest to declare ("A propos de vous"). */
   let declared = $state(emptyDeclaredValues());
   let declaredChecked = $state(false);
+  /** The FILE questions still uploading: a send is refused until each has its id (or is cancelled). */
+  const uploadingFiles = new SvelteSet<string>();
+  /**
+   * The claim of every file this visit uploaded, `fileId -> claim`. Kept in memory only, like the
+   * guest's receipt: the claim is shown once by the server and the answer must quote it, so a file
+   * id without its claim (another guest's, say) attaches nothing.
+   */
+  const fileClaims: Record<string, string> = {};
+
+  /** A FILE question's upload: the guest route, remembering the claim it answers. */
+  async function uploadGuestFile(
+    itemId: string,
+    file: File,
+    transport: XhrUploadOptions
+  ): Promise<UploadedAnswerFile> {
+    const uploaded = await uploadPublicFormFile(formId, itemId, file, transport);
+    fileClaims[uploaded.fileId] = uploaded.claim;
+    Log.d('PublicForm', `file uploaded for ${itemId}: ${uploaded.sizeBytes} B`);
+    return uploaded;
+  }
+
+  /** The claims of the files the answer cites - the visible FILE questions' ids, nothing else. */
+  function claimsOfAnswer(answers: Record<string, unknown>): { fileId: string; claim: string }[] {
+    const claims: { fileId: string; claim: string }[] = [];
+    for (const item of visibleItems) {
+      if (item.type !== FILE_QUESTION_TYPE) continue;
+      const fileId = answers[item.id];
+      if (typeof fileId === 'string' && fileClaims[fileId]) {
+        claims.push({ fileId, claim: fileClaims[fileId] });
+      }
+    }
+    return claims;
+  }
 
   /** What the form asks a guest about who they are; nothing by default (owner, 2026-11-06). */
   const askedFields = $derived(askedGuestFields(form?.guestFields));
@@ -184,6 +222,12 @@
 
   async function handleSubmit(payerEmail?: string) {
     if (!form || submitting || blocked) return;
+    if (uploadingFiles.size > 0) {
+      // Refused, not queued: an optional file would otherwise go out empty while the guest thinks it is attached.
+      Log.d('PublicForm', `submit refused: ${uploadingFiles.size} file(s) still uploading`);
+      error = m.form_file_wait_upload();
+      return;
+    }
     const missing = firstMissingAnswer(visibleItems, selections, gridSwitch);
     missingAnswer = missing;
     if (missing?.itemId === null) {
@@ -235,8 +279,10 @@
     error = '';
     submitting = true;
     try {
+      const answers = visibleAnswers(visibleItems, selections);
       const reply = await submitPublicForm(form.id, {
-        answers: visibleAnswers(visibleItems, selections),
+        answers,
+        fileClaims: claimsOfAnswer(answers),
         website: honeypot,
         ...guestIdentityPayload(askedFields, guestIdentity),
         ...declaredPayload(askedDeclared, declared),
@@ -433,6 +479,13 @@
               optionClosed={(option) => !!option.id && price.unavailableOptionIds.has(option.id)}
               optionFull={(option) => isOptionFull(form?.fullOptions, item.id, option.id)}
               error={questionError(item)}
+              fileRetentionDays={form.fileRetentionDays}
+              fileMaxBytes={GUEST_FILE_MAX_BYTES}
+              uploadFile={uploadGuestFile}
+              fileHint={m.form_file_hint_guest({ days: form.fileRetentionDays ?? 7 })}
+              fileTooManyError={m.form_file_error_guest_limit()}
+              onUploadingChange={(busy) =>
+                busy ? uploadingFiles.add(item.id) : uploadingFiles.delete(item.id)}
             />
           {/if}
         {/each}

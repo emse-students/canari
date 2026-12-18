@@ -28,6 +28,7 @@ import {
   FILE_RETENTION_MIN_DAYS,
   FORM_ITEM_ID_MAX_LENGTH,
 } from '../form-files.service';
+import { GUEST_FILE_CLAIM_RE } from '../guest-file-limits';
 import { SUPPORTED_QUESTION_TYPES } from './question-types';
 import { isFormBlock } from '../form-blocks';
 import { OPTION_QUOTA_MAX } from '../option-quota';
@@ -581,6 +582,19 @@ export class DeclaredIdentityDto {
   declaredCampus?: string;
 }
 
+/** The most file claims one guest answer may carry: a form has far fewer file questions. */
+export const GUEST_FILE_CLAIMS_MAX = 20;
+
+/** One guest file and the secret its upload answered: `fileId` is a media id, `claim` 32 hex digits. */
+export class GuestFileClaimDto {
+  @IsUUID()
+  fileId: string;
+
+  @IsString()
+  @Matches(GUEST_FILE_CLAIM_RE)
+  claim: string;
+}
+
 /**
  * A guest's answer to a public form: the answers, how they pay when the form charges, and - only
  * when the form asks for them (`guest-identity.ts`, owner 2026-11-06) - a name and an e-mail. No
@@ -635,6 +649,19 @@ export class GuestSubmitFormDto extends DeclaredIdentityDto {
   @IsOptional()
   @MaxLength(500)
   website?: string;
+
+  /**
+   * The claims of the files this answer cites (the secret `POST /public/forms/:id/files` answered
+   * once), one per file question. A list, not a map: a bounded shape the request-body budget can
+   * count (`request-body-leaves.spec.ts`). Judged in `FormFilesService.attachGuest`, which attaches
+   * nothing without the right secret.
+   */
+  @IsOptional()
+  @IsArray()
+  @ArrayMaxSize(GUEST_FILE_CLAIMS_MAX)
+  @ValidateNested({ each: true })
+  @Type(() => GuestFileClaimDto)
+  fileClaims?: GuestFileClaimDto[];
 }
 
 /**

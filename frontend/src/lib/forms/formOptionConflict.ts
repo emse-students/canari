@@ -70,8 +70,6 @@ export function formConflictMessage(code: FormConfigConflict): string {
       return m.form_option_conflict_public_audience();
     case 'FORM_PUBLIC_COTISATION_GRANT':
       return m.form_option_conflict_public_grant();
-    case 'FORM_PUBLIC_FILE':
-      return m.form_option_conflict_public_file();
     case 'FORM_PUBLIC_GUEST_TIER_UNAVAILABLE':
       return m.form_option_conflict_public_guest_tier();
   }

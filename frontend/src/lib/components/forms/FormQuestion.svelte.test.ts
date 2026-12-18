@@ -284,7 +284,7 @@ describe('FormQuestion - a file on its way', () => {
     );
     const img = target.querySelector('figure img') as HTMLImageElement;
     expect(img.getAttribute('src')).toMatch(
-      /\/api\/media\/public\/11111111-1111-4111-8111-111111111111$/
+      /\/api\/media\/public\/11111111-1111-4111-8111-111111111111\.webp$/
     );
     expect(img.getAttribute('alt')).toBe('Le menu du gala');
     expect(img.getAttribute('loading')).toBe('lazy');
