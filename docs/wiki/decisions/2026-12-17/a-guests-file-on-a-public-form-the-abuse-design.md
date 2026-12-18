@@ -17,12 +17,18 @@ One file of at most **5 MB** per answer; a limit per address; a global quota; a 
 never linked to a submitted answer. **No scan**: images and PDF only, and the server never opens or parses a
 guest's file. This page designs the mechanism around those five lines and adds nothing to them but the means.
 
+## Tone: "vous" (owner, 2026-12-18)
+
+**A public form filled by outside guests addresses them as "vous"**, in every string the guest reads (the file hint,
+the refusal sentences, the page). The owner's choice of 2026-12-18; it applies as well to the VSS reporting pages, which
+are another session's work. (Members' own pages keep "tu".)
+
 ## Why a guest is not a member (the facts this design stands on)
 
 | Fact | Where | Consequence |
 |---|---|---|
 | A member's upload is bounded by WHO they are: eligible to answer, 10 unsent files, an uploader id on every row | `FormFilesService.upload`, `form_files` | A guest has no id: the bound has to come from the address and from totals |
-| An address is already a pseudonymous, keyed, per-form key: `guestVisitorKey(formId, address)` (HMAC, HKDF-derived key), cleared once it stops counting | `guest-visitor.ts` | The per-address limit reuses it: no new identity, no new personal data |
+| An address is already a pseudonymous, keyed, per-form key: `guestVisitorKey(formId, address)` (HMAC, HKDF-derived key), cleared when the purge takes the file's blob (while a file is stored it counts, sent or not) | `guest-visitor.ts` | The per-address limit reuses it: no new identity, no new personal data |
 | The answer's file is claimed in the answer's transaction: id, form, question, UPLOADER, not purged | `FormFilesService.attach` | The guest claim cannot name an uploader: it needs a secret only the uploader holds |
 | The 24 h purge of unsent uploads already exists and is a database allowlist (`form_files`) | `file-retention-purge.ts` | The guest purge is the same pass over the same table; no second job |
 | A PDF is stored untouched, an image is re-encoded (EXIF removed) | media-service, class `form-file` | Re-encoding is also what stops a polyglot image: the stored bytes are the encoder's, not the sender's |
@@ -31,7 +37,11 @@ guest's file. This page designs the mechanism around those five lines and adds n
 ## The threats, in the order they cost something
 
 1. **Storage fill.** A script uploads 5 MB files until the disk is full. This is the one that can take the
-   platform down, so it is bounded by TWO independent totals, not by a rate.
+   platform down, so it is bounded by TWO independent totals, not by a rate. **The totals count every guest
+   file still STORED, sent with an answer or not** (review of #5025, 2026-12-18): the first draft counted unsent
+   files only, and a file leaves every cap at submit while living `fileRetentionDays` more, so one address could
+   upload three, submit, and repeat for tens of gigabytes a day with every quota near zero. A stored file counts
+   until the purge takes its blob.
 2. **Hosting for others.** A form link used as a free file host for a stranger. Bounded by the 24 h purge (an upload
    nobody attaches to a submitted answer is gone in a day) and by the per-address limit.
 3. **A hostile file reaching a manager.** Bounded by the accepted types, the re-encode, the attachment-only
@@ -63,9 +73,9 @@ applied to a file, with the same rule: a secret in the browser's memory, never i
 
 | Limit | Value (recommended) | Counted as | Refusal |
 |---|---|---|---|
-| Per address and form | **3** unsent files | rows with this `guestVisitorKey`, this form, not attached, not purged | 429 `GUEST_FILE_LIMIT` |
-| Per form | **200 unsent files and 400 MB** | the same rows, form-wide | 429 `GUEST_FILE_FORM_QUOTA` |
-| Global | **2 GB of unsent guest files** | the same rows, every form | 503 `GUEST_FILE_GLOBAL_QUOTA`, logged at ERROR (it means the platform is being filled) |
+| Per address and form | **3** unsent files, and **30** stored files (the second added in review, not the owner's number) | rows with this `guestVisitorKey` and this form, not purged: the 3 counts the unsent ones, the 30 every one | 429 `GUEST_FILE_LIMIT` |
+| Per form | **200 files and 400 MB** | every guest row of the form not yet purged, sent or not | 429 `GUEST_FILE_FORM_QUOTA` |
+| Global | **2 GB of guest files** | the same rows, every form | 503 `GUEST_FILE_GLOBAL_QUOTA`, logged at ERROR (it means the platform is being filled) |
 
 The three numbers are constants in one file, `guest-file-limits.ts`, with a test that pins each, so a change is a
 visible diff (the same discipline as `GUEST_PENDING_CEILING`). The per-address value is 3 like the paid-answer
@@ -85,7 +95,7 @@ words are a message key (Paraglide), never a literal.
 
 - **One migration, additive and backward compatible**: `form_files.uploaderId` becomes nullable with a CHECK that
   exactly one of (`uploaderId`) or (`claimHash` and `guestVisitorKey`) is set; two columns, `claimHash text`,
-  `guestVisitorKey text`; one partial index on `(formId, guestVisitorKey) WHERE attachedAt IS NULL`. Old servers
+  `guestVisitorKey text`; one partial index on `(formId, guestVisitorKey) WHERE claimHash IS NOT NULL AND purgedAt IS NULL` (the rows the counts read: a guest's stored files). Old servers
   never read a NULL uploader (they cannot create one), so the order is migrate first, deploy second.
 - **The save rule changes by one pair**: `FORM_PUBLIC_FILE` is dropped from the shared option table (both copies,
   byte for byte); `FORM_ANONYMOUS_FILE` stays (a file still names its sender in the manager's sight, and an

@@ -27,6 +27,7 @@ import {
   GUEST_FILE_LIMIT,
   GUEST_FILE_MAX_BYTES,
   GUEST_FILE_PER_ADDRESS,
+  GUEST_FILE_PER_ADDRESS_STORED,
   GUEST_FILE_PER_FORM,
   guestFileOwnerId,
   hashFileClaim,
@@ -416,11 +417,20 @@ export class FormFilesService {
   }
 
   /**
-   * Refuses a guest upload of `incomingBytes` that one of the three limits would exceed. A guest's
-   * UNSENT file counts from its row until the purge takes it (`claimHash` set, `submissionId` and
-   * `purgedAt` null): that is disk in use, so a file past its day that the purge has not reached yet
-   * still counts - never a clock. Order: the visitor's own limit first (a flooder learns its own
-   * wall), the form's, then the platform's.
+   * Refuses a guest upload of `incomingBytes` that one of the limits would exceed. Two different
+   * things are counted, and mixing them was the first draft's hole:
+   *
+   * - what a visitor holds UNSENT (`GUEST_FILE_PER_ADDRESS`): a flow limit, which a sent answer
+   *   releases - it is what stops one address parking files nobody will answer with;
+   * - what is STORED, sent or not (every guest row not yet purged: the per-form 200 files and 400
+   *   MB, the 2 GB overall, and `GUEST_FILE_PER_ADDRESS_STORED` per address and form): disk in use. A
+   *   file leaves the unsent state at submit but lives `fileRetentionDays` more, so counting only
+   *   unsent rows let one address loop upload, submit, upload and store gigabytes while every
+   *   quota read zero. A row counts until the purge takes its blob (`purgedAt`), never by a clock.
+   *
+   * Order: the visitor's own limits first (a flooder learns its own wall), the form's, then the
+   * platform's. Called twice per upload: once before the bytes travel (cheap, no lock, so a
+   * refused flood never stores a blob) and once under the lock, which is the gate.
    */
   private async assertGuestRoom(
     db: Pick<EntityManager, 'query'>,
@@ -429,25 +439,33 @@ export class FormFilesService {
     incomingBytes: number
   ): Promise<void> {
     const [row] = (await db.query(
-      `SELECT count(*) FILTER (WHERE "formId" = $1 AND "guestVisitorKey" = $2)::int AS mine,
+      `SELECT count(*) FILTER (WHERE "formId" = $1 AND "guestVisitorKey" = $2
+                                 AND "submissionId" IS NULL)::int AS unsent,
+              count(*) FILTER (WHERE "formId" = $1 AND "guestVisitorKey" = $2)::int AS stored_mine,
               count(*) FILTER (WHERE "formId" = $1)::int AS form_files,
               COALESCE(sum("sizeBytes") FILTER (WHERE "formId" = $1), 0)::bigint AS form_bytes,
               COALESCE(sum("sizeBytes"), 0)::bigint AS global_bytes
          FROM form_files
-        WHERE "claimHash" IS NOT NULL AND "submissionId" IS NULL AND "purgedAt" IS NULL`,
+        WHERE "claimHash" IS NOT NULL AND "purgedAt" IS NULL`,
       [formId, visitorKey]
-    )) as Array<{ mine: number; form_files: number; form_bytes: string; global_bytes: string }>;
+    )) as Array<{
+      unsent: number;
+      stored_mine: number;
+      form_files: number;
+      form_bytes: string;
+      global_bytes: string;
+    }>;
     const formBytes = Number(row.form_bytes);
     const globalBytes = Number(row.global_bytes);
-    if (row.mine >= GUEST_FILE_PER_ADDRESS) {
+    if (row.unsent >= GUEST_FILE_PER_ADDRESS || row.stored_mine >= GUEST_FILE_PER_ADDRESS_STORED) {
       this.logger.warn(
-        `[FORM_FILES] guest upload refused: a visitor holds ${row.mine} unsent files on form=${formId.slice(0, 8)}`
+        `[FORM_FILES] guest upload refused: a visitor holds ${row.unsent} unsent and ${row.stored_mine} stored files on form=${formId.slice(0, 8)}`
       );
       throw new HttpException(
         {
           statusCode: HttpStatus.TOO_MANY_REQUESTS,
           code: GUEST_FILE_LIMIT,
-          message: 'Too many files waiting to be sent from this address. Send your answer first.',
+          message: 'Too many files from this address on this form. Send your answer first.',
         },
         HttpStatus.TOO_MANY_REQUESTS
       );
@@ -457,7 +475,7 @@ export class FormFilesService {
       formBytes + incomingBytes > GUEST_FILE_FORM_BYTES
     ) {
       this.logger.warn(
-        `[FORM_FILES] guest upload refused: form=${formId.slice(0, 8)} holds ${row.form_files} unsent files, ${formBytes} B`
+        `[FORM_FILES] guest upload refused: form=${formId.slice(0, 8)} stores ${row.form_files} guest files, ${formBytes} B`
       );
       throw new HttpException(
         {
@@ -471,7 +489,7 @@ export class FormFilesService {
     if (globalBytes + incomingBytes > GUEST_FILE_GLOBAL_BYTES) {
       // Totals only, never an address or a form: it means the platform is being filled.
       this.logger.error(
-        `[FORM_FILES] guest file quota reached: ${globalBytes} B unsent of ${GUEST_FILE_GLOBAL_BYTES} B, incoming ${incomingBytes} B`
+        `[FORM_FILES] guest file quota reached: ${globalBytes} B stored of ${GUEST_FILE_GLOBAL_BYTES} B, incoming ${incomingBytes} B`
       );
       throw new HttpException(
         {
@@ -576,8 +594,9 @@ export class FormFilesService {
    * Ties the files a GUEST's answer cites to it, inside the submission's transaction: the member
    * rule with the claim in place of the uploader. The row must be a guest's (no uploader), of THIS
    * form and question, unpurged, unsent and inside its window, and its `claimHash` must be the hash
-   * of the claim the answer quotes - a file id without its claim attaches nothing. The visitor key,
-   * which only counted the unsent file, is cleared in the same write.
+   * of the claim the answer quotes - a file id without its claim attaches nothing. The visitor key
+   * STAYS while the file is stored: it counts the visitor's stored files (`assertGuestRoom`), and
+   * the purge clears it with the blob.
    *
    * @throws BadRequestException when a file is not claimable; the submission rolls back with it.
    */
@@ -594,8 +613,7 @@ export class FormFilesService {
           ? ((await manager.query(
               `WITH claimed AS (
                UPDATE form_files
-                  SET "submissionId" = $1, "attachedAt" = GREATEST(NOW(), $2::timestamptz),
-                      "guestVisitorKey" = NULL
+                  SET "submissionId" = $1, "attachedAt" = GREATEST(NOW(), $2::timestamptz)
                 WHERE id = $3 AND "formId" = $4 AND "itemId" = $5 AND "uploaderId" IS NULL
                   AND "claimHash" = $6 AND "purgedAt" IS NULL
                   AND (("submissionId" IS NULL

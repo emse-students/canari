@@ -16,11 +16,19 @@ export const GUEST_FILE_MAX_BYTES = 5 * 1024 * 1024;
 /** The unsent files one address may hold on one form (the paid-answer ceiling's number, PP5). */
 export const GUEST_FILE_PER_ADDRESS = 3;
 
-/** The unsent guest files one form may hold, and their total size: 200 files and 400 MB. */
+/**
+ * The guest files one address may have STORED on one form, sent or not, until each is purged: the
+ * bound on an upload-submit-upload loop, which the unsent limit alone releases at every submit. NOT
+ * the owner's number (2026-12-17 decided the five others): a reviewer's, the owner may change it.
+ * A room of guests behind one address shares it, so it sits well above what one person sends.
+ */
+export const GUEST_FILE_PER_ADDRESS_STORED = 30;
+
+/** The guest files one form may STORE (sent or not, not yet purged), and their size: 200 files and 400 MB. */
 export const GUEST_FILE_PER_FORM = 200;
 export const GUEST_FILE_FORM_BYTES = 400 * 1024 * 1024;
 
-/** The unsent guest files the whole platform may hold: 2 GB. The one that can take a disk down. */
+/** The guest files the whole platform may STORE (sent or not, not yet purged): 2 GB. The one that can take a disk down. */
 export const GUEST_FILE_GLOBAL_BYTES = 2 * 1024 * 1024 * 1024;
 
 /** The `code` of each refusal; the page words them (`answerBounds.ts`). */

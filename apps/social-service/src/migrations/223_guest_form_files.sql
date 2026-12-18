@@ -5,8 +5,8 @@
 -- guest's row names nobody: it carries
 -- - `claimHash`: the SHA-256 of a 128-bit secret shown to the uploader once; the submit must quote the
 --   secret for the row to be attached (a guest who learns another's file id attaches nothing);
--- - `guestVisitorKey`: the pseudonymous per-form visitor key (`guest-visitor.ts`), which only counts the
---   visitor's UNSENT files and is cleared the moment the file is attached.
+-- - `guestVisitorKey`: the pseudonymous per-form visitor key (`guest-visitor.ts`), which counts the
+--   visitor's files while they are stored and is cleared when the purge takes the blob.
 -- Exactly one of the two identities is set (the CHECK below): a member's row has an uploader and neither
 -- guest column, a guest's row has a claim hash and no uploader.
 --
@@ -42,7 +42,7 @@ $$;
 
 ALTER TABLE form_files VALIDATE CONSTRAINT form_files_one_identity;
 
--- The three counts of a guest upload read only a guest's unsent, unpurged rows.
-CREATE INDEX IF NOT EXISTS form_files_guest_unsent_idx
+-- The counts of a guest upload read a guest's STORED rows, sent or not: every row not yet purged.
+CREATE INDEX IF NOT EXISTS form_files_guest_stored_idx
   ON form_files ("formId", "guestVisitorKey")
-  WHERE "claimHash" IS NOT NULL AND "submissionId" IS NULL AND "purgedAt" IS NULL;
+  WHERE "claimHash" IS NOT NULL AND "purgedAt" IS NULL;

@@ -35,6 +35,7 @@ import {
   GUEST_FILE_LIMIT,
   GUEST_FILE_MAX_BYTES,
   GUEST_FILE_PER_ADDRESS,
+  GUEST_FILE_PER_ADDRESS_STORED,
   GUEST_FILE_PER_FORM,
   guestFileOwnerId,
   hashFileClaim,
@@ -135,7 +136,7 @@ maybe('a guest file against PostgreSQL (migration 223)', () => {
       `INSERT INTO form_files (id, "formId", "itemId", "uploaderId", "claimHash", "guestVisitorKey",
          "contentType", "fileName", "sizeBytes", "submissionId", "attachedAt", "createdAt")
        SELECT gen_random_uuid(), $1, 'q_cv', NULL, md5(random()::text),
-              CASE WHEN $6::uuid IS NULL THEN COALESCE($4, 'seed-' || n) ELSE NULL END,
+              COALESCE($4, 'seed-' || n),
               'application/pdf', 'cv.pdf', $3, $6::uuid,
               CASE WHEN $6::uuid IS NULL THEN NULL ELSE NOW() - make_interval(hours => $5::int) END,
               NOW() - make_interval(hours => $5::int)
@@ -218,6 +219,7 @@ maybe('a guest file against PostgreSQL (migration 223)', () => {
     await q(`DELETE FROM submissions`);
     blobs.clear();
     purgeCalls.length = 0;
+    http.post.mockClear();
     storedSize = PDF.length;
     served = {
       items: ITEMS,
@@ -324,7 +326,7 @@ maybe('a guest file against PostgreSQL (migration 223)', () => {
       expect(blobs.size).toBe(GUEST_FILE_PER_ADDRESS);
       takeLogged(
         'warn',
-        /^\[FORM_FILES\] guest upload refused: a visitor holds 3 unsent files on form=[0-9a-f]{8}$/,
+        /^\[FORM_FILES\] guest upload refused: a visitor holds 3 unsent and \d+ stored files on form=[0-9a-f]{8}$/,
         {
           min: 9,
           max: 18,
@@ -348,22 +350,45 @@ maybe('a guest file against PostgreSQL (migration 223)', () => {
       await expect(upload(1)).rejects.toThrow(HttpException);
       takeLogged(
         'warn',
-        /^\[FORM_FILES\] guest upload refused: a visitor holds 3 unsent files on form=[0-9a-f]{8}$/
+        /^\[FORM_FILES\] guest upload refused: a visitor holds 3 unsent and \d+ stored files on form=[0-9a-f]{8}$/
       );
     });
 
-    it('per address: a sent file stops counting (its visitor key is cleared on attach)', async () => {
+    it('per address: a sent file frees its unsent slot, not its stored one', async () => {
       const first = await upload(1);
       await upload(1);
       await upload(1);
       await expect(upload(1)).rejects.toThrow(HttpException);
       takeLogged(
         'warn',
-        /^\[FORM_FILES\] guest upload refused: a visitor holds 3 unsent files on form=[0-9a-f]{8}$/
+        /^\[FORM_FILES\] guest upload refused: a visitor holds 3 unsent and \d+ stored files on form=[0-9a-f]{8}$/
       );
       await attachGuest(await submission(), first.fileId, first.claim);
       await upload(1);
       expect(await count(FORM_A)).toBe(4);
+    });
+
+    // THE LOOP (review of #5025): a file leaves the unsent state at submit and lives its retention
+    // after it, so a limit that counted unsent rows only let ONE address upload three, submit, and
+    // repeat for gigabytes. Control: the stored count reverted to unsent rows -> the 31st goes through.
+    it(`per address: upload, submit, upload again - ${GUEST_FILE_PER_ADDRESS_STORED} STORED files and not one more`, async () => {
+      for (let i = 0; i < GUEST_FILE_PER_ADDRESS_STORED; i++) {
+        const out = await upload(1);
+        await attachGuest(await submission(), out.fileId, out.claim);
+      }
+      await expect(upload(1)).rejects.toThrow(HttpException);
+      takeLogged(
+        'warn',
+        /^\[FORM_FILES\] guest upload refused: a visitor holds 0 unsent and 30 stored files on form=[0-9a-f]{8}$/
+      );
+      // Another address is not at it; the purge of a stored file frees its place.
+      await upload(2);
+      await q(
+        `UPDATE form_files SET "purgedAt" = NOW(), "guestVisitorKey" = NULL
+          WHERE "guestVisitorKey" = $1 AND "submissionId" IS NOT NULL`,
+        [guestVisitorKey(FORM_A, address(1))]
+      );
+      await upload(1);
     });
 
     it(`per form: ${GUEST_FILE_PER_FORM} unsent files and not one more`, async () => {
@@ -378,7 +403,7 @@ maybe('a guest file against PostgreSQL (migration 223)', () => {
       await upload(1, FORM_B);
       takeLogged(
         'warn',
-        /^\[FORM_FILES\] guest upload refused: form=[0-9a-f]{8} holds 200 unsent files, \d+ B$/,
+        /^\[FORM_FILES\] guest upload refused: form=[0-9a-f]{8} stores 200 guest files, \d+ B$/,
         {
           min: 12,
           max: 23,
@@ -403,7 +428,7 @@ maybe('a guest file against PostgreSQL (migration 223)', () => {
       expect(refusals.map(codeOf)).toEqual(Array(11).fill(GUEST_FILE_FORM_QUOTA));
       takeLogged(
         'warn',
-        /^\[FORM_FILES\] guest upload refused: form=[0-9a-f]{8} holds \d+ unsent files, \d+ B$/,
+        /^\[FORM_FILES\] guest upload refused: form=[0-9a-f]{8} stores \d+ guest files, \d+ B$/,
         {
           min: 11,
           max: 22,
@@ -427,7 +452,7 @@ maybe('a guest file against PostgreSQL (migration 223)', () => {
       expect(refusals.map(codeOf)).toEqual(Array(4).fill(GUEST_FILE_FORM_QUOTA));
       takeLogged(
         'warn',
-        /^\[FORM_FILES\] guest upload refused: form=[0-9a-f]{8} holds \d+ unsent files, \d+ B$/,
+        /^\[FORM_FILES\] guest upload refused: form=[0-9a-f]{8} stores \d+ guest files, \d+ B$/,
         4
       );
       takeLogged(
@@ -453,28 +478,87 @@ maybe('a guest file against PostgreSQL (migration 223)', () => {
       // The line carries the totals and NOTHING that names a visitor or a form.
       takeLogged(
         'error',
-        /^\[FORM_FILES\] guest file quota reached: \d+ B unsent of 2147483648 B, incoming \d+ B$/,
+        /^\[FORM_FILES\] guest file quota reached: \d+ B stored of 2147483648 B, incoming \d+ B$/,
         { min: 11, max: 22 }
       );
     });
 
-    it('a file already sent does not count against any limit', async () => {
+    // A sent file is still disk in use until its retention purge. Control: the form and global counts
+    // restricted to unsent rows again -> each of the three below lets the next upload through.
+    it('per form: SENT files count against the 200 files and the 400 MB, until purged', async () => {
       const sub = await submission();
-      await seed({ formId: FORM_A, rows: 250, bytes: GUEST_FILE_FORM_BYTES, attachedTo: sub.id });
+      await seed({ formId: FORM_A, rows: GUEST_FILE_PER_FORM - 1, bytes: 10, attachedTo: sub.id });
       await upload(1);
-      expect(await count(FORM_A)).toBe(251);
+      await expect(upload(2)).rejects.toMatchObject({ status: 429 });
+      takeLogged(
+        'warn',
+        /^\[FORM_FILES\] guest upload refused: form=[0-9a-f]{8} stores 200 guest files, \d+ B$/
+      );
+      await q(`DELETE FROM form_files`);
+      storedSize = 5 * MIB;
+      await seed({
+        formId: FORM_A,
+        rows: 1,
+        bytes: GUEST_FILE_FORM_BYTES - 5 * MIB + 1,
+        attachedTo: sub.id,
+      });
+      await expect(upload(3)).rejects.toMatchObject({ status: 429 });
+      takeLogged(
+        'warn',
+        /^\[FORM_FILES\] guest upload refused: form=[0-9a-f]{8} stores \d+ guest files, \d+ B$/
+      );
+      // The byte quota is judged on the stored size, which the pre-check (the received size) may miss.
+      takeLogged(
+        'warn',
+        /^\[FORM_FILES\] [0-9a-f-]{36} lost the race for the last pending slot - taken back$/,
+        {
+          min: 0,
+          max: 1,
+        }
+      );
+      // Purged (blob gone): the place is free again.
+      await q(`UPDATE form_files SET "purgedAt" = NOW()`);
+      await upload(3);
+    });
+
+    it('global: SENT files count against the 2 GB', async () => {
+      storedSize = 5 * MIB;
+      const sub = await submission();
+      const rowsPerForm = 79;
+      for (let i = 0; i < 5; i++) {
+        await seed({ formId: randomUUID(), rows: rowsPerForm, bytes: 5 * MIB, attachedTo: sub.id });
+      }
+      const gap = GUEST_FILE_GLOBAL_BYTES - 5 * MIB - 5 * rowsPerForm * 5 * MIB;
+      await seed({ formId: randomUUID(), rows: 1, bytes: gap + 1, attachedTo: sub.id });
+      await expect(upload(1)).rejects.toMatchObject({ status: 503 });
+      takeLogged(
+        'error',
+        /^\[FORM_FILES\] guest file quota reached: \d+ B stored of 2147483648 B, incoming \d+ B$/
+      );
+    });
+
+    it('refuses a flood BEFORE storing a blob when a quota is already full', async () => {
+      await seed({ formId: FORM_A, rows: GUEST_FILE_PER_FORM, bytes: 10 });
+      const before = blobs.size;
+      await expect(upload(1)).rejects.toMatchObject({ status: 429 });
+      expect(blobs.size).toBe(before);
+      expect(http.post).not.toHaveBeenCalled();
+      takeLogged(
+        'warn',
+        /^\[FORM_FILES\] guest upload refused: form=[0-9a-f]{8} stores 200 guest files, \d+ B$/
+      );
     });
   });
 
   describe('the claim at submit', () => {
-    it('attaches a file to the answer that quotes its claim, and forgets the visitor key', async () => {
+    it('attaches a file to the answer that quotes its claim, keeping the visitor key while it is stored', async () => {
       const out = await upload(1);
       const sub = await submission();
       await attachGuest(sub, out.fileId, out.claim);
       const [row] = await q(`SELECT * FROM form_files WHERE id = $1`, [out.fileId]);
       expect(row.submissionId).toBe(sub.id);
       expect(row.attachedAt).not.toBeNull();
-      expect(row.guestVisitorKey).toBeNull();
+      expect(row.guestVisitorKey).toBe(guestVisitorKey(FORM_A, address(1)));
       expect(row.claimHash).toBe(hashFileClaim(out.claim));
     });
 
@@ -649,6 +733,11 @@ maybe('a guest file against PostgreSQL (migration 223)', () => {
       ]);
       expect(row.submissionId).toBe(sub.id);
       expect(row.purgedAt).not.toBeNull();
+      // The visitor key goes with the blob: it counted a stored file, and there is none.
+      const [purged] = await q(`SELECT "guestVisitorKey" FROM form_files WHERE id = $1`, [
+        out.fileId,
+      ]);
+      expect(purged.guestVisitorKey).toBeNull();
       expect(purgeCalls.flat()).toEqual([
         { mediaId: out.fileId, ownerId: guestFileOwnerId(FORM_A) },
       ]);

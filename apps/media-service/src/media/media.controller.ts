@@ -252,6 +252,11 @@ export class MediaController {
    * service states. Not its expiry: nginx and core authenticated the request when it arrived, and a
    * large file can outlast the token on the way ({@link datingAccessToken}). `undefined` when there is none, or it does not verify: the upload is then judged
    * old by the erased-owner record, which refuses it only for an erased owner.
+   *
+   * NO TOKEN IS THE NORMAL CASE FOR A GUEST (2026-12-17): a guest's file on a public form is stored
+   * under the synthetic owner `guest-form:<formId>`, social-service forwards no `Authorization`,
+   * and the upload is undated on purpose. That owner names no account, so it is never in the
+   * erased-owner record and the undated upload cannot be refused by it.
    */
   private formFileIssuedAt(authorization: string | undefined, ownerId: string): number | undefined {
     if (!authorization?.startsWith('Bearer ')) {
@@ -1205,8 +1210,9 @@ export class MediaController {
   // POST /media/internal/form-file - store the file of a form's FILE question
   // ---------------------------------------------------------------------------
   /**
-   * Stores a form answer's file (a CV) as class `form-file`, PLAINTEXT, for the member named by
-   * `ownerId`. Sole consumer: social-service's `POST /forms/:id/files`, which authenticated the
+   * Stores a form answer's file (a CV) as class `form-file`, PLAINTEXT, for the uploader named by
+   * `ownerId`: a member, or - for a guest's file on a public form - the synthetic owner
+   * `guest-form:<formId>`, with no token. Sole consumer: social-service's `POST /forms/:id/files`, which authenticated the
    * member, checked the form and the question, the size and the type (read from the bytes) before
    * calling. No user JWT: the caller is a service. The object is readable only through
    * `GET internal/form-file/:id` - see `form-file` on {@link RetentionClass}.

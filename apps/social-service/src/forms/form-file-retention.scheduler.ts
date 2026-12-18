@@ -170,11 +170,14 @@ export class FormFileRetentionScheduler {
     return new Date(now);
   }
 
-  /** The answer's file is gone: the row says so, and the answer is not touched. */
+  /**
+   * The answer's file is gone: the row says so, and the answer is not touched. A guest's visitor
+   * key goes with the blob: it counted the file while it was stored, and counts nothing now.
+   */
   private async markAnswerFileGone(id: string): Promise<void> {
     await this.fileRepo.query(
       `WITH marked AS (
-         UPDATE form_files SET "purgedAt" = NOW()
+         UPDATE form_files SET "purgedAt" = NOW(), "guestVisitorKey" = NULL
           WHERE id = $1 AND "purgedAt" IS NULL AND "submissionId" IS NOT NULL RETURNING id)
        SELECT id FROM marked`,
       [id]
