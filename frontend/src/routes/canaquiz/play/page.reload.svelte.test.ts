@@ -41,6 +41,7 @@ vi.mock('$lib/canaquiz/gameApi', () => ({
   joinGame: h.join,
 }));
 
+import { resetUnloadPromptsForTests, suppressUnloadPrompts } from '$lib/navigation/unloadPrompt';
 import Page from './+page.svelte';
 
 const lobby = {
@@ -197,5 +198,18 @@ describe('leaving the play page', () => {
     leave();
     await vi.waitFor(() => expect(h.gotoApp).toHaveBeenCalled());
     await vi.waitFor(() => expect(leave().cancel).toHaveBeenCalled());
+  });
+
+  it('holds nothing while the app is leaving for a sign-out (the one unload gate)', async () => {
+    h.state.mockResolvedValue(lobby);
+    open('?game=g1');
+    await vi.waitFor(() => expect(document.body.textContent).toContain('Player'));
+    suppressUnloadPrompts('test sign-out hop');
+    try {
+      expect(leave().cancel).not.toHaveBeenCalled();
+      expect(h.confirm).not.toHaveBeenCalled();
+    } finally {
+      resetUnloadPromptsForTests();
+    }
   });
 });

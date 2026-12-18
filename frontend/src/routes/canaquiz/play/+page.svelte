@@ -15,6 +15,7 @@
   import { m } from '$lib/paraglide/messages';
   import { appPathFromPathname, internalPath } from '$lib/utils/internalPath';
   import { gotoAppPath } from '$lib/navigation/gotoAppPath';
+  import { unloadPromptAllowed } from '$lib/navigation/unloadPrompt';
   import { shouldConfirmLeave } from '$lib/canaquiz/leaveGuard';
   import { showConfirm } from '$lib/stores/confirm.svelte';
   import { Log } from '$lib/utils/Log';
@@ -78,6 +79,8 @@
       leaveConfirmed = false;
       return;
     }
+    // THE APP'S ONE LEAVE GATE: a passing computer's sign-out hop must never be held by a game.
+    if (!unloadPromptAllowed()) return;
     if (!shouldConfirmLeave(game, nav, page.url.pathname)) return;
     nav.cancel();
     void confirmLeaving(nav);
