@@ -1,8 +1,9 @@
 import { Injectable, Logger } from '@nestjs/common';
 import { InjectRepository } from '@nestjs/typeorm';
-import { Repository } from 'typeorm';
+import { EntityManager, Repository } from 'typeorm';
 import { sameSideOfReviewCohort } from '../review-cohort';
 import { MinesweeperScore } from './entities/minesweeper-score.entity';
+import { MinesweeperAchievementsService } from './minesweeper.achievements.service';
 import { MinesweeperService } from './minesweeper.service';
 import { unpackMoves } from './movePacking';
 import type { MinesweeperMove } from './engine/game';
@@ -14,8 +15,11 @@ import {
   type TotalsRow,
 } from './minesweeper.player';
 
-/** Wins whose replay is read per query of the drain: a bound on memory, never on the work (the drain goes on until none is left). */
-const DRAIN_BATCH = 20;
+/**
+ * The ONE global lock of the facts drain (`pg_try_advisory_xact_lock`): whichever replica holds it replays, the others
+ * skip their tick, so no two processes ever read the same row.
+ */
+const DRAIN_LOCK_KEY = 'minesweeper-facts-drain';
 
 /**
  * A PLAYER'S MINESWEEPER PROFILE (owner, 2026-12-17; docs/wiki/decisions/2026-12-17/minesweeper-player-profile.md).
@@ -27,12 +31,11 @@ const DRAIN_BATCH = 20;
 @Injectable()
 export class MinesweeperPlayerService {
   private readonly logger = new Logger(MinesweeperPlayerService.name);
-  /** Players whose replays are being read now: one drain per player, a second read starts none. */
-  private readonly draining = new Set<string>();
 
   constructor(
     @InjectRepository(MinesweeperScore) private readonly scores: Repository<MinesweeperScore>,
-    private readonly minesweeper: MinesweeperService
+    private readonly minesweeper: MinesweeperService,
+    private readonly achievements: MinesweeperAchievementsService
   ) {}
 
   /** The profile of `userId` as `viewerId` may see it. */
@@ -55,8 +58,6 @@ export class MinesweeperPlayerService {
       return { visible: false };
     }
     if (!self) return shapeProfile(record, totalsOf(totals), false);
-    // The player's own read reads the replays of their older wins, in the background, for the next one.
-    if (totals.counted < totals.won) this.drainFacts(userId);
     const own = await this.minesweeper.stats(userId);
     return shapeProfile(record, totalsOf(totals), true, {
       played: own.played,
@@ -70,7 +71,9 @@ export class MinesweeperPlayerService {
     const rows = (await this.scores.query(
       `
       /* player:totals */
-      SELECT COUNT(*)::int AS won,
+      SELECT COUNT(*) FILTER (WHERE s."flagsPlaced" IS NOT NULL
+                                 OR (s."factsUnreadable" IS NOT TRUE
+                                     AND EXISTS (SELECT 1 FROM minesweeper_replays r WHERE r."scoreId" = s.id)))::int AS won,
              COUNT(*) FILTER (WHERE s."flagsPlaced" IS NOT NULL)::int AS counted,
              COALESCE(SUM(c."mineCount"), 0)::int AS mines,
              COALESCE(SUM(c.width * c.height - c."mineCount"), 0)::int AS cells,
@@ -101,40 +104,43 @@ export class MinesweeperPlayerService {
   }
 
   /**
-   * Starts reading the replays of the player's wins that carry no `flagsPlaced`. Detached on purpose: a thousand wins
-   * must not hold the profile's answer, and the read that started it already shows how many wins its totals cover.
-   * It ends because every pass either fills a row or adds it to `skipped`.
+   * One tick of the facts drain (the scheduler's, never a request's): reads the replays of up to `limit` wins, across
+   * ALL players, that carry no `flagsPlaced`, OLDEST first, stores their facts, and then brings each player whose last
+   * pending win it just read to the current state (`achievements.refresh`: the rank events of the standing now, then a full
+   * reconcile), so an achievement an old win justifies is credited without the player doing anything. ONE global advisory lock makes it a
+   * queue of concurrency one across replicas: a tick that does not get the lock does nothing.
+   *
+   * A win with no replay is never selected (it is not countable, and the profile says so). A replay that cannot be read
+   * is marked `factsUnreadable` in the SAME transaction, so it is tried ONCE and reported once, never at every tick.
+   * Between two replays the event loop is let through (`setImmediate`): one replay is a few hundred milliseconds.
    */
-  drainFacts(userId: string): void {
-    if (this.draining.has(userId)) return;
-    this.draining.add(userId);
-    void this.drain(userId)
-      .catch((err) =>
-        this.logger.error(`minesweeper facts drain failed user=${userId}: ${String(err)}`)
-      )
-      .finally(() => this.draining.delete(userId));
-  }
-
-  /** Reads and stores the replay facts of the player's wins, {@link DRAIN_BATCH} at a time, until none is left to read. */
-  async drain(userId: string): Promise<{ filled: number; skipped: number }> {
-    const skipped = new Set<string>();
-    let filled = 0;
-    for (;;) {
-      const rows = (await this.scores.query(
+  async drainBatch(limit: number): Promise<{ filled: number; unreadable: number }> {
+    const touched = new Set<string>();
+    const result = await this.scores.manager.transaction(async (em) => {
+      const [{ locked }] = (await em.query(
+        `SELECT pg_try_advisory_xact_lock(hashtext($1)) AS locked`,
+        [DRAIN_LOCK_KEY]
+      )) as Array<{ locked: boolean }>;
+      if (!locked) {
+        this.logger.debug('minesweeper facts drain: another process holds the lock');
+        return { filled: 0, unreadable: 0 };
+      }
+      const rows = (await em.query(
         `
         /* player:drain */
-        SELECT s.id AS "scoreId", c.seed, c.width, c.height, c."mineCount", c."generatorVersion",
+        SELECT s.id AS "scoreId", s."userId", c.seed, c.width, c.height, c."mineCount", c."generatorVersion",
                r."packedMoves", r.moves
         FROM minesweeper_scores s
         JOIN minesweeper_challenges c ON c.id = s."challengeId"
         JOIN minesweeper_replays r ON r."scoreId" = s.id
-        WHERE s."userId" = $1 AND s."flagsPlaced" IS NULL AND s.id <> ALL($2::uuid[])
-        ORDER BY s."verifiedAt" DESC
-        LIMIT ${DRAIN_BATCH}
+        WHERE s."flagsPlaced" IS NULL AND s."factsUnreadable" IS NOT TRUE
+        ORDER BY s."verifiedAt" ASC
+        LIMIT $1
         `,
-        [userId, [...skipped]]
+        [limit]
       )) as Array<{
         scoreId: string;
+        userId: string;
         seed: string;
         width: number;
         height: number;
@@ -143,29 +149,43 @@ export class MinesweeperPlayerService {
         packedMoves: string | null;
         moves: MinesweeperMove[] | null;
       }>;
-      if (rows.length === 0) break;
+      let filled = 0;
+      let unreadable = 0;
       for (const row of rows) {
-        const moves = row.packedMoves ? unpackMoves(row.packedMoves) : row.moves;
-        const facts = moves
-          ? replayFacts(
-              {
-                seed: row.seed,
-                width: row.width,
-                height: row.height,
-                mineCount: row.mineCount,
-                generatorVersion: row.generatorVersion,
-              },
-              moves.map((m) => ({ type: m.type, x: m.x, y: m.y }))
-            )
-          : null;
+        let facts = null;
+        try {
+          const moves = row.packedMoves ? unpackMoves(row.packedMoves) : row.moves;
+          facts = moves
+            ? replayFacts(
+                {
+                  seed: row.seed,
+                  width: row.width,
+                  height: row.height,
+                  mineCount: row.mineCount,
+                  generatorVersion: row.generatorVersion,
+                },
+                moves.map((m) => ({ type: m.type, x: m.x, y: m.y }))
+              )
+            : null;
+        } catch (err) {
+          this.logger.error(
+            `minesweeper facts replay threw score=${row.scoreId} user=${row.userId}: ${String(err)}`
+          );
+        }
         if (!facts) {
-          // A win that no longer replays is a defect upstream: it stays unread, and says so.
-          this.logger.error(`minesweeper facts unreadable score=${row.scoreId} user=${userId}`);
-          skipped.add(row.scoreId);
+          // A win that no longer replays is a defect upstream: it is reported ONCE and never tried again.
+          await em.query(`UPDATE minesweeper_scores SET "factsUnreadable" = true WHERE id = $1`, [
+            row.scoreId,
+          ]);
+          this.logger.error(
+            `minesweeper facts unreadable score=${row.scoreId} user=${row.userId}: marked, not retried`
+          );
+          unreadable++;
+          touched.add(row.userId);
           continue;
         }
         // The earlier facts are kept where they exist (the submit wrote them from the same replay).
-        await this.scores.query(
+        await em.query(
           `UPDATE minesweeper_scores SET
              "flagsPlaced" = $2,
              "guessCount" = COALESCE("guessCount", $3),
@@ -187,14 +207,46 @@ export class MinesweeperPlayerService {
           ]
         );
         filled++;
-        // Let the other requests in between two replays: one is a few hundred milliseconds of CPU.
+        touched.add(row.userId);
         await new Promise<void>((done) => setImmediate(done));
       }
+      const left = filled + unreadable === 0 ? 0 : await this.pendingCount(em);
+      if (filled > 0 || unreadable > 0) {
+        this.logger.log(
+          `minesweeper facts drained filled=${filled} unreadable=${unreadable} pending=${left}${left === 0 ? ' (catch-up complete)' : ''}`
+        );
+      } else {
+        this.logger.debug('minesweeper facts drain: nothing to read');
+      }
+      return { filled, unreadable };
+    });
+    // The lock is released and the facts are committed: the players whose older wins are now all read are brought up to date.
+    for (const userId of touched) {
+      if ((await this.pendingFor(userId)) === 0) await this.achievements.refresh(userId);
     }
-    const line = `minesweeper facts drained user=${userId} filled=${filled} skipped=${skipped.size}`;
-    // A pass that read nothing (every replay already read) is routine; one that stored or skipped a row is told.
-    if (filled > 0 || skipped.size > 0) this.logger.log(line);
-    else this.logger.debug(line);
-    return { filled, skipped: skipped.size };
+    return result;
+  }
+
+  /** The wins still waiting for their facts, over all players (the partial index). */
+  private async pendingCount(em: EntityManager): Promise<number> {
+    const [r] = (await em.query(`/* player:pending */
+      SELECT COUNT(*)::int AS n FROM minesweeper_scores s
+      WHERE s."flagsPlaced" IS NULL AND s."factsUnreadable" IS NOT TRUE
+        AND EXISTS (SELECT 1 FROM minesweeper_replays r WHERE r."scoreId" = s.id)`)) as Array<{
+      n: number;
+    }>;
+    return r?.n ?? 0;
+  }
+
+  /** The wins of one player still waiting for their facts. */
+  private async pendingFor(userId: string): Promise<number> {
+    const [r] = (await this.scores.query(
+      `/* player:pending-user */
+      SELECT COUNT(*)::int AS n FROM minesweeper_scores s
+      WHERE s."userId" = $1 AND s."flagsPlaced" IS NULL AND s."factsUnreadable" IS NOT TRUE
+        AND EXISTS (SELECT 1 FROM minesweeper_replays r WHERE r."scoreId" = s.id)`,
+      [userId]
+    )) as Array<{ n: number }>;
+    return r?.n ?? 0;
   }
 }

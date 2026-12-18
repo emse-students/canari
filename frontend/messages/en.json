@@ -8808,7 +8808,7 @@
   "minesweeper_totals_pace_value": "{pace} moves/s",
   "minesweeper_totals_note_self": "Only your ranked wins are counted: the server never receives the moves of a lost game.",
   "minesweeper_totals_note_other": "Only their ranked wins are counted.",
-  "minesweeper_totals_partial_self": "Flags, gambles and wins without a flag: read over {counted} of your {wins} wins so far. The others are read from your own profile.",
+  "minesweeper_totals_partial_self": "Flags, gambles and wins without a flag: read over {counted} of your {wins} wins so far. The rest is read in the background.",
   "minesweeper_totals_partial_other": "Flags, gambles and wins without a flag: read over {counted} of their {wins} wins so far.",
   "minesweeper_duration_hm": "{hours} h {minutes}",
   "minesweeper_duration_min": "{minutes} min",

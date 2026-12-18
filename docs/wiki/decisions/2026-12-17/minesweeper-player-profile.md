@@ -44,14 +44,17 @@ The three replay-derived figures (flags, guesses, wins without a flag) need the 
 costs about 380 ms** (the board is regenerated from its seed, the solver included). A player with a thousand wins would make
 every profile read, by anyone, cost six minutes of CPU. So the fact is STORED: migration **231** adds the nullable
 `minesweeper_scores."flagsPlaced"` (additive, not held), the submit writes it with the other facts, and an older row is filled
-ONCE from its stored replay by a bounded drain (`MinesweeperPlayerService.drain`): 20 rows a query, one row at a time, the event
-loop released between two replays, one drain per player at a time, started by the PLAYER'S OWN read of their profile (as the
-achievements' catch-up, others' reads never write), never by a timer. It ends because every pass either fills a row or adds it
-to a skipped set; a win with no stored replay is not selectable, a win that no longer replays is logged at error and left alone.
+ONCE from its stored replay by ONE GLOBAL QUEUE of concurrency one (`MinesweeperFactsScheduler`, a tick every 20 s, five replays
+a tick, newest first, across all players, the event loop released between two replays). **No request starts or enqueues anything**:
+a profile read only reads. Two replicas never replay the same rows: a tick takes `pg_try_advisory_xact_lock` (one global key)
+and does nothing without it. It ends because every tick fills a row or marks it. **A win with no stored replay is not
+countable** (it is out of `wins` of the coverage, and never selected), and **a win that no longer replays gets a durable terminal
+mark** (`factsUnreadable`, migration 231), written in the transaction of its ONE error line, so it is tried and reported once. A
+partial index (`idx_minesweeper_scores_facts_pending`) holds only the rows still waiting, so an empty tick is one cheap read.
 The drain fills `flagsPlaced` and, with `COALESCE`, the facts of migrations 217 / 221 an older row lacks; it never overwrites one.
 
 **The totals say what they cover.** The three replay-derived tiles count only the rows where `flagsPlaced` is set; the answer
-carries `countedWins` next to `wins`, and while they differ the screen says "read over N of M wins so far". Mines, cells, time and
+carries `countedWins` next to `wins` (the COUNTABLE wins), and while they differ the screen says "read over N of M wins so far". Mines, cells, time and
 pace need no replay and cover every win.
 
 **Side effect, reversible.** Facts filled for an older win are the ones its submit would have written, so the next ordinary
@@ -67,12 +70,11 @@ from every figure at once (they are read from the rows); an erased account has n
 For another member the answer has NO `played`, `lost` or `winRate` key (absent, not null: `shapeProfile`, tested on the JSON text),
 and the totals are over wins. The player's own answer adds those three. The screen draws only what it is given.
 
-**Achievements that tell of defeats are the player's own** (decided here, reversible): "Tu peux le faire", "Je crois en toi",
-"Mine de rien", "On n'est pas bien la ?", "Meme ma grand-mere", and the loss causes "Tchao Pantin", "A la memoire de Lounes",
-"Bah alors ?" (`LOSS_ACHIEVEMENT_IDS`) are left out of ANOTHER member's list and count. They name a streak or a count of losses;
-the decision of 2026-12-15 ("earned only, nothing about losses") already forbade the fact, this closes the one place it leaked.
-To another member the list also shows earned cards only: no greyed condition, no placeholder for a locked secret (never a
-"not yet"). The player's own list keeps everything.
+**The achievements of defeats ARE shown to other players** (owner, 2026-12-17 evening: they are funny and earned; the first draft hid
+them, this is reversed): "Tu peux le faire", "Je crois en toi", "Mine de rien", "On n'est pas bien la ?", "Meme ma grand-mere", and
+the loss causes. The NUMBERS (games lost, games played, win rate) stay the player's own. To another member the list shows earned
+cards only: no greyed condition, no placeholder for a locked secret (never a "not yet"). The player's own list keeps everything. The
+organisation of the achievements (strip, shelf, medals) is [decided separately](minesweeper-medals-mockup.md).
 
 ## 5. Reach
 
@@ -99,9 +101,55 @@ rewards a moment, it brings nobody back).
 - **Caught up once, silently, in migration 231** (the only number granted): to each player's EARLIEST qualifying win, credited to
   that score and dated by its `verifiedAt`; `ON CONFLICT DO NOTHING`, so a replay adds nothing. The review cohort is not known to SQL
   there (it holds no real player). The local replay list marks 231 `skip` (not schema-only), like 221.
-- **The meta "any%" is now sticky.** It is "every other achievement held", so adding one would have taken it from every holder who
-  lacks the newcomer. A held `anypct` row now stays held (the meta of someone who earned it is not revoked by a later addition).
-  The cost: a removed score no longer revokes it. Accepted, it is a milestone and nobody loses what they had.
+- **The meta "any%" is judged against the catalogue of its award date.** It is "every other achievement held", so adding one
+  would take it from every holder who lacks the newcomer. Each catalogue entry may carry a `since` instant (`youllbeback`:
+  2026-12-19), and a held `anypct` row is judged against the entries older than ITS `earnedAt`: a holder is not asked for the
+  newcomer, a player who earns it from now on is, and **a removed score still revokes it** as before (tested: held before, short of
+  one older achievement, revoked).
 - The art is a simple powdered white wig (a placeholder; the medal comes from the later design work). Tests: PostgreSQL
   `minesweeper.youllbeback.integration.spec.ts` (passed then repassed, behind from the start, banned rival, removed score, two
   rivals, equal time, the catch-up and its replay).
+
+## Measured on a dev-sized dataset (2026-12-18)
+
+PostgreSQL 16, synthetic scores (1000 players, 20 scores each): the catch-up INSERT of migration 231 takes about 5 s once (3000
+scores: 1.5 s; 60000: about 25 s, it grows with scores x rivals); the live `/* ach:youllbeback */` query of one win takes 0.4 ms and
+about 4 ms end to end, on the existing `idx_minesweeper_scores_user` (an index on `(userId, verifiedAt) INCLUDE (durationMs)` was
+tried and changed nothing, so none is added). The drain's replays are the only CPU, and they are the scheduler's.
+
+## Achievements take the CURRENT state, and are retroactive (owner, 2026-12-17 evening)
+
+*"Achievements must take the current state and update themselves."* Measured read-only on production that evening: 703 scores,
+679 with unknown facts (`hasEight`, `guessCount`, `allMinesFlagged` NULL) and ALL 679 with a replay; nobody held "Super 8"; the events
+"I'll be back", "Il ne peut en rester qu'un" and "Je suis le roi du monde" were held by 3, 0 and 1 players although many more
+qualified, because they were judged only on wins after the 1.11.1 deploy (migration 221 had caught up Top Gun alone). So:
+
+1. **The facts are filled by ONE global background queue, oldest first** (section 3: `MinesweeperFactsScheduler`, advisory lock, a
+   terminal mark for a replay that fails, one log line per batch with the `pending` count and a "catch-up complete" line at the end).
+   When the last pending win of a player is read, **that player is brought to the current state** (`achievements.refresh`: their rank
+   events of the standing now, then a full reconcile). New scores keep computing their facts at submit.
+2. **Reconcile is the current state.** Every `win`, `history` and `meta` achievement is recomputed from all stored facts (the design
+   already: a fact filled by the drain is read by the next reconcile, "Super 8" included).
+3. **Rank events are also judged against the standing NOW** (`awardCurrentEventsIn`, on the player's own read and on `refresh`): in
+   the top 10, first of their promo among at least 2, first overall among at least 2, and "I'll be back" from their history (a win
+   strictly faster than every one before it). Each is credited to the score that holds it up and inserted silently. **An event is
+   never revoked because somebody else passed the player later** (a badge is not taken for another person's act; the rule of
+   events since 2026-12-15, kept), and is revoked only with its own credited score.
+4. **Migration 231 also catches the three events up from HISTORY** (Top Gun was 221's), by the live rules and at the earliest
+   qualifying moment of each player: strict comparisons, banned players left out, the cohort not known to SQL (as 221), `ON CONFLICT
+   DO NOTHING`, idempotent. "First of a promo that had ONE player, then two": not awarded at the solo win, awarded at the first later
+   win that is a best (tested). An event later lost, someone faster afterwards, stays, as live.
+5. **The training medal ("Le Pic qui Chante") is declared by the phone**, only on the solve that completes the training, so whoever
+   finished it before the medal existed never declared it. On opening the games page, when the local training progress says it is
+   complete and the own achievements do not hold it, `tutorial_done` is declared once through the owed-declaration path (idempotent
+   on the server). A held medal costs the one read.
+
+Measured on a PostgreSQL 16 with a production-sized fake set (679 old wins on the real 18 x 32 board, every fact NULL, a real
+replay each): see the figure at the end of this page.
+
+**Measured (2026-12-18, PostgreSQL 16 in a container, this workstation):** 679 old wins, each with a real replay of the 18 x 32
+board and every fact NULL: the whole catch-up took **257 s (about 4 min 17 s) in 68 ticks of 10 replays**, so about 378 ms of CPU a
+replay, the slowest tick 10.6 s (ten replays plus the refresh of the players it completed), the event loop released between two
+replays. At one tick every 10 s the real run is about 11 minutes of wall clock, once, then an empty tick costs one read of the
+partial index. The migration-231 SQL catch-up of the events took 0.5 s on 700 scores (about 3 s on 20000, 25 s for the `king`
+statement alone at 20000: it grows with scores squared, and production holds about 700).

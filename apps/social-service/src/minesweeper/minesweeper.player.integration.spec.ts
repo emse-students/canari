@@ -1,7 +1,7 @@
 /**
  * A PLAYER'S MINESWEEPER PROFILE against a REAL PostgreSQL (owner, 2026-12-17; docs/wiki/decisions/2026-12-17/
  * minesweeper-player-profile.md): migration 231, the totals aggregate `/* player:totals *\/`, the drain of old wins'
- * replays `/* player:drain *\/`, and what the SAME player's profile says to the player and to somebody else.
+ * replays `/* player:drain *\/` (a global scheduler tick under one advisory lock), and what the SAME player's profile says to the player and to somebody else.
  *
  * GATED ON `SOCIAL_IT_DATABASE_URL`, like every `*.integration.spec.ts`. Locally, against any throwaway PostgreSQL:
  *
@@ -154,14 +154,21 @@ maybe('minesweeper player profile against PostgreSQL', () => {
       extra: { options: `-c search_path=${schema}` },
     });
     await ds.initialize();
+    const achievements = new MinesweeperAchievementsService(
+      ds.getRepository(MinesweeperAchievement)
+    );
     service = new MinesweeperService(
       ds.getRepository(MinesweeperChallenge),
       ds.getRepository(MinesweeperScore),
       ds.getRepository(MinesweeperBan),
       ds.getRepository(MinesweeperReplay),
-      new MinesweeperAchievementsService(ds.getRepository(MinesweeperAchievement))
+      achievements
     );
-    player = new MinesweeperPlayerService(ds.getRepository(MinesweeperScore), service);
+    player = new MinesweeperPlayerService(
+      ds.getRepository(MinesweeperScore),
+      service,
+      achievements
+    );
   });
 
   afterAll(async () => {
@@ -188,13 +195,13 @@ maybe('minesweeper player profile against PostgreSQL', () => {
     await loss('ann');
     await loss('ann');
 
-    // Read as ANOTHER member: the player's own read would start the drain on its own, and this test starts it by hand.
     await q(`INSERT INTO users (id, "displayName", promo) VALUES ('eve', 'eve', 2026)`);
     const before = await player.profile('ann', 'eve');
     if (!before.visible) throw new Error('profile hidden');
-    // 4 wins; 2 counted; mines / cells / time over ALL four; the boards are 18 x 32 with 150 mines.
+    // The win with no replay can never be counted: 3 countable wins, 2 counted; mines / cells / time over ALL four
+    // (they need no replay); the boards are 18 x 32 with 150 mines.
     expect(before.totals).toMatchObject({
-      wins: 4,
+      wins: 3,
       countedWins: 2,
       minesFound: 4 * 150,
       cellsCleared: 4 * (18 * 32 - 150),
@@ -205,9 +212,12 @@ maybe('minesweeper player profile against PostgreSQL', () => {
     });
     expect(before.totals.fastestPace).toBeGreaterThan(0);
 
-    // The drain reads the one old win that HAS a replay and reports the one that has none as left alone.
-    const drained = await player.drain('ann');
-    expect(drained).toEqual({ filled: 1, skipped: 0 });
+    // A profile read starts nothing (the scheduler's tick does); the tick reads the one old win that HAS a replay.
+    const drained = await player.drainBatch(50);
+    expect(drained).toEqual({ filled: 1, unreadable: 0 });
+    // The player's last pending win was read: the tick brought their achievements to the current state by itself.
+    const held = await q(`SELECT achievement FROM minesweeper_achievements WHERE "userId" = 'ann'`);
+    expect(held.rows.map((r) => r.achievement)).toContain('first_step');
     const row = await q(
       `SELECT "flagsPlaced", "guessCount", "flagActions", "hasEight" FROM minesweeper_scores WHERE id = $1`,
       [old]
@@ -217,15 +227,15 @@ maybe('minesweeper player profile against PostgreSQL', () => {
 
     const after = await player.profile('ann', 'eve');
     if (!after.visible) throw new Error('profile hidden');
-    expect(after.totals).toMatchObject({ wins: 4, countedWins: 3, winsWithoutFlag: 2 });
-    // A second drain finds nothing more to read (the row with no replay is not selectable at all).
-    expect(await player.drain('ann')).toEqual({ filled: 0, skipped: 0 });
+    expect(after.totals).toMatchObject({ wins: 3, countedWins: 3, winsWithoutFlag: 2 });
+    // A second tick finds nothing more to read (the row with no replay is not selectable at all).
+    expect(await player.drainBatch(50)).toEqual({ filled: 0, unreadable: 0 });
   });
 
   it('a stored fact is kept by the drain: the facts a submit wrote are not overwritten', async () => {
     const id = await win('bob', 350_000, 5, { flags: true });
     await q(`UPDATE minesweeper_scores SET "guessCount" = 7 WHERE id = $1`, [id]);
-    await player.drain('bob');
+    await player.drainBatch(50);
     const row = await q(
       `SELECT "guessCount", "flagsPlaced", "flagActions" FROM minesweeper_scores WHERE id = $1`,
       [id]
@@ -283,13 +293,41 @@ maybe('minesweeper player profile against PostgreSQL', () => {
     expect(after.totals).toMatchObject({ wins: 1, minesFound: 150 });
   });
 
-  it('a win whose replay no longer plays is reported, skipped and never loops', async () => {
+  it('a win whose replay no longer plays is reported ONCE, marked, and never tried again', async () => {
     const bad = await win('bob', 380_000, 8);
     await q(`UPDATE minesweeper_replays SET "packedMoves" = $2 WHERE "scoreId" = $1`, [
       bad,
       packMoves([{ type: 'reveal', x: 0, y: 0, t: 0 }]),
     ]);
-    expect(await player.drain('bob')).toEqual({ filled: 0, skipped: 1 });
-    takeLogged('error', /^minesweeper facts unreadable score=[0-9a-f-]{36} user=bob$/);
+    expect(await player.drainBatch(50)).toMatchObject({ unreadable: 1 });
+    takeLogged(
+      'error',
+      /^minesweeper facts unreadable score=[0-9a-f-]{36} user=bob: marked, not retried$/
+    );
+    const mark = await q(
+      `SELECT "factsUnreadable", "flagsPlaced" FROM minesweeper_scores WHERE id = $1`,
+      [bad]
+    );
+    expect(mark.rows[0]).toEqual({ factsUnreadable: true, flagsPlaced: null });
+    // The terminal mark: the next tick selects nothing and logs nothing (the guard fails a stray error line).
+    expect(await player.drainBatch(50)).toEqual({ filled: 0, unreadable: 0 });
+    // And the profile no longer says "over N of M" for it: it is not countable.
+    const read = await player.profile('bob', 'bob');
+    if (!read.visible) throw new Error('profile hidden');
+    expect(read.totals.countedWins).toBe(read.totals.wins);
+  });
+
+  it('two replicas never replay the same rows: a tick that does not get the global lock does nothing', async () => {
+    const id = await win('dan', 360_000, 9);
+    await q('BEGIN');
+    await q(`SELECT pg_advisory_xact_lock(hashtext('minesweeper-facts-drain'))`);
+    try {
+      expect(await player.drainBatch(50)).toEqual({ filled: 0, unreadable: 0 });
+    } finally {
+      await q('ROLLBACK');
+    }
+    const row = await q(`SELECT "flagsPlaced" FROM minesweeper_scores WHERE id = $1`, [id]);
+    expect(row.rows[0].flagsPlaced).toBeNull();
+    expect(await player.drainBatch(50)).toMatchObject({ filled: 1 });
   });
 });

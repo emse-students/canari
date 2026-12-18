@@ -1333,10 +1333,10 @@ text). Decision, the definition of every figure and what others see: [decision](
 **Server.** `GET minesweeper/users/:userId/profile` (`MinesweeperPlayerService.profile`, pure shaping in `minesweeper.player.ts`): `{ visible: false }` for a banned player, across the
 review cohort, or with no win; otherwise `rankedRecord` (the part of `stats` made of wins: best, ranks, first win, 20 latest wins) plus `totals`. `played`, `lost`, `winRate` exist
 in the JSON only for the player (`shapeProfile`). Totals are ONE aggregate (`/* player:totals */`) over the wins joined to their challenges; the replay-derived ones count only the rows
-whose `flagsPlaced` (migration 231) is set and the answer says how many (`countedWins` of `wins`). `replayFacts` replays a win with the same observers as the submit; `drain` fills the
-older rows (20 a query, the player's own read starts it, detached, one per player). A replay costs about 380 ms, hence stored rather than computed at read time.
+whose `flagsPlaced` (migration 231) is set and the answer says how many (`countedWins` of `wins`). `replayFacts` replays a win with the same observers as the submit; `MinesweeperPlayerService.drainBatch`, run by `MinesweeperFactsScheduler` (a tick every 20 s, five replays, ONE global advisory lock, a terminal `factsUnreadable` mark; no request starts it), fills the
+older rows. A replay costs about 380 ms, hence stored rather than computed at read time.
 
 **Tests.** `minesweeper.player.spec.ts` (the facts of a known replay, the shape for self and others), `minesweeper.player.integration.spec.ts` (REAL PostgreSQL: migration 231 twice,
-the totals and their coverage, the drain, an old row without facts, no loss fact for another member, ban and unban, no win, a removed score, an unreadable replay),
-`minesweeper.achievements.spec.ts` (the loss achievements left out of another member's view; `flagsPlaced`); client `MinesweeperPlayerFigures.svelte.test.ts`, `MinesweeperStats.svelte.test.ts`,
+the totals and their coverage, the drain tick, the global lock, the terminal mark, an old row without facts, no loss NUMBER for another member, ban and unban, no win, a removed score, an unreadable replay),
+`minesweeper.achievements.spec.ts` (another member sees the achievements of defeats; "any%" judged against its award date and still revoked; `flagsPlaced`); client `MinesweeperPlayerFigures.svelte.test.ts`, `MinesweeperStats.svelte.test.ts`,
 `routes/games/player/[id]/page.svelte.test.ts`, `routes/games/page.svelte.test.ts` (the row link).

@@ -114,6 +114,13 @@ export class MinesweeperScore {
   @Column({ type: 'int', nullable: true })
   flagsPlaced!: number | null;
 
+  /**
+   * True once the replay of this win could not be read for its facts (migration 231): a terminal mark, so it is tried and
+   * reported ONCE. The profile does not count the win as readable.
+   */
+  @Column({ type: 'boolean', nullable: true })
+  factsUnreadable!: boolean | null;
+
   /** Moves that changed nothing useful (migration 217, `minesweeper.achievements.ts`). NULL before. */
   @Column({ type: 'int', nullable: true })
   wastedMoves!: number | null;

@@ -18,7 +18,6 @@ import {
   DECLARABLE_WITHOUT_CHALLENGE,
   LOSS_CAUSE_IDS,
   PROMO_FIRST_MIN_PLAYERS,
-  LOSS_ACHIEVEMENT_IDS,
   SECRET_ACHIEVEMENT_IDS,
   TOPGUN_RANK,
   achievementDef,
@@ -159,12 +158,85 @@ export class MinesweeperAchievementsService {
    */
   async settle(userId: string): Promise<void> {
     try {
-      await this.withPlayerLock(userId, undefined, (em) => this.catchUpIn(userId, em, {}));
+      await this.withPlayerLock(userId, undefined, async (em) => {
+        await this.awardCurrentEventsIn(userId, em);
+        await this.catchUpIn(userId, em, {});
+      });
     } catch (err) {
       this.logger.error(
         `minesweeper achievements settle failed user=${userId}: ${err instanceof Error ? err.message : String(err)}`
       );
     }
+  }
+
+  /**
+   * The player's achievements brought to the CURRENT state, with their revocations, under their lock: the rank events
+   * their standing NOW justifies ({@link awardCurrentEventsIn}), then a full reconcile. What the facts drain runs for a
+   * player once the replays of their older wins are read. NEVER throws (logged at error, the next read heals it).
+   */
+  async refresh(userId: string): Promise<AchievementKey[]> {
+    try {
+      return await this.withPlayerLock(userId, undefined, async (em) => {
+        const events = await this.awardCurrentEventsIn(userId, em);
+        return [...events, ...(await this.reconcileIn(userId, em))];
+      });
+    } catch (err) {
+      this.logger.error(
+        `minesweeper achievements refresh failed user=${userId}: ${err instanceof Error ? err.message : String(err)}`
+      );
+      return [];
+    }
+  }
+
+  /**
+   * The rank events a player earned WITHOUT a new win: they are in the top {@link TOPGUN_RANK}, first overall or first of
+   * their promo NOW (judged on every score stored, the DATABASE's present), and "I'll be back" from their own history
+   * (a win strictly faster than every one before it). Each is credited to the score that holds it up (the player's best,
+   * or for "back" the earliest win that beat the earlier ones), inserted silently, never revoked because somebody
+   * else passed the player later (an event is a moment, a badge is never taken for another person's act) and revoked
+   * only with its own credited score, as every event. Idempotent: the primary key.
+   */
+  private async awardCurrentEventsIn(userId: string, em: EntityManager): Promise<AchievementKey[]> {
+    const mine = (await em.query(
+      `/* ach:current-best */
+       SELECT id FROM minesweeper_scores WHERE "userId" = $1 ORDER BY "durationMs" ASC, "verifiedAt" ASC LIMIT 1`,
+      [userId]
+    )) as Array<{ id: string }>;
+    if (mine.length === 0) return [];
+    const bestId = mine[0].id;
+    const inserted: AchievementKey[] = [];
+    const award = async (id: string, credit: string): Promise<void> => {
+      if (await this.insert(em, userId, id, 0, credit)) inserted.push({ id, tier: 0 });
+    };
+    const overall = await this.standingAt(em, userId, bestId, 'overall', true);
+    if (overall?.best_score_id) {
+      if (Number(overall.ahead) < TOPGUN_RANK) await award('topgun', overall.best_score_id);
+      if (Number(overall.players) >= PROMO_FIRST_MIN_PLAYERS && Number(overall.not_behind) === 0)
+        await award('king', overall.best_score_id);
+    }
+    const promo = await this.standingAt(em, userId, bestId, 'promo', true);
+    if (
+      promo?.best_score_id &&
+      Number(promo.players) >= PROMO_FIRST_MIN_PLAYERS &&
+      Number(promo.not_behind) === 0
+    )
+      await award('highlander', promo.best_score_id);
+    const back = (await em.query(
+      `/* ach:current-back */
+       SELECT w.id FROM minesweeper_scores w
+       WHERE w."userId" = $1
+         AND w."durationMs" < (SELECT MIN(p."durationMs") FROM minesweeper_scores p
+                               WHERE p."userId" = $1 AND p."verifiedAt" < w."verifiedAt")
+       ORDER BY w."verifiedAt" ASC LIMIT 1`,
+      [userId]
+    )) as Array<{ id: string }>;
+    if (back.length > 0) await award('back', back[0].id);
+    if (inserted.length > 0) {
+      this.logger.log(
+        `minesweeper rank events from the current standing user=${userId} ${inserted.map((k) => k.id).join(',')}`
+      );
+    }
+    return inserted;
   }
 
   /** The wins and the lost games of a player, as the judge reads them (`game`: one game left out). */
@@ -237,15 +309,18 @@ export class MinesweeperAchievementsService {
       held
         .filter((h) => {
           const kind = achievementDef(h.achievement)?.kind;
-          return (
-            (kind === 'event' && h.scoreId !== null) ||
-            kind === 'declared' ||
-            h.achievement === 'anypct'
-          );
+          return (kind === 'event' && h.scoreId !== null) || kind === 'declared';
         })
         .map((h) => achievementKey({ id: h.achievement, tier: h.tier }))
     );
-    const derived = derivedAchievements(wins, losses, new Date(), standing);
+    const metaRow = heldByKey.get(achievementKey({ id: 'anypct', tier: 0 }));
+    const derived = derivedAchievements(
+      wins,
+      losses,
+      new Date(),
+      standing,
+      metaRow ? new Date(metaRow.earnedAt) : null
+    );
     const wanted = new Set(derived.map(achievementKey));
 
     const unlocked: AchievementKey[] = [];
@@ -330,14 +405,15 @@ export class MinesweeperAchievementsService {
     em: EntityManager,
     userId: string,
     scoreId: string,
-    scope: 'overall' | 'promo'
+    scope: 'overall' | 'promo',
+    current = false
   ): Promise<Standing | null> {
     const promo = scope === 'promo';
     const rows = (await em.query(
       `
       /* ach:${scope} */
       WITH ${promo ? 'me AS (SELECT promo FROM users WHERE id = $1 AND promo IS NOT NULL),' : ''}
-      win AS (SELECT "verifiedAt" AS at FROM minesweeper_scores WHERE id = $2 AND "userId" = $1),
+      win AS (SELECT ${current ? 'now()' : 's0."verifiedAt"'} AS at FROM minesweeper_scores s0 WHERE s0.id = $2 AND s0."userId" = $1),
       bests AS (
         SELECT s."userId" AS uid, MIN(s."durationMs") AS best
         FROM minesweeper_scores s
@@ -573,15 +649,10 @@ export class MinesweeperAchievementsService {
     }
     // The player's OWN read credits what their older wins justify before it answers (see `settle`).
     if (settle) await this.settle(userId);
-    const everyRow = await this.achievements.find({
+    const rows = await this.achievements.find({
       where: { userId },
       order: { earnedAt: 'ASC' },
     });
-    // ANOTHER member sees what was achieved, never a defeat: the achievements that tell of losses stay the player's own.
-    const others = viewerId !== undefined && viewerId !== userId;
-    const rows = others
-      ? everyRow.filter((r) => !LOSS_ACHIEVEMENT_IDS.includes(r.achievement))
-      : everyRow;
     const earned: EarnedAchievement[] = rows.map((r) => {
       const secret = isSecretAchievement(r.achievement);
       // A secret's name and picture leave the server only now that it is earned (the name in the caller's locale).

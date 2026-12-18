@@ -3,7 +3,7 @@
    * THE MINESWEEPER PROFILE OF ONE PLAYER, `/games/player/<userId>` (owner, 2026-12-17): the face and the name, the ranking
    * badge, the record and the figures of their ranked wins, then their achievements by family. Reached from the ranking,
    * the small "N succes" counter of the Canari profile and the player's own Stats tab. The figures are the ONE component
-   * the Stats tab draws too. What the server answers decides what is shown: another member never receives a defeat.
+   * the Stats tab draws too. What the server answers decides what is shown: another member never receives a count of defeats (the achievements of defeats are shown, they are earned).
    * docs/wiki/frontend/modules/minesweeper.md, "The player profile".
    */
   import { page } from '$app/state';

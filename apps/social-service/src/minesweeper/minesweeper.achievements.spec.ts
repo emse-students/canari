@@ -69,8 +69,13 @@ const win = (n: number, over: Partial<WinFacts> = {}): WinFacts => {
   };
 };
 const loss = (startedAt: Date): LossFacts => ({ startedAt });
-const keys = (wins: WinFacts[], losses: LossFacts[] = [], held: string[] = []) =>
-  derivedAchievements(wins, losses, NOW, new Set(held))
+const keys = (
+  wins: WinFacts[],
+  losses: LossFacts[] = [],
+  held: string[] = [],
+  metaEarnedAt: Date | null = null
+) =>
+  derivedAchievements(wins, losses, NOW, new Set(held), metaEarnedAt)
     .map((d) => `${d.id}:${d.tier}`)
     .sort();
 /** `count` lost games, one every `gapMs`, from `from`. */
@@ -458,9 +463,19 @@ describe('the judge', () => {
       expect(keys([], [], everyOther.slice(1))).not.toContain('anypct:0');
     });
 
-    it('"Any%" is never lost to an achievement added after it was earned', () => {
-      // The held meta itself is passed in: the catalogue grew ("You\'ll be back") and this player lacks the newcomer.
-      expect(keys([], [], [...everyOther.slice(1), 'anypct:0'])).toContain('anypct:0');
+    it('"Any%" held before "You\'ll be back" existed does not ask for it, and a newcomer to the meta does', () => {
+      const lacking = everyOther.filter((id) => id !== 'youllbeback:0');
+      const before = new Date('2026-12-10T10:00:00Z');
+      expect(keys([], [], lacking, before)).toContain('anypct:0');
+      // Nobody holds it yet: the whole catalogue, the newcomer included, is asked for.
+      expect(keys([], [], lacking, null)).not.toContain('anypct:0');
+      expect(keys([], [], lacking, new Date('2026-12-20T10:00:00Z'))).not.toContain('anypct:0');
+    });
+
+    it('"Any%" is still revoked when what it counted goes (a removed score), whatever its date', () => {
+      const before = new Date('2026-12-10T10:00:00Z');
+      const lacking = everyOther.filter((id) => id !== 'youllbeback:0' && id !== 'topgun:0');
+      expect(keys([], [], lacking, before)).not.toContain('anypct:0');
     });
   });
 
@@ -576,6 +591,8 @@ function build(
           rows.delete(k(u, a, t));
           return [];
         }
+        // The current-standing events (a settle) are judged on the stored scores, which this fake does not hold.
+        if (sql.includes('/* ach:current-best */')) return [];
         if (sql.includes('/* ach:back */')) return opts.back ? [{ id: params[1] }] : [];
         if (sql.includes('/* ach:overall */'))
           return opts.overall
@@ -1102,7 +1119,7 @@ describe('what a client may read', () => {
     });
   });
 
-  it('another member never sees an achievement that tells of defeats; the player keeps them', async () => {
+  it('another member sees the achievements that tell of defeats too: earned and funny (owner, 2026-12-17); only the numbers stay hidden', async () => {
     const { service, rows } = build();
     for (const id of ['cheer', 'phoenix', 'chill', 'granny', 'tchao', 'first_step']) {
       rows.set(`u1|${id}|0`, {
@@ -1115,7 +1132,9 @@ describe('what a client may read', () => {
     }
     const own = (await service.view('u1', 'u1')).earned.map((e) => e.id);
     expect(own).toEqual(expect.arrayContaining(['cheer', 'phoenix', 'chill', 'granny', 'tchao']));
-    expect((await service.view('u1', 'viewer')).earned.map((e) => e.id)).toEqual(['first_step']);
+    expect((await service.view('u1', 'viewer')).earned.map((e) => e.id).sort()).toEqual(
+      ['chill', 'cheer', 'first_step', 'granny', 'phoenix', 'tchao'].sort()
+    );
   });
 
   it('a banned player shows nothing, and the unban restores it (rows are kept)', async () => {

@@ -27,6 +27,7 @@
   import { currentUserId } from '$lib/stores/user';
   import { isAbsentUser } from '$lib/utils/users/absentUsers';
   import { m } from '$lib/paraglide/messages';
+  import { declareTrainingIfMissing } from '$lib/minesweeper/declareTraining';
   import { Log } from '$lib/utils/Log';
   import { exactDate, shortDateTime } from '$lib/utils/time';
   import { showConfirm } from '$lib/stores/confirm.svelte';
@@ -217,6 +218,8 @@
   }
 
   onMount(async () => {
+    // A training finished before its medal existed was never declared: declare it now (once, only when missing).
+    void declareTrainingIfMissing();
     // The record, the promos and the overall board are three independent reads: one failing blanks
     // only its own part.
     const [best, list] = await Promise.allSettled([fetchMinesweeperMe(), fetchMinesweeperPromos()]);

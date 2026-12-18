@@ -7,6 +7,7 @@ import { MinesweeperReplay } from './entities/minesweeper-replay.entity';
 import { MinesweeperScore } from './entities/minesweeper-score.entity';
 import { MinesweeperController } from './minesweeper.controller';
 import { MinesweeperAchievementsService } from './minesweeper.achievements.service';
+import { MinesweeperFactsScheduler } from './minesweeper.facts.scheduler';
 import { MinesweeperPlayerService } from './minesweeper.player.service';
 import { MinesweeperService } from './minesweeper.service';
 
@@ -22,6 +23,11 @@ import { MinesweeperService } from './minesweeper.service';
     ]),
   ],
   controllers: [MinesweeperController],
-  providers: [MinesweeperService, MinesweeperAchievementsService, MinesweeperPlayerService],
+  providers: [
+    MinesweeperService,
+    MinesweeperAchievementsService,
+    MinesweeperPlayerService,
+    MinesweeperFactsScheduler,
+  ],
 })
 export class MinesweeperModule {}

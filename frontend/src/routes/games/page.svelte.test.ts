@@ -22,6 +22,10 @@ vi.mock('$lib/minesweeper/api', async (importOriginal) => ({
   fetchMinesweeperPlayerProfile: api.stats,
   fetchMyMinesweeperAchievements: api.achievements,
 }));
+const training = vi.hoisted(() => ({ declare: vi.fn() }));
+vi.mock('$lib/minesweeper/declareTraining', () => ({
+  declareTrainingIfMissing: training.declare,
+}));
 vi.mock('$lib/stores/user', () => ({ currentUserId: () => 'u-1' }));
 vi.mock('svelte/transition', () => ({
   fade: () => ({ duration: 0 }),
@@ -101,6 +105,12 @@ afterEach(async () => {
 });
 
 describe('the games page', () => {
+  it('checks, once on opening, that a training finished before its medal existed gets declared', async () => {
+    component = mount(Page, { target: document.body });
+    await settle();
+    expect(training.declare).toHaveBeenCalledTimes(1);
+  });
+
   it('shows Jouer, the reader record and the overall ranking first', async () => {
     component = mount(Page, { target: document.body });
     await settle();

@@ -32,14 +32,29 @@ interface AchievementDef {
   kind: AchievementKind;
   tiers: number;
   secret: boolean;
+  /**
+   * When the entry joined the catalogue, for the meta "any%" only: a holder of the meta earned before this instant is
+   * not asked for it ({@link derivedAchievements}), so growing the catalogue takes the meta from nobody.
+   */
+  since?: Date;
 }
 
-const def = (id: string, kind: AchievementKind, tiers = 0, secret = false): AchievementDef => ({
+const def = (
+  id: string,
+  kind: AchievementKind,
+  tiers = 0,
+  secret = false,
+  since?: Date
+): AchievementDef => ({
   id,
   kind,
   tiers,
   secret,
+  since,
 });
+
+/** "You'll be back" joined the catalogue with the release carrying migration 231 (owner, 2026-12-17); no deploy precedes it. */
+const YOULLBEBACK_SINCE = new Date('2026-12-19T00:00:00Z');
 
 /** The whole catalogue, in the order of the families of the app (the owner's list of 2026-12-16). */
 export const CATALOGUE: readonly AchievementDef[] = [
@@ -57,7 +72,7 @@ export const CATALOGUE: readonly AchievementDef[] = [
   def('magritte', 'win'),
   def('infinity', 'win', 3),
   def('back', 'event'),
-  def('youllbeback', 'event'),
+  def('youllbeback', 'event', 0, false, YOULLBEBACK_SINCE),
   def('topgun', 'event'),
   def('highlander', 'event'),
   def('king', 'event'),
@@ -108,20 +123,6 @@ export function isSecretAchievement(id: string): boolean {
  * (`docs/wiki/decisions/2026-12-16/minesweeper-long-wins-are-accepted.md`).
  */
 export const ACCEPTED_WIN_MS = 6 * 3_600_000;
-
-/**
- * The achievements that tell of DEFEATS (a streak of losses, a count of lost games, a win right after a streak, a loss's
- * cause). What OTHER members see is what a player achieved, never a defeat (owner, 2026-12-15 / 2026-12-17: the
- * profile): the public view leaves these out, the player's own list keeps them.
- */
-export const LOSS_ACHIEVEMENT_IDS: readonly string[] = [
-  'cheer',
-  'believe',
-  'phoenix',
-  'chill',
-  'granny',
-  ...['tchao', 'lounes', 'trap'],
-];
 
 /** The ids a phone may DECLARE (`kind: 'declared'`). */
 export const DECLARABLE_IDS: readonly string[] = CATALOGUE.filter((d) => d.kind === 'declared').map(
@@ -420,12 +421,16 @@ function gamesOf(wins: readonly WinFacts[], losses: readonly LossFacts[], now: D
  *
  * `wins` in any order; the earliest win to justify an achievement is its source, so a removal moves the credit to
  * the next one that justifies it rather than revoking it.
+ *
+ * `metaEarnedAt` is when the player earned "any%" (null if they hold it not): the meta is judged against the
+ * catalogue of that date, so a later addition never takes it away, while a removed score still does.
  */
 export function derivedAchievements(
   wins: readonly WinFacts[],
   losses: readonly LossFacts[] = [],
   now: Date = new Date(),
-  held: ReadonlySet<string> = new Set()
+  held: ReadonlySet<string> = new Set(),
+  metaEarnedAt: Date | null = null
 ): Derived[] {
   const ordered = wins
     .filter((w) => w.excluded !== true)
@@ -509,14 +514,18 @@ export function derivedAchievements(
   const have = new Set([...out.keys(), ...held]);
   const tiered = CATALOGUE.filter((d) => d.tiers > 0);
   if (tiered.every((d) => have.has(`${d.id}:${d.tiers}`))) grant('goldmine', 0, null);
-  const everyOther = CATALOGUE.filter((d) => d.id !== 'anypct').every((d) =>
+  const everyOther = CATALOGUE.filter(
+    (d) =>
+      d.id !== 'anypct' &&
+      (metaEarnedAt === null ||
+        d.since === undefined ||
+        d.since.getTime() <= metaEarnedAt.getTime())
+  ).every((d) =>
     d.tiers > 0
       ? have.has(`${d.id}:${d.tiers}`)
       : have.has(`${d.id}:0`) || (d.id === 'goldmine' && out.has('goldmine:0'))
   );
-  // Sticky: the catalogue grows, and a player who held the meta when it did must not lose it to a newcomer they
-  // could not have earned yet ("You'll be back" was added after the meta existed).
-  if (everyOther || held.has('anypct:0')) grant('anypct', 0, null);
+  if (everyOther) grant('anypct', 0, null);
   return [...out.values()];
 }
 

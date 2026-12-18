@@ -1,9 +1,9 @@
 /**
- * "YOU'LL BE BACK" against a REAL PostgreSQL (owner, 2026-12-17; docs/wiki/frontend/modules/minesweeper.md,
- * "Achievements"): a win that is the player's new best AND takes the place back from a rival who had passed them.
- * Covers the live query `/* ach:youllbeback *\/` and the one-time silent catch-up of migration 231:
- * passed then repassed, behind from the start, a rival who is banned or whose score was removed, two rivals, an equal
- * time, and the replay of the catch-up adding nothing.
+ * THE RANK EVENTS AND "YOU'LL BE BACK" against a REAL PostgreSQL (owner, 2026-12-17; docs/wiki/decisions/2026-12-17/
+ * minesweeper-player-profile.md): the live query `/* ach:youllbeback *\/`, the one-time silent catch-up of migration 231
+ * ("You'll be back", "I'll be back", "Il ne peut en rester qu'un", "Je suis le roi du monde"), and the events judged on
+ * the CURRENT standing at a refresh. Passed then repassed, behind from the start, a banned or removed rival, two rivals,
+ * an equal time, a promo of ONE player then two, an event later lost that stays, and every replay adding nothing.
  *
  * GATED ON `SOCIAL_IT_DATABASE_URL`, like every `*.integration.spec.ts`:
  *
@@ -98,6 +98,16 @@ maybe('minesweeper "You\'ll be back" against PostgreSQL', () => {
     await createModerationJournal({ query: (sql) => q(sql) });
     for (const id of ['p1', 'r1', 'p2', 'r2', 'p3', 'r3', 'p4', 'r4', 'p5', 'ra', 'rb', 'p6', 'r6'])
       await q(`INSERT INTO users (id, "displayName", promo) VALUES ($1, $1, 2026)`, [id]);
+    for (const [id, promo] of [
+      ['h1', 2031],
+      ['h2', 2031],
+      ['hb', 2031],
+      ['hr', 2033],
+      ['c1', 2034],
+      ['c2', 2034],
+      ['c3', 2035],
+    ] as const)
+      await q(`INSERT INTO users (id, "displayName", promo) VALUES ($1, $1, $2)`, [id, promo]);
     ds = new DataSource({
       type: 'postgres',
       url: URL,
@@ -200,5 +210,80 @@ maybe('minesweeper "You\'ll be back" against PostgreSQL', () => {
     expect((await q(`SELECT count(*)::int AS n FROM minesweeper_achievements`)).rows[0].n).toBe(
       before
     );
+  });
+
+  /** A stored score with no judging at all: what a win written before the achievements looks like. */
+  const raw = (label: string, userId: string, ms: number, step: number) =>
+    score(label, userId, ms, step);
+
+  const roles = async (userId: string, id: string) =>
+    (
+      await q(
+        `SELECT "scoreId", "earnedAt" FROM minesweeper_achievements WHERE "userId" = $1 AND achievement = $2`,
+        [userId, id]
+      )
+    ).rows;
+
+  it('migration 231 catches the rank events up from history, by the live rules, each at its earliest moment', async () => {
+    // h1 is first of promo 2031 ALONE (and faster than every other player of the schema), then h2 arrives, then h1
+    // improves again; hb is banned and fastest.
+    await raw('h1a', 'h1', 5_000, 30);
+    await raw('h1b', 'h1', 4_000, 31); // a best, but ONE player of the promo had scored: no promo first
+    await q(`INSERT INTO minesweeper_bans ("userId", "bannedBy") VALUES ('hb', 'admin')`);
+    await raw('hb1', 'hb', 500, 32); // banned: no one
+    await raw('h2a', 'h2', 9_000, 33); // two players now; h2 is behind
+    await raw('h1c', 'h1', 4_500, 34); // two players of the promo, NOT a best: no highlander here
+    await raw('h1d', 'h1', 3_000, 35); // a best with two players: highlander here
+    await raw('hra', 'hr', 1_000, 36); // later, faster than everyone: h1 loses the standing (the events stay)
+    await q(migration('231_minesweeper_flags_placed.sql'));
+
+    const king = await roles('h1', 'king');
+    expect(king).toHaveLength(1);
+    // First overall (faster than every other player stored) from the first score on: that earliest moment, its best score.
+    expect(king[0].scoreId).toBe(scoreIds.get('h1a'));
+    expect(new Date(king[0].earnedAt).toISOString()).toBe(at(30).toISOString());
+    const highlander = await roles('h1', 'highlander');
+    expect(highlander).toHaveLength(1);
+    expect(highlander[0].scoreId).toBe(scoreIds.get('h1d')); // NOT at the solo best, and not at the slower win
+    const back = await roles('h1', 'back');
+    expect(back).toHaveLength(1);
+    expect(back[0].scoreId).toBe(scoreIds.get('h1b')); // the earliest win that beat the earlier ones
+    // h2 was behind at its one score; the banned player holds nothing; hr is first overall among three, alone in its promo.
+    for (const id of ['king', 'highlander', 'back']) {
+      expect(await roles('h2', id)).toHaveLength(0);
+      expect(await roles('hb', id)).toHaveLength(0);
+    }
+    expect(await roles('hr', 'king')).toHaveLength(1);
+    expect(await roles('hr', 'highlander')).toHaveLength(0);
+    // An event later lost (hr passed h1) stays, and a second run changes nothing.
+    const before = (await q(`SELECT count(*)::int AS n FROM minesweeper_achievements`)).rows[0].n;
+    await q(migration('231_minesweeper_flags_placed.sql'));
+    expect((await q(`SELECT count(*)::int AS n FROM minesweeper_achievements`)).rows[0].n).toBe(
+      before
+    );
+  });
+
+  it('a refresh takes the CURRENT standing: first now earns the event without a new win, and a later passer takes nothing', async () => {
+    await raw('c1a', 'c1', 900, 40);
+    await raw('c1b', 'c1', 700, 41);
+    await raw('c2a', 'c2', 6_000, 42);
+    const first = (await achievements.refresh('c1')).map((k) => k.id);
+    expect(first).toEqual(expect.arrayContaining(['topgun', 'king', 'highlander', 'back']));
+    expect((await roles('c1', 'king'))[0].scoreId).toBe(scoreIds.get('c1b'));
+    const second = (await achievements.refresh('c2')).map((k) => k.id);
+    expect(second).toContain('topgun');
+    expect(second).not.toContain('king');
+    expect(second).not.toContain('highlander');
+    // c3 passes c1 afterwards: c1 keeps the events (a badge is never taken for another person's act).
+    await raw('c3a', 'c3', 200, 43);
+    await achievements.refresh('c1');
+    expect(await roles('c1', 'king')).toHaveLength(1);
+    // And refreshing again adds nothing.
+    expect(await achievements.refresh('c1')).toEqual([]);
+    // Only the removal of its OWN credited score revokes it.
+    await service.removeScore(scoreIds.get('c1b')!, 'admin');
+    takeLogged('warn', /^minesweeper score removed id=[0-9a-f-]{36} user=c1 /);
+    takeEvery('warn', /^minesweeper achievement revoked user=c1 /);
+    expect(await roles('c1', 'king')).toHaveLength(0);
   });
 });
