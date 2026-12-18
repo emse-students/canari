@@ -71,7 +71,7 @@
               ? `, ${m.calendar_day_event_count({ count: bars.length })}`
               : ''}"
             onclick={() => onSelect(day)}
-            class="flex h-16 flex-col items-center gap-1 rounded-xl pt-1.5 transition-colors {selected
+            class="flex h-14 flex-col items-center gap-1 rounded-xl pt-1.5 transition-colors {selected
               ? 'bg-accent/15'
               : di >= 5
                 ? 'bg-cn-bg/50'

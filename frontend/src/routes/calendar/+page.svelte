@@ -809,7 +809,7 @@
     {#if canModerateAgenda}
       <a
         href={resolve('/admin/agenda')}
-        class="bg-amber-warn/10 hover:bg-amber-warn/15 flex items-center justify-between gap-3 rounded-2xl px-4 py-3 transition-colors"
+        class="flex items-center justify-between gap-3 rounded-2xl bg-[color-mix(in_srgb,var(--color-amber-warn)_10%,var(--cn-surface-solid))] px-4 py-3 transition-colors hover:bg-[color-mix(in_srgb,var(--color-amber-warn)_15%,var(--cn-surface-solid))]"
       >
         <span class="text-accent-text flex min-w-0 items-center gap-2 text-sm font-semibold">
           <ShieldAlert size={18} class="shrink-0" />
@@ -829,8 +829,10 @@
     <!-- THE MONTH NAVIGATION, ONCE. The month's name is the poster's big title, the year beside it
          lighter; the arrows and "today" are quiet. -->
     {#snippet monthNav()}
-      <div class="flex min-w-0 items-center gap-1.5">
-        <h2 class="text-text-main min-w-0 text-xl font-bold capitalize sm:text-3xl">
+      <div class="flex shrink-0 items-center gap-1.5">
+        <h2
+          class="text-text-main shrink-0 text-xl font-bold whitespace-nowrap capitalize sm:text-3xl"
+        >
           {monthName}
           <span class="text-text-muted font-medium">{monthYear}</span>
         </h2>
@@ -920,6 +922,20 @@
       </div>
     {/snippet}
 
+    {#snippet moreButton()}
+      <div bind:this={moreMenu.anchor} class="relative">
+        <Button
+          variant="ghost"
+          icon
+          onclick={() => moreMenu.toggle()}
+          aria-expanded={moreMenu.open}
+          aria-label={m.calendar_more_options()}
+        >
+          <Ellipsis size={20} />
+        </Button>
+      </div>
+    {/snippet}
+
     {#snippet toolbarActions()}
       {@render spaceFilter()}
       {#if shape !== 'phone' && !filterAssociationId && associations.length > 0}
@@ -947,17 +963,7 @@
           {m.calendar_upcoming_title()}
         </Button>
       {/if}
-      <div bind:this={moreMenu.anchor} class="relative">
-        <Button
-          variant="ghost"
-          icon
-          onclick={() => moreMenu.toggle()}
-          aria-expanded={moreMenu.open}
-          aria-label={m.calendar_more_options()}
-        >
-          <Ellipsis size={20} />
-        </Button>
-      </div>
+      {@render moreButton()}
     {/snippet}
 
     {#snippet loadErrorBox()}
@@ -968,10 +974,18 @@
 
     {#if shape === 'phone'}
       <!-- THE PHONE: a mini poster, then what the selected day holds; an event opens as a sheet. -->
-      <div class="flex items-center justify-between gap-2">
+      <!-- ONE LINE AT 360-390 px: the month, its two arrows, and "..." (alpha 3 reading: the title
+           wrapped onto two lines and the arrow sat over it). The space filter, which has a label
+           of its own length, goes on a line below instead of squeezing the title. -->
+      <div class="flex items-center justify-between gap-2" data-agenda-phone-head>
         {@render monthNav()}
-        <div class="flex shrink-0 items-center gap-1">{@render toolbarActions()}</div>
+        {@render moreButton()}
       </div>
+      {#if spaceOptions.length > 0 || filterAssociationId}
+        <div class="flex min-w-0 flex-wrap items-center gap-2" data-agenda-phone-filter>
+          {@render spaceFilter()}
+        </div>
+      {/if}
       {#if agenda.fromCopy}
         <SavedCopyNotice />
       {/if}
