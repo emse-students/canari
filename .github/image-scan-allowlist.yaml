@@ -368,3 +368,21 @@ vulnerabilities:
       - "pkg:apk/alpine/busybox-binsh@1.37.0-r30"
       - "pkg:apk/alpine/ssl_client@1.37.0-r30"
     statement: "BusyBox 1.37.0-r31 in nginx:1.31.10-alpine and oven/bun:1.4.5-alpine, and 1.37.0-r30 in redis:8.12-alpine: a crash of the ash shell (`ifsbreakup`, word splitting) on a crafted input. In these images ash runs only the entrypoints and healthchecks written by the image or by our compose files, never a script or a value a user sends, and a crash there ends that shell alone. Fixed in Alpine's 1.37.0-r33 (3.24) and r32 (3.23), not yet in an upstream image of the first two (read 2026-12-17); remove when the pins are rebuilt - the rescan retires the entry itself."
+
+  # --- busybox in the upstream Alpine images (CVE-2026-124747, 2026-12-18) -------------------------
+  # HIGH, fixed in Alpine's 1.37.0-r34 (3.23), r35 (3.24) and 1.38.0-r12 (3.25). Read 2026-12-18: the
+  # newest digest of every pin still carries the unfixed build (adminer and postgres 1.38.0-r9, nginx
+  # and bun 1.37.0-r31, redis 1.37.0-r30), so there is no digest to move to. The image WE build
+  # (`Dockerfile.frontend`) upgrades busybox and asserts r35.
+  - id: CVE-2026-124747
+    purls:
+      - "pkg:apk/alpine/busybox@1.38.0-r9"
+      - "pkg:apk/alpine/busybox-binsh@1.38.0-r9"
+      - "pkg:apk/alpine/ssl_client@1.38.0-r9"
+      - "pkg:apk/alpine/busybox@1.37.0-r31"
+      - "pkg:apk/alpine/busybox-binsh@1.37.0-r31"
+      - "pkg:apk/alpine/ssl_client@1.37.0-r31"
+      - "pkg:apk/alpine/busybox@1.37.0-r30"
+      - "pkg:apk/alpine/busybox-binsh@1.37.0-r30"
+      - "pkg:apk/alpine/ssl_client@1.37.0-r30"
+    statement: "BusyBox (and its ssl_client helper) 1.38.0-r9 in adminer:6.3.2 and postgres:18-alpine, 1.37.0-r31 in nginx:1.31.10-alpine and oven/bun:1.4.5-alpine, 1.37.0-r30 in redis:8.12-alpine: a heap overflow in `wget` when it resumes an FTP download. Nothing in the estate runs busybox wget against FTP: the only wget calls are healthchecks on http://127.0.0.1 (nginx), and no entrypoint or service fetches an ftp:// URL (read 2026-12-18). Fixed in Alpine's 1.37.0-r34/r35 and 1.38.0-r12, not yet in any upstream image of these pins (read 2026-12-18); remove when the pins are rebuilt - the rescan retires the entry itself."
