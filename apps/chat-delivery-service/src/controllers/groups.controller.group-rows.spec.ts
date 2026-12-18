@@ -67,9 +67,9 @@ describe('GroupsController.getGroupRows - many group rows, one read, the single 
   });
 
   it('refuses a body that is not a list, an oversized list and a non-uuid id', async () => {
-    await expect(controller.getGroupRows({ groupIds: 'x' })).rejects.toBeInstanceOf(
-      BadRequestException
-    );
+    await expect(
+      controller.getGroupRows({ groupIds: 'x' } as unknown as { groupIds: string[] })
+    ).rejects.toBeInstanceOf(BadRequestException);
     const tooMany = Array.from({ length: GROUP_ROWS_MAX_GROUPS + 1 }, () => A);
     await expect(controller.getGroupRows({ groupIds: tooMany })).rejects.toBeInstanceOf(
       BadRequestException
