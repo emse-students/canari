@@ -14,7 +14,7 @@
 //! the mark then stays owed (durable, and mirrored) and leaves with the next drain.
 //!
 //! Every other platform registers nothing, so the commands answer "no hold" and do nothing.
-//! docs/wiki/frontend/modules/chat.md, "Read state between devices".
+//! docs/wiki/frontend/modules/chat-read-state.md, "The census".
 
 use std::os::raw::c_char;
 use std::sync::Mutex;

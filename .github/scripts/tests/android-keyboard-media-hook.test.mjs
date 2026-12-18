@@ -128,7 +128,7 @@ if (template !== null) {
     fail(
       'patches/wry/src/android/kotlin/RustWebView.kt has no onCreateInputConnection returning ' +
         'KeyboardMediaBridge.wrapInputConnection(this, ic, outAttrs) - a keyboard GIF is refused ' +
-        '(docs/wiki/frontend/modules/chat.md#android-keyboard-media-commitcontent)'
+        '(docs/wiki/frontend/modules/chat-thread-gestures.md)'
     );
 }
 

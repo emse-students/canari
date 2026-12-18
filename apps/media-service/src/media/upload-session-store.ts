@@ -1,6 +1,6 @@
 /**
  * Where the resumable upload SESSIONS live (slice 3 of moving media-service's state to Postgres,
- * docs/wiki/services/media-service.md, "Slice 3: the upload sessions"): one row per session and one
+ * docs/wiki/services/media-state-postgres.md, "Moving the state to Postgres (owner, 2026-12-05)"): one row per session and one
  * per part received, so ANY replica can take the next part, answer the status, or run the
  * `complete` - the state the per-session sidecar file and the replica's memory used to hold.
  *

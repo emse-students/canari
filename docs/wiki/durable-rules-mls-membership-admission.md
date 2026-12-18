@@ -1,0 +1,58 @@
+# MLS membership rules: who may enter, who is evicted, who is told
+
+A conversation is an MLS group (RFC 9420): a ratchet tree of leaves, one leaf per device. A device is a member only while its leaf is in the tree, and the delivery service (the chat-delivery-service app) keeps a roster of seats beside it. Read this page before touching group routes, seat writes, admission, re-admission, eviction notices or channel access.
+
+## Where the code is
+
+- Server: `apps/chat-delivery-service/src/controllers/groups.controller.ts` (`assertCallerActsOnGroup`), `messaging.controller.ts`, `push.controller.ts`, `services/messaging.service.ts`, `utils/mls-group-info.ts`.
+- Admission verdict: `frontend/mls-core/src/admission.rs` (`judge_external_commit`); client rule `frontend/src/lib/mls-client/deviceTrust.ts` and `frontend/src/lib/utils/chat/actions.ts` (`automaticAdmission`).
+- Eviction and re-admission: `frontend/src/lib/utils/chat/eviction.ts` (`retireIfEvicted`, `retractEvictionNotice`, `reAddIsInFlight`), `utils/chat/recovery.ts`, `utils/chat/groupActions.ts`; the typed refusal `MlsError::Evicted` in `frontend/mls-core/src/lib.rs`.
+- Channel access: `apps/social-service/src/channels/channel.service.ts` (`updateChannelAccess`); client `frontend/src/lib/composables/useChannelWorkspaces.svelte.ts` (`registerJoinedChannel`, `enterPrivateSalonGroup`).
+
+## Rules
+
+### Authorization and seats
+
+- **A route keyed by a group id must ask the group, through `assertCallerActsOnGroup`.** Because `HeaderAuthGuard` and a PushSecret say who is calling, never whether that person may touch the group the path names. An unknown id and a non-member both get 403 `NOT_A_MEMBER`; a waiting seat gets 409. A new route ships with the spec that a stranger is refused. Enforced by: `groups.controller.authz.spec.ts`.
+- **The one route without a membership gate is one that reads only the requester's own rows.** `GET mls/groups/:groupId/own-removal` has no gate because a removed device is exactly who asks, and a stranger reads only `null`.
+- **No platform-admin bypass on conversation data.** Because an admin exempt from the roster check could write itself in and external-join. `X-Global-Admin` opens no group, roster, invitation, history, queue, device or PIN of another person. Enforced by: `no-admin-bypass.spec.ts` (a new reader of the header fails its allowlist).
+- **A seat is created only by a writer that checks membership, and a writer that changes a seat never inserts one.** Because an upsert "for idempotence" is an insert with no gate. A transition writer is one conditional `UPDATE`; in a key-distribution group a promotion asks social-service's entitlement like every other seat writer.
+- **A frame that is provably undecryptable is refused, not forwarded.** Because a `pending` device holds no leaf, so fanning its messages out writes ciphertext nobody can open. The sender's status gates the send as the recipients' status gates the fan-out. Exception: a Welcome and a Commit are the way out of `pending`, and refusing them deadlocks the gate.
+
+### Admission of a new person (the rule is disarmed)
+
+- **The admission rule judges and refuses nothing: no conversation refuses an entry, none is frozen, no frame is dropped for it.** Because legitimate paths produce an external commit by a user holding no leaf (a skipped KeyPackage, a swept or evicted only leaf), and a frozen group loses every later message. `judge_external_commit` is computed and logged, the commit is merged, and `[UNINVITED_ENTRY]` measures it. Do not re-arm a refusal before the four items of the fix-forward: the emission side asks a member instead of entering alone (never in a 1:1; `asANewPerson`), an unfreeze path, never dropping frames, and the production count read first. Only what the app positively knows is a key group is classified; opening a key group stays.
+- **An automatic Add never brings a new person in.** Because every automatic Add acts on the delivery service's word (a `pending` row, a roster row, a relayed `welcome_request`), and none of that is a member's decision. A requester whose user holds no leaf in THIS device's tree is a new person: the ask goes to a member (Add or Decline), and an unreadable tree adds nothing. Same rule in TypeScript (`automaticAdmission`) and in the Android background answer (`user_holds_leaf`).
+- **The admission gate is on the user, never on the device.** An automatic Add brings in any device of a user who holds a leaf in this device's tree; the evidence is the leaf credentials, never the server's roster nor anything the new device sends. A user holding none enters only by a member's own gesture.
+- **Never ask a member about a member's device, and never ask in a 1:1.** Because the peer of a 1:1 is a member by definition. Tell everyone "X added a device" instead, and never use it as the list preview.
+- **A row's admission is not a device's history.** Because every demotion clears it, and the server's device rows can be empty while the tree still holds the user's leaves. Who may take its own door is decided on the tree its external commit would be built on, which every member's verdict also reads, never on a server column.
+
+### Entry into a group, and entitlement
+
+- **An early return justified by "something else already did it" must name who, and a caller reached from an event has no walk around it.** Because `enterPrivateSalonGroup` skipped a public salon on the belief that the community's group was entered earlier, which holds for the startup walk and creation but not for `registerJoinedChannel`, reached from `channel.member.joined`. A precondition satisfied by a caller's surroundings is not a precondition: name it at the callee so the next call site notices it owes one.
+- **An entitlement and its routing are one act: a save that computes who it drops owes the same for who it adds.** Because `updateChannelAccess` cut off removed people and told added people nothing, so being let into a private salon was only a database row until a full reload. When a method's two directions are not symmetric, the missing one is the defect.
+- **`allowedUsers` says who can see a salon, never who is on its group.** Because on a flip to private the group is minted by the same request and holds only the flipper's leaf, so diffing rosters answers a question nobody asked. The mirror flip (to public) has no MLS consequence but the same screen consequence: `channel.updated` maps over rows a client already holds and creates none.
+- **A capability removed is pushed to its subject at once, carrying what the role grants, not its name.** Because a late demotion leaves somebody clicking controls the server now refuses.
+- **A group broadcast has no addressee, so an entitlement filter on it covers every reader, not the asker.** Because a `history_bundle` carries a `to` yet every member decrypts and ingests it. A Remove holds against a re-add by withholding the union of every current member's exclusion windows, on the answering side, placed by the server's clock; filtering on the asker hands the window to the re-admitted member reading somebody else's answer.
+- **Never exclude "ourselves" at user granularity.** Because anything addressed to a user reaches every OTHER device of theirs and never the sender, so "never ask ourselves" drops the one candidate known for certain: the device of ours that minted the thing. Name the granularity the address has, and test one member with two devices.
+
+### Re-admission and eviction
+
+- **A re-admission is a Remove followed by an Add, so the one Remove that means the opposite of an eviction is your own.** Because MLS cannot Welcome a leaf still in the tree, the member answering a `welcome_request` removes the asker first, and that Remove passes every test a real exclusion passes. The frame cannot say which it is; the device that asked can. `reAddIsInFlight` (the existence of the `lastReAddAt` entry, written when the attempt commits and deleted by `cancelReAdd` when the Welcome lands) is the statement, never the entry's age, which is only the throttle.
+- **During a re-admission the row becomes `pending`, never `removed`.** Because `requestReAdd` returns early on `removed`, so writing it would strand the group if the Welcome never came.
+- **A notice in a thread is durable, so something must be able to withdraw it.** Because the eviction notice is true when a removal is written and false after the same person adds the device back, and it is the one statement a user cannot dismiss. `retractEvictionNotice` runs against the re-admission Welcome (the proof), never on a timer, and uses `deleteMessage` rather than a tombstone: this device wrote the notice for its own reader, no peer has a copy, and a tombstone would leave the ghost of a false sentence.
+- **Eviction is a fact to read, never a refusal to catch.** Because a Remove commit names the device it evicts and `is_group_active` answers the instant it merges; holding a group's state and being a member are different questions, and `getLocalGroups().includes(id)` answers only the first. A device that learns it was removed by a refusal repairs a group it is not in, retries an encrypt that can never succeed, and asks the server to undo a moderation action.
+- **Type the eviction refusal (`MlsError::Evicted`) on every path that reaches an evicted device.** There are four: the commit, a send, a frame still routed to it, and that frame arriving from a later epoch. Place it before any generic `Process error:` arm and before the epoch-gap fast-fail, because a group keeps committing after it drops a member, so "ahead of us" is the normal shape of every frame still reaching the removed device. Each consumer keeps its own policy.
+- **On eviction the commit is authoritative.** Retire the conversation, fail the queued entry, ACK the frame without reconciling (the device is not entitled to that plaintext), and keep `requestReAdd` for a group the device believes it is in but cannot use. Count the paths by what returns, not by what a test happens to exercise.
+
+### Deliberate dead ends
+
+- **A dead end that is a deliberate refusal is never "fixed".** The standing rule is that a user must never be asked to leave an impasse alone, but it covers AVAILABILITY impasses (the user can no longer read or write). Not impasses: a revoked device's leaf stays in the tree (RFC 9420 security); `historyVisibility === 'joined'` hides the past before someone arrived (the feature); `deletedAt` closes a group; `GraineBelowFirstIndexError` is terminal because a repair would return the identical seed, and it still has an exit through a seed at a lower `firstIndex`; `past-epoch-application` is deliberately not counted as a loss. Building an exit for any of these removes a guarantee.
+
+## See also
+
+- [mls-protocol](protocols/mls-protocol.md#who-admits-a-new-person-2026-10-23), [a device of a member is added, never asked about](protocols/mls-protocol.md#a-device-of-a-member-is-added-never-asked-about-2026-10-31), [admission fix-forward](protocols/admission-fix-forward.md)
+- [chat-delivery](services/chat-delivery.md), [group routes](services/chat-delivery-api.md#group-routes-groupscontrollerts), [no platform-admin bypass](services/chat-delivery-api.md#no-platform-admin-bypass-on-conversation-data)
+- [seat writes check membership](protocols/mls-graine-state-machine.md#seat-writes-check-membership-2026-10-25)
+- [a remove holds against a later re-add](protocols/history-reconciliation.md#a-remove-holds-against-a-later-re-add---the-answering-peer-withholds-the-window-decided-by-the-user-2026-10-14)
+- [channel-encryption](protocols/channel-encryption.md), [chat](frontend/modules/chat.md), [backlog](backlog.md)

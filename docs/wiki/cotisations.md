@@ -907,7 +907,7 @@ write back what changed since the read and re-insert a tag revoked in between; a
 would let two first grants both insert. Here a revoke is ordered before or after the statement,
 never inside it, and of two first grants the second renews the first. Proven by social-service's
 `users/user-grant-write-gone.integration.spec.ts`
-([core-service](services/core-service.md#a-user-write-updates-columns-never-saves-the-row-it-read-2026-10-25)).
+([core-service](services/core-service-users.md#a-user-write-updates-columns)).
 
 ### A. Membership product (recommended)
 
@@ -1316,7 +1316,7 @@ null - no human behind a Canari credit) plus one `canari_ledger_details` row car
 Replaying an intent returns 200 `duplicate: true` and moves nothing, enforced by a `NOT NULL UNIQUE`
 column rather than by an application check; a forged signature, a negative amount and a future
 timestamp are refused (401/400/422) with no ledger write. See
-[../PROD-TEST-CERCLE.md](../PROD-TEST-CERCLE.md) for the exact probes.
+[cercle-link.md](cercle-link.md) for the exact probes.
 
 #### What debugging that link cost, so it is not paid twice
 
@@ -1370,7 +1370,7 @@ X-Api-Key: <CERCLE_API_KEY>
   logging in for the FIRST time, who has nothing stored to fall back on.
 
 Setting both directions up on the real hosts, and the checks that prove the link works there, are in
-[../PROD-TEST-CERCLE.md](../PROD-TEST-CERCLE.md).
+[cercle-link.md](cercle-link.md).
 
 ## Permissions
 
@@ -1416,4 +1416,4 @@ by another - a cross-tenant IDOR (WP-COT-9).
 - [frontend/modules/admin.md](frontend/modules/admin.md) - platform admin surfaces, including `/admin/cercle` (Cercle top-ups).
 - [frontend/modules/payments.md](frontend/modules/payments.md) - Stripe Connect and the shop/checkout flow.
 - [../user-guide/membre.md](../user-guide/membre.md) - "Cotiser a une association" (end-user guide).
-- [../PROD-TEST-CERCLE.md](../PROD-TEST-CERCLE.md) - production runbook for the Canari <-> Cercle link.
+- [cercle-link.md](cercle-link.md) - production runbook for the Canari <-> Cercle link.

@@ -1511,7 +1511,7 @@ export class MediaController {
   // ---------------------------------------------------------------------------
   /**
    * One sealed segment of a live, by the random name its manifest listed. NO ACCOUNT IS CHECKED,
-   * and that is the plan's C9 model (docs/wiki/services/lives.md, "Serving a segment"): the bytes
+   * and that is the plan's C9 model (docs/wiki/services/lives-viewers.md, "The segment fetch is the same request for every viewer"): the bytes
    * are ciphertext under the live's key, which only social-service hands out (a removed or blocked
    * viewer is refused it, and the manifest that names the next segment); the names are random
    * uuids chosen by the server at ingest. What an unauthenticated route buys is that the SAME bytes

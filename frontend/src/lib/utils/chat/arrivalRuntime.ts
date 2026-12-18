@@ -17,7 +17,7 @@ import {
  * through here, so "is the reader looking at this" cannot be answered two ways. It used to be: the
  * tone and the notification asked the rule, while the unread count and the read signal asked only
  * `selectedContact === key`, which stays true after the reader has left the screen
- * ([chat](../../../../../docs/wiki/frontend/modules/chat.md#a-selection-is-not-a-screen-2026-10-10)).
+ * ([chat](../../../../../docs/wiki/frontend/modules/chat-unread-counts.md)).
  */
 export function arrivalContextNow(
   conversationKey: string,

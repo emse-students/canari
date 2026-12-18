@@ -33,7 +33,7 @@ Measured 2026-10-24: one table, `queued_message`, and in it one community key gr
 first wave is expected around February 2027. Garage keeps three replicas, so the raw disk is three times
 these figures.
 
-**What the reclaim measures from now on** (owner, 2026-12-09, [media-service](../services/media-service.md#reclaiming-stored-media-reliable-deletes-and-two-reconcilers-owner-2026-12-09)):
+**What the reclaim measures from now on** (owner, 2026-12-09, [media-service](../services/media-reclaim-and-erasure.md#reclaiming-public-images-and-vault-documents-deletes-are-reliable)):
 every run of the public-image reclaim, the orphan reconciler and the classification pass (`scope: "all"`)
 writes a count and a byte total to the log in dry-run, so the share of reclaimable data is read, not
 guessed. Object backups keep about two months (14 daily, 8 weekly), decided 2026-12-09.

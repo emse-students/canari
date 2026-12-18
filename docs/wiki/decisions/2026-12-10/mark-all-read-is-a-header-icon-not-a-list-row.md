@@ -8,4 +8,4 @@ Owner, 2026-12-10: the full-width row under the search field was "un poil gros",
 - Principles: 3 (attention) and 7 (simplicity); no receipt is sent (principle 1), unchanged.
 - Not touched: Mail's own "Tout marquer comme lu" (`mail_mark_all_read`, a different surface with its own conditions).
 
-Mechanism: [chat](../../frontend/modules/chat.md#mark-all-as-read-on-the-discussions-and-communities-lists-owner-2026-12-09).
+Mechanism: [chat](../../frontend/modules/chat-unread-counts.md).

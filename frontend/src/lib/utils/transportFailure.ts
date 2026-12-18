@@ -9,7 +9,7 @@
  * aborted request. Neither is a `TypeError`, so every consumer that read the type read a network
  * failure on Android and iOS as something final.
  *
- * Measured on the Mi 9T (`v1.2.7-alpha.1`, 2026-10-14, device-verification): after an OFFLINE START,
+ * Measured on the Mi 9T (`v1.2.7-alpha.1`, 2026-10-14, git history of docs/wiki/device-verification.md): after an OFFLINE START,
  * the `online` event's community listing got the reqwest string, `isRetryableLoadError` called it
  * `non-retryable`, and for 2.5 min - online, socket connected - the community rail was empty and
  * every salon send was refused `listing-failed`. The same string also never told the connectivity

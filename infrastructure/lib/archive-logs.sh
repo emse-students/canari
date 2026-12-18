@@ -70,7 +70,7 @@ prune_log_archive() {
     [[ "$name" < "$cutoff" ]] || continue
     rm -rf "${root:?}/$project/${name:?}"
     # A bulk removal on the shared host can be killed half-way with no diagnostic: the state is
-    # what is checked, never the exit status (docs/wiki/durable-rules.md, the shared host).
+    # what is checked, never the exit status (docs/wiki/durable-rules-shared-host.md).
     if [ -e "$root/$project/$name" ]; then
       printf '::error::log-retention: %s/%s is older than %s days and could not be removed\n' \
         "$project" "$name" "$LOG_ARCHIVE_WINDOW_DAYS" >&2

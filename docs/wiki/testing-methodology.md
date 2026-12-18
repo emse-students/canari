@@ -2126,7 +2126,7 @@ vanished without a close frame an ERROR - which every reload this campaign perfo
 a whole mechanism existed to excuse exactly one line was the evidence the LINE was wrong, not the
 list; the gateway classifies that reset on the error's type since 2026-09-15, and the bucket was
 deleted on 2026-09-22 once every estate the rig targets served the new build
-([chat-gateway](services/chat-gateway.md#the-after-count-2026-09-22---and-the-window-the-prediction-could-not-have)).
+([chat-gateway](services/chat-gateway.md)).
 **Nothing forgives an ERROR here now**, which is the state rule 10 describes.
 
 The first fully classified window, 2026-08-14 12:22-12:45Z: **8 534 lines across seven services, zero

@@ -5,7 +5,7 @@ target: 1.12.0
 One day of production logs (GET, per client, 2026-12-16) showed reads that repeat. Built in the pull
 request that opened this entry: the `key-package` loop (an `expired` device is asked once per sweep,
 not once per group; [key-package-pool](../protocols/key-package-pool.md#how-a-client-reads-a-key-package-404-and-which-answers-retire-an-invitation-floor-127)). Left, each with the reason it was not
-touched blind (the avatars item is built: the photo version rides on the presence answer, [core-service](../services/core-service.md#which-faces-exist-asked-once-per-list-2026-10-14)):
+touched blind (the avatars item is built: the photo version rides on the presence answer, [core-service](../services/core-service-avatars.md#the-version-in-the-address-2026-12-17)):
 
 1. **`/api/version`: 2 906 requests for 491 clients (~6 each).** Raised by the root layout on mount,
    `focus`, `online` and `visibilitychange`, by the login page, by the settings About page and by the

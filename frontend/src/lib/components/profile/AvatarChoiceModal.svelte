@@ -3,7 +3,7 @@
    * "PHOTO DE PROFIL" (owner, 2026-12-06). The photo is chosen at MiGallery, whose own picker lists the
    * member's face-matched photos to the member alone and crops around their face; Canari lists nothing.
    * What this screen adds is the one thing MiGallery cannot say: "Aucune photo" (initials, and the
-   * gallery is no longer asked), and the way back. docs/wiki/services/core-service.md, "The avatar choice".
+   * gallery is no longer asked), and the way back. docs/wiki/services/core-service-avatars.md, "The avatar choice".
    */
   import Modal from '$lib/components/shared/Modal.svelte';
   import Button from '$lib/components/ui/Button.svelte';

@@ -1,8 +1,7 @@
 /// <reference types="jest" />
 
 /**
- * THE MEDIA INDEX'S SECTIONS (media-index.ts; docs/wiki/services/media-service.md, "Moving the state
- * to Postgres"). Over the in-memory store, which has the Postgres store's semantics; the same
+ * THE MEDIA INDEX'S SECTIONS (media-index.ts; docs/wiki/services/media-state-postgres.md, "Moving the state to Postgres (owner, 2026-12-05)"). Over the in-memory store, which has the Postgres store's semantics; the same
  * properties against a real database are in `media-index.integration.spec.ts`.
  *
  * Pinned, each because the opposite is a plausible mistake:

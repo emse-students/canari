@@ -1,6 +1,6 @@
 /**
  * THE RECORD THAT AN OWNER WAS ERASED, and the refusal it answers with
- * (docs/wiki/services/media-service.md#an-erased-owner-registers-nothing-2026-11-24).
+ * (docs/wiki/services/media-reclaim-and-erasure.md#an-erased-owner-registers-nothing-2026-11-24).
  *
  * The account erasure (`DELETE /media/internal/users/:id`) deletes what the account uploaded and
  * answers. Without a record of it, an upload REGISTERED after that answer - a resumable `complete`, a

@@ -9,7 +9,7 @@ import { VssService } from './vss.service';
  * The depositor's side: no account, whoever asks. Everybody files through here, a signed-in member
  * included, so the server cannot tell who has an account. nginx gives `/api/public/vss/` a location
  * of its own that drops the cookie, the authorization and the caller's address, and writes no
- * access line (docs/wiki/protocols/vss-dossiers.md, "The anonymous path").
+ * access line (docs/wiki/protocols/vss-dossiers-anonymous-path.md, "The anonymous path").
  *
  * NO CALL HERE MAY READ THE CLIENT'S ADDRESS, and none is throttled by it: the proof of work is what
  * a deposit costs.

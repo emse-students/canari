@@ -1,5 +1,5 @@
 /**
- * The host's viewer cap (WP-L4, docs/wiki/services/lives.md "The viewer cap").
+ * The host's viewer cap (WP-L4, docs/wiki/services/lives-viewers.md "The viewer cap").
  *
  * Two halves. The service's TYPING runs everywhere, over a fake Redis: a full host is 503
  * `LIVE_FULL` with the cap, a Redis that does not answer is 503 `LIVE_SEATS_UNAVAILABLE` - never the

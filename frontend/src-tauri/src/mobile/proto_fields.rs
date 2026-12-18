@@ -486,7 +486,7 @@ pub fn extract_full_message_info(bytes: &[u8], language: PushLanguage) -> serde_
         // `voice_note` (field 11) is DECLARED BY THE SENDER: a recording and an imported `.m4a` are
         // the same bytes and the same mime, so nothing else here could tell them apart. Absent reads
         // as false, which is every message from before 2026-09-17 - announced as an audio file, as
-        // it always was (docs/wiki/frontend/modules/chat.md, "A voice note declares itself").
+        // it always was (docs/wiki/frontend/modules/chat-envelope-and-events.md, "Voice notes").
         let voice_note = find_varint_field(&media_msg, 11).unwrap_or(0) != 0;
         // `intent` (field 14) is DECLARED BY THE SENDER too, for the same reason: a CanaReel filmed
         // in a conversation and a clip picked from the gallery are both an MP4 video. The rule is
