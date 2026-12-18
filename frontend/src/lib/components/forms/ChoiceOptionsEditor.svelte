@@ -188,21 +188,15 @@
             class={fieldClass}
           />
           {#if offerQuota && !opt.other}
-            <div>
-              <label for="opt-quota-{opt.id}" class="text-text-muted text-2xs mb-1 block font-bold"
-                >{m.form_option_quota_label()}</label
-              >
-              <input
-                id="opt-quota-{opt.id}"
-                type="number"
-                bind:value={opt.quota}
-                step="1"
-                min="1"
-                max={OPTION_QUOTA_MAX}
-                placeholder={m.form_option_quota_placeholder()}
-                class={fieldClass}
-              />
-            </div>
+            <Input
+              type="number"
+              label={m.form_option_quota_label()}
+              bind:value={opt.quota}
+              step="1"
+              min="1"
+              max={OPTION_QUOTA_MAX}
+              placeholder={m.form_option_quota_placeholder()}
+            />
           {/if}
           {#if priced}
             <div>
