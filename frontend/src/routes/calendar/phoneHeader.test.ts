@@ -11,7 +11,7 @@ const source = readFileSync(join(__dirname, '+page.svelte'), 'utf8');
 
 describe('the month title never wraps', () => {
   it('is one unbreakable line that does not shrink under its arrows', () => {
-    const h2 = source.match(/<h2 class="[^"]*capitalize[^"]*">/)![0];
+    const h2 = source.match(/<h2\s+class="[^"]*capitalize[^"]*"\s*>/)![0];
     expect(h2).toContain('whitespace-nowrap');
     expect(h2).toContain('shrink-0');
   });
