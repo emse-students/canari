@@ -18,6 +18,7 @@ import {
 } from '@nestjs/common';
 import { InjectRepository } from '@nestjs/typeorm';
 import { EntityManager, In, IsNull, Not, Repository } from 'typeorm';
+import { ArrayMaxSize, IsArray, IsUUID } from 'class-validator';
 import * as crypto from 'crypto';
 import Redis from 'ioredis';
 import {
@@ -57,6 +58,19 @@ import { RouteParams } from '../common/route-params';
  * chunks to it: a request over the cap is refused whole.
  */
 export const GROUP_ROWS_MAX_GROUPS = 100;
+
+/**
+ * The body of `POST /mls/group-rows`: a bounded list of group uuids (the global `ValidationPipe`
+ * refuses anything else with a 400 before the handler runs, and the request-body budget reads the
+ * bound from here).
+ */
+export class GroupRowsRequest {
+  @IsArray()
+  @ArrayMaxSize(GROUP_ROWS_MAX_GROUPS)
+  @IsUUID('all', { each: true })
+  groupIds!: string[];
+}
+
 const UUID_RE = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
 
 /**
@@ -613,9 +627,9 @@ export class GroupsController {
   @UseGuards(HeaderAuthGuard)
   @Post('mls/group-rows')
   async getGroupRows(
-    @Body() body: { groupIds?: unknown } | undefined
+    @Body() body: GroupRowsRequest | undefined
   ): Promise<{ groups: Record<string, unknown> }> {
-    const requested = body?.groupIds;
+    const requested: unknown = body?.groupIds;
     if (!Array.isArray(requested)) throw new BadRequestException('groupIds must be an array');
     if (requested.length > GROUP_ROWS_MAX_GROUPS) {
       throw new BadRequestException(`At most ${GROUP_ROWS_MAX_GROUPS} groups per request`);
