@@ -304,6 +304,7 @@ import {
   CommitOutcomeUnknownError,
   AcceptedCommitNotMergedError,
   CommitStageNotSavedError,
+  CommitsFencedError,
   FollowerTabCommitError,
   FollowerTabSendError,
   FollowerTabKeyPackageError,
@@ -633,6 +634,18 @@ function oneDeviceAddResult(
   return refusal
     ? { ratchetTree: result.ratchetTree, notAdmitted: refusal.reason }
     : { welcome: result.welcome, ratchetTree: result.ratchetTree };
+}
+
+/**
+ * The refusal of a NEW commit entry once {@link BaseMlsService.fenceCommits} or `destroy()` ran, said
+ * at warn. A module function, not a method: the specs drive `runCommitTransaction` and its siblings on
+ * bare stand-ins that carry the prototype's methods one by one, and a private method would be absent.
+ */
+function commitsFencedRefusal(groupId: string, what: string): CommitsFencedError {
+  console.warn(
+    `[COMMIT] ${groupId.slice(0, 8)}... ${what} refused: this client's commits are fenced (closing)`
+  );
+  return new CommitsFencedError(groupId);
 }
 
 /**
@@ -3680,6 +3693,27 @@ export abstract class BaseMlsService implements IMlsService {
       for (const { reject } of list) reject(new MailboxListingIncompleteError(groupId, endedBy));
     }
     settle?.reject(new MailboxListingIncompleteError(null, endedBy));
+  }
+
+  /**
+   * Set by {@link fenceCommits} ONLY (the worker's runner calls it, before its close and before it destroys): this client grants no NEW commit transaction,
+   * external join or group creation. Read at the entry of each (`commitsFencedRefusal`); a
+   * checkpoint of one already running is NOT refused, so what a started commit owes still lands.
+   * False for the life of a client nothing fences - the tab model never calls it, and `destroy()` does not set it, so a tab behaves as it always did.
+   */
+  private commitsFenced = false;
+
+  /**
+   * Fences this client's commits, BEFORE the browser-wide worker waits for the commits it started
+   * itself (`leadHoldsInFlight`, `mls-shared-worker.md`): the wait reads a zero, and without the fence
+   * the next commit of a loop (`drainOwedInvitationsOnce` re-plans several) was granted after it,
+   * while the final checkpoint was written - the successor then loaded a state without that epoch.
+   * With new commits refused from here on, nothing can raise the count again, so waiting for it to
+   * reach zero terminates by construction (the same shape as {@link whenWritesSettled} for pulls).
+   */
+  fenceCommits(): void {
+    console.debug('[COMMIT] commits fenced: no new commit, external join or group creation');
+    this.commitsFenced = true;
   }
 
   /**
@@ -7623,6 +7657,7 @@ export abstract class BaseMlsService implements IMlsService {
       );
       throw new FollowerTabCommitError(groupId);
     }
+    if (this.commitsFenced) throw commitsFencedRefusal(groupId, 'group creation');
     // A NEW GROUP IS NEW NATIVE STATE: created while the state is handed to the background engines,
     // it is absent from the checkpoint they start from and the return's reload reads the page as
     // diverged (`epoch-regression`, 2026-12-09). Parked before the call like every writer, and COUNTED
@@ -7767,6 +7802,7 @@ export abstract class BaseMlsService implements IMlsService {
       );
       throw new FollowerTabCommitError(groupId);
     }
+    if (this.commitsFenced) throw commitsFencedRefusal(groupId, 'commit');
     // Where this commit's time goes, for the acceptance line (`commitHoldTiming.ts`).
     const timing = startCommitHoldTiming();
     if (opts.batchable) {
@@ -9161,6 +9197,14 @@ export abstract class BaseMlsService implements IMlsService {
     console.log(`[COMMIT] settling ${pending.length} staged commit(s) by resubmission`);
     let moved = false;
     for (const groupId of pending) {
+      // A FENCED CLIENT SETTLES NO FURTHER STAGE: each is a resubmission, a commit of ours on the wire.
+      // The ones left stay kept for the successor, which settles them at its connection.
+      if (this.commitsFenced) {
+        console.warn(
+          `[COMMIT] settling stopped: the commits are fenced, ${pending.length - pending.indexOf(groupId)} staged commit(s) left to the successor`
+        );
+        break;
+      }
       try {
         const outcome = await this.runCommitUnderMlsLock(groupId, () =>
           runAsEpochAdvance(groupId, () =>
@@ -10698,6 +10742,7 @@ export abstract class BaseMlsService implements IMlsService {
       );
       throw new FollowerTabCommitError(groupId);
     }
+    if (this.commitsFenced) throw commitsFencedRefusal(groupId, 'external join');
     // ONE JOIN PER GROUP AT A TIME. The wait below can be long, so a second caller (the recovery
     // seam's own cooldown is 60 s) could otherwise start a second join of a group the first is
     // about to hold - the duplicate-leaf race. Sharing the promise gives both the same answer.
@@ -10891,6 +10936,11 @@ export abstract class BaseMlsService implements IMlsService {
               // into the live group's storage rows, then read as a failed build that asked a member to
               // re-add a healthy leaf (review of #2466). Held now means joined: nothing to build.
               if (holdsGroupState(this, groupId)) return 'already-held' as const;
+              // THE FENCE IS READ AGAIN HERE, ON EVERY ATTEMPT: the entry read it once, then this join
+              // parked on the key-package publication and the GroupInfo fetch with no hold of its own
+              // for the close to see, and a close that fenced meanwhile (handed over, or lost) must not
+              // be given a commit built after it. Before the window opens, so nothing is left to close.
+              if (this.commitsFenced) throw commitsFencedRefusal(groupId, 'external join (build)');
               const closeWindow = openExternalCommitWindow(this, groupId);
               // The window's close is the end of a commit of ours: a waiter re-reading the group's
               // epoch hears it (`ownCommitState` read it in flight until then).
@@ -10915,6 +10965,10 @@ export abstract class BaseMlsService implements IMlsService {
               return { ...built, nextBase: base };
             });
           } catch (e) {
+            // A FENCED CLIENT'S REFUSAL IS NOT A BUILD FAILURE: it leaves as its own type, so no
+            // caller reads it as "ask for a Welcome" or "re-add a leaf" (the lead hold is released by
+            // the `finally` of this attempt).
+            if (e instanceof CommitsFencedError) throw e;
             // THE ENGINE'S OWN REFUSAL OF A HELD GROUP (`MlsError::GroupAlreadyHeld`, a token this
             // repository defines) is the same answer as the read above, from the side that cannot be
             // wrong - so it is joined, and the line ACCUSES: reaching it means this service's list of
@@ -10952,6 +11006,16 @@ export abstract class BaseMlsService implements IMlsService {
           // Submit under the epoch gate against the GroupInfo's base epoch. The server fans the external
           // commit out to existing members (excluding this device, which already applied it).
           let validation: { accepted: boolean; reason?: string; currentEpoch?: number };
+          // AND AGAIN BEFORE THE COMMIT LEAVES: nothing is on the wire yet, and the instance built
+          // above is in memory only, so it is dropped (never persisted, nothing durable to undo) and the
+          // fenced client posts nothing.
+          if (this.commitsFenced) {
+            await dropGroupState(this, joined.groupId, {
+              reason: 'the commits were fenced before the external commit was submitted',
+              checkpoint: 'never-persisted',
+            });
+            throw commitsFencedRefusal(groupId, 'external join (submit)');
+          }
           try {
             validation = await this.delivery.submitCommit(
               joined.groupId,

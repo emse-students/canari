@@ -6,6 +6,7 @@
     "src/lib/mlsServicePlatform.native.ts",
     "src/lib/workers/standIns/auth.ts",
     "src/lib/workers/standIns/openExternal.ts",
+    "src/lib/workers/fixtures/*.fixture.ts",
     "src/lib/demo/boot.ts",
     "src/lib/demo/mlsServicePlatform.demo.ts",
     "src/lib/demo/wasm/*.ts",

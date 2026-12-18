@@ -1,3 +1,5 @@
+import type { TabSignal } from '../tabSignalRelay';
+
 /**
  * The messages between a tab and the browser-wide MLS worker (`workers/mlsHost.sharedworker.ts`).
  *
@@ -12,7 +14,7 @@
  * Bumped whenever a message below changes shape. Two builds never share a worker (its URL is
  * content-hashed per build), so a mismatch is a defect and is accused, never negotiated.
  */
-export const MLS_HOST_PROTOCOL = 3;
+export const MLS_HOST_PROTOCOL = 4;
 
 /** The prefix of the `SharedWorker` name, completed by the account key ({@link mlsHostWorkerName}). */
 const MLS_HOST_WORKER_NAME_PREFIX = 'canari-mls:';
@@ -81,15 +83,16 @@ export const MLS_HOST_TAB_LOCK_PREFIX = 'canari-mls-tab-alive:';
  * - `waiting-for-lock`: another owner (an older worker, an old build's leader tab) holds
  *   {@link MLS_STATE_OWNER_LOCK} or {@link MLS_STATE_SERVING_LOCK}; nothing is loaded.
  * - `owner`: BOTH locks are held; only now may state be loaded or written.
- * - `lost`: the owner lock was taken from this worker (a steal it did not see coming). Terminal:
- *   nothing is written again by this worker.
+ * - `lost`: the owner lock was taken from this worker (a steal it did not see coming). Nothing is
+ *   written again by this worker's service; the worker re-elects at a member's act (a tab's hello or call).
  * - `retiring`: the owner heard a waiter of the build the server serves, its own build not being
  *   it; nothing new starts, in-flight work settles
  *   (slice 3), then both locks go.
- * - `retired`: the locks are released to the served build. Terminal; its tabs reload into it.
+ * - `retired`: the locks are released, to the served build (its tabs reload into it) or because the
+ *   service's own writer ended. Out of the race until a member's act re-elects the worker
+ *   (`MlsHostCore.reelect`), which goes back to `waiting-for-lock`.
  * - `superseded`: the server serves another build than this worker's, so it never owns (it does
- *   not even queue).
- *   Terminal; its tabs reload.
+ *   not even queue). Its tabs reload; it re-elects too if the server comes to serve its build.
  */
 type MlsHostPhase = 'waiting-for-lock' | 'owner' | 'lost' | 'retiring' | 'retired' | 'superseded';
 
@@ -102,6 +105,12 @@ export interface MlsHostSnapshot {
 
 /** One change to the snapshot, as a tab applies it. */
 export type MlsHostChange = { kind: 'phase'; phase: MlsHostPhase };
+
+/**
+ * A gateway signal the worker hands to every tab: what the socket says that a screen open in ANY
+ * tab needs - the very signals `tabSignalRelay.ts` repeats in the tab model, one type for both.
+ */
+export type MlsHostSignal = TabSignal;
 
 /** The operations a tab may call. Grows with the slices. */
 export type MlsHostOp = 'describe' | 'mls';
@@ -224,6 +233,8 @@ export type HostToTab =
       outcome: MlsHostOutcome;
     }
   | { protocol: number; kind: 'protocol-mismatch'; expected: number; got: number }
+  /** A gateway signal, not a snapshot change: unversioned and carrying no state ({@link MlsHostSignal}). */
+  | { protocol: number; kind: 'signal'; signal: MlsHostSignal }
   /**
    * The worker cannot serve this tab: its alive lock was refused (its death would be unprovable), or
    * the tab is of another account (the worker name was built wrong) or of another build (each build

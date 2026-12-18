@@ -6,7 +6,7 @@
  * load it (`workerScope.test.ts` fails the bundle on `$app/navigation`). The design is that a tab
  * hands its fresh access token to the worker over the port, memory to memory, and the worker joins
  * the cross-realm refresh (docs/wiki/frontend/mls-shared-worker.md, "the auth reach the worker
- * without storage") - slice 3, pull request 3, with the socket. Until then the worker has NO token
+ * without storage") - slice 3, pull request 4, with the boot. Until then the worker has NO token
  * and says so loudly: a call that needs one fails with {@link MlsHostNoTokenError}, never silently.
  */
 
@@ -41,7 +41,7 @@ export { RefreshFailedError, TransientAnswerError } from '$lib/utils/transportFa
 /**
  * The page's sign-out counter, which a long operation snapshots to notice a sign-out under it. The
  * worker has no sign-out of its own: a sign-out is the TAB's event, and it reaches the worker as the
- * service's `destroy` (pull requests 3 and 4), so the counter never moves here.
+ * service's `destroy` (pull request 4), so the counter never moves here.
  */
 export function signOutGeneration(): number {
   return 0;
