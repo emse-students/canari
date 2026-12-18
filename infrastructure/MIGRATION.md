@@ -169,6 +169,7 @@ environment secret read by a job that does not declare that environment, fails `
 | `DEV_SKY_API_KEY` | development | serve-dev :: deploy-dev |
 | `DEV_SMOKE_PASSWORD` | development | serve-dev :: deploy-dev |
 | `DEV_SMOKE_USERNAME` | development | serve-dev :: deploy-dev |
+| `DEV_TIMETABLE_KEY_ENCRYPTION_SECRET` | development | serve-dev :: deploy-dev |
 | `EXTERNAL_API_KEY` | production | serve-prod :: deploy-to-server |
 | `FIREBASE_SERVICE_ACCOUNT_JSON` | production | serve-prod :: deploy-to-server |
 | `GARAGE_ACCESS_KEY_ID` | production | serve-prod :: deploy-to-server |
@@ -207,6 +208,7 @@ environment secret read by a job that does not declare that environment, fails `
 | `SCHOOL_MAIL_DIGEST_KEY` | production | serve-prod :: deploy-to-server |
 | `SERVICE_ACCOUNT_USER_ID` | production | serve-prod :: deploy-to-server |
 | `SKY_API_KEY` | production | serve-prod :: deploy-to-server |
+| `TIMETABLE_KEY_ENCRYPTION_SECRET` | production | serve-prod :: deploy-to-server |
 <!-- secret-levels:end -->
 
 **The Cloudflare SFU pair** (`CLOUDFLARE_SFU_APP_ID`, `CLOUDFLARE_SFU_APP_SECRET`, the group-call
