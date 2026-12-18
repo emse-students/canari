@@ -211,7 +211,7 @@ export function allRequiredAnswered(
 }
 
 /** The sentence for an answer that does not fit its format, said with the bound it broke. */
-function formatMessage(fault: Extract<MissingAnswer, { kind: 'format' }>): string {
+function formatMessage(fault: Extract<MissingAnswer, { kind: 'format' }>, guest: boolean): string {
   const label = fault.label;
   switch (fault.problem) {
     case 'not_an_integer':
@@ -221,7 +221,9 @@ function formatMessage(fault: Extract<MissingAnswer, { kind: 'format' }>): strin
     case 'above_max':
       return m.form_view_error_format_max({ label, max: fault.max ?? 0 });
     case 'ambiguous_separator':
-      return m.form_view_error_format_separator({ label });
+      return guest
+        ? m.form_guest_view_error_format_separator({ label })
+        : m.form_view_error_format_separator({ label });
     case 'not_a_phone':
       return m.form_view_error_format_phone({ label });
     case 'not_an_email':
@@ -231,25 +233,37 @@ function formatMessage(fault: Extract<MissingAnswer, { kind: 'format' }>): strin
   }
 }
 
-/** The sentence for a missing answer, in the reader's language. */
-export function missingAnswerMessage(missing: MissingAnswer): string {
+/** The sentence for a missing answer, in the reader's language (`guest`: the public form's "vous"). */
+export function missingAnswerMessage(missing: MissingAnswer, guest = false): string {
   switch (missing.kind) {
     case 'matrix':
-      return m.form_view_error_complete_matrix({ label: missing.label });
+      return guest
+        ? m.form_guest_view_error_complete_matrix({ label: missing.label })
+        : m.form_view_error_complete_matrix({ label: missing.label });
     case 'row':
-      return m.form_view_error_complete_row({ row: missing.row, label: missing.label });
+      return guest
+        ? m.form_guest_view_error_complete_row({ row: missing.row, label: missing.label })
+        : m.form_view_error_complete_row({ row: missing.row, label: missing.label });
     case 'select':
-      return m.form_view_error_select_option({ label: missing.label });
+      return guest
+        ? m.form_guest_view_error_select_option({ label: missing.label })
+        : m.form_view_error_select_option({ label: missing.label });
     case 'grid':
-      return m.form_view_error_grid_empty({ label: missing.label });
+      return guest
+        ? m.form_guest_view_error_grid_empty({ label: missing.label })
+        : m.form_view_error_grid_empty({ label: missing.label });
     case 'order':
-      return m.form_view_error_order_empty();
+      return guest ? m.form_guest_view_error_order_empty() : m.form_view_error_order_empty();
     case 'answer':
-      return m.form_view_error_answer({ label: missing.label });
+      return guest
+        ? m.form_guest_view_error_answer({ label: missing.label })
+        : m.form_view_error_answer({ label: missing.label });
     case 'update':
-      return m.form_view_error_update_app({ label: missing.label });
+      return guest
+        ? m.form_guest_view_error_update_app({ label: missing.label })
+        : m.form_view_error_update_app({ label: missing.label });
     case 'format':
-      return formatMessage(missing);
+      return formatMessage(missing, guest);
   }
 }
 

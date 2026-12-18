@@ -1,6 +1,7 @@
 <script lang="ts">
   import type { HTMLAnchorAttributes, HTMLButtonAttributes } from 'svelte/elements';
   import { m } from '$lib/paraglide/messages';
+  import { inGuestVoice } from '$lib/forms/guestVoice';
   import { askProbeWhileBlocked, needsConnectionNow } from '$lib/utils/needsConnection';
 
   /**
@@ -95,6 +96,8 @@
     el = $bindable(null),
     ...rest
   }: Props = $props();
+  /** The public form says "vous" (owner, 2026-12-18); a member's page keeps "tu". */
+  const guest = inGuestVoice();
 
   const VARIANT: Record<NonNullable<Props['variant']>, string> = {
     primary: 'border-transparent bg-accent text-on-accent hover:bg-accent-hover',
@@ -163,7 +166,13 @@
   $effect(() => {
     if (needsServerNow) askProbeWhileBlocked('requiresServer button shown');
   });
-  const blockedTitle = $derived(needsServerNow ? m.needs_connection_note() : undefined);
+  const blockedTitle = $derived(
+    needsServerNow
+      ? guest
+        ? m.form_guest_needs_connection_note()
+        : m.needs_connection_note()
+      : undefined
+  );
 </script>
 
 {#snippet content()}

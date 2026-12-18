@@ -155,7 +155,7 @@ describe('a guest form of priced grids', () => {
     send();
     await settle();
     expect(cardAlert('hoodie')!.textContent).toContain(
-      m.form_view_error_grid_empty({ label: 'Sweat' })
+      m.form_guest_view_error_grid_empty({ label: 'Sweat' })
     );
     expect(cardAlert('jacket')).toBeNull();
     expect(Element.prototype.scrollIntoView).toHaveBeenCalled();
@@ -224,7 +224,7 @@ describe('a guest form of priced grids, before the switch', () => {
     send();
     await settle();
     const alert = document.getElementById('form-order-missing');
-    expect(alert!.textContent).toContain(m.form_view_error_order_empty());
+    expect(alert!.textContent).toContain(m.form_guest_view_error_order_empty());
     expect(cardAlert('hoodie')).toBeNull();
     expect(submitPublicForm).not.toHaveBeenCalled();
 

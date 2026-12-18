@@ -69,6 +69,7 @@
   import Button from '$lib/components/ui/Button.svelte';
   import PageContainer from '$lib/components/layout/PageContainer.svelte';
   import { m } from '$lib/paraglide/messages';
+  import { provideGuestVoice } from '$lib/forms/guestVoice';
   import { offersOnlyCash } from '$lib/forms/publish';
 
   /**
@@ -83,6 +84,8 @@
    *
    * A signed-in member is sent to the member page, where the form knows who they are.
    */
+  /** Every shared fill component below says "vous" here (owner, 2026-12-18). */
+  provideGuestVoice();
   const formId = $derived(page.params.id ?? '');
 
   let form = $state<PublicForm | null>(null);
@@ -245,7 +248,7 @@
       });
       if (reply.checkoutUrl) {
         Log.d('PublicForm', `answer sent, to Lydia's payer page form=${form.id}`);
-        await navigateToPayerPage(reply.checkoutUrl);
+        await navigateToPayerPage(reply.checkoutUrl, true);
         return;
       }
       Log.d('PublicForm', `answer sent form=${form.id} cash=${reply.cashPayment === true}`);
@@ -257,7 +260,7 @@
       win.adopt(e);
       // Worded in the reader's language from the refusal's code (a form's, then a payment's); the
       // server's sentence is English and for the log - the guest reads ours.
-      error = formSubmitRefusalMessage(e, m.form_guest_submit_failed());
+      error = formSubmitRefusalMessage(e, m.form_guest_submit_failed(), true);
       // An option filled while the guest typed: the page is told which, and greys it.
       if (refusalCode(e) === OPTION_FULL) await refreshFullOptions();
     } finally {
@@ -295,7 +298,7 @@
     const shown = visibleItems.find((i) => i.id === item.id);
     return shown && isItemAnswered(shown, selections[item.id])
       ? null
-      : missingAnswerMessage(missingAnswer);
+      : missingAnswerMessage(missingAnswer, true);
   }
 
   /** A public form takes several answers: start a fresh one from the same link. */
@@ -446,7 +449,9 @@
           <div class="text-text-muted shrink-0 pt-0.5"><Ban size={18} /></div>
           <div class="min-w-0">
             <p class="text-text-main text-sm font-bold">{m.form_view_combination_closed_title()}</p>
-            <p class="text-text-muted mt-1 text-xs">{m.form_view_combination_closed_desc()}</p>
+            <p class="text-text-muted mt-1 text-xs">
+              {m.form_guest_view_combination_closed_desc()}
+            </p>
           </div>
         </div>
       {/if}
@@ -488,7 +493,7 @@
           role="alert"
           class="text-red-err mt-4 text-center text-sm font-medium"
         >
-          {m.form_view_error_order_empty()}
+          {m.form_guest_view_error_order_empty()}
         </p>
       {/if}
       {#if error}

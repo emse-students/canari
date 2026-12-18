@@ -7,6 +7,7 @@
   import type { PickerOption } from '$lib/components/ui/picker';
   import { Ban, CircleAlert, Paperclip, Upload, X } from '@lucide/svelte';
   import { m } from '$lib/paraglide/messages';
+  import { inGuestVoice } from '$lib/forms/guestVoice';
   import { composerDropZone } from '$lib/utils/composerDropZone';
   import DropOverlay from '$lib/components/shared/DropOverlay.svelte';
   import { uploadFormAnswerFile, type UploadedAnswerFile } from '$lib/forms/api';
@@ -97,6 +98,8 @@
     fileTooManyError,
     error = null,
   }: Props = $props();
+  /** The public form says "vous" (owner, 2026-12-18); a member's page keeps "tu". */
+  const guest = inGuestVoice();
 
   /**
    * A FILE question: the file is uploaded the moment it is picked, and the answer is the id the
@@ -374,7 +377,9 @@
       class="border-cn-border text-text-main bg-cn-bg placeholder:text-text-muted/50 w-full rounded-2xl border-2 px-4 py-3 text-sm transition-all outline-none disabled:opacity-50"
       bind:value
       maxlength={ANSWER_MAX_TEXT_LENGTH}
-      placeholder={m.form_view_answer_placeholder()}
+      placeholder={guest
+        ? m.form_guest_view_answer_placeholder()
+        : m.form_view_answer_placeholder()}
       {disabled}
     />
   {:else if item.type === 'long_text'}
@@ -385,7 +390,9 @@
       bind:value
       maxlength={ANSWER_MAX_TEXT_LENGTH}
       aria-describedby={`count-${formId}-${item.id}`}
-      placeholder={m.form_view_answer_placeholder()}
+      placeholder={guest
+        ? m.form_guest_view_answer_placeholder()
+        : m.form_view_answer_placeholder()}
       {disabled}></textarea>
     <p
       id={`count-${formId}-${item.id}`}
@@ -589,7 +596,7 @@
   {:else}
     <div class="bg-accent/10 text-text-main border-accent/30 rounded-xl border p-3 text-xs">
       <!-- A type this build does not know (the coming product_grid): never an empty card. -->
-      {m.form_view_update_app_to_answer()}
+      {guest ? m.form_guest_view_update_app_to_answer() : m.form_view_update_app_to_answer()}
     </div>
   {/if}
 
@@ -612,8 +619,8 @@
       class="mt-2"
       bind:value={other}
       maxlength={ANSWER_MAX_TEXT_LENGTH}
-      placeholder={m.form_fill_other_placeholder()}
-      aria-label={m.form_fill_other_label({
+      placeholder={guest ? m.form_guest_fill_other_placeholder() : m.form_fill_other_placeholder()}
+      aria-label={(guest ? m.form_guest_fill_other_label : m.form_fill_other_label)({
         label: orderedOptions.find((opt) => opt.other)?.label ?? '',
       })}
       data-testid="choice-other"

@@ -35,6 +35,14 @@ to 50-60%, which is 2.4:1 in LIGHT; the test skips light until the owner picks a
 family in `frenchVoice.test.ts` (`vss_*`, `form_guest_*`, any `*_guest*` key, `form_view_anonymous_notice`), so a new guest string
 (file uploads included) is exempt and a member string is not. The sweep must never rewrite them: keep main's value on a merge.
 
+**Shared components.** The fill components are shared with the member page, so the guest page calls `provideGuestVoice()`
+(`lib/forms/guestVoice.ts`, a Svelte context) and each shared component picks its `form_guest_*` twin through `inGuestVoice()`;
+the mappers (`formCodeMessage`, `formSubmitRefusalMessage`, `providerRefusalMessage`, `describeApiRefusal`,
+`productGridRefusalMessage`, `missingAnswerMessage`, `navigateToPayerPage`) take a `guest` flag. A new string a guest can read needs
+its `form_guest_<name>` twin; `guestVoice.svelte.test.ts` fails on a member key with a twin named in `routes/f/**`, on a tu in a key
+those routes read, and on a tu in any `form_guest_*` key. **Left:** the guest file-question strings (#5025 brings its own
+`*_guest` keys), and refusals a guest cannot reach (cotisation, shop, admin), which stay in tu.
+
 Every French string of `messages/fr.json` outside `legal_*` and `seo_legal*` (the legal texts, the privacy policy and the store
 texts keep their own formal voice for good, owner 2026-12-17) says tu: the pronouns, AND the second person plural verbs and
 imperatives that carry no pronoun ("Réessayez", "choisissez-en"), plural variants included. `styles/frenchVoice.test.ts` walks every
