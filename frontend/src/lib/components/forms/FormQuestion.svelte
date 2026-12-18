@@ -587,7 +587,10 @@
         </button>
       {/if}
       <p class="text-text-muted text-xs">
-        {fileHint ?? m.form_file_hint_fill({ days: fileRetentionDays })}
+        {fileHint ??
+          (guest
+            ? m.form_guest_file_hint_fill({ days: fileRetentionDays })
+            : m.form_file_hint_fill({ days: fileRetentionDays }))}
       </p>
       {#if fileError}
         <p class="text-red-err text-xs font-medium" role="alert">{fileError}</p>

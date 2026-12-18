@@ -6,6 +6,7 @@
   import { confirmGuestReceipt, switchGuestReceiptToCash, type GuestReceipt } from '$lib/forms/api';
   import { formSubmitRefusalMessage } from '$lib/forms/answerBounds';
   import { Log } from '$lib/utils/Log';
+  import { provideGuestVoice } from '$lib/forms/guestVoice';
   import { formatAmount } from '$lib/forms/fillAnswers';
   import { pollPaymentReturn, type PaymentReturnOutcome } from '$lib/forms/paymentReturnPoll';
   import { SocialApiError } from '$lib/associations/api';
@@ -32,6 +33,8 @@
    * It shares the member return page's poll (`pollPaymentReturn`) and its verdicts, and words them
    * for a guest: no e-mail is promised, and the organiser is reached with the reference.
    */
+  /** The Button below says "vous" here (owner, 2026-12-18). */
+  provideGuestVoice();
   const formId = $derived(page.params.id ?? '');
   const receipt = $derived(page.url.searchParams.get('receipt'));
 

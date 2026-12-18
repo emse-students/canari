@@ -8967,5 +8967,15 @@
   "form_guest_view_error_grid_empty": "Order at least one item of \"{label}\"",
   "form_guest_fill_other_placeholder": "Please specify",
   "form_guest_success_declined_desc": "The payment was declined and nothing was charged. You can try again from the form.",
-  "form_guest_success_ended_desc": "The payment request expired or was cancelled and nothing was charged. You can try again from the form."
+  "form_guest_success_ended_desc": "The payment request expired or was cancelled and nothing was charged. You can try again from the form.",
+  "form_guest_file_hint_fill": [
+    {
+      "declarations": ["input days", "local daysPlural = days: plural"],
+      "selectors": ["daysPlural"],
+      "match": {
+        "daysPlural=one": "PDF, JPEG, PNG or WebP, 8 MB at most. Readable by the form's managers, and deleted {days} day after your answer.",
+        "daysPlural=other": "PDF, JPEG, PNG or WebP, 8 MB at most. Readable by the form's managers, and deleted {days} days after your answer."
+      }
+    }
+  ]
 }

@@ -8967,5 +8967,15 @@
   "form_guest_view_error_grid_empty": "Commandez au moins un article de \"{label}\"",
   "form_guest_fill_other_placeholder": "Précisez",
   "form_guest_success_declined_desc": "Le paiement a été refusé et rien n'a été débité. Vous pouvez réessayer depuis le formulaire.",
-  "form_guest_success_ended_desc": "La demande de paiement a expiré ou a été annulée et rien n'a été débité. Vous pouvez réessayer depuis le formulaire."
+  "form_guest_success_ended_desc": "La demande de paiement a expiré ou a été annulée et rien n'a été débité. Vous pouvez réessayer depuis le formulaire.",
+  "form_guest_file_hint_fill": [
+    {
+      "declarations": ["input days", "local daysPlural = days: plural"],
+      "selectors": ["daysPlural"],
+      "match": {
+        "daysPlural=one": "PDF, JPEG, PNG ou WebP, 8 Mo au plus. Lisible par les gestionnaires du formulaire, et supprimé {days} jour après votre réponse.",
+        "daysPlural=other": "PDF, JPEG, PNG ou WebP, 8 Mo au plus. Lisible par les gestionnaires du formulaire, et supprimé {days} jours après votre réponse."
+      }
+    }
+  ]
 }

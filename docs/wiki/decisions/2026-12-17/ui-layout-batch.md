@@ -32,7 +32,7 @@ to 50-60%, which is 2.4:1 in LIGHT; the test skips light until the owner picks a
 ## The tu voice
 
 **Exception (owner, 2026-12-18):** the public forms an outside guest fills and the VSS reporting pages say **vous**. They are matched by key
-family in `frenchVoice.test.ts` (`vss_*`, `form_guest_*`, any `*_guest*` key, `form_view_anonymous_notice`), so a new guest string
+family in `frenchVoice.test.ts` (`vss_*`, `form_guest_*`, and an explicit list in the test: the anonymous-form notice and #5025's file keys; organiser keys that merely mention a guest stay tu), so a new guest string
 (file uploads included) is exempt and a member string is not. The sweep must never rewrite them: keep main's value on a merge.
 
 **Shared components.** The fill components are shared with the member page, so the guest page calls `provideGuestVoice()`
@@ -40,8 +40,8 @@ family in `frenchVoice.test.ts` (`vss_*`, `form_guest_*`, any `*_guest*` key, `f
 the mappers (`formCodeMessage`, `formSubmitRefusalMessage`, `providerRefusalMessage`, `describeApiRefusal`,
 `productGridRefusalMessage`, `missingAnswerMessage`, `navigateToPayerPage`) take a `guest` flag. A new string a guest can read needs
 its `form_guest_<name>` twin; `guestVoice.svelte.test.ts` fails on a member key with a twin named in `routes/f/**`, on a tu in a key
-those routes read, and on a tu in any `form_guest_*` key. **Left:** the guest file-question strings (#5025 brings its own
-`*_guest` keys), and refusals a guest cannot reach (cotisation, shop, admin), which stay in tu.
+those routes read, and on a tu in any `form_guest_*` key. The context itself is `utils/guestVoiceContext.ts` (so `ui/` reads it without importing `forms/`); the guest file hint has its twin
+`form_guest_file_hint_fill`, and #5025's own `form_file_*_guest` keys are in the voice exemption's explicit list. **Left:** refusals a guest cannot reach (cotisation, shop, admin), which stay in tu.
 
 Every French string of `messages/fr.json` outside `legal_*` and `seo_legal*` (the legal texts, the privacy policy and the store
 texts keep their own formal voice for good, owner 2026-12-17) says tu: the pronouns, AND the second person plural verbs and

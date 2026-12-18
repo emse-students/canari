@@ -132,6 +132,17 @@ describe('the guest route says no "tu"', () => {
     expect(bad).toEqual([]);
   });
 
+  it.each(files)('%s provides the guest voice to the components below it', (file) => {
+    expect(readFileSync(file, 'utf8')).toContain('provideGuestVoice()');
+  });
+
+  it('a plural form_guest_* message says vous too (its variants are read, not skipped)', () => {
+    const variants = JSON.stringify(fr.form_guest_file_hint_fill);
+    expect(variants).toContain('daysPlural=one');
+    expect(TU.test(variants)).toBe(false);
+    expect(variants).toContain('votre r\u00e9ponse');
+  });
+
   it('every form_guest_* sentence says vous, never tu', () => {
     const bad = Object.entries(fr)
       .filter(([k, v]) => k.startsWith('form_guest_') && typeof v === 'string' && TU.test(v))

@@ -1,7 +1,7 @@
 <script lang="ts">
   import type { HTMLAnchorAttributes, HTMLButtonAttributes } from 'svelte/elements';
   import { m } from '$lib/paraglide/messages';
-  import { inGuestVoice } from '$lib/forms/guestVoice';
+  import { inGuestVoice } from '$lib/utils/guestVoiceContext';
   import { askProbeWhileBlocked, needsConnectionNow } from '$lib/utils/needsConnection';
 
   /**

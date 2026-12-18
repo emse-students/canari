@@ -14,7 +14,7 @@
  *
  * EXEMPT FOR GOOD: `legal_*` and `seo_legal*` (the legal texts, the privacy policy and the store texts
  * keep their own formal voice, owner 2026-12-17), and the two pages a stranger meets: the public
- * forms an outside guest fills (`form_guest_*`, any `*_guest*` key, the anonymous-form notice) and
+ * forms an outside guest fills (`form_guest_*`, plus the explicit `GUEST_FACING` list) and
  * the VSS reporting pages (`vss_*`), which say "vous" (owner, 2026-12-18). There is NO count-based exemption: a family left to
  * convert later breaks the moment another pull request merges into the same file.
  *
@@ -38,10 +38,24 @@ const NOT_A_VERB = new Set(['chez', 'assez', 'nez', 'rez', 'lez']);
 const LEGAL = /^(?:legal_|seo_legal)/;
 
 /**
+ * Guest-facing keys outside the two families, listed one by one: organiser and admin keys that
+ * merely MENTION a guest (`form_submitter_guest`, `form_option_conflict_public_guest_tier`...) are
+ * read by members and stay tu. Each entry is a string the guest page itself draws.
+ */
+const GUEST_FACING = [
+  'form_view_anonymous_notice$',
+  'form_file_error_size_guest$',
+  'form_file_error_guest_limit$',
+  'form_file_error_guest_form_quota$',
+  'form_file_error_guest_unavailable$',
+  'form_file_hint_guest$',
+];
+
+/**
  * The pages a stranger meets say "vous" (owner, 2026-12-18): the public forms an outside guest
  * fills, and the VSS reporting pages. Matched by key family, so a new string lands in the right voice.
  */
-const VOUS_PAGES = /^(?:vss_|form_guest_|form_view_anonymous_notice$)|_guest(?:_|$)/;
+const VOUS_PAGES = new RegExp(`^(?:vss_|form_guest_|${GUEST_FACING.join('|')})`);
 
 /** Keys truly addressed to several people, with why. None today. */
 const SEVERAL: Record<string, string> = {};
@@ -98,6 +112,11 @@ describe('the French voice is "tu"', () => {
     expect(VOUS_PAGES.test('form_file_error_size_guest')).toBe(true);
     expect(VOUS_PAGES.test('form_view_anonymous_notice')).toBe(true);
     expect(VOUS_PAGES.test('form_list_title')).toBe(false);
+    // Organiser and admin keys that only mention a guest stay tu.
+    expect(VOUS_PAGES.test('form_submitter_guest')).toBe(false);
+    expect(VOUS_PAGES.test('form_option_conflict_public_guest_tier')).toBe(false);
+    expect(VOUS_PAGES.test('form_price_grid_guest_tier')).toBe(false);
+    expect(VOUS_PAGES.test('form_refusal_guest_identity_missing')).toBe(false);
     expect(VOUS_PAGES.test('settings_title')).toBe(false);
   });
 
