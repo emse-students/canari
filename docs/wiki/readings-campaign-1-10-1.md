@@ -159,5 +159,5 @@ count it passed when it needs the owner's own hand (the school mailbox and the L
 included, since 2026-12-11). Lower `READING_CEILING` in `tools/backlog-plan/plan.mjs` by the number closed. A reading that
 fails is not closed: it becomes a P1 or P2 fix entry. Before the stable is cut, `bun
 tools/backlog-plan/plan.mjs --owed 1.10.1` must pass. The rule behind it is in
-[durable-rules](durable-rules.md#release-and-ci---cicd) (a reading carries its triage; the count has
+[durable-rules](durable-rules-release-deploy.md) (a reading carries its triage; the count has
 a ceiling; a stable is gated on its readings).

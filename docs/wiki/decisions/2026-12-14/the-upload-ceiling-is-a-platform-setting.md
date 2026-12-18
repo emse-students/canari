@@ -25,4 +25,4 @@ charge le serveur."* It applies to ALL files (posts, messages, documents).
   buffering, and by nginx `client_max_body_size 100m`; the handler still checks the platform ceiling
   with a `413`. The legacy chunk route (50 MB per chunk) is a per-chunk bound. So no bound sits
   between a 200 MB file and its sessions, and a single request never buffers more than 10 MiB.
-- Mechanism: [media-service](../../services/media-service.md#the-upload-ceiling-is-one-number-and-the-box-publishes-it-2026-09-24).
+- Mechanism: [media-service](../../services/media-service.md#limits).

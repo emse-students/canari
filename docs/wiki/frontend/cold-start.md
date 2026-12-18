@@ -893,7 +893,7 @@ bodyless because a JSON error body on an `<img>` request cost THREE console line
 start each reports `transferSize: 0`. Two `415`s are `LinkPreviewCard`'s favicon probes: a candidate
 that does not decode IS the probe's answer, and the proxy refuses SVG on purpose; since 2026-09-23 the
 chain is walked only when the favicon is what the card would draw
-([chat-delivery](../services/chat-delivery.md#the-cards-illustration-is-a-cascade-and-it-has-to-come-back-down-2026-09-23)).
+([chat-delivery](../services/chat-delivery-link-preview.md#the-card)).
 **The resource timeline holds 250 entries and a cold start fills it**, so anything after ~+4.5 s is
 dropped unless `setResourceTimingBufferSize` is raised the moment the debugger attaches - only a CDP
 `Network` capture armed at attach named the 415s.

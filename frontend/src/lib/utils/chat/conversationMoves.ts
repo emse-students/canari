@@ -8,7 +8,7 @@
  * during a catch-up window is shown nowhere yet, and a thread that showed nothing when it moved
  * carries no id to find it by. Unknown, its rows were dropped as if the conversation had been
  * removed, and their frames acknowledged (review of #4054). See
- * [chat](docs/wiki/frontend/modules/chat.md#a-catch-up-lands-in-one-render-2026-11-24).
+ * [chat](docs/wiki/frontend/modules/chat-thread-scroll.md).
  *
  * Page memory, like the rows it routes: forgotten at sign-out ({@link forgetConversationMoves}).
  */

@@ -209,7 +209,7 @@ sends `dead` more, the app is relaunched and unlocked. Read from `adb logcat` an
 
 Both on DEV (`dev.canari-emse.fr`, a pre-release carrying the switch), the switch moved to `on` at
 `/admin/platform`, on BOTH bench phones (the Mi 9T and the iPhone 12). The protocol, step by step, is
-[CKS in device-verification](device-verification.md#cks-the-checkpoint-skip-switch-on-dev---owed-on-both-phones-before-the-flip).
+[CKS in device-verification](device-checks-release.md#cks-the-checkpoint-skip-switch-on-dev).
 
 1. **A kill DURING a drain of more than K frames.** The peer queues ~300 frames while the phone is
    dead, the phone is relaunched, and killed again while that catch-up drain runs (the drain reaches
@@ -497,7 +497,7 @@ else their profile name from the phone's own copy - and no push carries a name**
 The per-line attribution has existed on the device since 2026-11-01 (`ChannelBannerAuthor` on Android,
 `channelBannerAuthor` in the iOS extension, `CanariSalonSpeaker` in `canari_push.mm`, each line its own
 Person / subtitle, from `display_names.json`, for a PROVEN author); the nickname is added by
-[chat](frontend/modules/chat.md#per-conversation-nicknames-modifier-les-pseudos-2026-11-08)
+[chat](frontend/modules/chat-new-conversations.md)
 (`conversation_nicknames.json`). The text below is the question as it was asked.
 
 Asked for by the user on 2026-08-20: salon notifications should read like a DM's - successive
@@ -633,7 +633,7 @@ the group client treats the replaced device as gone. The alternative - keys per 
 (`<callId>|<userId>|<deviceId>`) - changes the derivation and every receiver's key map, and buys a
 case (one person, two devices, one call) nobody asked for. Recorded in
 [calls](frontend/modules/calls.md#one-key-per-sender-wp-gc1-2026-11-13); the check that it holds end
-to end is [a reading, PASS on dev 2026-12-14](device-verification.md#the-group-call-mesh-readings-of-2026-12-14-on-dev). Reopen only if two devices
+to end is [a reading, PASS on dev 2026-12-14](device-verification.md). Reopen only if two devices
 of one user in one group call becomes a wanted case.
 
 ## Whether the three legal documents should be localized at all - DECIDED (owner, 2026-12-06)
@@ -757,7 +757,7 @@ line for a backfill of user data) ([cicd](cicd.md#a-migration-the-owner-must-app
 
 ## Should the media cache's sole copies count against its cap? - DECIDED (owner, 2026-12-06)
 
-**The facts** ([media-service](services/media-service.md#the-local-copy-follows-the-cap-owner-2026-12-10)):
+**The facts** ([media-service](services/media-client-download.md)):
 on the owner's web device, ~730 copies the device cannot prove the server still holds weigh ~1.25 GB
 against a 500 MB cap. They are never evicted (decision 8 of 2026-11-22, charter principle 2), and
 they count against the cap, so every new download is evicted by the pass it triggers: the cache keeps
@@ -833,7 +833,7 @@ the phone's own unlock still required (option B, not B')
 
 ## DECIDED 2026-12-05 (the owner: "Peu importe") - a live's segments go to the object store when media-service runs two replicas
 
-Slice 4 of [moving media-service's state to Postgres](services/media-service.md#moving-the-state-to-postgres-owner-2026-12-05):
+Slice 4 of [moving media-service's state to Postgres](services/media-state-postgres.md#moving-the-state-to-postgres-owner-2026-12-05):
 the object store under a `live/` prefix the object backup excludes, the recommended option taken
 under the standing rule for a reversible design question, which keeps D2 (replays never backed up).
 Recorded in [the decisions of 2026-12-05](decisions/owner-decisions-of-2026-12-05.md), item 11.

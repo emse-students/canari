@@ -2,8 +2,8 @@ name: Gradle cache of the Android app
 description: >-
   The ~/.gradle downloads of the Android app build, under ONE key. `ci.yml` (compile-android-app)
   saves it from main, `android.yml` (the release) restores it read-only: the key lives here so the two
-  can never disagree on what it covers (docs/wiki/cicd.md, "The Gradle cache key names every file that
-  declares an Android dependency").
+  can never disagree on what it covers (docs/wiki/cicd.md, "The Android release build restores
+  Gradle, it never saves it").
 
 inputs:
   save:

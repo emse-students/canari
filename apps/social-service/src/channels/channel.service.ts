@@ -1382,7 +1382,7 @@ export class ChannelService implements OnApplicationBootstrap {
    * Raises each of `memberIds`' private `clearedMarks[channelId]` to NOW, inside the transaction `m`
    * that grants them the salon - so its unread count starts at the grant and its past is history to
    * read, not a backlog to clear (owner, 2026-11-16, principle 3 of `docs/principes.md`; the decision
-   * is in `docs/wiki/frontend/modules/chat.md`).
+   * is in `docs/wiki/frontend/modules/chat-unread-counts.md`).
    *
    * THE PRIVATE FLOOR, NEVER THE READ MARK: `readMarks` is the "Lu par" receipt the salon's members
    * see, and being handed a salon is not reading it ({@link clearWorkspaceUnread} raises the same
@@ -6958,8 +6958,8 @@ export class ChannelService implements OnApplicationBootstrap {
    * THE CLIENT'S COUNT IS A TALLY OF WHAT ARRIVED WHILE IT WAS LISTENING. A salon's messages are
    * never stored on the device and the count is never persisted, so a reload, a cold start, a phone
    * that was asleep or a socket that was down all left every badge at zero while the server's read
-   * mark said otherwise - measured 2026-10-08 with ten communities (docs/wiki/frontend/modules/chat.md,
-   * "Unread counts of salons"). The server holds both halves of the question: the reader's mark per
+   * mark said otherwise - measured 2026-10-08 with ten communities (docs/wiki/frontend/modules/chat-unread-counts.md,
+   * "A salon's badge"). The server holds both halves of the question: the reader's mark per
    * salon (`readMarks`) and the rows.
    *
    * A message counts when it is not silent (reactions, edits and control frames are silent), was not

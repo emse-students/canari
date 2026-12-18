@@ -38,7 +38,7 @@
  *                                                       frontend/src-tauri/gen/apple/canari_iOS/canari_iOS.entitlements), so dev is
  *                                                       reached by tapping inside the app (read 2026-11-15)
  *
- * NOTIFICATIONS (read on the iPhone 12, 2026-11-14, `docs/wiki/device-verification.md#the-iphone-12-batch-7-readings-of-2026-11-14`):
+ * NOTIFICATIONS (read on the iPhone 12, 2026-11-14, `docs/wiki/device-traps-ios.md`):
  *   - a BANNER is opened by a plain `tap x,y` within about 4 s of its arrival (it opens the app);
  *   - a ROW in Notification Center or on the lock screen is NOT: a plain tap only expands a stack or
  *     slides a lone row to an "Open" button that does not answer. `hold <label>` then a `tap` on the

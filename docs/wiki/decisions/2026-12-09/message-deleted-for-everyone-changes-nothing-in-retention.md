@@ -2,4 +2,4 @@
 
 Owner, 2026-12-09, stored media (charter principles 1, 2 and 8). Documentation only.
 
-Mechanism and the readings owed: [media-service](../../services/media-service.md#reclaiming-stored-media-reliable-deletes-and-two-reconcilers-owner-2026-12-09).
+Mechanism and the readings owed: [media-service](../../services/media-reclaim-and-erasure.md#reclaiming-public-images-and-vault-documents-deletes-are-reliable).

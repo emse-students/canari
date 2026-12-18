@@ -9,7 +9,7 @@
  * (`utils/callAudio.ts`), the VP8 hold (`utils/callVideo.ts`) and the codec name the worker frames
  * on, and the ORDER the durable rule requires - each transform assigned in the task that created its
  * sender, and in `ontrack` for a transceiver `setRemoteDescription` created
- * (docs/wiki/durable-rules.md, "Calls, and their record").
+ * (docs/wiki/durable-rules-services-calls-presence-sessions.md, "Calls").
  *
  * What is a stand-in: the keys (random bytes from the driver, one per direction as `setKeys` takes
  * them, not an MLS export). The keying is not what Q4 asks; the frame format on the wire is.

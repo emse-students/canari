@@ -26,7 +26,7 @@ The token lives in memory, so between a cold start and the first sign-in or refr
 
 #### The edge: the trade-off phase 2 must choose
 
-`canari.emse.fr` has no CDN. `canari-emse.fr` (behind Cloudflare) caches per full URL, query included, so a refused or forged token is never served a viewer's cached photo (safe). But an entry stored for a valid URL is served until its TTL without asking core whether the session is live: ending a session stops its avatar URLs at the origin at once and at the edge only after the TTL. Phase 2 must accept that window and write its length down (read from the Cache Rule), or take this path out of the rule ([core-service](../services/core-service.md#the-avatar-proxy)).
+`canari.emse.fr` has no CDN. `canari-emse.fr` (behind Cloudflare) caches per full URL, query included, so a refused or forged token is never served a viewer's cached photo (safe). But an entry stored for a valid URL is served until its TTL without asking core whether the session is live: ending a session stops its avatar URLs at the origin at once and at the edge only after the TTL. Phase 2 must accept that window and write its length down (read from the Cache Rule), or take this path out of the rule ([core-service](../services/core-service-avatars.md#the-proxy)).
 
 ### P2 - Canari uses one MiGallery key per purpose
 

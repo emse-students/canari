@@ -65,7 +65,7 @@ roster's.
 | `GET /api/bookings/:bookingId/calendar.ics` | kept - capability | an HMAC bound to one of the booking's people |
 | `GET /api/media/public/:id` | kept - capability | association logos and group/community pictures, by unguessable id |
 | `GET /api/media/public/live/...` | kept | ciphertext under a key only a viewer is handed |
-| `GET /api/users/:id/avatar` | kept | an `<img>` subresource; its access model is in [core-service](services/core-service.md#the-avatar-proxy) |
+| `GET /api/users/:id/avatar` | kept | an `<img>` subresource; its access model is in [core-service](services/core-service-avatars.md#the-proxy) |
 | `GET /api/payments/provider`, `GET /api/media/limits` | kept - about nobody | platform settings (`lydia`/`disabled`, the upload ceiling) |
 | `POST /api/payments/lydia-*` | kept | Lydia's callbacks; they return nothing about anybody |
 | `/api/auth/*` | kept | the sign-in, refresh, logout and restore flows; every session route needs the token |

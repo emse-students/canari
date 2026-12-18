@@ -22,7 +22,7 @@ Recorded so no question answered here is asked again. Charter principles 1 (your
    plaintext it ALREADY decrypted is a name statement frame. No key handling, no MLS state change, no
    new key material, and a name overwrites only when newer by the app's own rule. Mechanism:
    [sealed-names](../protocols/sealed-names.md#the-native-copy-learns-a-name-while-the-app-is-closed-2026-12-09),
-   the reading [a renamed group's push](../device-verification.md#the-mi-9t-readings-of-2026-12-13-1102-alpha2-a-new-groups-name-reaches-a-closed-phone-the-custom-tab-provider) (entry deleted after its PASS).
+   the reading [a renamed group's push](../device-verification.md) (entry deleted after its PASS).
 3. **The dashboard salon preview rule is accepted: never a deleted or stale text, an empty line more
    often.** A salon's last-message line shows nothing rather than a text that was deleted or whose
    freshness the device cannot prove. It is described in the chat module's last-message-preview
@@ -53,7 +53,7 @@ Items 4 to 6, mechanism and the owed readings: [sounds](../frontend/sounds.md#se
     and its local branch; delete the build outputs (`node_modules`, `target`, `dist`, `.svelte-kit`) of
     inactive worktrees; clean the scratch directory; stop the processes the session started, never
     another session's. In [CLAUDE.md](../../../CLAUDE.md) and
-    [durable-rules](../durable-rules.md#release-and-ci---cicd).
+    [durable-rules](../durable-rules-release-deploy.md).
 11. **THE IN-APP "QUOI DE NEUF" IS AT MOST THREE ONE-LINE ITEMS** (owner: *"texte trop long, il faut mettre des limites, la c'est incomprehensible (plein de choses anecdotiques/techniques, pas de nouvelle fonctionnalite)"*). Each item is an icon and one sentence (60 characters at most, French and English), only what a member can SEE or DO that is new: no fix, nothing technical, no settings tweak. A version with no real novelty shows NO what's-new (`NO_NEWS_FOR` in `guides/index.ts` names it). `store/whats-new.txt` may be more detailed (visible fixes), and is no longer required to equal the in-app text; it stays short and plain. Mechanism: [guided-help](../frontend/guided-help.md#whats-new-in-1100). Principle 3 (attention is not for sale): a long notice is noise.
 
 **This file stops at item 11.** Every later decision of this day is its own file in

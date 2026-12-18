@@ -1,6 +1,6 @@
 /**
  * An UNNAMED group is drawn by its members' first names, and every member's device draws the same
- * label from the same tree (docs/wiki/frontend/modules/chat.md#one-new-discussion-panel).
+ * label from the same tree (docs/wiki/frontend/modules/chat-new-conversations.md).
  */
 import { describe, expect, it } from 'vitest';
 import { m } from '$lib/paraglide/messages';

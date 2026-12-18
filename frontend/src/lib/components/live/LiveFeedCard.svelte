@@ -22,7 +22,7 @@
    * picture would be staler or the list read more often; nothing is decided from it, and no request
    * is in flight twice (the next read is scheduled when the last one answered). Off screen, in a
    * hidden page, or with nothing listed, no timer runs
-   * ([live](docs/wiki/frontend/modules/live.md#the-feed-card-is-told-2026-12-17)).
+   * ([live](docs/wiki/frontend/modules/live.md#the-feed-card-is-told-not-polling-2026-12-17)).
    */
   import { onDestroy } from 'svelte';
   import { Radio } from '@lucide/svelte';

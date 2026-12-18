@@ -4,7 +4,7 @@ One exported Firefox console of the production web client (`canari.emse.fr`, `v1
 `/communities` and left there: 2583 lines, 10:21:40 to 10:24:57 (3 min 17 s). Nothing was clicked
 after the load; everything below is what the client did ON ITS OWN while a community salon with two
 PDF attachments was on screen. Identities are rewritten as roles
-([durable-rules](../durable-rules.md#a-measurement-taken-from-production-names-roles-and-counts-never-people---this-repository-is-public)).
+([durable-rules](../durable-rules-contracts-public-repo.md)).
 
 ## The counts, read from the log
 

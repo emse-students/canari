@@ -466,7 +466,7 @@ proposal does (user, 2026-09-14). The deposit modal says so (`calendar_deposit_p
 its button reads *Envoyer pour validation* rather than *Publier*; the badge on the `/admin/agenda`
 link counts what is waiting, the deposit included. What `/calendar` still decides that the
 association's page does not is WHO an event belongs to. The server side is
-[social-service](../../services/social-service.md#nothing-is-validated-by-the-act-of-creating-it).
+[social-service](../../services/social-service-associations.md#calendar-events).
 
 ## Entry kind: event vs break
 

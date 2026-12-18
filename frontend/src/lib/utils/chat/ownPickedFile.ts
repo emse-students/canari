@@ -16,7 +16,7 @@
  * a {@link PickedFileUnreadableError}, typed at the throw: the composer says so (Paraglide) and never
  * stages it, so it can never be queued.
  *
- * See docs/wiki/frontend/modules/chat.md#a-picked-file-is-read-at-the-pick.
+ * See docs/wiki/frontend/modules/chat-outbox-sending.md.
  */
 
 /** Why a picked file was refused: its read threw, or it gave back no byte. */

@@ -940,7 +940,7 @@ without a `returnTo` - and while that navigation is in flight the page SHOWN is 
 handler now reads `navigating.to?.url` (else the current location) through `loginAfterSessionExpiry`
 (`utils/internalPath.ts`, tested) BEFORE `clearAuth` awaits, so the same `returnTo` the layout's own
 redirect would have built survives; the root and the sign-in pages stay bare. Source guard:
-`sessionExpiredRelease.test.ts`. The hardware reading is [check H](device-verification.md#h-deep-link-from-an-os-notification-tap---re-opened-on-android), step 4.
+`sessionExpiredRelease.test.ts`. The hardware reading is [check H](device-checks-push.md#h-deep-link-from-an-os-notification-tap), step 4.
 
 ### Two ways that target was still lost (Mi 9T, 2026-11-15: 2 of 4 taps signed in to the wrong page)
 
@@ -1148,7 +1148,7 @@ URL, as `?t=<avatar token>`, decided owner 2026-11-02.
   forged one, a stale one, one of an ended session, a wrong internal secret. The client says a 403
   at `warn`, since a token too old to be honoured is never sent.
   Bodyless for the reason every non-image answer of that route is
-  ([core-service](services/core-service.md#the-avatar-proxy)). A session store that does not answer
+  ([core-service](services/core-service-avatars.md#the-proxy)). A session store that does not answer
   is a bodyless `503`, never a verdict.
 - **The rollout has two phases and no date.** Phase 1 (this release): clients send the token, and
   a request carrying none is still answered, its one `[AVATAR]` line saying `access=unsigned

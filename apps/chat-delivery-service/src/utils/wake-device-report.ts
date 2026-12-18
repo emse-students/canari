@@ -2,7 +2,7 @@ import type { WakeDeviceOutcome } from './push-delivery-records';
 
 /**
  * The header an Android device carries on `GET /mls/push/wake` to report what became of the visible
- * wakes it received (`libs/contracts/wake-device-report.json`, docs/wiki/services/chat-delivery.md,
+ * wakes it received (`libs/contracts/wake-device-report.json`, docs/wiki/services/chat-delivery-push-delivery-records.md,
  * "What the device reports"). Counts only: `received=3,held=1`.
  */
 export const WAKE_DEVICE_REPORT_HEADER = 'x-canari-wake-report';

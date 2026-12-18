@@ -17,9 +17,9 @@ It does **not** perform encryption, store messages, or make business logic decis
 | Method | Path | Auth | Description |
 |---|---|---|---|
 | GET | `/api/ws` | yes (JWT cookie) | WebSocket upgrade |
-| POST | `/api/presence` | yes | Online presence of the asked users (`{ users: [...] }`, at most 1000) the caller may see: themself, and whoever shares a live conversation or a community with them ([audience](../../docs/wiki/services/chat-gateway.md#who-may-see-whose-presence-wp-presence-2026-10-18), [why a body](../../docs/wiki/services/chat-gateway.md#the-ids-travel-in-a-body-never-in-the-url-2026-10-28)) |
+| POST | `/api/presence` | yes | Online presence of the asked users (`{ users: [...] }`, at most 1000) the caller may see: themself, and whoever shares a live conversation or a community with them ([audience](../../docs/wiki/services/chat-gateway-presence.md#who-may-see-whose-presence), [why a body](../../docs/wiki/services/chat-gateway-presence.md#the-ids-travel-in-a-body-never-in-the-url)) |
 | GET | `/api/presence?users=` | yes | LEGACY, the same answer for clients installed before the POST, counted once an hour ([legacy-compatibility](../../docs/wiki/legacy-compatibility.md#no-date-yet---the-presence-ids-in-a-url)) |
-| GET | `/api/admin/presence` | yes (global admin) | Counts of connected people and devices by platform and app version - no id ([census](../../docs/wiki/services/chat-gateway.md#the-anonymous-census-and-its-24-hour-series-2026-11-02)) |
+| GET | `/api/admin/presence` | yes (global admin) | Counts of connected people and devices by platform and app version - no id ([census](../../docs/wiki/services/chat-gateway-presence.md#the-anonymous-census)) |
 | GET | `/api/admin/presence/history` | yes (global admin) | The same counts, one sample a minute for the last 24 h |
 | GET | `/api/health` | no | Liveness probe |
 
@@ -46,7 +46,7 @@ This service consumed `post.created` and rebroadcast every record to all connect
 ever produced the topic, the shared constant spelled it `post_created` while the subscription used
 `post.created`, and the client had no branch for the frame. The consumer, `rdkafka` and the
 `kafka` + `zookeeper` containers went together. Full reasoning in
-[the wiki](../../docs/wiki/services/chat-gateway.md#no-kafka-consumer-and-no-broker---removed-2026-08-31).
+[the wiki](../../docs/wiki/services/chat-gateway.md#rules-in-force).
 
 ## Connection Lifecycle
 

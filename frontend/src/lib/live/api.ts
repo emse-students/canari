@@ -1,6 +1,6 @@
 /**
  * THE TYPED CLIENT OF `/api/lives` (social-service) AND OF THE PUBLIC SEGMENT FETCH (WP-L5's
- * foundation). Contract: docs/wiki/services/lives.md, "The API contract"; shapes in `./types`.
+ * foundation). Contract: docs/wiki/services/lives.md, "The API"; shapes in `./types`.
  *
  * - Every authenticated route goes through `apiFetch`: the bearer token, one silent refresh on a
  *   401, `SessionExpiredError` on a second - so only a 401 here can end a session, and every other

@@ -168,6 +168,8 @@ French-language user documentation is in [`docs/user-guide/`](docs/user-guide/in
 | [Member](docs/user-guide/membre.md) | Students and staff using Canari |
 | [Association manager](docs/user-guide/responsable-association.md) | Club secretaries, treasurers, presidents |
 | [Administrator](docs/user-guide/administrateur.md) | Platform administrators |
+| [Getting started (French)](docs/user-guide/prise-en-main/index.md) | New contributors: what Canari is, its architecture, encryption, where things are |
+| [Handover guide (French)](docs/user-guide/passation.md) | The yearly change of maintainers |
 
 ## Tech stack
 
@@ -209,8 +211,7 @@ canari/
 ├── scripts/                   # Setup, deployment, utilities
 ├── docs/
 │   ├── wiki/                  # Technical documentation (English)
-│   ├── user-guide/            # User-facing documentation (French)
-│   └── changelog-archive.md   # Long-form release history (<= v0.13.1)
+│   └── user-guide/            # User-facing documentation (French)
 ├── CHANGELOG.md
 ├── CONTRIBUTING.md
 ├── SECURITY.md
@@ -246,8 +247,7 @@ gh pr ready                            # when CI passed is green and you are hap
 ```
 
 Release history is in [`CHANGELOG.md`](CHANGELOG.md), condensed. The full account behind each entry,
-and every release up to and including v0.13.1, is in
-[`docs/changelog-archive.md`](docs/changelog-archive.md).
+and every release up to and including v0.13.1, is in the git history (`git show 7262bd09f7:docs/changelog-archive.md`).
 
 ## License
 

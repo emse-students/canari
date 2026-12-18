@@ -432,6 +432,8 @@ test-ci-scripts: lint-ci-scripts
 	@bun .github/scripts/tests/backlog-closed.test.mjs
 	@bun .github/scripts/tests/backlog-fragments.test.mjs
 	@bun .github/scripts/tests/decisions-one-file-each.test.mjs
+	@bun .github/scripts/tests/docs-page-budget.test.mjs
+	@bun .github/scripts/tests/docs-citations.test.mjs
 	@bun .github/scripts/tests/backlog-plan.test.mjs
 	@bun .github/scripts/tests/moderation-grid-parity.test.mjs
 	@bun .github/scripts/tests/static-headers.test.mjs

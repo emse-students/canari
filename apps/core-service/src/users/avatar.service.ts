@@ -265,7 +265,7 @@ export class AvatarService {
    * Drops the cached answer for one member, so the next request asks the gallery again. Called when
    * the member returns from MiGallery's own picker: the 1 h image and the 10 min absence would
    * otherwise hide the change from them. This process only; other viewers wait for the lifetimes in
-   * docs/wiki/services/core-service.md ("The avatar choice").
+   * docs/wiki/services/core-service-avatars.md ("The avatar choice").
    */
   forgetCached(userId: string): void {
     this.logger.log(`[AVATAR_CHOICE] ${userId.slice(0, 8)}: cached avatar dropped`);

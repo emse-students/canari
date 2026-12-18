@@ -661,7 +661,7 @@ survived roughly two months after posting; a 90-day window moves the funeral, it
 No idle window can, because "nobody has scrolled back two years" is not evidence that nobody wants
 the photo. So the feed leaves the clock: `retentionClass: 'archive'`, never swept. The mechanism,
 the reason it is NOT the `publicAsset` flag, and the release on deletion are in
-[media-service](../services/media-service.md#the-archive-class-the-feed-is-not-a-conversation-2026-09-23).
+[media-service](../services/media-retention.md#the-classes).
 
 Three things make "for ever" a decision that can still be re-read rather than one nobody revisits:
 **it has its own line in `/admin/storage`** (`archiveCount`/`archiveBytes`), **deleting the post
