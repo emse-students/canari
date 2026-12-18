@@ -31,6 +31,7 @@ page (login, legal, camera, the menu) has no backdrop.
   stacking context**: `isolation` would have turned the shell into one z-level and put every shell
   banner under any portalled sheet. The content column is `z-10`, the rail and banners have their
   own rungs, so the layer is under all of them.
+- **Patterns keep out of the header band (alpha 3 reading, 2026-12-18)**: no desktop slot is above `DESKTOP_MIN_Y` (30 % of the layer), because a pattern behind a page title or subtitle on bare ground reads as drawn over it (`backdropTokens.test.ts`). A banner tinted with a translucent colour (the Agenda's moderation banner) shows the pattern through it, so such a banner mixes its tint into `--cn-surface-solid` instead.
 - **Navigation and sticky chrome stay opaque** (review, 2026-12-18): `header`, `nav`, `.sticky`, `.fixed` and `.app-nav-rail` take the solid surface back, as do dialogs, menus, listboxes and fields, because with no blur scrolled text would ghost through a bar. The Minesweeper replay page and every place that paints TEXT with the surface colour use `--cn-surface-solid` too.
 - **Translucency** is one rule on `.app-shell[data-backdrop-surfaces='translucent']`: it overrides
   `--cn-surface` and `--cn-surface-card` (so the ~500 `bg-cn-surface` and `bg-(--cn-surface)` sites

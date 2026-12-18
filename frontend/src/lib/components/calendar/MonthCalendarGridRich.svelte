@@ -497,10 +497,12 @@
 
               {#if onAddDay}
                 <!-- "+ ajouter": shown on hover, on keyboard focus and on the selected day (a finger has
-                   no hover). It only seeds the form with the date: nothing is published by it. -->
+                   no hover). It only seeds the form with the date: nothing is published by it.
+                   IT SITS IN THE DAY-NUMBER BAND (top right), never in the event area: at the bottom
+                   it covered the title of the day's event (alpha 3 reading, 2026-12-18). -->
                 <Button
                   variant="bare"
-                  class="bg-accent text-on-accent text-2xs pointer-events-auto absolute right-1.5 bottom-1.5 z-30 rounded-full px-2 py-0.5 font-bold shadow-sm transition-opacity group-hover:opacity-100 focus-visible:opacity-100 {selected
+                  class="bg-accent text-on-accent text-2xs pointer-events-auto absolute top-0.5 right-1.5 z-30 rounded-full px-2 py-0.5 font-bold shadow-sm transition-opacity group-hover:opacity-100 focus-visible:opacity-100 {selected
                     ? 'opacity-100'
                     : 'opacity-0'}"
                   aria-label={m.calendar_day_add_aria({

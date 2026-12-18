@@ -2,7 +2,7 @@ import { readFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { describe, expect, it } from 'vitest';
 import { BACKDROP_SECTIONS } from './backdropSection';
-import { motifsOf } from './backdropMotifs';
+import { DESKTOP_MIN_Y, motifsOf } from './backdropMotifs';
 
 const css = readFileSync(join(__dirname, '../../app.css'), 'utf8');
 const rules = css.slice(css.indexOf('DECORATED SECTION BACKDROPS'));
@@ -98,4 +98,15 @@ describe('what stays opaque on a translucent page', () => {
     );
     expect(source).toContain('bg-(--cn-surface-solid)');
   });
+});
+
+describe('the desktop motifs keep out of the header band', () => {
+  it.each(BACKDROP_SECTIONS)(
+    '%s draws none above the body (title, subtitle, toolbar)',
+    (section) => {
+      for (const motif of motifsOf(section)) {
+        expect(motif.desktop.y).toBeGreaterThanOrEqual(DESKTOP_MIN_Y);
+      }
+    }
+  );
 });

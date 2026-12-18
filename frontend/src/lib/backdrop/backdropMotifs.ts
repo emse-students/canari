@@ -90,6 +90,9 @@ export const MOTIF_PATHS = {
 
 type MotifName = keyof typeof MOTIF_PATHS;
 
+/** Highest the desktop motifs may sit, in percent of the layer: under the header band. */
+export const DESKTOP_MIN_Y = 30;
+
 /** One placed motif. Percentages of the layer; `rotate` in degrees. */
 export interface MotifSlot {
   name: MotifName;
@@ -97,10 +100,16 @@ export interface MotifSlot {
   phone: { x: number; y: number; rotate: number };
 }
 
-/** The five places, shared by every section so the layers weigh the same. Phone places 4 and 5 are unused. */
+/**
+ * The five places, shared by every section so the layers weigh the same. Phone places 4 and 5 are unused.
+ *
+ * NO DESKTOP PLACE IS ABOVE `DESKTOP_MIN_Y` PERCENT: the page title, its subtitle and the toolbar are
+ * bare-ground text, and a pattern behind them reads as drawn over them (alpha 3 reading: the Agenda's
+ * subtitle). Patterns live beside the body, where the cards are.
+ */
 const SLOTS = [
-  { desktop: { x: 3, y: 17, rotate: -12 }, phone: { x: 80, y: 4, rotate: 10 } },
-  { desktop: { x: 93, y: 12, rotate: 10 }, phone: { x: 52, y: 11, rotate: -8 } },
+  { desktop: { x: 3, y: 40, rotate: -12 }, phone: { x: 80, y: 4, rotate: 10 } },
+  { desktop: { x: 93, y: 32, rotate: 10 }, phone: { x: 52, y: 11, rotate: -8 } },
   { desktop: { x: 5, y: 63, rotate: 8 }, phone: { x: 90, y: 17, rotate: 14 } },
   { desktop: { x: 94, y: 56, rotate: -8 }, phone: { x: 0, y: 0, rotate: 0 } },
   { desktop: { x: 89, y: 88, rotate: 14 }, phone: { x: 0, y: 0, rotate: 0 } },

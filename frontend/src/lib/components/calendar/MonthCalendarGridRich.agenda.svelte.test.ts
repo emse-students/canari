@@ -60,6 +60,13 @@ describe('MonthCalendarGridRich in the agenda page', () => {
     expect(onAddDay).toHaveBeenCalledWith(12);
   });
 
+  it('puts "+ add" in the day-number band, never at the cell foot over an event title', () => {
+    const btn = render({ onAddDay: vi.fn() }).querySelector<HTMLElement>('[data-add-day="10"]')!;
+    const cls = btn.className;
+    expect(cls).toMatch(/(^|\s)top-0\.5(\s|$)/);
+    expect(cls).not.toMatch(/(^|\s)bottom-/);
+  });
+
   it('opens the event from its block, and does not select the day by the same click', () => {
     const onEventClick = vi.fn();
     const root = render({ onEventClick, selectedDay: null });
