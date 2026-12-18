@@ -16,7 +16,7 @@
   /**
    * JOINING A TEAM, FACE TO FACE: this phone scans the invitation on the screen of a referent in post,
    * then shows its own card for them to scan. Nothing of either passes through the server, which could
-   * swap them (docs/wiki/protocols/vss-dossiers.md, "Cooptation is face to face"). The same two steps
+   * swap them (docs/wiki/protocols/vss-referent-devices.md, "Cooptation is face to face"). The same two steps
    * add a second phone of a referent.
    */
   let invitation = $state<Invitation | null>(null);

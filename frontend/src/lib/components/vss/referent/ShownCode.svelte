@@ -5,7 +5,7 @@
 
   /**
    * A code another referent's phone scans, face to face. Drawn on this device from `text`: nothing of it
-   * goes to a server, which is the point (docs/wiki/protocols/vss-dossiers.md, "Cooptation is face to
+   * goes to a server, which is the point (docs/wiki/protocols/vss-referent-devices.md, "Cooptation is face to
    * face").
    */
   interface Props {

@@ -3,7 +3,9 @@
 **Split from [vss-dossiers](vss-dossiers.md) (2026-12-18), which keeps the sealing and the chain rules.**
 The screens that use this: [vss-referents-space](../vss-referents-space.md).
 
-**Cooptation is face to face.** The server would relay the newcomer's keys and could swap them, so it
+## Cooptation is face to face
+
+The server would relay the newcomer's keys and could swap them, so it
 relays nothing: two QR codes pass between the screens. The INVITATION (`canari-vss-invite:<dispositif
 hex>:<length>:<head hex>`) is on the referent's screen. **A referent phone keeps no chain on the
 server's word alone**: the first one it remembers must contain a head it learned elsewhere - that
@@ -17,5 +19,7 @@ the card the approver scanned and is refused unless it names that very device an
 (`referent::chain_action`). The genesis signs what an administrator typed and the server serves, so its
 confirmation shows the name, the demonstration flag and the creator before it is signed.
 
-**The journal names a referent only for an entry their device signed**: an unparsed or unsigned entry
+## The journal
+
+**It names a referent only for an entry their device signed**: an unparsed or unsigned entry
 is nobody's, since anybody can put another device's id in front of garbage.

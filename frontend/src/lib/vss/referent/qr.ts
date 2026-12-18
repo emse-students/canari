@@ -1,6 +1,6 @@
 /**
  * WHAT TWO SCREENS SHOW EACH OTHER WHEN A REFERENT IS ADDED, face to face (docs/wiki/protocols/
- * vss-dossiers.md, "Cooptation is face to face"). The server relays neither, so it can swap neither:
+ * vss-referent-devices.md, "Cooptation is face to face"). The server relays neither, so it can swap neither:
  *
  * - the INVITATION, on the screen of the referent in post: the scheme and the chain head this phone
  *   holds. The newcomer's phone refuses a first chain that does not contain that head;
