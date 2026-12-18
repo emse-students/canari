@@ -155,8 +155,10 @@ export async function fetchIcs(rawUrl: string, options: FetchIcsOptions = {}): P
   }
   const inflight = options.inflight ?? defaultInflight;
   const key = first.toString();
-  const running = inflight.get(key);
-  if (running) {
+  // Join what is running. When the owner was refused by the limiter, every joiner wakes at once and
+  // looks again: the first starts a read under its own share and registers it (no await between the
+  // look and the registration), so the others find it and join it instead of each starting their own.
+  for (let running = inflight.get(key); running !== undefined; running = inflight.get(key)) {
     logger.debug(`[ICS] identical read already running, joined (${maskIcsUrl(first)})`);
     try {
       return await running;
@@ -164,13 +166,13 @@ export async function fetchIcs(rawUrl: string, options: FetchIcsOptions = {}): P
       // A refusal by the limiter is about the FIRST caller's share, not about the link: this caller
       // reads under its own share. Every other failure is the link's, and is shared.
       if (!(err instanceof IcsFetchError && err.limited)) throw err;
-      logger.debug(`[ICS] the joined read was limited for its owner, reading under own share`);
+      logger.debug(`[ICS] the joined read was limited for its owner, looking again`);
     }
   }
   const read = readHops(first, options).finally(() => {
     if (inflight.get(key) === read) inflight.delete(key);
   });
-  if (!inflight.has(key)) inflight.set(key, read);
+  inflight.set(key, read);
   return read;
 }
 

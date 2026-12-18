@@ -328,6 +328,19 @@ describe('fetchIcs', () => {
     expect(transport).toHaveBeenCalledTimes(1);
   });
 
+  it('when a limited owner fails, three joiners share ONE new read, not one each', async () => {
+    const inflight = new Map<string, Promise<string>>();
+    const limiter = new HostLimiter({ perUserPerMinute: 1 });
+    (await limiter.acquire('portal.example.org', 'a'))();
+    const transport = jest.fn(async () => hop(200));
+    const options = { transport, assertHost: publicHost, inflight, limiter };
+    const owner = kindOf(readIcs(URL_OK, { ...options, userId: 'a' }));
+    const joiners = ['b', 'c', 'd'].map((userId) => readIcs(URL_OK, { ...options, userId }));
+    expect(await owner).toBe('unreachable');
+    await Promise.all(joiners);
+    expect(transport).toHaveBeenCalledTimes(1);
+  });
+
   it('refuses a body holding C0 control bytes (six bytes each once in JSON), keeps TAB, CR and LF', async () => {
     const hostile = `BEGIN:VCALENDAR\r\n${'\u0001'.repeat(5000)}\r\nEND:VCALENDAR`;
     const transport = jest.fn(async () => hop(200, hostile));

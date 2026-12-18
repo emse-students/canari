@@ -146,6 +146,25 @@ describe('reading at every opening', () => {
     expect(timetableRead()?.links[0].events[0].title).toBe('Nouveau');
   });
 
+  it('ends the parse of the previous account when the account switches, and of an older opening', async () => {
+    api.fetchTimetableEvents.mockReturnValueOnce(new Promise(() => undefined));
+    void openTimetable(new Date(2026, 10, 9));
+    const first = api.fetchTimetableEvents.mock.calls[0][2] as AbortSignal;
+    expect(first.aborted).toBe(false);
+    // The account switch alone (no new opening) ends it: the adoption, not the next read, does it.
+    setCurrentUserId('u2');
+    api.fetchTimetableAccount.mockResolvedValue(account(true));
+    await loadTimetableAccount();
+    expect(first.aborted).toBe(true);
+
+    api.fetchTimetableEvents.mockReturnValueOnce(new Promise(() => undefined));
+    void openTimetable(new Date(2026, 10, 9));
+    const older = api.fetchTimetableEvents.mock.calls[1][2] as AbortSignal;
+    api.fetchTimetableEvents.mockResolvedValueOnce(readOf('Recent'));
+    await openTimetable(new Date(2026, 10, 9));
+    expect(older.aborted).toBe(true);
+  });
+
   it('drops an answer older than the newest request', async () => {
     let releaseOld!: (r: TimetableRead) => void;
     api.fetchTimetableEvents.mockReturnValueOnce(new Promise((resolve) => (releaseOld = resolve)));

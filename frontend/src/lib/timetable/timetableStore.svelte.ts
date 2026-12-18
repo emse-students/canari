@@ -87,6 +87,9 @@ function writeSnapshot(): void {
 /** Resets everything for another account (or none), adopting what this device kept for it. */
 function adopt(userId: string | null): void {
   seq += 1;
+  // The previous account's parse has no reader any more: its worker is ended, not left running.
+  reading?.abort();
+  reading = null;
   ownerId = userId;
   const snap = userId ? readSnapshot(userId) : { account: null, read: null, readAt: null };
   account = snap.account;
