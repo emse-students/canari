@@ -33,7 +33,7 @@ log() { echo "ci-base: $*" >&2; }
 is_green() {
   local sha="$1" self="${CI_WORKFLOW:-.github/workflows/ci.yml}" n
   if ! n="$(gh api "repos/${REPO}/actions/runs?head_sha=${sha}&per_page=100" \
-      --jq "[.workflow_runs[] | select(.path == \"${self}\" and .conclusion == \"success\" and .event != \"pull_request\")] | length")"; then
+      | jq --arg self "$self" '[.workflow_runs[] | select(.path == $self and .conclusion == "success" and .event != "pull_request")] | length')"; then
     log "WARNING: could not read the CI runs of ${sha:0:12}; treating it as not green (the change-set only widens)"
     return 1
   fi
@@ -59,8 +59,17 @@ if [[ -z "$START" ]]; then
   exit 0
 fi
 
+# Capture the list first, checked: a `< <(...)` loop would hide a rev-list failure from `set -e`
+# and the "no green" warning below would then name the wrong cause.
+if ! candidates="$(git rev-list --first-parent -n "$WALK_LIMIT" "$START")"; then
+  log "WARNING: git rev-list failed from ${START:0:12} (shallow or broken checkout?); no base, everything runs"
+  echo ""
+  exit 0
+fi
+
 skipped=0
 while read -r sha; do
+  [[ -n "$sha" ]] || continue
   if is_green "$sha"; then
     if [[ "$skipped" -gt 0 ]]; then
       log "WARNING: ${skipped} commit(s) since the last green were never green (red, pending or unrun); measuring from ${sha:0:12} so none of them hides behind a skipped job"
@@ -71,7 +80,7 @@ while read -r sha; do
     exit 0
   fi
   skipped=$((skipped + 1))
-done < <(git rev-list --first-parent -n "$WALK_LIMIT" "$START")
+done <<<"$candidates"
 
 log "WARNING: no green CI in the last ${WALK_LIMIT} commits before ${START:0:12}; no base, everything runs"
 echo ""

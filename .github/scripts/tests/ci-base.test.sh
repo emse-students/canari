@@ -18,14 +18,21 @@ fail=0
 ok()  { echo "  ok   $1"; }
 bad() { echo "  FAIL $1"; fail=1; }
 
-# gh stub: `gh api repos/R/actions/runs?head_sha=SHA...` prints 1 when SHA is listed in $GREEN_FILE,
-# 0 otherwise; GH_STUB_FAIL=1 makes it fail like an API outage.
+# gh stub: `gh api repos/R/actions/runs?head_sha=SHA...` prints workflow_runs JSON, which the REAL
+# jq filter in ci-base.sh then reads. A SHA listed in $GREEN_FILE gets one ci.yml push success,
+# any other none; $GH_STUB_RUNS_FILE (when set) is served verbatim instead; GH_STUB_FAIL=1 fails
+# like an API outage.
 mkdir -p "$TMP/bin"
 cat > "$TMP/bin/gh" <<'STUB'
 #!/usr/bin/env bash
 [[ "${GH_STUB_FAIL:-}" == "1" ]] && exit 1
+if [[ -n "${GH_STUB_RUNS_FILE:-}" ]]; then cat "$GH_STUB_RUNS_FILE"; exit 0; fi
 sha="$(sed -E 's/.*head_sha=([0-9a-f]+).*/\1/' <<<"$2")"
-if grep -qx "$sha" "$GREEN_FILE"; then echo 1; else echo 0; fi
+if grep -qx "$sha" "$GREEN_FILE"; then
+  echo '{"workflow_runs":[{"path":".github/workflows/ci.yml","conclusion":"success","event":"push"}]}'
+else
+  echo '{"workflow_runs":[]}'
+fi
 STUB
 chmod +x "$TMP/bin/gh"
 export PATH="$TMP/bin:$PATH" GREEN_FILE="$TMP/green"
@@ -90,5 +97,17 @@ if grep -q 'ci-base.sh' "$ROOT/.github/workflows/ci.yml" && grep -q 'github.even
 else
   bad "ci.yml no longer calls ci-base.sh"
 fi
+
+# 7. THE FILTER ITSELF, on canned runs: only a ci.yml PUSH success is green.
+mkdir -p "$TMP/runs"
+runs() { printf '{"workflow_runs":[%s]}\n' "$1" > "$TMP/runs/r.json"; }
+run() { printf '{"path":"%s","conclusion":%s,"event":"%s"}' "$1" "$2" "$3"; }
+CI=.github/workflows/ci.yml
+runs "$(run $CI '"cancelled"' push),$(run .github/workflows/scheduled.yml '"success"' push),$(run $CI '"success"' pull_request),$(run $CI null push)"
+b="$(GH_STUB_RUNS_FILE="$TMP/runs/r.json" base_for "$C3")"
+[[ -z "$b" ]] && ok "filter: cancelled, other-workflow, pull_request and pending runs are not green" || bad "filter: a non-green run read as green (base '$b')"
+runs "$(run $CI '"cancelled"' push),$(run $CI '"success"' push)"
+b="$(GH_STUB_RUNS_FILE="$TMP/runs/r.json" base_for "$C3")"
+[[ "$b" == "$C3" ]] && ok "filter: a ci.yml push success is green" || bad "filter: a ci.yml push success not read as green (base '$b')"
 
 exit "$fail"
