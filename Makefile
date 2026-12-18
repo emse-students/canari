@@ -386,6 +386,7 @@ test-ci-scripts: lint-ci-scripts
 	@bash .github/scripts/tests/android-scope.test.sh
 	@bun .github/scripts/tests/changes-outputs.test.mjs
 	@bun .github/scripts/tests/ci-passed-gate.test.mjs
+	@bash .github/scripts/tests/ci-base.test.sh
 	@bun .github/scripts/tests/gradle-cache-key.test.mjs
 	@bun .github/scripts/tests/smoke-login.test.mjs
 	@bun .github/scripts/tests/ssr-routes.test.mjs
