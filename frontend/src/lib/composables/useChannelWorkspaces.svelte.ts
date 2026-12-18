@@ -304,7 +304,7 @@ export function useChannelWorkspaces() {
    * network after a few seconds, so a listing started then cannot answer - its reads sit on the wire
    * for the whole 20 s head deadline and end as warnings (Mi 9T, 2026-12-18: six on
    * `distribution-group` and `members`). Nobody is looking at the sidebar anyway, and the return to the
-   * screen lists once (`listOwedOnReturn`).
+   * screen lists once (`listOnReturn`).
    */
   let listingOwedOnReturn: { session: number; why: string } | null = null;
   /**
@@ -2014,6 +2014,11 @@ export function useChannelWorkspaces() {
   /** One listing, owed again if one was in flight (its answer predates the event named by `why`). */
   async function listOnceOwedIfBusy(ctx: ChannelWorkspaceContext, why: string): Promise<void> {
     const session = currentSalonSession();
+    if (why === 'live stream gap' && isLoadingWorkspaces && activeListingOrigin === 'foreground') {
+      // The return's own listing is on the wire: this gap is the one it reconciles. Folded, not owed.
+      ctx.log('[WORKSPACE-LOAD] live stream gap folded into the return listing in flight');
+      return;
+    }
     if (!isAppOnScreen()) {
       listingOwedOnReturn = { session, why };
       ctx.log(
@@ -2032,21 +2037,31 @@ export function useChannelWorkspaces() {
   }
 
   /**
-   * The app is back on screen: runs the listing an event asked for while it was off screen, once. A
-   * listing owed to a session that signed out meanwhile is dropped, said once.
+   * THE ONE OWNER OF THE RETURN TO THE SCREEN: exactly one listing per return, whatever asked.
+   *
+   * Three things can want a listing at the edge - a listing an event asked for while the app was off
+   * screen (the held slot), a listing that gave up (`retryFailedListing`'s foreground trigger), and a
+   * live-stream gap return that lands right after (`listOnceOwedIfBusy` folds it into this listing
+   * while it is in flight). They used to run side by side and could list twice; the slot and the
+   * give-up are one question here and answer with one listing. A slot owed to a session that signed
+   * out meanwhile is dropped, said once.
    */
-  async function listOwedOnReturn(ctx: ChannelWorkspaceContext): Promise<void> {
+  async function listOnReturn(ctx: ChannelWorkspaceContext): Promise<void> {
     const owed = listingOwedOnReturn;
-    if (!owed) return;
     listingOwedOnReturn = null;
-    if (!isCurrentSalonSession(owed.session)) {
+    if (owed && !isCurrentSalonSession(owed.session)) {
       ctx.log(
         `[WORKSPACE-LOAD] ${owed.why}'s listing not owed on the return: its session signed out`
       );
+    } else if (owed) {
+      ctx.log(`[WORKSPACE-LOAD] back on screen - listing owed by ${owed.why}`);
+      const session = currentSalonSession();
+      const ran = await loadChannelWorkspacesFromBackend(ctx, 'foreground');
+      // One was already in flight and its answer predates the event that asked: owed once more.
+      if (!ran && isCurrentSalonSession(session)) joinedCommunityReloadOwed = true;
       return;
     }
-    ctx.log(`[WORKSPACE-LOAD] back on screen - listing owed by ${owed.why}`);
-    await listOnceOwedIfBusy(ctx, owed.why);
+    retryFailedListing(ctx, 'foreground');
   }
 
   /** Creates a new workspace with the given name, loads its default channels, then auto-selects the first channel. */
@@ -3266,8 +3281,8 @@ export function useChannelWorkspaces() {
     isCommunityUnknownToEvent,
     hydrateJoinedCommunity,
     resyncAfterLiveStreamGap,
-    /** Runs the listing an event asked for while the app was off screen (once, at the return). */
-    listOwedOnReturn,
+    /** The return to the screen: ONE listing for the held slot and a give-up together. */
+    listOnReturn,
     /** Records the community of a channel the user was just added to in-session (no relaunch needed). */
     registerJoinedChannel,
     /** Enters a private salon an admin can see but has not joined, then re-reads the community. */

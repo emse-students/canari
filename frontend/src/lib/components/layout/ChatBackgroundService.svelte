@@ -2107,9 +2107,11 @@
     // `visible` never fires `visibilitychange` (see `handleScreenChange`).
     const stopListingOnScreen = onAppScreenChange((onScreen) => {
       if (!onScreen) return;
-      handleReconnect('foreground');
-      // The listing a live event asked for while the app was off screen (it was held, not sent).
-      if (globalSession.isLoggedIn) void globalChannels.listOwedOnReturn(channelsCtx());
+      if (!globalSession.isLoggedIn) return;
+      // ONE listing per return, owned by the composable: the one a live event asked for while the app
+      // was off screen and the retry of a give-up are the same question (`listOnReturn`).
+      void globalChannels.listOnReturn(channelsCtx());
+      void checkPinResetElsewhere('foreground');
     });
 
     // The refresh endpoint is the only place that learns a session is dead, and it can learn it

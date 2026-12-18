@@ -14,3 +14,19 @@ export function errorShownWhileUploading(
 ): string {
   return refused && uploadingCount > 0 ? waitMessage : error;
 }
+
+/**
+ * Records that file question `id` started or stopped uploading, and calls `onIdle` when nothing is
+ * in flight any more. `onIdle` is where a page drops its "refused" flag: the refusal belonged to
+ * THAT batch of uploads, so a NEW upload started later must not bring the sentence back.
+ */
+export function setUploadBusy(
+  uploading: Set<string>,
+  id: string,
+  busy: boolean,
+  onIdle: () => void
+): void {
+  if (busy) uploading.add(id);
+  else uploading.delete(id);
+  if (uploading.size === 0) onIdle();
+}

@@ -1916,10 +1916,39 @@ describe('useChannelWorkspaces - hydrateJoinedCommunity', () => {
     } finally {
       delete (window as unknown as Record<string, unknown>).__canariForeground;
     }
-    await api.listOwedOnReturn(ctx);
+    await api.listOnReturn(ctx);
     expect(listUserWorkspaces).toHaveBeenCalledTimes(1);
     // Owed once, not per event: a second return lists nothing.
-    await api.listOwedOnReturn(ctx);
+    await api.listOnReturn(ctx);
+    expect(listUserWorkspaces).toHaveBeenCalledTimes(1);
+  });
+
+  it('a return makes ONE listing: the held slot, the foreground retry and the gap resync fold together', async () => {
+    let release: (value: WorkspaceDto[]) => void = () => {};
+    listUserWorkspaces.mockReset();
+    listUserWorkspaces.mockImplementationOnce(
+      () =>
+        new Promise<WorkspaceDto[]>((resolve) => {
+          release = resolve;
+        })
+    );
+    listUserWorkspaces.mockResolvedValue([makeWorkspaceDto('ws-new', 'UNR-11', 'unr-11')]);
+    const api = useChannelWorkspaces();
+    const ctx = makeContext();
+    (window as unknown as Record<string, unknown>).__canariForeground = false;
+    try {
+      await api.hydrateJoinedCommunity(ctx);
+      await api.resyncAfterLiveStreamGap(ctx);
+    } finally {
+      delete (window as unknown as Record<string, unknown>).__canariForeground;
+    }
+    // The screen edge: the one owner lists, and the socket's gap return lands while it is on the wire.
+    const back = api.listOnReturn(ctx);
+    await tick();
+    await api.resyncAfterLiveStreamGap(ctx);
+    release([makeWorkspaceDto('ws-new', 'UNR-11', 'unr-11')]);
+    await back;
+    await vi.waitFor(() => expect(api.isLoadingWorkspaces).toBe(false));
     expect(listUserWorkspaces).toHaveBeenCalledTimes(1);
   });
 

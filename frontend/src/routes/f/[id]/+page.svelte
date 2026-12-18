@@ -17,7 +17,7 @@
     type UploadedAnswerFile,
   } from '$lib/forms/api';
   import { SvelteSet } from 'svelte/reactivity';
-  import { errorShownWhileUploading } from '$lib/forms/uploadWait';
+  import { errorShownWhileUploading, setUploadBusy } from '$lib/forms/uploadWait';
   import { GUEST_FILE_MAX_BYTES, FILE_QUESTION_TYPE } from '$lib/forms/fileQuestion';
   import type { XhrUploadOptions } from '$lib/utils/uploadXhr';
   import {
@@ -501,7 +501,7 @@
               fileHint={m.form_file_hint_guest({ days: form.fileRetentionDays ?? 7 })}
               fileTooManyError={m.form_file_error_guest_limit()}
               onUploadingChange={(busy) =>
-                busy ? uploadingFiles.add(item.id) : uploadingFiles.delete(item.id)}
+                setUploadBusy(uploadingFiles, item.id, busy, () => (uploadWaitRefused = false))}
             />
           {/if}
         {/each}

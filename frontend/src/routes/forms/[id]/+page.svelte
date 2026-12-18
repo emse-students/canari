@@ -123,7 +123,7 @@
     type MissingAnswer,
   } from '$lib/forms/fillAnswers';
   import { commentKey, otherKey } from '$lib/forms/answerText';
-  import { errorShownWhileUploading } from '$lib/forms/uploadWait';
+  import { errorShownWhileUploading, setUploadBusy } from '$lib/forms/uploadWait';
   import { useFormWindow } from '$lib/forms/useFormWindow.svelte';
   import { gridRequiredSwitchOn } from '$lib/forms/gridRequiredGate';
   import {
@@ -2329,7 +2329,7 @@
             optionFull={(opt) => optionFull(opt, item.id)}
             error={questionError(item)}
             onUploadingChange={(busy) =>
-              busy ? uploadingFiles.add(item.id) : uploadingFiles.delete(item.id)}
+              setUploadBusy(uploadingFiles, item.id, busy, () => (uploadWaitRefused = false))}
           />
         {/if}
         <!-- A question that set the price stays as answered: no top-up, no partial refund - said
