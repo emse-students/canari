@@ -250,13 +250,15 @@ refused ([community-open-slowness](../frontend/community-open-slowness-mi9t-2026
   during an outage). A separate list question costs the same one request and couples nothing.
 
 **The version in the address (2026-12-17).** The presence answer also carries `versions: { id: v }` - MiGallery
-states, per face, 16 hex of a SHA-256 over the asset id its avatar ETag is keyed on (hashed: the asset id
-never leaves it). Core forwards it beside `withPhoto` (dropping any version that is not 16 hex or whose id
+states, per face, 16 hex of a SHA-256 over the CROP key its avatar ETag is keyed on (asset, face index and stored
+box: a re-detected face is a new image; hashed, so the asset id never leaves it). Core forwards it beside `withPhoto` (dropping any version that is not 16 hex or whose id
 has no photo; a member who chose "no photo" loses it with the photo), and the client puts it in the address
-as `?v=`. Core serves a versioned address `private, max-age=31536000, immutable` ONLY after proving the body
+as `?v=`. Core serves a versioned address `private, max-age=31536000, immutable` (in practice **no revalidation within a day**: the daily token is part
+of the address) ONLY after proving the body
 IS that version (the body's own ETag hashed the same way); on a mismatch it drops its held copy (an hour
 old at most), asks MiGallery once more, and if the body still differs answers `public, no-cache` like an
-unversioned address. NEVER AN OLD PHOTO FOR EVER: the client forgets a face's version with its bytes (idle
+unversioned address and says so at warn (`[AVATAR_VERSION]`). Only a well-formed `v` (16 hex) counts: any
+other `?v=` is an unversioned request and never drops the copy. NEVER AN OLD PHOTO FOR EVER: the client forgets a face's version with its bytes (idle
 past `AVATAR_WARM_MS`), so the next mount asks presence again - one batched request replacing one 304 per
 face - and a changed photo is a new address; a removed one is absent from presence and never requested.
 No request is added: the version rides on the request that already existed. Without a version (older

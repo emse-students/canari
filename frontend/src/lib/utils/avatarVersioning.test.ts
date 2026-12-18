@@ -99,6 +99,31 @@ describe('a versioned avatar address', () => {
     expect(askedUrls()[1]).toContain(`v=${V2}`);
   });
 
+  it('an eviction while another face is mid-flight re-asks presence for the evicted one, never joining the older answer', async () => {
+    vi.useFakeTimers();
+    const id = nextUser();
+    const other = nextUser();
+    apiFetchMock.mockResolvedValueOnce(presence({ withPhoto: [id], versions: { [id]: V1 } }));
+    await resolveUserAvatarDisplay(id);
+    releaseUserAvatarDisplay(id);
+
+    // Another face's presence request is on the wire and unanswered when the first face is evicted.
+    let answerOther: (r: Response) => void = () => {};
+    apiFetchMock.mockImplementationOnce(() => new Promise<Response>((r) => (answerOther = r)));
+    const otherLoad = resolveUserAvatarDisplay(other);
+    await vi.advanceTimersByTimeAsync(AVATAR_WARM_MS + 1);
+
+    apiFetchMock.mockResolvedValueOnce(presence({ withPhoto: [id], versions: { [id]: V2 } }));
+    await resolveUserAvatarDisplay(id);
+    releaseUserAvatarDisplay(id);
+
+    expect(apiFetchMock).toHaveBeenCalledTimes(3);
+    expect(String(apiFetchMock.mock.calls[2][0])).toContain(id);
+    expect(askedUrls().at(-1)).toContain(`v=${V2}`);
+    answerOther(presence({ withPhoto: [] }));
+    await otherLoad;
+  });
+
   it('a REMOVED photo asks nobody for an image, and leaves no version behind', async () => {
     vi.useFakeTimers();
     const id = nextUser();

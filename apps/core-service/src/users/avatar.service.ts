@@ -92,11 +92,11 @@ const MAX_CACHED_AVATARS = 500;
 export const AVATAR_SUBJECT_ID = /^[a-zA-Z0-9_-]{1,128}$/;
 
 /** The shape of a photo version as MiGallery states it: 16 lowercase hex (`avatarVersionOfAsset`). */
-const AVATAR_VERSION = /^[0-9a-f]{16}$/;
+export const AVATAR_VERSION = /^[0-9a-f]{16}$/;
 
 /**
  * The version of the photo an upstream `ETag` names: the first 16 hex of a SHA-256 over the validator
- * with its weak marker and quotes removed. MiGallery derives the SAME string from the asset id the
+ * (the CROP key MiGallery names its ETag by: asset, face and box) with its weak marker and quotes removed. MiGallery derives the SAME string from the asset id the
  * ETag is keyed on (`avatarVersionOfEtag` there), so a body served here can be checked against the
  * version a client asked for. Pinned by the shared vector in `avatar-version.spec.ts`.
  */

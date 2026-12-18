@@ -10,9 +10,10 @@ jest.mock('axios');
 const mockedAxios = axios as jest.Mocked<typeof axios>;
 
 /** The vector MiGallery pins too (`tests/avatar-presence.test.ts`): same asset id, same version. */
-const ASSET_A = 'asset-a';
-const VERSION_A = '769b206a3f59eae2';
-const VERSION_B = avatarVersionOfEtag('"asset-b"');
+/** MiGallery's crop key: asset, face index and stored box. */
+const ASSET_A = 'asset-a:0:1,2,3,4,100,200';
+const VERSION_A = '8f53a3be587250eb';
+const VERSION_B = avatarVersionOfEtag('"asset-b:0:1,2,3,4,100,200"');
 
 /**
  * THE VERSION IN THE AVATAR URL, AND WHAT IT MAY CLAIM.
@@ -145,7 +146,7 @@ describe('avatar version', () => {
 
     it('a CHANGED photo: the held copy is older than the version asked - dropped, asked again, then immutable', async () => {
       const { cache, forgetStale, fetchUserAvatar } = await ask(
-        [image(ASSET_A), image('asset-b')],
+        [image(ASSET_A), image('asset-b:0:1,2,3,4,100,200')],
         VERSION_B
       );
       expect(forgetStale).toHaveBeenCalledWith(ID);
@@ -157,6 +158,26 @@ describe('avatar version', () => {
       const { cache, fetchUserAvatar } = await ask([image(ASSET_A)], VERSION_B);
       expect(fetchUserAvatar).toHaveBeenCalledTimes(2);
       expect(cache).toBe('public, no-cache');
+    });
+
+    it('a MALFORMED version is no version: the held copy is never dropped, nothing is pinned', async () => {
+      for (const bad of ['x', '../../a', 'ABCDEF0123456789', '0123456789abcdef0']) {
+        const { cache, fetchUserAvatar, forgetStale } = await ask([image(ASSET_A)], bad);
+        expect(forgetStale).not.toHaveBeenCalled();
+        expect(fetchUserAvatar).toHaveBeenCalledTimes(1);
+        expect(cache).toBe('public, no-cache');
+      }
+    });
+
+    it('a body that still is not the version is warned about, ids shortened', async () => {
+      const warn = jest.spyOn(Logger.prototype, 'warn').mockImplementation(() => undefined);
+      await ask([image(ASSET_A)], VERSION_B);
+      const line = warn.mock.calls
+        .map((c) => String(c[0]))
+        .find((l) => l.includes('[AVATAR_VERSION]'));
+      expect(line).toBeDefined();
+      expect(line).toContain(VERSION_B.slice(0, 8));
+      expect(line).not.toContain(VERSION_B);
     });
 
     it('no version asked (an installed client): revalidates exactly as before', async () => {

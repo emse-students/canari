@@ -21,7 +21,12 @@ import {
 import type { Request, Response } from 'express';
 import { UsersService } from './users.service';
 import { UserBlocksService } from './user-blocks.service';
-import { AvatarService, AVATAR_SUBJECT_ID, avatarVersionOfEtag } from './avatar.service';
+import {
+  AvatarService,
+  AVATAR_SUBJECT_ID,
+  AVATAR_VERSION,
+  avatarVersionOfEtag,
+} from './avatar.service';
 import { ProfileEditService } from './profile-edit.service';
 import { ProfileCorrectionService } from './profile-correction.service';
 import { AlumniMergeService } from './alumni-merge.service';
@@ -547,7 +552,10 @@ export class UsersController {
     // immutable; different, the held copy is dropped and the gallery asked once more; still
     // different, the answer is served revalidating like an unversioned URL. No version asked, or a
     // body with no validator: the revalidating answer, as before.
-    const askedVersion = typeof req.query.v === 'string' ? req.query.v : undefined;
+    // ONLY A WELL-FORMED VERSION IS A VERSION: anything else (`?v=x`) is an unversioned request, so it
+    // can never drop the held copy and force a full gallery download in a loop.
+    const askedVersion =
+      typeof req.query.v === 'string' && AVATAR_VERSION.test(req.query.v) ? req.query.v : undefined;
     let versionMatches = false;
     if (askedVersion !== undefined && outcome.kind === 'image' && outcome.etag) {
       versionMatches = avatarVersionOfEtag(outcome.etag) === askedVersion;
@@ -563,6 +571,15 @@ export class UsersController {
           outcome.kind === 'image' &&
           outcome.etag !== undefined &&
           avatarVersionOfEtag(outcome.etag) === askedVersion;
+        if (!versionMatches) {
+          // A SIGNAL: the presence answer named a version that the gallery's own body does not carry
+          // (the photo changed between the two reads, or the two repos disagree on the hash). Served
+          // revalidating, never pinned; its rate says which.
+          this.logger.warn(
+            `[AVATAR_VERSION] ${userId.slice(0, 8)}: asked ${askedVersion.slice(0, 8)} but the gallery's body is ` +
+              `${outcome.kind === 'image' && outcome.etag ? avatarVersionOfEtag(outcome.etag).slice(0, 8) : 'unversioned'} - served revalidating`
+          );
+        }
       }
     }
 
