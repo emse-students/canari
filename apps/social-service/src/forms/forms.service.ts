@@ -535,8 +535,6 @@ const FORM_CONFLICT_MESSAGE: Record<FormSaveConflict, string> = {
     'against.',
   FORM_PUBLIC_COTISATION_GRANT:
     'A public form cannot grant a cotisation: a guest has no account to grant it to.',
-  FORM_PUBLIC_FILE:
-    'A public form cannot ask for a file: a guest has no account to upload it with.',
   FORM_PUBLIC_GUEST_TIER_UNAVAILABLE:
     'A public form must leave its guests a price: a guest pays the "everyone else" tier of every ' +
     'criterion on promo, formation or cotisation, and every such cell is marked unavailable.',
@@ -557,6 +555,12 @@ export type SubmitOrigin = 'member' | 'guest';
  */
 export interface SubmitClient {
   clientVersion?: string;
+  /**
+   * A GUEST's file claims, `fileId -> claim secret` (declared on `GuestSubmitFormDto`, so the one
+   * exception to "never from the body"): `FormFilesService.attachGuest` attaches a file only to the
+   * answer that quotes the secret its upload was answered with.
+   */
+  fileClaims?: Record<string, string>;
 }
 
 /** Dynamic form engine: creation, submission (with optional online checkout), exports, and submission lifecycle. */
@@ -1696,6 +1700,8 @@ export class FormsService {
       formFull,
       // The limited options with no place left, for the page to grey (`option-quota.ts`).
       fullOptions,
+      // Said under a FILE question: how long the file is kept (a guest's file on a public form).
+      fileRetentionDays: form.fileRetentionDays,
       basePrice: form.basePrice,
       currency: form.currency,
       allowCashPayment: form.allowCashPayment,
@@ -3519,9 +3525,10 @@ export class FormsService {
 
     // The files this answer cites: their SHAPE here, their ownership inside the transaction below
     // (`FormFilesService.attach`), where it is checked and taken in one write. A form that cannot
-    // hold a file question (public, anonymous) never reaches `attach`: refused before anything.
+    // hold a file (an anonymous one, or a member with no account) never reaches `attach`. A guest's
+    // file is claimed by its secret (`attachGuest`), on a public form that is not anonymous.
     const fileAnswers = fileAnswersOf(form.items ?? [], input.answers);
-    if (fileAnswers.length > 0 && (guest || form.anonymous || !input.userId)) {
+    if (fileAnswers.length > 0 && (form.anonymous || (!guest && !input.userId))) {
       this.logger.warn(
         `[FORMS] submit refused: a file answer on ${formTag(form)} without an account`
       );
@@ -3574,6 +3581,27 @@ export class FormsService {
       )
     );
     const storedFileAnswers = fileAnswers.filter((file) => visible.has(file.itemId));
+    /**
+     * Ties the visible file answers to the stored submission, inside its transaction: a member's by
+     * their account, a guest's by the claim the answer quotes. ONE function for every path that
+     * stores a named answer - a guest's free answer returns early and must not skip it.
+     */
+    const attachAnswerFiles = async (
+      manager: EntityManager,
+      submission: Submission
+    ): Promise<void> => {
+      if (storedFileAnswers.length === 0) return;
+      if (guest) {
+        await this.formFiles.attachGuest(
+          manager,
+          submission,
+          id,
+          storedFileAnswers.map((file) => ({ ...file, claim: input.fileClaims?.[file.fileId] }))
+        );
+      } else {
+        await this.formFiles.attach(manager, submission, id, input.userId!, storedFileAnswers);
+      }
+    };
     const { totalCents, lines } = this.priceAnswer(
       form,
       facts,
@@ -3876,6 +3904,7 @@ export class FormsService {
             })
           );
           answered = true;
+          await attachAnswerFiles(manager, savedSubmission);
           return;
         }
 
@@ -3967,15 +3996,7 @@ export class FormsService {
           savedSubmission = await manager.save(submission);
           answered = true;
         }
-        if (storedFileAnswers.length > 0) {
-          await this.formFiles.attach(
-            manager,
-            savedSubmission,
-            id,
-            input.userId!,
-            storedFileAnswers
-          );
-        }
+        await attachAnswerFiles(manager, savedSubmission);
       });
     } catch (e: unknown) {
       // A refusal after the promotion above rolled it back with the answer: the places it filled are

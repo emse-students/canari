@@ -3,13 +3,18 @@
  * client of social-service's `/api/timetable` routes.
  *
  * A link is a bearer secret: the server never answers it back, only a masked form, so nothing here
- * can hold one except the text the person is typing. A read answers the lessons of every link for a
- * window; the server keeps none of them.
+ * can hold one except the text the person is typing. A read asks the server to RELAY the raw ICS
+ * file of every link (it fetches under the SSRF guard and keeps nothing); THIS DEVICE parses it and
+ * expands the recurrences for the window ({@link parseIcsEvents}), so a hostile file can slow only
+ * the device of the person who added it.
  */
 import { socialRequest } from '$lib/posts/api';
 import { ApiRefusalError } from '$lib/utils/apiRefusalError';
 import { Log } from '$lib/utils/Log';
 import { m } from '$lib/paraglide/messages';
+import { parseIcsEvents, type TimetableEvent } from './icsParser';
+
+export type { TimetableEvent };
 
 /** One link as the server shows it. */
 export interface TimetableLinkView {
@@ -25,18 +30,6 @@ export interface TimetableLinkView {
 export interface TimetableAccount {
   enabled: boolean;
   links: TimetableLinkView[];
-}
-
-/** One lesson. Times are ISO instants, or `YYYY-MM-DD` (end exclusive) when `allDay`. */
-export interface TimetableEvent {
-  uid: string;
-  title: string;
-  start: string;
-  end: string;
-  allDay: boolean;
-  room: string | null;
-  description: string | null;
-  teacher: string | null;
 }
 
 /** Why one link could not be read: the server's status, never a sentence. */
@@ -132,15 +125,43 @@ export function testTimetableLink(target: { id: string } | { url: string }): Pro
   });
 }
 
-/** The lessons of every link between two instants: read now by the server, kept nowhere. */
+/** One link's relayed file, as the server answers it. */
+interface Feed {
+  linkId: string;
+  status: LinkReadStatus;
+  /** The raw ICS text, only when `status` is `ok`. */
+  ics: string | null;
+}
+
+/** Parses one relayed file for the window; a link the server could not read is only its status. */
+function readFeed(feed: Feed, from: Date, to: Date): LinkRead {
+  if (feed.status !== 'ok' || feed.ics === null) {
+    return { linkId: feed.linkId, status: feed.status, events: [], truncated: false };
+  }
+  const parsed = parseIcsEvents(feed.ics, { from, to });
+  if (parsed.skipped > 0 || parsed.unsupported > 0 || parsed.truncated) {
+    Log.w(
+      'timetable',
+      `link ${feed.linkId} parsed with skipped=${parsed.skipped} unsupported=${parsed.unsupported} truncated=${parsed.truncated} work=${parsed.work}`
+    );
+  }
+  return {
+    linkId: feed.linkId,
+    status: 'ok',
+    events: parsed.events,
+    truncated: parsed.truncated,
+  };
+}
+
+/**
+ * The lessons of every link between two instants: the files are relayed now by the server (kept
+ * nowhere) and parsed here.
+ */
 export async function fetchTimetableEvents(from: Date, to: Date): Promise<TimetableRead> {
-  const query = `from=${encodeURIComponent(from.toISOString())}&to=${encodeURIComponent(to.toISOString())}`;
-  const read = await socialRequest<TimetableRead>(`/api/timetable/events?${query}`);
-  Log.d(
-    'timetable',
-    `events read: ${read.links.map((l) => `${l.status}:${l.events.length}`).join(' ')}`
-  );
-  return read;
+  const feeds = await socialRequest<{ links: Feed[] }>('/api/timetable/feeds');
+  const links = feeds.links.map((feed) => readFeed(feed, from, to));
+  Log.d('timetable', `feeds read: ${links.map((l) => `${l.status}:${l.events.length}`).join(' ')}`);
+  return { from: from.toISOString(), to: to.toISOString(), links };
 }
 
 /** The sentence for a link's read status, by Paraglide. `ok` has none. */

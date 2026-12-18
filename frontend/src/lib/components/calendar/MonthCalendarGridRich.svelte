@@ -200,10 +200,9 @@
 
     <!-- Weekday header -->
     <div class="grid grid-cols-7 bg-(--cn-surface)">
-      {#each weekdayLabels as w, wi (w)}
+      {#each weekdayLabels as w (w)}
         <div
-          class="border-cn-border/60 text-2xs border-b py-2.5 text-center font-bold
- {wi >= 5 ? 'text-text-muted/60' : 'text-text-muted'}"
+          class="border-cn-border/60 text-2xs text-text-muted border-b py-2.5 text-center font-bold"
         >
           {w}
         </div>
@@ -264,7 +263,7 @@
               <!-- Empty cell: the day number, in the corner it has always held. -->
               <span
                 class="absolute top-1.5 left-2 z-10 text-xs leading-none font-bold
- {today ? 'text-accent-text' : 'text-text-muted/50'}">{day}</span
+ {today ? 'text-accent-text' : 'text-text-muted'}">{day}</span
               >
               <!-- A BREAK IS A WORD WRITTEN ACROSS THE DAY, the sheet's rendering and the Canva's
                    before it. `breakMark` is the shared rule, so this grid cannot stamp where the
@@ -291,7 +290,7 @@
                   <div class="relative flex-1">
                     <span
                       class="absolute top-1.5 left-2 text-xs leading-none font-bold
- {today ? 'text-accent-text' : 'text-text-muted/50'}">{day}</span
+ {today ? 'text-accent-text' : 'text-text-muted'}">{day}</span
                     >
                   </div>
                 {/if}

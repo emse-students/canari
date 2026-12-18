@@ -1,4 +1,12 @@
-import { MAX_OCCURRENCES, localToInstant, parseIcsEvents, resolveZone } from './ics-parser';
+import { describe, expect, it } from 'vitest';
+import {
+  MAX_OCCURRENCES,
+  MAX_WORK,
+  cachedZoneCount,
+  localToInstant,
+  parseIcsEvents,
+  resolveZone,
+} from './icsParser';
 
 const wrap = (...events: string[]): string =>
   ['BEGIN:VCALENDAR', 'VERSION:2.0', 'PRODID:-//fiction//EN', ...events, 'END:VCALENDAR', ''].join(
@@ -384,5 +392,142 @@ describe('localToInstant', () => {
     expect(new Date(localToInstant({ ...f, d: 28 }, 'Europe/Paris')).toISOString()).toBe(
       '2026-03-28T11:00:00.000Z'
     );
+  });
+});
+
+describe('parseIcsEvents - hostile files (the work is bounded by a count, never a clock)', () => {
+  const DAY = 86_400_000;
+  const dec = window('2026-12-01T00:00:00Z', '2027-01-01T00:00:00Z');
+
+  it('fast-forwards a series that began in 1990: 50 daily series cost a few thousand units, not a walk', () => {
+    const one = (i: number) =>
+      ev(
+        `UID:d${i}`,
+        'DTSTART;TZID=Europe/Paris:19900101T080000',
+        'DTEND;TZID=Europe/Paris:19900101T090000',
+        'RRULE:FREQ=DAILY;UNTIL=20991231T000000Z'
+      );
+    const ics = wrap(...Array.from({ length: 50 }, (_, i) => one(i)));
+    const r = parseIcsEvents(ics, dec);
+    expect(r.truncated).toBe(false);
+    expect(r.events).toHaveLength(50 * 31);
+    expect(r.work).toBeLessThan(MAX_WORK / 3);
+  });
+
+  it('lands on the right days after the fast-forward (the interval stays aligned on the first day)', () => {
+    const days = (r: { events: { start: string }[] }) =>
+      r.events.map((e) => e.start.slice(0, 10)).sort();
+    const daily = parseIcsEvents(
+      wrap(ev('UID:a', 'DTSTART:19900101T080000Z', 'RRULE:FREQ=DAILY;INTERVAL=3')),
+      dec
+    );
+    const expected: string[] = [];
+    for (let d = 1; d <= 31; d += 1) {
+      const gap = (Date.UTC(2026, 11, d) - Date.UTC(1990, 0, 1)) / DAY;
+      if (gap % 3 === 0) expected.push(`2026-12-${String(d).padStart(2, '0')}`);
+    }
+    expect(days(daily)).toEqual(expected);
+
+    const weekly = parseIcsEvents(
+      wrap(ev('UID:b', 'DTSTART:19900101T080000Z', 'RRULE:FREQ=WEEKLY;INTERVAL=2;BYDAY=MO,WE')),
+      dec
+    );
+    const weeks: string[] = [];
+    for (let d = 1; d <= 31; d += 1) {
+      const t = Date.UTC(2026, 11, d);
+      const dow = new Date(t).getUTCDay();
+      const monday = t - ((dow + 6) % 7) * DAY;
+      const w = (monday - Date.UTC(1990, 0, 1)) / DAY / 7;
+      if ((dow === 1 || dow === 3) && w % 2 === 0)
+        weeks.push(`2026-12-${String(d).padStart(2, '0')}`);
+    }
+    expect(days(weekly)).toEqual(weeks);
+
+    const monthly = parseIcsEvents(
+      wrap(ev('UID:c', 'DTSTART:19900115T080000Z', 'RRULE:FREQ=MONTHLY;INTERVAL=7')),
+      window('2026-10-01T00:00:00Z', '2026-11-01T00:00:00Z')
+    );
+    expect(days(monthly)).toEqual(['2026-10-15']);
+    const yearly = parseIcsEvents(
+      wrap(ev('UID:y', 'DTSTART:19900305T080000Z', 'RRULE:FREQ=YEARLY;INTERVAL=4')),
+      window('2026-03-01T00:00:00Z', '2026-04-01T00:00:00Z')
+    );
+    expect(days(yearly)).toEqual(['2026-03-05']);
+  });
+
+  it('stops a file that spends its whole budget, and says so', () => {
+    const one = (i: number) =>
+      ev(`UID:c${i}`, 'DTSTART;TZID=Europe/Paris:20260101T080000', 'RRULE:FREQ=DAILY;COUNT=100000');
+    const r = parseIcsEvents(wrap(...Array.from({ length: 3000 }, (_, i) => one(i))), dec);
+    expect(r.truncated).toBe(true);
+    expect(r.work).toBeLessThanOrEqual(MAX_WORK + 1);
+  });
+
+  it('counts RDATE against the occurrence cap and the budget (a long list is read at 400 values)', () => {
+    const values = Array.from(
+      { length: 100_000 },
+      (_, i) => `20261215T${String(i % 24).padStart(2, '0')}0000Z`
+    );
+    const one = parseIcsEvents(
+      wrap(
+        ev(
+          'UID:x',
+          'DTSTART:20261201T080000Z',
+          'RRULE:FREQ=YEARLY;COUNT=1',
+          `RDATE:${values.slice(0, 1500).join(',')}`
+        )
+      ),
+      dec
+    );
+    expect(one.events.length).toBeLessThanOrEqual(401);
+    // 200 RDATE lines of 400 values each: the occurrence cap stops them.
+    const lines = Array.from({ length: 200 }, () => `RDATE:${values.slice(0, 400).join(',')}`);
+    const many = parseIcsEvents(
+      wrap(ev('UID:y', 'DTSTART:20261201T080000Z', 'RRULE:FREQ=YEARLY;COUNT=1', ...lines)),
+      dec
+    );
+    expect(many.events.length).toBeLessThanOrEqual(MAX_OCCURRENCES);
+    expect(many.truncated).toBe(true);
+    expect(many.work).toBeLessThanOrEqual(MAX_WORK + 1);
+  });
+
+  it('caps the BY* lists: a huge BYDAY list is read at 400 entries, an over-long line is dropped', () => {
+    const big = parseIcsEvents(
+      wrap(
+        ev('UID:b', 'DTSTART:20261201T080000Z', `RRULE:FREQ=DAILY;BYDAY=${'MO,'.repeat(9000)}TU`)
+      ),
+      dec
+    );
+    expect(big.work).toBeLessThan(MAX_WORK);
+    const huge = parseIcsEvents(
+      wrap(
+        ev('UID:h', 'DTSTART:20261201T080000Z', `RRULE:FREQ=DAILY;BYDAY=${'MO,'.repeat(700_000)}TU`)
+      ),
+      dec
+    );
+    // The line is over the cap: dropped, so the event is the single occurrence it declares.
+    expect(huge.events).toHaveLength(1);
+    expect(huge.work).toBeLessThan(100);
+  });
+
+  it('reads the calendar zone line by line (no regex over the whole text)', () => {
+    const ics = [
+      'BEGIN:VCALENDAR',
+      'X-WR-TIMEZONE:America/New_York',
+      ev('UID:z', 'DTSTART:20261109T080000', 'DTEND:20261109T090000'),
+      'END:VCALENDAR',
+    ].join('\r\n');
+    const r = parseIcsEvents(ics, window('2026-11-09T00:00:00Z', '2026-11-10T00:00:00Z'));
+    expect(r.events[0].start).toBe('2026-11-09T13:00:00.000Z');
+    const noise = `BEGIN:VCALENDAR\r\n${'X-WR-TIMEZONE\n'.repeat(15_000)}END:VCALENDAR`;
+    expect(parseIcsEvents(noise, dec).work).toBe(0);
+  });
+
+  it('never caches an invented TZID: the formatter cache holds real zones only', () => {
+    resolveZone('Europe/Paris');
+    const before = cachedZoneCount();
+    for (let i = 0; i < 5000; i += 1) expect(resolveZone(`Invented/Zone${i}`)).toBeNull();
+    expect(cachedZoneCount()).toBe(before);
+    expect(resolveZone('europe/paris')).toBe('Europe/Paris');
   });
 });

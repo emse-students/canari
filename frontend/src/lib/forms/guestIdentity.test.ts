@@ -24,7 +24,7 @@ describe('guest identity', () => {
 
   it('requires an asked field and checks the e-mail shape', () => {
     expect(guestFieldProblem('lastName', '  ')).toBe(m.form_guest_identity_required());
-    expect(guestFieldProblem('email', 'nope')).toBe(m.payer_email_invalid());
+    expect(guestFieldProblem('email', 'nope')).toBe(m.form_guest_payer_email_invalid());
     expect(guestFieldProblem('email', 'marie@x.fr')).toBeNull();
     const values = { ...emptyGuestIdentity(), lastName: 'Curie' };
     expect(firstGuestFieldProblem(['lastName', 'email'], values)).toBe('email');

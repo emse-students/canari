@@ -53,7 +53,7 @@
         <div class="mt-0.5 shrink-0"><Avatar userId={row.userId} size="sm" /></div>
         <div class="min-w-0 flex-1 space-y-0.5">
           <p class="text-text-main text-sm font-medium">{row.displayName}</p>
-          <p class="text-text-muted/50 text-2xs font-mono">{row.userId.slice(0, 16)}…</p>
+          <p class="text-text-muted text-2xs font-mono">{row.userId.slice(0, 16)}…</p>
           {#if row.withdrawnAt}
             <p class="text-red-err text-xs font-semibold">
               {m.moderation_live_standing_withdrawn({ date: formatDate(row.withdrawnAt) })}

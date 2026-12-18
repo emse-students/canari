@@ -19,6 +19,7 @@
   import { tick } from 'svelte';
   import { CircleAlert, Minus, Plus } from '@lucide/svelte';
   import { m } from '$lib/paraglide/messages';
+  import { inGuestVoice } from '$lib/forms/guestVoice';
   import { Log } from '$lib/utils/Log';
 
   /**
@@ -65,6 +66,8 @@
     error = null,
     layout = 'responsive',
   }: Props = $props();
+  /** The public form says "vous" (owner, 2026-12-18); a member's page keeps "tu". */
+  const guest = inGuestVoice();
 
   /** Whether this estate stores each grid's own switch, so the asterisk says something ([LEGACY]). */
   const gridSwitch = $derived(gridRequiredSwitchOn());
@@ -404,12 +407,20 @@
     {#if !disabled}
       <p class="text-text-muted text-xs">
         <span class={hintDesktopShown}>
-          {checkbox
-            ? m.form_grid_hint_desktop_single()
-            : m.form_grid_hint_desktop({ max: grid.maxPerCell })}
+          {#if checkbox}
+            {guest ? m.form_guest_grid_hint_desktop_single() : m.form_grid_hint_desktop_single()}
+          {:else}
+            {(guest ? m.form_guest_grid_hint_desktop : m.form_grid_hint_desktop)({
+              max: grid.maxPerCell,
+            })}
+          {/if}
         </span>
         <span class={hintPhoneShown}>
-          {checkbox ? m.form_grid_hint_phone_single() : m.form_grid_hint_phone()}
+          {#if checkbox}
+            {guest ? m.form_guest_grid_hint_phone_single() : m.form_grid_hint_phone_single()}
+          {:else}
+            {guest ? m.form_guest_grid_hint_phone() : m.form_grid_hint_phone()}
+          {/if}
         </span>
         {#if hasClosed}{m.form_grid_hint_closed()}{/if}
       </p>

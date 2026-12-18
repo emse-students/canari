@@ -11,9 +11,14 @@
   import {
     getPublicForm,
     submitPublicForm,
+    uploadPublicFormFile,
     PublicFormUnavailableError,
     type PublicForm,
+    type UploadedAnswerFile,
   } from '$lib/forms/api';
+  import { SvelteSet } from 'svelte/reactivity';
+  import { GUEST_FILE_MAX_BYTES, FILE_QUESTION_TYPE } from '$lib/forms/fileQuestion';
+  import type { XhrUploadOptions } from '$lib/utils/uploadXhr';
   import {
     firstMissingAnswer,
     formatAmount,
@@ -69,6 +74,7 @@
   import Button from '$lib/components/ui/Button.svelte';
   import PageContainer from '$lib/components/layout/PageContainer.svelte';
   import { m } from '$lib/paraglide/messages';
+  import { provideGuestVoice } from '$lib/forms/guestVoice';
   import { offersOnlyCash } from '$lib/forms/publish';
 
   /**
@@ -83,6 +89,8 @@
    *
    * A signed-in member is sent to the member page, where the form knows who they are.
    */
+  /** Every shared fill component below says "vous" here (owner, 2026-12-18). */
+  provideGuestVoice();
   const formId = $derived(page.params.id ?? '');
 
   let form = $state<PublicForm | null>(null);
@@ -113,6 +121,39 @@
   /** The promo and formation, status, campus the form asks a guest to declare ("A propos de vous"). */
   let declared = $state(emptyDeclaredValues());
   let declaredChecked = $state(false);
+  /** The FILE questions still uploading: a send is refused until each has its id (or is cancelled). */
+  const uploadingFiles = new SvelteSet<string>();
+  /**
+   * The claim of every file this visit uploaded, `fileId -> claim`. Kept in memory only, like the
+   * guest's receipt: the claim is shown once by the server and the answer must quote it, so a file
+   * id without its claim (another guest's, say) attaches nothing.
+   */
+  const fileClaims: Record<string, string> = {};
+
+  /** A FILE question's upload: the guest route, remembering the claim it answers. */
+  async function uploadGuestFile(
+    itemId: string,
+    file: File,
+    transport: XhrUploadOptions
+  ): Promise<UploadedAnswerFile> {
+    const uploaded = await uploadPublicFormFile(formId, itemId, file, transport);
+    fileClaims[uploaded.fileId] = uploaded.claim;
+    Log.d('PublicForm', `file uploaded for ${itemId}: ${uploaded.sizeBytes} B`);
+    return uploaded;
+  }
+
+  /** The claims of the files the answer cites - the visible FILE questions' ids, nothing else. */
+  function claimsOfAnswer(answers: Record<string, unknown>): { fileId: string; claim: string }[] {
+    const claims: { fileId: string; claim: string }[] = [];
+    for (const item of visibleItems) {
+      if (item.type !== FILE_QUESTION_TYPE) continue;
+      const fileId = answers[item.id];
+      if (typeof fileId === 'string' && fileClaims[fileId]) {
+        claims.push({ fileId, claim: fileClaims[fileId] });
+      }
+    }
+    return claims;
+  }
 
   /** What the form asks a guest about who they are; nothing by default (owner, 2026-11-06). */
   const askedFields = $derived(askedGuestFields(form?.guestFields));
@@ -184,6 +225,12 @@
 
   async function handleSubmit(payerEmail?: string) {
     if (!form || submitting || blocked) return;
+    if (uploadingFiles.size > 0) {
+      // Refused, not queued: an optional file would otherwise go out empty while the guest thinks it is attached.
+      Log.d('PublicForm', `submit refused: ${uploadingFiles.size} file(s) still uploading`);
+      error = m.form_file_wait_upload();
+      return;
+    }
     const missing = firstMissingAnswer(visibleItems, selections, gridSwitch);
     missingAnswer = missing;
     if (missing?.itemId === null) {
@@ -235,8 +282,10 @@
     error = '';
     submitting = true;
     try {
+      const answers = visibleAnswers(visibleItems, selections);
       const reply = await submitPublicForm(form.id, {
-        answers: visibleAnswers(visibleItems, selections),
+        answers,
+        fileClaims: claimsOfAnswer(answers),
         website: honeypot,
         ...guestIdentityPayload(askedFields, guestIdentity),
         ...declaredPayload(askedDeclared, declared),
@@ -245,7 +294,7 @@
       });
       if (reply.checkoutUrl) {
         Log.d('PublicForm', `answer sent, to Lydia's payer page form=${form.id}`);
-        await navigateToPayerPage(reply.checkoutUrl);
+        await navigateToPayerPage(reply.checkoutUrl, true);
         return;
       }
       Log.d('PublicForm', `answer sent form=${form.id} cash=${reply.cashPayment === true}`);
@@ -257,7 +306,7 @@
       win.adopt(e);
       // Worded in the reader's language from the refusal's code (a form's, then a payment's); the
       // server's sentence is English and for the log - the guest reads ours.
-      error = formSubmitRefusalMessage(e, m.form_guest_submit_failed());
+      error = formSubmitRefusalMessage(e, m.form_guest_submit_failed(), true);
       // An option filled while the guest typed: the page is told which, and greys it.
       if (refusalCode(e) === OPTION_FULL) await refreshFullOptions();
     } finally {
@@ -295,7 +344,7 @@
     const shown = visibleItems.find((i) => i.id === item.id);
     return shown && isItemAnswered(shown, selections[item.id])
       ? null
-      : missingAnswerMessage(missingAnswer);
+      : missingAnswerMessage(missingAnswer, true);
   }
 
   /** A public form takes several answers: start a fresh one from the same link. */
@@ -433,6 +482,13 @@
               optionClosed={(option) => !!option.id && price.unavailableOptionIds.has(option.id)}
               optionFull={(option) => isOptionFull(form?.fullOptions, item.id, option.id)}
               error={questionError(item)}
+              fileRetentionDays={form.fileRetentionDays}
+              fileMaxBytes={GUEST_FILE_MAX_BYTES}
+              uploadFile={uploadGuestFile}
+              fileHint={m.form_file_hint_guest({ days: form.fileRetentionDays ?? 7 })}
+              fileTooManyError={m.form_file_error_guest_limit()}
+              onUploadingChange={(busy) =>
+                busy ? uploadingFiles.add(item.id) : uploadingFiles.delete(item.id)}
             />
           {/if}
         {/each}
@@ -446,7 +502,9 @@
           <div class="text-text-muted shrink-0 pt-0.5"><Ban size={18} /></div>
           <div class="min-w-0">
             <p class="text-text-main text-sm font-bold">{m.form_view_combination_closed_title()}</p>
-            <p class="text-text-muted mt-1 text-xs">{m.form_view_combination_closed_desc()}</p>
+            <p class="text-text-muted mt-1 text-xs">
+              {m.form_guest_view_combination_closed_desc()}
+            </p>
           </div>
         </div>
       {/if}
@@ -488,7 +546,7 @@
           role="alert"
           class="text-red-err mt-4 text-center text-sm font-medium"
         >
-          {m.form_view_error_order_empty()}
+          {m.form_guest_view_error_order_empty()}
         </p>
       {/if}
       {#if error}

@@ -2,14 +2,23 @@ import { Logger } from '@nestjs/common';
 import { request as httpsRequest } from 'node:https';
 import type { IncomingHttpHeaders } from 'node:http';
 import { PrivateAddressError, assertHostIsPublic, ssrfSafeLookup } from '../common/ssrf-guard';
+import { type HostLimiter, hostLimiter } from './host-limiter';
 import { IcsUrlError, maskIcsUrl, normalizeIcsUrl } from './ics-url';
 
 const logger = new Logger('IcsFetch');
 
-/** The whole read, redirects included, may not take longer than this. One number, one place. */
+/**
+ * The whole read, redirects included, may not take longer than this. One number, one place. It
+ * covers the pre-flight DNS of every hop too (raced against the same deadline); a pending
+ * `getaddrinfo` itself cannot be cancelled and ends in the libuv pool, which is why
+ * `assertHostIsPublic` also carries its own 3 s ceiling.
+ */
 export const ICS_FETCH_BUDGET_MS = 8000;
-/** The body may not be larger than this (the portal's year of lessons is a few hundred KB). */
-export const ICS_MAX_BYTES = 2 * 1024 * 1024;
+/**
+ * The body may not be larger than this (the portal's year of lessons is a few hundred KB). It is
+ * relayed to the device whole, so it also bounds the answer: 8 links make at most 8 MiB.
+ */
+export const ICS_MAX_BYTES = 1024 * 1024;
 /** Redirects followed, each one validated like the first request. */
 export const ICS_MAX_REDIRECTS = 3;
 
@@ -61,6 +70,8 @@ export interface FetchIcsOptions {
   assertHost?: (hostname: string) => Promise<void>;
   budgetMs?: number;
   maxBytes?: number;
+  /** The global per-host cap; tests hand their own. */
+  limiter?: HostLimiter;
 }
 
 /**
@@ -114,6 +125,7 @@ export async function fetchIcs(rawUrl: string, options: FetchIcsOptions = {}): P
   const transport = options.transport ?? httpsTransport;
   const assertHost = options.assertHost ?? ((host: string) => assertHostIsPublic(host));
   const maxBytes = options.maxBytes ?? ICS_MAX_BYTES;
+  const limiter = options.limiter ?? hostLimiter;
   const abort = new AbortController();
   const timer = setTimeout(() => abort.abort(), options.budgetMs ?? ICS_FETCH_BUDGET_MS);
   let current: URL;
@@ -129,56 +141,75 @@ export async function fetchIcs(rawUrl: string, options: FetchIcsOptions = {}): P
   try {
     for (let hop = 0; hop <= ICS_MAX_REDIRECTS; hop += 1) {
       try {
-        await assertHost(current.hostname);
+        await Promise.race([assertHost(current.hostname), deadline(abort.signal)]);
       } catch (err) {
         if (err instanceof PrivateAddressError) {
           logger.warn(`[ICS] refused: private address (${maskIcsUrl(current)}) at hop ${hop}`);
           throw new IcsFetchError('refused', 'private address');
         }
+        if (abort.signal.aborted) throw new IcsFetchError('timeout', 'deadline in dns');
         logger.warn(`[ICS] host did not resolve (${maskIcsUrl(current)}): ${errorCode(err)}`);
         throw new IcsFetchError('unreachable', `dns ${errorCode(err)}`);
       }
-      const answer = await transport(current, abort.signal).catch((err: unknown) => {
-        throw transportFailure(err, current, abort.signal.aborted);
-      });
-      if ([301, 302, 303, 307, 308].includes(answer.status)) {
-        answer.destroy();
-        const location = headerValue(answer.headers.location);
-        if (!location || hop === ICS_MAX_REDIRECTS) {
-          logger.warn(`[ICS] redirect not followed (${maskIcsUrl(current)}), hop ${hop}`);
-          throw new IcsFetchError('bad_status', `redirect ${answer.status}`);
+      const release = limiter.acquire(current.hostname);
+      if (release === null) {
+        logger.warn(`[ICS] host at its global cap, not read (${maskIcsUrl(current)})`);
+        throw new IcsFetchError('unreachable', 'host busy');
+      }
+      try {
+        const answer = await transport(current, abort.signal).catch((err: unknown) => {
+          throw transportFailure(err, current, abort.signal.aborted);
+        });
+        if ([301, 302, 303, 307, 308].includes(answer.status)) {
+          answer.destroy();
+          const location = headerValue(answer.headers.location);
+          if (!location || hop === ICS_MAX_REDIRECTS) {
+            logger.warn(`[ICS] redirect not followed (${maskIcsUrl(current)}), hop ${hop}`);
+            throw new IcsFetchError('bad_status', `redirect ${answer.status}`);
+          }
+          try {
+            current = normalizeIcsUrl(new URL(location, current).toString());
+          } catch (err) {
+            const problem = err instanceof IcsUrlError ? err.problem : 'invalid';
+            logger.warn(`[ICS] redirect target refused: ${problem} (${maskIcsUrl(current)})`);
+            throw new IcsFetchError('refused', `redirect ${problem}`);
+          }
+          continue;
         }
-        try {
-          current = normalizeIcsUrl(new URL(location, current).toString());
-        } catch (err) {
-          const problem = err instanceof IcsUrlError ? err.problem : 'invalid';
-          logger.warn(`[ICS] redirect target refused: ${problem} (${maskIcsUrl(current)})`);
-          throw new IcsFetchError('refused', `redirect ${problem}`);
+        if (answer.status !== 200) {
+          answer.destroy();
+          logger.warn(`[ICS] upstream answered ${answer.status} (${maskIcsUrl(current)})`);
+          throw new IcsFetchError('bad_status', String(answer.status));
         }
-        continue;
+        if (!isIcsContentType(headerValue(answer.headers['content-type']))) {
+          answer.destroy();
+          logger.warn(`[ICS] not a calendar content type (${maskIcsUrl(current)})`);
+          throw new IcsFetchError('not_ics', 'content type');
+        }
+        const text = await readCapped(answer, maxBytes, current, abort.signal);
+        if (!/^\s*BEGIN:VCALENDAR/i.test(text.replace(/^﻿/, ''))) {
+          logger.warn(`[ICS] body is not a VCALENDAR (${maskIcsUrl(current)})`);
+          throw new IcsFetchError('not_ics', 'no VCALENDAR');
+        }
+        logger.debug(`[ICS] read done ${maskIcsUrl(current)} (${text.length} chars)`);
+        return text;
+      } finally {
+        release();
       }
-      if (answer.status !== 200) {
-        answer.destroy();
-        logger.warn(`[ICS] upstream answered ${answer.status} (${maskIcsUrl(current)})`);
-        throw new IcsFetchError('bad_status', String(answer.status));
-      }
-      if (!isIcsContentType(headerValue(answer.headers['content-type']))) {
-        answer.destroy();
-        logger.warn(`[ICS] not a calendar content type (${maskIcsUrl(current)})`);
-        throw new IcsFetchError('not_ics', 'content type');
-      }
-      const text = await readCapped(answer, maxBytes, current, abort.signal);
-      if (!/^\s*BEGIN:VCALENDAR/i.test(text.replace(/^﻿/, ''))) {
-        logger.warn(`[ICS] body is not a VCALENDAR (${maskIcsUrl(current)})`);
-        throw new IcsFetchError('not_ics', 'no VCALENDAR');
-      }
-      logger.debug(`[ICS] read done ${maskIcsUrl(current)} (${text.length} chars)`);
-      return text;
     }
     throw new IcsFetchError('bad_status', 'redirects');
   } finally {
     clearTimeout(timer);
   }
+}
+
+/** A promise that rejects when the read's deadline fires, so a pending pre-flight cannot outlive it. */
+function deadline(signal: AbortSignal): Promise<never> {
+  return new Promise<never>((_, reject) => {
+    const fail = (): void => reject(Object.assign(new Error('deadline'), { code: 'ETIMEOUT' }));
+    if (signal.aborted) fail();
+    else signal.addEventListener('abort', fail, { once: true });
+  });
 }
 
 /** The text of a hop's body, cut at `maxBytes` (the transfer is destroyed past it). */

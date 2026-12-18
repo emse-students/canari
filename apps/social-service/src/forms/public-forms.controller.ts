@@ -1,5 +1,6 @@
 import {
   BadGatewayException,
+  BadRequestException,
   Body,
   Controller,
   Get,
@@ -8,8 +9,11 @@ import {
   Param,
   Post,
   Req,
+  UploadedFile,
   UseGuards,
+  UseInterceptors,
 } from '@nestjs/common';
+import { FileInterceptor } from '@nestjs/platform-express';
 import { Throttle } from '@nestjs/throttler';
 import type { Request } from 'express';
 import { clientAddress } from '../common/client-address';
@@ -21,6 +25,8 @@ import { FormsService } from './forms.service';
 import type { GuestReceiptView } from './guest-receipt';
 import { GuestReceiptThrottlerGuard } from './guest-receipt-throttler.guard';
 import { RouteParams } from '../common/route-params';
+import { FormFilesService, type UploadedGuestFile } from './form-files.service';
+import { GUEST_FILE_MAX_BYTES } from './guest-file-limits';
 
 /**
  * A PUBLIC FORM, ANSWERED WITHOUT AN ACCOUNT (user, 2026-09-30) - the two routes a guest on a
@@ -36,12 +42,36 @@ import { RouteParams } from '../common/route-params';
 export class PublicFormsController {
   private readonly logger = new Logger(PublicFormsController.name);
 
-  constructor(private readonly service: FormsService) {}
+  constructor(
+    private readonly service: FormsService,
+    private readonly formFiles: FormFilesService
+  ) {}
 
   /** The questions of a public form. Unthrottled: a database read, as the post preview JSON is. */
   @Get(':id')
   get(@Param('id') id: string) {
     return this.service.getPublic(id);
+  }
+
+  /**
+   * The file of one FILE question, before the answer is sent (decision of 2026-12-17). Six a minute
+   * per address: an upload is up to 5 MB, and the paid answer's 30 is far too high for one. The
+   * interceptor's ceiling is one byte above the cap so the service, not Multer, says what the cap is.
+   * Answers `{ fileId, claim, fileName, sizeBytes, contentType }`: the claim is shown ONCE and the
+   * answer must quote it (`fileClaims`), or the file attaches to nothing.
+   */
+  @UseGuards(ClientIpThrottlerGuard)
+  @Throttle({ default: { limit: 6, ttl: 60_000 } })
+  @UseInterceptors(FileInterceptor('file', { limits: { fileSize: GUEST_FILE_MAX_BYTES + 1 } }))
+  @Post(':id/files')
+  async uploadFile(
+    @Param('id') id: string,
+    @UploadedFile() file: Express.Multer.File,
+    @Body('itemId') itemId: string | undefined,
+    @Req() req: Request
+  ): Promise<UploadedGuestFile> {
+    if (!file) throw new BadRequestException('No file provided');
+    return this.formFiles.uploadGuest(id, itemId, file, clientAddress(req));
   }
 
   /**
@@ -71,6 +101,10 @@ export class PublicFormsController {
         guestLastName: dto.guestLastName,
         guestFirstName: dto.guestFirstName,
         guestEmail: dto.guestEmail,
+        // The claims of the files the answer cites (`FormFilesService.attachGuest`).
+        ...(dto.fileClaims?.length
+          ? { fileClaims: Object.fromEntries(dto.fileClaims.map((c) => [c.fileId, c.claim])) }
+          : {}),
         // What the form asks a guest to declare (`respondent-identity.ts`), judged the same way.
         declaredFormation: dto.declaredFormation,
         declaredPromo: dto.declaredPromo,

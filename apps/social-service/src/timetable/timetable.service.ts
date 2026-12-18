@@ -1,5 +1,6 @@
 import {
   BadRequestException,
+  ForbiddenException,
   HttpException,
   HttpStatus,
   Injectable,
@@ -23,10 +24,14 @@ import { TimetableLink } from './entities/timetable-link.entity';
 import { TimetableSettings } from './entities/timetable-settings.entity';
 import { IcsFetchError, type IcsFetchFailure, fetchIcs } from './ics-fetch';
 import { IcsUrlError, maskIcsUrl, normalizeIcsUrl } from './ics-url';
-import { MAX_WINDOW_DAYS, type TimetableEvent, parseIcsEvents } from './ics-parser';
 
-/** The purpose string of the link envelope's key: independent of the Lydia and live keys. */
+/** The purpose string of the link envelope's key. */
 export const TIMETABLE_SEAL_PURPOSE = 'timetable-link';
+/**
+ * The link envelope's OWN secret (owner, 2026-12-18): independent of the Lydia and live keys, so
+ * rotating one never touches the others. 32+ characters; the deploy render refuses below that.
+ */
+export const TIMETABLE_SECRET_ENV = 'TIMETABLE_KEY_ENCRYPTION_SECRET';
 /** Links one account may hold. */
 export const MAX_LINKS_PER_USER = 8;
 /** Links read at once for one opening. */
@@ -43,7 +48,7 @@ export const TIMETABLE_CODES = {
   URL: 'TIMETABLE_URL_INVALID',
   URL_REFUSED: 'TIMETABLE_URL_REFUSED',
   TOO_MANY: 'TIMETABLE_TOO_MANY_LINKS',
-  WINDOW: 'TIMETABLE_WINDOW_INVALID',
+  OFF: 'TIMETABLE_OFF',
   NOT_FOUND: 'TIMETABLE_LINK_NOT_FOUND',
 } as const;
 
@@ -62,25 +67,26 @@ export interface TimetableState {
   links: LinkView[];
 }
 
-/** The result of reading one link, never carrying more than its own events or its failure. */
-export interface LinkRead {
+/**
+ * One link's relayed file: the raw ICS text when `status` is `ok`, never more. THE SERVER DOES NOT
+ * PARSE IT (lead, 2026-12-18): the device does, for the window it shows, so a hostile file costs the
+ * shared service a bounded fetch and nothing else.
+ */
+export interface LinkFeed {
   linkId: string;
   status: 'ok' | IcsFetchFailure | 'unavailable';
-  events: TimetableEvent[];
-  truncated: boolean;
+  ics: string | null;
 }
 
-export interface TimetableEvents {
-  from: string;
-  to: string;
-  links: LinkRead[];
+export interface TimetableFeeds {
+  links: LinkFeed[];
 }
 
 /**
  * THE PERSONAL TIMETABLE (owner decisions of 2026-12-18, docs/wiki/timetable.md).
  *
- * Switch and links live on the account (encrypted links, `common/secret-box.ts`, the Lydia key
- * mechanism). A read fetches the user's links on demand and answers the parsed events: NOTHING of
+ * Switch and links live on the account (encrypted links, `common/secret-box.ts`, under their own
+ * secret). A read fetches the user's links on demand and relays the raw files: NOTHING of
  * a read is stored (no cache, no table), so the next opening reads again. Charter principles 1
  * (the link and the lessons are the person's) and 3 (nothing kept about them) are why.
  */
@@ -121,20 +127,31 @@ export class TimetableService {
     const name = this.cleanName(input.name);
     const color = this.cleanColor(input.color);
     const url = await this.cleanUrl(input.url);
-    if (!isSecretBoxConfigured()) {
+    if (!isSecretBoxConfigured(TIMETABLE_SECRET_ENV)) {
       this.logger.error('[TIMETABLE] link refused: the encryption secret is not configured');
       throw new ServiceUnavailableException({
         code: TIMETABLE_CODES.UNAVAILABLE,
         message: 'timetable links cannot be stored',
       });
     }
-    const count = await this.links.count({ where: { userId } });
+    const existing = await this.links.find({ where: { userId } });
+    if (existing.some((row) => this.open(userId, row) === url.toString())) {
+      // The same link twice would double the outbound reads for nothing: adding it again is a no-op.
+      this.logger.log(`[TIMETABLE] link already held, nothing added (${maskIcsUrl(url)})`);
+      return this.state(userId);
+    }
+    const count = existing.length;
     if (count >= MAX_LINKS_PER_USER) {
       this.logger.warn('[TIMETABLE] link refused: too many links');
       throw new BadRequestException({ code: TIMETABLE_CODES.TOO_MANY, message: 'too many links' });
     }
     const id = randomUUID();
-    const sealedUrl = sealSecret(TIMETABLE_SEAL_PURPOSE, this.context(userId, id), url.toString());
+    const sealedUrl = sealSecret(
+      TIMETABLE_SEAL_PURPOSE,
+      this.context(userId, id),
+      url.toString(),
+      TIMETABLE_SECRET_ENV
+    );
     await this.links.insert({ id, userId, name, color, sealedUrl, hidden: false, position: count });
     this.logger.log(`[TIMETABLE] link added ${id} (${maskIcsUrl(url)})`);
     return this.state(userId);
@@ -175,13 +192,13 @@ export class TimetableService {
   }
 
   /**
-   * "Tester": reads one link, saved (`id`) or pasted (`url`), and says whether it answered with
-   * a calendar and how many lessons the next 60 days hold. Stores nothing.
+   * "Tester": reads one link, saved (`id`) or pasted (`url`), and says whether it answered with a
+   * calendar and how many VEVENT blocks it holds (counted, never parsed). Stores nothing.
    */
   async test(
     userId: string,
     body: unknown
-  ): Promise<{ status: LinkRead['status']; eventCount: number }> {
+  ): Promise<{ status: LinkFeed['status']; eventCount: number }> {
     const input = (body ?? {}) as { id?: unknown; url?: unknown };
     let rawUrl: string;
     if (typeof input.id === 'string') {
@@ -194,75 +211,58 @@ export class TimetableService {
     } else {
       rawUrl = (await this.cleanUrl(input.url)).toString();
     }
-    const from = new Date();
-    const read = await this.readOne(
-      'test',
-      rawUrl,
-      from,
-      new Date(from.getTime() + 60 * 86_400_000)
-    );
-    return { status: read.status, eventCount: read.events.length };
+    const read = await this.readOne('test', rawUrl);
+    return {
+      status: read.status,
+      eventCount: read.ics === null ? 0 : countEvents(read.ics),
+    };
   }
 
   /**
-   * The events of every link of the account inside `[from, to)`. Read at every call, kept nowhere:
-   * this method holds no cache and the controller answers `no-store`. A link that fails is a status
-   * in its own entry, so one bad link never hides the others.
+   * The raw file of every link of the account, relayed. Read at every call, kept nowhere: this method
+   * holds no cache and the controller answers `no-store`. A link that fails is a status in its own
+   * entry, so one bad link never hides the others. A section that is switched off reads nothing.
    */
-  async events(userId: string, fromRaw: unknown, toRaw: unknown): Promise<TimetableEvents> {
-    const from = new Date(String(fromRaw));
-    const to = new Date(String(toRaw));
-    if (
-      Number.isNaN(from.getTime()) ||
-      Number.isNaN(to.getTime()) ||
-      to <= from ||
-      to.getTime() - from.getTime() > MAX_WINDOW_DAYS * 86_400_000
-    ) {
-      this.logger.warn('[TIMETABLE] events refused: bad window');
-      throw new BadRequestException({ code: TIMETABLE_CODES.WINDOW, message: 'bad window' });
+  async feeds(userId: string): Promise<TimetableFeeds> {
+    const row = await this.settings.findOne({ where: { userId } });
+    if (row?.enabled !== true) {
+      this.logger.warn('[TIMETABLE] feeds refused: the section is off for this account');
+      throw new ForbiddenException({ code: TIMETABLE_CODES.OFF, message: 'section is off' });
     }
     const links = await this.links.find({ where: { userId }, order: { position: 'ASC' } });
     this.logger.log(`[TIMETABLE] read ${links.length} link(s)`);
     const reads = await mapWithConcurrency(links, READ_CONCURRENCY, async (link) => {
       const opened = this.open(userId, link);
-      if (opened === null)
-        return { linkId: link.id, status: 'unavailable', events: [], truncated: false } as LinkRead;
-      const read = await this.readOne(link.id, opened, from, to);
+      if (opened === null) return { linkId: link.id, status: 'unavailable', ics: null } as LinkFeed;
+      const read = await this.readOne(link.id, opened);
       return { ...read, linkId: link.id };
     });
-    return { from: from.toISOString(), to: to.toISOString(), links: reads };
+    return { links: reads };
   }
 
-  /** Fetches and parses one link; a failure is a status, never a throw. */
-  private async readOne(
-    label: string,
-    rawUrl: string,
-    from: Date,
-    to: Date
-  ): Promise<Omit<LinkRead, 'linkId'>> {
+  /** Fetches one link; a failure is a status, never a throw. */
+  private async readOne(label: string, rawUrl: string): Promise<Omit<LinkFeed, 'linkId'>> {
     try {
-      const text = await fetchIcs(rawUrl);
-      const parsed = parseIcsEvents(text, { from, to });
-      if (parsed.skipped > 0 || parsed.unsupported > 0 || parsed.truncated) {
-        this.logger.warn(
-          `[TIMETABLE] ${label}: parsed with skipped=${parsed.skipped} unsupported=${parsed.unsupported} truncated=${parsed.truncated}`
-        );
-      }
-      return { status: 'ok', events: parsed.events, truncated: parsed.truncated };
+      return { status: 'ok', ics: await fetchIcs(rawUrl) };
     } catch (err) {
       if (err instanceof IcsFetchError) {
         // `fetchIcs` already logged the cause with the link masked.
-        return { status: err.kind, events: [], truncated: false };
+        return { status: err.kind, ics: null };
       }
       this.logger.error(`[TIMETABLE] ${label}: unexpected failure ${(err as Error)?.name}`);
-      return { status: 'unreachable', events: [], truncated: false };
+      return { status: 'unreachable', ics: null };
     }
   }
 
   /** The plaintext link of a row, or null (and an accusing log) when it does not open. */
   private open(userId: string, link: TimetableLink): string | null {
     try {
-      return openSecret(TIMETABLE_SEAL_PURPOSE, this.context(userId, link.id), link.sealedUrl);
+      return openSecret(
+        TIMETABLE_SEAL_PURPOSE,
+        this.context(userId, link.id),
+        link.sealedUrl,
+        TIMETABLE_SECRET_ENV
+      );
     } catch (err) {
       if (err instanceof SecretBoxUnavailableError || err instanceof SecretBoxOpenError) {
         this.logger.error(`[TIMETABLE] link ${link.id} does not open: ${err.name}`);
@@ -317,19 +317,26 @@ export class TimetableService {
     try {
       await assertHostIsPublic(url.hostname);
     } catch (err) {
-      if (err instanceof PrivateAddressError) {
-        this.logger.warn(`[TIMETABLE] link refused: private address (${maskIcsUrl(url)})`);
-        throw new BadRequestException({
-          code: TIMETABLE_CODES.URL_REFUSED,
-          message: 'address refused',
-        });
-      }
-      this.logger.warn(`[TIMETABLE] link host did not resolve (${maskIcsUrl(url)})`);
+      // ONE answer for "resolves to a private address" and "does not resolve": a different one would
+      // tell any user which internal names exist. The log (never shown) keeps the two apart.
+      const why = err instanceof PrivateAddressError ? 'private address' : 'did not resolve';
+      this.logger.warn(`[TIMETABLE] link refused: ${why} (${maskIcsUrl(url)})`);
       throw new HttpException(
-        { code: TIMETABLE_CODES.URL_REFUSED, message: 'host did not resolve' },
+        { code: TIMETABLE_CODES.URL_REFUSED, message: 'address refused' },
         HttpStatus.UNPROCESSABLE_ENTITY
       );
     }
     return url;
   }
+}
+
+/** The number of VEVENT blocks in a file: a linear scan, no parsing, bounded by the file cap. */
+export function countEvents(ics: string): number {
+  let count = 0;
+  let at = ics.indexOf('BEGIN:VEVENT');
+  while (at !== -1) {
+    count += 1;
+    at = ics.indexOf('BEGIN:VEVENT', at + 12);
+  }
+  return count;
 }

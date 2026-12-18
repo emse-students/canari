@@ -38,6 +38,15 @@ export async function trimLogoCache(cache: Cache, max = LOGO_CACHE_MAX_ENTRIES):
 const blobs = new BlobUrlPool({ evictDelayMs: 0, maxEntries: Infinity });
 
 /**
+ * Whether this logo's blob is already held in memory, so showing it asks nothing of the network.
+ * A question, not a hold: the avatar uses it to show a known logo at once instead of waiting to come
+ * near the screen.
+ */
+export function isAssociationLogoHeld(httpUrl: string | null): boolean {
+  return !!httpUrl?.trim() && blobs.has(httpUrl.trim());
+}
+
+/**
  * Resolves an association logo HTTP URL to a display URL.
  * Uses the Cache API when available so logos are kept across sessions until storage is cleared.
  * Falls back to the original URL when caching is unavailable or the fetch fails.

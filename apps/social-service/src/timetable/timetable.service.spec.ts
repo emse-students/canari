@@ -1,8 +1,19 @@
-import { BadRequestException, Logger, ServiceUnavailableException } from '@nestjs/common';
+import {
+  BadRequestException,
+  HttpException,
+  Logger,
+  ServiceUnavailableException,
+} from '@nestjs/common';
 import { SECRET_BOX_ENV, openSecret } from '../common/secret-box';
 import { TimetableLink } from './entities/timetable-link.entity';
 import { IcsFetchError } from './ics-fetch';
-import { TIMETABLE_SEAL_PURPOSE, TimetableService, MAX_LINKS_PER_USER } from './timetable.service';
+import {
+  TIMETABLE_SEAL_PURPOSE,
+  TIMETABLE_SECRET_ENV,
+  TimetableService,
+  MAX_LINKS_PER_USER,
+  countEvents,
+} from './timetable.service';
 import * as icsFetch from './ics-fetch';
 
 const TOKEN = 'fictional-token-2222';
@@ -75,10 +86,12 @@ function build() {
 
 let logged: string[];
 let fetchSpy: jest.SpyInstance;
-const previous = process.env[SECRET_BOX_ENV];
+const previous = process.env[TIMETABLE_SECRET_ENV];
+const previousLydia = process.env[SECRET_BOX_ENV];
 
 beforeEach(() => {
-  process.env[SECRET_BOX_ENV] = 'throwaway-test-secret-0123456789abcdef';
+  process.env[TIMETABLE_SECRET_ENV] = 'throwaway-test-secret-0123456789abcdef';
+  delete process.env[SECRET_BOX_ENV];
   logged = [];
   for (const level of ['log', 'warn', 'error', 'debug'] as const) {
     jest.spyOn(Logger.prototype, level).mockImplementation((...args: unknown[]) => {
@@ -89,8 +102,9 @@ beforeEach(() => {
 });
 afterEach(() => jest.restoreAllMocks());
 afterAll(() => {
-  if (previous === undefined) delete process.env[SECRET_BOX_ENV];
-  else process.env[SECRET_BOX_ENV] = previous;
+  if (previous === undefined) delete process.env[TIMETABLE_SECRET_ENV];
+  else process.env[TIMETABLE_SECRET_ENV] = previous;
+  if (previousLydia !== undefined) process.env[SECRET_BOX_ENV] = previousLydia;
 });
 
 const add = (s: TimetableService, user = 'u1', url = URL_OK) =>
@@ -122,11 +136,21 @@ describe('links at rest', () => {
     const row = store.links[0];
     expect(row.sealedUrl.startsWith('v1.')).toBe(true);
     expect(row.sealedUrl).not.toContain('portal.example.org');
-    expect(openSecret(TIMETABLE_SEAL_PURPOSE, `timetable:u1:${row.id}`, row.sealedUrl)).toBe(
-      URL_OK
-    );
+    expect(
+      openSecret(
+        TIMETABLE_SEAL_PURPOSE,
+        `timetable:u1:${row.id}`,
+        row.sealedUrl,
+        TIMETABLE_SECRET_ENV
+      )
+    ).toBe(URL_OK);
     expect(() =>
-      openSecret(TIMETABLE_SEAL_PURPOSE, `timetable:u2:${row.id}`, row.sealedUrl)
+      openSecret(
+        TIMETABLE_SEAL_PURPOSE,
+        `timetable:u2:${row.id}`,
+        row.sealedUrl,
+        TIMETABLE_SECRET_ENV
+      )
     ).toThrow('authentication failed');
     expect(JSON.stringify(state)).not.toContain(TOKEN);
     expect(state.links[0]).toEqual({
@@ -145,7 +169,8 @@ describe('links at rest', () => {
       openSecret(
         TIMETABLE_SEAL_PURPOSE,
         `timetable:u1:${store.links[0].id}`,
-        store.links[0].sealedUrl
+        store.links[0].sealedUrl,
+        TIMETABLE_SECRET_ENV
       )
     ).toBe(URL_OK);
   });
@@ -163,13 +188,14 @@ describe('links at rest', () => {
       'https://portal.example.org:8080/a.ics',
       'file:///etc/passwd',
     ]) {
-      await expect(add(service, 'u1', url)).rejects.toBeInstanceOf(BadRequestException);
+      await expect(add(service, 'u1', url)).rejects.toBeInstanceOf(HttpException);
     }
     expect(store.links).toHaveLength(0);
   });
 
-  it('refuses to store anything when the encryption secret is missing', async () => {
-    delete process.env[SECRET_BOX_ENV];
+  it('refuses to store anything when ITS OWN secret is missing, even if the Lydia one is set', async () => {
+    delete process.env[TIMETABLE_SECRET_ENV];
+    process.env[SECRET_BOX_ENV] = 'a-lydia-secret-0123456789abcdef0123456';
     const { service, store } = build();
     await expect(add(service)).rejects.toBeInstanceOf(ServiceUnavailableException);
     expect(store.links).toHaveLength(0);
@@ -183,8 +209,9 @@ describe('links at rest', () => {
     await expect(
       service.addLink('u1', { name: 'x', url: URL_OK, color: 'red' })
     ).rejects.toBeInstanceOf(BadRequestException);
-    for (let i = 0; i < MAX_LINKS_PER_USER; i += 1) await add(service);
-    await expect(add(service)).rejects.toBeInstanceOf(BadRequestException);
+    const nth = (i: number) => `https://portal.example.org/ics/${i}.ics`;
+    for (let i = 0; i < MAX_LINKS_PER_USER; i += 1) await add(service, 'u1', nth(i));
+    await expect(add(service, 'u1', nth(99))).rejects.toBeInstanceOf(BadRequestException);
   });
 
   it('keeps one account out of another: update and remove only touch the caller rows', async () => {
@@ -204,12 +231,47 @@ describe('links at rest', () => {
     const { service } = build();
     await add(service);
     await service.test('u1', { url: URL_OK });
-    await service.events('u1', '2026-11-09T00:00:00Z', '2026-11-16T00:00:00Z');
+    await service.setEnabled('u1', { enabled: true });
+    await service.feeds('u1');
     expect(logged.length).toBeGreaterThan(2);
     for (const line of logged) {
       expect(line).not.toContain(TOKEN);
       expect(line).not.toContain('/ics/');
     }
+  });
+});
+
+describe('abuse limits and the hostname oracle', () => {
+  it('adding the same link twice stores it once', async () => {
+    const { service, store } = build();
+    await add(service);
+    const again = await add(service);
+    expect(store.links).toHaveLength(1);
+    expect(again.links).toHaveLength(1);
+  });
+
+  it('answers a name that resolves to a private address and a name that does not resolve IDENTICALLY', async () => {
+    const guard = jest.requireMock('../common/ssrf-guard');
+    const { service } = build();
+    const refusal = async (url: string) =>
+      add(service, 'u1', url).then(
+        () => null,
+        (err) => ({ status: err.getStatus(), body: err.getResponse() })
+      );
+    const priv = await refusal('https://10.0.0.5/a.ics');
+    // A name that does not resolve: the fixture resolver throws a DNS error.
+    const actual = jest.requireActual('../common/ssrf-guard');
+    const spy = jest
+      .spyOn(guard, 'assertHostIsPublic')
+      .mockImplementation((host: unknown) =>
+        actual.assertHostIsPublic(host as string, async () =>
+          Promise.reject(new Error('ENOTFOUND'))
+        )
+      );
+    const missing = await refusal('https://nowhere.example.org/a.ics');
+    spy.mockRestore();
+    expect(priv).not.toBeNull();
+    expect(missing).toEqual(priv);
   });
 });
 
@@ -232,22 +294,20 @@ describe('"Mes liens" is remembered on the account', () => {
   });
 });
 
-describe('reading (no course is kept)', () => {
-  it('answers the parsed events, and READS AGAIN on every call: no server cache', async () => {
+describe('reading (the server relays the file and keeps no course)', () => {
+  const enable = (service: TimetableService) => service.setEnabled('u1', { enabled: true });
+
+  it('relays the RAW file, and READS AGAIN on every call: no server cache, nothing parsed', async () => {
     const { service, links, settings, store } = build();
     await add(service);
+    await enable(service);
     const writesBefore =
       links.insert.mock.calls.length +
       links.update.mock.calls.length +
       settings.upsert.mock.calls.length;
-    const first = await service.events('u1', '2026-11-09T00:00:00Z', '2026-11-10T00:00:00Z');
-    await service.events('u1', '2026-11-09T00:00:00Z', '2026-11-10T00:00:00Z');
-    expect(first.links[0]).toMatchObject({ status: 'ok' });
-    expect(first.links[0].events[0]).toMatchObject({
-      title: 'Algebre',
-      room: 'F-204',
-      teacher: null,
-    });
+    const first = await service.feeds('u1');
+    await service.feeds('u1');
+    expect(first.links[0]).toMatchObject({ status: 'ok', ics: ICS });
     expect(fetchSpy).toHaveBeenCalledTimes(2);
     // Nothing of what was read reached a write: the only rows are the link rows themselves.
     expect(
@@ -258,11 +318,22 @@ describe('reading (no course is kept)', () => {
     expect(JSON.stringify(store)).not.toContain('Algebre');
   });
 
+  it('refuses to read for an account whose section is off', async () => {
+    const { service } = build();
+    await add(service);
+    await expect(service.feeds('u1')).rejects.toMatchObject({ status: 403 });
+    expect(fetchSpy).not.toHaveBeenCalled();
+    await enable(service);
+    await service.setEnabled('u1', { enabled: false });
+    await expect(service.feeds('u1')).rejects.toMatchObject({ status: 403 });
+  });
+
   it('reads the HIDDEN links too: hiding is a display choice, the client filters', async () => {
     const { service } = build();
     const id = (await add(service)).links[0].id;
     await service.updateLink('u1', id, { hidden: true });
-    const out = await service.events('u1', '2026-11-09T00:00:00Z', '2026-11-10T00:00:00Z');
+    await enable(service);
+    const out = await service.feeds('u1');
     expect(out.links).toHaveLength(1);
   });
 
@@ -270,42 +341,38 @@ describe('reading (no course is kept)', () => {
     const { service } = build();
     await add(service, 'u1', 'https://a.example.org/a.ics');
     await add(service, 'u1', 'https://b.example.org/b.ics');
+    await enable(service);
     fetchSpy.mockImplementation(async (url: string) => {
       if (url.includes('a.example.org')) throw new IcsFetchError('refused', 'private address');
       return ICS;
     });
-    const out = await service.events('u1', '2026-11-09T00:00:00Z', '2026-11-10T00:00:00Z');
+    const out = await service.feeds('u1');
     expect(out.links.map((l) => l.status)).toEqual(['refused', 'ok']);
-    expect(out.links[0].events).toEqual([]);
+    expect(out.links[0].ics).toBeNull();
   });
 
   it('reports a link that does not open (rotated secret) as unavailable and logs it', async () => {
     const { service } = build();
     await add(service);
-    process.env[SECRET_BOX_ENV] = 'another-secret-0123456789abcdef012345';
-    const out = await service.events('u1', '2026-11-09T00:00:00Z', '2026-11-10T00:00:00Z');
+    await enable(service);
+    process.env[TIMETABLE_SECRET_ENV] = 'another-secret-0123456789abcdef012345';
+    const out = await service.feeds('u1');
     expect(out.links[0].status).toBe('unavailable');
     expect(fetchSpy).not.toHaveBeenCalled();
     expect(logged.some((l) => l.includes('does not open'))).toBe(true);
   });
 
-  it('refuses a missing, inverted or over-wide window', async () => {
-    const { service } = build();
-    for (const [from, to] of [
-      [undefined, undefined],
-      ['2026-11-10T00:00:00Z', '2026-11-09T00:00:00Z'],
-      ['2026-01-01T00:00:00Z', '2027-06-01T00:00:00Z'],
-    ]) {
-      await expect(service.events('u1', from, to)).rejects.toBeInstanceOf(BadRequestException);
-    }
-  });
-
-  it('"Tester" a pasted or a saved link: a status and a count, nothing stored', async () => {
+  it('"Tester" a pasted or a saved link: a status and a VEVENT count, nothing stored', async () => {
     const { service, links } = build();
-    expect(await service.test('u1', { url: URL_OK })).toEqual({ status: 'ok', eventCount: 0 });
+    expect(await service.test('u1', { url: URL_OK })).toEqual({ status: 'ok', eventCount: 1 });
     const id = (await add(service)).links[0].id;
     fetchSpy.mockRejectedValueOnce(new IcsFetchError('not_ics', 'content type'));
     expect(await service.test('u1', { id })).toEqual({ status: 'not_ics', eventCount: 0 });
     expect(links.insert).toHaveBeenCalledTimes(1);
+  });
+
+  it('counts VEVENT blocks by a linear scan', () => {
+    expect(countEvents('BEGIN:VEVENT\nEND:VEVENT\nBEGIN:VEVENT')).toBe(2);
+    expect(countEvents('nothing')).toBe(0);
   });
 });

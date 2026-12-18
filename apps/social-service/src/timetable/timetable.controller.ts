@@ -8,7 +8,6 @@ import {
   Patch,
   Post,
   Put,
-  Query,
   Res,
   UseGuards,
 } from '@nestjs/common';
@@ -23,7 +22,7 @@ import {
   TestTimetableLinkDto,
   UpdateTimetableLinkDto,
 } from './dto/timetable.dto';
-import { type TimetableEvents, type TimetableState, TimetableService } from './timetable.service';
+import { type TimetableFeeds, type TimetableState, TimetableService } from './timetable.service';
 
 /** Opening the section reads every link: a few openings a minute is use, a loop is not. */
 export const TIMETABLE_READS_PER_MINUTE = 12;
@@ -98,16 +97,17 @@ export class TimetableController {
     return this.timetable.removeLink(userId, id);
   }
 
-  /** `?from=ISO&to=ISO` (at most 400 days): the events of every link, read now, kept nowhere. */
-  @Get('events')
+  /**
+   * `{ links: [{ linkId, status, ics }] }`: the raw file of every link, relayed now and kept nowhere.
+   * The device parses it; the server never does.
+   */
+  @Get('feeds')
   @Throttle({ default: { limit: TIMETABLE_READS_PER_MINUTE, ttl: 60_000 } })
-  events(
+  feeds(
     @Headers('x-user-id') userId: string,
-    @Query('from') from: string,
-    @Query('to') to: string,
     @Res({ passthrough: true }) res: Response
-  ): Promise<TimetableEvents> {
+  ): Promise<TimetableFeeds> {
     res.setHeader('Cache-Control', 'no-store');
-    return this.timetable.events(userId, from, to);
+    return this.timetable.feeds(userId);
   }
 }

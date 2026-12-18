@@ -11,13 +11,22 @@ sale) and 7 (simplicity). Mechanism: [timetable](../../timetable.md).
    Canari > Reglages > Calendrier); the help warns that the link is personal. The host `portail.emse.fr` is
    recognised and the name "Emploi du temps EMSE" prefilled. `webcal://` is rewritten to https.
 4. **Links are stored encrypted** server-side and follow the account; never logged in full.
-5. **The server keeps no course.** It fetches on demand; the device keeps its last read for instant and
-   offline display and re-reads at every opening. No refresh button.
-6. **Views.** Desktop: Semaine (default), Mois (classic grid), Liste. Phone: Jour (default) and Liste.
+5. **The server relays, the device parses (lead, 2026-12-18, after the deep review of the first push).**
+   The first version parsed on the server; the review found four ways a hostile file could stall or exhaust
+   the shared service (a series walked from its first day, RDATE bypassing the occurrence cap, a quadratic
+   regex, an unbounded zone cache). Parsing a stranger's file belongs where its cost lands on the person
+   who chose the file: the server is now a constrained fetch relay (SSRF guard, size cap, content-type and
+   VCALENDAR checks) that answers the raw bytes and keeps nothing, and the device parses and expands for
+   the window it shows, under a deterministic work budget. Considered and kept: the server cannot be asked
+   to cap a parse, because every cap there is a share of everyone's CPU.
+6. **The server keeps no course.** No cache, no event table. The device keeps its last parsed read for
+   instant and offline display and re-reads at every opening. No refresh button.
+7. **Views.** Desktop: Semaine (default), Mois (classic grid), Liste. Phone: Jour (default) and Liste.
    "Mes liens" shows or hides each link, remembered.
-7. **Details only when provided**: room, description and teacher are never invented.
-8. **SSRF is P1**: https only, private/loopback/link-local/metadata refused after DNS resolution and on
-   redirects, timeout, size cap, content-type check, per-user rate limit, bounded parser.
-9. **Secret: reuse** `LYDIA_KEY_ENCRYPTION_SECRET` (purpose `timetable-link`) rather than a new one; a
-   dedicated secret is an owner gesture if the rotation coupling is not wanted.
-10. **Migration 232**, additive.
+8. **Details only when provided**: room, description and teacher are never invented.
+9. **SSRF is P1**: https only, private and special-use ranges refused after DNS resolution and on
+   redirects, one deadline including DNS, size cap, content-type check, per-user rate limit, a global
+   per-host cap, one identical refusal for "private" and "does not resolve".
+10. **A DEDICATED secret** (owner, 2026-12-18, preferred to reusing the Lydia one): `TIMETABLE_KEY_ENCRYPTION_SECRET`,
+    one value per estate, so rotating one never touches the other.
+11. **Migration 232**, additive.

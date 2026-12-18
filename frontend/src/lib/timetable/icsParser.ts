@@ -1,5 +1,7 @@
 /**
- * A BOUNDED iCalendar reader for the personal timetable (no dependency: none was installed).
+ * A BOUNDED iCalendar reader for the personal timetable (no dependency: none was installed). It runs
+ * ON THE DEVICE (owner and lead, 2026-12-18): the server only relays the file, so a hostile file can
+ * slow nothing but the device of the person who added it - and the work budget below proves it ends.
  *
  * It reads VEVENTs only and answers the events that fall inside one window, so nothing here is a
  * calendar database. Handled: line unfolding, quoted parameters, text escapes, UTC / floating /
@@ -10,7 +12,10 @@
  *
  * BOUNDS, because the input is a stranger's file: every cap below is a number in this file, an
  * event that breaks one is skipped or the expansion stops and the result says so (`truncated`,
- * `skipped`, `unsupported`), never a throw and never an unbounded loop.
+ * `skipped`, `unsupported`), never a throw and never an unbounded loop. TERMINATION IS A PROOF, NOT
+ * A TIMER: one file may spend at most {@link MAX_WORK} units (one per candidate date a rule
+ * generates, one per wall-clock-to-instant conversion, one per list entry read); a series is
+ * fast-forwarded to the window instead of walked from its first day.
  *
  * Wall-time recurrences are expanded in the event's own zone and converted occurrence by
  * occurrence, so a lesson at 08:00 stays at 08:00 across a daylight-saving change.
@@ -18,8 +23,15 @@
 
 /** Occurrences returned for one file, whatever the window. */
 export const MAX_OCCURRENCES = 4000;
-/** Candidate dates one rule may generate before it is cut: ten years of a daily rule. */
+/** Candidate dates one rule may generate before it is cut. */
 export const MAX_CANDIDATES_PER_RULE = 4000;
+/** Work units one file may spend in all (see the header): about a second on a slow phone. */
+export const MAX_WORK = 60_000;
+/** Entries read from one list (BYDAY, BYMONTHDAY, EXDATE, RDATE, ...): the rest are ignored. */
+export const MAX_LIST = 400;
+/** Properties kept per VEVENT; a content line over {@link MAX_LINE} characters is dropped. */
+export const MAX_PROPS_PER_EVENT = 200;
+export const MAX_LINE = 32_768;
 /** VEVENTs read from one file; the rest are counted as skipped. */
 export const MAX_EVENTS = 5000;
 /** The widest window a caller may ask for, in days. */
@@ -55,6 +67,8 @@ export interface ParsedIcs {
   events: TimetableEvent[];
   /** A cap was hit: later occurrences of the window may be missing. */
   truncated: boolean;
+  /** Work units spent ({@link MAX_WORK} at most): the deterministic measure of the parse. */
+  work: number;
   /** VEVENTs not read: malformed, without a start, past {@link MAX_EVENTS}. */
   skipped: number;
   /** Rule parts understood by no branch (BYWEEKNO, BYYEARDAY, ...): read without them. */
@@ -100,14 +114,38 @@ const WINDOWS_ZONES: Record<string, string> = {
   'pacific standard time': 'America/Los_Angeles',
 };
 
-const formatters = new Map<string, Intl.DateTimeFormat | null>();
+const formatters = new Map<string, Intl.DateTimeFormat>();
 
-/** An `Intl` formatter for the zone, or null when the runtime does not know the name. */
+let knownZones: Map<string, string> | null = null;
+
+/**
+ * The zone names a file may name: the runtime's own list plus the Windows names mapped above. A
+ * name outside it is refused WITHOUT being cached, so an attacker's stream of invented `TZID`s
+ * cannot grow memory (the cache only ever holds a hit, at most one entry per real zone).
+ */
+function zoneAllowlist(): Map<string, string> {
+  if (knownZones) return knownZones;
+  const names = new Map<string, string>([['utc', 'UTC']]);
+  const supported = (Intl as { supportedValuesOf?: (key: string) => string[] }).supportedValuesOf;
+  if (typeof supported === 'function') {
+    for (const name of supported('timeZone')) names.set(name.toLowerCase(), name);
+  } else {
+    // An old runtime lists nothing: the common zones of the schools' world stay readable.
+    for (const name of ['Europe/Paris', 'Europe/London', 'Europe/Berlin', 'America/New_York'])
+      names.set(name.toLowerCase(), name);
+  }
+  for (const target of Object.values(WINDOWS_ZONES)) names.set(target.toLowerCase(), target);
+  knownZones = names;
+  return names;
+}
+
+/** An `Intl` formatter for an ALLOWLISTED zone, or null for any other name. */
 function formatterFor(zone: string): Intl.DateTimeFormat | null {
-  if (formatters.has(zone)) return formatters.get(zone) ?? null;
-  let fmt: Intl.DateTimeFormat | null = null;
+  const hit = formatters.get(zone);
+  if (hit) return hit;
+  if (!zoneAllowlist().has(zone.toLowerCase())) return null;
   try {
-    fmt = new Intl.DateTimeFormat('en-US', {
+    const fmt = new Intl.DateTimeFormat('en-US', {
       timeZone: zone,
       hourCycle: 'h23',
       year: 'numeric',
@@ -117,20 +155,21 @@ function formatterFor(zone: string): Intl.DateTimeFormat | null {
       minute: 'numeric',
       second: 'numeric',
     });
+    formatters.set(zone, fmt);
+    return fmt;
   } catch {
-    // An unknown zone name is an answer (null), not a failure: the caller falls back to a default.
-    fmt = null;
+    // Listed yet refused by the runtime: an answer (null), not cached, never reached twice in a loop.
+    return null;
   }
-  formatters.set(zone, fmt);
-  return fmt;
 }
 
 /** The IANA zone a `TZID` stands for, or null when it is nothing known. */
 export function resolveZone(tzid: string | undefined): string | null {
-  if (!tzid) return null;
+  if (!tzid || tzid.length > 64) return null;
   const cleaned = tzid.replace(/^\//, '').trim();
   const mapped = WINDOWS_ZONES[cleaned.toLowerCase()] ?? cleaned;
-  return formatterFor(mapped) ? mapped : null;
+  const canonical = zoneAllowlist().get(mapped.toLowerCase());
+  return canonical && formatterFor(canonical) ? canonical : null;
 }
 
 /** The zone's offset from UTC at an instant, in ms. */
@@ -260,7 +299,7 @@ const DOW: Record<string, number> = { SU: 0, MO: 1, TU: 2, WE: 3, TH: 4, FR: 5, 
 
 function parseRule(value: string): Rule | null {
   const parts: Record<string, string> = {};
-  for (const piece of value.split(';')) {
+  for (const piece of value.split(';', 40)) {
     const eq = piece.indexOf('=');
     if (eq > 0) parts[piece.slice(0, eq).toUpperCase()] = piece.slice(eq + 1);
   }
@@ -268,12 +307,12 @@ function parseRule(value: string): Rule | null {
   if (freq !== 'DAILY' && freq !== 'WEEKLY' && freq !== 'MONTHLY' && freq !== 'YEARLY') return null;
   const ints = (raw: string | undefined): number[] =>
     (raw ?? '')
-      .split(',')
+      .split(',', MAX_LIST)
       .filter((s) => s !== '')
       .map(Number)
       .filter((n) => Number.isInteger(n));
   const byDay: Rule['byDay'] = [];
-  for (const token of (parts.BYDAY ?? '').split(',')) {
+  for (const token of (parts.BYDAY ?? '').split(',', MAX_LIST)) {
     const m = /^([+-]?\d{1,2})?(SU|MO|TU|WE|TH|FR|SA)$/i.exec(token.trim());
     if (m) byDay.push({ ord: m[1] ? Number(m[1]) : 0, dow: DOW[m[2].toUpperCase()] });
   }
@@ -335,13 +374,18 @@ function monthDays(rule: Rule, y: number, mo: number, startDay: number): number[
 }
 
 /**
- * The candidate day numbers of a rule, ascending, from the series' own first day. A generator so
- * the caller stops as soon as the window (or a bound) is passed.
+ * The candidate day numbers of a rule, ascending. A generator so the caller stops as soon as the
+ * window (or a bound) is passed. `skipTo` fast-forwards a rule WITHOUT a COUNT to the period that
+ * holds that day (aligned on the rule's own interval), so a series that began in 1990 costs what a
+ * series that began last week costs; a COUNT rule is walked from its start, since the count needs it.
  */
-function* candidateDays(rule: Rule, startDay: number): Generator<number> {
+function* candidateDays(rule: Rule, startDay: number, skipTo: number | null): Generator<number> {
   const start = fromDayNumber(startDay);
+  const target = skipTo !== null && skipTo > startDay ? skipTo : null;
   if (rule.freq === 'DAILY') {
-    for (let day = startDay; ; day += rule.interval) {
+    let first = startDay;
+    if (target !== null) first += Math.floor((target - startDay) / rule.interval) * rule.interval;
+    for (let day = first; ; day += rule.interval) {
       const f = fromDayNumber(day);
       if (rule.byMonth.length > 0 && !rule.byMonth.includes(f.mo)) {
         yield -1;
@@ -366,7 +410,11 @@ function* candidateDays(rule: Rule, startDay: number): Generator<number> {
     const offsets = [...new Set(dows)]
       .map((dow) => (dow - rule.wkst + 7) % 7)
       .sort((a, b) => a - b);
-    for (let week = weekStart; ; week += 7 * rule.interval) {
+    let first = weekStart;
+    if (target !== null) {
+      first += Math.floor((target - weekStart) / (7 * rule.interval)) * 7 * rule.interval;
+    }
+    for (let week = first; ; week += 7 * rule.interval) {
       for (const off of offsets) {
         const day = week + off;
         if (rule.byMonth.length > 0 && !rule.byMonth.includes(fromDayNumber(day).mo)) {
@@ -377,7 +425,13 @@ function* candidateDays(rule: Rule, startDay: number): Generator<number> {
       }
     }
   } else if (rule.freq === 'MONTHLY') {
-    for (let i = 0; ; i += rule.interval) {
+    let first = 0;
+    if (target !== null) {
+      const t = fromDayNumber(target);
+      const gap = t.y * 12 + (t.mo - 1) - (start.y * 12 + (start.mo - 1));
+      first = Math.floor(gap / rule.interval) * rule.interval;
+    }
+    for (let i = first; ; i += rule.interval) {
       const index = start.y * 12 + (start.mo - 1) + i;
       const y = Math.floor(index / 12);
       const mo = (index % 12) + 1;
@@ -391,7 +445,12 @@ function* candidateDays(rule: Rule, startDay: number): Generator<number> {
     }
   } else {
     const months = rule.byMonth.length > 0 ? [...rule.byMonth].sort((a, b) => a - b) : [start.mo];
-    for (let i = 0; ; i += rule.interval) {
+    let first = 0;
+    if (target !== null) {
+      const gap = fromDayNumber(target).y - start.y;
+      first = Math.floor(gap / rule.interval) * rule.interval;
+    }
+    for (let i = first; ; i += rule.interval) {
       for (const mo of months) {
         const days = monthDays(rule, start.y + i, mo, startDay);
         if (days.length === 0) yield -1;
@@ -406,15 +465,24 @@ interface RawEvent {
 }
 
 /** Splits the text into VEVENTs' property lists, ignoring every other component and VALARMs. */
-function readEvents(text: string): { events: RawEvent[]; skipped: number } {
+function readEvents(text: string): {
+  events: RawEvent[];
+  skipped: number;
+  calendarZone: string | undefined;
+} {
   const unfolded = text.replace(/^﻿/, '').replace(/\r?\n[ \t]/g, '');
   const events: RawEvent[] = [];
   let skipped = 0;
   let current: RawEvent | null = null;
   let nested = 0;
+  let calendarZone: string | undefined;
   for (const raw of unfolded.split(/\r?\n/)) {
     const line = raw.trimEnd();
     if (line === '') continue;
+    if (line.length > MAX_LINE) {
+      skipped += 1;
+      continue;
+    }
     const upper = line.toUpperCase();
     if (upper === 'BEGIN:VEVENT') {
       if (current) skipped += 1;
@@ -422,7 +490,13 @@ function readEvents(text: string): { events: RawEvent[]; skipped: number } {
       nested = 0;
       continue;
     }
-    if (current === null) continue;
+    if (current === null) {
+      // The calendar's own zone, read line by line (never by one regex over the whole text).
+      if (calendarZone === undefined && upper.startsWith('X-WR-TIMEZONE')) {
+        calendarZone = parseLine(line)?.value.trim();
+      }
+      continue;
+    }
     if (upper === 'END:VEVENT') {
       if (events.length < MAX_EVENTS) events.push(current);
       else skipped += 1;
@@ -438,22 +512,44 @@ function readEvents(text: string): { events: RawEvent[]; skipped: number } {
       continue;
     }
     if (nested > 0) continue;
+    if (current.props.length >= MAX_PROPS_PER_EVENT) continue;
     const prop = parseLine(line);
     if (prop) current.props.push(prop);
   }
   if (current) skipped += 1;
-  return { events, skipped };
+  return { events, skipped, calendarZone };
 }
 
 const first = (props: Prop[], name: string): Prop | undefined => props.find((p) => p.name === name);
 
-/** A stable key for one occurrence: an instant, or the date for an all-day one. */
-function occurrenceKey(local: Local, zoneFallback: string): string {
-  if (local.dateOnly) return `d${local.y}-${local.mo}-${local.d}`;
-  return `t${localToInstant(local, zoneOf(local, zoneFallback))}`;
+/** Spends `units` of the file's budget, or stops the expansion. */
+function spend(ctx: Pick<Ctx, 'work'>, units = 1): void {
+  ctx.work += units;
+  if (ctx.work > MAX_WORK) throw new WorkBudgetExhausted();
 }
 
+/** A metered {@link localToInstant}: one unit per conversion. */
+function toInstant(
+  ctx: Pick<Ctx, 'work'>,
+  f: Pick<Local, 'y' | 'mo' | 'd' | 'h' | 'mi' | 's'>,
+  zone: string
+): number {
+  spend(ctx);
+  return localToInstant(f, zone);
+}
+
+/** A stable key for one occurrence: an instant, or the date for an all-day one. */
+function occurrenceKey(ctx: Ctx, local: Local, zoneFallback: string): string {
+  if (local.dateOnly) return `d${local.y}-${local.mo}-${local.d}`;
+  return `t${toInstant(ctx, local, zoneOf(local, zoneFallback))}`;
+}
+
+/** Thrown when a file has spent its whole work budget: the expansion stops, the result says so. */
+class WorkBudgetExhausted extends Error {}
+
 interface Ctx {
+  /** Work units spent so far; see {@link MAX_WORK}. */
+  work: number;
   fromMs: number;
   toMs: number;
   zoneFallback: string;
@@ -468,52 +564,77 @@ function isoDate(ms: number): string {
 
 /**
  * The events of `text` inside `[from, to)`, recurrences expanded and capped. Never throws on a
- * malformed file: a bad event is skipped and counted.
+ * malformed file: a bad event is skipped and counted. `work` in the result is the budget spent,
+ * so a test can assert a parse-work bound by COUNTING, never by a clock.
  */
 export function parseIcsEvents(text: string, options: ParseOptions): ParsedIcs {
   const defaultZone = resolveZone(options.defaultZone) ?? DEFAULT_ZONE;
   const cap = Math.min(options.maxOccurrences ?? MAX_OCCURRENCES, MAX_OCCURRENCES);
-  const { events: raws, skipped: unread } = readEvents(text);
-  const result: ParsedIcs = { events: [], truncated: false, skipped: unread, unsupported: 0 };
-  const calendarZone = resolveZone(/^X-WR-TIMEZONE[^:]*:(.+)$/im.exec(text)?.[1]?.trim());
+  const { events: raws, skipped: unread, calendarZone: calendarRaw } = readEvents(text);
+  const result: ParsedIcs = {
+    events: [],
+    truncated: false,
+    skipped: unread,
+    unsupported: 0,
+    work: 0,
+  };
+  const calendarZone = resolveZone(calendarRaw);
   const zoneFallback = calendarZone ?? defaultZone;
 
-  // Pass 1: the occurrences an override replaces, so the master does not also emit them.
-  const replaced = new Set<string>();
-  for (const raw of raws) {
-    const rid = first(raw.props, 'RECURRENCE-ID');
-    const uid = first(raw.props, 'UID')?.value.trim();
-    if (!rid || !uid) continue;
-    const local = parseLocal(rid.value, rid.params);
-    if (local) replaced.add(`${uid}|${occurrenceKey(local, zoneFallback)}`);
-  }
-
   const ctx: Ctx = {
+    work: 0,
     fromMs: options.from.getTime(),
     toMs: options.to.getTime(),
     zoneFallback,
-    replaced,
+    replaced: new Set<string>(),
     cap,
     result,
   };
-  for (const raw of raws) {
-    if (result.events.length >= cap) {
-      result.truncated = true;
-      break;
+  try {
+    // Pass 1: the occurrences an override replaces, so the master does not also emit them.
+    for (const raw of raws) {
+      const rid = first(raw.props, 'RECURRENCE-ID');
+      const uid = first(raw.props, 'UID')?.value.trim();
+      if (!rid || !uid) continue;
+      const local = parseLocal(rid.value, rid.params);
+      if (local) ctx.replaced.add(`${uid}|${occurrenceKey(ctx, local, zoneFallback)}`);
     }
-    try {
-      expandEvent(raw, ctx);
-    } catch {
-      // A malformed event must not lose the others: it is counted (and the service logs the count).
-      result.skipped += 1;
+    for (const raw of raws) {
+      if (result.events.length >= cap) {
+        result.truncated = true;
+        break;
+      }
+      try {
+        expandEvent(raw, ctx);
+      } catch (err) {
+        if (err instanceof WorkBudgetExhausted) throw err;
+        // A malformed event must not lose the others: it is counted (and the caller logs the count).
+        result.skipped += 1;
+      }
     }
+  } catch (err) {
+    if (!(err instanceof WorkBudgetExhausted)) throw err;
+    // The budget is the proof of termination: what was read stays, and the result says it is partial.
+    result.truncated = true;
   }
+  result.work = ctx.work;
   result.events.sort((a, b) => (a.start < b.start ? -1 : a.start > b.start ? 1 : 0));
   return result;
 }
 
+/** The comma-separated values of every `name` property, at most {@link MAX_LIST} per property. */
+function listValues(props: Prop[], name: string): { value: string; params: Prop['params'] }[] {
+  const out: { value: string; params: Prop['params'] }[] = [];
+  for (const p of props) {
+    if (p.name !== name) continue;
+    for (const value of p.value.split(',', MAX_LIST)) out.push({ value, params: p.params });
+  }
+  return out;
+}
+
 function expandEvent(raw: RawEvent, ctx: Ctx): void {
   const { props } = raw;
+  spend(ctx);
   if (first(props, 'STATUS')?.value.trim().toUpperCase() === 'CANCELLED') return;
   const dtstart = first(props, 'DTSTART');
   const start = dtstart ? parseLocal(dtstart.value, dtstart.params) : null;
@@ -545,7 +666,7 @@ function expandEvent(raw: RawEvent, ctx: Ctx): void {
   } else if (end && !end.dateOnly) {
     lengthMs = Math.max(
       0,
-      localToInstant(end, zoneOf(end, ctx.zoneFallback)) - localToInstant(start, zone)
+      toInstant(ctx, end, zoneOf(end, ctx.zoneFallback)) - toInstant(ctx, start, zone)
     );
   } else if (duration !== null) lengthMs = Math.max(0, duration);
   else lengthMs = 0;
@@ -566,24 +687,30 @@ function expandEvent(raw: RawEvent, ctx: Ctx): void {
     allDay: start.dateOnly,
   };
 
-  const emit = (day: number): void => {
+  /** Adds one occurrence when it meets the window; false once the occurrence cap is reached. */
+  const emit = (day: number): boolean => {
+    if (ctx.result.events.length >= ctx.cap) {
+      ctx.result.truncated = true;
+      return false;
+    }
     const f = fromDayNumber(day);
     if (start.dateOnly) {
       const startMs = day * DAY_MS;
       const endMs = startMs + lengthDays * DAY_MS;
-      if (endMs <= ctx.fromMs || startMs >= ctx.toMs) return;
+      if (endMs <= ctx.fromMs || startMs >= ctx.toMs) return true;
       ctx.result.events.push({ ...base, start: isoDate(startMs), end: isoDate(endMs) });
-      return;
+      return true;
     }
-    const startMs = localToInstant({ ...f, h: start.h, mi: start.mi, s: start.s }, zone);
+    const startMs = toInstant(ctx, { ...f, h: start.h, mi: start.mi, s: start.s }, zone);
     const endMs = startMs + lengthMs;
-    if (endMs <= ctx.fromMs && !(lengthMs === 0 && startMs >= ctx.fromMs)) return;
-    if (startMs >= ctx.toMs) return;
+    if (endMs <= ctx.fromMs && !(lengthMs === 0 && startMs >= ctx.fromMs)) return true;
+    if (startMs >= ctx.toMs) return true;
     ctx.result.events.push({
       ...base,
       start: new Date(startMs).toISOString(),
       end: new Date(endMs).toISOString(),
     });
+    return true;
   };
 
   const startDay = dayNumber(start.y, start.mo, start.d);
@@ -597,28 +724,34 @@ function expandEvent(raw: RawEvent, ctx: Ctx): void {
   ctx.result.unsupported += rule.unsupported;
 
   const excluded = new Set<string>();
-  for (const p of props) {
-    if (p.name !== 'EXDATE') continue;
-    for (const v of p.value.split(',')) {
-      const local = parseLocal(v, p.params);
-      if (local) excluded.add(occurrenceKey(local, ctx.zoneFallback));
-    }
+  for (const { value, params } of listValues(props, 'EXDATE')) {
+    spend(ctx);
+    const local = parseLocal(value, params);
+    if (local) excluded.add(occurrenceKey(ctx, local, ctx.zoneFallback));
   }
   const skip = (day: number): boolean => {
     const f = fromDayNumber(day);
     const key = start.dateOnly
       ? `d${f.y}-${f.mo}-${f.d}`
-      : `t${localToInstant({ ...f, h: start.h, mi: start.mi, s: start.s }, zone)}`;
+      : `t${toInstant(ctx, { ...f, h: start.h, mi: start.mi, s: start.s }, zone)}`;
     return excluded.has(key) || ctx.replaced.has(`${uid}|${key}`);
   };
 
-  // The last day worth generating: the window's end, one day of slack for zone offsets.
+  // The last day worth generating: the window's end, one day of slack for zone offsets. A rule
+  // without COUNT starts at the window (minus a day of slack), not at its first day.
   const lastDay = Math.floor(ctx.toMs / DAY_MS) + 1;
+  const skipTo = rule.count === null ? Math.floor(ctx.fromMs / DAY_MS) - 2 : null;
+  const untilLimit = rule.until
+    ? rule.until.dateOnly
+      ? dayNumber(rule.until.y, rule.until.mo, rule.until.d) * DAY_MS + DAY_MS - 1
+      : toInstant(ctx, rule.until, zoneOf(rule.until, ctx.zoneFallback))
+    : null;
   let produced = 0;
   let steps = 0;
   let cut = false;
-  for (const day of candidateDays(rule, startDay)) {
+  for (const day of candidateDays(rule, startDay, skipTo)) {
     steps += 1;
+    spend(ctx);
     if (steps > MAX_CANDIDATES_PER_RULE) {
       cut = true;
       break;
@@ -628,31 +761,29 @@ function expandEvent(raw: RawEvent, ctx: Ctx): void {
     if (day > lastDay) break;
     if (day < startDay) continue;
     if (rule.count !== null && produced >= rule.count) break;
-    if (rule.until) {
+    if (untilLimit !== null) {
       const f = fromDayNumber(day);
       const occ = start.dateOnly
         ? day * DAY_MS
-        : localToInstant({ ...f, h: start.h, mi: start.mi, s: start.s }, zone);
-      const lim = rule.until.dateOnly
-        ? dayNumber(rule.until.y, rule.until.mo, rule.until.d) * DAY_MS + DAY_MS - 1
-        : localToInstant(rule.until, zoneOf(rule.until, ctx.zoneFallback));
-      if (occ > lim) break;
+        : toInstant(ctx, { ...f, h: start.h, mi: start.mi, s: start.s }, zone);
+      if (occ > untilLimit) break;
     }
     produced += 1;
-    if (!skip(day)) emit(day);
-    if (ctx.result.events.length >= ctx.cap) {
-      ctx.result.truncated = true;
-      return;
+    if (!skip(day)) {
+      if (!emit(day)) return;
     }
   }
   if (cut) ctx.result.truncated = true;
 
-  // RDATE: single added occurrences, outside the rule.
-  for (const p of props) {
-    if (p.name !== 'RDATE') continue;
-    for (const v of p.value.split(',')) {
-      const local = parseLocal(v, p.params);
-      if (local) emit(dayNumber(local.y, local.mo, local.d));
-    }
+  // RDATE: single added occurrences, outside the rule. They count against the same cap and budget.
+  for (const { value, params } of listValues(props, 'RDATE')) {
+    spend(ctx);
+    const local = parseLocal(value, params);
+    if (local && !emit(dayNumber(local.y, local.mo, local.d))) return;
   }
+}
+
+/** How many zones the formatter cache holds: only real, allowlisted ones, so it has a ceiling. */
+export function cachedZoneCount(): number {
+  return formatters.size;
 }

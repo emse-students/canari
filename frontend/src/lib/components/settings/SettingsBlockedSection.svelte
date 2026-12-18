@@ -8,6 +8,7 @@
   import { Log } from '$lib/utils/Log';
   import { refusalCode } from '$lib/utils/apiRefusal';
   import { describeRefusalCode } from '$lib/utils/refusalCodes';
+  import { isTransportFailure } from '$lib/utils/transportFailure';
   import { m } from '$lib/paraglide/messages';
 
   /**
@@ -20,6 +21,8 @@
   let blocked = $state<BlockedUser[]>([]);
   let loading = $state(true);
   let error = $state('');
+  /** The read got no answer (deadline, dead link): the screen offers a retry instead of waiting. */
+  let unreachable = $state(false);
   let pendingId = $state<string | null>(null);
 
   onMount(load);
@@ -27,11 +30,14 @@
   async function load() {
     loading = true;
     error = '';
+    unreachable = false;
     try {
       blocked = await listBlockedUsers({ fresh: true });
     } catch (err) {
       Log.d('SettingsBlockedSection.load failed', err);
-      error = m.settings_blocked_load_error();
+      // No answer at all is said as such, with a retry: a refusal keeps its own sentence.
+      unreachable = isTransportFailure(err);
+      error = unreachable ? m.settings_blocked_unreachable() : m.settings_blocked_load_error();
     } finally {
       loading = false;
     }
@@ -71,6 +77,11 @@
 
   {#if error}
     <p class="mb-4 {PERSON_LIST_ERROR}">{error}</p>
+    {#if unreachable}
+      <Button variant="bare" onclick={load} class={PERSON_ROW_BUTTON}>
+        {m.common_retry_button()}
+      </Button>
+    {/if}
   {/if}
 
   {#if loading}

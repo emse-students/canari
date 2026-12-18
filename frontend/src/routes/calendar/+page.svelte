@@ -1,4 +1,5 @@
 <script lang="ts">
+  import { SvelteURLSearchParams } from 'svelte/reactivity';
   import Button from '$lib/components/ui/Button.svelte';
   import { routineFailure, swallowed } from '$lib/utils/swallowed';
   import { rewriteRouteOf } from '$lib/calendar/rewriteRoute';
@@ -262,7 +263,7 @@
     // The parameter is spent once read: a reload or a return would otherwise reopen a detail the
     // reader closed and repeat the toast. Tapping the same notice again is a new navigation to the
     // same address, which arrives here again.
-    const rest = new URLSearchParams(search);
+    const rest = new SvelteURLSearchParams(search);
     rest.delete('event');
     const kept = rest.toString();
     void goto(`${resolve('/calendar')}${kept ? `?${kept}` : ''}`, { replace: true, reset: false });

@@ -483,11 +483,11 @@
                               - {m.chat_device_session_count({ count: row.sessions.length })}</span
                             >{/if}
                         </p>
-                        <p class="text-text-muted/70 mt-0.5 text-xs font-medium">
+                        <p class="text-text-muted mt-0.5 text-xs font-medium">
                           {m.settings_sessions_started({ when: exactDate(latest.createdAt) })}
                         </p>
                       {:else}
-                        <p class="text-text-muted/70 text-xs font-medium">
+                        <p class="text-text-muted text-xs font-medium">
                           {m.chat_device_no_session()}
                         </p>
                       {/if}
@@ -572,7 +572,7 @@
              without a database round trip, so it keeps working until it expires. Hiding that
              would make the deletion look like it did nothing. -->
         {#if sessionsKnown}
-          <p class="text-text-muted/70 text-xs leading-relaxed">
+          <p class="text-text-muted text-xs leading-relaxed">
             {m.settings_sessions_delay_note()}
           </p>
         {/if}

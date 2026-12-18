@@ -15,6 +15,7 @@
     type DeclaredValues,
   } from '$lib/forms/respondentFields';
   import { m } from '$lib/paraglide/messages';
+  import { inGuestVoice } from '$lib/forms/guestVoice';
 
   /**
    * "A propos de vous" - the respondent's fields a form asks INSTEAD of reading them from an account
@@ -37,8 +38,10 @@
 
   let { asked, values = $bindable(), showErrors, anonymous, disabled = false }: Props = $props();
 
+  /** The public form says "vous" (owner, 2026-12-18); a member's page keeps "tu". */
+  const guest = inGuestVoice();
   const problem = (field: DeclaredField) =>
-    showErrors ? (declaredProblem(field, values) ?? undefined) : undefined;
+    showErrors ? (declaredProblem(field, values, guest) ?? undefined) : undefined;
 </script>
 
 {#if asked.length > 0}
@@ -48,11 +51,17 @@
     data-testid="declared-identity-fields"
   >
     <div>
-      <h2 class="text-text-main text-base font-bold">{m.form_respondent_declared_title()}</h2>
+      <h2 class="text-text-main text-base font-bold">
+        {guest ? m.form_guest_respondent_declared_title() : m.form_respondent_declared_title()}
+      </h2>
       <p class={CONTROL_HINT_CLASS}>
         {anonymous
-          ? m.form_respondent_declared_hint_anonymous()
-          : m.form_respondent_declared_hint()}
+          ? guest
+            ? m.form_guest_respondent_declared_hint_anonymous()
+            : m.form_respondent_declared_hint_anonymous()
+          : guest
+            ? m.form_guest_respondent_declared_hint()
+            : m.form_respondent_declared_hint()}
       </p>
     </div>
     {#if asked.includes('cursus')}

@@ -3,7 +3,6 @@ import type {
   TimetableAccount,
   TimetableEvent,
   TimetableLinkView,
-  TimetableRead,
 } from '$lib/timetable/api';
 import { dayAt } from '../clock';
 import { any, get, post } from '../registry';
@@ -88,21 +87,36 @@ any<TimetableAccount>('/api/timetable/settings', (req) => {
   if (req.method === 'PUT') enabled = (req.body as { enabled?: boolean }).enabled === true;
   return account();
 });
-get<TimetableRead>('/api/timetable/events', (req) => {
-  const from = req.query.get('from') ?? dayAt(-62, 0);
-  const to = req.query.get('to') ?? dayAt(183, 0);
-  const inWindow = (e: TimetableEvent): boolean => e.end > from && e.start < to;
-  return {
-    from,
-    to,
-    links: [SCHOOL, SPORT].map((events, i) => ({
-      linkId: links[i].id,
-      status: 'ok' as const,
-      truncated: false,
-      events: events.filter(inWindow),
-    })),
-  };
-});
+/** A fictional ICS file for a list of events: what the real server would relay. */
+function toIcs(events: TimetableEvent[]): string {
+  const stamp = (iso: string): string => iso.replace(/[-:]/g, '').replace(/\.\d{3}/, '');
+  const lines = ['BEGIN:VCALENDAR', 'VERSION:2.0', 'PRODID:-//fiction//demo//EN'];
+  for (const e of events) {
+    lines.push('BEGIN:VEVENT', `UID:${e.uid}@demo.invalid`);
+    if (e.allDay) {
+      lines.push(
+        `DTSTART;VALUE=DATE:${e.start.replace(/-/g, '')}`,
+        `DTEND;VALUE=DATE:${e.end.replace(/-/g, '')}`
+      );
+    } else {
+      lines.push(`DTSTART:${stamp(e.start)}`, `DTEND:${stamp(e.end)}`);
+    }
+    lines.push(`SUMMARY:${e.title}`);
+    if (e.room) lines.push(`LOCATION:${e.room}`);
+    if (e.description) lines.push(`DESCRIPTION:${e.description}`);
+    if (e.teacher) lines.push(`ORGANIZER;CN="${e.teacher}":mailto:nobody@demo.invalid`);
+    lines.push('END:VEVENT');
+  }
+  lines.push('END:VCALENDAR', '');
+  return lines.join('\r\n');
+}
+get<{ links: { linkId: string; status: 'ok'; ics: string }[] }>('/api/timetable/feeds', () => ({
+  links: [SCHOOL, SPORT].map((events, i) => ({
+    linkId: links[i].id,
+    status: 'ok' as const,
+    ics: toIcs(events),
+  })),
+}));
 post<TestResult>('/api/timetable/links/test', () => ({ status: 'ok', eventCount: 9 }));
 any<TimetableAccount>('/api/timetable/links/:id', (req, params) => {
   const link = links.find((l) => l.id === params.id);

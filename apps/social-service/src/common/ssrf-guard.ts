@@ -1,6 +1,6 @@
 import { lookup as dnsLookup, type LookupAddress, type LookupOptions } from 'node:dns';
 import { lookup as dnsLookupPromise } from 'node:dns/promises';
-import { isIP } from 'node:net';
+import { BlockList, isIP } from 'node:net';
 
 /**
  * The address classes a server-side fetch of a stranger's URL must never reach (SSRF, CWE-918):
@@ -46,6 +46,24 @@ function embeddedIpv4(normalized: string): string | null {
   return `${high >> 8}.${high & 0xff}.${low >> 8}.${low & 0xff}`;
 }
 
+/**
+ * IPv6 ranges a server fetch must never reach, beyond the prefixes tested by hand below: 6to4
+ * (2002::/16, refused whole rather than unwrapped: nothing legitimate is served from it), local-use
+ * NAT64 (64:ff9b:1::/48), deprecated site-local (fec0::/10), Teredo (2001::/32), the discard prefix
+ * (100::/64) and documentation (2001:db8::/32). A `BlockList` parses any textual form of an address.
+ */
+const BLOCKED_IPV6 = new BlockList();
+for (const [network, prefix] of [
+  ['2002::', 16],
+  ['64:ff9b:1::', 48],
+  ['fec0::', 10],
+  ['2001::', 32],
+  ['100::', 64],
+  ['2001:db8::', 32],
+] as const) {
+  BLOCKED_IPV6.addSubnet(network, prefix, 'ipv6');
+}
+
 /** True for an IPv6 address a server fetch must never reach. */
 function isPrivateIpv6(ip: string): boolean {
   const normalized = ip.toLowerCase().split('%')[0];
@@ -56,7 +74,8 @@ function isPrivateIpv6(ip: string): boolean {
     normalized === '::1' ||
     /^f[cd]/.test(normalized) ||
     /^fe[89ab]/.test(normalized) ||
-    normalized.startsWith('ff')
+    normalized.startsWith('ff') ||
+    (isIP(normalized) === 6 ? BLOCKED_IPV6.check(normalized, 'ipv6') : true)
   );
 }
 
@@ -78,6 +97,21 @@ export class PrivateAddressError extends Error {
   }
 }
 
+/** The pre-flight resolution may not wait longer than this (a pending lookup cannot be cancelled). */
+export const DNS_PREFLIGHT_MS = 3000;
+
+/** Rejects with an `ETIMEOUT` error when `pending` does not settle in `ms`; the timer never outlives it. */
+function withDeadline<T>(pending: Promise<T>, ms: number): Promise<T> {
+  let timer: NodeJS.Timeout | undefined;
+  const late = new Promise<never>((_, reject) => {
+    timer = setTimeout(
+      () => reject(Object.assign(new Error('dns resolution deadline'), { code: 'ETIMEOUT' })),
+      ms
+    );
+  });
+  return Promise.race([pending, late]).finally(() => clearTimeout(timer));
+}
+
 /**
  * Resolves `hostname` and throws {@link PrivateAddressError} when ANY answer is private. This is the
  * pre-flight check; the connect-time check is {@link ssrfSafeLookup}, which pins the socket to the
@@ -86,7 +120,8 @@ export class PrivateAddressError extends Error {
 export async function assertHostIsPublic(
   hostname: string,
   resolve: (host: string) => Promise<Pick<LookupAddress, 'address'>[]> = (host) =>
-    dnsLookupPromise(host, { all: true })
+    dnsLookupPromise(host, { all: true }),
+  timeoutMs: number = DNS_PREFLIGHT_MS
 ): Promise<void> {
   const host = unbracketHost(hostname.toLowerCase());
   if (host === 'localhost' || host.endsWith('.localhost')) throw new PrivateAddressError(host);
@@ -94,7 +129,7 @@ export async function assertHostIsPublic(
     if (isPrivateIpAddress(host)) throw new PrivateAddressError(host);
     return;
   }
-  const answers = await resolve(host);
+  const answers = await withDeadline(resolve(host), timeoutMs);
   if (answers.length === 0) throw new PrivateAddressError(host);
   for (const entry of answers) {
     if (isPrivateIpAddress(entry.address)) throw new PrivateAddressError(host);

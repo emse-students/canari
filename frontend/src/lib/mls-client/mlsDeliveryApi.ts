@@ -216,6 +216,12 @@ export const HISTORY_BATCH_MAX_GROUPS = 50;
 export const GROUP_ROSTERS_MAX_GROUPS = 200;
 
 /**
+ * MIRRORS `GROUP_ROWS_MAX_GROUPS` in chat-delivery-service's `groups.controller.ts`: the most group
+ * rows one `POST /api/mls/group-rows` may ask for. A request over it is refused whole.
+ */
+export const GROUP_ROWS_MAX_GROUPS = 100;
+
+/**
  * The most leaf identities this client puts in one `POST /api/mls/groups/:groupId/revoked-leaves`.
  * Chat-delivery-service accepts 1000 (`REVOKED_LEAVES_MAX_IDENTITIES` in `members.controller.ts`), but
  * the edge WAF refuses a JSON body of more than 1000 leaf values (`jsonLeafBudget.ts`), and the body
@@ -3698,6 +3704,121 @@ export class MlsDeliveryApi {
     return out;
   }
 
+  /**
+   * Group rows read by {@link primeGroupRows}, waiting for the one reader that asked for them
+   * ({@link readGroupRow} TAKES an entry: it is an answer to a question already put, never a cache).
+   * A value that is an Error is the batch's failure to answer, rethrown to that reader.
+   */
+  /** The delivery service answered 404 to the batch route: it predates it (see {@link primeGroupRows}). */
+  private groupRowsRouteMissing = false;
+
+  private readonly primedGroupRows = new Map<
+    string,
+    | {
+        ok: boolean;
+        status: number;
+        text: string;
+        fromApi: boolean;
+        contentType: string | null;
+        serverNow: number | undefined;
+      }
+    | Error
+  >();
+
+  /**
+   * Reads the rows of MANY groups in ONE `POST /api/mls/group-rows` and hands each to the next
+   * `GET /api/mls/groups/:id` reader of that id, which then sends nothing. A caller that is about to
+   * ask for one row per group (the sweeps over key-distribution groups: one per community and salon)
+   * primes first, so N distinct addresses become one request - the host's crawl protection counts
+   * distinct addresses.
+   *
+   * Never throws and decides nothing. A TRANSPORT failure is held for each id and rethrown to its
+   * reader, which reads it as it always read a failed single read (`'error'`, nothing purged): the
+   * dead link is not asked again N times. A REFUSAL (a delivery service older than the route answers
+   * 404) primes nothing: the readers send the single read they always sent, and the refusal is warned
+   * once with the server's words.
+   *
+   * The pass ends with {@link releasePrimedGroupRows}, which drops whatever was not taken.
+   */
+  async primeGroupRows(groupIds: string[]): Promise<void> {
+    // A server that answered 404 once does not have the route, and will not grow it before the next
+    // deploy: asking again every sweep is a request per pass for a known answer. Remembered per
+    // instance (a new session asks once more); the readers send their own single read.
+    if (this.groupRowsRouteMissing) return;
+    const ids = [...new Set(groupIds)];
+    for (let i = 0; i < ids.length; i += GROUP_ROWS_MAX_GROUPS) {
+      const chunk = ids.slice(i, i + GROUP_ROWS_MAX_GROUPS);
+      try {
+        const res = await this.f(`${this.historyUrl}/api/mls/group-rows`, {
+          method: 'POST',
+          headers: await this.auth({ 'Content-Type': 'application/json' }),
+          body: JSON.stringify({ groupIds: chunk }),
+          cache: 'no-store',
+        });
+        const fromApi = responseOrigin(res) === 'gateway';
+        if (res.status === 404) {
+          // The route is absent: an old delivery service (Nest answers 404 for an unknown route) or an edge.
+          this.groupRowsRouteMissing = true;
+          console.warn(
+            `[MLS] group rows route answered 404 - this server predates it; each group is read on its own for this session`
+          );
+          return;
+        }
+        if (res.status >= 500) {
+          // A server fault is a fact about the server, not about these groups: nothing is decided and
+          // the readers are NOT sent to ask one by one into a server that is failing.
+          console.warn(
+            `[MLS] group rows batch of ${chunk.length} failed with ${res.status} - nothing is decided for these groups`
+          );
+          const failure = new Error(`group rows batch answered ${res.status}`);
+          for (const id of chunk) this.primedGroupRows.set(id, failure);
+          continue;
+        }
+        if (!res.ok || !fromApi) {
+          console.warn(
+            `[MLS] group rows batch of ${chunk.length} not answered: ${res.status} ` +
+              `body=${(await res.text()).slice(0, 200)} - each group is read on its own`
+          );
+          continue;
+        }
+        const serverNow = serverDateOf(res);
+        const data = (await res.json()) as { groups?: Record<string, unknown> };
+        for (const [id, row] of Object.entries(data.groups ?? {})) {
+          if (!chunk.includes(id)) continue;
+          this.primedGroupRows.set(id, {
+            ok: true,
+            status: 200,
+            text: JSON.stringify(row),
+            fromApi,
+            contentType: 'application/json',
+            serverNow,
+          });
+        }
+      } catch (e) {
+        if (isSuspendedFailure(e)) {
+          console.info(`[MLS] group rows batch cut by the app's suspension - nothing is decided`);
+        } else if (isTransportFailure(e)) {
+          console.warn(
+            `[MLS] group rows batch of ${chunk.length} got no answer - nothing is decided:`,
+            e
+          );
+        } else {
+          console.error('[MLS] group rows batch could not be read:', e);
+        }
+        // Deciding nothing, and not asking the same dead link once per group.
+        if (isTransportFailure(e)) {
+          const failure = e instanceof Error ? e : new Error(String(e));
+          for (const id of chunk) this.primedGroupRows.set(id, failure);
+        }
+      }
+    }
+  }
+
+  /** Drops the rows {@link primeGroupRows} read that no reader took (the pass ended). */
+  releasePrimedGroupRows(groupIds: string[]): void {
+    for (const id of groupIds) this.primedGroupRows.delete(id);
+  }
+
   /** Requests currently on the wire, by key: a second identical ask joins instead of repeating. */
   private readonly inFlightReads = new Map<string, Promise<unknown>>();
 
@@ -3727,6 +3848,11 @@ export class MlsDeliveryApi {
     contentType: string | null;
     serverNow: number | undefined;
   }> {
+    const primed = this.primedGroupRows.get(groupId);
+    if (primed) {
+      this.primedGroupRows.delete(groupId);
+      return primed instanceof Error ? Promise.reject(primed) : Promise.resolve(primed);
+    }
     return this.joinInFlight(`group:${groupId}`, async () => {
       // `no-store`: the answer's `Date` is the server's clock NOW (`GroupMeta.serverNow`), which a
       // stored answer would not be.

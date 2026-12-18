@@ -9,6 +9,7 @@ import {
   isIcsContentType,
 } from './ics-fetch';
 import { PrivateAddressError } from '../common/ssrf-guard';
+import { HostLimiter } from './host-limiter';
 
 const TOKEN = 'fictional-token-1111';
 const URL_OK = `https://portal.example.org/ics/${TOKEN}.ics`;
@@ -169,6 +170,37 @@ describe('fetchIcs', () => {
     expect(
       await kindOf(fetchIcs(URL_OK, { transport, assertHost: publicHost, budgetMs: 20 }))
     ).toBe('timeout');
+  });
+
+  it('bounds the pre-flight DNS by the same deadline: a resolver that never answers is a timeout', async () => {
+    const transport = jest.fn(async () => hop(200));
+    const neverAnswers = (): Promise<void> => new Promise(() => undefined);
+    expect(
+      await kindOf(
+        fetchIcs(URL_OK, {
+          transport,
+          assertHost: neverAnswers,
+          budgetMs: 20,
+          limiter: new HostLimiter(),
+        })
+      )
+    ).toBe('timeout');
+    expect(transport).not.toHaveBeenCalled();
+  });
+
+  it('does not read a host that is at its global cap, and frees the slot after a read', async () => {
+    const limiter = new HostLimiter(1, 100, 10);
+    const transport = jest.fn(async () => hop(200));
+    const held = limiter.acquire('portal.example.org');
+    expect(await kindOf(fetchIcs(URL_OK, { transport, assertHost: publicHost, limiter }))).toBe(
+      'unreachable'
+    );
+    expect(transport).not.toHaveBeenCalled();
+    expect(logged.some((l) => l.includes('global cap'))).toBe(true);
+    held?.();
+    await fetchIcs(URL_OK, { transport, assertHost: publicHost, limiter });
+    await fetchIcs(URL_OK, { transport, assertHost: publicHost, limiter });
+    expect(transport).toHaveBeenCalledTimes(2);
   });
 
   it('maps a connect-time block to refused and any other transport failure to unreachable', async () => {

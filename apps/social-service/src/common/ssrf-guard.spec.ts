@@ -36,6 +36,13 @@ describe('isPrivateIpAddress (the table chat-delivery url-guard.spec.ts holds)',
       '::ffff:127.0.0.1',
       '::ffff:7f00:1',
       '64:ff9b::a00:1',
+      '2002:c0a8:101::1',
+      '2002:808:808::1',
+      '64:ff9b:1::1',
+      'fec0::1',
+      '2001:0:4136:e378:8000:63bf:3fff:fdd2',
+      '100::1',
+      '2001:db8::1',
     ]) {
       expect(isPrivateIpAddress(ip)).toBe(true);
     }
@@ -49,6 +56,16 @@ describe('isPrivateIpAddress (the table chat-delivery url-guard.spec.ts holds)',
 });
 
 describe('assertHostIsPublic', () => {
+  it('cuts a resolver that never answers at its ceiling, as a deadline and not as a private address', async () => {
+    const outcome = await assertHostIsPublic(
+      'slow.example.org',
+      () => new Promise(() => undefined),
+      20
+    ).catch((err: unknown) => err);
+    expect(outcome).not.toBeInstanceOf(PrivateAddressError);
+    expect((outcome as { code?: string }).code).toBe('ETIMEOUT');
+  });
+
   it('accepts a host whose every answer is public', async () => {
     await expect(
       assertHostIsPublic('portal.example.org', async () => [{ address: '93.184.216.34' }])

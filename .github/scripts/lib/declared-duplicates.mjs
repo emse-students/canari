@@ -343,7 +343,7 @@ export const DECLARED_GROUPS = [
  */
 export const ACKNOWLEDGED_IDIOMS = [
   {
-    what: 'the IPv4 embedded in a mapped, compatible or NAT64 IPv6 address (`embeddedIpv4`), SSRF guard',
+    what: 'the IPv4 and IPv6 address classification of the SSRF guard (`embeddedIpv4`, `BLOCKED_IPV6`, `isPrivateIpv6`)',
     why: 'chat-delivery-service and social-service share no package (the CORS allowlist group explains why), and the SSRF address tables must stay in step in both: the mirror comment in `ssrf-guard.ts` names the other copy, and each side has its own spec of the private ranges.',
     files: [
       'apps/chat-delivery-service/src/utils/url-guard.ts',

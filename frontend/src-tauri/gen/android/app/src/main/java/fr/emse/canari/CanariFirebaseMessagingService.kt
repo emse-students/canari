@@ -41,6 +41,7 @@ import java.util.concurrent.CompletableFuture
 import java.util.concurrent.atomic.AtomicReference
 import java.util.concurrent.atomic.AtomicBoolean
 import fr.emse.canari.call.RingClosed
+import fr.emse.canari.call.RingPhoto
 import fr.emse.canari.push.AddLockAnswer
 import fr.emse.canari.push.AlertedMessage
 import fr.emse.canari.push.ConversationShortcutIcon
@@ -2569,9 +2570,25 @@ class CanariFirebaseMessagingService : FirebaseMessagingService() {
             // is fetched, here and on the call screen, only for a caller the phone has named.
             val photoOf = if (name != null) callerId else ""
 
+            // THE PHOTO IS IN THE FIRST POST OR NOT ON THE RING ([RingPhoto]): posting this id again
+            // for the picture stopped the looping sound Android had just started, so a cached
+            // caller (the usual one) rang for under a second. Only what is on the phone is read here.
+            val cached = if (photoOf.isEmpty()) null else context.run { cachedIconState(avatarCacheFile(photoOf)) }
+            val photoPlan = RingPhoto.plan(
+                named = photoOf.isNotEmpty(),
+                cache = when (cached) {
+                    is ShortcutIcons.Cached.Hit -> RingPhoto.Cache.HIT
+                    ShortcutIcons.Cached.Absent -> RingPhoto.Cache.ABSENT
+                    ShortcutIcons.Cached.Miss -> RingPhoto.Cache.MISS
+                    null -> RingPhoto.Cache.MISS // no photo asked for: [RingPhoto.plan] ignores the cache of an unnamed caller
+                },
+            )
+            val avatar = (cached as? ShortcutIcons.Cached.Hit)?.picture.takeIf { photoPlan == RingPhoto.Plan.IN_FIRST_POST }
+            Log.d(TAG, "showIncomingCallNotification: caller photo inFirstPost=${photoPlan == RingPhoto.Plan.IN_FIRST_POST} warmCache=${photoPlan == RingPhoto.Plan.NONE_WARM_CACHE} call=$callId")
+
             // Refused (and said so by the sequencer): a call the app rings, one already up, or one
             // that may not ring again.
-            val (answerP, declineP, fullScreenP) = CallRingPlayer.rings.claimNative(callId, silent) {
+            CallRingPlayer.rings.claimNative(callId, silent) {
                 // Answer = the conversation's link (navigation only) plus a PRIVATE answer: the call id
                 // and this ring's nonce as extras, which [CallRingAnswer.takeAnswer] turns into the
                 // pending accept from the facts recorded here. The webview joins on those facts once
@@ -2619,12 +2636,12 @@ class CanariFirebaseMessagingService : FirebaseMessagingService() {
                 }
 
                 val notif = buildIncomingCallNotification(
-                    context, title, body, hasVideo, answerPending, declinePending, fullScreenPending, avatar = null, res = res,
+                    context, title, body, hasVideo, answerPending, declinePending, fullScreenPending, avatar = avatar, res = res,
                     silent = silent,
                 )
                 manager.notify(notifId, notif)
                 Log.d(TAG, "showIncomingCallNotification: ringing call=$callId group=${ConversationRef.of(groupId)} video=$hasVideo silent=$silent")
-                Triple(answerPending, declinePending, fullScreenPending)
+                Unit
             } ?: return
 
             // The ring's end is armed BEFORE the photo is fetched: a fetch on a slow radio must
@@ -2634,34 +2651,11 @@ class CanariFirebaseMessagingService : FirebaseMessagingService() {
                 cancelIncomingCallNotification(context, callId)
             }, CALL_RING_TIMEOUT_MS)
 
-            // THE CALLER'S PHOTO, AFTER THE RING HAS STARTED: a cached one costs a file read, a
-            // fetched one a round trip on a cell radio waking up, and the ring never waits for a
-            // picture. Re-posted under the same id with `onlyAlertOnce`, so the ringtone does not
-            // restart; skipped when the ring already ended meanwhile. This runs on the push
-            // handler's own thread, never the main one.
-            if (photoOf.isEmpty()) {
-                Log.d(TAG, "showIncomingCallNotification: caller not named on this phone - no photo either")
-            } else {
-                val avatar = context.fetchAvatar(photoOf)
-                if (avatar == null) {
-                    Log.d(TAG, "showIncomingCallNotification: no caller photo - the ring keeps the name alone")
-                } else {
-                    // Re-posted only while the ring is still up, under the same lock as its end: a
-                    // photo must never bring back a ring that was taken down meanwhile.
-                    val drawn = CallRingPlayer.rings.whileNativeRinging(callId) {
-                        manager.notify(
-                            notifId,
-                            buildIncomingCallNotification(
-                                context, title, body, hasVideo, answerP, declineP, fullScreenP, avatar, res, silent,
-                            ),
-                        )
-                    }
-                    if (drawn) {
-                        Log.d(TAG, "showIncomingCallNotification: caller photo drawn on the ring")
-                    } else {
-                        Log.d(TAG, "showIncomingCallNotification: caller photo arrived after the ring ended - dropped")
-                    }
-                }
+            // A PHOTO NOT YET ON THE PHONE IS FETCHED FOR THE NEXT CALL, never drawn onto this ring
+            // ([RingPhoto]). The fetch fills the cache; this runs on the push handler's own thread.
+            if (photoPlan == RingPhoto.Plan.NONE_WARM_CACHE) {
+                val warmed = context.fetchAvatar(photoOf)
+                Log.d(TAG, "showIncomingCallNotification: caller photo ${if (warmed != null) "cached" else "not available"} for the next call, this ring is not re-posted")
             }
         }
 

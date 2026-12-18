@@ -259,7 +259,11 @@ export const DECLARED_PROMO_MIN = 1900;
 export const DECLARED_PROMO_MAX = 2100;
 
 /** What is wrong with one asked declared field, or null - said on the field, before sending. */
-export function declaredProblem(field: DeclaredField, values: DeclaredValues): string | null {
+export function declaredProblem(
+  field: DeclaredField,
+  values: DeclaredValues,
+  guest = false
+): string | null {
   switch (field) {
     case 'cursus': {
       if (!values.formation) return m.form_guest_identity_required();
@@ -271,7 +275,7 @@ export function declaredProblem(field: DeclaredField, values: DeclaredValues): s
         promo < DECLARED_PROMO_MIN ||
         promo > DECLARED_PROMO_MAX
       ) {
-        return m.form_respondent_promo_invalid();
+        return guest ? m.form_guest_respondent_promo_invalid() : m.form_respondent_promo_invalid();
       }
       return null;
     }

@@ -6,7 +6,9 @@
  * crumb is a link, the arrow is the PREVIOUS crumb, the middle of a long path folds on a phone
  * only, and a hub row carries its summary and its destination.
  */
-import { it, expect, afterEach } from 'vitest';
+import { it, expect, afterEach, vi } from 'vitest';
+
+vi.mock('$app/state', () => ({ page: { url: new URL('http://localhost/associations/x') } }));
 import { flushSync, mount, unmount, type Component } from 'svelte';
 import { Users } from '@lucide/svelte';
 import Breadcrumb from './Breadcrumb.svelte';
@@ -81,4 +83,16 @@ it('draws a hub row as a link with its label, summary and a danger tone', () => 
   const danger = root.querySelector<HTMLAnchorElement>('[data-hub-row="danger"]')!;
   expect(danger.className).toContain('text-red-err');
   expect(danger.textContent).not.toContain('membres');
+});
+
+it('marks the row of the open page with aria-current, and only that one', () => {
+  const root = render(SectionHub, {
+    label: 'Sections',
+    rows: [
+      { key: 'here', href: '/associations/x', label: 'Ici', icon: Users },
+      { key: 'there', href: '/associations/y', label: 'La', icon: Users },
+    ],
+  });
+  expect(root.querySelector('[data-hub-row="here"]')!.getAttribute('aria-current')).toBe('page');
+  expect(root.querySelector('[data-hub-row="there"]')!.hasAttribute('aria-current')).toBe(false);
 });
