@@ -1,4 +1,4 @@
-import { PhoneIncoming, CheckCheck, ListOrdered } from '@lucide/svelte';
+import { PhoneIncoming, CalendarDays, ListOrdered } from '@lucide/svelte';
 import { m } from '$lib/paraglide/messages';
 import type { GuideDefinition } from '../guideTypes';
 
@@ -19,7 +19,7 @@ export const whatsNew1112: GuideDefinition = {
       title: m.guide_news_1112_title,
       items: [
         { icon: PhoneIncoming, text: m.guide_news_1112_item_join_call },
-        { icon: CheckCheck, text: m.guide_news_1112_item_mark_all_read },
+        { icon: CalendarDays, text: m.guide_news_1112_item_agenda },
         { icon: ListOrdered, text: m.guide_news_1112_item_waiting_list },
       ],
     },
