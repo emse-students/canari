@@ -1,5 +1,6 @@
 <script lang="ts">
   import { ChevronRight } from '@lucide/svelte';
+  import { page } from '$app/state';
   import Avatar from '$lib/components/shared/Avatar.svelte';
   import AssociationAvatar from '$lib/components/shared/AssociationAvatar.svelte';
   import { guideAnchorWhen } from '$lib/guidance/guideAnchors.svelte';
@@ -44,6 +45,7 @@
         <a
           href={row.href}
           data-hub-row={row.key}
+          aria-current={page.url.pathname === row.href ? 'page' : undefined}
           class="hover:bg-cn-bg flex items-center gap-3 px-4 py-3.5 transition-colors {row.tone ===
           'danger'
             ? 'text-red-err'

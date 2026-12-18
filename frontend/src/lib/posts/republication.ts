@@ -45,7 +45,7 @@ export function republishedByLine(
  * The post header and the reel overlay both put it beside the time, so they read it from here.
  *
  * `repostedByMe` (the card's own WP-F6 field, owner 2026-11-02): the reader who reposted the post
- * reads "vous" FIRST - "Republie par vous", "vous et Marie", "vous, Marie et 2 autres". Only that
+ * reads "toi" FIRST - "Republie par toi", "toi et Marie", "toi, Marie et 2 autres". Only that
  * reader's card carries it, so nobody else is ever shown the line.
  */
 export function republishedByText(

@@ -1,4 +1,5 @@
 <script lang="ts">
+  import { SvelteURLSearchParams } from 'svelte/reactivity';
   import Button from '$lib/components/ui/Button.svelte';
   import { routineFailure, swallowed } from '$lib/utils/swallowed';
   import { rewriteRouteOf } from '$lib/calendar/rewriteRoute';

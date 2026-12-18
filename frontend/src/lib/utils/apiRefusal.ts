@@ -54,17 +54,23 @@ export function refusalCode(error: unknown): string | null {
  *   of ours and therefore carries none. An absent status is a question nobody answered, never a
  *   default: it returns `null` here.
  * @param action Localized label for what the user was trying to do (e.g. `m.calendar_action_deposit()`).
+ * @param guest The public form's "vous" (`form_guest_*`), for the three statuses that address the reader.
  * @returns A localized sentence, or `null` when the status says nothing worth saying.
  */
 export function describeApiRefusal(
   status: number | null | undefined,
-  action: string
+  action: string,
+  guest = false
 ): string | null {
   switch (status) {
     case 401:
-      return m.api_refusal_session({ action });
+      return guest
+        ? m.form_guest_api_refusal_session({ action })
+        : m.api_refusal_session({ action });
     case 403:
-      return m.api_refusal_forbidden({ action });
+      return guest
+        ? m.form_guest_api_refusal_forbidden({ action })
+        : m.api_refusal_forbidden({ action });
     case 404:
       return m.api_refusal_gone({ action });
     case 409:
@@ -75,7 +81,9 @@ export function describeApiRefusal(
       // what you sent is too big. The media upload is simply the only one that answers it today.
       return m.api_refusal_too_large({ action });
     case 429:
-      return m.api_refusal_rate_limited({ action });
+      return guest
+        ? m.form_guest_api_refusal_rate_limited({ action })
+        : m.api_refusal_rate_limited({ action });
     default:
       // DELIBERATELY NOT A RANGE. A 5xx arm reading "the server broke" would be right about the
       // status and wrong about a 502 from the edge, which is a reachability failure the caller may
