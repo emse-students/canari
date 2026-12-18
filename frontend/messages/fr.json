@@ -3407,6 +3407,7 @@
   "form_file_uploading_percent": "Envoi en cours... {percent} %",
   "form_file_cancel": "Annuler l'envoi",
   "form_file_wait_upload": "Un fichier est encore en cours d'envoi : attends la fin, ou annule-le, avant d'envoyer ta réponse.",
+  "form_guest_file_wait_upload": "Un fichier est encore en cours d'envoi : attendez la fin, ou annulez-le, avant d'envoyer votre réponse.",
   "form_file_error_heic": "Une photo HEIC n'est pas acceptée : exporte-la en JPEG, ou envoie une capture d'écran ou un PDF.",
   "form_file_hint_fill": [
     {
