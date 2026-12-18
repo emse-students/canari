@@ -99,6 +99,9 @@
   let selections = $state<Selections>({});
   let honeypot = $state('');
   let error = $state('');
+  // A send was refused for a file still travelling. The sentence is DERIVED from this and the live
+  // upload set (`shownError`), so it clears the moment the last upload settles - no timer.
+  let uploadWaitRefused = $state(false);
   let submitting = $state(false);
   let submitted = $state(false);
   /** The amount a guest owes in cash once the answer is recorded; null when nothing is owed. */
@@ -197,6 +200,9 @@
       ? m.form_guest_payment_note_email_kept()
       : m.form_guest_payment_note()
   );
+  const shownError = $derived(
+    uploadWaitRefused && uploadingFiles.size > 0 ? m.form_guest_file_wait_upload() : error
+  );
   const blocked = $derived(
     !form || isNotOpenYet || isClosed || form.formFull || price.priceUnavailable
   );
@@ -225,10 +231,11 @@
 
   async function handleSubmit(payerEmail?: string) {
     if (!form || submitting || blocked) return;
+    uploadWaitRefused = false;
     if (uploadingFiles.size > 0) {
       // Refused, not queued: an optional file would otherwise go out empty while the guest thinks it is attached.
       Log.d('PublicForm', `submit refused: ${uploadingFiles.size} file(s) still uploading`);
-      error = m.form_guest_file_wait_upload();
+      uploadWaitRefused = true;
       return;
     }
     const missing = firstMissingAnswer(visibleItems, selections, gridSwitch);
@@ -549,8 +556,8 @@
           {m.form_guest_view_error_order_empty()}
         </p>
       {/if}
-      {#if error}
-        <p class="text-red-err mt-4 text-center text-sm font-medium">{error}</p>
+      {#if shownError}
+        <p class="text-red-err mt-4 text-center text-sm font-medium">{shownError}</p>
       {/if}
 
       {#if hasProductGrid && !price.priceUnavailable}

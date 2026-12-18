@@ -2106,7 +2106,10 @@
     // The return to the SCREEN, not the visibility API: an Android activity paused with its page
     // `visible` never fires `visibilitychange` (see `handleScreenChange`).
     const stopListingOnScreen = onAppScreenChange((onScreen) => {
-      if (onScreen) handleReconnect('foreground');
+      if (!onScreen) return;
+      handleReconnect('foreground');
+      // The listing a live event asked for while the app was off screen (it was held, not sent).
+      if (globalSession.isLoggedIn) void globalChannels.listOwedOnReturn(channelsCtx());
     });
 
     // The refresh endpoint is the only place that learns a session is dead, and it can learn it

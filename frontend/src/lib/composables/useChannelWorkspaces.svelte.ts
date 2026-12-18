@@ -1,4 +1,5 @@
 import { swallowed } from '$lib/utils/swallowed';
+import { isAppOnScreen } from '$lib/utils/appForeground';
 import { communityHasUnread } from '$lib/utils/unreadTotal';
 import { releaseAppLockHold } from '$lib/stores/callAnswerUnlock.svelte';
 import { SvelteMap, SvelteSet } from 'svelte/reactivity';
@@ -297,6 +298,15 @@ export function useChannelWorkspaces() {
   let isLoadingWorkspaces = $state(false);
   /** A join landed while a listing was in flight; that listing's answer predates it. */
   let joinedCommunityReloadOwed = false;
+  /**
+   * A listing an event asked for while the app was OFF SCREEN, held for the return: the session it was
+   * asked in and what asked. A backgrounded Android WebView keeps running JS while the OS parks its
+   * network after a few seconds, so a listing started then cannot answer - its reads sit on the wire
+   * for the whole 20 s head deadline and end as warnings (Mi 9T, 2026-12-18: six on
+   * `distribution-group` and `members`). Nobody is looking at the sidebar anyway, and the return to the
+   * screen lists once (`listOwedOnReturn`).
+   */
+  let listingOwedOnReturn: { session: number; why: string } | null = null;
   /**
    * A reconnect or a foreground landed while a listing was in flight, and was not that listing's own
    * traffic (see {@link retryFailedListing}). If that listing then gives up, it gave up on the link
@@ -2004,6 +2014,13 @@ export function useChannelWorkspaces() {
   /** One listing, owed again if one was in flight (its answer predates the event named by `why`). */
   async function listOnceOwedIfBusy(ctx: ChannelWorkspaceContext, why: string): Promise<void> {
     const session = currentSalonSession();
+    if (!isAppOnScreen()) {
+      listingOwedOnReturn = { session, why };
+      ctx.log(
+        `[WORKSPACE-LOAD] ${why} while the app is off screen - the listing waits for the return`
+      );
+      return;
+    }
     const ran = await loadChannelWorkspacesFromBackend(ctx);
     if (ran) return;
     // A listing that outlived its session also answers false; the event it carried left with it.
@@ -2012,6 +2029,24 @@ export function useChannelWorkspaces() {
       return;
     }
     joinedCommunityReloadOwed = true;
+  }
+
+  /**
+   * The app is back on screen: runs the listing an event asked for while it was off screen, once. A
+   * listing owed to a session that signed out meanwhile is dropped, said once.
+   */
+  async function listOwedOnReturn(ctx: ChannelWorkspaceContext): Promise<void> {
+    const owed = listingOwedOnReturn;
+    if (!owed) return;
+    listingOwedOnReturn = null;
+    if (!isCurrentSalonSession(owed.session)) {
+      ctx.log(
+        `[WORKSPACE-LOAD] ${owed.why}'s listing not owed on the return: its session signed out`
+      );
+      return;
+    }
+    ctx.log(`[WORKSPACE-LOAD] back on screen - listing owed by ${owed.why}`);
+    await listOnceOwedIfBusy(ctx, owed.why);
   }
 
   /** Creates a new workspace with the given name, loads its default channels, then auto-selects the first channel. */
@@ -3231,6 +3266,8 @@ export function useChannelWorkspaces() {
     isCommunityUnknownToEvent,
     hydrateJoinedCommunity,
     resyncAfterLiveStreamGap,
+    /** Runs the listing an event asked for while the app was off screen (once, at the return). */
+    listOwedOnReturn,
     /** Records the community of a channel the user was just added to in-session (no relaunch needed). */
     registerJoinedChannel,
     /** Enters a private salon an admin can see but has not joined, then re-reads the community. */

@@ -1902,6 +1902,27 @@ describe('useChannelWorkspaces - hydrateJoinedCommunity', () => {
     expect(listUserWorkspaces).toHaveBeenCalledTimes(1);
   });
 
+  it('holds the listing while the app is off screen and runs it once at the return', async () => {
+    const api = useChannelWorkspaces();
+    const ctx = makeContext();
+    api.ensureWorkspaceForChannelEvent(event);
+    (window as unknown as Record<string, unknown>).__canariForeground = false;
+    try {
+      await api.hydrateJoinedCommunity(ctx);
+      await api.resyncAfterLiveStreamGap(ctx);
+      // A parked network cannot answer: nothing is asked while nobody is looking.
+      expect(listUserWorkspaces).not.toHaveBeenCalled();
+      expect(listChannels).not.toHaveBeenCalled();
+    } finally {
+      delete (window as unknown as Record<string, unknown>).__canariForeground;
+    }
+    await api.listOwedOnReturn(ctx);
+    expect(listUserWorkspaces).toHaveBeenCalledTimes(1);
+    // Owed once, not per event: a second return lists nothing.
+    await api.listOwedOnReturn(ctx);
+    expect(listUserWorkspaces).toHaveBeenCalledTimes(1);
+  });
+
   it('owes the join one more listing when one was already in flight', async () => {
     let releaseFirst: (value: WorkspaceDto[]) => void = () => {};
     listUserWorkspaces.mockReset();
