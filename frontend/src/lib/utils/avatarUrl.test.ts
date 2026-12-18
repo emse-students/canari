@@ -60,6 +60,21 @@ describe('avatarUrl', () => {
     expect(avatarUrl('u1', NOON)).not.toContain('?t=');
   });
 
+  it('names the photo version as ?v= beside the token, and only when it has the stated shape', () => {
+    setAvatarToken(`${SID}.20000.${'A'.repeat(43)}`);
+    const url = new URL(avatarUrl('u1', NOON, '769b206a3f59eae2'));
+    expect(url.searchParams.get('v')).toBe('769b206a3f59eae2');
+    expect(url.searchParams.get('t')).toContain(SID);
+    // Unsigned, a version is still the only query part.
+    setAvatarToken(null);
+    expect(avatarUrl('u1', NOON, '769b206a3f59eae2')).toMatch(/\/avatar\?v=769b206a3f59eae2$/);
+    // Anything else must never shape a URL: it is dropped, the address revalidates as before.
+    for (const bad of ['', 'ABC', '../../x', '769b206a3f59eae2&t=x', '769B206A3F59EAE2']) {
+      expect(avatarUrl('u1', NOON, bad)).not.toContain('v=');
+    }
+    expect(avatarUrl('u1', NOON)).not.toContain('v=');
+  });
+
   it('forgets the token when the session ends', () => {
     setAvatarToken(`${SID}.20000.mac`);
     setAvatarToken(null);

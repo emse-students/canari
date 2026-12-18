@@ -4513,3 +4513,119 @@ left alone, a label never rewritten, no old id left in a rich fixture, the exact
 `FormsManagerList.svelte.test.ts` (the action, one copy for two taps, the refusal branch). The reading on dev PASSED on `1.8.5-alpha.3` (2026-12-02, [sitting](../../device-verification.md#the-web-and-dev-readings-of-2026-12-02-185-alpha3-seats-on-dev-and-read-only-production)).
 
 **The fill page's Back arrow returns to where it was opened (2026-12-13).** In the native shell `openFormView(href, from)` and the editor's "Voir le formulaire" navigate in place with the opening page as `?redirect=` (`formViewHrefFrom`), which `leaveForm` in `routes/forms/[id]/+page.svelte` already honoured; without it Back landed on the feed. Test: `openFormView.test.ts`.
+
+## A quota per option (G-QUOTA, 2026-12-17)
+
+"Navette : 50 places", "menu vegetarien : 30". A CHOICE question's option may carry `quota`, a whole number from 1
+to 100000 (absent: no limit). It is a second ceiling beside `maxSubmissions`, counted by the SAME writers under the
+SAME lock (`lockFormSeats`), so two people cannot take the last place of an option any more than the last seat of
+the form. The rule is `apps/social-service/src/forms/option-quota.ts`; the client reads it through
+`frontend/src/lib/forms/optionQuota.ts` and never counts.
+
+- **Stored in `forms.items` (jsonb): no migration.** `FormOptionDto.quota` (`@IsInt @Min(1) @Max`); the save
+  (`normaliseOptionQuotas`, beside `normaliseChoiceNotes`) drops it, with a warn line, from a non-choice question,
+  an "Autre" option, an option with no id or a value out of range: the editor cannot draw those, so it is a
+  correction and not a refusal.
+- **Which answers hold a place of an option** (`QUOTA_COUNTED_SQL`): the rows that hold a seat (`seatHoldingWhere`:
+  paid, free, cash waiting, an online payment within its hold, a promoted one within its hold) AND the rows on the
+  waiting list (they are promised a seat, so a pick of a limited option is theirs) - EXCEPT a waiting answer whose
+  person also has a `paid_over_capacity` answer on the form (below), which holds no phantom place. A `paid_over_capacity`,
+  cancelled, expired or refunded row frees its pick. The hold's own clock (`PENDING_HOLD_CUTOFF_SQL`) is read in the
+  statement, so a lapsed hold frees its place with no job. Single choices and multiple choices are both counted
+  (`jsonb_array_elements_text`, one pick per element).
+- **Three writers, one count.** `submit` (after the form's own capacity check, the row a retry reuses excluded by
+  id, so a person never counts against themselves), `editAnswer` (only a pick the row did NOT already hold takes a
+  place: lowering a quota below the picks that exist never locks anybody out of correcting another question) and
+  `markPaid` (a late payment whose option was filled meanwhile lands `paid_over_capacity`, ERROR line "refund
+  owed", the outcome of a full form). A refusal is `400 OPTION_FULL` naming the question (`itemId`); **a full
+  option refuses, it never joins the waiting list** (the list queues for seats of the FORM; an option has no queue).
+- **ONE DOOR for a row that re-enters the count** (review of #5002). A row that holds no place (expired, cancelled,
+  over capacity, a lapsed hold) counts again the moment a write makes it `pending`, `pending_cash`, `paid`, `free`
+  or `payment_due`. Every such write asks `option-quota.ts` first, UNDER `lockFormSeats`, with the row itself left
+  out of the count: `optionsOverbookedByRow` (answers the options that would be overbooked) and its refusing twin
+  `assertRowReenters` (`OPTION_FULL`). Every transition from a NOT counted status to a counted one, and who checks:
+
+  | Transition | Writer | Checked by |
+  | --- | --- | --- |
+  | (none) -> `pending` / `free` / `pending_cash` / `payment_due` | `submit` (a new row, or the reused pending one, itself excluded) | `assertOptionPlaces` |
+  | counted -> counted, a changed pick | `editAnswer` | `assertOptionPlaces`, only for a pick not already held |
+  | `expired` / `cancelled` / lapsed `pending` or `payment_due` -> `pending` | `resumePayment` | `assertRowReenters`, before the settle at Lydia AND under the lock, capped form or not |
+  | `expired` / `cancelled` / lapsed -> `pending_cash` | `switchToCash` | `assertRowReenters`, before the cancel at Lydia AND under the lock (`finishCashSwitch`), capped form or not |
+  | `expired` / `cancelled` / lapsed -> `paid` | `markPaid`, so the Lydia callback, the return page, the reconciliation sweep and the late-payment path | `optionsOverbookedByRow` in the `!holdsSeat` branch: lands `paid_over_capacity` |
+  | `paid_over_capacity` -> `paid` (its waiting twin deleted) | `planPromotion`, the choke point of the automatic AND the manual promotion | `optionsOverbookedByRow`, the waiting twin excluded too: a filled option leaves it over capacity (WARN, refund owed) and the waiting twin STAYS waiting (see below) |
+  | `pending` -> `payment_due` (restore, a resume of a promoted answer that could not issue its request) | `releaseUnissuedRow` / `moveLockedSubmission` | nothing: the row counted while `pending`, and comes back with its hold counted from the PROMOTION, so a lapsed one is simply no longer counted - it never re-enters |
+  | a pick moved OFF a limited option (frees a place) | `editAnswer` | promotes the waiting list in the SAME transaction (`promoteFromWaitlist`, trigger `answer-edit`), told after the commit, like every freeing that writes a row |
+  | `waiting` -> `free` / `pending_cash` / `payment_due` | the promotion | nothing: `waiting` already counts (QUOTA_COUNTED_SQL) |
+  | `pending_cash` -> `paid`, `pending` -> `payment_due`, any counted -> `cancelled` / `expired` / `refunded` | manager actions, the expiry job, refunds, account erasure | nothing: counted to counted, or only a release |
+
+  There is no manager "mark paid" and no "refund undone" write. A new writer of `paymentStatus` that moves a row
+  INTO the counted statuses calls the door, or the quota is oversold. **Judgement calls**: `waiting` rows count
+  toward a quota (they are promised a seat); and a `paid_over_capacity` answer whose option filled stays over
+  capacity when its turn comes (a refund stays owed) instead of overbooking. **Its waiting twin then STAYS
+  waiting** (`planPromotion` answers null): promoting it to `payment_due` would ask the person to pay twice, and
+  `resumePayment` would refuse it as an answer already given while its seat sat held for nothing. It keeps its rank,
+  but it holds NO place of any option while its twin is over capacity (`QUOTA_COUNTED_SQL`): it only converts when a
+  place exists, and `planPromotion` asks the one door for the twin's picks (the waiting row and the twin left out)
+  before it converts, so the conversion cannot overbook. The same check guards a plain waiting answer: one whose own
+  option filled meanwhile (a quota lowered, a refunded twin whose pick counts again) stays waiting too. The
+  automatic promotion passes to the NEXT in line (the list is read again past the answers that stayed, so the head
+  never blocks it); the promotion by hand answers 409, in two words: `WAITLIST_PAID_TWIN_FULL` (the person already paid, a refund is owed) or `WAITLIST_OPTION_FULL` (no place is left on its option, nothing was paid) - `planPromotion` returns which (`PromotionStay`), the client words each (`form_refusal_waitlist_paid_twin_full`, `form_refusal_waitlist_option_full`) and moves nothing; nobody is told, since the notice follows a promotion. **The state is accused ONCE, where
+  it is entered**: `markPaid` logs the refund owed at ERROR when the payment lands over capacity; each promotion
+  pass only logs at debug that the answer stays. **The manager's list says it**: `getSubmissions` marks such an
+  answer `paidTwinOverCapacity` and the status pill reads "En attente · a deja paye, remboursement du".
+  It leaves the list when the refund is made (the twin becomes `refunded`, the waiting answer counts again) or
+  when a place exists and a later promotion converts it.
+  **The pre-settle checks** of `resumePayment` and `switchToCash` skip a row that holds its own seat (a quota lowered
+  by a manager after the pick was taken never locks that person out of paying). **The settle speaks first**: a `FORM_FULL` or
+  `OPTION_FULL` raised before the settle of a row that names a request first READS that request (read-only,
+  `paidBeforeFullRefusal`): read paid, it is recorded like a callback (`markPaid`, over capacity when nothing is
+  left: a refund is owed) and the payer is answered `alreadyPaid`; read open, declined or cancelled, the refusal
+  stands; a read that fails NOW or answers `unknown` is `PREVIOUS_PAYMENT_OPEN`, as the settle itself answers an unknown
+  state; a request that can NEVER be read (no `request_uuid`, written before migration 084, or no recorded Business)
+  is `PREVIOUS_PAYMENT_UNVERIFIED` (accused at WARN: no promise of a wait, the payer is sent to the organisers, as for
+  any earlier request that stays unverifiable) - never "no place left" over money that may have left the account. **The hold is judged again under the
+  lock** (`resumePayment`, database clock): one that lapsed during the call to Lydia asks for the form's capacity
+  AND the option's places again, so it cannot re-enter over a full quota (the old "decided once" rule, which
+  let it, is gone; a refusal then comes after the request was cancelled, nothing charged, the answer retryable). The person and the managers are told
+  of a `paid_over_capacity` by the same channels whatever its cause (return page, responses list, organiser bell,
+  guest receipt), and since #5002 those texts name "the form or an option" instead of "the form".
+- **Not on an anonymous form**: its answers wait in `form_answer_held` for their batch, outside the rows counted.
+  One more pair of the shared option rule, `FORM_ANONYMOUS_OPTION_QUOTA` (`anonymous` with `hasOptionQuota`), both
+  copies byte for byte, so the editor shuts the switch and the save bar says why, in either order of clicks.
+- **The page is told which options are full**: `fullOptions: [{ itemId, optionId }]` on `check` (`hasSubmission`) and
+  on the public read (`getPublic`, on the allowlist). `FormQuestion` greys a full option, badges it "Complet" and
+  suffixes it in a drop-down; the member page keeps open a full option the person already holds while changing their
+  answer (`isOptionShutFor`). A refusal `OPTION_FULL` re-reads the list (the option filled while they typed) and says
+  "Cette option est complete" (`form_option_full_refused`).
+- **The editor**: a "Places" field per option in `ChoiceOptionsEditor`, offered where the forms service stores the
+  answers (`offerChoiceNotes`: not a booking space), never on "Autre"; `quotaPayload` sends no key for an empty,
+  zero, fractional or huge field.
+- **[LEGACY]** An app older than this sends a full option's answer like any other and reads `400 OPTION_FULL` as the
+  generic "answer refused" sentence (the code is unknown to it); an old editor round-trips `quota` through its
+  `...option` spread, so it never erases one.
+
+**Tests.** `option-quota.spec.ts` (the pure rules), `option-quota.integration.spec.ts` (PostgreSQL: each status,
+single and multiple choice, a lapsed hold, a retry's own row, three concurrent submits taking ONE place, an edit
+that keeps and one that switches, a late payment over and under the quota; mutation-checked: the submit call, the
+edit call, the late-payment block, the waiting rows, the resume check, the cash-switch check and the promotion
+check each removed makes it fail; also a hidden conditional answer counted nowhere, an update of an anonymous form
+carrying a quota refused, a duplicate keeping the quota, `fullOptions` asking the database nothing with no quota), `optionQuota.test.ts`,
+`itemsPayload.test.ts`, `FormQuestion.svelte.test.ts`, `ChoiceOptionsEditor.svelte.test.ts`,
+`formOptionRules.test.ts`. **Not read on a phone or on dev.**
+
+## The accounting columns of the export (G-EXPORT, 2026-12-17)
+
+A paid form's sheet gains two columns after "Statut": **how it was paid** and **the Lydia reference**, so a
+treasurer reconciles the sheet with the statement row by row. A free form has neither column. **The method is
+DERIVED from the row** (`payment-method.ts`, review of #5002), because the database stores `'cash'` for cash alone:
+an online payment leaves `paymentMethod` NULL and names `paymentRequestId` / `stripeSessionId`, a free or fully
+discounted row names nothing. So: ONLY where money landed (`paid`, `paid_over_capacity`, `refunded`): `cash` -> cash; a request id on the row, or
+`totalPaid > 0` -> `online`. Every other status (pending, expired, cancelled, cash expected, free) is blank, even when
+the row still names a request: nobody paid by it. The reference is the Lydia request id, written for an online row only. The
+words travel as every other (the server owns none): `ExportLabels.method`, `.reference` and `.methods` (derived
+method to word), built by `exportLabels()`. A build older than the columns sends none, and the export is then
+written without them, with a `[LEGACY]` debug line (never a refusal). A method with no word is written as its key
+and accused at warn, like a status. The per-option totals of the audit's G-EXPORT already exist for a priced grid
+(the "Articles" and "Totaux" sheets) and as the managers' summary (G-RESULTS). The responses table's "Payé · Lydia" pill reads the same rule (`frontend/src/lib/forms/paymentMethod.ts`): a
+paid row that is not cash and charged something was paid online (the list carries no request id). Tests: `forms.service.export.spec.ts` (fixtures with the real stored shape), `payment-method.spec.ts`,
+`export-labels.spec.ts`, `exportLabels.test.ts`.

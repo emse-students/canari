@@ -79,11 +79,13 @@ maybe('Lydia refunds against PostgreSQL', () => {
          "lydiaOnboardingComplete" boolean NOT NULL DEFAULT false)`
     );
     await admin.query(
-      // The capacity and the waiting list a freed seat is promoted on (migration 183).
+      // The capacity and the waiting list a freed seat is promoted on (migration 183); `items` is read by
+      // the promotion's option-quota check (`planPromotion`).
       `CREATE TABLE forms (id uuid PRIMARY KEY, "grantsCotisation" boolean NOT NULL DEFAULT false,
          "maxSubmissions" integer NULL, "cashPaymentExpiryDays" integer NULL,
          "deletedAt" timestamptz NULL, "allowOnlinePayment" boolean NOT NULL DEFAULT true,
-         "allowCashPayment" boolean NOT NULL DEFAULT false, "associationId" uuid NULL)`
+         "allowCashPayment" boolean NOT NULL DEFAULT false, "associationId" uuid NULL,
+         items jsonb NOT NULL DEFAULT '[]')`
     );
     // Migration 120 from the file, twice: it must be idempotent. On the admin connection, so its
     // `SET lock_timeout` does not stay on a pool connection.
