@@ -1,0 +1,62 @@
+/**
+ * How the referents' space words what the signed chain holds: an act of the journal, a phone's platform.
+ */
+import { m } from '$lib/paraglide/messages';
+import type { JournalAction, StrongAct } from './native';
+
+/** The platform byte of a device card (`PLATFORM_*` in `mls-core/src/vss/chain.rs`). */
+export function platformName(platform: number): string {
+  if (platform === 1) return m.vss_ref_platform_android();
+  if (platform === 2) return m.vss_ref_platform_ios();
+  return m.vss_ref_platform_other();
+}
+
+function strongText(act: StrongAct, nameOf: (account: string) => string): string {
+  if (act.kind === 'add-device') {
+    return m.vss_ref_act_add_device({
+      name: nameOf(act.account),
+      platform: platformName(act.platform),
+    });
+  }
+  if (act.kind === 'remove-referents') {
+    return m.vss_ref_act_remove({ names: act.accounts.map(nameOf).join(', ') });
+  }
+  return m.vss_ref_act_succeed({ name: nameOf(act.account) });
+}
+
+/**
+ * One line of the journal: who did what.
+ *
+ * @param author the name of who signed, null when their phone was in post nowhere.
+ */
+export function journalLine(
+  action: JournalAction,
+  author: string | null,
+  nameOf: (account: string) => string
+): string {
+  const who = author ?? m.vss_ref_act_nobody();
+  switch (action.kind) {
+    case 'genesis':
+      return m.vss_ref_act_genesis({ who });
+    case 'add-referent':
+      return m.vss_ref_act_add_referent({ who, name: nameOf(action.account) });
+    case 'confirm-referent':
+      return m.vss_ref_act_confirm({ who, name: nameOf(action.account) });
+    case 'add-own-device':
+      return m.vss_ref_act_add_own({ who, platform: platformName(action.platform) });
+    case 'remove-own-device':
+      return m.vss_ref_act_remove_own({ who });
+    case 'leave':
+      return m.vss_ref_act_leave({ who });
+    case 'publish-form':
+      return m.vss_ref_act_publish({ who });
+    case 'propose':
+      return m.vss_ref_act_propose({ who, act: strongText(action.act, nameOf) });
+    case 'approve':
+      return m.vss_ref_act_approve({ who });
+    case 'withdraw-proposal':
+      return m.vss_ref_act_withdraw({ who });
+    case 'strong':
+      return m.vss_ref_act_strong({ who, act: strongText(action.act, nameOf) });
+  }
+}

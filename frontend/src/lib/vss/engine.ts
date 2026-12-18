@@ -7,6 +7,14 @@ import { loadMlsWasmModule, type MlsWasmBindings } from '$lib/mls-client/mlsWasm
  * - `dropped`: the server said yes, and what was sent is not in the log it serves;
  * - `readers-changed`: somebody the screen did not show would read what is about to be sent;
  * - `no-session`: the member who asked to sign is no longer signed in.
+ *
+ * And those of the referents' native side (`src-tauri/src/commands/vss.rs`):
+ * - `diverged`: the server's log differs from the one this phone holds;
+ * - `locked`: the space is closed, its key dropped;
+ * - `phone-only`: no referent key may live in this build;
+ * - `dismissed`: the biometric sheet was closed;
+ * - `key-absent`, `device-mismatch`: the keystore no longer holds the device this phone recorded;
+ * - `not-the-scanned-chain`: a newcomer's first chain lacks the head scanned face to face.
  */
 export type VssRefusalCode =
   | 'malformed'
@@ -24,7 +32,14 @@ export type VssRefusalCode =
   | 'document'
   | 'dropped'
   | 'readers-changed'
-  | 'no-session';
+  | 'no-session'
+  | 'diverged'
+  | 'locked'
+  | 'phone-only'
+  | 'dismissed'
+  | 'key-absent'
+  | 'device-mismatch'
+  | 'not-the-scanned-chain';
 
 /** A refusal decided on this device, carried as a code. */
 export class VssError extends Error {
@@ -51,4 +66,14 @@ export function vssEngine(): Promise<MlsWasmBindings> {
 /** A dispositif's id as the rules sign it: its bytes, where the API writes a UUID. */
 export function dispositifHex(id: string): string {
   return id.replaceAll('-', '').toLowerCase();
+}
+
+/** The API's UUID of a dispositif whose bytes a scanned code carried. */
+export function dispositifUuid(hex: string): string {
+  return [8, 4, 4, 4, 12]
+    .reduce<{ parts: string[]; at: number }>(
+      ({ parts, at }, n) => ({ parts: [...parts, hex.slice(at, at + n)], at: at + n }),
+      { parts: [], at: 0 }
+    )
+    .parts.join('-');
 }

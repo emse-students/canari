@@ -37,6 +37,7 @@ pub mod push;
 pub mod push_registration;
 pub mod seen_posts;
 pub mod storage;
+pub mod vss;
 
 #[cfg(test)]
 mod android_ipc_guard {

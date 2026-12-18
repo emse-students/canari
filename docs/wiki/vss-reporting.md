@@ -1,7 +1,7 @@
 # VSS reporting - the HVSSD scheme hosted in Canari (design, 2026-12-15)
 
-**Status: designed with the owner on 2026-12-15; slices 1 (core and server) and 2 (the
-depositor's pages) built, closed behind `VSS_ENABLED`. How it is sealed:
+**Status: designed with the owner on 2026-12-15; slices 1 (core and server), 2 (the
+depositor's pages) and 3a (the referents' space) built, closed behind `VSS_ENABLED`. How it is sealed:
 [vss-dossiers](protocols/vss-dossiers.md) (2026-12-17), which replaced "one MLS group per dossier".** Entry
 [vss-reporting-scheme](backlog.d/vss-reporting-scheme.md); decisions
 [2026-12-15](decisions/2026-12-15/the-vss-reporting-scheme-framing.md).
@@ -212,6 +212,34 @@ with the code). By address only: no menu entry leads there yet.
   (`lib/vss/prose.ts`): one referent alone could otherwise learn the address, or the account, of every visitor.
 - **The form takes** short and long texts, single and multiple choices, lists, scales and text blocks.
 
+## The referents' space
+
+`/vss/referents` (the schemes this account serves), `/vss/referents/<id>` (its dossiers),
+`.../dossiers/<dossier>`, `.../team`, `.../document`, `/vss/referents/join`. Signed in, phone app only;
+`isReportingPath` leaves it out.
+
+- **The door**: the biometric sheet at every entry; the space closes when it is left or the app goes to
+  the background, and the key is dropped from the native side. The web app says it opens on a phone.
+- **Opening a scheme**: an administrator creates it from the platform page (name, root, demonstration);
+  the root then opens it from their phone, which signs the first entry. The confirmation says that no
+  recovery key exists.
+- **Joining, face to face**: the newcomer scans the INVITATION on a referent's screen (the scheme and
+  the chain head that phone holds), then shows their CARD, which the referent scans and signs. The
+  same two codes add one's own second phone, or a colleague's lost phone (root alone, else proposed and
+  approved by a second confirmed referent). Nothing of either passes through the server.
+- **Opening a scheme's page does the work its logs owe from this phone**: a new key where a referent
+  left, the past handed to each newcomer, a faulty seal told. That walk IS the handover, and it resumes
+  after an interruption because what is owed is read from the logs.
+- **The team page**: who is in post (root, confirmed), their phones and platforms, confirmations,
+  removals (with whom the removed person coopted), succession, leaving, the proposals waiting for a
+  second signature, and the journal of every act.
+- **A dossier**: the report under the form it was filed with, then the talk. A signed report shows the
+  account it claims, marked NOT YET CHECKED (slice 3b).
+- **The document**: the referents' names, the welcome, the emergency contacts, the form (the Canari
+  builder offering the report's question types only) and the acknowledgement. It is judged as every
+  depositor's app will judge it before it is signed.
+- **A removed referent** is told so, and wipes this phone's key and memory in one gesture.
+
 ## Open
 
 - **Numbers owed by the referents**: retention after closure, erase delay, the answer delay stated
@@ -222,5 +250,11 @@ with the code). By address only: no menu entry leads there yet.
 1. Core and server: the sealing and chain rules, dispositifs, the unauthenticated routes,
    proof-of-work, the switch.
 2. Depositor: the form, the deposit, the follow-up code, the chat.
-3. Referents: the locked space, states, tags, handover, notifications and the reminder.
-4. Life cycle: retention, deferred erase, consented export, emergency resources, acknowledgement.
+3. Referents, in two parts. **3a (built)**: the locked space, the team and its acts, cooptation face to
+   face, reading and answering, the handover walk, the signed document, the administrator's creation.
+   **3b**: the private tags (the notes log), the CHECK of a signed report, the neutral notifications,
+   attachments, no preview in the app switcher, the deleted colleague's notice, and handing back the
+   entries a restored server lost.
+4. Life cycle: the states (received, taken in charge, closed, withdrawn) and the one reminder they
+   decide, retention, deferred erase, consented export. The states moved here from 3 (2026-12-18): the
+   protocol already carried them with the life cycle, and the reminder is read from them.

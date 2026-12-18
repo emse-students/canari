@@ -1,0 +1,137 @@
+<script lang="ts">
+  import { onMount } from 'svelte';
+  import { RefreshCw } from '@lucide/svelte';
+  import { page } from '$app/state';
+  import PageContainer from '$lib/components/layout/PageContainer.svelte';
+  import PageHeader from '$lib/components/layout/PageHeader.svelte';
+  import Button from '$lib/components/ui/Button.svelte';
+  import ReportAnswers from '$lib/components/vss/ReportAnswers.svelte';
+  import Talk from '$lib/components/vss/Talk.svelte';
+  import { guardUnsavedChanges } from '$lib/navigation/unsavedChanges';
+  import { m } from '$lib/paraglide/messages';
+  import { Log } from '$lib/utils/Log';
+  import { resolveUserDisplayName } from '$lib/utils/users/displayName';
+  import { readDocument } from '$lib/vss/anonymousApi';
+  import { readSignedDocument, type SchemeDocument } from '$lib/vss/document';
+  import { InDoubt, OpenDossier, referentSession, Team } from '$lib/vss/referent/space.svelte';
+  import { failureMessage, referentName } from '$lib/vss/wording';
+
+  /**
+   * ONE DOSSIER, read on this phone with its key: the report under the form it was filed with, then the
+   * talk. What this log owes from this phone (a new key, a newcomer's keys) is done before anything is
+   * written in it.
+   */
+  const id = $derived(page.params.id ?? '');
+  const dossierId = $derived(page.params.dossier ?? '');
+  const team = $derived(new Team(id));
+  const dossier = $derived(new OpenDossier(team, dossierId));
+
+  let filed = $state<SchemeDocument | null>(null);
+  let failure = $state('');
+  let loaded = $state(false);
+  let sending = $state(false);
+  let text = $state('');
+  let claimedName = $state<string | null>(null);
+
+  guardUnsavedChanges(() => text.trim().length > 0, m.vss_ref_message_leave);
+
+  const nameOf = (account: string) => referentName(account, team.document, filed);
+
+  async function load(): Promise<void> {
+    failure = '';
+    try {
+      await team.sync();
+      await dossier.sync();
+      await dossier.upkeep();
+      const view = dossier.view;
+      if (view) {
+        filed =
+          view.form === team.view?.form
+            ? team.document
+            : await readSignedDocument(await readDocument(id, view.form), view.form);
+      }
+      const identity = dossier.report?.identity;
+      claimedName = identity ? await resolveUserDisplayName(identity.account) : null;
+    } catch (e) {
+      Log.d('VSS', 'the dossier was not read', e);
+      failure = failureMessage(e);
+    } finally {
+      loaded = true;
+    }
+  }
+
+  async function send(wanted: string): Promise<boolean> {
+    sending = true;
+    failure = '';
+    try {
+      if (dossier.pending) await dossier.retry();
+      await dossier.send(wanted);
+      return true;
+    } catch (e) {
+      Log.d('VSS', 'the message was not sent', e);
+      failure = e instanceof InDoubt ? m.vss_ref_in_doubt() : failureMessage(e);
+      return false;
+    } finally {
+      sending = false;
+    }
+  }
+
+  onMount(() => void load());
+</script>
+
+<PageContainer width="reading">
+  <PageHeader title={m.vss_ref_dossier()} backHref={`/vss/referents/${id}`} />
+  <div class="space-y-6">
+    {#if failure}
+      <p class="text-red-err text-sm" role="alert">{failure}</p>
+      <Button variant="secondary" onclick={() => void load()}>
+        <RefreshCw size={16} class="mr-1.5" />{m.common_retry_button()}
+      </Button>
+    {/if}
+    {#if dossier.lost}<p class="text-red-err text-sm" role="alert">
+        {m.vss_ref_server_lost()}
+      </p>{/if}
+    {#if dossier.view?.forked}
+      <p class="text-red-err text-sm" role="alert">{m.vss_ref_forked()}</p>
+    {/if}
+
+    {#if !loaded}
+      <p class="text-text-muted py-16 text-center text-sm" role="status">{m.common_loading()}</p>
+    {:else if dossier.view}
+      <section class="border-cn-border bg-cn-surface space-y-3 rounded-2xl border p-5">
+        <h2 class="text-text-main font-bold">{m.vss_ref_report()}</h2>
+        {#if dossier.report?.identity}
+          <p class="bg-amber-warn/15 text-amber-warn-text rounded-xl p-3 text-sm" role="note">
+            {m.vss_ref_identity_claimed({ name: claimedName ?? dossier.report.identity.account })}
+          </p>
+        {:else}
+          <p class="text-text-muted text-sm">{m.vss_ref_anonymous()}</p>
+        {/if}
+        {#if dossier.report && filed}
+          <ReportAnswers document={filed} answers={dossier.report.answers} />
+        {:else}
+          <p class="text-text-muted text-sm"><em>{m.vss_talk_unreadable()}</em></p>
+        {/if}
+      </section>
+
+      {#if dossier.view.excluded.length > 0}
+        <p class="text-text-muted text-sm">
+          {m.vss_ref_excluded({ count: dossier.view.excluded.length })}
+        </p>
+      {/if}
+
+      <section class="space-y-3">
+        <h2 class="text-text-main font-bold">{m.vss_talk_title()}</h2>
+        <Talk
+          lines={dossier.talk}
+          {nameOf}
+          onSend={send}
+          {sending}
+          bind:text
+          me={referentSession.account}
+          closed={dossier.view.holdsKey ? undefined : m.vss_ref_no_key()}
+        />
+      </section>
+    {/if}
+  </div>
+</PageContainer>

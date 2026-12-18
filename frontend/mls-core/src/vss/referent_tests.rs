@@ -1,0 +1,191 @@
+//! The referent's side: keys from the stored secret, the memory of a log, the cards scanned face to
+//! face, and a whole handover through the views the screens read.
+
+use base64::Engine;
+use base64::engine::general_purpose::STANDARD;
+use serde_json::json;
+
+use super::VssError;
+use super::chain::{Chain, ChainAction};
+use super::dossier::Dossier;
+use super::referent::{
+    card_bytes, chain_action, chain_view, device_keys, dossier_view, dossier_write, pack,
+    read_card, reconcile, unpack,
+};
+use super::tests::{Case, DISPOSITIF, PHONE, World, keys};
+
+#[test]
+fn a_stored_secret_gives_the_same_device_every_time() {
+    let secret = [5u8; 32];
+    let a = device_keys(&secret).unwrap();
+    let b = device_keys(&secret).unwrap();
+    assert_eq!(a.id(), b.id());
+    assert_eq!(a.hpke_public(), b.hpke_public());
+    assert_ne!(device_keys(&[6u8; 32]).unwrap().id(), a.id());
+}
+
+#[test]
+fn a_held_log_is_never_shortened_nor_replaced() {
+    let (a, b, c) = (vec![1u8], vec![2u8], vec![3u8]);
+    let held = vec![a.clone(), b.clone()];
+    let longer = reconcile(&held, &[a.clone(), b.clone(), c.clone()]).unwrap();
+    assert_eq!(longer.entries.len(), 3);
+    assert!(longer.give_back.is_empty());
+    let restored = reconcile(&held, std::slice::from_ref(&a)).unwrap();
+    assert_eq!(restored.entries, held);
+    assert_eq!(restored.give_back, vec![b.clone()]);
+    assert_eq!(reconcile(&held, &[a, c]), Err(VssError::Diverged));
+    assert_eq!(unpack(&pack(&held)).unwrap(), held);
+    assert_eq!(unpack(&[0, 0, 0, 9, 1]), Err(VssError::Malformed));
+}
+
+#[test]
+fn a_card_names_the_account_its_device_accepted() {
+    let device = keys();
+    let bytes = card_bytes(&DISPOSITIF, "newcomer", &device, PHONE);
+    let (account, card) = read_card(&DISPOSITIF, &bytes).unwrap();
+    assert_eq!((account.as_str(), card.id), ("newcomer", device.id()));
+    // The same card relabelled for another account, or shown in another scheme, is refused.
+    let mut other = card_bytes(&DISPOSITIF, "intruder", &device, PHONE);
+    let tail = bytes.len() - 129;
+    other.truncate(other.len() - 129);
+    other.extend_from_slice(&bytes[tail..]);
+    assert_eq!(read_card(&DISPOSITIF, &other), Err(VssError::Refused));
+    assert_eq!(read_card(&[1; 16], &bytes), Err(VssError::Refused));
+}
+
+#[test]
+fn a_coopted_referent_is_handed_the_whole_dossier_through_the_screens() {
+    let root = keys();
+    let mut world = World::new(&root);
+    let mut case = Case::open(&world, &[]);
+
+    // The newcomer's screen shows a card; the root scans it and coopts them.
+    let newcomer = keys();
+    let shown = STANDARD.encode(card_bytes(&DISPOSITIF, "newcomer", &newcomer, PHONE));
+    let action = chain_action(
+        &DISPOSITIF,
+        &json!({ "kind": "add-referent", "card": shown }),
+    )
+    .unwrap();
+    world.act(&root, action);
+
+    let team = chain_view(&world.chain, &root.id());
+    assert_eq!(team["me"]["account"], "root");
+    assert_eq!(team["referents"][1]["account"], "newcomer");
+    assert_eq!(team["referents"][0]["coopted"], json!(["newcomer"]));
+    assert_eq!(team["journal"][1]["action"]["kind"], "add-referent");
+    assert_eq!(team["journal"][1]["account"], "root");
+
+    // The root reads the report and owes the newcomer the past.
+    let seen = dossier_view(&world.chain, &case.dossier, &root);
+    assert_eq!(seen["texts"][0]["text"], "the report");
+    let owed = seen["admissions"][0]["device"]
+        .as_str()
+        .unwrap()
+        .to_string();
+    assert_eq!(seen["admissions"][0]["account"], "newcomer");
+    let admit = dossier_write(
+        &world.chain,
+        &case.dossier,
+        &root,
+        &json!({ "kind": "admit", "device": owed }),
+    )
+    .unwrap();
+    case.push(&world, admit);
+
+    let theirs = dossier_view(&world.chain, &case.dossier, &newcomer);
+    assert_eq!(theirs["texts"][0]["text"], "the report");
+    assert_eq!(theirs["holdsKey"], true);
+    assert_eq!(theirs["arrivals"][0]["account"], "newcomer");
+    assert!(
+        dossier_view(&world.chain, &case.dossier, &root)["admissions"]
+            .as_array()
+            .unwrap()
+            .is_empty()
+    );
+
+    // The newcomer answers; the root reads it.
+    let message = dossier_write(
+        &world.chain,
+        &case.dossier,
+        &newcomer,
+        &json!({ "kind": "message", "text": "bien reçu" }),
+    )
+    .unwrap();
+    case.push(&world, message);
+    let replayed = Dossier::replay(&world.chain, *case.dossier.id(), &case.entries).unwrap();
+    let texts = dossier_view(&world.chain, &replayed, &root)["texts"].clone();
+    assert_eq!(texts[1]["text"], "bien reçu");
+    assert_eq!(texts[1]["account"], "newcomer");
+}
+
+#[test]
+fn a_departure_asks_for_a_new_key_before_anything_more_is_written() {
+    let root = keys();
+    let mut world = World::new(&root);
+    let colleague = world.add(&root, "colleague");
+    let mut case = Case::open(&world, &[]);
+    world.act(&colleague, ChainAction::Leave);
+
+    let seen = dossier_view(&world.chain, &case.dossier, &root);
+    assert_eq!(seen["needsRekey"], true);
+    let refused = dossier_write(
+        &world.chain,
+        &case.dossier,
+        &root,
+        &json!({ "kind": "message", "text": "x" }),
+    );
+    assert_eq!(refused, Err(VssError::RekeyFirst));
+    let rekey = dossier_write(
+        &world.chain,
+        &case.dossier,
+        &root,
+        &json!({ "kind": "rekey" }),
+    )
+    .unwrap();
+    case.push(&world, rekey);
+    assert_eq!(
+        dossier_view(&world.chain, &case.dossier, &root)["needsRekey"],
+        false
+    );
+}
+
+#[test]
+fn a_proposal_is_offered_until_it_is_carried_or_overtaken() {
+    let root = keys();
+    let mut world = World::new(&root);
+    let a = world.add(&root, "alice");
+    let b = world.add(&root, "bob");
+    let c = world.add(&a, "carol");
+    world.confirm(&root, "alice");
+    world.confirm(&root, "bob");
+    let propose = chain_action(
+        &DISPOSITIF,
+        &json!({ "kind": "propose", "act": { "kind": "remove-referents", "accounts": ["carol"] } }),
+    )
+    .unwrap();
+    world.act(&a, propose);
+    let view = chain_view(&world.chain, &b.id());
+    let hash = view["proposals"][0]["hash"].as_str().unwrap().to_string();
+    assert_eq!(view["proposals"][0]["proposer"], "alice");
+    assert_eq!(view["referents"][1]["coopted"], json!(["carol"]));
+    let approve =
+        chain_action(&DISPOSITIF, &json!({ "kind": "approve", "proposal": hash })).unwrap();
+    world.act(&b, approve);
+    let after = chain_view(&world.chain, &b.id());
+    assert!(after["proposals"].as_array().unwrap().is_empty());
+    assert!(!world.chain.in_post(&c.id()));
+}
+
+#[test]
+fn the_genesis_is_journaled_under_the_root() {
+    let root = keys();
+    let genesis =
+        Chain::write_genesis(DISPOSITIF, "Test", true, "admin", "root", &root, PHONE).unwrap();
+    let chain = Chain::replay(DISPOSITIF, &[genesis]).unwrap();
+    let view = chain_view(&chain, &root.id());
+    assert_eq!(view["journal"][0]["account"], "root");
+    assert_eq!(view["journal"][0]["action"]["kind"], "genesis");
+    assert_eq!(view["root"], "root");
+}

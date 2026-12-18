@@ -17,6 +17,11 @@ use super::{Verdict, VoidReason, VssError};
 pub const CHAIN_LABEL: &[u8] = b"canari-vss-chain-v1";
 const DEVICE_LABEL: &[u8] = b"canari-vss-device-v1";
 const SIGNATURE_BYTES: usize = 64;
+
+/// The `platform` byte of a device card: where its keys were made. A key claimed outside a phone app is
+/// visible to every referent, so a card says which app minted it. A name, not a rule: any byte parses.
+pub const PLATFORM_ANDROID: u8 = 1;
+pub const PLATFORM_IOS: u8 = 2;
 /// The longest name of a dispositif.
 const MAX_NAME_BYTES: usize = 200;
 
@@ -78,7 +83,8 @@ impl DeviceCard {
         }
     }
 
-    fn consents(&self, dispositif: &DispositifId, account: &str) -> bool {
+    /// Whether the device itself accepted to act for `account` in this dispositif.
+    pub fn consents(&self, dispositif: &DispositifId, account: &str) -> bool {
         let message = Self::consent_bytes(dispositif, account, &self.id, &self.hpke, self.platform);
         verifies(&self.id, &message, &self.consent)
     }
@@ -382,6 +388,29 @@ pub struct Chain {
     /// The last strong act that took effect: it overtakes every earlier proposal.
     last_strong: Option<u32>,
     form: Option<Bytes32>,
+    /// Who wrote each entry and what it asked, for the journal every referent sees.
+    acts: Vec<Act>,
+}
+
+/// One entry of the journal: who wrote it, what it asked, and what it did.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Act {
+    pub seq: u32,
+    /// The account the signing device acted for, `None` when it was in post nowhere.
+    pub account: Option<String>,
+    /// `None` when the payload does not parse.
+    pub action: Option<ChainAction>,
+    pub verdict: Verdict,
+}
+
+/// A two-person act waiting for its second signature, and that still could take effect.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct OpenProposal {
+    /// What the approval names.
+    pub hash: Bytes32,
+    pub seq: u32,
+    pub proposer: String,
+    pub action: StrongAction,
 }
 
 /// An entry taken apart, its signature not yet checked.
@@ -436,6 +465,7 @@ impl Chain {
             proposals: Vec::new(),
             last_strong: None,
             form: None,
+            acts: Vec::new(),
         }
     }
 
@@ -469,20 +499,37 @@ impl Chain {
     pub fn push(&mut self, entry: &[u8]) -> Result<Verdict, VssError> {
         let frame = self.frame(entry)?;
         let hash = sha256(entry);
-        let verdict = match ChainAction::read(frame.wire_type, frame.payload) {
+        let seq = self.length();
+        let parsed = ChainAction::read(frame.wire_type, frame.payload);
+        let mut account = self.account_at(&frame.author, seq).map(str::to_string);
+        let mut recorded = None;
+        let verdict = match parsed {
             Err(VssError::UpdateRequired) => return Err(VssError::UpdateRequired),
             Err(_) => Verdict::Void(VoidReason::Payload),
-            Ok(_) if !verifies(&frame.author, frame.body, frame.signature) => {
+            Ok(action) if !verifies(&frame.author, frame.body, frame.signature) => {
+                recorded = Some(action);
                 Verdict::Void(VoidReason::Signature)
             }
-            Ok(action) => match self.apply(&frame.author, action, hash) {
-                Ok(()) => Verdict::Applied,
-                Err(reason) => Verdict::Void(reason),
-            },
+            Ok(action) => {
+                recorded = Some(action.clone());
+                match self.apply(&frame.author, action, hash) {
+                    Ok(()) => Verdict::Applied,
+                    Err(reason) => Verdict::Void(reason),
+                }
+            }
         };
-        if let Verdict::Void(reason) = verdict {
-            log::warn!("[VSS] chain entry {} is void: {reason:?}", self.length());
+        if seq == 0 && verdict == Verdict::Applied {
+            account = self.root_at(1).map(str::to_string);
         }
+        if let Verdict::Void(reason) = verdict {
+            log::warn!("[VSS] chain entry {seq} is void: {reason:?}");
+        }
+        self.acts.push(Act {
+            seq,
+            account,
+            action: recorded,
+            verdict,
+        });
         self.hashes.push(hash);
         self.verdicts.push(verdict);
         Ok(verdict)
@@ -877,6 +924,57 @@ impl Chain {
     /// What each entry did, for the journal.
     pub fn verdicts(&self) -> &[Verdict] {
         &self.verdicts
+    }
+
+    /// Every entry, who wrote it and what it asked: the journal every referent sees.
+    pub fn acts(&self) -> &[Act] {
+        &self.acts
+    }
+
+    /// The proposals an approval could still carry through now. The same test as the approval's
+    /// (withdrawn, its phone gone, overtaken by a strong act), so the screen offers only what would stand.
+    pub fn open_proposals(&self) -> Vec<OpenProposal> {
+        self.proposals
+            .iter()
+            .filter(|p| {
+                !p.withdrawn
+                    && self.devices[p.device].until.is_none()
+                    && self.last_strong.is_none_or(|s| s < p.seq)
+            })
+            .map(|p| OpenProposal {
+                hash: p.hash,
+                seq: p.seq,
+                proposer: self.tenures[p.tenure].account.clone(),
+                action: p.action.clone(),
+            })
+            .collect()
+    }
+
+    /// The accounts in post that `account`'s devices coopted: a removal shows them, and may take them too.
+    pub fn coopted_by(&self, account: &str) -> Vec<String> {
+        let length = self.length();
+        let mut out: Vec<String> = (0..self.tenures.len())
+            .filter(|t| !ended(self.tenures[*t].from, self.tenures[*t].until, length))
+            .filter(|t| {
+                self.devices.iter().any(|d| {
+                    d.tenure == *t
+                        && d.from == self.tenures[*t].from
+                        // The first voucher is who admitted it; a confirmation adds the root after.
+                        && d.vouchers.first().is_some_and(|v| {
+                            self.tenures[self.devices[v.device].tenure].account == account
+                        })
+                })
+            })
+            .map(|t| self.tenures[t].account.clone())
+            .filter(|a| a != account)
+            .collect();
+        out.dedup();
+        out
+    }
+
+    /// Whether `device` is in post now.
+    pub fn in_post(&self, device: &Bytes32) -> bool {
+        self.active_device(device, self.length()).is_some()
     }
 
     pub(super) fn sign_entry(&self, author: &VssKeys, action: &ChainAction) -> Vec<u8> {

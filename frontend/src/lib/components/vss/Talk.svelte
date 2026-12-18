@@ -20,9 +20,14 @@
     closed?: string;
     /** What is typed and not sent, bound: leaving would lose it. */
     text: string;
+    /**
+     * Whose lines are this screen's own: null for the depositor (their lines carry no account), a
+     * referent's account in the referents' space.
+     */
+    me?: string | null;
   }
 
-  let { lines, nameOf, onSend, sending, closed, text = $bindable() }: Props = $props();
+  let { lines, nameOf, onSend, sending, closed, text = $bindable(), me = null }: Props = $props();
 
   async function send(event: SubmitEvent): Promise<void> {
     event.preventDefault();
@@ -42,10 +47,14 @@
           {m.vss_talk_joined({ name: nameOf(line.account) })}
         </li>
       {:else}
-        {@const mine = line.account === null}
+        {@const mine = line.account === me}
         <li class="flex flex-col {mine ? 'items-end' : 'items-start'}">
           <span class="text-text-muted mb-1 px-1 text-xs">
-            {line.account === null ? m.vss_talk_you() : nameOf(line.account)}
+            {mine
+              ? m.vss_talk_you()
+              : line.account === null
+                ? m.vss_talk_depositor()
+                : nameOf(line.account)}
           </span>
           <p
             class="rounded-bubble max-w-[85%] px-4 py-2 text-sm break-words whitespace-pre-wrap {mine
