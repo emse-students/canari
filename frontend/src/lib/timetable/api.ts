@@ -159,14 +159,22 @@ function readFeed(feed: Feed, parsedByLink: Map<string, ParseJobResult['parsed']
  * The lessons of every link between two instants: the files are relayed now by the server (kept
  * nowhere) and parsed here, in a worker.
  */
-export async function fetchTimetableEvents(from: Date, to: Date): Promise<TimetableRead> {
+export async function fetchTimetableEvents(
+  from: Date,
+  to: Date,
+  signal?: AbortSignal
+): Promise<TimetableRead> {
   const feeds = await socialRequest<{ links: Feed[] }>('/api/timetable/feeds');
   const files = feeds.links.flatMap((feed) =>
     feed.status === 'ok' && feed.ics !== null ? [{ linkId: feed.linkId, ics: feed.ics }] : []
   );
   const parsed = new Map<string, ParseJobResult['parsed']>();
   if (files.length > 0) {
-    const results = await parseOffThread({ files, from: from.getTime(), to: to.getTime() });
+    const results = await parseOffThread(
+      { files, from: from.getTime(), to: to.getTime() },
+      undefined,
+      signal
+    );
     for (const result of results) parsed.set(result.linkId, result.parsed);
   }
   const links = feeds.links.map((feed) => readFeed(feed, parsed));

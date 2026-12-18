@@ -306,6 +306,28 @@ describe('fetchIcs', () => {
     expect(transport).toHaveBeenCalledTimes(2);
   });
 
+  it('a read that joined a limited one reads under its OWN share, not the owner refusal', async () => {
+    const inflight = new Map<string, Promise<string>>();
+    // Account A has spent its share on this host; B has not.
+    const limiter = new HostLimiter({ perUserPerMinute: 1 });
+    (await limiter.acquire('portal.example.org', 'a'))();
+    let release: () => void = () => undefined;
+    const gate = new Promise<void>((resolve) => {
+      release = resolve;
+    });
+    const transport = jest.fn(async () => {
+      await gate;
+      return hop(200);
+    });
+    const options = { transport, assertHost: publicHost, inflight, limiter };
+    const a = kindOf(readIcs(URL_OK, { ...options, userId: 'a' }));
+    const b = readIcs(URL_OK, { ...options, userId: 'b' });
+    expect(await a).toBe('unreachable');
+    release();
+    await expect(b).resolves.toContain('VCALENDAR');
+    expect(transport).toHaveBeenCalledTimes(1);
+  });
+
   it('refuses a body holding C0 control bytes (six bytes each once in JSON), keeps TAB, CR and LF', async () => {
     const hostile = `BEGIN:VCALENDAR\r\n${'\u0001'.repeat(5000)}\r\nEND:VCALENDAR`;
     const transport = jest.fn(async () => hop(200, hostile));

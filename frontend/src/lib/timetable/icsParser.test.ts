@@ -465,9 +465,12 @@ describe('parseIcsEvents - hostile files (the work is bounded by a count, never 
   });
 
   it('counts RDATE against the occurrence cap and the budget (a long list is read at 400 values)', () => {
+    // Distinct in-window instants (RDATE repeats are folded now): minute, hour, day of December.
+    const pad = (n: number) => String(n).padStart(2, '0');
     const values = Array.from(
       { length: 100_000 },
-      (_, i) => `20261215T${String(i % 24).padStart(2, '0')}0000Z`
+      (_, i) =>
+        `202612${pad(1 + (Math.floor(i / 1440) % 31))}T${pad(Math.floor(i / 60) % 24)}${pad(i % 60)}00Z`
     );
     const one = parseIcsEvents(
       wrap(
@@ -482,7 +485,10 @@ describe('parseIcsEvents - hostile files (the work is bounded by a count, never 
     );
     expect(one.events.length).toBeLessThanOrEqual(401);
     // 200 RDATE lines of 400 values each: the occurrence cap stops them.
-    const lines = Array.from({ length: 200 }, () => `RDATE:${values.slice(0, 400).join(',')}`);
+    const lines = Array.from(
+      { length: 200 },
+      (_, k) => `RDATE:${values.slice(k * 400, k * 400 + 400).join(',')}`
+    );
     const many = parseIcsEvents(
       wrap(ev('UID:y', 'DTSTART:20261201T080000Z', 'RRULE:FREQ=YEARLY;COUNT=1', ...lines)),
       dec
@@ -665,6 +671,53 @@ describe('parseIcsEvents - recurrence details', () => {
       '2026-12-01T08:00:00.000Z',
       '2026-12-16T17:00:00.000Z',
     ]);
+  });
+
+  it('EXDATE removes an RDATE occurrence too, and an RDATE equal to DTSTART is not a second lesson', () => {
+    const r = parseIcsEvents(
+      wrap(
+        ev(
+          'UID:x',
+          'DTSTART:20261201T080000Z',
+          'DTEND:20261201T090000Z',
+          'RDATE:20261201T080000Z,20261210T080000Z,20261215T080000Z',
+          'EXDATE:20261210T080000Z'
+        )
+      ),
+      dec
+    );
+    expect(r.events.map((e) => e.start)).toEqual([
+      '2026-12-01T08:00:00.000Z',
+      '2026-12-15T08:00:00.000Z',
+    ]);
+    // Beside a rule too: the 8th is both a weekly occurrence and an RDATE.
+    const withRule = parseIcsEvents(
+      wrap(
+        ev(
+          'UID:y',
+          'DTSTART:20261201T080000Z',
+          'RRULE:FREQ=WEEKLY;COUNT=2',
+          'RDATE:20261208T080000Z'
+        )
+      ),
+      dec
+    );
+    expect(withRule.events).toHaveLength(2);
+  });
+
+  it('an RDATE PERIOD value is counted unsupported, not read as a date', () => {
+    const r = parseIcsEvents(
+      wrap(
+        ev(
+          'UID:p',
+          'DTSTART:20261201T080000Z',
+          'RDATE;VALUE=PERIOD:20261215T080000Z/20261215T090000Z'
+        )
+      ),
+      dec
+    );
+    expect(r.events).toHaveLength(1);
+    expect(r.unsupported).toBe(1);
   });
 
   it('a floating UNTIL is read in the zone of the event, not in the fallback zone', () => {

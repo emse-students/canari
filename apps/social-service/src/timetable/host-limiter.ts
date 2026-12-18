@@ -22,10 +22,18 @@ export const MAX_TRACKED_HOSTS = 2000;
 export const MAX_IN_FLIGHT = 16;
 /** Reads allowed to wait for a slot: past it a read is refused rather than queued. */
 export const MAX_QUEUED = 256;
+/**
+ * Reads in flight at once for ONE account, all hosts together. Without it an account owning many
+ * names (a link per subdomain, each server accepting and never answering) would hold the whole
+ * global gate for the read deadline; with it, it takes four such accounts to do so.
+ */
+export const MAX_IN_FLIGHT_PER_USER = 4;
+/** Reads of ONE account allowed to wait at once: its share of {@link MAX_QUEUED}. */
+export const MAX_QUEUED_PER_USER = 16;
 const WINDOW_MS = 60_000;
 
 /** Why a read was refused by the limiter. A type: callers decide from `reason`, never from prose. */
-export type HostLimitReason = 'host_rate' | 'user_rate' | 'queue_full';
+export type HostLimitReason = 'host_rate' | 'user_rate' | 'queue_full' | 'user_queue_full';
 
 /** Thrown by {@link HostLimiter.acquire} when a read must not start. */
 export class HostLimitError extends Error {
@@ -52,6 +60,8 @@ export interface HostLimits {
   maxHosts: number;
   maxInFlight: number;
   maxQueued: number;
+  perUserInFlight: number;
+  perUserQueued: number;
 }
 
 const DEFAULT_LIMITS: HostLimits = {
@@ -62,6 +72,8 @@ const DEFAULT_LIMITS: HostLimits = {
   maxHosts: MAX_TRACKED_HOSTS,
   maxInFlight: MAX_IN_FLIGHT,
   maxQueued: MAX_QUEUED,
+  perUserInFlight: MAX_IN_FLIGHT_PER_USER,
+  perUserQueued: MAX_QUEUED_PER_USER,
 };
 
 interface UserState {
@@ -80,8 +92,15 @@ interface HostState {
   users: Map<string, UserState>;
 }
 
+/** One account's totals across every host. */
+interface Account {
+  active: number;
+  queued: number;
+}
+
 interface Waiter {
   key: string;
+  userId: string;
   host: HostState;
   user: UserState;
   resolve: (release: () => void) => void;
@@ -110,6 +129,7 @@ export class HostLimiter {
   private readonly hosts = new Map<string, HostState>();
   private readonly waiting: Waiter[] = [];
   private inFlight = 0;
+  private readonly accounts = new Map<string, Account>();
   private readonly limits: HostLimits;
 
   constructor(limits: Partial<HostLimits> = {}) {
@@ -148,6 +168,13 @@ export class HostLimiter {
       logger.warn(`[ICS_LIMIT] queue full (${this.waiting.length}): read refused`);
       return Promise.reject(new HostLimitError('queue_full'));
     }
+    const account = this.accounts.get(userId) ?? { active: 0, queued: 0 };
+    if (account.queued >= this.limits.perUserQueued) {
+      logger.warn(`[ICS_LIMIT] account queue share full (${account.queued}): read refused`);
+      return Promise.reject(new HostLimitError('user_queue_full'));
+    }
+    this.accounts.set(userId, account);
+    account.queued += 1;
     state.starts.push(now);
     user.starts.push(now);
     state.lastStart = now;
@@ -156,6 +183,7 @@ export class HostLimiter {
     return new Promise<() => void>((resolve, reject) => {
       const waiter: Waiter = {
         key,
+        userId,
         host: state,
         user,
         resolve,
@@ -168,6 +196,13 @@ export class HostLimiter {
         this.waiting.splice(at, 1);
         state.pending -= 1;
         user.pending -= 1;
+        this.leaveQueue(userId);
+        // The read never started, so it gives back its minute-budget entry: a deadline spent
+        // waiting must not also cost the account (or the host) a read it did not make.
+        for (const starts of [state.starts, user.starts]) {
+          const entry = starts.indexOf(now);
+          if (entry !== -1) starts.splice(entry, 1);
+        }
         logger.debug('[ICS_LIMIT] wait aborted by the read deadline');
         reject(new HostWaitAbortedError());
       };
@@ -181,9 +216,11 @@ export class HostLimiter {
   private pump(): void {
     for (let i = 0; i < this.waiting.length && this.inFlight < this.limits.maxInFlight;) {
       const w = this.waiting[i];
+      const account = this.accounts.get(w.userId);
       if (
         w.host.active >= this.limits.perHostConcurrent ||
-        w.user.active >= this.limits.perUserConcurrent
+        w.user.active >= this.limits.perUserConcurrent ||
+        (account?.active ?? 0) >= this.limits.perUserInFlight
       ) {
         i += 1;
         continue;
@@ -192,6 +229,10 @@ export class HostLimiter {
       w.cleanup();
       w.host.pending -= 1;
       w.user.pending -= 1;
+      // Counted in flight BEFORE it leaves the queue, so the account is never seen idle in between.
+      const owner = account as Account;
+      owner.active += 1;
+      this.leaveQueue(w.userId);
       w.host.active += 1;
       w.user.active += 1;
       this.inFlight += 1;
@@ -202,9 +243,23 @@ export class HostLimiter {
         w.host.active -= 1;
         w.user.active -= 1;
         this.inFlight -= 1;
+        owner.active -= 1;
+        this.forgetIfIdle(w.userId, owner);
         this.pump();
       });
     }
+  }
+
+  /** An account's waiting read has left the queue (admitted or aborted). */
+  private leaveQueue(userId: string): void {
+    const account = this.accounts.get(userId);
+    if (!account) return;
+    account.queued -= 1;
+    this.forgetIfIdle(userId, account);
+  }
+
+  private forgetIfIdle(userId: string, account: Account): void {
+    if (account.active === 0 && account.queued === 0) this.accounts.delete(userId);
   }
 
   /** The entry of `key`; a new one forgets the oldest idle host when the table is full. */
@@ -224,9 +279,12 @@ export class HostLimiter {
   }
 
   /**
-   * Forgets the idle host whose last read is the oldest. Busy hosts are bounded by the in-flight and
-   * queue ceilings, far below the table size, so one idle host always exists; if it ever did not,
-   * the table would grow by one and say so.
+   * Forgets the idle host whose last read is the oldest, with its minute window: a DELIBERATE
+   * loosening (forgetting a host's last minute lets it be read again at once), taken over refusing
+   * every new host once the table is full, and bounded because filling the table takes 2000 distinct
+   * hosts inside a minute, which the per-account in-flight and minute shares make a very slow job.
+   * Busy hosts are bounded by the in-flight and queue ceilings, far below the table size, so one
+   * idle host always exists; if it ever did not, the table would grow by one and say so.
    */
   private evictOldestIdle(): void {
     let oldest: string | null = null;

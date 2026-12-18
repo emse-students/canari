@@ -826,39 +826,74 @@ function expandEvent(raw: RawEvent, ctx: Ctx): void {
     return true;
   };
 
-  /** RDATE: single added occurrences, each at its own time. Same cap and budget as the rule. */
-  const addRdates = (): void => {
-    for (const { value, params } of listValues(props, 'RDATE')) {
-      spend(ctx);
-      const local = parseLocal(value, params);
-      if (local && !emit(dayNumber(local.y, local.mo, local.d), local)) return;
-    }
-  };
-
   const startDay = dayNumber(start.y, start.mo, start.d);
   const ruleProp = isOverride ? undefined : first(props, 'RRULE');
   const rule = ruleProp ? parseRule(ruleProp.value) : null;
   if (ruleProp && !rule) ctx.result.unsupported += 1;
+
+  // EXDATE removes an occurrence of the whole set, an RDATE one included. Floating values are
+  // read in the event's own zone.
+  const excluded = new Set<string>();
+  if (!isOverride) {
+    for (const { value, params } of listValues(props, 'EXDATE')) {
+      spend(ctx);
+      const local = parseLocal(value, params);
+      if (local) excluded.add(occurrenceKey(ctx, local, zone));
+    }
+  }
+  /** The keys of the occurrences already emitted, so an RDATE never repeats one. */
+  const seen = new Set<string>();
+  const keyOfDay = (day: number): string => {
+    const f = fromDayNumber(day);
+    return start.dateOnly
+      ? `d${f.y}-${f.mo}-${f.d}`
+      : `t${toInstant(ctx, { ...f, h: start.h, mi: start.mi, s: start.s }, zone)}`;
+  };
+  const skip = (day: number): boolean => {
+    const key = keyOfDay(day);
+    if (excluded.has(key) || ctx.replaced.has(`${uid}|${key}`)) return true;
+    seen.add(key);
+    return false;
+  };
+
+  /**
+   * RDATE: single added occurrences, each at its own time, minus the EXDATEs and minus any
+   * occurrence already emitted (an RDATE equal to DTSTART is the start, not a second lesson). A
+   * PERIOD value is not read: it is counted unsupported. Same cap and budget as the rule.
+   */
+  const addRdates = (): void => {
+    for (const { value, params } of listValues(props, 'RDATE')) {
+      spend(ctx);
+      if (params.VALUE?.toUpperCase() === 'PERIOD' || value.includes('/')) {
+        ctx.result.unsupported += 1;
+        continue;
+      }
+      const local = parseLocal(value, params);
+      if (!local) continue;
+      const key = start.dateOnly
+        ? `d${local.y}-${local.mo}-${local.d}`
+        : occurrenceKey(
+            ctx,
+            local.dateOnly
+              ? { ...local, h: start.h, mi: start.mi, s: start.s, dateOnly: false }
+              : local,
+            zone
+          );
+      if (excluded.has(key) || seen.has(key) || ctx.replaced.has(`${uid}|${key}`)) continue;
+      seen.add(key);
+      if (!emit(dayNumber(local.y, local.mo, local.d), local)) return;
+    }
+  };
+
   if (!rule) {
     if (!emit(startDay)) return;
-    if (!isOverride) addRdates();
+    if (!isOverride && props.some((p) => p.name === 'RDATE')) {
+      seen.add(keyOfDay(startDay));
+      addRdates();
+    }
     return;
   }
   ctx.result.unsupported += rule.unsupported;
-
-  const excluded = new Set<string>();
-  for (const { value, params } of listValues(props, 'EXDATE')) {
-    spend(ctx);
-    const local = parseLocal(value, params);
-    if (local) excluded.add(occurrenceKey(ctx, local, ctx.zoneFallback));
-  }
-  const skip = (day: number): boolean => {
-    const f = fromDayNumber(day);
-    const key = start.dateOnly
-      ? `d${f.y}-${f.mo}-${f.d}`
-      : `t${toInstant(ctx, { ...f, h: start.h, mi: start.mi, s: start.s }, zone)}`;
-    return excluded.has(key) || ctx.replaced.has(`${uid}|${key}`);
-  };
 
   // The last day worth generating: the window's end, one day of slack for zone offsets.
   const lastDay = Math.floor(ctx.toMs / DAY_MS) + 1;

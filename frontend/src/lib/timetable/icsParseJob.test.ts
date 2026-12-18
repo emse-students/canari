@@ -38,6 +38,7 @@ function fakeWorker(reply: (job: ParseJob) => ParseReply | Error): ParseWorkerLi
   const worker = {
     onmessage: null as ParseWorkerLike['onmessage'],
     onerror: null as ParseWorkerLike['onerror'],
+    onmessageerror: null as ParseWorkerLike['onmessageerror'],
     terminate: vi.fn(),
     postMessage(posted: ParseJob) {
       const answer = reply(posted);
@@ -68,5 +69,25 @@ describe('parseOffThread', () => {
     const worker = fakeWorker(() => new Error('script error'));
     await expect(parseOffThread(job, () => worker)).rejects.toThrow('failed');
     expect(worker.terminate).toHaveBeenCalledTimes(1);
+  });
+
+  it('rejects, and ends the worker, when its answer cannot be deserialised', async () => {
+    const worker = fakeWorker(() => ({ ok: false }));
+    worker.postMessage = () => queueMicrotask(() => worker.onmessageerror?.({} as MessageEvent));
+    await expect(parseOffThread(job, () => worker)).rejects.toThrow('unreadable');
+    expect(worker.terminate).toHaveBeenCalledTimes(1);
+  });
+
+  it('ends the worker when the caller goes away, and never starts one for a caller already gone', async () => {
+    const worker = fakeWorker(() => ({ ok: true, results: [] }));
+    worker.postMessage = () => undefined; // never answers
+    const abort = new AbortController();
+    const parsing = parseOffThread(job, () => worker, abort.signal);
+    abort.abort();
+    await expect(parsing).rejects.toThrow('abandoned');
+    expect(worker.terminate).toHaveBeenCalledTimes(1);
+    const spawn = vi.fn(() => worker);
+    await expect(parseOffThread(job, spawn, abort.signal)).rejects.toThrow('abandoned');
+    expect(spawn).not.toHaveBeenCalled();
   });
 });

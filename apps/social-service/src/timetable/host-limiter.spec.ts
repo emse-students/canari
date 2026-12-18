@@ -159,6 +159,66 @@ describe('HostLimiter concurrency: a busy host makes a read WAIT, never fail', (
   });
 });
 
+describe('HostLimiter per-account ceiling across hosts', () => {
+  it('one account against 20 distinct hosts holds at most its ceiling, and another account is still admitted', async () => {
+    const limiter = new HostLimiter({
+      ...BIG,
+      maxInFlight: 8,
+      perUserInFlight: 3,
+      perUserQueued: 50,
+    });
+    let admitted = 0;
+    const held: (() => void)[] = [];
+    for (let i = 0; i < 20; i += 1) {
+      void limiter.acquire(`h${i}.evil.example`, 'hog', undefined, 0).then((release) => {
+        admitted += 1;
+        held.push(release);
+      });
+    }
+    await flush();
+    expect(admitted).toBe(3);
+    const other = await limiter.acquire('portal.example', 'other', undefined, 0);
+    other();
+    // A freed slot goes to the hog's next read, never beyond its ceiling.
+    held[0]();
+    await flush();
+    expect(admitted).toBe(4);
+  });
+
+  it('gives one account only its share of the queue, so the others can still queue', async () => {
+    const limiter = new HostLimiter({
+      ...BIG,
+      maxInFlight: 1,
+      perUserInFlight: 1,
+      perUserQueued: 2,
+    });
+    await limiter.acquire('a.example', 'hog', undefined, 0);
+    void limiter.acquire('b.example', 'hog', undefined, 0);
+    void limiter.acquire('c.example', 'hog', undefined, 0);
+    await expect(limiter.acquire('d.example', 'hog', undefined, 0)).rejects.toMatchObject({
+      reason: 'user_queue_full',
+    });
+    void limiter.acquire('e.example', 'other', undefined, 0);
+    expect(limiter.queued()).toBe(3);
+  });
+
+  it('an aborted waiter gives back its minute-budget entry', async () => {
+    const limiter = new HostLimiter({
+      perUserPerMinute: 1,
+      perHostPerMinute: 10,
+      perHostConcurrent: 1,
+    });
+    const held = await limiter.acquire('h.example', 'u2', undefined, 0);
+    const abort = new AbortController();
+    const waiting = limiter.acquire('h.example', 'u1', abort.signal, 0);
+    abort.abort();
+    await expect(waiting).rejects.toBeInstanceOf(HostWaitAbortedError);
+    held();
+    // Its one read of the minute was not made, so the account still has it.
+    (await limiter.acquire('h.example', 'u1', undefined, 1))();
+  });
+});
+
 describe('HostLimiter minute budgets', () => {
   it('caps the reads of one account on one host per minute, then forgives them', async () => {
     const limiter = new HostLimiter({ perUserPerMinute: 3, perHostPerMinute: 100 });

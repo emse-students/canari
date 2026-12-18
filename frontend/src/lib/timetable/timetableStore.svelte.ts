@@ -161,6 +161,9 @@ export function watchTimetableTab(): void {
   });
 }
 
+/** The opening in progress, so a newer one can end its parse. */
+let reading: AbortController | null = null;
+
 /**
  * The reading made at every opening of the section: the window around `anchor`, asked of the
  * server. The kept copy shows meanwhile (`fromCache`); a failure keeps it and says so (`failed`).
@@ -171,10 +174,14 @@ export async function openTimetable(anchor: Date): Promise<void> {
   if (ownerId !== userId) adopt(userId);
   const { from, to } = readWindow(anchor);
   const mine = ++seq;
+  // A newer opening ends the parse of the older one: its worker is not left running for nothing.
+  reading?.abort();
+  const controller = new AbortController();
+  reading = controller;
   status = 'reading';
   Log.d('timetable', `opening: reading ${from.toISOString()} .. ${to.toISOString()}`);
   try {
-    const fresh = await fetchTimetableEvents(from, to);
+    const fresh = await fetchTimetableEvents(from, to, controller.signal);
     if (mine !== seq || ownerId !== userId) {
       Log.d('timetable', 'a newer read took over, this answer is dropped');
       return;

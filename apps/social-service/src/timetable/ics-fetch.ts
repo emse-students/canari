@@ -50,7 +50,9 @@ export type IcsFetchFailure =
 export class IcsFetchError extends Error {
   constructor(
     readonly kind: IcsFetchFailure,
-    detail: string
+    detail: string,
+    /** True when the limiter refused THIS caller's share: a read that joined it must not inherit that. */
+    readonly limited = false
   ) {
     super(`timetable link not read: ${kind} (${detail})`);
     this.name = 'IcsFetchError';
@@ -156,10 +158,19 @@ export async function fetchIcs(rawUrl: string, options: FetchIcsOptions = {}): P
   const running = inflight.get(key);
   if (running) {
     logger.debug(`[ICS] identical read already running, joined (${maskIcsUrl(first)})`);
-    return running;
+    try {
+      return await running;
+    } catch (err) {
+      // A refusal by the limiter is about the FIRST caller's share, not about the link: this caller
+      // reads under its own share. Every other failure is the link's, and is shared.
+      if (!(err instanceof IcsFetchError && err.limited)) throw err;
+      logger.debug(`[ICS] the joined read was limited for its owner, reading under own share`);
+    }
   }
-  const read = readHops(first, options).finally(() => inflight.delete(key));
-  inflight.set(key, read);
+  const read = readHops(first, options).finally(() => {
+    if (inflight.get(key) === read) inflight.delete(key);
+  });
+  if (!inflight.has(key)) inflight.set(key, read);
   return read;
 }
 
@@ -211,7 +222,7 @@ async function readHops(first: URL, options: FetchIcsOptions): Promise<string> {
       }
       if (err instanceof HostLimitError) {
         logger.warn(`[ICS] host limit (${err.reason}), not read (${maskIcsUrl(current)})`);
-        throw new IcsFetchError('unreachable', `host ${err.reason}`);
+        throw new IcsFetchError('unreachable', `host ${err.reason}`, true);
       }
       throw err;
     }
