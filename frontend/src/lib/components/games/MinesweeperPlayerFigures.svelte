@@ -127,7 +127,7 @@
 >
   <MinesweeperAchievementBadge id="kachow" colour="chrono" size={68} />
   <div class="min-w-0">
-    <p class="text-2xs flex items-center gap-2 font-bold tracking-wide uppercase">
+    <p class="text-2xs flex items-center gap-2 font-bold">
       {self ? m.minesweeper_stats_record_label() : m.minesweeper_stats_record_label_other()}
       <span class="bg-cn-ink/10 rounded-full px-2 py-0.5">{m.minesweeper_stats_ranked_pill()}</span>
     </p>

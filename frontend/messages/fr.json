@@ -4259,7 +4259,6 @@
   "minesweeper_stats_recent": "Dernières victoires",
   "minesweeper_stats_chart": "Temps de vos dernières victoires",
   "minesweeper_stats_empty": "Aucune partie classée gagnée pour l'instant.",
-  "minesweeper_stats_note": "Seules les parties classées sont comptées : une partie en mode Entraînement n'est pas enregistrée.",
   "minesweeper_stats_failed": "Impossible de charger vos statistiques.",
   "minesweeper_settings": "Réglages",
   "minesweeper_setting_double_tap": "Double appui pour zoomer",

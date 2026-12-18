@@ -4231,7 +4231,6 @@
   "minesweeper_stats_recent": "Latest wins",
   "minesweeper_stats_chart": "Times of your latest wins",
   "minesweeper_stats_empty": "No ranked win yet.",
-  "minesweeper_stats_note": "Only ranked games are counted: a game in Training mode is not recorded.",
   "minesweeper_stats_failed": "Could not load your stats.",
   "minesweeper_settings": "Settings",
   "minesweeper_setting_double_tap": "Double-tap to zoom",

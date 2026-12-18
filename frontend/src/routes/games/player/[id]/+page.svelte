@@ -100,7 +100,12 @@
         </div>
       </header>
       {#if profile.won === 0}
-        <p class="text-text-muted mb-4 text-center text-sm">{m.minesweeper_player_own_empty()}</p>
+        <EmptyState
+          layout="inline"
+          title={m.minesweeper_player_own_empty()}
+          titleLevel="p"
+          data-testid="player-own-empty"
+        />
       {:else}
         <MinesweeperPlayerFigures {profile} />
       {/if}

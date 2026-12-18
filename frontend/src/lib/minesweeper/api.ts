@@ -89,7 +89,7 @@ export interface LeaderboardPage {
 }
 
 /** One of a player's wins, as the profile's chart draws it. */
-export interface MinesweeperRecentWin {
+interface MinesweeperRecentWin {
   scoreId: string;
   durationMs: number;
   moveCount: number;
@@ -101,7 +101,7 @@ export interface MinesweeperRecentWin {
  * of the `wins` the three replay-derived figures cover: lower than `wins` until the player's own read has had every
  * older win's replay read, and the screen then says so.
  */
-export interface MinesweeperPlayerTotals {
+interface MinesweeperPlayerTotals {
   countedWins: number;
   wins: number;
   minesFound: number;
