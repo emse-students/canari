@@ -665,11 +665,16 @@ design; the live end keeps its red X, since a confirmation modal exists.
   (`knownCallerName`), iOS from the same file (`CanariCallerDisplayName`) on both CallKit paths -
   the VoIP push and the FCM ring of an iPhone with no VoIP token. A caller the phone never named is
   "Appel Canari" / "Canari call", and shows no photo either.
-- **The caller's photo** is on the ring notification (the `Person` icon and the large icon, re-posted
-  once read while the ring is still live) and on the call screen, for a NAMED caller only. The ring's
-  60 s end is armed before the photo is fetched, so a slow fetch never delays it. It is CACHE FIRST: the 24 h file
-  cache every message notification fills (and its remembered "no photo"), the push-secret avatar
-  route only on a miss. CallKit cannot show a third-party photo; the iPhone shows the name only.
+- **The caller's photo** is on the ring notification (the `Person` icon and the large icon) only
+  when it is ALREADY in the 24 h file cache every message notification fills (and its remembered "no
+  photo"), and on the call screen, for a NAMED caller only. **THE RING IS POSTED ONCE** (`RingPhoto`,
+  2026-12-18): the photo used to be drawn by posting the same notification id again, and that re-post
+  made Android's `RingtonePlayer` stop the looping sound it had just started (`About to release
+  MediaPlayer ... due to notif cancelled`, 20 ms after the first post when the photo was cached - the
+  usual caller): a phone that rang for under a second, silent for the other 59, call screen and vibration
+  intact (owner, 2026-12-18, Pixel; reproduced on the Mi 9T, Android 16, 1.11.1, screen on in the
+  background and screen off). A photo not yet on the phone is fetched after the post, for the NEXT
+  call, and never re-posted. CallKit cannot show a third-party photo; the iPhone shows the name only.
 
 **Verified by compiling, never by running:** the Android Kotlin (`:app:compileArm64DebugKotlin`) and
 the merged manifest (`:app:processArm64DebugMainManifest`); the server spec (70 tests). **The

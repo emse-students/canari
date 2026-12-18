@@ -1405,15 +1405,21 @@ export async function discoverMissingGroups(params: {
     // in the loop, exactly where the sequential loop would have thrown it - after the purges before
     // it, and before any after it.
     const statusThrew = new Map<string, unknown>();
-    for (const failure of await forEachBounded(
-      [...toAsk],
-      NETWORK_READ_CONCURRENCY,
-      async (groupId) => {
-        statusAnswers.set(groupId, await mlsService.getGroupServerStatus(groupId));
-      },
-      (groupId) => `${groupId.slice(0, 8)}…`
-    )) {
-      statusThrew.set(failure.item, failure.error);
+    // ONE request for all the rows (`POST /api/mls/group-rows`) instead of one distinct address each.
+    await mlsService.primeGroupRows?.([...toAsk]);
+    try {
+      for (const failure of await forEachBounded(
+        [...toAsk],
+        NETWORK_READ_CONCURRENCY,
+        async (groupId) => {
+          statusAnswers.set(groupId, await mlsService.getGroupServerStatus(groupId));
+        },
+        (groupId) => `${groupId.slice(0, 8)}…`
+      )) {
+        statusThrew.set(failure.item, failure.error);
+      }
+    } finally {
+      await mlsService.releasePrimedGroupRows?.([...toAsk]);
     }
 
     for (const [key, convo] of conversations.entries()) {

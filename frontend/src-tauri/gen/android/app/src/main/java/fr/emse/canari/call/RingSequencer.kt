@@ -194,13 +194,6 @@ class RingSequencer(
         }
     }
 
-    /** Runs [update] under the lock if the native ring of [callId] is still up (the caller's photo). */
-    fun whileNativeRinging(callId: String, update: () -> Unit): Boolean = synchronized(lock) {
-        if (callId !in native) return@synchronized false
-        update()
-        true
-    }
-
     /**
      * The app came to the front: every native ring is taken down - the page rings what still rings.
      * The calls are NOT closed. [takeDown] runs under the lock, once per call.

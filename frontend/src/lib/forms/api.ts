@@ -292,7 +292,7 @@ import { getToken } from '$lib/stores/auth';
 import { socialUrl } from '$lib/utils/apiUrl';
 import { withClientVersionHeader } from '$lib/utils/appVersion';
 import { fetchUpload } from '$lib/media';
-import type { XhrUploadOptions } from '$lib/utils/uploadXhr';
+import { xhrUpload, type XhrUploadOptions } from '$lib/utils/uploadXhr';
 import {
   amountBoundsOf,
   askerCountOf,
@@ -1229,6 +1229,35 @@ export async function uploadFormAnswerFile(
   return res.json();
 }
 
+/** A guest's upload answers the member's fields plus the claim, shown ONCE (the server keeps its hash). */
+export interface UploadedGuestAnswerFile extends UploadedAnswerFile {
+  claim: string;
+}
+
+/**
+ * Uploads a GUEST's file for one FILE question of a public form. No session: `xhrUpload` directly,
+ * never `fetchUpload` (whose refresh-and-retry is for a signed-in caller). The answer then cites
+ * `fileId` and quotes `claim` in `fileClaims` (`submitPublicForm`); without it the file attaches to
+ * nothing and is purged within a day.
+ */
+export async function uploadPublicFormFile(
+  formId: string,
+  itemId: string,
+  file: File,
+  transport: XhrUploadOptions = {}
+): Promise<UploadedGuestAnswerFile> {
+  const fd = new FormData();
+  fd.append('itemId', itemId);
+  fd.append('file', file);
+  const res = await xhrUpload(
+    `${socialUrl()}/api/public/forms/${encodeURIComponent(formId)}/files`,
+    { method: 'POST', headers: withClientVersionHeader({}), body: fd },
+    transport
+  );
+  if (!res.ok) throw await refusal(res, 'File upload failed');
+  return res.json();
+}
+
 /** A manager's download of one answer's file - the only way it is ever read. */
 export async function downloadFormAnswerFile(formId: string, fileId: string): Promise<Blob> {
   const res = await apiFetch(
@@ -1431,6 +1460,8 @@ export type PublicForm = Pick<
   formFull: boolean;
   /** The limited options with no place left (G-QUOTA); absent from a server older than it. */
   fullOptions?: FullOption[];
+  /** Days an answer's file is kept, said under a FILE question; absent from an older server. */
+  fileRetentionDays?: number;
   /** [LEGACY] the one slice, read only from a server older than D32 (`cursusSlicesOf`). */
   pricing: PricingView | null;
   /** A guest's slices - one, a guest having no cursus. Absent from a server older than D32. */
@@ -1545,6 +1576,8 @@ export async function submitPublicForm(
     declaredPromo?: number;
     declaredStatus?: string;
     declaredCampus?: string;
+    /** The claims of the answer's files (`uploadPublicFormFile`), one per file question, at most 20. */
+    fileClaims?: { fileId: string; claim: string }[];
   }
 ): Promise<PublicSubmitReply> {
   const url = `${socialUrl()}/api/public/forms/${encodeURIComponent(id)}/submit`;

@@ -31,7 +31,10 @@ class FakeObserver {
   constructor(readonly callback: IntersectionObserverCallback) {
     FakeObserver.all.push(this);
   }
-  observe() {}
+  node: Element | null = null;
+  observe(node: Element) {
+    this.node = node;
+  }
   disconnect() {}
   enter() {
     this.callback(
@@ -40,6 +43,13 @@ class FakeObserver {
     );
   }
 }
+
+/**
+ * The poster thumbnails' observers only: the association avatar beside each row waits for the
+ * screen too (its placeholder observes), and is not what these cases ask about.
+ */
+const posterObservers = () =>
+  FakeObserver.all.filter((o) => !o.node?.classList.contains('avatar-placeholder'));
 
 const poster = (id: string) => ({ mediaId: id, key: 'k', iv: 'i', mimeType: 'image/png' });
 const space = (id: string, withPoster: boolean) =>
@@ -84,7 +94,7 @@ describe('SpaceList - the poster as a thumbnail', () => {
   it('decrypts nothing until a thumbnail is near the viewport, then only that one', async () => {
     await open([space('a', true), space('b', true), space('c', true)]);
     expect(download).not.toHaveBeenCalled();
-    FakeObserver.all[1].enter();
+    posterObservers()[1].enter();
     flushSync();
     await tick();
     expect(download).toHaveBeenCalledTimes(1);
@@ -93,7 +103,7 @@ describe('SpaceList - the poster as a thumbnail', () => {
 
   it('draws the decrypted picture in the row once it has arrived', async () => {
     await open([space('a', true)]);
-    FakeObserver.all[0].enter();
+    posterObservers()[0].enter();
     flushSync();
     await tick();
     await tick();
@@ -104,7 +114,7 @@ describe('SpaceList - the poster as a thumbnail', () => {
 
   it('keeps a glyph in the same box for a space with no poster, and fetches nothing', async () => {
     await open([space('a', false)]);
-    expect(FakeObserver.all).toHaveLength(0);
+    expect(posterObservers()).toHaveLength(0);
     expect(download).not.toHaveBeenCalled();
     expect(document.querySelector('a[data-hub-row="a"] img')).toBeNull();
     expect(document.querySelector('a[data-hub-row="a"] svg')).not.toBeNull();

@@ -4,8 +4,8 @@ import { FormsService } from './forms.service';
 /**
  * A FILE QUESTION ON A FORM: where it may exist, and what a submission citing a file goes through.
  *
- * Refused at SAVE on a public form (D40: a guest has no account to upload with) and on an anonymous
- * one (a file is tied to the account that uploads it); at SUBMIT, a file answer is checked for shape
+ * Refused at SAVE on an anonymous form (a file names its sender); allowed on a public one since the
+ * guest files of 2026-12-17 (a guest's file is claimed by a secret, `attachGuest`); at SUBMIT, a file answer is checked for shape
  * and then handed to `FormFilesService.attach` inside the submission's transaction, which is where
  * ownership is decided.
  */
@@ -66,7 +66,10 @@ describe('FormsService - the file question', () => {
         })
       ),
     };
-    const formFiles: any = { attach: jest.fn(() => Promise.resolve()) };
+    const formFiles: any = {
+      attach: jest.fn(() => Promise.resolve()),
+      attachGuest: jest.fn(() => Promise.resolve()),
+    };
     const service = new FormsService(
       formRepo,
       submissionRepo,
@@ -96,14 +99,16 @@ describe('FormsService - the file question', () => {
     }) as any;
 
   describe('at save', () => {
-    it('refuses a file question on a public form, with the reason', async () => {
+    // Guest files (owner, 2026-12-17). Control: `FORM_PUBLIC_FILE` restored in the option table ->
+    // both saves below are refused again.
+    it('accepts a file question on a public form', async () => {
       const { service } = makeService();
       await expect(
         service.create(createInput({ isPublic: true, allowMultipleSubmissions: true }))
-      ).rejects.toThrow('A public form cannot ask for a file');
+      ).resolves.toBeDefined();
     });
 
-    it('refuses making an existing form with a file question public, items absent from the edit', async () => {
+    it('accepts making an existing form with a file question public, items absent from the edit', async () => {
       const { service } = makeService();
       await expect(
         service.update(
@@ -118,7 +123,7 @@ describe('FormsService - the file question', () => {
           'u-owner',
           false
         )
-      ).rejects.toThrow('A public form cannot ask for a file');
+      ).resolves.toBeDefined();
     });
 
     it('refuses a file question on an anonymous form', async () => {
@@ -183,6 +188,50 @@ describe('FormsService - the file question', () => {
         'u1',
         [{ itemId: 'q_cv', fileId: FILE_ID }]
       );
+    });
+
+    // A GUEST's file is claimed by its secret: the claims travel to `attachGuest`, inside the
+    // answer's transaction, and never to the member's `attach`. Control: the guest branch removed ->
+    // `attach` is called with `input.userId!` undefined and this fails.
+    it("attaches a guest's file with the claim its answer quotes, in the submission transaction", async () => {
+      const { service, saved, formFiles, manager } = makeService(baseForm({ isPublic: true }));
+      const claim = 'a'.repeat(32);
+      await service.submit(
+        'f1',
+        { answers: { q_cv: FILE_ID }, fileClaims: { [FILE_ID]: claim } } as any,
+        'guest',
+        '203.0.113.9'
+      );
+      expect(saved[0].answers).toEqual({ q_cv: FILE_ID });
+      expect(formFiles.attachGuest).toHaveBeenCalledWith(
+        manager,
+        expect.objectContaining({ id: 's1' }),
+        'f1',
+        [{ itemId: 'q_cv', fileId: FILE_ID, claim }]
+      );
+      expect(formFiles.attach).not.toHaveBeenCalled();
+    });
+
+    it("hands a guest's answer with NO claim over as such: `attachGuest` refuses it", async () => {
+      const { service, formFiles } = makeService(baseForm({ isPublic: true }));
+      formFiles.attachGuest.mockRejectedValueOnce(new BadRequestException('not claimable'));
+      await expect(
+        service.submit('f1', { answers: { q_cv: FILE_ID } } as any, 'guest', '203.0.113.9')
+      ).rejects.toThrow('not claimable');
+      expect(formFiles.attachGuest).toHaveBeenCalledWith(
+        expect.anything(),
+        expect.anything(),
+        'f1',
+        [{ itemId: 'q_cv', fileId: FILE_ID, claim: undefined }]
+      );
+    });
+
+    it("still refuses a guest's file on an anonymous form", async () => {
+      const { service, saved } = makeService(baseForm({ isPublic: true, anonymous: true }));
+      await expect(
+        service.submit('f1', { answers: { q_cv: FILE_ID } } as any, 'guest', '203.0.113.9')
+      ).rejects.toThrow('cannot receive a file');
+      expect(saved).toHaveLength(0);
     });
 
     // Someone else's file: `attach` refuses inside the transaction, and the submission goes with it.

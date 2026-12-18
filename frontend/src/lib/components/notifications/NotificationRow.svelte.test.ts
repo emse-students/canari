@@ -38,6 +38,7 @@ vi.mock('$lib/utils/userAvatarCache', () => ({
 vi.mock('$lib/utils/associationLogoCache', () => ({
   resolveAssociationLogoDisplayUrl: async () => null,
   releaseAssociationLogoDisplayUrl: () => {},
+  isAssociationLogoHeld: () => false,
 }));
 // A campus-trend row with a picture reads its post's preview: stubbed, answered "failed", so the
 // glyph stays and the test only asserts WHETHER the post was read.

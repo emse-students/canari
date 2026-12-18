@@ -862,6 +862,7 @@
   "settings_blocked_empty": "You have not blocked anyone.",
   "settings_blocked_unblock_button": "Unblock",
   "settings_blocked_load_error": "Could not load the blocked list.",
+  "settings_blocked_unreachable": "The server is not answering right now. Try again in a moment.",
   "settings_blocked_unblock_error": "Could not unblock this person.",
   "settings_notifications_heading": "Notifications",
   "settings_notifications_subtitle": "Choose what may notify you, on every device signed in to your account.",
@@ -3320,7 +3321,6 @@
   "form_option_conflict_anonymous_answer_edit": "An anonymous form cannot let an answer be changed: its answers name nobody who could reopen one.",
   "form_option_conflict_public_audience": "A public form can neither restrict its audience nor show a question by promo, programme or membership: a guest has no profile.",
   "form_option_conflict_public_grant": "A public form cannot grant a membership: a guest has no account to grant it to.",
-  "form_option_conflict_public_file": "A public form cannot ask for a file: a guest has no account to send it with.",
   "form_option_conflict_public_guest_tier": "On a public form, the grid's \"others\" price must stay available: it is the one guests pay.",
   "form_price_grid_guest_tier": "Guests pay the \"others\" price: they have no promo, programme or membership.",
   "form_guest_identity_advice": "Recommended: without these fields, a guest's answer does not say who sent it.",
@@ -3395,6 +3395,21 @@
   "form_file_error_too_many": "Too many files sent without an answer on this form: try again tomorrow.",
   "form_file_error_generic": "The file could not be sent. Try again.",
   "form_file_error_account_erased": "This account was deleted: the file was not saved.",
+  "form_file_hint_guest": [
+    {
+      "declarations": ["input days", "local daysPlural = days: plural"],
+      "selectors": ["daysPlural"],
+      "match": {
+        "daysPlural=one": "PDF, JPEG, PNG or WebP, 5 MB at most. Readable by the form's managers, and deleted {days} day after your answer. A file you do not send is deleted within 24 h.",
+        "daysPlural=other": "PDF, JPEG, PNG or WebP, 5 MB at most. Readable by the form's managers, and deleted {days} days after your answer. A file you do not send is deleted within 24 h."
+      }
+    }
+  ],
+  "form_file_error_size_guest": "This file is larger than 5 MB.",
+  "form_file_error_guest_limit": "Too many files waiting from this connection: send your answer first.",
+  "form_file_error_guest_form_quota": "This form cannot take another file right now: try again later.",
+  "form_file_error_guest_unavailable": "Files cannot be received right now: try again later.",
+  "form_responses_guest_file_note": "File sent by a guest, not analysed.",
   "form_answer_file": "File",
   "form_answer_file_deleted": "File deleted",
   "form_answer_file_download": "Download the file",

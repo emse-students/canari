@@ -1244,7 +1244,7 @@ the rule. Now **one pure function** decides: `frontend/src/lib/forms/formOptionR
 | anonymous + "Autoriser la modification de la réponse" | refused | `FORM_ANONYMOUS_ANSWER_EDIT` | an anonymous answer names nobody who could reopen it ([changing an answer](#a-respondent-changes-their-own-answer-owner-2026-11-13)) |
 | public + restricted audience, or a question shown by promo, formation or cotisation | refused | `FORM_PUBLIC_AUDIENCE` | a guest has no profile to check |
 | public + cotisation grant | refused | `FORM_PUBLIC_COTISATION_GRANT` | a guest has no account |
-| public + file question | refused | `FORM_PUBLIC_FILE` | a guest has no account to upload with |
+| public + file question | allowed | - | a guest's file, claimed by a secret ([below](#a-guests-file-on-a-public-form-2026-12-17)) |
 | public + payment | allowed | - | WP-P1: a guest pays with the e-mail it types |
 | public + grid on promo, formation or cotisation | allowed | - | the guest pays the "everyone else" tier |
 | public + grid whose every guest cell is unavailable | refused | `FORM_PUBLIC_GUEST_TIER_UNAVAILABLE` | no guest could answer: a public form in name only |
@@ -1908,9 +1908,9 @@ server must be able to hand it to them. That one fact decides the whole design.
 | Purge | `FormFileRetentionScheduler`, hourly at :37 | see below |
 
 **Refused at save**, with the sentence on the save bar (the shared option rule,
-`FORM_PUBLIC_FILE` and `FORM_ANONYMOUS_FILE`, on both sides):
+`FORM_ANONYMOUS_FILE`, on both sides; `FORM_PUBLIC_FILE` was dropped on 2026-12-17 when a guest
+file was built, [below](#a-guests-file-on-a-public-form-2026-12-17)):
 
-- **a public form** (D40): a guest has no account to upload with;
 - **an anonymous form**: the `form_files` row and the blob's owner name the uploader, which would
   re-join an anonymous answer to its author (confirmed by the user 2026-10-15; "a file without an
   account" is a future work package);
@@ -1960,6 +1960,32 @@ id sits in an answer. One log per deleted file and per failure (`[FORM_FILE_GC]`
 **For reuse (bookings):** `purgeExpiredFiles` in `apps/social-service/src/forms/file-retention-purge.ts`
 takes each candidate's START date as data (`{ fileId, ownerId, start, retentionDays }`), so a caller
 whose clock starts somewhere else - a booking slot's end - passes that instead of `attachedAt`.
+
+## A guest's file on a public form (2026-12-17)
+
+Built from [the abuse design](../../decisions/2026-12-17/a-guests-file-on-a-public-form-the-abuse-design.md),
+accepted by the owner the same day. A public form may now ask for a file. A guest has no account, so the
+member rules (an uploader, ten unsent files) cannot bound it; four things do.
+
+| Piece | What holds |
+|---|---|
+| Route | `POST /api/public/forms/:id/files` (`PublicFormsController.uploadFile`), `ClientIpThrottlerGuard`, **6 a minute** per address (the answer's 30 is far too high for a 5 MB body). The form must be public, open, NOT anonymous (a file names its sender), and the item a file question; a form that is not public is a 404, as `getPublic`. The page is the member's own `FormQuestion` with another `uploadFile` and a 5 MB cap (`uploadPublicFormFile`, `xhrUpload`: no session) |
+| Bytes | 5 MB at most (`GUEST_FILE_MAX_BYTES`; the member's path stays 8 MiB). The type is read from the bytes (PDF, JPEG, PNG, WebP; HEIC refused), never the name; media-service re-encodes an image, so a polyglot is stored as the encoder's output or refused `422` (`media.service.form-file.spec.ts`). The blob is stored under the synthetic owner `guest-form:<formId>` (`guestFileOwnerId`): media-service deletes a `form-file` object only on the owner it was stored under, and a guest has no account id to name |
+| Claim | the upload answers `{ fileId, claim, fileName, sizeBytes, contentType }`; `claim` is 128 random bits, shown ONCE, and only its SHA-256 is stored (`form_files."claimHash"`). The submit names `fileClaims: [{ fileId, claim }]` (a bounded list of at most 20, declared on `GuestSubmitFormDto`: a map would be an object with no declared size, which the request-body budget refuses) and `attachGuest` adds `"uploaderId" IS NULL AND "claimHash" = sha256(claim)` to the member rule's one `UPDATE`: a file id alone, another guest's, or a member's file attaches nothing. A claim of any other shape is the same refusal, never a 500. The claim lives in the page's memory only, like the guest's receipt, and is never logged |
+| Limits | counted from the `form_files` rows of **guests' files not yet purged, SENT OR NOT**, under ONE advisory lock for every guest upload, so twelve parallel uploads cannot overshoot any of them (`assertGuestRoom`): 3 UNSENT per address and form and 30 STORED (429 `GUEST_FILE_LIMIT`; the address is the keyed `guestVisitorKey`, kept while the file is stored and cleared by the purge), 200 files and 400 MB stored per form (429 `GUEST_FILE_FORM_QUOTA`), 2 GB stored overall (503 `GUEST_FILE_GLOBAL_QUOTA`, logged at ERROR with the totals and no address or form). **A sent file counts until its retention purge**: a file leaves the unsent state at submit and lives `fileRetentionDays` more, so counting unsent rows only let one address upload three, submit and repeat for tens of gigabytes a day (review of #5025). The first check runs BEFORE the bytes are stored, so a refused flood stores no blob; the locked re-check is the gate. The numbers are constants in `guest-file-limits.ts`, pinned by its spec (the 30 is the reviewer's, not the owner's). No clock decides: a row counts until the purge takes its blob. **An address shared by many people** (a school network at an event) shares its places: one address can keep 30 stored files per form, and those places free up as the files are purged (the answer's retention, at most 30 days) |
+| Purge | the member path's unsent pass, unchanged: a guest's unsent file is deleted (blob under its synthetic owner, then the row) after the one-day window, which IS the owner's 24 h; its answer file keeps the form's `fileRetentionDays` like a member's. The two purge queries name the owner as `COALESCE("uploaderId", 'guest-form:' \|\| "formId")` (`formFileOwnerSql`) |
+| Schema | migration 223: `form_files."uploaderId"` nullable, `claimHash` and `guestVisitorKey` columns, CHECK `form_files_one_identity` (a member has an uploader and neither guest column, a guest has a claim hash and no uploader), a partial index of the guest rows not yet purged. Additive: migrate first, deploy second |
+| Manager | the download is the member's (`attachment`, `nosniff`); the responses panel adds one line under a guest's file, `form_responses_guest_file_note` (*"Fichier envoyé par un invité, non analysé."*): Canari never opens it, the manager's own reader does |
+| Erasure | no account's erasure reaches a guest row: the map's statement is `WHERE "uploaderId" = $1` and a guest's is NULL (asserted against the real statement). `claimHash` and `guestVisitorKey` hold no account id (classified `NO_ACCOUNT` in `account-erasure.ts`); the key, a keyed per-form hash of an address, lives as long as its file is stored (at most `fileRetentionDays`, 30) and is cleared by the purge |
+
+**What it does not promise.** A guest replacing or removing a file keeps the old one counted against the
+three until the purge (a day): the card removes the id, not the blob, as for a member. A room of guests
+behind one address shares the three. A determined person can fill one form's 400 MB for a day; it costs
+that form one day and no other form or the platform.
+
+**Mind the order in `submit`.** A guest's FREE answer returns early, so the file attach is one function
+(`attachAnswerFiles`) called on that path and at the end of the others: a free guest answer with a file
+is the commonest case, and the first draft of this skipped it (`forms.service.file.spec.ts` asserts it).
 
 ## A question's image (2026-11-06)
 
@@ -2028,7 +2054,7 @@ PUBLIC asset a guest on `/f/:id` can read, re-encoded to WebP with EXIF dropped,
 2 MiB, cited through `form_item_images`, released when no form or revision cites it and swept by the
 hourly reconciliation - all of it keyed on `items[].imageUrl` whatever the item's type
 ([a question's image](#a-questions-image-2026-11-06)). Only a form MANAGER uploads one, so the
-guest-upload abuse design ([backlog](../../backlog.d/forms-payments-and-shop.md#a-file-question-on-a-public-form-needs-an-abuse-design-first-asked-by-the-user-2026-10-15-re-read-2026-11-11))
+guest-upload abuse design ([a guest's file](#a-guests-file-on-a-public-form-2026-12-17))
 does not apply; no E2E path is involved, a public form being unencrypted.
 
 **What makes a block not a question - one module per side** (`apps/social-service/src/forms/form-blocks.ts`,

@@ -1,3 +1,14 @@
+<script lang="ts" module>
+  import { SvelteSet } from 'svelte/reactivity';
+
+  /**
+   * Group images this page already loaded: the browser holds them, so showing one again asks nothing
+   * of the network and waits for no tile to come near the screen (the same rule as a logo already
+   * held, `isAssociationLogoHeld`).
+   */
+  const loadedImages = new SvelteSet<string>();
+</script>
+
 <script lang="ts">
   import { Users } from '@lucide/svelte';
   import { publicMediaSrc } from '$lib/utils/apiUrl';
@@ -5,6 +16,7 @@
   import AvatarPlaceholder from '$lib/components/shared/AvatarPlaceholder.svelte';
   import { m } from '$lib/paraglide/messages';
   import Avatar from '$lib/components/shared/Avatar.svelte';
+  import { nearViewportWhen } from '$lib/actions/nearViewportWhen';
   import { currentUserId } from '$lib/stores/user';
   import { unnamedGroupFaceIds } from '$lib/utils/chat/groupTreeMembers';
 
@@ -40,6 +52,11 @@
   }: Props = $props();
 
   let loadFailed = $state(false);
+  /**
+   * The image is requested once the avatar is near the screen (a conversation list of 170 rows used
+   * to ask for every group image at the start, one path each). The placeholder holds the same box.
+   */
+  let near = $state(false);
 
   const imageSrc = $derived(imageMediaId ? publicMediaSrc(imageMediaId) : null);
 
@@ -83,17 +100,23 @@
   });
 </script>
 
-{#if imageSrc && !loadFailed}
+{#if imageSrc && !loadFailed && (near || loadedImages.has(imageSrc))}
   <img
     src={imageSrc}
     alt={name || m.group_avatar_fallback_alt()}
     loading="lazy"
     decoding="async"
     class="{shapeClasses} shrink-0 object-cover shadow-sm select-none {sizeClasses}"
+    onload={() => loadedImages.add(imageSrc)}
     onerror={() => (loadFailed = true)}
   />
 {:else if faceIds.length > 0}
-  <span class="relative block shrink-0 {sizeClasses}" data-unnamed-group-faces title={name}>
+  <span
+    class="relative block shrink-0 {sizeClasses}"
+    data-unnamed-group-faces
+    title={name}
+    use:nearViewportWhen={imageSrc ? () => (near = true) : undefined}
+  >
     {#each faceIds as faceId, i (faceId)}
       <span
         class="ring-cn-surface absolute h-2/3 w-2/3 rounded-full ring-2 {i === 0
@@ -112,12 +135,14 @@
       {initials}
       class="{shapeClasses} shrink-0 shadow-sm {sizeClasses}"
       title={name}
+      onnear={imageSrc ? () => (near = true) : undefined}
     />
   {:else}
     <AvatarPlaceholder
       seed={id}
       class="{shapeClasses} shrink-0 shadow-sm {sizeClasses}"
       title={name}
+      onnear={imageSrc ? () => (near = true) : undefined}
     >
       <Users size={iconSize} />
     </AvatarPlaceholder>

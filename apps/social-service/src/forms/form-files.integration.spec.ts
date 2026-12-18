@@ -146,6 +146,9 @@ maybe('form files against PostgreSQL (migration 085)', () => {
     // Applied TWICE: the deploy re-runs every migration, so 085 must be a no-op the second time.
     await q(migration('085_form_files.sql'));
     await q(migration('085_form_files.sql'));
+    // 223 adds a guest's columns, which the entity reads: applied twice, as the deploy re-runs it.
+    await q(migration('223_guest_form_files.sql'));
+    await q(migration('223_guest_form_files.sql'));
     await q(`INSERT INTO forms (id, items) VALUES ($1, $3), ($2, $3)`, [
       FORM_A,
       FORM_B,

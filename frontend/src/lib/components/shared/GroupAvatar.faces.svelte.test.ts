@@ -27,6 +27,9 @@ vi.mock('$lib/utils/users/displayName', () => ({
 import GroupAvatar from './GroupAvatar.svelte';
 import { birthdaysToday } from '$lib/birthdays/birthdaysToday.svelte';
 
+// The image is asked for when the avatar is near the screen; with no observer it is, at once.
+vi.stubGlobal('IntersectionObserver', undefined);
+
 let component: ReturnType<typeof mount> | null = null;
 
 async function render(props: Record<string, unknown>) {
