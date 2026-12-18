@@ -2,7 +2,7 @@
 
 A fixed layer behind the whole app: soft colour blobs and five small outline patterns, tinted per
 section, with the cards of the six reading pages slightly translucent over it. The owner's decisions
-are in [the decision page](../decisions/owner-decisions-of-2026-12-18-section-backdrops.md); this page
+are in [the decision page](../decisions/2026-12-18/section-backdrops.md); this page
 is the mechanism and the measurements.
 
 ## Where things are

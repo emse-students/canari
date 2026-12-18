@@ -8,7 +8,7 @@
  * - `hasReadingSurfaces`: whether that section is a READING page, whose cards, panels and bars turn
  *   slightly translucent. Discussions, Communities and Mail are two big panels edge to edge, where a
  *   translucent surface shows almost nothing and costs frames on a long thread: they stay opaque
- *   (owner, 2026-12-18, `docs/wiki/decisions/owner-decisions-of-2026-12-18-section-backdrops.md`).
+ *   (owner, 2026-12-18, `docs/wiki/decisions/2026-12-18/section-backdrops.md`).
  */
 import { Log } from '$lib/utils/Log';
 

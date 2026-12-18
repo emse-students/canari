@@ -1,10 +1,10 @@
-# Owner decisions of 2026-12-17 and 2026-12-18 - the decorated section backdrops
+# The decorated section backdrops: what the owner decided on 2026-12-17 and 2026-12-18
 
 Taken by the owner after a trial on the real app with fictional data (nine sections, desktop and
 phone, light and dark, three skins, scroll measurements). Charter: **principle 6 (kindness)** and
 **7 (simplicity)** - a discreet, optional decoration that switches itself off for anyone who asked
 their device for less; nothing is sold or tracked (principle 3). The mechanism is in
-[section-backdrops](../frontend/section-backdrops.md).
+[section-backdrops](../../frontend/section-backdrops.md).
 
 1. **One fixed backdrop layer behind the app**, a mix of the earlier directions A (soft colour blobs)
    and B (small outline patterns), **no big icon**. Each of the nine sections has its own tint: Feed,
@@ -13,7 +13,7 @@ their device for less; nothing is sold or tracked (principle 3). The mechanism i
    Settings and Shop; about **84 % opaque in light, 80 % in dark**. Discussions, Communities and Mail
    keep opaque surfaces (two big panels edge to edge: nothing to show, and the trial measured extra
    long frames on a long thread). This **supersedes, for those six pages, the "every structural
-   surface is fully opaque" line of [design-reference](../frontend/design-reference.md#3-the-reference-surfaces---opaque-and-the-glass-is-only-a-hover-state)**.
+   surface is fully opaque" line of [design-reference](../../frontend/design-reference.md#3-the-reference-surfaces---opaque-and-the-glass-is-only-a-hover-state)**.
 3. **No blur.** The 6 px trial blur was invisible against so soft a ground and was the costliest
    variant on a long conversation.
 4. **The same rendering on phone and desktop** (a phone shows little of it: cards fill the width).
