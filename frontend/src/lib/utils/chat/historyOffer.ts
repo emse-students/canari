@@ -98,6 +98,23 @@ export function isMemberAddedRow(row: Pick<StoredMessage, 'content'>): boolean {
   return env.kind === 'system' && env.notice?.event === 'memberAdded';
 }
 
+/** The id of the newest `memberAdded` row naming `who`, or `undefined`. */
+export function latestAdditionOf(
+  rows: readonly (OfferRow & { id: string })[],
+  who: string,
+  canon: (id: string) => string
+): string | undefined {
+  let best: { id: string; at: number } | undefined;
+  for (const row of rows) {
+    const env = parseEnvelope(row.content);
+    if (env.kind !== 'system' || env.notice?.event !== 'memberAdded') continue;
+    if (!(env.notice.targets ?? []).some((t) => canon(t) === who)) continue;
+    const at = messageTime(row);
+    if (!best || at >= best.at) best = { id: row.id, at };
+  }
+  return best?.id;
+}
+
 /**
  * The people who hold a grant for THEIR LATEST ADDITION, read from the notices in `rows`: a
  * `historyGranted` notice marks its people, and a later `memberAdded` naming them clears the mark -

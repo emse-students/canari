@@ -28,6 +28,10 @@
   import type { ConversationSummary } from '$lib/mail/mailTypes';
   import type { MailSwipeAction } from '$lib/mail/mailGestures';
   import {
+    DEFAULT_MAIL_PREVIEW_LINES,
+    type MailPreviewLines,
+  } from '$lib/mail/mailListDensity.svelte';
+  import {
     mailListDate,
     recipientFaces,
     recipientsLine,
@@ -41,6 +45,8 @@
     self: readonly string[];
     /** The reference instant of the dates, taken once by the list. */
     now: number;
+    /** How many lines the preview (subject, then the start of the body) may take: the member's setting. */
+    previewLines?: MailPreviewLines;
     selected: boolean;
     /** A selection is under way: a press toggles instead of opening. */
     selecting: boolean;
@@ -71,6 +77,7 @@
     conversation,
     self,
     now,
+    previewLines = DEFAULT_MAIL_PREVIEW_LINES,
     selected,
     selecting,
     active,
@@ -113,6 +120,13 @@
         return { tone: 'bg-green-solid text-white', Icon: Archive, label: m.mail_action_archive() };
     }
   }
+
+  /** Literal class names, so Tailwind finds them: the clamp of each preview length. */
+  const PREVIEW_CLAMP: Record<MailPreviewLines, string> = {
+    1: 'text-fade',
+    2: 'line-clamp-2',
+    3: 'line-clamp-3',
+  };
 
   const unread = $derived(conversation.unreadCount > 0 || conversation.flags.unread);
   const faces = $derived(
@@ -165,11 +179,9 @@
     </div>
   {/if}
   <div
-    class="relative flex h-18 items-center gap-3 px-3 {selected
-      ? 'bg-accent/20'
-      : active
-        ? 'bg-cn-surface-alt'
-        : 'bg-cn-surface'}"
+    class="relative flex min-h-18 items-center gap-3 px-3 {previewLines > 1
+      ? 'py-2'
+      : 'h-18'} {selected ? 'bg-accent/20' : active ? 'bg-cn-surface-alt' : 'bg-cn-surface'}"
     style={offset !== 0 ? `transform: translateX(${offset}px)` : undefined}
     use:longPress={{
       onHold: (anchor) => onMenu(conversation.id, anchor),
@@ -247,7 +259,11 @@
            fragment even when read) then " · " and the fragment (muted, regular), ONE line with one
            ellipsis. The count lives on line 1. -->
       <span class="flex items-center gap-1.5">
-        <span class="text-fade min-w-0 flex-1 text-sm" data-mail-row-line2>
+        <span
+          class="{PREVIEW_CLAMP[previewLines]} min-w-0 flex-1 text-sm"
+          data-mail-row-line2
+          data-preview-lines={previewLines}
+        >
           <span class="text-text-main {unread ? 'font-bold' : 'font-medium'}" data-mail-row-subject
             >{subject}</span
           >{#if conversation.fragment}<span

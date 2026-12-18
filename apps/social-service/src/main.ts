@@ -6,6 +6,7 @@ import { ValidationPipe } from '@nestjs/common';
 import { AppModule } from './app.module';
 import * as bodyParser from 'body-parser';
 import { buildAllowedOrigins, corsOptions } from './cors-origins';
+import { GLOBAL_VALIDATION_PIPE_OPTIONS } from './validation-pipe-options';
 import { drainOnSigterm } from './drain-on-sigterm';
 import { createUnpackJsonBody } from './packed-body';
 import { PACKED_ROUTES } from './packed-routes';
@@ -34,7 +35,7 @@ async function bootstrap() {
    */
   app.enableCors(corsOptions(allowedOrigins, ['Content-Disposition']));
 
-  app.useGlobalPipes(new ValidationPipe({ whitelist: true, transform: true }));
+  app.useGlobalPipes(new ValidationPipe(GLOBAL_VALIDATION_PIPE_OPTIONS));
 
   app.use(bodyParser.json({ limit: '15mb' }));
   // A body the client packed as one text leaf to pass the edge WAF's 1000-leaf wall is unpacked here,

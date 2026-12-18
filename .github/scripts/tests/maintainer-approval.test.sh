@@ -194,12 +194,14 @@ if [ "$jobs" = 1 ] && [ "$job_name" != 'Maintainer approval' ]; then pass "one j
 first_step="$(grep -nE '^      - name: ' "$wf" | sed -n 1p)"
 if grep -q 'Judge the approval' <<<"$first_step" && grep -q 'steps.approval.outputs.approved' "$wf" && grep -q 'steps.approval.outputs.head' "$wf"; then pass "the approval step comes first and the guard reads its two outputs"; else fail "the approval step is not first or the guard does not read it"; fi
 if grep -E '^\s*-?\s*uses:\s*actions/checkout' "$wf" >/dev/null; then fail "the workflow checks out code"; else pass "the workflow checks nothing out"; fi
-# A review runs the guard too (the approval may be what the label waited for), except Dependabot's
-# (no secrets on its review events): the approval step, the mint step and the guard all say so.
-if [ "$(grep -c "github.event_name == 'pull_request_review' && github.event.pull_request.user.login != 'dependabot\[bot\]'" "$wf")" = 3 ]; then pass "a review reaches the approval step, the mint step and the guard, but not Dependabot's"; else fail "the review conditions of the steps are not the three expected"; fi
-# A review and a label share the push's concurrency group: the newest judges the live state and an
-# unlabel cannot race a review that arms.
-if grep -E '^  group: arm-auto-merge' "$wf" | grep "pull_request_review" >/dev/null; then fail "a review has a concurrency group of its own: it could race an unlabel"; else pass "a review shares the arming group, so it cannot race an unlabel"; fi
+# NO `pull_request_review` TRIGGER (2026-12-17): a run of this file raised by it ended in `startup_failure`
+# with no job, whatever the content (proved on #5005: a minimal file at this path failed, the identical
+# copy at another path ran). A trigger that always fails leaves a red run per approval and refreshes
+# nothing, so it must stay out, and no step may still branch on the event it would have raised.
+if grep -qE '^\s*pull_request_review\s*:' "$wf" || grep -qE '^\s*on:.*pull_request_review' "$wf" || grep -qE '^\s*-\s*pull_request_review\s*$' "$wf" || grep -q "github.event_name == 'pull_request_review'" "$wf"; then fail "the workflow listens to pull_request_review again (it always ends in startup_failure)"; else pass "no pull_request_review trigger and no step branching on it"; fi
+# Taking the label off re-judges the approval from the live reviews (a dismissed approval then posts
+# pending): the three steps still run on an `unlabeled` event of the ready label.
+if [ "$(grep -c "github.event.action != 'labeled' && github.event.action != 'unlabeled' || github.event.label.name == env.READY_LABEL" "$wf")" = 3 ]; then pass "an unlabel of the ready label runs the approval step, the mint step and the guard"; else fail "the label conditions of the steps are not the three expected"; fi
 # The approval step has the permissions it needs, and the App token does not post the status.
 approval_block="$(sed -n '/Judge the approval/,/^      - name: Mint/p' "$wf")"
 if grep -qE '^      statuses: write' "$wf" && grep -q 'GH_TOKEN: ${{ github.token }}' <<<"$approval_block"; then pass "the status is posted with the workflow's own token (statuses: write)"; else fail "the approval step's token or permission is not the workflow's own"; fi

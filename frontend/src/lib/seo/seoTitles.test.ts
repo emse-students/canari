@@ -138,3 +138,12 @@ describe("a quiz's editor is named for what it is", () => {
     expect(meta.title).not.toContain('0b9f-quiz-id');
   });
 });
+
+describe('a reporting page says nothing of what it is', () => {
+  it.each(['/vss', '/vss/follow-up', '/vss/07070707'])(
+    '%s: the site name, and no index',
+    (path) => {
+      expect(resolveSeoForPath(path)).toMatchObject({ title: SITE.name, noindex: true });
+    }
+  );
+});

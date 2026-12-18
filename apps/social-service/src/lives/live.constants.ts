@@ -106,6 +106,29 @@ export const LIVE_SEGMENT_MIN_DURATION_MS = 1_000;
  */
 export const LIVE_SEGMENT_BURST = 15;
 
+/**
+ * The media one stored segment holds, in ms: the broadcaster's recorder time slice (the client's
+ * `LIVE_SEGMENT_MS`, 2 s). The server stores no per-segment duration, so a replay's media length is
+ * counted from the number of segments ({@link replayDurationMs}); a client that changes its slice
+ * changes this too.
+ */
+export const LIVE_REPLAY_SEGMENT_MS = 2_000;
+
+/**
+ * THE MANIFEST POLL INTERVAL THE SERVER TELLS (live-scaling F3), by how many viewers the live holds:
+ * a viewer polls every second up to {@link LIVE_POLL_TIERS}'s first bound, then less often as the
+ * audience grows, so the manifest's cost per second stops growing with the square of the audience
+ * and the viewer count never costs a client rebuild. Each row is `upTo` (inclusive viewers) and the
+ * `ms` told. The seat lease ({@link LIVE_SEAT_LEASE_MS}, 30 s) holds many polls of the slowest row.
+ * A choice, not a measurement: the first many-viewer run re-reads it (owner decision O-6 family,
+ * docs/wiki/frontend/modules/live-scaling.md).
+ */
+export const LIVE_POLL_TIERS: readonly { upTo: number; ms: number }[] = [
+  { upTo: 100, ms: 1_000 },
+  { upTo: 300, ms: 2_000 },
+  { upTo: Number.POSITIVE_INFINITY, ms: 3_000 },
+];
+
 /** How many lives one account may START in a rolling hour (`live_starts`); 429 `LIVE_START_RATE`. */
 export const LIVE_STARTS_PER_HOUR = 6;
 

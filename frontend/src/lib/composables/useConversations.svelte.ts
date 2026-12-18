@@ -149,6 +149,7 @@ import {
   grantStanding,
   grantedNewcomersIn,
   isMemberAddedRow,
+  latestAdditionOf,
   rowsBefore,
   sendableBefore,
   storeHoldsSendableBefore,
@@ -158,6 +159,8 @@ import { channelSearchMatches } from '$lib/utils/chat/threadSearch';
 import { comparePageKeys, oldestPageKey } from '$lib/db/messagePayload';
 import { parseReadWatermarks } from '$lib/utils/chat/readState';
 import { markAllDiscussionsReadLocally, saveClearedRows } from '$lib/utils/chat/discussionsRead';
+import { sendDiscussionsCleared } from '$lib/utils/chat/messaging';
+import { clearedMarksOf } from '$lib/utils/chat/discussionsClearedFrame';
 import { serverTimeSeen } from '$lib/utils/chat/serverClock';
 import { mergeMessagePage } from '$lib/utils/chat/messageMerge';
 import { settlePendingFor } from '$lib/utils/chat/pendingMutationStore';
@@ -3461,6 +3464,9 @@ export function useConversations() {
     if (!offered) return false;
     // Someone who already received it is not offered it again.
     if (historyGrantStanding(userId) !== 'available') return false;
+    // Only the person's LATEST addition carries the button: an earlier one is a window long closed.
+    const rows = (key ? conversations.get(key)?.messages : undefined) ?? [];
+    if (latestAdditionOf(rows, canonicalUserId(userId), canonicalUserId) !== noticeId) return false;
     // A button that would send nothing is not shown: a message must stand before this addition.
     return (
       key !== null &&
@@ -3495,6 +3501,19 @@ export function useConversations() {
   // Plain, untracked bookkeeping: the effect that starts the reads must not read what it writes.
   // eslint-disable-next-line svelte/prefer-svelte-reactivity -- must stay untracked, see above
   const offerInFlight = new Set<string>();
+  // eslint-disable-next-line svelte/prefer-svelte-reactivity -- must stay untracked, see above
+  const memberAddedById = new Map<string, boolean>();
+  let lastOfferScan = '';
+
+  /** {@link isMemberAddedRow}, answered once per message id (a row's content never changes kind). */
+  function isMemberAddedRowMemo(row: { id: string; content: string }): boolean {
+    let v = memberAddedById.get(row.id);
+    if (v === undefined) {
+      v = isMemberAddedRow(row);
+      memberAddedById.set(row.id, v);
+    }
+    return v;
+  }
 
   /**
    * THE FACT BEHIND "SEND THE HISTORY", read WITHOUT writing anything (it runs inside a `$derived`):
@@ -3509,7 +3528,8 @@ export function useConversations() {
     const at = messageTime(notice);
     if (sendableBefore(convo.messages, at)) return true;
     const known = offerBasis.get(`${account}|${noticeId}`);
-    return known !== undefined && known.before === rowsBefore(convo.messages, at) && known.value;
+    // A stored YES is final whatever `before` became; only a NO is tied to the rows it was read on.
+    return known?.value === true;
   }
 
   /**
@@ -3525,14 +3545,19 @@ export function useConversations() {
     const convo = key ? conversations.get(key) : undefined;
     const { storage, deviceKeyB64, userId, log } = ctx;
     if (!key || !convo || !storage || isChannelConversationId(key)) return;
+    // The effect re-runs at every row; the scan is repeated only when the rows held changed in
+    // number (an older page, a restore, a new notice), and each row's envelope is read once.
+    const scanned = `${userId}|${key}|${convo.messages.length}`;
+    if (scanned === lastOfferScan) return;
+    lastOfferScan = scanned;
     for (const notice of convo.messages) {
-      if (!isMemberAddedRow(notice)) continue;
+      if (!isMemberAddedRowMemo(notice)) continue;
       const at = messageTime(notice);
       if (sendableBefore(convo.messages, at)) continue;
       const before = rowsBefore(convo.messages, at);
       const cacheKey = `${userId}|${notice.id}`;
       const known = offerBasis.get(cacheKey);
-      if (known && known.before === before) continue;
+      if (known && (known.value || known.before === before)) continue;
       const flight = `${cacheKey}@${before}`;
       if (offerInFlight.has(flight)) continue;
       offerInFlight.add(flight);
@@ -4008,6 +4033,35 @@ export function useConversations() {
       (key) => saveConversation(key, ctx),
       () => showToast(chat_mark_all_read_failed(), 'error')
     );
+    await tellOtherDevicesOfCleared(changed, ctx);
+  }
+
+  /**
+   * Tells the account's other devices which rows "Tout marquer comme lu" cleared, as ONE
+   * `discussions_cleared` frame on the self thread (owner, 2026-12-13). The self thread is created
+   * silently when this account has none yet - the frame needs a group only its own devices belong to.
+   * Best effort and logged: the local clear already stands, and a failure here is a badge that stays
+   * on another device, never a lost message.
+   */
+  async function tellOtherDevicesOfCleared(
+    keys: readonly string[],
+    ctx: ConversationContext
+  ): Promise<void> {
+    const marks = clearedMarksOf(keys.flatMap((k) => conversations.get(k) ?? []));
+    if (marks.length === 0) return;
+    try {
+      const outcome = await openSelfConversation(ctx, { silent: true });
+      if (!outcome.ok || !outcome.key) {
+        Log.w(
+          'READ',
+          `discussions_cleared: no self thread to carry it (${outcome.ok ? 'no key' : outcome.reason})`
+        );
+        return;
+      }
+      await sendDiscussionsCleared(outcome.key, marks);
+    } catch (e) {
+      Log.w('READ', `discussions_cleared: not sent: ${String(e)}`);
+    }
   }
 
   return {

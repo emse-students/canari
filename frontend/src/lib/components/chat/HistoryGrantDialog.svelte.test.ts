@@ -130,3 +130,22 @@ it('for one person shows no list and speaks of them by name', async () => {
   expect(document.body.textContent).toContain('Ana Durand');
   unmount(app);
 });
+
+it('does not let Send go before every name has settled: an early press sends nothing', () => {
+  const sent: string[] = [];
+  const onClose = vi.fn();
+  const app = open(
+    crowd,
+    async (id) => {
+      sent.push(id);
+    },
+    onClose
+  );
+  flushSync();
+  const button = q<HTMLButtonElement>('[data-testid="history-grant-send"]')[0];
+  expect(button.disabled).toBe(true);
+  button.click();
+  expect(sent).toEqual([]);
+  expect(onClose).not.toHaveBeenCalled();
+  unmount(app);
+});

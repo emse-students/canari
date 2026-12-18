@@ -90,6 +90,18 @@ describe('GET /users/batch', () => {
     expect(String(warn.mock.calls[0][0])).not.toContain('Jean');
   });
 
+  it('names the erasure marker a deleted account: not malformed, not queried, no warn', async () => {
+    const { controller, find } = makeController([row('alive')]);
+    const warn = jest.spyOn(controller['logger'], 'warn').mockImplementation(() => undefined);
+
+    const answer = await controller.findMany('alive,[deleted]', 'viewer');
+
+    expect(answer.deleted).toEqual(['[deleted]']);
+    expect(answer.malformed).toEqual([]);
+    expect(JSON.stringify(find.mock.calls)).not.toContain('[deleted]');
+    expect(warn).not.toHaveBeenCalled();
+  });
+
   it('answers an empty deleted list when every id is live', async () => {
     const { controller } = makeController([row('a')]);
 

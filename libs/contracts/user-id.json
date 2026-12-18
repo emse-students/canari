@@ -1,0 +1,4 @@
+{
+  "description": "The shape of a user id (users.id, the identity provider's sub, the X-User-Id every service reads). The mint rule in apps/core-service/src/users/user-id.ts refuses anything else at the two places an id is made, so every validator downstream can rely on it, and the device id that embeds it (libs/contracts/device-id.json) can never exceed its bound or leave social-service's alphabet. Measured on production 2026-12-17 (read-only, aggregate): no stored user id falls outside it. It does NOT describe device ids, mls_commit_log.senderDeviceId, uninvited_entries.entrantUserDevice or channels.allowedUsers, which hold something else.",
+  "pattern": "^[a-zA-Z0-9_-]{1,64}$"
+}

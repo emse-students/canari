@@ -53,6 +53,8 @@ const USER = 'u1';
 interface Item {
   id: number | string;
   unread: boolean;
+  /** The start of the body, as a list read carries it. */
+  fragment?: string;
   /** A folder other than the inbox (2) is not listed by the inbox search. */
   folder?: string;
 }
@@ -184,6 +186,7 @@ class Box {
               cid: `-${num(i)}`,
               l: '2',
               su: `Subject ${num(i)}`,
+              ...(i.fragment !== undefined ? { fr: i.fragment } : {}),
               d: num(i) * 1000,
               f: i.unread ? 'u' : '',
               e: [{ t: 'f', a: `s${num(i)}@emse.fr`, p: `Sender ${num(i)}` }],
@@ -332,6 +335,22 @@ describe('the new-mail watcher', () => {
     const first = notified[0][0];
     expect(first).toMatchObject({ conversationId: '-12', subject: 'Subject 12' });
     expect(first.from).toEqual({ address: 's12@emse.fr', name: 'Sender 12' });
+    await w.stop('test');
+  });
+
+  it('a reaction is not notified, the cursor still moves past it, and the next mail is', async () => {
+    const { box, watcher, notified } = await setup();
+    box.items = [{ id: 10, unread: false }];
+    const w = watcher();
+    w.start();
+    await vi.waitFor(() => expect(box.waiting).toBe(true));
+    box.items.push(
+      { id: 11, unread: true, fragment: '\u{1F44D} Ana Martin reacted to your message:' },
+      { id: 12, unread: true, fragment: 'Salut, on se voit jeudi ?' }
+    );
+    box.change();
+    await vi.waitFor(() => expect(ids(notified)).toEqual([['12']]));
+    expect(await cursorOf()).toEqual({ account: ADDRESS, highest: 12 });
     await w.stop('test');
   });
 

@@ -1000,9 +1000,10 @@ if [ "$st" = 0 ] && armed; then pass "B37 the maintainer's login is compared wit
 
 # The job-level condition is `D && (T || R)` (draft, target event, same repository), written
 # `T && D || D && R` so the siblings' two lines stay as they are: a fork's pull_request_target event runs
-# the job (it posts the approval status), a review from a fork does not, a draft never does.
+# the job (it posts the approval status), a draft never does. The `||` half is inert (no review event)
+# and kept for the siblings' two lines.
 if grep -qE "^    if: github.event_name == 'pull_request_target' && github.event.pull_request.draft == false \|\|$" "$wf" && grep -qE "^      github.event.pull_request.head.repo.full_name == github.repository" "$wf" && grep -qE "^      github.event.pull_request.draft == false &&" "$wf"; then
-  pass "B37 the job still skips drafts, and a review from a fork (its pull_request_target event runs the job)"
+  pass "B37 the job still skips drafts, and a fork's pull_request_target event runs it"
 else fail "B37 the job-level condition (draft, fork) changed"; fi
 # The owner's files stay out of reach of a label.
 fixtures; events labeled alice

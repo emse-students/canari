@@ -71,7 +71,12 @@
       error = m.chat_history_grant_bad_date();
       return;
     }
-    const ids = ordered.filter((p) => ticked.has(p.id)).map((p) => p.id);
+    // From `people`, never the partial `ordered`: names still arriving must not drop a ticked person.
+    const orderedIds = new Set(ordered.map((p) => p.id));
+    const ids = [
+      ...ordered.filter((p) => ticked.has(p.id)),
+      ...people.filter((p) => ticked.has(p.id) && !orderedIds.has(p.id)),
+    ].map((p) => p.id);
     Log.i('HISTORY_GRANT', `grant confirmed: ${choice}, ${ids.length} person(s)`);
     busy = true;
     error = null;
@@ -158,7 +163,7 @@
         {m.chat_history_grant_cancel()}
       </Button>
       <Button
-        disabled={busy || ticked.size === 0}
+        disabled={busy || ticked.size === 0 || memberOrder.pending > 0}
         onclick={() => void send()}
         data-testid="history-grant-send"
       >
