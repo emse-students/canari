@@ -88,7 +88,14 @@ jobs:
   # =================================================================================================
   changes:
     name: Detect changes
-    runs-on: ubuntu-24.04
+    # THE ONE JOB THAT CANNOT READ THE DECISION, because it makes it: it waited 8-24 min for a hosted
+    # runner and every other job waits behind it. So its `runs-on` restates the EVENT half of
+    # ci-runner.sh (a push, a workflow_dispatch, or a pull request whose head repository is this one,
+    # AND the switch exactly `on`) from the event context alone: no API read, deterministic. Anything
+    # else, forks included, is hosted. Both boxes offline or busy: this job WAITS (it cannot know), so
+    # the owner's switch is the answer: set CANARI_SELF_HOSTED to off and rerun. The load rule of
+    # ci-runner.sh still decides every other job. ci-runner.test.mjs asserts the two agree.
+    runs-on: ${{ ((github.event_name == 'push' || github.event_name == 'workflow_dispatch' || (github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name == github.repository)) && vars.CANARI_SELF_HOSTED == 'on') && fromJSON('["canari-pve"]') || 'ubuntu-24.04' }}
     # `actions: read` is for ci-box-load.sh (the queues of the boxes and of hosted, read before routing).
     permissions:
       contents: read

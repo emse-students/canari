@@ -90,7 +90,8 @@ check(!/runs-on:\s*\[?\s*self-hosted/.test(ci), 'ci.yml names no literal self-ho
 const self = JSON.parse(decide({ EVENT_NAME: 'push', REPO, SWITCH: 'on' }));
 check(self.length === 1 && self[0] === 'canari-pve', 'the routed label is canari-pve alone', `the routed labels are ${JSON.stringify(self)}: the bare self-hosted label reaches the production runner`);
 
-check(!/runs-on:.*canari-pve/.test(ci), 'ci.yml never names canari-pve in a runs-on', 'a job names canari-pve directly: the switch and the fork rule would be bypassed');
+const namers = ci.split('\n').filter((l) => /runs-on:.*canari-pve/.test(l));
+check(namers.length === 1 && namers[0].includes('github.event_name') && namers[0].includes('CANARI_SELF_HOSTED'), 'only `changes` names canari-pve in a runs-on, behind the event rule and the switch', `a job names canari-pve directly: ${namers.length} line(s): the switch and the fork rule would be bypassed`);
 
 // A hosted image and the box have different C libraries: a binary cached on one must never be
 // restored on the other, so every cache holding compiled output names the runner's environment.
@@ -130,6 +131,16 @@ check(/matrix\.service == 'apps\/social-service' && 'ubuntu-24\.04' \|\|/.test(t
 check(/id: runner[\s\S]{0,400}ci-runner\.sh/.test(ci), '`changes` computes the output with ci-runner.sh', '`changes` has no step running ci-runner.sh');
 check(/SWITCH: \$\{\{ vars\.CANARI_SELF_HOSTED \}\}/.test(ci), 'the switch is the repository variable CANARI_SELF_HOSTED', 'the switch is not read from vars.CANARI_SELF_HOSTED');
 
+// `changes` decides the output, so it restates the EVENT half in its own runs-on, from the event
+// context alone (no API read). The same allowlist as ci-runner.sh, and the same switch.
+const changesRunsOn = runsOn('changes') ?? '';
+check(
+  changesRunsOn.includes("github.event_name == 'push'") && changesRunsOn.includes("github.event_name == 'workflow_dispatch'") &&
+    changesRunsOn.includes("github.event.pull_request.head.repo.full_name == github.repository") && changesRunsOn.includes("vars.CANARI_SELF_HOSTED == 'on'") &&
+    changesRunsOn.includes("fromJSON('[\"canari-pve\"]')") && changesRunsOn.endsWith("|| 'ubuntu-24.04' }}") && !changesRunsOn.includes('pull_request_target'),
+  'changes picks the box from the event alone: allowlisted event, same-repository head, switch on, else hosted',
+  `changes runs-on does not restate the allowlist, the same-repository rule and the switch: ${changesRunsOn}`,
+);
 for (const job of ['changes', 'compile-ios-app', 'compile-android-app', 'security', 'ci-passed']) {
   const r = runsOn(job);
   if (r !== null) check(!r.includes('outputs.runner'), `${job} stays off the routed runner`, `${job} was routed: it must stay on GitHub`);
@@ -151,7 +162,8 @@ for (const name of ['secret-scan', 'guards', 'npm-audit']) {
   const r = analysisRunsOn(name);
   check(r === '${{ fromJSON(inputs.runner) }}', `code-analysis ${name} reads inputs.runner`, `code-analysis ${name}: runs-on is ${r}`);
 }
-const longOnes = [...analysis.matchAll(/^ {2}([a-z0-9-]+):\n(?: {4}.*\n| *\n|\s*#.*\n)*? {4}runs-on: (.+)$/gm)].filter((m) => !['secret-scan', 'guards', 'npm-audit'].includes(m[1]));
+const jobNames = [...analysis.matchAll(/^ {2}([a-z0-9-]+):$/gm)].map((m) => m[1]).filter((n) => analysisRunsOn(n) !== null);
+const longOnes = jobNames.filter((n) => !['secret-scan', 'guards', 'npm-audit'].includes(n)).map((n) => [null, n, analysisRunsOn(n)]);
 check(longOnes.length >= 3 && longOnes.every((m) => m[2] === 'ubuntu-24.04'), `the ${longOnes.length} other jobs (CodeQL, cargo audit, image scan) are a literal ubuntu-24.04`, `a long job of code-analysis.yml is routed: ${longOnes.map((m) => `${m[1]}=${m[2]}`).join(', ')}`);
 check(/runner:\n\s+description:[^\n]*\n\s+required: false\n\s+default: '"ubuntu-24\.04"'/.test(analysis), 'the runner input defaults to hosted (the nightly is never routed)', 'the runner input of code-analysis.yml has no hosted default');
 check(!/runs-on:.*(canari-pve|self-hosted)/.test(analysis), 'code-analysis.yml names no runner label itself', 'code-analysis.yml names a self-hosted label: the switch and the fork rule would be bypassed');
