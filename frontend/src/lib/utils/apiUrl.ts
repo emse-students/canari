@@ -76,7 +76,27 @@ export function mediaUrl(): string {
  * through `mediaUrl()` like every other media path (same-origin on the web, `VITE_MEDIA_URL` native).
  */
 export function publicMediaSrc(mediaId: string): string {
-  return `${mediaUrl()}/api/media/public/${encodeURIComponent(mediaId)}`;
+  return `${mediaUrl()}${withTrueImageName(`/api/media/public/${encodeURIComponent(mediaId)}`)}`;
+}
+
+/** A bare public-image path: `/api/media/public/<id>`, optionally with its `?v=` buster. Never a live path. */
+const BARE_PUBLIC_IMAGE = /^(\/api\/media\/public\/)([A-Za-z0-9-]{1,64})(\?[^#]*)?$/;
+
+/**
+ * The TRUE NAME of a public image's address: `/api/media/public/<id>` becomes `/api/media/public/<id>.webp`
+ * (query kept), because every public image is a static file and the host in front of Canari counts an
+ * address with no image extension as a distinct DYNAMIC one - a page of 100 logos looked like a crawl.
+ *
+ * `.webp` is what every upload is stored as (`upload/public` re-encodes). An older image that kept
+ * its own format is answered by media-service with a redirect to its true name, so the suffix is
+ * never served as a lie. The bare address keeps working, so a stored value is NEVER rewritten: the
+ * name is derived here, where the address is emitted. A path that is not a bare public-image path
+ * (a live segment, an API route, an absolute URL) is returned untouched - an extension is for real
+ * images only.
+ */
+export function withTrueImageName(path: string): string {
+  const m = BARE_PUBLIC_IMAGE.exec(path);
+  return m ? `${m[1]}${m[2]}.webp${m[3] ?? ''}` : path;
 }
 
 /** The five services whose origins the Tauri fetch routing treats as first-party. */
@@ -137,5 +157,5 @@ export function apiServiceOrigins(sources: ApiServiceSources = {}): string[] {
 export function apiAssetUrl(pathOrUrl: string): string {
   if (/^[a-z][a-z0-9+.-]*:/i.test(pathOrUrl)) return pathOrUrl;
   if (!pathOrUrl.startsWith('/')) return pathOrUrl;
-  return `${coreUrl()}${pathOrUrl}`;
+  return `${coreUrl()}${withTrueImageName(pathOrUrl)}`;
 }
