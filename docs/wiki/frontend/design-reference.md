@@ -67,6 +67,8 @@ application is essentially those two sizes plus a header.
 
 ## 3. The reference surfaces - opaque, and the glass is only a hover state
 
+**ONE EXCEPTION, OWNER 2026-12-18:** on the six reading pages (Feed, Agenda, Games, CanaQuiz, Settings, Shop) the cards, panels and bars are 84 % opaque in light and 80 % in dark over the decorated section backdrop, with no blur; Discussions, Communities and Mail keep every surface opaque ([section-backdrops](section-backdrops.md)).
+
 | Messenger | role | Facebook | role |
 | --- | --- | --- | --- |
 | `rgb(31, 31, 31)` | app background | `rgb(36, 37, 38)` | app background |
