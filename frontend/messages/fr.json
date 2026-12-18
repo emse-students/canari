@@ -3348,7 +3348,6 @@
   "form_option_conflict_anonymous_answer_edit": "Un formulaire anonyme ne peut pas laisser modifier une réponse : ses réponses ne nomment personne qui pourrait la rouvrir.",
   "form_option_conflict_public_audience": "Un formulaire public ne peut ni restreindre son public ni afficher une question selon la promo, la formation ou la cotisation : un invité n'a pas de profil.",
   "form_option_conflict_public_grant": "Un formulaire public ne peut pas accorder de cotisation : un invité n'a pas de compte à qui l'accorder.",
-  "form_option_conflict_public_file": "Un formulaire public ne peut pas demander de fichier : un invité n'a pas de compte pour l'envoyer.",
   "form_option_conflict_public_guest_tier": "Sur un formulaire public, le tarif « autres » de la grille doit rester disponible : c'est celui que paient les invités.",
   "form_price_grid_guest_tier": "Les invités paient le tarif « autres » : ils n'ont ni promo, ni formation, ni cotisation.",
   "form_guest_identity_advice": "Conseillé : sans ces champs, une réponse d'invité ne dit pas qui l'a envoyée.",
@@ -3423,6 +3422,21 @@
   "form_file_error_too_many": "Trop de fichiers envoyés sans réponse pour ce formulaire : réessayez demain.",
   "form_file_error_generic": "L'envoi du fichier a échoué. Réessayez.",
   "form_file_error_account_erased": "Ce compte a été supprimé : le fichier n'a pas été enregistré.",
+  "form_file_hint_guest": [
+    {
+      "declarations": ["input days", "local daysPlural = days: plural"],
+      "selectors": ["daysPlural"],
+      "match": {
+        "daysPlural=one": "PDF, JPEG, PNG ou WebP, 5 Mo au plus. Lisible par les gestionnaires du formulaire, et supprimé {days} jour après votre réponse. Un fichier non envoyé est supprimé sous 24 h.",
+        "daysPlural=other": "PDF, JPEG, PNG ou WebP, 5 Mo au plus. Lisible par les gestionnaires du formulaire, et supprimé {days} jours après votre réponse. Un fichier non envoyé est supprimé sous 24 h."
+      }
+    }
+  ],
+  "form_file_error_size_guest": "Ce fichier dépasse 5 Mo.",
+  "form_file_error_guest_limit": "Trop de fichiers en attente depuis cette connexion : envoyez d'abord votre réponse.",
+  "form_file_error_guest_form_quota": "Ce formulaire ne peut pas recevoir d'autre fichier pour le moment : réessayez plus tard.",
+  "form_file_error_guest_unavailable": "Les fichiers ne peuvent pas être reçus pour le moment : réessayez plus tard.",
+  "form_responses_guest_file_note": "Fichier envoyé par un invité, non analysé.",
   "form_answer_file": "Fichier",
   "form_answer_file_deleted": "Fichier supprimé",
   "form_answer_file_download": "Télécharger le fichier",

@@ -47,7 +47,7 @@ const EXPECTED: Record<string, FormOptionConflict> = {
   'anonymous+hasOptionQuota': 'FORM_ANONYMOUS_OPTION_QUOTA',
   'isPublic+restrictsAudience': 'FORM_PUBLIC_AUDIENCE',
   'isPublic+grantsCotisation': 'FORM_PUBLIC_COTISATION_GRANT',
-  'isPublic+hasFileQuestion': 'FORM_PUBLIC_FILE',
+  // Guest files, 2026-12-17: a public form may ask for a file (`isPublic+hasFileQuestion` is no conflict).
   // Owner, 2026-11-13: an anonymous answer names nobody who could reopen it.
   'anonymous+allowsAnswerEdit': 'FORM_ANONYMOUS_ANSWER_EDIT',
   // Owner, 2026-11-21: an anonymous form may read the promo and formation, never a name.
@@ -103,10 +103,7 @@ describe('conflictsIfEnabled - the order of the clicks cannot matter', () => {
 
   it('names every reason a switch is shut, and only the real ones', () => {
     const state = { ...OFF, grantsCotisation: true, hasFileQuestion: true, takesPayment: true };
-    expect(conflictsIfEnabled(state, 'isPublic')).toEqual([
-      'FORM_PUBLIC_COTISATION_GRANT',
-      'FORM_PUBLIC_FILE',
-    ]);
+    expect(conflictsIfEnabled(state, 'isPublic')).toEqual(['FORM_PUBLIC_COTISATION_GRANT']);
   });
 
   it('never shuts a switch that is already on: the way out stays open', () => {
@@ -117,10 +114,7 @@ describe('conflictsIfEnabled - the order of the clicks cannot matter', () => {
 
   it('reports only the pairs of the option asked about', () => {
     const state = { ...OFF, anonymous: true, isPublic: true, takesPayment: true };
-    expect(conflictsIfEnabled(state, 'hasFileQuestion')).toEqual([
-      'FORM_ANONYMOUS_FILE',
-      'FORM_PUBLIC_FILE',
-    ]);
+    expect(conflictsIfEnabled(state, 'hasFileQuestion')).toEqual(['FORM_ANONYMOUS_FILE']);
   });
 });
 
