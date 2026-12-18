@@ -84,6 +84,9 @@ export const ACCOUNT_ERASURE_COVERAGE: Record<string, ErasureDisposition> = {
   // The holder's agenda subscription links (migration 173): theirs, and every link they handed out
   // answers 403 once the rows are gone.
   'agenda_subscriptions.userId': { action: 'delete' },
+  // The personal timetable (migration 232): the section's switch and the encrypted ICS links, theirs alone.
+  'timetable_settings.userId': { action: 'delete' },
+  'timetable_links.userId': { action: 'delete' },
   // The agenda and reported items this staff member has already seen (migration 192): theirs alone.
   'admin_queue_seen.userId': { action: 'delete' },
   'engagement_push_days.userId': { action: 'delete' },
@@ -779,6 +782,15 @@ export const ERASURE_ROW_STATEMENTS: readonly ErasureStatement[] = [
   {
     label: 'agenda_subscriptions',
     sql: `DELETE FROM agenda_subscriptions WHERE "userId" = $1`,
+  },
+  // The personal timetable (migration 232): the switch and the encrypted links.
+  {
+    label: 'timetable_settings',
+    sql: `DELETE FROM timetable_settings WHERE "userId" = $1`,
+  },
+  {
+    label: 'timetable_links',
+    sql: `DELETE FROM timetable_links WHERE "userId" = $1`,
   },
   // The daily engagement push counters (engagement WP-8): the recipient's own rows.
   {
