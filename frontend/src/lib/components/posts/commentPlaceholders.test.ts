@@ -21,7 +21,7 @@ import { getLocale, locales, overwriteGetLocale } from '$lib/paraglide/runtime';
  * | 320 | 136px |
  *
  * **THE BUDGET IS 191px, AT THE 375px REFERENCE THIS PAGE MEASURES EVERYTHING AGAINST** (section
- * 17). Against it, the French "Soyez le premier a commenter..." wanted 215px and was cut on every
+ * 17). Against it, the French "Sois le premier a commenter..." wanted 215px and was cut on every
  * phone - by 9px at 390, by 39px at 360 - on the box every post with no comments shows. The
  * layout cannot pay for it: trimming the pill's padding and the row's gap to their next step down
  * returns 6px of the 24 needed at the reference, and the 44px send target is a floor.
@@ -83,7 +83,7 @@ describe('the comment box can print every invitation it is given', () => {
   );
 
   it('the one that did not fit is the one that was shortened', () => {
-    expect(asLocale('fr', () => m.post_first_comment_placeholder())).toBe('Soyez le premier\u2026');
-    expect('Soyez le premier \u00e0 commenter\u2026'.length).toBeGreaterThan(MAX_CHARS);
+    expect(asLocale('fr', () => m.post_first_comment_placeholder())).toBe('Sois le premier\u2026');
+    expect('Sois le premier \u00e0 commenter\u2026'.length).toBeGreaterThan(MAX_CHARS);
   });
 });

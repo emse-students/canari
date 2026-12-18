@@ -773,8 +773,7 @@
               >
                 {reasonLabel[report.reason] ?? report.reason}
               </span>
-              <span class="text-text-muted/60 text-2xs ml-auto">{formatDate(report.createdAt)}</span
-              >
+              <span class="text-text-muted text-2xs ml-auto">{formatDate(report.createdAt)}</span>
             </div>
 
             <!-- People row -->
@@ -855,7 +854,7 @@
             <div class="mb-3 flex items-center gap-2" class:hidden={report.contentType === 'live'}>
               <button
                 onclick={() => void copyId(report.contentId)}
-                class="text-text-muted/50 hover:text-text-muted text-2xs flex items-center gap-1 font-mono transition-colors"
+                class="text-text-muted hover:text-text-muted text-2xs flex items-center gap-1 font-mono transition-colors"
                 title={m.admin_copy_id_label()}
               >
                 {report.contentId.slice(0, 8)}…
@@ -1073,7 +1072,7 @@
               <a
                 href="/posts/{report.contentId}"
                 target="_blank"
-                class="text-text-muted/60 hover:text-text-muted text-2xs shrink-0"
+                class="text-text-muted hover:text-text-muted text-2xs shrink-0"
                 title={m.moderation_open_post_label()}
               >
                 <ExternalLink size={11} />
@@ -1082,7 +1081,7 @@
               <a
                 href="/posts/{report.postId}"
                 target="_blank"
-                class="text-text-muted/60 hover:text-text-muted text-2xs shrink-0"
+                class="text-text-muted hover:text-text-muted text-2xs shrink-0"
                 title={m.moderation_open_post_short_label()}
               >
                 <ExternalLink size={11} />
@@ -1091,13 +1090,13 @@
               <a
                 href="/profile/{report.contentId}"
                 target="_blank"
-                class="text-text-muted/60 hover:text-text-muted text-2xs shrink-0"
+                class="text-text-muted hover:text-text-muted text-2xs shrink-0"
                 title={m.moderation_open_profile_label()}
               >
                 <ExternalLink size={11} />
               </a>
             {/if}
-            <span class="text-text-muted/60 text-2xs ml-auto shrink-0"
+            <span class="text-text-muted text-2xs ml-auto shrink-0"
               >{formatDate(report.createdAt)}</span
             >
           </div>
@@ -1181,7 +1180,7 @@
                 >{m.moderation_association_post_label()}</span
               >
             {/if}
-            <span class="text-text-muted/60 text-2xs ml-auto">{formatDate(post.createdAt)}</span>
+            <span class="text-text-muted text-2xs ml-auto">{formatDate(post.createdAt)}</span>
           </div>
 
           <!-- Excerpt -->
@@ -1201,7 +1200,7 @@
             </span>
             <button
               onclick={() => void copyId(post.id)}
-              class="text-text-muted/50 hover:text-text-muted text-2xs flex items-center gap-1 font-mono transition-colors"
+              class="text-text-muted hover:text-text-muted text-2xs flex items-center gap-1 font-mono transition-colors"
               title={m.admin_copy_id_label()}
             >
               {post.id.slice(0, 12)}…
@@ -1299,12 +1298,12 @@
             <p class="text-text-main text-sm font-medium">
               {names[user.userId] ?? user.userId}
             </p>
-            <p class="text-text-muted/50 text-2xs font-mono">{user.userId.slice(0, 16)}…</p>
+            <p class="text-text-muted text-2xs font-mono">{user.userId.slice(0, 16)}…</p>
             {#if user.mutedReason}
               <p class="text-text-muted mt-0.5 text-xs italic">"{user.mutedReason}"</p>
             {/if}
             {#if user.mutedAt}
-              <p class="text-text-muted/60 text-2xs mt-1">
+              <p class="text-text-muted text-2xs mt-1">
                 {m.moderation_muted_on_label({ date: formatDate(user.mutedAt) })}
                 {#if user.mutedBy}
                   {m.moderation_muted_by_label({

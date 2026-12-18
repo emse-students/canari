@@ -209,7 +209,7 @@ describe('membershipIsDurablyLost - the guard on the members-only endpoint', () 
  * the frame - same signer, same merged state, same `isGroupActive === false`. Read as one it wrote
  * a PERMANENT notice into the thread that the Welcome falsified three seconds later, and nothing
  * retracts a notice: measured on a production handset on 2026-09-15, where the user was still
- * reading "vous ne pouvez plus envoyer ni recevoir" in a conversation that worked.
+ * reading "tu ne peux plus envoyer ni recevoir" in a conversation that worked.
  *
  * The assertions are about what is NOT written, because that is what the user met: no `removed`,
  * and above all no notice.
@@ -336,7 +336,7 @@ describe('the Remove half of our own re-admission drops the evicted state', () =
  */
 describe('retractEvictionNotice - a Welcome disproves the notice, so it is withdrawn', () => {
   const notice =
-    'Vous avez été retiré de ce groupe. Vous ne pouvez plus envoyer ni recevoir de nouveaux messages.';
+    'Tu as été retiré de ce groupe. Tu ne peux plus envoyer ni recevoir de nouveaux messages.';
 
   function withMessages(msgs: unknown[]): Map<string, Conversation> {
     const c = convo('g1');

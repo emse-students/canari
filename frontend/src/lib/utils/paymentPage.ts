@@ -34,8 +34,9 @@ const PAYMENT_PAGE_ENDED_EVENT = 'canari:payment-page-ended';
  *
  * A page that could not open is NOT papered over with the system browser (a fallback is a signal,
  * never a path): it is logged at ERROR and told to the payer, who still has the pay button.
+ * `guest` words the toast in "vous" (the public form).
  */
-export async function navigateToPayerPage(url: string): Promise<void> {
+export async function navigateToPayerPage(url: string, guest = false): Promise<void> {
   if (!isMobileTauriRuntime()) {
     Log.d('paymentPage', 'not a phone: the payer page opens as before');
     await navigateExternal(url);
@@ -45,7 +46,7 @@ export async function navigateToPayerPage(url: string): Promise<void> {
     // Never logged with its URL: it names a payment request. A refusal is an ACCUSATION: our own
     // backend minted this address, so reaching here means something upstream is wrong.
     console.error('[paymentPage] ERROR refused a payer page that is not a Lydia https address');
-    showToast(m.payer_page_open_failed());
+    showToast(guest ? m.form_guest_payer_page_open_failed() : m.payer_page_open_failed());
     return;
   }
   Log.d('paymentPage', 'opening the payer page in the in-app browser');
@@ -66,7 +67,7 @@ export async function navigateToPayerPage(url: string): Promise<void> {
     })
     .catch((err: unknown) => {
       console.error('[paymentPage] ERROR the in-app payer page could not be opened', err);
-      showToast(m.payer_page_open_failed());
+      showToast(guest ? m.form_guest_payer_page_open_failed() : m.payer_page_open_failed());
     });
 }
 

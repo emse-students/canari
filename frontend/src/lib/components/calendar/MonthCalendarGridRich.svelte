@@ -235,11 +235,8 @@
 
       <!-- Weekday header -->
       <div class="grid grid-cols-7 bg-(--cn-surface)">
-        {#each weekdayLabels as w, wi (w)}
-          <div
-            class="text-2xs py-2.5 text-center font-semibold
- {wi >= 5 ? 'text-text-muted/60' : 'text-text-muted'}"
-          >
+        {#each weekdayLabels as w (w)}
+          <div class="text-2xs text-text-muted py-2.5 text-center font-semibold">
             {w}
           </div>
         {/each}
