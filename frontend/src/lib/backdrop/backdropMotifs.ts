@@ -88,7 +88,7 @@ export const MOTIF_PATHS = {
   ],
 } as const;
 
-export type MotifName = keyof typeof MOTIF_PATHS;
+type MotifName = keyof typeof MOTIF_PATHS;
 
 /** One placed motif. Percentages of the layer; `rotate` in degrees. */
 export interface MotifSlot {
