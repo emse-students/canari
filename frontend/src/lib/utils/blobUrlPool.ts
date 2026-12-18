@@ -42,6 +42,11 @@ export interface BlobUrlPoolOptions {
    * exceeded. `Infinity` never evicts by bytes. A held entry is never evicted to honour it.
    */
   maxBytes?: number;
+  /**
+   * Called with the key of every entry the pool revokes (idle eviction, a cap, `dropIdle`), so a
+   * caller keeping facts ABOUT those bytes (an avatar's version) can forget them with the bytes.
+   */
+  onDrop?: (key: string) => void;
 }
 
 /**
@@ -62,6 +67,7 @@ export class BlobUrlPool {
   private readonly evictDelayMs: number;
   private readonly maxEntries: number;
   private readonly maxBytes: number;
+  private readonly onDrop: ((key: string) => void) | undefined;
   /** Sum of every entry's declared bytes, held or idle. */
   private totalBytes = 0;
   /** One-shot listeners waiting for a key to be registered (`onArrival`). */
@@ -71,6 +77,7 @@ export class BlobUrlPool {
     this.evictDelayMs = options.evictDelayMs ?? BLOB_URL_EVICT_DELAY_MS;
     this.maxEntries = options.maxEntries ?? BLOB_URL_POOL_MAX_ENTRIES;
     this.maxBytes = options.maxBytes ?? BLOB_URL_POOL_MAX_BYTES;
+    this.onDrop = options.onDrop;
   }
 
   /** The declared bytes the pool holds, held and idle entries alike. */
@@ -201,6 +208,7 @@ export class BlobUrlPool {
     URL.revokeObjectURL(entry.blobUrl);
     this.entries.delete(key);
     this.totalBytes -= entry.bytes;
+    this.onDrop?.(key);
   }
 
   /** Evicts IDLE entries, least recently used first, until both caps hold or none is left. */

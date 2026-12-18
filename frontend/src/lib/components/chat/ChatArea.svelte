@@ -292,9 +292,9 @@
      * Whether a `memberAdded` notice offers "Envoyer l'historique des messages" for this added user
      * (`canOfferHistoryTo`, the newcomer predicate). Absent where no grant can be made from here.
      */
-    offerHistoryTo?: (userId: string) => boolean;
-    /** Opens the history grant for `userId` (`HistoryGrantDialog`). */
-    onSendHistory?: (userId: string) => void;
+    offerHistoryTo?: (userId: string, noticeId: string) => boolean;
+    /** Opens the history grant for the people a notice added (`HistoryGrantDialog`). */
+    onSendHistory?: (userIds: string[]) => void;
     /** When set, only users whose IDs are in this list appear in @mention suggestions. */
     mentionRoster?: MentionRosterMember[];
     /**

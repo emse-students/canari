@@ -80,9 +80,22 @@ function usableToken(nowMs: number): string | null {
  * from a native shell whose page origin serves no API.
  *
  * @param nowMs the instant the token's day is read against - passed by a test, never asserted
+ * @param version the photo's version as the presence answer stated it (`avatarPresence.ts`), or
+ *   undefined when none was. WITH it the server answers the URL as immutable for a year - and only
+ *   after proving the body IS that version - so a changed photo has a new URL, never a stale cached
+ *   one. WITHOUT it the URL revalidates on every read, exactly as before. Anything that is not 16
+ *   lowercase hex is not sent: a version must never be able to shape a URL.
  */
-export function avatarUrl(userId: string, nowMs: number = Date.now()): string {
+export function avatarUrl(userId: string, nowMs: number = Date.now(), version?: string): string {
   const base = `${coreUrl()}/api/users/${encodeURIComponent(userId)}/avatar`;
   const token = usableToken(nowMs);
-  return token ? `${base}?t=${encodeURIComponent(token)}` : base;
+  const v = version !== undefined && AVATAR_VERSION_SHAPE.test(version) ? version : null;
+  const query = [
+    ...(token ? [`t=${encodeURIComponent(token)}`] : []),
+    ...(v ? [`v=${v}`] : []),
+  ].join('&');
+  return query ? `${base}?${query}` : base;
 }
+
+/** The shape of a photo version: 16 lowercase hex, as MiGallery states it and core re-checks. */
+const AVATAR_VERSION_SHAPE = /^[0-9a-f]{16}$/;
