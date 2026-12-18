@@ -989,6 +989,28 @@ and three layers drop a newcomer's past on purpose - the answerer's filter on th
   draws the notice (`canOfferHistoryTo`; "Mixed versions" below). A member's further
   device is added by itself and draws no `memberAdded`, so a new device of an existing member is
   never offered it - it restores its own history.
+- **No button where there is nothing to send (owner, 2026-12-17).** A group added to at its very start has no message
+  before the addition, so the grant would hand over nothing: the button needs a READABLE message dated before
+  THAT notice (`isHistoryCarriedRow` in `utils/chat/historyOffer.ts`: not a system notice, not a deleted
+  tombstone; a call record counts). The bundle carries every stored row, notices included, so it has no filter
+  to share - this predicate is the one place the offer reads. Decided from facts, never from what is drawn:
+  a message on screen before the notice answers at once; otherwise the LOCAL STORE (what a grant sends from)
+  is walked below the loaded page (`storeHoldsSendableBefore`), started from the page's `$effect`
+  (`startHistoryOfferReads`) and NEVER from the render that asks (a `$derived` may not write). A yes stays
+  yes; a no is read again only when the number of rows held before that notice changes (older or restored
+  rows arrived - a live row can never precede it; a stored yes never reads again), and is keyed by account. A walk is NOT cancelled when the reader switches conversation or account: it finishes and stores its verdict under its own account and notice, which nothing else reads. The button is drawn on a person's LATEST addition only. Until it answers the button is
+  not drawn - no guess, no timer. A second addition after real messages
+  keeps its button, the first does not. `useConversations.historyOffer.svelte.test.ts`.
+- **ONE button per addition (owner, 2026-12-17).** When several people are added at once the notice draws one
+  "Envoyer l'historique", not one per person; with a single person still offered it reads "... a {name}". It opens
+  `HistoryGrantDialog` with every added person, ordered by last name, ticked when still `available`; someone
+  who already has it (a `historyGranted` notice names them in the rows held) or who left the roster is shown
+  as such and not ticked (`grantStanding`, `historyGrantStanding`); "already has it" is scoped to the person's
+  LATEST addition (removed then added again is a new window), and the list is ordered by family name through
+  `membersByFamilyName`, like every member list. Sending is per person
+  (`sendGrantsPerPerson`): a failure is said for that person and stops no other, and a retry sends only the
+  ones not yet sent. A grant given earlier but whose notice is not among the loaded rows is not seen as
+  received - the cost is a second, harmless grant of the same history, never a silent one.
 
 **Mixed versions - the grant waits for a floor (lead, 2026-11-27, reversible).** An older client
 ignores both frames (an unknown system event is acked silently): an older newcomer receives nothing,
@@ -1333,6 +1355,8 @@ Rejected designs, and why:
 - **Mark a withheld stream row, or gate the shape on the client version.** The marker stalled every
   older build (above); the API carries no client version to gate on, and a shape no build can trip
   on needs no gate.
+
+**A chunk is bounded in bytes as well as in messages (2026-12-17).** `bundleChunkRanges` (`groupActions.ts`) cuts the selection at 200 messages OR `HISTORY_BUNDLE_CHUNK_MAX_BYTES` (1 MiB of serialized message, the pending pull's own page budget, against the server's 10 MB body limit), a message larger than the cap travelling alone and never dropped; each message carries its body and its proofs (about 2.5x), so a count alone bounded nothing. The size is measured before the per-chunk entitlement filter, which only removes messages. A final range withheld whole (reachable on a short answer once a big message sits alone in it) would leave every frame saying `last: false` and the asker's ask open, so the answer then ends with an EMPTY `last: true` frame. Pinned in `groupActions.historyEntitlement.test.ts`.
 
 **Answering in chunks.** `sendBundleChunks` re-reads the exclusions for EVERY chunk. What can change
 mid-answer is a RE-ADD: a removed person is not a current member, so their window is absent from the

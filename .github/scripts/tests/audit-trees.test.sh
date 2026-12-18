@@ -52,6 +52,13 @@ if grep -q -- '--prod' <<<"$(audit_flags frontend production)"; then
 else
   echo "PASS the frontend is never --prod, so its bundled devDependencies stay audited"
 fi
+for tree in "${AUDIT_TREES[@]}"; do
+  case " $(audit_install_flags "$tree") " in
+    *" --ignore-scripts "*) ;;
+    *) echo "FAIL $tree installs with its lifecycle scripts: they would run on the shared boxes"; failures=$((failures + 1)) ;;
+  esac
+done
+echo "PASS every audited tree installs with --ignore-scripts"
 if audit_flags apps/nope production >/dev/null 2>&1; then
   echo "FAIL an unknown tree got flags instead of a refusal"
   failures=$((failures + 1))

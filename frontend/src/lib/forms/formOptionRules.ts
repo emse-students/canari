@@ -45,6 +45,8 @@ export interface FormOptionState {
   restrictsAudience: boolean;
   /** A question asks for a file. */
   hasFileQuestion: boolean;
+  /** A choice question's option is limited to a number of answers (G-QUOTA, `option-quota.ts`). */
+  hasOptionQuota: boolean;
   /** A respondent may change their own answer while the form is open (`forms.allowAnswerEdit`). */
   allowsAnswerEdit: boolean;
   /**
@@ -77,6 +79,7 @@ export const FORM_OPTION_CONFLICTS = {
   FORM_ANONYMOUS_PAYMENT: ['anonymous', 'takesPayment'],
   FORM_ANONYMOUS_COTISATION_GRANT: ['anonymous', 'grantsCotisation'],
   FORM_ANONYMOUS_FILE: ['anonymous', 'hasFileQuestion'],
+  FORM_ANONYMOUS_OPTION_QUOTA: ['anonymous', 'hasOptionQuota'],
   FORM_ANONYMOUS_ANSWER_EDIT: ['anonymous', 'allowsAnswerEdit'],
   FORM_ANONYMOUS_ACCOUNT_FIELDS: ['anonymous', 'joinsAccountBeyondCursus'],
   FORM_ANONYMOUS_CURSUS_NOT_ASKED: ['anonymous', 'joinsCursusUnasked'],

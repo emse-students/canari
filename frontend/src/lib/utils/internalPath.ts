@@ -129,6 +129,15 @@ export function loginReturningTo(pathname: string, search: string, hash: string)
 }
 
 /**
+ * Whether a path belongs to the reporting scheme (`/vss`). Those pages are for somebody who may not
+ * want to be recognised: no session is asked for, unlocked or started from them, and no navigation is
+ * drawn around them (docs/wiki/protocols/vss-dossiers.md, "The anonymous path").
+ */
+export function isReportingPath(path: string): boolean {
+  return /^\/vss(?:[/?#]|$)/.test(path);
+}
+
+/**
  * Whether a base-less app path is one a signed-out visitor may stand on: the sign-in flow, the
  * legal pages and a public form's guest page (`/f/`). The root layout's guard skips them, and the
  * login redirect must never carry one as its `returnTo` (it would bounce back to itself).
@@ -142,6 +151,7 @@ export function isSignedOutPath(path: string): boolean {
     // A guest's phone page for a live CanaQuiz game (`/q`, code in the query).
     path === '/q' ||
     path.startsWith('/q?') ||
+    isReportingPath(path) ||
     // The dev-only previews (`/dev/*`, fake data, a 404 outside `vite dev`): the constant is false in
     // every build, so the branch is not even compiled into one.
     (import.meta.env.DEV && path.startsWith('/dev/'))

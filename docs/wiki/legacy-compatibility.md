@@ -651,6 +651,17 @@ Commentaire` header. Refusing it would lock that organiser out of the export (le
 comment, and the `[LEGACY]` line is absent for a week. Then make `comment` required where the column
 is written, delete the branch, its test and this entry.
 
+### Removal once `minClientVersion` passes the release carrying G-EXPORT - an export asked without the payment method and reference words (2026-12-17)
+
+**Site:** `FormsService.exportSubmissions`, where `labels.method` or `labels.reference` is absent on a paid
+form, logged `[LEGACY] export of ... without the accounting words`.
+**What it humours:** a store build older than the accounting columns sends neither word. Refusing it would lock that
+organiser out of the export; the file is written without the two columns instead.
+**The cost while it stands:** one branch; such an export lacks the method and reference columns.
+**Removal condition:** `minClientVersion` on both estates passes the first stable carrying them, and the
+`[LEGACY]` line is absent for a week. Then make `method`, `reference` and `methods` required, delete the branch,
+its test and this entry.
+
 ### Removal once `minClientVersion` passes `1.7.0` - an answer from a build that cannot draw the declared questions (2026-11-16)
 
 **Site:** `predatesDeclaredFields` and the `olderClient` branch of `declaredIdentityFor`
@@ -728,6 +739,13 @@ does the same.
 delete the `?? counts[key]` fallback in `news`, the `accusedOlderServer` branch of `applyAnswer`, and
 their test (`accuses the whole-queue fallback of an older server, once`). Nothing to wait for on the
 users' side: no installed app sends anything to this server that an old server needed.
+
+### Removal once `minClientVersion` passes the release carrying the keyset pull cursor - the pull's `after` date form (2026-12-17)
+
+**Sites:** server, `MessagingService.pullMessages` (`legacyAfter`, the `date_trunc('milliseconds', ...)` comparison and the `sameInstant` tie rule) and the `after` query parameter of `GET /api/mls/messages/:userId/:deviceId`; client, the date fallback at the end of `MlsDeliveryApi.pullPendingMessagesJson` (`afterCreatedAt`, `olderServerReported`), pinned by `messaging.pending-page.spec.ts`, `messaging.pull-keyset.integration.spec.ts` and `mlsDeliveryApi.pending.test.ts`.
+**What it humours:** an installed app older than the release carrying the keyset cursor resumes its pull with `after=<createdAt of the last row as a JSON date>` and knows no `cursor`; and a current client talking to a server older than that release gets no `X-Pull-Cursor` and pages by date. The date form cannot name a row, so its pages keep the rule that never ends inside a group of rows sharing one instant.
+**The cost while it stands:** one query branch and one comparison on the server, one fallback branch and one warning on the client, and the two test groups.
+**Removal condition:** `minClientVersion` is raised past the release carrying the cursor (planned `1.12.0`, [roadmap](roadmap.md)), per the floor rule above, and no rollback can go below it. Then delete the `after` parameter, the legacy comparison and tie rule, the client's date fallback and its warning, and the date-form tests; `cursor` becomes required.
 
 ### Removal once both estates serve 1.8.4 - the client still declaring `admin-queues-1` (2026-11-29)
 

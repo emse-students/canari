@@ -116,6 +116,11 @@ export interface LiveManifest {
   serverNow: string;
   segments: LiveManifestSegment[];
   /**
+   * How long to wait before the next poll, in ms, told by the server so the interval follows the
+   * audience. Absent on an older server: the client's own default applies (`manifestPollMs`).
+   */
+  pollAfterMs?: number;
+  /**
    * How many accounts watch the live: the seats it holds on the host's cap, the caller's own
    * included, the broadcaster never. A COUNT ONLY - no answer of the API names a viewer. `null` when
    * the broadcaster's count did not answer: show no number, never a guessed one.

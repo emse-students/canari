@@ -6,6 +6,8 @@
   import EmojiText from '$lib/components/shared/EmojiText.svelte';
   import Avatar from '$lib/components/shared/Avatar.svelte';
   import Modal from '../shared/Modal.svelte';
+  import CommentsDrawer from '../shared/CommentsDrawer.svelte';
+  import { phoneViewport } from '$lib/stores/phoneViewport.svelte';
   import UserAutocomplete from '../shared/UserAutocomplete.svelte';
   import { m } from '$lib/paraglide/messages';
   import type { RecentDirectPeer } from '$lib/utils/chat/conversations';
@@ -159,13 +161,7 @@
   `bodyClass` REPLACES the modal's own `overflow-y-auto`, deliberately: the chips and the field hold
   their size, and the ONE thing that scrolls is the list.
 -->
-<Modal
-  {open}
-  {onClose}
-  topAnchored
-  title={m.chat_new_discussion_title()}
-  bodyClass="flex min-h-0 flex-col overflow-hidden"
->
+{#snippet panelBody()}
   <div class="flex min-h-0 flex-1 flex-col">
     <!--
       THE CHIPS' ROW HAS ONE HEIGHT FROM THE OPENING, chosen or not (iPhone 12, 2026-11-17): it used
@@ -272,23 +268,61 @@
       {error}
     </p>
   {/if}
+{/snippet}
 
-  {#snippet footer()}
-    <Button
-      class="w-full"
-      type="button"
-      onclick={proceed}
-      disabled={chosen.length === 0 || busy}
-      data-testid="new-chat-proceed"
-    >
-      {busy && !naming
-        ? m.chat_modal_creation_in_progress_label()
-        : chosen.length >= 2
-          ? m.chat_modal_create_group_with_button({ count: chosen.length })
-          : m.chat_modal_start_discussion_button()}
-    </Button>
-  {/snippet}
-</Modal>
+{#snippet proceedButton()}
+  <Button
+    class="w-full"
+    type="button"
+    onclick={proceed}
+    disabled={chosen.length === 0 || busy}
+    data-testid="new-chat-proceed"
+  >
+    {busy && !naming
+      ? m.chat_modal_creation_in_progress_label()
+      : chosen.length >= 2
+        ? m.chat_modal_create_group_with_button({ count: chosen.length })
+        : m.chat_modal_start_discussion_button()}
+  </Button>
+{/snippet}
+
+<!--
+  ON A PHONE THE PANEL IS THE SHARED BOTTOM SHEET (`CommentsDrawer`: a handle, a drag down to close,
+  the system Back through its history entry, a tap above it) instead of a full page that only its X
+  could close (owner, 2026-12-17, the UI-homogeneity programme: the same sheet as the others, none
+  drawn twice). From `md` up it stays the centred dialog. The sheet stands on the keyboard and is
+  capped by what it leaves, so the field and the button stay in view while typing. The name step
+  below is a second panel over either.
+-->
+{#if open && phoneViewport()}
+  <CommentsDrawer
+    scrim
+    label="new-chat"
+    title={m.chat_new_discussion_title()}
+    closeLabel={m.common_close_label()}
+    heightClass="h-[90dvh]"
+    {onClose}
+    footer={proceedButton}
+  >
+    <div class="flex h-full min-h-0 flex-col px-4 pt-2" data-testid="new-chat-sheet-body">
+      {@render panelBody()}
+    </div>
+  </CommentsDrawer>
+{:else}
+  <Modal
+    open={open && !phoneViewport()}
+    {onClose}
+    topAnchored
+    title={m.chat_new_discussion_title()}
+    bodyClass="flex min-h-0 flex-col overflow-hidden"
+  >
+    {@render panelBody()}
+
+    {#snippet footer()}
+      {@render proceedButton()}
+    {/snippet}
+  </Modal>
+{/if}
 
 <!--
   THE NAME STEP, a second panel over the first (owner, 2026-11-17). The field is EMPTY and its

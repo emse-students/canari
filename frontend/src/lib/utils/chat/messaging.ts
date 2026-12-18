@@ -41,6 +41,11 @@ import {
 import { isUnavailableAnswer } from '$lib/utils/unavailableAnswer';
 import { MAX_UNAVAILABLE_ANSWERS, unavailableHoldMs } from './retryLadder';
 import { clearTextWait, setTextWait, textWaitOf } from './uploadProgress.svelte';
+import { Log } from '$lib/utils/Log';
+import {
+  DISCUSSIONS_CLEARED_EVENT,
+  type ClearedMark,
+} from '$lib/utils/chat/discussionsClearedFrame';
 import { appendLog } from '$lib/utils/sessionLog';
 import { GraineSealUnavailableError } from '$lib/utils/graine/sealUnavailable';
 import {
@@ -1562,6 +1567,31 @@ export async function setConversationNickname(
     'nickname',
     deps.conversation.id,
     encodeAppMessage(mkSystem('nickname', JSON.stringify({ userId, nickname, at })))
+  );
+}
+
+/**
+ * Tells the account's OTHER devices which Discussions rows "Tout marquer comme lu" just cleared: one
+ * `discussions_cleared` frame on the self thread ("Mes notes", `selfConversationId`), which only this
+ * account's devices belong to. Silent and durable like every control event, so a device that was
+ * offline catches it up. No read mark, no receipt: a receiver raises its count-only seed and nothing
+ * else (`discussionsClearedFrame.ts`, charter principle 1).
+ *
+ * @returns false when there is nothing to say or the queue could not take it (logged).
+ */
+export async function sendDiscussionsCleared(
+  selfConversationId: string,
+  marks: readonly ClearedMark[]
+): Promise<boolean> {
+  if (marks.length === 0) {
+    Log.d('READ', 'discussions_cleared: no cleared row, nothing to tell the other devices');
+    return false;
+  }
+  Log.d('READ', `discussions_cleared: telling the other devices of ${marks.length} row(s)`);
+  return enqueueControlEvent(
+    DISCUSSIONS_CLEARED_EVENT,
+    selfConversationId,
+    encodeAppMessage(mkSystem(DISCUSSIONS_CLEARED_EVENT, JSON.stringify({ marks })))
   );
 }
 

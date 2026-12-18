@@ -120,6 +120,27 @@ describe('FormQuestion', () => {
     expect(priced.target.textContent).not.toContain('2,50');
   });
 
+  it('shuts a full option, says "Complet", and leaves the others open', () => {
+    const { target } = render(choice('single_choice'), '', {
+      optionFull: (opt: { id?: string }) => opt.id === 'b',
+    });
+    const radios = target.querySelectorAll<HTMLInputElement>('input[type=radio]');
+    expect(radios[0].disabled).toBe(false);
+    expect(radios[1].disabled).toBe(true);
+    const badges = target.querySelectorAll('[data-testid="option-full-badge"]');
+    expect(badges).toHaveLength(1);
+    expect(badges[0].textContent).toContain(m.form_option_full());
+  });
+
+  it('shuts a full checkbox and a full drop-down entry the same way', () => {
+    const boxes = render(choice('multiple_choice'), [], {
+      optionFull: (opt: { id?: string }) => opt.id === 'a',
+    });
+    expect(
+      boxes.target.querySelectorAll<HTMLInputElement>('input[type=checkbox]')[0].disabled
+    ).toBe(true);
+  });
+
   it('refuses a closed option', () => {
     const { target } = render(choice('single_choice'), '', {
       optionClosed: (opt: { id?: string }) => opt.id === 'b',

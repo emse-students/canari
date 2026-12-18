@@ -1,6 +1,6 @@
 ## P2 - Forms, Lydia payments and the shop
 
-target: 1.11.1
+target: 1.11.2
 
 _Consolidated by chantier (owner decision, 14 December 2026): each section below is a former entry of this area, its substance unchanged. Readings that carry the `Reading owed - ` title stay separate entries._
 
@@ -20,9 +20,11 @@ or parses a guest's file ([decisions](../decisions/owner-decisions-of-2026-11-19
 
 The user asks for it; #1908 refuses a file question on a public or anonymous form, and `main` still
 does (`assertFileQuestionConfigValid`, `forms.service.ts`). A guest has no account, so nothing bounds
-what it uploads. Before any code, a design in [public-paid-forms-chantier](../public-paid-forms-chantier.md):
-a limit per address or per token, a size cap, a global quota, a scan, and an anonymous upload path
-with its own purge of files never linked to an answer. Nothing in the repository holds that design yet.
+what it uploads. **The design is written (2026-12-17), with a recommendation, and nothing is built:** [the abuse
+design](../decisions/2026-12-17/a-guests-file-on-a-public-form-the-abuse-design.md) (a guest upload path with a claim
+secret, three limits counted from rows - 3 per address and form, 200 files and 400 MB per form, 2 GB global - the 24 h
+purge, one additive migration). **Left: the owner accepts or amends it** (its three numbers are the one real choice);
+the build then follows.
 
 ### The shop screens - decided by the user on 2026-10-26: built, what is left (audited 2026-11-19)
 
@@ -164,10 +166,9 @@ _2026-12-10: retargeted from `1.10.1`: that version holds the work in flight and
 _2026-12-09: moved to 1.10.1 (was 1.9.1; 1.10.0 holds in-flight work only)._
 
 The audit's defects and its decided priced grid (`product_grid`, WP-G0..G5) shipped from `1.6.6` on.
-What it ranked AFTER them is not built, in the recommended order: **G-DUP** duplicate a whole form
-(BUILT, owner 2026-11-30, target 1.8.5: [forms](../frontend/modules/forms.md#duplicating-a-form-g-dup-owner-2026-11-30); read on dev 2026-12-02 ([sitting](../device-verification.md#the-web-and-dev-readings-of-2026-12-02-185-alpha3-seats-on-dev-and-read-only-production)); the editor already duplicates a question), **G-EXPORT** accounting
-columns, **G-QUOTA** per option (shares the seat lock), **G-RESULTS** a managers-only summary (BUILT, owner 2026-11-21, target 1.8.0; read on dev as a manager 2026-11-30, 1.8.4-alpha.6), then
-**G-WAITLIST** and **G-SEATS** designed together (both change what a seat is), then the rest. G-EDIT
+Built since: **G-DUP** duplicate a whole form
+(BUILT, owner 2026-11-30, target 1.8.5: [forms](../frontend/modules/forms.md#duplicating-a-form-g-dup-owner-2026-11-30); read on dev 2026-12-02 ([sitting](../device-verification.md#the-web-and-dev-readings-of-2026-12-02-185-alpha3-seats-on-dev-and-read-only-production)); the editor already duplicates a question), **G-RESULTS** a managers-only summary (BUILT, owner 2026-11-21, target 1.8.0; read on dev as a manager 2026-11-30, 1.8.4-alpha.6), **G-WAITLIST** ([forms](../frontend/modules/forms.md#a-waiting-list-on-a-limited-form-owner-decision-of-2026-11-23-180)), **G-EXPORT** the payment method and Lydia reference columns ([forms](../frontend/modules/forms.md#the-accounting-columns-of-the-export-g-export-2026-12-17), 2026-12-17) and **G-QUOTA** a quota per option ([forms](../frontend/modules/forms.md#a-quota-per-option-g-quota-2026-12-17), 2026-12-17; **owed: one reading of it on dev**, a limited option greyed "Complet" on the fill page, the editor's "Places" field).
+**Left, in the audit's order: G-SEATS** (a +1 counted as a seat: `submissions.seats`, every capacity read changes - one migration and the waiting list's promotion, to design on its own: `countSeatsTaken`, `seatHoldingWhere`'s counts, `markPaid`, `isFormFull`, the promotion and the results all count ROWS today), then the rest of section 5 (G-SECTIONS, G-DATEPRICE, G-REVIEW, G-PROMO, G-DATE, G-CONFIRM, G-DEPOSIT). G-EDIT
 is closed (won't do) and G-STOCK is "not now" (owner, 2026-11-06); the owner's answers Q1-Q8 are in
 section 8. G-VALID (answer formats) moved to [its own entry](../frontend/modules/forms.md#answer-formats-on-a-short-text-question-and-the-empty-answer-stored-as-absent-owner-2026-11-21-180), owner 2026-11-21.
 
@@ -175,6 +176,8 @@ Impact, effort, files, migration and risk of each, and the benchmark behind them
 [forms capability audit, section 5](../forms-capability-audit-2026-11-06.md#5-the-other-gaps-ranked).
 
 ### P3 - an anonymous form's answer, copied to its sender through the conversation with oneself
+
+_Not built in the 2026-12-17 pass: it needs a durable, encrypted device-side outbox drained by the leader tab into "Mes notes" (the notepad's move, `notepadMigration.ts`, is the model: a message id derived from the account and the answer, `heldAs` before `sendTextTo`, done only once SENT), plus a read-back of that message by id on the fill page. That is verifiable only on a device or dev, so it is left whole._
 
 
 _2026-12-10: retargeted from `1.10.1`: that version holds the work in flight and the P1 entries only (owner, 2026-12-10)._

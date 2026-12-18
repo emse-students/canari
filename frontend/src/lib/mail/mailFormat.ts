@@ -39,6 +39,40 @@ export function mailListDate(ms: number, now: number): string {
   ).format(ms);
 }
 
+/** The day groups a list is sectioned into, newest first. */
+export type MailDayGroup = 'today' | 'yesterday' | 'week' | 'month' | 'earlier';
+
+/**
+ * The group a conversation dated `ms` falls in, `now` being the list's reference instant: today,
+ * yesterday, the last days of the week (the same span {@link mailListDate} writes as a weekday), the
+ * rest of the month, then everything older. A date in the future (a clock that is ahead) is today:
+ * a mail is never filed under a heading the reader cannot place.
+ */
+export function mailDayGroup(ms: number, now: number): MailDayGroup {
+  const days = Math.round((startOfDay(now) - startOfDay(ms)) / DAY_MS);
+  if (days <= 0) return 'today';
+  if (days === 1) return 'yesterday';
+  if (days < 7) return 'week';
+  const [a, b] = [new Date(ms), new Date(now)];
+  return a.getFullYear() === b.getFullYear() && a.getMonth() === b.getMonth() ? 'month' : 'earlier';
+}
+
+/** The words of a group heading. */
+export function mailDayGroupLabel(group: MailDayGroup): string {
+  switch (group) {
+    case 'today':
+      return m.mail_group_today();
+    case 'yesterday':
+      return m.mail_date_yesterday();
+    case 'week':
+      return m.mail_group_week();
+    case 'month':
+      return m.mail_group_month();
+    default:
+      return m.mail_group_earlier();
+  }
+}
+
 /** A message's full date and time, for the reader. */
 export function mailFullDate(ms: number): string {
   return new Intl.DateTimeFormat(getLocale(), { dateStyle: 'medium', timeStyle: 'short' }).format(
@@ -285,4 +319,30 @@ export function attachmentViewKind(
   const dot = filename.lastIndexOf('.');
   if (dot < 0) return null;
   return VIEW_EXTENSIONS[filename.slice(dot + 1).toLowerCase()] ?? null;
+}
+
+/** The largest picture a composer chip decodes for its thumbnail: a bigger one keeps its icon-less chip. */
+export const CHIP_THUMB_MAX_BYTES = 8 * 1024 * 1024;
+
+/**
+ * Whether an attachment of `contentType` and `size` bytes gets a thumbnail on its chip in the composer:
+ * a raster picture the webview draws on its own (never an SVG, which is a document), not too big to
+ * decode for a 40 px square.
+ */
+export function chipThumbEligible(contentType: string, size: number): boolean {
+  const type = contentType.split(';')[0].trim().toLowerCase();
+  return (
+    ['image/png', 'image/jpeg', 'image/webp', 'image/gif'].includes(type) &&
+    size > 0 &&
+    size <= CHIP_THUMB_MAX_BYTES
+  );
+}
+
+/**
+ * Whether `dates` run newest first (never increasing): the one order the day headings are true in. Every
+ * conversation list is asked `dateDesc`, but a row moved locally or a source that is not date-sorted would
+ * make a heading repeat or lie, so a list that is not newest first simply has no headings.
+ */
+export function newestFirst(dates: readonly number[]): boolean {
+  return dates.every((date, i) => i === 0 || date <= dates[i - 1]);
 }

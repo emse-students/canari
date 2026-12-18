@@ -5,6 +5,8 @@ vi.mock('$lib/utils/users/displayName', async (importOriginal) => ({
   resolveDisplayNames: async () => (id: string) => id,
 }));
 import {
+  HISTORY_BUNDLE_CHUNK_MAX_BYTES,
+  bundleChunkRanges,
   removeMemberAndBroadcast,
   sendFullHistoryBundle,
   sendHistoryBundleForIds,
@@ -651,6 +653,99 @@ describe('a long answer reads the windows again for every chunk', () => {
     expect(mlsService.getGroupWithheld).toHaveBeenCalledTimes(2);
     expect(await sentIds(mlsService)).toEqual(['before', 'at-removal', 'after']);
     // Only the chunk that closes the answer says so.
+    expect(sentPayloads(mlsService).map((p) => p.last === true)).toEqual([false, true]);
+  });
+});
+
+describe('a history bundle chunk has a byte cap, not only a message count', () => {
+  /** A message whose serialized form is about `bytes` long (the body dominates). */
+  const sized = (id: string, bytes: number): StoredMessage =>
+    ({ ...msg(id, T_OUT - 1_000), content: 'x'.repeat(bytes) }) as StoredMessage;
+  const ids = (m: StoredMessage[], ranges: Array<[number, number]>) =>
+    ranges.map(([a, b]) => m.slice(a, b).map((x) => x.id));
+
+  it('cuts by bytes before the count is reached, and covers the selection with no gap or overlap', () => {
+    const m = Array.from({ length: 10 }, (_, i) => sized(`m${i}`, 400));
+
+    const ranges = bundleChunkRanges(m, 200, 1700);
+
+    // About 520 serialized bytes each: three fit in 1700, the fourth would cross it.
+    expect(ids(m, ranges)).toEqual([
+      ['m0', 'm1', 'm2'],
+      ['m3', 'm4', 'm5'],
+      ['m6', 'm7', 'm8'],
+      ['m9'],
+    ]);
+  });
+
+  it('still cuts by count when the bytes are small', () => {
+    const m = Array.from({ length: 5 }, (_, i) => sized(`m${i}`, 10));
+
+    expect(ids(m, bundleChunkRanges(m, 2, HISTORY_BUNDLE_CHUNK_MAX_BYTES))).toEqual([
+      ['m0', 'm1'],
+      ['m2', 'm3'],
+      ['m4'],
+    ]);
+  });
+
+  it('sends a message larger than the whole cap alone, never dropped', () => {
+    const m = [sized('a', 10), sized('huge', 5_000), sized('b', 10)];
+
+    expect(ids(m, bundleChunkRanges(m, 200, 1000))).toEqual([['a'], ['huge'], ['b']]);
+  });
+
+  it('answers an empty selection with no chunk', () => {
+    expect(bundleChunkRanges([], 200)).toEqual([]);
+  });
+
+  it('measures UTF-8 bytes, not characters', () => {
+    const m = [
+      { ...msg('a', T_OUT - 1), content: 'é'.repeat(300) },
+      { ...msg('b', T_OUT - 1), content: 'é'.repeat(300) },
+    ] as StoredMessage[];
+
+    // 300 characters but 600 bytes each: 1000 characters-worth would hold both, 1000 bytes cannot.
+    expect(ids(m, bundleChunkRanges(m, 200, 1000))).toEqual([['a'], ['b']]);
+  });
+
+  it('is what a real answer follows: the chunks sent are the byte-capped ones, the last one flagged', async () => {
+    const mlsService = createMlsServiceStub();
+    // Eight messages of about 300 kB: three fit in a MiB, so three chunks, never one of 200.
+    const held = Array.from({ length: 8 }, (_, i) => sized(`m${i}`, 300 * 1024));
+
+    await sendHistoryBundleForIds(
+      GROUP,
+      held.map((m) => m.id),
+      { storage: storageWith(held), deviceKeyB64: 'k', mlsService, log: vi.fn() },
+      { to: BOB_NEW_DEVICE, since: 0, requestId: ASK, seal: SEAL() }
+    );
+
+    const calls = vi.mocked(mlsService.sendMessage).mock.calls;
+    expect(calls).toHaveLength(3);
+    expect(sentPayloads(mlsService).map((p) => p.last === true)).toEqual([false, false, true]);
+    expect(await sentIds(mlsService)).toEqual(held.map((m) => m.id));
+  });
+});
+
+describe('an answer whose final range is withheld whole still closes the ask', () => {
+  it('sends an empty last frame, so the asker is not left waiting', async () => {
+    const mlsService = createMlsServiceStub();
+    vi.mocked(mlsService.getGroupWithheld).mockResolvedValue(
+      new Map([[BOB, [{ from: T_OUT, until: null }]]])
+    );
+    const during2 = msg('during-2', T_OUT + 60_000);
+    // Two chunks of two: the first is readable, the second lies wholly inside Bob's window.
+    const held = [msg('before-0', T_OUT - 500), BEFORE, DURING, during2];
+
+    await sendHistoryBundleForIds(
+      GROUP,
+      held.map((m) => m.id),
+      { storage: storageWith(held), deviceKeyB64: 'k', mlsService, log: vi.fn() },
+      { to: BOB_NEW_DEVICE, since: 0, requestId: ASK, seal: SEAL(), chunkSize: 2 }
+    );
+
+    expect(await sentIds(mlsService)).toEqual(['before-0', 'before']);
+    // The frame with the messages said `last: false` (it could not know); the closing one ends it.
     expect(sentPayloads(mlsService).map((p) => p.last === true)).toEqual([false, true]);
   });
 });

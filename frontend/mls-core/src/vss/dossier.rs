@@ -11,8 +11,8 @@ use zeroize::Zeroizing;
 use super::chain::{Chain, DispositifId, Exclusions, Head, ReaderKey};
 use super::codec::{Bytes32, Reader, is_canonical_account, labelled, put_lp, put_u32, sha256};
 use super::keys::{
-    DepositorSecrets, KeyPlace, NONCE_BYTES, SEAL_BYTES, Seal, Secret32, VssKeys, open_content,
-    random, seal_content, verifies,
+    DepositorSecrets, KeyPlace, NONCE_BYTES, SEAL_BYTES, Seal, Secret32, VssKeys, is_dead,
+    open_content, random, seal_content, verifies,
 };
 use super::{Verdict, VoidReason, VssError};
 
@@ -20,6 +20,7 @@ use super::{Verdict, VoidReason, VssError};
 pub const DOSSIER_LABEL: &[u8] = b"canari-vss-dossier-v1";
 const DOSSIER_ID_LABEL: &[u8] = b"canari-vss-dossier-id-v1";
 const ROTATE_LABEL: &[u8] = b"canari-vss-rotate-v1";
+const IDENTITY_LABEL: &[u8] = b"canari-vss-identity-v1";
 const SIGNATURE_BYTES: usize = 64;
 
 /// What the depositor gives the server to come back: the locator, and the hash of the access token.
@@ -363,6 +364,9 @@ pub struct Dossier {
     texts: Vec<Sealed>,
     faults: Vec<(Bytes32, u32)>,
     forks: Vec<u32>,
+    /// Every account that ever read this dossier: what tells an arrival from a new phone.
+    known: BTreeSet<String>,
+    arrivals: Vec<(u32, String)>,
 }
 
 struct Frame<'a> {
@@ -407,6 +411,8 @@ impl Dossier {
             texts: Vec::new(),
             faults: Vec::new(),
             forks: Vec::new(),
+            known: BTreeSet::new(),
+            arrivals: Vec::new(),
         }
     }
 
@@ -478,6 +484,7 @@ impl Dossier {
                 Some(true) => match self.apply(chain, &frame, action) {
                     Ok(()) => {
                         self.quoted = frame.head.length;
+                        self.note_arrivals(chain, frame.head.length);
                         Verdict::Applied
                     }
                     Err(reason) => Verdict::Void(reason),
@@ -525,6 +532,9 @@ impl Dossier {
         {
             if seq != 0 {
                 return Err(VoidReason::Subject);
+            }
+            if is_dead(&hpke) {
+                return Err(VoidReason::Device);
             }
             let root = chain.root_at(at);
             if root.is_none_or(|root| excluded.accounts.contains(root))
@@ -622,7 +632,7 @@ impl Dossier {
                     return Err(VoidReason::Authority);
                 }
                 let message = rotation_bytes(&self.dispositif, &self.id, &id, &hpke);
-                if id == depositor.id || !verifies(&id, &message, &accepted) {
+                if id == depositor.id || is_dead(&hpke) || !verifies(&id, &message, &accepted) {
                     return Err(VoidReason::Device);
                 }
                 if !history.covers(current) {
@@ -643,6 +653,24 @@ impl Dossier {
             }
         }
         Ok(())
+    }
+
+    /// Records who reads the dossier for the first time: the depositor is told, and may exclude them.
+    fn note_arrivals(&mut self, chain: &Chain, at: u32) {
+        let seq = self.length();
+        let Some(current) = self.generations.last() else {
+            return;
+        };
+        let now: BTreeSet<&str> = current
+            .readers
+            .iter()
+            .filter_map(|id| chain.account_at(id, at))
+            .collect();
+        for account in now {
+            if self.known.insert(account.to_string()) && seq > 0 {
+                self.arrivals.push((seq, account.to_string()));
+            }
+        }
     }
 
     fn hand_over(&mut self, reader: Bytes32, history: History) {
@@ -810,6 +838,24 @@ impl Dossier {
     /// `(reader, generation)` of every seal reported faulty.
     pub fn faults(&self) -> &[(Bytes32, u32)] {
         &self.faults
+    }
+
+    /// Whether `reader` opens the current key, without which they can write no message.
+    pub fn holds_key(&self, reader: &VssKeys) -> bool {
+        self.open_key(self.current_generation(), reader).is_ok()
+    }
+
+    /// The keys sealed to `reader` that do not open and that they have not told of yet.
+    pub fn untold_faults(&self, reader: &VssKeys) -> Vec<u32> {
+        (0..self.next_generation())
+            .filter(|g| matches!(self.open_key(*g, reader), Err(VssError::SealFault)))
+            .filter(|g| !self.faults.contains(&(reader.id(), *g)))
+            .collect()
+    }
+
+    /// `(entry, account)` of everybody who began to read after the report was filed.
+    pub fn arrivals(&self) -> &[(u32, String)] {
+        &self.arrivals
     }
 
     /// The entries quoting a referent chain that is not ours: two histories of who reads exist.
@@ -1078,6 +1124,23 @@ impl Dossier {
         let action = DossierAction::SealFault { generation };
         self.finish(chain, author, self.current_generation(), &action, None)
     }
+}
+
+/// What an account's Canari device signs to say "this report is mine" (identified mode). It names the
+/// dossier and the depositor's key, so it proves nothing about any other.
+pub fn identity_bytes(
+    dispositif: &DispositifId,
+    depositor: &Bytes32,
+    account: &str,
+    device: &str,
+) -> Vec<u8> {
+    let mut out = labelled(IDENTITY_LABEL);
+    out.extend_from_slice(dispositif);
+    out.extend_from_slice(&dossier_id(depositor));
+    put_lp(&mut out, account.as_bytes());
+    put_lp(&mut out, device.as_bytes());
+    out.extend_from_slice(depositor);
+    out
 }
 
 pub(super) fn rotation_bytes(

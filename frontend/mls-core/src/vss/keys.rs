@@ -44,6 +44,27 @@ pub fn random<const N: usize>() -> Result<[u8; N], VssError> {
     })
 }
 
+/// The X25519 points nothing can be sealed to: every shared secret with them is zero, and HPKE refuses it.
+/// One such key in the list of readers would stop every report, so the log refuses it at the door. The
+/// top bit of a key means nothing and is ignored, as the curve does.
+pub(super) const DEAD_POINTS: [&str; 7] = [
+    "0000000000000000000000000000000000000000000000000000000000000000",
+    "0100000000000000000000000000000000000000000000000000000000000000",
+    "e0eb7a7c3b41b8ae1656e3faf19fc46ada098deb9c32b1fd866205165f49b800",
+    "5f9c95bca3508c24b1d0b1559c83ef5b04445cc4581c8e86d8224eddd09f1157",
+    "ecffffffffffffffffffffffffffffffffffffffffffffffffffffffffffff7f",
+    "edffffffffffffffffffffffffffffffffffffffffffffffffffffffffffff7f",
+    "eeffffffffffffffffffffffffffffffffffffffffffffffffffffffffffff7f",
+];
+
+/// Whether nothing can be sealed to this public key.
+pub fn is_dead(hpke: &Bytes32) -> bool {
+    let mut point = *hpke;
+    point[31] &= 0x7f;
+    let text: String = point.iter().map(|b| format!("{b:02x}")).collect();
+    DEAD_POINTS.contains(&text.as_str())
+}
+
 /// A signing pair and a sealing pair: a referent's device, or a depositor for one dossier. The
 /// signing public key is the holder's id.
 pub struct VssKeys {

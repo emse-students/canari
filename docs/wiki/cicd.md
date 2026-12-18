@@ -4111,15 +4111,15 @@ Both names live ONCE, in the workflow's top-level `env` (`MAINTAINER_LOGIN`, `RE
 
 | Author | Event | Armed? |
 | --- | --- | --- |
-| the maintainer's account, Dependabot, the App's lockfile refresh | opened, ready, push | as before: yes, no label and no approval needed. A label or a review on their pull request does nothing, and taking the label off never undoes it |
+| the maintainer's account, Dependabot, the App's lockfile refresh | opened, ready, push | as before: yes, no label and no approval needed. A label on their pull request does nothing, and taking the label off never undoes it |
 | anyone else with write access | opened or push, **no label** | no; the run summary says "waits for the `ready-to-merge` label" |
 | same | label, **no approval of the current head** | no; the summary says a maintainer has not approved the current commit yet |
-| same | label put by a login with write access, then a maintainer approves (`pull_request_review`) | yes, armed by the review: the arming is judged again whichever of the two came first |
+| same | label put by a login with write access, then a maintainer approves | **no, until the label is put on again** (take it off and back on): an approval raises no run, see below |
 | same | approval first, then the label | yes, armed by the label |
 | same | label put by a login with only triage or read access | no, said in the summary: the LATEST label event decides, so a triage relabel after the author's label is not believed |
-| same | label removed (`unlabeled`) | disarmed, if armed |
+| same | label removed (`unlabeled`) | disarmed, if armed; the run also re-reads the reviews, so a dismissed approval turns `Maintainer approval` to pending |
 | same | push AFTER label and approval | **disarmed**: the approval belongs to a commit, the new head has none, and a maintainer must look again (the label stays a standing yes) |
-| same | approval dismissed, or a change requested after it | disarmed, if armed |
+| same | approval dismissed, or a change requested after it | **nothing runs** (no review trigger since 2026-12-17): it does not disarm by itself. The maintainer takes the `ready-to-merge` label off (disarms and posts pending), or a push asks again |
 | same | the approval verdict cannot be read (API error) | fails closed: not armed, disarmed, the run goes red |
 | same | draft, label or not | never (the job's own `if`); taking the draft out of draft arms it when the label and the approval are there |
 | same | someone with write access enables auto-merge by hand | allowed: their own explicit gesture (the `auto_merge_enabled` event leaves it alone) |
@@ -4148,8 +4148,10 @@ commit status **`Maintainer approval`** on the head (`success` for the three aut
 needed" - and for a valid approval; `pending`, never red, otherwise), and it hands the verdict and the
 head it judged to the arming step through its outputs. That step arms only on `true` for the SAME head it
 arms, and the direct merge of an already mergeable pull request is inside that step, so **the arming and
-the direct merge wait for the one function**. A review raises `pull_request_review`, which runs the same
-job in the same concurrency group, so an approval arrives as an arming when the label was already there.
+the direct merge wait for the one function**. **A review raises no run** (2026-12-17): the `pull_request_review` trigger was removed because every run it raised ended in `startup_failure`
+(no job, no message) whatever the file said - on #5005 a minimal file at `arm-auto-merge.yml` failed on that event while its byte-identical copy at another
+path ran, so the cause is that workflow's identity on GitHub's side, not its content, and the file cannot fix it. So the label, not the approval, re-judges the arming:
+approve the last commit, THEN label (or relabel).
 **The decision is a function of the STATE, never of the event**: last label event `unlabeled`, or a verdict that is not `true`
 (or a label put by a triage account) = disarm if armed; never labelled = a writer's own arming is left alone. And **nothing is
 cancelled** (`cancel-in-progress: false`; GitHub keeps the newest pending run, which reads the state after every older one):
@@ -4197,6 +4199,8 @@ they adopt it: [ecosystem-convergence](ecosystem-convergence.md).
 ### A fork's pull request is never armed; the approval status is what works (2026-12-17)
 
 **Decision**: [decisions](decisions/2026-12-17/a-forks-pull-request-is-never-armed-the-approval-status-follows-the-last-commit.md).
+
+**Before approving a fork's workflow run, read what it changes under `.github/`.** An approved fork pull request runs the FORK'S OWN `ci.yml`, which may name the label `canari-pve` in a `runs-on` itself: the routing script is not consulted. The only stop between that code and the self-hosted boxes is the maintainer's approval click, so a maintainer approves a fork's run only after reading its workflow changes (a diff touching `.github/` is never approved).
 Since `Maintainer approval` became a required status, a fork's pull request (a student without write
 access) needed an admin bypass, because the job skipped forks and never posted it. **The rule, in one
 sentence: a fork's pull request is never armed by the workflow, whatever its files or labels; the status
@@ -4207,8 +4211,7 @@ follows the approval of its LAST commit, and a maintainer merges it with GitHub'
   boolean comparison of two repository names). The `approval` step reads the reviews through the API and
   posts `Maintainer approval` on the head it read: `success` only for an approval of that very head by a
   maintainer who is neither the author nor a pusher, `pending` otherwise. A fork is never exempt (the
-  owner's login included). A `pull_request_review` event from a fork carries a read-only token and no
-  secrets, so the job is skipped for it: the status is refreshed by the next `synchronize`, `labeled`,
+  owner's login included). No review event runs this job (see above): the status is refreshed by the next `synchronize`, `labeled`,
   `unlabeled` or `reopened` run, which is why the maintainer labels after approving (steps below).
 - **A push after the approval drops it.** The `synchronize` run posts `pending` on the new head and the
   old head's `success` stays on the old commit: the new head has no approving status, so GitHub's merge
@@ -4238,7 +4241,7 @@ follows the approval of its LAST commit, and a maintainer merges it with GitHub'
 - **Withdrawing an approval on a fork**: dismiss the review (or request changes), THEN remove and add
   the label back: the `labeled` run re-reads the live reviews and posts `pending`. Until then the status
   still says `success` on that commit, so do not merge. (Re-running the latest run does not work: after a
-  review it is the skipped `pull_request_review` run.)
+  review there is no run to re-run: only a label event refreshes it.)
 - **First-time contributors** need a maintainer's click on "Approve and run workflows" before `ci.yml`
   starts on their first pull request; that click is the CI's, and no part of the arming.
 - **Who can enable auto-merge or merge** (read from the ruleset on 2026-12-17, nothing changed): the
@@ -4300,9 +4303,15 @@ is the tool that reads all four and records that it does not yet assert it.
 
 | On the self-hosted runner (switch on) | Stays on GitHub |
 | --- | --- |
-| `Boot the real AppModule`, the chat-delivery integration specs (PostgreSQL `services:`), `Test TS Backend` except social-service | everything else: `Detect changes` and `CI passed` (they decide and judge, and must exist when the box is down), `Test Rust`, the social-service integration specs and `Test TS Backend (apps/social-service)`, `Test Frontend` and its shards, `Test CI Scripts`, Android, iOS, the SFU e2e, harness, MLS compatibility, MiConnect blueprints, CodeQL and the audits, the image scan, every release, deploy and scheduled job |
+| `Boot the real AppModule`, the chat-delivery integration specs (PostgreSQL `services:`), `Test TS Backend` except social-service, and from 2026-12-17 `Test Harness`, the seven `npm audit` trees, `Scan for Secrets` and `Guard the committed lockfiles` (seconds long, each paying a long queue on hosted) | everything else: `CI passed` (it judges, and must exist when the box is down), `Test Rust`, the social-service integration specs and `Test TS Backend (apps/social-service)`, `Test Frontend` and its shards, `Test CI Scripts`, Android, iOS, the SFU e2e, MLS compatibility, MiConnect blueprints, CodeQL, `cargo audit`, the image scan, every release, deploy and scheduled job (the nightly `scheduled.yml` call of `code-analysis.yml` is never routed) |
 
-**The switch is declared, and it is ONE expression.** `.github/scripts/ci-runner.sh` is called once, by `changes` (step `Choose the runner`), and writes the `runner` output; every routed job says `runs-on: ${{ fromJSON(needs.changes.outputs.runner) }}` (`Test TS Backend` adds `matrix.service == 'apps/social-service' && 'ubuntu-24.04' ||` in front: that entry is long). The output is the self-hosted label only when BOTH hold: (a) the event is on an ALLOWLIST: `push`, `workflow_dispatch`, or a `pull_request` whose head repository is this one (any other event, `pull_request_target` included, and any fork, goes hosted), and (b) the repository variable `CANARI_SELF_HOSTED` is exactly `on`. Otherwise it is `ubuntu-24.04`. **Turning it off is one place: set the variable to anything else, or delete it.** This is a declared switch, NOT a silent fallback: nothing degrades by itself, and a job routed to an offline runner WAITS, so when the box is down flip the variable and rerun. `ci-runner.test.mjs` (in `make test-ci-scripts`) runs the real script over every event shape and asserts that exactly the short jobs read the output and every long one is a literal `ubuntu-24.04`.
+**The switch is declared, and it is ONE expression.** `.github/scripts/ci-runner.sh` is called once, by `changes` (step `Choose the runner`), and writes the `runner` output; every routed job says `runs-on: ${{ fromJSON(needs.changes.outputs.runner) }}` (`Test TS Backend` adds `matrix.service == 'apps/social-service' && 'ubuntu-24.04' ||` in front: that entry is long). The output is the self-hosted label only when BOTH hold: (a) the event is on an ALLOWLIST: `push`, `workflow_dispatch`, or a `pull_request` whose head repository is this one (any other event, `pull_request_target` included, and any fork, goes hosted), and (b) the repository variable `CANARI_SELF_HOSTED` is `on` (case ignored: GitHub's `==` in the `runs-on` of `changes` cannot tell `ON` from `on`, so the script does the same and the test evaluates the expression against the script). Otherwise it is `ubuntu-24.04`. **Turning it off is one place: set the variable to anything else, or delete it.** This is a declared switch, NOT a silent fallback: nothing degrades by itself, and a job routed to an offline runner WAITS, so when the box is down flip the variable and rerun. `ci-runner.test.mjs` (in `make test-ci-scripts`) runs the real script over every event shape and asserts that exactly the short jobs read the output and every long one is a literal `ubuntu-24.04`.
+
+**When a box is busy or gone: the load is a fact read at decision time (2026-12-17).** Each runner takes ONE job at a time, so a routed job behind a queue waits while hosted capacity may be free. Whether a runner is online cannot be read (the runner list needs an administration token a job never holds), but a QUEUED job is readable with `actions: read`. `ci-runner.sh`, once the event, the fork rule and the switch have passed (a fork never reaches an API call), runs `ci-box-load.sh`, which counts, over the other queued and in-progress runs, the jobs not yet picked up that ask for `canari-pve` (`box_queued`) and for a hosted `ubuntu-*` runner (`hosted_queued`). **The boxes are refused when `box_queued` > 6 (`BOX_QUEUE_MAX`: about two minutes of work for two boxes) AND `hosted_queued` < 20 (`HOSTED_QUEUE_BUSY`: hosted is not itself saturated).** When hosted is saturated the boxes are the shorter queue and keep the jobs. A load that cannot be read (no token, the API down) goes hosted with a `::warning::`, never blind. No timer anywhere: one snapshot per run, taken by `changes`; runs deciding within the same twenty seconds see the same queue, which at worst sends one extra wave to the boxes. **A box that is OFFLINE shows no queue until a job is stuck on it, so that case stays the declared switch**: set `CANARI_SELF_HOSTED` to `off` and rerun. An administration token in a secret would let the script read the runner list and close this; it is the owner's to grant. `ci-runner.test.mjs` runs the real scripts over every threshold edge and `ci-box-load.sh` against a fixture of the Actions API.
+
+**Measured 2026-12-17 on three green pull-request runs.** A hosted job waited 8-24 minutes for a runner (`Detect changes` itself 12) while the routed jobs started on the boxes after 2-135 s. Routed now: seven `npm audit` (11-25 s), `Guard the lockfiles` (12 s), `Scan for Secrets` (46 s), `Test Harness` (27 s): 10 jobs and about 200 s of hosted time per run, but above all 10 fewer jobs in the hosted queue, each of which was waiting 8-24 minutes on the critical path of `CI passed`. They need nothing the boxes lack (bun and node come from `setup-bun` and `setup-node`; the secret scan is a container action and the box has Docker). **Not routed, and why:** `Test Rust` (a toolchain and apt packages, and the runner user has no sudo), Android and iOS (SDKs), `cargo audit` (a toolchain), the image scan (190-350 s), CodeQL and the frontend shards (long: slower on the box). **Not merged into fewer jobs:** the seven audits keep one matrix leg each so `CI passed` names the tree that failed, and a merge would save only about 20 s of setup per tree on the box. **No job was removed for a path it cannot be affected by:** each remaining one either has its filter in `ci-scopes.sh` or runs on purpose for every change (the audits gate on advisories published against code nobody touched; `Test CI Scripts` reads the whole tree, see its header).
+
+**`Detect changes` runs on the box too, decided from the event alone (2026-12-18).** It waited 8-24 min for a hosted runner and every job waits behind it, yet it is the job that computes `runner`, so it cannot read it. Its own `runs-on` restates the event half of `ci-runner.sh` in one expression: a `push`, a `workflow_dispatch` or a `pull_request` whose head repository is this one, AND `vars.CANARI_SELF_HOSTED == 'on'`, else `ubuntu-24.04` (forks, any other event and a switch off go hosted). No API read, so it is deterministic; the load rule still decides every other job, and `ci-runner.test.mjs` asserts the expression carries the allowlist, the same-repository rule and the switch, and that it is the only `runs-on` naming the label. **With both boxes offline or busy, `changes` WAITS** (it cannot know): set `CANARI_SELF_HOSTED` to `off` and rerun, the owner's switch. `CI passed` stays hosted.
 
 **Security model.** The repository is PUBLIC, so the boxes must never run a stranger's code:
 - **What stops a fork is the APPROVAL, and only the approval.** The repository setting requires a maintainer's approval before ANY external contributor's workflow runs (`all_external_contributors`). The routing script also sends a fork to `ubuntu-24.04`, but a fork's pull request runs the fork's OWN `ci.yml`, which could name the label itself. So never approve a fork's run whose diff touches `.github/`, and never relax that setting while the runners exist. No `pull_request_target` job is routed, and `arm-auto-merge.yml` stays hosted.
@@ -4312,7 +4321,14 @@ is the tool that reads all four and records that it does not yet assert it.
 
 **Runner-agnostic jobs.** The box has git, curl, jq, build-essential, clang, cmake, python3, shellcheck, the PostgreSQL client, unzip and Docker with compose and buildx, and nothing else; the runner user has no sudo. Caches holding compiled output carry `runner.environment` in their key (the box and a hosted image have different C libraries). Bun comes from `.bun-version` and node from `setup-node`. The jest runs take an explicit `--maxWorkers` (`CI_JEST_WORKERS`, default 3): jest's default is the cores the kernel reports, not the container's quota. A tool a script assumes is installed on the box, never branched on in a job.
 
-**Before routing the frontend jobs to these machines**, node must exist there: `proto:gen` runs `pbts`, whose jsdoc does not run under bun.
+**Before routing the frontend jobs to these machines**, node must exist there: `proto:gen` runs `pbts`, whose jsdoc does not run under bun (the routed jobs get node from `setup-node` in the tool cache, which is enough for them; the frontend jobs are long and stay hosted anyway).
+
+### Residual risk of the boxes (2026-12-18)
+
+The boxes keep their tool cache and the runner user's home between jobs (the registration is persistent). **A writer's or Dependabot's pull request runs its own workflow there**, so it could replace the `node` or `bun` that `setup-node` / `setup-bun` cached, and a later job on `main` would run the planted binary. Two layers, and only one is a boundary:
+- **Hygiene, in the repository.** Every routed job ends with `.github/scripts/box-cleanup.sh` (`if: always()`, self-hosted only): it deletes, from an allowlist, the `node` and `bun` of the tool cache, `~/.bun` and `~/.npm`, so the next job downloads them again. `box-cleanup.test.sh` asserts the allowlist. It is NOT a boundary: the step is part of the pull request's own workflow, which the pull request can edit out.
+- **The boundary, on the box, the owner's.** The runner's job-completed hook (the one that already deletes the workspace, the temporary directory and the containers) must also delete `RUNNER_TOOL_CACHE/node`, `RUNNER_TOOL_CACHE/bun`, `~/.bun` and `~/.npm`. Until it does, the residual risk stands: a hostile same-repository pull request can poison the tool cache of the box for the next job, secrets or not (a routed job holds none; `main`'s routed jobs build nothing that ships). A box that is re-imaged between jobs would close it for good.
+The audit trees install with `--ignore-scripts` (a pull request's postinstall does not run there; `bun audit` reads `bun.lock`, so it is unaffected: a project with lodash 4.17.15 installed that way still reports its five advisories).
 
 ## `bun install` stalls, then fails with "Fail extracting tarball" (2026-12-03)
 
