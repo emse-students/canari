@@ -73,7 +73,6 @@
   "frontend/src/lib/stores/appVersionCheck.svelte.ts -> docs/wiki/legacy-compatibility.md \"an answer editor newer than its server\" (no such heading)",
   "frontend/src/lib/stores/appVersionCheck.svelte.ts -> docs/wiki/legacy-compatibility.md \"an event form newer than its server\" (no such heading)",
   "frontend/src/lib/stores/passingLeave.ts -> docs/wiki/visitor-sign-in.md#the-identity-providers-are-signed-out-with-every-passing-ending (no such anchor)",
-  "frontend/src/lib/stores/toast.svelte.ts -> docs/wiki/decisions/2026-12-10/discreet-notices.md (no such page)",
   "frontend/src/lib/stores/user.ts -> docs/wiki/legacy-compatibility.md \"The profile batch without `deleted`\" (no such heading)",
   "frontend/src/lib/utils/calendarExport.ts -> docs/wiki/frontend/modules/calendar.md \"Publishing a month\" (no such heading)",
   "frontend/src/lib/utils/callMediaSession.ts -> docs/wiki/frontend/modules/calls.md#the-call-in-the-background (no such anchor)",
