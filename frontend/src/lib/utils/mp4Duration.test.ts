@@ -5,13 +5,16 @@ import {
   isMp4Type,
   readMp4Duration,
   MIN_VIDEO_BYTES_PER_SECOND,
+  readMp4SeekIndex,
   readMp4TailDuration,
+  seekOffsetFor,
+  childBoxes,
   writeMvhdDuration,
 } from './mp4Duration';
 // Static, not `await import()` in the test: the cache pulls in the crypto and request-gate graph,
 // which is cold under load and would spend the 5 s test timeout on module evaluation.
 import { declareVideoDuration } from './mediaBlobCache';
-import { fragmentedMp4 } from './mp4Fixture.test-helper';
+import { fragmentedMp4, spreadFragments } from './mp4Fixture.test-helper';
 import { box, fragment, initSegment, join } from '$lib/live/fmp4.test-helper';
 
 /** Offset of the first box of `type` (its size field), or -1. */
@@ -380,6 +383,76 @@ describe('mp4Duration', () => {
         expect(() => (reading = readMp4TailDuration(head, copy, 0, CLIP_BYTES))).not.toThrow();
         plausible(reading!, CLIP_BYTES);
       }
+    });
+  });
+
+  describe('readMp4SeekIndex and seekOffsetFor - a time becomes the byte offset of its fragment', () => {
+    /** The 10 s muxer output with 4 kB between its fragments, and where each `moof` is. */
+    async function spread() {
+      const bytes = spreadFragments(await fragmentedMp4(300), 4096);
+      const view = new DataView(bytes.buffer, bytes.byteOffset, bytes.byteLength);
+      const moofs = childBoxes(view, 0, bytes.byteLength)
+        .filter((b) => b.type === 'moof')
+        .map((b) => b.start);
+      const head = bytes.subarray(0, boxAt(bytes, 'moof') + 20);
+      return { bytes, moofs, head };
+    }
+
+    it('names the fragment holding a time: the last one starting at or before it', async () => {
+      const { bytes, moofs, head } = await spread();
+      expect(moofs).toHaveLength(10);
+      const reading = readMp4SeekIndex(head, bytes, 0);
+      if (reading.kind !== 'index') throw new Error(JSON.stringify(reading));
+      expect(seekOffsetFor(reading.index, 0)).toBe(moofs[0]);
+      expect(seekOffsetFor(reading.index, 5.5)).toBe(moofs[5]);
+      expect(seekOffsetFor(reading.index, 5)).toBe(moofs[5]);
+      expect(seekOffsetFor(reading.index, 9.99)).toBe(moofs[9]);
+      expect(seekOffsetFor(reading.index, 400)).toBe(moofs[9]);
+    });
+
+    it('reads the index from the tail alone, and asks for more when the mfra starts before it', async () => {
+      const { bytes, head } = await spread();
+      const mfra = boxAt(bytes, 'mfra');
+      const tail = bytes.subarray(mfra + 20);
+      expect(readMp4SeekIndex(head, tail, mfra + 20)).toEqual({ kind: 'earlier', from: mfra });
+      expect(readMp4SeekIndex(head, bytes.subarray(mfra), mfra).kind).toBe('index');
+    });
+
+    it('gives up, saying why, on bytes that are no index', async () => {
+      const { bytes, head } = await spread();
+      expect(readMp4SeekIndex(head, bytes.subarray(0, 100), 0)).toMatchObject({
+        kind: 'unreadable',
+      });
+      expect(readMp4SeekIndex(new Uint8Array(16), bytes, 0)).toEqual({
+        kind: 'unreadable',
+        why: 'no moov in the head',
+      });
+    });
+
+    it('answers null before the first fragment of a track: the head holds that time', () => {
+      const index = { tracks: [{ fragments: [{ seconds: 2, moof: 500 }] }] };
+      expect(seekOffsetFor(index, 1)).toBeNull();
+    });
+
+    it('takes the EARLIEST offset over the tracks, so no track starts without samples', () => {
+      const index = {
+        tracks: [
+          {
+            fragments: [
+              { seconds: 0, moof: 100 },
+              { seconds: 4, moof: 900 },
+            ],
+          },
+          {
+            fragments: [
+              { seconds: 0, moof: 150 },
+              { seconds: 3, moof: 600 },
+              { seconds: 5, moof: 1200 },
+            ],
+          },
+        ],
+      };
+      expect(seekOffsetFor(index, 4.5)).toBe(600);
     });
   });
 });

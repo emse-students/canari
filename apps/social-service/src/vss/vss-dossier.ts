@@ -4,6 +4,7 @@ import {
   Reader,
   VssRefusal,
   ZERO_HASH,
+  isDeadKey,
   lp,
   readPayload,
   sha256,
@@ -38,7 +39,7 @@ interface History {
 }
 
 export type DossierAction =
-  | { kind: 'open'; access: VssAccess; excluded: string[]; kept: Hex[]; seals: Hex[] }
+  | { kind: 'open'; hpke: Hex; access: VssAccess; excluded: string[]; kept: Hex[]; seals: Hex[] }
   | { kind: 'message' }
   | { kind: 'admit'; reader: Hex; history: History }
   | { kind: 'exclude'; account: string; kept: Hex[]; seals: Hex[] }
@@ -86,12 +87,12 @@ function readKept(r: Reader): Hex[] {
 function readAction(type: number, r: Reader): DossierAction {
   switch (type) {
     case 1: {
-      r.take(32);
+      const hpke = r.hex(32);
       const access = readAccess(r);
       r.take(32);
       const excluded = r.list(5, () => r.account());
       if (!ascending(excluded)) throw new VssRefusal('malformed');
-      return { kind: 'open', access, excluded, kept: readKept(r), seals: readNewKey(r) };
+      return { kind: 'open', hpke, access, excluded, kept: readKept(r), seals: readNewKey(r) };
     }
     case 2:
       return { kind: 'message' };
@@ -293,6 +294,7 @@ export class VssDossier {
   ): void {
     if (action.kind === 'open') {
       if (this.length !== 0) throw voided('Subject');
+      if (isDeadKey(action.hpke)) throw voided('Device');
       const root = chain.rootAt(at);
       const excluded = { accounts: new Set(action.excluded), kept: new Set(action.kept) };
       if (root === null || excluded.accounts.has(root)) throw voided('Subject');
@@ -350,7 +352,11 @@ export class VssDossier {
           lp(ROTATE_LABEL),
           Buffer.from(this.dispositif + this.id + action.id + action.hpke, 'hex'),
         ]);
-        if (action.id === depositor || !verifies(action.id, message, action.accepted)) {
+        if (
+          action.id === depositor ||
+          isDeadKey(action.hpke) ||
+          !verifies(action.id, message, action.accepted)
+        ) {
           throw voided('Device');
         }
         if (!covers(action.history, current)) throw voided('Generation');

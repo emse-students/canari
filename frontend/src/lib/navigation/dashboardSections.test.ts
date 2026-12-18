@@ -21,6 +21,7 @@ function groups(memberships: Association[], over: Partial<DashboardFacts> = {}) 
     displayName: null,
     mayOpenAdmin: false,
     adminPending: 0,
+    bureauLiveChatPending: 0,
     adminScope: { title: () => 'Admin' },
     isReviewer: false,
     memberships,
@@ -98,6 +99,40 @@ describe('the Administration row badge (owner, 2026-11-18)', () => {
 
   it('draws nothing when nothing waits', () => {
     expect(adminRow({ adminPending: 0 })?.badge).toBeUndefined();
+  });
+});
+
+describe('the bureau live reports entry', () => {
+  const entry = (over: Partial<DashboardFacts>) =>
+    groups([], over)
+      .flatMap((g) => g.rows)
+      .find((r) => r.key === 'bureauLiveReports');
+
+  it('is absent for a reader with nothing waiting (a non-holder, or a holder with no report)', () => {
+    expect(entry({ bureauLiveChatPending: 0 })).toBeUndefined();
+  });
+
+  it('is a link to the screen, badged with the pending count, once a report waits', () => {
+    const row = entry({ bureauLiveChatPending: 3 });
+    expect(row?.href).toBe('/live-reports');
+    expect(row?.badge).toBe(3);
+  });
+
+  it('leaves a content moderator' + 's Administration row as it was', () => {
+    const admin = groups([], {
+      mayOpenAdmin: true,
+      adminPending: 2,
+      adminScope: { title: () => 'Admin', description: () => '' } as never,
+    })
+      .flatMap((g) => g.rows)
+      .find((r) => r.key === 'admin');
+    expect(admin?.badge).toBe(2);
+    expect(
+      entry({
+        mayOpenAdmin: true,
+        adminScope: { title: () => 'Admin', description: () => '' } as never,
+      })
+    ).toBeUndefined();
   });
 });
 

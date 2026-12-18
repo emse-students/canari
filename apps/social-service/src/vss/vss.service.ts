@@ -249,10 +249,10 @@ export class VssService {
         });
       } catch (e) {
         if (counted) await this.uncount(hour);
-        if (!isUniqueViolation(e)) throw e;
-        // The same report sent twice at once: the other one filed it.
+        // The same report sent twice at once: the other one may have filed it since we looked, before the
+        // chain moved or not. A refusal must prove that nothing was kept: its author is told so.
         if (await this.isFiled(dossierId, entry)) return;
-        throw this.refused('taken');
+        throw isUniqueViolation(e) ? this.refused('taken') : e;
       }
     });
   }

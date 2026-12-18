@@ -169,7 +169,7 @@ WebSocket frames: see `docs/wiki/services/chat-gateway.md`.
 | DELETE | `/api/mls/welcome-request/group/:groupId` | Clear pending welcome_request queue |
 | POST | `/api/mls/history/batch` | Get message history batch, at most 50 groups ([why the cap is a contract](../services/chat-delivery.md#messaging)) |
 | GET | `/api/mls/history/:groupId` | Incremental Redis Stream history |
-| GET | `/api/mls/messages/:userId/:deviceId` | Fetch queued messages |
+| GET | `/api/mls/messages/:userId/:deviceId` | Fetch queued messages for the device, paged by a KEYSET cursor: `?cursor=start`, then the `X-Pull-Cursor` token of each page; `X-Pull-End: 1` ends the pull. The installed apps' `?after=<date>` still works ([the cursor](../frontend/modules/chat.md#the-pull-cursor-is-a-keyset-2026-12-17)) |
 | POST | `/api/mls/messages/ack` | Acknowledge received messages |
 | POST | `/api/mls/notify-reaction` | Fire-and-forget reaction push; a member of the conversation only ([chat-delivery](../services/chat-delivery.md#the-relay-routes-ask-the-group-2026-11-01)) |
 

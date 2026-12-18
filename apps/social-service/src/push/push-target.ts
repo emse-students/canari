@@ -77,8 +77,11 @@ export function socialDeepLink(data: Record<string, string>): string {
   // The agenda's six notices carry `action` and the ASSOCIATION, never a post: a pending event has no
   // page of its own, so a proposal goes to the queue where it is acted on and the rest to the agenda.
   if (data.action) {
-    return data.action === 'proposed'
-      ? 'fr.emse.canari://admin-agenda'
+    if (data.action === 'proposed') return 'fr.emse.canari://admin-agenda';
+    // A notice whose event still exists names it: the agenda opens that event (`?event=`, a query so
+    // a build that predates it still lands on the agenda). A refused or deleted one names none.
+    return data.eventId
+      ? `fr.emse.canari://calendar?event=${encodeURIComponent(data.eventId)}`
       : 'fr.emse.canari://calendar';
   }
   // A republication or co-organisation PROPOSAL: its `postId` is the receiving association, and the
