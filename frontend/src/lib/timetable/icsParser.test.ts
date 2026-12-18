@@ -1,5 +1,6 @@
-import { describe, expect, it } from 'vitest';
+import { afterEach, describe, expect, it, vi } from 'vitest';
 import {
+  INSTANT_COST,
   MAX_OCCURRENCES,
   MAX_WORK,
   cachedZoneCount,
@@ -491,21 +492,13 @@ describe('parseIcsEvents - hostile files (the work is bounded by a count, never 
     expect(many.work).toBeLessThanOrEqual(MAX_WORK + 1);
   });
 
-  it('caps the BY* lists: a huge BYDAY list is read at 400 entries, an over-long line is dropped', () => {
-    const big = parseIcsEvents(
-      wrap(
-        ev('UID:b', 'DTSTART:20261201T080000Z', `RRULE:FREQ=DAILY;BYDAY=${'MO,'.repeat(9000)}TU`)
-      ),
-      dec
-    );
-    expect(big.work).toBeLessThan(MAX_WORK);
+  it('an over-long BYDAY line is dropped whole: the event is the single occurrence it declares', () => {
     const huge = parseIcsEvents(
       wrap(
         ev('UID:h', 'DTSTART:20261201T080000Z', `RRULE:FREQ=DAILY;BYDAY=${'MO,'.repeat(700_000)}TU`)
       ),
       dec
     );
-    // The line is over the cap: dropped, so the event is the single occurrence it declares.
     expect(huge.events).toHaveLength(1);
     expect(huge.work).toBeLessThan(100);
   });
@@ -529,5 +522,220 @@ describe('parseIcsEvents - hostile files (the work is bounded by a count, never 
     for (let i = 0; i < 5000; i += 1) expect(resolveZone(`Invented/Zone${i}`)).toBeNull();
     expect(cachedZoneCount()).toBe(before);
     expect(resolveZone('europe/paris')).toBe('Europe/Paris');
+  });
+});
+
+/**
+ * COST, not units: the real primitives the parser leans on are COUNTED from outside (every date
+ * arithmetic goes through `Date.UTC`, every wall-clock conversion through `Intl`'s
+ * `formatToParts`), so a bound here cannot be satisfied by a charge that is cheaper than the work.
+ * No clock is read.
+ */
+describe('parseIcsEvents - what a hostile file may cost', () => {
+  afterEach(() => vi.restoreAllMocks());
+
+  const dec = window('2026-12-01T00:00:00Z', '2027-01-01T00:00:00Z');
+  /** The most primitive calls one budget unit may stand for (a conversion is 3 `Date.UTC` per 10 units). */
+  const UTC_PER_UNIT = 3;
+
+  function cost(ics: string, win = dec) {
+    const utc = vi.spyOn(Date, 'UTC');
+    const parts = vi.spyOn(Intl.DateTimeFormat.prototype, 'formatToParts');
+    const result = parseIcsEvents(ics, win);
+    const counted = { utc: utc.mock.calls.length, parts: parts.mock.calls.length };
+    vi.restoreAllMocks();
+    return { result, ...counted };
+  }
+
+  /** The budget plus the one charge that may cross it, and the primitives that budget can buy. */
+  function expectBounded(c: ReturnType<typeof cost>) {
+    expect(c.result.work).toBeLessThanOrEqual(MAX_WORK + 5000);
+    expect(c.utc).toBeLessThanOrEqual(UTC_PER_UNIT * (MAX_WORK + 5000));
+    expect(c.parts).toBeLessThanOrEqual((2 * (MAX_WORK + 5000)) / INSTANT_COST);
+  }
+
+  const many = (n: number, rrule: string, start = '20260101T080000Z') =>
+    wrap(
+      ...Array.from({ length: n }, (_, i) => ev(`UID:e${i}`, `DTSTART:${start}`, `RRULE:${rrule}`))
+    );
+
+  it('400 copies of MO in BYDAY are one MO: the same lessons, the work of one entry', () => {
+    const dup = `FREQ=MONTHLY;BYDAY=${'MO,'.repeat(400)}MO;BYMONTHDAY=13,14`;
+    const one = 'FREQ=MONTHLY;BYDAY=MO;BYMONTHDAY=13,14';
+    const a = cost(many(1, dup));
+    const b = cost(many(1, one));
+    expect(a.result.events).toEqual(b.result.events);
+    expect(a.result.work).toBe(b.result.work);
+  });
+
+  it('the reviewed case: a megabyte of events with 400 BYDAY entries and BYMONTHDAY=13,14 stays bounded', () => {
+    const rule = `FREQ=MONTHLY;BYDAY=${'MO,'.repeat(399)}MO;BYMONTHDAY=13,14`;
+    const ics = many(800, rule);
+    expect(ics.length).toBeGreaterThan(900_000);
+    const c = cost(ics);
+    expectBounded(c);
+    // Duplicates are folded, so all of it fits in the budget and every event is read.
+    expect(c.result.truncated).toBe(false);
+  });
+
+  it('BYMONTHDAY=32 is no rule at all: the event is its single occurrence, for almost no work', () => {
+    const c = cost(many(3000, 'FREQ=MONTHLY;BYDAY=MO,MO,MO;BYMONTHDAY=32'));
+    expectBounded(c);
+    expect(c.result.unsupported).toBe(3000);
+    expect(c.result.work).toBe(3000 * (1 + INSTANT_COST));
+  });
+
+  it('distinct BYDAY entries are charged for what they cost, and the file ends at its budget', () => {
+    const days = ['MO', 'TU', 'WE', 'TH', 'FR', 'SA', 'SU'];
+    const every = [1, 2, 3, 4, 5, -1, -2, -3, -4, -5]
+      .flatMap((n) => days.map((d) => `${n}${d}`))
+      .concat(days)
+      .join(',');
+    const c = cost(many(3000, `FREQ=MONTHLY;COUNT=100000;BYDAY=${every}`, '19900101T080000Z'));
+    expectBounded(c);
+    expect(c.result.truncated).toBe(true);
+  });
+
+  it('a month that selects nothing still ends the rule at the window end (BYMONTHDAY=31 in February)', () => {
+    const c = cost(many(1, 'FREQ=MONTHLY;BYMONTH=2;BYMONTHDAY=31;COUNT=5'));
+    expect(c.result.events).toHaveLength(0);
+    expect(c.result.truncated).toBe(false);
+    // Twelve months of nothing, not the 4000 steps a rule that never stopped would take.
+    expect(c.result.work).toBeLessThan(500);
+  });
+
+  it('a rule that never selects, with a COUNT, from 1990: bounded by the window end and the budget', () => {
+    const c = cost(many(3000, 'FREQ=YEARLY;BYMONTH=2;BYMONTHDAY=30;COUNT=9', '19900101T080000Z'));
+    expectBounded(c);
+  });
+
+  it('a huge INTERVAL stays inside the range of a Date: one occurrence, no garbage dates', () => {
+    for (const freq of ['DAILY', 'WEEKLY', 'MONTHLY', 'YEARLY']) {
+      const c = cost(many(1, `FREQ=${freq};INTERVAL=99999999999`, '20261201T080000Z'));
+      expect(c.result.events).toHaveLength(1);
+      expect(c.result.events[0].start).toBe('2026-12-01T08:00:00.000Z');
+    }
+  });
+});
+
+describe('parseIcsEvents - recurrence details', () => {
+  const dec = window('2026-12-01T00:00:00Z', '2027-01-01T00:00:00Z');
+  const DAY_MS = 86_400_000;
+  const days = (r: { events: { start: string }[] }) => r.events.map((e) => e.start.slice(0, 10));
+
+  it('the fast-forward keeps an occurrence that began before the window and is still running', () => {
+    // 15-day lessons starting every day: the ones that began two weeks ago still touch 1 December.
+    const r = parseIcsEvents(
+      wrap(
+        ev('UID:long', 'DTSTART:20260101T080000Z', 'DTEND:20260116T080000Z', 'RRULE:FREQ=DAILY')
+      ),
+      window('2026-12-01T00:00:00Z', '2026-12-02T00:00:00Z')
+    );
+    expect(days(r)[0]).toBe('2026-11-16');
+    expect(r.events).toHaveLength(16);
+  });
+
+  it('an RDATE on an event with no RRULE is an added occurrence, at its own time', () => {
+    const r = parseIcsEvents(
+      wrap(
+        ev('UID:r', 'DTSTART:20261201T080000Z', 'DTEND:20261201T090000Z', 'RDATE:20261215T140000Z')
+      ),
+      dec
+    );
+    expect(r.events.map((e) => e.start)).toEqual([
+      '2026-12-01T08:00:00.000Z',
+      '2026-12-15T14:00:00.000Z',
+    ]);
+    expect(r.events[1].end).toBe('2026-12-15T15:00:00.000Z');
+  });
+
+  it('an RDATE beside a rule keeps its own time, not the start time', () => {
+    const r = parseIcsEvents(
+      wrap(
+        ev(
+          'UID:r2',
+          'DTSTART:20261201T080000Z',
+          'RRULE:FREQ=WEEKLY;COUNT=1',
+          'RDATE:20261216T170000Z'
+        )
+      ),
+      dec
+    );
+    expect(r.events.map((e) => e.start)).toEqual([
+      '2026-12-01T08:00:00.000Z',
+      '2026-12-16T17:00:00.000Z',
+    ]);
+  });
+
+  it('a floating UNTIL is read in the zone of the event, not in the fallback zone', () => {
+    const r = parseIcsEvents(
+      wrap(
+        ev(
+          'UID:u',
+          'DTSTART;TZID=America/New_York:20261201T080000',
+          'RRULE:FREQ=DAILY;UNTIL=20261203T080000'
+        )
+      ),
+      dec
+    );
+    // Dec 3 08:00 in New York is the last occurrence; read in Paris it would be one short.
+    expect(days(r)).toEqual(['2026-12-01', '2026-12-02', '2026-12-03']);
+  });
+
+  it('a DAILY COUNT series that began in 2000 reaches the window with its count intact', () => {
+    const lastDay = Date.UTC(2026, 11, 15);
+    const count = (lastDay - Date.UTC(2000, 0, 1)) / DAY_MS + 1;
+    const r = parseIcsEvents(
+      wrap(ev('UID:c', 'DTSTART:20000101T080000Z', `RRULE:FREQ=DAILY;COUNT=${count}`)),
+      dec
+    );
+    expect(r.truncated).toBe(false);
+    expect(days(r)).toEqual(
+      Array.from({ length: 15 }, (_, i) => `2026-12-${String(i + 1).padStart(2, '0')}`)
+    );
+    // And a series that ended before the window gives nothing, without walking it.
+    const over = parseIcsEvents(
+      wrap(ev('UID:o', 'DTSTART:20000101T080000Z', 'RRULE:FREQ=DAILY;COUNT=500')),
+      dec
+    );
+    expect(over.events).toHaveLength(0);
+    expect(over.truncated).toBe(false);
+  });
+
+  it('a WEEKLY COUNT series matches a brute-force walk, a first week that starts mid-week included', () => {
+    for (const [start, interval, byDay] of [
+      ['20000105', 1, 'MO,WE'],
+      ['20000105', 2, 'MO,WE,FR'],
+      ['20000103', 3, 'TU'],
+    ] as const) {
+      const expected: string[] = [];
+      const t0 = Date.UTC(+start.slice(0, 4), +start.slice(4, 6) - 1, +start.slice(6, 8));
+      const want = byDay.split(',').map((d) => ({ MO: 1, TU: 2, WE: 3, TH: 4, FR: 5 })[d as 'MO']);
+      const count = 1400;
+      let produced = 0;
+      for (let d = t0; produced < count; d += DAY_MS) {
+        const dow = new Date(d).getUTCDay();
+        const weekMonday = d - ((dow + 6) % 7) * DAY_MS;
+        const week = Math.round(
+          (weekMonday - (t0 - ((new Date(t0).getUTCDay() + 6) % 7) * DAY_MS)) / DAY_MS / 7
+        );
+        if (!want.includes(dow) || week % interval !== 0) continue;
+        produced += 1;
+        if (d >= Date.UTC(2026, 11, 1) && d < Date.UTC(2027, 0, 1)) {
+          expected.push(new Date(d).toISOString().slice(0, 10));
+        }
+      }
+      const r = parseIcsEvents(
+        wrap(
+          ev(
+            'UID:w',
+            `DTSTART:${start}T080000Z`,
+            `RRULE:FREQ=WEEKLY;INTERVAL=${interval};BYDAY=${byDay};COUNT=${count}`
+          )
+        ),
+        dec
+      );
+      expect(days(r)).toEqual(expected);
+    }
   });
 });

@@ -8975,6 +8975,7 @@
   "timetable_error_url_refused": "This link cannot be read (address refused).",
   "timetable_error_too_many": "You already have 8 links: remove one to add another.",
   "timetable_error_unavailable": "Links cannot be saved right now.",
+  "timetable_error_off": "Turn the Calendar section on first to test a link.",
   "timetable_error_rate": "Too many requests. Try again in a minute.",
   "timetable_error_generic": "Something went wrong. Try again.",
   "timetable_status_refused": "This link is refused (address not allowed).",

@@ -4,12 +4,17 @@ import {
   IcsFetchError,
   type IcsHop,
   type IcsTransport,
-  fetchIcs,
+  type FetchIcsOptions,
+  fetchIcs as readIcs,
   httpsTransport,
   isIcsContentType,
 } from './ics-fetch';
 import { PrivateAddressError } from '../common/ssrf-guard';
 import { HostLimiter } from './host-limiter';
+
+/** Every test reads against its own limiter and in-flight table, never the process-wide ones. */
+const fetchIcs = (url: string, options: FetchIcsOptions = {}): Promise<string> =>
+  readIcs(url, { limiter: new HostLimiter(), inflight: new Map(), ...options });
 
 const TOKEN = 'fictional-token-1111';
 const URL_OK = `https://portal.example.org/ics/${TOKEN}.ics`;
@@ -95,8 +100,29 @@ describe('fetchIcs', () => {
       url.hostname === 'portal.example.org'
         ? hop(302, '', { location: 'https://169.254.169.254/latest/meta-data' })
         : hop(200);
-    expect(await kindOf(fetchIcs(URL_OK, { transport, assertHost }))).toBe('refused');
+    // Past the first hop "private" and "does not resolve" are ONE answer: no hostname oracle.
+    expect(await kindOf(fetchIcs(URL_OK, { transport, assertHost }))).toBe('unreachable');
     expect(seen).toEqual(['portal.example.org', '169.254.169.254']);
+    expect(logged.some((l) => l.includes('told as unreachable'))).toBe(true);
+  });
+
+  it('tells a redirect to an unresolvable name and one to a private address the SAME way', async () => {
+    const via = (to: string) =>
+      kindOf(
+        fetchIcs(URL_OK, {
+          transport: async (url) =>
+            url.hostname === 'portal.example.org'
+              ? hop(302, '', { location: `https://${to}/a.ics` })
+              : hop(200),
+          assertHost: async (host) => {
+            if (host === 'internal.example') throw new PrivateAddressError(host);
+            if (host === 'ghost.example')
+              throw Object.assign(new Error('x'), { code: 'ENOTFOUND' });
+          },
+        })
+      );
+    expect(await via('internal.example')).toBe(await via('ghost.example'));
+    expect(await via('ghost.example')).toBe('unreachable');
   });
 
   it('refuses a redirect to http', async () => {
@@ -188,19 +214,106 @@ describe('fetchIcs', () => {
     expect(transport).not.toHaveBeenCalled();
   });
 
-  it('does not read a host that is at its global cap, and frees the slot after a read', async () => {
-    const limiter = new HostLimiter(1, 100, 10);
+  it('takes the limiter BEFORE the pre-flight DNS: a refused read costs no lookup', async () => {
+    const limiter = new HostLimiter({ perUserPerMinute: 1 });
+    const assertHost = jest.fn(publicHost);
     const transport = jest.fn(async () => hop(200));
-    const held = limiter.acquire('portal.example.org');
-    expect(await kindOf(fetchIcs(URL_OK, { transport, assertHost: publicHost, limiter }))).toBe(
-      'unreachable'
+    await readIcs(URL_OK, { transport, assertHost, limiter, userId: 'u1', inflight: new Map() });
+    assertHost.mockClear();
+    const kind = await kindOf(
+      readIcs(`${URL_OK}?again`, {
+        transport,
+        assertHost,
+        limiter,
+        userId: 'u1',
+        inflight: new Map(),
+      })
     );
+    expect(kind).toBe('unreachable');
+    expect(assertHost).not.toHaveBeenCalled();
+    expect(logged.some((l) => l.includes('host limit'))).toBe(true);
+  });
+
+  it('WAITS for a busy host instead of refusing, and reads once a slot frees', async () => {
+    const limiter = new HostLimiter({ perHostConcurrent: 1 });
+    const transport = jest.fn(async () => hop(200));
+    const held = await limiter.acquire('portal.example.org', 'other');
+    const read = readIcs(URL_OK, {
+      transport,
+      assertHost: publicHost,
+      limiter,
+      userId: 'u1',
+      inflight: new Map(),
+    });
+    await new Promise((r) => setImmediate(r));
     expect(transport).not.toHaveBeenCalled();
-    expect(logged.some((l) => l.includes('global cap'))).toBe(true);
-    held?.();
-    await fetchIcs(URL_OK, { transport, assertHost: publicHost, limiter });
-    await fetchIcs(URL_OK, { transport, assertHost: publicHost, limiter });
+    held();
+    await expect(read).resolves.toContain('VCALENDAR');
+    expect(transport).toHaveBeenCalledTimes(1);
+  });
+
+  it('is a timeout, not a hang, when the host stays busy past the deadline', async () => {
+    const limiter = new HostLimiter({ perHostConcurrent: 1 });
+    const held = await limiter.acquire('portal.example.org', 'other');
+    const transport = jest.fn(async () => hop(200));
+    expect(
+      await kindOf(
+        readIcs(URL_OK, {
+          transport,
+          assertHost: publicHost,
+          limiter,
+          budgetMs: 20,
+          userId: 'u1',
+          inflight: new Map(),
+        })
+      )
+    ).toBe('timeout');
+    held();
+    expect(limiter.queued()).toBe(0);
+  });
+
+  it('frees the host slot after a read, whatever its outcome', async () => {
+    const limiter = new HostLimiter({ perHostConcurrent: 1, perUserConcurrent: 1 });
+    const bad = jest.fn(async () => hop(500));
+    const good = jest.fn(async () => hop(200));
+    const options = { assertHost: publicHost, limiter, userId: 'u1' };
+    expect(await kindOf(readIcs(URL_OK, { ...options, transport: bad, inflight: new Map() }))).toBe(
+      'bad_status'
+    );
+    await readIcs(URL_OK, { ...options, transport: good, inflight: new Map() });
+    expect(good).toHaveBeenCalledTimes(1);
+  });
+
+  it('joins an identical read already running: one request to the host for two accounts', async () => {
+    const inflight = new Map<string, Promise<string>>();
+    let release: () => void = () => undefined;
+    const gate = new Promise<void>((resolve) => {
+      release = resolve;
+    });
+    const transport = jest.fn(async () => {
+      await gate;
+      return hop(200);
+    });
+    const options = { transport, assertHost: publicHost, inflight, limiter: new HostLimiter() };
+    const a = readIcs(URL_OK, { ...options, userId: 'u1' });
+    const b = readIcs(URL_OK, { ...options, userId: 'u2' });
+    release();
+    expect(await a).toBe(await b);
+    expect(transport).toHaveBeenCalledTimes(1);
+    expect(inflight.size).toBe(0);
+    // Once finished, the next read is a new one.
+    await readIcs(URL_OK, { ...options, userId: 'u1' });
     expect(transport).toHaveBeenCalledTimes(2);
+  });
+
+  it('refuses a body holding C0 control bytes (six bytes each once in JSON), keeps TAB, CR and LF', async () => {
+    const hostile = `BEGIN:VCALENDAR\r\n${'\u0001'.repeat(5000)}\r\nEND:VCALENDAR`;
+    const transport = jest.fn(async () => hop(200, hostile));
+    expect(await kindOf(fetchIcs(URL_OK, { transport, assertHost: publicHost }))).toBe('not_ics');
+    const tabbed = 'BEGIN:VCALENDAR\r\nSUMMARY:a\tb\r\nEND:VCALENDAR\r\n';
+    await expect(
+      fetchIcs(URL_OK, { transport: async () => hop(200, tabbed), assertHost: publicHost })
+    ).resolves.toBe(tabbed);
   });
 
   it('maps a connect-time block to refused and any other transport failure to unreachable', async () => {

@@ -34,6 +34,14 @@ export const TIMETABLE_SEAL_PURPOSE = 'timetable-link';
 export const TIMETABLE_SECRET_ENV = 'TIMETABLE_KEY_ENCRYPTION_SECRET';
 /** Links one account may hold. */
 export const MAX_LINKS_PER_USER = 8;
+/**
+ * The files one `feeds` answer may relay, in total (UTF-8 bytes of the raw text). A school year is a
+ * few hundred KB per link, so 2 MiB holds eight ordinary links; it also bounds the JSON: with no
+ * C0 control byte left in a file (the fetch refuses them), a character costs at most two bytes
+ * once escaped, so the answer stays under 4 MiB whatever the links hold. A link that would cross
+ * the line is answered `too_large`, links taken in their order so the answer is deterministic.
+ */
+export const MAX_RELAY_BYTES = 2 * 1024 * 1024;
 /** Links read at once for one opening. */
 const READ_CONCURRENCY = 3;
 const MAX_NAME = 60;
@@ -200,6 +208,7 @@ export class TimetableService {
     body: unknown
   ): Promise<{ status: LinkFeed['status']; eventCount: number }> {
     const input = (body ?? {}) as { id?: unknown; url?: unknown };
+    await this.requireEnabled(userId, 'test');
     let rawUrl: string;
     if (typeof input.id === 'string') {
       const link = await this.links.findOne({ where: { id: input.id, userId } });
@@ -211,7 +220,7 @@ export class TimetableService {
     } else {
       rawUrl = (await this.cleanUrl(input.url)).toString();
     }
-    const read = await this.readOne('test', rawUrl);
+    const read = await this.readOne('test', userId, rawUrl);
     return {
       status: read.status,
       eventCount: read.ics === null ? 0 : countEvents(read.ics),
@@ -219,31 +228,57 @@ export class TimetableService {
   }
 
   /**
-   * The raw file of every link of the account, relayed. Read at every call, kept nowhere: this method
-   * holds no cache and the controller answers `no-store`. A link that fails is a status in its own
-   * entry, so one bad link never hides the others. A section that is switched off reads nothing.
+   * The raw file of every link of the account that is shown, relayed. Read at every call, kept
+   * nowhere: this method holds no cache and the controller answers `no-store`. A link that fails is
+   * a status in its own entry, so one bad link never hides the others. A section that is switched
+   * off reads nothing, and a HIDDEN link is not read at all (the client would drop it anyway, and
+   * the read would cost the school's host for nothing). The answer is bounded in total by
+   * {@link MAX_RELAY_BYTES}.
    */
   async feeds(userId: string): Promise<TimetableFeeds> {
-    const row = await this.settings.findOne({ where: { userId } });
-    if (row?.enabled !== true) {
-      this.logger.warn('[TIMETABLE] feeds refused: the section is off for this account');
-      throw new ForbiddenException({ code: TIMETABLE_CODES.OFF, message: 'section is off' });
-    }
-    const links = await this.links.find({ where: { userId }, order: { position: 'ASC' } });
-    this.logger.log(`[TIMETABLE] read ${links.length} link(s)`);
+    await this.requireEnabled(userId, 'feeds');
+    const all = await this.links.find({ where: { userId }, order: { position: 'ASC' } });
+    const links = all.filter((link) => !link.hidden);
+    this.logger.log(
+      `[TIMETABLE] read ${links.length} link(s) (${all.length - links.length} hidden)`
+    );
     const reads = await mapWithConcurrency(links, READ_CONCURRENCY, async (link) => {
       const opened = this.open(userId, link);
       if (opened === null) return { linkId: link.id, status: 'unavailable', ics: null } as LinkFeed;
-      const read = await this.readOne(link.id, opened);
+      const read = await this.readOne(link.id, userId, opened);
       return { ...read, linkId: link.id };
     });
-    return { links: reads };
+    let relayed = 0;
+    const bounded = reads.map((read): LinkFeed => {
+      if (read.ics === null) return read;
+      const size = Buffer.byteLength(read.ics, 'utf8');
+      if (relayed + size > MAX_RELAY_BYTES) {
+        this.logger.warn(`[TIMETABLE] ${read.linkId}: over the relay budget, not relayed`);
+        return { linkId: read.linkId, status: 'too_large', ics: null };
+      }
+      relayed += size;
+      return read;
+    });
+    return { links: bounded };
+  }
+
+  /** Refuses (403) an account whose section is off: nothing may be read for it. */
+  private async requireEnabled(userId: string, what: string): Promise<void> {
+    const row = await this.settings.findOne({ where: { userId } });
+    if (row?.enabled !== true) {
+      this.logger.warn(`[TIMETABLE] ${what} refused: the section is off for this account`);
+      throw new ForbiddenException({ code: TIMETABLE_CODES.OFF, message: 'section is off' });
+    }
   }
 
   /** Fetches one link; a failure is a status, never a throw. */
-  private async readOne(label: string, rawUrl: string): Promise<Omit<LinkFeed, 'linkId'>> {
+  private async readOne(
+    label: string,
+    userId: string,
+    rawUrl: string
+  ): Promise<Omit<LinkFeed, 'linkId'>> {
     try {
-      return { status: 'ok', ics: await fetchIcs(rawUrl) };
+      return { status: 'ok', ics: await fetchIcs(rawUrl, { userId }) };
     } catch (err) {
       if (err instanceof IcsFetchError) {
         // `fetchIcs` already logged the cause with the link masked.

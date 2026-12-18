@@ -12,6 +12,7 @@ import {
   TIMETABLE_SECRET_ENV,
   TimetableService,
   MAX_LINKS_PER_USER,
+  MAX_RELAY_BYTES,
   countEvents,
 } from './timetable.service';
 import * as icsFetch from './ics-fetch';
@@ -230,8 +231,8 @@ describe('links at rest', () => {
   it('never logs the link, its path or its token', async () => {
     const { service } = build();
     await add(service);
-    await service.test('u1', { url: URL_OK });
     await service.setEnabled('u1', { enabled: true });
+    await service.test('u1', { url: URL_OK });
     await service.feeds('u1');
     expect(logged.length).toBeGreaterThan(2);
     for (const line of logged) {
@@ -328,13 +329,41 @@ describe('reading (the server relays the file and keeps no course)', () => {
     await expect(service.feeds('u1')).rejects.toMatchObject({ status: 403 });
   });
 
-  it('reads the HIDDEN links too: hiding is a display choice, the client filters', async () => {
+  it('does NOT read a HIDDEN link: the client drops it, and the read costs the school host', async () => {
     const { service } = build();
     const id = (await add(service)).links[0].id;
+    await add(service, 'u1', 'https://b.example.org/b.ics');
     await service.updateLink('u1', id, { hidden: true });
     await enable(service);
     const out = await service.feeds('u1');
     expect(out.links).toHaveLength(1);
+    expect(out.links[0].linkId).not.toBe(id);
+    expect(fetchSpy).toHaveBeenCalledTimes(1);
+  });
+
+  it('reads on behalf of the caller, so the host limiter can give each account its share', async () => {
+    const { service } = build();
+    await add(service);
+    await enable(service);
+    await service.feeds('u1');
+    expect(fetchSpy).toHaveBeenCalledWith(URL_OK, { userId: 'u1' });
+  });
+
+  it('bounds the whole answer: files past the relay budget are too_large, in link order, and the JSON stays small', async () => {
+    const { service } = build();
+    for (let i = 0; i < MAX_LINKS_PER_USER; i += 1) {
+      await add(service, 'u1', `https://h${i}.example.org/${i}.ics`);
+    }
+    await enable(service);
+    // Worst legal body: a megabyte of characters that double when escaped in JSON.
+    const heavy = `BEGIN:VCALENDAR\r\n${'"\\\n'.repeat(Math.floor((1024 * 1024 - 20) / 3))}`;
+    fetchSpy.mockResolvedValue(heavy);
+    const out = await service.feeds('u1');
+    const ok = out.links.filter((l) => l.status === 'ok').length;
+    expect(ok).toBe(Math.floor(MAX_RELAY_BYTES / Buffer.byteLength(heavy)));
+    expect(out.links.slice(0, ok).every((l) => l.status === 'ok')).toBe(true);
+    expect(out.links.slice(ok).every((l) => l.status === 'too_large' && l.ics === null)).toBe(true);
+    expect(Buffer.byteLength(JSON.stringify(out))).toBeLessThan(2 * MAX_RELAY_BYTES + 4096);
   });
 
   it('isolates a failing link: its status, the others still answer', async () => {
@@ -362,8 +391,15 @@ describe('reading (the server relays the file and keeps no course)', () => {
     expect(logged.some((l) => l.includes('does not open'))).toBe(true);
   });
 
+  it('"Tester" reads nothing for an account whose section is off', async () => {
+    const { service } = build();
+    await expect(service.test('u1', { url: URL_OK })).rejects.toMatchObject({ status: 403 });
+    expect(fetchSpy).not.toHaveBeenCalled();
+  });
+
   it('"Tester" a pasted or a saved link: a status and a VEVENT count, nothing stored', async () => {
     const { service, links } = build();
+    await enable(service);
     expect(await service.test('u1', { url: URL_OK })).toEqual({ status: 'ok', eventCount: 1 });
     const id = (await add(service)).links[0].id;
     fetchSpy.mockRejectedValueOnce(new IcsFetchError('not_ics', 'content type'));

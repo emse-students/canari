@@ -2,7 +2,12 @@ import { Logger } from '@nestjs/common';
 import { request as httpsRequest } from 'node:https';
 import type { IncomingHttpHeaders } from 'node:http';
 import { PrivateAddressError, assertHostIsPublic, ssrfSafeLookup } from '../common/ssrf-guard';
-import { type HostLimiter, hostLimiter } from './host-limiter';
+import {
+  type HostLimiter,
+  HostLimitError,
+  HostWaitAbortedError,
+  hostLimiter,
+} from './host-limiter';
 import { IcsUrlError, maskIcsUrl, normalizeIcsUrl } from './ics-url';
 
 const logger = new Logger('IcsFetch');
@@ -70,8 +75,24 @@ export interface FetchIcsOptions {
   assertHost?: (hostname: string) => Promise<void>;
   budgetMs?: number;
   maxBytes?: number;
-  /** The global per-host cap; tests hand their own. */
+  /** The per-host limiter; tests hand their own. */
   limiter?: HostLimiter;
+  /** Whose read it is: the limiter gives each account a share of a host, never the whole of it. */
+  userId?: string;
+  /** Reads in flight by link: an identical read already running is joined, not repeated. */
+  inflight?: Map<string, Promise<string>>;
+}
+
+/** The reads running now, by normalised link: two accounts holding one link cost the host one read. */
+const defaultInflight = new Map<string, Promise<string>>();
+
+/** C0 control bytes but TAB, LF and CR: never in a calendar, and each costs six bytes once in JSON. */
+function hasControlBytes(text: string): boolean {
+  for (let i = 0; i < text.length; i += 1) {
+    const c = text.charCodeAt(i);
+    if (c < 0x20 && c !== 0x09 && c !== 0x0a && c !== 0x0d) return true;
+  }
+  return false;
 }
 
 /**
@@ -122,24 +143,79 @@ export function isIcsContentType(header: string | undefined): boolean {
  * link MASKED.
  */
 export async function fetchIcs(rawUrl: string, options: FetchIcsOptions = {}): Promise<string> {
-  const transport = options.transport ?? httpsTransport;
-  const assertHost = options.assertHost ?? ((host: string) => assertHostIsPublic(host));
-  const maxBytes = options.maxBytes ?? ICS_MAX_BYTES;
-  const limiter = options.limiter ?? hostLimiter;
-  const abort = new AbortController();
-  const timer = setTimeout(() => abort.abort(), options.budgetMs ?? ICS_FETCH_BUDGET_MS);
-  let current: URL;
+  let first: URL;
   try {
-    current = normalizeIcsUrl(rawUrl);
+    first = normalizeIcsUrl(rawUrl);
   } catch (err) {
-    clearTimeout(timer);
     const problem = err instanceof IcsUrlError ? err.problem : 'invalid';
     logger.warn(`[ICS] refused before any request: ${problem} (${maskIcsUrl(rawUrl)})`);
     throw new IcsFetchError('refused', problem);
   }
+  const inflight = options.inflight ?? defaultInflight;
+  const key = first.toString();
+  const running = inflight.get(key);
+  if (running) {
+    logger.debug(`[ICS] identical read already running, joined (${maskIcsUrl(first)})`);
+    return running;
+  }
+  const read = readHops(first, options).finally(() => inflight.delete(key));
+  inflight.set(key, read);
+  return read;
+}
+
+/**
+ * The hops of one read. A "refused" that happens AFTER the first hop is told as "unreachable": the
+ * first link is judged uniformly by the caller (422), and a redirect must not be a second oracle
+ * that tells a user which internal names exist.
+ */
+async function readHops(first: URL, options: FetchIcsOptions): Promise<string> {
+  const transport = options.transport ?? httpsTransport;
+  const assertHost = options.assertHost ?? ((host: string) => assertHostIsPublic(host));
+  const maxBytes = options.maxBytes ?? ICS_MAX_BYTES;
+  const limiter = options.limiter ?? hostLimiter;
+  const userId = options.userId ?? 'anonymous';
+  const abort = new AbortController();
+  const timer = setTimeout(() => abort.abort(), options.budgetMs ?? ICS_FETCH_BUDGET_MS);
+  let current = first;
   logger.debug(`[ICS] read start ${maskIcsUrl(current)}`);
   try {
     for (let hop = 0; hop <= ICS_MAX_REDIRECTS; hop += 1) {
+      try {
+        return await readHop(hop);
+      } catch (err) {
+        if (err instanceof RedirectTo) {
+          current = err.target;
+          continue;
+        }
+        if (hop > 0 && err instanceof IcsFetchError && err.kind === 'refused') {
+          logger.warn(`[ICS] refused after a redirect, told as unreachable (${err.message})`);
+          throw new IcsFetchError('unreachable', 'redirect target');
+        }
+        throw err;
+      }
+    }
+    throw new IcsFetchError('bad_status', 'redirects');
+  } finally {
+    clearTimeout(timer);
+  }
+
+  /** One hop: the limiter first (a refused or queued read costs no DNS), then DNS, then the request. */
+  async function readHop(hop: number): Promise<string> {
+    let release: () => void;
+    try {
+      release = await limiter.acquire(current.hostname, userId, abort.signal);
+    } catch (err) {
+      if (err instanceof HostWaitAbortedError) {
+        logger.warn(`[ICS] deadline passed waiting for the host (${maskIcsUrl(current)})`);
+        throw new IcsFetchError('timeout', 'deadline waiting for the host');
+      }
+      if (err instanceof HostLimitError) {
+        logger.warn(`[ICS] host limit (${err.reason}), not read (${maskIcsUrl(current)})`);
+        throw new IcsFetchError('unreachable', `host ${err.reason}`);
+      }
+      throw err;
+    }
+    try {
       try {
         await Promise.race([assertHost(current.hostname), deadline(abort.signal)]);
       } catch (err) {
@@ -151,56 +227,56 @@ export async function fetchIcs(rawUrl: string, options: FetchIcsOptions = {}): P
         logger.warn(`[ICS] host did not resolve (${maskIcsUrl(current)}): ${errorCode(err)}`);
         throw new IcsFetchError('unreachable', `dns ${errorCode(err)}`);
       }
-      const release = limiter.acquire(current.hostname);
-      if (release === null) {
-        logger.warn(`[ICS] host at its global cap, not read (${maskIcsUrl(current)})`);
-        throw new IcsFetchError('unreachable', 'host busy');
+      const answer = await transport(current, abort.signal).catch((err: unknown) => {
+        throw transportFailure(err, current, abort.signal.aborted);
+      });
+      if ([301, 302, 303, 307, 308].includes(answer.status)) {
+        answer.destroy();
+        const location = headerValue(answer.headers.location);
+        if (!location || hop === ICS_MAX_REDIRECTS) {
+          logger.warn(`[ICS] redirect not followed (${maskIcsUrl(current)}), hop ${hop}`);
+          throw new IcsFetchError('bad_status', `redirect ${answer.status}`);
+        }
+        let target: URL;
+        try {
+          target = normalizeIcsUrl(new URL(location, current).toString());
+        } catch (err) {
+          const problem = err instanceof IcsUrlError ? err.problem : 'invalid';
+          logger.warn(`[ICS] redirect target refused: ${problem} (${maskIcsUrl(current)})`);
+          throw new IcsFetchError('refused', `redirect ${problem}`);
+        }
+        throw new RedirectTo(target);
       }
-      try {
-        const answer = await transport(current, abort.signal).catch((err: unknown) => {
-          throw transportFailure(err, current, abort.signal.aborted);
-        });
-        if ([301, 302, 303, 307, 308].includes(answer.status)) {
-          answer.destroy();
-          const location = headerValue(answer.headers.location);
-          if (!location || hop === ICS_MAX_REDIRECTS) {
-            logger.warn(`[ICS] redirect not followed (${maskIcsUrl(current)}), hop ${hop}`);
-            throw new IcsFetchError('bad_status', `redirect ${answer.status}`);
-          }
-          try {
-            current = normalizeIcsUrl(new URL(location, current).toString());
-          } catch (err) {
-            const problem = err instanceof IcsUrlError ? err.problem : 'invalid';
-            logger.warn(`[ICS] redirect target refused: ${problem} (${maskIcsUrl(current)})`);
-            throw new IcsFetchError('refused', `redirect ${problem}`);
-          }
-          continue;
-        }
-        if (answer.status !== 200) {
-          answer.destroy();
-          logger.warn(`[ICS] upstream answered ${answer.status} (${maskIcsUrl(current)})`);
-          throw new IcsFetchError('bad_status', String(answer.status));
-        }
-        if (!isIcsContentType(headerValue(answer.headers['content-type']))) {
-          answer.destroy();
-          logger.warn(`[ICS] not a calendar content type (${maskIcsUrl(current)})`);
-          throw new IcsFetchError('not_ics', 'content type');
-        }
-        const text = await readCapped(answer, maxBytes, current, abort.signal);
-        if (!/^\s*BEGIN:VCALENDAR/i.test(text.replace(/^﻿/, ''))) {
-          logger.warn(`[ICS] body is not a VCALENDAR (${maskIcsUrl(current)})`);
-          throw new IcsFetchError('not_ics', 'no VCALENDAR');
-        }
-        logger.debug(`[ICS] read done ${maskIcsUrl(current)} (${text.length} chars)`);
-        return text;
-      } finally {
-        release();
+      if (answer.status !== 200) {
+        answer.destroy();
+        logger.warn(`[ICS] upstream answered ${answer.status} (${maskIcsUrl(current)})`);
+        throw new IcsFetchError('bad_status', String(answer.status));
       }
+      if (!isIcsContentType(headerValue(answer.headers['content-type']))) {
+        answer.destroy();
+        logger.warn(`[ICS] not a calendar content type (${maskIcsUrl(current)})`);
+        throw new IcsFetchError('not_ics', 'content type');
+      }
+      const text = await readCapped(answer, maxBytes, current, abort.signal);
+      if (!/^\s*BEGIN:VCALENDAR/i.test(text.replace(/^﻿/, ''))) {
+        logger.warn(`[ICS] body is not a VCALENDAR (${maskIcsUrl(current)})`);
+        throw new IcsFetchError('not_ics', 'no VCALENDAR');
+      }
+      if (hasControlBytes(text)) {
+        logger.warn(`[ICS] body holds control bytes, refused (${maskIcsUrl(current)})`);
+        throw new IcsFetchError('not_ics', 'control bytes');
+      }
+      logger.debug(`[ICS] read done ${maskIcsUrl(current)} (${text.length} chars)`);
+      return text;
+    } finally {
+      release();
     }
-    throw new IcsFetchError('bad_status', 'redirects');
-  } finally {
-    clearTimeout(timer);
   }
+}
+
+/** Control flow of a redirect: thrown by a hop, caught by the loop, never leaves {@link readHops}. */
+class RedirectTo {
+  constructor(readonly target: URL) {}
 }
 
 /** A promise that rejects when the read's deadline fires, so a pending pre-flight cannot outlive it. */

@@ -8975,6 +8975,7 @@
   "timetable_error_url_refused": "Ce lien ne peut pas être lu (adresse refusée).",
   "timetable_error_too_many": "Tu as déjà 8 liens : retires-en un pour en ajouter un autre.",
   "timetable_error_unavailable": "Les liens ne peuvent pas être enregistrés pour le moment.",
+  "timetable_error_off": "Active d'abord la section Calendrier pour tester un lien.",
   "timetable_error_rate": "Trop de demandes. Réessaie dans une minute.",
   "timetable_error_generic": "Une erreur est survenue. Réessaie.",
   "timetable_status_refused": "Ce lien est refusé (adresse non autorisée).",

@@ -13,9 +13,13 @@
  * BOUNDS, because the input is a stranger's file: every cap below is a number in this file, an
  * event that breaks one is skipped or the expansion stops and the result says so (`truncated`,
  * `skipped`, `unsupported`), never a throw and never an unbounded loop. TERMINATION IS A PROOF, NOT
- * A TIMER: one file may spend at most {@link MAX_WORK} units (one per candidate date a rule
- * generates, one per wall-clock-to-instant conversion, one per list entry read); a series is
- * fast-forwarded to the window instead of walked from its first day.
+ * A TIMER: one file may spend at most {@link MAX_WORK} units, and a unit is a real inner iteration
+ * (one per candidate date a rule generates, per list entry examined, per weekday position computed,
+ * {@link INSTANT_COST} per wall-clock-to-instant conversion, one per list entry read), so the budget
+ * bounds the work done and not a count of something cheaper than it. A series is fast-forwarded to
+ * the window instead of walked from its first day (a COUNT series too, where the number of
+ * occurrences skipped is a sum). The parse itself runs in a Web Worker (`icsParser.worker.ts`), so
+ * even the full budget never holds the interface.
  *
  * Wall-time recurrences are expanded in the event's own zone and converted occurrence by
  * occurrence, so a lesson at 08:00 stays at 08:00 across a daylight-saving change.
@@ -25,8 +29,18 @@
 export const MAX_OCCURRENCES = 4000;
 /** Candidate dates one rule may generate before it is cut. */
 export const MAX_CANDIDATES_PER_RULE = 4000;
-/** Work units one file may spend in all (see the header): about a second on a slow phone. */
-export const MAX_WORK = 60_000;
+/**
+ * Work units one file may spend in all (see the header). A unit is ONE inner iteration of the
+ * expansion (a candidate date, a list entry examined, a weekday position computed); a wall-clock
+ * to instant conversion, which runs `Intl` twice, is charged {@link INSTANT_COST} units. Every loop
+ * that depends on the file charges its own iterations, so this number bounds the real work, not a
+ * count of something cheaper than it.
+ */
+export const MAX_WORK = 400_000;
+/** Units one wall-clock to instant conversion costs (two `Intl` formatter calls). */
+export const INSTANT_COST = 10;
+/** Largest INTERVAL a rule may carry: it keeps every generated date inside the range of a `Date`. */
+export const MAX_INTERVAL = 100_000;
 /** Entries read from one list (BYDAY, BYMONTHDAY, EXDATE, RDATE, ...): the rest are ignored. */
 export const MAX_LIST = 400;
 /** Properties kept per VEVENT; a content line over {@link MAX_LINE} characters is dropped. */
@@ -297,6 +311,14 @@ interface Rule {
 
 const DOW: Record<string, number> = { SU: 0, MO: 1, TU: 2, WE: 3, TH: 4, FR: 5, SA: 6 };
 
+/**
+ * Reads a rule. Every BY* list is DEDUPLICATED and limited to the values that mean something (a
+ * weekday ordinal beyond +-5 never exists in a month, a day of month is 1..31), so the size of the
+ * lists a rule can carry has a small ceiling whatever the file says: 400 copies of `MO` are one `MO`.
+ * A list that is present but holds no valid entry makes the whole rule unreadable (null: the
+ * event is then read as the single occurrence it declares), never a rule that silently selects
+ * everything or nothing.
+ */
 function parseRule(value: string): Rule | null {
   const parts: Record<string, string> = {};
   for (const piece of value.split(';', 40)) {
@@ -305,30 +327,56 @@ function parseRule(value: string): Rule | null {
   }
   const freq = parts.FREQ?.toUpperCase();
   if (freq !== 'DAILY' && freq !== 'WEEKLY' && freq !== 'MONTHLY' && freq !== 'YEARLY') return null;
-  const ints = (raw: string | undefined): number[] =>
-    (raw ?? '')
-      .split(',', MAX_LIST)
-      .filter((s) => s !== '')
-      .map(Number)
-      .filter((n) => Number.isInteger(n));
+  let invalidList = false;
+  const ints = (raw: string | undefined, valid: (n: number) => boolean): number[] => {
+    if (raw === undefined) return [];
+    const tokens = raw.split(',', MAX_LIST).filter((t) => t !== '');
+    const kept = [
+      ...new Set(
+        tokens
+          .map(Number)
+          .filter((n) => Number.isInteger(n))
+          .filter(valid)
+      ),
+    ];
+    if (tokens.length > 0 && kept.length === 0) invalidList = true;
+    return kept;
+  };
   const byDay: Rule['byDay'] = [];
-  for (const token of (parts.BYDAY ?? '').split(',', MAX_LIST)) {
+  const seenDay = new Set<string>();
+  const dayTokens =
+    parts.BYDAY === undefined
+      ? []
+      : parts.BYDAY.split(',', MAX_LIST).filter((t) => t.trim() !== '');
+  for (const token of dayTokens) {
     const m = /^([+-]?\d{1,2})?(SU|MO|TU|WE|TH|FR|SA)$/i.exec(token.trim());
-    if (m) byDay.push({ ord: m[1] ? Number(m[1]) : 0, dow: DOW[m[2].toUpperCase()] });
+    if (!m) continue;
+    const ord = m[1] ? Number(m[1]) : 0;
+    if (Math.abs(ord) > 5) continue;
+    const dow = DOW[m[2].toUpperCase()];
+    const key = `${ord}:${dow}`;
+    if (seenDay.has(key)) continue;
+    seenDay.add(key);
+    byDay.push({ ord, dow });
   }
+  if (dayTokens.length > 0 && byDay.length === 0) invalidList = true;
   const until = parts.UNTIL ? parseLocal(parts.UNTIL, {}) : null;
   const unsupported = ['BYWEEKNO', 'BYYEARDAY', 'BYHOUR', 'BYMINUTE', 'BYSECOND'].filter(
     (k) => parts[k] !== undefined
   ).length;
+  const byMonthDay = ints(parts.BYMONTHDAY, (n) => n !== 0 && n >= -31 && n <= 31);
+  const byMonth = ints(parts.BYMONTH, (n) => n >= 1 && n <= 12);
+  const bySetPos = ints(parts.BYSETPOS, (n) => n !== 0 && n >= -366 && n <= 366);
+  if (invalidList) return null;
   return {
     freq,
-    interval: Math.max(1, Number(parts.INTERVAL) || 1),
+    interval: Math.min(MAX_INTERVAL, Math.max(1, Number(parts.INTERVAL) || 1)),
     count: parts.COUNT !== undefined && Number(parts.COUNT) > 0 ? Number(parts.COUNT) : null,
     until,
     byDay,
-    byMonthDay: ints(parts.BYMONTHDAY),
-    byMonth: ints(parts.BYMONTH).filter((n) => n >= 1 && n <= 12),
-    bySetPos: ints(parts.BYSETPOS),
+    byMonthDay,
+    byMonth,
+    bySetPos,
     wkst: DOW[(parts.WKST ?? 'MO').toUpperCase()] ?? 1,
     unsupported,
   };
@@ -343,26 +391,49 @@ const fromDayNumber = (n: number): { y: number; mo: number; d: number } => {
 const dowOf = (n: number): number => (((n + 4) % 7) + 7) % 7;
 const daysInMonth = (y: number, mo: number): number => new Date(Date.UTC(y, mo, 0)).getUTCDate();
 
-/** The days of one month a rule selects (BYDAY with ordinals, BYMONTHDAY, or the start's day). */
-function monthDays(rule: Rule, y: number, mo: number, startDay: number): number[] {
+/** Charges `units` of the file's work budget (throws once it is spent). */
+type Charge = (units: number) => void;
+
+/** One step of a rule: a selected day, or the start of a period that selected nothing. */
+interface Candidate {
+  day: number;
+  hit: boolean;
+}
+const hit = (day: number): Candidate => ({ day, hit: true });
+/** An empty period still carries its first day, so the caller can see the window's end pass. */
+const miss = (day: number): Candidate => ({ day, hit: false });
+
+/**
+ * The days of one month a rule selects (BYDAY with ordinals, BYMONTHDAY, or the start's day).
+ * A weekday's positions in the month are computed (at most five), never found by scanning the
+ * month's days, and every entry examined is charged, so a list cannot cost more than it paid.
+ */
+function monthDays(rule: Rule, y: number, mo: number, startDay: number, charge: Charge): number[] {
+  charge(1);
+  const firstOfMonth = dayNumber(y, mo, 1);
   const last = daysInMonth(y, mo);
+  const firstDow = dowOf(firstOfMonth);
+  charge(rule.byMonthDay.length);
   const mdSet = new Set(rule.byMonthDay.map((md) => (md > 0 ? md : last + md + 1)));
   const picked = new Set<number>();
   if (rule.byDay.length > 0) {
     for (const { ord, dow } of rule.byDay) {
-      const all: number[] = [];
-      for (let d = 1; d <= last; d += 1) if (dowOf(dayNumber(y, mo, d)) === dow) all.push(d);
-      if (ord === 0) all.forEach((d) => picked.add(d));
-      else {
-        const d = ord > 0 ? all[ord - 1] : all[all.length + ord];
-        if (d !== undefined) picked.add(d);
+      const firstHit = 1 + ((dow - firstDow + 7) % 7);
+      const count = firstHit <= last ? Math.floor((last - firstHit) / 7) + 1 : 0;
+      charge(1 + (ord === 0 ? count : 0));
+      if (ord === 0) {
+        for (let k = 0; k < count; k += 1) picked.add(firstHit + 7 * k);
+      } else {
+        const nth = ord > 0 ? ord : count + ord + 1;
+        if (nth >= 1 && nth <= count) picked.add(firstHit + 7 * (nth - 1));
       }
     }
     if (mdSet.size > 0) for (const d of picked) if (!mdSet.has(d)) picked.delete(d);
   } else if (mdSet.size > 0) {
     for (const d of mdSet) if (d >= 1 && d <= last) picked.add(d);
   } else if (fromDayNumber(startDay).d <= last) picked.add(fromDayNumber(startDay).d);
-  let days = [...picked].sort((a, b) => a - b).map((d) => dayNumber(y, mo, d));
+  charge(picked.size + rule.bySetPos.length);
+  let days = [...picked].sort((a, b) => a - b).map((d) => firstOfMonth + d - 1);
   if (rule.bySetPos.length > 0) {
     const set = days;
     days = rule.bySetPos
@@ -374,12 +445,43 @@ function monthDays(rule: Rule, y: number, mo: number, startDay: number): number[
 }
 
 /**
- * The candidate day numbers of a rule, ascending. A generator so the caller stops as soon as the
- * window (or a bound) is passed. `skipTo` fast-forwards a rule WITHOUT a COUNT to the period that
- * holds that day (aligned on the rule's own interval), so a series that began in 1990 costs what a
- * series that began last week costs; a COUNT rule is walked from its start, since the count needs it.
+ * How many candidates a COUNT rule has before `target`, when that is a sum and not a walk (DAILY
+ * and WEEKLY rules whose only filters are the interval and the weekdays); null when only a walk
+ * can tell. It is what lets a series of 100000 occurrences that began years ago start at the window
+ * with its count intact, instead of being cut after 4000 steps.
  */
-function* candidateDays(rule: Rule, startDay: number, skipTo: number | null): Generator<number> {
+function candidatesBefore(rule: Rule, startDay: number, target: number): number | null {
+  if (rule.byMonth.length > 0) return null;
+  if (rule.freq === 'DAILY') {
+    if (rule.byDay.length > 0 || rule.byMonthDay.length > 0) return null;
+    return Math.floor((target - startDay) / rule.interval);
+  }
+  if (rule.freq === 'WEEKLY') {
+    const weekStart = startDay - ((dowOf(startDay) - rule.wkst + 7) % 7);
+    const dows = rule.byDay.length > 0 ? rule.byDay.map((b) => b.dow) : [dowOf(startDay)];
+    const offsets = [...new Set(dows)].map((dow) => (dow - rule.wkst + 7) % 7);
+    const weeks = Math.floor((target - weekStart) / (7 * rule.interval));
+    if (weeks <= 0) return 0;
+    // The first week's days before the start are generated and dropped: they are not occurrences.
+    const beforeStart = offsets.filter((off) => weekStart + off < startDay).length;
+    return weeks * offsets.length - beforeStart;
+  }
+  return null;
+}
+
+/**
+ * The candidate days of a rule, ascending. A generator so the caller stops as soon as the window (or
+ * a bound) is passed. `skipTo` fast-forwards a rule to the period that holds that day (aligned on the
+ * rule's own interval), so a series that began in 1990 costs what a series that began last week
+ * costs; the caller passes it for a COUNT rule only when {@link candidatesBefore} knows how many
+ * candidates it jumps over. Everything the generator iterates is charged to `charge`.
+ */
+function* candidateDays(
+  rule: Rule,
+  startDay: number,
+  skipTo: number | null,
+  charge: Charge
+): Generator<Candidate> {
   const start = fromDayNumber(startDay);
   const target = skipTo !== null && skipTo > startDay ? skipTo : null;
   if (rule.freq === 'DAILY') {
@@ -387,22 +489,23 @@ function* candidateDays(rule: Rule, startDay: number, skipTo: number | null): Ge
     if (target !== null) first += Math.floor((target - startDay) / rule.interval) * rule.interval;
     for (let day = first; ; day += rule.interval) {
       const f = fromDayNumber(day);
+      charge(rule.byMonth.length + rule.byDay.length + rule.byMonthDay.length);
       if (rule.byMonth.length > 0 && !rule.byMonth.includes(f.mo)) {
-        yield -1;
+        yield miss(day);
         continue;
       }
       if (rule.byDay.length > 0 && !rule.byDay.some((b) => b.dow === dowOf(day))) {
-        yield -1;
+        yield miss(day);
         continue;
       }
       if (rule.byMonthDay.length > 0) {
         const last = daysInMonth(f.y, f.mo);
         if (!rule.byMonthDay.some((md) => (md > 0 ? md : last + md + 1) === f.d)) {
-          yield -1;
+          yield miss(day);
           continue;
         }
       }
-      yield day;
+      yield hit(day);
     }
   } else if (rule.freq === 'WEEKLY') {
     const weekStart = startDay - ((dowOf(startDay) - rule.wkst + 7) % 7);
@@ -417,11 +520,12 @@ function* candidateDays(rule: Rule, startDay: number, skipTo: number | null): Ge
     for (let week = first; ; week += 7 * rule.interval) {
       for (const off of offsets) {
         const day = week + off;
+        charge(rule.byMonth.length);
         if (rule.byMonth.length > 0 && !rule.byMonth.includes(fromDayNumber(day).mo)) {
-          yield -1;
+          yield miss(day);
           continue;
         }
-        yield day;
+        yield hit(day);
       }
     }
   } else if (rule.freq === 'MONTHLY') {
@@ -435,13 +539,14 @@ function* candidateDays(rule: Rule, startDay: number, skipTo: number | null): Ge
       const index = start.y * 12 + (start.mo - 1) + i;
       const y = Math.floor(index / 12);
       const mo = (index % 12) + 1;
+      charge(rule.byMonth.length);
       if (rule.byMonth.length > 0 && !rule.byMonth.includes(mo)) {
-        yield -1;
+        yield miss(dayNumber(y, mo, 1));
         continue;
       }
-      const days = monthDays(rule, y, mo, startDay);
-      if (days.length === 0) yield -1;
-      yield* days;
+      const days = monthDays(rule, y, mo, startDay, charge);
+      if (days.length === 0) yield miss(dayNumber(y, mo, 1));
+      for (const day of days) yield hit(day);
     }
   } else {
     const months = rule.byMonth.length > 0 ? [...rule.byMonth].sort((a, b) => a - b) : [start.mo];
@@ -452,9 +557,9 @@ function* candidateDays(rule: Rule, startDay: number, skipTo: number | null): Ge
     }
     for (let i = first; ; i += rule.interval) {
       for (const mo of months) {
-        const days = monthDays(rule, start.y + i, mo, startDay);
-        if (days.length === 0) yield -1;
-        yield* days;
+        const days = monthDays(rule, start.y + i, mo, startDay, charge);
+        if (days.length === 0) yield miss(dayNumber(start.y + i, mo, 1));
+        for (const day of days) yield hit(day);
       }
     }
   }
@@ -528,13 +633,13 @@ function spend(ctx: Pick<Ctx, 'work'>, units = 1): void {
   if (ctx.work > MAX_WORK) throw new WorkBudgetExhausted();
 }
 
-/** A metered {@link localToInstant}: one unit per conversion. */
+/** A metered {@link localToInstant}: {@link INSTANT_COST} units per conversion. */
 function toInstant(
   ctx: Pick<Ctx, 'work'>,
   f: Pick<Local, 'y' | 'mo' | 'd' | 'h' | 'mi' | 's'>,
   zone: string
 ): number {
-  spend(ctx);
+  spend(ctx, INSTANT_COST);
   return localToInstant(f, zone);
 }
 
@@ -687,8 +792,11 @@ function expandEvent(raw: RawEvent, ctx: Ctx): void {
     allDay: start.dateOnly,
   };
 
-  /** Adds one occurrence when it meets the window; false once the occurrence cap is reached. */
-  const emit = (day: number): boolean => {
+  /**
+   * Adds one occurrence when it meets the window; false once the occurrence cap is reached. `at` is
+   * the time of day (and zone) of an RDATE of its own; the rule's occurrences take the start's.
+   */
+  const emit = (day: number, at?: Local): boolean => {
     if (ctx.result.events.length >= ctx.cap) {
       ctx.result.truncated = true;
       return false;
@@ -701,7 +809,12 @@ function expandEvent(raw: RawEvent, ctx: Ctx): void {
       ctx.result.events.push({ ...base, start: isoDate(startMs), end: isoDate(endMs) });
       return true;
     }
-    const startMs = toInstant(ctx, { ...f, h: start.h, mi: start.mi, s: start.s }, zone);
+    const timed = at !== undefined && !at.dateOnly ? at : start;
+    const startMs = toInstant(
+      ctx,
+      { ...f, h: timed.h, mi: timed.mi, s: timed.s },
+      timed === start ? zone : zoneOf(timed, zone)
+    );
     const endMs = startMs + lengthMs;
     if (endMs <= ctx.fromMs && !(lengthMs === 0 && startMs >= ctx.fromMs)) return true;
     if (startMs >= ctx.toMs) return true;
@@ -713,12 +826,22 @@ function expandEvent(raw: RawEvent, ctx: Ctx): void {
     return true;
   };
 
+  /** RDATE: single added occurrences, each at its own time. Same cap and budget as the rule. */
+  const addRdates = (): void => {
+    for (const { value, params } of listValues(props, 'RDATE')) {
+      spend(ctx);
+      const local = parseLocal(value, params);
+      if (local && !emit(dayNumber(local.y, local.mo, local.d), local)) return;
+    }
+  };
+
   const startDay = dayNumber(start.y, start.mo, start.d);
   const ruleProp = isOverride ? undefined : first(props, 'RRULE');
   const rule = ruleProp ? parseRule(ruleProp.value) : null;
   if (ruleProp && !rule) ctx.result.unsupported += 1;
   if (!rule) {
-    emit(startDay);
+    if (!emit(startDay)) return;
+    if (!isOverride) addRdates();
     return;
   }
   ctx.result.unsupported += rule.unsupported;
@@ -737,50 +860,65 @@ function expandEvent(raw: RawEvent, ctx: Ctx): void {
     return excluded.has(key) || ctx.replaced.has(`${uid}|${key}`);
   };
 
-  // The last day worth generating: the window's end, one day of slack for zone offsets. A rule
-  // without COUNT starts at the window (minus a day of slack), not at its first day.
+  // The last day worth generating: the window's end, one day of slack for zone offsets.
   const lastDay = Math.floor(ctx.toMs / DAY_MS) + 1;
-  const skipTo = rule.count === null ? Math.floor(ctx.fromMs / DAY_MS) - 2 : null;
+  // A series is fast-forwarded to the day an occurrence still touching the window could start on: the
+  // window's first day, minus two days of slack for zone offsets, minus the length of one occurrence.
+  const target = Math.floor(ctx.fromMs / DAY_MS) - 2 - Math.ceil(lengthMs / DAY_MS);
+  // The floating UNTIL of a rule is read in the event's own zone, as the standard has it.
   const untilLimit = rule.until
     ? rule.until.dateOnly
       ? dayNumber(rule.until.y, rule.until.mo, rule.until.d) * DAY_MS + DAY_MS - 1
-      : toInstant(ctx, rule.until, zoneOf(rule.until, ctx.zoneFallback))
+      : toInstant(ctx, rule.until, zoneOf(rule.until, zone))
     : null;
   let produced = 0;
+  let skipTo: number | null = null;
+  let over = false;
+  if (target > startDay) {
+    if (untilLimit !== null && untilLimit < (target - 1) * DAY_MS) over = true;
+    else if (rule.count === null) skipTo = target;
+    else {
+      const before = candidatesBefore(rule, startDay, target);
+      if (before !== null) {
+        skipTo = target;
+        produced = before;
+        if (before >= rule.count) over = true;
+      }
+    }
+  }
   let steps = 0;
   let cut = false;
-  for (const day of candidateDays(rule, startDay, skipTo)) {
-    steps += 1;
-    spend(ctx);
-    if (steps > MAX_CANDIDATES_PER_RULE) {
-      cut = true;
-      break;
-    }
-    // -1 marks a period that selected nothing: it only advances the step counter.
-    if (day === -1) continue;
-    if (day > lastDay) break;
-    if (day < startDay) continue;
-    if (rule.count !== null && produced >= rule.count) break;
-    if (untilLimit !== null) {
-      const f = fromDayNumber(day);
-      const occ = start.dateOnly
-        ? day * DAY_MS
-        : toInstant(ctx, { ...f, h: start.h, mi: start.mi, s: start.s }, zone);
-      if (occ > untilLimit) break;
-    }
-    produced += 1;
-    if (!skip(day)) {
-      if (!emit(day)) return;
+  if (!over) {
+    const charge = (units: number): void => spend(ctx, units);
+    for (const cand of candidateDays(rule, startDay, skipTo, charge)) {
+      steps += 1;
+      spend(ctx);
+      if (steps > MAX_CANDIDATES_PER_RULE) {
+        cut = true;
+        break;
+      }
+      // Past the window's end nothing more can matter, whether this step selected a day or not.
+      if (cand.day > lastDay) break;
+      // A period that selected nothing only advances the step counter.
+      if (!cand.hit) continue;
+      const day = cand.day;
+      if (day < startDay) continue;
+      if (rule.count !== null && produced >= rule.count) break;
+      if (untilLimit !== null) {
+        const f = fromDayNumber(day);
+        const occ = start.dateOnly
+          ? day * DAY_MS
+          : toInstant(ctx, { ...f, h: start.h, mi: start.mi, s: start.s }, zone);
+        if (occ > untilLimit) break;
+      }
+      produced += 1;
+      if (!skip(day)) {
+        if (!emit(day)) return;
+      }
     }
   }
   if (cut) ctx.result.truncated = true;
-
-  // RDATE: single added occurrences, outside the rule. They count against the same cap and budget.
-  for (const { value, params } of listValues(props, 'RDATE')) {
-    spend(ctx);
-    const local = parseLocal(value, params);
-    if (local && !emit(dayNumber(local.y, local.mo, local.d))) return;
-  }
+  addRdates();
 }
 
 /** How many zones the formatter cache holds: only real, allowlisted ones, so it has a ceiling. */

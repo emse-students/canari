@@ -5,14 +5,16 @@
  * A link is a bearer secret: the server never answers it back, only a masked form, so nothing here
  * can hold one except the text the person is typing. A read asks the server to RELAY the raw ICS
  * file of every link (it fetches under the SSRF guard and keeps nothing); THIS DEVICE parses it and
- * expands the recurrences for the window ({@link parseIcsEvents}), so a hostile file can slow only
- * the device of the person who added it.
+ * expands the recurrences for the window in a Web Worker (`icsParser.worker.ts`), so a hostile file
+ * can slow only the device of the person who added it, and never the interface.
  */
 import { socialRequest } from '$lib/posts/api';
 import { ApiRefusalError } from '$lib/utils/apiRefusalError';
 import { Log } from '$lib/utils/Log';
 import { m } from '$lib/paraglide/messages';
-import { parseIcsEvents, type TimetableEvent } from './icsParser';
+import { parseOffThread } from './icsParseClient';
+import type { ParseJobResult } from './icsParseJob';
+import type { TimetableEvent } from './icsParser';
 
 export type { TimetableEvent };
 
@@ -133,12 +135,12 @@ interface Feed {
   ics: string | null;
 }
 
-/** Parses one relayed file for the window; a link the server could not read is only its status. */
-function readFeed(feed: Feed, from: Date, to: Date): LinkRead {
-  if (feed.status !== 'ok' || feed.ics === null) {
+/** One relayed file's parse as the link's read; a link the server could not read is only its status. */
+function readFeed(feed: Feed, parsedByLink: Map<string, ParseJobResult['parsed']>): LinkRead {
+  const parsed = parsedByLink.get(feed.linkId);
+  if (feed.status !== 'ok' || feed.ics === null || !parsed) {
     return { linkId: feed.linkId, status: feed.status, events: [], truncated: false };
   }
-  const parsed = parseIcsEvents(feed.ics, { from, to });
   if (parsed.skipped > 0 || parsed.unsupported > 0 || parsed.truncated) {
     Log.w(
       'timetable',
@@ -155,11 +157,19 @@ function readFeed(feed: Feed, from: Date, to: Date): LinkRead {
 
 /**
  * The lessons of every link between two instants: the files are relayed now by the server (kept
- * nowhere) and parsed here.
+ * nowhere) and parsed here, in a worker.
  */
 export async function fetchTimetableEvents(from: Date, to: Date): Promise<TimetableRead> {
   const feeds = await socialRequest<{ links: Feed[] }>('/api/timetable/feeds');
-  const links = feeds.links.map((feed) => readFeed(feed, from, to));
+  const files = feeds.links.flatMap((feed) =>
+    feed.status === 'ok' && feed.ics !== null ? [{ linkId: feed.linkId, ics: feed.ics }] : []
+  );
+  const parsed = new Map<string, ParseJobResult['parsed']>();
+  if (files.length > 0) {
+    const results = await parseOffThread({ files, from: from.getTime(), to: to.getTime() });
+    for (const result of results) parsed.set(result.linkId, result.parsed);
+  }
+  const links = feeds.links.map((feed) => readFeed(feed, parsed));
   Log.d('timetable', `feeds read: ${links.map((l) => `${l.status}:${l.events.length}`).join(' ')}`);
   return { from: from.toISOString(), to: to.toISOString(), links };
 }
@@ -202,6 +212,8 @@ export function timetableErrorText(err: unknown): string {
         return m.timetable_error_too_many();
       case 'TIMETABLE_UNAVAILABLE':
         return m.timetable_error_unavailable();
+      case 'TIMETABLE_OFF':
+        return m.timetable_error_off();
       default:
         break;
     }

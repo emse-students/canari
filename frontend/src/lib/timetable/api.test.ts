@@ -2,6 +2,11 @@ import { beforeEach, describe, expect, it, vi } from 'vitest';
 
 const socialRequest = vi.hoisted(() => vi.fn());
 vi.mock('$lib/posts/api', () => ({ socialRequest }));
+// A worker cannot run in this environment: the stand-in runs the SAME job function, in process.
+vi.mock('./icsParseClient', async () => {
+  const { runParseJob } = await import('./icsParseJob');
+  return { parseOffThread: vi.fn(async (job) => runParseJob(job)) };
+});
 
 import { fetchTimetableEvents } from './api';
 
