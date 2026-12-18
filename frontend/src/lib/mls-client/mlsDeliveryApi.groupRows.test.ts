@@ -61,8 +61,12 @@ describe('primeGroupRows', () => {
     );
     await a.primeGroupRows(['g1']);
     expect(await a.getGroupServerStatus('g1')).toMatchObject({ groupId: 'g1' });
+    // The 404 is remembered by the instance: the next sweep does not ask the route again.
+    await a.primeGroupRows(['g1']);
+    expect(await a.getGroupServerStatus('g1')).toMatchObject({ groupId: 'g1' });
     expect(urls).toEqual([
       'https://test.local/api/mls/group-rows',
+      'https://test.local/api/mls/groups/g1',
       'https://test.local/api/mls/groups/g1',
     ]);
     expect(warn).toHaveBeenCalledTimes(1);
@@ -74,6 +78,16 @@ describe('primeGroupRows', () => {
     const { api: a, urls } = api(() => {
       throw new TypeError('Failed to fetch');
     });
+    await a.primeGroupRows(['g1', 'g2']);
+    expect(await Promise.all([a.getGroupServerStatus('g1'), a.getGroupServerStatus('g2')])).toEqual(
+      ['error', 'error']
+    );
+    expect(urls).toHaveLength(1);
+  });
+
+  it('a server fault is held for every group, not answered by one read per group', async () => {
+    vi.spyOn(console, 'warn').mockImplementation(() => undefined);
+    const { api: a, urls } = api(() => new Response('boom', { status: 503 }));
     await a.primeGroupRows(['g1', 'g2']);
     expect(await Promise.all([a.getGroupServerStatus('g1'), a.getGroupServerStatus('g2')])).toEqual(
       ['error', 'error']

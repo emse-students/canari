@@ -1407,17 +1407,20 @@ export async function discoverMissingGroups(params: {
     const statusThrew = new Map<string, unknown>();
     // ONE request for all the rows (`POST /api/mls/group-rows`) instead of one distinct address each.
     await mlsService.primeGroupRows?.([...toAsk]);
-    for (const failure of await forEachBounded(
-      [...toAsk],
-      NETWORK_READ_CONCURRENCY,
-      async (groupId) => {
-        statusAnswers.set(groupId, await mlsService.getGroupServerStatus(groupId));
-      },
-      (groupId) => `${groupId.slice(0, 8)}…`
-    )) {
-      statusThrew.set(failure.item, failure.error);
+    try {
+      for (const failure of await forEachBounded(
+        [...toAsk],
+        NETWORK_READ_CONCURRENCY,
+        async (groupId) => {
+          statusAnswers.set(groupId, await mlsService.getGroupServerStatus(groupId));
+        },
+        (groupId) => `${groupId.slice(0, 8)}…`
+      )) {
+        statusThrew.set(failure.item, failure.error);
+      }
+    } finally {
+      await mlsService.releasePrimedGroupRows?.([...toAsk]);
     }
-    await mlsService.releasePrimedGroupRows?.([...toAsk]);
 
     for (const [key, convo] of conversations.entries()) {
       if (isChannelConversationId(key)) continue;

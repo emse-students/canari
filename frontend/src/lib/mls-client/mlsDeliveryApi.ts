@@ -3709,6 +3709,9 @@ export class MlsDeliveryApi {
    * ({@link readGroupRow} TAKES an entry: it is an answer to a question already put, never a cache).
    * A value that is an Error is the batch's failure to answer, rethrown to that reader.
    */
+  /** The delivery service answered 404 to the batch route: it predates it (see {@link primeGroupRows}). */
+  private groupRowsRouteMissing = false;
+
   private readonly primedGroupRows = new Map<
     string,
     | {
@@ -3738,6 +3741,10 @@ export class MlsDeliveryApi {
    * The pass ends with {@link releasePrimedGroupRows}, which drops whatever was not taken.
    */
   async primeGroupRows(groupIds: string[]): Promise<void> {
+    // A server that answered 404 once does not have the route, and will not grow it before the next
+    // deploy: asking again every sweep is a request per pass for a known answer. Remembered per
+    // instance (a new session asks once more); the readers send their own single read.
+    if (this.groupRowsRouteMissing) return;
     const ids = [...new Set(groupIds)];
     for (let i = 0; i < ids.length; i += GROUP_ROWS_MAX_GROUPS) {
       const chunk = ids.slice(i, i + GROUP_ROWS_MAX_GROUPS);
@@ -3749,6 +3756,24 @@ export class MlsDeliveryApi {
           cache: 'no-store',
         });
         const fromApi = responseOrigin(res) === 'gateway';
+        if (res.status === 404) {
+          // The route is absent: an old delivery service (Nest answers 404 for an unknown route) or an edge.
+          this.groupRowsRouteMissing = true;
+          console.warn(
+            `[MLS] group rows route answered 404 - this server predates it; each group is read on its own for this session`
+          );
+          return;
+        }
+        if (res.status >= 500) {
+          // A server fault is a fact about the server, not about these groups: nothing is decided and
+          // the readers are NOT sent to ask one by one into a server that is failing.
+          console.warn(
+            `[MLS] group rows batch of ${chunk.length} failed with ${res.status} - nothing is decided for these groups`
+          );
+          const failure = new Error(`group rows batch answered ${res.status}`);
+          for (const id of chunk) this.primedGroupRows.set(id, failure);
+          continue;
+        }
         if (!res.ok || !fromApi) {
           console.warn(
             `[MLS] group rows batch of ${chunk.length} not answered: ${res.status} ` +

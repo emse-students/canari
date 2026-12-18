@@ -56,8 +56,8 @@ export interface ToastOptions {
 export const NOTICE_MS = 3000;
 /** The floor of an error's stay (a tap closes it sooner): it explains something that did not work. */
 export const ERROR_MS = 5000;
-/** Reading time added per word beyond the floor's budget, and the ceiling no text may exceed. */
-export const NOTICE_WORD_MS = 300;
+/** Reading time added per word beyond the floor's budget. */
+const NOTICE_WORD_MS = 300;
 /** No computed stay exceeds this: a pill that must stay longer is an action or a pinned error. */
 export const NOTICE_MAX_MS = 10000;
 /** How long an "Undo" stays offered: it asks for a decision, so longer than a plain notice. */
@@ -66,10 +66,10 @@ export const UNDO_TOAST_MS = 5000;
 let _current = $state<Toast | null>(null);
 let _nextId = 0;
 let _timer: ReturnType<typeof setTimeout> | null = null;
-/** The ONE notice waiting behind a held pill (see the file header); `null` when none waits. */
 /** When the running timer fires, and how much stay is left while the pill is paused. */
 let _deadline = 0;
 let _remainingMs: number | null = null;
+/** The ONE notice waiting behind a held pill (see the file header); `null` when none waits. */
 let _queued: { message: string; type: Toast['type']; options: ToastOptions } | null = null;
 
 /** Reactive current notice (read by ToastContainer); `null` when none is up. */

@@ -225,15 +225,19 @@ export async function forgetGroupsAbsentFromServer(
   // ONE request for the rows of all of them (`POST /api/mls/group-rows`): N distinct addresses were
   // what the host's crawl protection counts. Each read below takes its primed row.
   await mlsService.primeGroupRows?.(toAsk);
-  const failures = await forEachBounded(
-    toAsk,
-    NETWORK_READ_CONCURRENCY,
-    async (groupId) => {
-      fates.set(groupId, await reconcileAbsentLocalGroup(mlsService, groupId));
-    },
-    (groupId) => `${groupId.slice(0, 8)}…`
-  );
-  await mlsService.releasePrimedGroupRows?.(toAsk);
+  let failures: Awaited<ReturnType<typeof forEachBounded<string>>>;
+  try {
+    failures = await forEachBounded(
+      toAsk,
+      NETWORK_READ_CONCURRENCY,
+      async (groupId) => {
+        fates.set(groupId, await reconcileAbsentLocalGroup(mlsService, groupId));
+      },
+      (groupId) => `${groupId.slice(0, 8)}…`
+    );
+  } finally {
+    await mlsService.releasePrimedGroupRows?.(toAsk);
+  }
   // A READ THAT THREW DECIDED NOTHING, so its group is KEPT: forgetting is destructive and is only
   // done on an answer. One line for the pass, not one per group - the same cause (a dropped link)
   // answers every group alike.

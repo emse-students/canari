@@ -10,6 +10,8 @@ export function nearViewportWhen(node: HTMLElement, onnear: (() => void) | undef
   return {
     update(next: (() => void) | undefined) {
       if (inner && next) inner.update({ onnear: next });
+      // A node that had nothing to wait for and now has (an avatar given its image) starts observing.
+      else if (!inner && next) inner = nearViewport(node, { onnear: next });
     },
     destroy() {
       inner?.destroy();

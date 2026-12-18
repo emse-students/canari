@@ -1,3 +1,14 @@
+<script lang="ts" module>
+  import { SvelteSet } from 'svelte/reactivity';
+
+  /**
+   * Group images this page already loaded: the browser holds them, so showing one again asks nothing
+   * of the network and waits for no tile to come near the screen (the same rule as a logo already
+   * held, `isAssociationLogoHeld`).
+   */
+  const loadedImages = new SvelteSet<string>();
+</script>
+
 <script lang="ts">
   import { Users } from '@lucide/svelte';
   import { publicMediaSrc } from '$lib/utils/apiUrl';
@@ -89,13 +100,14 @@
   });
 </script>
 
-{#if imageSrc && !loadFailed && near}
+{#if imageSrc && !loadFailed && (near || loadedImages.has(imageSrc))}
   <img
     src={imageSrc}
     alt={name || m.group_avatar_fallback_alt()}
     loading="lazy"
     decoding="async"
     class="{shapeClasses} shrink-0 object-cover shadow-sm select-none {sizeClasses}"
+    onload={() => loadedImages.add(imageSrc)}
     onerror={() => (loadFailed = true)}
   />
 {:else if faceIds.length > 0}
@@ -103,7 +115,7 @@
     class="relative block shrink-0 {sizeClasses}"
     data-unnamed-group-faces
     title={name}
-    use:nearViewportWhen={() => (near = true)}
+    use:nearViewportWhen={imageSrc ? () => (near = true) : undefined}
   >
     {#each faceIds as faceId, i (faceId)}
       <span
@@ -123,14 +135,14 @@
       {initials}
       class="{shapeClasses} shrink-0 shadow-sm {sizeClasses}"
       title={name}
-      onnear={() => (near = true)}
+      onnear={imageSrc ? () => (near = true) : undefined}
     />
   {:else}
     <AvatarPlaceholder
       seed={id}
       class="{shapeClasses} shrink-0 shadow-sm {sizeClasses}"
       title={name}
-      onnear={() => (near = true)}
+      onnear={imageSrc ? () => (near = true) : undefined}
     >
       <Users size={iconSize} />
     </AvatarPlaceholder>

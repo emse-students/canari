@@ -104,7 +104,7 @@
   <AvatarPlaceholder
     seed={id}
     {initials}
-    onnear={() => (near = true)}
+    onnear={src ? () => (near = true) : undefined}
     class="{shapeClasses} shrink-0 shadow-sm {sizeClasses}"
     title={name}
     ariaLabel={m.association_logo_aria_label({ name })}

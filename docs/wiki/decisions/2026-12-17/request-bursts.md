@@ -22,9 +22,13 @@ in how Canari asks, never by delaying or varying requests.
   shape and guard); client `primeGroupRows` hands each row to the next single reader of that id, which
   then sends nothing. A server older than the route answers 404: warned once, readers keep their
   single read (compatible with installed clients, which never call the new route).
-- The ceiling asserted by `groupSweep.requestBudget.test.ts`: `OPENING_CEILING` = 10 distinct
-  non-static addresses per opening, a tenth of the capacity of ~100, so about ten people can share one
-  address. The same test with the batch off measures 170.
+- Ceilings (`utils/crawlBudget.ts`): `OPENING_CEILING` = 10 distinct non-static addresses for a DATA
+  opening (a tenth of the ~100 capacity), asserted by driving the REAL sweeps (`groupSweep.requestBudget.test.ts`:
+  170 and 340 without the batch); `SCREEN_OF_IMAGES_CEILING` = 30 for one screen of images (three people
+  behind one address stay under 100), asserted for the directory, the conversation list and the agenda
+  (`openingRequestBudget.svelte.test.ts`).
+- The batch route is remembered missing per session after one 404; a 5xx is held for the groups, not
+  answered by one read per group.
 
 ## Left (see the backlog entry `request-bursts-what-is-left`)
 

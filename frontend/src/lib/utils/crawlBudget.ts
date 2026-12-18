@@ -8,8 +8,19 @@
 /** What the host treats as static, so never counted. */
 const STATIC_EXTENSION = /\.(?:avif|webp|png|jpe?g|gif|svg|ico|css|js|mjs|woff2?|ttf|map)$/i;
 
-/** The most distinct non-static last segments one opening may cost. */
+/**
+ * The most distinct non-static last segments a DATA opening may cost (a sweep, a batch of reads). The
+ * host blocks at about 100 per source address in a short time and people share one address, so an
+ * opening spends a tenth of it.
+ */
 export const OPENING_CEILING = 10;
+
+/**
+ * The most distinct images ONE SCREEN of tiles may cost: a screen plus the 400 px read ahead holds
+ * about 15 rows of 80 px, and a 30 ceiling lets three people open the same screen behind one address
+ * (90, under the 100) - the measured case was 103 in one second from a single page.
+ */
+export const SCREEN_OF_IMAGES_CEILING = 30;
 
 /** The distinct last path segments of the non-static GETs among `requests` (`"GET <url>"`-free: pass url + method). */
 export function distinctDynamicSegments(
