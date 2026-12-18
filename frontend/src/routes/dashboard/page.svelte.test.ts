@@ -27,6 +27,7 @@ const state = vi.hoisted(() => ({
 }));
 const signOutByChoice = vi.hoisted(() => vi.fn());
 
+vi.mock('$app/state', () => ({ page: { url: new URL('http://localhost/dashboard') } }));
 vi.mock('$lib/stores/auth', () => ({ signOutByChoice }));
 // The badges' store is pinned by its own test; here it answers nothing, so no request leaves.
 const loadAdminQueueCounts = vi.hoisted(() => vi.fn(async () => undefined));

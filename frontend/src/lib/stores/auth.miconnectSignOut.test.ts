@@ -565,7 +565,7 @@ describe('which sign-outs end MiConnect', () => {
   it.each([
     'lib/components/navigation/Navbar.svelte',
     'routes/dashboard/+page.svelte',
-    'routes/settings/+page.svelte',
+    'lib/components/settings/SettingsHub.svelte',
   ])('%s - a sign-out somebody chose - goes through the guarded sign-out', (file) => {
     const text = src(file);
     expect(text).toContain('createGuardedSignOut(');

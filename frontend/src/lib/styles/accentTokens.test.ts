@@ -24,6 +24,7 @@ import { describe, it, expect } from 'vitest';
 import { withoutAnyComments } from './markupSources';
 import { shippedSources } from './markupTree';
 import { readSource, relativeTo } from '../../test/sourceTree';
+import { over, ratio, themeToken } from './contrast';
 
 const src = 'src';
 const css = readSource(`${src}/app.css`);
@@ -77,36 +78,7 @@ describe('the amber scale is not an accent', () => {
   });
 });
 
-/** The value of `--name` in the `:root` block that is not the theme block, or the dark block. */
-function token(name: string, dark: boolean): string {
-  const start = dark
-    ? css.indexOf(":root[data-theme='dark'] {")
-    : css.indexOf('--cn-dark: #050505;');
-  const end = dark ? css.indexOf('\n}', start) : css.indexOf('\n}', start);
-  const block = css.slice(start, end);
-  const m = block.match(new RegExp(String.raw`(?<![\w-])--${name}:\s*(#[0-9a-fA-F]{6})`));
-  if (!m) throw new Error(`--${name} not found in the ${dark ? 'dark' : 'light'} block`);
-  return m[1];
-}
-
-function luminance(hex: string): number {
-  const c = [1, 3, 5]
-    .map((i) => parseInt(hex.slice(i, i + 2), 16) / 255)
-    .map((v) => (v <= 0.03928 ? v / 12.92 : ((v + 0.055) / 1.055) ** 2.4));
-  return 0.2126 * c[0] + 0.7152 * c[1] + 0.0722 * c[2];
-}
-function ratio(a: string, b: string): number {
-  const [x, y] = [luminance(a), luminance(b)];
-  return (Math.max(x, y) + 0.05) / (Math.min(x, y) + 0.05);
-}
-/** `fg` at `alpha` over `bg`, as `#rrggbb` (what `bg-accent/20` paints). */
-function over(fg: string, bg: string, alpha: number): string {
-  const ch = (i: number) =>
-    Math.round(
-      parseInt(fg.slice(i, i + 2), 16) * alpha + parseInt(bg.slice(i, i + 2), 16) * (1 - alpha)
-    );
-  return `#${[1, 3, 5].map((i) => ch(i).toString(16).padStart(2, '0')).join('')}`;
-}
+const token = themeToken;
 
 describe('the active place is an ink glyph on the accent pill', () => {
   it('the bottom nav paints the active icon box with accent and on-accent', () => {

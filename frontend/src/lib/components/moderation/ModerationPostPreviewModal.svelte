@@ -82,7 +82,7 @@
       <Button
         variant="bare"
         onclick={() => void copyId(postId)}
-        class="text-text-muted/50 hover:text-text-muted text-2xs mt-3 flex items-center gap-1 px-1 font-mono transition-colors"
+        class="text-text-muted hover:text-text-muted text-2xs mt-3 flex items-center gap-1 px-1 font-mono transition-colors"
         title={m.admin_copy_id_label()}
       >
         {postId.slice(0, 8)}…

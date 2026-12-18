@@ -4,10 +4,66 @@
   import { getInitials } from '$lib/utils/avatar';
   import { Log } from '$lib/utils/Log';
   import { m } from '$lib/paraglide/messages';
+  import type { Component } from 'svelte';
+  import type { LinkIconKey } from '$lib/utils/canariLinkRoutes';
+  import {
+    Bell,
+    Building2,
+    Calendar,
+    CalendarClock,
+    Camera,
+    CircleHelp,
+    ClipboardList,
+    Contact,
+    FileText,
+    Gamepad2,
+    House,
+    LayoutDashboard,
+    LogIn,
+    Mail,
+    MessageCircle,
+    Newspaper,
+    Radio,
+    Search,
+    Settings,
+    ShieldCheck,
+    ShoppingBag,
+    Sparkles,
+    UserRound,
+    Users,
+  } from '@lucide/svelte';
+
+  /** The glyph of each section key (`LinkIconKey`): one table, so a new key is a compile error here. */
+  const ICONS: Record<LinkIconKey, Component> = {
+    house: House,
+    newspaper: Newspaper,
+    users: Users,
+    'message-circle': MessageCircle,
+    mail: Mail,
+    bell: Bell,
+    calendar: Calendar,
+    'clipboard-list': ClipboardList,
+    'calendar-clock': CalendarClock,
+    'shopping-bag': ShoppingBag,
+    gamepad: Gamepad2,
+    sparkles: Sparkles,
+    settings: Settings,
+    user: UserRound,
+    shield: ShieldCheck,
+    search: Search,
+    radio: Radio,
+    building: Building2,
+    'file-text': FileText,
+    camera: Camera,
+    'circle-help': CircleHelp,
+    contact: Contact,
+    'layout-dashboard': LayoutDashboard,
+    'log-in': LogIn,
+  };
 
   interface Props {
     /** The in-app target's metadata; null draws the Canari logo (a form, a plain route). */
-    preview: Pick<CanariLinkPreview, 'imageUrl' | 'placeholder'> | null;
+    preview: Pick<CanariLinkPreview, 'imageUrl' | 'placeholder' | 'icon'> | null;
     /** Draws the pulsing placeholder: the metadata has not arrived. */
     loading?: boolean;
   }
@@ -62,6 +118,13 @@
     title={preview.placeholder.name}
     ariaLabel={m.link_label_community()}
   />
+{:else if preview?.icon}
+  {@const Icon = ICONS[preview.icon]}
+  <div
+    class="from-cn-ink to-accent/70 via-cn-ink-soft absolute inset-0 bg-gradient-to-br"
+    aria-hidden="true"
+  ></div>
+  <Icon class="relative z-[1] h-8 w-8 text-white" aria-hidden="true" />
 {:else}
   <div
     class="from-cn-ink to-accent/70 via-cn-ink-soft absolute inset-0 bg-gradient-to-br"

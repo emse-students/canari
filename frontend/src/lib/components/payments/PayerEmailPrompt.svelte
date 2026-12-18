@@ -6,6 +6,7 @@
   import Button from '$lib/components/ui/Button.svelte';
   import { normalizePayerEmail } from '$lib/payments/payerEmail';
   import { m } from '$lib/paraglide/messages';
+  import { inGuestVoice } from '$lib/forms/guestVoice';
   import { useOverlayLayer } from '$lib/utils/overlayLayer.svelte';
   import { bindHistoryOverlay } from '$lib/utils/bindHistoryOverlay.svelte';
 
@@ -17,6 +18,8 @@
   }
 
   let { onSubmit, onClose }: Props = $props();
+  /** The public form says "vous" (owner, 2026-12-18); a member's page keeps "tu". */
+  const guest = inGuestVoice();
   const layer = useOverlayLayer(() => true, 'PayerEmailPrompt');
 
   /**
@@ -58,13 +61,17 @@
       use:focusTrap
       role="dialog"
       aria-modal="true"
-      aria-label={m.payer_email_title()}
+      aria-label={guest ? m.form_guest_payer_email_title() : m.payer_email_title()}
       class="keyboard-aware-modal-panel border-cn-border bg-cn-surface w-full max-w-md rounded-t-3xl border p-6 shadow-2xl sm:rounded-2xl"
     >
       <form onsubmit={submit} class="space-y-4">
         <div>
-          <h2 class="text-text-main text-base font-bold">{m.payer_email_title()}</h2>
-          <p class="text-text-muted mt-1 text-xs">{m.payer_email_hint()}</p>
+          <h2 class="text-text-main text-base font-bold">
+            {guest ? m.form_guest_payer_email_title() : m.payer_email_title()}
+          </h2>
+          <p class="text-text-muted mt-1 text-xs">
+            {guest ? m.form_guest_payer_email_hint() : m.payer_email_hint()}
+          </p>
         </div>
         <Input
           type="email"
@@ -72,7 +79,11 @@
           bind:value
           label={m.payer_email_label()}
           required
-          error={touched && !email ? m.payer_email_invalid() : undefined}
+          error={touched && !email
+            ? guest
+              ? m.form_guest_payer_email_invalid()
+              : m.payer_email_invalid()
+            : undefined}
         />
         <div class="flex justify-end gap-2">
           <Button variant="ghost" onclick={onClose}>{m.payer_email_cancel()}</Button>
