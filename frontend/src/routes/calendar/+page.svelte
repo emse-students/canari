@@ -9,7 +9,6 @@
   import PageContainer from '$lib/components/layout/PageContainer.svelte';
   import PageHeader from '$lib/components/layout/PageHeader.svelte';
   import { onMount } from 'svelte';
-  import { SvelteURLSearchParams } from 'svelte/reactivity';
   import { afterNavigate, goto } from '$app/navigation';
   import { page } from '$app/state';
   import {
