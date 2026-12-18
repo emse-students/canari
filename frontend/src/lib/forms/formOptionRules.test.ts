@@ -27,6 +27,7 @@ const OFF: FormOptionState = {
   grantsCotisation: false,
   restrictsAudience: false,
   hasFileQuestion: false,
+  hasOptionQuota: false,
   allowsAnswerEdit: false,
   joinsAccountBeyondCursus: false,
   joinsCursusUnasked: false,
@@ -42,6 +43,8 @@ const EXPECTED: Record<string, FormOptionConflict> = {
   'anonymous+takesPayment': 'FORM_ANONYMOUS_PAYMENT',
   'anonymous+grantsCotisation': 'FORM_ANONYMOUS_COTISATION_GRANT',
   'anonymous+hasFileQuestion': 'FORM_ANONYMOUS_FILE',
+  // G-QUOTA, 2026-12-17: an anonymous answer waits for its batch, outside the count a quota reads.
+  'anonymous+hasOptionQuota': 'FORM_ANONYMOUS_OPTION_QUOTA',
   'isPublic+restrictsAudience': 'FORM_PUBLIC_AUDIENCE',
   'isPublic+grantsCotisation': 'FORM_PUBLIC_COTISATION_GRANT',
   'isPublic+hasFileQuestion': 'FORM_PUBLIC_FILE',

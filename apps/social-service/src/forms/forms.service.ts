@@ -130,6 +130,7 @@ import {
   promoteFromWaitlist,
   onlineCollectsThrough,
   planPromotion,
+  staysWaiting,
   promotionPayable,
   promoteWaitingRow,
   waitingLast,
@@ -179,6 +180,18 @@ import {
   type AnswerWords,
 } from './answer-text';
 import { normaliseChoiceNotes, settleAnswerNotes } from './choice-notes';
+import { paymentMethodOf } from './payment-method';
+import {
+  assertOptionPlaces,
+  assertRowReenters,
+  OPTION_FULL,
+  fullOptionsOf,
+  hasOptionQuota,
+  normaliseOptionQuotas,
+  optionsOverbookedByRow,
+  pickedLimited,
+  quotaOptionsOf,
+} from './option-quota';
 import type { AnswerFormatRule } from './answer-format';
 import {
   dropEmptyAnswers,
@@ -474,6 +487,7 @@ function formOptionStateOf(input: CreateFormDto & { anonymous?: boolean }): Form
     restrictsAudience:
       input.submitCondition != null || (input.items ?? []).some(hasProfileCriterion),
     hasFileQuestion: hasFileQuestion(input.items),
+    hasOptionQuota: hasOptionQuota(input.items),
     allowsAnswerEdit: input.allowAnswerEdit === true,
     joinsAccountBeyondCursus: joinsBeyondCursus(input.respondentFields),
     joinsCursusUnasked:
@@ -512,6 +526,8 @@ const FORM_CONFLICT_MESSAGE: Record<FormSaveConflict, string> = {
     'An anonymous form can read only the promo and formation from an account: a name, a status or a campus read from it would name the person. A status or a campus can be asked of the respondent; a name never is.',
   FORM_ANONYMOUS_CURSUS_NOT_ASKED:
     'An anonymous form that reads the cursus from the account must also ask it: a guest has no account and declares it.',
+  FORM_ANONYMOUS_OPTION_QUOTA:
+    'An anonymous form cannot limit an option: its answers wait for their batch, outside the count a quota reads.',
   FORM_ANONYMOUS_ANSWER_EDIT:
     'An anonymous form cannot let an answer be changed: its answers name nobody who could reopen one.',
   FORM_PUBLIC_AUDIENCE:
@@ -663,6 +679,10 @@ export const WAITLIST_ANSWER_NOT_WAITING = 'WAITLIST_ANSWER_NOT_WAITING';
  * words it.
  */
 export const WAITLIST_NO_PAYMENT_PATH = 'WAITLIST_NO_PAYMENT_PATH';
+/** A by-hand promotion of an answer whose person already paid over capacity and whose option is full. */
+export const WAITLIST_PAID_TWIN_FULL = 'WAITLIST_PAID_TWIN_FULL';
+/** A by-hand promotion of an answer whose option has no place left (nothing was paid). */
+export const WAITLIST_OPTION_FULL = 'WAITLIST_OPTION_FULL';
 
 /**
  * Forms `summaries` reads at once. One form costs about seven queries (`get` plus `hasSubmission`), so
@@ -1158,7 +1178,10 @@ export class FormsService {
     }
     assertUniqueItemIds(input.items);
     assertFormItemsShape(input.items);
-    input = { ...input, items: normaliseAnswerFormats(normaliseChoiceNotes(input.items)) };
+    input = {
+      ...input,
+      items: normaliseAnswerFormats(normaliseOptionQuotas(normaliseChoiceNotes(input.items))),
+    };
     // A text or image block keeps a block's fields alone, and no question may depend on one.
     input = {
       ...input,
@@ -1645,6 +1668,7 @@ export class FormsService {
       throw new NotFoundException('Form not found');
     }
     const formFull = await this.isFormFull(form);
+    const fullOptions = await fullOptionsOf(this.submissionRepo.manager, form.id, form.items ?? []);
     // The guest's slice of the grid, exactly as a member's is built (`hasSubmission`), from facts
     // that know nobody: every criterion on promo, formation or cotisation resolves to its "everyone
     // else" tier, and what is left is the answer criteria. The page totals from it; `submit`
@@ -1670,6 +1694,8 @@ export class FormsService {
       // fields (promo and formation, status, campus) are asked here too (`respondent-identity.ts`).
       guestFields: askedFields(form.guestFields),
       formFull,
+      // The limited options with no place left, for the page to grey (`option-quota.ts`).
+      fullOptions,
       basePrice: form.basePrice,
       currency: form.currency,
       allowCashPayment: form.allowCashPayment,
@@ -2028,7 +2054,10 @@ export class FormsService {
     // A choice question's comment and "Autre" mark are normalised BEFORE anything reads the list
     // (`choice-notes.ts`); an absent list keeps the stored one untouched.
     if (input.items !== undefined) {
-      input = { ...input, items: normaliseAnswerFormats(normaliseChoiceNotes(input.items)) };
+      input = {
+        ...input,
+        items: normaliseAnswerFormats(normaliseOptionQuotas(normaliseChoiceNotes(input.items))),
+      };
     }
     // Only the questions this edit SENDS are judged, against the stored ones: a duplicate already
     // stored never blocks an edit that leaves the questions' ids as they are.
@@ -3063,6 +3092,8 @@ export class FormsService {
     /** The id of the caller's own seat-holding row, when there is one. */
     submissionId?: string;
     formFull: boolean;
+    /** The limited options with no place left, to grey on the page (`option-quota.ts`). */
+    fullOptions?: { itemId: string; optionId: string }[];
     pricing: PricingView | null;
     /** Questions this submitter cannot see because of a PROFILE criterion, answers aside. */
     hiddenItemIds: string[];
@@ -3144,6 +3175,7 @@ export class FormsService {
 
     // Check global capacity independently of per-user state (but for the caller's own hold)
     const formFull = await this.isFormFull(form, userId);
+    const fullOptions = await fullOptionsOf(this.submissionRepo.manager, formId, form.items ?? []);
 
     const facts = await this.factsFor(form, userId);
     // Every distinct cursus slice goes to the page, which totals each live (D32, `form-quote.ts`);
@@ -3170,6 +3202,7 @@ export class FormsService {
       return {
         hasSubmitted: false,
         formFull,
+        fullOptions,
         pricing,
         hiddenItemIds,
         maySubmit,
@@ -3251,6 +3284,7 @@ export class FormsService {
     return {
       waitlist,
       hasSubmitted: !!submission,
+      fullOptions,
       paymentStatus: submission?.paymentStatus,
       // The caller's OWN row: a `pending` one is what the page asks `confirm-payment` about, so a
       // payment the payer declined on Lydia's page (no callback, no way back) releases it there.
@@ -3734,6 +3768,11 @@ export class FormsService {
             );
           }
         }
+        // A QUOTA PER OPTION (`option-quota.ts`), read under the same lock as the seats: the row a
+        // retry reuses is excluded, so a person never counts against their own earlier pick.
+        await assertOptionPlaces(manager, id, form.items ?? [], storedAnswers, {
+          exceptSubmissionId: existingPending?.id ?? null,
+        });
         // The person's own seat hold is spent by their answer, in this transaction: the answer takes
         // the seat the hold kept (a refusal below rolls the delete back with it).
         if (input.userId && !guest && !form.anonymous && form.maxSubmissions) {
@@ -4144,17 +4183,18 @@ export class FormsService {
     // have spent the payer's open request for nothing. An answer that holds its OWN seat (a live
     // pending one, a promoted one within its hold) needs no free one. Advisory here; repeated under
     // the lock below, which stays the decision.
-    // DECIDED ONCE, here: the settle below can outlast the hold, and a fact read again after it
-    // would flip (own seat before, none after) and refuse FORM_FULL once the request is cancelled.
-    // The locked decision reuses this value; a seat lapsing during the settle stays this retry's.
-    let holdsOwnSeat = false;
-    if (form.maxSubmissions) {
-      holdsOwnSeat =
-        (await this.submissionRepo.count({ where: holdLive })) > 0 ||
-        (await this.submissionRepo.count({
-          where: livePaymentDueWhere(form.id, { id: submissionId }),
-        })) > 0;
-      if (!holdsOwnSeat) {
+    // Read here for the advisory refusals; the locked decision READS IT AGAIN on the database clock (a
+    // hold that lapsed during the settle re-enters the count, quota and capacity).
+    // Read for EVERY form (the option's places need it too, not only the cap).
+    const holdsOwnSeat =
+      (await this.submissionRepo.count({ where: holdLive })) > 0 ||
+      (await this.submissionRepo.count({
+        where: livePaymentDueWhere(form.id, { id: submissionId }),
+      })) > 0;
+    // Both refusals below yield to a payment the open request may already hold
+    // (`paidBeforeFullRefusal`): the settle speaks first, never "no place left" over money paid.
+    try {
+      if (form.maxSubmissions && !holdsOwnSeat) {
         const taken = await this.submissionRepo.manager.transaction('READ COMMITTED', (m) =>
           countSeatsTaken(m, form.id, callerId)
         );
@@ -4164,6 +4204,21 @@ export class FormsService {
           );
           throw formRefusal(FORM_FULL, 'Form is full');
         }
+      }
+      // The option's places, judged BEFORE the settle too (the one door, `option-quota.ts`). A row that
+      // holds its own seat already counts: a quota lowered since is no refusal of it.
+      if (!holdsOwnSeat) {
+        await assertRowReenters(
+          this.submissionRepo.manager,
+          form.id,
+          form.items ?? [],
+          row,
+          'resume'
+        );
+      }
+    } catch (refusal: unknown) {
+      if (await this.paidBeforeFullRefusal(row, form, refusal)) {
+        return { submissionId, alreadyPaid: true };
       }
     }
     // The old request, settled at Lydia before anything new exists. A row naming none (its request
@@ -4195,7 +4250,20 @@ export class FormsService {
         // A promoted answer still within its hold, or a pending one whose request is retried within
         // its hold, holds its OWN seat: it needs no free one (counting it would refuse the row
         // against itself).
-        const ownSeat = holdsOwnSeat;
+        // The hold judged AGAIN, on the database's clock and under the lock: the settle above can
+        // outlast it, and a seat that lapsed during the call to Lydia re-enters the count like any
+        // released row - the form's capacity AND the option's places are asked again below. A hold
+        // read once before the call and reused here would let it re-enter over a full quota.
+        const ownSeat =
+          (await manager.count(Submission, { where: holdLive })) > 0 ||
+          (await manager.count(Submission, {
+            where: livePaymentDueWhere(form.id, { id: submissionId }),
+          })) > 0;
+        if (holdsOwnSeat && !ownSeat) {
+          this.logger.log(
+            `[Forms] resumePayment ${submissionId}: its hold lapsed during the settle - it asks for a place again`
+          );
+        }
         // As in `submit`: the first in line takes every free place BEFORE this answer counts one.
         if (form.maxSubmissions && !ownSeat) {
           promotedHere = await promoteFromWaitlist(
@@ -4243,6 +4311,10 @@ export class FormsService {
             throw formRefusal(FORM_FULL, 'Form is full');
           }
         }
+        // The row re-enters the count of an option's places (`option-quota.ts`, the one door): a
+        // promoted answer within its hold or a live pending one already counts, so only a released
+        // row asks. Capped or not.
+        if (!ownSeat) await assertRowReenters(manager, form.id, form.items ?? [], locked, 'resume');
         // Pending, naming NO request until Lydia answers (what a concurrent caller refuses on), and
         // its hold restarted on the database clock. Named columns, never a whole-entity save.
         await manager.update(Submission, submissionId, {
@@ -4412,6 +4484,29 @@ export class FormsService {
       await this.assertGuestCeiling(this.submissionRepo.manager, form, submissionId, visitorKey);
     }
 
+    // The option's places too, judged BEFORE the irreversible cancel at Lydia and again under the lock;
+    // a row holding its seat already counts and is never refused by a quota lowered since. A refusal
+    // yields to a payment the open request may already hold (`paidBeforeFullRefusal`).
+    if (
+      (await this.submissionRepo.count({
+        where: seatHoldingWhere(form.id, { id: submissionId }),
+      })) === 0
+    ) {
+      try {
+        await assertRowReenters(
+          this.submissionRepo.manager,
+          form.id,
+          form.items ?? [],
+          row,
+          'cash-switch'
+        );
+      } catch (refusal: unknown) {
+        if (await this.paidBeforeFullRefusal(row, form, refusal)) {
+          return { submissionId, alreadyPaid: true };
+        }
+      }
+    }
+
     // The claim THIS press created, the only one its refusal may clear (an adopted one is another
     // press's, which may still be mid-call: clearing it would expose that press's seat).
     let claim: string | null = null;
@@ -4487,16 +4582,18 @@ export class FormsService {
         ? (err.getResponse() as { code?: string } | string)
         : undefined;
     // A released answer's FORM_FULL is the plain refusal: it held no seat before the call either.
-    const full = heldAtClaim && typeof code === 'object' && code?.code === FORM_FULL;
+    const optionFull = typeof code === 'object' && code?.code === OPTION_FULL;
+    const full =
+      (heldAtClaim && typeof code === 'object' && code?.code === FORM_FULL) || optionFull;
     if (!full && !(err instanceof NotFoundException)) return err;
     this.logger.warn(
       `[Forms] switchToCash ${submissionId} refused after its request was cancelled at Lydia: ` +
-        `${full ? 'the form filled up after the hold lapsed' : 'the form or its association closed'} mid-call`
+        `${full ? 'the form or an option filled up after the hold lapsed' : 'the form or its association closed'} mid-call`
     );
     return new ConflictException({
       code: CASH_SWITCH_LOST_AFTER_CANCEL,
       message:
-        'Your card payment was cancelled, but the cash payment could not be kept: the form filled up or closed meanwhile. Nothing was charged.',
+        'Your card payment was cancelled, but the cash payment could not be kept: the form or your option filled up, or the form closed, meanwhile. Nothing was charged.',
     });
   }
 
@@ -4640,6 +4737,10 @@ export class FormsService {
             );
             throw formRefusal(FORM_FULL, 'Form is full');
           }
+        }
+        // A lapsed seat re-taken re-enters the count of an option's places, capped form or not.
+        if (!holdsSeat) {
+          await assertRowReenters(manager, form.id, form.items ?? [], locked, 'cash-switch');
         }
         if (who.visitorKey) {
           await this.assertGuestCeiling(
@@ -5420,48 +5521,81 @@ export class FormsService {
     }
     const { stored, newFiles } = await this.judgeEdit(form, before, answersIn, tag);
 
-    return this.submissionRepo.manager.transaction('READ COMMITTED', async (manager) => {
-      // The association BEFORE the form: the lock order its delete takes (association first).
-      await this.assertAssociationLiveUnderLock(manager, form, 'answer edit');
-      await lockFormSeats(manager, formId);
-      const row = await manager.findOne(Submission, {
-        where: { id: submissionId, formId },
-        lock: { mode: 'pessimistic_write' },
-      });
-      if (!row || row.userId !== userId) throw answerNotFound();
-      const isAnswer = await manager.count(Submission, {
-        where: answerHoldingWhere(formId, { id: row.id }),
-      });
-      if (isAnswer === 0) {
-        this.logger.log(`[FORM_EDIT] refused ${tag}: the row is ${row.paymentStatus}, no answer`);
-        throw answerNotEditable();
-      }
-      // The invariant, on the row as it is NOW: every locked answer is written back unchanged. A
-      // retry that re-priced the row, or a grant that locked one more question, since the read above
-      // is seen here and refuses rather than overwrites.
-      for (const itemId of rowLockedItemIds(form, row)) {
-        if (!sameAnswer(stored[itemId], row.answers?.[itemId])) {
-          this.logger.warn(`[FORM_EDIT] refused ${tag}: locked ${itemId} moved under the edit`);
-          throw answerLocked(itemId);
+    let promoted: PromotedAnswer[] = [];
+    const outcome = await this.submissionRepo.manager.transaction(
+      'READ COMMITTED',
+      async (manager) => {
+        // The association BEFORE the form: the lock order its delete takes (association first).
+        await this.assertAssociationLiveUnderLock(manager, form, 'answer edit');
+        await lockFormSeats(manager, formId);
+        const row = await manager.findOne(Submission, {
+          where: { id: submissionId, formId },
+          lock: { mode: 'pessimistic_write' },
+        });
+        if (!row || row.userId !== userId) throw answerNotFound();
+        const isAnswer = await manager.count(Submission, {
+          where: answerHoldingWhere(formId, { id: row.id }),
+        });
+        if (isAnswer === 0) {
+          this.logger.log(`[FORM_EDIT] refused ${tag}: the row is ${row.paymentStatus}, no answer`);
+          throw answerNotEditable();
         }
+        // The invariant, on the row as it is NOW: every locked answer is written back unchanged. A
+        // retry that re-priced the row, or a grant that locked one more question, since the read above
+        // is seen here and refuses rather than overwrites.
+        for (const itemId of rowLockedItemIds(form, row)) {
+          if (!sameAnswer(stored[itemId], row.answers?.[itemId])) {
+            this.logger.warn(`[FORM_EDIT] refused ${tag}: locked ${itemId} moved under the edit`);
+            throw answerLocked(itemId);
+          }
+        }
+        // A pick of a limited option the row did not hold takes a place of it: judged under the lock,
+        // like a submit (`option-quota.ts`). A pick it already held stays, whatever the quota says now.
+        await assertOptionPlaces(manager, formId, form.items ?? [], stored, {
+          exceptSubmissionId: row.id,
+          alreadyHeld: row.answers,
+        });
+        const claimed = newFiles.filter((file) => row.answers?.[file.itemId] !== file.fileId);
+        if (claimed.length > 0) {
+          await this.formFiles.attach(manager, row, formId, userId, claimed);
+        }
+        await manager.update(Submission, row.id, {
+          answers: stored as Record<string, any>,
+          editedAt: () => 'now()',
+        });
+        const written = await manager.findOne(Submission, {
+          where: { id: row.id },
+          select: { id: true, editedAt: true },
+        });
+        this.logger.log(
+          `[FORM_EDIT] answer changed ${tag} status=${row.paymentStatus} files=${claimed.length}`
+        );
+        // A pick moved OFF a limited option frees a place of it: the answers waiting for it are
+        // promoted in THIS transaction, as every freeing that writes a row does (`waitlist.ts`), and
+        // told after the commit. Judged on the picks of the limited options only.
+        const limited = quotaOptionsOf(form.items ?? []);
+        const freed =
+          limited.length > 0 &&
+          pickedLimited(limited, row.answers ?? {}).some(
+            (option) => !pickedLimited(limited, stored).includes(option)
+          );
+        if (freed) {
+          this.logger.log(
+            `[FORM_EDIT] ${tag}: a limited option was freed - promoting the waiting list`
+          );
+          promoted = await promoteFromWaitlist(
+            manager,
+            formId,
+            'answer-edit',
+            this.logger,
+            this.onlineCollects
+          );
+        }
+        return { submissionId: row.id, editedAt: written?.editedAt ?? null };
       }
-      const claimed = newFiles.filter((file) => row.answers?.[file.itemId] !== file.fileId);
-      if (claimed.length > 0) {
-        await this.formFiles.attach(manager, row, formId, userId, claimed);
-      }
-      await manager.update(Submission, row.id, {
-        answers: stored as Record<string, any>,
-        editedAt: () => 'now()',
-      });
-      const written = await manager.findOne(Submission, {
-        where: { id: row.id },
-        select: { id: true, editedAt: true },
-      });
-      this.logger.log(
-        `[FORM_EDIT] answer changed ${tag} status=${row.paymentStatus} files=${claimed.length}`
-      );
-      return { submissionId: row.id, editedAt: written?.editedAt ?? null };
-    });
+    );
+    await this.tellPromoted(promoted);
+    return outcome;
   }
 
   /**
@@ -5965,6 +6099,89 @@ export class FormsService {
     });
   }
 
+  /**
+   * A refusal for want of a place (`FORM_FULL`, `OPTION_FULL`) raised BEFORE the row's open payment
+   * request is settled must not speak first: the payer may have PAID that request (a lost callback),
+   * and would read "no place left" for money that left their account - and might pay again. So the
+   * request is READ (read-only, never cancelled) before the refusal is answered:
+   * - read PAID: recorded as a callback would record it (`markPaid`: over capacity, a refund owed)
+   *   and `true` is answered, the caller answers `alreadyPaid`;
+   * - read open, declined or cancelled: the refusal stands (rethrown, nothing was paid);
+   * - a request that can NEVER be read (no uuid, no Business): `PREVIOUS_PAYMENT_UNVERIFIED`, which
+   *   promises no wait and sends the payer to the organisers;
+   * - the read FAILS now or answers `unknown`: the state is UNKNOWN, answered as
+   *   `settleRequestAtProvider` answers one - `PREVIOUS_PAYMENT_OPEN`, never "full".
+   * A row naming no request has nothing to read: the refusal stands.
+   */
+  private async paidBeforeFullRefusal(
+    row: Submission,
+    form: Form,
+    refusal: unknown
+  ): Promise<boolean> {
+    const code =
+      refusal instanceof BadRequestException
+        ? (refusal.getResponse() as { code?: string })?.code
+        : undefined;
+    if (
+      (code !== OPTION_FULL && code !== FORM_FULL) ||
+      (!row.paymentRequestId && !row.stripeSessionId)
+    ) {
+      throw refusal;
+    }
+    this.logger.log(
+      `[Forms] ${row.id}: refused ${code} before settling, but the row names a request: reading it first`
+    );
+    // CAN NEVER BE READ (a request with no uuid to read it by - written before migration 084 - or
+    // no recorded Business): retrying changes nothing, so no "try again in 30 minutes". Answered as
+    // the older-unverified rows elsewhere are (`paymentUnverified`): a typed 409 that promises no
+    // wait and sends the payer to the organisers. ONE WARN, ours: the Business is read here without
+    // `requestAccountOf`, whose own warning would say the same thing twice.
+    const business = form.associationId
+      ? await this.submissionRepo.findOne({
+          where: { id: row.id },
+          select: { id: true, lydiaVendorToken: true },
+        })
+      : null;
+    const connectAccountId = business?.lydiaVendorToken ?? null;
+    if (!connectAccountId || !row.stripeSessionId) {
+      this.logger.warn(
+        `[Forms] submission ${row.id}: refused ${code}, but its request can NEVER be read ` +
+          `(${!row.stripeSessionId ? 'no request_uuid' : 'no recorded Business'}) - a payment may exist ` +
+          `unseen, the payer is sent to the organisers`
+      );
+      throw new ConflictException({
+        code: PREVIOUS_PAYMENT_UNVERIFIED,
+        message: 'A previous payment of this answer could not be verified with Lydia.',
+      });
+    }
+    // CANNOT BE READ NOW (a failed call): the state is unknown, the next try asks again.
+    let state: RequestState;
+    try {
+      ({ state } = await this.readRequestState(row.stripeSessionId, connectAccountId));
+    } catch (err: unknown) {
+      throw this.previousPaymentOpen(row.id, err instanceof Error ? err.message : String(err));
+    }
+    if (state === 'unknown') {
+      throw this.previousPaymentOpen(
+        row.id,
+        `request ${row.stripeSessionId} is in an unknown state`
+      );
+    }
+    if (state !== 'paid') throw refusal;
+    this.logger.log(
+      `[Forms] submission ${row.id}: request ${row.stripeSessionId} was PAID - recorded, never refused as ${code}`
+    );
+    try {
+      await this.markPaid(row.id, row.paymentRequestId ?? row.stripeSessionId ?? undefined);
+    } catch (err: unknown) {
+      throw this.previousPaymentOpen(
+        row.id,
+        `recording the paid request failed: ${err instanceof Error ? err.message : String(err)}`
+      );
+    }
+    return true;
+  }
+
   /** The typed refusal of `settleOpenRequest`, logged at WARN with its reason. */
   private previousPaymentOpen(submissionId: string, reason: string): ConflictException {
     this.logger.warn(
@@ -6313,12 +6530,31 @@ export class FormsService {
         if (!holdsSeat) {
           const form = await manager.findOne(Form, {
             where: { id: submission.formId },
-            select: { id: true, maxSubmissions: true, allowMultipleSubmissions: true },
+            select: { id: true, maxSubmissions: true, allowMultipleSubmissions: true, items: true },
           });
           const taken = form?.maxSubmissions
             ? await manager.count(Submission, { where: seatHoldingWhere(submission.formId) })
             : 0;
           if (form?.maxSubmissions && taken >= form.maxSubmissions) status = 'paid_over_capacity';
+          // A late payment whose limited option was filled meanwhile takes no place of it: the
+          // money landed, the place did not (`option-quota.ts`), the same outcome as a full form.
+          if (status === 'paid' && form && hasOptionQuota(form.items)) {
+            const full = await optionsOverbookedByRow(
+              manager,
+              submission.formId,
+              form.items ?? [],
+              submission,
+              'late-payment'
+            );
+            if (full.length > 0) {
+              status = 'paid_over_capacity';
+              this.logger.error(
+                `[Forms] Late payment on submission ${submissionId} (form ${submission.formId}, ` +
+                  `${submission.totalPaid} cents): option ${full[0].optionId} of question ` +
+                  `${full[0].itemId} is full (quota ${full[0].quota}) - paid over capacity, refund owed`
+              );
+            }
+          }
           // ONE answer per person: a late payment on an old row, when the same person already has
           // another row holding a seat or paid (a new answer written after this one's hold), is a
           // second payment for one answer - never a silent second `paid`.
@@ -7444,7 +7680,27 @@ export class FormsService {
           message: 'This answer is no longer on the waiting list.',
         });
       }
-      const plan = await planPromotion(m, row);
+      const plan = await planPromotion(m, row, this.logger);
+      if (staysWaiting(plan)) {
+        const twin = plan.stay === 'paid-twin-full';
+        this.logger.log(
+          `[WAITLIST] by-hand promotion of ${submissionId.slice(0, 8)} refused: ` +
+            (twin
+              ? "the same person's payment is over capacity and its option is full"
+              : 'no place is left on its option')
+        );
+        throw new ConflictException(
+          twin
+            ? {
+                code: WAITLIST_PAID_TWIN_FULL,
+                message: 'This person already paid when their option was full: a refund is owed.',
+              }
+            : {
+                code: WAITLIST_OPTION_FULL,
+                message: 'No place is left on the option this answer picked.',
+              }
+        );
+      }
       const status = plan.status;
       if (!(await promotionPayable(status, form, this.onlineCollects, m))) {
         this.logger.warn(
@@ -7974,6 +8230,9 @@ export class FormsService {
         await this.submissionRepo.find({ select: { id: true }, where: seatHoldingWhere(formId) })
       ).map((row) => row.id)
     );
+    const overCapacityUsers = new Set(
+      subs.filter((r) => r.paymentStatus === 'paid_over_capacity' && r.userId).map((r) => r.userId)
+    );
     this.logger.debug(
       `getSubmissions: form ${formId.slice(0, 8)} ${subs.length} answer(s), ${seatHolders.size} hold a seat`
     );
@@ -7992,6 +8251,10 @@ export class FormsService {
       return {
         ...toManagerView(s),
         holdsSeat: seatHolders.has(s.id),
+        // A waiting answer whose person ALSO paid over capacity: a refund is owed and the answer
+        // cannot be seated meanwhile (`planPromotion`) - the manager's list says so.
+        paidTwinOverCapacity:
+          s.paymentStatus === 'waiting' && !!s.userId && overCapacityUsers.has(s.userId),
         firstName: names.firstName,
         lastName: names.lastName,
         deletedFileIds: cited.filter((id) => files.get(id)!.purged),
@@ -8185,6 +8448,22 @@ export class FormsService {
       headers.push({ header: labels.amount, key: 'total', width: 14 });
       headers.push({ header: labels.status, key: 'status', width: 14 });
     }
+    // The accounting columns (G-EXPORT): how it was paid and Lydia's request id, to reconcile the
+    // sheet with the payment statement. A paid form only, and only when the client sent the words.
+    const accountingWords =
+      form.requiresPayment && labels.method && labels.reference
+        ? { method: labels.method, reference: labels.reference }
+        : null;
+    if (form.requiresPayment && !accountingWords) {
+      this.logger.debug(
+        `[LEGACY] export of ${formId.slice(0, 8)} without the accounting words (a build older than ` +
+          'the payment method and reference columns): both columns left out'
+      );
+    }
+    if (accountingWords) {
+      headers.push({ header: accountingWords.method, key: 'method', width: 14 });
+      headers.push({ header: accountingWords.reference, key: 'reference', width: 36 });
+    }
     // When the respondent last changed the answer (migration 166): on a form that allows it, or
     // holding an answer changed while it did. Blank on an answer never changed. No history is kept.
     const editedColumn = form.allowAnswerEdit || submissions.some((s) => s.editedAt != null);
@@ -8281,6 +8560,18 @@ export class FormsService {
             `exportSubmissions: no label for payment status "${sub.paymentStatus}" - writing it raw (form ${formId})`
           );
         row.status = label ?? sub.paymentStatus;
+      }
+      if (accountingWords) {
+        // DERIVED, never copied: only cash is stored in `paymentMethod` (`payment-method.ts`).
+        // A method with no word is written as its key and accused, like a status; none is blank.
+        const method = paymentMethodOf(sub);
+        const methodWord = method ? labels.methods?.[method] : '';
+        if (method && methodWord === undefined)
+          this.logger.warn(
+            `exportSubmissions: no label for payment method "${method}" - writing it raw (form ${formId})`
+          );
+        row.method = method ? (methodWord ?? method) : '';
+        row.reference = method === 'online' ? (sub.paymentRequestId ?? '') : '';
       }
       if (editedColumn) row.editedAt = sub.editedAt ? new Date(sub.editedAt) : null;
 

@@ -1,5 +1,6 @@
 <script lang="ts">
   import { intlLocale } from '$lib/utils/intlLocale';
+  import { paidMethodOf } from '$lib/forms/paymentMethod';
   import { ChevronDown, ChevronRight, Download, X } from '@lucide/svelte';
   import type { Snippet } from 'svelte';
   import { SvelteSet } from 'svelte/reactivity';
@@ -200,14 +201,16 @@
       sub.paymentStatus
     )}"
   >
-    {#if sub.paymentStatus === 'paid' && sub.paymentMethod}
+    {#if paidMethodOf(sub)}
       {m.form_responses_status_with_method({
         status: statusLabel(sub.paymentStatus),
         method:
-          sub.paymentMethod === 'cash'
+          paidMethodOf(sub) === 'cash'
             ? m.form_responses_method_cash()
             : m.form_responses_method_online(),
       })}
+    {:else if sub.paidTwinOverCapacity}
+      {m.form_responses_waiting_refund_owed({ status: statusLabel(sub.paymentStatus) })}
     {:else}
       {statusLabel(sub.paymentStatus)}
     {/if}
