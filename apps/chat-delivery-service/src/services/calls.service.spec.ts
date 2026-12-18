@@ -84,6 +84,19 @@ describe('CallsService', () => {
     sendVoipPush: jest.fn(),
   };
   const redisStore = new Map<string, string>();
+  /**
+   * When each key written WITH a TTL dies (epoch ms on `Date.now()`, which a test controls). A key
+   * set without one lives for ever; an expired key is read as absent, as Redis does.
+   */
+  const redisExpiry = new Map<string, number>();
+  const alive = (key: string): boolean => {
+    const at = redisExpiry.get(key);
+    if (at !== undefined && Date.now() >= at) {
+      redisStore.delete(key);
+      redisExpiry.delete(key);
+    }
+    return redisStore.has(key);
+  };
   /** The sets (`SADD`) the ring ledgers use; cleared with the store. */
   const redisSets = new Map<string, Set<string>>();
   const redis = {
@@ -100,18 +113,28 @@ describe('CallsService', () => {
     ),
     /** The gateway's subscriber count; one per publish unless a test says nobody listens. */
     publish: jest.fn((_channel: string, _message: string) => Promise.resolve(1)),
-    get: jest.fn((key: string) => Promise.resolve(redisStore.get(key) ?? null)),
-    exists: jest.fn((key: string) => Promise.resolve(redisStore.has(key) ? 1 : 0)),
+    get: jest.fn((key: string) =>
+      Promise.resolve(alive(key) ? (redisStore.get(key) ?? null) : null)
+    ),
+    exists: jest.fn((key: string) => Promise.resolve(alive(key) ? 1 : 0)),
     // Honours `NX` as Redis does: no write, and `null`, when the key already exists.
     set: jest.fn((key: string, value: string, ...args: (string | number)[]) => {
-      if (args.includes('NX') && redisStore.has(key)) return Promise.resolve(null);
+      if (args.includes('NX') && alive(key)) return Promise.resolve(null);
       redisStore.set(key, value);
+      redisExpiry.delete(key);
+      const unit = args.indexOf('EX') >= 0 ? 'EX' : args.indexOf('PX') >= 0 ? 'PX' : null;
+      if (unit) {
+        const n = Number(args[args.indexOf(unit) + 1]);
+        redisExpiry.set(key, Date.now() + (unit === 'EX' ? n * 1000 : n));
+      }
       return Promise.resolve('OK');
     }),
     /** Every key in this fake lives the binding's full TTL; a missing key is -2, as in Redis. */
-    pttl: jest.fn((key: string) =>
-      Promise.resolve(redisStore.has(key) ? (60 + 4 * 60 * 60) * 1000 : -2)
-    ),
+    pttl: jest.fn((key: string) => {
+      if (!alive(key)) return Promise.resolve(-2);
+      const at = redisExpiry.get(key);
+      return Promise.resolve(at === undefined ? (60 + 4 * 60 * 60) * 1000 : at - Date.now());
+    }),
     /** The window's hold and release scripts, emulated step by step (each is atomic in Redis). */
     eval: jest.fn((script: string, _n: number, ...args: Array<string | number>) => {
       if (script.includes("'incr'")) {
@@ -188,6 +211,7 @@ describe('CallsService', () => {
   beforeEach(async () => {
     jest.clearAllMocks();
     redisStore.clear();
+    redisExpiry.clear();
     redisSets.clear();
     callsMode = 'audio_video';
     groupCallsMode = 'off';
@@ -2913,6 +2937,221 @@ describe('CallsService', () => {
         await service.endRing('callee', 'group-1', roomId, 'room-empty');
 
         expect(lastTokenLookup()).toEqual(['caller', 'callee']);
+      });
+
+      describe('an ongoing group call is joined while it lasts, not only while it rings', () => {
+        const pastTheWindow = () =>
+          jest.spyOn(Date, 'now').mockReturnValue(Date.now() + (CALL_RING_TIMEOUT_SEC + 30) * 1000);
+
+        afterEach(() => jest.restoreAllMocks());
+
+        it('gives a room token to a member who asks after the ring window closed', async () => {
+          jest.spyOn(Logger.prototype, 'log').mockImplementation(() => {});
+          const roomId = await openWithJoiner();
+          pastTheWindow();
+          groupMemberRepo.findOne.mockResolvedValue({ groupId: 'group-1', userId: 'c' });
+
+          const { roomToken } = await service.requestRoomToken('c', 'group-1', roomId, '2');
+
+          expect(typeof roomToken).toBe('string');
+        });
+
+        it('an ended call stays refused and unlisted far past the 60 s the mark once lived', async () => {
+          jest.spyOn(Logger.prototype, 'log').mockImplementation(() => {});
+          jest.spyOn(Logger.prototype, 'warn').mockImplementation(() => {});
+          const roomId = await openWithJoiner();
+          pushTokenRepo.find.mockResolvedValue([]);
+          await service.onRoomEmptyStated(roomId);
+          groupMemberRepo.findOne.mockResolvedValue({ groupId: 'group-1', userId: 'c' });
+
+          // An hour later: the ring window and the old 60 s mark are long gone, the binding is not.
+          jest.spyOn(Date, 'now').mockReturnValue(Date.now() + 60 * 60 * 1000);
+          expect(await service.ongoingGroupCall('c', 'group-1', '2')).toEqual({ ongoing: null });
+          await expect(service.requestRoomToken('c', 'group-1', roomId, '2')).rejects.toThrow(
+            GoneException
+          );
+          // A late replay of the statement revives nothing and ends nothing else.
+          expect(await service.onRoomEmptyStated(roomId)).toEqual({ notified: null });
+        });
+
+        it('a statement racing the binding expiry says the binding is gone, not that the ring had ended', async () => {
+          const log = jest.spyOn(Logger.prototype, 'log').mockImplementation(() => {});
+          jest.spyOn(Logger.prototype, 'warn').mockImplementation(() => {});
+          const roomId = await openWithJoiner();
+          // The binding read succeeded, then its key expired before the mark could outlive it.
+          redis.pttl.mockResolvedValueOnce(-2);
+
+          expect(await service.onRoomEmptyStated(roomId)).toEqual({ notified: null });
+          const said = log.mock.calls.map((c) => String(c[0])).join('\n');
+          expect(said).toContain('the binding is gone');
+          expect(said).not.toContain('the ring had already ended');
+        });
+
+        it('a relayed room (sfu, cloudflare) is never listed nor joined past its ring window', async () => {
+          jest.spyOn(Logger.prototype, 'log').mockImplementation(() => {});
+          jest.spyOn(Logger.prototype, 'warn').mockImplementation(() => {});
+          groupCallsMode = 'mesh';
+          callRelay = 'call-service';
+          pushTokenRepo.find.mockResolvedValue([]);
+          const { roomId } = await service.initiateCall('caller', 'group-1', false, 3);
+          await service.ringGroup('caller', 'group-1', roomId, false);
+          pastTheWindow();
+          groupMemberRepo.findOne.mockResolvedValue({ groupId: 'group-1', userId: 'c' });
+
+          expect(await service.ongoingGroupCall('c', 'group-1', '3')).toEqual({ ongoing: null });
+          await expect(service.requestRoomToken('c', 'group-1', roomId, '3')).rejects.toThrow(
+            GoneException
+          );
+        });
+
+        it('refuses it once the call is over, however the end was stated', async () => {
+          jest.spyOn(Logger.prototype, 'log').mockImplementation(() => {});
+          jest.spyOn(Logger.prototype, 'warn').mockImplementation(() => {});
+          const roomId = await openWithJoiner();
+          pushTokenRepo.find.mockResolvedValue([]);
+          await service.onRoomEmptyStated(roomId);
+          pastTheWindow();
+          groupMemberRepo.findOne.mockResolvedValue({ groupId: 'group-1', userId: 'c' });
+
+          await expect(service.requestRoomToken('c', 'group-1', roomId, '2')).rejects.toThrow(
+            GoneException
+          );
+        });
+
+        it('offers the live call to a member, and nothing once it is over', async () => {
+          jest.spyOn(Logger.prototype, 'log').mockImplementation(() => {});
+          const roomId = await openWithJoiner();
+          pastTheWindow();
+          groupMemberRepo.findOne.mockResolvedValue({ groupId: 'group-1', userId: 'c' });
+
+          expect(await service.ongoingGroupCall('c', 'group-1', '2')).toEqual({
+            ongoing: { callId: roomId, callerId: 'caller', hasVideo: false },
+          });
+
+          pushTokenRepo.find.mockResolvedValue([]);
+          await service.onRoomEmptyStated(roomId);
+          expect(await service.ongoingGroupCall('c', 'group-1', '2')).toEqual({ ongoing: null });
+        });
+
+        it('offers nothing in a conversation with no group call, nor for a 1:1 room', async () => {
+          jest.spyOn(Logger.prototype, 'log').mockImplementation(() => {});
+          groupMemberRepo.findOne.mockResolvedValue({ groupId: 'group-1', userId: 'c' });
+          expect(await service.ongoingGroupCall('c', 'group-1', '2')).toEqual({ ongoing: null });
+
+          groupMemberRepo.find.mockResolvedValue(members('caller', 'callee'));
+          await service.initiateCall('caller', 'group-1');
+          expect(await service.ongoingGroupCall('c', 'group-1', '2')).toEqual({ ongoing: null });
+        });
+      });
+
+      describe("the relay's statement that the room is empty", () => {
+        const token = (userId: string, deviceId: string) => ({
+          id: `${userId}-${deviceId}`,
+          userId,
+          deviceId,
+          token: `fcm-${userId}`,
+          platform: 'android',
+          voipToken: null,
+        });
+        const pushed = () => fcmSend.mock.calls.map((c) => c[0].token as string);
+        const frameBodies = () =>
+          redis.publish.mock.calls.map(([, message]) => {
+            const env = JSON.parse(message) as {
+              recipientId: string;
+              deviceId: string;
+              proto: string;
+            };
+            return {
+              to: `${env.recipientId}:${env.deviceId}`,
+              body: JSON.parse(Buffer.from(env.proto, 'base64').toString('utf8')) as Record<
+                string,
+                unknown
+              >,
+            };
+          });
+
+        it('ends the ring of EVERY member, marks it, and tells the open apps', async () => {
+          jest.spyOn(Logger.prototype, 'log').mockImplementation(() => {});
+          const roomId = await openWithJoiner();
+          pushTokenRepo.find.mockResolvedValue([token('b', 'dev-b'), token('c', 'dev-c')]);
+          fcmSend.mockClear();
+          redis.publish.mockClear();
+
+          const result = await service.onRoomEmptyStated(roomId);
+
+          expect(result).toEqual({ notified: 2 });
+          // The caller said nothing: the relay alone ended every member's ring.
+          expect(lastTokenLookup()).toEqual(['caller', 'b', 'c', 'd']);
+          expect(pushed()).toEqual(['fcm-b', 'fcm-c']);
+          expect(fcmSend.mock.calls[0][0].data).toEqual({
+            type: 'call_ring_end',
+            callId: roomId,
+            reason: 'room-empty',
+          });
+          expect(frameBodies()).toEqual([
+            {
+              to: 'b:dev-b',
+              body: { type: 'call_ring_end', callId: roomId, reason: 'room-empty' },
+            },
+            {
+              to: 'c:dev-c',
+              body: { type: 'call_ring_end', callId: roomId, reason: 'room-empty' },
+            },
+          ]);
+          expect(redisStore.get(`call:room:${roomId}:ring_ended`)).toBe('room-empty');
+        });
+
+        it('is said once: a replay, or a caller that ended the ring first, fans out nothing', async () => {
+          jest.spyOn(Logger.prototype, 'log').mockImplementation(() => {});
+          const roomId = await openWithJoiner();
+          pushTokenRepo.find.mockResolvedValue([token('b', 'dev-b')]);
+          await service.onRoomEmptyStated(roomId);
+          fcmSend.mockClear();
+          redis.publish.mockClear();
+
+          expect(await service.onRoomEmptyStated(roomId)).toEqual({ notified: null });
+
+          expect(fcmSend).not.toHaveBeenCalled();
+          expect(redis.publish).not.toHaveBeenCalled();
+        });
+
+        it('a room the caller already ended is not ended again', async () => {
+          jest.spyOn(Logger.prototype, 'log').mockImplementation(() => {});
+          const roomId = await openWithJoiner();
+          groupMemberRepo.findOne.mockResolvedValue({ groupId: 'group-1', userId: 'caller' });
+          await service.endRing('caller', 'group-1', roomId, 'cancelled');
+          fcmSend.mockClear();
+
+          expect(await service.onRoomEmptyStated(roomId)).toEqual({ notified: null });
+
+          expect(fcmSend).not.toHaveBeenCalled();
+        });
+
+        it('a 1:1 room, or a room with no binding, ends nothing', async () => {
+          jest.spyOn(Logger.prototype, 'log').mockImplementation(() => {});
+          groupMemberRepo.find.mockResolvedValue(members('caller', 'callee'));
+          const { roomId } = await service.initiateCall('caller', 'group-1');
+          fcmSend.mockClear();
+
+          expect(await service.onRoomEmptyStated(roomId)).toEqual({ notified: null });
+          expect(await service.onRoomEmptyStated('never-bound')).toEqual({ notified: null });
+
+          expect(fcmSend).not.toHaveBeenCalled();
+          expect(redisStore.has(`call:room:${roomId}:ring_ended`)).toBe(false);
+        });
+
+        it('a call that is over refuses every later room token', async () => {
+          jest.spyOn(Logger.prototype, 'log').mockImplementation(() => {});
+          jest.spyOn(Logger.prototype, 'warn').mockImplementation(() => {});
+          const roomId = await openWithJoiner();
+          pushTokenRepo.find.mockResolvedValue([]);
+          await service.onRoomEmptyStated(roomId);
+
+          groupMemberRepo.findOne.mockResolvedValue({ groupId: 'group-1', userId: 'c' });
+          await expect(service.requestRoomToken('c', 'group-1', roomId, '2')).rejects.toThrow(
+            GoneException
+          );
+        });
       });
 
       it('a room-empty naming no room of this conversation stops only the sender devices', async () => {

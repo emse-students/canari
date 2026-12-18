@@ -138,6 +138,24 @@ function isSmallOrder(point: Buffer): boolean {
   return SMALL_ORDER.has(unsigned.toString('hex'));
 }
 
+/** The X25519 points nothing can be sealed to (`mls-core/src/vss/keys.rs`, `DEAD_POINTS`). */
+const DEAD_POINTS: ReadonlySet<Hex> = new Set([
+  '0000000000000000000000000000000000000000000000000000000000000000',
+  '0100000000000000000000000000000000000000000000000000000000000000',
+  'e0eb7a7c3b41b8ae1656e3faf19fc46ada098deb9c32b1fd866205165f49b800',
+  '5f9c95bca3508c24b1d0b1559c83ef5b04445cc4581c8e86d8224eddd09f1157',
+  'ecffffffffffffffffffffffffffffffffffffffffffffffffffffffffffff7f',
+  'edffffffffffffffffffffffffffffffffffffffffffffffffffffffffffff7f',
+  'eeffffffffffffffffffffffffffffffffffffffffffffffffffffffffffff7f',
+]);
+
+/** Whether nothing can be sealed to this public key: one in the list of readers would stop every report. */
+export function isDeadKey(hpke: Hex): boolean {
+  const point = Buffer.from(hpke, 'hex');
+  point[31] &= 0x7f;
+  return DEAD_POINTS.has(point.toString('hex'));
+}
+
 /**
  * Whether `signature` is `publicKey`'s over `message`, as STRICTLY as the apps ask. OpenSSL takes a key
  * or an R of small order and they do not; an entry the server kept and every app ignored would leave the

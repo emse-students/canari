@@ -623,6 +623,11 @@ export class TauriMlsService extends BaseMlsService {
       this.routeCallRing(parsed);
       return;
     }
+    if (msgType === 'call_ring_end') {
+      // The relay says the room of a group call is empty: the ring shown here is over.
+      this.routeCallRingEnd(parsed);
+      return;
+    }
     if (msgType === 'key_packages_low') {
       // A claim left this device's one-time pool below half (delivery service, 2026-12-03): top it
       // up now rather than at the next connection.

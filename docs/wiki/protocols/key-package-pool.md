@@ -865,6 +865,21 @@ The line is then written only when an adder claims (creation, admission, the swe
 reason it does not know, so a new reason that should retire anything does so only once
 `minClientVersion` admits only builds that know it. The rule is also written at the server's throw.
 
+**ONE `expired` ANSWER PER DEVICE PER SWEEP (2026-12-17).** The refusal is about the DEVICE, and a sweep
+meets one device pending in many groups. `revoked` and `unregistered` decide the row and sit at the TOP
+of the row loop (`cannotBeAdded`). `expired` does NOT decide it: the device may still hold its leaf in
+another group's tree, and that row is vouched `active` (its queued Welcome kept), not deleted. So an
+`expired` answer (`expiredThisSweep`) is read only at the point where the package would be fetched -
+after the admission, refused-device and already-a-leaf branches AND after the Add lock (a group whose lock
+another client holds keeps its rows pending, as before: that client may be admitting this very device) -
+and a row that reaches it is retired from the answer with no request: 344 asks for ONE device from five
+clients in a production day. A tree that could not be read (`alreadyALeaf === null`) keeps its row, here
+and at the fetch's own `expired` branch. THE WINDOW is the sweep: a device that publishes while later
+groups are processed is retired from them on the earlier answer, and its rows come back only when it
+next registers (`registerDevice` re-creates them), so it joins those groups later. A group
+still claims one package per Add (one-time packages are spent per Add, correct). Pinned by
+`actions.pendingNotAdmitted.test.ts` (a leaf in G2's tree stays `active`; a newcomer row stays an ask).
+
 ## A COUNT NOBODY GAVE IS NOT A ZERO (2026-11-25)
 
 `MlsDeliveryApi.fetchPrekeyCount` read a request with no answer, a non-2xx and a 2xx without a
