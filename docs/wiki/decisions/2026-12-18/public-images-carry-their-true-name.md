@@ -4,7 +4,7 @@
 image or script extension. `/api/media/public/<uuid>` has none, so every logo was a distinct dynamic
 address. Public images are static, immutable files: they get their real name, `<uuid>.webp`, as on any
 site. Charter: principle 7 (simplicity) - the address says what the thing is. The first fix is fewer
-requests ([request bursts](../2026-12-17/request-bursts.md)); this one makes the remaining ones honest.
+requests (the request-bursts decision, PR #5018); this one makes the remaining ones honest.
 
 **Limits (owner, 2026-12-17).** Real images only: never an API or data route, no delay, no random or varied
 address to escape a count. Live segments (`/public/live/`, `/public/live-poster/`) are ciphertext and are not
