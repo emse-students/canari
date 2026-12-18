@@ -25,6 +25,16 @@ import { registerPerReaderCache } from '$lib/utils/sharedCache';
 const known = new Map<string, boolean>();
 
 /**
+ * The version each photo is on, as the SAME presence answer stated it - so learning it costs no
+ * request. It belongs to the entry of {@link known} it came with and leaves with it: a face whose
+ * bytes the avatar cache drops (idle past its warm window) forgets its version, the next mount asks
+ * presence again - one batched request for the whole list, where the revalidations were one each -
+ * and a changed photo has a new version, hence a new URL. A face with no version here (an older
+ * server or gallery) is requested as before, revalidating.
+ */
+const versions = new Map<string, string>();
+
+/**
  * The answer still on the wire for each id, so a face asked for while its batch is in flight JOINS
  * that request instead of opening a second one.
  *
@@ -45,6 +55,7 @@ let readerGeneration = 0;
 
 registerPerReaderCache(() => {
   known.clear();
+  versions.clear();
   asking.clear();
   readerGeneration++;
 });
@@ -71,7 +82,32 @@ export function knownAvatarPresence(userId: string): boolean | undefined {
 export function forgetAvatarPresence(userId: string): void {
   Log.d('AvatarPresence', 'presence of the signed-in member forgotten after a change of photo');
   known.delete(userId);
+  versions.delete(userId);
   asking.delete(userId);
+}
+
+/**
+ * The version of `userId`'s photo this session was told with the presence answer, or undefined when
+ * none was (never asked, no photo, or a server that states none).
+ */
+export function knownAvatarVersion(userId: string): string | undefined {
+  return versions.get(userId);
+}
+
+/**
+ * Forgets what is known of a face WITH its version, so the next mount asks presence again and learns
+ * the photo's CURRENT version. Called when the face's bytes leave the avatar cache: nothing else
+ * could tell this session the photo changed. A face with no held version is left alone (a "no photo"
+ * answer is the absence set's business, which lives until the page does).
+ */
+export function forgetAvatarVersion(userId: string): void {
+  if (!versions.has(userId)) return;
+  Log.d(
+    'AvatarPresence',
+    `version of ${userId.slice(0, 8)} forgotten with its bytes - asked again on the next mount`
+  );
+  versions.delete(userId);
+  known.delete(userId);
 }
 
 /**
@@ -124,16 +160,29 @@ async function flushPresenceBatch(batch: Map<string, Waiter[]>): Promise<void> {
     chunks.map(async (chunk) => {
       const answer = await askPresence(chunk);
       for (const id of chunk) {
-        const hasPhoto = answer === null ? null : answer.has(id);
-        if (hasPhoto !== null && generation === readerGeneration) known.set(id, hasPhoto);
+        const hasPhoto = answer === null ? null : answer.present.has(id);
+        if (hasPhoto !== null && generation === readerGeneration) {
+          known.set(id, hasPhoto);
+          // The version is replaced or removed with every answer: a photo changed or withdrawn
+          // since the last one must not keep the old URL.
+          const version = answer?.versions.get(id);
+          if (hasPhoto && version !== undefined) versions.set(id, version);
+          else versions.delete(id);
+        }
         for (const resolve of batch.get(id) ?? []) resolve(hasPhoto);
       }
     })
   );
 }
 
-/** The ids of `chunk` that have a photo, or `null` when the answer is not one. Never throws. */
-async function askPresence(chunk: string[]): Promise<Set<string> | null> {
+/** What one presence answer said: who has a photo, and the version of each photo when stated. */
+interface PresenceAnswer {
+  present: Set<string>;
+  versions: Map<string, string>;
+}
+
+/** The ids of `chunk` that have a photo (and their versions), or `null` when the answer is not one. Never throws. */
+async function askPresence(chunk: string[]): Promise<PresenceAnswer | null> {
   try {
     const res = await apiFetch(
       `${coreUrl()}/api/users/avatar-presence?ids=${chunk.map(encodeURIComponent).join(',')}`
@@ -146,7 +195,10 @@ async function askPresence(chunk: string[]): Promise<Set<string> | null> {
       );
       return null;
     }
-    const { withPhoto } = (await res.json()) as { withPhoto?: unknown };
+    const { withPhoto, versions: stated } = (await res.json()) as {
+      withPhoto?: unknown;
+      versions?: unknown;
+    };
     if (!Array.isArray(withPhoto)) {
       Log.d(
         'AvatarPresence',
@@ -159,7 +211,16 @@ async function askPresence(chunk: string[]): Promise<Set<string> | null> {
       'AvatarPresence',
       `${chunk.length - present.size} of ${chunk.length} have no photo - not requested`
     );
-    return present;
+    // Versions are optional and untrusted: only 16 lowercase hex for an id that has a photo is kept
+    // (`avatarUrl` checks the shape again before it reaches a URL). An older server states none.
+    const versions = new Map<string, string>();
+    if (stated && typeof stated === 'object' && !Array.isArray(stated)) {
+      for (const [id, v] of Object.entries(stated)) {
+        if (present.has(id) && typeof v === 'string' && /^[0-9a-f]{16}$/.test(v))
+          versions.set(id, v);
+      }
+    }
+    return { present, versions };
   } catch (e) {
     Log.d(
       'AvatarPresence',
