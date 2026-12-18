@@ -97,7 +97,7 @@ async function showEvent(
   opts: { showItsMonth?: boolean }
 ): Promise<void> {
   if (opts.showItsMonth) {
-    if (!agenda.scheduleLayout) {
+    if (!agenda.rolling) {
       const start = new Date(event.startsAt);
       agenda.focusDate = new Date(start.getFullYear(), start.getMonth(), 1);
       agenda.selectedDay = null;

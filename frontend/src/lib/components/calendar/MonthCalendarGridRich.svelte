@@ -4,7 +4,6 @@
   import { associationLogoSrc, type AssociationCalendarFeedEvent } from '$lib/associations/api';
   import {
     BREAK_LABEL_ANGLE,
-    DAY_NUM_H,
     EVENT_TITLE_LINE_HEIGHT,
     breakMark,
     daySlotLayout,
@@ -24,17 +23,36 @@
   } from '$lib/calendar/feedEvents';
   import { localizedWeekdays, monthGridDays } from '$lib/calendar/monthGrid';
   import { isToday } from '$lib/utils/dates';
+  import { AGENDA_CELL_MIN_WIDTH } from '$lib/utils/viewport';
+  import { Log } from '$lib/utils/Log';
+  import Button from '$lib/components/ui/Button.svelte';
 
   let {
     focusDate,
     events = [],
     loading = false,
     selectedDay = $bindable<number | null>(null),
+    onEventClick,
+    onAddDay,
+    showTitle = true,
   }: {
     focusDate: Date;
     events: AssociationCalendarFeedEvent[];
     loading?: boolean;
     selectedDay?: number | null;
+    /**
+     * Makes each event block a button that opens it. Left unset (an association's own tab), the
+     * blocks are plain and a click anywhere on the cell only selects the day, as it always did.
+     */
+    onEventClick?: (event: AssociationCalendarFeedEvent) => void;
+    /**
+     * Draws "+ ajouter" on a day when hovered, focused or selected, and calls this with the day of
+     * the month. The PAGE passes it only for a reader who may create an event, so the grid never
+     * decides a permission; a deposit made from it still lands "en attente".
+     */
+    onAddDay?: (day: number) => void;
+    /** The month's name in the sheet's title band. The agenda page draws its own, beside the arrows. */
+    showTitle?: boolean;
   } = $props();
 
   /**
@@ -163,13 +181,27 @@
    * 128px against a cell 127px wide, where the export gives a 154px cell 123px. Taller than the
    * sheet's proportion on purpose - the user asked for height, and for the same legibility.
    */
-  const CELL_H = 128;
+  const CELL_H = 140;
+
+  /**
+   * The neutral band along the top of every day, holding its number (owner, 2026-12-18). Events start
+   * BELOW it and never cover the number, so a full month reads as a row of separate days. The slot
+   * arithmetic fits titles into what is left, `CELL_H - DAY_BAND_H`.
+   */
+  const DAY_BAND_H = 24;
 
   /**
    * The floor the screen imposes on the shared fitter, and the reason is written in `app.css`:
    * `--text-2xs` is 12px and nothing in this app goes below it. The sheet's own floor is 9px.
    */
   const SCREEN_MIN_FONT = 12;
+
+  /**
+   * THE GRID NEVER SQUEEZES BELOW SEVEN CELLS OF {@link AGENDA_CELL_MIN_WIDTH} (owner, 2026-12-18).
+   * The page makes room by moving the "A venir" column into a drawer; this floor is what keeps the
+   * poster's proportions on a width that has no more to give - the grid scrolls sideways instead.
+   */
+  const GRID_MIN_WIDTH = 7 * AGENDA_CELL_MIN_WIDTH;
 
   /**
    * The two type-scale steps the fitter can land on once it may not go below 12px.
@@ -190,215 +222,200 @@
     ></div>
   </div>
 {:else}
-  <div class="border-cn-border/60 overflow-hidden rounded-2xl border shadow-sm">
-    <!-- Month title band, taken from the export's header (`calendarExport.ts`: 88px tall, the brand
+  <div class="overflow-x-auto rounded-2xl">
+    <div style="min-width:{GRID_MIN_WIDTH}px;">
+      {#if showTitle}
+        <!-- Month title band, taken from the export's header (`calendarExport.ts`: 88px tall, the brand
          face, centred). A sheet states the month it shows; leaving that to the navigation control
          alone is what made this grid read as a widget rather than as the calendar it prints to. -->
-    <div class="border-cn-border/60 bg-cn-surface border-b px-4 py-3 text-center sm:py-4">
-      <h2 class="text-text-main text-xl font-bold sm:text-2xl">{monthLabel}</h2>
-    </div>
-
-    <!-- Weekday header -->
-    <div class="grid grid-cols-7 bg-(--cn-surface)">
-      {#each weekdayLabels as w (w)}
-        <div
-          class="border-cn-border/60 text-2xs text-text-muted border-b py-2.5 text-center font-bold"
-        >
-          {w}
+        <div class="px-4 py-3 text-center sm:py-4">
+          <h2 class="text-text-main text-xl font-bold sm:text-2xl">{monthLabel}</h2>
         </div>
-      {/each}
-    </div>
+      {/if}
 
-    <!-- Day cells -->
-    <div class="grid grid-cols-7" role="grid" aria-label={m.calendar_month_grid_label()}>
-      {#each calendarCells as day, i (i)}
-        <!-- A SQUARE OUTSIDE THE MONTH IS NOT DRAWN (user, 2026-09-23: *"on peut supprimer les
+      <!-- Weekday header -->
+      <div class="grid grid-cols-7 bg-(--cn-surface)">
+        {#each weekdayLabels as w (w)}
+          <div class="text-2xs text-text-muted py-2.5 text-center font-semibold">
+            {w}
+          </div>
+        {/each}
+      </div>
+
+      <!-- Day cells -->
+      <div class="grid grid-cols-7 gap-0.5" role="grid" aria-label={m.calendar_month_grid_label()}>
+        {#each calendarCells as day, i (i)}
+          <!-- A SQUARE OUTSIDE THE MONTH IS NOT DRAWN (user, 2026-09-23: *"on peut supprimer les
              cases qui ne contiennent pas de jour"*), exactly as the PDF sheet no longer draws it.
              The element stays: dropping it would slide the 1st onto the wrong weekday. It paints
              nothing and rules nothing, so the month reads as a shape cut out of the card rather
              than as a rectangle with four grey corners. -->
-        {#if day === null}
-          <div style="min-height:{CELL_H}px;" role="gridcell" aria-hidden="true"></div>
-        {:else}
-          {@const dayEvents = eventsOnDay(day)}
-          {@const dayBreaks = breaksOnDay(day)}
-          {@const mark = breakMark(dayBreaks.length > 0, dayEvents.length)}
-          {@const nVisible = dayEvents.length > MAX_VISIBLE ? MAX_VISIBLE - 1 : dayEvents.length}
-          {@const visible = dayEvents.slice(0, nVisible)}
-          {@const overflowCount = dayEvents.length - nVisible}
-          <!-- The slot height the titles are fitted to, computed exactly as the export computes it
+          {#if day === null}
+            <div style="min-height:{CELL_H}px;" role="gridcell" aria-hidden="true"></div>
+          {:else}
+            {@const dayEvents = eventsOnDay(day)}
+            {@const dayBreaks = breaksOnDay(day)}
+            {@const mark = breakMark(dayBreaks.length > 0, dayEvents.length)}
+            {@const nVisible = dayEvents.length > MAX_VISIBLE ? MAX_VISIBLE - 1 : dayEvents.length}
+            {@const visible = dayEvents.slice(0, nVisible)}
+            {@const overflowCount = dayEvents.length - nVisible}
+            <!-- The slot height the titles are fitted to, computed exactly as the export computes it
                (`CELL_H / nSlots`, floored). The "+N autres" row is a slot and is counted, and a
                lone event splits the cell in two - `daySlotLayout` decides both. -->
-          {@const square = new Date(focusDate.getFullYear(), focusDate.getMonth(), day)}
-          {@const layout = cellLayout(visible, overflowCount, square)}
-          {@const slotH = Math.floor(CELL_H / (layout.nSlots || 1))}
-          {@const loneSlot =
-            visible.length === 1 && overflowCount === 0 && layout.nSlots === 2
-              ? layout.slotOf[0]
-              : null}
-          {@const selected = selectedDay === day}
-          {@const today = isTodaySquare(day)}
-          <!-- The grid rules with a right and a bottom border per cell, so the line to the LEFT of
-               a day belongs to its neighbour. Now that an out-of-month neighbour draws nothing, the
-               1st would open onto no edge at all - this cell draws that one itself. -->
-          {@const leftIsUndrawn = i % 7 > 0 && calendarCells[i - 1] === null}
-          <button
-            type="button"
-            role="gridcell"
-            aria-label="{day}{dayEvents.length > 0
-              ? `, ${m.calendar_day_event_count({ count: dayEvents.length })}`
-              : ''}"
-            aria-selected={selected}
-            onclick={() => {
-              selectedDay = selectedDay === day ? null : day;
-            }}
-            style="min-height:{CELL_H}px;"
-            class="border-cn-border/40 relative overflow-hidden border-r border-b text-left transition-all {leftIsUndrawn
-              ? 'border-l'
-              : ''} {isWeekend(i) ? 'bg-cn-bg' : 'bg-cn-surface'} {selected
-              ? ''
-              : 'hover:brightness-95'}"
-          >
-            {#if dayEvents.length === 0}
-              <!-- Empty cell: the day number, in the corner it has always held. -->
-              <span
-                class="absolute top-1.5 left-2 z-10 text-xs leading-none font-bold
- {today ? 'text-accent-text' : 'text-text-muted'}">{day}</span
+            {@const square = new Date(focusDate.getFullYear(), focusDate.getMonth(), day)}
+            {@const layout = cellLayout(visible, overflowCount, square)}
+            {@const slotH = Math.floor((CELL_H - DAY_BAND_H) / (layout.nSlots || 1))}
+            {@const loneSlot =
+              visible.length === 1 && overflowCount === 0 && layout.nSlots === 2
+                ? layout.slotOf[0]
+                : null}
+            {@const selected = selectedDay === day}
+            {@const today = isTodaySquare(day)}
+            <!-- THE CELL IS A DIV AND THE DAY IS A BUTTON BENEATH ITS CONTENT, because an event block is
+               a button too (a button inside a button is not valid, and a click on the block must not
+               also select the day). Everything drawn above `z-0` lets a click through to the day
+               button except the event blocks and "+ ajouter", which opt back in. -->
+            <div
+              role="gridcell"
+              aria-selected={selected}
+              data-day={day}
+              style="min-height:{CELL_H}px;{dayBreaks.length > 0
+                ? `background-image:repeating-linear-gradient(135deg,${eventColors(dayBreaks[0])[0]}26 0 5px,transparent 5px 10px);`
+                : ''}"
+              class="group relative flex flex-col overflow-hidden text-left transition-colors {isWeekend(
+                i
+              )
+                ? 'bg-cn-bg/50'
+                : 'bg-cn-surface'} {selected ? 'bg-accent/10' : 'hover:bg-cn-bg'}"
+            >
+              <Button
+                variant="bare"
+                class="absolute inset-0 z-0 cursor-pointer"
+                aria-label="{day}{dayEvents.length > 0
+                  ? `, ${m.calendar_day_event_count({ count: dayEvents.length })}`
+                  : ''}"
+                aria-pressed={selected}
+                onclick={() => {
+                  selectedDay = selectedDay === day ? null : day;
+                }}
+              />
+              <!-- THE DAY NUMBER LIVES IN ITS OWN NEUTRAL BAND, never on a coloured block. -->
+              <div
+                class="pointer-events-none relative z-10 flex shrink-0 items-center pl-1.5"
+                style="height:{DAY_BAND_H}px;"
               >
-              <!-- A BREAK IS A WORD WRITTEN ACROSS THE DAY, the sheet's rendering and the Canva's
+                <span
+                  class="flex h-5 min-w-5 items-center justify-center rounded-full text-xs leading-none font-bold
+ {today ? 'bg-accent text-on-accent' : 'text-text-muted'}">{day}</span
+                >
+              </div>
+              {#if dayEvents.length === 0}
+                <!-- A BREAK IS A WORD WRITTEN ACROSS THE DAY, the sheet's rendering and the Canva's
                    before it. `breakMark` is the shared rule, so this grid cannot stamp where the
                    page it previews would stripe. The colour is the break owner's accent rather
                    than the sheet's derived palette, which exists only where a background image
                    does; `overflow-hidden` clips a long title here exactly as it does there. -->
-              {#if mark === 'stamp'}
-                <span
-                  class="pointer-events-none absolute inset-0 z-10 flex items-center justify-center text-center font-bold whitespace-nowrap"
-                  style="font-size:var(--text-lg);color:{eventColors(
-                    dayBreaks[0]
-                  )[0]};transform:rotate({BREAK_LABEL_ANGLE}deg);"
-                  title={dayBreaks[0].title}>{dayBreaks[0].title}</span
-                >
-              {/if}
-            {:else}
-              <!-- Events fill the entire cell, split equally - except a lone event, which takes
-                   the half its start hour names and leaves the other as background. -->
-              <div class="absolute inset-0 flex flex-col">
-                {#if loneSlot === 1}
-                  <!-- The morning half of a day whose only event is in the afternoon. It is empty,
-                       so it is where the day number goes: the number always belongs to the FIRST
-                       slot, and that slot is no longer guaranteed to hold an event. -->
-                  <div class="relative flex-1">
-                    <span
-                      class="absolute top-1.5 left-2 text-xs leading-none font-bold
- {today ? 'text-accent-text' : 'text-text-muted'}">{day}</span
-                    >
-                  </div>
+                {#if mark === 'stamp'}
+                  <span
+                    class="pointer-events-none absolute inset-0 z-10 flex items-center justify-center text-center font-bold whitespace-nowrap"
+                    style="font-size:var(--text-lg);color:{eventColors(
+                      dayBreaks[0]
+                    )[0]};transform:rotate({BREAK_LABEL_ANGLE}deg);"
+                    title={dayBreaks[0].title}>{dayBreaks[0].title}</span
+                  >
                 {/if}
-                {#each visible as ev, ei (ev.id)}
-                  {@const colors = eventColors(ev)}
-                  {@const fg = contrastColor(colors[0])}
-                  {@const logos = eventLogos(ev)}
-                  <!-- The first slot spends `DAY_NUM_H` on the day number, so its title has that
-                       much less height to fit into - the export's own arithmetic. -->
-                  {@const fit = fitEventText(
-                    ei === 0 && loneSlot !== 1 ? slotH - DAY_NUM_H : slotH,
-                    SCREEN_MIN_FONT
-                  )}
-                  <!-- A PENDING EVENT IS TOLD BY ITS DASHED OUTLINE AND TITLE, NEVER BY OPACITY: the
+              {:else}
+                <!-- Events fill the entire cell, split equally - except a lone event, which takes
+                   the half its start hour names and leaves the other as background. -->
+                <div class="pointer-events-none relative flex min-h-0 flex-1 flex-col gap-px">
+                  {#if loneSlot === 1}
+                    <!-- The morning half of a day whose only event is in the afternoon. -->
+                    <div class="flex-1"></div>
+                  {/if}
+                  {#each visible as ev (ev.id)}
+                    {@const colors = eventColors(ev)}
+                    {@const fg = contrastColor(colors[0])}
+                    {@const logos = eventLogos(ev)}
+                    {@const fit = fitEventText(slotH, SCREEN_MIN_FONT)}
+                    <!-- A PENDING EVENT IS TOLD BY ITS DASHED OUTLINE AND TITLE, NEVER BY OPACITY: the
                        50 % it wore dimmed the text with the fill (grey on dark purple, unreadable),
                        while `fg` is already the contrast pair of this very fill. -->
-                  <div
-                    class="relative flex flex-1 flex-col overflow-hidden"
-                    style="{eventBgStyle(ev)} color:{fg};{ev.status === 'pending'
-                      ? `outline:1.5px dashed ${fg};outline-offset:-2px;`
-                      : ''}"
-                    title={ev.status === 'pending'
-                      ? m.calendar_event_pending_title({ title: ev.title })
-                      : eventTooltip(ev)}
-                  >
-                    <!-- Day number on the first slot, IN ITS OWN ROW rather than pinned to the
-                         corner. The export does exactly this (`calendarExport.ts`, `DAY_NUM_H = 20`
-                         above a `flex:1` title), and the reason is the one this view walked into: a
-                         corner span is invisible to the centred title beside it, so at 182px cells
-                         the two merely happened not to meet, and once the month moved beside a rail
-                         and the cell became 128px a long title ran straight over the number - "29"
-                         read as "2". A row the title cannot enter removes the overlap by
-                         construction, where the `px-5` inset it replaces only reserved slack. -->
-                    {#if ei === 0 && loneSlot !== 1}
-                      <div class="relative z-10 shrink-0 pt-1 pl-1.5" style="height:{DAY_NUM_H}px;">
+                    {#snippet eventInner()}
+                      <!-- A PROPOSED EVENT IS STRIPED, NOT OUTLINED (owner, 2026-12-18: fewer lines): a
+                           translucent diagonal hatch over its own colour, so the text keeps the
+                           contrast pair of the fill and nothing is drawn around the block. -->
+                      {#if ev.status === 'pending'}
                         <span
-                          class="text-2xs leading-none font-bold {today
-                            ? 'underline decoration-2'
-                            : ''}"
-                          style="color:{fg};">{day}</span
-                        >
-                      </div>
-                    {/if}
-                    <!-- Logo watermark: one centred circle, or that same circle split into one band
+                          class="pointer-events-none absolute inset-0 z-0"
+                          style="background-image:repeating-linear-gradient(135deg,rgba(255,255,255,0.3) 0 6px,transparent 6px 12px);"
+                          aria-hidden="true"
+                        ></span>
+                      {/if}
+                      <!-- Logo watermark: one centred circle, or that same circle split into one band
                          per owner for a co-owned event. Never a row of small separate logos. -->
-                    {#if logos.length === 1}
-                      <!-- Sized off the slot HEIGHT alone, like the export's `slotH * 0.62`. Two
+                      {#if logos.length === 1}
+                        <!-- Sized off the slot HEIGHT alone, like the export's `slotH * 0.62`. Two
                            percentages resolve against different axes, so `width:62%;height:62%` was
                            only square by accident: on the usual slot, wider than it is tall, it
                            rendered as a rounded rectangle instead of the circle the export draws. -->
-                      {#if logos[0].src}
-                        <img
-                          src={logos[0].src}
-                          alt=""
-                          aria-hidden="true"
-                          class="absolute rounded-full object-cover"
-                          style="height:62%;aspect-ratio:1;max-height:52px;opacity:0.18;left:50%;top:50%;transform:translate(-50%,-50%);"
-                        />
-                      {:else}
-                        <span
-                          class="text-2xs absolute flex items-center justify-center rounded-full font-bold opacity-15"
-                          style="height:62%;aspect-ratio:1;max-height:52px;background:rgba(255,255,255,0.2);color:{fg};left:50%;top:50%;transform:translate(-50%,-50%);"
-                          >{getInitials(logos[0].name)}</span
-                        >
-                      {/if}
-                    {:else if logos.length > 1}
-                      {@const bands = splitLogoBands(logos.length)}
-                      <!-- ONE circle, one band per owner, cut from the same geometry the PDF export
+                        {#if logos[0].src}
+                          <img
+                            src={logos[0].src}
+                            alt=""
+                            aria-hidden="true"
+                            class="absolute rounded-full object-cover"
+                            style="height:62%;aspect-ratio:1;max-height:52px;opacity:0.18;left:50%;top:50%;transform:translate(-50%,-50%);"
+                          />
+                        {:else}
+                          <span
+                            class="text-2xs absolute flex items-center justify-center rounded-full font-bold opacity-15"
+                            style="height:62%;aspect-ratio:1;max-height:52px;background:rgba(255,255,255,0.2);color:{fg};left:50%;top:50%;transform:translate(-50%,-50%);"
+                            >{getInitials(logos[0].name)}</span
+                          >
+                        {/if}
+                      {:else if logos.length > 1}
+                        {@const bands = splitLogoBands(logos.length)}
+                        <!-- ONE circle, one band per owner, cut from the same geometry the PDF export
                            uses (splitLogoBands) so the screen and the export agree. `aspect-ratio`
                            rather than a percentage width: the two percentages resolve against
                            different axes, so on a slot shorter than it is wide the circle would
                            flatten into an ellipse. -->
-                      <div
-                        class="absolute overflow-hidden rounded-full"
-                        style="height:62%;aspect-ratio:1;max-height:52px;opacity:0.22;left:50%;top:50%;transform:translate(-50%,-50%);"
-                        aria-hidden="true"
-                      >
-                        {#each logos as lg, i (lg.associationId)}
-                          <div
-                            class="absolute top-0 h-full overflow-hidden"
-                            style="left:{bands[i].leftPct}%;width:{bands[i].widthPct}%;"
-                          >
-                            {#if lg.src}
-                              <!-- max-width:none is load-bearing: Tailwind Preflight's
+                        <div
+                          class="absolute overflow-hidden rounded-full"
+                          style="height:62%;aspect-ratio:1;max-height:52px;opacity:0.22;left:50%;top:50%;transform:translate(-50%,-50%);"
+                          aria-hidden="true"
+                        >
+                          {#each logos as lg, i (lg.associationId)}
+                            <div
+                              class="absolute top-0 h-full overflow-hidden"
+                              style="left:{bands[i].leftPct}%;width:{bands[i].widthPct}%;"
+                            >
+                              {#if lg.src}
+                                <!-- max-width:none is load-bearing: Tailwind Preflight's
                                    `img { max-width: 100% }` would clamp this to its BAND instead of
                                    the circle, pushing every band after the first entirely outside
                                    its own window - a right half that paints nothing. -->
-                              <img
-                                src={lg.src}
-                                alt=""
-                                class="absolute top-0 h-full max-w-none object-cover"
-                                style="left:{bands[i].imgLeftPct}%;width:{bands[i].imgWidthPct}%;"
-                              />
-                            {:else}
-                              <!-- No logo for this owner: its band keeps its place and shows the
+                                <img
+                                  src={lg.src}
+                                  alt=""
+                                  class="absolute top-0 h-full max-w-none object-cover"
+                                  style="left:{bands[i].imgLeftPct}%;width:{bands[i].imgWidthPct}%;"
+                                />
+                              {:else}
+                                <!-- No logo for this owner: its band keeps its place and shows the
                                    initials, so a missing logo never lets a sibling take the whole
                                    circle - which is what disguised the defect on the export. -->
-                              <span
-                                class="text-2xs flex h-full w-full items-center justify-center font-bold"
-                                style="background:rgba(255,255,255,0.3);color:{fg};"
-                                >{getInitials(lg.name)}</span
-                              >
-                            {/if}
-                          </div>
-                        {/each}
-                      </div>
-                    {/if}
-                    <!-- Event title, centred in whatever the day number left and always above the
+                                <span
+                                  class="text-2xs flex h-full w-full items-center justify-center font-bold"
+                                  style="background:rgba(255,255,255,0.3);color:{fg};"
+                                  >{getInitials(lg.name)}</span
+                                >
+                              {/if}
+                            </div>
+                          {/each}
+                        </div>
+                      {/if}
+                      <!-- Event title, centred in whatever the day number left and always above the
                          watermark.
                          THE CLAMP IS COMPUTED, NOT WRITTEN: `line-clamp-2` was a guess about how
                          much room a slot has, and on a day with three events it is wrong - the
@@ -406,57 +423,106 @@
                          overflowed its centred row in both directions and painted over the day
                          number, which is how "29" still read as "2" after the number got a row of
                          its own. `fitEventText` asks the height instead of assuming it. -->
-                    <div
-                      class="relative z-10 flex min-h-0 flex-1 items-center justify-center"
-                      style="padding:0 {fit.ph}px 2px;"
-                    >
-                      <span
-                        class="text-center font-bold"
-                        title={eventTooltip(ev)}
-                        style="color:{fg};font-size:{fontToken(
-                          fit.fontSize
-                        )};line-height:{EVENT_TITLE_LINE_HEIGHT};{fit.clampCss}">{ev.title}</span
+                      <div
+                        class="relative z-10 flex min-h-0 flex-1 items-center justify-center"
+                        style="padding:0 {fit.ph}px 2px;"
                       >
-                    </div>
-                  </div>
-                {/each}
+                        <span
+                          class="text-center font-bold"
+                          title={eventTooltip(ev)}
+                          style="color:{fg};font-size:{fontToken(
+                            fit.fontSize
+                          )};line-height:{EVENT_TITLE_LINE_HEIGHT};{fit.clampCss}">{ev.title}</span
+                        >
+                      </div>
+                    {/snippet}
+                    {@const blockStyle = `${eventBgStyle(ev)} color:${fg};`}
+                    {@const blockTitle =
+                      ev.status === 'pending'
+                        ? m.calendar_event_pending_title({ title: ev.title })
+                        : eventTooltip(ev)}
+                    {#if onEventClick}
+                      <Button
+                        variant="bare"
+                        class="pointer-events-auto relative z-10 flex flex-1 flex-col overflow-hidden text-left transition-[filter] hover:brightness-110"
+                        style={blockStyle}
+                        title={blockTitle}
+                        onclick={() => {
+                          Log.d(`calendar.grid: event ${ev.id.slice(0, 8)} opened from day ${day}`);
+                          onEventClick(ev);
+                        }}
+                      >
+                        {@render eventInner()}
+                      </Button>
+                    {:else}
+                      <div
+                        class="relative z-10 flex flex-1 flex-col overflow-hidden text-left"
+                        style={blockStyle}
+                        title={blockTitle}
+                      >
+                        {@render eventInner()}
+                      </div>
+                    {/if}
+                  {/each}
 
-                {#if loneSlot === 0}
-                  <!-- The afternoon half of a day whose only event is in the morning. -->
-                  <div class="flex-1"></div>
-                {/if}
+                  {#if loneSlot === 0}
+                    <!-- The afternoon half of a day whose only event is in the morning. -->
+                    <div class="flex-1"></div>
+                  {/if}
 
-                {#if overflowCount > 0}
-                  <div
-                    class="text-text-muted bg-cn-bg text-2xs flex flex-1 items-center justify-center font-bold"
-                  >
-                    <!-- The export's own key, and the wording is already identical: this cell was
+                  {#if overflowCount > 0}
+                    <div
+                      class="text-text-muted bg-cn-bg text-2xs flex flex-1 items-center justify-center font-bold"
+                    >
+                      <!-- The export's own key, and the wording is already identical: this cell was
                          the one place spelling "+N autres" as a French literal in code, which an
                          English reader saw untranslated. -->
-                    {m.calendar_export_more_events({ count: overflowCount })}
-                  </div>
-                {/if}
-              </div>
-            {/if}
+                      {m.calendar_export_more_events({ count: overflowCount })}
+                    </div>
+                  {/if}
+                </div>
+              {/if}
 
-            <!-- The quiet half of the same rule: a break day that already carries events has no
+              <!-- The quiet half of the same rule: a break day that already carries events has no
                  room for a word across it, so it says so with a strip along its bottom edge. -->
-            {#if mark === 'strip'}
-              <div
-                class="pointer-events-none absolute inset-x-0 bottom-0 z-20 h-1"
-                style="background:{eventColors(dayBreaks[0])[0]};"
-              ></div>
-            {/if}
+              {#if mark === 'strip'}
+                <div
+                  class="pointer-events-none absolute inset-x-0 bottom-0 z-20 h-1"
+                  style="background:{eventColors(dayBreaks[0])[0]};"
+                ></div>
+              {/if}
 
-            <!-- Selected ring overlay (always on top) -->
-            {#if selected}
-              <div
-                class="ring-accent/70 pointer-events-none absolute inset-0 z-20 ring-2 ring-inset"
-              ></div>
-            {/if}
-          </button>
-        {/if}
-      {/each}
+              <!-- TODAY IS MARKED BY ITS NUMBER ALONE (accent circle), the selected day by a light tint
+                 of the cell: no ring, no outline (owner, 2026-12-18: fewer lines). -->
+
+              {#if onAddDay}
+                <!-- "+ ajouter": shown on hover, on keyboard focus and on the selected day (a finger has
+                   no hover). It only seeds the form with the date: nothing is published by it. -->
+                <Button
+                  variant="bare"
+                  class="bg-accent text-on-accent text-2xs pointer-events-auto absolute right-1.5 bottom-1.5 z-30 rounded-full px-2 py-0.5 font-bold shadow-sm transition-opacity group-hover:opacity-100 focus-visible:opacity-100 {selected
+                    ? 'opacity-100'
+                    : 'opacity-0'}"
+                  aria-label={m.calendar_day_add_aria({
+                    date: new Intl.DateTimeFormat(getLocale(), {
+                      weekday: 'long',
+                      day: 'numeric',
+                      month: 'long',
+                    }).format(square),
+                  })}
+                  onclick={() => {
+                    Log.d(`calendar.grid: add requested on day ${day}`);
+                    onAddDay(day);
+                  }}
+                  data-add-day={day}
+                >
+                  {m.calendar_day_add_button()}
+                </Button>
+              {/if}
+            </div>
+          {/if}
+        {/each}
+      </div>
     </div>
   </div>
 {/if}

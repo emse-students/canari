@@ -24,6 +24,7 @@ function fakeAgenda(scheduleLayout = false) {
   return {
     calls,
     scheduleLayout,
+    rolling: scheduleLayout ? {} : null,
     focusDate: new Date(2026, 0, 1),
     selectedDay: 4 as number | null,
     reload: vi.fn(async () => void calls.push('reload')),
