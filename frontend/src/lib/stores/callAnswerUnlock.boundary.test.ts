@@ -234,6 +234,7 @@ describe('S5: the surfaces outside the page render are each classified', () => {
     LeaveInAppBrowser: 'replaces the whole app in an in-app browser; no session there',
     PlatformGateOverlay: 'update and maintenance gate; its one action signs out',
     IdentitySplitOverlay: 'a fixed text and a sign-out button',
+    SectionBackdrop: 'a decorative layer, aria-hidden, no account content',
     MlsFatalErrorBanner: 'a fixed error text; its actions reload or clear the error',
     CallBanner: 'the call itself, which the hold is for',
     ConnectionAnnouncer: 'the connection state, no account data',
