@@ -47,6 +47,14 @@ export const CHARACTER_FIELDS: readonly CharacterField[] = [
 
 export const CHARACTER_MOODS: readonly CharacterMood[] = ['happy', 'joy', 'think', 'worried'];
 
+/**
+ * The grand uniform keeps its original navy tunic for this outfit colour; the others mix theirs into
+ * the cloth (`characterArt.ts`). So that colour is NAMED navy for the uniform, whatever the shared
+ * colour row says (`characterOptionName`).
+ */
+export const UNIFORM_NAVY_COLOUR = 0;
+const UNIFORM_OUTFIT = 0;
+
 /** The `code` of a refused character, shared with the server. */
 export const CANAQUIZ_CHARACTER_INVALID = 'CANAQUIZ_CHARACTER_INVALID';
 
@@ -211,6 +219,17 @@ export interface CharacterSlot {
   field: CharacterField;
   label: () => string;
   names: readonly (() => string)[];
+}
+
+/** The name of the option a spec has chosen in a row: the colour row says what the outfit really is. */
+export function characterOptionName(slot: CharacterSlot, spec: CanaquizCharacter): string {
+  if (
+    slot.field === 'outfitColor' &&
+    spec.outfit === UNIFORM_OUTFIT &&
+    spec.outfitColor === UNIFORM_NAVY_COLOUR
+  )
+    return m.canaquiz_char_outfitcolor_navy();
+  return slot.names[spec[slot.field]]();
 }
 
 /** The picker's rows, in the order the mock-up shows them. */

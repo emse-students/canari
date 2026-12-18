@@ -1,7 +1,12 @@
 import { Log } from '$lib/utils/Log';
 import { BlobUrlPool } from '$lib/utils/blobUrlPool';
 import { mirrorAvatarToNative } from '$lib/utils/avatarMirror';
-import { avatarPhotoPresence, forgetAvatarPresence } from '$lib/utils/avatarPresence';
+import {
+  avatarPhotoPresence,
+  forgetAvatarPresence,
+  forgetAvatarVersion,
+  knownAvatarVersion,
+} from '$lib/utils/avatarPresence';
 import { registerPerReaderCache } from '$lib/utils/sharedCache';
 import { avatarUrl } from '$lib/utils/avatarUrl';
 
@@ -32,8 +37,9 @@ const RETIRED_CACHE_NAME = 'canari-user-avatars-v1';
  * change and nothing here is told when it does, so a changed photo shows once its blob has been idle
  * this long (or on the next app load, or reader change). Not a fresh-for-N-minutes promise for a
  * face that is never idle: while any mount holds it, it is not revalidated - as before.
- * A per-user version in the URL would remove the window entirely, but the presence answer carries
- * only ids (see the wiki), so this stops here.
+ * The presence answer now carries each photo's VERSION and the URL names it (an address with its
+ * version is cached for a year), so the window is what bounds how long this session keeps a version:
+ * it leaves with the bytes (`onDrop` below), and the next mount learns the current one.
  */
 export const AVATAR_WARM_MS = 3 * 60 * 1000;
 /** About a screen of lists' worth of faces; the idlest go first beyond it (avatars are ~5-16 KB). */
@@ -47,6 +53,9 @@ const blobs = new BlobUrlPool({
   evictDelayMs: AVATAR_WARM_MS,
   maxEntries: AVATAR_POOL_MAX_ENTRIES,
   maxBytes: Infinity,
+  // THE STALENESS BOUND SURVIVES THE VERSIONED URL: a face's version leaves with its bytes, so a
+  // remount after the warm window asks presence again and a changed photo has a new URL.
+  onDrop: forgetAvatarVersion,
 });
 // Another account must never be drawn the previous reader's warm faces.
 registerPerReaderCache(() => blobs.dropIdle());
@@ -151,7 +160,7 @@ export type AvatarDisplay =
 async function loadAvatar(userId: string): Promise<AvatarDisplay> {
   // BUILT AT THE REQUEST, from the ONE helper: the URL carries the avatar token held right now, so a
   // token adopted while this face sat warm is the one the next load sends.
-  const url = avatarUrl(userId);
+  const url = avatarUrl(userId, Date.now(), knownAvatarVersion(userId));
   // The id, cut, in every line below - never the URL, which carries the viewer's token.
   const who = userId.slice(0, 8);
   try {

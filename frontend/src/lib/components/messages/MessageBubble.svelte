@@ -152,9 +152,9 @@
      * Whether a `memberAdded` notice offers "Envoyer l'historique des messages" for this added user
      * (`canOfferHistoryTo`, the newcomer predicate). Absent where no grant can be made from here.
      */
-    offerHistoryTo?: (userId: string) => boolean;
-    /** Opens the history grant for `userId` (`HistoryGrantDialog`). */
-    onSendHistory?: (userId: string) => void;
+    offerHistoryTo?: (userId: string, noticeId: string) => boolean;
+    /** Opens the history grant for the people a notice added (`HistoryGrantDialog`). */
+    onSendHistory?: (userIds: string[]) => void;
     /** Called when the user triggers the reply action. */
     onReply?: (messageId: string) => void;
     /**
@@ -420,8 +420,18 @@
    */
   let historyGrantTargets = $derived(
     notice?.event === 'memberAdded' && offerHistoryTo && onSendHistory
-      ? (notice.targets ?? []).filter((t) => offerHistoryTo(t))
+      ? (notice.targets ?? []).filter((t) => offerHistoryTo(t, messageId))
       : []
+  );
+  /**
+   * Everyone this addition named but the viewer: the dialog lists them all, and says for each one
+   * who already has the history or left (the button itself is drawn only while someone can still
+   * receive it).
+   */
+  let historyGrantPeople = $derived(
+    (notice?.targets ?? []).filter(
+      (t) => t.trim().toLowerCase() !== currentUserId?.trim().toLowerCase()
+    )
   );
   /**
    * A call row with a typed outcome is worded from it, in the active locale (`callRecordDisplayText`);
@@ -1272,21 +1282,23 @@
       {/if}
       {#if historyGrantTargets.length > 0}
         <div class="mt-1 flex flex-wrap justify-center gap-1">
-          {#each historyGrantTargets as target (target)}
-            <Button
-              variant="soft"
-              size="compact"
-              data-testid="history-grant-button"
-              onclick={() => onSendHistory?.(target)}
-            >
-              <History size={12} strokeWidth={2.5} />
-              {historyGrantTargets.length > 1
-                ? m.chat_history_grant_button_for({
-                    name: noticeNames[target] ?? peekUserDisplayName(target) ?? '',
-                  })
-                : m.chat_history_grant_button()}
-            </Button>
-          {/each}
+          <!-- ONE button for the whole addition: a dialog lists the people (owner, 2026-12-17). -->
+          <Button
+            variant="soft"
+            size="compact"
+            data-testid="history-grant-button"
+            onclick={() => onSendHistory?.(historyGrantPeople)}
+          >
+            <History size={12} strokeWidth={2.5} />
+            {historyGrantTargets.length === 1
+              ? m.chat_history_grant_button_for({
+                  name:
+                    noticeNames[historyGrantTargets[0]] ??
+                    peekUserDisplayName(historyGrantTargets[0]) ??
+                    '',
+                })
+              : m.chat_history_grant_button_many()}
+          </Button>
         </div>
       {/if}
       {#if notice?.event === 'historyGranted'}

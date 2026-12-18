@@ -36,6 +36,14 @@ describe('editorOptionState', () => {
 
   it('sees a file question', () => {
     expect(editorOptionState({ ...EMPTY, items: [{ type: 'file' }] }).hasFileQuestion).toBe(true);
+    expect(
+      editorOptionState({ ...EMPTY, items: [{ type: 'single_choice', options: [{ quota: 3 }] }] })
+        .hasOptionQuota
+    ).toBe(true);
+    expect(
+      editorOptionState({ ...EMPTY, items: [{ type: 'single_choice', options: [{}] }] })
+        .hasOptionQuota
+    ).toBe(false);
   });
 });
 

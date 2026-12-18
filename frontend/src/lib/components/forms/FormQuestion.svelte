@@ -52,6 +52,8 @@
     optionModifier?: (item: FormItem, opt: FormOption) => number;
     /** Whether this option leads to a combination the form does not offer. Defaults to never. */
     optionClosed?: (opt: FormOption) => boolean;
+    /** Whether this option has no place left (G-QUOTA): shut and badged "Complet". Defaults to never. */
+    optionFull?: (opt: FormOption) => boolean;
     /** Days a FILE question's file is kept after the answer, said under the picker. */
     fileRetentionDays?: number;
     /** Told whenever a FILE question starts or stops uploading, so the page can hold the send. */
@@ -87,6 +89,7 @@
     currency = 'eur',
     optionModifier = (_item, opt) => opt.priceModifier,
     optionClosed = () => false,
+    optionFull = () => false,
     fileRetentionDays = FILE_RETENTION_DEFAULT_DAYS,
     onUploadingChange,
     uploadFile = (itemId, file, transport) => uploadFormAnswerFile(formId, itemId, file, transport),
@@ -196,21 +199,27 @@
     fileError = null;
   }
 
+  /** A closed combination or a full option: shut either way. */
+  const shut = (opt: FormOption) => optionClosed(opt) || optionFull(opt);
+
   /**
    * A dropdown's choices, each read as the option label plus what it changes: closed, or its
    * supplement. An option saved without an id falls back to its label, as a `<select>` did.
    */
   function dropdownOptions(): PickerOption[] {
     return orderedOptions.map((opt) => {
-      const closed = optionClosed(opt);
+      const full = optionFull(opt);
+      const closed = optionClosed(opt) || full;
       const modifier = optionModifier(item, opt);
-      const suffix = closed
-        ? ` - ${m.form_grid_cell_unavailable()}`
-        : modifier > 0
-          ? ` (+${formatAmount(modifier, currency)})`
-          : modifier < 0
-            ? ` (${formatAmount(modifier, currency)})`
-            : '';
+      const suffix = full
+        ? ` - ${m.form_option_full()}`
+        : closed
+          ? ` - ${m.form_grid_cell_unavailable()}`
+          : modifier > 0
+            ? ` (+${formatAmount(modifier, currency)})`
+            : modifier < 0
+              ? ` (${formatAmount(modifier, currency)})`
+              : '';
       return { value: opt.id ?? opt.label, label: `${opt.label}${suffix}`, disabled: closed };
     });
   }
@@ -292,7 +301,14 @@
      hidden when closed: an option that vanishes reads as a bug, and the person needs to see the
      choice exists but is closed to them. -->
 {#snippet optionBadge(opt: FormOption)}
-  {#if optionClosed(opt)}
+  {#if optionFull(opt)}
+    <span
+      class="text-text-muted bg-cn-border/50 flex shrink-0 items-center gap-1 rounded-full px-2 py-0.5 text-xs font-bold"
+      data-testid="option-full-badge"
+    >
+      <Ban size={11} />{m.form_option_full()}
+    </span>
+  {:else if optionClosed(opt)}
     <span
       class="text-text-muted bg-cn-border/50 flex shrink-0 items-center gap-1 rounded-full px-2 py-0.5 text-xs font-bold"
     >
@@ -400,7 +416,7 @@
         <label
           class="flex cursor-pointer items-center gap-3 rounded-2xl border-2 px-4 py-3 transition-all select-none {selected
             ? 'border-accent-icon bg-accent/8'
-            : 'border-cn-border hover:border-accent/60 bg-cn-bg'} {disabled || optionClosed(opt)
+            : 'border-cn-border hover:border-accent/60 bg-cn-bg'} {disabled || shut(opt)
             ? 'cursor-not-allowed opacity-60'
             : ''}"
         >
@@ -410,7 +426,7 @@
               value={opt.id}
               bind:group={value}
               class="accent-accent h-4 w-4 shrink-0 rounded"
-              disabled={disabled || optionClosed(opt)}
+              disabled={disabled || shut(opt)}
             />
           {:else}
             <input
@@ -419,7 +435,7 @@
               value={opt.id}
               bind:group={value}
               class="accent-accent h-4 w-4 shrink-0"
-              disabled={disabled || optionClosed(opt)}
+              disabled={disabled || shut(opt)}
             />
           {/if}
           <span class="text-text-main flex-1 text-sm font-medium">{opt.label}</span>

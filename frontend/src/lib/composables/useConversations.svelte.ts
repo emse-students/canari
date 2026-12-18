@@ -143,6 +143,18 @@ import { holdOwnMembershipCommit } from '$lib/utils/chat/ownMembershipCommit';
 import { holdsGroupState } from '$lib/utils/chat/groupUsability';
 import { MemberRemovalNotCommittedError } from '$lib/utils/chat/memberRemovalError';
 import { compareMessageOrder } from '$lib/utils/chat/messageOrder';
+import { messageTime } from '$lib/utils/chat/messageTime';
+import { canonicalUserId } from '$lib/mls-client/leafIdentity';
+import {
+  grantStanding,
+  grantedNewcomersIn,
+  isMemberAddedRow,
+  latestAdditionOf,
+  rowsBefore,
+  sendableBefore,
+  storeHoldsSendableBefore,
+  type GrantStanding,
+} from '$lib/utils/chat/historyOffer';
 import { channelSearchMatches } from '$lib/utils/chat/threadSearch';
 import { comparePageKeys, oldestPageKey } from '$lib/db/messagePayload';
 import { parseReadWatermarks } from '$lib/utils/chat/readState';
@@ -3438,17 +3450,139 @@ export function useConversations() {
    * this composable holds for the selected group, and gated on the served client floor
    * (`floorDrawsGrantNotice`: every admitted build must draw the grant's notice, principle 1).
    */
-  function canSendHistoryTo(userId: string, selfId: string): boolean {
+  function canSendHistoryTo(userId: string, selfId: string, noticeId?: string): boolean {
     const key = selectedContact;
     const minClientVersion = getAppVersionCheck()?.minClientVersion ?? null;
     noteHistoryGrantFloor(minClientVersion);
-    return canOfferHistoryTo({
+    const offered = canOfferHistoryTo({
       conversation: key ? conversations.get(key) : null,
       target: userId,
       self: selfId,
       members: groupMembers,
       minClientVersion,
     });
+    if (!offered) return false;
+    // Someone who already received it is not offered it again.
+    if (historyGrantStanding(userId) !== 'available') return false;
+    // Only the person's LATEST addition carries the button: an earlier one is a window long closed.
+    const rows = (key ? conversations.get(key)?.messages : undefined) ?? [];
+    if (latestAdditionOf(rows, canonicalUserId(userId), canonicalUserId) !== noticeId) return false;
+    // A button that would send nothing is not shown: a message must stand before this addition.
+    return (
+      key !== null &&
+      noticeId !== undefined &&
+      messageStandsBeforeNotice(key, noticeId, selfId) === true
+    );
+  }
+
+  /**
+   * Where `userId` stands for a grant in the selected group: `left` (off the roster), `received` (a
+   * `historyGranted` notice names them in the rows held), else `available`. Read by the dialog, which
+   * shows the first two as such and does not tick them.
+   */
+  function historyGrantStanding(userId: string): GrantStanding {
+    const key = selectedContact;
+    const rows = (key ? conversations.get(key)?.messages : undefined) ?? [];
+    const who = canonicalUserId(userId);
+    return grantStanding(who, {
+      onRoster: groupMembers.some((mm) => canonicalUserId(mm) === who),
+      grantedTo: grantedNewcomersIn(rows, canonicalUserId),
+    });
+  }
+
+  /**
+   * Per account and notice: whether this device's store holds a readable message before it, read
+   * with the number of rows held before the notice (`rowsBefore`). A YES STAYS YES. A NO is read
+   * again only when that number changes - an older page or restored rows arrived; a live row can
+   * never precede an existing notice, so it never re-walks the store. Keyed by account: another
+   * account's answer is never read.
+   */
+  const offerBasis = new SvelteMap<string, { before: number; value: boolean }>();
+  // Plain, untracked bookkeeping: the effect that starts the reads must not read what it writes.
+  // eslint-disable-next-line svelte/prefer-svelte-reactivity -- must stay untracked, see above
+  const offerInFlight = new Set<string>();
+  // eslint-disable-next-line svelte/prefer-svelte-reactivity -- must stay untracked, see above
+  const memberAddedById = new Map<string, boolean>();
+  let lastOfferScan = '';
+
+  /** {@link isMemberAddedRow}, answered once per message id (a row's content never changes kind). */
+  function isMemberAddedRowMemo(row: { id: string; content: string }): boolean {
+    let v = memberAddedById.get(row.id);
+    if (v === undefined) {
+      v = isMemberAddedRow(row);
+      memberAddedById.set(row.id, v);
+    }
+    return v;
+  }
+
+  /**
+   * THE FACT BEHIND "SEND THE HISTORY", read WITHOUT writing anything (it runs inside a `$derived`):
+   * `true` when a readable message (`isHistoryCarriedRow`) is held before the notice, or when the
+   * store read ({@link startHistoryOfferReads}) answered yes for the rows held now; `false` while
+   * it is unanswered - nothing is offered on a guess, and nothing is timed.
+   */
+  function messageStandsBeforeNotice(key: string, noticeId: string, account: string): boolean {
+    const convo = conversations.get(key);
+    const notice = convo?.messages.find((m) => m.id === noticeId);
+    if (!convo || !notice) return false;
+    const at = messageTime(notice);
+    if (sendableBefore(convo.messages, at)) return true;
+    const known = offerBasis.get(`${account}|${noticeId}`);
+    // A stored YES is final whatever `before` became; only a NO is tied to the rows it was read on.
+    return known?.value === true;
+  }
+
+  /**
+   * Starts, for every `memberAdded` notice of the selected conversation that the rows held do not
+   * answer, the ONE store walk that does (`storeHoldsSendableBefore`), and stores its verdict. Called
+   * from an `$effect` of the page (never from a render: it writes), so it re-runs when rows change;
+   * an answer already held for the same rows is not read again.
+   */
+  function startHistoryOfferReads(
+    ctx: Pick<ConversationContext, 'storage' | 'deviceKeyB64' | 'userId' | 'log'>
+  ): void {
+    const key = selectedContact;
+    const convo = key ? conversations.get(key) : undefined;
+    const { storage, deviceKeyB64, userId, log } = ctx;
+    if (!key || !convo || !storage || isChannelConversationId(key)) return;
+    // The effect re-runs at every row; the scan is repeated only when the rows held changed in
+    // number (an older page, a restore, a new notice), and each row's envelope is read once.
+    const scanned = `${userId}|${key}|${convo.messages.length}`;
+    if (scanned === lastOfferScan) return;
+    lastOfferScan = scanned;
+    for (const notice of convo.messages) {
+      if (!isMemberAddedRowMemo(notice)) continue;
+      const at = messageTime(notice);
+      if (sendableBefore(convo.messages, at)) continue;
+      const before = rowsBefore(convo.messages, at);
+      const cacheKey = `${userId}|${notice.id}`;
+      const known = offerBasis.get(cacheKey);
+      if (known && (known.value || known.before === before)) continue;
+      const flight = `${cacheKey}@${before}`;
+      if (offerInFlight.has(flight)) continue;
+      offerInFlight.add(flight);
+      log(
+        `[HISTORY_GRANT] ${key.slice(0, 8)}... reading the store for a message before the addition`
+      );
+      void storeHoldsSendableBefore(
+        (cursor) => storage.getMessagesPage(convo.id, deviceKeyB64, OLDER_MESSAGES_PAGE, cursor),
+        oldestPageKey(convo.messages),
+        at,
+        OLDER_MESSAGES_PAGE
+      )
+        .then((value) => {
+          offerBasis.set(cacheKey, { before, value });
+          log(
+            `[HISTORY_GRANT] ${key.slice(0, 8)}... ${value ? 'a message precedes the addition - offered' : 'nothing precedes the addition - not offered'}`
+          );
+        })
+        .catch((e: unknown) => {
+          console.error(
+            `[HISTORY_GRANT] store read for the offer failed: ${String(e).slice(0, 120)}`
+          );
+        })
+        .finally(() => offerInFlight.delete(flight));
+    }
   }
 
   /**
@@ -3474,9 +3608,25 @@ export function useConversations() {
   async function handleSendHistory(newcomer: string, since: number, ctx: ConversationContext) {
     const key = selectedContact;
     const convo = key ? conversations.get(key) : undefined;
-    if (!key || !convo || !canSendHistoryTo(newcomer, ctx.userId)) {
-      ctx.log(`[HISTORY_GRANT] no grant to ${newcomer.slice(0, 8)} from here - not offered`);
-      return;
+    // The standing is read again here: a retry of a dialog must never send a person's grant twice,
+    // and the roster may have lost them since the dialog opened.
+    const standing = historyGrantStanding(newcomer);
+    if (
+      !key ||
+      !convo ||
+      standing !== 'available' ||
+      !canOfferHistoryTo({
+        conversation: convo,
+        target: newcomer,
+        self: ctx.userId,
+        members: groupMembers,
+        minClientVersion: getAppVersionCheck()?.minClientVersion ?? null,
+      })
+    ) {
+      ctx.log(
+        `[HISTORY_GRANT] no grant to ${newcomer.slice(0, 8)} from here - not offered (${standing})`
+      );
+      throw new Error(`no grant to ${newcomer.slice(0, 8)} from here (${standing})`);
     }
     await grantHistoryToNewcomer({
       mlsService: ctx.ensureMls(),
@@ -4088,6 +4238,8 @@ export function useConversations() {
     /** Renames the currently selected group and broadcasts the change. */
     handleRenameGroup,
     canSendHistoryTo,
+    startHistoryOfferReads,
+    historyGrantStanding,
     handleSendHistory,
     /** Sets the currently selected group's avatar and broadcasts the change. */
     handleSetGroupImage,

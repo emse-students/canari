@@ -31,6 +31,10 @@ to 50-60%, which is 2.4:1 in LIGHT; the test skips light until the owner picks a
 
 ## The tu voice
 
+**Exception (owner, 2026-12-18):** the public forms an outside guest fills and the VSS reporting pages say **vous**. They are matched by key
+family in `frenchVoice.test.ts` (`vss_*`, `form_guest_*`, any `*_guest*` key, `form_view_anonymous_notice`), so a new guest string
+(file uploads included) is exempt and a member string is not. The sweep must never rewrite them: keep main's value on a merge.
+
 Every French string of `messages/fr.json` outside `legal_*` and `seo_legal*` (the legal texts, the privacy policy and the store
 texts keep their own formal voice for good, owner 2026-12-17) says tu: the pronouns, AND the second person plural verbs and
 imperatives that carry no pronoun ("Réessayez", "choisissez-en"), plural variants included. `styles/frenchVoice.test.ts` walks every

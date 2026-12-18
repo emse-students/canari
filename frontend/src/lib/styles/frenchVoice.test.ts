@@ -13,7 +13,9 @@
  *    except `NOT_A_VERB` below and a past participle after ont / sont / sauvegardes.
  *
  * EXEMPT FOR GOOD: `legal_*` and `seo_legal*` (the legal texts, the privacy policy and the store texts
- * keep their own formal voice, owner 2026-12-17). There is NO count-based exemption: a family left to
+ * keep their own formal voice, owner 2026-12-17), and the two pages a stranger meets: the public
+ * forms an outside guest fills (`form_guest_*`, any `*_guest*` key, the anonymous-form notice) and
+ * the VSS reporting pages (`vss_*`), which say "vous" (owner, 2026-12-18). There is NO count-based exemption: a family left to
  * convert later breaks the moment another pull request merges into the same file.
  *
  * A sentence TRULY addressed to several people is listed in `SEVERAL` by key, with the reason.
@@ -34,6 +36,12 @@ const NOT_A_VERB = new Set(['chez', 'assez', 'nez', 'rez', 'lez']);
 
 /** Legal and store texts: formal for good. */
 const LEGAL = /^(?:legal_|seo_legal)/;
+
+/**
+ * The pages a stranger meets say "vous" (owner, 2026-12-18): the public forms an outside guest
+ * fills, and the VSS reporting pages. Matched by key family, so a new string lands in the right voice.
+ */
+const VOUS_PAGES = /^(?:vss_|form_guest_|form_view_anonymous_notice$)|_guest(?:_|$)/;
 
 /** Keys truly addressed to several people, with why. None today. */
 const SEVERAL: Record<string, string> = {};
@@ -84,10 +92,19 @@ describe('the French voice is "tu"', () => {
     expect(strings(plural)).toEqual(['Réessayez', 'ok']);
   });
 
+  it('exempts the guest forms and the VSS pages by key family, and nothing else', () => {
+    expect(VOUS_PAGES.test('vss_privacy_title')).toBe(true);
+    expect(VOUS_PAGES.test('form_guest_submit_failed')).toBe(true);
+    expect(VOUS_PAGES.test('form_file_error_size_guest')).toBe(true);
+    expect(VOUS_PAGES.test('form_view_anonymous_notice')).toBe(true);
+    expect(VOUS_PAGES.test('form_list_title')).toBe(false);
+    expect(VOUS_PAGES.test('settings_title')).toBe(false);
+  });
+
   it('has no "vous" and no plural verb outside the legal texts', () => {
     const bad: string[] = [];
     for (const [key, value] of Object.entries(fr)) {
-      if (LEGAL.test(key) || key in SEVERAL) continue;
+      if (LEGAL.test(key) || VOUS_PAGES.test(key) || key in SEVERAL) continue;
       for (const text of strings(value)) {
         const o = offences(text);
         if (o.length > 0) bad.push(`${key}: ${o.join(', ')}`);
