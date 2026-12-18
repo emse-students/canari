@@ -378,8 +378,11 @@ vulnerabilities:
     purls:
       - "pkg:apk/alpine/busybox@1.38.0-r9"
       - "pkg:apk/alpine/busybox-binsh@1.38.0-r9"
+      - "pkg:apk/alpine/ssl_client@1.38.0-r9"
       - "pkg:apk/alpine/busybox@1.37.0-r31"
       - "pkg:apk/alpine/busybox-binsh@1.37.0-r31"
+      - "pkg:apk/alpine/ssl_client@1.37.0-r31"
       - "pkg:apk/alpine/busybox@1.37.0-r30"
       - "pkg:apk/alpine/busybox-binsh@1.37.0-r30"
-    statement: "BusyBox 1.38.0-r9 in adminer:6.3.2 and postgres:18-alpine, 1.37.0-r31 in nginx:1.31.10-alpine and oven/bun:1.4.5-alpine, 1.37.0-r30 in redis:8.12-alpine: a heap overflow in `wget` when it resumes an FTP download. Nothing in the estate runs busybox wget against FTP: the only wget calls are healthchecks on http://127.0.0.1 (nginx), and no entrypoint or service fetches an ftp:// URL (read 2026-12-18). Fixed in Alpine's 1.37.0-r34/r35 and 1.38.0-r12, not yet in any upstream image of these pins (read 2026-12-18); remove when the pins are rebuilt - the rescan retires the entry itself."
+      - "pkg:apk/alpine/ssl_client@1.37.0-r30"
+    statement: "BusyBox (and its ssl_client helper) 1.38.0-r9 in adminer:6.3.2 and postgres:18-alpine, 1.37.0-r31 in nginx:1.31.10-alpine and oven/bun:1.4.5-alpine, 1.37.0-r30 in redis:8.12-alpine: a heap overflow in `wget` when it resumes an FTP download. Nothing in the estate runs busybox wget against FTP: the only wget calls are healthchecks on http://127.0.0.1 (nginx), and no entrypoint or service fetches an ftp:// URL (read 2026-12-18). Fixed in Alpine's 1.37.0-r34/r35 and 1.38.0-r12, not yet in any upstream image of these pins (read 2026-12-18); remove when the pins are rebuilt - the rescan retires the entry itself."
