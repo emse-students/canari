@@ -6,6 +6,9 @@ use wasm_bindgen::prelude::*;
 mod pin_crypto;
 pub use pin_crypto::*;
 
+mod vss;
+pub use vss::*;
+
 // --- Custom Logger that calls JS function `window.wasm_bindings_log(level, msg)` ---
 
 #[wasm_bindgen]

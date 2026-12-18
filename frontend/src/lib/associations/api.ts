@@ -923,6 +923,17 @@ export async function listAggregatedCalendarFeed(opts: {
 }
 
 /**
+ * Signed in - ONE agenda event by id, as the reader's own agenda would show it (a notification or
+ * push names an event this way). The server's agenda rules decide: an event the reader may not see
+ * and one that is gone are the same 404.
+ */
+export async function getCalendarEventById(eventId: string): Promise<AssociationCalendarFeedEvent> {
+  return request<AssociationCalendarFeedEvent>(
+    `/api/associations/calendar/events/${encodeURIComponent(eventId)}`
+  );
+}
+
+/**
  * The spaces (formation x campus) the signed-in reader's agenda reaches: the options of the agenda's
  * space filter. A reading aid for a view setting - it grants and refuses nothing.
  */
