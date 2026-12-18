@@ -57,11 +57,44 @@ const pkg = JSON.parse(readFileSync(resolve(here, '../../../package.json'), 'utf
 /** `1.6.4-alpha.3` -> `1-6-4`: the version a what's-new id must name. */
 const baseVersionId = (v: string) => v.replace(/-.*$/, '').replaceAll('.', '-');
 
+/** The version the store notes are written for: the `version: X.Y.Z` first line of store/whats-new.txt. */
+const storeNotesVersion = (notes: string): string | null =>
+  /^version:\s*(\S+)\s*$/m.exec(notes)?.[1] ?? null;
+const storeNotes = readFileSync(resolve(here, '../../../../store/whats-new.txt'), 'utf8');
+
+/**
+ * The problem a declared news (or NO_NEWS_FOR) has with a version, or null when it matches. One
+ * function so the real check and its mutation proof below run the same code.
+ */
+function newsMismatch(ids: string[], noNewsFor: string | null, version: string): string | null {
+  const base = `whats-new-${baseVersionId(version)}`;
+  if (ids.length === 0) return noNewsFor === version ? null : `no news declared for ${version}`;
+  return ids.every((id) => id.replace(/-mail$/, '') === base) ? null : `stale news for ${version}`;
+}
+
 describe("what's new is declared for THIS version only", () => {
+  it('follows the store notes: the declared news names the version of store/whats-new.txt', () => {
+    const notesVersion = storeNotesVersion(storeNotes);
+    expect(notesVersion, 'store/whats-new.txt needs a first line "version: X.Y.Z"').not.toBeNull();
+    const ids = GUIDES.filter((g) => g.news).map((g) => g.id as string);
+    expect(
+      newsMismatch(ids, NO_NEWS_FOR, notesVersion as string),
+      `store/whats-new.txt is for ${notesVersion}: move the what's-new guide (or NO_NEWS_FOR) with it`
+    ).toBeNull();
+  });
+
+  it('bites: a news of the previous version fails against the new store notes', () => {
+    expect(storeNotesVersion('version: 1.11.2\nNouveau :\n- x')).toBe('1.11.2');
+    expect(newsMismatch(['whats-new-1-11-1'], null, '1.11.2')).not.toBeNull();
+    expect(newsMismatch(['whats-new-1-11-2', 'whats-new-1-11-2-mail'], null, '1.11.2')).toBeNull();
+    expect(newsMismatch([], '1.11.1', '1.11.2')).not.toBeNull();
+    expect(newsMismatch([], '1.11.2', '1.11.2')).toBeNull();
+  });
+
   it('names the base version of frontend/package.json in every declared id', () => {
     for (const g of GUIDES.filter((x) => x.news)) {
       // A version's news may be split in two ids: the general one, and `-mail` for a step that waits
-      // on a server mode (guides/whatsNew1111.ts).
+      // on a server mode (guides/whatsNew1112.ts).
       expect(g.id.replace(/-mail$/, ''), `${g.id} is stale for app ${pkg.version}`).toBe(
         `whats-new-${baseVersionId(pkg.version)}`
       );
