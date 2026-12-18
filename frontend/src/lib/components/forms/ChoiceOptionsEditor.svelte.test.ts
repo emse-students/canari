@@ -25,6 +25,33 @@ function render(props: Record<string, unknown>) {
   return target;
 }
 
+describe('ChoiceOptionsEditor - the quota per option (G-QUOTA)', () => {
+  it('draws one places field per option where the answers are stored by the forms service', () => {
+    const target = render({ offerQuota: true });
+    expect(target.querySelectorAll('[data-testid="option-quota-input"]').length).toBe(1);
+  });
+
+  it('draws none where it is not offered (a booking space)', () => {
+    const target = render({});
+    expect(target.querySelector('[data-testid="option-quota-input"]')).toBeNull();
+  });
+
+  it('draws none for the "Autre" option, whose text is free', () => {
+    const target = document.body.appendChild(document.createElement('div'));
+    const item = {
+      id: 'q',
+      options: [
+        { id: 'a', label: 'A' },
+        { id: 'o', label: 'Autre', other: true },
+      ],
+    };
+    const c = mount(ChoiceOptionsEditor, { target, props: { item, offerQuota: true } });
+    mounted.push(() => unmount(c));
+    flushSync();
+    expect(target.querySelectorAll('[data-testid="option-quota-input"]').length).toBe(1);
+  });
+});
+
 describe('ChoiceOptionsEditor - the price offer', () => {
   it('offers to add a price while payment is off, and asks the page to switch it on', () => {
     const onEnablePayment = vi.fn();

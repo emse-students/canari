@@ -30,6 +30,7 @@ import {
 } from '../form-files.service';
 import { SUPPORTED_QUESTION_TYPES } from './question-types';
 import { isFormBlock } from '../form-blocks';
+import { OPTION_QUOTA_MAX } from '../option-quota';
 import { QUESTION_IMAGE_ALT_MAX_LENGTH, QUESTION_IMAGE_URL_RE } from '../form-item-images.service';
 import {
   ANSWER_MAX_SELECTIONS,
@@ -107,6 +108,17 @@ export class FormOptionDto {
   @IsBoolean()
   @IsOptional()
   other?: boolean;
+
+  /**
+   * How many answers may pick this option (G-QUOTA, `option-quota.ts`): a whole number, absent for
+   * an unlimited option. Honoured on a choice question's option only, never on an anonymous form -
+   * the save drops it elsewhere and refuses it there (`FORM_ANONYMOUS_OPTION_QUOTA`).
+   */
+  @IsInt()
+  @Min(1)
+  @Max(OPTION_QUOTA_MAX)
+  @IsOptional()
+  quota?: number;
 }
 
 export class FormItemDto {

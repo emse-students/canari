@@ -4,6 +4,7 @@
   import { Euro, Plus, X } from '@lucide/svelte';
   import { m } from '$lib/paraglide/messages';
   import { Log } from '$lib/utils/Log';
+  import { OPTION_QUOTA_MAX } from '$lib/forms/optionQuota';
 
   /**
    * THE OPTIONS OF A CHOICE QUESTION (single choice, checkboxes, drop-down), each with its price
@@ -12,7 +13,21 @@
    */
   interface Props {
     /** The question, mutated in place: its `options` are what this edits. */
-    item: { id?: string; options?: { id?: string; label: string; priceModifier?: number }[] };
+    item: {
+      id?: string;
+      options?: {
+        id?: string;
+        label: string;
+        priceModifier?: number;
+        quota?: number;
+        other?: boolean;
+      }[];
+    };
+    /**
+     * Whether an option may be limited to a number of answers (G-QUOTA). False where the answers are
+     * not stored by the forms service (a booking space).
+     */
+    offerQuota?: boolean;
     /** Whether an option may carry a price supplement. */
     showPriceModifier?: boolean;
     /**
@@ -29,7 +44,13 @@
     onEnablePayment?: () => void;
   }
 
-  let { item, showPriceModifier = false, pricedByGrid = false, onEnablePayment }: Props = $props();
+  let {
+    item,
+    showPriceModifier = false,
+    pricedByGrid = false,
+    onEnablePayment,
+    offerQuota = false,
+  }: Props = $props();
 
   /** The offer: payment is off, and nothing else says why no option can carry a price. */
   const offersPrice = $derived(!showPriceModifier && !pricedByGrid && !!onEnablePayment);
@@ -69,6 +90,13 @@
     {#if priced}
       <div class="text-text-muted text-2xs flex gap-2 font-semibold sm:text-xs">
         <span class="w-20 text-right">{m.form_builder_price_public_header()}</span>
+      </div>
+    {/if}
+    {#if offerQuota}
+      <div class="text-text-muted text-2xs flex gap-2 font-semibold sm:text-xs">
+        <span class="w-20 text-right" title={m.form_option_quota_hint()}
+          >{m.form_option_quota_label()}</span
+        >
       </div>
     {/if}
   </div>
@@ -128,6 +156,19 @@
               />
             </div>
           {/if}
+          {#if offerQuota && !opt.other}
+            <div class="w-20 shrink-0" data-testid="option-quota-input">
+              <Input
+                type="number"
+                placeholder={m.form_option_quota_placeholder()}
+                bind:value={opt.quota}
+                step="1"
+                min="1"
+                max={OPTION_QUOTA_MAX}
+                aria-label={m.form_option_quota_label()}
+              />
+            </div>
+          {/if}
           <button
             class="ui-icon-button text-text-muted rounded-xl transition-colors hover:bg-red-500/10 hover:text-red-500"
             onclick={() => removeOption(idx)}
@@ -146,6 +187,17 @@
             placeholder={m.form_builder_option_placeholder()}
             class={fieldClass}
           />
+          {#if offerQuota && !opt.other}
+            <Input
+              type="number"
+              label={m.form_option_quota_label()}
+              bind:value={opt.quota}
+              step="1"
+              min="1"
+              max={OPTION_QUOTA_MAX}
+              placeholder={m.form_option_quota_placeholder()}
+            />
+          {/if}
           {#if priced}
             <div>
               <label for="opt-price-{opt.id}" class="text-text-muted text-2xs mb-1 block font-bold"

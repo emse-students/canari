@@ -3,6 +3,7 @@ import { hasAnswerFormat } from './answerFormat';
 import { PRODUCT_GRID_TYPE, productGridRequiredOnSave } from './productGridContract';
 import { editorProductGrid, productGridPayload } from './productGridEditor';
 import { formBlockPayload, isFormBlock } from './formBlocks';
+import { quotaPayload } from './optionQuota';
 
 /**
  * What every form payload of this editor carries: it draws each priced grid's "Obligatoire" switch
@@ -116,12 +117,16 @@ export function toFormItemsPayload(items: any[], gridSwitch: boolean): FormItem[
       options: hasOptions
         ? (item.options ?? [])
             .filter((opt: any) => opt.label?.trim())
-            .map((opt: any) => ({
+            .map(({ quota, ...opt }: any) => ({
               ...opt,
               priceModifier:
                 pricesOptions && opt.priceModifier != null
                   ? Math.round(opt.priceModifier * 100)
                   : 0,
+              // A limited option on a choice question; an empty or invalid field sends no key.
+              ...(pricesOptions && !opt.other && quotaPayload(quota) !== undefined
+                ? { quota: quotaPayload(quota) }
+                : {}),
             }))
         : [],
       rows: (item.rows ?? [])
