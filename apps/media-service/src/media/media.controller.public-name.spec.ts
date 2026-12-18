@@ -63,8 +63,22 @@ describe('GET public/:id - the true name of a public image', () => {
     const r = reply();
     const { controller } = build('image/jpeg');
     await controller.downloadPublic(`${ID}.webp`, req(`${ID}.webp`), r.res);
-    expect(r.raw.redirect).toHaveBeenCalledWith(301, `/api/media/public/${ID}.jpg`);
+    expect(r.raw.redirect).toHaveBeenCalledWith(301, `/api/media/public/${ID}.jpg?v=3`);
     expect(r.raw.send).not.toHaveBeenCalled();
+  });
+
+  it('redirects from a fixed prefix: a trailing slash or an upper-case extension cannot loop', async () => {
+    // The router hands the handler the segment WITHOUT its trailing slash; the request URL keeps it.
+    for (const [asked, url] of [
+      [`${ID}.webp`, `${ID}.webp/`],
+      [`${ID}.WEBP`, `${ID}.WEBP`],
+    ]) {
+      const r = reply();
+      const { controller } = build('image/png');
+      await controller.downloadPublic(asked, req(url), r.res);
+      expect(r.raw.redirect).toHaveBeenCalledWith(301, `/api/media/public/${ID}.png?v=3`);
+      expect(r.headers['Cache-Control']).toMatch(/immutable/);
+    }
   });
 
   it('is a 404 for an absent object, whatever the name', async () => {

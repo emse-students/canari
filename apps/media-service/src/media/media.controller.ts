@@ -616,9 +616,18 @@ export class MediaController {
     }
     const truth = trueExtensionOf(result.contentType);
     if (extension !== null && truth !== null && extension !== truth) {
-      const path = req.originalUrl.split('?')[0].replace(/[^/]+$/, `${id}.${truth}`);
+      // BUILT FROM A FIXED PREFIX, never from the request's own path: a trailing slash or any other
+      // spelling of the same route would otherwise be copied into the Location and loop for ever.
+      // The query (`?v=` buster) is kept; the 301 is as immutable as the 200 it points at.
+      const query = req.originalUrl.includes('?')
+        ? req.originalUrl.slice(req.originalUrl.indexOf('?'))
+        : '';
       this.logger.debug(`public asset ${id} asked as .${extension}, it is .${truth} - redirected`);
-      res.redirect(301, path);
+      res.setHeader(
+        'Cache-Control',
+        `public, max-age=${PUBLIC_ASSET_CACHE_MAX_AGE_SEC}, immutable`
+      );
+      res.redirect(301, `/api/media/public/${id}.${truth}${query}`);
       return;
     }
     res.setHeader('Content-Type', result.contentType);
