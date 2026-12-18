@@ -62,7 +62,7 @@
             : ''}"
         >
           {dayLabel(group.date)}{#if isToday(group.date)}
-            <span class="font-semibold normal-case"> · {m.calendar_upcoming_today()}</span>{/if}
+            <span class="ml-1 font-semibold normal-case">· {m.calendar_upcoming_today()}</span>{/if}
         </h3>
         <ul>
           {#each group.events as ev (ev.id)}

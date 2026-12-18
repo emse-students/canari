@@ -4,7 +4,6 @@
   import { associationLogoSrc, type AssociationCalendarFeedEvent } from '$lib/associations/api';
   import {
     BREAK_LABEL_ANGLE,
-    DAY_NUM_H,
     EVENT_TITLE_LINE_HEIGHT,
     breakMark,
     daySlotLayout,
@@ -182,7 +181,14 @@
    * 128px against a cell 127px wide, where the export gives a 154px cell 123px. Taller than the
    * sheet's proportion on purpose - the user asked for height, and for the same legibility.
    */
-  const CELL_H = 128;
+  const CELL_H = 140;
+
+  /**
+   * The neutral band along the top of every day, holding its number (owner, 2026-12-18). Events start
+   * BELOW it and never cover the number, so a full month reads as a row of separate days. The slot
+   * arithmetic fits titles into what is left, `CELL_H - DAY_BAND_H`.
+   */
+  const DAY_BAND_H = 24;
 
   /**
    * The floor the screen imposes on the shared fitter, and the reason is written in `app.css`:
@@ -240,7 +246,7 @@
       </div>
 
       <!-- Day cells -->
-      <div class="grid grid-cols-7" role="grid" aria-label={m.calendar_month_grid_label()}>
+      <div class="grid grid-cols-7 gap-0.5" role="grid" aria-label={m.calendar_month_grid_label()}>
         {#each calendarCells as day, i (i)}
           <!-- A SQUARE OUTSIDE THE MONTH IS NOT DRAWN (user, 2026-09-23: *"on peut supprimer les
              cases qui ne contiennent pas de jour"*), exactly as the PDF sheet no longer draws it.
@@ -261,17 +267,13 @@
                lone event splits the cell in two - `daySlotLayout` decides both. -->
             {@const square = new Date(focusDate.getFullYear(), focusDate.getMonth(), day)}
             {@const layout = cellLayout(visible, overflowCount, square)}
-            {@const slotH = Math.floor(CELL_H / (layout.nSlots || 1))}
+            {@const slotH = Math.floor((CELL_H - DAY_BAND_H) / (layout.nSlots || 1))}
             {@const loneSlot =
               visible.length === 1 && overflowCount === 0 && layout.nSlots === 2
                 ? layout.slotOf[0]
                 : null}
             {@const selected = selectedDay === day}
             {@const today = isTodaySquare(day)}
-            <!-- The grid rules with a right and a bottom border per cell, so the line to the LEFT of
-               a day belongs to its neighbour. Now that an out-of-month neighbour draws nothing, the
-               1st would open onto no edge at all - this cell draws that one itself. -->
-            {@const leftIsUndrawn = i % 7 > 0 && calendarCells[i - 1] === null}
             <!-- THE CELL IS A DIV AND THE DAY IS A BUTTON BENEATH ITS CONTENT, because an event block is
                a button too (a button inside a button is not valid, and a click on the block must not
                also select the day). Everything drawn above `z-0` lets a click through to the day
@@ -280,12 +282,14 @@
               role="gridcell"
               aria-selected={selected}
               data-day={day}
-              style="min-height:{CELL_H}px;"
-              class="group border-cn-border/20 relative overflow-hidden border-r border-b text-left transition-colors {leftIsUndrawn
-                ? 'border-l'
-                : ''} {isWeekend(i) ? 'bg-cn-bg/50' : 'bg-cn-surface'} {selected
-                ? 'bg-accent/10'
-                : 'hover:bg-cn-bg'}"
+              style="min-height:{CELL_H}px;{dayBreaks.length > 0
+                ? `background-image:repeating-linear-gradient(135deg,${eventColors(dayBreaks[0])[0]}26 0 5px,transparent 5px 10px);`
+                : ''}"
+              class="group relative flex flex-col overflow-hidden text-left transition-colors {isWeekend(
+                i
+              )
+                ? 'bg-cn-bg/50'
+                : 'bg-cn-surface'} {selected ? 'bg-accent/10' : 'hover:bg-cn-bg'}"
             >
               <Button
                 variant="bare"
@@ -298,12 +302,17 @@
                   selectedDay = selectedDay === day ? null : day;
                 }}
               />
-              {#if dayEvents.length === 0}
-                <!-- Empty cell: the day number, in the corner it has always held. -->
+              <!-- THE DAY NUMBER LIVES IN ITS OWN NEUTRAL BAND, never on a coloured block. -->
+              <div
+                class="pointer-events-none relative z-10 flex shrink-0 items-center pl-1.5"
+                style="height:{DAY_BAND_H}px;"
+              >
                 <span
-                  class="pointer-events-none absolute top-1.5 left-2 z-10 flex h-6 min-w-6 items-center justify-center rounded-full text-xs leading-none font-bold
+                  class="flex h-5 min-w-5 items-center justify-center rounded-full text-xs leading-none font-bold
  {today ? 'bg-accent text-on-accent' : 'text-text-muted'}">{day}</span
                 >
+              </div>
+              {#if dayEvents.length === 0}
                 <!-- A BREAK IS A WORD WRITTEN ACROSS THE DAY, the sheet's rendering and the Canva's
                    before it. `breakMark` is the shared rule, so this grid cannot stamp where the
                    page it previews would stripe. The colour is the break owner's accent rather
@@ -321,52 +330,29 @@
               {:else}
                 <!-- Events fill the entire cell, split equally - except a lone event, which takes
                    the half its start hour names and leaves the other as background. -->
-                <div class="pointer-events-none absolute inset-0 flex flex-col">
+                <div class="pointer-events-none relative flex min-h-0 flex-1 flex-col gap-px">
                   {#if loneSlot === 1}
-                    <!-- The morning half of a day whose only event is in the afternoon. It is empty,
-                       so it is where the day number goes: the number always belongs to the FIRST
-                       slot, and that slot is no longer guaranteed to hold an event. -->
-                    <div class="relative flex-1">
-                      <span
-                        class="absolute top-1.5 left-2 flex h-6 min-w-6 items-center justify-center rounded-full text-xs leading-none font-bold
- {today ? 'bg-accent text-on-accent' : 'text-text-muted'}">{day}</span
-                      >
-                    </div>
+                    <!-- The morning half of a day whose only event is in the afternoon. -->
+                    <div class="flex-1"></div>
                   {/if}
-                  {#each visible as ev, ei (ev.id)}
+                  {#each visible as ev (ev.id)}
                     {@const colors = eventColors(ev)}
                     {@const fg = contrastColor(colors[0])}
                     {@const logos = eventLogos(ev)}
-                    <!-- The first slot spends `DAY_NUM_H` on the day number, so its title has that
-                       much less height to fit into - the export's own arithmetic. -->
-                    {@const fit = fitEventText(
-                      ei === 0 && loneSlot !== 1 ? slotH - DAY_NUM_H : slotH,
-                      SCREEN_MIN_FONT
-                    )}
+                    {@const fit = fitEventText(slotH, SCREEN_MIN_FONT)}
                     <!-- A PENDING EVENT IS TOLD BY ITS DASHED OUTLINE AND TITLE, NEVER BY OPACITY: the
                        50 % it wore dimmed the text with the fill (grey on dark purple, unreadable),
                        while `fg` is already the contrast pair of this very fill. -->
                     {#snippet eventInner()}
-                      <!-- Day number on the first slot, IN ITS OWN ROW rather than pinned to the
-                         corner. The export does exactly this (`calendarExport.ts`, `DAY_NUM_H = 20`
-                         above a `flex:1` title), and the reason is the one this view walked into: a
-                         corner span is invisible to the centred title beside it, so at 182px cells
-                         the two merely happened not to meet, and once the month moved beside a rail
-                         and the cell became 128px a long title ran straight over the number - "29"
-                         read as "2". A row the title cannot enter removes the overlap by
-                         construction, where the `px-5` inset it replaces only reserved slack. -->
-                      {#if ei === 0 && loneSlot !== 1}
-                        <div
-                          class="relative z-10 shrink-0 pt-1 pl-1.5"
-                          style="height:{DAY_NUM_H}px;"
-                        >
-                          <span
-                            class="text-2xs inline-flex h-5 min-w-5 items-center justify-center rounded-full leading-none font-bold {today
-                              ? 'bg-accent text-on-accent'
-                              : ''}"
-                            style={today ? '' : `color:${fg};`}>{day}</span
-                          >
-                        </div>
+                      <!-- A PROPOSED EVENT IS STRIPED, NOT OUTLINED (owner, 2026-12-18: fewer lines): a
+                           translucent diagonal hatch over its own colour, so the text keeps the
+                           contrast pair of the fill and nothing is drawn around the block. -->
+                      {#if ev.status === 'pending'}
+                        <span
+                          class="pointer-events-none absolute inset-0 z-0"
+                          style="background-image:repeating-linear-gradient(135deg,rgba(255,255,255,0.3) 0 6px,transparent 6px 12px);"
+                          aria-hidden="true"
+                        ></span>
                       {/if}
                       <!-- Logo watermark: one centred circle, or that same circle split into one band
                          per owner for a co-owned event. Never a row of small separate logos. -->
@@ -453,11 +439,7 @@
                         >
                       </div>
                     {/snippet}
-                    {@const blockStyle = `${eventBgStyle(ev)} color:${fg};${
-                      ev.status === 'pending'
-                        ? `outline:1.5px dashed ${fg};outline-offset:-2px;`
-                        : ''
-                    }`}
+                    {@const blockStyle = `${eventBgStyle(ev)} color:${fg};`}
                     {@const blockTitle =
                       ev.status === 'pending'
                         ? m.calendar_event_pending_title({ title: ev.title })
