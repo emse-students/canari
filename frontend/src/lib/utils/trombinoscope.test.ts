@@ -46,12 +46,12 @@ describe('buildTrombinoscopeHtml', () => {
     expect(host.querySelector('img')).toBeNull();
   });
 
-  it('absolutizes an own media reference', () => {
+  it('absolutizes an own media reference, under its true name (the stored value stays bare)', () => {
     const host = render(
       buildTrombinoscopeHtml(asso({ logoUrl: '/api/media/public/m-1?v=2' }), [], {})
     );
     expect(host.querySelector('img')?.getAttribute('src')).toMatch(
-      /^https?:\/\/[^/]+\/api\/media\/public\/m-1\?v=2$/
+      /^https?:\/\/[^/]+\/api\/media\/public\/m-1\.webp\?v=2$/
     );
   });
 

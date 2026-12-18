@@ -7,7 +7,7 @@ import {
 } from '$lib/associations/partnershipCodes';
 import { Log } from '$lib/utils/Log';
 import { getToken } from '$lib/stores/auth';
-import { coreUrl, mediaUrl, socialUrl } from '$lib/utils/apiUrl';
+import { coreUrl, mediaUrl, socialUrl, withTrueImageName } from '$lib/utils/apiUrl';
 import { imageSrcOrNull } from '$lib/utils/imageSrc';
 import {
   setAssociationSuperAdmin,
@@ -569,7 +569,7 @@ export function associationLogoSrc(logoUrl: string | null | undefined): string |
   const u = imageSrcOrNull(logoUrl);
   if (u === null) return null;
   if (u.startsWith('/')) {
-    return `${mediaPublicBaseUrl()}${u}`;
+    return `${mediaPublicBaseUrl()}${withTrueImageName(u)}`;
   }
   return u;
 }

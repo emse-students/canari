@@ -54,7 +54,7 @@ path parameter is declared `opaque` for `route-params.coverage.spec.ts` (the gua
 | POST | `/api/media/upload/public` | JWT | public image re-encoded to WebP (EXIF dropped, orientation applied): 256 px, or 1600 px with multipart field `size=content` |
 | POST/DELETE | `/api/media/upload/chunk/init`, `chunk/:id`, `chunk/:id/complete`, `chunk/:id` | JWT | legacy append-only chunk upload (still called for blobs over 8 MiB that are not queued) |
 | POST/PUT/GET/DELETE | `/api/media/upload/session`, `session/:id/parts/:index`, `session/:id`, `session/:id/complete`, `session/:id` | JWT | resumable streamed upload ([streaming upload](media-streaming-upload.md)) |
-| GET | `/api/media/public/:id` | none | a public asset (cached one year) |
+| GET | `/api/media/public/:id[.webp\|.png\|.jpg]` | none | a public asset (cached one year). The bare id is the old address; the TRUE name (`<id>.webp`) is what clients emit, same object and headers, a wrong extension is a 301 to the true one ([decision](../decisions/2026-12-18/public-images-carry-their-true-name.md)) |
 | GET | `/api/media/:id` | JWT | ciphertext, streamed; one `Range` answers `206`/`416` |
 | POST | `/api/media/touch` | JWT | refresh the retention clock of media the device holds locally |
 | POST | `/api/media/chat-reel/:id/hold`, DELETE `/api/media/chat-reel/:id` | JWT | place / release the sender's chat hold on a reel ([holds](media-retention.md#reel-files-and-holds)) |
