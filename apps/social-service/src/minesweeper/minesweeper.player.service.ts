@@ -152,6 +152,8 @@ export class MinesweeperPlayerService {
       let filled = 0;
       let unreadable = 0;
       for (const row of rows) {
+        // ONE reason per unreadable win, one error line: a replay that throws, one that is no win, or a store that fails.
+        let reason: string | null = null;
         let facts = null;
         try {
           const moves = row.packedMoves ? unpackMoves(row.packedMoves) : row.moves;
@@ -167,47 +169,55 @@ export class MinesweeperPlayerService {
                 moves.map((m) => ({ type: m.type, x: m.x, y: m.y }))
               )
             : null;
+          if (!facts) reason = 'no longer replays to a win';
         } catch (err) {
-          this.logger.error(
-            `minesweeper facts replay threw score=${row.scoreId} user=${row.userId}: ${String(err)}`
-          );
+          reason = `replay threw: ${String(err)}`;
         }
-        if (!facts) {
-          // A win that no longer replays is a defect upstream: it is reported ONCE and never tried again.
+        if (facts) {
+          try {
+            // A savepoint per row: a failing store rolls back THIS row only, never the batch (which would be retried
+            // and reported every tick for ever).
+            await em.transaction(async (row_em) => {
+              // The earlier facts are kept where they exist (the submit wrote them from the same replay).
+              await row_em.query(
+                `UPDATE minesweeper_scores SET
+                   "flagsPlaced" = $2,
+                   "guessCount" = COALESCE("guessCount", $3),
+                   "flagActions" = COALESCE("flagActions", $4),
+                   "wastedMoves" = COALESCE("wastedMoves", $5),
+                   "wrongFlags" = COALESCE("wrongFlags", $6),
+                   "allMinesFlagged" = COALESCE("allMinesFlagged", $7),
+                   "hasEight" = COALESCE("hasEight", $8)
+                 WHERE id = $1 AND "flagsPlaced" IS NULL`,
+                [
+                  row.scoreId,
+                  facts.flagsPlaced,
+                  facts.guessCount,
+                  facts.flagActions,
+                  facts.wastedMoves,
+                  facts.wrongFlags,
+                  facts.allMinesFlagged,
+                  facts.hasEight,
+                ]
+              );
+            });
+            filled++;
+          } catch (err) {
+            reason = `facts could not be stored: ${String(err)}`;
+          }
+        }
+        if (reason !== null) {
+          // A win that cannot be read is a defect upstream: reported ONCE and never tried again.
           await em.query(`UPDATE minesweeper_scores SET "factsUnreadable" = true WHERE id = $1`, [
             row.scoreId,
           ]);
           this.logger.error(
-            `minesweeper facts unreadable score=${row.scoreId} user=${row.userId}: marked, not retried`
+            `minesweeper facts unreadable score=${row.scoreId} user=${row.userId}: ${reason}; marked, not retried`
           );
           unreadable++;
-          touched.add(row.userId);
-          continue;
         }
-        // The earlier facts are kept where they exist (the submit wrote them from the same replay).
-        await em.query(
-          `UPDATE minesweeper_scores SET
-             "flagsPlaced" = $2,
-             "guessCount" = COALESCE("guessCount", $3),
-             "flagActions" = COALESCE("flagActions", $4),
-             "wastedMoves" = COALESCE("wastedMoves", $5),
-             "wrongFlags" = COALESCE("wrongFlags", $6),
-             "allMinesFlagged" = COALESCE("allMinesFlagged", $7),
-             "hasEight" = COALESCE("hasEight", $8)
-           WHERE id = $1 AND "flagsPlaced" IS NULL`,
-          [
-            row.scoreId,
-            facts.flagsPlaced,
-            facts.guessCount,
-            facts.flagActions,
-            facts.wastedMoves,
-            facts.wrongFlags,
-            facts.allMinesFlagged,
-            facts.hasEight,
-          ]
-        );
-        filled++;
         touched.add(row.userId);
+        // Let the other requests in between two replays, whatever the replay's outcome.
         await new Promise<void>((done) => setImmediate(done));
       }
       const left = filled + unreadable === 0 ? 0 : await this.pendingCount(em);

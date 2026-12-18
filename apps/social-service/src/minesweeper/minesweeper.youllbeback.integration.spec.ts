@@ -267,19 +267,33 @@ maybe('minesweeper "You\'ll be back" against PostgreSQL', () => {
     await raw('c1a', 'c1', 900, 40);
     await raw('c1b', 'c1', 700, 41);
     await raw('c2a', 'c2', 6_000, 42);
-    const first = (await achievements.refresh('c1')).map((k) => k.id);
-    expect(first).toEqual(expect.arrayContaining(['topgun', 'king', 'highlander', 'back']));
+    // Silent by type: a refresh announces nothing, it only writes the rows.
+    expect(await achievements.refresh('c1')).toBeUndefined();
+    const held1 = (
+      await q(`SELECT achievement FROM minesweeper_achievements WHERE "userId" = 'c1'`)
+    ).rows.map((r) => r.achievement);
+    expect(held1).toEqual(expect.arrayContaining(['topgun', 'king', 'highlander', 'back']));
     expect((await roles('c1', 'king'))[0].scoreId).toBe(scoreIds.get('c1b'));
-    const second = (await achievements.refresh('c2')).map((k) => k.id);
-    expect(second).toContain('topgun');
-    expect(second).not.toContain('king');
-    expect(second).not.toContain('highlander');
+    expect(await achievements.refresh('c2')).toBeUndefined();
+    const held2 = (
+      await q(`SELECT achievement FROM minesweeper_achievements WHERE "userId" = 'c2'`)
+    ).rows.map((r) => r.achievement);
+    expect(held2).toContain('topgun');
+    expect(held2).not.toContain('king');
+    expect(held2).not.toContain('highlander');
     // c3 passes c1 afterwards: c1 keeps the events (a badge is never taken for another person's act).
     await raw('c3a', 'c3', 200, 43);
     await achievements.refresh('c1');
     expect(await roles('c1', 'king')).toHaveLength(1);
     // And refreshing again adds nothing.
-    expect(await achievements.refresh('c1')).toEqual([]);
+    const rowsBefore = (await q(`SELECT count(*)::int AS n FROM minesweeper_achievements`)).rows[0]
+      .n;
+    await achievements.refresh('c1');
+    expect((await q(`SELECT count(*)::int AS n FROM minesweeper_achievements`)).rows[0].n).toBe(
+      rowsBefore
+    );
+    // A settle (the player's own read) is silent too.
+    expect(await achievements.settle('c2')).toBeUndefined();
     // Only the removal of its OWN credited score revokes it.
     await service.removeScore(scoreIds.get('c1b')!, 'admin');
     takeLogged('warn', /^minesweeper score removed id=[0-9a-f-]{36} user=c1 /);

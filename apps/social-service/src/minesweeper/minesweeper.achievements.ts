@@ -32,29 +32,14 @@ interface AchievementDef {
   kind: AchievementKind;
   tiers: number;
   secret: boolean;
-  /**
-   * When the entry joined the catalogue, for the meta "any%" only: a holder of the meta earned before this instant is
-   * not asked for it ({@link derivedAchievements}), so growing the catalogue takes the meta from nobody.
-   */
-  since?: Date;
 }
 
-const def = (
-  id: string,
-  kind: AchievementKind,
-  tiers = 0,
-  secret = false,
-  since?: Date
-): AchievementDef => ({
+const def = (id: string, kind: AchievementKind, tiers = 0, secret = false): AchievementDef => ({
   id,
   kind,
   tiers,
   secret,
-  since,
 });
-
-/** "You'll be back" joined the catalogue with the release carrying migration 231 (owner, 2026-12-17); no deploy precedes it. */
-const YOULLBEBACK_SINCE = new Date('2026-12-19T00:00:00Z');
 
 /** The whole catalogue, in the order of the families of the app (the owner's list of 2026-12-16). */
 export const CATALOGUE: readonly AchievementDef[] = [
@@ -72,7 +57,7 @@ export const CATALOGUE: readonly AchievementDef[] = [
   def('magritte', 'win'),
   def('infinity', 'win', 3),
   def('back', 'event'),
-  def('youllbeback', 'event', 0, false, YOULLBEBACK_SINCE),
+  def('youllbeback', 'event'),
   def('topgun', 'event'),
   def('highlander', 'event'),
   def('king', 'event'),
@@ -423,14 +408,17 @@ function gamesOf(wins: readonly WinFacts[], losses: readonly LossFacts[], now: D
  * the next one that justifies it rather than revoking it.
  *
  * `metaEarnedAt` is when the player earned "any%" (null if they hold it not): the meta is judged against the
- * catalogue of that date, so a later addition never takes it away, while a removed score still does.
+ * catalogue of that date, so a later addition never takes it away, while a removed score still does. `addedAt` is when
+ * each entry JOINED the catalogue, read from the table a migration stamps (`minesweeper_catalogue_epochs`, written by
+ * the migration that ships the entry, so no deploy date is ever guessed in code); an entry it does not list is old.
  */
 export function derivedAchievements(
   wins: readonly WinFacts[],
   losses: readonly LossFacts[] = [],
   now: Date = new Date(),
   held: ReadonlySet<string> = new Set(),
-  metaEarnedAt: Date | null = null
+  metaEarnedAt: Date | null = null,
+  addedAt: ReadonlyMap<string, Date> = new Map()
 ): Derived[] {
   const ordered = wins
     .filter((w) => w.excluded !== true)
@@ -518,8 +506,7 @@ export function derivedAchievements(
     (d) =>
       d.id !== 'anypct' &&
       (metaEarnedAt === null ||
-        d.since === undefined ||
-        d.since.getTime() <= metaEarnedAt.getTime())
+        (addedAt.get(d.id)?.getTime() ?? Number.NEGATIVE_INFINITY) <= metaEarnedAt.getTime())
   ).every((d) =>
     d.tiers > 0
       ? have.has(`${d.id}:${d.tiers}`)

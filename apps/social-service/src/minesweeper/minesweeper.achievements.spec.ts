@@ -73,9 +73,10 @@ const keys = (
   wins: WinFacts[],
   losses: LossFacts[] = [],
   held: string[] = [],
-  metaEarnedAt: Date | null = null
+  metaEarnedAt: Date | null = null,
+  addedAt: ReadonlyMap<string, Date> = new Map([['youllbeback', new Date('2026-12-18T09:00:00Z')]])
 ) =>
-  derivedAchievements(wins, losses, NOW, new Set(held), metaEarnedAt)
+  derivedAchievements(wins, losses, NOW, new Set(held), metaEarnedAt, addedAt)
     .map((d) => `${d.id}:${d.tier}`)
     .sort();
 /** `count` lost games, one every `gapMs`, from `from`. */
@@ -469,7 +470,9 @@ describe('the judge', () => {
       expect(keys([], [], lacking, before)).toContain('anypct:0');
       // Nobody holds it yet: the whole catalogue, the newcomer included, is asked for.
       expect(keys([], [], lacking, null)).not.toContain('anypct:0');
+      // Earned after the entry joined (2026-12-18 in this table): it is asked for, whatever day that was.
       expect(keys([], [], lacking, new Date('2026-12-20T10:00:00Z'))).not.toContain('anypct:0');
+      expect(keys([], [], lacking, new Date('2026-12-18T08:59:00Z'))).toContain('anypct:0');
     });
 
     it('"Any%" is still revoked when what it counted goes (a removed score), whatever its date', () => {
@@ -591,6 +594,8 @@ function build(
           rows.delete(k(u, a, t));
           return [];
         }
+        // The epochs of the catalogue (a holder of the meta only): none in this fake, every entry is old.
+        if (sql.includes('FROM minesweeper_catalogue_epochs')) return [];
         // The current-standing events (a settle) are judged on the stored scores, which this fake does not hold.
         if (sql.includes('/* ach:current-best */')) return [];
         if (sql.includes('/* ach:back */')) return opts.back ? [{ id: params[1] }] : [];

@@ -8808,8 +8808,8 @@
   "minesweeper_totals_pace_value": "{pace} coups/s",
   "minesweeper_totals_note_self": "Seules tes victoires classées sont comptées : le serveur ne reçoit pas les coups d'une partie perdue.",
   "minesweeper_totals_note_other": "Seules ses victoires classées sont comptées.",
-  "minesweeper_totals_partial_self": "Drapeaux, paris et victoires sans drapeau : lus sur {counted} de tes {wins} victoires pour l'instant. Le reste se lit en arrière-plan.",
-  "minesweeper_totals_partial_other": "Drapeaux, paris et victoires sans drapeau : lus sur {counted} de ses {wins} victoires pour l'instant.",
+  "minesweeper_totals_partial_self": "Drapeaux, paris et victoires sans drapeau : lus sur {counted} de tes {wins} victoires lisibles pour l'instant. Le reste se lit en arrière-plan.",
+  "minesweeper_totals_partial_other": "Drapeaux, paris et victoires sans drapeau : lus sur {counted} de ses {wins} victoires lisibles pour l'instant.",
   "minesweeper_duration_hm": "{hours} h {minutes}",
   "minesweeper_duration_min": "{minutes} min",
   "minesweeper_duration_sec": "{seconds} s"

@@ -172,19 +172,20 @@ export class MinesweeperAchievementsService {
   /**
    * The player's achievements brought to the CURRENT state, with their revocations, under their lock: the rank events
    * their standing NOW justifies ({@link awardCurrentEventsIn}), then a full reconcile. What the facts drain runs for a
-   * player once the replays of their older wins are read. NEVER throws (logged at error, the next read heals it).
+   * player once the replays of their older wins are read. SILENT BY TYPE (owner, 2026-12-18): it returns nothing, so no
+   * caller can announce what a catch-up credited; only a game's own award (`judgeNewWin`, `declare`) returns keys.
+   * NEVER throws (logged at error, the next read heals it).
    */
-  async refresh(userId: string): Promise<AchievementKey[]> {
+  async refresh(userId: string): Promise<void> {
     try {
-      return await this.withPlayerLock(userId, undefined, async (em) => {
-        const events = await this.awardCurrentEventsIn(userId, em);
-        return [...events, ...(await this.reconcileIn(userId, em))];
+      await this.withPlayerLock(userId, undefined, async (em) => {
+        await this.awardCurrentEventsIn(userId, em);
+        await this.reconcileIn(userId, em);
       });
     } catch (err) {
       this.logger.error(
         `minesweeper achievements refresh failed user=${userId}: ${err instanceof Error ? err.message : String(err)}`
       );
-      return [];
     }
   }
 
@@ -314,12 +315,21 @@ export class MinesweeperAchievementsService {
         .map((h) => achievementKey({ id: h.achievement, tier: h.tier }))
     );
     const metaRow = heldByKey.get(achievementKey({ id: 'anypct', tier: 0 }));
+    // The catalogue's epochs matter only to a player who holds the meta (see `derivedAchievements`).
+    const addedAt = new Map<string, Date>();
+    if (metaRow) {
+      const epochs = (await em.query(
+        `SELECT achievement, "addedAt" FROM minesweeper_catalogue_epochs`
+      )) as Array<{ achievement: string; addedAt: Date }>;
+      for (const e of epochs) addedAt.set(e.achievement, new Date(e.addedAt));
+    }
     const derived = derivedAchievements(
       wins,
       losses,
       new Date(),
       standing,
-      metaRow ? new Date(metaRow.earnedAt) : null
+      metaRow ? new Date(metaRow.earnedAt) : null,
+      addedAt
     );
     const wanted = new Set(derived.map(achievementKey));
 

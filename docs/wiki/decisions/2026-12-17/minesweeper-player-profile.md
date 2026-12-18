@@ -153,3 +153,19 @@ replay, the slowest tick 10.6 s (ten replays plus the refresh of the players it 
 replays. At one tick every 10 s the real run is about 11 minutes of wall clock, once, then an empty tick costs one read of the
 partial index. The migration-231 SQL catch-up of the events took 0.5 s on 700 scores (about 3 s on 20000, 25 s for the `king`
 statement alone at 20000: it grows with scores squared, and production holds about 700).
+
+## Delta of review (2026-12-18)
+
+- **The catch-up is SILENT, for every kind** (owner, 2026-12-18: no notification, no toast): the background drain, the refreshes,
+  the standing-now events and migration 231 credit win, history, meta and rank events as plain rows. `refresh` and `settle` return
+  nothing (silent by type, tested), the drain ignores what a reconcile unlocked, and the only announcements left are a game's own
+  award (`judgeNewWin`) and a declaration's answer to the end screen. The training medal declared on opening the games page is not
+  shown either.
+- **"any%" is judged against the catalogue of its award date read from durable state**, not from a date in code: migration 231
+  stamps `minesweeper_catalogue_epochs` (`youllbeback`, `now()`), and a holder is not asked for an entry stamped after their own
+  `earnedAt`. A deploy on any day strips nobody; the next entry's migration adds its own row.
+- **A failing store is isolated to its row** (a savepoint per row): the row is marked `factsUnreadable` with ONE error line and the
+  rest of the batch goes on, so a persistent database error cannot become a ten-second error loop. A win that cannot be read
+  yields the scheduler's tick between two replays like any other.
+- **The "N of M" caption counts READABLE wins** (those with a replay, or already read): the three replay-derived tiles say "read
+  over N of your M readable wins"; mines, cells and play time need no replay and cover every win.

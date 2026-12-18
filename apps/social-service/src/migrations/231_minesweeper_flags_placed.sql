@@ -11,6 +11,7 @@
 -- Idempotent for CD.
 --
 -- ROLLBACK. An older image never reads it:
+--   DROP TABLE IF EXISTS minesweeper_catalogue_epochs;
 --   DROP INDEX IF EXISTS idx_minesweeper_scores_facts_pending;
 --   ALTER TABLE minesweeper_scores DROP COLUMN IF EXISTS "factsUnreadable";
 --   ALTER TABLE minesweeper_scores DROP COLUMN IF EXISTS "flagsPlaced";
@@ -24,6 +25,14 @@ ALTER TABLE minesweeper_scores ADD COLUMN IF NOT EXISTS "flagsPlaced" int NULL;
 -- as its error line, so a defective win is reported ONCE and never tried again (and the profile does not count it).
 ALTER TABLE minesweeper_scores ADD COLUMN IF NOT EXISTS "factsUnreadable" boolean NULL;
 
+-- When each achievement joined the catalogue, stamped by the migration that ships it, for the meta "any%": a holder who
+-- earned it BEFORE an entry existed is not asked for that entry, whatever day the deploy happens (no date is written in code).
+CREATE TABLE IF NOT EXISTS minesweeper_catalogue_epochs (
+  achievement varchar(64) PRIMARY KEY,
+  "addedAt" timestamptz NOT NULL DEFAULT now()
+);
+INSERT INTO minesweeper_catalogue_epochs (achievement) VALUES ('youllbeback') ON CONFLICT (achievement) DO NOTHING;
+
 -- The drain's queue: only the wins still waiting for their facts are in this index, so an empty tick is one cheap read.
 CREATE INDEX IF NOT EXISTS idx_minesweeper_scores_facts_pending
   ON minesweeper_scores ("verifiedAt" DESC)
@@ -35,7 +44,7 @@ CREATE INDEX IF NOT EXISTS idx_minesweeper_scores_facts_pending
 -- Gun was in 221: to the EARLIEST win of each player that qualifies, credited to that score (removing it revokes the
 -- badge) and dated by its `verifiedAt`. ON CONFLICT keeps a re-run from touching a row that exists. Banned players and
 -- banned rivals are left out; the review cohort is not known to SQL here (it holds no real player).
--- The meta "any%" is judged against the catalogue of its award date, so nobody holding it loses it for want of this one.
+-- The meta "any%" is judged against the catalogue of its award date (`minesweeper_catalogue_epochs`), so nobody holding it loses it for want of this one.
 -- MEASURED (PostgreSQL 16, synthetic: 1000 players, 20000 scores): this INSERT takes about 5 s, 60000 scores about 25 s
 -- (it grows with scores x rivals, once); the live query of one win takes 0.4 ms on the existing `idx_minesweeper_scores_user`
 -- (an index on (userId, verifiedAt) INCLUDE (durationMs) changed nothing, so none is added).

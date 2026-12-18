@@ -302,7 +302,7 @@ maybe('minesweeper player profile against PostgreSQL', () => {
     expect(await player.drainBatch(50)).toMatchObject({ unreadable: 1 });
     takeLogged(
       'error',
-      /^minesweeper facts unreadable score=[0-9a-f-]{36} user=bob: marked, not retried$/
+      /^minesweeper facts unreadable score=[0-9a-f-]{36} user=bob: .*; marked, not retried$/
     );
     const mark = await q(
       `SELECT "factsUnreadable", "flagsPlaced" FROM minesweeper_scores WHERE id = $1`,
@@ -315,6 +315,34 @@ maybe('minesweeper player profile against PostgreSQL', () => {
     const read = await player.profile('bob', 'bob');
     if (!read.visible) throw new Error('profile hidden');
     expect(read.totals.countedWins).toBe(read.totals.wins);
+  });
+
+  it('a store that fails is isolated to its row: marked once, the rest of the batch goes on, never retried', async () => {
+    const poisoned = await win('dan', 111_111, 10);
+    const fine = await win('dan', 222_222, 11);
+    await q(`CREATE FUNCTION ms_refuse_store() RETURNS trigger LANGUAGE plpgsql AS $$
+      BEGIN RAISE EXCEPTION 'refused store'; END $$`);
+    await q(`CREATE TRIGGER ms_refuse BEFORE UPDATE ON minesweeper_scores
+      FOR EACH ROW WHEN (NEW."flagsPlaced" IS NOT NULL AND NEW."durationMs" = 111111) EXECUTE FUNCTION ms_refuse_store()`);
+    try {
+      expect(await player.drainBatch(50)).toMatchObject({ unreadable: 1 });
+      takeLogged(
+        'error',
+        /^minesweeper facts unreadable score=[0-9a-f-]{36} user=dan: facts could not be stored: .*; marked, not retried$/
+      );
+      const rows = await q(
+        `SELECT id, "flagsPlaced", "factsUnreadable" FROM minesweeper_scores WHERE id = ANY($1)`,
+        [[poisoned, fine]]
+      );
+      const by = Object.fromEntries(rows.rows.map((r) => [r.id, r]));
+      expect(by[poisoned]).toMatchObject({ flagsPlaced: null, factsUnreadable: true });
+      expect(by[fine].flagsPlaced).not.toBeNull();
+      // Persistent, yet terminal: the next tick selects nothing and logs nothing.
+      expect(await player.drainBatch(50)).toEqual({ filled: 0, unreadable: 0 });
+    } finally {
+      await q('DROP TRIGGER ms_refuse ON minesweeper_scores');
+      await q('DROP FUNCTION ms_refuse_store()');
+    }
   });
 
   it('two replicas never replay the same rows: a tick that does not get the global lock does nothing', async () => {
