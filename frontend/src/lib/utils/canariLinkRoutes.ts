@@ -64,6 +64,10 @@ const SECTION_ICONS: ReadonlyArray<readonly [string, LinkIconKey]> = [
   ['/admin', 'shield'],
   ['/search', 'search'],
   ['/lives', 'radio'],
+  // The bureau's reported live chat lines: a live's moderation, so the live's glyph.
+  ['/live-reports', 'radio'],
+  // The abuse-reporting scheme (VSS): a protective service, so the shield glyph.
+  ['/vss', 'shield'],
   ['/associations', 'building'],
   ['/lists', 'building'],
   ['/institutions', 'building'],

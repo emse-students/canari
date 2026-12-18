@@ -323,7 +323,11 @@ async function fetchLivePreview(liveId: string): Promise<CanariLinkPreview> {
       Log.d('LINK_PREVIEW', `live ${liveId}: association not read: ${String(err)}`);
     }
   }
-  by ??= await resolveUserDisplayName(live.broadcasterId).catch(() => null);
+  by ??= await resolveUserDisplayName(live.broadcasterId).catch((err: unknown) => {
+    // The broadcaster's name is garnish: the card is complete without it.
+    Log.d('LINK_PREVIEW', `live ${liveId}: broadcaster name not read: ${String(err)}`);
+    return null;
+  });
   return {
     kind: 'live',
     categoryLabel: m.live_card_badge(),
