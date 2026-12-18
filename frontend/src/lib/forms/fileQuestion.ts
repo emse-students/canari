@@ -19,6 +19,13 @@ export const FILE_QUESTION_TYPE = 'file';
  */
 export const FORM_FILE_MAX_BYTES = MEDIA_REQUEST_BODY_BUDGET_BYTES;
 
+/** A guest's file cap on a public form: 5 MB (`GUEST_FILE_MAX_BYTES` on the server). */
+export const GUEST_FILE_MAX_BYTES = 5 * 1024 * 1024;
+
+/** The `code` of the 429 and 503 a guest's upload meets (`guest-file-limits.ts` on the server). */
+export const GUEST_FILE_FORM_QUOTA = 'GUEST_FILE_FORM_QUOTA';
+export const GUEST_FILE_GLOBAL_QUOTA = 'GUEST_FILE_GLOBAL_QUOTA';
+
 /** The types the server accepts (it reads them from the bytes), as the pre-upload check. */
 export const FORM_FILE_TYPES = ['application/pdf', 'image/jpeg', 'image/png', 'image/webp'];
 
@@ -102,13 +109,20 @@ export function fileQuestionProblem(form: {
  * a WebView decodes HEIC only on Apple's engine, so a conversion would work on one phone in two. iOS
  * itself hands over a JPEG when the picker asks for one, which `accept` does.
  */
-export function pickedFileProblem(file: {
-  name: string;
-  size: number;
-  type: string;
-}): string | null {
+export function pickedFileProblem(
+  file: {
+    name: string;
+    size: number;
+    type: string;
+  },
+  maxBytes: number = FORM_FILE_MAX_BYTES
+): string | null {
   if (HEIC.test(file.type) || HEIC_EXTENSION.test(file.name)) return m.form_file_error_heic();
   if (!FORM_FILE_TYPES.includes(pickedFileType(file))) return m.form_file_error_type();
-  if (file.size > FORM_FILE_MAX_BYTES) return m.form_file_error_size();
+  if (file.size > maxBytes) {
+    return maxBytes === GUEST_FILE_MAX_BYTES
+      ? m.form_file_error_size_guest()
+      : m.form_file_error_size();
+  }
   return null;
 }

@@ -104,8 +104,20 @@ export const ACCOUNT_ERASURE_COVERAGE: Record<string, ErasureDisposition> = {
   'opening_reminders.userId': { action: 'delete' },
   // A form file is its uploader's document: the row goes with the account, and media-service's
   // part of the erasure deletes the blob (class `form-file`, owned by the uploader).
+  // A GUEST's file (migration 223) has no uploader: `uploaderId` is NULL, so this statement never
+  // reaches it, and no account's erasure should - the row names nobody. Its two own columns hold no
+  // account id: `claimHash` is the SHA-256 of a random secret, `guestVisitorKey` a keyed per-form hash
+  // of a network address, cleared when the file is attached and purged with the row within 24 h
+  // otherwise. A guest's `fileName` is the device's own name for a file of someone with no account,
+  // kept as long as the answer's file (the form's retention) like any other guest datum.
   'form_files.uploaderId': { action: 'delete' },
   'form_files.fileName': { action: 'delete', via: 'uploaderId' },
+  'form_files.claimHash': NO_ACCOUNT(
+    'the hash of a guest file claim secret, a random value (migration 223)'
+  ),
+  'form_files.guestVisitorKey': NO_ACCOUNT(
+    'a keyed per-form hash of a guest address, cleared at attach (migration 223)'
+  ),
   // A form question's image (migration 136) belongs to its form, not to whoever uploaded it: the row
   // is the licence of its release, so it stays and only the uploader becomes `[deleted]`. An unbound
   // one (never saved) is then citable by nobody and goes with the hourly reconciliation.

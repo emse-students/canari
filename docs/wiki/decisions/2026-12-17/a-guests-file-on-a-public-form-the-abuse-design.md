@@ -1,8 +1,10 @@
-# A guest's file on a public form: the abuse design (2026-12-17) - RECOMMENDATION, NOTHING BUILT
+# A guest's file on a public form: the abuse design (2026-12-17) - ACCEPTED AND BUILT
 
-**Status: a design with a recommendation, written for the owner to accept or amend. No code, no migration.**
-`assertFileQuestionConfigValid` still refuses a file question on a public form (`FORM_PUBLIC_FILE`), and it
-keeps doing so until this page is accepted.
+**Status: accepted by the owner on 2026-12-17 (the three numbers of rule 3 included, and the 5 MB, 200 files
+and 400 MB per form, 2 GB overall, 24 h purge), built the next day** - how it works is in
+[forms](../../frontend/modules/forms.md#a-guests-file-on-a-public-form-2026-12-17). `FORM_PUBLIC_FILE` is
+dropped from the shared option table; migration 223 is the one additive migration below. What follows is the
+design as it was accepted.
 
 **Charter.** Principle 2 (the essential is never lost: an organiser who asks for a CV must be able to receive it),
 principle 3 and 6 (a guest is not interrogated, nobody is profiled for a form), principle 7 (simple, light: no
