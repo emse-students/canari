@@ -8,7 +8,9 @@
 #       (a) the event is `push`, `workflow_dispatch`, or a `pull_request` whose head repository is
 #           this repository (any other event, and any fork, is refused). A fork's code must NEVER
 #           reach the box.
-#       (b) the repository variable CANARI_SELF_HOSTED is exactly `on` (the declared switch).
+#       (b) the repository variable CANARI_SELF_HOSTED is `on`, case ignored (the declared switch). GitHub's own
+#           `==` in `changes`'s runs-on ignores case and cannot be made to care, so this side does the
+#           same: one rule, asserted by evaluating that expression in ci-runner.test.mjs.
 #       (c) the boxes are not backlogged while hosted has room: a FACT read now, not a timeout.
 #           Both runners take ONE job at a time, so a queue on them is a wait with no end in sight
 #           while hosted capacity may be free. `ci-box-load.sh` reads the queued jobs asking for
@@ -59,13 +61,15 @@ case "$event" in
     ;;
 esac
 
-if [ "$event" = "pull_request" ] && [ "$head_repo" != "$repo" ]; then
+# Repository names are compared the way GitHub compares them (case ignored: one owner cannot hold two
+# names differing by case, and the expression of `changes` cannot do otherwise).
+if [ "$event" = "pull_request" ] && [ "${head_repo,,}" != "${repo,,}" ]; then
   echo "ci-runner: pull request from '${head_repo:-<unknown>}', not from this repository: GitHub-hosted (forks never reach the self-hosted runner)" >&2
   echo "runner=$hosted"
   exit 0
 fi
 
-if [ "$switch" != "on" ]; then
+if [ "${switch,,}" != "on" ]; then
   echo "ci-runner: CANARI_SELF_HOSTED is not 'on' (declared switch): GitHub-hosted" >&2
   echo "runner=$hosted"
   exit 0

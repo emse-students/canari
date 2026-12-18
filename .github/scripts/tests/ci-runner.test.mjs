@@ -54,7 +54,8 @@ const cases = [
   ['same-repository pull request, switch on', { EVENT_NAME: 'pull_request', HEAD_REPO: REPO, REPO, SWITCH: 'on' }, SELF],
   ['same-repository pull request, switch off', { EVENT_NAME: 'pull_request', HEAD_REPO: REPO, REPO, SWITCH: 'off' }, HOSTED],
   ['same-repository pull request, switch unset', { EVENT_NAME: 'pull_request', HEAD_REPO: REPO, REPO }, HOSTED],
-  ['same-repository pull request, switch "ON" (exact match only)', { EVENT_NAME: 'pull_request', HEAD_REPO: REPO, REPO, SWITCH: 'ON' }, HOSTED],
+  ['same-repository pull request, switch "ON" (case ignored, as GitHub expressions do)', { EVENT_NAME: 'pull_request', HEAD_REPO: REPO, REPO, SWITCH: 'ON' }, SELF],
+  ['switch "onn" is not on', { EVENT_NAME: 'push', REPO, SWITCH: 'onn' }, HOSTED],
   ['push on main, switch on', { EVENT_NAME: 'push', REPO, SWITCH: 'on' }, SELF],
   ['push on main, switch off', { EVENT_NAME: 'push', REPO, SWITCH: 'off' }, HOSTED],
   ['workflow_dispatch, switch on', { EVENT_NAME: 'workflow_dispatch', REPO, SWITCH: 'on' }, SELF],
@@ -64,7 +65,7 @@ const cases = [
   ['workflow_run, switch on', { EVENT_NAME: 'workflow_run', REPO, SWITCH: 'on' }, HOSTED],
   ['issue_comment, switch on', { EVENT_NAME: 'issue_comment', REPO, SWITCH: 'on' }, HOSTED],
   ['schedule, switch on', { EVENT_NAME: 'schedule', REPO, SWITCH: 'on' }, HOSTED],
-  ['a fork whose owner differs only by case', { EVENT_NAME: 'pull_request', HEAD_REPO: 'Emse-Students/canari', REPO, SWITCH: 'on' }, HOSTED],
+  ['the same repository spelled with other case (GitHub names are case-insensitive)', { EVENT_NAME: 'pull_request', HEAD_REPO: 'Emse-Students/Canari', REPO, SWITCH: 'on' }, SELF],
   // Dependabot opens its branches IN this repository, so it is routed exactly like a writer (the
   // documented trust model); what the script sees is the head repository, never the actor.
   ['a Dependabot branch (same repository), switch on', { EVENT_NAME: 'pull_request', HEAD_REPO: REPO, REPO, SWITCH: 'on' }, SELF],
@@ -141,6 +142,36 @@ check(
   'changes picks the box from the event alone: allowlisted event, same-repository head, switch on, else hosted',
   `changes runs-on does not restate the allowlist, the same-repository rule and the switch: ${changesRunsOn}`,
 );
+// BY EVALUATION, NOT BY TEXT: the expression of `changes` is run over every event shape and must give
+// the SAME answer as ci-runner.sh (load at zero), whatever the case of the switch.
+function evalRunsOn(expr, c) {
+  const inner = expr.replace(/^\$\{\{\s*/, '').replace(/\s*\}\}$/, '');
+  // GitHub's == on strings ignores case and reads null as ''.
+  const js = inner.replace(/([\w.]+) == ('[^']*'|[\w.]+)/g, 'eq($1, $2)');
+  const ctx = {
+    github: { event_name: c.event, repository: c.repo, event: { pull_request: { head: { repo: { full_name: c.head ?? '' } } } } },
+    vars: { CANARI_SELF_HOSTED: c.sw },
+  };
+  const eq = (a, b) => String(a ?? '').toLowerCase() === String(b ?? '').toLowerCase();
+  const out = new Function('github', 'vars', 'fromJSON', 'eq', `return (${js});`)(ctx.github, ctx.vars, JSON.parse, eq);
+  return JSON.stringify(out);
+}
+const exprCases = [];
+for (const event of ['push', 'workflow_dispatch', 'pull_request', 'pull_request_target', 'schedule', 'workflow_run']) {
+  for (const head of ['', REPO, `${REPO}-fork`, 'someone/canari', REPO.toUpperCase()]) {
+    for (const sw of ['on', 'ON', 'off', '', undefined, 'onn']) exprCases.push({ event, head, sw });
+  }
+}
+let mismatches = [];
+for (const c of exprCases) {
+  const env = { EVENT_NAME: c.event, HEAD_REPO: c.event.startsWith('pull_request') ? c.head : '', REPO };
+  if (c.sw !== undefined) env.SWITCH = c.sw;
+  const want = decide(env);
+  const got = evalRunsOn(changesRunsOn, { event: c.event, head: env.HEAD_REPO, repo: REPO, sw: c.sw });
+  if (want !== got) mismatches.push(`${JSON.stringify(c)}: script ${want}, expression ${got}`);
+}
+check(mismatches.length === 0, `the runs-on of changes and ci-runner.sh agree on ${exprCases.length} event/head/switch combinations (evaluated)`, `they disagree: ${mismatches.slice(0, 5).join(' | ')}`);
+
 for (const job of ['changes', 'compile-ios-app', 'compile-android-app', 'security', 'ci-passed']) {
   const r = runsOn(job);
   if (r !== null) check(!r.includes('outputs.runner'), `${job} stays off the routed runner`, `${job} was routed: it must stay on GitHub`);
@@ -157,8 +188,22 @@ function analysisRunsOn(name) {
   const end = rest.slice(1).search(/\n  [a-z0-9-]+:\n/);
   return ((end === -1 ? rest : rest.slice(0, end + 1)).match(/^ {4}runs-on: (.+)$/m) || [])[1] ?? null;
 }
+// EVERY ROUTED JOB ENDS BY CLEANING THE BOX (hygiene; the boundary is the box's own hook, cicd.md).
+function blockOf(text, name) {
+  const start = text.indexOf(`\n  ${name}:\n`);
+  const rest = text.slice(start + 1);
+  const end = rest.slice(1).search(/\n  [a-z0-9-]+:\n/);
+  return end === -1 ? rest : rest.slice(0, end + 1);
+}
+const cleanedOk = (text, name) => {
+  const b = blockOf(text, name);
+  const i = b.lastIndexOf('- name:');
+  return i >= 0 && b.slice(i).includes('box-cleanup.sh') && b.slice(i).includes("runner.environment == 'self-hosted'");
+};
+for (const name of ['changes', ...routed]) check(cleanedOk(ci, name), `${name} ends with the box cleanup`, `${name} does not end with box-cleanup.sh: the next job would inherit its tool cache`);
 console.log('the called workflow reads the one decision:');
 for (const name of ['secret-scan', 'guards', 'npm-audit']) {
+  check(cleanedOk(analysis, name), `code-analysis ${name} ends with the box cleanup`, `code-analysis ${name} does not end with box-cleanup.sh`);
   const r = analysisRunsOn(name);
   check(r === '${{ fromJSON(inputs.runner) }}', `code-analysis ${name} reads inputs.runner`, `code-analysis ${name}: runs-on is ${r}`);
 }
@@ -194,7 +239,8 @@ const server = Bun.serve({
     const u = new URL(req.url);
     const m = u.pathname.match(/\/actions\/runs(?:\/(\d+)\/jobs)?$/);
     if (!m) return new Response('no', { status: 404 });
-    const key = m[1] ? `${m[1]}/jobs` : `runs?status=${u.searchParams.get('status')}`;
+    const base = m[1] ? `${m[1]}/jobs` : `runs?status=${u.searchParams.get('status')}`;
+    const key = fixture[`${base}?page=${u.searchParams.get('page')}`] ? `${base}?page=${u.searchParams.get('page')}` : base;
     return fixture[key] ? Response.json(fixture[key]) : new Response('no', { status: 404 });
   },
 });
@@ -212,6 +258,16 @@ const noToken = await load({ GH_TOKEN: '' });
 check(noToken.code === 1, 'no token: exit 1, which the router reads as unknown', `no token exited ${noToken.code}`);
 const badApi = await load({ API: 'http://127.0.0.1:1' });
 check(badApi.code === 1, 'an unreachable API: exit 1', `unreachable API exited ${badApi.code}`);
+// PAGINATION: 100 a page; a list still full at MAX_PAGES is an unknown (exit 1), never a truncated count.
+const many = (n, labels) => Array.from({ length: n }, () => fj('queued', labels));
+fixture['runs?status=queued'] = { workflow_runs: [{ id: 7 }] };
+fixture['runs?status=in_progress'] = { workflow_runs: [] };
+fixture['7/jobs?page=1'] = { jobs: many(100, ['canari-pve']) };
+fixture['7/jobs?page=2'] = { jobs: many(5, ['canari-pve']) };
+const paged = await load({ GITHUB_RUN_ID: '0' });
+check(paged.out === 'box_queued=105 hosted_queued=0', 'a run with 105 jobs is read across two pages', `pagination counted: ${paged.out}`);
+const capped = await load({ GITHUB_RUN_ID: '0', MAX_PAGES: '1' });
+check(capped.code === 1, 'a list still full at the page cap is unknown: exit 1', `a full last page exited ${capped.code}: the count was truncated`);
 server.stop(true);
 
 console.log('');

@@ -28,11 +28,14 @@
 AUDIT_TREES=(frontend apps/core-service apps/social-service apps/media-service apps/chat-delivery-service libs/handoff tools/migration-baseline)
 
 # audit_install_flags <tree>: how the audit job installs the tree (the premises read `node_modules`).
-# The frontend runs its scripts (Tauri and the WASM glue need them); every service skips them.
+# EVERY tree skips lifecycle scripts (2026-12-18): `bun audit` reads `bun.lock` and the premises read
+# files in `node_modules`, none of which a script produces, and the audit jobs run on the shared
+# self-hosted boxes where a pull request's postinstall must not run. Measured: a project with
+# lodash 4.17.15 installed with --ignore-scripts still reports its 5 advisories. (The frontend ran its
+# scripts until then, for Tauri and the WASM glue, which an audit never needs.)
 audit_install_flags() {
   case "$1" in
-    frontend) echo '--frozen-lockfile' ;;
-    apps/* | libs/handoff | tools/migration-baseline) echo '--frozen-lockfile --ignore-scripts' ;;
+    frontend | apps/* | libs/handoff | tools/migration-baseline) echo '--frozen-lockfile --ignore-scripts' ;;
     *) echo "::error::audit_install_flags: $1 is not an audited tree" >&2; return 1 ;;
   esac
 }

@@ -163,6 +163,13 @@ jobs:
           path: ./
           extra_args: --debug --only-verified
 
+      # LAST STEP OF EVERY ROUTED JOB: the box keeps its tool cache and home between jobs, so what this
+      # job installed (node, bun) must not be what the next job runs. Hygiene only - the boundary is the
+      # box's job-completed hook (docs/wiki/cicd.md, "Residual risk of the boxes").
+      - name: Clean the box (tool cache and home)
+        if: ${{ always() && runner.environment == 'self-hosted' }}
+        run: bash .github/scripts/box-cleanup.sh
+
   # This job could not fail until 2026-08-26: every step carried `continue-on-error: true`,
   # including the audits themselves, so a vulnerable dependency produced a green tick. It was
   # hiding three HIGH advisories in EVERY backend service (brace-expansion, fast-uri, js-yaml) and
@@ -222,6 +229,13 @@ jobs:
       # By bun since 2026-11-15, through `checks.sh tauri-parity`: it is a plain .mjs reading two files.
       - name: Guard the Tauri JS/Rust version parity
         run: bash .github/scripts/checks.sh tauri-parity
+
+      # LAST STEP OF EVERY ROUTED JOB: the box keeps its tool cache and home between jobs, so what this
+      # job installed (node, bun) must not be what the next job runs. Hygiene only - the boundary is the
+      # box's job-completed hook (docs/wiki/cicd.md, "Residual risk of the boxes").
+      - name: Clean the box (tool cache and home)
+        if: ${{ always() && runner.environment == 'self-hosted' }}
+        run: bash .github/scripts/box-cleanup.sh
 
 
   # ═══════════════════════════════════════════════════════════════════════════════════════════════
@@ -459,6 +473,13 @@ jobs:
           fi
           # shellcheck disable=SC2086
           bash .github/scripts/ignored-advisories-still-reported.sh "$unignored" $ignored
+
+      # LAST STEP OF EVERY ROUTED JOB: the box keeps its tool cache and home between jobs, so what this
+      # job installed (node, bun) must not be what the next job runs. Hygiene only - the boundary is the
+      # box's job-completed hook (docs/wiki/cicd.md, "Residual risk of the boxes").
+      - name: Clean the box (tool cache and home)
+        if: ${{ always() && runner.environment == 'self-hosted' }}
+        run: bash .github/scripts/box-cleanup.sh
 
   # ═══════════════════════════════════════════════════════════════════════════════════════════════
   # THE CONTAINER IMAGES, WHICH NO AUDIT ABOVE READS (2026-10-23)
