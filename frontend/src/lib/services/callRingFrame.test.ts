@@ -82,3 +82,37 @@ describe.each(dispatchers)('the %s dispatcher routes call_ring', (_name, make) =
     expect(warn).not.toHaveBeenCalledWith(expect.stringContaining('reached no handler'));
   });
 });
+
+describe.each(dispatchers)('the %s dispatcher routes call_ring_end', (_name, make) => {
+  afterEach(() => vi.restoreAllMocks());
+
+  it('hands the call and the reason to the same callback as the ring', async () => {
+    const svc = make();
+    const cb = vi.fn();
+    svc.onCallRing(cb);
+
+    await svc.routeFrame(
+      { type: 'call_ring_end', callId: 'c1', reason: 'room-empty' },
+      'call_ring_end'
+    );
+
+    expect(cb).toHaveBeenCalledWith({ ended: true, callId: 'c1', reason: 'room-empty' });
+  });
+
+  it('drops a frame with no call or an unknown reason, and says so', async () => {
+    const warn = vi.spyOn(console, 'warn').mockImplementation(() => undefined);
+    vi.spyOn(console, 'log').mockImplementation(() => undefined);
+    const svc = make();
+    const cb = vi.fn();
+    svc.onCallRing(cb);
+
+    await svc.routeFrame({ type: 'call_ring_end', reason: 'room-empty' }, 'call_ring_end');
+    await svc.routeFrame(
+      { type: 'call_ring_end', callId: 'c1', reason: 'cancelled' },
+      'call_ring_end'
+    );
+
+    expect(cb).not.toHaveBeenCalled();
+    expect(warn).toHaveBeenCalledWith(expect.stringContaining('call_ring_end dropped'));
+  });
+});

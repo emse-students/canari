@@ -47,6 +47,14 @@
     escapeBlocked?: boolean;
     /** For the debug lines. */
     label?: string;
+    /** The heading, already localized. The comments of a post or a reel when left out. */
+    title?: string;
+    /** The X's accessible name, already localized. "Close" of the comments when left out. */
+    closeLabel?: string;
+    /** The sheet's height utility: 60 % of the screen (the comments) unless a taller body needs more. */
+    heightClass?: string;
+    /** A fixed row under the body (a form's one action), above the keyboard with the sheet. */
+    footer?: Snippet;
     children: Snippet;
   }
 
@@ -56,6 +64,10 @@
     scrim = false,
     escapeBlocked = false,
     label = 'comments',
+    title = m.reels_comments_title(),
+    closeLabel = m.reels_comments_close(),
+    heightClass = 'h-[60dvh]',
+    footer,
     children,
   }: Props = $props();
 
@@ -223,7 +235,7 @@
   <div
     bind:this={sheet}
     use:holdFocus={scrim}
-    class="motion-sheet-in keyboard-aware-bottom bg-cn-surface text-text-main absolute inset-x-0 bottom-0 flex h-[60dvh] flex-col rounded-t-3xl shadow-2xl outline-none"
+    class="motion-sheet-in keyboard-aware-bottom bg-cn-surface text-text-main absolute inset-x-0 bottom-0 flex {heightClass} flex-col rounded-t-3xl shadow-2xl outline-none"
     style:transform="translate3d(0, {dragY}px, 0)"
     style:transition={settling
       ? `transform ${GESTURE.SETTLE_MS}ms cubic-bezier(0.2, 0, 0, 1)`
@@ -250,13 +262,13 @@
       <div class="grid w-full grid-cols-[2.75rem_1fr_2.75rem] items-center">
         <span></span>
         <h2 id="comments-drawer-title" class="text-center text-sm font-bold">
-          {m.reels_comments_title()}
+          {title}
         </h2>
         <button
           type="button"
           class="ui-icon-button focus-visible:ring-accent-icon rounded-full outline-none hover:bg-black/5 focus-visible:ring-2 dark:hover:bg-white/10"
-          aria-label={m.reels_comments_close()}
-          title={m.reels_comments_close()}
+          aria-label={closeLabel}
+          title={closeLabel}
           onclick={closeAnimated}
           data-comments-drawer-close
         >
@@ -268,5 +280,10 @@
     <div class="min-h-0 flex-1">
       {@render children()}
     </div>
+    {#if footer}
+      <div class="flex shrink-0 justify-end gap-2 px-4 pt-2 pb-4" data-comments-drawer-footer>
+        {@render footer()}
+      </div>
+    {/if}
   </div>
 </div>

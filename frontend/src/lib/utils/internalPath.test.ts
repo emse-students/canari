@@ -5,6 +5,7 @@ vi.mock('$app/paths', () => ({ resolve: (pathname: string) => `/canari/${pathnam
 import {
   appPathFromPathname,
   loginAfterSessionExpiry,
+  isReportingPath,
   isSignedOutPath,
   loginReturningTo,
   safeInternalPath,
@@ -143,5 +144,15 @@ describe('isSignedOutPath: the CanaQuiz guest page', () => {
     expect(isSignedOutPath('/q?code=ABCD')).toBe(true);
     expect(isSignedOutPath('/quiz')).toBe(false);
     expect(isSignedOutPath('/canaquiz')).toBe(false);
+  });
+});
+
+describe('isReportingPath: pages nobody is recognised on', () => {
+  it('holds the reporting pages and nothing that merely starts like them', () => {
+    for (const path of ['/vss', '/vss/', '/vss/follow-up', '/vss?x=1', '/vss#top']) {
+      expect(isReportingPath(path)).toBe(true);
+      expect(isSignedOutPath(path)).toBe(true);
+    }
+    for (const path of ['/vssx', '/x/vss', '/']) expect(isReportingPath(path)).toBe(false);
   });
 });

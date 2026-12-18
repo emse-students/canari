@@ -55,6 +55,23 @@ describe('the routes that serve an event serve its .ics signature', () => {
     expect(rows[1].icsSig).toBeUndefined();
   });
 
+  it('GET /calendar/events/:eventId serves one event as the agenda would, 404 otherwise', async () => {
+    const find = jest.fn(() => Promise.resolve(validated));
+    const controller = associationsController({
+      findCalendarEventForViewer: find,
+      canViewPendingCalendarEvents: jest.fn(() => Promise.resolve(false)),
+      isUserBdeAdmin: jest.fn(() => Promise.resolve(false)),
+    });
+    const row = (await controller.calendarEventById(POST, 'reader')) as { icsSig?: string };
+    expect(row.icsSig).toBe(signEventIcs('ev-validated'));
+    expect(find).toHaveBeenCalledWith(POST, {
+      includePending: false,
+      viewer: { userId: 'reader', isGlobalAdmin: false },
+    });
+    find.mockResolvedValueOnce(null as never);
+    await expect(controller.calendarEventById(POST, 'reader')).rejects.toThrow('Event not found');
+  });
+
   it('GET /associations/:id/events', async () => {
     const controller = associationsController({
       listCalendarEvents: jest.fn(() => Promise.resolve([validated, pending])),

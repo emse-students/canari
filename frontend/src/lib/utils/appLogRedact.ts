@@ -57,6 +57,12 @@ const QUERY_RE = /((?:[a-z][a-z0-9+.-]*:\/\/[^\s?#"'<>]*)|(?:\/[\w\-./%…]*))\?
 const FRAGMENT_RE =
   /((?:[a-z][a-z0-9+.-]*:\/\/[^\s#"'<>]*)|(?:(?<![\w/])\/[\w\-./%…]+))#[^\s"'<>]*/gi;
 
+/**
+ * A page or a route of the reporting scheme. The member may hand this log to somebody: the log of
+ * a navigation would tell them that a report was filed, and from where it was followed.
+ */
+const REPORTING_PATH_RE = /\/(?:api\/(?:public\/)?)?vss(?![\w-])[^\s"'`,;)\]}]*/gi;
+
 /** An e-mail address, `@` written out or percent-encoded in a path (`jean%40emse.fr`). */
 const EMAIL_RE = /[\w.+-]+(?:@|%40)[\w-]+(?:\.[\w-]+)+/gi;
 
@@ -505,6 +511,7 @@ function redactUncapped(raw: string): RedactedLine {
     JOIN_TOKEN_RE,
     count((_m, path) => `${path}[token]`)
   );
+  line = line.replace(REPORTING_PATH_RE, count('/[page]'));
   line = line.replace(EMAIL_RE, count('[email]'));
   line = redactFields(line, () => redactions++);
   line = line.replace(

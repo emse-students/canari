@@ -16,6 +16,24 @@ measurement or a device nobody here has. None of them is waiting on an implement
 
 ---
 
+### The chat and reactions of a live replayed with the video (PARKED 2026-12-17)
+
+*Asked of the lead's batch brief: build [the replay chat](backlog.d/lives-replay-chat-cap-and-polling.md)?*
+
+The owner wished it on 2026-11-20 and fixed the shape ([decisions](decisions/owner-decisions-of-2026-11-20.md): a fixed
+line under the composer, the author may delete their line from the replay, ONE switch, reactions as anonymous sums). It was
+NOT built in the lives batch because it changes what is KEPT about people: `publishReplay` deletes the chat and the reaction
+bursts today, and the feature keeps every line (sealed under the live key, which social-service holds) for the replay's three days, with
+a new table, a new route (`GET /api/lives/:id/replay/chat`), erasure, block and removal rules, the privacy "Directs" section and
+register rows C19 and C20, and a migration. Principle 1 of [principes](../principes.md) is the one touched.
+
+**Recommendation: build it as designed, in its own pull request**, behind a server switch that ships OFF, after the lead
+confirms the retention (the replay's own expiry, nothing longer, no bound before the first week's measurement) and the
+register wording. What would lift the park: that confirmation, the register rows C19 and C20 written, and the test that the replay's
+purge, an author's delete, a block and an erasure each leave no row.
+
+---
+
 ### DECIDED 2026-11-07 (lead, owner's delegation): build with K=100 behind checkpoint_skip_mode, OFF; flip after the dev readings below
 
 *The question, asked 2026-10-13: may a drain that only RECEIVED application frames skip its full checkpoint?*

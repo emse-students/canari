@@ -14,7 +14,7 @@ use super::chain::{
 use super::codec::{Bytes32, sha256};
 use super::dossier::{
     Access, Author, DOSSIER_LABEL, Dossier, DossierAction, History, NewGeneration, dossier_id,
-    rotation_bytes,
+    identity_bytes, rotation_bytes,
 };
 use super::keys::{DepositorSecrets, FollowUpCode, KeyPlace, SEAL_BYTES, VssKeys, random};
 use super::{Verdict, VoidReason, VssError};
@@ -840,6 +840,16 @@ fn a_newcomer_receives_the_past_and_a_departed_referent_nothing_new() {
     );
     c.admit(&w, &ana, &bob);
     assert_eq!(c.reads(&bob), [some(b"the report"), some(b"one")]);
+    // The depositor is told who came, once: a second phone of somebody known is no arrival.
+    assert_eq!(c.dossier.arrivals(), [(2, "bob".to_string())]);
+    w.act(
+        &bob,
+        ChainAction::AddOwnDevice {
+            device: card("bob", &keys()),
+        },
+    );
+    c.rekey(&w, &ana);
+    assert_eq!(c.dossier.arrivals().len(), 1);
 
     w.strong(&root, remove(&["ana"]));
     assert_eq!(
@@ -1040,8 +1050,11 @@ fn a_false_seal_is_seen_reported_and_repaired() {
         c.dossier.open_key(1, &root).err(),
         Some(VssError::SealFault)
     );
+    assert_eq!(c.dossier.untold_faults(&root), [1]);
+    assert!(c.dossier.untold_faults(&me.keys).is_empty());
     let entry = c.dossier.write_seal_fault(&w.chain, &root, 1);
     c.stands(&w, entry);
+    assert!(c.dossier.untold_faults(&root).is_empty(), "told once");
     assert_eq!(c.dossier.faults(), [(root.id(), 1)]);
     c.admit(&w, &me.keys, &root);
     assert_eq!(c.reads(&root), [some(b"the report"), some(b"whispered")]);
@@ -1167,6 +1180,21 @@ fn a_changed_byte_never_reads_as_the_original() {
     for cut in [0, 1, 63, 64, 200, entry.len() - 1] {
         assert!(replay(entry[..cut].to_vec()).is_err(), "cut at {cut}");
     }
+}
+
+#[test]
+fn an_identity_is_signed_for_one_report_alone() {
+    let (mine, other) = (keys().id(), keys().id());
+    let signed = identity_bytes(&DISPOSITIF, &mine, "ana", "phone");
+    assert_eq!(signed, identity_bytes(&DISPOSITIF, &mine, "ana", "phone"));
+    for different in [
+        identity_bytes(&[8; 16], &mine, "ana", "phone"),
+        identity_bytes(&DISPOSITIF, &other, "ana", "phone"),
+        identity_bytes(&DISPOSITIF, &mine, "anap", "hone"),
+    ] {
+        assert_ne!(signed, different);
+    }
+    assert_eq!(signed[0], 0, "no MLS structure begins so");
 }
 
 #[test]

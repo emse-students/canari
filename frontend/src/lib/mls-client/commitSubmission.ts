@@ -338,6 +338,23 @@ export class FollowerTabCommitError extends Error {
 }
 
 /**
+ * A commit, an external join or a group creation was asked of a service whose commits are FENCED
+ * ({@link BaseMlsService.fenceCommits}): it is closing - the browser-wide worker is handing the state
+ * over, or the client was destroyed - and a commit granted now would land after the final checkpoint,
+ * so the successor would load a state without that epoch. Refused before anything is staged. A TYPE,
+ * apart from {@link FollowerTabCommitError}, whose consumer tells the user to use the main tab: this
+ * refusal has nothing to do with another tab.
+ */
+export class CommitsFencedError extends Error {
+  constructor(readonly groupId: string) {
+    super(
+      `a commit of ${groupId.slice(0, 8)}... was asked of a client whose commits are fenced - it is closing, so nothing was staged`
+    );
+    this.name = 'CommitsFencedError';
+  }
+}
+
+/**
  * A key package was asked of a tab whose copy of the MLS state is not the leader's (a follower, or
  * a leader promoted in place before its reload), and refused before anything was minted: a key
  * package's private half would live only in that copy, so a peer's Welcome to it could never be

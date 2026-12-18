@@ -26,7 +26,7 @@ export interface ConversationNavigator {
  * succeeded (see `endLandingUnlessTarget`).
  */
 export function resolveConversationKey(
-  conversations: SvelteMap<string, Conversation>,
+  conversations: ReadonlyMap<string, Conversation>,
   id: string | null | undefined
 ): string | null {
   if (!id) return null;

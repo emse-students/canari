@@ -60,7 +60,7 @@ export const INSTITUTION_REACH_CODES = {
 } as const;
 
 /** The upper bound of ticked spaces read from a request - far above the 10 pairs that exist. */
-const MAX_REACH_SPACES = 64;
+export const MAX_REACH_SPACES = 64;
 
 const logger = new Logger('InstitutionReach');
 
