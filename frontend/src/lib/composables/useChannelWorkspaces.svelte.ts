@@ -2014,11 +2014,6 @@ export function useChannelWorkspaces() {
   /** One listing, owed again if one was in flight (its answer predates the event named by `why`). */
   async function listOnceOwedIfBusy(ctx: ChannelWorkspaceContext, why: string): Promise<void> {
     const session = currentSalonSession();
-    if (why === 'live stream gap' && isLoadingWorkspaces && activeListingOrigin === 'foreground') {
-      // The return's own listing is on the wire: this gap is the one it reconciles. Folded, not owed.
-      ctx.log('[WORKSPACE-LOAD] live stream gap folded into the return listing in flight');
-      return;
-    }
     if (!isAppOnScreen()) {
       listingOwedOnReturn = { session, why };
       ctx.log(
@@ -2040,10 +2035,11 @@ export function useChannelWorkspaces() {
    * THE ONE OWNER OF THE RETURN TO THE SCREEN: exactly one listing per return, whatever asked.
    *
    * Three things can want a listing at the edge - a listing an event asked for while the app was off
-   * screen (the held slot), a listing that gave up (`retryFailedListing`'s foreground trigger), and a
-   * live-stream gap return that lands right after (`listOnceOwedIfBusy` folds it into this listing
-   * while it is in flight). They used to run side by side and could list twice; the slot and the
-   * give-up are one question here and answer with one listing. A slot owed to a session that signed
+   * screen (the held slot, which already carries every gap and join heard off screen) and a listing
+   * that gave up (`retryFailedListing`'s foreground trigger). They used to run side by side and could
+   * list twice; they are one question here and answer with one listing. A gap return heard AFTER the
+   * listing started is NOT folded: it is the stream coming up after the listing's server read began, so
+   * a join published between the two is in nobody's answer - `listOnceOwedIfBusy` owes it one more. A slot owed to a session that signed
    * out meanwhile is dropped, said once.
    */
   async function listOnReturn(ctx: ChannelWorkspaceContext): Promise<void> {
