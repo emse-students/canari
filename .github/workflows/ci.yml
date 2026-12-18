@@ -137,6 +137,8 @@ jobs:
           EVENT_NAME: ${{ github.event_name }}
           PR_BASE_SHA: ${{ github.event.pull_request.base.sha }}
           PUSH_BEFORE_SHA: ${{ github.event.before }}
+          REPO: ${{ github.repository }}
+          GH_TOKEN: ${{ github.token }}
         run: |
           set -euo pipefail
 
@@ -144,16 +146,10 @@ jobs:
           # pre-push run calls too (owner, 2026-11-15: what a pull request checks is checked before
           # the push). This step only says which commit the change is measured against, because
           # that is the one input only the event knows, and which file is the CI definition.
-          BASE=""
-          if [[ "$EVENT_NAME" == "pull_request" ]]; then
-            BASE="$PR_BASE_SHA"
-          elif [[ -n "$PUSH_BEFORE_SHA" ]] && \
-               [[ "$PUSH_BEFORE_SHA" != "0000000000000000000000000000000000000000" ]]; then
-            BASE="$PUSH_BEFORE_SHA"
-          elif git rev-parse --verify HEAD~1 >/dev/null 2>&1; then
-            BASE="$(git rev-parse HEAD~1)"
-          fi
-
+          # WHICH COMMIT, decided in ci-base.sh: a pull request measures against its base; a push
+          # measures against the nearest ancestor whose own `CI passed` was green, so a red or unrun
+          # parent cannot hide behind a path-skipped child (docs/wiki/cicd.md, "A green on main covers
+          # everything since the last green"). It needs the CI definition path, computed below.
           # `GITHUB_WORKFLOW_REF` is written by the runner from the workflow actually executing, so
           # it cannot go stale under a rename (the guard it feeds is explained in ci-scopes.sh).
           if [[ -z "${GITHUB_WORKFLOW_REF:-}" ]]; then
@@ -162,6 +158,7 @@ jobs:
           fi
           SELF="${GITHUB_WORKFLOW_REF%@*}"   # owner/repo/.github/workflows/ci.yml
           SELF="${SELF#*/*/}"                # .github/workflows/ci.yml
+          BASE="$(CI_WORKFLOW="$SELF" bash .github/scripts/ci-base.sh)"
           CI_WORKFLOW="$SELF" bash .github/scripts/ci-scopes.sh "$BASE" HEAD >> "$GITHUB_OUTPUT"
 
       # LAST STEP OF EVERY ROUTED JOB: the box keeps its tool cache and home between jobs, so what this
