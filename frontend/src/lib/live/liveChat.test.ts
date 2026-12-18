@@ -451,6 +451,23 @@ describe("the broadcaster's chat loop", () => {
     poller.stop();
   });
 
+  it('waits the pace the server told before its next tick, and the default when it tells none', async () => {
+    const poller = new LiveBroadcasterChatPoller(LIVE, session(), {
+      fetchManifest,
+      schedule: (fn, ms) => {
+        timers.push({ fn, ms });
+        return () => {};
+      },
+    });
+    manifests.push({ ...manifest(block([], 0)), pollAfterMs: 3_000 }, manifest(block([], 0)));
+    poller.start();
+    await vi.waitFor(() => expect(timers).toHaveLength(1));
+    expect(timers[0].ms).toBe(3_000);
+    await runTimer();
+    expect(timers.at(-1)?.ms).toBe(1_000);
+    poller.stop();
+  });
+
   it("hands the broadcaster each poll's viewer count, a number or nothing, from the same request", async () => {
     const counts: (number | null)[] = [];
     const poller = new LiveBroadcasterChatPoller(

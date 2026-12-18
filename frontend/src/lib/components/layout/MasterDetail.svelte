@@ -77,7 +77,9 @@
   <div
     bind:this={detailPane}
     data-detail
-    class="min-w-0 {PAGE_WIDTHS.reading} {detailOpen ? '' : 'hidden lg:block'}"
+    class="min-w-0 [&_h1:focus]:outline-none [&_h2:focus]:outline-none {PAGE_WIDTHS.reading} {detailOpen
+      ? ''
+      : 'hidden lg:block'}"
   >
     {@render detail()}
   </div>

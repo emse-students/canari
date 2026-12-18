@@ -137,6 +137,8 @@ class FakeLive {
   lastSegmentAt: number | null = null;
   /** The manifest's viewer count, as the seat script answers it. */
   viewers: number | null = 1;
+  /** The poll interval the server tells; undefined is an older server that sends none. */
+  pollAfterMs: number | undefined = undefined;
   /** The index from which the camera was re-acquired (a new init), or Infinity. */
   reacquiredAt = Infinity;
   liveErrors: unknown[] = [];
@@ -167,6 +169,7 @@ class FakeLive {
       serverNow: new Date(this.serverNow).toISOString(),
       segments,
       viewers: this.viewers,
+      ...(this.pollAfterMs === undefined ? {} : { pollAfterMs: this.pollAfterMs }),
     };
   }
   /** One self-contained segment: its init, then its fragment. */
@@ -327,6 +330,26 @@ describe('the join', () => {
     expect(video.play).toHaveBeenCalled();
     expect(kinds()).toEqual(['connecting', 'playing']);
     expect(elapsed.at(-1)).toBe(12_000);
+    expect(timers.map((t) => t.ms)).toEqual([1_000]);
+  });
+
+  it('polls at the pace the server tells (pollAfterMs), and at the default from a server that tells none', async () => {
+    live.pollAfterMs = 2_000;
+    await joined(6);
+    expect(timers.map((t) => t.ms)).toEqual([2_000]);
+    // The next manifest tells 3 s: the next wait follows it, then an out-of-bounds value is held.
+    live.pollAfterMs = 3_000;
+    live.push();
+    expect(await tickTimer()).toBe(2_000);
+    expect(timers.map((t) => t.ms)).toEqual([3_000]);
+    live.pollAfterMs = 60_000;
+    live.push();
+    await tickTimer();
+    expect(timers.map((t) => t.ms)).toEqual([5_000]);
+    // An older server stops telling: back to the client's own default.
+    live.pollAfterMs = undefined;
+    live.push();
+    await tickTimer();
     expect(timers.map((t) => t.ms)).toEqual([1_000]);
   });
 

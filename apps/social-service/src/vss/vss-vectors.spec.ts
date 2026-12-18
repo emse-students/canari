@@ -9,11 +9,12 @@ import { bitsFor, isPaid, isPriceOf, isWork, mintChallenge } from './vss-work';
  * THE SERVER JUDGES AS THE APPS DO. The vectors were written by Rust, and Rust's own suite reads the
  * same file (`frontend/mls-core/src/vss/vectors.rs`): every entry, with the verdict it must get.
  */
-const FILE = join(__dirname, '../../../../frontend/mls-core/tests/fixtures/vss-vectors.txt');
-const lines = readFileSync(FILE, 'utf8')
-  .trim()
-  .split(/\r?\n/)
-  .map((line) => line.split(' '));
+const linesOf = (file: string) =>
+  readFileSync(join(__dirname, '../../../../frontend/mls-core/tests/fixtures', file), 'utf8')
+    .trim()
+    .split(/\r?\n/)
+    .map((line) => line.split(' '));
+const lines = linesOf('vss-vectors.txt');
 const of = (kind: string) => lines.filter(([k]) => k === kind);
 const listed = (text: string) => text.slice(1, -1).split(',').filter(Boolean);
 
@@ -50,6 +51,24 @@ describe('the vectors shared with mls-core', () => {
   it('gives every chain entry its verdict', () => {
     expect(chainVerdicts.length).toBeGreaterThan(30);
     expect(chainVerdicts).toEqual(of('chain').map(([, v]) => v));
+  });
+
+  it('refuses a key nothing can be sealed to, wherever it comes in', () => {
+    const told: string[] = [];
+    const judged: string[] = [];
+    const referents = new VssChain(dispositif);
+    let dossier = new VssDossier(dispositif, '');
+    for (const [kind, ...words] of linesOf('vss-dead-keys.txt')) {
+      if (kind === 'dossier') dossier = new VssDossier(dispositif, words[0]);
+      if (kind !== 'chain' && kind !== 'entry') continue;
+      const entry = Buffer.from(words[1], 'hex');
+      told.push(words[0]);
+      judged.push(
+        verdict(() => (kind === 'chain' ? referents.push(entry) : dossier.push(referents, entry)))
+      );
+    }
+    expect(judged).toEqual(told);
+    expect(judged.filter((v) => v === 'void:Device')).toHaveLength(16);
   });
 
   it('owes a dossier to the same devices, at every point and for every exclusion', () => {

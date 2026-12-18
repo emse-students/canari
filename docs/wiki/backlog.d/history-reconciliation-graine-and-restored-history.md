@@ -123,11 +123,6 @@ Owed:
   (`infrastructure/docker-compose.prod.yml:293`), a pull request flipping it in a later release, then one
   re-measure of the queue's bytes ([chat-delivery](../services/chat-delivery.md#a-key-group-frame-is-stored-once-migration-034-2026-10-22)).
 
-### P3 - a history bundle has no byte cap per chunk
-
-**A history bundle has no byte cap per chunk, only a message count**, and each message now carries body and
-  proof beside its content (about 2.5x). A byte cap is owed before bundles of long messages are common.
-
 ### P3 - Device-local rows written as `system` are relayed into other members' timelines
 
 Rows only THIS device should hold are written with the `system` sender and a random id - the outbox's

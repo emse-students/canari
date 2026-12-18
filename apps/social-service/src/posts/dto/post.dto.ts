@@ -29,6 +29,8 @@ import { COMMENT_MAX_LENGTH, COMMENT_PAGE_MAX, type CommentOrder } from '../comm
 import { LIST_POST_FEEDS, type ListPostsFeed } from '../list-feed';
 import { FOR_YOU_AS_OF_PATTERN, FOR_YOU_CURSOR_PATTERN } from '../for-you-feed';
 import { BELL_PAGE_MAX } from '../post-notifications.service';
+import { POST_ATTACHMENTS_MAX } from '../post-attachment-cap';
+import { InstitutionReachDto } from '../../spaces/institution-reach.dto';
 
 /**
  * A post needs a body OR a media entry - the rule the composer's Publier button already applies
@@ -174,6 +176,15 @@ export class PostMediaDto {
   loudness?: PostMediaLoudnessDto;
 }
 
+/**
+ * The most polls one post body carries, and options one poll carries: transport ceilings far above
+ * what any composer offers (one poll, `POLL_MAX_OPTIONS` = 10 options in `pollDraft.ts`), there so
+ * the body's worst case stays under the WAF's 1000 leaves
+ * ([request-body-ceiling](docs/wiki/infrastructure/request-body-ceiling.md)).
+ */
+export const POST_POLLS_MAX = 5;
+export const POLL_OPTIONS_MAX = 20;
+
 export class PollOptionInputDto {
   /**
    * The option's existing id, when a poll is being EDITED.
@@ -202,6 +213,7 @@ export class PollInputDto {
 
   @IsArray()
   @ArrayMinSize(2)
+  @ArrayMaxSize(POLL_OPTIONS_MAX)
   @ValidateNested({ each: true })
   @Type(() => PollOptionInputDto)
   options: PollOptionInputDto[];
@@ -297,6 +309,7 @@ export class CreatePostDto {
   markdown: string;
 
   @IsArray()
+  @ArrayMaxSize(POST_ATTACHMENTS_MAX)
   @IsOptional()
   @ValidateNested({ each: true })
   @Type(() => PostMediaDto)
@@ -304,6 +317,7 @@ export class CreatePostDto {
 
   /** @deprecated Use `media` instead. Kept for backward-compatibility with older clients. */
   @IsArray()
+  @ArrayMaxSize(POST_ATTACHMENTS_MAX)
   @IsOptional()
   @ValidateNested({ each: true })
   @Type(() => PostMediaDto)
@@ -315,6 +329,7 @@ export class CreatePostDto {
   attachedFormId?: string;
 
   @IsArray()
+  @ArrayMaxSize(POST_POLLS_MAX)
   @IsOptional()
   @ValidateNested({ each: true })
   @Type(() => PollInputDto)
@@ -362,8 +377,9 @@ export class CreatePostDto {
    * by `resolveInstitutionReachWrite`, which answers each refusal with its own typed `code`.
    */
   @IsOptional()
-  @IsObject()
-  reach?: Record<string, unknown>;
+  @ValidateNested()
+  @Type(() => InstitutionReachDto)
+  reach?: InstitutionReachDto;
 
   @IsOptional()
   @ValidateIf((_, v) => typeof v === 'string' && v.length > 0)
@@ -772,6 +788,7 @@ export class UpdatePostDto {
   markdown: string;
 
   @IsArray()
+  @ArrayMaxSize(POST_ATTACHMENTS_MAX)
   @IsOptional()
   @ValidateNested({ each: true })
   @Type(() => PostMediaDto)
@@ -779,12 +796,14 @@ export class UpdatePostDto {
 
   /** @deprecated Use `media` instead. Kept for backward-compatibility with older clients. */
   @IsArray()
+  @ArrayMaxSize(POST_ATTACHMENTS_MAX)
   @IsOptional()
   @ValidateNested({ each: true })
   @Type(() => PostMediaDto)
   images?: PostMediaDto[];
 
   @IsArray()
+  @ArrayMaxSize(POST_POLLS_MAX)
   @IsOptional()
   @ValidateNested({ each: true })
   @Type(() => PollInputDto)
@@ -818,8 +837,9 @@ export class UpdatePostDto {
    * the stored reach alone; present replaces it, judged as at the publish.
    */
   @IsOptional()
-  @IsObject()
-  reach?: Record<string, unknown>;
+  @ValidateNested()
+  @Type(() => InstitutionReachDto)
+  reach?: InstitutionReachDto;
 }
 
 /**

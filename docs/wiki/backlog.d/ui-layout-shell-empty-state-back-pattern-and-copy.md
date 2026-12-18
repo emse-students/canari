@@ -38,15 +38,6 @@ refusing a hand-drawn page column is `layout/pageColumn.test.ts` (absolute).
 Whatever `emptyStateRatchet.json` still lists (`bun x vitest run src/lib/styles/emptyStateGuard.test.ts`): migrate each file with
 `CANARI_RATCHET_WRITE=1` lowering the list. Done when the list is empty: delete the ratchet file and make the guard absolute.
 
-### P2 - Native "Nouvelle discussion" opens in a real sheet, with a handle and swipe-down to close
-
-Part of the 1.10.0 UI-homogeneity programme ([decision](../decisions/owner-decisions-of-2026-12-08-ui-homogeneity.md)). On the
-native apps "Nouvelle discussion" opens as a full page that cannot be dismissed like the other sheets. It must open in the same
-sheet as the other bottom sheets (a handle, a swipe down to close, the overlay history entry so the system back closes it first,
-[section-navigation](../frontend/section-navigation.md) lists the overlay rule). Reuse the existing sheet component, do not draw a
-second; read it on the Mi 9T and the iPhone, with the keyboard open. A test asserts the sheet closes on the handle gesture and on
-the system back.
-
 ### P3 - the app says "tu" everywhere
 
 The French file is converted and guarded (`frenchVoice.test.ts`, no count exemption). Left: the native strings (Android

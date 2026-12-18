@@ -22,7 +22,8 @@ import { readFileSync } from 'node:fs';
 import { resolve } from 'node:path';
 import { describe, expect, it } from 'vitest';
 
-const PRONOUN = /(?<![\p{L}\p{N}_-])(?:vous|votre|vos|veuillez|vôtres?)(?![\p{L}\p{N}_-])/iu;
+const PRONOUN =
+  /(?<![\p{L}\p{N}_-])(?:vous(?:-mêmes?)?|votre|vos|veuillez|vôtres?)(?![\p{L}\p{N}_-])/iu;
 
 /** A -ez word, or faites / dites / êtes, unless it follows ont / sont / sauvegardes (a participle). */
 const PLURAL_VERB =

@@ -168,7 +168,7 @@ two generations of one phone write byte-equal inits) and any player but ffmpeg -
    seat rule of today), at least one stored segment and `lastSegmentAt - startedAt >=
    LIVE_REPLAY_MIN_MS` (30 s, D4), inserts the replay POST instead of purging: `kind = 'replay'`,
    `"liveId"`, the author and association of the live, `publishedAt = endedAt`, `"expiresAt" = endedAt
-   + 3 days` (the database clock), `"durationMs"` from the first and last kept segment, the live's
+   + 3 days` (the database clock), `"durationMs"` from the kept segments ([card length](#the-cards-length-2026-12-17)), the live's
    title as caption, `studentsOnly = false` (D8). **A UNIQUE partial index on `posts."liveId"`** makes
    the insert idempotent (`ON CONFLICT DO NOTHING`): two replicas, a crash, a retry - one replay. In
    the SAME transaction the live's chat rows and reaction bursts are deleted (**the chat stays
@@ -757,6 +757,17 @@ a live with a 100 s pause, no 404 at all). The walk's own stopping position is n
 walk passed is reachable and kept. Pinned by a 100 s hole and a per-segment append count.
 
 **What a real live can leave (S13, 2026-11-20).** A hole longer than 60 s cannot be read from a live: a broadcaster away more than 60 s has the live stopped by the server ("Le live s'est arrete pendant que la camera etait en pause"), and on the web the "Je reviens" scene and a camera-and-microphone-off keep producing slate segments (about 35 KB each, no hole). The reachable range of the defect above is therefore a background pause of 48 to 60 s on a phone: one of 52 s left a hole of 53.3 s that the fixed player crossed with the segment after it requested once.
+
+## The card's length (2026-12-17)
+
+**Symptom:** a replay's card was short by about 6 s (64.6 s on the card against 70.7 s of media on the Mi 9T).
+**Cause:** `durationMs` was the first segment's arrival to the last one's, and a recorder's first three segments
+reach the server in one burst after its start-up, so their media was never counted. **Fix:** `replayDurationMs`
+(`live-replay-duration.ts`) takes the larger of that arrival span and `segments x LIVE_REPLAY_SEGMENT_MS` (2 s, the
+recorder's time slice; the server stores no per-segment duration and the index is gapless). A stalled-and-caught-up
+broadcaster still shows its longer arrival span. Pinned by a unit test and by an integration test (40 segments that
+arrived together read 80 s; the old formula read 35.9 s). **Not done:** the Gallery indexing a SAVED replay at about
+2 s needs a moov duration written or a remux in the native save path, and a phone to read it on.
 
 ## A seek looks its segment up in media time (S12, 2026-11-19)
 

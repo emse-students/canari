@@ -41,7 +41,7 @@
   import { afterNavigate, goto } from '$app/navigation';
   import { page } from '$app/state';
   import { navigating } from '$app/state';
-  import { internalPath, loginAfterSessionExpiry } from '$lib/utils/internalPath';
+  import { internalPath, isReportingPath, loginAfterSessionExpiry } from '$lib/utils/internalPath';
   import { m } from '$lib/paraglide/messages';
   import { BiometricService } from '$lib/services/biometric';
   import {
@@ -2349,6 +2349,8 @@
    */
   async function startLoginFlow() {
     if (_loginInProgress || globalSession.isLoggedIn || globalSession.isLoginInProgress) return;
+    // Nobody is asked who they are on a reporting page: leaving it for another starts the flow.
+    if (isReportingPath(window.location.pathname)) return;
     _loginInProgress = true;
     globalSession.isLoginInProgress = true;
     try {
@@ -3467,7 +3469,8 @@
       path === '/login' ||
       path.startsWith('/login') ||
       path.startsWith('/auth/') ||
-      path.startsWith('/legal');
+      path.startsWith('/legal') ||
+      isReportingPath(path);
     if (isAuthRoute) return;
     if (globalSession.isLoggedIn || _loginInProgress || globalSession.isLoginInProgress) return;
 
