@@ -322,9 +322,15 @@ pub fn read_card(
     Ok((account, card))
 }
 
-/// The act a screen asks for, as `{ kind, ... }`. The device cards come from a scan, never from the
-/// server: `card` is the base64 a newcomer's screen showed.
-pub fn chain_action(dispositif: &DispositifId, request: &Value) -> Result<ChainAction, VssError> {
+/// The act a screen asks for, as `{ kind, ... }`, judged against `chain`. The device cards come from a
+/// scan, never from the server: `card` is the base64 a newcomer's screen showed.
+///
+/// **A PHONE ADDED FOR SOMEBODY ELSE IS SCANNED BY BOTH SIGNERS**: approving a proposed `add-device`
+/// takes the card the approver scanned, and is refused unless it shows that very device, for that very
+/// account. A card is only its device's own word, so without the scan a referent could propose a phone
+/// of their own under a colleague's name and have it approved on the label alone.
+pub fn chain_action(chain: &Chain, request: &Value) -> Result<ChainAction, VssError> {
+    let dispositif = chain.dispositif();
     let text = |name: &str| -> Result<String, VssError> {
         request
             .get(name)
@@ -392,9 +398,22 @@ pub fn chain_action(dispositif: &DispositifId, request: &Value) -> Result<ChainA
         },
         "propose" => ChainAction::Propose(strong(request.get("act").ok_or(VssError::Malformed)?)?),
         "strong" => ChainAction::Strong(strong(request.get("act").ok_or(VssError::Malformed)?)?),
-        "approve" => ChainAction::Approve {
-            proposal: unhex(&text("proposal")?)?,
-        },
+        "approve" => {
+            let proposal = unhex(&text("proposal")?)?;
+            let open = chain
+                .open_proposals()
+                .into_iter()
+                .find(|p| p.hash == proposal)
+                .ok_or(VssError::WouldBeVoid(VoidReason::Proposal))?;
+            if let StrongAction::AddDevice { account, device } = &open.action {
+                let (scanned_account, scanned) = card("card")?;
+                if scanned_account != *account || scanned.id != device.id {
+                    log::debug!("[VSS] the phone scanned is not the phone proposed - refused");
+                    return Err(VssError::Refused);
+                }
+            }
+            ChainAction::Approve { proposal }
+        }
         "withdraw-proposal" => ChainAction::WithdrawProposal {
             proposal: unhex(&text("proposal")?)?,
         },

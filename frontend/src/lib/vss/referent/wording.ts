@@ -2,7 +2,24 @@
  * How the referents' space words what the signed chain holds: an act of the journal, a phone's platform.
  */
 import { m } from '$lib/paraglide/messages';
+import { VssError } from '../engine';
+import { failureMessage } from '../wording';
 import type { JournalAction, StrongAct } from './native';
+
+/**
+ * Why something did not work in the referents' space: the refusals only this side makes, then those
+ * every side shares ({@link failureMessage}).
+ */
+export function spaceFailure(e: unknown): string {
+  if (e instanceof VssError) {
+    if (e.code === 'not-anchored') return m.vss_ref_not_anchored();
+    if (e.code === 'not-the-scanned-chain') return m.vss_ref_not_scanned_chain();
+    if (e.code === 'diverged') return m.vss_ref_diverged();
+    if (e.code === 'keystore-unreadable') return m.vss_ref_keystore_unreadable();
+    if (e.code === 'stuck') return m.vss_ref_stuck();
+  }
+  return failureMessage(e);
+}
 
 /** The platform byte of a device card (`PLATFORM_*` in `mls-core/src/vss/chain.rs`). */
 export function platformName(platform: number): string {

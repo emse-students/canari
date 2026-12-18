@@ -11,7 +11,7 @@
   import { isTauriRuntime } from '$lib/utils/tauriRuntime';
   import { VssError } from '$lib/vss/engine';
   import { referentSession } from '$lib/vss/referent/space.svelte';
-  import { failureMessage } from '$lib/vss/wording';
+  import { spaceFailure } from '$lib/vss/referent/wording';
 
   /**
    * THE DOOR OF THE REFERENTS' SPACE. It opens behind the phone's biometric sheet at every entry, and
@@ -45,7 +45,7 @@
       else if (code === 'key-absent' || code === 'device-mismatch') door = 'lost-key';
       else {
         door = 'closed';
-        if (code !== 'dismissed') failure = failureMessage(e);
+        if (code !== 'dismissed') failure = spaceFailure(e);
       }
     }
   }

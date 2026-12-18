@@ -15,8 +15,8 @@
   import { readCard, type StrongActRequest, type TeamAct } from '$lib/vss/referent/native';
   import { invitationText, readCardText } from '$lib/vss/referent/qr';
   import { Desk, InDoubt, Team } from '$lib/vss/referent/space.svelte';
-  import { journalLine, platformName } from '$lib/vss/referent/wording';
-  import { failureMessage, signedName } from '$lib/vss/wording';
+  import { journalLine, platformName, spaceFailure } from '$lib/vss/referent/wording';
+  import { signedName } from '$lib/vss/wording';
 
   /**
    * THE TEAM, judged on this phone from the signed chain: who is in post, what waits for a second
@@ -33,6 +33,8 @@
   let scanned = $state<{ account: string; device: string; platform: number; card: string } | null>(
     null
   );
+  /** The proposed phone being approved: its card must be scanned again, by this approver. */
+  let approving = $state<string | null>(null);
   let removing = $state<string | null>(null);
   let alsoRemove = $state<string[]>([]);
   let profileNames = $state<Record<string, string>>({});
@@ -42,14 +44,20 @@
   const mine = $derived(view?.referents.find((r) => r.account === me) ?? null);
   const iAmRoot = $derived(mine?.root ?? false);
   const iAmConfirmed = $derived(mine?.confirmed ?? false);
+  /** No act while one is in doubt: it is settled first, by the retry button. */
+  const locked = $derived(busy || team.pending !== null);
 
-  /** The name colleagues signed, then the profile's, then the start of the account. */
+  /**
+   * The name colleagues signed; else the profile's, which only the server vouches for, so it is
+   * said to be the server's; else the start of the account.
+   */
   function nameOf(account: string): string {
-    return (
-      signedName(account, team.document) ??
-      profileNames[account] ??
-      m.vss_referent_unnamed({ ref: account.slice(0, 6) })
-    );
+    const signed = signedName(account, team.document);
+    if (signed) return signed;
+    const profile = profileNames[account];
+    return profile
+      ? m.vss_ref_server_name({ name: profile })
+      : m.vss_referent_unnamed({ ref: account.slice(0, 6) });
   }
 
   async function learnNames(): Promise<void> {
@@ -74,7 +82,7 @@
       await learnNames();
     } catch (e) {
       Log.d('VSS', 'the team was not read', e);
-      failure = failureMessage(e);
+      failure = spaceFailure(e);
     }
   }
 
@@ -88,7 +96,7 @@
       await learnNames();
     } catch (e) {
       Log.d('VSS', 'the act was not taken', e);
-      failure = e instanceof InDoubt ? m.vss_ref_in_doubt() : failureMessage(e);
+      failure = e instanceof InDoubt ? m.vss_ref_in_doubt() : spaceFailure(e);
     } finally {
       busy = false;
     }
@@ -103,7 +111,7 @@
       await new Desk(team).walk();
     } catch (e) {
       Log.d('VSS', 'the act was not taken again', e);
-      failure = e instanceof InDoubt ? m.vss_ref_in_doubt() : failureMessage(e);
+      failure = e instanceof InDoubt ? m.vss_ref_in_doubt() : spaceFailure(e);
     } finally {
       busy = false;
     }
@@ -116,6 +124,12 @@
   function accept(text: string): boolean {
     const found = readCardText(text);
     if (found === null || found.dispositif !== team.hex) return false;
+    if (approving !== null) {
+      const proposal = approving;
+      approving = null;
+      void run({ kind: 'approve', proposal, card: found.card });
+      return true;
+    }
     void readCard(team.hex, found.card)
       .then(async (card) => {
         scanned = { ...card, card: found.card };
@@ -123,7 +137,7 @@
       })
       .catch((e: unknown) => {
         Log.d('VSS', 'the card was refused', e);
-        failure = failureMessage(e);
+        failure = spaceFailure(e);
       });
     return true;
   }
@@ -224,7 +238,7 @@
                         ? m.vss_ref_add_phone_root_hint()
                         : m.vss_ref_add_phone_propose_hint()}
                 </p>
-                <Button loading={busy} onclick={() => void signScanned()}>
+                <Button loading={busy} disabled={locked} onclick={() => void signScanned()}>
                   {m.vss_ref_add_sign()}
                 </Button>
               {/if}
@@ -272,13 +286,31 @@
                   <Button
                     variant="secondary"
                     loading={busy}
+                    disabled={locked}
                     onclick={() => void run({ kind: 'withdraw-proposal', proposal: proposal.hash })}
                   >
                     {m.vss_ref_withdraw()}
                   </Button>
+                {:else if iAmConfirmed && proposal.act.kind === 'add-device'}
+                  {#if approving === proposal.hash}
+                    <p class="text-text-muted">{m.vss_ref_approve_scan()}</p>
+                    <CodeScanner {accept} />
+                    <Button variant="ghost" onclick={() => (approving = null)}>
+                      {m.common_cancel_button()}
+                    </Button>
+                  {:else}
+                    <Button
+                      loading={busy}
+                      disabled={locked}
+                      onclick={() => (approving = proposal.hash)}
+                    >
+                      {m.vss_ref_approve()}
+                    </Button>
+                  {/if}
                 {:else if iAmConfirmed}
                   <Button
                     loading={busy}
+                    disabled={locked}
                     onclick={() => void run({ kind: 'approve', proposal: proposal.hash })}
                   >
                     {m.vss_ref_approve()}
@@ -316,6 +348,7 @@
                       <Button
                         variant="ghost"
                         loading={busy}
+                        disabled={locked}
                         onclick={() => void removeOwnDevice(device.id)}
                       >
                         {m.vss_ref_remove_device()}
@@ -326,7 +359,12 @@
               </ul>
               {#if referent.account === me}
                 {#if !referent.root}
-                  <Button variant="danger-outline" loading={busy} onclick={() => void leave()}>
+                  <Button
+                    variant="danger-outline"
+                    loading={busy}
+                    disabled={locked}
+                    onclick={() => void leave()}
+                  >
                     {m.vss_ref_leave()}
                   </Button>
                 {/if}
@@ -336,6 +374,7 @@
                     <Button
                       variant="secondary"
                       loading={busy}
+                      disabled={locked}
                       onclick={() => void confirmReferent(referent.account)}
                     >
                       {m.vss_ref_confirm()}
@@ -345,6 +384,7 @@
                     <Button
                       variant="secondary"
                       loading={busy}
+                      disabled={locked}
                       onclick={() => void succeed(referent.account)}
                     >
                       {m.vss_ref_succeed()}
@@ -375,6 +415,7 @@
                       <Button
                         variant="danger"
                         loading={busy}
+                        disabled={locked}
                         onclick={() => void remove(referent.account)}
                       >
                         {iAmRoot ? m.vss_ref_remove() : m.vss_ref_propose()}

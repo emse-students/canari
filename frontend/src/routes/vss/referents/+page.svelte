@@ -10,10 +10,11 @@
   import { m } from '$lib/paraglide/messages';
   import { showConfirm } from '$lib/stores/confirm.svelte';
   import { Log } from '$lib/utils/Log';
+  import { resolveUserDisplayName } from '$lib/utils/users/displayName';
   import { dispositifHex } from '$lib/vss/engine';
   import { appendTeamEntry, listMySchemes, type MyScheme } from '$lib/vss/referent/api';
   import { writeGenesis } from '$lib/vss/referent/native';
-  import { failureMessage } from '$lib/vss/wording';
+  import { spaceFailure } from '$lib/vss/referent/wording';
 
   /**
    * THE SCHEMES THIS ACCOUNT SERVES, and those an administrator created naming it root: the root opens
@@ -29,13 +30,22 @@
       schemes = await listMySchemes();
     } catch (e) {
       Log.d('VSS', 'the schemes served were not read', e);
-      failure = failureMessage(e);
+      failure = spaceFailure(e);
     }
   }
 
   /** The root signs the first entry: the scheme exists from then on, with this phone in it. */
   async function openScheme(scheme: MyScheme): Promise<void> {
-    const sure = await showConfirm(m.vss_ref_open_confirm({ name: scheme.name }), {
+    // Everything the genesis signs is shown before it is signed: the server proposed all of it.
+    const creator =
+      (await resolveUserDisplayName(scheme.creator).catch(() => null)) ??
+      m.vss_referent_unnamed({ ref: scheme.creator.slice(0, 6) });
+    const message = m.vss_ref_open_confirm({
+      name: scheme.name,
+      mode: scheme.demonstration ? m.vss_ref_open_demonstration() : m.vss_ref_open_real(),
+      creator,
+    });
+    const sure = await showConfirm(message, {
       confirmLabel: m.vss_ref_open_action(),
     });
     if (!sure) return;
@@ -52,7 +62,7 @@
       await goto(resolve('/vss/referents/[id]', { id: scheme.id }));
     } catch (e) {
       Log.d('VSS', 'the scheme was not opened', e);
-      failure = failureMessage(e);
+      failure = spaceFailure(e);
       await load();
     } finally {
       opening = null;

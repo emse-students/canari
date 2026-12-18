@@ -11,7 +11,7 @@
   import { dispositifUuid } from '$lib/vss/engine';
   import { cardOf, expectHead } from '$lib/vss/referent/native';
   import { cardText, readInvitation, type Invitation } from '$lib/vss/referent/qr';
-  import { failureMessage } from '$lib/vss/wording';
+  import { spaceFailure } from '$lib/vss/referent/wording';
 
   /**
    * JOINING A TEAM, FACE TO FACE: this phone scans the invitation on the screen of a referent in post,
@@ -38,7 +38,7 @@
       invitation = found;
     } catch (e) {
       Log.d('VSS', 'the invitation was not taken', e);
-      failure = failureMessage(e);
+      failure = spaceFailure(e);
     }
   }
 </script>

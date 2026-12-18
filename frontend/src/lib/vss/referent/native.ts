@@ -126,7 +126,9 @@ export type TeamAct =
   | { kind: 'leave' }
   | { kind: 'publish-form'; hash: string }
   | { kind: 'propose' | 'strong'; act: StrongActRequest }
-  | { kind: 'approve' | 'withdraw-proposal'; proposal: string };
+  /** Approving a phone proposed for a colleague takes ITS card, scanned by the approver too. */
+  | { kind: 'approve'; proposal: string; card?: string }
+  | { kind: 'withdraw-proposal'; proposal: string };
 
 /** A strong act as the native side reads it: a new phone comes as its scanned card. */
 export type StrongActRequest =
@@ -159,6 +161,8 @@ const NATIVE_CODES: ReadonlySet<string> = new Set([
   'key-absent',
   'device-mismatch',
   'not-the-scanned-chain',
+  'not-anchored',
+  'keystore-unreadable',
 ]);
 
 async function call<T>(command: string, args: Record<string, unknown> = {}): Promise<T> {

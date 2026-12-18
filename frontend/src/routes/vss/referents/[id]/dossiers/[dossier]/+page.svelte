@@ -14,7 +14,8 @@
   import { readDocument } from '$lib/vss/anonymousApi';
   import { readSignedDocument, type SchemeDocument } from '$lib/vss/document';
   import { InDoubt, OpenDossier, referentSession, Team } from '$lib/vss/referent/space.svelte';
-  import { failureMessage, referentName } from '$lib/vss/wording';
+  import { referentName } from '$lib/vss/wording';
+  import { spaceFailure } from '$lib/vss/referent/wording';
 
   /**
    * ONE DOSSIER, read on this phone with its key: the report under the form it was filed with, then the
@@ -54,7 +55,7 @@
       claimedName = identity ? await resolveUserDisplayName(identity.account) : null;
     } catch (e) {
       Log.d('VSS', 'the dossier was not read', e);
-      failure = failureMessage(e);
+      failure = spaceFailure(e);
     } finally {
       loaded = true;
     }
@@ -64,12 +65,17 @@
     sending = true;
     failure = '';
     try {
-      if (dossier.pending) await dossier.retry();
+      // The message in doubt is settled first; if it is the text still in the field, that is all.
+      const held = dossier.pending;
+      if (held) {
+        await dossier.retry();
+        if (held.act.kind === 'message' && held.act.text === wanted) return true;
+      }
       await dossier.send(wanted);
       return true;
     } catch (e) {
       Log.d('VSS', 'the message was not sent', e);
-      failure = e instanceof InDoubt ? m.vss_ref_in_doubt() : failureMessage(e);
+      failure = e instanceof InDoubt ? m.vss_ref_in_doubt() : spaceFailure(e);
       return false;
     } finally {
       sending = false;

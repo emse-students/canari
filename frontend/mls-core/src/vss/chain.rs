@@ -396,9 +396,10 @@ pub struct Chain {
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Act {
     pub seq: u32,
-    /// The account the signing device acted for, `None` when it was in post nowhere.
+    /// The account the signing device acted for; `None` when it was in post nowhere, or when the
+    /// entry is not signed by it (then nobody is named for it).
     pub account: Option<String>,
-    /// `None` when the payload does not parse.
+    /// `None` when the payload does not parse or the signature does not verify.
     pub action: Option<ChainAction>,
     pub verdict: Verdict,
 }
@@ -501,16 +502,18 @@ impl Chain {
         let hash = sha256(entry);
         let seq = self.length();
         let parsed = ChainAction::read(frame.wire_type, frame.payload);
-        let mut account = self.account_at(&frame.author, seq).map(str::to_string);
+        // The journal names a referent only for an entry their device SIGNED: anybody can write
+        // another's device id in front of garbage, so an unparsed or unsigned entry is nobody's.
+        let mut account = None;
         let mut recorded = None;
         let verdict = match parsed {
             Err(VssError::UpdateRequired) => return Err(VssError::UpdateRequired),
             Err(_) => Verdict::Void(VoidReason::Payload),
-            Ok(action) if !verifies(&frame.author, frame.body, frame.signature) => {
-                recorded = Some(action);
+            Ok(_) if !verifies(&frame.author, frame.body, frame.signature) => {
                 Verdict::Void(VoidReason::Signature)
             }
             Ok(action) => {
+                account = self.account_at(&frame.author, seq).map(str::to_string);
                 recorded = Some(action.clone());
                 match self.apply(&frame.author, action, hash) {
                     Ok(()) => Verdict::Applied,

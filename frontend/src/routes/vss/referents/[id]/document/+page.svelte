@@ -23,7 +23,7 @@
   import { VssError } from '$lib/vss/engine';
   import { sha256Hex } from '$lib/vss/hash';
   import { InDoubt, Team } from '$lib/vss/referent/space.svelte';
-  import { failureMessage } from '$lib/vss/wording';
+  import { spaceFailure } from '$lib/vss/referent/wording';
 
   /**
    * THE DOCUMENT THE REFERENTS SIGN: the welcome, the emergency contacts, the form, the acknowledgement
@@ -35,6 +35,8 @@
   const team = $derived(new Team(id));
 
   let names = $state<Record<string, string>>({});
+  /** The profile names the server gives, shown beside a field and NEVER put in it: they are signed. */
+  let serverNames = $state<Record<string, string>>({});
   let welcome = $state('');
   let emergency = $state<EmergencyContact[]>([]);
   let questions = $state<any[]>([]);
@@ -72,11 +74,14 @@
       await team.sync();
       const from = team.document ?? EMPTY_DOCUMENT;
       const signed: Record<string, string> = {};
+      const shown: Record<string, string> = {};
       for (const referent of team.view?.referents ?? []) {
-        signed[referent.account] =
-          from.names[referent.account] ?? (await resolveUserDisplayName(referent.account)) ?? '';
+        signed[referent.account] = from.names[referent.account] ?? '';
+        const profile = await resolveUserDisplayName(referent.account).catch(() => null);
+        if (profile) shown[referent.account] = profile;
       }
       names = signed;
+      serverNames = shown;
       welcome = from.welcome;
       emergency = from.emergency.map((c) => ({ ...c }));
       questions = structuredClone(from.questions);
@@ -85,7 +90,7 @@
       loaded = true;
     } catch (e) {
       Log.d('VSS', 'the document was not read', e);
-      failure = failureMessage(e);
+      failure = spaceFailure(e);
     }
   }
 
@@ -99,7 +104,7 @@
       await readSignedDocument(text, hash);
     } catch (e) {
       Log.d('VSS', 'the document would be refused', e);
-      failure = e instanceof VssError ? m.vss_ref_document_refused() : failureMessage(e);
+      failure = e instanceof VssError ? m.vss_ref_document_refused() : spaceFailure(e);
       return;
     }
     if (!(await showConfirm(m.vss_ref_publish_confirm()))) return;
@@ -110,7 +115,24 @@
       saved = true;
     } catch (e) {
       Log.d('VSS', 'the document was not published', e);
-      failure = e instanceof InDoubt ? m.vss_ref_in_doubt() : failureMessage(e);
+      failure = e instanceof InDoubt ? m.vss_ref_in_doubt() : spaceFailure(e);
+    } finally {
+      busy = false;
+    }
+  }
+
+  /** Sends again the publication whose answer was lost: its own text, whatever is typed since. */
+  async function retry(): Promise<void> {
+    const text = team.pending?.document;
+    busy = true;
+    failure = '';
+    try {
+      await team.retry();
+      if (text !== undefined) published = text;
+      saved = true;
+    } catch (e) {
+      Log.d('VSS', 'the document was not published again', e);
+      failure = e instanceof InDoubt ? m.vss_ref_in_doubt() : spaceFailure(e);
     } finally {
       busy = false;
     }
@@ -130,7 +152,13 @@
         <h2 class="text-text-main font-bold">{m.vss_ref_doc_names()}</h2>
         <p class="text-text-muted text-sm">{m.vss_ref_doc_names_hint()}</p>
         {#each Object.keys(names) as account (account)}
-          <Input bind:value={names[account]} label={account.slice(0, 8)} maxlength={80} />
+          <Input
+            bind:value={names[account]}
+            label={serverNames[account]
+              ? m.vss_ref_doc_name_label({ ref: account.slice(0, 8), name: serverNames[account] })
+              : account.slice(0, 8)}
+            maxlength={80}
+          />
         {/each}
       </section>
 
@@ -182,10 +210,15 @@
 
       {#if failure}<p class="text-red-err text-sm" role="alert">{failure}</p>{/if}
       {#if saved}<p class="text-green-ok text-sm" role="status">{m.vss_ref_published()}</p>{/if}
+      {#if team.pending}
+        <Button variant="secondary" class="w-full" loading={busy} onclick={() => void retry()}>
+          {m.common_retry_button()}
+        </Button>
+      {/if}
       <Button
         class="w-full"
         loading={busy}
-        disabled={draft === published}
+        disabled={draft === published || team.pending !== null}
         onclick={() => void publish()}
       >
         <Send size={16} class="mr-1.5" />{m.vss_ref_publish()}

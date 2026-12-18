@@ -5,6 +5,7 @@ use base64::Engine;
 use base64::engine::general_purpose::STANDARD;
 use serde_json::json;
 
+use super::Verdict;
 use super::VssError;
 use super::chain::{Chain, ChainAction};
 use super::dossier::Dossier;
@@ -64,7 +65,7 @@ fn a_coopted_referent_is_handed_the_whole_dossier_through_the_screens() {
     let newcomer = keys();
     let shown = STANDARD.encode(card_bytes(&DISPOSITIF, "newcomer", &newcomer, PHONE));
     let action = chain_action(
-        &DISPOSITIF,
+        &world.chain,
         &json!({ "kind": "add-referent", "card": shown }),
     )
     .unwrap();
@@ -161,7 +162,7 @@ fn a_proposal_is_offered_until_it_is_carried_or_overtaken() {
     world.confirm(&root, "alice");
     world.confirm(&root, "bob");
     let propose = chain_action(
-        &DISPOSITIF,
+        &world.chain,
         &json!({ "kind": "propose", "act": { "kind": "remove-referents", "accounts": ["carol"] } }),
     )
     .unwrap();
@@ -170,8 +171,11 @@ fn a_proposal_is_offered_until_it_is_carried_or_overtaken() {
     let hash = view["proposals"][0]["hash"].as_str().unwrap().to_string();
     assert_eq!(view["proposals"][0]["proposer"], "alice");
     assert_eq!(view["referents"][1]["coopted"], json!(["carol"]));
-    let approve =
-        chain_action(&DISPOSITIF, &json!({ "kind": "approve", "proposal": hash })).unwrap();
+    let approve = chain_action(
+        &world.chain,
+        &json!({ "kind": "approve", "proposal": hash }),
+    )
+    .unwrap();
     world.act(&b, approve);
     let after = chain_view(&world.chain, &b.id());
     assert!(after["proposals"].as_array().unwrap().is_empty());
@@ -188,4 +192,68 @@ fn the_genesis_is_journaled_under_the_root() {
     assert_eq!(view["journal"][0]["account"], "root");
     assert_eq!(view["journal"][0]["action"]["kind"], "genesis");
     assert_eq!(view["root"], "root");
+}
+
+#[test]
+fn a_phone_proposed_for_a_colleague_is_approved_only_on_its_own_scan() {
+    let root = keys();
+    let mut world = World::new(&root);
+    let mallory = world.add(&root, "mallory");
+    let carol = world.add(&root, "carol");
+    world.add(&root, "bob");
+    world.confirm(&root, "mallory");
+    world.confirm(&root, "carol");
+    // Mallory makes a card naming Bob for a phone of her own, and proposes it.
+    let forged = keys();
+    let card = STANDARD.encode(card_bytes(&DISPOSITIF, "bob", &forged, PHONE));
+    let propose = chain_action(
+        &world.chain,
+        &json!({ "kind": "propose", "act": { "kind": "add-device", "card": card.clone() } }),
+    )
+    .unwrap();
+    world.act(&mallory, propose);
+    let hash = chain_view(&world.chain, &carol.id())["proposals"][0]["hash"]
+        .as_str()
+        .unwrap()
+        .to_string();
+    // Carol cannot approve on the label alone, nor on another phone's card.
+    let bare = json!({ "kind": "approve", "proposal": hash });
+    assert_eq!(chain_action(&world.chain, &bare), Err(VssError::Malformed));
+    let other = STANDARD.encode(card_bytes(&DISPOSITIF, "bob", &keys(), PHONE));
+    let wrong = json!({ "kind": "approve", "proposal": hash, "card": other });
+    assert_eq!(chain_action(&world.chain, &wrong), Err(VssError::Refused));
+    // Scanning the very phone proposed signs it.
+    let scanned = json!({ "kind": "approve", "proposal": hash, "card": card });
+    world.act(&carol, chain_action(&world.chain, &scanned).unwrap());
+    assert!(world.chain.in_post(&forged.id()));
+}
+
+#[test]
+fn an_unsigned_entry_names_nobody_in_the_journal() {
+    let root = keys();
+    let mut world = World::new(&root);
+    let alice = world.add(&root, "alice");
+    world.add(&root, "bob");
+    world.confirm(&root, "alice");
+    let mut entry = world
+        .chain
+        .write(
+            &alice,
+            &chain_action(
+                &world.chain,
+                &json!({ "kind": "propose", "act": { "kind": "remove-referents", "accounts": ["bob"] } }),
+            )
+            .unwrap(),
+        )
+        .unwrap();
+    *entry.last_mut().unwrap() ^= 1;
+    assert!(matches!(
+        world.chain.push(&entry).unwrap(),
+        Verdict::Void(_)
+    ));
+    let view = chain_view(&world.chain, &root.id());
+    let last = view["journal"].as_array().unwrap().last().unwrap().clone();
+    assert_eq!(last["account"], serde_json::Value::Null);
+    assert_eq!(last["action"], serde_json::Value::Null);
+    assert_eq!(last["void"], "signature");
 }

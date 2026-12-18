@@ -5,6 +5,7 @@ import { loadMlsWasmModule, type MlsWasmBindings } from '$lib/mls-client/mlsWasm
  * - `untrusted`: a scheme no pin vouches for that is no demonstration;
  * - `document`: a text that is not the one the referents signed;
  * - `dropped`: the server said yes, and what was sent is not in the log it serves;
+ * - `stuck`: a log still owes the very act just written into it (a referent's upkeep stops there);
  * - `readers-changed`: somebody the screen did not show would read what is about to be sent;
  * - `no-session`: the member who asked to sign is no longer signed in.
  *
@@ -13,8 +14,11 @@ import { loadMlsWasmModule, type MlsWasmBindings } from '$lib/mls-client/mlsWasm
  * - `locked`: the space is closed, its key dropped;
  * - `phone-only`: no referent key may live in this build;
  * - `dismissed`: the biometric sheet was closed;
- * - `key-absent`, `device-mismatch`: the keystore no longer holds the device this phone recorded;
- * - `not-the-scanned-chain`: a newcomer's first chain lacks the head scanned face to face.
+ * - `key-absent`, `device-mismatch`: the keystore no longer holds the device this phone recorded
+ *   (`key-absent` only on the keystore's own word that nothing is there);
+ * - `keystore-unreadable`: the keystore could not be read now, and the key may well be there;
+ * - `not-the-scanned-chain`: the chain served lacks the head scanned face to face;
+ * - `not-anchored`: no head learned outside the server vouches for this chain yet.
  */
 export type VssRefusalCode =
   | 'malformed'
@@ -31,6 +35,7 @@ export type VssRefusalCode =
   | 'untrusted'
   | 'document'
   | 'dropped'
+  | 'stuck'
   | 'readers-changed'
   | 'no-session'
   | 'diverged'
@@ -39,7 +44,9 @@ export type VssRefusalCode =
   | 'dismissed'
   | 'key-absent'
   | 'device-mismatch'
-  | 'not-the-scanned-chain';
+  | 'not-the-scanned-chain'
+  | 'not-anchored'
+  | 'keystore-unreadable';
 
 /** A refusal decided on this device, carried as a code. */
 export class VssError extends Error {

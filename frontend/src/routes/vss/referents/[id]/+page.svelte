@@ -11,7 +11,7 @@
   import { showConfirm } from '$lib/stores/confirm.svelte';
   import { Log } from '$lib/utils/Log';
   import { Desk, referentSession, Team } from '$lib/vss/referent/space.svelte';
-  import { failureMessage } from '$lib/vss/wording';
+  import { spaceFailure } from '$lib/vss/referent/wording';
 
   /**
    * ONE SCHEME: its dossiers. Opening it does the work its logs owe from this phone - a new key where a
@@ -50,7 +50,7 @@
       stage = 'ready';
     } catch (e) {
       Log.d('VSS', 'the scheme was not read', e);
-      failure = failureMessage(e);
+      failure = spaceFailure(e);
       stage = 'ready';
     }
   }

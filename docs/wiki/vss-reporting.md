@@ -230,6 +230,18 @@ with the code). By address only: no menu entry leads there yet.
 - **Opening a scheme's page does the work its logs owe from this phone**: a new key where a referent
   left, the past handed to each newcomer, a faulty seal told. That walk IS the handover, and it resumes
   after an interruption because what is owed is read from the logs.
+- **One act at a time, and an act counts once it is IN the log** (`space.svelte.ts`, `append`): a yes
+  with the entry missing from the log read back is `dropped`; a lost answer keeps the act whole (its
+  bytes, and the document of a `publish-form`) and nothing new is written until it is settled, by
+  sending the same bytes again - written anew only if somebody else took its place. The doubts outlive
+  the page, so coming back never re-encrypts a message that may have landed. A log that still owes the
+  very act just written stops the walk (`stuck`) rather than writing it for ever.
+- **The keystore's refusals are told apart**: only the keystore's own word that nothing is there offers
+  to start this phone again (which wipes it); a lockout or a locked keychain says to try later. A key
+  the keychain kept across a reinstall is adopted, never overwritten.
+- **Names come from the referents**: the document's names are typed by the referent who signs them,
+  the profile name the server gives shown beside the field and never put in it; elsewhere a name not
+  yet signed is shown as the server's.
 - **The team page**: who is in post (root, confirmed), their phones and platforms, confirmations,
   removals (with whom the removed person coopted), succession, leaving, the proposals waiting for a
   second signature, and the journal of every act.
