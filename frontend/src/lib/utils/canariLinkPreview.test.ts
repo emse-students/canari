@@ -64,6 +64,7 @@ describe('parseCanariLinkTarget', () => {
     expect(parseCanariLinkTarget('https://canari-emse.fr/')).toEqual({
       kind: 'route',
       label: 'Accueil',
+      icon: 'house',
     });
   });
 });

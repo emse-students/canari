@@ -21,6 +21,7 @@
   import { Log } from '$lib/utils/Log';
   import { ensurePreviewTicket } from '$lib/utils/previewTicket.svelte';
   import { inAppPathFromHref, isInAppHref, publicAppLinkLabel } from '$lib/utils/publicAppUrl';
+  import { routeNameFor } from '$lib/utils/canariLinkRoutes';
 
   interface Props {
     /** The URL whose Open Graph / meta preview should be fetched and displayed. */
@@ -61,8 +62,11 @@
   const coverCard = $derived(ecosystemCoverCardFor(parsed.host, parsed.path));
   const squareCoverUrl = $derived(ecosystemSquareCoverUrl(parsed.href));
 
-  const fallbackInAppLabel = $derived(publicAppLinkLabel(url));
   const inAppPath = $derived(inAppPathFromHref(url));
+  /** The page's own name when the card could not read more: a known page is never drawn as "Lien". */
+  const fallbackInAppLabel = $derived(
+    (inAppPath ? routeNameFor(inAppPath.split(/[?#]/)[0] || '/') : null) ?? publicAppLinkLabel(url)
+  );
 
   interface ExternalPreviewPayload {
     url: string;
