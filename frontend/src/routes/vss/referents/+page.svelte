@@ -10,11 +10,10 @@
   import { m } from '$lib/paraglide/messages';
   import { showConfirm } from '$lib/stores/confirm.svelte';
   import { Log } from '$lib/utils/Log';
-  import { resolveUserDisplayName } from '$lib/utils/users/displayName';
   import { dispositifHex } from '$lib/vss/engine';
   import { appendTeamEntry, listMySchemes, type MyScheme } from '$lib/vss/referent/api';
   import { writeGenesis } from '$lib/vss/referent/native';
-  import { spaceFailure } from '$lib/vss/referent/wording';
+  import { serverName, spaceFailure } from '$lib/vss/referent/wording';
 
   /**
    * THE SCHEMES THIS ACCOUNT SERVES, and those an administrator created naming it root: the root opens
@@ -38,7 +37,7 @@
   async function openScheme(scheme: MyScheme): Promise<void> {
     // Everything the genesis signs is shown before it is signed: the server proposed all of it.
     const creator =
-      (await resolveUserDisplayName(scheme.creator).catch(() => null)) ??
+      (await serverName(scheme.creator)) ??
       m.vss_referent_unnamed({ ref: scheme.creator.slice(0, 6) });
     const message = m.vss_ref_open_confirm({
       name: scheme.name,

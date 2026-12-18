@@ -11,11 +11,10 @@
   import { m } from '$lib/paraglide/messages';
   import { showConfirm } from '$lib/stores/confirm.svelte';
   import { Log } from '$lib/utils/Log';
-  import { resolveUserDisplayName } from '$lib/utils/users/displayName';
   import { readCard, type StrongActRequest, type TeamAct } from '$lib/vss/referent/native';
   import { invitationText, readCardText } from '$lib/vss/referent/qr';
   import { Desk, Team } from '$lib/vss/referent/space.svelte';
-  import { journalLine, platformName, spaceFailure } from '$lib/vss/referent/wording';
+  import { journalLine, platformName, serverName, spaceFailure } from '$lib/vss/referent/wording';
   import { signedName } from '$lib/vss/wording';
 
   /**
@@ -69,7 +68,7 @@
     const found: Record<string, string> = { ...profileNames };
     for (const account of accounts) {
       if (found[account]) continue;
-      const name = await resolveUserDisplayName(account).catch(() => null);
+      const name = await serverName(account);
       if (name) found[account] = name;
     }
     profileNames = found;

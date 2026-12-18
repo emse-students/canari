@@ -2,6 +2,8 @@
  * How the referents' space words what the signed chain holds: an act of the journal, a phone's platform.
  */
 import { m } from '$lib/paraglide/messages';
+import { Log } from '$lib/utils/Log';
+import { resolveUserDisplayName } from '$lib/utils/users/displayName';
 import { VssError } from '../engine';
 import { failureMessage } from '../wording';
 import type { JournalAction, StrongAct } from './native';
@@ -24,6 +26,19 @@ export function spaceFailure(e: unknown): string {
     if (e.code === 'stuck') return m.vss_ref_stuck();
   }
   return failureMessage(e);
+}
+
+/**
+ * The profile name the server gives an account, or null. Only a HINT beside a name the referents sign:
+ * an unknown account or a failed lookup leaves the start of the account to tell people apart.
+ */
+export async function serverName(account: string): Promise<string | null> {
+  try {
+    return await resolveUserDisplayName(account);
+  } catch (e) {
+    Log.d('VSS', 'no profile name for a referent', e);
+    return null;
+  }
 }
 
 /** The platform byte of a device card (`PLATFORM_*` in `mls-core/src/vss/chain.rs`). */

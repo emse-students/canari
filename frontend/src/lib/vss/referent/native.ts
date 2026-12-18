@@ -7,6 +7,7 @@
  * side, so the space never opens there: its code is served by the server the design distrusts
  * (docs/wiki/protocols/vss-dossiers.md, "Keys").
  */
+import { invoke } from '@tauri-apps/api/core';
 import { Log } from '$lib/utils/Log';
 import { isTauriRuntime } from '$lib/utils/tauriRuntime';
 import { VssError, type VssRefusalCode } from '../engine';
@@ -167,7 +168,6 @@ const NATIVE_CODES: ReadonlySet<string> = new Set([
 
 async function call<T>(command: string, args: Record<string, unknown> = {}): Promise<T> {
   if (!isTauriRuntime()) throw new VssError('phone-only');
-  const { invoke } = await import('@tauri-apps/api/core');
   try {
     return await invoke<T>(command, args);
   } catch (e) {

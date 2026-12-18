@@ -59,7 +59,6 @@
     try {
       stream = await navigator.mediaDevices.getUserMedia({
         video: { facingMode: 'environment' },
-        audio: false,
       });
     } catch (e) {
       Log.d('VSS', 'the camera did not open', e);

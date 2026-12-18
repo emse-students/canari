@@ -12,7 +12,6 @@
   import { m } from '$lib/paraglide/messages';
   import { showConfirm } from '$lib/stores/confirm.svelte';
   import { Log } from '$lib/utils/Log';
-  import { resolveUserDisplayName } from '$lib/utils/users/displayName';
   import {
     EMPTY_DOCUMENT,
     encodeDocument,
@@ -23,7 +22,7 @@
   import { VssError } from '$lib/vss/engine';
   import { sha256Hex } from '$lib/vss/hash';
   import { Team } from '$lib/vss/referent/space.svelte';
-  import { spaceFailure } from '$lib/vss/referent/wording';
+  import { serverName, spaceFailure } from '$lib/vss/referent/wording';
 
   /**
    * THE DOCUMENT THE REFERENTS SIGN: the welcome, the emergency contacts, the form, the acknowledgement
@@ -77,7 +76,7 @@
       const shown: Record<string, string> = {};
       for (const referent of team.view?.referents ?? []) {
         signed[referent.account] = from.names[referent.account] ?? '';
-        const profile = await resolveUserDisplayName(referent.account).catch(() => null);
+        const profile = await serverName(referent.account);
         if (profile) shown[referent.account] = profile;
       }
       names = signed;

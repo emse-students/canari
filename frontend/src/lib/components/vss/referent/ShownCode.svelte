@@ -41,7 +41,7 @@
 {#if failed}
   <p class="text-red-err text-sm" role="alert">{m.vss_ref_code_failed()}</p>
 {:else if src}
-  <img {src} alt={title} class="mx-auto w-full max-w-72 rounded-2xl" />
+  <img {src} alt={title} class="mx-auto w-full max-w-xs rounded-2xl" />
 {:else}
   <p class="text-text-muted py-8 text-center text-sm" role="status">{m.common_loading()}</p>
 {/if}
