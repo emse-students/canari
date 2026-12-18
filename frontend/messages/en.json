@@ -4596,7 +4596,6 @@
   "calendar_today_button": "Today",
   "calendar_fold_month": "Fold the month",
   "calendar_unfold_month": "Unfold the month",
-  "calendar_subtitle_schedule": "Upcoming events, day by day.",
   "calendar_deposit_button": "Submit an event",
   "calendar_event_pending_notice": "This event is awaiting validation: it is not confirmed yet.",
   "calendar_event_pending_title": "{title} - awaiting validation",

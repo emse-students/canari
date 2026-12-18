@@ -4624,7 +4624,6 @@
   "calendar_today_button": "Aujourd'hui",
   "calendar_fold_month": "Replier le mois",
   "calendar_unfold_month": "Déplier le mois",
-  "calendar_subtitle_schedule": "Les prochains événements, jour par jour.",
   "calendar_deposit_button": "Déposer un événement",
   "calendar_event_pending_notice": "Cet événement est en attente de validation : il n'est pas encore confirmé.",
   "calendar_event_pending_title": "{title} - en attente de validation",
