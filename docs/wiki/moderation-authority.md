@@ -54,7 +54,7 @@ questions the first draft of this page left open, the same day.
    [moderation-and-blocking](moderation-and-blocking.md#the-moderation-read-of-a-post-its-comments-and-its-replay-owner-2026-11-15).
 3. **An institution's `MODERATE` member does NOT moderate students.** The door and the scope count
    only governors of type `association` (`governorIsAnAssociationSql`); a space with no BDE stays with
-   the platform admin. Built 2026-11-17 (`bdeModeratesUserSql` asks `governorIsAnAssociationSql`); [the reading](device-verification.md#the-phone-and-web-readings-of-2026-11-18-s6-170-alpha12-live-moderations-last-halves-the-reel-card-overlays-the-birthday-morning).
+   the platform admin. Built 2026-11-17 (`bdeModeratesUserSql` asks `governorIsAnAssociationSql`); [the reading](device-verification.md).
 4. **An institution's own `MODERATE` members moderate that institution's own content** - its posts,
    its lives, the comments under them - and the platform admin keeps recourse. Built 2026-11-17
    (`institutionModeratesOwnSql`, ORed into the publisher predicate `moderatesPublisherSql`; the door
@@ -95,7 +95,7 @@ questions the first draft of this page left open, the same day.
 11. **The writer of an association's post is visible to its moderators** (the platform admin, the
     BDE in scope), as an association comment's already is; **the raw `authorId` of `/posts/hidden` is
     closed.** Built 2026-11-17: one rule serves it everywhere, `/posts/hidden` included (P8); the
-    phone reading PASSED on `1.7.0-alpha.8` ([readings](device-verification.md#the-phone-readings-of-2026-11-17-170-alpha8-both-phones-one-sitting)).
+    phone reading PASSED on `1.7.0-alpha.8` ([readings](device-verification.md)).
     **The lead's reading, reversible (2026-11-17): the writer is also served their own name**, drawn
     small under the association's like an anonymous post's author sees theirs - it tells them
     nothing they do not know, and one rule for both names is simpler than two. Reversing it is one
@@ -437,7 +437,7 @@ moderation read (`allowHidden` passes it, `SS/posts/post-openable.ts`). Unchange
 | Mute (one row, platform-wide) | AP, BM of the person's spaces | posts, reactions, comments, republications, reposts, follow requests, lives and their chat, **votes, comment likes, community nicknames** | votes and comment likes are refused to a muted account - a comment like only when it ADDS one: a muted account may take back a like it holds, judged by state in `PostInteractionsService.likeComment`, like `removeReaction` (owner's lead, 2026-11-23) (`votePoll`, `likeComment` call `assertNotMuted` first, `SS/posts/posts.controller.ts`; the served `canVote` and `canLikeComments` read the mute, so the client draws them disabled; `posts.controller.mute-coverage.spec.ts` fails a write route that neither asks the mute nor is exempt); a muted account names nobody in a community and may still clear its own nickname (`CommunityNicknamesService.set`, 403 `NICKNAME_ACTOR_MUTED`, [moderation-and-blocking](moderation-and-blocking.md#community-nickname-reports)) |
 | Outside the mute, deliberately | - | community and salon messages, DMs and groups: each place regulates itself (decision 9) | same |
 | Not decided | - | events, forms | not covered |
-| Broadcast ladder | AP, BM | warning, 30-day suspension of broadcasting, withdrawal ([lives](services/lives.md#the-strike-ladder-wp-l8b)) | same |
+| Broadcast ladder | AP, BM | warning, 30-day suspension of broadcasting, withdrawal ([lives](services/lives-moderation.md#the-strike-ladder)) | same |
 | Bio erasure | AP, BM of the person's spaces | the bio emptied, never rewritten (decision 16) | built 2026-11-30, ONE route (`POST /users/:id/bio/erase`, core-service) asking social-service for the scope; recorded in `bio_erasures` (the journal adopts that row); **the person is told** ([the notice](moderation-and-blocking.md#the-person-is-told-of-an-erased-bio-decision-16-built-2026-12-06), built 2026-12-06) |
 | Account suspension | - | [decided 2026-11-19, not built](backlog.d/admin-people-and-observatory.md#a-platform-admin-suspends-an-account-in-canari-only-owner-2026-11-19) | does not exist |
 

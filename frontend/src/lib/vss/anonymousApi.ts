@@ -3,7 +3,7 @@
  *
  * IT CARRIES NOTHING THAT SAYS WHO ASKS, and that is why it is not `apiFetch`: no token, no cookie, no
  * header of ours, no referer, nothing kept in a cache - a signed-in member files through here like
- * somebody with no account (docs/wiki/protocols/vss-dossiers.md, "The anonymous path"). On a phone every
+ * somebody with no account (docs/wiki/protocols/vss-dossiers-anonymous-path.md, "The anonymous path"). On a phone every
  * call goes through the HTTP plugin, which opens a client per request: no connection is shared
  * with the signed-in traffic, where the WebView would reuse one.
  *

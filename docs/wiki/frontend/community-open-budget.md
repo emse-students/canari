@@ -917,7 +917,7 @@ still deliverable in that step.
   own `await tick()` in the same task, so a judgement deferred to the layout step always runs after
   that restore and adds the prepend's height a second time. (`loadOlderGroups` made the same write
   for the store's page until 2026-11-14; it now leaves the prepend to the observer's row anchor -
-  [chat](modules/chat.md#a-short-thread-sits-at-the-bottom-and-asks-for-its-past-at-entry-2026-11-14).)
+  [chat](modules/chat-thread-scroll.md).)
 
 **Where the mount's time is, then:** the template pass (Svelte creating the rows, `MessageBubble`
 and `MessageTextBody` first), and the style recalculations that each write of a measured value

@@ -215,7 +215,7 @@ interface MessageRow {
 
 /**
  * The chat and the floating reactions of a live (WP-L6; decisions C1-C16 in
- * docs/wiki/services/lives.md "Live chat and floating reactions").
+ * docs/wiki/services/lives-chat.md "How it works today").
  *
  * WHO MAY WRITE is decided by the caller first - `LivesService.assertMayWatch`, the one rule of who
  * may watch - and the two parts of it a concurrent write can change (the END and a REMOVAL) are

@@ -13,7 +13,7 @@
  * read at a moment, and two devices reading it a second apart can disagree. The ORDER is the first
  * names' (then the ids'), never the tree's leaf order, so it does not depend on who joined first.
  *
- * docs/wiki/frontend/modules/chat.md#one-new-discussion-panel holds the decision.
+ * docs/wiki/frontend/modules/chat-new-conversations.md holds the decision.
  */
 
 import { m } from '$lib/paraglide/messages';

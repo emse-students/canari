@@ -5,7 +5,7 @@ platform admins see, as aggregated figures and never a person, how many DISTINCT
 per day, week and month (overall, per platform category, per app version), a week-by-hour map of
 when it is used, and six daily activity totals. No small-number threshold. The daily figures are
 kept with no limit; the sub-daily detail 30 days. The census of `/admin/status`
-([chat-gateway](services/chat-gateway.md#the-anonymous-census-and-its-24-hour-series-2026-11-02))
+([chat-gateway](services/chat-gateway-presence.md#the-anonymous-census))
 answers a different question ("does the server hold") and is unchanged.
 
 **The charter.** Principle 1 (*tes messages sont a toi*): messages are counted as a VOLUME for the

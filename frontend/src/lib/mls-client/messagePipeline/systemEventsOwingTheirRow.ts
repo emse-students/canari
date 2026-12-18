@@ -19,7 +19,7 @@
  * lookups (`dropOwnExcludedMessages` reads the group's withheld windows and exclusions over HTTP;
  * the author proofs are checked against local keys only), so a hung request would have held every
  * checkpoint and every decrypt. Its mark settles before the dispatch; what a kill between an export and its rows'
- * write costs is said in docs/wiki/frontend/modules/chat.md#rows-before-ratchet-the-decrypt-half-and-the-ack-2026-11-19.
+ * write costs is said in docs/wiki/frontend/modules/chat-rows-before-ratchet.md.
  */
 export const SYSTEM_EVENTS_OWING_THEIR_ROW: ReadonlySet<string> = new Set([
   'edit_message',

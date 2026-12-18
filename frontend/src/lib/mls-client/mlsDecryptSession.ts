@@ -21,7 +21,7 @@ export interface MlsDecryptSession {
    * live client only at {@link finish}. A page decrypted in place is a live decrypt for the rows
    * before ratchet order: the walk marks it owed (`IMlsService.oweRow`) and registers its buffered
    * rows with every checkpoint (`IMlsService.addRowBuffer`), so no export claims that advance before
-   * its rows are stored (docs/wiki/frontend/modules/chat.md#rows-before-ratchet-the-walk-decrypting-in-place-2026-12-06).
+   * its rows are stored (docs/wiki/frontend/modules/chat-rows-before-ratchet.md).
    */
   readonly advancesLiveState: boolean;
   /** Decrypts one page of ciphertexts in order, returning a per-message outcome. */

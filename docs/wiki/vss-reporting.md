@@ -214,46 +214,8 @@ with the code). By address only: no menu entry leads there yet.
 
 ## The referents' space
 
-`/vss/referents` (the schemes this account serves), `/vss/referents/<id>` (its dossiers),
-`.../dossiers/<dossier>`, `.../team`, `.../document`, `/vss/referents/join`. Signed in, phone app only;
-`isReportingPath` leaves it out.
-
-- **The door**: the biometric sheet at every entry; the space closes when it is left or the app goes to
-  the background, and the key is dropped from the native side. The web app says it opens on a phone.
-- **Opening a scheme**: an administrator creates it from the platform page (name, root, demonstration);
-  the root then opens it from their phone, which signs the first entry. The confirmation says that no
-  recovery key exists.
-- **Joining, face to face**: the newcomer scans the INVITATION on a referent's screen (the scheme and
-  the chain head that phone holds), then shows their CARD, which the referent scans and signs. The
-  same two codes add one's own second phone, or a colleague's lost phone (root alone, else proposed and
-  approved by a second confirmed referent). Nothing of either passes through the server.
-- **Opening a scheme's page does the work its logs owe from this phone**: a new key where a referent
-  left, the past handed to each newcomer, a faulty seal told. That walk IS the handover, and it resumes
-  after an interruption because what is owed is read from the logs.
-- **One act at a time, and an act counts once it is IN the log** (`space.svelte.ts`, `append`): a yes
-  with the entry missing from the log read back is `dropped`; a lost answer keeps the act whole (its
-  bytes, and the document of a `publish-form`) and nothing new is written until it is settled, by
-  sending the same bytes again - written anew only if somebody else took its place. The doubts outlive
-  the page, so coming back never re-encrypts a message that may have landed. A log that still owes the
-  very act just written stops the walk (`stuck`) rather than writing it for ever.
-- **The keystore's refusals are told apart**: only the keystore's own word that nothing is there offers
-  to start this phone again (which wipes it); a lockout or a locked keychain says to try later. A key
-  the keychain kept across a reinstall is adopted, never overwritten. Its chain memory is gone with the app
-  data, so it is anchored again like a newcomer's: a colleague's invitation scanned on
-  `/vss/referents/join`. **A root alone has nobody to scan, so a scheme's root coopts a second
-  referent before it takes real dossiers** - the same reason there is no recovery key.
-- **Names come from the referents**: the document's names are typed by the referent who signs them,
-  the profile name the server gives shown beside the field and never put in it; elsewhere a name not
-  yet signed is shown as the server's.
-- **The team page**: who is in post (root, confirmed), their phones and platforms, confirmations,
-  removals (with whom the removed person coopted), succession, leaving, the proposals waiting for a
-  second signature, and the journal of every act.
-- **A dossier**: the report under the form it was filed with, then the talk. A signed report shows the
-  account it claims, marked NOT YET CHECKED (slice 3b).
-- **The document**: the referents' names, the welcome, the emergency contacts, the form (the Canari
-  builder offering the report's question types only) and the acknowledgement. It is judged as every
-  depositor's app will judge it before it is signed.
-- **A removed referent** is told so, and wipes this phone's key and memory in one gesture.
+The screens, the door, joining face to face, the handover walk, and how an act is written and settled:
+[vss-referents-space](vss-referents-space.md).
 
 ## Open
 

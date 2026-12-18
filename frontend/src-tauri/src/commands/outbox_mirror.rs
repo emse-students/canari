@@ -30,7 +30,7 @@
 //! through [`canari_with_outbox_mirror_lock`] around each whole drain (read, encrypt, POST,
 //! rewrite, as Kotlin's drain holds `OUTBOX_LOCK`). The order: this lock first; the drain's encrypt
 //! takes `g_mlsStateLock` under it with `tryLock`, which never waits, and the page takes nothing
-//! under it but the journal lock below ([chat-delivery](../../../../docs/wiki/services/chat-delivery.md#the-outbox-mirror-has-two-writers)).
+//! under it but the journal lock below ([chat-delivery](../../../../docs/wiki/services/chat-delivery-push-outbox-mirror.md)).
 //!
 //! **A NATIVE APPEND NEVER WAITS BEHIND A DRAIN: IT GOES TO A JOURNAL.** A drain holds the mirror
 //! lock through its POSTs (tens of seconds on a bad network), and a reply typed in the shade that

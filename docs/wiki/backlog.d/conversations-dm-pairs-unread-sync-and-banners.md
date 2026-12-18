@@ -6,7 +6,7 @@ target: 1.11.2
 
 A device folds only into the lowest group id and decides nothing otherwise ([history-reconciliation](../protocols/history-reconciliation.md#a-crossed-11-pair-the-lower-id-is-never-deleted-2026-11-12)). Left, in order:
 
-1. **The cross-creator race**: both people start a DM with each other at the same instant. The 2026-12-09 server rule (`409 DIRECT_CONVERSATION_EXISTS`, [chat-delivery](../services/chat-delivery.md#one-live-11-per-creator-and-peer-2026-12-09)) is scoped to the caller's own groups, so it does not close this. Test: two concurrent creations for one pair end on one group id. Measure before building.
+1. **The cross-creator race**: both people start a DM with each other at the same instant. The 2026-12-09 server rule (`409 DIRECT_CONVERSATION_EXISTS`, [chat-delivery](../services/chat-delivery-conversations.md#one-live-11-per-creator-and-peer)) is scoped to the caller's own groups, so it does not close this. Test: two concurrent creations for one pair end on one group id. Measure before building.
 2. **One thread for the pairs that already exist (b).** Both rows and both MLS groups kept, shown as one thread keyed to the lowest id; sends go to the survivor, nothing is moved, no client deletes the other group (its end is proven by the server, never by a clock). Every reader by conversation id becomes alias-aware.
 3. **Accepted until then:** two rows for one person when both peers' recency keeps the higher id; in a mixed pair, the new client keeping the lower id while an old one keeps the higher still loses both (closes when the floors pass 1.6.11).
 4. **One rig reading on dev:** a crossed pair, both peers rebooted with opposite recencies, ends with the lower group alive and no `absent-conversation` refusal.
@@ -15,7 +15,7 @@ A device folds only into the lowest group id and decides nothing otherwise ([his
 
 **Checked against the code 2026-12-17, nothing built** ([decision](../decisions/2026-12-17/one-1to1-per-person-locked-out-pair-needs-a-measure.md)): the recommended fix below reopens the duplicate window the 2026-12-09 rule closes (the creator is seated before the peer) and the client list carries no roster to tell a peer-unseated group; build it only with a repair that completes the peer's invitation, read on the rig.
 
-The duplicate-start fix is in ([chat-delivery](../services/chat-delivery.md#one-live-11-per-creator-and-peer-2026-12-09)). Still owed:
+The duplicate-start fix is in ([chat-delivery](../services/chat-delivery-conversations.md#one-live-11-per-creator-and-peer)). Still owed:
 
 - **Duplicates already in production** are untouched on purpose (the server rule is a lock, not a unique index). Measure with one `GROUP BY` over live `dm_groups` (`isGroup = false`, `kind = 'conversation'`, grouped by unordered pair) how many pairs hold two live rows (0 on 2026-12-09), then decide per the repair conditions of the 2026-11-18 decisions.
 - **One locked-out pair** (measured 2026-12-09): a row whose creator is seated and peer is NOT; that creator starting again answers `409` toward a room the peer is not in. Recommended: ignore, in the server count and the client lookup, a group whose peer holds no seat, so a new start creates a seated room.

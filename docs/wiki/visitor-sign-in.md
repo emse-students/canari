@@ -7,7 +7,7 @@ account at the sign-out or at its next opening of the site. Charter principles 1
 
 ## Why it exists
 
-Measured read-only on production, 2026-12-03 ([chat-delivery](services/chat-delivery.md#orphan-devices-the-gcs-blind-spot-counted-daily-cleaned-by-hand)):
+Measured read-only on production, 2026-12-03 ([chat-delivery](services/chat-delivery-devices.md#orphan-devices-counted-never-reaped)):
 233 orphan devices, 216 of them browsers, 198 of those on an account alive on another device, 76 that
 lived under an hour. A one-off web visit enrols a full MLS device that nothing ever ends: it holds a
 seat in every group for ever and collects fan-out (27k queued rows). The owner's decision of

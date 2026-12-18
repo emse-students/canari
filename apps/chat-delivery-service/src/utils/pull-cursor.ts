@@ -13,7 +13,7 @@ import { BadRequestException } from '@nestjs/common';
  *
  * The instant stays a zone-less `timestamp` string on purpose: it is compared back as a
  * `timestamp`, so no time zone, on the server or the client, can bend it.
- * docs/wiki/frontend/modules/chat.md ("the pull cursor is a keyset").
+ * docs/wiki/frontend/modules/chat-pull-keyset-cursor.md ("The message pull cursor is a keyset").
  */
 export const PULL_CURSOR_PREFIX = 'k1.';
 

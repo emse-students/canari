@@ -20,7 +20,7 @@
  *
  * ANYTHING ELSE IS TRANSIENT, deliberately: withholding costs a re-listing and a refused checkpoint,
  * acking past a row a retry could have stored costs the message.
- * See docs/wiki/frontend/modules/chat.md#a-poison-row-is-dropped-not-kept-2026-11-19.
+ * See docs/wiki/frontend/modules/chat-rows-before-ratchet.md.
  */
 import type { IStorage, StoredMessage, StoredMessageMerge } from './types';
 import { reportRowHealth } from '$lib/mls-client/rowHealthReport';

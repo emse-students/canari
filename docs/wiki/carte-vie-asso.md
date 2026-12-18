@@ -296,7 +296,7 @@ string a reader can look them up by. Both render paths call it (`PosterCanvas.sv
 footer and `publish.ts`'s `directoryLine`), which is what keeps the preview and the published
 document identical; they held a copy of the sort each before this. Since 2026-10-05 its rule is
 `sortByFamilyName` (`utils/users/familyNameOrder.ts`), the one every on-screen member list uses
-too ([chat](frontend/modules/chat.md#every-member-list-reads-by-family-name-and-a-row-never-moves-because-its-name-arrived-2026-10-05)):
+too ([chat](frontend/modules/chat-channels-and-membership.md)):
 French base collation, and the user id as the final tie-break.
 
 Roster order is untouched: `bubble.president` is still the first row and `bubble.bureau` still the

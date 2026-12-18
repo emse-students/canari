@@ -137,7 +137,7 @@ face-matching-option-c](https://github.com/emse-students/MiGallery/blob/main/doc
 
 ### Audio and video calls (register C21)
 
-**An export will not contain call metadata**: it exists only in Redis (room binding 60 s ring + 4 h, presence 2 h, deleted at hang-up) and in the technical logs (90 days at most, C13), never in a database table. Tell the person so in the answer, and search the logs for their user id only if the request names calls specifically. The call lines in a conversation (time, duration) are end-to-end encrypted messages and follow C3.
+**An export will not contain call metadata**: it exists only in Redis (room binding 60 s ring + 4 h, presence a 4 h backstop (`USER_CALL_PRESENCE_BACKSTOP_SEC`; a claim is believed only while its device's gateway presence key exists), deleted at hang-up) and in the technical logs (90 days at most, C13), never in a database table. Tell the person so in the answer, and search the logs for their user id only if the request names calls specifically. The call lines in a conversation (time, duration) are end-to-end encrypted messages and follow C3.
 
 ### Portail-etu
 

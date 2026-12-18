@@ -182,7 +182,7 @@ _2026-12-09: moved to 1.10.1 (was 1.9.2; 1.10.0 holds in-flight work only)._
 
 Re-read 2026-11-11: the four edges are unchanged in code; re-read again 2026-12-11.
 
-([social-service](../services/social-service.md#removals-are-bounded-by-the-actor-and-so-is-hiding-a-salon-2026-10-24))
+([social-service](../services/social-service-communities.md#a-community-always-has-an-admin-or-it-has-no-members))
 
 ### P3 - "Seen up to": one server-side date per account, for the "Nouveau" badge and a real "unseen" first in Pour toi (owner, 2026-11-10, after 1.6.9)
 

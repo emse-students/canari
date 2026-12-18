@@ -589,7 +589,7 @@ across every commit on every branch: the only line those eleven numbers have eve
 backlog row that listed them. The audit that assigned them lived outside the repo and only its
 numbering was carried in, so nobody holding the repo could act on them - which is exactly what
 `CLAUDE.md`'s "this repository is the only reference" exists to prevent. The rule that cost is in
-[durable-rules](../durable-rules.md#an-open-item-whose-substance-has-never-been-in-the-repository-is-not-an-open-item).
+[durable-rules](../durable-rules-contracts-claims-and-gates.md).
 
 Deleting eleven numbers is not the same as answering them, so the QUESTION they named - *"Graine
 entry points, 2 each"* - was measured instead, and it is closed:
@@ -936,7 +936,7 @@ conversations, one of them at epoch 284 with six devices sitting `pending` on it
 
 `reportSingleHolderGroups` runs hourly beside the other three reports. It WARNs at one holder, where
 there is still something to do, and ERRORs at zero, where there is not - each conversation once per
-holder count since 2026-11-13 ([each item is accused once](../services/chat-delivery.md#each-item-is-accused-once-report_accusations-migration-049-2026-11-13)). **It repairs nothing,
+holder count since 2026-11-13 ([each item is accused once](../services/chat-delivery-mls-reports.md#accusation-ledger)). **It repairs nothing,
 because nothing can**: DE2 - no holder while the base is stale or absent - is terminal by RFC 9420
 construction, so the only useful moment is before it, and the only thing a server can contribute is to say which conversations are near it.
 
