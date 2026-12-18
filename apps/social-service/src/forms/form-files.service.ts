@@ -696,7 +696,10 @@ export class FormFilesService {
         this.logger.warn(
           `[FORM_FILES] file ${fileId} of form ${formId.slice(0, 8)} is gone from the media service (${e.status}) - marked purged`
         );
-        await this.fileRepo.update({ id: fileId, purgedAt: IsNull() }, { purgedAt: new Date() });
+        await this.fileRepo.update(
+          { id: fileId, purgedAt: IsNull() },
+          { purgedAt: new Date(), guestVisitorKey: null }
+        );
         throw new GoneException('This file was deleted.');
       }
       throw e;

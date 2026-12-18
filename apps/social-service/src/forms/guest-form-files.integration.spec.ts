@@ -22,8 +22,13 @@ import { join } from 'path';
 import { randomUUID } from 'crypto';
 import { Client } from 'pg';
 import { DataSource } from 'typeorm';
-import { of } from 'rxjs';
-import { BadRequestException, HttpException, NotFoundException } from '@nestjs/common';
+import { of, throwError } from 'rxjs';
+import {
+  BadRequestException,
+  GoneException,
+  HttpException,
+  NotFoundException,
+} from '@nestjs/common';
 import { FormFile } from './entities/form-file.entity';
 import { FormFilesService, type FileBlobOutcome } from './form-files.service';
 import { FormFileRetentionScheduler } from './form-file-retention.scheduler';
@@ -644,6 +649,28 @@ maybe('a guest file against PostgreSQL (migration 223)', () => {
         'warn',
         /^\[FORM_FILES\] guest submit refused: file [0-9a-f-]{36} is not claimable/,
         2
+      );
+    });
+  });
+
+  describe('the manager download of a file the media service no longer holds', () => {
+    // The row is marked purged because the blob is gone, and the visitor key goes with it: the
+    // address hash must never outlive the file. Control: `guestVisitorKey: null` removed -> fails.
+    it('marks the row purged AND clears the address hash', async () => {
+      const out = await upload(1);
+      await attachGuest(await submission(), out.fileId, out.claim);
+      http.get.mockImplementationOnce(() => throwError(() => ({ response: { status: 404 } })));
+
+      await expect(files.download(FORM_A, out.fileId)).rejects.toThrow(GoneException);
+
+      const [row] = await q(`SELECT "purgedAt", "guestVisitorKey" FROM form_files WHERE id = $1`, [
+        out.fileId,
+      ]);
+      expect(row.purgedAt).not.toBeNull();
+      expect(row.guestVisitorKey).toBeNull();
+      takeLogged(
+        'warn',
+        /^\[FORM_FILES\] file [0-9a-f-]{36} of form [0-9a-f]{8} is gone from the media service \(404\) - marked purged$/
       );
     });
   });
