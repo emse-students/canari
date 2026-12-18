@@ -104,8 +104,13 @@ function hasControlBytes(text: string): boolean {
  */
 export const httpsTransport: IcsTransport = (url, signal) =>
   new Promise<IcsHop>((resolve, reject) => {
+    // `url` was normalised and judged by the caller (https, port 443, no credentials, a host that
+    // resolves to public addresses only, pinned again at connect time by `ssrfSafeLookup`); it is
+    // rebuilt here from its validated parts, the same way the link-preview fetch does, so the request
+    // is made to exactly the URL that was judged and nothing else rides along.
+    const judged = new URL(url.pathname + url.search, url.origin);
     const req = httpsRequest(
-      url,
+      judged,
       {
         method: 'GET',
         lookup: ssrfSafeLookup as never,

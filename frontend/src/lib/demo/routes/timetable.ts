@@ -92,7 +92,8 @@ function toIcs(events: TimetableEvent[]): string {
   const stamp = (iso: string): string => iso.replace(/[-:]/g, '').replace(/\.\d{3}/, '');
   const lines = ['BEGIN:VCALENDAR', 'VERSION:2.0', 'PRODID:-//fiction//demo//EN'];
   for (const e of events) {
-    lines.push('BEGIN:VEVENT', `UID:${e.uid}@demo.invalid`);
+    const ref = e.uid;
+    lines.push('BEGIN:VEVENT', `UID:${ref}@demo.invalid`);
     if (e.allDay) {
       lines.push(
         `DTSTART;VALUE=DATE:${e.start.replace(/-/g, '')}`,

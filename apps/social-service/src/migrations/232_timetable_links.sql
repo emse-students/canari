@@ -16,6 +16,10 @@
 -- `"userId"` is an account id (varchar(255), never uuid, `user-id-column.spec.ts`); no foreign key:
 -- `users` is core-service's table. The account erasure deletes both tables' rows (`account-erasure.ts`).
 --
+-- The primary keys carry the names TypeORM gives them (`PK_` + a hash of table and column) and the id
+-- default is the one `@PrimaryGeneratedColumn('uuid')` takes, so a database built from this file and one
+-- built by the entities are the same (`tools/migration-baseline` compares them).
+--
 -- ADDITIVE: two new tables and one index, no existing row read or changed. ROLLBACK: an older image
 -- never reads these tables. Idempotent for CD: IF NOT EXISTS.
 
@@ -24,20 +28,22 @@ SET lock_timeout = '5s';
 BEGIN;
 
 CREATE TABLE IF NOT EXISTS timetable_settings (
-  "userId" varchar(255) PRIMARY KEY,
+  "userId" varchar(255) NOT NULL,
   enabled boolean NOT NULL DEFAULT false,
-  "updatedAt" timestamptz NOT NULL DEFAULT now()
+  "updatedAt" timestamptz NOT NULL DEFAULT now(),
+  CONSTRAINT "PK_f9a3582a7cc1e085b17e62fb70f" PRIMARY KEY ("userId")
 );
 
 CREATE TABLE IF NOT EXISTS timetable_links (
-  id uuid PRIMARY KEY DEFAULT gen_random_uuid(),
+  id uuid NOT NULL DEFAULT uuid_generate_v4(),
   "userId" varchar(255) NOT NULL,
   name varchar(60) NOT NULL,
   color varchar(9) NOT NULL,
   "sealedUrl" text NOT NULL,
   hidden boolean NOT NULL DEFAULT false,
   "position" integer NOT NULL DEFAULT 0,
-  "createdAt" timestamptz NOT NULL DEFAULT now()
+  "createdAt" timestamptz NOT NULL DEFAULT now(),
+  CONSTRAINT "PK_c25cd19bd6c3a12b3e58e9de181" PRIMARY KEY (id)
 );
 
 CREATE INDEX IF NOT EXISTS "IDX_timetable_links_user" ON timetable_links ("userId", "position");

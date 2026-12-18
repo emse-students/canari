@@ -372,7 +372,8 @@ describe('reading (the server relays the file and keeps no course)', () => {
     await add(service, 'u1', 'https://b.example.org/b.ics');
     await enable(service);
     fetchSpy.mockImplementation(async (url: string) => {
-      if (url.includes('a.example.org')) throw new IcsFetchError('refused', 'private address');
+      if (new URL(url).hostname === 'a.example.org')
+        throw new IcsFetchError('refused', 'private address');
       return ICS;
     });
     const out = await service.feeds('u1');

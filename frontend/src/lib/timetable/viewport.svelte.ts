@@ -3,7 +3,7 @@
  * side sheet). Held as STATE and followed by its `change` event, since a bare `matchMedia` read
  * answers once and never updates.
  */
-export const DESKTOP_QUERY = '(min-width: 48rem)';
+const DESKTOP_QUERY = '(min-width: 48rem)';
 
 /** A reactive desktop flag; create it inside a component so the listener is removed with it. */
 export function createDesktopFlag(): { readonly desktop: boolean } {

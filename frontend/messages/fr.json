@@ -8965,7 +8965,7 @@
   "timetable_help_heading": "Où trouver le lien de ton emploi du temps EMSE ?",
   "timetable_help_step1": "Ouvre le portail Prométhée de l'école (promethee.emse.fr) et connecte-toi.",
   "timetable_help_step2": "Dans le menu de gauche, choisis « Abonnement Ical ».",
-  "timetable_help_step3": "La page « Lien personnalisé vers votre agenda » affiche un lien de la forme https://portail.emse.fr/ics/ton-code.ics. Copie-le.",
+  "timetable_help_step3": "La page « Lien personnalisé » affiche un lien de la forme https://portail.emse.fr/ics/ton-code.ics. Copie-le.",
   "timetable_help_step4": "Colle-le ici, dans Réglages > Calendrier.",
   "timetable_help_warning": "Ce lien est personnel : ne le partage avec personne. Quiconque l'a peut lire ton emploi du temps.",
   "timetable_emse_default_name": "Emploi du temps EMSE",

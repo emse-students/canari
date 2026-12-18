@@ -41,7 +41,7 @@ export const LINK_PALETTE = [
 ] as const;
 
 /** Where the school portal's links live: the one host the section recognises. */
-export const EMSE_PORTAL_HOST = 'portail.emse.fr';
+const EMSE_PORTAL_HOST = 'portail.emse.fr';
 
 /** Local midnight of the day holding `d`. */
 export function startOfDay(d: Date): Date {
@@ -166,7 +166,7 @@ export interface PlacedEvent {
 }
 
 /** The shortest a block is drawn, in minutes, so a zero-length lesson stays visible and tappable. */
-export const MIN_BLOCK_MINUTES = 20;
+const MIN_BLOCK_MINUTES = 20;
 
 /**
  * Places the timed events of a day in overlap columns: events that overlap in time share a group,

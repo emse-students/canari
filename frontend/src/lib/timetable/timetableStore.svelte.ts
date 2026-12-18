@@ -27,7 +27,7 @@ import {
 import { addDays, readWindow, windowCovers } from './timetableLogic';
 
 /** The snapshot is skipped above this size: a calendar of a few hundred KB is the realistic ceiling. */
-export const MAX_SNAPSHOT_CHARS = 900_000;
+const MAX_SNAPSHOT_CHARS = 900_000;
 
 type ReadStatus = 'idle' | 'reading' | 'ready' | 'failed';
 
@@ -46,7 +46,7 @@ let fromCache = $state(false);
 let seq = 0;
 
 /** What this device last kept for `userId`, or an empty snapshot. */
-export function readSnapshot(userId: string): Snapshot {
+function readSnapshot(userId: string): Snapshot {
   const empty: Snapshot = { account: null, read: null, readAt: null };
   if (typeof localStorage === 'undefined') return empty;
   try {

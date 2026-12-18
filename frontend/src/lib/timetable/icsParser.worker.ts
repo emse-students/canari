@@ -7,6 +7,12 @@
 import { runParseJob, type ParseJob, type ParseReply } from './icsParseJob';
 
 self.onmessage = (event: MessageEvent<ParseJob>) => {
+  // A dedicated worker only hears the page that made it, and such a message carries an empty origin;
+  // anything else is not ours and is ignored.
+  if (event.origin !== '') {
+    console.warn('[TIMETABLE] the parse worker ignored a message from another origin');
+    return;
+  }
   let reply: ParseReply;
   try {
     reply = { ok: true, results: runParseJob(event.data) };

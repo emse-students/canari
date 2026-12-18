@@ -28,7 +28,7 @@
 /** Occurrences returned for one file, whatever the window. */
 export const MAX_OCCURRENCES = 4000;
 /** Candidate dates one rule may generate before it is cut. */
-export const MAX_CANDIDATES_PER_RULE = 4000;
+const MAX_CANDIDATES_PER_RULE = 4000;
 /**
  * Work units one file may spend in all (see the header). A unit is ONE inner iteration of the
  * expansion (a candidate date, a list entry examined, a weekday position computed); a wall-clock
@@ -40,16 +40,16 @@ export const MAX_WORK = 400_000;
 /** Units one wall-clock to instant conversion costs (two `Intl` formatter calls). */
 export const INSTANT_COST = 10;
 /** Largest INTERVAL a rule may carry: it keeps every generated date inside the range of a `Date`. */
-export const MAX_INTERVAL = 100_000;
+const MAX_INTERVAL = 100_000;
 /** Entries read from one list (BYDAY, BYMONTHDAY, EXDATE, RDATE, ...): the rest are ignored. */
-export const MAX_LIST = 400;
+const MAX_LIST = 400;
 /** Properties kept per VEVENT; a content line over {@link MAX_LINE} characters is dropped. */
-export const MAX_PROPS_PER_EVENT = 200;
-export const MAX_LINE = 32_768;
+const MAX_PROPS_PER_EVENT = 200;
+const MAX_LINE = 32_768;
 /** VEVENTs read from one file; the rest are counted as skipped. */
-export const MAX_EVENTS = 5000;
+const MAX_EVENTS = 5000;
 /** The widest window a caller may ask for, in days. */
-export const MAX_WINDOW_DAYS = 400;
+const MAX_WINDOW_DAYS = 400;
 
 const MAX_TITLE = 200;
 const MAX_ROOM = 200;
@@ -58,7 +58,7 @@ const MAX_DESCRIPTION = 2000;
 const DAY_MS = 86_400_000;
 
 /** The zone floating times and unknown zone names are read in: the schools' own. */
-export const DEFAULT_ZONE = 'Europe/Paris';
+const DEFAULT_ZONE = 'Europe/Paris';
 
 /** One occurrence the window holds. Times are ISO instants, or `YYYY-MM-DD` for an all-day event. */
 export interface TimetableEvent {
@@ -97,9 +97,35 @@ export interface ParseOptions {
   maxOccurrences?: number;
 }
 
+/**
+ * The parameter names the parser reads. A file's own names never become property names: they are
+ * looked up in this list and only the listed ones are copied, so a file cannot write a key of its choice.
+ */
+const PARAM_KEYS = ['TZID', 'VALUE', 'CN', 'ROLE'] as const;
+type Params = Partial<Record<(typeof PARAM_KEYS)[number], string>>;
+
+/** The rule parts the parser reads, by the same discipline as {@link PARAM_KEYS}. */
+const RULE_KEYS = [
+  'FREQ',
+  'INTERVAL',
+  'COUNT',
+  'UNTIL',
+  'BYDAY',
+  'BYMONTHDAY',
+  'BYMONTH',
+  'BYSETPOS',
+  'WKST',
+  'BYWEEKNO',
+  'BYYEARDAY',
+  'BYHOUR',
+  'BYMINUTE',
+  'BYSECOND',
+] as const;
+type RuleParts = Partial<Record<(typeof RULE_KEYS)[number], string>>;
+
 interface Prop {
   name: string;
-  params: Record<string, string>;
+  params: Params;
   value: string;
 }
 
@@ -242,10 +268,15 @@ function parseLine(line: string): Prop | null {
     } else cur += c;
   }
   segments.push(cur);
-  const params: Record<string, string> = {};
+  const seen = new Map<string, string>();
   for (const seg of segments.slice(1)) {
     const eq = seg.indexOf('=');
-    if (eq > 0) params[seg.slice(0, eq).toUpperCase()] = seg.slice(eq + 1).replace(/^"|"$/g, '');
+    if (eq > 0) seen.set(seg.slice(0, eq).toUpperCase(), seg.slice(eq + 1).replace(/^"|"$/g, ''));
+  }
+  const params: Params = {};
+  for (const key of PARAM_KEYS) {
+    const found = seen.get(key);
+    if (found !== undefined) params[key] = found;
   }
   return { name: segments[0].toUpperCase(), params, value };
 }
@@ -260,7 +291,7 @@ function clip(value: string, max: number): string {
 }
 
 /** A DATE or DATE-TIME value, or null when it is not one. */
-function parseLocal(value: string, params: Record<string, string>): Local | null {
+function parseLocal(value: string, params: Params): Local | null {
   const m = /^(\d{4})(\d{2})(\d{2})(?:T(\d{2})(\d{2})(\d{2})?(Z)?)?$/i.exec(value.trim());
   if (!m) return null;
   const dateOnly = m[4] === undefined || params.VALUE === 'DATE';
@@ -320,10 +351,15 @@ const DOW: Record<string, number> = { SU: 0, MO: 1, TU: 2, WE: 3, TH: 4, FR: 5, 
  * everything or nothing.
  */
 function parseRule(value: string): Rule | null {
-  const parts: Record<string, string> = {};
+  const named = new Map<string, string>();
   for (const piece of value.split(';', 40)) {
     const eq = piece.indexOf('=');
-    if (eq > 0) parts[piece.slice(0, eq).toUpperCase()] = piece.slice(eq + 1);
+    if (eq > 0) named.set(piece.slice(0, eq).toUpperCase(), piece.slice(eq + 1));
+  }
+  const parts: RuleParts = {};
+  for (const key of RULE_KEYS) {
+    const found = named.get(key);
+    if (found !== undefined) parts[key] = found;
   }
   const freq = parts.FREQ?.toUpperCase();
   if (freq !== 'DAILY' && freq !== 'WEEKLY' && freq !== 'MONTHLY' && freq !== 'YEARLY') return null;
@@ -361,7 +397,7 @@ function parseRule(value: string): Rule | null {
   }
   if (dayTokens.length > 0 && byDay.length === 0) invalidList = true;
   const until = parts.UNTIL ? parseLocal(parts.UNTIL, {}) : null;
-  const unsupported = ['BYWEEKNO', 'BYYEARDAY', 'BYHOUR', 'BYMINUTE', 'BYSECOND'].filter(
+  const unsupported = (['BYWEEKNO', 'BYYEARDAY', 'BYHOUR', 'BYMINUTE', 'BYSECOND'] as const).filter(
     (k) => parts[k] !== undefined
   ).length;
   const byMonthDay = ints(parts.BYMONTHDAY, (n) => n !== 0 && n >= -31 && n <= 31);

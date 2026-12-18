@@ -8965,7 +8965,7 @@
   "timetable_help_heading": "Where to find your EMSE timetable link",
   "timetable_help_step1": "Open the school's Promethee portal (promethee.emse.fr) and sign in.",
   "timetable_help_step2": "In the left menu, choose \"Abonnement Ical\".",
-  "timetable_help_step3": "The page \"Lien personnalise vers votre agenda\" shows a link shaped like https://portail.emse.fr/ics/your-code.ics. Copy it.",
+  "timetable_help_step3": "The page \"Lien personnalise\" shows a link shaped like https://portail.emse.fr/ics/your-code.ics. Copy it.",
   "timetable_help_step4": "Paste it here, in Settings > Timetable.",
   "timetable_help_warning": "This link is personal: do not share it with anyone. Whoever has it can read your timetable.",
   "timetable_emse_default_name": "EMSE timetable",

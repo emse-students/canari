@@ -6,7 +6,7 @@
 import { parseIcsEvents, type ParsedIcs } from './icsParser';
 
 /** One relayed file to read. */
-export interface ParseFile {
+interface ParseFile {
   linkId: string;
   ics: string;
 }
