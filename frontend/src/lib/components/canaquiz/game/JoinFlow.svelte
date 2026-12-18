@@ -6,6 +6,7 @@
   import AnswerShape from './AnswerShape.svelte';
   import Button from '$lib/components/ui/Button.svelte';
   import Input from '$lib/components/ui/Input.svelte';
+  import PlayStage from './PlayStage.svelte';
   import {
     GAME_SLOTS,
     DEFAULT_CHARACTER,
@@ -30,6 +31,8 @@
      * pseudonym is always asked; given and false, the pseudonym step is skipped and the join sends none.
      */
     needsPseudonym?: (code: string) => Promise<boolean>;
+    /** The arrow back to Canari, for a signed-in member; absent for a guest, who has no Canari behind them. */
+    backHref?: string;
   }
 
   let {
@@ -38,6 +41,7 @@
     onCharacter,
     onJoin,
     needsPseudonym,
+    backHref,
   }: Props = $props();
 
   let step = $state<'code' | 'pick' | 'pseudo'>('code');
@@ -118,7 +122,7 @@
   }
 </script>
 
-<div class="scr">
+<PlayStage {backHref} character={draft} ambient={step === 'code' ? 'full' : 'shapes'}>
   <div class="brand">{m.canaquiz_game_brand_a()}<span>{m.canaquiz_game_brand_b()}</span></div>
 
   {#if step === 'code'}
@@ -221,37 +225,24 @@
       >
     </div>
   {/if}
-</div>
+</PlayStage>
 
 <style>
-  .scr {
-    display: flex;
-    flex-direction: column;
-    min-height: 100dvh;
-    width: 100%;
-    max-width: 26rem;
-    margin: 0 auto;
-    padding: 1.2rem 1.2rem 1.6rem;
-    box-sizing: border-box;
-    background: var(--cn-bg);
-    color: var(--text-main);
-    font-family: var(--font-body);
-  }
   .brand {
     font-family: var(--font-display);
     font-weight: 700;
-    font-size: 1.6rem;
+    font-size: clamp(1.9rem, 1.4rem + 1.4vw, 2.6rem);
     text-align: center;
   }
   .brand span {
     color: var(--cq-b);
   }
   .mid {
-    flex: 1;
+    flex: none;
     display: flex;
     flex-direction: column;
     align-items: center;
-    justify-content: flex-start;
+    justify-content: center;
     gap: 1rem;
     padding-top: 1.4rem;
     text-align: center;
@@ -261,6 +252,8 @@
     flex-direction: column;
     gap: 0.7rem;
     width: 100%;
+    /* The field has its own ceiling: the button and the label follow it instead of overflowing it. */
+    max-width: 22.5rem;
   }
   label {
     font-weight: 700;

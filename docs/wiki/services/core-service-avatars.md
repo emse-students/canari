@@ -59,6 +59,27 @@ matching the avatar id shape. No key configured answers an empty list; a gallery
 (unreachable, key refused, a build without the route) answers `null`, logged at warn; ids whose choice is
 "none" are dropped; an unreadable choice table answers `null`. The client (`avatarPresence.ts`) asks once
 per turn of the event loop for every face it has not seen and `userAvatarCache.ts` requests only a face
+
+### The version in the address (2026-12-17)
+
+The presence answer also carries `versions: { id: v }`: MiGallery states, per face, 16 hex of a SHA-256 over the CROP key
+its avatar ETag is keyed on (asset, face index and stored box, so a re-detected face is a new image; hashed, so the asset
+id never leaves it). Core forwards it beside `withPhoto`, dropping any version that is not 16 hex or whose id has no photo,
+and the client puts it in the address as `?v=`. Core serves a versioned address `private, max-age=31536000, immutable`
+(in practice no revalidation within a day: the daily token is part of the address) ONLY after proving the body IS that
+version (the body's own ETag hashed the same way). On a mismatch it drops its held copy (an hour old at most), asks
+MiGallery once more, and if the body still differs answers `public, no-cache` like an unversioned address and says so at
+warn (`[AVATAR_VERSION]`). Only a well-formed `v` counts: any other `?v=` is an unversioned request and never drops the copy.
+
+- Never an old photo for ever: the client forgets a face's version with its bytes (idle past `AVATAR_WARM_MS`), so the next
+  mount asks presence again (one batched request replacing one 304 per face); a changed photo is a new address, a removed
+  one is absent from presence and never requested. No request is added.
+- The avatar token stays in the address: an `<img>` or a cross-origin native `fetch` cannot carry a header, and a cookie
+  would be ambient where the token proves THIS session; the browser cache is per UTC day, a version spares the revalidation
+  within it.
+- Deploy order is free: an old client ignores `versions`, a new client with an old core or gallery gets none and revalidates.
+- Pinned by `avatar-version.spec.ts` (core), `avatarVersioning.test.ts`, `avatarUrl.test.ts` (client) and
+  `tests/avatar-presence.test.ts` (MiGallery, same hash vector).
 that is not known absent.
 
 ### The avatar choice
