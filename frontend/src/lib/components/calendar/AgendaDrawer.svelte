@@ -3,6 +3,7 @@
   import Button from '$lib/components/ui/Button.svelte';
   import type { Snippet } from 'svelte';
   import { portal } from '$lib/actions/portal';
+  import { focusTrap } from '$lib/actions/focusTrap.svelte';
   import { bindHistoryOverlay } from '$lib/utils/bindHistoryOverlay.svelte';
   import { Log } from '$lib/utils/Log';
   import { m } from '$lib/paraglide/messages';
@@ -28,6 +29,21 @@
     }
   );
 
+  let dialog = $state<HTMLElement | null>(null);
+
+  /**
+   * FOCUS MOVES IN AFTER THE PORTAL HAS MOVED THE DRAWER: `focusTrap` focuses on mount, but the portal
+   * then re-parents the node, and re-parenting drops focus. An effect runs once the node is in place.
+   * `focusTrap` keeps Tab inside and gives the focus back to the opener on close.
+   */
+  $effect(() => {
+    if (!dialog) return;
+    Log.d('calendar.drawer: opened, focus moved inside');
+    dialog
+      .querySelector<HTMLElement>('button:not([tabindex="-1"])')
+      ?.focus({ preventScroll: true });
+  });
+
   function onKeydown(e: KeyboardEvent) {
     if (e.key !== 'Escape') return;
     e.stopPropagation();
@@ -50,6 +66,8 @@
       aria-modal="true"
       aria-label={title}
       tabindex="-1"
+      bind:this={dialog}
+      use:focusTrap
       onkeydown={onKeydown}
       class="bg-cn-surface absolute inset-y-0 right-0 flex w-96 max-w-full flex-col shadow-xl"
     >
