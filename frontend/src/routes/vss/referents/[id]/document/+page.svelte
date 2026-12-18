@@ -22,7 +22,7 @@
   } from '$lib/vss/document';
   import { VssError } from '$lib/vss/engine';
   import { sha256Hex } from '$lib/vss/hash';
-  import { InDoubt, Team } from '$lib/vss/referent/space.svelte';
+  import { Team } from '$lib/vss/referent/space.svelte';
   import { spaceFailure } from '$lib/vss/referent/wording';
 
   /**
@@ -115,7 +115,7 @@
       saved = true;
     } catch (e) {
       Log.d('VSS', 'the document was not published', e);
-      failure = e instanceof InDoubt ? m.vss_ref_in_doubt() : spaceFailure(e);
+      failure = spaceFailure(e);
     } finally {
       busy = false;
     }
@@ -132,7 +132,7 @@
       saved = true;
     } catch (e) {
       Log.d('VSS', 'the document was not published again', e);
-      failure = e instanceof InDoubt ? m.vss_ref_in_doubt() : spaceFailure(e);
+      failure = spaceFailure(e);
     } finally {
       busy = false;
     }

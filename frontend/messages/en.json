@@ -8930,7 +8930,7 @@
   "vss_ref_keystore_unreadable": "This phone's secure keychain cannot be read right now (too many attempts, phone locked or fingerprint changed). Your key is not lost: try again in a moment.",
   "vss_ref_diverged": "The server serves a different history of the team from the one this phone holds. Nothing was replaced; tell the technical team.",
   "vss_ref_not_scanned_chain": "The server serves a different team from the one whose code was scanned in person. Nothing was kept; tell the technical team.",
-  "vss_ref_not_anchored": "This phone has not joined this team in person yet. Open \"Join a team\" and scan the code of a referent in post.",
+  "vss_ref_not_anchored": "This phone has not joined this team in person yet, or it lost what it kept of it. Open \"Join a team\" and scan the code of a referent in post.",
   "vss_ref_approve_scan": "Scan the code this phone shows: the addition is approved only if it is that very phone.",
   "vss_ref_doc_name_label": "{ref} · name given by the server: {name}",
   "vss_ref_server_name": "{name} (name given by the server)",

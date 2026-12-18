@@ -14,7 +14,7 @@
   import { resolveUserDisplayName } from '$lib/utils/users/displayName';
   import { readCard, type StrongActRequest, type TeamAct } from '$lib/vss/referent/native';
   import { invitationText, readCardText } from '$lib/vss/referent/qr';
-  import { Desk, InDoubt, Team } from '$lib/vss/referent/space.svelte';
+  import { Desk, Team } from '$lib/vss/referent/space.svelte';
   import { journalLine, platformName, spaceFailure } from '$lib/vss/referent/wording';
   import { signedName } from '$lib/vss/wording';
 
@@ -96,7 +96,7 @@
       await learnNames();
     } catch (e) {
       Log.d('VSS', 'the act was not taken', e);
-      failure = e instanceof InDoubt ? m.vss_ref_in_doubt() : spaceFailure(e);
+      failure = spaceFailure(e);
     } finally {
       busy = false;
     }
@@ -111,7 +111,7 @@
       await new Desk(team).walk();
     } catch (e) {
       Log.d('VSS', 'the act was not taken again', e);
-      failure = e instanceof InDoubt ? m.vss_ref_in_doubt() : spaceFailure(e);
+      failure = spaceFailure(e);
     } finally {
       busy = false;
     }

@@ -8930,7 +8930,7 @@
   "vss_ref_keystore_unreadable": "Le trousseau sécurisé de ce téléphone ne peut pas être lu pour l'instant (trop d'essais, téléphone verrouillé ou empreinte modifiée). Votre clé n'est pas perdue : réessayez dans un moment.",
   "vss_ref_diverged": "Le serveur sert une histoire de l'équipe différente de celle que ce téléphone garde. Rien n'a été remplacé ; prévenez l'équipe technique.",
   "vss_ref_not_scanned_chain": "Le serveur sert une équipe différente de celle dont le code a été scanné en personne. Rien n'a été gardé ; prévenez l'équipe technique.",
-  "vss_ref_not_anchored": "Ce téléphone n'a pas encore rejoint cette équipe en personne. Ouvrez « Rejoindre une équipe » et scannez le code d'un référent en poste.",
+  "vss_ref_not_anchored": "Ce téléphone n'a pas encore rejoint cette équipe en personne, ou il a perdu ce qu'il en gardait. Ouvrez « Rejoindre une équipe » et scannez le code d'un référent en poste.",
   "vss_ref_approve_scan": "Scannez le code affiché par ce téléphone : l'ajout n'est approuvé que si c'est bien lui.",
   "vss_ref_doc_name_label": "{ref} · nom donné par le serveur : {name}",
   "vss_ref_server_name": "{name} (nom donné par le serveur)",

@@ -13,7 +13,7 @@
   import { resolveUserDisplayName } from '$lib/utils/users/displayName';
   import { readDocument } from '$lib/vss/anonymousApi';
   import { readSignedDocument, type SchemeDocument } from '$lib/vss/document';
-  import { InDoubt, OpenDossier, referentSession, Team } from '$lib/vss/referent/space.svelte';
+  import { OpenDossier, referentSession, Team } from '$lib/vss/referent/space.svelte';
   import { referentName } from '$lib/vss/wording';
   import { spaceFailure } from '$lib/vss/referent/wording';
 
@@ -75,7 +75,7 @@
       return true;
     } catch (e) {
       Log.d('VSS', 'the message was not sent', e);
-      failure = e instanceof InDoubt ? m.vss_ref_in_doubt() : spaceFailure(e);
+      failure = spaceFailure(e);
       return false;
     } finally {
       sending = false;

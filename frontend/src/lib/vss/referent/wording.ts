@@ -5,12 +5,17 @@ import { m } from '$lib/paraglide/messages';
 import { VssError } from '../engine';
 import { failureMessage } from '../wording';
 import type { JournalAction, StrongAct } from './native';
+import { InDoubt } from './space.svelte';
 
 /**
- * Why something did not work in the referents' space: the refusals only this side makes, then those
- * every side shares ({@link failureMessage}).
+ * Why something did not work in the referents' space: an entry left in doubt, the refusals only this
+ * side makes, then those every side shares ({@link failureMessage}).
  */
 export function spaceFailure(e: unknown): string {
+  // An entry left unsettled says why: a lost answer, or this phone refusing what was served after it.
+  if (e instanceof InDoubt) {
+    return e.cause instanceof VssError ? spaceFailure(e.cause) : m.vss_ref_in_doubt();
+  }
   if (e instanceof VssError) {
     if (e.code === 'not-anchored') return m.vss_ref_not_anchored();
     if (e.code === 'not-the-scanned-chain') return m.vss_ref_not_scanned_chain();

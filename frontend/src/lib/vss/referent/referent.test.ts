@@ -236,6 +236,35 @@ describe('writing against somebody else', () => {
   });
 });
 
+describe('an entry this phone cannot settle', () => {
+  it('keeps it, and says the refusal as it is, when the log read back is refused here', async () => {
+    const open = await opened();
+    native.writeDossierAct.mockResolvedValueOnce('mine');
+    api.readDossier.mockResolvedValueOnce({ dispositif: SCHEME, entries: ['report', 'mine'] });
+    native.syncDossier.mockRejectedValueOnce(new VssError('diverged'));
+
+    const failure = await open.send('bonjour').catch((e: unknown) => e);
+    expect(failure).toBeInstanceOf(InDoubt);
+    expect((failure as InstanceType<typeof InDoubt>).cause).toEqual(new VssError('diverged'));
+    expect(open.pending?.entry).toBe('mine');
+  });
+
+  it('keeps the act when deciding it again fails for a reason that settles nothing', async () => {
+    const open = await opened();
+    api.appendDossierEntry
+      .mockRejectedValueOnce(new ApiRefusalError(502, null, 'lost'))
+      .mockRejectedValueOnce(new ApiRefusalError(400, 'broken-chain', 'refused'));
+    native.writeDossierAct
+      .mockResolvedValueOnce('once')
+      .mockRejectedValueOnce(new VssError('locked'));
+    await expect(open.send('bonjour')).rejects.toBeInstanceOf(InDoubt);
+
+    servesDossier(['report', 'theirs'], dossier({ length: 2 }));
+    await expect(open.retry()).rejects.toEqual(new VssError('locked'));
+    expect(open.pending?.act).toEqual({ kind: 'message', text: 'bonjour' });
+  });
+});
+
 describe('the team', () => {
   it('sends the published text with the act that signs its hash, and again on a retry', async () => {
     const t = new Team(SCHEME);

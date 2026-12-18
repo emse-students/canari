@@ -46,6 +46,10 @@ struct Session {
 
 static SESSION: Mutex<Option<Session>> = Mutex::new(None);
 
+/// Held through one unlock: two at once (a double tap) would both find no device and both mint, the
+/// second key overwriting the first behind the device file the first wrote.
+static UNLOCKING: Mutex<()> = Mutex::new(());
+
 /// The platform byte this build writes in a card.
 #[cfg(target_os = "android")]
 const PLATFORM: u8 = mls_core::vss::chain::PLATFORM_ANDROID;
@@ -254,6 +258,9 @@ pub(crate) async fn vss_referent_unlock(
         return Err("phone-only".to_string());
     }
     blocking(move || {
+        let _one = UNLOCKING
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner);
         let memory = memory_of(&app, &account)?;
         let store = PluginDeviceKeyStore::new(app.clone()).with_prompt(prompt.unwrap_or_default());
         let name = alias(&account);

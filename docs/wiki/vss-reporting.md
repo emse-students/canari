@@ -238,7 +238,10 @@ with the code). By address only: no menu entry leads there yet.
   very act just written stops the walk (`stuck`) rather than writing it for ever.
 - **The keystore's refusals are told apart**: only the keystore's own word that nothing is there offers
   to start this phone again (which wipes it); a lockout or a locked keychain says to try later. A key
-  the keychain kept across a reinstall is adopted, never overwritten.
+  the keychain kept across a reinstall is adopted, never overwritten. Its chain memory is gone with the app
+  data, so it is anchored again like a newcomer's: a colleague's invitation scanned on
+  `/vss/referents/join`. **A root alone has nobody to scan, so a scheme's root coopts a second
+  referent before it takes real dossiers** - the same reason there is no recovery key.
 - **Names come from the referents**: the document's names are typed by the referent who signs them,
   the profile name the server gives shown beside the field and never put in it; elsewhere a name not
   yet signed is shown as the server's.

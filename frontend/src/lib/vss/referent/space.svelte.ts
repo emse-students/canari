@@ -91,7 +91,7 @@ async function append<A>(io: Writer<A>, job: { act: A; entry?: string; document?
     } catch (e) {
       if (mayHaveLanded(e)) throw new InDoubt(pending, e);
       if (!(e instanceof ApiRefusalError)) throw e;
-      await io.reread();
+      await readBack(io, pending);
       // Sent before an answer was lost, and kept: the refusal is of a second copy.
       if (io.holds(entry)) return;
       if (io.progress() === before) throw e;
@@ -99,15 +99,34 @@ async function append<A>(io: Writer<A>, job: { act: A; entry?: string; document?
       entry = null;
       continue;
     }
-    try {
-      await io.reread();
-    } catch (e) {
-      // The server took it and the log could not be read back: the same bytes go again.
-      throw new InDoubt(pending, e);
-    }
+    await readBack(io, pending);
     if (!io.holds(entry)) throw new VssError('dropped');
     return;
   }
+}
+
+/**
+ * Reads the log back once `pending` may be in it. Whatever stops the read - the network, or this
+ * phone refusing what the server serves - leaves the entry unsettled: it is kept, and the cause told
+ * as it is ({@link InDoubt.cause}), never as a lost answer it was not.
+ */
+async function readBack<A>(io: Writer<A>, pending: Pending<A>): Promise<void> {
+  try {
+    await io.reread();
+  } catch (e) {
+    throw new InDoubt(pending, e);
+  }
+}
+
+/**
+ * Whether a failure settles an act for good: the server refused it, it would be void, or the server
+ * said yes and dropped it. Anything else (a closed space, a dismissed sheet) leaves it to retry.
+ */
+function settles(e: unknown): boolean {
+  return (
+    e instanceof ApiRefusalError ||
+    (e instanceof VssError && (e.code === 'would-be-void' || e.code === 'dropped'))
+  );
 }
 
 /** A send whose answer was lost: the same bytes are sent again, never new ones. */
@@ -139,7 +158,8 @@ async function settle<A>(
     await append(io, job);
     slot.pending = null;
   } catch (e) {
-    slot.pending = e instanceof InDoubt ? (e.pending as Pending<A>) : null;
+    if (e instanceof InDoubt) slot.pending = e.pending as Pending<A>;
+    else if (settles(e)) slot.pending = null;
     throw e;
   }
 }
@@ -150,6 +170,11 @@ async function settle<A>(
  */
 const inDoubtTeams = new SvelteMap<string, Pending<TeamAct>>();
 const inDoubtDossiers = new SvelteMap<string, Pending<DossierAct>>();
+
+/** Where a doubt is kept: per account, since its bytes are signed by that account's device. */
+function doubtKey(id: string): string {
+  return `${referentSession.account ?? ''}:${id}`;
+}
 
 // ---------------------------------------------------------------------------------------------------
 // The unlocked phone.
@@ -212,11 +237,11 @@ export class Team {
   lost = $state(false);
   /** An act whose answer was lost: nothing else is written until it is settled. */
   get pending(): Pending<TeamAct> | null {
-    return inDoubtTeams.get(this.id) ?? null;
+    return inDoubtTeams.get(doubtKey(this.id)) ?? null;
   }
   set pending(held: Pending<TeamAct> | null) {
-    if (held) inDoubtTeams.set(this.id, held);
-    else inDoubtTeams.delete(this.id);
+    if (held) inDoubtTeams.set(doubtKey(this.id), held);
+    else inDoubtTeams.delete(doubtKey(this.id));
   }
   /** The chain as the server last served it: what proves an entry was kept. */
   #served: string[] = [];
@@ -293,11 +318,11 @@ export class OpenDossier {
   lost = $state(false);
   /** An entry whose answer was lost: nothing else is written until it is settled. */
   get pending(): Pending<DossierAct> | null {
-    return inDoubtDossiers.get(this.id) ?? null;
+    return inDoubtDossiers.get(doubtKey(this.id)) ?? null;
   }
   set pending(held: Pending<DossierAct> | null) {
-    if (held) inDoubtDossiers.set(this.id, held);
-    else inDoubtDossiers.delete(this.id);
+    if (held) inDoubtDossiers.set(doubtKey(this.id), held);
+    else inDoubtDossiers.delete(doubtKey(this.id));
   }
   /** The log as the server last served it: what proves an entry was kept. */
   #served: string[] = [];
@@ -434,7 +459,10 @@ export class Desk {
         written += await dossier.upkeep();
       } catch (e) {
         owing += 1;
-        Log.d('VSS', `the walk could not keep a dossier up: ${String(e)}`);
+        // A log owing what was just written into it is a defect, never an outage: it accuses.
+        if (e instanceof VssError && e.code === 'stuck')
+          Log.w('VSS', 'a dossier stays owing: stuck');
+        else Log.d('VSS', `the walk could not keep a dossier up: ${String(e)}`);
       }
     }
     this.owing = owing;
