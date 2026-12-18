@@ -17,3 +17,12 @@ A success notice that only repeats what the screen already shows is noise. One w
 ## Undo send (mail only)
 
 "Envoyer" writes the message to the durable outbox (D16 of [mail-client](../../mail-client.md)) with a NOT-BEFORE time of now + 5 s and attempts nothing. The pill says "Envoye" with "Annuler". The mail leaves at the first drain after the time, so a kill or a background during the window still sends it at the next run, exactly once (the suid is unchanged). "Annuler" runs under the same Web Lock as the drain and acts only while the entry is still there, never attempted and inside its window, and turns it into a DEVICE DRAFT (written first, the entry cleared after) so a take-back never deletes the mail, whatever happens to the screen or the app; the composer reopens from it with the content and the attachments. Past the window the pill says it is too late. The decision is made from the durable entry alone, so a mail is never both cancelled and sent, never neither. No clock decides anything: the timer only wakes the drain, whose triggers (session ready, return on screen, proven reconnect, every enqueue) are unchanged.
+
+## Update 2026-12-17: the stay follows the text, and the pill is no longer near-black
+
+Owner: the pill gone in 1.5 s left no time to read. A notice now stays at least 3 s (`NOTICE_MS`), or
+1 s plus 300 ms per word when the text is longer, never past 10 s (`noticeStayMs`); an error keeps its
+5 s floor. The countdown stops while the pointer is over the pill or it has the focus
+(`pauseToast`/`resumeToast`) and resumes with what was left, at least 1 s. Explicit `durationMs`
+callers (8 s, 8 s, 10 s) were reviewed and kept. The pill is drawn on `surface-elevated` with
+`text-main` and the neutral border, readable in light and dark. Still ONE pill, no stack.
