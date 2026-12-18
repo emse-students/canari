@@ -17,6 +17,7 @@
     type UploadedAnswerFile,
   } from '$lib/forms/api';
   import { SvelteSet } from 'svelte/reactivity';
+  import { errorShownWhileUploading } from '$lib/forms/uploadWait';
   import { GUEST_FILE_MAX_BYTES, FILE_QUESTION_TYPE } from '$lib/forms/fileQuestion';
   import type { XhrUploadOptions } from '$lib/utils/uploadXhr';
   import {
@@ -201,7 +202,12 @@
       : m.form_guest_payment_note()
   );
   const shownError = $derived(
-    uploadWaitRefused && uploadingFiles.size > 0 ? m.form_guest_file_wait_upload() : error
+    errorShownWhileUploading(
+      uploadWaitRefused,
+      uploadingFiles.size,
+      m.form_guest_file_wait_upload(),
+      error
+    )
   );
   const blocked = $derived(
     !form || isNotOpenYet || isClosed || form.formFull || price.priceUnavailable

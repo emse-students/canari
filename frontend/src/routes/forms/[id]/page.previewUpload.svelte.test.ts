@@ -103,5 +103,12 @@ describe('"Tester l\'envoi" while a file is still uploading', () => {
     expect(document.querySelector('[data-testid="form-test-send-report"]')).toBeNull();
     expect(document.body.textContent).toContain(m.form_file_wait_upload());
     expect(api.submitForm).not.toHaveBeenCalled();
+    // The upload settles: the sentence is derived from the live set, so it is gone without a resend.
+    (globalThis as { __setStubUploading?: (v: boolean) => void }).__setStubUploading!(false);
+    for (let i = 0; i < 4; i++) {
+      await tick();
+      flushSync();
+    }
+    expect(document.body.textContent).not.toContain(m.form_file_wait_upload());
   });
 });
