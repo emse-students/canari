@@ -3381,6 +3381,7 @@
   "form_file_uploading_percent": "Sending... {percent} %",
   "form_file_cancel": "Cancel the sending",
   "form_file_wait_upload": "A file is still being sent: wait for it to finish, or cancel it, before sending your answer.",
+  "form_guest_file_wait_upload": "A file is still being sent: wait for it to finish, or cancel it, before sending your answer.",
   "form_file_error_heic": "A HEIC photo is not accepted: export it as JPEG, or send a screenshot or a PDF.",
   "form_file_hint_fill": [
     {
