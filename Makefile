@@ -386,6 +386,7 @@ test-ci-scripts: lint-ci-scripts
 	@bash .github/scripts/tests/android-scope.test.sh
 	@bun .github/scripts/tests/changes-outputs.test.mjs
 	@bun .github/scripts/tests/ci-passed-gate.test.mjs
+	@bash .github/scripts/tests/ci-base.test.sh
 	@bun .github/scripts/tests/gradle-cache-key.test.mjs
 	@bun .github/scripts/tests/smoke-login.test.mjs
 	@bun .github/scripts/tests/ssr-routes.test.mjs
@@ -432,6 +433,8 @@ test-ci-scripts: lint-ci-scripts
 	@bun .github/scripts/tests/backlog-closed.test.mjs
 	@bun .github/scripts/tests/backlog-fragments.test.mjs
 	@bun .github/scripts/tests/decisions-one-file-each.test.mjs
+	@bun .github/scripts/tests/docs-page-budget.test.mjs
+	@bun .github/scripts/tests/docs-citations.test.mjs
 	@bun .github/scripts/tests/backlog-plan.test.mjs
 	@bun .github/scripts/tests/moderation-grid-parity.test.mjs
 	@bun .github/scripts/tests/static-headers.test.mjs

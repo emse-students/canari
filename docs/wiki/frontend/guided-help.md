@@ -296,11 +296,21 @@ Pinned by `guideNews.test.ts` (version, derivation, the engine rules over made-u
 button gone, replay declared). Owed on hardware: the three hints and the Settings replay read on the
 Mi 9T and the iPhone 12.
 
+## What's new in 1.11.2
+
+The what's-new (`guides/whatsNew1112.ts`), replacing 1.11.1's. ONE id, `whats-new-1-11-2`, `news: true`, a centred
+"Quoi de neuf" summary on `/posts`, three one-line items: joining a group call already in progress, "Tout marquer comme
+lu" on every device, limited places and a waiting list in forms. Pinned in `guides/whatsNew1112.test.ts`.
+1.11.1's id stays on the allowlist for old clients (retirement rule below). **The guide follows the store notes, not
+only `package.json`:** `guideNews.test.ts` also requires the declared news id (or `NO_NEWS_FOR`) to match the
+`version:` line of `store/whats-new.txt`, so the pull request that prepares a version's store notes fails until the
+guide moves too, instead of `main` going red at the first alpha.
+
 ## What's new in 1.11.1
 
-The what's-new (`guides/whatsNew1111.ts`), replacing 1.11.0's. ONE id, `whats-new-1-11-1`, `news: true`, a centred
+The what's-new of 1.11.1 (retired by 1.11.2), replacing 1.11.0's. ONE id, `whats-new-1-11-1`, `news: true`, a centred
 "Quoi de neuf" summary on `/posts`, three one-line items: the Minesweeper achievements (#4925), the mail drafts saved
-on their own (#4938), the choice of where a received file is saved (#4933). Pinned in `guides/whatsNew1111.test.ts`.
+on their own (#4938), the choice of where a received file is saved (#4933).
 1.11.0's id stays on the allowlist for old clients (retirement rule below). **The bump to a new version makes `main`
 red until this page's id follows: write the news BEFORE cutting the first alpha of a version.**
 

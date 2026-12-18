@@ -55,7 +55,7 @@ export function guestFieldMaxLength(field: GuestIdentityField): number {
 export function guestFieldProblem(field: GuestIdentityField, value: string): string | null {
   const trimmed = value.trim();
   if (trimmed === '') return m.form_guest_identity_required();
-  if (field === 'email' && !normalizePayerEmail(trimmed)) return m.payer_email_invalid();
+  if (field === 'email' && !normalizePayerEmail(trimmed)) return m.form_guest_payer_email_invalid();
   return null;
 }
 

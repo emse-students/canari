@@ -1313,7 +1313,7 @@ port `1421` everywhere (no sign-in through it since April; `strictPort` pins the
 there starts its sign-in from that origin, and one did on 2026-11-13; it goes when the
 [estate migration](estate-migration.md) retires the origin, after the same measurement. No provider
 uses a regex: every client comes back to a fixed URI. The rule is in
-[durable-rules](../durable-rules.md#object-storage-and-deleting-infrastructure---docker).
+[durable-rules](../durable-rules-services-migrations-storage-infra.md).
 
 **The three differ in the web origin(s) and, formerly while the terms were held out of production, in the
 authorization flow - and must not differ in any other.** `fr.emse.canari://callback` is on all three because the SAME packaged app talks to all
@@ -1810,7 +1810,7 @@ later while it shuts down. The rehearsal had won that race by timing; production
 script failed before any restore, and the rollback brought 16 back. Readiness is now read over TCP
 (`pg_isready -h 127.0.0.1`), which the temporary server never answers, three times in a row. The
 compose healthcheck still probes the socket, and is safe only because its first probe comes 30 s
-after start ([durable-rules](../durable-rules.md#object-storage-and-deleting-infrastructure---docker)).
+after start ([durable-rules](../durable-rules-services-migrations-storage-infra.md)).
 
 **What this did NOT do**: retire the ceiling's refusal of `postgres` (the next major is this
 operation again), upgrade Authentik itself, or touch any other instance.

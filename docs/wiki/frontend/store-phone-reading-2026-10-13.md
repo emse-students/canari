@@ -4,7 +4,7 @@ A read-only observation of a store `1.2.6` Android build on a Pixel 6a: a 15.5 M
 groups, and one 208-member community. It found five things, plus a logging gap. Each was checked
 against the code and, where a bench could, on the Mi 9T (`1.2.6` bench build on dev). Identities are
 roles, never people
-([durable-rules](../durable-rules.md#a-measurement-taken-from-production-names-roles-and-counts-never-people---this-repository-is-public)).
+([durable-rules](../durable-rules-contracts-public-repo.md)).
 Companions:
 [performance-audit-2026-10-12](performance-audit-2026-10-12.md) and
 [startup-load-audit-2026-10-12](startup-load-audit-2026-10-12.md).

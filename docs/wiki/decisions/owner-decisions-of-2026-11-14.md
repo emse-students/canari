@@ -9,7 +9,7 @@ répéter"*). Each line names where its detail lives.
   avant d'en ajouter de nouvelles avec une alpha. Les 200 datent, donc elles sont toutes faisables ou
   supprimables. Une fois que tu es à 0, là on peut continuer."*): each one is read (a FAIL becomes a
   defect) or deleted with its reason, never left waiting
-  ([durable-rules](../durable-rules.md#release-and-ci---cicd)).
+  ([durable-rules](../durable-rules-release-deploy.md)).
 - **The owed readings first, in backlog order.** *"Ordre du backlog, c'est-à-dire toutes les lectures
   d'abord."* Everything that can run in parallel runs in parallel (*"Lance tout ce qui est possible
   en parallèle"*), and the lead asks for an authorization up front where a refusal is likely.
@@ -37,7 +37,7 @@ répéter"*). Each line names where its detail lives.
 - **Notifications are composed by the device, never by the server.** *"Tout pourrait être donné par
   l'appareil et rien par le serveur, ce serait plus homogène."* No server push path reads a nickname.
 - **Nicknames reach notifications, all of them, as on Messenger** - this reverses the 2026-11-08
-  rule ([chat](../frontend/modules/chat.md#per-conversation-nicknames-modifier-les-pseudos-2026-11-08)).
+  rule ([chat](../frontend/modules/chat-new-conversations.md)).
   *"Il ne connaît bientôt plus rien non ? J'aimerais comme sur Messenger, tous les pseudos."* Blocks
   still hide a nickname from its target, in a notification as on the screen.
 

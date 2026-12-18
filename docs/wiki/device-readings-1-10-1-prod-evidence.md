@@ -34,7 +34,7 @@ Each feature's PR was confirmed in a stable at or below `1.10.0` with `git tag -
 Two defects and one known pattern, none in the candidates above.
 
 - **media-service logs an ERROR when a download's client has gone** (fixed in 1.10.2,
-  [media-service](services/media-service.md#a-download-whose-reader-already-left-2026-12-12)): **2** `ExceptionsHandler` ERROR lines
+  [media-service](services/media-client-download.md)): **2** `ExceptionsHandler` ERROR lines
   `Cannot pipe to a closed or destroyed stream` from `download()` (2026-12-10 17:47 UTC and 2026-12-11 15:34 UTC), beside **5** `the store stream
   failed: Error: aborted` and **5** `the download stream failed after its head` WARN lines. Seven aborted downloads in 60 h is a client closing a tab; the
   ERROR is the visible end of the one that arrived after the response closed.

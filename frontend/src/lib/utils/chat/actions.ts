@@ -801,7 +801,7 @@ export async function processPendingInvitations(params: {
     // yet `active` keep a `pending` row, and the first of them to process its Welcome swept the new
     // group and held its lock for that vouch, in the very second the creator's own invitation asked
     // for it: the invitation was refused and the group created holding its creator alone (1.7.0-alpha.10,
-    // `docs/wiki/frontend/modules/chat.md#one-new-discussion-panel`). Vouching, an ask raised for a
+    // `docs/wiki/frontend/modules/chat-new-conversations.md`). Vouching, an ask raised for a
     // member and a refused package's cleanup commit nothing, so they serialise against nothing.
     // The server's ADD_LOCK_TTL_SEC covers the worst-case mobile Add once it is taken (H1).
     let lockHeld = false;
@@ -1405,15 +1405,21 @@ export async function discoverMissingGroups(params: {
     // in the loop, exactly where the sequential loop would have thrown it - after the purges before
     // it, and before any after it.
     const statusThrew = new Map<string, unknown>();
-    for (const failure of await forEachBounded(
-      [...toAsk],
-      NETWORK_READ_CONCURRENCY,
-      async (groupId) => {
-        statusAnswers.set(groupId, await mlsService.getGroupServerStatus(groupId));
-      },
-      (groupId) => `${groupId.slice(0, 8)}…`
-    )) {
-      statusThrew.set(failure.item, failure.error);
+    // ONE request for all the rows (`POST /api/mls/group-rows`) instead of one distinct address each.
+    await mlsService.primeGroupRows?.([...toAsk]);
+    try {
+      for (const failure of await forEachBounded(
+        [...toAsk],
+        NETWORK_READ_CONCURRENCY,
+        async (groupId) => {
+          statusAnswers.set(groupId, await mlsService.getGroupServerStatus(groupId));
+        },
+        (groupId) => `${groupId.slice(0, 8)}…`
+      )) {
+        statusThrew.set(failure.item, failure.error);
+      }
+    } finally {
+      await mlsService.releasePrimedGroupRows?.([...toAsk]);
     }
 
     for (const [key, convo] of conversations.entries()) {
@@ -2069,7 +2075,7 @@ export async function handleWelcomeRequest(params: {
   // THE ADD LOCK IS TAKEN ONCE AN ADD IS DECIDED, never for the checks that answer without one
   // (the cooldown, a refused device, the anti-livelock limit): those are local reads, and a lock
   // held for them refuses another device's real Add - an invitation included - in that second
-  // (`docs/wiki/frontend/modules/chat.md#nothing-takes-the-add-lock-it-does-not-commit-under-2026-11-17`).
+  // (`docs/wiki/frontend/modules/chat-new-conversations.md`).
   // It is taken BEFORE the requester's package is claimed, so a refused lock spends none.
   let lockHeld = false;
 

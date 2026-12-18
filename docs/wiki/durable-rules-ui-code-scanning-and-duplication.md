@@ -1,0 +1,29 @@
+# Code-scanning and duplication rules: sanitisers, CodeQL, declared copies, skipped jobs
+
+This page holds the rules about how the repository keeps one fact in one place and how it reads its own alerts: log sanitisers, CodeQL findings, deliberate and accidental code duplication, and a release gate built from `needs:`. Read it before you copy a helper between files, fix a code-scanning alert, or change a CI workflow that other workflows call.
+
+## Where the code is
+
+- `frontend/src/lib/utils/logSanitize.ts` (`sanitizeForLog`), used by `frontend/src/lib/services/BaseMlsService.ts` among others.
+- `frontend/src/lib/styles/markupSources.ts` (`withoutComments`, `withoutAnyComments`): the one comment stripper.
+- `.github/scripts/tests/declared-duplicates.test.mjs`, `.github/scripts/tests/undeclared-duplicates.test.mjs`, `.github/scripts/tests/codeql-category.test.mjs`.
+- `.github/workflows/code-analysis.yml` (the CodeQL library workflow), `.github/scripts/release-shipped.sh`.
+
+## Rules
+
+- **A sanitiser one file can call is a sanitiser most call sites will not: put it in a shared module and move it, do not copy it.** Because a private `sanitizeForLog` guarded two log lines while a sibling file that could not reach it logged remote ids raw. `logSanitize.ts` is the one.
+- **A truncation is not a sanitiser.** Because `id.slice(0, 8)` still carries a newline within those eight characters.
+- **A guard the scanner cannot read through is a permanent alert on every call site that uses it: write the form the scanner models.** Because CodeQL's log-injection query does not model a `\p{Cc}` property escape, so correct sanitised lines kept being reported. `sanitizeForLog` does an explicit `[\r\n]` pass FIRST, then the rest; pin the equivalence with a test against the old version. Fixing the code without fixing what the tool can see never moves the count. Enforced by: `frontend/src/lib/utils/logSanitize.test.ts`.
+- **An alert that survives your fix is telling you which line it meant: open the file and line it carries before deciding what it complains about.** Because four alerts were "fixed" where the defect felt like it was while the query pointed elsewhere (a loop condition rather than the indexing inside it; a check-then-act pair that only a single open descriptor closes; an unbounded key that needs an allowlist, not only `Object.create(null)`; a dead null check far below the one being defended). A fix that leaves the alert open is evidence about the fix, not about the analyser.
+- **Duplication kept on purpose still needs a mechanism: `KEEP IN SYNC` in a comment is an intention, not one.** Because three of four copies agreeing is the worst state a convention can be in. Copies held on purpose (the CORS allowlist, the Minesweeper engine the server replays for anti-cheat) are listed by group, with the reason each is duplicated rather than shared. Enforced by: `declared-duplicates.test.mjs`. The answer to deliberate duplication is an assertion, not always an extraction.
+- **An extraction nothing enforces is a suggestion and decays from the day it lands: assert it with a test over the whole tree, written in terms of the property, never the spelling.** Because the comment stripper was written once in `markupSources.ts` yet copies kept appearing (the third caught by nothing, the identical CodeQL alert reopening), and a later copy used a different regex than the first ones. The test is "a file removing comment delimiters", and it reads each file through the shared stripper before judging it. A sweep aimed at the files an alert names is a sweep of the alert's sample, not of the population.
+- **A gate over declared duplication is blind to the duplication that simply happened: every identical function body across two files is either declared or acknowledged, each with a `why`.** Because a day-boundary fix reached one of three surfaces while two private copies kept the old cut and every test stayed green. There is no third disposition, since "we know" written nowhere is what the gate refuses. Enforced by: `undeclared-duplicates.test.mjs`.
+- **An acknowledged idiom must argue that a divergence would be harmless; if a divergence would be a defect, it is a declared group instead.** Because the acknowledged list otherwise becomes a place to hide real duplication.
+- **Do not tune the duplication threshold around the awkward case.** Because the threshold is four lines, and the one idiom below five is silenced by name, not by a number chosen to hide it.
+- **A skipped job does not fail a run, so a gate made of `needs:` reports success when it refuses: add a separate job that depends on nothing and refuses to let the run claim an outcome that did not happen, never `always()` on the gate.** Because `Production estate` waits for both store arms; when one failed it was skipped and the release run went green while nothing shipped. `always()` on the gate turns a dependency into a formality.
+- **That separate job reads the durable record, not the job result.** Because a result says what the workflow did and the `prod-released` tag, written by the deploy on the box and read by `release-shipped.sh`, says what production serves; they diverge exactly when a deploy succeeds and fails to record itself. Enforced by: `.github/scripts/tests/release-shipped.test.sh`.
+- **One definition must upload under one identity: pin `category:` on the CodeQL upload.** Because CodeQL names a `workflow_call` library after its caller, so one workflow called from two places became two configurations, GitHub expected both on every ref, and the advisory `CodeQL` check went red on every pull request, a permanent cross readers learn to skip. Enforced by: `codeql-category.test.mjs`.
+
+## See also
+
+- [cicd](cicd.md) - the workflows, the CodeQL setup and the release gates.

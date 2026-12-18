@@ -85,7 +85,6 @@ export const FORM_OPTION_CONFLICTS = {
   FORM_ANONYMOUS_CURSUS_NOT_ASKED: ['anonymous', 'joinsCursusUnasked'],
   FORM_PUBLIC_AUDIENCE: ['isPublic', 'restrictsAudience'],
   FORM_PUBLIC_COTISATION_GRANT: ['isPublic', 'grantsCotisation'],
-  FORM_PUBLIC_FILE: ['isPublic', 'hasFileQuestion'],
 } as const satisfies Record<string, readonly [FormOption, FormOption]>;
 
 /** The code of one incompatible pair. */

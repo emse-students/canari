@@ -217,9 +217,19 @@ export function publicAppLinkLabel(href: string, base?: string): string | null {
   if (!path) return null;
 
   const pathname = path.split(/[?#]/)[0] || '/';
+  return routeLabelOrNull(pathname) ?? m.link_label_generic();
+}
+
+/**
+ * The label {@link ROUTE_LABELS} gives a pathname, or null when no entry names it - the question
+ * "does this table know the page" that {@link publicAppLinkLabel} answers with the generic word.
+ * The link card asks it so that a page this table does not name can be named by the page titles
+ * (`canariLinkRoutes.ts`) before it falls to "Lien".
+ */
+export function routeLabelOrNull(pathname: string): string | null {
   if (pathname === '/') return m.link_label_home();
   for (const [prefix, label] of ROUTE_LABELS) {
     if (pathname === prefix || pathname.startsWith(`${prefix}/`)) return label();
   }
-  return m.link_label_generic();
+  return null;
 }

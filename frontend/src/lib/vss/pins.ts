@@ -10,7 +10,7 @@ export interface SchemePin {
 /**
  * The schemes open to REAL reports, by dispositif id. A pin is compared with the root referent's own
  * screen before it is written here, never copied from the server (docs/wiki/protocols/vss-dossiers.md,
- * "Pins"). Empty while only demonstrations exist: a scheme with no pin takes a report only when its
+ * "The referent chain"). Empty while only demonstrations exist: a scheme with no pin takes a report only when its
  * first entry says demonstration.
  */
 export const SCHEME_PINS: Readonly<Record<string, SchemePin>> = {};

@@ -26,4 +26,4 @@ What is decided:
 6. The design's two B-items that assumed the salon's own group (B8, a salon PUT needing the ability to
    read the salon; the public/private revision bump of B9) are removed.
 
-Mechanism: [sealed-names](../../protocols/sealed-names.md#slice-e1---the-design-2026-12-16-revised-after-review-e1a-built-2026-12-16-e1b-waits).
+Mechanism: [sealed-names](../../protocols/sealed-names-slice-e1-design.md).

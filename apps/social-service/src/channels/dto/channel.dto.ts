@@ -260,7 +260,7 @@ export interface SendChannelMessageDto {
    * ({@link vouchedEveryoneMention}), and only a vouched call reaches anyone - every member at
    * `mentions` is then pushed, and the row says so (`mentionsEveryone`) so a client deciding from
    * the socket frame honours it. An unvouched one is logged and stays text. See
-   * docs/wiki/services/chat-delivery.md, "@tous".
+   * docs/wiki/services/chat-delivery-notification-preferences.md, "@tous".
    */
   mentionsEveryone?: boolean;
   /**

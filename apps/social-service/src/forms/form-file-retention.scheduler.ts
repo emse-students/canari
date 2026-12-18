@@ -5,6 +5,7 @@ import { Repository } from 'typeorm';
 import { FormFile } from './entities/form-file.entity';
 import { FormFilesService, FORM_FILE_UPLOAD_WINDOW_DAYS } from './form-files.service';
 import type { FileBlobOutcome } from './form-files.service';
+import { formFileOwnerSql } from './guest-file-limits';
 import {
   runFileRetentionPass,
   type DueFileRow,
@@ -102,7 +103,7 @@ export class FormFileRetentionScheduler {
       now,
       (excluded) =>
         this.fileRepo.query(
-          `SELECT ff.id, ff."uploaderId", ff."attachedAt" AS start, f."fileRetentionDays" AS days
+          `SELECT ff.id, ${formFileOwnerSql('ff.')} AS "uploaderId", ff."attachedAt" AS start, f."fileRetentionDays" AS days
              FROM form_files ff JOIN forms f ON f.id = ff."formId"
             WHERE ff."purgedAt" IS NULL AND ff."submissionId" IS NOT NULL
               AND ff."attachedAt" + make_interval(hours => 24 * f."fileRetentionDays") <= $3::timestamptz
@@ -120,7 +121,7 @@ export class FormFileRetentionScheduler {
       now,
       (excluded) =>
         this.fileRepo.query(
-          `SELECT id, "uploaderId", "createdAt" AS start, $3::int AS days
+          `SELECT id, ${formFileOwnerSql()} AS "uploaderId", "createdAt" AS start, $3::int AS days
              FROM form_files
             WHERE "purgedAt" IS NULL AND "submissionId" IS NULL
               AND "createdAt" <= $4::timestamptz - make_interval(hours => 24 * $3::int)
@@ -169,11 +170,14 @@ export class FormFileRetentionScheduler {
     return new Date(now);
   }
 
-  /** The answer's file is gone: the row says so, and the answer is not touched. */
+  /**
+   * The answer's file is gone: the row says so, and the answer is not touched. A guest's visitor
+   * key goes with the blob: it counted the file while it was stored, and counts nothing now.
+   */
   private async markAnswerFileGone(id: string): Promise<void> {
     await this.fileRepo.query(
       `WITH marked AS (
-         UPDATE form_files SET "purgedAt" = NOW()
+         UPDATE form_files SET "purgedAt" = NOW(), "guestVisitorKey" = NULL
           WHERE id = $1 AND "purgedAt" IS NULL AND "submissionId" IS NOT NULL RETURNING id)
        SELECT id FROM marked`,
       [id]

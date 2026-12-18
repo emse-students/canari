@@ -30,7 +30,7 @@ Goal: on a slow link no screen waits for the network to draw; every screen rende
 3. **The conversation list waits for the WASM by ORDER, not by data** (WP-W3, diagnosed, not built: [section 10.3](../frontend/offline-and-weak-network.md#103-wp-w3-the-first-list-render-depends-on-the-wasm-only-by-order-and-the-order-is-the-session)); then a bundle budget (WP-W5) and on-demand features.
 4. **Today's celebrants** stay network-only (memory-only by the birthdays decision).
 
-**The community-open 200 ms budget** (goal, user 2026-10-14: rail, salons and a salon open <= 200 ms from local state, 0 request on the path). F1-F7 built; the last Mi 9T reading (`1.7.0-alpha.8`, cold medians) is tap to rail and salons 915 ms, salon to pane 433, salon to messages 865, cached reopen 354, 49 API calls, so no row meets it ([readings](../device-verification.md#the-phone-readings-of-2026-11-17-170-alpha8-both-phones-one-sitting)). Steps, in order:
+**The community-open 200 ms budget** (goal, user 2026-10-14: rail, salons and a salon open <= 200 ms from local state, 0 request on the path). F1-F7 built; the last Mi 9T reading (`1.7.0-alpha.8`, cold medians) is tap to rail and salons 915 ms, salon to pane 433, salon to messages 865, cached reopen 354, 49 API calls, so no row meets it ([readings](../device-verification.md)). Steps, in order:
 
 1. The Mi 9T `--profile-salon` and `--chain` reading on the cold first open (names the time before the pane and the long tasks; decides step 3).
 2. The `@lucide/svelte` `Icon` count and cost on a first open; draw the per-bubble and per-row ones as inline SVG if the count says so.
@@ -51,4 +51,4 @@ The weak-network audit ([weak-network-audit-2026-11-10](../frontend/weak-network
 
 ### P3 - the phone polls presence every ten seconds over a live WebSocket (2026-09-02)
 
-Still so (`presenceStore.ts:115`, a 10 s `createPausableInterval`). The audience half is built and shipped (#2031); the PUSH is not: it needs a presence-transition event the gateway does not emit, a per-connection watch set checked against the audience, and a client that polls until the gateway proves it pushes ([chat-gateway](../services/chat-gateway.md#who-may-see-whose-presence-wp-presence-2026-10-18)). This entry closes with the push.
+Still so (`presenceStore.ts:115`, a 10 s `createPausableInterval`). The audience half is built and shipped (#2031); the PUSH is not: it needs a presence-transition event the gateway does not emit, a per-connection watch set checked against the audience, and a client that polls until the gateway proves it pushes ([chat-gateway](../services/chat-gateway-presence.md#who-may-see-whose-presence)). This entry closes with the push.

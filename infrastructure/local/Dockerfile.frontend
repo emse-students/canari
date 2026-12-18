@@ -254,7 +254,7 @@ map $request_method $lives_ingest_key {\n\
 limit_req_zone $lives_ingest_key zone=lives_ingest:1m rate=2r/s;\n\
 \n\
 # THE SEALED SEGMENTS OF A LIVE LEAVE THE STORE ONCE PER SEGMENT, NOT ONCE PER VIEWER (WP-L4,\n\
-# docs/wiki/services/lives.md "Serving a segment"). Every viewer of a live fetches the SAME ciphertext\n\
+# docs/wiki/services/lives-viewers.md "The segment fetch is the same request for every viewer"). Every viewer of a live fetches the SAME ciphertext\n\
 # by the SAME name, so this cache answers all but the first, and `proxy_cache_lock` makes the viewers\n\
 # that arrive together wait for that first one instead of each reaching media-service. Sizes:\n\
 # 2 min (`inactive`, and `proxy_cache_valid 200` below) is far past the manifest window a viewer reads\n\
@@ -643,7 +643,7 @@ server {\n\
     add_header X-Frame-Options "DENY" always;\n\
     }\n\
     \n\
-    # THE PAGES OF THE REPORTING SCHEME (docs/wiki/protocols/vss-dossiers.md, "The anonymous path"):\n\
+    # THE PAGES OF THE REPORTING SCHEME (docs/wiki/protocols/vss-dossiers-anonymous-path.md, "The anonymous path"):\n\
     # nothing writes down who opened them, here or in frontend-ssr, which is not asked - a reload of\n\
     # the page would otherwise leave an address beside it. They have no head of their own to compute,\n\
     # so the prerendered shell is the whole answer. strict-origin for the reason given at the map above.\n\
@@ -1006,8 +1006,8 @@ server {\n\
     proxy_set_header X-Forwarded-For $proxy_add_x_forwarded_for;\n\
     proxy_set_header X-Forwarded-Proto $http_x_forwarded_proto;\n\
     }\n\
-    # THE REPORTING SCHEME, THE DEPOSITOR'S SIDE (docs/wiki/protocols/vss-dossiers.md, "The anonymous\n\
-    # path"). Longer than /api/public/, so it wins, and it keeps what that one passes on FROM reaching\n\
+    # THE REPORTING SCHEME, THE DEPOSITOR'S SIDE (docs/wiki/protocols/vss-dossiers-anonymous-path.md, "The anonymous path"). Longer than\n\
+    # /api/public/, so it wins, and it keeps what that one passes on FROM reaching\n\
     # anybody: no access line, no error line carrying a request, no client address, cookie, token or\n\
     # user agent upstream. The errors nginx makes go to a location that logs nothing either: the\n\
     # server-level ones would write the line this location does not.\n\
@@ -1100,8 +1100,8 @@ server {\n\
     proxy_set_header X-Forwarded-For $proxy_add_x_forwarded_for;\n\
     proxy_set_header X-Forwarded-Proto $http_x_forwarded_proto;\n\
     }\n\
-    # ONE SEALED LIVE SEGMENT, NO TOKEN, ANSWERED FROM THIS CACHE (WP-L4, docs/wiki/services/lives.md\n\
-    # "Serving a segment"). The bytes are ciphertext under the live key, which only social-service hands\n\
+    # ONE SEALED LIVE SEGMENT, NO TOKEN, ANSWERED FROM THIS CACHE (WP-L4, docs/wiki/services/lives-viewers.md\n\
+    # "The segment fetch is the same request for every viewer"). The bytes are ciphertext under the live key, which only social-service hands\n\
     # out; the names are random uuids learned only from the manifest.\n\
     # THE WHOLE PREFIX IS OWNED HERE, `^~`: no regex location is tried after it, and nothing under\n\
     # /api/media/public/live/ can fall into /api/media/public/ (no cache, no limit) - an upper-case id,\n\

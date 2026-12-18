@@ -467,7 +467,7 @@ the same count after the stable carrying it, and (c) with (a) and (b) for the ga
 
 ## Slice 2's reading on a built state (2026-11-26)
 
-**Why the state is built.** S15 (2026-11-20, [device-verification](../device-verification.md#the-readings-of-2026-11-20-s15-171-alpha7-content-free-push-on-the-mi-9t-the-miconnect-terms-stage-the-admission-card-not-reached))
+**Why the state is built.** S15 (2026-11-20, [device-verification](../device-verification.md))
 revoked a member's devices three times through the product and never saw the card: the new device was
 added as a FURTHER device by a member whose tree still held the revoked leaf, or it entered by its own
 external commit before anyone was asked. Both are the rule working - the card's precondition is a

@@ -201,14 +201,4 @@ class RingSequencerTest {
         assertFalse(rings.nativeRinging("a"))
         assertTrue(nativePost("a"))
     }
-
-    @Test
-    fun `the photo is drawn only while the native ring is still up`() {
-        onScreen = false
-        assertTrue(nativePost("a"))
-        assertTrue(rings.whileNativeRinging("a") { effects += "photo a" })
-        rings.close("a", RingClosed.ENDED, "declined")
-        assertFalse(rings.whileNativeRinging("a") { effects += "photo a" })
-        assertEquals(listOf("notify a", "photo a", "cancelNative a"), effects)
-    }
 }

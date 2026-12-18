@@ -93,7 +93,7 @@ describe('MinesweeperStats', () => {
       expect(text).toContain(part);
     }
     expect(
-      document.querySelector('[role="img"][aria-label="Temps de vos dernières victoires"]')
+      document.querySelector('[role="img"][aria-label="Temps de tes dernières victoires"]')
     ).not.toBeNull();
   });
 
@@ -141,7 +141,7 @@ describe('MinesweeperStats', () => {
     component = mount(MinesweeperStats, { target: document.body });
     await settle();
     expect(document.querySelector('[role="alert"]')?.textContent).toContain(
-      'Impossible de charger vos statistiques'
+      'Impossible de charger tes statistiques'
     );
     unmount(component);
     document.body.innerHTML = '';

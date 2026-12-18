@@ -41,12 +41,6 @@
     "text": 0,
     "crumb": 0
   },
-  "src/lib/components/games/MinesweeperReplay.svelte": {
-    "arrow": 1,
-    "link": 1,
-    "text": 0,
-    "crumb": 0
-  },
   "src/lib/components/live/LiveViewer.svelte": {
     "arrow": 0,
     "link": 0,
@@ -129,13 +123,7 @@
     "arrow": 0,
     "link": 0,
     "text": 1,
-    "crumb": 2
-  },
-  "src/routes/bookings/spaces/[spaceId]/edit/+page.svelte": {
-    "arrow": 0,
-    "link": 0,
-    "text": 0,
-    "crumb": 1
+    "crumb": 0
   },
   "src/routes/c/join/[token]/+page.svelte": {
     "arrow": 0,
@@ -178,11 +166,5 @@
     "link": 0,
     "text": 1,
     "crumb": 0
-  },
-  "src/routes/settings/principes/+page.svelte": {
-    "arrow": 0,
-    "link": 0,
-    "text": 0,
-    "crumb": 1
   }
 }

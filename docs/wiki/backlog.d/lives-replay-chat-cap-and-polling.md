@@ -28,7 +28,7 @@ agreed with the school IT department (G14).
 ### The chat and the reactions of a live replayed in sync with the video, as on Twitch (owner wish, 2026-11-20; designed, not built)
 
 **Wrong:** the replay design says "the chat is not replayed" ([live-replays](../live-replays.md), C2 of
-[lives](../services/lives.md#live-chat-and-floating-reactions-wp-l6)); the owner wants lines and reactions
+[lives](../services/lives-chat.md)); the owner wants lines and reactions
 back in sync, as on Twitch (principle 1 of [principes](../../principes.md) is the one touched).
 `publishReplay` deletes `live_chat_messages` and `live_reaction_bursts` in the transaction that creates the
 replay post. A line is sealed under the live key (which social-service holds: integrity, not

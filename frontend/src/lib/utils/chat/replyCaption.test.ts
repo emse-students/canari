@@ -24,27 +24,27 @@ describe('replyCaption', () => {
     expect(out).not.toContain('Alice');
   });
 
-  it('header shown, the reader quoted: "Vous a répondu"', () => {
-    expect(cap({ headerShown: true, quotedId: 'me' })).toBe('Vous a répondu');
+  it("header shown, the reader quoted: T'a répondu", () => {
+    expect(cap({ headerShown: true, quotedId: 'me' })).toBe("T'a répondu");
   });
 
   it('no header: stays self-contained and names both', () => {
     expect(cap({})).toBe('Alice a répondu à Bob');
     expect(cap({ quotedId: 'alice' })).toBe('Alice a répondu à son message');
-    expect(cap({ quotedId: 'me' })).toBe('Alice vous a répondu');
+    expect(cap({ quotedId: 'me' })).toBe("Alice t'a répondu");
   });
 
-  it('own message: "vous", quoted author named', () => {
-    expect(cap({ isOwn: true, replierId: 'me' })).toBe('Vous avez répondu à Bob');
+  it('own message: "tu", quoted author named', () => {
+    expect(cap({ isOwn: true, replierId: 'me' })).toBe('Tu as répondu à Bob');
     expect(cap({ isOwn: true, replierId: 'me', quotedId: 'me' })).toBe(
-      'Vous avez répondu à votre message'
+      'Tu as répondu à ton message'
     );
   });
 
   it('an unknown quoted author gets a name-less form, never a dangling "à"', () => {
     expect(cap({ headerShown: true, quotedName: '' })).toBe('A répondu');
     expect(cap({ quotedName: '' })).toBe('Alice a répondu');
-    expect(cap({ isOwn: true, replierId: 'me', quotedName: '  ' })).toBe('Vous avez répondu');
+    expect(cap({ isOwn: true, replierId: 'me', quotedName: '  ' })).toBe('Tu as répondu');
   });
 
   it('reads in English when the locale is en', () => {

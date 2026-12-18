@@ -20,7 +20,7 @@
  * - a native error event (`{ error: 'too-large' | 'unreadable' }`, no data) toasts
  *   `keyboard_media_unreadable` under the same focus rule, so a bridge failure is never silent.
  *
- * Docs: docs/wiki/frontend/modules/chat.md#android-keyboard-media-commitcontent
+ * Docs: docs/wiki/frontend/modules/chat-thread-gestures.md
  */
 import { m } from '$lib/paraglide/messages';
 import { showToast } from '$lib/stores/toast.svelte';

@@ -535,7 +535,7 @@ survive a replug.
       [cross-client-testing-archive](cross-client-testing-archive.md) holds the old board verbatim;
       the live board keeps the ladder and the rows and returns 142 cells to `pending`. A section
       inside the board would have doubled a page whose first line is "STATE ONLY, AND IN AS FEW
-      WORDS AS THE STATE ALLOWS", which is the same reason `docs/changelog-archive.md` exists.
+      WORDS AS THE STATE ALLOWS", which is why a long-form changelog archive was never kept.
       **Three judgement calls worth recording.** The per-section RUN SUMMARIES ("`0c31be5d`,
       2026-08-27: 25 rows, 19 `PASS`...") were stripped, but each of them had a design fact or a
       finding welded to it, and those stayed: GRP's third-device discovery, COMM's

@@ -413,7 +413,7 @@ inferred, not read. On the Mi 9T and the iPhone 12, app killed and app open, aga
     EXPLAIN on production for the readings: the trend threshold and the cap check. The exact
     queries are [on this page](#the-production-readings---the-exact-queries).
 
-Decision 12 belongs to the live chat ([lives](services/lives.md#live-chat-and-floating-reactions-wp-l6))
+Decision 12 belongs to the live chat ([lives](services/lives-chat.md))
 and is recorded here only; no package on this page builds it.
 
 ## Decisions the lead took (reversible, written here as the rule asks)
@@ -496,7 +496,7 @@ the start and the first frame is not announced (WP-1b's slot requires `NOT archi
 **Proof.** `lives.integration.spec.ts`, "an association's live goes to EVERYONE WHO SEES IT", on a real
 PostgreSQL: a non-follower in the audience is told, a follower is told, a reader of another campus
 holding a read grant is not, a reader who blocked the broadcaster is not, a removed viewer is not, and
-a MEMBER outside the rules' spaces is (the membership door). Mechanism and table: [lives](services/lives.md#the-push-to-the-followers-wp-l7-server-half).
+a MEMBER outside the rules' spaces is (the membership door). Mechanism and table: [lives](services/lives-preview.md#the-push-to-followers).
 
 ### WP-1b - one announced live per association per 6 hours (BUILT, in the same pull request)
 
@@ -726,7 +726,7 @@ production-SHAPED fixture: 3,000 users on two campuses (80/20), six formations, 
 `user_follows` rows (109,746 accepted, median 29 accepted follows per user, a 5 % tail at ~200);
 150 entities; 24,000 entity follows; 6,000 memberships; 100 blocks; 3,000 dismissals; the indexes
 production carries (`followerUserId`, `followedUserId`, the unique pair). The fixture is a SHAPE, not
-production ([durable-rules](durable-rules.md#a-proportion-measured-in-another-browser-on-another-route-without-the-session-is-a-shape---and-a-shape-can-invert)):
+production ([durable-rules](durable-rules-contracts-claims-and-gates.md)):
 
 | Statement | Viewer | Execution | Buffers |
 | --- | --- | --- | --- |
@@ -1505,7 +1505,7 @@ one claim statement and the GC statement.
 
 Decision 14: the lead runs them, read-only, on production. Each runs inside a read-only transaction
 with a timeout, `EXPLAIN` first, and reports counts per campus and percentiles only - never an id
-([durable-rules](durable-rules.md#a-measurement-taken-from-production-names-roles-and-counts-never-people---this-repository-is-public)).
+([durable-rules](durable-rules-contracts-public-repo.md)).
 
 ```sql
 BEGIN TRANSACTION READ ONLY;

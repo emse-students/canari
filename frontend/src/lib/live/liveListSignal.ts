@@ -11,7 +11,7 @@
  * On the web only the LEADER tab holds the socket (`tabLeader.ts`), so what it hears is passed to the
  * other tabs of the browser, content-free, as the admin badges do (`adminQueueCounts`). The end of a
  * live is not signalled: while one is listed the card reads on its preview period and sees the end
- * there ([live](docs/wiki/frontend/modules/live.md#the-feed-card-is-told-2026-12-17)).
+ * there ([live](docs/wiki/frontend/modules/live.md#the-feed-card-is-told-not-polling-2026-12-17)).
  */
 import { Log } from '$lib/utils/Log';
 

@@ -13,7 +13,7 @@ import { mlsHostServiceOf } from '$lib/mls-client/mlsHost/mlsHostIdentity';
  * drops the state, an acceptance merges it.
  *
  * A Welcome arriving in that span read the first answer as the second. Measured on the iPhone 12,
- * `1.7.0-alpha.5`, 2026-11-16 (device-verification, fourth sitting b): a private salon's key group
+ * `1.7.0-alpha.5`, 2026-11-16 (the fourth sitting b, in the git history of docs/wiki/device-verification.md): a private salon's key group
  * was external-joined on a base read before the granting admin's Add; the admitter's Welcome landed
  * while that commit was in flight and was logged `already held - redelivered Welcome ignored
  * (idempotent)` and ACKed; the gate then refused the commit `epoch_mismatch`, the state was dropped,

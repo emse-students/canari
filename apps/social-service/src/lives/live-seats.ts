@@ -299,7 +299,7 @@ export class LiveSeatRefused extends Error {
 }
 
 /**
- * THE HOST'S VIEWER CAP (WP-L4, docs/wiki/services/lives.md "The viewer cap"): at most
+ * THE HOST'S VIEWER CAP (WP-L4, docs/wiki/services/lives-viewers.md "The viewer cap"): at most
  * {@link LIVE_VIEWER_CAP} viewers across every live at once, each holding a SEAT taken at the key
  * read and renewed by every manifest poll, released by `DELETE /api/lives/:id/seat` or after
  * {@link LIVE_SEAT_LEASE_MS} without a poll. The same seats are THE VIEWER COUNT of a live (lives.md,

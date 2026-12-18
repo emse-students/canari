@@ -6,6 +6,6 @@ past three - in the list row, the conversation header (desktop and phone pill), 
 global search and both share pickers. One avatar component (`GroupAvatar`, `unnamed`) and one title
 resolver (`resolveConversationListPresentation`); a named group keeps its own. Principle 1: composed
 on the device from what it already holds. Mechanism:
-[chat](../../frontend/modules/chat.md#an-unnamed-group-no-name-stored-the-members-first-names-drawn).
+[chat](../../frontend/modules/chat-new-conversations.md).
 
 **The native glass pill (closed 2026-12-17):** `renderedAvatarPng` (`avatarBitmap.ts`) now paints the same two-face stack, the second face ringed by a transparent gap so the glass shows through, instead of the first member's face only.

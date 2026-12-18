@@ -20,7 +20,7 @@
  *
  * A v1 plaintext is at most {@link LIVE_CHAT_V1_MAX_CHARS} UTF-16 units: what opens past it is
  * `out-of-format` and never drawn. Reviewed adversarially on 2026-11-17 (gate G7): the verdict and
- * what the seal does not give are in docs/wiki/services/lives.md, "The adversarial review".
+ * what the seal does not give are in docs/wiki/services/lives-chat.md, "The seal (C12) and what it does not protect".
  * NEVER LOGS key material, plaintext or ciphertext - lengths only.
  */
 import { Log } from '$lib/utils/Log';
