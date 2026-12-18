@@ -17,6 +17,10 @@ built by this decision** - the build is the backlog entry [the medals](../../bac
 5. **Rings**: a navy ring for a single-level medal, a violet ring for the secrets. Tiered medals keep their level colours.
 6. **The achievements of defeats ARE shown to other players** (they are funny, and earned). The numbers - games lost, games
    played, win rate - stay the player's own. This reverses the filter of the first draft of the player profile.
+7. **The italic reference line under a medal's title in its sheet is dropped** (owner, 2026-12-18: not useful - the mock-up
+   showed e.g. "Flash McQueen, Cars" under "Ka-tchow !"). The sheet shows the name, the condition and the rarity, and no
+   citation. The shipped app never had that line or its field or messages (checked: no string, no catalogue field), so there is
+   nothing to delete in code; the build must not add it.
 
 ## What stays open (the backlog entry carries it)
 

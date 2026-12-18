@@ -12,5 +12,7 @@ view only. (3) A medal's sheet carrying its rarity (the share of players holding
 the whole table). (4) A navy ring for single-level medals, a violet ring for the secrets. (5) The 37 drawings of the catalogue redone
 in the new style (28 public, 9 secret; the secrets' art stays on the server), King George III in Hamilton for "You'll be back".
 
+The sheet carries no italic reference line (the owner dropped it, [decision](../decisions/2026-12-17/minesweeper-medals-mockup.md)).
+
 **Done when** another member's view shows earned medals only, a masked medal is absent from it, the person's own shelf greys what
 is still to earn, and the catalogue test pins the 37 drawings.
