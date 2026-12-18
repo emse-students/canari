@@ -3,6 +3,7 @@ import { join } from 'node:path';
 import { SocialApiError } from '$lib/associations/api';
 import { m } from '$lib/paraglide/messages';
 import * as bounds from './answerBounds';
+import { OPTION_FULL } from './optionQuota';
 import {
   ANSWER_MAX_SELECTIONS,
   ANSWER_MAX_TEXT_LENGTH,
@@ -34,6 +35,19 @@ describe('form answer bounds', () => {
     }
   });
 
+  it('words the by-hand promotion refused for a person already paid over capacity', () => {
+    expect(formCodeMessage('WAITLIST_PAID_TWIN_FULL')).toBe(
+      m.form_refusal_waitlist_paid_twin_full()
+    );
+  });
+
+  it('words the by-hand promotion refused for an option with no place left (nothing paid)', () => {
+    expect(formCodeMessage('WAITLIST_OPTION_FULL')).toBe(m.form_refusal_waitlist_option_full());
+    expect(formCodeMessage('WAITLIST_OPTION_FULL')).not.toBe(
+      formCodeMessage('WAITLIST_PAID_TWIN_FULL')
+    );
+  });
+
   it('names the multiple-choice split of a price grid in the editor, never in the server prose', () => {
     expect(formCodeMessage(bounds.FORM_GRID_MULTIPLE_CHOICE_SPLIT)).toBe(
       m.form_refusal_grid_multiple_choice_split()
@@ -45,6 +59,11 @@ describe('formSubmitRefusalMessage (D6)', () => {
   it('words a coded refusal from its code, never from the server sentence', () => {
     const err = new SocialApiError('Form is full', FORM_FULL, 400);
     expect(formSubmitRefusalMessage(err, 'fallback')).toBe(m.form_refusal_full());
+  });
+
+  it('words a pick of a full option as a choice to remake', () => {
+    const err = new SocialApiError('This option has no place left.', OPTION_FULL, 400);
+    expect(formSubmitRefusalMessage(err, 'fallback')).toBe(m.form_option_full_refused());
   });
 
   it('words a forged grid answer as a reload, not as English', () => {
