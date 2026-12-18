@@ -225,7 +225,7 @@ function hairFront(
 
 /* ================================ HATS ================================ */
 
-export interface HatDef {
+interface HatDef {
   /** `cover`: squashes the hair into a band under it; `perch`: sits on top of the hair, lifted by its volume. */
   mode: 'cover' | 'perch';
   /** Where the hat's lower edge lies (y) at a given x, for a covering hat. */
@@ -416,7 +416,7 @@ const halves = (dark: boolean): string => (dark ? P(LEFT_HALF, LIT) : P(RIGHT_HA
 const pair = (left: string, right: string, lit: string, shade: string): string =>
   P(left, lit) + P(right, shade);
 
-export interface OutfitDef {
+interface OutfitDef {
   /** The outfit is drawn in the outfit colour. */
   takesColour: boolean;
   /** A hood: worn up it replaces the hair it covers. */
@@ -776,7 +776,7 @@ export function characterDrawsField(
 }
 
 /** The tables the drawing reads; a test passes stubs to prove the picker logic against an outfit that takes no colour. */
-export interface CharacterTables {
+interface CharacterTables {
   hats: readonly (HatDef | null)[];
   outfits: readonly OutfitDef[];
 }
