@@ -1,12 +1,12 @@
-version: 1.11.1
+version: 1.11.2
 Nouveau :
-- Des succès à débloquer au démineur
-- Vos mails en cours d'écriture s'enregistrent seuls
-- Choisir où enregistrer un fichier reçu
-- Les pièces jointes d'un mail s'ouvrent dans l'app
-- Une affiche du mois pour plusieurs espaces
+- Rejoindre un appel de groupe déjà en cours
+- « Tout marquer comme lu » sur tous vos appareils
+- Places limitées et liste d'attente dans les formulaires
+- Un invité peut joindre un fichier à un formulaire public
+- Une notification d'événement ouvre l'événement
 Corrigé :
-- Un brouillon se rouvre avec ses destinataires
-- Les pièces jointes de plus de 1 Mo partent
-- Votre réponse apparaît dans le fil du mail
-- Toutes les photos d'un envoi avec légende se voient
+- Un appel entrant sonne à nouveau quand l'app est fermée
+- Plus de blocage temporaire en ouvrant beaucoup de pages
+- L'app démarre plus vite
+- Les photos de profil se chargent plus vite

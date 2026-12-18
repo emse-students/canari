@@ -128,7 +128,7 @@ describe('a guest file question', () => {
     await pick(pdf());
     await send();
     expect(api.submit).not.toHaveBeenCalled();
-    expect(document.body.textContent).toContain(m.form_file_wait_upload());
+    expect(document.body.textContent).toContain(m.form_guest_file_wait_upload());
     finish({ fileId: 'file-2', claim: 'd'.repeat(32), fileName: 'cv.pdf', sizeBytes: 1 });
     await settle();
   });
