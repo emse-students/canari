@@ -16,7 +16,8 @@ export interface AppPlace {
     | 'shopping-bag'
     | 'clipboard-list'
     | 'calendar-clock'
-    | 'mail';
+    | 'mail'
+    | 'calendar-range';
   href: string;
   /** Whether this place appears in the mobile bottom navigation bar. */
   mobileNav: boolean;
@@ -34,10 +35,10 @@ export interface AppPlace {
 }
 
 /** The gates a place may wait on. */
-type PlaceGate = 'mail';
+type PlaceGate = 'mail' | 'timetable';
 
 /** The answer of every gate, as the bars read it at render time. */
-export type PlaceGates = Readonly<Record<PlaceGate, boolean>>;
+export type PlaceGates = Readonly<{ mail: boolean; timetable?: boolean }>;
 
 // Mobile order: Feed | Communities | Chats | (Mail) | Menu - the ones with `mobileNav`, Mail only
 // while its gate is open (D10). The bar draws
@@ -100,6 +101,18 @@ export const APP_PLACES: AppPlace[] = [
     desktopNav: true,
   },
   {
+    // The person's own timetable, read from their ICS links (owner, 2026-12-18): a place of its own,
+    // drawn only once the person switched it on. On a phone it lives in the Menu, no tab displaced.
+    id: 'timetable',
+    label: () => m.nav_timetable_label(),
+    description: () => m.nav_timetable_desc(),
+    icon: 'calendar-range',
+    href: '/timetable',
+    mobileNav: false,
+    desktopNav: true,
+    gate: 'timetable',
+  },
+  {
     id: 'forms',
     label: () => m.nav_forms_label(),
     description: () => m.nav_forms_desc(),
@@ -147,7 +160,7 @@ export const MOBILE_NAV_PLACES: AppPlace[] = APP_PLACES.filter((p) => p.mobileNa
 
 /** `places` without the gated ones whose gate is shut. Pure: the caller reads the gates. */
 export function shownPlaces(places: readonly AppPlace[], gates: PlaceGates): AppPlace[] {
-  return places.filter((p) => !p.gate || gates[p.gate]);
+  return places.filter((p) => !p.gate || gates[p.gate] === true);
 }
 
 /**

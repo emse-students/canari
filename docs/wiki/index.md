@@ -69,6 +69,7 @@
 - [Controls](frontend/controls.md) - one 40 px height, one grey edge, three mandatory components (Button, Input, Select) and the ratchet test that fails a screen drawing its own
 - [SEO and link previews](frontend/seo.md) - why a login-gated SPA needs server-rendered heads, the sitemap and robots routes, and what each decision follows from
 - [Local store rebuild](frontend/local-store-rebuild.md) - how the v23 rebuild of 1.8.1 lost a device's message history (a stale pooled connection, then concurrent opens), the single-flight open and the self-proving swap, tables set aside rather than dropped, and the history records bound to the store's incarnation
+- [Calendrier](timetable.md) - the user's own timetable read from ICS links: per-user switch, encrypted links, no course kept server-side, the SSRF guard, the views
 - [Demo mode](frontend/demo-mode.md) - `bun run demo`: the interface with fictional data and no Docker or Rust, chosen at build time, how production is proven to carry none of it, how to add a fixture
 - [Local-first UI](frontend/local-first-ui.md) - the rule that no interaction servable from local state may await the network, what a shaped link measured on the phone, and the ledger of what is fixed
 - [Offline, audited against the owner's rule](offline.md) - 'everything that can be done offline must be doable offline': the queues that exist, every screen's open/queue/failure behaviour, what is fixed and the versions that carry the rest
