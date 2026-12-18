@@ -2606,11 +2606,10 @@ also refuse every later `room-token` (410). So the participant path is the WP-C1
 one line (`reason=room-empty by a member of a group call - their own devices only`), and the other
 members' rings end with the answer window (`answer_by`, 60 s, `liveRingDeadline`). An earlier draft
 gated the broadcast on a per-call token mark (`call:room:<id>:tokened:<user>`); a mark proves a way
-in, not an empty room, and was removed with the broadcast it gated. **What lifts this**, each with
-its test: (1) an authoritative room-empty - call-service's seat query (the seats live only in its
-memory, `p2p.rs`, `sfu_seats.rs`), read by `endRing`, with a test that a `room-empty` against an
-occupied room reaches no other member; or (2) an in-app control to join an ongoing call, with a
-test that a member whose ring was ended can still reach a live room from the conversation.
+in, not an empty room, and was removed with the broadcast it gated. **What lifted this (2026-12-17):**
+(1) call-service now STATES the room empty at the last departure, a separate route that a participant
+cannot reach, and (2) the app has a control to join an ongoing call
+([below](#the-relay-states-an-emptied-group-room-and-an-ongoing-group-call-is-joined-2026-12-17)).
 
 - **Pinned by** `calls.service.spec.ts` (`an emptied room ends every ring (WP-GC7)`).
 - **The client line is in (2026-12-02):** `CallService.endCall` sends the ring-end reason
@@ -2619,6 +2618,100 @@ test that a member whose ring was ended can still reach a live room from the con
   `CallService.p2p.test.ts` (the last member to leave sends `room-empty`). **Owed:** the reading: a three-way call with C's app killed, C's lock-screen ring
   stops when the caller, last in the room, hangs up, on the Mi 9T and the iPhone 12; and when a
   participant hangs up last, C's ring runs to the end of its window.
+
+### The relay states an emptied group room, and an ongoing group call is joined (2026-12-17)
+
+Three backlog items of the group-call chantier, built together because they share one fact: only
+call-service holds the seats, so only it can say a room is empty.
+
+**1. The last departure is stated by the relay** (charter principle 2: the essential is never lost -
+a call is never left ringing for a room nobody holds).
+
+- **call-service** (`room_end.rs`, `state_group_room_empty` in `main.rs`): where a p2p GROUP room is
+  REMOVED - the last `Leave` (`p2p_leave`) or the expiry of the last away seat (`p2p_expire`) - it
+  POSTs `{CHAT_DELIVERY_URL}/api/internal/calls/<room>/room-empty`, once, no retry, no timer. A
+  hand-off removes a room too and states nothing (the call goes on, on the next replica); a 1:1 room
+  (cap 2) states nothing. Authenticated by `CALL_ROOM_SECRET`, already shared: the bearer token is an
+  HS256 over `{room_id, purpose: "room-empty", exp}` (60 s), which a room token (no `purpose`) is
+  never accepted as. `CHAT_DELIVERY_URL` is `http://mesh:3010` on both estates (every service-to-service
+  call goes through the mesh, [cicd](../../cicd.md#service-to-service-calls-go-through-the-mesh));
+  unset, the boot says so and nothing is stated. A refused or failed statement is a `warn`/`error`
+  naming the room: the rings then run to their window, as before.
+- **chat-delivery** (`CallsController.roomEmpty`, `CallsService.onRoomEmptyStated`): for a room bound
+  to a GROUP call it marks the ring ended (`SET ... NX`, so the caller's own earlier ring-end, or a
+  replay, fans out nothing a second time) and sends `call_ring_end` (`reason: room-empty`) to every
+  device of every admitted member: the data push that stops CallKit and the Android full-screen ring,
+  and the same fact as a realtime control frame (`signalRingEnd`) for the in-app overlay. A 1:1 room
+  or an unknown binding ends nothing, and says so. A participant's own `room-empty` ring-end is
+  unchanged (own devices only): the statement above is the authority it was not.
+- **The apps**: the control frame reaches `onCallRing`'s callback as `{ ended: true, callId, reason }`
+  (`BaseMlsService.routeCallRingEnd`, both dispatchers), then `CallService.endRingFromServer`: a GROUP
+  ring still sounding for that call stops and this device writes its missed record; a call this
+  device holds is untouched.
+- **Pinned by** `p2p_signalling.rs` (`the_last_leave_of_a_group_room_is_stated_and_an_occupied_room_states_nothing`,
+  `a_one_to_one_room_states_nothing_and_an_expired_last_seat_states_its_group_room`: a stub receiver
+  stands for chat-delivery), `room_end.rs` unit tests, `calls.service.spec.ts` (`the relay's statement
+  that the room is empty`), `calls.controller.room-empty.spec.ts` (the token), `callRingFrame.test.ts`,
+  `CallService.p2p.test.ts`.
+
+**2. An ongoing group call can be joined.**
+
+- **Server**: a GROUP room is joinable while it LASTS, not while its ring window lasts
+  (`requestRoomToken`: the window check is skipped for a MESH group room). What ends a call is a fact,
+  never that clock: the caller's ring-end or the relay's statement above, both of which write the
+  `ring_ended` mark, which `room-token` still refuses (410) and the list hides.
+  **THE MARK LIVES AS LONG AS THE BINDING** (`writeEndedMark`: `PX` = the binding's remaining TTL,
+  about 4 h, never the 60 s ring window; review of #5007: a 60 s mark let a finished call be listed
+  and tokened again at T+61 s). One fact, not two: it is keyed by the room's own uuid, written `NX`
+  (the first cause wins), so a replay or a late statement can only repeat the end of THAT room and
+  can neither revive it nor end another call; a binding already gone needs no mark (every join is a
+  410). **Relayed rooms (`sfu`, `cloudflare`) are neither listed nor joined past their ring window**:
+  they never state their emptiness, so nothing durable would end them. Pinned by a Redis fake that
+  honours TTLs on a controlled clock (`an ended call stays refused and unlisted far past the 60 s`). `GET /api/calls/ongoing?groupId=` (`ongoingGroupCall`)
+  lists the conversation's one live group room whose ring has not ended and whose join this member
+  would not be refused.
+- **Decision (reversible, 2026-12-17):** the list says JOINABLE, not OCCUPIED. The seat query the entry
+  named needs chat-delivery to reach call-service, which has no mesh route (`mesh:3004`, its health
+  route, a rotation label) - infrastructure that no test here can prove. The relay's own `others`
+  count at the join is the proof instead: a room found empty is ended at once
+  (`endIfAnsweredIntoEmptyRoom`), as a late answer always was. The cost: a call that emptied with the
+  statement lost is offered once more and ends on the first join. If it proves noisy, the seat query is
+  the follow-up.
+- **Client**: `OngoingCallBar` in the chat chrome under the header (group conversations on a build that
+  can place a group call): asked when the conversation opens and when this device's own call state
+  changes - never on a clock - and joins through `CallService.joinOngoingGroupCall`, the same tail as
+  an answer from the system ring (`joinFromFacts`).
+
+**3. A group call answered while its handed-off caller is away no longer ends as an empty room.**
+
+- call-service marks the `Joined` of a HAND-OFF `handoff: true` (absent otherwise, so every other frame
+  is byte for byte what it was). The client resumes AT ONCE after such a `Joined` (first rung 0 ms
+  instead of 1 s; the ladder is unchanged for a failure).
+- That narrows the window, it cannot close it: the member answering on the new replica is still told
+  `others: 0`. So the answered-into-empty check asks the server whether the call is still joinable:
+  a call whose room emptied is marked over (item 1), one that is not is the caller's still, and the
+  member WAITS for the pairing (`waitsForCaller`) instead of ending. It then ends on the caller's own
+  hangup, or on the relay's statement; it never waits past a participant arriving.
+- **Left, named:** a call whose statement was lost and whose caller hung up before the answer is waited
+  in alone until the user hangs up (the statement failure is logged at error in call-service). The
+  call screen says so while it lasts (`CallService.waitingForCaller`, `call_waiting_for_caller`), so
+  the exit is plain; nothing ends it on a clock.
+- **During a deploy overlap a room can be split across two replicas** (a seat taken by a replica that
+  is draining, another on its replacement): the lone replica would state emptiness for the shared room
+  id while the other half is alive. call-service holds no fact that tells this from a true emptiness
+  (the replicas share nothing, by design), so it is NOT refused there; the cost is a premature end of
+  the rings of a live call, bounded to the overlap window. Accepted and documented.
+- **Old builds (1.8.6 to 1.11.1), read in the code 2026-12-17:** the push is the existing
+  `call_ring_end` (Android `CanariFirebaseMessagingService` and iOS `CanariHandleBackgroundFrame` read
+  `callId` only; `reason` is logged), so native rings stop on any build. The realtime control frame of
+  the same type reaches only the page's dispatcher: an old bundle has no branch and logs the one
+  `frame type "call_ring_end" reached no handler` warning, nothing else. **A missed record cannot be
+  written twice** by `endRingFromServer` and the caller's later hangup: the final record writers refuse
+  a call id already in `endedCallIds` (`callSystemMessages.ts`).
+- **Owed (readings):** (a) on dev, three phones in a group call, the last two hang up together: the
+  third's ring (CallKit on the iPhone 12, full-screen on the Mi 9T, app killed) stops; (b) a member
+  who declined the ring joins the call from the bar of the conversation; (c) a release during a
+  ringing group call (the hand-off) with a member answering inside the window does not end the call.
 
 ### The relay leg (WP-GC4, 2026-11-13)
 
@@ -3075,9 +3168,8 @@ conversation is unchanged. Nothing here is proven on hardware yet: the readings 
   that participant's own devices** unless the sender is the caller: the other members' native rings
   (a killed app) run to `answer_by`. **An AWAY seat keeps the room non-empty**: no `roomEmpty` is
   claimed and the ring runs to its timer. **Two last participants hanging up at the same moment
-  both still read the other as seated** (count 1) and neither says `roomEmpty`; the rung members
-  ring out their window. No client fact can resolve that, only the relay's - named in
-  [the backlog](../../backlog.d/group-calls-roster-resume-and-ios-ring.md#p2---a-group-calls-last-departure-is-stated-by-the-relay-to-the-apps-and-the-native-rings).
+  both still read the other as seated** (count 1) and neither says `roomEmpty`: the relay now states
+  it itself ([2026-12-17](#the-relay-states-an-emptied-group-room-and-an-ongoing-group-call-is-joined-2026-12-17)).
 - **`others` on every p2p `Joined`, a 1:1 call's included** (a client older than the field ignores
   it; the raw 1:1 wire test lists it). A resume's `Joined` restates it and overwrites
   `statedAtJoin`, which the answer's empty-room check reads once, after the first join. When the last PRESENT participant leaves while an AWAY seat
@@ -5066,7 +5158,7 @@ leaves the device and only `keyFingerprint` reaches a log. 1:1 calls are out of 
 Found while reading the dev reproduction of a re-added member not ringing (1.10.1-alpha.2, three
 browser seats, 30 runs). **The reproduced 8 of 16 were dialled by the PEER, not by the client doing
 the add**, so they are the member-admitted-during-a-call case
-([backlog](../../backlog.d/group-calls-roster-resume-and-ios-ring.md#p2---an-active-group-call-can-be-joined)), which
+([2026-12-17: the call can be joined from the conversation](#the-relay-states-an-emptied-group-room-and-an-ongoing-group-call-is-joined-2026-12-17)), which
 this change does NOT fix. What it closes is a separate, real ordering gap on the ADDING client:
 
 `epochSendBarrier` orders a send against a commit only from the moment the commit holds the MLS

@@ -134,7 +134,8 @@ list to it once healthy, then sends the old replica SIGTERM ([cicd](../cicd.md#a
   call rarely reaches the proof before Docker's 10 s kill (an absent seat waits 60 s); the drain is
   exact for an idle replica and a bound for a busy one.
 - **What it does not close**: the window opens at the take-out, a group call answered on the new replica
-  inside it reads `others: 0` and ends as answered into an empty room ([backlog](../backlog.d/group-calls-roster-resume-and-ios-ring.md)).
+  inside it reads `others: 0`: the hand-off `Joined` carries `handoff: true` (the client re-joins at once) and the member asks the server whether the call still stands before it ends ([calls](../frontend/modules/calls.md#the-relay-states-an-emptied-group-room-and-an-ongoing-group-call-is-joined-2026-12-17)).
+- **The emptied room is stated.** Where a GROUP room (cap above 2) is removed (the last `Leave`, or the expiry of its last away seat; never a hand-off) the service POSTs `{CHAT_DELIVERY_URL}/api/internal/calls/<room>/room-empty` (`src/room_end.rs`), signed HS256 with `CALL_ROOM_SECRET` over `{room_id, purpose: "room-empty"}`, and chat-delivery ends every member's ring. One attempt, logged either way; `CHAT_DELIVERY_URL` is set to the mesh on every estate. Pinned by `tests/p2p_signalling.rs`.
 
 ## Rules in force
 

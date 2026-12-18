@@ -1,7 +1,8 @@
 # The browser-wide MLS worker
 
-**Status (2026-12-09): designed, feasibility measured, slice 1 built and the worker hosts the MLS
-service interface (slice 3, pull requests 1 and 2), behind a compiled switch that is OFF.** The entry and its plan: [backlog](../backlog.d/mls-state-ownership-native-checkpoint-and-resume.md#p2---a-browser-wide-worker-holds-the-mls-state-instead-of-a-leader-tab).
+**Status (2026-12-17): designed, feasibility measured, slice 1 built, the worker hosts the MLS
+service interface (slice 3, pull requests 1, 2 and 3: the close discipline of a worker that holds a
+socket and a persister, the gateway signals over the ports), behind a compiled switch that is OFF.** The entry and its plan: [backlog](../backlog.d/mls-state-ownership-native-checkpoint-and-resume.md#p2---a-browser-wide-worker-holds-the-mls-state-instead-of-a-leader-tab).
 The model it replaces: [multi-tab leadership](../protocols/mls-protocol.md#multi-tab-leadership) and
 [chat](modules/chat-outbox-leader.md).
 
@@ -109,7 +110,7 @@ is a defect, accused at `error`, and never a quiet switch to the tab model.
   `canari-tab-serving` (`tabLeader.ts`, `takeHandedOverLead`, taken `ifAvailable`); a worker holding
   it closes that steal with no new code on the old side. The worker is `owner` only once it holds
   BOTH; a steal that lands anyway (its thief took the serving lock first) rejects the worker's lock
-  request, and the worker goes `lost` for good - it writes nothing again and lets the serving lock
+  request, and the worker goes `lost` - it writes nothing again until it re-elects (below) and lets the serving lock
   go (first adversarial review of slice 1).
 - **Between two builds that both have the worker, the build the server serves NOW decides the deploy
   window, never an order of versions** (slice 2, `mlsHostCore.ts`). The first draft ordered builds
@@ -159,6 +160,8 @@ is a defect, accused at `error`, and never a quiet switch to the tab model.
     shell the server keeps serving old cannot loop); slice 2 publishes the phase. Until that reload,
     a `retired` worker's tabs have no owner of their own build, and if the worker it retired to dies,
     nobody owns until a tab of the served build starts the next one.
+- **A worker that retires because its own writer ended** (not to a served build) is the other
+  `retired`: it re-elects itself at the next tab that attaches ([pull request 3](#pull-request-3-the-socket-and-the-persister-in-the-worker-2026-12-17)).
 - **The FIRST deploy (an old build with no worker) has no such order**, and its cost is stated
   rather than hidden. An old leader tab hears nothing on `canari-mls-host`, so the new worker waits
   until that tab closes or reloads. Meanwhile (slice 3): a new-build tab whose worker is
@@ -203,6 +206,8 @@ Every message carries the protocol number (`MLS_HOST_PROTOCOL`); a mismatch is a
   current version if a change touching its subject landed after `basedOn`; the tab redraws from the
   updates it already has and the member decides again. Never a clock: the version says whether the
   view was current.
+- **`signal`** (worker to every tab, protocol 4): a gateway signal the worker's socket received
+  (`gateway-open`, a CanaQuiz game frame), unversioned and carrying no state ([pull request 3](#pull-request-3-the-socket-and-the-persister-in-the-worker-2026-12-17)).
 - **`accepted { id }`** is posted the instant the worker's handler starts, and **`result { id, ok,
   value | error, version }`** when it ends. A tab knows, at every moment, which of its calls are sent,
   which are running, and which finished.
@@ -437,22 +442,25 @@ Each is a draft pull request of its own, adversarially reviewed as MLS code.
            single WASM calls that cannot be split, so a very large state still holds the thread for that one
            call; the persister moving into the worker (pull request 3) must bound it. The 15 s WASM load
            timeout (`mlsWasmLoader`) is a KNOWN CLOCK DECISION, kept as it is and not part of this proof.
-      - **Gates before the switch goes on, recorded for pull request 3 (NOT done in 2b):**
-        - `destroy()` latches the writes, so a checkpoint still in flight when `close()` runs resolves
-          `ended` and its state is lost. `close()` must FLUSH a final checkpoint first, then destroy.
-        - A `lost` worker (its owner lock stolen) does not close or destroy its service: only a retiring
-          or a self-abandoning one does. A `lost` worker must close or destroy it, otherwise two writers
-          exist.
-        - A self-abandoned worker of the served build has no successor: after `abandonOwnership` the
-          worker is `retired`, which is terminal, and while a tab keeps it alive no same-build worker takes
-          over. Pull request 3 must give the tabs a way to start one (or the worker a way to re-elect).
-        - The fence stops PULLS, not live socket frames: pull request 3 must PAUSE THE SOCKET before
-          `whenWritesSettled`, or a frame arriving mid-close is queued behind the wait.
+      - **The four gates recorded for pull request 3: CLOSED by pull request 3** (2026-12-17, each with a
+        test that fails without it, `mlsHostWorkerSocket.test.ts`; the section below says how).
    2b. **The gesture host** (`mlsGestureHost.ts`, [below](#the-gesture-host-a-step-of-slice-3-between-pull-requests-2-and-3-2026-12-06)):
       every commit-bearing gesture asks one seam which tab runs it; in-page, no behaviour change.
-   3. **The socket and the persister move into the worker.**
+   3. **The socket and the persister move into the worker** (built 2026-12-17, [below](#pull-request-3-the-socket-and-the-persister-in-the-worker-2026-12-17)):
+      what the worker does with a socket and a persister it holds, and the gateway signals over the
+      ports. What it could NOT do - run the service in a real worker scope - is pinned, with its work
+      list, for pull request 4.
    4. **The boot is wired**, with the gate review's three items: "a gesture" is any `pointerdown` or
       `keydown`; an immediate re-attach once the dead worker PROVED progress; an `onConnection` hook.
+      **Plus what pull request 3 hands it:** the 23 page modules the service's graph reaches
+      ([the work list](#pull-request-3-the-socket-and-the-persister-in-the-worker-2026-12-17), the facts
+      handed over, the UI effects reported, the barrel narrowed) so that the service RUNS in a worker
+      scope and the pinned load failure of `workerMlsService.test.ts` flips into the gate-7 run; `connect` with a mirrored fence and the
+      token; the reconnect owner and the registrations as worker events; the typed-error allowlist (gate
+      5); the tab installing `portSignalTransport` at each attach; the flush at "every tab hidden"; and the
+      `hello` or call that makes a worker out of the race re-elect (a call from a single tab is the
+      event, already handled); and the persister in the worker (open gate: none exists there, so every
+      close accuses).
    5. **Only then `SHARED_WORKER_MLS_COMPILED` goes on for DEV**, together with the deletion of the
       leader-tab model on engines that have the worker.
 
@@ -487,6 +495,10 @@ Each is a draft pull request of its own, adversarially reviewed as MLS code.
    release, eligibility, `stateAuthority`'s load fact, the follower boot, `tabCommitDelegation`'s
    executors and the `emit-frame` / `seal-salon-message` handovers. In the same change as slice 3's
    switch-on for production: removing the reload-on-lead-change and the follower boot is one change.
+
+### Pull request 3: the socket and the persister in the worker (2026-12-17)
+
+Built behind the switch (off); the whole account is on [its own page](mls-shared-worker-socket-and-persister.md), continued [here](mls-shared-worker-socket-and-persister-gates.md).
 
 ### The gesture host, a step of slice 3 between pull requests 2 and 3 (2026-12-06)
 

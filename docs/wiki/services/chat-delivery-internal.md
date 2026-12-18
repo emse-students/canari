@@ -43,6 +43,8 @@ door onto the same lock (`utils/add-lock.ts`). Both doors check the group with `
 | POST | `/api/mls/push/call-answered` | an answer given on a native ring, posted at the tap with the device's PushSecret (`PushSecretGuard`), never a session; it holds the call for that user while the app opens |
 | GET | `/api/calls/answered-on-ring` | the caller's question when its ring window closes empty: `{ waitMs }` or `{ waitMs: null }` (missed) |
 | POST | `/api/calls/presence` | a device reports in a call (`call:user_active:<user>`): one claim at call start, one clear at call end; the claim carries a backstop lease of 4 h (`USER_CALL_PRESENCE_BACKSTOP_SEC`) |
+| GET | `/api/calls/ongoing` | the group call of `groupId` this member may join now, or `{ ongoing: null }` |
+| POST | `/api/internal/calls/:roomId/room-empty` | call-service only (bearer signed with `CALL_ROOM_SECRET`): a group room emptied, end every member's ring |
 | GET | `/api/calls/sibling-status` | whether another device of the account is in a call; its only consumer is the sibling toast, asked at a session start and when told: setting or clearing a device's presence publishes one `calls.sibling.changed` frame (`tellSiblingsCallChanged`, never failing the write), the socket reopening asks too, and a bare web focus asks nothing (`siblingCallSignal.ts`) |
 | POST, PUT, GET | `/api/calls/sfu/session`, `/tracks`, `/renegotiate`, `/tracks/close`, `/roster`, `/leave` | the Cloudflare Realtime proxy of a group call whose room says `mode: cloudflare`: a seat per user claimed with the room token, every pull checked against the room's seats; `503/502 GROUP_CALL_RELAY_UNAVAILABLE`, `409 GROUP_CALL_ROOM_FULL` |
 

@@ -600,7 +600,7 @@ L24-L29 above. A FORM opening is never capped; a booking or event opening IS cou
   `FormReminderScheduler` claims and sends every kind: a form keeps `form_opening_soon` /
   `form_open` (type `form_reminder`); a booking space is `booking_open` (push
   `social_booking_open`, category `bookings`, tap: Reservations), an event `event_open` (push
-  `social_event_open`, category `events`, tap: the agenda), both named by the association, its
+  `social_event_open`, category `events`, tap: the agenda, ON that event, [calendar](frontend/modules/calendar.md#a-notification-or-a-push-opens-the-agenda-on-its-event-2026-12-17)), both named by the association, its
   logo on the row. Writers: `FormsService.createNew` (published at once), `publishChanges` (a draft
   published), `update` (a published form's `opensAt` moved - rows follow, followers written again,
   in the save's transaction); `BookingSpacesService.create` / `update` (L29);

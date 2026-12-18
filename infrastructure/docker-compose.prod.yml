@@ -235,6 +235,9 @@ services:
       TURN_USERNAME: ${TURN_USERNAME:-}
       TURN_CREDENTIAL: ${TURN_CREDENTIAL:-}
       CALL_ROOM_SECRET: ${CALL_ROOM_SECRET:-}
+      # Where it states that a group room emptied (docs/wiki/services/call-service.md): through the mesh, as
+      # every call to a peer, signed with CALL_ROOM_SECRET. Unset, the statement is not made (logged at boot).
+      CHAT_DELIVERY_URL: http://mesh:3010
     healthcheck:
       test: ["CMD", "curl", "-f", "http://localhost:3004/api/health"]
       interval: 30s

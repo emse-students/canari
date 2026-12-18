@@ -1,9 +1,10 @@
-import { LessThanOrEqual, type EntityManager } from 'typeorm';
+import { In, LessThanOrEqual, Not, type EntityManager } from 'typeorm';
 import type { Logger } from '@nestjs/common';
 import { Form } from './entities/form.entity';
 import { Submission } from './entities/submission.entity';
 import { cashReminderDueAt } from './cash-reminder';
 import { lockFormSeats, countSeatsTaken } from './seat-hold';
+import { optionsOverbookedByRow } from './option-quota';
 import { acceptsCash, acceptsOnline } from './payment-offer';
 
 /**
@@ -53,6 +54,7 @@ export type WaitlistTrigger =
   | 'hold-release'
   | 'refund'
   | 'form-edit'
+  | 'answer-edit'
   | 'collection-resumed'
   | 'by-hand';
 
@@ -99,21 +101,65 @@ export interface PromotionPlan {
 }
 
 /**
- * Reads what `row`, a waiting answer, becomes (`PromotionPlan`), locking the same person's
+ * Reads what `row`, a waiting answer, becomes (`PromotionPlan`), or NULL when it must STAY waiting
+ * (its twin is paid over capacity and cannot convert: promoting it would ask the person to pay
+ * twice, and `resumePayment` would refuse it as an answer already given), locking the same person's
  * `paid_over_capacity` answer when there is one. THE CALLER HOLDS THE FORM'S SEAT LOCK.
  */
+/**
+ * A waiting answer that cannot be promoted now and STAYS waiting, with the reason the by-hand
+ * refusal words: `paid-twin-full` (the person already paid over capacity and its option is full: a
+ * refund is owed) or `option-full` (no place is left on its option, nothing was paid).
+ */
+export interface PromotionStay {
+  stay: 'paid-twin-full' | 'option-full';
+}
+
+/** Whether `planPromotion` kept the answer waiting. */
+export function staysWaiting(plan: PromotionPlan | PromotionStay): plan is PromotionStay {
+  return 'stay' in plan;
+}
+
 export async function planPromotion(
   manager: EntityManager,
-  row: Pick<Submission, 'formId' | 'userId' | 'totalPaid' | 'paymentMethod'>
-): Promise<PromotionPlan> {
+  row: Pick<Submission, 'id' | 'formId' | 'userId' | 'totalPaid' | 'paymentMethod' | 'answers'>,
+  logger: Pick<Logger, 'debug'>
+): Promise<PromotionPlan | PromotionStay> {
   const paid = row.userId
     ? await manager.findOne(Submission, {
         where: { formId: row.formId, userId: row.userId, paymentStatus: 'paid_over_capacity' },
-        select: { id: true },
+        select: { id: true, answers: true },
         order: { createdAt: 'ASC' },
         lock: { mode: 'pessimistic_write' },
       })
     : null;
+  // Whatever takes the place - the paid twin converted, or this answer promoted - re-enters the count
+  // of an option's places (`option-quota.ts`, the one door), the waiting row itself (and its twin,
+  // deleted in the same step) left out. A waiting answer is not counted while its twin is over
+  // capacity, nor after a quota was lowered: it is a place that may no longer exist.
+  const form = await manager.findOne(Form, {
+    where: { id: row.formId },
+    select: { id: true, items: true },
+  });
+  const full = await optionsOverbookedByRow(
+    manager,
+    row.formId,
+    form?.items ?? [],
+    paid ?? { id: row.id, answers: row.answers },
+    'promotion',
+    [row.id]
+  );
+  if (full.length > 0) {
+    // NOT accused at WARN here: this runs at EVERY promotion event while the state lasts. The state
+    // is entered where the refund is owed - `markPaid` accuses it at ERROR once, when the payment
+    // lands over capacity - and the manager's list says it (`paidTwinOverCapacity`).
+    logger.debug(
+      `[WAITLIST] answer ${row.id.slice(0, 8)} STAYS waiting: option ${full[0].optionId} is full ` +
+        `(quota ${full[0].quota})` +
+        (paid ? `, its paid twin ${paid.id.slice(0, 8)} is over capacity (a refund is owed)` : '')
+    );
+    return { stay: paid ? 'paid-twin-full' : 'option-full' };
+  }
   if (paid) return { status: 'paid', paidRowId: paid.id };
   return { status: promotedStatusOf(row), paidRowId: null };
 }
@@ -315,26 +361,42 @@ export async function promoteFromWaitlist(
       return [];
     }
   }
-  const first = await manager.find(Submission, {
-    where: { formId, paymentStatus: WAITING },
-    order: { waitlistOrder: 'ASC' },
-    take: free,
-    lock: { mode: 'pessimistic_write' },
-  });
   const promoted: PromotedAnswer[] = [];
-  for (const row of first) {
-    const plan = await planPromotion(manager, row);
-    const status = plan.status;
-    if (!(await promotionPayable(status, form, onlineCollects, manager))) {
-      logger.warn(
-        `[WAITLIST] ${trigger}: form ${formId.slice(0, 8)} list FROZEN at ${row.id.slice(0, 8)}: ` +
-          `it would be ${status}, and the form can take no ${status === PAYMENT_DUE ? 'online' : 'cash'} ` +
-          `payment now - nobody behind it is promoted past it until that payment mode is payable ` +
-          `again or a manager removes it`
-      );
-      break;
+  // An answer that STAYS waiting (`planPromotion` answers a `PromotionStay`) takes no place, so the next in line
+  // is read in its stead: the head of the list never blocks it. Read again, never past those seen.
+  const stayed: string[] = [];
+  let frozen = false;
+  while (!frozen && promoted.length < free) {
+    const batch = await manager.find(Submission, {
+      where: {
+        formId,
+        paymentStatus: WAITING,
+        ...(stayed.length > 0 ? { id: Not(In(stayed)) } : {}),
+      },
+      order: { waitlistOrder: 'ASC' },
+      take: free - promoted.length,
+      lock: { mode: 'pessimistic_write' },
+    });
+    if (batch.length === 0) break;
+    for (const row of batch) {
+      const plan = await planPromotion(manager, row, logger);
+      if (staysWaiting(plan)) {
+        stayed.push(row.id);
+        continue;
+      }
+      const status = plan.status;
+      if (!(await promotionPayable(status, form, onlineCollects, manager))) {
+        logger.warn(
+          `[WAITLIST] ${trigger}: form ${formId.slice(0, 8)} list FROZEN at ${row.id.slice(0, 8)}: ` +
+            `it would be ${status}, and the form can take no ${status === PAYMENT_DUE ? 'online' : 'cash'} ` +
+            `payment now - nobody behind it is promoted past it until that payment mode is payable ` +
+            `again or a manager removes it`
+        );
+        frozen = true;
+        break;
+      }
+      promoted.push(await promoteWaitingRow(manager, row, form, plan));
     }
-    promoted.push(await promoteWaitingRow(manager, row, form, plan));
   }
   if (promoted.length > 0) {
     logger.log(

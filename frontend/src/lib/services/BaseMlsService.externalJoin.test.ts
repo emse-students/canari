@@ -18,8 +18,10 @@ import {
 } from './BaseMlsService.keyPackageFixture';
 import { persistMlsStructuralCheckpoint } from '$lib/mls-client/mlsStatePersisterRegistry';
 import { NotAGroupMemberError } from '$lib/mls-client/mlsDeliveryApi';
-import { FollowerTabCommitError } from '$lib/mls-client/commitSubmission';
-import type { ExternalJoinOutcome } from '$lib/mls-client/IMlsService';
+import { CommitsFencedError, FollowerTabCommitError } from '$lib/mls-client/commitSubmission';
+import { createMlsHostServiceRunner } from '$lib/mls-client/mlsHost/mlsHostService';
+import { leadHoldsInFlight, resetLeadHoldsForTests } from '$lib/mls-client/leadHolds';
+import type { ExternalJoinOutcome, IMlsService } from '$lib/mls-client/IMlsService';
 import { MlsStateWriteRefusedError } from '$lib/utils/hex';
 import { ApiRefusalError } from '$lib/utils/apiRefusalError';
 import { resetCommitRateLimit } from '$lib/mls-client/commitRateLimit';
@@ -1254,5 +1256,96 @@ describe('BaseMlsService.externalJoin - an owed Welcome, served with the base', 
     const { ctx } = keyGroup({ baseEpoch: 5 });
 
     expect(await externalJoin(ctx, 'g')).toEqual({ joined: true });
+  });
+});
+
+/**
+ * THE FENCE IS READ AGAIN UNDER THE LOCK (`BaseMlsService.fenceCommits`, the close of the worker). The
+ * join reads it at its entry, then PARKS on the key-package publication and the GroupInfo fetch with no
+ * lead hold for the close to see: a close that fences meanwhile - handed over (the runner fences, then
+ * waits) or lost (the runner fences and destroys at once) - must not be given a commit built after it,
+ * and one built but not yet sent is dropped instead of posted.
+ */
+describe('BaseMlsService.externalJoin - a join parked before the lock honours a fence raised meanwhile', () => {
+  const BASE = { groupInfo: 'AA==', baseEpoch: 5, activeEpoch: 5 };
+
+  /** The ways a close raises the fence on a service it holds: the runner's own two paths. */
+  const WAYS = [
+    [
+      'handed-over',
+      async (ctx: ReturnType<typeof makeCtx>) => {
+        (BaseMlsService.prototype.fenceCommits as () => void).call(ctx);
+      },
+    ],
+    [
+      'lost',
+      async (ctx: ReturnType<typeof makeCtx>) => {
+        const service = Object.assign(ctx, {
+          exportSecret: async () => 1,
+          pauseSocket: () => undefined,
+          destroy: () => undefined,
+          fenceCommits: BaseMlsService.prototype.fenceCommits,
+        });
+        const runner = createMlsHostServiceRunner({
+          create: async () => service as unknown as IMlsService,
+          log: () => undefined,
+        });
+        await runner.run({ member: 'exportSecret', args: [] }, {});
+        runner.close('lost');
+      },
+    ],
+  ] as const;
+
+  beforeEach(() => {
+    resetLeadHoldsForTests();
+    vi.spyOn(console, 'warn').mockImplementation(() => {});
+    vi.spyOn(console, 'log').mockImplementation(() => {});
+    vi.spyOn(console, 'debug').mockImplementation(() => {});
+  });
+  afterEach(() => vi.restoreAllMocks());
+
+  it.each(WAYS)(
+    '%s: parked on the GroupInfo fetch, then fenced: nothing is built, nothing is sent, no hold is left',
+    async (_way, fence) => {
+      const ctx = makeCtx();
+      let serve!: (v: unknown) => void;
+      ctx.delivery.fetchGroupInfo.mockReturnValue(new Promise((resolve) => (serve = resolve)));
+      const join = externalJoin(ctx, 'g').catch((e: unknown) => e);
+      await vi.waitFor(() => expect(ctx.delivery.fetchGroupInfo).toHaveBeenCalled());
+      await fence(ctx);
+      serve(BASE);
+      expect(await join).toBeInstanceOf(CommitsFencedError);
+      expect(ctx.joinByExternalCommit).not.toHaveBeenCalled();
+      expect(ctx.delivery.submitCommit).not.toHaveBeenCalled();
+      expect(leadHoldsInFlight()).toBe(0);
+    }
+  );
+
+  it.each(WAYS)(
+    '%s: fenced after the commit was built, before it leaves: dropped in memory, never submitted',
+    async (_way, fence) => {
+      const ctx = makeCtx();
+      ctx.delivery.fetchGroupInfo.mockResolvedValue(BASE);
+      let built!: (v: unknown) => void;
+      ctx.joinByExternalCommit.mockReturnValue(new Promise((resolve) => (built = resolve)));
+      const join = externalJoin(ctx, 'g').catch((e: unknown) => e);
+      await vi.waitFor(() => expect(ctx.joinByExternalCommit).toHaveBeenCalled());
+      await fence(ctx);
+      built({ groupId: 'g', commit: new Uint8Array([9]) });
+      expect(await join).toBeInstanceOf(CommitsFencedError);
+      expect(ctx.delivery.submitCommit).not.toHaveBeenCalled();
+      expect(leadHoldsInFlight()).toBe(0);
+    }
+  );
+
+  it('an unfenced join is unchanged (the same parked fetch, nothing raised)', async () => {
+    const ctx = makeCtx();
+    let serve!: (v: unknown) => void;
+    ctx.delivery.fetchGroupInfo.mockReturnValue(new Promise((resolve) => (serve = resolve)));
+    ctx.delivery.submitCommit.mockResolvedValue({ accepted: true, newEpoch: 6 });
+    const join = externalJoin(ctx, 'g');
+    await vi.waitFor(() => expect(ctx.delivery.fetchGroupInfo).toHaveBeenCalled());
+    serve(BASE);
+    expect(await join).toEqual({ joined: true });
   });
 });

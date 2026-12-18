@@ -10,13 +10,22 @@
     onChange: (value: unknown) => void;
     optionModifier?: (item: FormItem, opt: FormOption) => number;
     optionClosed?: (opt: FormOption) => boolean;
+    optionFull?: (opt: FormOption) => boolean;
     onUploadingChange?: (uploading: boolean) => void;
     /** Told the text typed beside Autre and the free comment, as the page holds them. */
     onNotes?: (notes: { other: unknown; comment: unknown }) => void;
   }
 
-  let { item, initial, onChange, optionModifier, optionClosed, onUploadingChange, onNotes }: Props =
-    $props();
+  let {
+    item,
+    initial,
+    onChange,
+    optionModifier,
+    optionClosed,
+    optionFull,
+    onUploadingChange,
+    onNotes,
+  }: Props = $props();
 
   // A deep `$state`, as `selections` is on the page, so a matrix row write is seen here. The props
   // are a SEED read once, which `untrack` says out loud.
@@ -42,5 +51,6 @@
   formId="f1"
   {optionModifier}
   {optionClosed}
+  {optionFull}
   {onUploadingChange}
 />

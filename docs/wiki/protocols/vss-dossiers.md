@@ -1,11 +1,11 @@
 # VSS dossiers - the cryptographic design (v3, 2026-12-17)
 
-**Status: the core and the server are built (slice 1), no screen yet.** What the scheme is for, and every product decision:
+**Status: the core, the server and the depositor's side are built (slices 1 and 2); the referents' is not.** What the scheme is for, and every product decision:
 [vss-reporting](../vss-reporting.md). This page is the only copy of HOW a dossier is sealed, who can
 open it, and what the server still learns. v3 answers three deep reviews, the last one of the code.
 
-**Specified here and NOT built yet**: the referents' notes log, the identity signature and the verdict
-recorded on it, the attachment routes, any real pin, and everything a screen does.
+**Specified here and NOT built yet**: the referents' notes log, the CHECK of the identity signature and the verdict
+recorded on it, the attachment routes, any real pin, showing each side the last entry the other had seen, and the referents' screens.
 
 **The adversaries**: a server under somebody else's control, which reads and rewrites every row,
 answers what it likes and sees every request; a malicious or departed referent; a thief with a
@@ -93,6 +93,10 @@ effect since it was made - its own included. Without that, an old approval would
 signature over `lp("canari-vss-device-v1") || dispositif || lp(account) || sign key || HPKE key || platform`.
 An id seen before in the chain is void, and so is adding an account already in post.
 
+**A sealing key must take a seal.** The seven low-order X25519 points (top bit ignored) make every HPKE seal
+fail, so one such device in the list would stop every report. A device, an `open` or a `rotate-depositor`
+bringing one is void. `vss-dead-keys.txt` holds both copies to it.
+
 | Action | Authority |
 | --- | --- |
 | `genesis` (name, demonstration flag, creating administrator, root account, root device) | the root device, entry 0 |
@@ -126,7 +130,8 @@ scan it, the approver included.
 
 **Memory.** A client keeps the signed chain, not only its head: it refuses a shorter or diverging one,
 and hands the missing entries back to a server restored from a backup. Dossier logs are kept the same
-way, by the referents' apps and by the depositor's if they keep the dossier on their phone.
+way, by the referents' apps and by the depositor's if they keep the dossier on their phone. A depositor who
+keeps nothing still holds the chain while the page is open, and refuses one that does not go on from it.
 
 ## A dossier is one signed log
 

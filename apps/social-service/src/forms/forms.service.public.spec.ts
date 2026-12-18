@@ -196,6 +196,7 @@ describe('FormsService - public forms', () => {
           'cursusSlices',
           'description',
           'formFull',
+          'fullOptions',
           'guestFields',
           'id',
           'imageUrl',

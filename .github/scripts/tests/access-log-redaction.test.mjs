@@ -333,6 +333,10 @@ if (routeMap && tokenMap && refererMap) {
     ['https://canari.emse.fr/x?a=1&%74oken=SECRET', 'https://canari.emse.fr/redacted'],
     ['https://canari.emse.fr/api/ws?token=SECRET', 'https://canari.emse.fr/redacted'],
     ['https://canari.emse.fr/chat', 'https://canari.emse.fr/chat'],
+    // A reporting page reads as the home page: a mark of its own would say what it hides.
+    ['https://canari.emse.fr/vss', 'https://canari.emse.fr/'],
+    ['https://canari.emse.fr/vss/0707/x?y=1', 'https://canari.emse.fr/'],
+    ['https://canari.emse.fr/vssx', 'https://canari.emse.fr/vssx'],
     ['https://canari.emse.fr/c/joinx/keep', 'https://canari.emse.fr/c/joinx/keep'],
     ['https://canari.emse.fr/f/abc/receipt', 'https://canari.emse.fr/f/abc/receipt'],
     ['https://canari.emse.fr/f/abc?receipt=keep', 'https://canari.emse.fr/f/abc?receipt=keep'],
@@ -460,6 +464,43 @@ for (const [opening, what] of QUIET_LOCATIONS) {
       `\`${opening}\` does not set its own error_log at crit or above ` +
         `(found: ${errorLogs.join(' | ') || 'none'}) - the error log would record ${what}`
     );
+  }
+}
+
+// THE REPORTING SCHEME (docs/wiki/protocols/vss-dossiers-anonymous-path.md, "The anonymous path"): no line anywhere,
+// access or error, says that somebody opened it, filed through it or reads it.
+for (const opening of [
+  'location ^~ /api/public/vss/ {',
+  'location @vss_unavailable {',
+  'location /api/vss/ {',
+  'location ~ ^/vss(?:/|$) {',
+]) {
+  const at = lines.indexOf(opening);
+  if (at === -1) {
+    fail(`no \`${opening}\` was found - its requests fall where they are logged`);
+    continue;
+  }
+  let end = lines.findIndex((l, j) => j > at && /^location\s/.test(l));
+  if (end === -1) end = lines.length;
+  const block = lines.slice(at + 1, end);
+  if (!block.includes('access_log off;')) fail(`\`${opening}\` writes an access line`);
+  const errorLogs = block.filter((l) => /^error_log\s/.test(l));
+  if (errorLogs.length !== 1 || !LOUD_ENOUGH_LEVEL.test(errorLogs[0])) {
+    fail(`\`${opening}\` does not set its own error_log at crit or above`);
+  }
+}
+// And a chunk is named for the page that asks for it.
+if (lines[lines.indexOf('location /_app/immutable/ {') + 1] !== 'access_log off;') {
+  fail('the content-hashed chunks are logged: the name of one tells that a reporting page was opened');
+}
+// What the depositor's side may pass on to the service: nothing that comes from the caller.
+{
+  const at = lines.indexOf('location ^~ /api/public/vss/ {');
+  const block = lines.slice(at, lines.findIndex((l, j) => j > at && /^location\s/.test(l)));
+  for (const header of ['Cookie', 'Authorization', 'User-Agent', 'Referer', 'Origin', 'X-Real-IP', 'X-Forwarded-For']) {
+    if (!block.includes(`proxy_set_header ${header} "";`)) {
+      fail(`/api/public/vss/ passes ${header} on to the service`);
+    }
   }
 }
 

@@ -20,12 +20,16 @@ export class CallRoomOccupancy {
   private unnamed = 0;
   private stated: number | null = null;
 
+  /** @param onChange called after every change of who holds a seat, so a view can follow it. */
+  constructor(private readonly onChange: () => void = () => {}) {}
+
   /** This device's `Joined` (a first join or a resume): `others` as the relay stated it, if it did. */
   joined(others: number | undefined): void {
     this.seated = true;
     this.others.clear();
     this.stated = typeof others === 'number' ? others : null;
     this.unnamed = this.stated ?? 0;
+    this.onChange();
   }
 
   /**
@@ -36,6 +40,7 @@ export class CallRoomOccupancy {
   restated(others: number): void {
     this.others.clear();
     this.unnamed = Math.max(0, others);
+    this.onChange();
   }
 
   /** `PeerReady` / `PeerAway` named the seat of `user` (lowercased by the caller). */
@@ -43,15 +48,20 @@ export class CallRoomOccupancy {
     if (this.others.has(user)) return;
     this.others.add(user);
     if (this.unnamed > 0) this.unnamed -= 1;
+    this.onChange();
   }
 
   /** `PeerLeft` freed the seat of `user`. */
   left(user: string): void {
-    if (this.others.delete(user)) return;
+    if (this.others.delete(user)) {
+      this.onChange();
+      return;
+    }
     // A seat the stated count promised but no `PeerReady` / `PeerAway` ever named (the relay skips
     // the pairing frame when one side left first): its departure frees the count, or `unnamed`
     // would hold the room occupied for good.
     if (this.unnamed > 0) this.unnamed -= 1;
+    this.onChange();
   }
 
   /** The seats other users hold now, as far as the relay has said. */
@@ -79,5 +89,6 @@ export class CallRoomOccupancy {
     this.others.clear();
     this.unnamed = 0;
     this.stated = null;
+    this.onChange();
   }
 }

@@ -8,6 +8,10 @@ Second half of [vss-dossiers](vss-dossiers.md), split to stay under the page bud
   edge that would read the access token. No cookie, token, account header or app identifier; a separate
   HTTP client on phones, so no connection is shared with the signed-in traffic. No access log and no
   client address forwarded by our nginx.
+- **The pages leave no trace either.** nginx answers `/vss` with the prerendered shell, asking frontend-ssr
+  nothing and logging nothing; it logs no content-hashed chunk; and a referer on `/vss` reads as the home page in
+  any OTHER request's line. `access-log-redaction.test.mjs` holds all three. In the app, this code and the core log
+  at debug only, which the exportable log never keeps, and that log hides every `/vss` path (`appLogRedact.ts`).
 - **Attachments** use their own anonymous blob routes, padded, deleted with the dossier. The messaging's
   media routes require a session and would name the depositor.
 - **No push for an anonymous dossier.** A push token is the account's device, so storing one beside a
@@ -61,10 +65,26 @@ could match an anonymous request with the same phone's other traffic. It can wit
 is not, so each side is shown the last entry the other had seen. And a depositor's WEB page is served by
 the server, with or without an account: the app is safer, and the page says so.
 
+## The texts that are sealed or signed
+
+JSON with a version, `v: 1`; a reader that does not know the version says to update, never shows it as empty.
+
+- **The report**: `{v, answers, identity?}`. `answers` is keyed by question id. `identity` is `{account, device, signature}`:
+  the account's device key over `identity_bytes`, which names the dispositif, the dossier's depositor key, the account
+  and the device, so it fits no other dossier.
+- **A message**: `{v, text}`.
+- **The document the chain publishes**: `{v, names, welcome, emergency, questions, acknowledgement}`. Its SHA-256 is
+  the chain's `form`. `names` maps each account to a name and is signed, never taken from the server: swapping two
+  names would have a depositor exclude the wrong person.
+
 ## Where each part lives
 
-- `frontend/mls-core/src/vss/`: the rules, the only implementation a client trusts. Its bindings (WASM,
-  Tauri) come with the first screen that calls them. `tests.rs` holds every attack of the reviews.
+- `frontend/mls-core/src/vss/`: the rules, the only implementation a client trusts. `tests.rs` holds every attack of the reviews.
+- `frontend/mls-wasm/src/vss.rs`: the depositor's bindings, used on the web AND in the apps, which ship that
+  module already. The referents' keys will be native (slice 3). Refusals cross as bare codes.
+- `frontend/src/lib/vss/`: `anonymousApi.ts` (the only way to the public routes), `scheme.ts` (a scheme judged
+  from its chain and the pins), `deposit.ts`, `ownDossier.svelte.ts`, `identity.ts`. `vss.test.ts` runs them on
+  the built core against `vss-depositor.json`, a case Rust wrote.
 - `apps/social-service/src/vss/`: the store, and **a second copy of the RULES** (no key, no decryption). It
   has to judge as the apps do: the server decides who is SERVED a dossier from its log, so a referent
   who sealed a new key to themselves alone would otherwise hide it from their colleagues. No client relies on

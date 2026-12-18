@@ -220,6 +220,9 @@ services:
       # peer and this service only relays their handshake - it opens no peer connection, so it has
       # nothing to point at a relay. The CLIENTS get TURN from chat-delivery-service, below.
       CALL_ROOM_SECRET: ${CALL_ROOM_SECRET:-}
+      # Where it states that a group room emptied (docs/wiki/services/call-service.md): through the mesh, as
+      # every call to a peer, signed with CALL_ROOM_SECRET. Unset, the statement is not made (logged at boot).
+      CHAT_DELIVERY_URL: http://mesh:3010
     # Production's, plus `start_interval`. Without it the deploy read this service as `none` - started,
     # never proven to answer - on the estate where dev calls are tested (2026-10-19).
     healthcheck:

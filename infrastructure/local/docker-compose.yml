@@ -133,6 +133,9 @@ services:
       TURN_USERNAME: ${TURN_USERNAME:-user}
       TURN_CREDENTIAL: ${TURN_CREDENTIAL:-password}
       CALL_ROOM_SECRET: ${CALL_ROOM_SECRET:-dev-call-room-secret-change-me}
+      # Where it states that a group room emptied (docs/wiki/services/call-service.md): signed with CALL_ROOM_SECRET (the
+      # estates reach it through the mesh). Unset, the statement is not made (logged at boot).
+      CHAT_DELIVERY_URL: http://chat-delivery-service:3010
     extra_hosts:
       - "host.docker.internal:host-gateway"
 
