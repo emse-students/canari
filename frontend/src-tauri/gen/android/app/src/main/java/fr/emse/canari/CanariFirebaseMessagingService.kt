@@ -2579,11 +2579,12 @@ class CanariFirebaseMessagingService : FirebaseMessagingService() {
                 cache = when (cached) {
                     is ShortcutIcons.Cached.Hit -> RingPhoto.Cache.HIT
                     ShortcutIcons.Cached.Absent -> RingPhoto.Cache.ABSENT
-                    else -> RingPhoto.Cache.MISS
+                    ShortcutIcons.Cached.Miss -> RingPhoto.Cache.MISS
+                    null -> RingPhoto.Cache.MISS // no photo asked for: [RingPhoto.plan] ignores the cache of an unnamed caller
                 },
             )
             val avatar = (cached as? ShortcutIcons.Cached.Hit)?.picture.takeIf { photoPlan == RingPhoto.Plan.IN_FIRST_POST }
-            Log.d(TAG, "showIncomingCallNotification: caller photo plan=$photoPlan call=$callId")
+            Log.d(TAG, "showIncomingCallNotification: caller photo inFirstPost=${photoPlan == RingPhoto.Plan.IN_FIRST_POST} warmCache=${photoPlan == RingPhoto.Plan.NONE_WARM_CACHE} call=$callId")
 
             // Refused (and said so by the sequencer): a call the app rings, one already up, or one
             // that may not ring again.
