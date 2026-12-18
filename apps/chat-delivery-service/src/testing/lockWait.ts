@@ -16,7 +16,7 @@
  * The caller keeps the SCOPING of `waiting` (its `application_name`, a holder's blocking tree or a
  * lock key): this helper only owns the loop and the failure. Never widen a probe to the whole
  * database - another suite's parked session answers for this one in a parallel run
- * (docs/wiki/durable-rules.md, "A PROOF READ FROM THE SERVER MUST BE ABOUT YOUR OWN SESSIONS").
+ * (docs/wiki/durable-rules-gotchas-tests-and-repos.md, "Integration tests that wait on a lock").
  * Lives in `src/testing`, which the production build excludes.
  */
 

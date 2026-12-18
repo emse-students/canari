@@ -467,7 +467,7 @@ for (const [opening, what] of QUIET_LOCATIONS) {
   }
 }
 
-// THE REPORTING SCHEME (docs/wiki/protocols/vss-dossiers.md, "The anonymous path"): no line anywhere,
+// THE REPORTING SCHEME (docs/wiki/protocols/vss-dossiers-anonymous-path.md, "The anonymous path"): no line anywhere,
 // access or error, says that somebody opened it, filed through it or reads it.
 for (const opening of [
   'location ^~ /api/public/vss/ {',

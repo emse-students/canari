@@ -6879,7 +6879,7 @@ static void (^CanariFinishOnMain(void (^handler)(void), NSString *what))(void) {
 /// and in both the push takes the slot (the older one is replaced, as on Android). The log says both. EVERY active push
 /// comes here, keyed by its IDENTIFIER and never by its data: a content-free wake whose fetch failed
 /// or answered `gone` keeps `type=wake` in its userInfo yet still carries the reaction's collapse id.
-/// Read on the iPhone 12 on 1.7.0-alpha.10 (docs/wiki/device-verification.md, the alpha.10 sitting).
+/// Read on the iPhone 12 on 1.7.0-alpha.10 (the alpha.10 sitting, in the git history of docs/wiki/device-verification.md).
 static void CanariPresentForegroundPush(
     UNUserNotificationCenter *center, NSString *identifier,
     void (^completionHandler)(UNNotificationPresentationOptions options)) {

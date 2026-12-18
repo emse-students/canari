@@ -6,6 +6,6 @@ styling) at the TOP of the list, shown only while the list holds an unread item.
 reader's own badges and sends NO read receipt ("Vu") to anyone (principle 1). Discussions: a
 count-only local seed per DM, group or self thread, this device only. Communautes: the existing
 private clear, one request per community that has a badge. Mechanism:
-[chat](../../frontend/modules/chat.md#mark-all-as-read-on-the-discussions-and-communities-lists-owner-2026-12-09).
+[chat](../../frontend/modules/chat-unread-counts.md).
 **Discussions now sync across the member's OWN devices too, still with no receipt** (2026-12-17): one silent
 self-addressed frame, [decision](../2026-12-17/mark-all-read-reaches-the-other-devices.md).

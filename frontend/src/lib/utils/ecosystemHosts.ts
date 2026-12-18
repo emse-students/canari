@@ -48,7 +48,7 @@ export interface EcosystemSite {
  * already does when it parses the URL.
  *
  * The hostnames are the production ones, read from each repo rather than
- * guessed: `docs/PROD-TEST-CERCLE.md` for the Cercle (the endpoint proven live
+ * guessed: `docs/wiki/cercle-link.md` for the Cercle (the endpoint proven live
  * on 2026-08-03), the deployed origins for the other three.
  */
 /** `/albums/<uuid>`, with the id captured so the cover endpoint can be built from it. */

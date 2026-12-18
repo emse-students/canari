@@ -185,7 +185,7 @@ The local estate has no migration runner (ledger stops at 068): migrations 069-0
   NOT by tapping the settings switch) the next post announced to the same recipient raised no notification.
   Data note: a campus stored as `SAINT-ETIENNE` against `saint-etienne` shares no space (recipients=0);
   whether campus should be normalised is an open question.
-- FIXED 2026-10-09 (reading owed, [check H step 4](device-verification.md#h-deep-link-from-an-os-notification-tap---re-opened-on-android)): with the session deleted server-side, a killed-app tap on a post push
+- FIXED 2026-10-09 (reading owed, [check H step 4](device-checks-push.md#h-deep-link-from-an-os-notification-tap)): with the session deleted server-side, a killed-app tap on a post push
   boots, the refresh answers 401 and the app lands on a bare `/login`; the log shows NO
   `[hooks] Processing URL`, so the post target is dropped before any `returnTo` can carry it. A
   `returnTo` fix in `ChatBackgroundService` was tried and reverted: it does not touch this cold-start path.
@@ -282,7 +282,7 @@ Chrome, owns the Custom Tab) fails with "never rendered a credential form" or "n
 
 The verdicts, the method (WDA plus its MJPEG stream; the store build is not inspectable) and what is
 blocked or waits for the next pre-release are in one table:
-[the inventory](device-verification.md#the-iphone-12-owed-readings-inventory-2026-10-11). `PASS`:
+[the inventory](device-verification.md). `PASS`:
 #1605 on the iPhone, the glass chrome's alignment, picker and names, #1370 on the front lens, the
 emoji pictures in the composer, the profile breadcrumb, the associations scroll. `FAIL`: check W, in
 a new shape. Bench trap: TestFlight's automatic updates had put the PRODUCTION stable on the bench.
@@ -529,7 +529,7 @@ CDP kept the decrypted `Blob` when "Telecharger le fichier" was pressed, and its
 native save picker that follows was cancelled). That is the way off the phone that LOG-IOS-SIZE asked for, with
 no new code. Lines quoted below never include the `fp=` key line.
 
-| Row ([CALL-L1](device-verification.md#call-l1-a-11-dev-call-between-the-two-bench-phones---owed-on-both)) | Verdict | What was read |
+| Row ([CALL-L1](device-checks-media-calls.md#call-l1-a-11-audio-call-between-the-two-bench-phones)) | Verdict | What was read |
 | --- | --- | --- |
 | 0. idle call > 60 s | **`PASS`** | Mi 9T called, iPhone accepted; nobody spoke, no network change, 96 s paired. Server: `p2p paired`, then only the two `sent Close` at the hang-up (`disposition=client-close` both). **No `held dead`, `keepalive-lost` or `not taken within` line.** Neither app logged a `[Call]` line during the idle minute |
 | 1. E2E worker report | **read on both phones** | see the next table: the iPhone's transforms carry every frame; **the Mi 9T's carry none, in every call** |
@@ -648,7 +648,7 @@ the dev `call-service` log read only. Both phones on the bench Wi-Fi, no SIM, in
 Nobody spoke near them (the Mi 9T's received `audioLevel` stayed 0.00003-0.0013), so the rows with speech are the
 desktop ones, whose fake microphone plays a looped speech-like wav. Five phone calls and two desktop calls.
 
-| Row ([CALL-L1](device-verification.md#call-l1-a-11-dev-call-between-the-two-bench-phones---owed-on-both)) | Verdict | What was read |
+| Row ([CALL-L1](device-checks-media-calls.md#call-l1-a-11-audio-call-between-the-two-bench-phones)) | Verdict | What was read |
 | --- | --- | --- |
 | 1. E2E worker report, Mi 9T <-> iPhone, both callers | **`PASS`** | 238-249 frames per side at 5 s on BOTH phones, `decrypt-failed=0`, no `ERROR`, `E2E path check ... no media around the transform` on both, in every call (table below) |
 | 1. Mi 9T hearing the iPhone | **`PASS`** | concealed 0.2-0.6 % cumulative over 60-90 s (alpha.3: 56-70 %), 0-1 lost, 0 discarded, 226-254 packets per 5 s; **0 NetEq `Decode error` lines in `logcat` over the whole session** (alpha.3: about 14.5 a second) |
@@ -1019,7 +1019,7 @@ last, not invented.** Pass conditions are the cited rows' own words, shortened.
   holding both, never two agents.
 - Both phones run the SAME pre-release (Settings > A propos shows `X.Y.Z-alpha.N`, `dev.canari-emse.fr`). **A store serves
   the highest build number**: Play may offer a stable above the alpha, and on TestFlight the alpha is picked by hand
-  ([CALL-L1 precondition 1](device-verification.md#call-l1-a-11-dev-call-between-the-two-bench-phones---owed-on-both)).
+  ([CALL-L1 precondition 1](device-checks-media-calls.md#call-l1-a-11-audio-call-between-the-two-bench-phones)).
 - Never paste a `media keys derived from MLS` line older than 2026-10-21 into this repo. Record `connect_ms` and `ring_ms` (`setup_ms` before 2026-10-31),
   `relayed`, `rtt_ms`, `loss_in_pct` and `dec_fail` from `[CALL_REPORT]`, per direction, plus the build on each phone.
 - A verdict is `PASS` or `FAIL` with the log inline, never `PASS-DIRTY`.
@@ -1059,7 +1059,7 @@ Logs: `CallFgService`, `CallAudio`, `CallBridge` in `logcat`; `[Call] ongoing-ca
 Rows 9 and 12 change app state (a fresh install, a permission): run them LAST in this block and restore after.
 
 **M2. The CALL-L1 rows with the Mi 9T as one end** (the iPhone is the other end, so this is the cross-phone session):
-[CALL-L1](device-verification.md#call-l1-a-11-dev-call-between-the-two-bench-phones---owed-on-both) row 0 FIRST (an idle
+[CALL-L1](device-checks-media-calls.md#call-l1-a-11-audio-call-between-the-two-bench-phones) row 0 FIRST (an idle
 call, more than 60 s), rows 1-5 and 7, then rows 8, 9 and 10 (Wi-Fi off 6 s, 14 s - once as callee - and 90 s) and row 11
 (a suspended app, per phone and per gesture). Rows 9 and 10 `FAIL`ed on alpha.2 and were fixed; both are owed a re-read.
 Row 6 (a killed callee rings nothing) is EXPECTED, not a `FAIL`.
@@ -1076,11 +1076,11 @@ viewer, a modal, the composer's camera) a mid-screen left-edge Back closes it; (
 empty list in the log; (9) back-sensitivity slider at max: the band widens and still covers the start. A start on a
 horizontal chip strip inside the band does nothing, by design. Recipe: `<harness-dir>/a1-bench/camera-swipe-r1021/`,
 `gen1.mjs` straight cells. **Then the slow swipe by a real finger**: check
-[V](device-verification.md#v-the-camera-swipe-on-a-fresh-feed-after-publishing---owed-on-android)'s own steps (publish, then
+[V](device-checks-ui.md#check-v---camera-swipe-on-a-fresh-feed-after-publishing)'s own steps (publish, then
 swipe right with no other navigation), ONE real-finger swipe, since every injected swipe passed. The slow-swipe cells of
 the investigation are not in this repo (see the gaps).
 
-**M4. Double tap, Mi 9T half.** [Check DT](device-verification.md#dt-a-double-tap-likes-a-post---owed-on-both-phones)
+**M4. Double tap, Mi 9T half.** [Check DT](device-checks-ui.md#check-dt---a-double-tap-likes-a-post)
 steps 1-7 on real fingers (the alpha.5 reading used CDP touches, see [DT-IOS](#1-double-tap-to-like)); step 7: a vibration
 tick on a like with vibrations on in the settings, none with them off. Read `[doubleTapLike] double tap`,
 `[PostCard.doubleTap] ...: like` and `[reel-viewer] double tap ...: like` over CDP.
@@ -1097,8 +1097,8 @@ before every submit. **A double tap is a W3C sequence (one pointer, two 40 ms ho
 
 | # | Reading | Pass | Source |
 | --- | --- | --- | --- |
-| I1 | **CALL-L1 row 12, WP-C-BG-I**, in this order: (a) the iOS job's `UIBackgroundModes of the built app:` line lists `audio`; (b) in a connected call, lock the iPhone 60 s, then background it 60 s; (c) OUT of a call (the mode is app-wide) play a reel with sound, then a voice message, locking then backgrounding during each; (d) in a call, an audio ROUTE change (AirPods in and out, a wired headset) and a 2 s interruption (an alarm or Siri); (e) a call ACCEPTED from the lock screen. Record every `mute`/`unmute` pair with its duration | (b) the Mi 9T's inbound audio packets keep rising (`getStats()` over CDP every 5 s) and the iPhone keeps playing; no `the system took the microphone` line. (c) RECORD whether playback continues (a behaviour to accept or refuse). (d) a route change must NOT log `the system took the microphone`; if it does, how often and for how long. (e) it connects, and a muted start shows the notice until given back. If (b) still mutes, read the syslog (`WebKit`, `mediaserverd`) before any native audio code | [CALL-L1 row 12](device-verification.md#call-l1-a-11-dev-call-between-the-two-bench-phones---owed-on-both), [calls](frontend/modules/calls.md#wp-c-bg-i---the-iphones-microphone-in-the-background-2026-10-20) |
-| I2 | **Double tap, iPhone half**: a REAL W3C double tap with the in-app log, [check DT](device-verification.md#dt-a-double-tap-likes-a-post---owed-on-both-phones) steps 1-6 (reel viewer, reel card in the feed, photo, text, poll option, VoiceOver) | one heart and one `like` line per double tap; the viewer does NOT open on a card double tap; a poll option votes and the post is NOT liked. Read #2175's log for the FIRST attempts after a sign-in on a stale feed, which missed on alpha.5 and were never explained: a miss with no `[doubleTapLike]` line means the tap never reached the card | [check DT](device-verification.md#dt-a-double-tap-likes-a-post---owed-on-both-phones), [DT-IOS](#1-double-tap-to-like) |
+| I1 | **CALL-L1 row 12, WP-C-BG-I**, in this order: (a) the iOS job's `UIBackgroundModes of the built app:` line lists `audio`; (b) in a connected call, lock the iPhone 60 s, then background it 60 s; (c) OUT of a call (the mode is app-wide) play a reel with sound, then a voice message, locking then backgrounding during each; (d) in a call, an audio ROUTE change (AirPods in and out, a wired headset) and a 2 s interruption (an alarm or Siri); (e) a call ACCEPTED from the lock screen. Record every `mute`/`unmute` pair with its duration | (b) the Mi 9T's inbound audio packets keep rising (`getStats()` over CDP every 5 s) and the iPhone keeps playing; no `the system took the microphone` line. (c) RECORD whether playback continues (a behaviour to accept or refuse). (d) a route change must NOT log `the system took the microphone`; if it does, how often and for how long. (e) it connects, and a muted start shows the notice until given back. If (b) still mutes, read the syslog (`WebKit`, `mediaserverd`) before any native audio code | [CALL-L1 row 12](device-checks-media-calls.md#call-l1-a-11-audio-call-between-the-two-bench-phones), [calls](frontend/modules/calls.md#wp-c-bg-i---the-iphones-microphone-in-the-background-2026-10-20) |
+| I2 | **Double tap, iPhone half**: a REAL W3C double tap with the in-app log, [check DT](device-checks-ui.md#check-dt---a-double-tap-likes-a-post) steps 1-6 (reel viewer, reel card in the feed, photo, text, poll option, VoiceOver) | one heart and one `like` line per double tap; the viewer does NOT open on a card double tap; a poll option votes and the post is NOT liked. Read #2175's log for the FIRST attempts after a sign-in on a stale feed, which missed on alpha.5 and were never explained: a miss with no `[doubleTapLike]` line means the tap never reached the card | [check DT](device-checks-ui.md#check-dt---a-double-tap-likes-a-post), [DT-IOS](#1-double-tap-to-like) |
 | I3 | **The push banner** on the shut phone, from a DM by the other account: readable on dev like M5 (the dev Firebase secret exists since 2026-10-21). The alpha.5 smoke left it unread | a banner on the locked phone | [alpha.5 item 4](#4-the-smoke), [backlog](backlog.md#owed-to-the-user---decisions-rotations-and-one-off-clicks) |
 | I4 | **CALL-OS-BANNER**: one FOREGROUND ring on the iPhone | no "Appel entrant" OS banner over the in-app ring; if one shows, the two native candidates are in the backlog item | [backlog](backlog.d/group-calls-roster-resume-and-ios-ring.md#p3---ios-a-foreground-ring-flashes-the-callkit-banner-over-the-in-app-ring-because-the-server-still-sends-the-voip-push) |
 
@@ -1109,7 +1109,7 @@ The iPhone's video reading is V2 and V3 below.
 | # | Reading | Pass | Source |
 | --- | --- | --- | --- |
 | V1 | The two rig rows `video-switch` and `video-off-on` (`bun matrix.mjs` in `tools/call-audio-fidelity`), re-run on a QUIET host: nothing else heavy on the machine, no other agent's rig running. Not phone work, no phone needed | both `PASS`: `video-switch` ~29.9 fps and sender frames still counted AFTER the switch; `video-off-on` the peer's track mutes when off, events `unmute, mute, unmute`; every gated check: `video-fps` >= 27, `video-freezes` 0, `video-fed-after-op` | [calls, video](frontend/modules/calls.md#video-lot-2-2026-10-20---vp8-behind-a-clear-header-held-by-every-transceiver), [rig README](../../tools/call-audio-fidelity/README.md#the-video-rows-2026-10-20) |
-| V2 | **CALL-L1 row 13 - a hidden peer video is still under its transform (B0)**: a dev build WITH video calls a build with video FORCED OFF (`CALLS_VIDEO_ENABLED` false: a local build, or the first audio-only alpha); the video side turns its camera on. ONCE with the iPhone as the audio-only side, ONCE with the Mi 9T | the audio-only side shows NO video and the call goes past 30 s with the camera on; the video side still hears and is heard. Log: `the peer sends video - this build is audio only, it is received and not shown`, then `E2E path check ...: no media around the transform` with `received ... video=` rising; NEVER `media flowed AROUND the transform on receiver:video` nor a `CallE2eBypassedError` end. A false END means the engine does not feed a receiver transform whose track has no sink, and the `inactive` route is owed | [CALL-L1 row 13](device-verification.md#call-l1-a-11-dev-call-between-the-two-bench-phones---owed-on-both), [calls](frontend/modules/calls.md#turning-calls-on-in-production---audio-11-only-owner-2026-10-21) |
+| V2 | **CALL-L1 row 13 - a hidden peer video is still under its transform (B0)**: a dev build WITH video calls a build with video FORCED OFF (`CALLS_VIDEO_ENABLED` false: a local build, or the first audio-only alpha); the video side turns its camera on. ONCE with the iPhone as the audio-only side, ONCE with the Mi 9T | the audio-only side shows NO video and the call goes past 30 s with the camera on; the video side still hears and is heard. Log: `the peer sends video - this build is audio only, it is received and not shown`, then `E2E path check ...: no media around the transform` with `received ... video=` rising; NEVER `media flowed AROUND the transform on receiver:video` nor a `CallE2eBypassedError` end. A false END means the engine does not feed a receiver transform whose track has no sink, and the `inactive` route is owed | [CALL-L1 row 13](device-checks-media-calls.md#call-l1-a-11-audio-call-between-the-two-bench-phones), [calls](frontend/modules/calls.md#turning-calls-on-in-production---audio-11-only-owner-2026-10-21) |
 | V3 | Video on the phones, the "Owed on the phones" table of the video section: Mi 9T to desktop Chrome `bun callpeer.mjs --browser w3 --launch --dial --video --hangup`, and the phone dialling; off/on, switch front/back, minimise; rotate. iPhone 12: `RTCRtpReceiver.getCapabilities('video')` lists VP8 and `setCodecPreferences` exists | `video ... VP8`, ~30 fps, freezes 0, `not-vp8=0`, `E2E proven`; the picture mutes to the avatar and returns; the back camera is not mirrored; `contain` in landscape, `cover` in portrait; a WebKit naming no codec FAILS CLOSED (a `not-vp8` ERROR) | [calls, video](frontend/modules/calls.md#video-lot-2-2026-10-20---vp8-behind-a-clear-header-held-by-every-transceiver) |
 
 V3 needs `CALLS_VIDEO_ENABLED` true on both ends and V2 needs it false on one: plan the two builds before the session.
@@ -1159,7 +1159,7 @@ two phones sent to each other.
 | Foreground again, the message is there | **`PASS`.** `[PENDING] Fetched 1 pending messages`, then decrypted and added to the conversation. | **`PASS`.** The message is in the DM after launch. |
 | A DM while the app is open elsewhere (the feed) | **`PASS`.** `[NOTIF] Inbound ... while the app is open on /posts showing the list - asking`, then `Raised ... by the native builder`. The notification sits on `canari_messages_v2`, titled with the sender and carrying the text, with the Répondre and Marquer comme lu actions. | **`PASS`.** The iOS banner shows the sender and the text in the foreground (`willPresentNotification delivery succeeded`). |
 | Tapping that notification opens the conversation | **`PASS`.** `[notifNav] routing to /chat for pending conversation <the DM>`, and the DM opens. | **`PASS`.** `UNNotificationDefaultActionIdentifier`, and the DM with `delta` opens. |
-| A reaction to your own message | **`NOT-OBSERVABLE` on dev.** The reaction frame was processed, and the in-app path raised nothing. That is by construction: `canari_reactions_v2` is posted only by `CanariFirebaseMessagingService`. _(2026-12-11: superseded - the channel is now `canari_reactions_v3` and the frame trigger also draws it; read on the Mi 9T, [reaction notification reading](device-verification.md#reaction-notification-reading-2026-12-11).)_ | not read |
+| A reaction to your own message | **`NOT-OBSERVABLE` on dev.** The reaction frame was processed, and the in-app path raised nothing. That is by construction: `canari_reactions_v2` is posted only by `CanariFirebaseMessagingService`. _(2026-12-11: superseded - the channel is now `canari_reactions_v3` and the frame trigger also draws it; read on the Mi 9T, [reaction notification reading](device-verification.md).)_ | not read |
 | A group or community message | none: the reset seed has no community | none |
 
 **Logs.** No line from app code reached warning or error, with one exception:

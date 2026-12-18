@@ -1,5 +1,5 @@
 //! The anonymous census of who is connected, and its 24-hour series
-//! (`docs/wiki/services/chat-gateway.md#the-anonymous-census-and-its-24-hour-series-2026-11-02`).
+//! (`docs/wiki/services/chat-gateway-presence.md#the-anonymous-census`).
 //!
 //! **AGGREGATE, NEVER PER PERSON.** A census holds counts - connected devices and connected
 //! users - broken down by the platform and the app version a socket declared. No user id, device id

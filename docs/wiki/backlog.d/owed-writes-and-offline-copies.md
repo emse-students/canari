@@ -57,7 +57,7 @@ superseded by decision 12 of [owner-decisions-of-2026-11-30](../decisions/owner-
 
 #### Done and what remains (2026-12-17)
 
-The durable base exists (`owedWrites.ts`, #4334). **Shipped on it:** the post reaction (rows 18, 25 for the reel double tap) and the poll vote (row 19), kinds `post-reaction` and `post-vote` in `posts/postSetWritesOwed.ts` ([offline-and-weak-network](../frontend/offline-and-weak-network.md#post-reactions-and-poll-votes-are-owed-2026-12-08)); and the comment like, edit and delete (row 21), kinds `comment-like`, `comment-edit`, `comment-delete` in `posts/commentWritesOwed.ts`; and the block and unblock of a person on their profile (row 55), kind `user-block` in `users/blockWritesOwed.ts`, told as "not in force yet" while owed ([offline](../offline.md#the-comment-writes-the-screen-copies-and-the-admin-pre-flight-1111)). **Remains, one kind and one handler each:** follow, unfollow and follow request (22), notification preferences (41), joining an association (36), bell mark-read (44).
+The durable base exists (`owedWrites.ts`, #4334). **Shipped on it:** the post reaction (rows 18, 25 for the reel double tap) and the poll vote (row 19), kinds `post-reaction` and `post-vote` in `posts/postSetWritesOwed.ts` ([offline-and-weak-network](../frontend/offline-and-weak-network.md#post-reactions-and-poll-votes-are-owed-2026-12-08)); and the comment like, edit and delete (row 21), kinds `comment-like`, `comment-edit`, `comment-delete` in `posts/commentWritesOwed.ts`; and the block and unblock of a person on their profile (row 55), kind `user-block` in `users/blockWritesOwed.ts`, told as "not in force yet" while owed ([offline](../offline-comment-writes-and-saved-copies.md)). **Remains, one kind and one handler each:** follow, unfollow and follow request (22), notification preferences (41), joining an association (36), bell mark-read (44).
 
 ### P3 - the reaction notice to the author is dropped when the reaction is made offline (2026-11-30)
 
@@ -103,7 +103,7 @@ text message's edit has the same shape, though a text rarely fails to send for g
 **What a fix has to say:** a withdrawal or final failure of a message also retires the control frames
 still queued that name it (the same byte match `dependsOnAny` already makes). A parked edit whose
 target never came also needs a bound decided from durable state, not from a clock. Mechanism:
-[chat](../frontend/modules/chat.md#a-media-messages-edit-is-a-caption-edit-2026-11-11).
+[chat](../frontend/modules/chat-composer.md).
 
 ### P3 - offline polish: composer images, comment media and the forms builder's reconnect trigger (2026-11-30)
 

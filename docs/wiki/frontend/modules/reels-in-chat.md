@@ -23,7 +23,7 @@ before building (the upload path below is the one most likely to overlap).
 | Review: full-bleed, looping, top mute, editor, sound removal | `ReelReview`, `ReelEditor` ([reel-editor](reel-editor.md)) | **reused as is**; its "Suivant" becomes "Envoyer" |
 | Publish step (caption, identity picker) | `ReelPublishSheet`, `publishReel.ts` | **not used** (no identity, no feed); an optional caption reuses `MediaMsg.caption` |
 | Preparation on the phone, one H.264/AAC MP4 | `prepareVideoForUpload` ([video-preparation](../video-preparation.md)) | reused with a **chat profile** (lower bitrate, section 4) |
-| Segmented encryption, ranged reads, streamed play | `mediaSegmented.ts`, `PostMedia` ([media-service](../../services/media-service.md#segmented-media-play-while-downloading-canareels-r2---the-reader-release-2026-10-01)) | reused for the full-screen viewer |
+| Segmented encryption, ranged reads, streamed play | `mediaSegmented.ts`, `PostMedia` ([media-service](../../services/media-segmented-format.md)) | reused for the full-screen viewer |
 | The CEK inside the MLS / Graine body | `MediaMsg.key` ([channel-encryption](../../protocols/channel-encryption.md)) | reused: nothing about key custody changes |
 | Retention class `reel` + social-service worker | posts only | **not reusable**: a conversation has no social-service row (new class, section 2) |
 | A message type | `MediaMsg` (`MEDIA_KIND_VIDEO`, `voice_note` precedent) | **one declared intent field**, not a new top-level message |
@@ -102,7 +102,7 @@ id). `feed` is the current behaviour byte for byte. `conversation` changes exact
 | Where | Control | Notes |
 | --- | --- | --- |
 | Composer, EMPTY field | a camera button beside the microphone (Snapchat's place) | disappears when text is typed, as the mic does; the mic keeps its own hold gesture, the camera is a TAP target - two hold gestures side by side is how a slide turns into the wrong one |
-| The composer's "+" menu ([chat](chat.md#one-attachment-menu-and-a-gif-panel-in-the-keyboards-place-2026-10-02)) | an entry "CanaReel" | the discoverable path and the desktop one; same handler |
+| The composer's "+" menu ([chat](chat-gif.md)) | an entry "CanaReel" | the discoverable path and the desktop one; same handler |
 | The same "+" menu (phone apps; `addMenuItems`, one list for the web glass menu and the iOS native one) | NO CanaReels entry since 2026-11-01 | WP-REELS-MENU (2026-10-18) added an entry that NAVIGATED to the camera TAB; it is removed. **Decision (owner, 2026-11-01): the conversation offers one camera entry ("Ouvrir la camera", the overlay); the CanaReels tab stays in the navigation.** Pinned by `ChatComposer.attachMenu.svelte.test.ts` |
 | Camera inside the overlay | exactly the tab's controls | the camera opens on the lens LAST USED ANYWHERE in the app, the front one when none is remembered (owner, 2026-11-01; below) |
 
@@ -191,7 +191,7 @@ So media-service gains a fifth class, **`chat-reel`**:
 | Tombstone | the existing tombstone with `purgeReason = reel_expired` (the 90-day tombstone trim stays), so the client's `410` handling needs no new wire shape |
 | Account deletion | takes it (`removeAllOwnedBy`), like `reel` |
 | Stats | `chatReelCount` / `chatReelBytes` and an `overdue` figure on `/admin/storage` - an exempt or new class folded into a total is one whose growth nothing can see |
-| Deleting a message for everyone | the sender's client calls a new owner-only `DELETE /api/media/:id` for a `chat-reel` blob. Allowed here and refused for ordinary media because **a reel message cannot be forwarded** (3.3): the "a blob can be cited from conversations the deleter cannot see" reason in [media-service](../../services/media-service.md#retention-a-90-day-idle-sweep-on-chat-media-and-nothing-else-deletes-them) does not apply. The owner check is the allowlist, as in `reel-purge` |
+| Deleting a message for everyone | the sender's client calls a new owner-only `DELETE /api/media/:id` for a `chat-reel` blob. Allowed here and refused for ordinary media because **a reel message cannot be forwarded** (3.3): the "a blob can be cited from conversations the deleter cannot see" reason in [media-service](../../services/media-retention.md#the-classes) does not apply. The owner check is the allowlist, as in `reel-purge` |
 
 **Cost to decide, with a number.** A 90 s reel at the post profile is ~28-35 MB of ciphertext, kept 30
 days; one blob serves a whole group (the CEK is shared, the ciphertext is stored ONCE). At the chat
@@ -507,7 +507,7 @@ are for one engineer including tests, in days.
 | RC-11 | *Later*: prepare while the member reviews | measured battery cost on discarded takes | 1.5 | RC-5 |
 | **RC-12** | **Built 2026-11-02, switch off outside dev builds ([section 19](#19-what-the-send-to-sheet-rc-12-built-2026-11-02)).** **The "Envoyer à..." sheet** (15.1, 15.8): the tab's review action, `ReelSendSheet` with "Publier sur CanaReels" first, the list source and its permission filter, the search, multi-select and the server's target cap, the hand-over to `ReelPublishSheet` when the feed row is ticked, i18n, accessibility | component tests: the feed row is first and alone reproduces today's path byte for byte; a read-only or muted salon is not listed; the cap; Back returns to the take; a press writes ONE take and N sends (asserted on the outbox fake) | 3 | RC-13 (to send); RC-8 for the salon rows |
 | **RC-13** | **Built 2026-11-01, switch OFF ([section 17](#17-what-the-multi-target-outbox-rc-13-built-2026-11-01)).** **The multi-target outbox** (15.2, 15.7): the take row and N send rows written in one transaction, the take withdrawn when no send names it (durable reference, no counter), per-send failure and retry, the "expired before it was sent" refusal, the sent-take record and "Supprimer partout", the encoder lease shared with `publishReel`; the take ADOPTING the publish step's upload (`awaitsPublish`, the ref written before the post, the chat hold before the first send - 15.5); **RC-5's single-target entry becomes the one-send case** (one path) | the RC-5 kill-at-each-stage suite re-run with 3 sends, plus: a kill between the take and its sends (impossible by the transaction, asserted), one send refused for good while two go, a cancel of one send keeps the take, the last cancel releases the session and deletes the blob, a send held past its hint fails for good; feed + chats: ONE upload on the fake server, a post refused after the upload still sends the chats, a publish step left before its upload makes the take upload its own | 5 | RC-5, RC-14 |
-| **RC-14** | **BUILT 2026-11-01 ([section 16](#16-what-the-shared-file-server-package-rc-14-built-2026-11-01)).** **Server changes for a shared file** (15.3, 15.4, 15.7): media-service HOLDS per object (`post`, `chat` with its due time), the sweep and stats reading them, an owner-only idempotent chat-hold route (moving a `reel-pending` to `chat-reel`), the post claim accepting `chat-reel` -> `reel`, `reel-purge` carrying its reason (`moderation` purges, `author`/`retention` release), the sender's `DELETE` releasing its hold; the salon send declares the reel's `mediaId` on its `channel_messages` row (**an additive migration, APPROVED by the owner 2026-10-30**); `chat-reel-purge`'s allowlist = moderator of THAT salon + the row names the id + the blob's owner is the row's proven author + a `chat` hold; `chatReelMaxTargets` in `reel-limits`; the owner-delete justification rewritten in [media-service](../../services/media-service.md#the-chat-reel-class-a-reel-sent-in-a-conversation-rc-2-2026-10-09) | media-service: a published-and-sent file survives its post's author delete and its 30-day chat hold alone, goes with the last hold, goes at once on a moderation purge; a held `reel-pending` is not swept at 24 h; social-service spec and the real-database path: a moderator of salon S cannot purge a blob only salon T names, nor one whose owner is not the row's author; a lying declaration of another member's id is refused; every later reader gets `410` | 4.5 | RC-2; lands WITH RC-8's purge, deployed on both estates before any client creates a hold |
+| **RC-14** | **BUILT 2026-11-01 ([section 16](#16-what-the-shared-file-server-package-rc-14-built-2026-11-01)).** **Server changes for a shared file** (15.3, 15.4, 15.7): media-service HOLDS per object (`post`, `chat` with its due time), the sweep and stats reading them, an owner-only idempotent chat-hold route (moving a `reel-pending` to `chat-reel`), the post claim accepting `chat-reel` -> `reel`, `reel-purge` carrying its reason (`moderation` purges, `author`/`retention` release), the sender's `DELETE` releasing its hold; the salon send declares the reel's `mediaId` on its `channel_messages` row (**an additive migration, APPROVED by the owner 2026-10-30**); `chat-reel-purge`'s allowlist = moderator of THAT salon + the row names the id + the blob's owner is the row's proven author + a `chat` hold; `chatReelMaxTargets` in `reel-limits`; the owner-delete justification rewritten in [media-service](../../services/media-retention.md#reel-files-and-holds) | media-service: a published-and-sent file survives its post's author delete and its 30-day chat hold alone, goes with the last hold, goes at once on a moderation purge; a held `reel-pending` is not swept at 24 h; social-service spec and the real-database path: a moderator of salon S cannot purge a blob only salon T names, nor one whose owner is not the row's author; a lying declaration of another member's id is refused; every later reader gets `410` | 4.5 | RC-2; lands WITH RC-8's purge, deployed on both estates before any client creates a hold |
 **Total for the first usable version (RC-0 to RC-9): about 21-23 engineer-days; send-to-many
 (RC-12 to RC-14 and the RC-6/RC-9 amendments) adds about 15.** The ordering puts the
 two server/contract packages (RC-1, RC-2) first because everything else is blind without them, and the
@@ -666,7 +666,7 @@ the member's, outside the app.
 ## 10. What the retention package (RC-2) built (2026-10-09)
 
 **Draft pull request, waiting for review after the 1.2.0 stable.** The server class `chat-reel`, in
-[media-service](../../services/media-service.md#the-chat-reel-class-a-reel-sent-in-a-conversation-rc-2-2026-10-09):
+[media-service](../../services/media-retention.md#reel-files-and-holds):
 age sweep from upload through the shared `isDue`, `reel_expired` / `reel_deleted` tombstones answered
 `410`, the 500 MB per member per day budget (`429`), the sender's owner-only `DELETE`, stats lines.
 Unit specs only; the real-service bench run is owed. The client type `MediaRetentionClass` accepts
@@ -714,7 +714,7 @@ reel message does, and nothing sends one until RC-4 (behind its OFF switch); the
   (`every_sentence_is_written_in_both_languages`).
 - **NOT verified: everything native.** Kotlin, Swift and Objective-C++ were neither compiled nor run
   for this package (the change there is comments only), and no phone has shown the line. **Owed: check
-  [B-reel](../../device-verification.md#b-reel-a-canareel-announces-itself-on-the-lock-screen-of-a-killed-app---owed-on-both-platforms)**
+  [B-reel](../../device-checks-push.md#b-reel-a-canareel-announces-itself-on-the-lock-screen-of-a-killed-app)**
   on the Mi 9T and the iPhone 12 - a DM, a group and a salon, app killed, in French and English -
   which needs a sender with the RC-4 writer switched on.
 
@@ -843,7 +843,7 @@ new field lives in the encrypted outbox payload.
   - a sign-out: never was a leak - the outbox survives a sign-out, and the row resumes its session at
     the next sign-in of that account;
   - an account deletion: media-service's erasure fan-out ends the owner's open sessions itself
-    (`cancelAllOwnedBy`, [media-streaming-upload](../../services/media-streaming-upload.md#33-session-routes-media-service-additive---the-old-chunk-routes-stay-untouched)),
+    (`cancelAllOwnedBy`, [media-streaming-upload](../../services/media-streaming-upload.md#routes)),
     and the device drops that owner's marks with the rest of its data (`wipeDeletedAccountLocalData`);
   - **left to the 24 h sweep, and why**: a device REVOKED with a reel queued (the factory wipe clears
     `localStorage`, marks included, and a revoked device must not wait on the network before it
@@ -1263,7 +1263,7 @@ filters, the cap, the mute and block reads are as written here.
 The server half of section 15, so RC-13 has something to call. **Nothing sends to it yet**: the
 writer switch is off and no client creates a hold, and this build must be on both estates before one
 does (15.3, the rollback hazard). The mechanism is on
-[media-service](../../services/media-service.md#holds-one-file-for-the-feed-and-the-chats-rc-14-2026-11-01),
+[media-service](../../services/media-retention.md#reel-files-and-holds),
 the only copy; what each piece is for:
 
 - **media-service HOLDS** (`post`, `chat {heldAt, dueAt}`), read by one function; an entry with no
@@ -1593,7 +1593,7 @@ the bench; its half is read on the server. Evidence: `<harness-dir>/a1-bench/r11
 | The same, B -> A | B, A | **PASS** | B's take in A's DM (`0:03`), A's viewer plays it (`[reel-viewer] opened`, `settled`) |
 | A reel in a group, A -> B and B -> A | A, B | **PASS** | A -> B: `1 of 1 went`, B's lock screen reads it under the group's title and B's group draws the tile; B -> A: A's push service decrypts it as a reel (`decryptProto: success type=media`) and posts it under the group's title - A's tile itself not opened |
 | No forward on a reel message | A | **PASS** | the bubble's menu offers Repondre, Epingler, Supprimer - no forward, no copy of the media |
-| B-reel, the lock-screen line (French) | A, B | **PASS** | see [device-verification B-reel](../../device-verification.md#b-reel-a-canareel-announces-itself-on-the-lock-screen-of-a-killed-app---owed-on-both-platforms) |
+| B-reel, the lock-screen line (French) | A, B | **PASS** | see [device-verification B-reel](../../device-checks-push.md#b-reel-a-canareel-announces-itself-on-the-lock-screen-of-a-killed-app) |
 | "Envoyer a..." from the camera tab to three conversations (RC-12/RC-13) | A, B, server | **PASS** | the sheet: feed row first, then the group and two DMs; "Envoyer (3)", toast "Envoi a 3 conversations"; ONE preparation, ONE upload, three sends: `take ... upload started for its 3 send(s)`, `done in 2086 ms: 1430629 -> 583311 bytes`, `every send settled, 3 of 3 went`; B shows the reel in the DM AND the group; the third DM's peer has no phone here, so its conversation is read on the server: 2 queued rows for 1 recipient at the send's second |
 | A take over the chat cap withheld from the chats | A | **PASS** | a 62 s take: every conversation row disabled, under "Cette video depasse 60 s : elle ne peut etre que publiee, pas envoyee en conversation." |
 | The sender's "Supprimer pour tout le monde" | A, B | **PASS** | A: `take ... withdrawn (its last standing message was deleted for everyone) - its file ... is released`, `chat reel ... released: HTTP 200`; both phones draw "Ce message a ete supprime." |

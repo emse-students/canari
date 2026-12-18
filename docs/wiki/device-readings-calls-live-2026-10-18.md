@@ -25,7 +25,7 @@ row.
 **What unblocks it:** a pre-release cut from `main` (lot 1 + #2010, and #2011 if it has merged by
 then). It deploys dev with the TURN pair and builds the tester apps with `CALLS_ENABLED`. After that,
 TestFlight shows the update on the iPhone (one tap, see
-[device-verification](device-verification.md#the-iphone-12-readings-of-v129-alpha7-2026-10-17)),
+[device-verification](device-verification.md)),
 and Play's internal track updates the Mi 9T. That pre-release is the lead's call to make.
 
 ## 2. Live (WP-L1) - capture into short fMP4 segments and a growing MSE source, 30-42 min

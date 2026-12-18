@@ -1,7 +1,7 @@
 #!/usr/bin/env bun
 /**
  * A LIVE SEGMENT IS ANSWERED BY CANARI'S nginx, NOT BY media-service, FROM THE SECOND VIEWER ON
- * (WP-L4, docs/wiki/services/lives.md "Serving a segment" and "The viewer cap").
+ * (WP-L4, docs/wiki/services/lives-viewers.md "The segment fetch is the same request for every viewer" and "The viewer cap").
  *
  * The behaviour was read once on a running container (a stub upstream, 20 concurrent fetches of one
  * segment = ONE upstream request; a query string neither busts the cache nor reaches the upstream;

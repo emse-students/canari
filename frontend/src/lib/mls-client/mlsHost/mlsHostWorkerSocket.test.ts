@@ -1,7 +1,7 @@
 /**
  * SLICE 3, PULL REQUEST 3: the gateway socket and the checkpoint persister live in the worker, so the
- * worker's CLOSE has to treat them (docs/wiki/frontend/mls-shared-worker.md, "Gates before the switch
- * goes on, recorded for pull request 3"), and its signals reach every tab over the ports. Same lock
+ * worker's CLOSE has to treat them (docs/wiki/frontend/mls-shared-worker-socket-and-persister-gates.md, "The gates
+ * recorded for pull request 3"), and its signals reach every tab over the ports. Same lock
  * model and in-memory ports as `mlsHostMlsOp.test.ts`; the real core, connection and runner.
  */
 import { afterEach, describe, expect, it, vi } from 'vitest';

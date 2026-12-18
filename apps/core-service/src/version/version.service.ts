@@ -149,7 +149,7 @@ export type AppVersionResponse = {
    * `POST /api/posts/:id/edits/:editId/withdraw`. The client's publish queue sends a queued comment
    * or edit only to an estate that says so: an older one drops the comment id (a lost answer then
    * duplicates the comment) and answers both routes `404`. Built from ONE release tag with the other services.
-   * Always `true` from this release on (docs/wiki/services/social-service.md, "A queued comment or
+   * Always `true` from this release on (docs/wiki/services/social-service-posts.md, "A queued comment or
    * edit is the same write twice").
    */
   queuedWrites: true;

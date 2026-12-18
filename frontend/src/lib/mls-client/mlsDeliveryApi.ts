@@ -1514,8 +1514,8 @@ export class MlsDeliveryApi {
     const all: unknown[] = [];
     let pageLimit = 500;
     /**
-     * THE RESUME POINT, in one of two forms (docs/wiki/legacy-compatibility.md, "the pull's
-     * `after`"). The keyset token the server hands back in `X-Pull-Cursor`, which starts as
+     * THE RESUME POINT, in one of two forms (docs/wiki/legacy-compatibility.md, "Removal once `minClientVersion` passes the release
+     * carrying the keyset pull cursor"). The keyset token the server hands back in `X-Pull-Cursor`, which starts as
      * `start` ("I speak the keyset form"); or, against a server that predates it (no header on a
      * page), the last row's `createdAt` as the older servers want it.
      */

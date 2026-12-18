@@ -5,7 +5,7 @@
  * `LiveManifest`, `LiveIngestResult`, `LiveEndResult`) and `live.constants.ts` (`liveLimits`), not
  * from the wiki. Every server `Date` crosses the network as an ISO-8601 string, so it is typed
  * `string` here - a caller parses it where it needs a number, it is never silently a `Date`.
- * Contract: docs/wiki/services/lives.md, "The API contract".
+ * Contract: docs/wiki/services/lives.md, "The API".
  */
 
 /**

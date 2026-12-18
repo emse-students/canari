@@ -87,7 +87,7 @@ ring/invite: MLS SystemMsg over chat-gateway + POST /api/calls/ring (FCM data / 
 | SFU | `apps/call-service/src/main.rs` (1952 lines), `tests/relay_path.rs` | webrtc 0.17, axum 0.8; relay-path data+SRTP test in CI, no SFU call ever placed |
 | Android ring | `CanariFirebaseMessagingService.kt` | CallStyle + full-screen intent, gated `CALLS_ENABLED = false` |
 | iOS ring | `canari_push.mm` (PushKit/CallKit, `kCanariCallsEnabled`), `canari_NSE/NotificationService.swift` | gated off; `voip` removed from `UIBackgroundModes` |
-| Call record (SFU) | `[call] session end ... disposition=...` | exists, pinned by tests ([call-service](../../services/call-service.md#the-call-record)) |
+| Call record (SFU) | `[call] session end ... disposition=...` | exists, pinned by tests ([call-service](../../services/call-service-record.md)) |
 
 ### What the code does NOT have, or gets wrong (read, not run)
 
@@ -220,7 +220,7 @@ carries it), every 10 s while `incall` and once at the end, built by `buildCallR
   caller's, built during a ring nobody answered) writes none.
 
 - `call=` is the room id, the same value as the SFU's `room=` - the only join key between the halves
-  ([call-service](../../services/call-service.md#the-join-key)). Keep it one value.
+  ([call-service](../../services/call-service-record.md#the-join-key)). Keep it one value.
 - **`ring_ms` and `connect_ms` (2026-10-31) replace `setup_ms`**, which ran from the tap to the first
   remote audio and so counted a person taking 40 s to answer as 40 s of setup. `ring_ms` is the
   ring - from the moment the caller's ring LEFT (the server's fan-out answered; its setup before
@@ -511,7 +511,7 @@ What this changes:
 
 - [calls](calls.md) - the module and the held-off state
 - [call-service](../../services/call-service.md) - the SFU and its call record
-- [chat-delivery calls](../../services/chat-delivery.md#calls) - room tokens, ICE, ring fan-out
+- [chat-delivery calls](../../services/chat-delivery-internal.md#calls-callscontrollerts) - room tokens, ICE, ring fan-out
 - [mobile](../mobile.md#where-the-submission-stands-and-what-each-half-is-waiting-on) - the App Review letter
 - [device-verification](../../device-verification.md) - the bench and its rules
 - [backlog: calls held off](../../backlog.d/group-calls-roster-resume-and-ios-ring.md#p3---the-sfu-runs-six-webrtc-majors-it-has-never-placed-a-call-on-2026-08-27-re-read-2026-11-11-video-through-the-sfu-is-what-is-left)

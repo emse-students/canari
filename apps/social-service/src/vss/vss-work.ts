@@ -2,8 +2,8 @@ import { createHash, createHmac, hkdfSync, timingSafeEqual } from 'node:crypto';
 import { type Hex, lp } from './vss-codec';
 
 /**
- * The proof of work of an anonymous deposit (docs/wiki/protocols/vss-dossiers.md, "The anonymous
- * path"): what a deposit costs, with no captcha provider learning that somebody files a report.
+ * The proof of work of an anonymous deposit (docs/wiki/protocols/vss-dossiers-anonymous-path.md, "The anonymous path"):
+ * what a deposit costs, with no captcha provider learning that somebody files a report.
  *
  * The challenge is STATELESS, an expiry and a MAC over the hash of the very entry it is for. It is
  * spent once because that entry creates its dossier once: nothing has to remember it.

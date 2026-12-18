@@ -9314,7 +9314,7 @@ export class MessagingService {
    * One page of the queued (undelivered) messages of a device, oldest first, and the answer to
    * "where does the next page start, and is there one".
    *
-   * TWO WAYS TO RESUME, SIDE BY SIDE (docs/wiki/legacy-compatibility.md, "the pull's `after`"):
+   * TWO WAYS TO RESUME, SIDE BY SIDE (docs/wiki/legacy-compatibility.md, "Removal once `minClientVersion` passes the release carrying the keyset pull cursor"):
    *  - `cursor`: the opaque KEYSET token this method hands back ({@link PullPage.next}), or
    *    `start` for the first page (a request with no cursor is an installed app's), the
    *    position `(createdAt at full resolution, id)` of the last row served. The next page is the

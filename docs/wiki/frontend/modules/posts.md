@@ -226,7 +226,7 @@ The user's two decisions, for posts, reels and comments alike:
   else (`viewerSeesWriter`). The association stays the name and the avatar, big; the writer is the
   same small line, with a pen instead of the mask (`RevealedAuthorLine`, `under: 'association'`,
   from `revealedPostAuthor`). Test: `PostHeader.anonymous` ("PostHeader association post").
-  **Read on both phones and the web on `1.7.0-alpha.8`** ([readings](../../device-verification.md#the-phone-readings-of-2026-11-17-170-alpha8-both-phones-one-sitting)).
+  **Read on both phones and the web on `1.7.0-alpha.8`** ([readings](../../device-verification.md)).
 
 **The row is ONE floating glass pill, not a band (owner, 2026-10-31, iPhone: unequal margins, a grey
 band "in the middle of nowhere").** The three tabs are a segmented control inside one `.glass-chrome`
@@ -315,7 +315,7 @@ reached on a phone only by a long press (hard to hold without voting) and as tal
   **Encrypted like any other media** (per-file CEK, the
   key travelling in the post row) and marked `retentionClass: 'archive'` so the media service's idle
   sweep never takes it - see
-  [media-service](../../services/media-service.md#the-archive-class-the-feed-is-not-a-conversation-2026-09-23).
+  [media-service](../../services/media-retention.md#the-classes).
   This line claimed the opposite until 2026-09-23: *"CEK not used here - public media via
   `POST /api/media/upload/public`"*, a route only `AssociationsService` has ever called. Read
   literally it said a post image was permanent, which is the one thing it was not.
@@ -401,7 +401,7 @@ empty field, four unlabelled icons, and "Publier" ABOVE them. The measurement it
 - **Who publishes, and the linked event, are the app's own `Picker`** - a bottom sheet with avatars
   on a phone, a popover on a wide window - never a native `<select>`, which on Android opens the
   system's dialog of bare names (user: *"il ne vaut mieux pas sortir de l'experience de
-  l'application"*). The rule is app-wide, in [durable-rules](../../durable-rules.md#ui-and-i18n---frontendarchitecture-auth-native-prompts).
+  l'application"*). The rule is app-wide, in [durable-rules](../../durable-rules-ui-components-and-text.md).
 - **So is every date**: the schedule chip, a poll's deadline, a form's opening, an event's start
   and end are `ui/DateTimeField` - a month grid with hour and minute columns, a draft until
   "Valider". The schedule chip's minimum used to be `toISOString().slice(0, 16)`, a UTC time read
@@ -421,7 +421,7 @@ empty field, four unlabelled icons, and "Publier" ABOVE them. The measurement it
   bytes - and until it exists the box is the neutral `bg-cn-surface` under the usual poster. A reel
   goes through the SAME box (`singleMedia`), with a 9:16 fallback when it carries no dimensions. The
   square gallery cell still crops (`videoFit="cover"`, its shape being the point). It plays muted on its own (`VideoPlayer` `feed`, rule in
-  [durable-rules](../../durable-rules.md#ui-and-i18n---frontendarchitecture-auth-native-prompts)).
+  [durable-rules](../../durable-rules-ui-components-and-text.md)).
   The download lives in the viewer. A video posted before this carries no dimensions and keeps the
   4:3 box, contained the same way. Measured on the Mi 9T: a 1080 x 2340 clip in a 402 x 567 box,
   playing, looping, silent at every start until its button is pressed, then audible on every video
@@ -430,7 +430,7 @@ empty field, four unlabelled icons, and "Publier" ABOVE them. The measurement it
 - **A segmented video can play before it has finished downloading** (CanaReels R2, reader only):
   `PostMedia` streams it through MSE when its ref is segmented and names its codecs, and reads it
   whole otherwise - every video posted today. The format, the choice and the writer flip it waits on
-  are on [media-service](../../services/media-service.md#segmented-media-play-while-downloading-canareels-r2---the-reader-release-2026-10-01).
+  are on [media-service](../../services/media-segmented-format.md).
 - **No stray logo before a video's first frame** (user, Mi 9T: *"un logo bizarre qui s'affiche avant
   que la video ne charge"*, also on every swipe back to the feed). Filmed at 60 fps it was TWO
   things. The loading placeholder drew a camera icon over media already decrypted in memory, because
@@ -486,12 +486,12 @@ oldest post first, media in order, ONE file at a time:
    recorded at each step so a reload or a kill resumes from the server's list of received parts
    (`GET /api/media/upload/session/:id`), never from byte 0; what `writesSegmented` names (a video,
    writer on) goes `segmented-v1`, everything else `single-block` (see
-   [media-streaming-upload](../../services/media-streaming-upload.md#33-session-routes-media-service-additive---the-old-chunk-routes-stay-untouched)
+   [media-streaming-upload](../../services/media-streaming-upload.md#routes)
    - the link preview reads only single-block images);
 3. `createPost` with the client id, `createSent` written to the record BEFORE the request leaves.
    **The id is the idempotency key**: a create whose answer was lost is sent again with the same id
    and the server answers with the post it already holds
-   ([social-service](../../services/social-service.md#a-post-created-twice-is-the-same-post-2026-11-06)).
+   ([social-service](../../services/social-service-posts.md#a-post-created-twice-is-the-same-post)).
    Then the record and its files are deleted.
 
 **Between every two steps, and before the create, a checkpoint**: the pass stops if the member
@@ -546,7 +546,7 @@ correctness bound: what makes a resend safe is the recorded session and the clie
   back before forgetting it, in ONE idempotent request whether or not the create left:
   `POST /api/posts/:id/withdraw {mediaIds}` retires the id (a create still on its way is then refused
   `410`), deletes the post if it landed, and deletes the media the queue uploaded for it EXCEPT any a
-  live post or comment cites ([social-service](../../services/social-service.md#a-post-created-twice-is-the-same-post-2026-11-06)).
+  live post or comment cites ([social-service](../../services/social-service-posts.md#a-post-created-twice-is-the-same-post)).
   Then every open session is released. The citation check is made on the server because neither the
   client nor media-service can make it: an uploader's own `archive` objects include the media of
   posts already published (an association's among them), and the client route that once deleted
@@ -744,7 +744,7 @@ branches on a kind anywhere else:
 | waits for | `publishQueue` | `publishQueue` and `queuedWrites` | `publishQueue` and `queuedWrites` |
 | told on landing | a toast; the page reads its feed again | a toast; `publishPostEdited` -> every card showing the post (`postEdit.ts`) | no toast; `publishPostComments` (`commentBus.ts`) -> every thread showing the post |
 
-[Server side](../../services/social-service.md#a-queued-comment-or-edit-is-the-same-write-twice-2026-12-06):
+[Server side](../../services/social-service-posts.md#a-queued-comment-or-edit-is-the-same-write-twice):
 the claim tables (`comment_client_ids`, `queued_edit_ids`, migration 199), the two withdraw routes
 above. **A queued write's Delete answered with a BARE `404`** (no refusal code - the server's own
 handlers never answer a 404 on these routes - so a rolled-back estate whose cached `queuedWrites` is
@@ -773,7 +773,7 @@ count are taken off - the banner is its progress line and the comment arrives, u
 cannot hold the record says why and hands the text back. It is gated by `serverQueuedWrites()`: an
 estate that does not store the id keeps the old behaviour (no id sent, rolled back and told), since an
 older server would drop it and double a replay. **Since 1.11.1** the like, the edit and the delete of a comment are owed writes too
-([the comment writes, owed since 1.11.1](../../offline.md#the-comment-writes-the-screen-copies-and-the-admin-pre-flight-1111)).
+([the comment writes, owed since 1.11.1](../../offline-comment-writes-and-saved-copies.md)).
 
 **An edit with nothing to upload is NOT queued.** It is one small request, sent and answered in the
 editor (nothing to defer, so no second path: `EditPostForm.submitEdit`). The editor closes through
@@ -791,7 +791,7 @@ as `editId` and the server claims it, holding the claim row for the whole edit; 
 (`onEditLanded` -> `announcePublished` with its own sentence, "Vos modifications étaient déjà
 enregistrées"), never "cancelled". Not landed: it never will (a PATCH of a retired id is a 410) and the
 uploaded media no live row cites are deleted - so the post can never cite a blob the Delete removed.
-([the order](../../services/social-service.md#a-queued-comment-or-edit-is-the-same-write-twice-2026-12-06).)
+([the order](../../services/social-service-posts.md#a-queued-comment-or-edit-is-the-same-write-twice).)
 **A stale edit is refused, not applied**: the PATCH names what it started from (`base`: the text and the
 media ids), and a post that changed since answers `409 POST_EDIT_STALE`, said as "ce post a changé
 depuis vos modifications" (`publish_queue_edit_stale`), the member Deletes the line and edits again.
@@ -1605,7 +1605,7 @@ compacted into the gallery; documents were not.
     `downloadBlob` as the ready path saves it. One tap on every platform (owner, 2026-12-14: a
     download is never refused, so the second action follows the first). The old "ready - tap to
     save" second tap is gone. The reading is taken by the lead on the bench iPhone and the Mi 9T
-    ([device-verification](../../device-verification.md#m-bis-several-documents-in-a-post-compact-rows-and-the-save-that-needs-its-own-tap---owed-on-iphone)).
+    ([device-verification](../../device-checks-media-calls.md#m-bis-several-documents-in-a-post)).
   - **A failure drops the pending request.** "Reessayer" fetches again and the row is then simply
     ready: the next tap acts at once, the old request never comes back by itself.
   - **A tap beats `deferred`**: a row far from the viewport still fetches when tapped.
@@ -2250,7 +2250,7 @@ handles it). GIFs are uploaded as-is - never canvas-compressed, which would flat
 read (`fetchGifFile`, `gifMediaProxy.ts`) so they can be encrypted before upload - unlike a GIF in
 **chat**, which is sent as its URL. They come through chat-delivery's GIF relay
 (`/api/mls/gifs/media`), so KLIPY's CDN no longer sees the person attaching it
-([chat](chat.md#the-gif-relay-no-readers-browser-asks-klipy-for-a-gif-2026-10-18)). Before that the
+([chat](chat-gif.md)). Before that the
 bytes were fetched from `static.klipy.com` directly, so `connect-src` had to list that host, and
 listing only the search API (`api.klipy.com`) once blocked every picked GIF while leaving the grid
 visible: the failure and the one-definition policy that replaced three copies are on
@@ -2406,7 +2406,7 @@ question or an option, a form with a choice - and `isPostComposerDraftWorthKeepi
 for the auto-save and the restore alike, so a draft that held only empty toggles is neither saved nor
 restored. Pinned by `postComposerDraft.test.ts`.
 
-**THE DRAFT IS OWNED BY THE ACCOUNT (2026-10-06, iPhone reading of `alpha.4`).** `canari_post_composer_draft` was ONE value per device and never cleared on sign-out, so account B opening "Nouvelle publication" landed on "Brouillon restaure" holding account A's text. It is now `canari_post_composer_draft:<userId>` (`postComposerDraftKey`): a switch hides the other account's draft rather than erasing it, and the author finds it again - no sign-out hook, no timer. The two old unkeyed keys (`canari_post_composer_draft`, `canari_post_draft`) have no provable author, so every draft access DROPS them and logs `[POST_COMPOSER] dropping unowned ...`; they are never adopted. With nobody signed in the draft is neither read nor written. Same class, enumerated and left alone on purpose: `canari_recent_emojis` and the skin tone (a device preference, no authored text), `canari.keyboardHeight.v1` (a measurement of the device), `canari_post_new_form_id` and `canari_pending_contact` (`sessionStorage`, one tab, consumed on the next page). Not `canari_pending_direct_peer`: it STARTS a conversation, so it carries the account that asked and is dropped for any other ([chat](chat.md#opening-from-another-page-a-conversation-or-the-dm-with-a-person-fixed-2026-11-11)). Pinned by `postComposerDraft.test.ts`.
+**THE DRAFT IS OWNED BY THE ACCOUNT (2026-10-06, iPhone reading of `alpha.4`).** `canari_post_composer_draft` was ONE value per device and never cleared on sign-out, so account B opening "Nouvelle publication" landed on "Brouillon restaure" holding account A's text. It is now `canari_post_composer_draft:<userId>` (`postComposerDraftKey`): a switch hides the other account's draft rather than erasing it, and the author finds it again - no sign-out hook, no timer. The two old unkeyed keys (`canari_post_composer_draft`, `canari_post_draft`) have no provable author, so every draft access DROPS them and logs `[POST_COMPOSER] dropping unowned ...`; they are never adopted. With nobody signed in the draft is neither read nor written. Same class, enumerated and left alone on purpose: `canari_recent_emojis` and the skin tone (a device preference, no authored text), `canari.keyboardHeight.v1` (a measurement of the device), `canari_post_new_form_id` and `canari_pending_contact` (`sessionStorage`, one tab, consumed on the next page). Not `canari_pending_direct_peer`: it STARTS a conversation, so it carries the account that asked and is dropped for any other ([chat](chat-channels-and-membership.md)). Pinned by `postComposerDraft.test.ts`.
 
 ## The blocks preflight erases
 
@@ -2811,7 +2811,7 @@ teardown, the word-selection guard), `PostCard.doubleTap.svelte.test.ts` (one re
 reacted, none when liked or reacted otherwise, the heart's lifetime, a poll option and the action
 bar keep their taps, the mute and failure lines, signed out, a viewer like reaching the card),
 `postReaction.test.ts`, and on the reel side `ReelSlide.doubleTap` and `ReelViewer.like`. **Owed on
-the Mi 9T and the iPhone 12:** [device-verification](../../device-verification.md#dt-a-double-tap-likes-a-post---owed-on-both-phones).
+the Mi 9T and the iPhone 12:** [device-verification](../../device-checks-ui.md#check-dt---a-double-tap-likes-a-post).
 
 ## Scheduled posts: where they show, and the event picker order (2026-10-06)
 
