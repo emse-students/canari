@@ -136,6 +136,34 @@ describe('the responses table, rendered', () => {
     expect(row).not.toContain('o1');
   });
 
+  it('says how a paid answer paid, from the stored shape: online stores no method, cash does', () => {
+    render(
+      [ASSO],
+      [
+        submission({ id: 'on', paymentStatus: 'paid', totalPaid: 500, paymentMethod: null }),
+        submission({ id: 'ca', paymentStatus: 'paid', totalPaid: 500, paymentMethod: 'cash' }),
+        submission({ id: 'fr', paymentStatus: 'paid', totalPaid: 0, paymentMethod: null }),
+      ]
+    );
+    const pills = [...table().querySelectorAll('tbody tr')].map((tr) => tr.textContent ?? '');
+    expect(pills[0]).toContain('· Lydia');
+    expect(pills[1]).toContain('· sur place');
+    expect(pills[2]).not.toContain('·');
+  });
+
+  it('tells the manager a waiting answer whose person paid over capacity is owed a refund', () => {
+    render(
+      [ASSO],
+      [
+        submission({ id: 'w1', paymentStatus: 'waiting', paidTwinOverCapacity: true }),
+        submission({ id: 'w2', paymentStatus: 'waiting' }),
+      ]
+    );
+    const rows = [...table().querySelectorAll('tbody tr')].map((tr) => tr.textContent ?? '');
+    expect(rows[0]).toContain('remboursement dû');
+    expect(rows[1]).not.toContain('remboursement');
+  });
+
   it('gives a paragraph no column, and still shows it in the panel', () => {
     render([WHY], [submission({ answers: { why: 'Parce que le projet porte sur le handicap' } })]);
 

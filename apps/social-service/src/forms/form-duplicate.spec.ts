@@ -168,4 +168,18 @@ describe('form-duplicate', () => {
     expect(trimmedOrNull(undefined)).toBeNull();
     expect(trimmedOrNull(' a1 ')).toBe('a1');
   });
+
+  it('keeps the places of an option quota, under the option new id', () => {
+    const quotaItems = [
+      {
+        id: Q1,
+        label: 'Menu',
+        type: 'single_choice',
+        options: [{ id: O1, label: 'Veggie', quota: 12 }],
+      },
+    ];
+    const map = freshIdMap(quotaItems);
+    const out = remapIds({ items: quotaItems }, map);
+    expect(out.items[0].options).toEqual([{ id: map.get(O1), label: 'Veggie', quota: 12 }]);
+  });
 });
