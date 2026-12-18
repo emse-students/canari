@@ -109,6 +109,7 @@ import { SINGLE_REQUEST_MAX_BYTES, SingleRequestBodyGuard } from './single-reque
 import { handedRetention, mediaRetention, type MediaRetentionDays } from './retention-settings';
 import { requireUploadedFile, uploadedFileBuffer, uploadedFileMime } from './uploaded-file';
 import { RouteParams } from '../common/route-params';
+import { parsePublicAssetName, trueExtensionOf } from './public-asset-name';
 
 const CHUNK_MAX_BYTES = 50 * 1024 * 1024;
 
@@ -596,11 +597,29 @@ export class MediaController {
   // ---------------------------------------------------------------------------
   // GET /media/public/:id - no JWT (nginx should expose only this prefix publicly)
   // ---------------------------------------------------------------------------
+  /**
+   * Serves a public image under its bare id (`public/<id>`, the old address, kept for installed
+   * clients and stored URLs) or under its TRUE name (`public/<id>.webp`): the same object, the same
+   * headers. A name that carries the wrong extension is redirected to the right one, never served
+   * as spelt ({@link parsePublicAssetName}).
+   */
   @Get('public/:id')
-  async downloadPublic(@Param('id') id: string, @Res() res: Response): Promise<void> {
+  async downloadPublic(
+    @Param('id') name: string,
+    @Req() req: Request,
+    @Res() res: Response
+  ): Promise<void> {
+    const { id, extension } = parsePublicAssetName(name);
     const result = await this.mediaService.downloadPublic(id);
     if (result.status !== 'ok' || !result.data) {
       throw new NotFoundException('Media not found');
+    }
+    const truth = trueExtensionOf(result.contentType);
+    if (extension !== null && truth !== null && extension !== truth) {
+      const path = req.originalUrl.split('?')[0].replace(/[^/]+$/, `${id}.${truth}`);
+      this.logger.debug(`public asset ${id} asked as .${extension}, it is .${truth} - redirected`);
+      res.redirect(301, path);
+      return;
     }
     res.setHeader('Content-Type', result.contentType);
     res.setHeader('Content-Length', result.data.length);
