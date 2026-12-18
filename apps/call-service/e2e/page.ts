@@ -7,7 +7,7 @@
  * (`utils/callAudio.ts`), and the ORDER the durable rule requires - each transform assigned in the
  * task that created its sender or transceiver, and in `ontrack` for a transceiver
  * `setRemoteDescription` created, sender included
- * (docs/wiki/durable-rules.md, "Calls, and their record").
+ * (docs/wiki/durable-rules-services-calls-presence-sessions.md, "Calls").
  *
  * What is a stand-in: the keys (fixed test bytes, one per direction as `setKeys` takes them, not an
  * MLS export), the tokens (minted by the driver with the service's own secrets, not by

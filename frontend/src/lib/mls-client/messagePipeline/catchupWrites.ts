@@ -4,7 +4,7 @@
  * frame (~75 ms and ~65 ms on the owner's Android, 148 frames in ~10 s) while the texts of the same
  * drain were already written once, at the window's close.
  *
- * **THE MECHANISM IS THE TEXTS' OWN** ([chat](docs/wiki/frontend/modules/chat.md#a-catch-up-lands-in-one-render-2026-11-24)):
+ * **THE MECHANISM IS THE TEXTS' OWN** ([chat](docs/wiki/frontend/modules/chat-thread-scroll.md)):
  * while a UI-buffering window is open, the frame's handler hands its write to this ledger instead of
  * awaiting it. The window's CLOSE (`onBulkIngestEnd`, the drain's own completion - no clock) writes
  * everything held, once per conversation; a checkpoint's hold writes it first (rows before ratchet),

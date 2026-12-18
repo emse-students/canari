@@ -1,0 +1,118 @@
+# chat-delivery: the background Welcome and how a Welcome travels
+
+## Purpose
+
+How a killed Android phone answers a `welcome_request_pending` push by adding a newcomer without the
+app open, what the server answers it, and how a Welcome reaches the newcomer. It is not the
+foreground add (see [mls-protocol](../protocols/mls-protocol.md)) and not the push transport
+([chat-delivery](chat-delivery.md)).
+
+## Where it lives
+
+| What | Where |
+| --- | --- |
+| The background route | `POST mls/push/send-welcome-and-commit`, `apps/chat-delivery-service/src/controllers/push.controller.ts` (`BackgroundWelcomeAnswer`, `backgroundWelcomeRefusal`) |
+| The commit gate and the Welcome store | `validateCommit`, `answerIfAlreadyAccepted`, `sendWelcome`, `lockWelcomeSeat` in `services/messaging.service.ts` |
+| The foreground commit route | `POST mls/commit` in `controllers/messaging.controller.ts` (`foregroundCommitBody`) |
+| Ending a membership | `endDeviceMemberships` in `utils/group-membership.ts` |
+| Push carriage decision | `decideProtoCarriage`, `inlineProtoBudget` in `services/push-payload.ts` |
+| The phone side | `CanariFirebaseMessagingService.kt` and `push/BackgroundWelcomeAnswer.kt` under `frontend/src-tauri/gen/android`, `commands/mls.rs` and `mobile/background.rs` under `frontend/src-tauri/src` |
+
+## How it works today
+
+**The route's answer is typed.** `201 {status: 'accepted', newEpoch}` after the commit gate accepted;
+`409 {status: 'rejected', reason, currentEpoch?}` otherwise. Reasons: `epoch_mismatch`,
+`concurrent_commit`, `not_a_member`, `awaiting_admission`, `welcome_target_unknown`,
+`welcome_target_not_member`, `admit_redundant`. The phone branches on the token, never on prose.
+
+**The commit and its Welcome are one transaction.** The route hands the Welcome to `validateCommit`
+(`ValidateCommitBody.welcome`). The gate holds its target to the bar of `sendWelcome` (a registered
+device, on the roster or entitled by social-service) before the epoch moves, writes the Welcome row in
+the advance's own transaction and delivers from that row. A failed realtime delivery costs nothing:
+the row is the delivery and the device takes it on its next pull. `POST mls/commit` passes its body
+through the allowlist `foregroundCommitBody`, so a foreground body carrying a `welcome` stores nothing.
+The new epoch's base (`groupInfo`) travels with the commit and is published in the same transaction.
+`validateCommit` fans an accepted commit out itself; the route does not broadcast it again.
+
+**Two refusals come before the gate**: the membership guard (`not_a_member`) and the link ask
+(`awaiting_admission`). Both first ask the commit log whether these exact bytes were already accepted
+at this base from this device (`answerIfAlreadyAccepted`); if so the route answers `accepted`. Any
+other re-add of a removed user, and any push answer to a link's ask, is still refused there.
+
+**The phone stages, then settles.** The phone writes the Add as a staged commit in `mls.bin`
+(`add_members_recorded`) before the commit leaves, then:
+
+- `accepted` merges the stage; a typed `rejected` clears it (except `concurrent_commit`, left for the
+  foreground, because the lock may be this commit's own first copy);
+- a transport failure, a 5xx or an untyped 4xx other than 400 and 413 is `unknown`: nothing is settled
+  and the stage is left for the foreground, which resubmits the recorded commit (the gate answers an
+  accepted one `duplicate`), merges, then sends the Welcome its record owes
+  (`settleUnresolvedCommits` in the frontend MLS client);
+- only a COLD process stages or settles. If the foreground manager is loaded in the process
+  (`live_manager_in_process`) the prepare refuses `warm-process` and sends nothing; the newcomer
+  re-asks every 60 s while its app is open (`requestReAdd`);
+- the KeyPackage is bound to the requester the push named; a package naming another device or an
+  unpinned key is refused before anything is staged (`identity-mismatch`, `signature-key-changed`);
+- the background never catches a stale group up: an `epoch_mismatch` with the server ahead of the base
+  is memoised (`welcome_request_stale.json`, keyed by the digest of `mls.bin`), and so is a refused
+  target; any write to `mls.bin` lifts the memo.
+
+A group holding an unsettled stage is not answered again (`commit-pending`), and the native send
+refuses it typed, so the foreground settles first.
+
+**Welcomes die with the membership.** Every path that ends a device's membership deletes the Welcomes
+queued for it in the same transaction, through `endDeviceMemberships`: member removal or self-leave,
+key-group eviction, account erasure, a deleted, revoked or collected device, `DELETE
+mls/device-memberships/...` and `mls/groups/:groupId/force_leave`. Not on a kick back to `pending` and
+not on the stale-pending purge: there the person stays on the roster and the queued Welcome is owed.
+
+**A removal and a Welcome store serialise on the target's roster row.** `addGroupMember` and
+`removeGroupMember` take the group seat lock, then `dm_group_members`, then the interval, queued
+Welcomes and device rows, in that order. Both Welcome stores (`validateCommit` and `sendWelcome`'s
+`enqueueForLiveGroup`) re-read the target's `dm_group_members` row `FOR SHARE` before writing
+(`lockWelcomeSeat`): a removal that committed first refuses the store `welcome_target_not_member`, a
+store that got there first has its Welcome deleted by the removal. A key-distribution group has no
+roster row here, so its target is checked by the entitlement read.
+
+**A Welcome is carried by reference.** `decideProtoCarriage` returns a typed `ProtoCarriage`:
+`inlined` (fits the FCM 4096 B data map), `by-reference` (every Welcome, and key material over the
+budget, reason `welcome` or `key-material`, debug line), `long-frame` (a message too long even beside
+empty names, debug), `over-budget` (would have fit with empty names: the fixed fields grew, WARN),
+`empty`. The Android reader fetches the whole bundle (ciphertext and ratchet tree) through
+`/api/mls/push/fetch-proto` by `queuedMessageId` whatever the push inlined, and the iOS notification
+extension processes no Welcome.
+
+## Rules in force
+
+- A Welcome is stored in the transaction that advances the epoch, because a commit without its Welcome
+  leaves the newcomer in the tree unreachable and every holder answers `already-member`.
+- Only the background route may carry a `welcome` with a commit, because `foregroundCommitBody` is an
+  allowlist and an undeclared door would store Welcomes unchecked.
+- The phone merges a staged Add only on `accepted`, because guessing either way forks its state from
+  the group.
+- Only 400 and 413 clear a stage among untyped statuses, because they refuse the bytes and so every
+  wire copy alike; Android silently retries a POST, so any other status may describe a copy.
+- Only a cold process stages or settles, because a loaded foreground manager would overwrite the stage
+  at its next checkpoint while the server holds the commit.
+- A membership-ending path deletes the device's queued Welcomes in its own transaction, because a
+  device pulls its queue whatever the roster says and would enter the epoch the Welcome was built for.
+- The helper `endDeviceMemberships` refuses an empty `userId`, and an empty `deviceId` or `groupId`
+  when the scope names one, because a criterion left out of a delete widens it to every row.
+- A Welcome is never inlined, because the ratchet tree never rides in the push and the reader fetches
+  anyway.
+
+## How to verify
+
+- `push.controller.welcome-commit.spec.ts`, `messaging.welcome-membership.spec.ts`,
+  `messaging.welcome-wake.spec.ts`, `members.controller.lock-order.spec.ts` (reads the lock order off
+  the generated SQL; it proves the order, not the wait), `push-payload.spec.ts`,
+  `queuedDelivery.onePolicy.spec.ts`.
+- Logs: `[BG_WELCOME][<trace>]` in the route; `[PUSH_WAKE] served queued=...` on a fetch.
+- Phone side: the JVM tests of `BackgroundWelcomeAnswer` and the Rust tests under
+  `frontend/src-tauri/src/commands/mls.rs`.
+
+## See also
+
+[chat-delivery](chat-delivery.md), [roster and invitations](chat-delivery-mls-roster.md),
+[mls-protocol](../protocols/mls-protocol.md),
+[mls-recovery-ladder](../protocols/mls-recovery-ladder.md).

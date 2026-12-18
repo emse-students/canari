@@ -3,7 +3,7 @@
  * OUTSIDE the object store the nightly backup reads.
  *
  * WHY A SECOND NODE (slice 4 of moving media-service's state off the replica,
- * docs/wiki/services/media-service.md "Slice 4"; live replays D2 of 2026-11-09: "replays are never in
+ * docs/wiki/services/media-state-postgres.md "Moving the state to Postgres (owner, 2026-12-05)"; live replays D2 of 2026-11-09: "replays are never in
  * backups"). `backup-objects.sh` snapshots the whole `garage_data` volume, and Garage keeps an object
  * as content-addressed blocks rather than under its key, so no bucket or prefix of THAT node can be
  * left out of a snapshot - the "prefix the backup excludes" decided on 2026-12-05 cannot be honoured

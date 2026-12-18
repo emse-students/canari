@@ -1,6 +1,6 @@
 /**
  * The member half of an unnamed group's label: read from the tree on sight and after every change,
- * the newest read winning (docs/wiki/frontend/modules/chat.md#one-new-discussion-panel).
+ * the newest read winning (docs/wiki/frontend/modules/chat-new-conversations.md).
  */
 import { afterEach, describe, expect, it, vi } from 'vitest';
 

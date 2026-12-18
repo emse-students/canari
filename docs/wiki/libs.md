@@ -91,7 +91,7 @@ The same trade `shared-ts` was deleted over applies here, and it is the same par
 
 The presence-audience question (WP-PRESENCE, 2026-10-18): `POST /api/presence` asks chat-delivery and
 social-service `{ viewerId, userIds }` and takes the union of the answers
-([chat-gateway](services/chat-gateway.md#who-may-see-whose-presence-wp-presence-2026-10-18)). Same
+([chat-gateway](services/chat-gateway-presence.md#who-may-see-whose-presence)). Same
 two mechanisms as above: the two services validate it with ONE byte-identical module,
 `src/utils/presence-audience.ts` (declared in `declared-duplicates.mjs`, ONE spec in chat-delivery
 proving both copies - [test-suite-reform](test-suite-reform.md#72-the-declared-copies-deleted-2026-10-21)),
@@ -188,7 +188,7 @@ dependency and the gateway's source contained no `shared_rust`; no TypeScript im
 bindings. The one consumer that ever existed - the gateway's Kafka subscriber - never used the
 constant, nor even its spelling: it subscribed to `post.created` while `TOPIC_POST_CREATED` is
 `post_created`, so a producer written against this crate would have published past its only reader.
-See [chat-gateway](services/chat-gateway.md#no-kafka-consumer-and-no-broker---removed-2026-08-31).
+See [chat-gateway](services/chat-gateway.md#rules-in-force).
 
 It cost the same shape of tax `shared-ts` did: a CI matrix entry with its own change-propagation
 flag, two CD path filters, a Dependabot directory, a CODEOWNERS line, a `git add` in the version

@@ -2,7 +2,7 @@
 
 /**
  * THE MEDIA INDEX AGAINST A REAL POSTGRESQL - migration 001 included (media-index.ts,
- * media-index-postgres.ts; docs/wiki/services/media-service.md, "Moving the state to Postgres").
+ * media-index-postgres.ts; docs/wiki/services/media-state-postgres.md, "Moving the state to Postgres (owner, 2026-12-05)").
  *
  * What only a real database can judge: the advisory lock ordering two replicas' sections, the
  * `lock_timeout` bound turning a stuck wait into a refusal, the jsonb round trip, the NULL row that

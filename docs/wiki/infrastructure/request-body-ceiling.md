@@ -4,7 +4,7 @@
 service sees the request, a JSON body that flattens to more than **1000 arguments**
 (`SecArgumentsLimit`, rule message `too_many_args`). It appeared with the CrowdSec 1.8.2 to 1.8.3
 upgrade of the host. We conform to it and do not touch the host
-([shared-host rules](../durable-rules.md#the-shared-host-and-what-it-does-to-every-operation---estate-migration)).
+([shared-host rules](../durable-rules-shared-host.md)).
 The sibling limit, on the size of a body in bytes, is [host-waf-body-limit](host-waf-body-limit.md).
 
 ## The counting rule (measured with curl against the host)

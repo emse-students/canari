@@ -191,7 +191,7 @@ leaf` sighting stays as a reproduction pointer, not a defect.
 ## A roster seat without a Welcome - the typed reason (prod, 2026-09-01; closed 2026-12-07)
 
 The inviter carries a typed reason per skipped KeyPackage (`SkippedKeyPackageReason`; mechanism in
-[chat-delivery](../services/chat-delivery.md#a-roster-seat-is-not-a-key-and-only-a-welcome-tells-the-two-apart)).
+[chat-delivery](../services/chat-delivery-mls-roster.md#how-it-works-today)).
 Since 2026-12-07 it reaches the server: the inviter posts it after the Add, the seat stores it
 (`skippedReason`, migration 063, additive) and the hourly `reportStrandedDeviceMemberships` prints a
 per-reason breakdown of the never-added seats. The client still CANNOT say last-resort vs one-time (the
@@ -202,7 +202,7 @@ all four of the peer's web devices showed 0 one-time packages) or a rejected pac
 ## The placeholder and the MLS tree
 
 The defect, guards of 2026-08-28 and hand cleanup of 2026-08-30 are in `CHANGELOG.md` and on
-[chat-delivery](../services/chat-delivery.md#the-placeholder-that-took-a-conversations-first-seat-cleaned-by-hand-2026-08-30).
+[chat-delivery](../services/chat-delivery-devices.md).
 The server estate is zero on all four tables; MULTI-8 `PASS` 2026-09-07 measured the live behaviour
 clean. A server row is not the MLS tree: if a commit ever Added the placeholder only a Remove commit from
 a member drops it. The group `7da231f8` sat at epoch 118 and the placeholder
@@ -308,7 +308,7 @@ Read off the Pixel 6a: 45 `GET /api/presence` in seven minutes, one every ten se
 (`createPausableInterval(checkPresenceNow, 10_000)` in `presenceStore.ts`, still so on 2026-10-04), on a
 client already holding a live WebSocket. The `pong` WARN half is fixed (`isHeartbeatFrame`). The design
 decision a push needed was taken on 2026-10-18 (presence is visible only to people sharing a conversation
-or a community) and the server read ENFORCES it ([chat-gateway](../services/chat-gateway.md#who-may-see-whose-presence-wp-presence-2026-10-18)).
+or a community) and the server read ENFORCES it ([chat-gateway](../services/chat-gateway-presence.md#who-may-see-whose-presence)).
 The push itself is still to build: the gateway emits no presence transition today, and that page says
 what replacing the interval takes.
 

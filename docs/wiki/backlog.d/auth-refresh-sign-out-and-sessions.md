@@ -80,7 +80,7 @@ releases the row (`releaseSettledRefusedRow`, `apps/social-service/src/forms/for
 form filled in between answers "Form is full" to the payer who was retrying. **Owed:** a decision whether the retry
 marks the row as being settled (durable state the release honours) rather than relying on the take-back, and a
 seat-hold test interleaving the poll with `duringCancel`. Payments mechanism:
-[payments](../frontend/modules/payments.md), [core-service](../services/core-service.md#payments-stripe--lydia).
+[payments](../frontend/modules/payments.md), [core-service](../services/core-service.md#payments-lydia).
 
 ### P3 - the WebSocket credential moves out of the URL (design improvement, 2026-11-13)
 

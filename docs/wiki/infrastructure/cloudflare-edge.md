@@ -107,7 +107,7 @@ served to every visitor of that minute.
 **Why each source is there** is written once, beside the directives, in `cspPolicy.js`. The ones a
 narrowing must not touch: `'wasm-unsafe-eval'` (`WebAssembly.instantiate` of the MLS engine - without
 it every encrypted conversation stops), `img-src https:` (a GIF pasted from any host is drawn
-directly, owner decision 2026-10-18, [chat](../frontend/modules/chat.md#the-gif-relay-no-readers-browser-asks-klipy-for-a-gif-2026-10-18)),
+directly, owner decision 2026-10-18, [chat](../frontend/modules/chat-gif.md)),
 and `style-src 'unsafe-inline'` (Svelte `style=` attributes; styles cannot run code). `connect-src`
 names no bare `ws:`/`wss:` any more: both WebSockets are same-origin, and the estate's own `wss://`
 names are listed, because `'self'` matches `wss:` only under CSP Level 3 (an older Safari).
@@ -191,10 +191,10 @@ old value after the other two are updated. One definition makes that impossible.
 `frontend/src/lib/security/csp.test.ts` asserts the invariants: one declaration per snippet, more
 than one `include`, the three policies above free of `'unsafe-inline'`/`'unsafe-eval'`, KLIPY's GIF host `static.klipy.com` present in `connect-src` and its search API
 `api.klipy.com` ABSENT (the search goes through chat-delivery since 2026-10-16,
-[chat](../frontend/modules/chat.md#the-gif-search-goes-through-canari-2026-10-16)), and no bare
+[chat](../frontend/modules/chat-gif.md)), and no bare
 scheme there. Since the GIF relay (2026-10-18) the current bundle reads no byte from
 `static.klipy.com` either; the host stays listed for a web tab still on an older bundle
-([chat](../frontend/modules/chat.md#the-gif-relay-no-readers-browser-asks-klipy-for-a-gif-2026-10-18)). It lives in the
+([chat](../frontend/modules/chat-gif.md)). It lives in the
 frontend suite on purpose - what invalidates the policy is frontend code calling a host nobody
 added.
 
@@ -467,7 +467,7 @@ does not cross it and is not limited, and nothing downstream is (frontend nginx 
 50 MB). The repair is a body-size limit and unbuffered request proxying in the relay's server blocks,
 which are hand-written on the relay and not in this repository (owed to the user).
 
-The client no longer retries a 413 (#1583, [chat](../frontend/modules/chat.md#a-413-ends-the-entry-2026-10-08)):
+The client no longer retries a 413 (#1583, [chat](../frontend/modules/chat-outbox-sending.md)):
 the entry ends with a visible notice. The client sends a media as ONE `POST /api/media/upload` and only
 chunks above `CHUNK_SIZE = 50 MB` (`media.ts`). Dropping `CHUNK_SIZE` under 1 MiB to dodge a
 one-line misconfiguration on a retiring relay is NOT recommended; the 301 on documents already moves

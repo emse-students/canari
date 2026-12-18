@@ -2137,6 +2137,18 @@ different commits. Production is deployed by the release's `v<version>`; dev by 
 
 `ci.yml` has a top-level `concurrency`: the group is the pull request's number and `cancel-in-progress` is on, for the `pull_request` event ONLY. Every other event (`push` on `main`, `workflow_dispatch`) gets a group of its own, the run id, so it is neither cancelled nor serialised: `release-preflight.sh` reads their `CI passed` as the verdict on a commit. A check belongs to a commit, so the cancelled run's failed `CI passed` stays on the replaced head and the new head has its own; `arm-auto-merge.yml` arms the pull request and reads the newest `CI passed` ON THE HEAD IT JUDGED. `ci.yml` listens to the default `pull_request` types and never reads the draft flag, so `ready_for_review` starts no run and the draft's finished results are the ready pull request's. `ci-passed-gate.test.mjs` evaluates the two expressions for each event and asserts all of this.
 
+## A green on main covers everything since the last green (2026-12-18)
+
+**The defect.** `ci-scopes.sh` skips every job whose paths the change-set does not touch, and `CI passed` accepts `skipped`. On a push the change-set was measured against the PARENT, so a commit whose parent was red inherited nothing. 2026-12-18: `6341384` did not compile the frontend (two merges each added the same import, and a form read a string another had added), the next commit `34b7ac3` changed store text only, every frontend job was `skipped`, and `CI passed` was **green** on a tree that did not compile. `release-preflight.sh` gate 3 reads exactly that check, so an alpha cut on `34b7ac3` would have passed.
+
+**The rule.** On a push (and `workflow_dispatch`), `.github/scripts/ci-base.sh` measures the change-set against the NEAREST FIRST-PARENT ANCESTOR, starting at the push's `before`, whose own `CI` run concluded `success` (read from `actions/runs?head_sha=`, permission `actions: read`). Induction closes the gap: a green on `main` is only ever given by a run that covered every job owed since the last green. A pull request is unchanged (its base branch; the merge result is re-judged on the push).
+
+**What it costs.** Nothing while main is healthy: the parent is green, so the base is the parent, the diff is the same, and a docs-only merge still skips the frontend. After a red, pending or never-run parent (a release-land commit gets no CI run of its own) the next run's change-set widens to cover it, once. An API error, or no green within 50 commits, widens to run everything and logs a `WARNING`: the answer only ever widens, never narrows.
+
+**Why this option and not "`CI passed` also requires the parent's verdict".** That makes a child red for a defect it did not introduce, and the repair commit then reads red too because ITS parent is red, so a red parent is never cured by its own fix. Widening the scope keeps each commit's verdict about what it ships, and makes the repair prove itself: it runs the jobs the red one failed. No owner-only file changed: `release-preflight.sh` still reads `CI passed`, which is now truthful.
+
+**Asserted by** `.github/scripts/tests/ci-base.test.sh` (in `make test-ci-scripts`): it replays red parent then docs-only child with the real scripts and a stubbed `gh` and checks the child owes the frontend; a mutation that stops at the parent fails it.
+
 ## Hosted runners are pinned to `ubuntu-24.04`, never `ubuntu-latest` (2026-10-18)
 
 GitHub moves `ubuntu-latest` to Ubuntu 26 on 2026-10-19. Every hosted job now says `runs-on: ubuntu-24.04`,
@@ -4040,10 +4052,11 @@ Every check dropped from the hooks is covered by the CI job named for it in the 
 
 ### One copy of every command
 
-Three scripts, and nothing else names a check's command:
+Four scripts, and nothing else names a check's command:
 
 | Script | Answers | Called by |
 | --- | --- | --- |
+| `.github/scripts/ci-base.sh` | WHICH commit the range is measured against (a push: the nearest green ancestor, [why](#a-green-on-main-covers-everything-since-the-last-green-2026-12-18)) | the `changes` job of `ci.yml` |
 | `.github/scripts/ci-scopes.sh` | WHICH areas a range touches (`frontend=true`, the rust matrix...) | the `changes` job of `ci.yml`, and the pre-push |
 | `.github/scripts/checks.sh` | HOW a check runs (`rust <crate> [step]`, `ts <svc> [step]`, `frontend-lint`, `frontend-lint-changed`, `dead-code`, `frontend-test`, `frontend-build`, `mls-wasm-build`/`verify`, `lockfile-version`, `tauri-parity`) | `ci.yml`, the hooks, `local-ci.sh` |
 | `.github/scripts/local-ci.sh` | WHEN a check runs locally: `commit`, `push`, `all` (`make run-ci`), and `JOB_TIERS`, the tier of every `ci.yml` job | `.husky/pre-commit`, `.husky/pre-push`, the Makefile |

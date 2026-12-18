@@ -4,7 +4,7 @@ target: 1.11.2
 
 ### P2 - a media reopened after its retention expiry is re-uploaded from the device
 
-**Decided by the owner, 2026-12-10** ([decision](../decisions/2026-12-10/media-cache-follows-the-cap.md#the-second-half-a-reopened-media-that-expired-is-re-uploaded-owner-2026-12-10-planned-for-1102)); charter principle 2. The local cache follows the cap (#4713) and the touch-on-read half exists (`mediaTouch.ts`); nothing re-uploads yet (no client code reads the `retention_expired` / `reel_expired` tombstone reasons, defined in `apps/media-service/src/media/media.service.ts`). Facts: [media-service](../services/media-service.md#the-local-copy-follows-the-cap-owner-2026-12-10).
+**Decided by the owner, 2026-12-10** ([decision](../decisions/2026-12-10/media-cache-follows-the-cap.md#the-second-half-a-reopened-media-that-expired-is-re-uploaded-owner-2026-12-10-planned-for-1102)); charter principle 2. The local cache follows the cap (#4713) and the touch-on-read half exists (`mediaTouch.ts`); nothing re-uploads yet (no client code reads the `retention_expired` / `reel_expired` tombstone reasons, defined in `apps/media-service/src/media/media.service.ts`). Facts: [media-service](../services/media-retention.md).
 
 - **Trigger:** the member opens a media from the local ciphertext cache and the media route answers 410 with reason `retention_expired` or `reel_expired`. Never for `manual_delete`, `reel_deleted`, `reel_moderated`; the reason is read from the tombstone, never from a message string.
 - **Server:** a re-upload-under-same-id route gated on a retention tombstone for that id (exists 90 days after the purge), conversation membership (or the reel's audience), and idempotence (a second upload for a restored id answers success with no second write). Size and hash check against the tombstone if it keeps one. Logs at entry, each refusal and the restore.
@@ -24,7 +24,7 @@ Documented residual of (g): the reconciler registers an object no entry names as
 
 ### P2 - media reclaim: read the dry-runs on dev, then flip the four switches and run the reclassification
 
-The mechanisms shipped dark ([media-service](../services/media-service.md#reclaiming-stored-media-reliable-deletes-and-two-reconcilers-owner-2026-12-09)). Left, all the lead's to take the day the pre-release is on dev:
+The mechanisms shipped dark ([media-service](../services/media-reclaim-and-erasure.md#reclaiming-public-images-and-vault-documents-deletes-are-reliable)). Left, all the lead's to take the day the pre-release is on dev:
 
 - Read one outbox drain on dev (a delete that fails, then recovers) and the `[MEDIA_RECLAIM]` and orphan report lines: the counts must look like garbage, never like the index.
 - Read one dry-run drain page: the queue is paged by a cursor, so repeated runs cover every queued row.

@@ -15,7 +15,7 @@
  *    answer is answered again with the same `mediaId`.
  *
  * NOTHING OF A SESSION LIVES IN THIS PROCESS (slice 3 of moving media-service's state to Postgres,
- * docs/wiki/services/media-service.md, "Slice 3: the upload sessions"). The session and its parts are
+ * docs/wiki/services/media-state-postgres.md, "Moving the state to Postgres (owner, 2026-12-05)"). The session and its parts are
  * rows ({@link UploadSessionStore}, reached through the index's store), the staged bytes are objects
  * under `upload-staging/`, and the reservation is a ledger row owned by the SESSION - so any replica
  * takes the next part, answers the status or runs the `complete`, and a restart forgets nothing.

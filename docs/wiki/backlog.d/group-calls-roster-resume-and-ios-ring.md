@@ -25,7 +25,7 @@ one iPhone 12 reading with biometrics and one with "stay signed in" (the caller'
 ### P2 - group calls: what is left after the mesh client half and the SFU leg module
 
 Design and what was built: [the decision record](../decisions/group-calls-p2p-mesh-up-to-4-audio-3-video-decided-2026-10-31.md)
-(WP-GC2 to WP-GC5); the mesh readings passed on dev ([readings](../device-verification.md#the-group-call-mesh-readings-of-2026-12-14-on-dev)).
+(WP-GC2 to WP-GC5); the mesh readings passed on dev ([readings](../device-verification.md)).
 Left is the SFU part, in order, before `call_relay = cloudflare` can be read on dev:
 
 1. **`CallService` wiring of the `cloudflare` flavour is incomplete.** Nothing in `CallService.ts` calls

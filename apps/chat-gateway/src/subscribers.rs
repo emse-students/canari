@@ -18,8 +18,8 @@ fn base64_decode_to_string(input: &str) -> Option<String> {
 /// `serverTimestamp` a live message is ordered by, the server clock a mark may not pass. It was not
 /// forwarded, so only a PULLED frame carried it: every live read mark on the server's clock was
 /// refused ("the frame carries no server time to bound it") and a DM read between two online
-/// devices never showed (docs/wiki/frontend/modules/chat.md, "Conversations are ordered by the
-/// server's clock"). Forwarded as published when it is a string (chat-delivery's ISO instant) or a
+/// devices never showed (docs/wiki/frontend/modules/chat-conversation-list.md, "One clock per
+/// message"). Forwarded as published when it is a string (chat-delivery's ISO instant) or a
 /// number (epoch ms) - the two shapes the client's `parseServerTimestampMs` reads. Absent upstream,
 /// it is absent here - never invented; present with any other type, it is dropped and said, since a
 /// producer writing it that way breaks every live read mark again.
