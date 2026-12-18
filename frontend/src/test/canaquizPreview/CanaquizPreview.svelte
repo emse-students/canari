@@ -11,6 +11,8 @@
   const screen = $derived(page.url.searchParams.get('screen') ?? 'lobby');
   const view = $derived(page.url.searchParams.get('view') ?? 'host');
   const game = $derived(fixture(screen));
+  /** `?back=1`: the arrow a signed-in member gets (a guest on `/q` has none). */
+  const backHref = $derived(page.url.searchParams.get('back') ? '/canaquiz' : undefined);
   // Keep the fixture's clock frozen: the screens age `serverNow` by the time since this stamp.
   let now = $state(Date.now());
   $effect(() => {
@@ -37,13 +39,14 @@
 </script>
 
 {#if view === 'join'}
-  <JoinFlow initialCode="K7M2QX" onJoin={async () => {}} />
+  <JoinFlow initialCode="K7M2QX" onJoin={async () => {}} {backHref} />
 {:else if view === 'phone'}
   <PhoneScreen
     {game}
     character={{ ...DEFAULT_CHARACTER }}
     fetchedAt={now}
     onAnswer={() => {}}
+    {backHref}
     still
   />
 {:else}
