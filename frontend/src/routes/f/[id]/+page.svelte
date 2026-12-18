@@ -228,7 +228,7 @@
     if (uploadingFiles.size > 0) {
       // Refused, not queued: an optional file would otherwise go out empty while the guest thinks it is attached.
       Log.d('PublicForm', `submit refused: ${uploadingFiles.size} file(s) still uploading`);
-      error = m.form_file_wait_upload();
+      error = m.form_guest_file_wait_upload();
       return;
     }
     const missing = firstMissingAnswer(visibleItems, selections, gridSwitch);
