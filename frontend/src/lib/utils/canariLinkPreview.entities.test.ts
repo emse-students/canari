@@ -11,10 +11,18 @@ vi.mock('$lib/minesweeper/api', () => ({
   fetchMinesweeperReplay: vi.fn(),
   formatDurationMs: () => '1:23.4',
 }));
-vi.mock('$lib/utils/users/displayName', () => ({
-  resolveUserDisplayName: vi.fn(),
-  getUserDisplayNameSync: (_id: string, fallback: string) => fallback,
-}));
+vi.mock('$lib/utils/users/displayName', async (orig) => {
+  const actual = await orig<typeof import('$lib/utils/users/displayName')>();
+  return {
+    ...actual,
+    resolveUserDisplayName: vi.fn(),
+    getUserDisplayNameSync: (_id: string, fallback: string) => fallback,
+  };
+});
+vi.mock('$lib/stores/user', async (orig) => {
+  const actual = await orig<typeof import('$lib/stores/user')>();
+  return { ...actual, fetchUserProfile: vi.fn() };
+});
 
 const assoApi = (await import('$lib/associations/api')) as unknown as {
   getAssociation: ReturnType<typeof vi.fn>;
@@ -31,6 +39,10 @@ const mines = (await import('$lib/minesweeper/api')) as unknown as {
 };
 const names = (await import('$lib/utils/users/displayName')) as unknown as {
   resolveUserDisplayName: ReturnType<typeof vi.fn>;
+};
+const users = (await import('$lib/stores/user')) as unknown as {
+  fetchUserProfile: ReturnType<typeof vi.fn>;
+  UserProfileFetchError: new (status: number) => Error;
 };
 const { ApiRefusalError } = await import('$lib/utils/apiRefusalError');
 const { fetchCanariLinkPreview } = await import('./canariLinkPreview');
@@ -49,7 +61,7 @@ describe('the cards of the entities a link can name', () => {
   });
 
   it('draws a minesweeper player with their name, their photo and the game', async () => {
-    names.resolveUserDisplayName.mockResolvedValue('Camille D');
+    users.fetchUserProfile.mockResolvedValue({ firstName: 'Camille', lastName: 'D' });
     const card = await fetchCanariLinkPreview(fresh('/games/player/ID'));
     expect(card).toMatchObject({
       kind: 'game',
@@ -60,14 +72,35 @@ describe('the cards of the entities a link can name', () => {
     expect(card?.imageUrl).toBeTruthy();
   });
 
-  it('draws the SAME page card for a player the viewer cannot read and for one that does not exist', async () => {
-    names.resolveUserDisplayName.mockResolvedValue(null);
+  it('draws the SAME page card, with no photo, for a refused, an absent and a nameless player', async () => {
+    users.fetchUserProfile.mockRejectedValueOnce(new users.UserProfileFetchError(403));
     const refused = await fetchCanariLinkPreview(fresh('/games/player/ID'));
-    names.resolveUserDisplayName.mockRejectedValue(new ApiRefusalError(404, null, 'gone'));
+    users.fetchUserProfile.mockRejectedValueOnce(new users.UserProfileFetchError(404));
     const unknown = await fetchCanariLinkPreview(fresh('/games/player/ID'));
+    users.fetchUserProfile.mockResolvedValueOnce({ firstName: '', lastName: null });
+    const nameless = await fetchCanariLinkPreview(fresh('/games/player/ID'));
     expect(refused).toEqual(unknown);
+    expect(refused).toEqual(nameless);
     expect(refused).toMatchObject({ kind: 'route', title: 'Démineur', icon: 'gamepad' });
-    expect(JSON.stringify(refused)).not.toContain('Camille');
+    expect(refused?.imageUrl ?? null).toBeNull();
+    expect(JSON.stringify(refused)).not.toContain('nconnu');
+  });
+
+  it('does not cache a player card as unreadable when the network failed: the next card asks again', async () => {
+    users.fetchUserProfile.mockRejectedValueOnce(new TypeError('offline'));
+    const href = fresh('/games/player/ID');
+    expect(await fetchCanariLinkPreview(href)).toMatchObject({ kind: 'route' });
+    users.fetchUserProfile.mockResolvedValueOnce({ firstName: 'Camille', lastName: 'D' });
+    expect(await fetchCanariLinkPreview(href)).toMatchObject({ kind: 'game', title: 'Camille D' });
+  });
+
+  it('caches a player card that the server answered unreadable', async () => {
+    users.fetchUserProfile.mockRejectedValueOnce(new users.UserProfileFetchError(404));
+    const href = fresh('/games/player/ID');
+    await fetchCanariLinkPreview(href);
+    users.fetchUserProfile.mockResolvedValue({ firstName: 'Camille', lastName: 'D' });
+    expect(await fetchCanariLinkPreview(href)).toMatchObject({ kind: 'route' });
+    expect(users.fetchUserProfile).toHaveBeenCalledTimes(1);
   });
 
   it('draws a replay only when the viewer may read it', async () => {

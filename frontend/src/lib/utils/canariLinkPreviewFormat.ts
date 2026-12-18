@@ -105,7 +105,7 @@ export function parseCanariLinkTarget(href: string): CanariLinkTarget | null {
   if (player) return { kind: 'game-player', userId: player[1] };
 
   const gameScore = pathname.match(/^\/games\/(replay|profile)\/([^/]+)$/);
-  if (gameScore) {
+  if (gameScore && isUuidLike(gameScore[2])) {
     return {
       kind: 'game-score',
       scoreId: gameScore[2],
@@ -126,7 +126,7 @@ export function parseCanariLinkTarget(href: string): CanariLinkTarget | null {
 
   // `manage` and `edit` are a manager's screens: named by the route, never by the space.
   const space = pathname.match(/^\/bookings\/spaces\/([^/]+)$/);
-  if (space) return { kind: 'booking-space', spaceId: space[1] };
+  if (space && isUuidLike(space[1])) return { kind: 'booking-space', spaceId: space[1] };
 
   // A page the app names gets its own name and its section's icon; one it does not know keeps the
   // generic word and no icon (`canariLinkRoutes.coverage.test.ts` keeps that list empty).

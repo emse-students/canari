@@ -4,7 +4,8 @@ import { SETTINGS_SECTIONS } from '$lib/settings/settingsSections';
 import { PROFILE_SECTIONS } from '$lib/profile/profileSections';
 import { m } from '$lib/paraglide/messages';
 import { parseCanariLinkTarget } from './canariLinkPreviewFormat';
-import { routeIconFor, routeNameFor } from './canariLinkRoutes';
+import { SITE } from '$lib/seo/site';
+import { isNeutralRoute, routeIconFor, routeNameFor } from './canariLinkRoutes';
 
 /**
  * EVERY PAGE OF THE APP HAS A CARD (owner, 2026-12-17: a link to a minesweeper player drew
@@ -53,6 +54,12 @@ describe('every page of the route tree has a card', () => {
         return;
       }
       expect(named, `${path} falls to "Lien": name it in resolveSeoForPath`).toBe(true);
+      // A page that must look like nothing is the brand with no glyph, never a section card.
+      if (isNeutralRoute(path)) {
+        expect(target.label, path).toBe(SITE.name);
+        expect(target.icon, path).toBeNull();
+        return;
+      }
       expect(
         target.icon,
         `${path} has no section icon: add its prefix to SECTION_ICONS`
@@ -109,6 +116,21 @@ describe('what each entity address reads as', () => {
     expect(at(`/bookings/spaces/${ID}/edit`)?.kind).toBe('route');
     expect(at('/associations/bde/edit')?.kind).toBe('route');
     expect(at('/associations/bde/calendar')).toEqual({ kind: 'association', slug: 'bde' });
+  });
+
+  it('gives the reporting scheme and the bureau live lines no icon and the brand name', () => {
+    for (const path of ['/vss', `/vss/${ID}`, '/vss/follow-up', '/live-reports']) {
+      expect(routeIconFor(path), path).toBeNull();
+      expect(routeNameFor(path), path).toBe(SITE.name);
+      const target = at(path);
+      expect(target, path).toMatchObject({ kind: 'route', label: SITE.name, icon: null });
+    }
+  });
+
+  it('keeps a space or a score with a malformed id out of the entity cards', () => {
+    expect(at('/bookings/spaces/not-an-id')?.kind).toBe('route');
+    expect(at('/games/replay/not-an-id')?.kind).toBe('route');
+    expect(at('/games/profile/not-an-id')?.kind).toBe('route');
   });
 
   it('gives a page its section icon and its name', () => {

@@ -64,10 +64,6 @@ const SECTION_ICONS: ReadonlyArray<readonly [string, LinkIconKey]> = [
   ['/admin', 'shield'],
   ['/search', 'search'],
   ['/lives', 'radio'],
-  // The bureau's reported live chat lines: a live's moderation, so the live's glyph.
-  ['/live-reports', 'radio'],
-  // The abuse-reporting scheme (VSS): a protective service, so the shield glyph.
-  ['/vss', 'shield'],
   ['/associations', 'building'],
   ['/lists', 'building'],
   ['/institutions', 'building'],
@@ -83,8 +79,24 @@ const SECTION_ICONS: ReadonlyArray<readonly [string, LinkIconKey]> = [
   ['/app-shell', 'house'],
 ];
 
+/**
+ * Pages whose card must look like nothing (the rule of `seo/resolve.ts` for the VSS tab: someone
+ * else may be looking at the screen, and a link may sit in a chat they can read): the brand name
+ * and no glyph. The reporting scheme and the bureau's reported live lines.
+ */
+const NEUTRAL_PREFIXES: readonly string[] = ['/vss', '/live-reports'];
+
+/** True for a page that must not announce itself in a card. */
+export function isNeutralRoute(pathname: string): boolean {
+  return NEUTRAL_PREFIXES.some(
+    (prefix) => pathname === prefix || pathname.startsWith(`${prefix}/`)
+  );
+}
+
 /** The section icon of a pathname, or null for a path no section owns (the root is the house). */
 export function routeIconFor(pathname: string): LinkIconKey | null {
+  if (isNeutralRoute(pathname)) return null;
+
   if (pathname === '/' || pathname === '') return 'house';
   for (const [prefix, icon] of SECTION_ICONS) {
     if (pathname === prefix || pathname.startsWith(`${prefix}/`)) return icon;
@@ -112,6 +124,7 @@ const SECTION_NAMES: ReadonlyArray<readonly [string, () => string]> = [
  * not know this page", not a name.
  */
 export function routeNameFor(pathname: string): string | null {
+  if (isNeutralRoute(pathname)) return SITE.name;
   const label = routeLabelOrNull(pathname);
   if (label) return label;
   const title = resolveSeoForPath(pathname).title;

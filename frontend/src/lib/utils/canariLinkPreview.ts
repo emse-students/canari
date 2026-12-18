@@ -43,7 +43,12 @@ import {
   type CanariLinkPreview,
   type CanariLinkTarget,
 } from '$lib/utils/canariLinkPreviewFormat';
-import { getUserDisplayNameSync, resolveUserDisplayName } from '$lib/utils/users/displayName';
+import {
+  formatProfileDisplayName,
+  getUserDisplayNameSync,
+  resolveUserDisplayName,
+} from '$lib/utils/users/displayName';
+import { fetchUserProfile, UserProfileFetchError } from '$lib/stores/user';
 
 export type { CanariLinkPreview, CanariLinkTarget } from '$lib/utils/canariLinkPreviewFormat';
 export {
@@ -259,14 +264,37 @@ async function fetchEventPreview(eventId: string): Promise<CanariLinkPreview> {
   };
 }
 
+/** Whether a profile carries a name the viewer may be shown (the unknown-user label is not one). */
+function profileNamed(profile: {
+  firstName?: string | null;
+  lastName?: string | null;
+  displayName?: string | null;
+}): boolean {
+  return Boolean(
+    profile.firstName?.trim() || profile.lastName?.trim() || profile.displayName?.trim()
+  );
+}
+
 /** A player's minesweeper page: their name (read with the viewer's rights) and their photo. */
 async function fetchGamePlayerPreview(userId: string): Promise<CanariLinkPreview> {
-  const name = await resolveUserDisplayName(userId).catch((err: unknown) => {
-    Log.d('LINK_PREVIEW', `player ${userId}: name not resolved: ${String(err)}`);
-    return null;
-  });
-  // No name the viewer may read: the page card, never the id dressed as a name.
-  if (!name) throw new UnreadableTargetError('player name not readable');
+  // Read through the typed profile read, NOT the name resolver: that one turns a transport failure
+  // into null, and a bad network would then pass for "this player is unreadable" and be cached.
+  let name: string;
+  try {
+    const profile = await fetchUserProfile(userId);
+    name = profileNamed(profile) ? formatProfileDisplayName(profile) : '';
+  } catch (err) {
+    // An answer (absent, deleted, refused) is the page card; anything else is not an answer and
+    // reaches the caller as it is, so it is retried at the next near-view instead of cached.
+    if (err instanceof UserProfileFetchError && err.status >= 400 && err.status < 500) {
+      Log.d('LINK_PREVIEW', `player ${userId}: profile answered ${err.status}`);
+      throw new UnreadableTargetError('player not readable');
+    }
+    Log.d('LINK_PREVIEW', `player ${userId}: profile not reached: ${String(err)}`);
+    throw err;
+  }
+  // A profile that carries no name is the same answer as a refused one: never "unknown user".
+  if (!name) throw new UnreadableTargetError('player carries no name');
   return {
     kind: 'game',
     categoryLabel: m.minesweeper_title(),
