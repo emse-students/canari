@@ -6,6 +6,8 @@
   "settings_emoji_style_desc": "Système : ceux de ton téléphone. Canari : les mêmes dessins sur tous les appareils.",
   "settings_emoji_style_system": "Système",
   "settings_emoji_style_canari": "Canari",
+  "settings_section_backdrops_label": "Fonds décorés",
+  "settings_section_backdrops_hint": "Une touche de couleur et de petits motifs derrière chaque section. Les cartes des pages de lecture deviennent un peu transparentes. Ça s'éteint tout seul si ton appareil demande moins d'effets.",
   "auth_brand_subtitle": "Mines Saint-Étienne",
   "auth_redirecting": "Redirection…",
   "auth_restore_in_progress": "Restauration de ta session...",

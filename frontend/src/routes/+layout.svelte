@@ -18,6 +18,9 @@
   import { enforceMediaCacheCap } from '$lib/utils/mediaCacheLedger';
   import { readyOnFirstNavigation } from '$lib/navigation/routerReady';
   import { themeStore } from '$lib/stores/themeStore.svelte';
+  import SectionBackdrop from '$lib/components/layout/SectionBackdrop.svelte';
+  import { backdropSectionOf, hasReadingSurfaces } from '$lib/backdrop/backdropSection';
+  import { attachBackdropQueries, backdropState } from '$lib/backdrop/backdropStore.svelte';
   import ChatBackgroundService from '$lib/components/layout/ChatBackgroundService.svelte';
   import OwedWritesService from '$lib/components/layout/OwedWritesService.svelte';
   import CallBanner from '$lib/components/layout/CallBanner.svelte';
@@ -163,6 +166,13 @@
 
   /** The session question is open: no page is mounted (it would fetch with no token), `BootGate` speaks. */
   const bootBlocked = $derived(bootSessionBlocks(pathname));
+
+  // The decorated backdrop (owner, 2026-12-18): a section per page, drawn only while the setting and the
+  // platform's reduce-motion / reduce-transparency options allow it. The reading pages' cards go
+  // translucent over it; Discussions, Communities and Mail stay opaque.
+  attachBackdropQueries();
+  const backdropSection = $derived(backdropState.active ? backdropSectionOf(pathname) : null);
+  const backdropSurfaces = $derived(hasReadingSurfaces(backdropSection) ? 'translucent' : null);
 
   /**
    * A SESSION OPENED FOR A CALL ANSWERED ON THE RING, WITH THE APP LOCK STILL OWED (owner decision of
@@ -958,8 +968,12 @@
        unconditionally and non-passively, which is what cost every scroll in the app its compositor. -->
   <div
     bind:this={appShell}
-    class="app-shell flex h-(--app-viewport-height,100dvh) w-screen flex-col overflow-hidden pt-(--safe-area-inset-top) pr-(--safe-area-inset-right) pl-(--safe-area-inset-left)"
+    class="app-shell relative flex h-(--app-viewport-height,100dvh) w-screen flex-col overflow-hidden pt-(--safe-area-inset-top) pr-(--safe-area-inset-right) pl-(--safe-area-inset-left)"
+    data-backdrop-surfaces={backdropSurfaces}
   >
+    {#if backdropSection}
+      <SectionBackdrop section={backdropSection} />
+    {/if}
     <!-- ONE COLUMN FOR THE WINDOW-SCALE BANNERS. Both of these used to place themselves - `fixed top-0`
          at 120 and `fixed top-safe-area` at 50 - so when both were up the maintenance notice simply
          painted over the fatal MLS error, hiding the only message that says the messaging stack is

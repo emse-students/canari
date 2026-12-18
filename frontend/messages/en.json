@@ -6,6 +6,8 @@
   "settings_emoji_style_desc": "System: your phone's own. Canari: the same drawings on every device.",
   "settings_emoji_style_system": "System",
   "settings_emoji_style_canari": "Canari",
+  "settings_section_backdrops_label": "Decorated backgrounds",
+  "settings_section_backdrops_hint": "A touch of colour and small patterns behind each section. Cards on the reading pages become slightly see-through. It switches itself off if your device asks for fewer effects.",
   "auth_brand_subtitle": "Mines Saint-Étienne",
   "auth_redirecting": "Redirecting…",
   "auth_restore_in_progress": "Restoring your session...",
