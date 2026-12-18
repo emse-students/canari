@@ -1,6 +1,7 @@
 <script lang="ts">
   import { onMount, tick } from 'svelte';
-  import { ArrowLeft, Pause, Play, RotateCcw } from '@lucide/svelte';
+  import { Pause, Play, RotateCcw } from '@lucide/svelte';
+  import BackArrow from '$lib/components/layout/BackArrow.svelte';
   import { resolve } from '$app/paths';
   import Button from '$lib/components/ui/Button.svelte';
   import MinesweeperCell from '$lib/components/settings/MinesweeperCell.svelte';
@@ -186,15 +187,8 @@
   style="padding-top: var(--safe-area-inset-top, 0px); padding-bottom: var(--safe-area-inset-bottom, 0px); {sideSafePadding()}"
 >
   <header class="border-cn-border flex shrink-0 items-center gap-2 border-b px-2 py-2">
-    <!-- A link, not a button: Back goes to the page the viewer came from (`data-back-link`). -->
-    <a
-      href={resolve('/games')}
-      data-back-link
-      aria-label={m.common_back()}
-      class="ui-icon-button text-text-main rounded-full"
-    >
-      <ArrowLeft size={18} />
-    </a>
+    <!-- The one back arrow: it goes to the page the viewer came from (`backToOrigin`). -->
+    <BackArrow href={resolve('/games')} label={m.common_back()} class="" />
     <h1 class="text-text-main min-w-0 text-base font-bold break-words">
       {data ? m.minesweeper_replay_title({ name: data.displayName }) : m.minesweeper_replay_open()}
     </h1>

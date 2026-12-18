@@ -3711,6 +3711,8 @@ asserted per target, never assumed from the file name.
 
 **2026-12-17, red on every pull request: busybox `CVE-2026-38754`** (a crash of the ash shell on a crafted input, fixed in 1.37.0-r33). No newer digest of the nginx and bun pins exists: allowlisted by purl, since these images run ash only on scripts we or the image wrote.
 
+**2026-12-18, red again: busybox `CVE-2026-124747`** (HIGH, heap overflow in `wget` FTP resume, fixed in 1.37.0-r34/r35 and 1.38.0-r12). Every upstream pin (adminer, postgres, nginx, bun, redis) still carried the unfixed build on its newest digest: allowlisted by purl (our only wget calls are HTTP healthchecks on loopback); `Dockerfile.frontend` upgrades to r35 and asserts it.
+
 **2026-11-13, the image scan red on every pull request: 38 HIGH PostgreSQL advisories in `libpq
 18.6-r0`**, fixed in Alpine 3.24's `18.7-r0`, in `adminer@sha256:3a07decd...` - which was `adminer:6.3.0`,
 the newest upstream build (2026-11-06): no digest to move to. **The owner chose a patched image**, not

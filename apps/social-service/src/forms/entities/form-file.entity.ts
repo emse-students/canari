@@ -23,8 +23,23 @@ export class FormFile {
   @Column({ type: 'varchar', length: 64 })
   itemId: string;
 
-  @Column({ type: 'varchar', length: 255 })
-  uploaderId: string;
+  /** The member who uploaded it; NULL on a GUEST's file (migration 223), which carries `claimHash`. */
+  @Column({ type: 'varchar', length: 255, nullable: true })
+  uploaderId: string | null;
+
+  /**
+   * A guest's file only: the SHA-256 of the claim secret the uploader holds (migration 223). The
+   * submit must quote the secret, so a file id alone attaches nothing.
+   */
+  @Column({ type: 'text', nullable: true })
+  claimHash: string | null;
+
+  /**
+   * A guest's UNSENT file only: the keyed per-form visitor key (`guest-visitor.ts`) the per-address
+   * limit counts. Cleared when the file is attached - it counts only while the file waits.
+   */
+  @Column({ type: 'text', nullable: true })
+  guestVisitorKey: string | null;
 
   /** Read from the bytes at upload (`detectFormFileType`), never from the client's declaration. */
   @Column({ type: 'varchar', length: 64 })

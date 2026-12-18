@@ -6,6 +6,7 @@ import { flushSync, mount, unmount } from 'svelte';
 vi.mock('$lib/utils/associationLogoCache', () => ({
   resolveAssociationLogoDisplayUrl: (url: string) => Promise.resolve(url),
   releaseAssociationLogoDisplayUrl: () => {},
+  isAssociationLogoHeld: () => false,
 }));
 vi.mock('$lib/follows/followState.svelte', () => ({
   ensureAssociationsLoaded: () => {},

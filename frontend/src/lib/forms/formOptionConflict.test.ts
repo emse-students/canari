@@ -59,8 +59,8 @@ describe('formConflictMessage', () => {
 describe('conflictHint', () => {
   it('is null for an open switch, and says every reason of a shut one', () => {
     expect(conflictHint([])).toBeNull();
-    expect(conflictHint(['FORM_PUBLIC_COTISATION_GRANT', 'FORM_PUBLIC_FILE'])).toBe(
-      `${m.form_option_conflict_public_grant()} ${m.form_option_conflict_public_file()}`
+    expect(conflictHint(['FORM_PUBLIC_COTISATION_GRANT', 'FORM_PUBLIC_AUDIENCE'])).toBe(
+      `${m.form_option_conflict_public_grant()} ${m.form_option_conflict_public_audience()}`
     );
   });
 });

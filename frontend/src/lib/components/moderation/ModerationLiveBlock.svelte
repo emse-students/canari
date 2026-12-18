@@ -160,7 +160,7 @@
     <Button
       variant="bare"
       onclick={() => void copyId(liveId)}
-      class="text-text-muted/50 hover:text-text-muted text-2xs flex items-center gap-1 font-mono transition-colors"
+      class="text-text-muted hover:text-text-muted text-2xs flex items-center gap-1 font-mono transition-colors"
       title={m.admin_copy_id_label()}
       data-moderation-live-id
     >

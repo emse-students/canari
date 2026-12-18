@@ -3641,8 +3641,9 @@ Decided after the owner reviewed every screen on web, Android and iOS
   width rule per page type (`layout/pageWidth.ts`, drawn by `PageContainer`):
   `reading` 680px for prose pages (the feed, a post, settings, a profile), `tool` for forms and
   editors, `grid` for tables, the calendar and card grids.
-- **A list and its detail side by side** where the page has both (directory, settings, forms, shop): a
-  master-detail shell over `PageContainer`, [entry](../backlog.d/ui-layout-shell-empty-state-back-pattern-and-copy.md#p2---one-desktop-grid-navigation-on-the-left-a-centred-column-of-limited-width).
+- **A list and its detail side by side** where the page has both: `layout/MasterDetail.svelte`, over `PageContainer` width `grid`
+  (a 20rem master, the detail at the reading measure, one or the other below `lg` chosen by the ROUTE, never by a width read in
+  script). **Settings uses it** ([batch](../decisions/2026-12-17/ui-layout-batch.md)); the directory, forms and shop are left, [entry](../backlog.d/ui-layout-shell-empty-state-back-pattern-and-copy.md#p2---one-desktop-grid-navigation-on-the-left-a-centred-column-of-limited-width).
 - **The button corner stays 8px** (owner, 2026-12-08, confirming 2026-11-07): `rounded-lg`, the
   `--radius-lg` step. 999px is for chips, filters and badges only.
 

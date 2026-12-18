@@ -133,7 +133,7 @@ const WAITLIST_OPTION_FULL = 'WAITLIST_OPTION_FULL';
  * caller then tries the next mapper, and ends on its own generic line). Classified by the code,
  * never by the message.
  */
-export function formCodeMessage(code: string | null): string | null {
+export function formCodeMessage(code: string | null, guest = false): string | null {
   switch (code) {
     case FORM_NOT_OPEN_YET:
       return m.form_refusal_not_open_yet();
@@ -142,7 +142,7 @@ export function formCodeMessage(code: string | null): string | null {
     case FORM_FULL:
       return m.form_refusal_full();
     case OPTION_FULL:
-      return m.form_option_full_refused();
+      return guest ? m.form_guest_option_full_refused() : m.form_option_full_refused();
     case FORM_CLOSE_BEFORE_OPEN:
       return m.form_closed_at_before_open();
     case FORM_CLOSE_NOT_OPEN_YET:
@@ -152,22 +152,24 @@ export function formCodeMessage(code: string | null): string | null {
     case FORM_CLOSING_DATE_NOT_OPEN:
       return m.form_refusal_closing_date_not_open();
     case FORM_ANSWER_MISSING:
-      return m.form_refusal_answer_missing();
+      return guest ? m.form_guest_refusal_answer_missing() : m.form_refusal_answer_missing();
     case FORM_ANSWER_TOO_LONG:
-      return m.form_refusal_answer_too_long({ max: ANSWER_MAX_TEXT_LENGTH });
+      return guest
+        ? m.form_guest_refusal_answer_too_long({ max: ANSWER_MAX_TEXT_LENGTH })
+        : m.form_refusal_answer_too_long({ max: ANSWER_MAX_TEXT_LENGTH });
     case FORM_ANSWER_TOO_MANY_SELECTIONS:
     case FORM_ANSWER_NOT_AN_OPTION:
     case FORM_GRID_ANSWER_INVALID:
-      return m.form_refusal_answer_invalid();
+      return guest ? m.form_guest_refusal_answer_invalid() : m.form_refusal_answer_invalid();
     case FORM_ANSWER_FORMAT_INVALID:
       // The page judges every format before it sends (`firstMissingAnswer`), so this is a stale page.
-      return m.form_refusal_answer_format();
+      return guest ? m.form_guest_refusal_answer_format() : m.form_refusal_answer_format();
     case FORM_FORMAT_RANGE_INVALID:
       return m.form_refusal_format_range();
     case FORM_COMBINATION_UNAVAILABLE:
       return m.form_refusal_combination_unavailable();
     case FORM_SIGN_IN_REQUIRED:
-      return m.form_view_error_login_required();
+      return guest ? m.form_guest_view_error_login_required() : m.form_view_error_login_required();
     case FORM_FILE_NEEDS_ACCOUNT:
       return m.form_refusal_file_needs_account();
     case FORM_GRID_DUPLICATE_LABEL:
@@ -177,12 +179,18 @@ export function formCodeMessage(code: string | null): string | null {
     case FORM_TOO_MANY_QUESTIONS:
       return m.form_builder_too_many_questions({ max: FORM_MAX_QUESTIONS });
     case FORM_GUEST_IDENTITY_MISSING:
-      return m.form_refusal_guest_identity_missing();
+      return guest
+        ? m.form_guest_refusal_guest_identity_missing()
+        : m.form_refusal_guest_identity_missing();
     case FORM_GUEST_IDENTITY_NOT_ASKED:
       // The page sends only what the form asks: the form changed under an open page.
-      return m.form_refusal_guest_identity_changed();
+      return guest
+        ? m.form_guest_refusal_guest_identity_changed()
+        : m.form_refusal_guest_identity_changed();
     case FORM_RESPONDENT_FIELDS_CHANGED:
-      return m.form_refusal_respondent_fields_changed();
+      return guest
+        ? m.form_guest_refusal_respondent_fields_changed()
+        : m.form_refusal_respondent_fields_changed();
     case FORM_GRID_MULTIPLE_CHOICE_SPLIT:
       return m.form_refusal_grid_multiple_choice_split();
     case FORM_ANSWER_EDIT_OFF:
@@ -206,20 +214,20 @@ export function formCodeMessage(code: string | null): string | null {
       return m.form_refusal_waitlist_option_full();
     default:
       // A priced grid's coded refusal (`PRODUCT_GRID_*`): an answer's, else a definition's at save.
-      return productGridRefusalMessage(code) ?? productGridDefinitionMessage(code);
+      return productGridRefusalMessage(code, guest) ?? productGridDefinitionMessage(code);
   }
 }
 
 /**
  * THE ONE SENTENCE A REFUSED FORM SUBMIT READS AS, member and guest pages alike: a form's coded
  * refusal, else a payment refusal (`providerRefusalMessage`), else what the status alone says,
- * else `fallback`. Never the server's prose.
+ * else `fallback`. Never the server's prose. `guest` is the public form's "vous".
  */
-export function formSubmitRefusalMessage(err: unknown, fallback: string): string {
+export function formSubmitRefusalMessage(err: unknown, fallback: string, guest = false): string {
   return (
-    formCodeMessage(refusalCode(err)) ??
-    providerRefusalMessage(err) ??
-    describeApiRefusal(refusalStatus(err), m.form_refusal_action_submit()) ??
+    formCodeMessage(refusalCode(err), guest) ??
+    providerRefusalMessage(err, guest) ??
+    describeApiRefusal(refusalStatus(err), m.form_refusal_action_submit(), guest) ??
     fallback
   );
 }
