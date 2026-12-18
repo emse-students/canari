@@ -2,6 +2,12 @@ import { MlsHostCore } from '$lib/mls-client/mlsHost/mlsHostCore';
 import { createMlsHostServiceRunner } from '$lib/mls-client/mlsHost/mlsHostService';
 import { inlinePageWorkers } from '$lib/mls-client/mlsInlineWorkers';
 import { aliasWindowToGlobal } from '$lib/mls-client/workerWindowAlias';
+import {
+  flushWorkerCheckpoint,
+  forgetWorkerPersister,
+  settleWorkerLeadHolds,
+} from '$lib/mls-client/mlsHost/mlsHostCheckpoint';
+import { setTabSignalTransport } from '$lib/mls-client/tabSignalRelay';
 import { readServedVersion } from '$lib/utils/staleBuild';
 import {
   MLS_HOST_CHANNEL,
@@ -79,10 +85,22 @@ function hostCore(): MlsHostCore | null {
         return new WebMlsService(inlinePageWorkers());
       },
       log: (line) => console.log(line),
+      // The final checkpoint of a hand-over, and the flush at the last tab's departure: the
+      // worker's counterpart of the page's `pagehide` flush (`mlsStatePersisterLifecycle.ts`).
+      flushCheckpoint: flushWorkerCheckpoint,
+      afterDestroy: forgetWorkerPersister,
+      settleLeadHolds: settleWorkerLeadHolds,
     }),
   });
-  // Back online is a fact worth asking the hand-over again on: a read that failed offline is retaken.
   const host = core;
+  // THE WORKER HOLDS THE SOCKET, so no tab does: its signals (a socket open, a live game's frame)
+  // go to every attached tab over the ports, not over the tabs' BroadcastChannel (`tabSignalRelay`).
+  setTabSignalTransport({
+    send: (signal) => host.broadcastSignal(signal),
+    // A worker is told of no signal: it is their source.
+    listen: () => undefined,
+  });
+  // Back online is a fact worth asking the hand-over again on: a read that failed offline is retaken.
   scope.addEventListener('online', () => host.nudge('online'));
   return core;
 }

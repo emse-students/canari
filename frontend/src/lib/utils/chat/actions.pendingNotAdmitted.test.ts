@@ -80,7 +80,10 @@ describe('a pending device the gate did not admit', () => {
       mlsStateHex: null,
     }) as Conversation;
 
-  async function sweep(mlsService: IMlsService) {
+  async function sweep(
+    mlsService: IMlsService,
+    extra: { onJoinApprovalRequested?: (r: unknown) => void } = {}
+  ) {
     const log = vi.fn();
     await processPendingInvitations({
       mlsService,
@@ -89,6 +92,7 @@ describe('a pending device the gate did not admit', () => {
       conversations: new Map(GROUPS.map((g) => [g, conversation(g)])),
       requestReAdd: () => Promise.resolve(),
       log,
+      ...extra,
     });
     return log.mock.calls.flat().join('\n');
   }
@@ -130,15 +134,99 @@ describe('a pending device the gate did not admit', () => {
     expect(lines).toContain('2 more invitation(s) of it retired this sweep from that answer');
   });
 
-  it('an `expired` answer is NOT carried over - the device may publish before the next group', async () => {
+  it('an `expired` answer is asked ONCE for the whole sweep too, and every row is still retired', async () => {
+    // Its rows are retired in every group either way (the device re-creates them when it next
+    // connects), so asking per group learned nothing: 344 asks for one device in a production day.
     const mlsService = makeMls({
       fetchDeviceKeyPackage: vi.fn().mockResolvedValue({ kind: 'none', reason: 'expired' }),
     } as Partial<IMlsService>);
 
     const lines = await sweep(mlsService);
 
-    expect(mlsService.fetchDeviceKeyPackage).toHaveBeenCalledTimes(3);
-    expect(lines).not.toContain('more invitation(s) of it retired');
+    expect(mlsService.fetchDeviceKeyPackage).toHaveBeenCalledTimes(1);
+    expect(mlsService.deleteDeviceMembership).toHaveBeenCalledTimes(3);
+    // The lock is taken per group BEFORE the answer is reused (a lock held elsewhere keeps its rows):
+    // the request is what is saved, not the lock.
+    expect(mlsService.acquireAddLock).toHaveBeenCalledTimes(3);
+    expect(lines).toContain('2 more invitation(s) of it retired this sweep from that answer');
+  });
+
+  it("an `expired` answer from one group does NOT retire a row whose leaf is already in another group's tree", async () => {
+    // g1 has no leaf of the device and is told `expired`. g2's tree ALREADY holds it: that row is
+    // vouched `active` (its queued Welcome is kept), never deleted from the answer of g1.
+    const mlsService = makeMls({
+      fetchDeviceKeyPackage: vi.fn().mockResolvedValue({ kind: 'none', reason: 'expired' }),
+      getGroupMemberIdentities: vi.fn(async (g: string) =>
+        g === 'g2'
+          ? ['self:self-device', 'peer:old-phone', 'peer:peer-dev']
+          : ['self:self-device', 'peer:old-phone']
+      ),
+    } as Partial<IMlsService>);
+
+    await sweep(mlsService);
+
+    expect(mlsService.updateInvitationStatus).toHaveBeenCalledWith(
+      'peer-dev',
+      'peer',
+      'g2',
+      'active'
+    );
+    expect(mlsService.deleteDeviceMembership).not.toHaveBeenCalledWith('peer', 'peer-dev', 'g2');
+    expect(mlsService.deleteDeviceMembership).toHaveBeenCalledWith('peer', 'peer-dev', 'g1');
+    expect(mlsService.deleteDeviceMembership).toHaveBeenCalledWith('peer', 'peer-dev', 'g3');
+    expect(mlsService.fetchDeviceKeyPackage).toHaveBeenCalledTimes(1);
+  });
+
+  it('an `expired` answer never retires a row of a group whose add lock is held elsewhere', async () => {
+    const mlsService = makeMls({
+      fetchDeviceKeyPackage: vi.fn().mockResolvedValue({ kind: 'none', reason: 'expired' }),
+      acquireAddLock: vi.fn(async (g: string) => g !== 'g2'),
+    } as Partial<IMlsService>);
+
+    await sweep(mlsService);
+
+    // Another client holds g2's lock and may be admitting this very device: the row stays pending.
+    expect(mlsService.deleteDeviceMembership).not.toHaveBeenCalledWith('peer', 'peer-dev', 'g2');
+    expect(mlsService.deleteDeviceMembership).toHaveBeenCalledWith('peer', 'peer-dev', 'g1');
+    expect(mlsService.deleteDeviceMembership).toHaveBeenCalledWith('peer', 'peer-dev', 'g3');
+  });
+
+  it('an `expired` answer keeps a row whose tree could not be read (not a "no leaf")', async () => {
+    // The membership read answers for the admission, then fails for the leaf check of g2.
+    const reads = new Map<string, number>();
+    const mlsService = makeMls({
+      fetchDeviceKeyPackage: vi.fn().mockResolvedValue({ kind: 'none', reason: 'expired' }),
+      getGroupMemberIdentities: vi.fn(async (g: string) => {
+        const n = (reads.get(g) ?? 0) + 1;
+        reads.set(g, n);
+        if (g === 'g2' && n > 1) throw new Error('tree unreadable');
+        return ['self:self-device', 'peer:old-phone'];
+      }),
+    } as Partial<IMlsService>);
+
+    await sweep(mlsService);
+
+    expect(mlsService.deleteDeviceMembership).not.toHaveBeenCalledWith('peer', 'peer-dev', 'g2');
+    expect(mlsService.deleteDeviceMembership).toHaveBeenCalledWith('peer', 'peer-dev', 'g1');
+  });
+
+  it('an `expired` answer does not skip the admission of a later row: a newcomer is still an ask', async () => {
+    const mlsService = makeMls({
+      fetchDeviceKeyPackage: vi.fn().mockResolvedValue({ kind: 'none', reason: 'expired' }),
+      getGroupMemberIdentities: vi.fn(async (g: string) =>
+        g === 'g2' ? ['self:self-device'] : ['self:self-device', 'peer:old-phone']
+      ),
+    } as Partial<IMlsService>);
+
+    const onJoinApprovalRequested = vi.fn();
+    await sweep(mlsService, { onJoinApprovalRequested });
+
+    // g2's peer holds no leaf there: that row is a person's ask for a member, not a device of one
+    // of theirs, and the first group's answer about a package does not delete it.
+    expect(mlsService.deleteDeviceMembership).not.toHaveBeenCalledWith('peer', 'peer-dev', 'g2');
+    expect(onJoinApprovalRequested).toHaveBeenCalledWith(
+      expect.objectContaining({ groupId: 'g2', requesterUserId: 'peer' })
+    );
   });
 
   it('an admitted device is welcomed in every group, as before', async () => {

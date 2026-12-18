@@ -1,6 +1,7 @@
 import { Log } from '$lib/utils/Log';
 import { classifyMailFailure, MailError, type MailErrorKind } from './mailErrors';
 import { refusalBackoffMs } from './relayRefusalGate';
+import { isReactionNotice } from './mailReaction';
 import type { MailSession, MailSoap } from './mailSession';
 import type { ShownMailNotices } from './mailShownNotices';
 import { mailShownCheckOf } from './mailShownRules';
@@ -198,8 +199,15 @@ export async function readNewInboxMail(
     );
     return { baseline: false, fresh: [], cursor };
   }
-  const fresh = above
-    .filter((m) => m.flags.unread)
+  const unread = above.filter((m) => m.flags.unread);
+  // A REACTION IS A NOD, NOT A MAIL TO OPEN (principle 3): its notice is not posted. The cursor has
+  // moved past it either way, so it is never reconsidered, and it stays in the list, unread.
+  const reactions = unread.filter((m) => isReactionNotice(m.fragment));
+  if (reactions.length > 0) {
+    Log.i('MAIL-WATCH', `${reactions.length} new mail(s) are reactions - not notified`);
+  }
+  const fresh = unread
+    .filter((m) => !reactions.includes(m))
     .map(({ id, conversationId, from, subject, date }) => ({
       id,
       conversationId,

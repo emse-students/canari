@@ -13,22 +13,11 @@
     }
   },
   "unbounded": [
-    "CreateAssociationCalendarEventDto.reach",
     "CreateFormDto.items",
     "CreateFormDto.paymentMethods",
-    "CreatePostDto.images",
-    "CreatePostDto.media",
-    "CreatePostDto.polls",
-    "CreatePostDto.reach",
     "FormItemDto.options",
     "FormItemDto.rows",
-    "PollInputDto.options",
     "SaveFormDraftDto.document",
-    "UpdateAssociationCalendarEventDto.reach",
-    "UpdatePostDto.images",
-    "UpdatePostDto.media",
-    "UpdatePostDto.polls",
-    "UpdatePostDto.reach",
     "UpdatePosterProjectDto.layout"
   ],
   "untyped": [

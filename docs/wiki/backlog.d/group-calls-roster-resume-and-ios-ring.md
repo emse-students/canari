@@ -1,22 +1,10 @@
 ## P2 - Group calls: roster, resume, SFU and the iOS ring
 
-target: 1.11.1
+target: 1.11.2
 
 _Consolidated by chantier (owner decision, 14 December 2026): each section below is a former entry of this area, its substance unchanged. Readings that carry the `Reading owed - ` title stay separate entries._
 
-### P2 - a group call's last departure is stated by the relay, to the apps and the native rings
-
-Two gaps left by [WP-GC6/GC7](../frontend/modules/calls.md#an-empty-room-is-a-fact-wp-gc6-2026-11-16),
-both rings that run to their 60 s window because only a client's view of the room is available:
-
-1. **Two last participants hanging up at the same instant** each read the other as seated, so neither
-   hangup says `roomEmpty`. call-service sees the true occupancy at the last `Leave` and should state
-   the empty room (to chat-delivery, which owns the ring state).
-2. **A killed app's native ring (CallKit, Android full-screen) of a member** is stopped only by the
-   caller's ring-end; the same relay fact is the authority to stop those on the last departure.
-
-Build: a call-service to chat-delivery signal at the last `Leave`. Test: an occupied room reaches no
-other member, an emptied one reaches all.
+_2026-12-17: built and removed from this entry - the relay's statement of an emptied group room (apps and native rings), joining an ongoing group call, and the hand-off resume of a group call ([calls](../frontend/modules/calls.md#the-relay-states-an-emptied-group-room-and-an-ongoing-group-call-is-joined-2026-12-17)). Their readings are listed there. Left below: the iOS items (a phone in hand), the SFU part and the webrtc majors._
 
 ### P2 - A CallKit Decline is still refused for a user whose launch signs in by itself (review of #2782, 2026-10-31)
 
@@ -33,14 +21,6 @@ handover `CanariTellPageOfPendingCallAccept`); use the background writer only wh
 Check: a test that a decline with a loaded manager goes through the page and one with none goes native;
 one iPhone 12 reading with biometrics and one with "stay signed in" (the caller's ring ends at once,
 `declined` on its record). Re-read the Answer path's own limitation first: one hand-off mechanism for both.
-
-### P2 - An active group call can be joined
-
-A member admitted while a group call rings is rung by the server
-([calls](../frontend/modules/calls.md#a-member-admitted-while-a-group-call-rings-is-rung-by-the-server-2026-12-10)),
-but an ACTIVE call is not told: once the ring window closes the server cannot say who is in a room
-(call-service holds the seats), and the app has no control to join an ongoing call. Build: the
-call-service seat query of WP-GC7 and a "join the ongoing call" affordance on the banner.
 
 ### P2 - group calls: what is left after the mesh client half and the SFU leg module
 
@@ -70,24 +50,14 @@ Left is the SFU part, in order, before `call_relay = cloudflare` can be read on 
 7. **Dev readings:** a pull's answer lists tracks in request order; what Cloudflare answers for a
    long-closed session; a five-way call with `call_relay = cloudflare`; joins faster than a round trip.
 
-### P3 - a group call answered while its handed-off caller is away ends as an empty room (found 2026-12-06)
-
-When a release hands a ringing group call to the next call-service replica, the caller re-joins on its
-first resume rung, 1 s after its socket closes
-([call-service](../services/call-service.md#a-release-replaces-this-service-beside-the-old-one-2026-12-02)).
-A member who answers on the new replica inside that window is told `others: 0` and
-`endIfAnsweredIntoEmptyRoom` (`CallService.ts`) ends the call as answered into an empty room (a 1:1 call
-is unaffected: its callee waits for `PeerReady`). Fix: the client resumes AT ONCE when the server closed a
-socket right after a `Joined` that carried a hand-off (a flag on that `Joined`), and the answered-into-empty
-check waits out a caller whose room is being handed off. Test: a `CallService.p2p` case where a hand-off
-`Joined` then a Close re-join with no delay.
-
 ### P3 - iOS: a foreground ring flashes the CallKit banner over the in-app ring, because the server still sends the VoIP push
 
 Seen 2026-11-15 on the iPhone 12: Canari in front past its PIN, a call arrives, the in-app ring fills the
 screen and a CallKit banner is drawn over it for about three seconds. The syslog:
 `[CanariCallKit] ... voip push with the page holding the socket - the in-app overlay rings; reported and ended`
 (`canari_push.mm`). iOS requires every VoIP push to be reported to CallKit, so the app reports and ends it.
+
+Not built 2026-12-17, and why: the server has no fact that an app is IN FRONT, only that a socket is open (presence), and the durable rule is that an open socket is not an app that rings (an app at its PIN gate holds none and a native ring that stood back rang nothing). The fact has to be carried from the app first (a new field on the call socket or the presence key, then this).
 
 Fix where the push is chosen (chat-delivery `calls.service.ts`): do not send the VoIP push to a device
 that holds a live, foreground call socket, or carry the foreground fact to the server. Pin it in the

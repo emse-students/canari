@@ -34,12 +34,20 @@ use log::Level;
 /// Crate prefix whose own narration this crate already re-reports with context.
 const UPSTREAM_NARRATOR: &str = "openmls";
 
+/// The reporting scheme, whose lines never enter a log that can leave the device: a warning or an
+/// error is kept in the exportable in-app log, and one naming this module says its owner opened a
+/// report (docs/wiki/protocols/vss-dossiers.md). Its screens say every failure themselves, by type.
+const PRIVATE_NARRATOR: &str = "mls_core::vss";
+
 /// The level `record` should be PRINTED at, given the level it was emitted at and its `target`
 /// (the emitting module path). The text is not read: a rule keyed on another crate's prose drifts.
 ///
 /// Never raises a level and never drops a line: the most it does is demote a duplicate to
 /// [`Level::Debug`], where it stays available to anyone reading the full console.
 pub fn console_level(emitted: Level, target: &str) -> Level {
+    if target.starts_with(PRIVATE_NARRATOR) {
+        return Level::Debug;
+    }
     if emitted != Level::Error {
         return emitted;
     }

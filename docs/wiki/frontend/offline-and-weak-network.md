@@ -1205,11 +1205,10 @@ replays) and ended the reachability probe, all on the say-so of something that i
   answers JSON (`{ status: 'renamed' }`, `{ status: 'updated', imageMediaId }`, `{ groupId, allowed }`,
   `{ groupId, level }`, `{ disabled }`, `{ status: 'added' }`).
 
-**Still open:** under a portal nothing MARKS the server down, so the store stays "reachable" and the
-portal's end brings no reconnect edge ([backlog](../backlog.d/slow-and-weak-links.md#p3---connectivity-stays-reachable-through-a-captive-portal-so-the-send-waits-for-the-ladder-review-of-2428-2026-10-25)).
+**Built 2026-12-17 - a portal MARKS the server down on the routes that always speak JSON.** `trackedFetch` knows them (`utils/jsonRoutes.ts`: `/api/version`, `/api/mls/send`, `/api/mls/commit`, each answering JSON on every status): a non-JSON 2xx there (a `204` excepted; a redirect the engine followed lands as one) is settled with `tracked.failed(NotFromApiError)`, a transport failure, so the store goes unreachable and the held send waits for the reconnect edge instead of its 60 s ladder step. The edge is the first answer the API proves - the probe's, or any JSON reply - and fires the resume ONCE. A poll answered by the same portal stays `unproven` (it is on no list), so it neither flips the store back nor fires a resume. **Only a 2xx counts**: nginx writes some answers of its own in front of the MLS routes (an HTML `401`/`403` from `auth_request`, a `413`), and a status code is an answer, so those move nothing; `/api/version` has no `auth_request` and answers from core-service. The list is short on purpose: every other route may answer non-JSON legitimately, and the header cannot tell it from a portal.
 **Owed:** one dev reading behind a portal, because this changes reachability for every REST call.
 
-Tests: `trackedFetch.test.ts` (a portal `511`, an HTML `403`, an edge `502` page neither clear offline
+Tests: `trackedFetch.test.ts` (the portal on the send marks it down, the probe's JSON answer fires the resume once, a portal-answered poll changes nothing; a portal `511`, an HTML `403`, an edge `502` page neither clear offline
 nor fire a reconnect nor mark a reachable server down; a `204` and an empty `200` end a stall streak
 without moving reachability; the API's JSON `200`, `403` and `502` do clear it), `connectivity.test.ts`
 (stall, unproven, stall stays reachable; an unproven answer keeps the in-flight hint quiet), `reachabilityProbe.test.ts` (the same three pages return `false`), `preferencesApi.test.ts` and

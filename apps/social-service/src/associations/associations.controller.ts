@@ -10,6 +10,7 @@ import {
   Headers,
   HttpCode,
   Logger,
+  NotFoundException,
   Param,
   ParseUUIDPipe,
   Patch,
@@ -104,6 +105,7 @@ import {
   verifiedAgendaSubscriptionId,
   subscriptionNarrowing,
   withEventIcsSig,
+  withOneEventIcsSig,
   withoutAccountIds,
 } from './agenda-signature';
 import type { AgendaSubscriptionRow } from './associations.service';
@@ -407,13 +409,9 @@ export class AssociationsController {
     if (!signedIn && !this.legacySelectionRead(selection, sig)) return [];
     // includePending is opt-in (the PDF export does not set it -> validated events only).
     // Honoured only for users allowed to propose (any asso), BDE admins, or global admins.
-    let include = false;
-    if ((includePending === 'true' || includePending === '1') && userId?.trim()) {
-      include =
-        ga === 'true' ||
-        (await this.service.canViewPendingCalendarEvents(userId.trim())) ||
-        (await this.service.isUserBdeAdmin(userId.trim()));
-    }
+    const include =
+      (includePending === 'true' || includePending === '1') &&
+      (await this.mayIncludePending(userId, ga));
     const events = withEventIcsSig(
       await this.service.listAggregatedCalendarFeed(from, to, associationId, {
         includePending: include,
@@ -423,6 +421,37 @@ export class AssociationsController {
     );
     // A read with no holder (a legacy `sig` link) is answered the events and no account.
     return signedIn ? events : withoutAccountIds(events);
+  }
+
+  /** Whether this reader's agenda may carry pending events: a proposer, a BDE admin, a global admin. */
+  private async mayIncludePending(userId: string | undefined, ga: string | undefined) {
+    if (!userId?.trim()) return false;
+    return (
+      ga === 'true' ||
+      (await this.service.canViewPendingCalendarEvents(userId.trim())) ||
+      (await this.service.isUserBdeAdmin(userId.trim()))
+    );
+  }
+
+  /**
+   * ONE EVENT BY ID, as the reader's own agenda shows it (a notification or a push names an event by
+   * id and the calendar opens it in the month it falls in): the feed's rules decide, never the link,
+   * so an event the reader may not see and an event that is gone answer the same 404. Pending events
+   * are returned to whoever the feed would return them to.
+   */
+  @UseGuards(NginxAuthGuard)
+  @Get('calendar/events/:eventId')
+  async calendarEventById(
+    @Param('eventId') eventId: string,
+    @Headers('x-user-id') userId: string,
+    @Headers('x-global-admin') ga?: string
+  ) {
+    const event = await this.service.findCalendarEventForViewer(eventId, {
+      includePending: await this.mayIncludePending(userId, ga),
+      viewer: { userId: userId.trim(), isGlobalAdmin: ga === 'true' },
+    });
+    if (!event) throw new NotFoundException('Event not found');
+    return withOneEventIcsSig(event);
   }
 
   /**

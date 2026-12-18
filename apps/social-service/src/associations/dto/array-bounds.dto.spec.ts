@@ -9,7 +9,22 @@ import {
   UpdateProductDto,
 } from './association.dto';
 import { AddPartnershipCodesDto, PARTNERSHIP_CODES_MAX } from './partnership.dto';
-import { VOTE_OPTIONS_MAX, VotePollDto } from '../../posts/dto/post.dto';
+import {
+  CreatePostDto,
+  POLL_OPTIONS_MAX,
+  POST_POLLS_MAX,
+  PollInputDto,
+  UpdatePostDto,
+  VOTE_OPTIONS_MAX,
+  VotePollDto,
+} from '../../posts/dto/post.dto';
+import { POST_ATTACHMENTS_MAX } from '../../posts/post-attachment-cap';
+import { InstitutionReachDto } from '../../spaces/institution-reach.dto';
+import { MAX_REACH_SPACES } from '../../spaces/institution-reach';
+import {
+  CreateAssociationCalendarEventDto,
+  UpdateAssociationCalendarEventDto,
+} from './association.dto';
 
 /**
  * The array bodies the WAF guard (`request-body-leaves.spec.ts`) used to record as unbounded: each
@@ -39,5 +54,77 @@ describe('CreateProductDto.requiredTags', () => {
       plainToInstance(CreateProductDto, { requiredTags: strings(REQUIRED_TAGS_MAX + 1) })
     );
     expect(errs.map((e) => e.property)).toContain('requiredTags');
+  });
+});
+
+const media = (n: number) =>
+  Array.from({ length: n }, (_, i) => ({
+    type: 'image',
+    mediaId: `m${i}`,
+    key: 'k',
+    iv: 'i',
+    mimeType: 'image/jpeg',
+    size: 1,
+  }));
+const poll = (options: number) => ({
+  question: 'q',
+  options: Array.from({ length: options }, (_, i) => ({ label: `o${i}` })),
+});
+const space = (i: number) => ({ formation: `f${i}`, campus: `c${i}` });
+
+describe.each([CreatePostDto, UpdatePostDto] as const)('%p body arrays', (cls) => {
+  const base = { markdown: 'x' };
+  it.each(['media', 'images'] as const)(
+    '%s: at the attachment cap passes, one over is refused',
+    (key) => {
+      expect(props(cls as never, { ...base, [key]: media(POST_ATTACHMENTS_MAX) })).toEqual([]);
+      expect(props(cls as never, { ...base, [key]: media(POST_ATTACHMENTS_MAX + 1) })).toContain(
+        key
+      );
+    }
+  );
+  it('polls: at the cap passes, one over is refused', () => {
+    expect(props(cls as never, { ...base, polls: Array(POST_POLLS_MAX).fill(poll(2)) })).toEqual(
+      []
+    );
+    expect(
+      props(cls as never, { ...base, polls: Array(POST_POLLS_MAX + 1).fill(poll(2)) })
+    ).toContain('polls');
+  });
+  it('reach: at the space cap passes, one over is refused', () => {
+    const reach = (n: number) => ({
+      spaces: Array.from({ length: n }, (_, i) => space(i)),
+      public: 'all',
+    });
+    expect(props(cls as never, { ...base, reach: reach(MAX_REACH_SPACES) })).toEqual([]);
+    expect(props(cls as never, { ...base, reach: reach(MAX_REACH_SPACES + 1) })).toContain('reach');
+  });
+});
+
+describe('PollInputDto.options', () => {
+  it('accepts the cap and refuses one over', () => {
+    expect(props(PollInputDto, poll(POLL_OPTIONS_MAX))).toEqual([]);
+    expect(props(PollInputDto, poll(POLL_OPTIONS_MAX + 1))).toContain('options');
+  });
+});
+
+describe('the institution reach on a calendar event', () => {
+  const reach = (n: number) => ({
+    spaces: Array.from({ length: n }, (_, i) => space(i)),
+    public: 'all',
+  });
+  it.each([CreateAssociationCalendarEventDto, UpdateAssociationCalendarEventDto] as const)(
+    '%p refuses a reach of more spaces than the cap',
+    (cls) => {
+      expect(props(cls as never, { reach: reach(MAX_REACH_SPACES + 1) })).toContain('reach');
+      expect(props(cls as never, { reach: reach(MAX_REACH_SPACES) })).not.toContain('reach');
+    }
+  );
+});
+
+describe('InstitutionReachDto leaves the TYPED refusal to the reach resolver', () => {
+  it('lets a pair missing a field and an empty spaces list through, to institution_reach_invalid', () => {
+    expect(props(InstitutionReachDto, { spaces: [{ formation: 'f' }], public: 'all' })).toEqual([]);
+    expect(props(InstitutionReachDto, { spaces: [], public: 'nobody' })).toEqual([]);
   });
 });

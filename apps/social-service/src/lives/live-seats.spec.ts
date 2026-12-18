@@ -27,6 +27,7 @@ import {
 } from './live.constants';
 import {
   COUNT_LIVE_SEATS_LUA,
+  COUNT_LIVE_SEATS_PURGE_LUA,
   COUNT_MANY_LIVE_SEATS_LUA,
   BAR_VIEWER_LUA,
   CLOSE_LIVE_LUA,
@@ -37,6 +38,7 @@ import {
   LIVE_OPEN_KEY,
   LIVE_SEATS_KEY,
   LiveSeatRefused,
+  liveSeatsKey,
   LiveSeats,
   OPEN_LIVE_LUA,
   NOTE_ARRIVAL_LUA,
@@ -83,8 +85,8 @@ describe('the viewer cap, as the service types it', () => {
     expect(calls).toEqual([
       {
         script: TAKE_SEAT_LUA,
-        keys: [LIVE_SEATS_KEY, LIVE_OPEN_KEY, LIVE_BARRED_KEY],
-        args: [seatMember(LIVE, 'bob'), LIVE_VIEWER_CAP, LIVE_SEAT_LEASE_MS, `${LIVE}:`, LIVE],
+        keys: [LIVE_SEATS_KEY, LIVE_OPEN_KEY, LIVE_BARRED_KEY, liveSeatsKey(LIVE)],
+        args: [seatMember(LIVE, 'bob'), LIVE_VIEWER_CAP, LIVE_SEAT_LEASE_MS, LIVE],
       },
     ]);
   });
@@ -95,8 +97,8 @@ describe('the viewer cap, as the service types it', () => {
     expect(calls).toEqual([
       {
         script: COUNT_LIVE_SEATS_LUA,
-        keys: [LIVE_SEATS_KEY],
-        args: [LIVE_SEAT_LEASE_MS, `${LIVE}:`],
+        keys: [liveSeatsKey(LIVE)],
+        args: [LIVE_SEAT_LEASE_MS],
       },
     ]);
   });
@@ -125,6 +127,18 @@ describe('the viewer cap, as the service types it', () => {
     takeLogged('error', `[LIVE_SEAT] ${LIVE}: the viewer count: unreadable reply [1,2]`);
   });
 
+  it("reads the purge's count with the script that also looks in the host's set", async () => {
+    const { seats, calls } = seatsAnswering(async () => 2);
+    await expect(seats.watching(LIVE, 'purge')).resolves.toBe(2);
+    expect(calls).toEqual([
+      {
+        script: COUNT_LIVE_SEATS_PURGE_LUA,
+        keys: [liveSeatsKey(LIVE), LIVE_SEATS_KEY],
+        args: [LIVE_SEAT_LEASE_MS, `${LIVE}:`],
+      },
+    ]);
+  });
+
   it("reads the feed card's counts of several lives with ONE script, in the order asked", async () => {
     const OTHER = '22222222-2222-4222-8222-222222222222';
     const { seats, calls } = seatsAnswering(async () => [3, 0]);
@@ -136,8 +150,8 @@ describe('the viewer cap, as the service types it', () => {
     expect(calls).toEqual([
       {
         script: COUNT_MANY_LIVE_SEATS_LUA,
-        keys: [LIVE_SEATS_KEY],
-        args: [LIVE_SEAT_LEASE_MS, `${LIVE}:`, `${OTHER}:`],
+        keys: [liveSeatsKey(LIVE), liveSeatsKey(OTHER)],
+        args: [LIVE_SEAT_LEASE_MS],
       },
     ]);
     // An empty list asks nothing.
@@ -178,7 +192,13 @@ describe('the viewer cap, as the service types it', () => {
   });
 
   it('closes an ended live with ONE script, its seats given back only when asked', async () => {
-    const keys = [LIVE_SEATS_KEY, LIVE_OPEN_KEY, LIVE_BARRED_KEY, LIVE_CLOSED_KEY];
+    const keys = [
+      LIVE_SEATS_KEY,
+      LIVE_OPEN_KEY,
+      LIVE_BARRED_KEY,
+      LIVE_CLOSED_KEY,
+      liveSeatsKey(LIVE),
+    ];
     const { seats, calls } = seatsAnswering(async () => 2);
     await expect(seats.close(LIVE.toUpperCase(), true)).resolves.toBe(2);
     await seats.close(LIVE, false);
@@ -209,12 +229,12 @@ describe('the viewer cap, as the service types it', () => {
     expect(calls).toEqual([
       {
         script: BAR_VIEWER_LUA,
-        keys: [LIVE_SEATS_KEY, LIVE_BARRED_KEY],
+        keys: [LIVE_SEATS_KEY, LIVE_BARRED_KEY, liveSeatsKey(LIVE)],
         args: [seatMember(LIVE, 'bob')],
       },
       {
         script: FORGET_LIVE_LUA,
-        keys: [LIVE_OPEN_KEY, LIVE_BARRED_KEY, LIVE_CLOSED_KEY],
+        keys: [LIVE_OPEN_KEY, LIVE_BARRED_KEY, LIVE_CLOSED_KEY, liveSeatsKey(LIVE)],
         args: [LIVE, `${LIVE}:`],
       },
     ]);
@@ -317,19 +337,26 @@ maybe('the seat script against a real Redis', () => {
   const openKey = `${key}:open`;
   const barredKey = `${key}:barred`;
   const closedKey = `${key}:closed`;
+  /** A live's own set, as the scripts address it: under the TEST's key, never the shared one. */
+  const ownKey = (liveId: string) => `${key}:live:${liveId.toLowerCase()}`;
+  /** Writes a seat's last renewal long ago in BOTH sets, as a lapsed lease leaves it. */
+  const lapse = async (member: string) => {
+    await redis.zadd(key, 0, member);
+    await redis.zadd(ownKey(liveOf(member)), 0, member);
+  };
   const liveOf = (member: string) => member.split(':')[0];
   /** The take as sent, on a live in whatever state the test left it. */
   const takeRaw = async (member: string, cap: number, lease = 30_000) =>
     (await redis.eval(
       TAKE_SEAT_LUA,
-      3,
+      4,
       key,
       openKey,
       barredKey,
+      ownKey(liveOf(member)),
       member,
       cap,
       lease,
-      `${liveOf(member)}:`,
       liveOf(member)
     )) as number[];
   const open = async (liveId: string, ...barred: string[]) =>
@@ -345,11 +372,12 @@ maybe('the seat script against a real Redis', () => {
   const close = async (liveId: string, release: boolean) =>
     (await redis.eval(
       CLOSE_LIVE_LUA,
-      4,
+      5,
       key,
       openKey,
       barredKey,
       closedKey,
+      ownKey(liveId),
       liveId,
       `${liveId}:`,
       release ? '1' : '0'
@@ -363,16 +391,16 @@ maybe('the seat script against a real Redis', () => {
   const take = async (member: string, cap: number, lease = 30_000) =>
     (await takeReply(member, cap, lease)).slice(0, 2);
   const watching = async (liveId: string, lease = 30_000) =>
-    (await redis.eval(COUNT_LIVE_SEATS_LUA, 1, key, lease, seatMember(liveId, ''))) as number;
+    (await redis.eval(COUNT_LIVE_SEATS_LUA, 1, ownKey(liveId), lease)) as number;
 
   beforeAll(() => {
     redis = new Redis(URL!);
   });
   beforeEach(async () => {
-    await redis.del(key, openKey, barredKey, closedKey);
+    await redis.del(key, openKey, barredKey, closedKey, ...(await redis.keys(`${key}:live:*`)));
   });
   afterAll(async () => {
-    await redis.del(key, openKey, barredKey, closedKey);
+    await redis.del(key, openKey, barredKey, closedKey, ...(await redis.keys(`${key}:live:*`)));
     await redis.quit();
   });
 
@@ -394,10 +422,10 @@ maybe('the seat script against a real Redis', () => {
   it('frees a seat whose lease lapsed, and one given back', async () => {
     expect(await take('a', 1)).toEqual([1, 1]);
     // Its last renewal written as long ago: the next take sweeps it.
-    await redis.zadd(key, 0, 'a');
+    await lapse('a');
     expect(await take('b', 1)).toEqual([1, 1]);
-    expect(await redis.eval(RELEASE_SEAT_LUA, 1, key, 'b')).toBe(1);
-    expect(await redis.eval(RELEASE_SEAT_LUA, 1, key, 'b')).toBe(0);
+    expect(await redis.eval(RELEASE_SEAT_LUA, 2, key, ownKey('b'), 'b')).toBe(1);
+    expect(await redis.eval(RELEASE_SEAT_LUA, 2, key, ownKey('b'), 'b')).toBe(0);
     expect(await take('c', 1)).toEqual([1, 1]);
   });
 
@@ -442,7 +470,7 @@ maybe('the seat script against a real Redis', () => {
     expect(await redis.scard(barredKey)).toBe(0);
     expect(await takeRaw(seatMember(LIVE, 'a'), 5)).toEqual([2]);
     const forget = () =>
-      redis.eval(FORGET_LIVE_LUA, 3, openKey, barredKey, closedKey, LIVE, `${LIVE}:`);
+      redis.eval(FORGET_LIVE_LUA, 4, openKey, barredKey, closedKey, ownKey(LIVE), LIVE, `${LIVE}:`);
     expect(await forget()).toBe(1);
     expect(await redis.scard(closedKey)).toBe(0);
     // What an open that came after the purge would leave is what the next forget takes away, and
@@ -459,7 +487,9 @@ maybe('the seat script against a real Redis', () => {
     const OTHER = '22222222-2222-4222-8222-222222222222';
     await take(seatMember(LIVE, 'a'), 5);
     await take(seatMember(LIVE, 'b'), 5);
-    expect(await redis.eval(BAR_VIEWER_LUA, 2, key, barredKey, seatMember(LIVE, 'a'))).toBe(1);
+    expect(
+      await redis.eval(BAR_VIEWER_LUA, 3, key, barredKey, ownKey(LIVE), seatMember(LIVE, 'a'))
+    ).toBe(1);
     expect(await redis.zrange(key, '0', '-1')).toEqual([seatMember(LIVE, 'b')]);
     expect(await takeRaw(seatMember(LIVE, 'a'), 5)).toEqual([3]);
     expect(await redis.zcard(key)).toBe(1);
@@ -484,13 +514,13 @@ maybe('the seat script against a real Redis', () => {
     expect(await watching(LIVE)).toBe(2);
     expect(await watching(OTHER)).toBe(1);
     // A viewer who leaves goes from the count at once.
-    await redis.eval(RELEASE_SEAT_LUA, 1, key, seatMember(LIVE, 'a'));
+    await redis.eval(RELEASE_SEAT_LUA, 2, key, ownKey(LIVE), seatMember(LIVE, 'a'));
     expect(await watching(LIVE)).toBe(1);
     // One whose lease lapsed (its last renewal written long ago) is not counted by the read, which
     // writes nothing, nor by the next take, which sweeps it.
-    await redis.zadd(key, 0, seatMember(LIVE, 'b'));
+    await lapse(seatMember(LIVE, 'b'));
     expect(await watching(LIVE)).toBe(0);
-    expect(await redis.zscore(key, seatMember(LIVE, 'b'))).toBe('0');
+    expect(await redis.zscore(ownKey(LIVE), seatMember(LIVE, 'b'))).toBe('0');
     expect(await takeReply(seatMember(LIVE, 'c'), 5)).toEqual([1, 2, 1]);
     // A refusal at the cap carries no count.
     expect(await takeReply(seatMember(LIVE, 'd'), 2)).toEqual([0, 2]);
@@ -503,19 +533,84 @@ maybe('the seat script against a real Redis', () => {
     await takeReply(seatMember(LIVE, 'b'), 5);
     await takeReply(seatMember(OTHER, 'a'), 5);
     // A lapsed seat is not counted, and the read writes nothing.
-    await redis.zadd(key, 0, seatMember(OTHER, 'z'));
+    await lapse(seatMember(OTHER, 'z'));
     const reply = (await redis.eval(
       COUNT_MANY_LIVE_SEATS_LUA,
-      1,
-      key,
-      30_000,
-      seatMember(LIVE, ''),
-      seatMember(OTHER, ''),
-      seatMember(NONE, '')
+      3,
+      ownKey(LIVE),
+      ownKey(OTHER),
+      ownKey(NONE),
+      30_000
     )) as number[];
     expect(reply).toEqual([2, 1, 0]);
     expect(reply[0]).toBe(await watching(LIVE));
-    expect(await redis.zscore(key, seatMember(OTHER, 'z'))).toBe('0');
+    expect(await redis.zscore(ownKey(OTHER), seatMember(OTHER, 'z'))).toBe('0');
+  });
+
+  it('a seat only the host set holds (a replica that predates the per-live set) is seen by the purge and freed by a close', async () => {
+    const OTHER = '22222222-2222-4222-8222-222222222222';
+    // Written as an old replica wrote it: the host's set, no own set.
+    const now = Date.now();
+    await redis.zadd(key, now, seatMember(LIVE, 'old'));
+    await redis.zadd(key, now, seatMember(OTHER, 'old'));
+    expect(await watching(LIVE)).toBe(0);
+    const purgeCount = async (liveId: string) =>
+      (await redis.eval(
+        COUNT_LIVE_SEATS_PURGE_LUA,
+        2,
+        ownKey(liveId),
+        key,
+        30_000,
+        seatMember(liveId, '')
+      )) as number;
+    // The purge reads 1, never 0: it must not delete segments under that viewer.
+    expect(await purgeCount(LIVE)).toBe(1);
+    // A new-style seat on the same live is counted once, by the larger of the two views.
+    await takeReply(seatMember(LIVE, 'new'), 5);
+    expect(await purgeCount(LIVE)).toBe(2);
+    // A releasing close frees the host-only seat as well, and no other live's.
+    await close(LIVE, true);
+    expect(await redis.zrange(key, 0, -1)).toEqual([seatMember(OTHER, 'old')]);
+  });
+
+  it("keeps a live's own set in step with the host's through take, release, bar, close and forget", async () => {
+    const OTHER = '22222222-2222-4222-8222-222222222222';
+    const own = async (liveId: string) => (await redis.zrange(ownKey(liveId), 0, -1)).sort();
+    await takeReply(seatMember(LIVE, 'a'), 5);
+    await takeReply(seatMember(LIVE, 'b'), 5);
+    await takeReply(seatMember(OTHER, 'a'), 5);
+    expect(await own(LIVE)).toEqual([seatMember(LIVE, 'a'), seatMember(LIVE, 'b')]);
+    expect(await own(OTHER)).toEqual([seatMember(OTHER, 'a')]);
+    // The own set expires with the lease, like the host's: a live nobody polls leaves no key.
+    expect(await redis.pttl(ownKey(LIVE))).toBeGreaterThan(0);
+    // Release and bar take the member out of BOTH sets.
+    await redis.eval(RELEASE_SEAT_LUA, 2, key, ownKey(LIVE), seatMember(LIVE, 'a'));
+    expect(await own(LIVE)).toEqual([seatMember(LIVE, 'b')]);
+    await redis.eval(BAR_VIEWER_LUA, 3, key, barredKey, ownKey(LIVE), seatMember(LIVE, 'b'));
+    expect(await own(LIVE)).toEqual([]);
+    // A take sweeps the lapsed seats of ITS live out of the own set too (they leave the count).
+    await takeReply(seatMember(LIVE, 'c'), 5);
+    await lapse(seatMember(LIVE, 'c'));
+    expect(await takeReply(seatMember(LIVE, 'd'), 5)).toEqual([1, 2, 1]);
+    expect(await own(LIVE)).toEqual([seatMember(LIVE, 'd')]);
+    // A releasing close empties it and deletes the key; the other live keeps its own.
+    expect(await close(LIVE, true)).toBe(1);
+    expect(await redis.exists(ownKey(LIVE))).toBe(0);
+    expect(await own(OTHER)).toEqual([seatMember(OTHER, 'a')]);
+    // An ordinary close keeps the seats, so the purge's drain still counts them, until the forget.
+    await close(OTHER, false);
+    expect(await watching(OTHER)).toBe(1);
+    await redis.eval(
+      FORGET_LIVE_LUA,
+      4,
+      openKey,
+      barredKey,
+      closedKey,
+      ownKey(OTHER),
+      OTHER,
+      `${OTHER}:`
+    );
+    expect(await redis.exists(ownKey(OTHER))).toBe(0);
   });
 
   /**
