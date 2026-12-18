@@ -1,7 +1,7 @@
 /**
  * WHICH DECORATED BACKDROP A PAGE WEARS, AND WHETHER ITS SURFACES LET IT SHOW THROUGH.
  *
- * One fixed layer sits behind the whole app (`SectionBackdrop.svelte`); this module only answers two
+ * One layer, absolutely positioned to fill the shell, sits behind the whole app (`SectionBackdrop.svelte`); this module only answers two
  * questions from the pathname, so the layout holds no route table of its own:
  *
  * - `backdropSectionOf`: which of the nine sections the page belongs to, or null (no backdrop).
@@ -10,7 +10,6 @@
  *   translucent surface shows almost nothing and costs frames on a long thread: they stay opaque
  *   (owner, 2026-12-18, `docs/wiki/decisions/2026-12-18/section-backdrops.md`).
  */
-import { Log } from '$lib/utils/Log';
 
 /** The nine sections, in the order the tint tokens of `app.css` list them. */
 export const BACKDROP_SECTIONS = [
@@ -55,7 +54,6 @@ export function backdropSectionOf(pathname: string): BackdropSection | null {
   for (const [prefix, section] of SECTION_PREFIXES) {
     if (pathname === prefix || pathname.startsWith(`${prefix}/`)) return section;
   }
-  Log.d('BACKDROP', `no backdrop for ${pathname}`);
   return null;
 }
 

@@ -350,7 +350,7 @@
   }
   .path-tile[data-state='done'] .path-face {
     background: var(--green-ok);
-    color: var(--cn-surface);
+    color: var(--cn-surface-solid);
     box-shadow: 0.3rem 0.3rem 0 color-mix(in srgb, var(--green-ok) 70%, black);
   }
   .path-tile[data-state='current'] .path-face {

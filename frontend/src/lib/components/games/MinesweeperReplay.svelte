@@ -182,7 +182,7 @@
 </script>
 
 <div
-  class="bg-cn-surface flex h-full min-h-0 w-full flex-col"
+  class="flex h-full min-h-0 w-full flex-col bg-(--cn-surface-solid)"
   style="padding-top: var(--safe-area-inset-top, 0px); padding-bottom: var(--safe-area-inset-bottom, 0px); {sideSafePadding()}"
 >
   <header class="border-cn-border flex shrink-0 items-center gap-2 border-b px-2 py-2">

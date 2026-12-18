@@ -1,6 +1,6 @@
 # Decorated section backdrops (owner, 2026-12-17/18)
 
-A fixed layer behind the whole app: soft colour blobs and five small outline patterns, tinted per
+One layer (absolutely positioned to fill the shell, first in it) behind the whole app: soft colour blobs and five small outline patterns, tinted per
 section, with the cards of the six reading pages slightly translucent over it. The owner's decisions
 are in [the decision page](../decisions/2026-12-18/section-backdrops.md); this page
 is the mechanism and the measurements.
@@ -31,6 +31,7 @@ page (login, legal, camera, the menu) has no backdrop.
   stacking context**: `isolation` would have turned the shell into one z-level and put every shell
   banner under any portalled sheet. The content column is `z-10`, the rail and banners have their
   own rungs, so the layer is under all of them.
+- **Navigation and sticky chrome stay opaque** (review, 2026-12-18): `header`, `nav`, `.sticky`, `.fixed` and `.app-nav-rail` take the solid surface back, as do dialogs, menus, listboxes and fields, because with no blur scrolled text would ghost through a bar. The Minesweeper replay page and every place that paints TEXT with the surface colour use `--cn-surface-solid` too.
 - **Translucency** is one rule on `.app-shell[data-backdrop-surfaces='translucent']`: it overrides
   `--cn-surface` and `--cn-surface-card` (so the ~500 `bg-cn-surface` and `bg-(--cn-surface)` sites
   follow with no edit) and re-points `--color-cn-surface` / `--color-cn-card`, which the theme
@@ -57,18 +58,19 @@ Compared with the trial that is a colour shift of about 16 to 36 RGB units at th
 of 7 to 15. The patterns keep the saturated hue (55 % light, 26 % dark).
 
 Worst ratio over the nine sections, per case (model: two blob peaks overlapping, a pattern stroke on
-top, the card over that; the dark blobs are 15 %):
+top, the card over that; the dark blobs are 15 %; tokens read by selector from `app.css`):
 
 | Case | Light | Dark |
 | --- | --- | --- |
 | muted text on bare ground | 4.55 | 5.85 |
 | main text on bare ground | 16.56 | 9.85 |
-| muted text on a translucent card (84 % / 80 %) | 5.11 | 7.76 |
-| main text on a translucent card | 18.58 | 13.07 |
-| muted text on a translucent feed card | 5.11 | 7.03 |
+| accent text (links, counters) on bare ground | 4.55 | 8.68 |
+| muted text on a translucent card (84 % / 80 %) | 4.91 | 7.76 |
+| main text on a translucent card | 17.86 | 13.07 |
+| muted text on a translucent feed card | 4.91 | 7.03 |
+| accent text on a translucent card | 4.91 | 11.53 |
 
-**Not taken, for the owner**: darkening `--text-muted` in light (it is a measured Messenger value)
-would free a larger budget for a stronger light ground.
+**Darker light `--text-muted` (owner decision, 2026-12-18): NOT APPLIED, and why.** The owner asked to darken it "to the measured Messenger value" of this page, but the page's measured light value IS the current one: `rgb(101,104,108)` = `#65686c` (see the quote text rows of the reply-bubble table). No darker value is measured anywhere, and one must not be invented, so the token is unchanged and the light strength stays at what the contrast test allows (pale tints at full strength). If the owner still wants more colour, the next step is a DECISION ON A NEW VALUE (for instance `#5c5f63`, 5.7:1 on the ground), after which the budget grows and `backdropContrast.test.ts` is the check.
 
 ## Scroll cost (Chrome, demo build, CPU 4x, other tasks on the machine)
 

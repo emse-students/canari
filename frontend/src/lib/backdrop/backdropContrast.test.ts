@@ -25,10 +25,34 @@ const ratio = (a: Rgb, b: Rgb) => {
   return (hi + 0.05) / (lo + 0.05);
 };
 
-/** The nth hex value a custom property is given in the file (0: light block, 1: dark block). */
-function token(name: string, nth: number): Rgb {
-  const all = [...css.matchAll(new RegExp(`${name}:\\s*(#[0-9a-fA-F]{6})`, 'g'))];
-  return hex(all[nth][1]);
+/**
+ * Every declaration of the top-level rules whose selector is exactly `selector`, in file order (a later
+ * one wins, as in the cascade). Read by SELECTOR, so a block added above or below changes nothing.
+ */
+function declarations(selector: string): Map<string, string> {
+  const out = new Map<string, string>();
+  const escaped = selector.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
+  for (const block of css.matchAll(new RegExp(`^${escaped} \\{\\n([\\s\\S]*?)\\n\\}`, 'gm'))) {
+    for (const d of block[1].matchAll(/^\s{2}(--[\w-]+):\s*([^;]+);/gm)) out.set(d[1], d[2].trim());
+  }
+  return out;
+}
+
+const THEME_SELECTOR = { light: ':root', dark: ":root[data-theme='dark']" } as const;
+
+/** A colour token of a theme: a hex, or a `var(--other)` followed through the same theme then the light one. */
+function colour(theme: 'light' | 'dark', name: string): Rgb {
+  const own = declarations(THEME_SELECTOR[theme]);
+  const light = declarations(THEME_SELECTOR.light);
+  let value = own.get(name) ?? light.get(name);
+  for (let hops = 0; value && value.startsWith('var(') && hops < 4; hops++) {
+    const next = value.slice(4, -1);
+    value = own.get(next) ?? light.get(next);
+  }
+  if (!value || !/^#[0-9a-fA-F]{6}$/.test(value)) {
+    throw new Error(`${name} is not a hex colour in the ${theme} theme: ${value}`);
+  }
+  return hex(value);
 }
 
 const rules = css.slice(css.indexOf('DECORATED SECTION BACKDROPS'));
@@ -41,16 +65,17 @@ const blocks = {
 };
 
 function themeTokens(theme: 'light' | 'dark') {
-  const n = theme === 'light' ? 0 : 1;
   const pct = (name: string) =>
     Number(blocks[theme].match(new RegExp(`${name}: (\\d+)%`))![1]) / 100;
   return {
-    bg: token('--cn-bg', n),
+    bg: colour(theme, '--cn-bg'),
+    surface: colour(theme, '--cn-surface'),
     // The light card is the surface itself (`--cn-surface-card: var(--cn-surface)`), the dark one its own step.
-    surface: token('--cn-surface', n),
-    card: theme === 'light' ? token('--cn-surface', 0) : token('--cn-surface-card', 0),
-    main: token('--text-main', n),
-    muted: token('--text-muted', n),
+    card: colour(theme, '--cn-surface-card'),
+    main: colour(theme, '--text-main'),
+    muted: colour(theme, '--text-muted'),
+    // A link, a counter, a mention: the accent as TEXT.
+    accent: colour(theme, '--accent-text'),
     surfacePct: pct('--backdrop-surface-pct'),
     patternPct: pct('--backdrop-pattern-pct'),
     pct,
@@ -86,6 +111,11 @@ describe.each(['light', 'dark'] as const)('contrast over the backdrops, %s', (th
       'muted on a translucent card over blobs and stroke': ratio(t.muted, cardOver(t.surface)),
       'main on a translucent card over blobs and stroke': ratio(t.main, cardOver(t.surface)),
       'muted on a translucent feed card over blobs and stroke': ratio(t.muted, cardOver(t.card)),
+      'accent text (a link) on bare ground under two blobs': ratio(t.accent, ground),
+      'accent text (a link) on a translucent card over blobs and stroke': ratio(
+        t.accent,
+        cardOver(t.surface)
+      ),
     };
     for (const [name, value] of Object.entries(cases)) {
       measured.push(`${theme} ${section} ${name}: ${value.toFixed(2)}`);
@@ -98,5 +128,5 @@ it('reports every ratio when CONTRAST_REPORT names a file', () => {
   // A way to READ the numbers (the wiki page quotes them), not an assertion: the checks are above.
   const out = process.env.CONTRAST_REPORT;
   if (out) writeFileSync(out, measured.join('\n'));
-  expect(measured.length).toBe(2 * BACKDROP_SECTIONS.length * 5);
+  expect(measured.length).toBe(2 * BACKDROP_SECTIONS.length * 7);
 });

@@ -2000,7 +2000,7 @@ html[data-swipe-nav='prev']::view-transition-new(swipe-nav-in) {
 .price-header-picked,
 .price-header-picked:hover {
   background: var(--text-main);
-  color: var(--cn-surface);
+  color: var(--cn-surface-solid);
 }
 
 .price-header-sub {
@@ -4140,7 +4140,7 @@ input:not(
 /* ============================================================================================
    DECORATED SECTION BACKDROPS (owner, 2026-12-18, `docs/wiki/frontend/section-backdrops.md`).
 
-   ONE fixed layer behind the whole app (`SectionBackdrop.svelte`): soft colour blobs (radial
+   ONE layer, absolutely positioned to fill the shell behind the whole app (`SectionBackdrop.svelte`): soft colour blobs (radial
    gradients) and five small outline patterns per section, a tint per section, discreet. No blur
    anywhere, no big icon, no animation of the SVG: the only motion is an OPACITY cross-fade between
    two sections' layers on a desktop-width window.
@@ -4341,7 +4341,8 @@ input:not(
   --color-cn-surface: var(--cn-surface);
   --color-cn-card: var(--cn-surface-card);
 }
-/* What floats or takes input stays FULL, whatever the page. */
+/* What floats, takes input or is navigation / sticky chrome stays FULL, whatever the page: scrolled text
+   would otherwise ghost through a bar with no blur to hide it (review, 2026-12-18). */
 .app-shell[data-backdrop-surfaces='translucent']
   :is(
     [role='dialog'],
@@ -4351,7 +4352,12 @@ input:not(
     [aria-modal='true'],
     input,
     textarea,
-    select
+    select,
+    header,
+    nav,
+    .sticky,
+    .fixed,
+    .app-nav-rail
   ) {
   --cn-surface: var(--cn-surface-solid);
   --cn-surface-card: var(--cn-surface-card-solid);

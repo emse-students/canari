@@ -6,7 +6,6 @@
  * two media queries as a second guard (a page whose script has not run yet still honours them), and
  * `backdropPolicy.test.ts` pins both halves to this table.
  */
-import { Log } from '$lib/utils/Log';
 
 export interface BackdropPreferences {
   /** The "Fonds decores" setting. */
@@ -20,16 +19,13 @@ export interface BackdropPreferences {
 /** The cross-fade between two sections' backdrops, in milliseconds (owner, 2026-12-18: about 200). */
 export const BACKDROP_FADE_MS = 200;
 
-/** Whether the backdrop layer and the translucent surfaces are drawn. */
+/**
+ * Whether the backdrop layer and the translucent surfaces are drawn. PURE and called on every
+ * evaluation of a `$derived`: it logs nothing, the layout logs the TRANSITION (`+layout.svelte`).
+ */
 export function backdropsActive(prefs: BackdropPreferences): boolean {
   if (!prefs.enabled) return false;
-  if (prefs.reducedTransparency || prefs.reducedMotion) {
-    Log.d(
-      'BACKDROP',
-      `off: the platform asks for less (motion=${prefs.reducedMotion}, transparency=${prefs.reducedTransparency})`
-    );
-    return false;
-  }
+  if (prefs.reducedTransparency || prefs.reducedMotion) return false;
   return true;
 }
 

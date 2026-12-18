@@ -30,3 +30,6 @@ their device for less; nothing is sold or tracked (principle 3). The mechanism i
 What the owner did not decide, taken here as the recommended and reversible option: the exact hues
 and the five patterns of each section, the 55 % / 26 % pattern strengths, and "no pattern under the
 rail" (a gutter share of what is right of the 6 rem rail).
+
+9. **(Later on 2026-12-18) Darken the light `--text-muted` a little, then raise the light backdrop as far as contrast allows.** Not applied as worded: the design reference's measured light value is the current `#65686c`, so there is no measured darker value to adopt ([contrast](../../frontend/section-backdrops.md#contrast-computed-backdropcontrasttestts)). The light backdrop already runs at the strength the unchanged token allows. A new value is a new decision.
+10. **(Review, 2026-12-18) Navigation bars and sticky chrome stay opaque** on the reading pages, and so does the Minesweeper replay page.

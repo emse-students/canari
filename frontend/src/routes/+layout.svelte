@@ -173,6 +173,13 @@
   attachBackdropQueries();
   const backdropSection = $derived(backdropState.active ? backdropSectionOf(pathname) : null);
   const backdropSurfaces = $derived(hasReadingSurfaces(backdropSection) ? 'translucent' : null);
+  // Logged on a CHANGE only (an effect re-runs when what it reads changes), never per evaluation.
+  $effect(() => {
+    Log.d(
+      'BACKDROP',
+      `section=${backdropSection ?? 'none'} surfaces=${backdropSurfaces ?? 'opaque'}`
+    );
+  });
 
   /**
    * A SESSION OPENED FOR A CALL ANSWERED ON THE RING, WITH THE APP LOCK STILL OWED (owner decision of

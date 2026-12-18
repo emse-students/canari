@@ -55,3 +55,47 @@ describe('the per-section tints', () => {
     expect(dark).toContain('--backdrop-surface-pct: 80%;');
   });
 });
+
+describe('what stays opaque on a translucent page', () => {
+  it('keeps navigation, sticky chrome, dialogs, menus and fields on the solid surface', () => {
+    const start = rules.indexOf("[data-backdrop-surfaces='translucent']\n  :is(");
+    const rule = rules.slice(start, rules.indexOf('}', start));
+    for (const piece of [
+      "[role='dialog']",
+      "[role='menu']",
+      "[role='listbox']",
+      'input',
+      'header',
+      'nav',
+      '.sticky',
+      '.fixed',
+      '.app-nav-rail',
+    ]) {
+      expect(rule, piece).toContain(piece);
+    }
+    expect(rule).toContain('--cn-surface: var(--cn-surface-solid);');
+  });
+
+  it('never paints TEXT with the translucent surface token', () => {
+    const root = join(__dirname, '../../..');
+    for (const file of [
+      'src/lib/components/pricing/PriceCellsEditor.svelte',
+      'src/lib/components/bookings/organiser/UpcomingBookings.svelte',
+      'src/lib/components/games/MinesweeperMiniGrid.svelte',
+      'src/lib/components/games/TutorialPath.svelte',
+    ]) {
+      const source = readFileSync(join(root, file), 'utf8');
+      expect(source, file).not.toMatch(/text-cn-surface|color: var\(--cn-surface\)/);
+      expect(source, file).toContain('--cn-surface-solid');
+    }
+    expect(css).not.toMatch(/^\s+color: var\(--cn-surface\);/m);
+  });
+
+  it('keeps the replay page on the solid surface', () => {
+    const source = readFileSync(
+      join(__dirname, '../components/games/MinesweeperReplay.svelte'),
+      'utf8'
+    );
+    expect(source).toContain('bg-(--cn-surface-solid)');
+  });
+});
