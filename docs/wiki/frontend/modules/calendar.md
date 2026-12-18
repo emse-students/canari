@@ -32,7 +32,7 @@ seven columns is a question about room, so a touch laptop keeps the grid):
 
 | | below `md` | at or above `md` |
 | --- | --- | --- |
-| `/calendar` | `CalendarScheduleList`, no grid, no month nav | 360px rail (nav, filter, export, day panel) + `MonthCalendarGridRich` |
+| `/calendar` | since 2026-12-18 three shapes, see the next section (the 360px rail is gone) | |
 | `AssociationCalendarSection` | `CalendarScheduleList`, no grid, no month nav | 360px rail (nav, day panel) + `MonthCalendarGridRich` |
 
 The association's section drew the grid at EVERY width until 2026-09-14 - 48px a day on a 390px
@@ -50,6 +50,30 @@ page IS the filter) and no export block (the section's own header carries subscr
 track is `lg:grid-cols-[360px_minmax(0,1fr)]` in both, `minmax(0,1fr)` rather than `1fr` for the
 reason written at `/calendar`'s copy - `1fr` is `minmax(auto,1fr)`, and `auto` will not shrink below
 the seven-column grid's min-content width.
+
+### THE AGENDA PAGE IS A POSTER, ONE COLUMN, A DRAWER AND A MINI MONTH (2026-12-18)
+
+`/calendar` has three SHAPES, decided by `agendaShape()` (`calendar/agendaShape.ts`) from the viewport alone, with
+the breakpoints stated once in `utils/viewport.ts` (`AGENDA_COLUMN_MIN_WIDTH` = 1240, `AGENDA_CELL_MIN_WIDTH` = 124):
+
+| Shape | Width | What is drawn |
+| --- | --- | --- |
+| `phone` | below 768 | `AgendaMiniMonth` (bars, "+N", folds to a week), the selected day's `AgendaUpcoming`, the event in `CalendarEventDetailModal` (a bottom sheet there), a round "+" for creators |
+| `drawer` | 768 to 1239 | `MonthCalendarGridRich` (scrolls sideways under 7 x 124px), the list and the detail in `AgendaDrawer` |
+| `column` | 1240 and up | the grid and ONE column: `AgendaUpcoming`, replaced by `AgendaDetailPane` ("<- A venir") when an event is open |
+
+- **One detail body.** `CalendarEventDetailBody` is the modal's content, shared by the modal (an association's tab,
+  the search, the admin agenda), the column and the drawer. A deep link (`?event=`, `?fromPost=`) lands on
+  `agenda.detailEvent`; all three read it.
+- **Phones read a month now.** `createAgendaMonth({ rolling: false })`: the page asks for a month on a phone too, because the
+  mini month needs a selected day. An association's tab keeps the rolling window (its default).
+- **The grid** takes `onEventClick` (blocks become buttons; the day is a button UNDER them, so a click on a block never
+  selects the day) and `onAddDay` ("+ ajouter", passed only when `canCreateEvent`). Without them it behaves as before.
+  Layout logic is still ONE (`daySlotLayout`, `fitEventText`, `dayOccupancy`) with two markups; the PDF sheet is pinned
+  byte for byte by `calendarExport.sheetGolden.test.ts`.
+- **The association filter** (`calendar/agendaAssociationFilter.ts`) stores the HIDDEN ids per reader
+  (`ACCOUNT_KEY.agendaAssociationFilter`, swept on account deletion). Decisions:
+  [agenda-redesign](../../decisions/2026-12-18/agenda-redesign.md).
 
 ### BELOW `md` THE UNIT IS A WINDOW, NOT A MONTH - AND THE ARROWS WENT WITH IT
 

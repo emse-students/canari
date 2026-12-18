@@ -6,6 +6,7 @@
   import { getLocale } from '$lib/paraglide/runtime';
   import { m } from '$lib/paraglide/messages';
   import { isToday } from '$lib/utils/dates';
+  import Button from '$lib/components/ui/Button.svelte';
 
   /**
    * THE PHONE'S MONTH: the poster shrunk to what a thumb can use (owner, 2026-12-18). A cell is a
@@ -62,8 +63,8 @@
           {@const today = isToday(new Date(focusDate.getFullYear(), focusDate.getMonth(), day))}
           {@const selected = selectedDay === day}
           {@const isBreak = breaksOnDay(events, focusDate, day).length > 0}
-          <button
-            type="button"
+          <Button
+            variant="bare"
             role="gridcell"
             aria-selected={selected}
             aria-label="{day}{bars.length > 0
@@ -91,18 +92,18 @@
                 >+{bars.length - MAX_BARS}</span
               >
             {/if}
-          </button>
+          </Button>
         {/if}
       {/each}
     {/each}
   </div>
-  <button
-    type="button"
+  <Button
+    variant="bare"
     class="mx-auto mt-1 flex h-6 w-16 items-center justify-center"
     aria-label={folded ? m.calendar_unfold_month() : m.calendar_fold_month()}
     aria-expanded={!folded}
     onclick={onToggleFold}
   >
     <span class="bg-text-muted/30 block h-1 w-10 rounded-full"></span>
-  </button>
+  </Button>
 </div>

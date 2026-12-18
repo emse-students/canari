@@ -1,5 +1,6 @@
 <script lang="ts">
   import { associationAccentHex } from '$lib/associations/accent';
+  import Button from '$lib/components/ui/Button.svelte';
   import { m } from '$lib/paraglide/messages';
 
   /**
@@ -22,13 +23,9 @@
   <div class="flex items-center justify-between gap-2 px-1 pb-1">
     <p class="text-text-main text-sm font-bold">{m.calendar_association_filter_title()}</p>
     {#if hidden.size > 0}
-      <button
-        type="button"
-        class="text-accent-text text-xs font-semibold hover:underline"
-        onclick={onShowAll}
-      >
+      <Button variant="link" class="text-xs" onclick={onShowAll}>
         {m.calendar_association_filter_show_all()}
-      </button>
+      </Button>
     {/if}
   </div>
   <ul class="max-h-80 overflow-y-auto">

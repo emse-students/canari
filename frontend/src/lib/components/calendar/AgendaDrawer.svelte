@@ -1,5 +1,6 @@
 <script lang="ts">
   import { X } from '@lucide/svelte';
+  import Button from '$lib/components/ui/Button.svelte';
   import type { Snippet } from 'svelte';
   import { portal } from '$lib/actions/portal';
   import { bindHistoryOverlay } from '$lib/utils/bindHistoryOverlay.svelte';
@@ -35,13 +36,14 @@
 </script>
 
 {#if open}
-  <div use:portal class="fixed inset-0 z-50" data-agenda-drawer>
-    <button
-      type="button"
-      class="bg-text-main/30 absolute inset-0 cursor-default"
+  <div use:portal class="fixed inset-0 z-(--z-page-overlay)" data-agenda-drawer>
+    <Button
+      variant="bare"
+      class="absolute inset-0 cursor-default bg-black/40"
       aria-label={m.common_close_label()}
       onclick={onClose}
-    ></button>
+      tabindex={-1}
+    />
     <!-- svelte-ignore a11y_no_noninteractive_element_interactions -->
     <div
       role="dialog"
@@ -53,14 +55,9 @@
     >
       <div class="flex items-center justify-between gap-2 px-5 pt-5 pb-2">
         <h2 class="text-text-main text-lg font-bold">{title}</h2>
-        <button
-          type="button"
-          class="ui-icon-button text-text-muted hover:bg-cn-bg rounded-xl"
-          aria-label={m.common_close_label()}
-          onclick={onClose}
-        >
+        <Button variant="ghost" icon aria-label={m.common_close_label()} onclick={onClose}>
           <X size={20} />
-        </button>
+        </Button>
       </div>
       <div class="min-h-0 flex-1 overflow-y-auto px-5 pb-6">
         {@render children()}

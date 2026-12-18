@@ -26,6 +26,7 @@
   import { isToday } from '$lib/utils/dates';
   import { AGENDA_CELL_MIN_WIDTH } from '$lib/utils/viewport';
   import { Log } from '$lib/utils/Log';
+  import Button from '$lib/components/ui/Button.svelte';
 
   let {
     focusDate,
@@ -286,8 +287,8 @@
                 ? 'bg-accent/10'
                 : 'hover:bg-cn-bg'}"
             >
-              <button
-                type="button"
+              <Button
+                variant="bare"
                 class="absolute inset-0 z-0 cursor-pointer"
                 aria-label="{day}{dayEvents.length > 0
                   ? `, ${m.calendar_day_event_count({ count: dayEvents.length })}`
@@ -296,7 +297,7 @@
                 onclick={() => {
                   selectedDay = selectedDay === day ? null : day;
                 }}
-              ></button>
+              />
               {#if dayEvents.length === 0}
                 <!-- Empty cell: the day number, in the corner it has always held. -->
                 <span
@@ -345,27 +346,7 @@
                     <!-- A PENDING EVENT IS TOLD BY ITS DASHED OUTLINE AND TITLE, NEVER BY OPACITY: the
                        50 % it wore dimmed the text with the fill (grey on dark purple, unreadable),
                        while `fg` is already the contrast pair of this very fill. -->
-                    <svelte:element
-                      this={onEventClick ? 'button' : 'div'}
-                      type={onEventClick ? 'button' : undefined}
-                      onclick={onEventClick
-                        ? () => {
-                            Log.d(
-                              `calendar.grid: event ${ev.id.slice(0, 8)} opened from day ${day}`
-                            );
-                            onEventClick(ev);
-                          }
-                        : undefined}
-                      class="relative z-10 flex flex-1 flex-col overflow-hidden text-left {onEventClick
-                        ? 'pointer-events-auto cursor-pointer transition-[filter] hover:brightness-110 focus-visible:outline-2'
-                        : ''}"
-                      style="{eventBgStyle(ev)} color:{fg};{ev.status === 'pending'
-                        ? `outline:1.5px dashed ${fg};outline-offset:-2px;`
-                        : ''}"
-                      title={ev.status === 'pending'
-                        ? m.calendar_event_pending_title({ title: ev.title })
-                        : eventTooltip(ev)}
-                    >
+                    {#snippet eventInner()}
                       <!-- Day number on the first slot, IN ITS OWN ROW rather than pinned to the
                          corner. The export does exactly this (`calendarExport.ts`, `DAY_NUM_H = 20`
                          above a `flex:1` title), and the reason is the one this view walked into: a
@@ -471,7 +452,38 @@
                           )};line-height:{EVENT_TITLE_LINE_HEIGHT};{fit.clampCss}">{ev.title}</span
                         >
                       </div>
-                    </svelte:element>
+                    {/snippet}
+                    {@const blockStyle = `${eventBgStyle(ev)} color:${fg};${
+                      ev.status === 'pending'
+                        ? `outline:1.5px dashed ${fg};outline-offset:-2px;`
+                        : ''
+                    }`}
+                    {@const blockTitle =
+                      ev.status === 'pending'
+                        ? m.calendar_event_pending_title({ title: ev.title })
+                        : eventTooltip(ev)}
+                    {#if onEventClick}
+                      <Button
+                        variant="bare"
+                        class="pointer-events-auto relative z-10 flex flex-1 flex-col overflow-hidden text-left transition-[filter] hover:brightness-110"
+                        style={blockStyle}
+                        title={blockTitle}
+                        onclick={() => {
+                          Log.d(`calendar.grid: event ${ev.id.slice(0, 8)} opened from day ${day}`);
+                          onEventClick(ev);
+                        }}
+                      >
+                        {@render eventInner()}
+                      </Button>
+                    {:else}
+                      <div
+                        class="relative z-10 flex flex-1 flex-col overflow-hidden text-left"
+                        style={blockStyle}
+                        title={blockTitle}
+                      >
+                        {@render eventInner()}
+                      </div>
+                    {/if}
                   {/each}
 
                   {#if loneSlot === 0}
@@ -507,8 +519,8 @@
               {#if onAddDay}
                 <!-- "+ ajouter": shown on hover, on keyboard focus and on the selected day (a finger has
                    no hover). It only seeds the form with the date: nothing is published by it. -->
-                <button
-                  type="button"
+                <Button
+                  variant="bare"
                   class="bg-accent text-on-accent text-2xs pointer-events-auto absolute right-1.5 bottom-1.5 z-30 rounded-full px-2 py-0.5 font-bold shadow-sm transition-opacity group-hover:opacity-100 focus-visible:opacity-100 {selected
                     ? 'opacity-100'
                     : 'opacity-0'}"
@@ -526,7 +538,7 @@
                   data-add-day={day}
                 >
                   {m.calendar_day_add_button()}
-                </button>
+                </Button>
               {/if}
             </div>
           {/if}

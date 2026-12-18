@@ -829,34 +829,30 @@
          lighter; the arrows and "today" are quiet. -->
     {#snippet monthNav()}
       <div class="flex min-w-0 items-center gap-1.5">
-        <h2 class="text-text-main min-w-0 truncate text-2xl font-bold capitalize sm:text-3xl">
+        <h2 class="text-text-main min-w-0 text-xl font-bold capitalize sm:text-3xl">
           {monthName}
           <span class="text-text-muted font-medium">{monthYear}</span>
         </h2>
-        <button
-          type="button"
+        <Button
+          variant="ghost"
+          icon
           onclick={agenda.prevMonth}
-          class="ui-icon-button text-text-main hover:bg-cn-bg rounded-xl transition-colors"
           aria-label={m.calendar_prev_month()}
         >
           <ChevronLeft size={20} />
-        </button>
-        <button
-          type="button"
+        </Button>
+        <Button
+          variant="ghost"
+          icon
           onclick={agenda.nextMonth}
-          class="ui-icon-button text-text-main hover:bg-cn-bg rounded-xl transition-colors"
           aria-label={m.calendar_next_month()}
         >
           <ChevronRight size={20} />
-        </button>
+        </Button>
         {#if shape !== 'phone'}
-          <button
-            type="button"
-            onclick={goToday}
-            class="text-accent-text hover:bg-cn-bg rounded-xl px-3 py-1.5 text-sm font-semibold transition-colors"
-          >
+          <Button variant="ghost" size="compact" class="text-accent-text" onclick={goToday}>
             {m.calendar_today_button()}
-          </button>
+          </Button>
         {/if}
       </div>
     {/snippet}
@@ -895,18 +891,18 @@
          and the PDF tool - and, on a phone, the association filter too (owner, 2026-12-18). -->
     {#snippet moreMenuBody()}
       <div class="flex w-72 max-w-full flex-col gap-3">
-        <button
-          type="button"
+        <Button
+          variant="ghost"
+          class="w-full justify-start"
+          data-calendar-subscribe
           onclick={() => {
             moreMenu.close();
             showSubscribeModal = true;
           }}
-          data-calendar-subscribe
-          class="hover:bg-cn-bg text-text-main flex items-center gap-3 rounded-xl px-2 py-2.5 text-left text-sm font-semibold transition-colors"
         >
           <CalendarCheck size={18} />
           {m.calendar_subscribe()}
-        </button>
+        </Button>
         {#if shape === 'phone' && !filterAssociationId && associations.length > 0}
           {@render associationList()}
         {/if}
@@ -927,42 +923,39 @@
       {@render spaceFilter()}
       {#if shape !== 'phone' && !filterAssociationId && associations.length > 0}
         <div bind:this={assocMenu.anchor} class="relative">
-          <button
-            type="button"
+          <Button
+            variant={hiddenAssociations.size > 0 ? 'soft' : 'ghost'}
+            size="compact"
             onclick={() => assocMenu.toggle()}
             aria-expanded={assocMenu.open}
-            class="text-text-main hover:bg-cn-bg inline-flex items-center gap-2 rounded-xl px-3 py-2 text-sm font-semibold transition-colors {hiddenAssociations.size >
-            0
-              ? 'bg-accent/10'
-              : ''}"
             data-agenda-association-button
           >
             <Filter size={16} />
             {m.calendar_association_filter_button()}
-          </button>
+          </Button>
         </div>
       {/if}
       {#if shape === 'drawer'}
-        <button
-          type="button"
+        <Button
+          variant="ghost"
+          size="compact"
           onclick={() => (drawerOpen = true)}
-          class="text-text-main hover:bg-cn-bg inline-flex items-center gap-2 rounded-xl px-3 py-2 text-sm font-semibold transition-colors"
           data-agenda-drawer-button
         >
           <ListTodo size={16} />
           {m.calendar_upcoming_title()}
-        </button>
+        </Button>
       {/if}
       <div bind:this={moreMenu.anchor} class="relative">
-        <button
-          type="button"
+        <Button
+          variant="ghost"
+          icon
           onclick={() => moreMenu.toggle()}
           aria-expanded={moreMenu.open}
           aria-label={m.calendar_more_options()}
-          class="ui-icon-button text-text-main hover:bg-cn-bg rounded-xl transition-colors"
         >
           <Ellipsis size={20} />
-        </button>
+        </Button>
       </div>
     {/snippet}
 
@@ -1009,15 +1002,15 @@
         {/if}
       {/if}
       {#if canCreateEvent}
-        <button
-          type="button"
+        <Button
+          variant="bare"
           onclick={() => openDeposit()}
           aria-label={m.calendar_deposit_button()}
           class="bg-accent text-on-accent hover:bg-accent-hover fixed right-4 bottom-[calc(var(--bottom-nav-reserve)+1rem)] z-20 flex h-14 w-14 items-center justify-center rounded-full shadow-lg"
           data-agenda-fab
         >
           <Plus size={24} />
-        </button>
+        </Button>
       {/if}
     {:else}
       <!-- ONE GRID OF THE PAGE: the poster, and the "A venir" column beside it when there is room

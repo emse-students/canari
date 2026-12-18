@@ -9,6 +9,7 @@
   import { m } from '$lib/paraglide/messages';
   import { intlLocale } from '$lib/utils/intlLocale';
   import { isToday } from '$lib/utils/dates';
+  import Button from '$lib/components/ui/Button.svelte';
 
   /**
    * THE AGENDA'S LIST OF DAYS - "A venir" in the column and the drawer, the selected day on a phone.
@@ -40,11 +41,12 @@
   );
 
   function dayLabel(date: Date): string {
-    return new Intl.DateTimeFormat(intlLocale(), {
+    const label = new Intl.DateTimeFormat(intlLocale(), {
       weekday: 'long',
       day: 'numeric',
       month: 'long',
     }).format(date);
+    return label.charAt(0).toUpperCase() + label.slice(1);
   }
 </script>
 
@@ -55,9 +57,7 @@
     {#each groups as group (group.date.getTime())}
       <section>
         <h3
-          class="text-text-muted mb-1 px-1 text-xs font-bold tracking-wide capitalize {isToday(
-            group.date
-          )
+          class="text-text-muted mb-1 px-1 text-xs font-bold {isToday(group.date)
             ? 'text-accent-text'
             : ''}"
         >
@@ -68,8 +68,8 @@
           {#each group.events as ev (ev.id)}
             {@const owners = eventOwnersLabel(ev, null)}
             <li>
-              <button
-                type="button"
+              <Button
+                variant="bare"
                 class="hover:bg-cn-bg flex w-full items-start gap-3 rounded-lg px-1 py-2 text-left transition-colors {ev.status ===
                 'pending'
                   ? 'opacity-60'
@@ -91,7 +91,7 @@
                       · {owners}{/if}
                   </span>
                 </span>
-              </button>
+              </Button>
             </li>
           {/each}
         </ul>

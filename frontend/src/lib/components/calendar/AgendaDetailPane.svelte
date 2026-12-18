@@ -1,5 +1,6 @@
 <script lang="ts">
-  import { ArrowLeft } from '@lucide/svelte';
+  import { ChevronLeft } from '@lucide/svelte';
+  import Button from '$lib/components/ui/Button.svelte';
   import type { AssociationCalendarFeedEvent } from '$lib/associations/api';
   import CalendarEventDetailBody from './CalendarEventDetailBody.svelte';
   import { m } from '$lib/paraglide/messages';
@@ -22,14 +23,11 @@
 </script>
 
 <div class="flex flex-col gap-3" data-agenda-detail>
-  <button
-    type="button"
-    class="text-accent-text inline-flex items-center gap-1.5 self-start text-sm font-semibold hover:underline"
-    onclick={onBack}
-  >
-    <ArrowLeft size={16} aria-hidden="true" />
-    {m.calendar_upcoming_back()}
-  </button>
+  <!-- Back to the LIST in this very column, not a route: the header's back arrow does not apply. -->
+  <Button variant="link" class="inline-flex items-center gap-1 self-start text-sm" onclick={onBack}>
+    <ChevronLeft size={16} aria-hidden="true" />
+    {m.calendar_upcoming_title()}
+  </Button>
   <h2 class="text-text-main text-lg font-bold">{event.title}</h2>
   <CalendarEventDetailBody {event} {canEdit} {canDelete} onClose={onBack} {onEdit} {onDelete} />
 </div>

@@ -21,6 +21,7 @@
     type EventOwnerIdentity,
   } from '$lib/calendar/feedEvents';
   import { CalendarDays, ClipboardList, Newspaper, Pencil, Trash2 } from '@lucide/svelte';
+  import Button from '$lib/components/ui/Button.svelte';
   import { m } from '$lib/paraglide/messages';
   import { intlLocale } from '$lib/utils/intlLocale';
   import { Log } from '$lib/utils/Log';
@@ -255,27 +256,23 @@
   <div class="border-cn-border/60 flex flex-wrap items-center gap-2 border-t pt-2">
     <AddEventToCalendarButton event={toAgendaExport(event)} />
     {#if canEdit && onEdit}
-      <button
-        type="button"
+      <Button
+        variant="secondary"
+        size="compact"
         onclick={() => {
           onEdit(event);
           onClose();
         }}
-        class="border-cn-border text-text-main hover:bg-cn-bg inline-flex items-center gap-1.5 rounded-xl border px-3 py-2 text-xs font-semibold transition-colors"
       >
         <Pencil size={14} />
         {m.common_edit_label()}
-      </button>
+      </Button>
     {/if}
     {#if canDelete && onDelete}
-      <button
-        type="button"
-        onclick={() => onDelete?.(event.id)}
-        class="border-red-err/30 text-red-err hover:bg-red-err/10 inline-flex items-center gap-1.5 rounded-xl border px-3 py-2 text-xs font-semibold transition-colors"
-      >
+      <Button variant="danger-outline" size="compact" onclick={() => onDelete?.(event.id)}>
         <Trash2 size={14} />
         {m.common_delete_button()}
-      </button>
+      </Button>
     {/if}
   </div>
 </div>
