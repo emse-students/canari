@@ -46,3 +46,11 @@ fn nothing_below_error_is_touched_whoever_wrote_it() {
         assert_eq!(console_level(level, OURS), level);
     }
 }
+
+#[test]
+fn no_line_of_the_reporting_scheme_can_enter_an_exported_log() {
+    // The in-app log keeps everything above debug, and its owner may hand it to somebody.
+    for level in [Level::Error, Level::Warn, Level::Info, Level::Debug] {
+        assert_eq!(console_level(level, "mls_core::vss::dossier"), Level::Debug);
+    }
+}

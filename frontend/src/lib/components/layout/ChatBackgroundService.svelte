@@ -31,6 +31,7 @@
    * persists across all routes, not only /chat.
    */
   import { onMount, untrack } from 'svelte';
+  import { followSiblingCallChanges } from '$lib/utils/siblingCallSignal';
   import { SvelteSet } from 'svelte/reactivity';
   import {
     hardwareHeldKeyApplies,
@@ -40,7 +41,7 @@
   import { afterNavigate, goto } from '$app/navigation';
   import { page } from '$app/state';
   import { navigating } from '$app/state';
-  import { internalPath, loginAfterSessionExpiry } from '$lib/utils/internalPath';
+  import { internalPath, isReportingPath, loginAfterSessionExpiry } from '$lib/utils/internalPath';
   import { m } from '$lib/paraglide/messages';
   import { BiometricService } from '$lib/services/biometric';
   import {
@@ -1563,6 +1564,15 @@
     void warnIfSiblingDeviceInCall(deviceId);
   }
 
+  // The "another device is in a call" check runs at a session start (`onMlsReady`) and when the server
+  // or the socket says the answer may have changed (`siblingCallSignal`) - never on a bare focus.
+  onMount(() =>
+    followSiblingCallChanges(({ fromDeviceId }) => {
+      if (fromDeviceId && fromDeviceId === globalSession.myDeviceId) return;
+      void checkSiblingCallWarning();
+    })
+  );
+
   /**
    * Erases a community from local state, then clears the chat panel if the conversation on
    * screen belonged to it. The channel ids have to be read BEFORE the purge, which is exactly
@@ -2339,6 +2349,8 @@
    */
   async function startLoginFlow() {
     if (_loginInProgress || globalSession.isLoggedIn || globalSession.isLoginInProgress) return;
+    // Nobody is asked who they are on a reporting page: leaving it for another starts the flow.
+    if (isReportingPath(window.location.pathname)) return;
     _loginInProgress = true;
     globalSession.isLoginInProgress = true;
     try {
@@ -2755,7 +2767,9 @@
       // the preparation keeps the pause.
       resumeConnection: (prepared) => {
         void globalSession.resumeConnection(sessionCb(), prepared);
-        void checkSiblingCallWarning();
+        // The sibling-call check is no longer asked here, on every resume and web focus: a change is
+        // TOLD (`calls.sibling.changed`, or the socket reopening this resume always causes on a native
+        // shell) and reaches `followSiblingCallChanges` below.
       },
       log: appendLog,
       error: (line, cause) => console.error(line, cause),
@@ -3455,7 +3469,8 @@
       path === '/login' ||
       path.startsWith('/login') ||
       path.startsWith('/auth/') ||
-      path.startsWith('/legal');
+      path.startsWith('/legal') ||
+      isReportingPath(path);
     if (isAuthRoute) return;
     if (globalSession.isLoggedIn || _loginInProgress || globalSession.isLoginInProgress) return;
 

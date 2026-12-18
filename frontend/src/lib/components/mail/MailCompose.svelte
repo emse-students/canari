@@ -84,6 +84,7 @@
   } from '$lib/mail/mailTypes';
   import { formatFileSize } from '$lib/utils/fileSize';
   import MailAttachmentViewer from './MailAttachmentViewer.svelte';
+  import MailChipThumb from './MailChipThumb.svelte';
   import { AttachmentViewer, attachmentBlob } from '$lib/mail/mailAttachmentView.svelte';
   import { showToast } from '$lib/stores/toast.svelte';
   import { composerDropZone } from '$lib/utils/composerDropZone';
@@ -1285,6 +1286,11 @@
                   : m.mail_attachment_download({ name: chipName(attachment) })}
                 data-mail-chip={openable ? 'open' : 'save'}
               >
+                <MailChipThumb
+                  bytes={sources.get(attachment.uploadId)?.bytes}
+                  contentType={attachment.contentType}
+                  size={attachment.size}
+                />
                 <span class="text-text-main text-fade max-w-48 font-bold"
                   >{chipName(attachment)}</span
                 >

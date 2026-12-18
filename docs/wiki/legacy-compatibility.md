@@ -433,6 +433,17 @@ SELECT count(*) FROM lives WHERE "liveKey" IS NOT NULL;
 
 ## The diary
 
+### Frames an old app does not route (2026-12-17)
+
+**What:** `live.list.changed` (social-service, a live went on air) and `calls.sibling.changed` (chat-delivery,
+a device's call presence changed) are content-free frames the feed card and the sibling-call notice are told by
+([live](frontend/modules/live.md#the-feed-card-is-told-not-polling-2026-12-17), [chat-delivery](services/chat-delivery.md)).
+**What an old app does:** it routes neither prefix, so each frame costs one unhandled-type line in ITS in-app
+log and nothing else; it keeps its own poll of `GET /api/lives` and its own sibling check on resume, so it loses
+no behaviour. **A NEW client on an OLD server** (a client built before the server that sends the frames is deployed, or a server rolled back): no frame ever comes, so the live card appears at the next feed load or socket reopen instead of within seconds, and the sibling-call notice at the next session start or socket reopen; nothing breaks, it is only later. That is the assumption, accepted: the estates deploy the server first.
+**Removal:** nothing to delete on the server (the frames are the design); the old polls leave with
+the client that carries them, at the floor raise past the release shipping the signal.
+
 ### Media batch fields 19 and 20 (2026-12-09)
 
 **Site:** `MediaMsg.batch_id` and `batch_count` (`libs/proto/canari.proto`), read by `mediaBatchFromProto`.
@@ -728,6 +739,13 @@ does the same.
 delete the `?? counts[key]` fallback in `news`, the `accusedOlderServer` branch of `applyAnswer`, and
 their test (`accuses the whole-queue fallback of an older server, once`). Nothing to wait for on the
 users' side: no installed app sends anything to this server that an old server needed.
+
+### Removal once `minClientVersion` passes the release carrying the keyset pull cursor - the pull's `after` date form (2026-12-17)
+
+**Sites:** server, `MessagingService.pullMessages` (`legacyAfter`, the `date_trunc('milliseconds', ...)` comparison and the `sameInstant` tie rule) and the `after` query parameter of `GET /api/mls/messages/:userId/:deviceId`; client, the date fallback at the end of `MlsDeliveryApi.pullPendingMessagesJson` (`afterCreatedAt`, `olderServerReported`), pinned by `messaging.pending-page.spec.ts`, `messaging.pull-keyset.integration.spec.ts` and `mlsDeliveryApi.pending.test.ts`.
+**What it humours:** an installed app older than the release carrying the keyset cursor resumes its pull with `after=<createdAt of the last row as a JSON date>` and knows no `cursor`; and a current client talking to a server older than that release gets no `X-Pull-Cursor` and pages by date. The date form cannot name a row, so its pages keep the rule that never ends inside a group of rows sharing one instant.
+**The cost while it stands:** one query branch and one comparison on the server, one fallback branch and one warning on the client, and the two test groups.
+**Removal condition:** `minClientVersion` is raised past the release carrying the cursor (planned `1.12.0`, [roadmap](roadmap.md)), per the floor rule above, and no rollback can go below it. Then delete the `after` parameter, the legacy comparison and tie rule, the client's date fallback and its warning, and the date-form tests; `cursor` becomes required.
 
 ### Removal once both estates serve 1.8.4 - the client still declaring `admin-queues-1` (2026-11-29)
 

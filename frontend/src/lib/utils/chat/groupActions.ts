@@ -1565,6 +1565,48 @@ export type HistoryStoreDeps = HistorySendDeps & {
 };
 
 /**
+ * The most serialized bytes one `history_bundle` chunk may carry. A message count alone bounds
+ * nothing: each message carries its body AND its proofs (about 2.5x), so 200 long messages are
+ * megabytes, against a 10 MB request-body limit on the server and a frame every member's device
+ * must decrypt whole. 1 MiB is the pending pull's own page budget (`PENDING_PAGE_MAX_BYTES`): the
+ * one size this estate already decided a transfer unit may be. A message larger than the cap
+ * travels alone, never dropped (the same "at least one" rule as the pull's page).
+ */
+export const HISTORY_BUNDLE_CHUNK_MAX_BYTES = 1024 * 1024;
+
+/**
+ * Cuts `selection` into the ranges of its chunks: at most `chunkSize` messages AND at most
+ * `maxBytes` of serialized message per range, a message that alone exceeds the cap getting a range
+ * of its own. Deterministic in the selection, so `totalChunks` and the `last` flag are known before
+ * the first frame leaves. The size is measured BEFORE the per-chunk entitlement filter, which only
+ * removes messages, so a frame is never larger than its range was measured to be.
+ *
+ * @returns `[start, end)` index pairs covering the selection in order, with no gap and no overlap.
+ */
+export function bundleChunkRanges(
+  selection: readonly StoredMessage[],
+  chunkSize: number,
+  maxBytes = HISTORY_BUNDLE_CHUNK_MAX_BYTES
+): Array<[number, number]> {
+  const encoder = new TextEncoder();
+  const ranges: Array<[number, number]> = [];
+  let start = 0;
+  let bytes = 0;
+  for (let i = 0; i < selection.length; i++) {
+    const size = encoder.encode(JSON.stringify(serializeForBundle(selection[i]))).length;
+    const full = i - start >= chunkSize || (i > start && bytes + size > maxBytes);
+    if (full) {
+      ranges.push([start, i]);
+      start = i;
+      bytes = 0;
+    }
+    bytes += size;
+  }
+  if (start < selection.length) ranges.push([start, selection.length]);
+  return ranges;
+}
+
+/**
  * Chunks `messages` into `history_bundle` frames and sends them, stopping at the first failure.
  *
  * Shared by the full bundle and the id-filtered one so a change to the wire shape cannot reach one
@@ -1618,15 +1660,23 @@ async function sendBundleChunks(
   // windows that filter a chunk are the ones in force when THAT chunk leaves, never the ones read
   // when the answer began. Concurrent reads of one group share one request (`joinInFlight`).
   const reader = userIdOfLeaf(to);
-  const totalChunks = Math.ceil(selection.length / chunkSize);
+  const ranges = bundleChunkRanges(selection, chunkSize);
+  const totalChunks = ranges.length;
+  if (totalChunks > Math.ceil(selection.length / chunkSize)) {
+    log(
+      `[HISTORY_BUNDLE] ${selection.length} message(s) for ${groupId.slice(0, 8)}... cut into ${totalChunks} chunk(s) by the ${HISTORY_BUNDLE_CHUNK_MAX_BYTES}-byte cap, not only by count`
+    );
+  }
   let sent = 0;
   let read = false;
   let addressed = false;
-  for (let i = 0; i < selection.length; i += chunkSize) {
-    const chunkNo = Math.floor(i / chunkSize) + 1;
+  /** A frame flagged `last: true` has left: the asker's ask is closed. */
+  let closed = false;
+  for (const [chunkIndex, [i, end]] of ranges.entries()) {
+    const chunkNo = chunkIndex + 1;
     const chosen = await readerHistorySelection(
       groupId,
-      selection.slice(i, i + chunkSize),
+      selection.slice(i, end),
       { mlsService, log },
       reader,
       grantSince
@@ -1642,7 +1692,7 @@ async function sendBundleChunks(
     addressed = chosen.mode === 'addressed';
     if (chosen.kept.length === 0) continue;
     const payload = chosen.kept.map(serializeForBundle);
-    const last = i + chunkSize >= selection.length;
+    const last = end >= selection.length;
     // SEALED TO THE ASK'S KEY (option B): the routing keeps the frame from every other member; the
     // seal keeps it from them even if the server hands it on. Every ask carries a key since the
     // floor reached option B (`1.7.0`), so there is no unsealed answer to build - and no broadcast
@@ -1675,6 +1725,7 @@ async function sendBundleChunks(
     try {
       await mlsService.sendMessage(groupId, bytes, undefined, addressedHistoryAnswer(to));
       sent += payload.length;
+      closed = last;
       log(
         `[HISTORY_BUNDLE] Chunk ${chunkNo}/${totalChunks} - ${payload.length} msg → ${groupId.slice(0, 8)}… (addressed to ${to}, sealed)`
       );
@@ -1687,6 +1738,27 @@ async function sendBundleChunks(
       }
       log(`[HISTORY_BUNDLE] Chunk send error ${chunkNo}: ${String(e)}`);
       return { kind: 'sent', count: sent };
+    }
+  }
+  // THE ANSWER MUST END WITH A `last: true` FRAME. The flag is decided before a chunk's windows are
+  // re-read, so when the final range turns out entirely withheld every frame sent said `last: false`
+  // and the asker's ask stayed open for good. The byte cap makes that reachable on a short answer
+  // (a big last message alone in its range). A closing frame with no message says only "that was all".
+  if (sent > 0 && !closed && addressed) {
+    log(
+      `[HISTORY_BUNDLE] the last chunk of ${groupId.slice(0, 8)}… was withheld whole - closing the answer to ${to} with an empty last frame`
+    );
+    try {
+      const bytes = await sealedBundleFrame(groupId, [], to, mlsService, {
+        state,
+        answer: { requestId: answer.requestId, seal: answer.seal },
+        last: true,
+      });
+      await mlsService.sendMessage(groupId, bytes, undefined, addressedHistoryAnswer(to));
+    } catch (e) {
+      console.error(
+        `[HISTORY_BUNDLE] Could not close the answer to ${to} in ${groupId.slice(0, 8)}… - the ask stays open: ${String(e).slice(0, 160)}`
+      );
     }
   }
   if (sent === 0) {

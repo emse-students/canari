@@ -52,6 +52,14 @@ describe('isChannelEventFrame', () => {
     expect(isChannelEventFrame('admin.queues.changed')).toBe(true);
   });
 
+  it("routes the feed card's signal social-service publishes (`signalLiveListChanged`)", () => {
+    expect(isChannelEventFrame('live.list.changed')).toBe(true);
+  });
+
+  it('routes the sibling-call signal chat-delivery publishes (`CallsService.reportCallPresence`)', () => {
+    expect(isChannelEventFrame('calls.sibling.changed')).toBe(true);
+  });
+
   it('leaves the socket layer its own frames', () => {
     for (const type of [
       'typing',

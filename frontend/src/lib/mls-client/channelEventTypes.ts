@@ -28,9 +28,19 @@
  * group conversation's invitation-link asks (`group.join_ask`, `group.join_ask.settled`); `admin.`
  * the admin queues' content-free `admin.queues.changed` (owner, 2026-11-18), on which the admin
  * badges refetch their counts; `canaquiz.` the signal-only `canaquiz.game` of a live quiz (the screen
- * refetches its own scoped state).
+ * refetches its own scoped state); `live.` the content-free `live.list.changed` (2026-12-17), on which
+ * the feed's live card reads the list of open lives; `calls.` the `calls.sibling.changed` of another
+ * device's call presence, on which the "another device is in a call" check asks once.
  */
-const CHANNEL_EVENT_PREFIXES = ['channel.', 'workspace.', 'group.', 'admin.', 'canaquiz.'] as const;
+const CHANNEL_EVENT_PREFIXES = [
+  'channel.',
+  'workspace.',
+  'group.',
+  'admin.',
+  'canaquiz.',
+  'live.',
+  'calls.',
+] as const;
 
 /**
  * Whether `type` is a frame `handleChannelEvent` is responsible for.

@@ -1,6 +1,6 @@
 ## P2 - MLS state ownership: shared worker, native checkpoint, resume, pin recovery and sealing
 
-target: 1.11.1
+target: 1.12.0
 
 Each section is one open subject of this area. Readings that carry the `Reading owed - ` title stay
 separate entries.
@@ -9,34 +9,40 @@ separate entries.
 
 Reference: [mls-shared-worker](../frontend/mls-shared-worker.md) (the page wins over this entry).
 The shell, the locks, the versioned snapshot, the deploy window, the host interface, the real
-`WebMlsService` in the worker (inline crypto workers) and the four switch gates are built behind
+`WebMlsService` in the worker (inline crypto workers), the four switch gates and PR 3's close
+discipline (socket paused, final checkpoint awaited behind the service's own commits, a lost worker's
+service destroyed synchronously, re-election of a worker out of the race at a member's act, the
+gateway signals over the ports) are built behind
 `SHARED_WORKER_MLS_COMPILED = false` (`frontend/src/lib/features.ts`).
 
-**Left.** PR 3 (the socket and the persister move into the worker), PR 4 (the boot wiring), PR 5
-(the switch on for dev, then the deletion of the leader-tab seams on the engines that have the
-worker: promotion reload, hand-over, freeze release, eligibility, `stateAuthority`'s load fact),
-then slices 4 and 5 ([the slices](../frontend/mls-shared-worker.md#the-slices)). The unlock becomes
-browser-wide (owner, 2026-12-06, charter principle 1). Engines without `SharedWorker` (Samsung
-Internet) keep the tab model, chosen once at boot by feature detection and logged; a worker that
-fails to start on an engine that has one is an ERROR, never a quiet switch.
+**Left.** PR 4 (the boot wiring, and first the service's 23 page-module reaches, so that it RUNS in a
+worker scope: facts handed over, UI effects reported as events, the `$lib/mls-client` barrel narrowed;
+`connect` with a mirrored fence and the token; the reconnect owner; the typed-error allowlist; the
+tab's signal transport; the flush at "every tab hidden"; and a PERSISTER in the worker - none exists
+there until the pipeline does, so every final checkpoint accuses at error: no switch without it), PR 5 (the switch on for dev, then the
+deletion of the leader-tab seams on the engines that have the worker: promotion reload, hand-over,
+freeze release, eligibility, `stateAuthority`'s load fact, the relay's BroadcastChannel), then slices 4
+and 5 ([the slices](../frontend/mls-shared-worker.md#the-slices), [PR 3](../frontend/mls-shared-worker.md#pull-request-3-the-socket-and-the-persister-in-the-worker-2026-12-17)).
+The unlock becomes browser-wide (owner, 2026-12-06, charter principle 1). Engines without
+`SharedWorker` (Samsung Internet) keep the tab model, chosen once at boot by feature detection and
+logged; a worker that fails to start on an engine that has one is an ERROR, never a quiet switch.
 
 **Gates before the switch goes on** (deep review of #4678; two writers on one group storage is an
-epoch fork, so 1 and 2 are P1 at flip time). Re-check each against `mlsHostCore.ts`,
-`mlsHostConnection.ts`, `mlsHostPort.ts` before PR 4, and close the open ones with the named test:
+epoch fork, so 1 and 2 are P1 at flip time). State on 2026-12-17, each with its test in
+[the page's table](../frontend/mls-shared-worker.md#pull-request-3-the-socket-and-the-persister-in-the-worker-2026-12-17):
 
-1. `retire()` must drain or destroy the hosted service before releasing both locks. Test: "retire
-   during an addMember waits for it, then destroys the service".
-2. `runMlsCall` re-checks the owner after the service build. Test: "a call parked on the build is
-   refused after retire".
-3. `runMlsCall` answers `failed` when `service.run` rejects. Test: "a service.run that rejects
-   answers failed".
-4. A `DataCloneError` at `postMessage` leaves nothing pending. Test: "an unclonable argument is not
-   pending".
-5. `MlsHostCallError.errorName` re-raised as typed classes from one allowlist at the port. Test: one
-   per class (`instanceof` holds).
+1. `retire()` drains or destroys the service before releasing the locks: CLOSED (2b).
+2. A call parked on the service build is drained before the destroy, never run after it: CLOSED (PR 3).
+3. A `service.run` that rejects answers `failed`, at the core too: CLOSED (PR 3).
+4. A `DataCloneError` at `postMessage` leaves nothing pending: CLOSED (PR 3).
+5. `MlsHostCallError.errorName` re-raised as typed classes from one allowlist at the port: OPEN, PR 4
+   (the allowlist comes from the consumers, which the boot creates).
 6. Worker stand-ins apply to worker builds only; under `vite dev` the worker loads the real
-   `stores/auth`. Test or dev check.
-7. A test runs `WebMlsService` in a real worker scope (no `localStorage`, no `document`).
+   `stores/auth`: OPEN, PR 5 (no dev-server worker is requested while the switch is off).
+7. `WebMlsService` runs in a real worker scope: the persister does; the SERVICE does not (23 page
+   modules, `rune_outside_svelte`), pinned by `workerMlsService.test.ts` by its reason; it fails and is
+   replaced by the gate-7 run when PR 4a closes it. PR 3 also closed the four gates recorded for it (final checkpoint, lost worker,
+   no successor, socket paused first).
 
 **Done when**, on Chromium and Firefox desktop, two tabs and one worker give no promotion reload, a
 hidden or frozen tab changes nothing, a gesture from either tab runs once, and the deploy window

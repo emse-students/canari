@@ -1,5 +1,5 @@
 <script lang="ts">
-  import { appPathFromPathname, internalPath } from '$lib/utils/internalPath';
+  import { appPathFromPathname, internalPath, isReportingPath } from '$lib/utils/internalPath';
   import { forgetAvatarOutage } from '$lib/utils/userAvatarCache';
   import { resolve } from '$app/paths';
   import '../app.css';
@@ -157,7 +157,8 @@
     pathname === '/login' ||
       pathname.startsWith('/legal') ||
       pathname.startsWith('/f/') ||
-      pathname === '/q'
+      pathname === '/q' ||
+      isReportingPath(pathname)
   );
 
   /** The session question is open: no page is mounted (it would fetch with no token), `BootGate` speaks. */

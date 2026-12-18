@@ -39,6 +39,7 @@
   import ActivitySharingSetting from './ActivitySharingSetting.svelte';
   import MailGravatarSetting from './MailGravatarSetting.svelte';
   import MailSwipeSetting from './MailSwipeSetting.svelte';
+  import MailPreviewLinesSetting from './MailPreviewLinesSetting.svelte';
   import SegmentedControl from '$lib/components/ui/SegmentedControl.svelte';
   import {
     EMOJI_STYLES,
@@ -300,6 +301,8 @@
     <MailGravatarSetting />
 
     <MailSwipeSetting />
+
+    <MailPreviewLinesSetting />
 
     <div data-infinite-reels-setting>
       <Toggle

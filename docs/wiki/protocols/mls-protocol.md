@@ -134,7 +134,7 @@ kick gets. The current device has no delete button at all.
 |---|---|---|
 | POST | `/api/mls/send` | Send encrypted message/commit |
 | POST | `/api/mls/welcome` | Deliver Welcome to device |
-| GET | `/api/mls/messages/:userId/:deviceId` | Fetch pending messages |
+| GET | `/api/mls/messages/:userId/:deviceId` | Fetch queued messages for the device, paged by a KEYSET cursor: `?cursor=start`, then the `X-Pull-Cursor` token of each page; `X-Pull-End: 1` ends the pull. The installed apps' `?after=<date>` still works ([the cursor](../frontend/modules/chat.md#the-pull-cursor-is-a-keyset-2026-12-17)) |
 | POST | `/api/mls/messages/ack` | Acknowledge messages |
 | POST | `/api/mls/commit` | Submit a commit: validate epoch + store in the commit-log + fan out (one atomic call) |
 | GET | `/api/mls/commits/:groupId?sinceEpoch=N` | Rung-1 replay: ordered commits `baseEpoch >= N` to catch up a lagging device |
@@ -2519,8 +2519,9 @@ so it never meets those two reasons. `mergeAccepted` owes them nothing,
 `addMembersBulk` leaves them out of `addedDeviceIds`, the list every caller welcomes. The pending
 sweep registers nobody, sends no Welcome or history, retires the invitation, and answers every other
 invitation of that device in the same sweep from that answer - as it now does a `revoked` or
-`unregistered` key-package answer, which is about the device, not the group (`expired` is not carried
-over). The leaf stays in the tree with no seat; the stray sweep removes it. A `duplicate` answer names
+`unregistered` key-package answer, which is about the device, not the group (an `expired` one is carried
+too, but only to the point where a later row would fetch a package, after its Add lock, never over a row
+whose leaf is in the tree or whose tree is unreadable; [key-package-pool](key-package-pool.md#how-a-client-reads-a-key-package-404-and-which-answers-retire-an-invitation-floor-127)). The leaf stays in the tree with no seat; the stray sweep removes it. A `duplicate` answer names
 no refusal (the first acceptance decided them and nothing records them), so a settled Add still owes
 that Welcome, and its typed refusal ends it: `404 WELCOME_TARGET_UNKNOWN` is
 `WelcomeTargetUnknownError`, terminal like `WELCOME_TARGET_NOT_MEMBER` (`isTerminalWelcomeRefusal`),

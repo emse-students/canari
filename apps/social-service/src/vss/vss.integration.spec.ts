@@ -229,6 +229,15 @@ maybe('the reporting scheme against PostgreSQL (migration 222)', () => {
     expect(await sees('root')).toEqual([0, 1]);
   });
 
+  it('refuses as stale no report that another attempt filed meanwhile', async () => {
+    // The chain moved since this one was filed, and the first look came too early to see it.
+    const looked = jest.spyOn(vss as unknown as { isFiled: () => Promise<boolean> }, 'isFiled');
+    looked.mockResolvedValueOnce(false);
+    await vss.deposit(ID, await paid(opened[0].entry));
+    expect(looked).toHaveBeenCalledTimes(2);
+    looked.mockRestore();
+  });
+
   it('moves a dossier to its new code, and the old one opens nothing', async () => {
     await playTo('rotated');
     const [old, , latest] = codes.slice(1);

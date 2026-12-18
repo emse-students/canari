@@ -218,12 +218,17 @@ export interface UserCallPresence {
   updatedAt: number;
 }
 
+/** The socket frame a device's call-presence change sends its account's sessions (no payload but the device). */
+export const SIBLING_CALL_CHANGED_EVENT = 'calls.sibling.changed';
+
 /** Response shape for `GET /api/calls/sibling-status`. */
 export interface SiblingCallStatusResponse {
   active: boolean;
   deviceId?: string;
   callId?: string;
   groupId?: string;
+  /** When the claim was written (ms): the identity of a call that names no id. */
+  since?: number;
 }
 
 /** The longest call a room binding outlives: past it the room id names nothing. */
@@ -631,7 +636,17 @@ export class CallsService implements OnModuleInit, OnModuleDestroy {
       );
       throw new GoneException('This call is over');
     }
-    if (Date.now() > answerBy) {
+    if (Date.now() > answerBy && binding.maxSeats !== undefined && binding.mode === undefined) {
+      // A GROUP call is joined while it lasts, not only while it rings: the window is the ring's,
+      // and the room outlives it. What ends the call is a FACT, never this clock: the caller's
+      // ring-end, or the relay's statement that the room is empty ({@link onRoomEmptyStated}), both
+      // of which mark the ring ended - refused just below. A room that emptied without either (the
+      // relay unreachable) is entered ALONE, and the client ends it at once on the relay's own
+      // `others: 0` (`endIfAnsweredIntoEmptyRoom`).
+      this.logger.log(
+        `[call] join-token past the ring window room=${roomId} user=${userId}: a group call, joinable while it lasts`
+      );
+    } else if (Date.now() > answerBy) {
       // An answer this user gave ON THE RING, in time, holds the call for them past the window
       // (`noteAnswerOnRing`): the tap was the answer, and the unlock that followed is not lateness.
       const joinBy = await this.answeredOnRingUntil(roomId, userId);
@@ -669,6 +684,59 @@ export class CallsService implements OnModuleInit, OnModuleDestroy {
       `[call] join-token room=${roomId} user=${userId} group=${groupId}${binding.mode ? ` path=${binding.mode}` : ''}`
     );
     return binding.mode === undefined ? { roomToken } : { roomToken, mode: binding.mode };
+  }
+
+  /**
+   * THE GROUP CALL THIS MEMBER MAY JOIN RIGHT NOW in `groupId`, or `null`: the app's "join the
+   * ongoing call" affordance asks it when a conversation opens. It is the conversation's one live
+   * group room ({@link callGroupLiveKey}) whose ring has not ended - the same two facts
+   * {@link requestRoomToken} checks - and which this member's join would not be refused
+   * ({@link refuseJoinOf}), so the bar is never offered to a call the token would then refuse.
+   *
+   * It does NOT say who sits in the room: the seats live only in call-service's memory, and the
+   * relay's `others` count at the join is the proof (a room that emptied unstated is entered alone
+   * and ended at once). So the answer is "joinable", never "occupied".
+   */
+  async ongoingGroupCall(
+    userId: string,
+    groupId: string,
+    groupCallVersion?: unknown
+  ): Promise<{
+    ongoing: { callId: string; callerId: string; hasVideo: boolean } | null;
+  }> {
+    this.logger.debug(`[calls] ongoingGroupCall user=${userId} group=${groupId}`);
+    await this.assertMembership(userId, groupId, 'calls');
+    const none = { ongoing: null };
+    const roomId = await this.redis.get(callGroupLiveKey(groupId));
+    if (!roomId) return none;
+    const binding = await this.readRoomBinding(roomId);
+    // Only the MESH is listed: a relayed room (`sfu`, `cloudflare`) never states its emptiness, so
+    // nothing durable would end it and it stays an answer-window call.
+    if (
+      !binding ||
+      binding.groupId !== groupId ||
+      binding.maxSeats === undefined ||
+      binding.mode !== undefined
+    ) {
+      return none;
+    }
+    const [answerBy, ringEnded] = await Promise.all([
+      this.redis.get(callAnswerByKey(roomId)),
+      this.redis.get(callRingEndedKey(roomId)),
+    ]);
+    if (answerBy === null || ringEnded !== null) return none;
+    try {
+      await this.assertCallsOpen(`ongoing call=${roomId}`, userId, binding.video === true);
+      await this.refuseJoinOf(userId, groupId, binding, groupCallVersion, `ongoing call=${roomId}`);
+    } catch (e) {
+      this.logger.log(
+        `[call] ongoing call=${roomId} not offered to ${cutUserId(userId)}: ${String(e)}`
+      );
+      return none;
+    }
+    return {
+      ongoing: { callId: roomId, callerId: binding.callerId, hasVideo: binding.video === true },
+    };
   }
 
   /**
@@ -1147,9 +1215,11 @@ export class CallsService implements OnModuleInit, OnModuleDestroy {
           if (parsed.deviceId === deviceId) {
             await this.redis.del(key);
             this.logger.debug(`[calls] cleared presence for user=${userId} device=${deviceId}`);
+            await this.tellSiblingsCallChanged(userId, deviceId);
           }
         } catch {
           await this.redis.del(key);
+          await this.tellSiblingsCallChanged(userId, deviceId);
         }
       }
       return { ok: true };
@@ -1165,7 +1235,36 @@ export class CallsService implements OnModuleInit, OnModuleDestroy {
     this.logger.debug(
       `[calls] presence active user=${userId} device=${deviceId} call=${body.callId ?? '?'}`
     );
+    await this.tellSiblingsCallChanged(userId, deviceId);
     return { ok: true };
+  }
+
+  /**
+   * THE "ANOTHER DEVICE IS IN A CALL" NOTICE IS TOLD, NOT RE-ASKED ON EVERY FOCUS (owner web log
+   * 1.8.3: 118 `sibling-status` asks in two days, none answering differently): when a device's call
+   * presence is set or cleared, every session of the account gets ONE content-free
+   * `calls.sibling.changed` frame (`chat:channel_events`, the gateway's account fan-out) naming the
+   * reporting device, so its siblings ask `sibling-status` once and the reporter does not ask about
+   * itself. Never throws: the presence write is done whatever this does, and a frame not sent is said
+   * at WARN (a sibling then learns at its next session start or socket reopen).
+   */
+  private async tellSiblingsCallChanged(userId: string, deviceId: string): Promise<void> {
+    try {
+      await this.redis.publish(
+        'chat:channel_events',
+        JSON.stringify({
+          type: SIBLING_CALL_CHANGED_EVENT,
+          data: { deviceId },
+          userIds: [userId],
+          timestamp: new Date().toISOString(),
+        })
+      );
+      this.logger.debug(`[calls] told the sessions of user=${userId}: device=${deviceId} changed`);
+    } catch (e) {
+      this.logger.warn(
+        `[calls] sibling-call frame NOT sent for user=${userId}: ${e instanceof Error ? e.message : String(e)}`
+      );
+    }
   }
 
   /**
@@ -1215,6 +1314,7 @@ export class CallsService implements OnModuleInit, OnModuleDestroy {
         deviceId: parsed.deviceId,
         callId: parsed.callId,
         groupId: parsed.groupId,
+        since: parsed.updatedAt,
       };
     } catch {
       return { active: false };
@@ -1711,6 +1811,61 @@ export class CallsService implements OnModuleInit, OnModuleDestroy {
         });
     const memberIds = [...new Set(members.map((m) => m.userId))];
     if (memberIds.length === 0) return { notified: 0 };
+    return this.pushRingEnd(memberIds, callId, reason, false);
+  }
+
+  /**
+   * THE RELAY SAYS A GROUP ROOM IS EMPTY: call-service's last `Leave` (or the expiry of its last
+   * away seat) is the one fact about who sits in a room, so it is the authority a participant's
+   * word is not (see {@link endRing}). Ends the ring of EVERY admitted member - the push that
+   * stops CallKit and the Android full-screen ring, and a realtime `call_ring_end` frame that stops
+   * the in-app overlay of a device holding the socket - and marks the ring ended, so no later VoIP
+   * push or room token reopens a call that is over. Two last participants hanging up together each
+   * read the other as seated and neither says `roomEmpty`; this is what ends those rings.
+   *
+   * IDEMPOTENT, from durable state: the mark is written `NX`, so a caller's own ring-end that came
+   * first (or a replay of this statement) finds it set and fans out nothing a second time. A room
+   * that is no group call of this server (a 1:1, an expired or unknown binding) is left alone and
+   * said so: only a group room binding is evidence of a ring to end.
+   *
+   * @returns `notified` devices pushed, or `null` when nothing was ended (and why is logged).
+   */
+  async onRoomEmptyStated(callId: string): Promise<{ notified: number | null }> {
+    this.logger.debug(`[ring] relay states room=${callId} empty`);
+    const binding = await this.readRoomBinding(callId);
+    if (binding === null || binding.maxSeats === undefined) {
+      this.logger.log(
+        `[ring] room-empty stated for room=${callId}: ${binding === null ? 'no binding (expired or never bound)' : 'a 1:1 room'} - nothing to end`
+      );
+      return { notified: null };
+    }
+    const marked = await this.writeEndedMark(callId, 'room-empty', true);
+    if (marked !== 'OK') {
+      this.logger.log(
+        `[ring] room-empty stated for room=${callId}: ${marked === 'no-binding' ? 'the binding is gone' : 'the ring had already ended'} - nothing more to end`
+      );
+      return { notified: null };
+    }
+    const memberIds = await this.admittedMemberIds(binding.groupId);
+    if (memberIds.length === 0) return { notified: 0 };
+    this.logger.log(
+      `[ring] room-empty stated for room=${callId} group=${binding.groupId}: ending every member's ring`
+    );
+    return this.pushRingEnd(memberIds, callId, 'room-empty', true);
+  }
+
+  /**
+   * Sends the `call_ring_end` data push to every device of `memberIds` and, when `realtime`, the
+   * same fact over the realtime control path to each device that holds a token (the push alone
+   * does not reach an in-app overlay). The two are independent: a failed publish is logged and never
+   * keeps the push from leaving, and the reverse.
+   */
+  private async pushRingEnd(
+    memberIds: string[],
+    callId: string,
+    reason: RingEndReason,
+    realtime: boolean
+  ): Promise<{ notified: number }> {
     // Before the loop, not inside it: the guard used to `break` mid-fan-out, which stopped the
     // remaining devices AND reported a count that looked like a partial delivery.
     if (!this.firebaseReady('ring-end')) return { notified: 0 };
@@ -1750,12 +1905,36 @@ export class CallsService implements OnModuleInit, OnModuleDestroy {
         } catch (e) {
           await this.dropTokenIfGone(pt, e, 'ring-end', delivery);
         }
+        if (realtime) await this.signalRingEnd(callId, reason, pt);
       }
     } finally {
       this.recordDeliveries(delivery, `ring-end-${callId.slice(0, 8)}`);
     }
     this.logger.log(`[ring] ring-end call=${callId} notified=${notified}/${tokens.length}`);
     return { notified };
+  }
+
+  /**
+   * Tells ONE device, over the realtime control path, that the ring of `callId` is over (ids and a
+   * reason only). A device with no live connection gets nothing here: its push is the other path.
+   * Never throws - a failed publish is an error line naming the call.
+   */
+  private async signalRingEnd(
+    callId: string,
+    reason: RingEndReason,
+    device: { userId: string; deviceId: string }
+  ): Promise<void> {
+    try {
+      await publishControlFrame(this.redis, device.userId, device.deviceId, {
+        type: 'call_ring_end',
+        callId,
+        reason,
+      });
+    } catch (e) {
+      this.logger.error(
+        `[ring] ring-end call=${callId}: realtime frame to ${cutUserId(device.userId)} FAILED: ${String(e)}`
+      );
+    }
   }
 
   /**
@@ -2132,7 +2311,35 @@ export class CallsService implements OnModuleInit, OnModuleDestroy {
       this.logger.debug(`[ring-end] call=${callId} names no room of group=${groupId} - not marked`);
       return;
     }
-    await this.redis.set(callRingEndedKey(callId), reason, 'EX', CALL_RING_TIMEOUT_SEC);
+    await this.writeEndedMark(callId, reason, false);
+  }
+
+  /**
+   * WRITES THE END OF A CALL AS A DURABLE FACT: the `ring_ended` mark lives exactly as long as the
+   * room's binding (its remaining TTL, read here), never the 60 s ring window. A group room is
+   * joinable past its window, so the mark is the only thing that keeps a finished call unlisted
+   * (`ongoingGroupCall`) and refused (`requestRoomToken`) for as long as the binding could still name
+   * it. ONE fact, keyed by the room's own uuid: a replay or a late statement can only repeat the end
+   * of THAT room (`nx` keeps the first cause), and cannot touch another call. A binding already gone
+   * needs no mark - every join answers 410 without it. Returns `OK`, `no-binding` when none is left to
+   * outlive, or `already-marked` when nx found a mark.
+   */
+  private async writeEndedMark(
+    callId: string,
+    reason: string,
+    nx: boolean
+  ): Promise<'OK' | 'no-binding' | 'already-marked'> {
+    const remainingMs = await this.redis.pttl(callRoomKey(callId));
+    if (remainingMs <= 0) {
+      this.logger.log(
+        `[ring-end] call=${callId} has no binding left (pttl=${remainingMs}) - nothing to mark`
+      );
+      return 'no-binding';
+    }
+    const written = nx
+      ? await this.redis.set(callRingEndedKey(callId), reason, 'PX', remainingMs, 'NX')
+      : await this.redis.set(callRingEndedKey(callId), reason, 'PX', remainingMs);
+    return written === 'OK' ? 'OK' : 'already-marked';
   }
 
   /**

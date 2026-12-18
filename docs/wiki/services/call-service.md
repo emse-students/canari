@@ -72,7 +72,7 @@ All frames are JSON-encoded `SignalMessage`:
 | `PeerReady { initiator, peer? }` | Server → Client | P2P only: a pair is formed; `initiator` offers, the other is the polite side. Re-sent to the remaining peer when the other's device is replaced. `peer` names the other party's peer id (always sent; a 1:1 client ignores it, a mesh client keys its leg on it). |
 | `PeerLeft { peer? }` / `PeerAway { peer?, disposition? }` | Server → Client | P2P only: that party's socket ended (or went away for a resume), or THIS device was replaced by a sibling (`PeerLeft` without `peer`). `PeerAway.disposition` is how that socket ended (`Disposition::as_str`: `transport-error`, `stream-ended`, `send-failed`, `keepalive-lost`), from the away seat's own record - also on the `PeerAway` a newcomer or a resumed seat is told; absent when unknown, so an older client reads the frame unchanged (2026-11-22, [calls](../frontend/modules/calls.md#a-call-that-never-connected-is-said-and-written-so-2026-11-22)). |
 | `Refused { reason }` | Server → Client | The Join was refused: `room-full` (the seat cap is reached, P2P and SFU), `group-mismatch` (P2P, the token names another group than the seated peers'), `seats-mismatch` (the token's seat cap differs from the room's, P2P and SFU), `seats-refused` (a `max_seats` claim outside 2..=4 in P2P, 2..=8 in SFU), `mode-mismatch` (the room id exists in the other mode, or the token's `mode` claim names the other mode) or `room-unavailable` (SFU, the room's seat lock is poisoned - a panic elsewhere, logged at ERROR). |
-| `Joined { room_id }` | Server → Client | Room join acknowledged; client is now ready to send `Offer`. |
+| `Joined { room_id }` | Server → Client | Room join acknowledged; client is now ready to send `Offer`. P2P adds `resume_token`, `others` and, ONLY on a release's hand-off, `handoff: true` (the client re-joins at once, [calls](../frontend/modules/calls.md#the-relay-states-an-emptied-group-room-and-an-ongoing-group-call-is-joined-2026-12-17)). |
 | `Offer { sdp }` | Server → Client | Renegotiation offer when tracks are added to a room. |
 | `Offer { sdp }` | Client → Server | Initial offer from the joining peer (first peer in room). |
 | `Answer { sdp }` | Client → Server or Server → Client | SDP answer completing a negotiation. |
@@ -237,6 +237,13 @@ negotiated through this service exactly as a 1:1 call is, and no media ever reac
   delivered under the room's lock, so the replaced device's frames precede that `PeerReady` or go
   nowhere. The full contract the client rebuilds on is
   [one device per user](../frontend/modules/calls.md#one-device-per-user-the-relays-wire-wp-gc8-2026-11-16).
+- **The emptied room is STATED (2026-12-17).** Where a GROUP room (cap above 2) is removed - the last
+  `Leave`, or the expiry of its last away seat; never a hand-off - the service POSTs
+  `{CHAT_DELIVERY_URL}/api/internal/calls/<room>/room-empty` (`src/room_end.rs`), signed HS256 with
+  `CALL_ROOM_SECRET` over `{room_id, purpose: "room-empty"}`. chat-delivery ends every member's ring on
+  it. One attempt, logged either way (`room-empty stated` / `REFUSED` / `NOT delivered`); `CHAT_DELIVERY_URL`
+  is set to the mesh on every estate. Pinned by `tests/p2p_signalling.rs` (a stub stands for
+  chat-delivery).
 - **`Joined` states `others`** (WP-GC6, 2026-11-16): every p2p `Joined`, a resume's included,
   carries the number of seats OTHER users hold at that moment, an away seat counted (it may
   resume), logged `[call] p2p joined room= peer= others=`. A client that ANSWERED a group call reads
@@ -669,8 +676,9 @@ Before, the service was recreated in place and every call being set up in those 
   - **What it does not close.** The window opens at the TAKE-OUT, not at the SIGTERM: the deploy
     moves the list (`infrastructure/lib/rolling.sh`), reads the old replica quiet, and only then
     stops it, and the caller re-joins on its 1 s first rung after that - a few seconds per release.
-    A GROUP call answered on the new replica inside it reads `others: 0` and ends as answered into
-    an empty room ([the entry](../backlog.d/group-calls-roster-resume-and-ios-ring.md#p3---a-group-call-answered-while-its-handed-off-caller-is-away-ends-as-an-empty-room-found-2026-12-06)).
+    A GROUP call answered on the new replica inside it reads `others: 0`: the `Joined` of a hand-off
+    now carries `handoff: true` (the client re-joins at once), and the member asks the server whether the
+    call still stands before it ends ([calls](../frontend/modules/calls.md#the-relay-states-an-emptied-group-room-and-an-ongoing-group-call-is-joined-2026-12-17)).
     A 1:1 callee just waits for its `PeerReady`, and pairs when the caller arrives.
   - Pinned by `p2p::tests` (`a_room_that_never_paired_is_handed_off_whole`, `..._paired_once_is_not_handed_off`,
     `an_away_seat_of_an_unpaired_room_is_named_apart`, `a_seat_that_cannot_be_told_stays_and_its_room_drains_in_place`)

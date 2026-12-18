@@ -143,7 +143,7 @@ const ENTRIES: readonly AdminEntry[] = [
   },
   {
     key: 'profile-corrections',
-    href: '/admin/profile-corrections',
+    href: '/admin/people?view=corrections',
     group: 'todo',
     label: () => m.profile_corrections_nav_label(),
     summary: () => m.profile_corrections_card_desc(),
@@ -152,7 +152,7 @@ const ENTRIES: readonly AdminEntry[] = [
   },
   {
     key: 'alumni-duplicates',
-    href: '/admin/alumni-duplicates',
+    href: '/admin/people?view=duplicates',
     group: 'todo',
     label: () => m.alumni_duplicates_nav_label(),
     summary: () => m.alumni_duplicates_card_desc(),
@@ -294,10 +294,17 @@ function entryForPath(path: string): AdminEntry | undefined {
 }
 
 /**
- * Routes kept only to redirect an old address to its page (a bookmark, a shared link): they have no
- * entry and no hub row, and open to the tier of the page they forward to.
+ * Routes kept only to redirect an old address to its page (a bookmark, a shared link, the push notice
+ * and native link of an older app): they have no hub row of their own and open to the tier of the
+ * page they forward to. The two queues of the people page (S6) are the entries `profile-corrections`
+ * and `alumni-duplicates`: their rows link straight to `/admin/people?view=...` (a query, which is
+ * never part of a path match), and their old paths forward here.
  */
-export const REDIRECT_ONLY_PATHS: readonly string[] = ['/admin/users'];
+export const REDIRECT_ONLY_PATHS: readonly string[] = [
+  '/admin/users',
+  '/admin/profile-corrections',
+  '/admin/alumni-duplicates',
+];
 
 /**
  * Whether `path` may render for a reader holding `tiers`. The hub is open to anyone the layout

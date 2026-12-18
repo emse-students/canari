@@ -16,7 +16,7 @@
  *    seek to the policy's target behind the edge. A later segment's init is
  *    appended only when it DIFFERS from the last one (a camera re-acquired mid-live); its media
  *    timestamps then jump FORWARD, leaving a time gap that a `waiting` seeks across at once.
- * 4. A manifest poll every {@link LIVE_MANIFEST_POLL_MS} from the last index taken; each new
+ * 4. A manifest poll every {@link LIVE_MANIFEST_POLL_MS} (or the `pollAfterMs` the server tells) from the last index taken; each new
  *    segment fetched (the plain public fetch), opened with the live key, appended in order. A backlog
  *    longer than the policy lets the video sit behind (`LiveBufferPolicy.isBacklog`), or a gap the
  *    window already passed, and the player jumps to the newest and seeks to the edge rather than
@@ -70,6 +70,7 @@ import {
   LIVE_PLAYER_KEEP_BEHIND_MS,
   LIVE_RECORDER_MIME,
 } from './constants';
+import { manifestPollMs } from './liveManifestPoll';
 import {
   isTerminalLiveState,
   liveFailureOutcome,
@@ -301,6 +302,8 @@ export class LivePlayer {
   private broadcasterQuiet = false;
   /** How far behind the edge to sit, from the delivery cadence this run measures. */
   private readonly policy = new LiveBufferPolicy();
+  /** The wait before the next poll: the server's `pollAfterMs` of the last manifest, else the default. */
+  private pollMs = LIVE_MANIFEST_POLL_MS;
   private state: LiveViewerState = { kind: 'connecting' };
 
   private appended = 0;
@@ -637,7 +640,7 @@ export class LivePlayer {
     if (!newest) {
       // On air, no segment stored yet: ask again at the poll's pace.
       console.debug(`[LIVE] viewer ${this.liveId}: no segment yet, waiting`);
-      this.later(gen, LIVE_MANIFEST_POLL_MS, (g) => this.open(g));
+      this.later(gen, this.pollMs, (g) => this.open(g));
       return;
     }
     // Every segment is self-contained (its init, then one fragment - the broadcaster's shape), so
@@ -654,7 +657,7 @@ export class LivePlayer {
     this.resume();
     console.log(`[LIVE] viewer joined ${this.liveId} at segment ${newest.index}`);
     this.showPlaying();
-    this.later(gen, LIVE_MANIFEST_POLL_MS, (g) => this.poll(g));
+    this.later(gen, this.pollMs, (g) => this.poll(g));
   }
 
   /** Step 4: one manifest poll and what it brought. */
@@ -722,7 +725,7 @@ export class LivePlayer {
         this.choosePace(delivered);
       } else this.choosePace(false);
       this.showPlaying();
-      this.later(gen, LIVE_MANIFEST_POLL_MS, (g) => this.poll(g));
+      this.later(gen, this.pollMs, (g) => this.poll(g));
     } catch (e) {
       this.fail(gen, e, (g) => this.poll(g));
     }
@@ -1065,6 +1068,12 @@ export class LivePlayer {
    * and its viewer count, read at the same two places every manifest is.
    */
   private readClock(manifest: LiveManifest): void {
+    const pollMs = manifestPollMs(manifest);
+    if (pollMs !== this.pollMs) {
+      console.debug(`[LIVE] viewer ${this.liveId}: the server tells a poll every ${pollMs} ms`);
+      this.pollMs = pollMs;
+      this.policy.setPollMs(pollMs);
+    }
     this.opts.onViewers?.(liveViewerCount(manifest));
     const now = Date.parse(manifest.serverNow);
     if (Number.isFinite(now) && Number.isFinite(this.startedAtMs)) {

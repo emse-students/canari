@@ -1,6 +1,6 @@
 ## P2 - Alumni: merge across the sites, duplicate notices and directory
 
-target: 1.11.1
+target: 1.11.2
 
 _Consolidated by chantier (owner decision, 14 December 2026). What remains is mostly production readings by the lead; the design and as-built are in [profiles-and-access](../profiles-and-access.md#the-alumni-merge-extended-d52-d58-planned-for-183)._
 
