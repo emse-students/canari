@@ -43,6 +43,12 @@ referent. The owner's answers of 2026-12-19 are recorded:
   writes none. So the promise "no address kept for an anonymous deposit" is true of Canari's services
   and not yet of the host.
 
+**After `1.12.1` deploys on production**: one anonymous `GET https://canari.emse.fr/api/public/vss/dispositifs`
+answers `200` (an empty list), which proves the host's proxy passes `Host` through as the guard expects
+(its virtual hosts set `proxy_set_header Host $host`, read 2026-12-19). It cannot be a `Reading owed`
+entry: gate 9 would refuse the very stable that makes it readable. The dev half is
+[its own reading](vss-host-guard-reading-on-dev.md).
+
 **Owed before the first REAL scheme opens** (none blocks the switch-on with no scheme, since nobody can
 deposit before a scheme exists):
 

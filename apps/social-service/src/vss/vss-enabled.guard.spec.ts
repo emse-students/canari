@@ -1,4 +1,9 @@
-import { ExecutionContext, Logger, NotFoundException } from '@nestjs/common';
+import {
+  ExecutionContext,
+  Logger,
+  NotFoundException,
+  ServiceUnavailableException,
+} from '@nestjs/common';
 import { GUARDS_METADATA } from '@nestjs/common/constants';
 import { GlobalAdminGuard } from '../common/guards/global-admin.guard';
 import { NginxAuthGuard } from '../common/guards/nginx-auth.guard';
@@ -39,6 +44,29 @@ describe('the deploy lock of the reporting scheme', () => {
     process.env.VSS_ENABLED = 'true';
     expect(new VssEnabledGuard().canActivate(on('canari.example'))).toBe(true);
     expect(new VssEnabledGuard().canActivate(on('Canari.Example'))).toBe(true);
+  });
+
+  it("compares the hostname, so a FRONTEND_URL with a port matches nginx's portless $host", () => {
+    process.env.VSS_ENABLED = 'true';
+    process.env.FRONTEND_URL = 'http://localhost:5173';
+    expect(new VssEnabledGuard().canActivate(on('localhost'))).toBe(true);
+  });
+
+  it('refuses, closed, when FRONTEND_URL does not parse, and says so at error level', () => {
+    process.env.VSS_ENABLED = 'true';
+    process.env.FRONTEND_URL = 'not a url';
+    // The fault is PROVOKED here, so its accusing log is asserted instead of printed.
+    const logged = jest.spyOn(Logger.prototype, 'error').mockImplementation(() => undefined);
+    try {
+      expect(() => new VssEnabledGuard().canActivate(on('canari.example'))).toThrow(
+        ServiceUnavailableException
+      );
+      expect(logged).toHaveBeenCalledWith(
+        expect.stringContaining('[CONFIG] FRONTEND_URL does not parse as a URL')
+      );
+    } finally {
+      logged.mockRestore();
+    }
   });
 
   it('answers every other name as if the scheme did not exist, the legacy one included', () => {

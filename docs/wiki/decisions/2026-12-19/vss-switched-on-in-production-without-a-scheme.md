@@ -16,6 +16,11 @@ referent as its root.
   only fictional deposits.
 - What the switch-on carries: the routes answer on `FRONTEND_URL`'s host alone
   (`VssEnabledGuard`), and the privacy policy's paragraph, the public face of register row C42.
+- An old link to the legacy name does not land on a bare 404: the shared host's virtual host for
+  that name serves `/api/`, `/.well-known/` and the assets, and answers every other path, `/vss`
+  included, with a 301 to the same path on `canari.emse.fr` (its `location /` block, outside this
+  repository). Measured on 2026-12-19 with one request: `https://canari-emse.fr/vss` answered `301`
+  to `https://canari.emse.fr/vss`, which answered `200`.
 - What stays owed before the first real scheme is in
   [the backlog entry](../../backlog.d/vss-reporting-scheme.md).
 - Applied by: `infrastructure/deploy/env-manifest.tsv` (`VSS_ENABLED`, `literal:true` on both estates).
