@@ -172,8 +172,12 @@ export class MinesweeperController {
   @Put('achievements/choice')
   @UseGuards(UserResourceThrottlerGuard)
   @Throttle({ default: { limit: 30, ttl: 60_000 } })
-  async saveMedalChoice(@Headers('x-user-id') userId: string, @Body() dto: SaveMedalChoiceDto) {
-    const view = await this.minesweeperService.ownAchievements(userId);
+  async saveMedalChoice(
+    @Headers('x-user-id') userId: string,
+    @Body() dto: SaveMedalChoiceDto,
+    @Headers('accept-language') acceptLanguage?: string
+  ) {
+    const view = await this.minesweeperService.ownAchievements(userId, localeOf(acceptLanguage));
     await this.medals.save(
       userId,
       view.earned.map((e) => e.id),

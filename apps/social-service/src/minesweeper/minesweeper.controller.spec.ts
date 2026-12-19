@@ -60,6 +60,26 @@ describe('the declare event', () => {
   });
 });
 
+describe('MinesweeperController medal choice', () => {
+  it("answers the refreshed own view in the caller's language, like the read", async () => {
+    const ownAchievements = jest
+      .fn()
+      .mockResolvedValue({ earned: [], lockedSecrets: 9, total: 37 });
+    const decorate = jest.fn().mockImplementation(async (view: unknown) => view);
+    const save = jest.fn().mockResolvedValue(undefined);
+    const controller = new MinesweeperController(
+      { ownAchievements } as unknown as MinesweeperService,
+      {} as never,
+      { decorate, save } as never
+    );
+    await controller.saveMedalChoice('u1', { strip: null, masked: [] }, 'en-GB,en;q=0.9');
+    expect(ownAchievements).toHaveBeenCalledWith('u1', 'en');
+    await controller.saveMedalChoice('u1', { strip: null, masked: [] }, 'fr-FR');
+    expect(ownAchievements).toHaveBeenLastCalledWith('u1', 'fr');
+    expect(decorate).toHaveBeenCalledWith(expect.anything(), 'u1', true);
+  });
+});
+
 describe('MinesweeperController submit', () => {
   const submit = jest.fn().mockResolvedValue({ ok: true });
   const controller = new MinesweeperController(

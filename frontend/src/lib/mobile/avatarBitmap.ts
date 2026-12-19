@@ -22,10 +22,18 @@ const SCALE = 3;
  * one the page may not READ: the avatar cache hands the `<img>` an API URL itself when its own
  * fetch got no answer (`AvatarDisplay.direct`), and on the native apps that URL is another origin,
  * whose pixels would taint the canvas and make `toDataURL` throw.
+ *
+ * ONE EXCEPTION, DECIDED AT THE IMAGE AND NOT HERE: an `<img crossorigin="anonymous">`
+ * (`GroupAvatar`'s named-group picture, whose public media URL is another origin on the native
+ * apps) only loads when the server granted CORS, and its pixels are then clean, so the canvas may
+ * read it as it is. No second request is made: a `fetch` of the URL the `<img>` loaded without
+ * CORS could be answered from the HTTP cache by an entry that carries no
+ * `Access-Control-Allow-Origin`, and would be rejected.
  */
 function loadedPhoto(root: HTMLElement): HTMLImageElement | null {
   const img = root.querySelector('img');
   if (!img || !img.complete || img.naturalWidth === 0) return null;
+  if (img.crossOrigin === 'anonymous') return img;
   if (!/^(blob|data):/.test(img.currentSrc || img.src)) {
     Log.d('avatarBitmap', 'the photo is not readable here (a direct URL) - drawn without it');
     return null;

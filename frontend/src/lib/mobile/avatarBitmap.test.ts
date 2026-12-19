@@ -70,6 +70,15 @@ describe('renderedAvatarPng', () => {
     expect(calls.some((c) => c.startsWith('drawImage'))).toBe(false);
   });
 
+  it('paints a CORS-mode photo from another origin: its pixels are clean (a named group)', async () => {
+    const root = document.createElement('span');
+    const img = photo('https://canari.emse.fr/api/media/public/g1.webp');
+    img.crossOrigin = 'anonymous';
+    root.appendChild(img);
+    expect(await renderedAvatarPng(root)).toBe('data:image/png;base64,x');
+    expect(calls.filter((c) => c.startsWith('drawImage'))).toHaveLength(1);
+  });
+
   it('paints the initials on their own background when there is no photo', async () => {
     const root = document.createElement('span');
     const initials = document.createElement('div');

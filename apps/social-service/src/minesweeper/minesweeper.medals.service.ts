@@ -2,7 +2,7 @@ import { BadRequestException, Injectable, Logger } from '@nestjs/common';
 import { InjectRepository } from '@nestjs/typeorm';
 import type { Repository } from 'typeorm';
 import { MinesweeperMedalPrefs } from './entities/minesweeper-medal-prefs.entity';
-import { CATALOGUE } from './minesweeper.achievements';
+import { CATALOGUE, SECRET_ACHIEVEMENT_IDS } from './minesweeper.achievements';
 import type { AchievementsView } from './minesweeper.achievements.service';
 import {
   STRIP_SIZE,
@@ -71,8 +71,11 @@ export class MinesweeperMedalsService {
     return this.inFlight;
   }
 
-  private async rarity(): Promise<RarityShares> {
-    if (this.shares === null) await this.refreshRarity();
+  /**
+   * The figures held in memory. A read NEVER computes them (the scheduler is the only caller of the aggregate): before
+   * the first success it answers no figure, and says nothing, so a database that is down is not hammered by readers.
+   */
+  private rarity(): RarityShares {
     return this.shares ?? {};
   }
 
@@ -90,9 +93,15 @@ export class MinesweeperMedalsService {
     if (view.earned.length === 0) {
       return { ...view, strip: [], chosen: false, masked: [], rarity: {} };
     }
-    const [choice, shares] = await Promise.all([this.choiceOf(userId), this.rarity()]);
+    const choice = await this.choiceOf(userId);
+    const shares = this.rarity();
     const hidden = new Set(choice.masked);
     const earned = own ? view.earned : view.earned.filter((e) => !hidden.has(e.id));
+    // The locked-secret count follows what THIS viewer is shown: a hidden secret must not be inferable from it.
+    const shownSecrets = new Set(earned.filter((e) => e.secret).map((e) => e.id));
+    const lockedSecrets = own
+      ? view.lockedSecrets
+      : SECRET_ACHIEVEMENT_IDS.length - shownSecrets.size;
     const strip = resolveStrip(
       earned.map((e) => e.id),
       choice,
@@ -108,6 +117,7 @@ export class MinesweeperMedalsService {
     return {
       ...view,
       earned,
+      lockedSecrets,
       strip,
       chosen: own && choice.strip !== null,
       masked: own ? [...hidden] : [],
@@ -126,8 +136,16 @@ export class MinesweeperMedalsService {
     masked: readonly string[]
   ): Promise<void> {
     const held = new Set(heldIds);
-    const stripIds = strip === null ? null : [...new Set(strip)];
-    const maskedIds = [...new Set(masked)];
+    const stripIds = strip === null ? null : [...strip];
+    const maskedIds = [...masked];
+    // The strip is the player's explicit choice: a medal named twice is a refusal, never a quiet merge.
+    if (
+      new Set(stripIds ?? []).size !== (stripIds?.length ?? 0) ||
+      new Set(maskedIds).size !== maskedIds.length
+    ) {
+      this.logger.warn(`minesweeper medal choice refused user=${userId}: duplicate`);
+      throw new BadRequestException('A medal is named twice in the choice');
+    }
     if (stripIds && stripIds.length > STRIP_SIZE) {
       this.logger.warn(`minesweeper medal strip refused user=${userId}: too long`);
       throw new BadRequestException('The strip holds at most five medals');
