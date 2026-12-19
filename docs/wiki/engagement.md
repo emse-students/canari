@@ -267,9 +267,9 @@ switches still silence it in one gesture. Principle 1 is untouched: the push car
      web push; the bell is the surface), so there is nothing to collapse. If one is ever added it
      takes `tag = collapseId` and `renotify: false`.
    - **The content-free wake (Android, declared)**: the envelope carries the same data map, so
-     `collapseId` and `quiet` reach `dispatchPush` unchanged. The iOS wake (WP-W5) is not built; an
-     extension cannot set a request identifier, so a wake must keep the collapse id in its own APNs
-     headers - owed by WP-W5.
+     `collapseId` and `quiet` reach `dispatchPush` unchanged. **The iOS wake (WP-W5, built 2026-12-19)**: an
+     extension cannot set a request identifier and a wake carries no collapse header (it would name the
+     post to Apple), so the extension removes the delivered notifications carrying the same `collapseId` ([as built](protocols/content-free-push-wp-w5.md#one-live-notification-per-post)).
 5. **The wording**, composed on the device in the app's language, mirroring the bell's Paraglide
    grouping (`notif_grouped_one_other` / `notif_grouped_many_others`): the push keeps its key
    (`social_comment`, `social_reaction`) and gains `contentCount` = the OTHER people of that kind

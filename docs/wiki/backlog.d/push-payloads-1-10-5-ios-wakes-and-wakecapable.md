@@ -1,11 +1,11 @@
-## P1 - Push payloads: the iOS envelope wakes and dropping wakeCapable
+## P1 - Push payloads: dropping wakeCapable (the iOS envelope wakes are built)
 
 target: 1.11.3
 
 ### P1 - push payloads, WP-W3c: the held migration dropping `wakeCapable`
 
-Half a day plus its approval line (held migration). Only once both platforms declare version 2 (WP-W4, WP-W5).
+Half a day plus its approval line (held migration). Only once both platforms declare version 2: **both do since WP-W5 (2026-12-19)**, but a SHIPPED build must carry each declaration and no shipped server may read `wakeCapable` first (the condition of [content-free-push](../protocols/content-free-push.md#8-rollout-and-old-clients)). Not written by WP-W5.
 
-### P1 - push payloads, WP-W5: iOS envelope wakes in the extension and `canari_push.mm`
+### WP-W5 (iOS envelope wakes) is BUILT, 2026-12-19
 
-Design: [content-free-push](../protocols/content-free-push.md). 1 to 2 weeks: Swift and ObjC++ checked only by the compile-only iOS job, then an iPhone sitting. Preceded by the iPhone 12 wake reading, the owner's gate for `PUSH_WAKE_DECLARED.ios` (2026-11-14). Follows WP-W4.
+The extension and `canari_push.mm` take an `envelopeId` wake, `PUSH_WAKE_DECLARED.ios = 2`, a background launch does not register ([as built](../protocols/content-free-push-wp-w5.md)). Only the iPhone sitting is owed, as [its own reading entry](reading-owed-ios-envelope-wakes-iphone-sitting.md). The switch stays `full`; flipping it on dev for the sitting, and on production after it, is the lead's.

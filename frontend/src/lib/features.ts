@@ -121,12 +121,12 @@ export const LIVE_ENABLED = true;
  *
  * - `android: 2` - the service's `onWakePush` takes both ids (WP-W4, 2026-12-16): it fetches the
  *   envelope and routes its type, the welcome request included.
- * - `ios: 0` - **the owner's order of 2026-11-02**: the wake push goes on in production for
- *   Android ONLY until the iOS "notifications without content" P1 is closed
- *   (its backlog entry was withdrawn by the owner on 2026-11-03); the wake would make the
- *   extension the only source of content and hide that measurement behind a second cause. The
- *   handlers (`handleWake`, `CanariHandleWakeBackgroundFrame`) are built and stay built; turning
- *   iOS on is this one value and a store build.
+ * - `ios: 2` - the extension's `handleWake` takes both ids (WP-W5, 2026-12-19): it fetches the
+ *   envelope, applies its `presentation` and draws the alert kinds; `canari_push.mm` takes a silent
+ *   one. **Declaring is inert until the estate's `push_mode` leaves `full`** (the second lock), and
+ *   that flip stays behind the iPhone 12 reading of the backlog entry (the owner's order of
+ *   2026-11-02 and the gate of 2026-11-14): this build declares the capability, it does not choose
+ *   the mode. A background launch of the iOS app does not register (`registrationForeground.ts`).
  *
  * A compile-time fact, honest only because the web bundle ships INSIDE the store binary
  * (`frontendDist`): the TypeScript that registers is always the build whose native code receives.
@@ -134,7 +134,7 @@ export const LIVE_ENABLED = true;
  */
 export const PUSH_WAKE_DECLARED: Readonly<Record<'android' | 'ios', 0 | 1 | 2>> = {
   android: 2,
-  ios: 0,
+  ios: 2,
 };
 
 /**

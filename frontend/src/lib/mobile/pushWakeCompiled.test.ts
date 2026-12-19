@@ -66,8 +66,68 @@ describe('the wake-up push the registration promises', () => {
     expect(main).toContain('foregroundSession.incrementAndGet()');
   });
 
-  it('is declared at version 2 on Android, and NOT on iOS until its notification P1 is closed (owner, 2026-11-02)', () => {
-    expect(PUSH_WAKE_DECLARED).toEqual({ android: 2, ios: 0 });
+  it('is declared at version 2 on both platforms (iOS since WP-W5; the estate switch stays the other lock)', () => {
+    expect(PUSH_WAKE_DECLARED).toEqual({ android: 2, ios: 2 });
+  });
+
+  it('the iOS extension takes an envelope: one id of two, its own answer status, only alert kinds (WP-W5)', () => {
+    const nse = read(NSE);
+    // Exactly one of the two ids, the id parameter of its source, `silent` for a queued row only.
+    expect(nse).toContain('Self.string(userInfo["envelopeId"])');
+    expect(nse).toContain('if !queued.isEmpty, envelope.isEmpty { return .queued(queued) }');
+    expect(nse).toContain('if !envelope.isEmpty, queued.isEmpty { return .envelope(envelope) }');
+    expect(nse).toContain('case .envelope: return "envelopeId"');
+    expect(nse).toContain('if case .queued = ref { urlStr += "&silent=');
+    // Each source refuses the other's answer status.
+    expect(nse).toContain('if case .envelope = ref { expected = "push" }');
+    expect(nse).toContain('guard answer == expected else {');
+    // The kinds an envelope may bring are the alert kinds of sendPushToUser: anything else would fall
+    // into the MLS decrypt ladder at `dispatch`'s default branch.
+    expect(nse).toContain('["social", "form_reminder", "channel"]');
+    expect(nse).toContain('return .failed("push-type-not-allowed")');
+    // The presentation goes on the content BEFORE the handlers run, and the post's earlier
+    // notification is replaced before the new one is handed over.
+    const pushed = nse.slice(nse.indexOf('case .push(let fields, let presentation):'));
+    const apply = pushed.indexOf('applyWakePresentation(presentation, content: content)');
+    expect(apply).toBeGreaterThan(0);
+    expect(apply).toBeLessThan(
+      pushed.indexOf('dispatch(type: type, userInfo: merged, content: content)')
+    );
+    expect(pushed.indexOf('removeSupersededPostDeliveries(fields: fields)')).toBeLessThan(
+      pushed.indexOf('dispatch(type: type, userInfo: merged, content: content)')
+    );
+    // The thread, the sound and the level the full push's `aps` decided are the ones applied.
+    const presentation = nse.slice(nse.indexOf('private func applyWakePresentation('));
+    for (const key of ['title', 'body', 'threadId', 'sound', 'interruptionLevel']) {
+      expect(presentation.slice(0, 2600)).toContain(`presentation["${key}"]`);
+    }
+    // A failed envelope is quiet and claims no queue row; a failed queued row keeps its claim.
+    const failed = nse.slice(nse.indexOf('case .failed(let stage):'));
+    const envelopeFailure = failed.slice(failed.indexOf('case .envelope:'));
+    expect(envelopeFailure.slice(0, 700)).toContain('content.sound = nil');
+    expect(envelopeFailure.slice(0, 700)).toContain('content.interruptionLevel = .passive');
+    expect(failed.slice(0, failed.indexOf('case .envelope:'))).toContain(
+      'noteWakeNoticeAnnouncement(queuedMessageId: queuedMessageId)'
+    );
+    // The first-unlock cause is told apart from a missing file, in letters only.
+    expect(nse).toContain('noteCause("wake-\\(Self.pushContextCause())")');
+    expect(nse).toContain('"push-context-unreadable"');
+  });
+
+  it('the iOS app takes a silent envelope through the same allowlist, one id of two', () => {
+    const app = read(IOS_APP);
+    const helper = app.slice(
+      app.indexOf('static void CanariHandleWakeBackgroundFrame(NSDictionary *data, void (^done)')
+    );
+    expect(helper).toContain('data[@"envelopeId"]');
+    expect(helper).toContain('isEnvelope ? @"envelopeId" : @"messageId"');
+    expect(helper).toContain(
+      'isEnvelope ? @"" : [NSString stringWithFormat:@"&silent=%@", silent]'
+    );
+    expect(helper).toContain('isEnvelope ? @"push" : @"frame"');
+    // The envelope's kinds are listed, and the fetched map still meets CanariHandleBackgroundFrame.
+    expect(helper).toContain('@"channel_read", @"welcome_request_pending", @"social"');
+    expect(helper).toContain('CanariHandleBackgroundFrame(fields, done);');
   });
 
   it('the Android service branches on it before anything else and fetches the wake route', () => {

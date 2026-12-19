@@ -31,6 +31,7 @@ import { getLocale } from '$lib/i18n';
 import { CALLS_NATIVE_RING_COMPILED, PUSH_WAKE_DECLARED } from '$lib/features';
 import { voipRegistrationField } from '$lib/mobile/voipRegistration';
 import { beginWakeSession, proveWakeSession } from '$lib/mobile/wakeSession';
+import { whenRegistrationMayGoOut } from '$lib/mobile/registrationForeground';
 import { GROUP_CALL_VERSION } from '$lib/utils/callRoomToken';
 import { readApiJson } from '$lib/utils/apiJson';
 import { isTransportFailure, RefreshFailedError } from '$lib/utils/transportFailure';
@@ -613,6 +614,14 @@ export async function startPushService(
   const registerOnce = async (): Promise<PushRegistrationOutcome> => {
     wroteRow = false;
     heldMailCheck = null;
+    // A BACKGROUND LAUNCH OF THE iOS APP DOES NOT REGISTER: a registration sweeps the server's
+    // envelopes ("the app is open"), and a silent push can launch the process before the page is
+    // ever shown. Held until the page is visible (`registrationForeground.ts`); nothing on Android.
+    await whenRegistrationMayGoOut(platform);
+    if (superseded()) {
+      console.info('[Push] the session ended while the registration was held - nothing sent');
+      return { ok: false, reason: 'unauthorized' };
+    }
     // The native foreground session this attempt begins in, asked BEFORE anything is sent.
     const wakeSession = beginWakeSession();
     const outcome = await registerAttempt();
@@ -650,8 +659,8 @@ export async function startPushService(
         // single sentence it still composes, shown when the iOS extension cannot run.
         locale: getLocale(),
         ...voipRegistrationField(platform, CALLS_NATIVE_RING_COMPILED, voipToken),
-        // Which content-free wake-up push this binary takes ON THIS PLATFORM (iOS declares 0 until
-        // its P1 is closed - see `PUSH_WAKE_DECLARED`): `wakeVersion` (2 = an MLS frame and an
+        // Which content-free wake-up push this binary takes ON THIS PLATFORM (both declare 2 since
+        // WP-W5, see `PUSH_WAKE_DECLARED`): `wakeVersion` (2 = an MLS frame and an
         // envelope), and `wake` beside it for a server that predates versions (it reads true as 1).
         // The server writes `push_token.wakeVersion` / `wakeCapable` from them on every registration.
         wake: PUSH_WAKE_DECLARED[platform] > 0,
