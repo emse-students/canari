@@ -836,16 +836,21 @@
     handlePostMove();
   }
 
-  /** The last flag toggle, so a double click does not put the flag on and straight off. */
+  /** The last flag toggle by pointer, so a double click does not put the flag on and straight off. */
   let lastFlag: LastFlag | null = null;
+
+  /** `flag` for a click, a tap or a hold: a second toggle of the same cell too soon is a double click and is dropped. The keys call `flag` itself. */
+  function flagByPointer(x: number, y: number) {
+    const now = performance.now();
+    if (isDoubleFlag(lastFlag, y * board.width + x, now)) return;
+    lastFlag = { cell: y * board.width + x, at: now };
+    flag(x, y);
+  }
 
   function flag(x: number, y: number) {
     if (board.status !== 'playing') return;
     const cell = board.cells[y * board.width + x];
     if (cell.state === 'revealed') return;
-    const now = performance.now();
-    if (isDoubleFlag(lastFlag, y * board.width + x, now)) return;
-    lastFlag = { cell: y * board.width + x, at: now };
     const t = moveTime();
     if (rankedMode && challengeId) watchMove(cheatWatch, t, x, y);
     moves.push({ type: 'flag', x, y, t });
@@ -867,7 +872,7 @@
   function primaryAction(x: number, y: number) {
     if (shortPressFlags(y * board.width + x)) {
       buzz(HAPTIC_FLAG);
-      flag(x, y);
+      flagByPointer(x, y);
     } else {
       void digWithSeedIfNeeded(x, y);
     }
@@ -879,7 +884,7 @@
    */
   function secondaryAction(x: number, y: number) {
     if (!board.minesPlaced || flagPrimary) void digWithSeedIfNeeded(x, y);
-    else flag(x, y);
+    else flagByPointer(x, y);
   }
 
   /** The cell a pointer event landed on, by delegation from the grid; null off any cell. */
