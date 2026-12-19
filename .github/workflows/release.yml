@@ -301,6 +301,8 @@ jobs:
     name: Write the version across the project
     needs: preflight
     runs-on: ubuntu-24.04
+    # The App key lives only in this environment, restricted to main and the release refs, which only admins and the App may create.
+    environment: automerge-app
     outputs:
       # THE COMMIT EVERY ARM BELOW BUILDS. Resolved here, once, and passed down - never re-derived
       # from `main`, which moves: the landing raises a `push` event, so CI runs on `main` while this
@@ -407,6 +409,8 @@ jobs:
     name: Land the release on main
     needs: [preflight, bump]
     runs-on: ubuntu-24.04
+    # The App key lives only in this environment, restricted to main and the release refs, which only admins and the App may create.
+    environment: automerge-app
     steps:
       - name: Mint the identity the ruleset lets push to main
         id: app-token
@@ -601,6 +605,8 @@ jobs:
     name: Release notes
     needs: [preflight, bump]
     runs-on: ubuntu-24.04
+    # The App key lives only in this environment, restricted to main and the release refs, which only admins and the App may create.
+    environment: automerge-app
     permissions:
       contents: read
     steps:
