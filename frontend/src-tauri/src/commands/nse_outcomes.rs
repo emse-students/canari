@@ -638,6 +638,13 @@ mod token_tests {
             "wake-frame-without-fields",
             "wake-frame-is-a-wake",
             "wake-unknown-status",
+            // WP-W5: an envelope wake, and why a context could not be read.
+            "wake-push-context-unreadable",
+            "wake-no-presentation",
+            "wake-push-without-fields",
+            "wake-push-without-type",
+            "wake-push-type-not-allowed",
+            "wake-wrong-answer",
         ] {
             assert!(is_code_token(cause), "{cause}");
         }

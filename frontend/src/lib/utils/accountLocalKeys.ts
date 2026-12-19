@@ -72,6 +72,12 @@ export const ACCOUNT_KEY = {
   /** `calendar/agendaSpaceFilter.ts`: the space the account last narrowed its agenda view to. */
   agendaSpaceFilter: (userId: string) => `canari_agenda_space_filter:v1:${userId}`,
   /**
+   * `timetable/timetableStore.svelte.ts`: what this device last read of the account's personal
+   * timetable (the switch, the link names and the lessons of the last window), so the section opens
+   * at once and offline. A local copy of the person's own data, never sent anywhere.
+   */
+  timetableSnapshot: (userId: string) => `canari_timetable_snapshot:v1:${userId}`,
+  /**
    * `calendar/agendaAssociationFilter.ts`: the associations the account hid from its agenda view - a
    * JSON array of association ids (what is hidden, so a new association shows by default).
    */
@@ -456,6 +462,7 @@ function exactKeys(userId: string): string[] {
     ACCOUNT_KEY.unopenableHidden(userId),
     ACCOUNT_KEY.seenCipherIndex(userId),
     ACCOUNT_KEY.agendaSpaceFilter(userId),
+    ACCOUNT_KEY.timetableSnapshot(userId),
     ACCOUNT_KEY.agendaAssociationFilter(userId),
     ACCOUNT_KEY.directoryView(userId),
     ACCOUNT_KEY.recentSearches(userId),

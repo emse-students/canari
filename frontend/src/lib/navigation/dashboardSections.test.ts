@@ -164,6 +164,20 @@ describe('the Menu grid (owner, 2026-12-09)', () => {
     expect(on.rows.at(-1)?.href).toBe('/canaquiz');
   });
 
+  it('shows the Calendrier row in Campus only once the person switched the section on', () => {
+    const campus = (over: Partial<DashboardFacts>) =>
+      groups([], over)
+        .find((g) => g.key === 'campus')!
+        .rows.map((r) => r.key);
+    expect(campus({})).not.toContain('timetable');
+    expect(campus({ timetableEnabled: false })).not.toContain('timetable');
+    expect(campus({ timetableEnabled: true })).toContain('timetable');
+    const row = groups([], { timetableEnabled: true })
+      .find((g) => g.key === 'campus')!
+      .rows.find((r) => r.key === 'timetable')!;
+    expect(row.href).toBe('/timetable');
+  });
+
   it('keeps identity, managed, admin, review and account as rows, and Notifications is gone', () => {
     const gs = groups([org({ slug: 'bde' })], {
       mayOpenAdmin: true,

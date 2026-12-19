@@ -1,6 +1,6 @@
 ## Images and voice notes: measure the encode quality at equal size (owner, 2026-12-16)
 
-target: 1.11.2
+target: 1.11.3
 
 Split from the video work ([decision](../decisions/2026-12-16/video-encode-quality.md)): media stay
 encoded on the device, no server re-encode. Same method as

@@ -27,7 +27,8 @@ describe('ChatBackgroundService - the reconnect restarts a listing that gave up'
   });
 
   it('hands the foreground to it as a foreground, the trigger that is never budgeted', () => {
-    expect(source).toMatch(/handleReconnect\('foreground'\)/);
+    expect(source).toContain('void globalChannels.listOnReturn(channelsCtx());');
+    expect(source).not.toMatch(/handleReconnect\('foreground'\)/);
   });
 
   it('re-lists the communities when the live stream comes back, never on the first reading', () => {

@@ -49,6 +49,7 @@ const SECTION_ICONS: ReadonlyArray<readonly [string, LinkIconKey]> = [
   ['/mail', 'mail'],
   ['/notifications', 'bell'],
   ['/calendar', 'calendar'],
+  ['/timetable', 'calendar-clock'],
   ['/events', 'calendar'],
   ['/forms', 'clipboard-list'],
   ['/f', 'clipboard-list'],

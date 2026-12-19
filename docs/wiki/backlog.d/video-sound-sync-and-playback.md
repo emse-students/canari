@@ -1,6 +1,6 @@
 ## P2 - Video: sound, A/V sync, the gated switch, seek and CanaReel loading
 
-target: 1.11.2
+target: 1.11.3
 
 ### P2 - a CanaReel that never loads (owner, Android, 1.6.8, 2026-11-09): the outcome line is built, the cause is owed one reading
 

@@ -1,6 +1,6 @@
 ## Request bursts: what the first pass left (2026-12-17)
 
-target: 1.11.2
+target: 1.11.3
 
 The first pass ([decision](../decisions/2026-12-17/request-bursts.md)) removed the logo and group-row
 fan-outs. Left:

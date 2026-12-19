@@ -849,7 +849,10 @@ in the watch and read whole on the server):
   far from the last, nothing to read). Humans: 112.4 at the least, 167.5 at the 5th percentile, 316.6 at the median;
   the cheated wins 65 to 111. **THE MARGIN IS THIN** - 112 against 100, on 15 players: a slow, even honest player can
   one day fall under it. The refusal line therefore carries `slope=`, `intercept=`, `moves=` and the double-tap count
-  (`double_taps=n/gaps share=`), so a wrong refusal is readable from the log alone.
+  (`double_taps=n/gaps share=`), so a wrong refusal is readable from the log alone. **THE FIT LEAVES OUT PAUSES (2026-12-19):**
+  a gap over `SLOPE_GAP_CEILING_MS` (10 s) is the player away, not a hand paying for distance, and a few of minutes outweigh
+  hundreds of hand-sized gaps in a least-squares fit. An honest win of 365 moves over 2 h 6 min (pace 0.05, no double tap)
+  read slope -8338 and was refused; the pairs over the ceiling no longer enter the sums (`fitted` counts the ones that do).
 
 Both are checked after the rhythm, before the replay. The honest test fixtures (`honestWin`, `readingOrderCheat`, the
 modal's ranked win) now pay 200 ms a cell travelled (`HAND_MS_PER_CELL`), as a hand does.

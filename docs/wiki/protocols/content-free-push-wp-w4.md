@@ -90,7 +90,10 @@ already answered `GET /mls/push/wake?envelopeId=`; this is the declaration and t
   keeps the line up.
 - **The failure line of an envelope** (`WakeAnswer.failureLine`, decided at failure time). In front: none
   (the full push was dropped silently by the foreground guard, and the open app has the content), but a
-  network failure still HOLDS the wake. In the background: drawn on the SILENT channel (ANY failed background envelope line is quiet, unmuted conversations included), because an
+  network failure still HOLDS the wake - in code since 2026-12-19: `HeldFrames.admission` refuses only a
+  queued MLS frame in front (the app's drain reads those rows, never an envelope), and an envelope wake is
+  held WITHOUT a job (`HELD_FOR_HANDBACK`), replayed by `handBack` when the app leaves the front or settled
+  by `sessionProven`; before, the hold was refused and the push was lost ([reading](../device-readings-wp-w4-2026-12-19.md), step 6). In the background: drawn on the SILENT channel (ANY failed background envelope line is quiet, unmuted conversations included), because an
   envelope wake carries no `notifLevel` (it names no kind, so the server cannot say whether the
   conversation is muted or mentions-only) - a muted conversation never rings. No level was added to the
   wake, so what Google sees is unchanged. A queued row keeps its level.

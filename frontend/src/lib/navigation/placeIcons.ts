@@ -9,6 +9,7 @@ import {
   ClipboardList,
   CalendarClock,
   Mail,
+  CalendarRange,
 } from '@lucide/svelte';
 import type { AppPlace } from './places';
 
@@ -28,4 +29,5 @@ export const PLACE_ICONS = {
   'clipboard-list': ClipboardList,
   'calendar-clock': CalendarClock,
   mail: Mail,
+  'calendar-range': CalendarRange,
 } as const satisfies Record<AppPlace['icon'], unknown>;

@@ -17,6 +17,7 @@
     type UploadedAnswerFile,
   } from '$lib/forms/api';
   import { SvelteSet } from 'svelte/reactivity';
+  import { errorShownWhileUploading, setUploadBusy } from '$lib/forms/uploadWait';
   import { GUEST_FILE_MAX_BYTES, FILE_QUESTION_TYPE } from '$lib/forms/fileQuestion';
   import type { XhrUploadOptions } from '$lib/utils/uploadXhr';
   import {
@@ -99,6 +100,9 @@
   let selections = $state<Selections>({});
   let honeypot = $state('');
   let error = $state('');
+  // A send was refused for a file still travelling. The sentence is DERIVED from this and the live
+  // upload set (`shownError`), so it clears the moment the last upload settles - no timer.
+  let uploadWaitRefused = $state(false);
   let submitting = $state(false);
   let submitted = $state(false);
   /** The amount a guest owes in cash once the answer is recorded; null when nothing is owed. */
@@ -197,6 +201,14 @@
       ? m.form_guest_payment_note_email_kept()
       : m.form_guest_payment_note()
   );
+  const shownError = $derived(
+    errorShownWhileUploading(
+      uploadWaitRefused,
+      uploadingFiles.size,
+      m.form_guest_file_wait_upload(),
+      error
+    )
+  );
   const blocked = $derived(
     !form || isNotOpenYet || isClosed || form.formFull || price.priceUnavailable
   );
@@ -225,10 +237,11 @@
 
   async function handleSubmit(payerEmail?: string) {
     if (!form || submitting || blocked) return;
+    uploadWaitRefused = false;
     if (uploadingFiles.size > 0) {
       // Refused, not queued: an optional file would otherwise go out empty while the guest thinks it is attached.
       Log.d('PublicForm', `submit refused: ${uploadingFiles.size} file(s) still uploading`);
-      error = m.form_guest_file_wait_upload();
+      uploadWaitRefused = true;
       return;
     }
     const missing = firstMissingAnswer(visibleItems, selections, gridSwitch);
@@ -488,7 +501,7 @@
               fileHint={m.form_file_hint_guest({ days: form.fileRetentionDays ?? 7 })}
               fileTooManyError={m.form_file_error_guest_limit()}
               onUploadingChange={(busy) =>
-                busy ? uploadingFiles.add(item.id) : uploadingFiles.delete(item.id)}
+                setUploadBusy(uploadingFiles, item.id, busy, () => (uploadWaitRefused = false))}
             />
           {/if}
         {/each}
@@ -549,8 +562,8 @@
           {m.form_guest_view_error_order_empty()}
         </p>
       {/if}
-      {#if error}
-        <p class="text-red-err mt-4 text-center text-sm font-medium">{error}</p>
+      {#if shownError}
+        <p class="text-red-err mt-4 text-center text-sm font-medium">{shownError}</p>
       {/if}
 
       {#if hasProductGrid && !price.priceUnavailable}

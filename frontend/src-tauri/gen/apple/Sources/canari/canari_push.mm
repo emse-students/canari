@@ -6182,7 +6182,8 @@ static void CanariHandleBackgroundFrame(NSDictionary *data, void (^done)(UIBackg
 /**
  * A SILENT CONTENT-FREE WAKE-UP PUSH (`push_mode = wake`, owner 2026-11-02;
  * docs/wiki/backlog.d/push-payloads-content-free-push.md): Apple carried only
- * `type`, `queuedMessageId` and `silent`. The frame is fetched with the device's PushSecret
+ * `type`, `queuedMessageId` or `envelopeId` (WP-W5, wakeVersion 2), and `silent`. The frame or the
+ * envelope is fetched with the device's PushSecret
  * (`GET /api/mls/push/wake`, the auth `fetch-proto` uses) and handed to `CanariHandleBackgroundFrame`
  * - the same allowlist a full silent frame meets, never a second one.
  *
@@ -6202,6 +6203,13 @@ static void CanariHandleWakeBackgroundFrame(NSDictionary *data, void (^done)(UIB
   }
   NSString *queuedMessageId =
       [data[@"queuedMessageId"] isKindOfClass:[NSString class]] ? data[@"queuedMessageId"] : @"";
+  // WP-W5 (wakeVersion 2): a wake names exactly ONE of a queued MLS row and an envelope. The source
+  // decides the id parameter, the one answer status it accepts (`frame` / `push`) and nothing else;
+  // each refuses the other's answer, as Android's `WakeAnswer` does.
+  NSString *envelopeId =
+      [data[@"envelopeId"] isKindOfClass:[NSString class]] ? data[@"envelopeId"] : @"";
+  BOOL isEnvelope = envelopeId.length > 0;
+  NSString *wakeId = isEnvelope ? envelopeId : queuedMessageId;
   NSString *silent = [data[@"silent"] isEqual:@"true"] ? @"true" : @"false";
   CanariPushContext *ctx = CanariLoadPushContext();
   if (ctx == nil) {
@@ -6215,19 +6223,25 @@ static void CanariHandleWakeBackgroundFrame(NSDictionary *data, void (^done)(UIB
     done(UIBackgroundFetchResultFailed);
     return;
   }
-  if (queuedMessageId.length == 0) {
-    NSLog(@"[CanariPush] [PUSH_WAKE] ERROR a wake push without queuedMessageId (server defect)");
+  if (wakeId.length == 0 || (isEnvelope && queuedMessageId.length > 0)) {
+    NSLog(@"[CanariPush] [PUSH_WAKE] ERROR a wake push naming neither or both of queuedMessageId and "
+          @"envelopeId (server defect)");
     done(UIBackgroundFetchResultFailed);
     return;
   }
+  NSLog(@"[CanariPush] [PUSH_WAKE] fetching source=%@ silent=%@", isEnvelope ? @"envelope" : @"queued",
+        silent);
   NSCharacterSet *allowed = [NSCharacterSet URLQueryAllowedCharacterSet];
+  NSString *idPart = [NSString
+      stringWithFormat:@"%@=%@", isEnvelope ? @"envelopeId" : @"messageId",
+                       [wakeId stringByAddingPercentEncodingWithAllowedCharacters:allowed]];
+  // `silent` is asked of a queued row only: an envelope's silence is stored with it.
+  NSString *silentPart = isEnvelope ? @"" : [NSString stringWithFormat:@"&silent=%@", silent];
   NSString *urlStr = [NSString
-      stringWithFormat:@"%@/api/mls/push/wake?messageId=%@&userId=%@&deviceId=%@&silent=%@",
-                       ctx.baseUrl,
-                       [queuedMessageId stringByAddingPercentEncodingWithAllowedCharacters:allowed],
+      stringWithFormat:@"%@/api/mls/push/wake?%@&userId=%@&deviceId=%@%@", ctx.baseUrl, idPart,
                        [ctx.userId stringByAddingPercentEncodingWithAllowedCharacters:allowed],
                        [ctx.deviceId stringByAddingPercentEncodingWithAllowedCharacters:allowed],
-                       silent];
+                       silentPart];
   NSURL *url = [NSURL URLWithString:urlStr];
   if (url == nil) {
     NSLog(@"[CanariPush] [PUSH_WAKE] ERROR the fetch URL does not parse");
@@ -6272,13 +6286,29 @@ static void CanariHandleWakeBackgroundFrame(NSDictionary *data, void (^done)(UIB
             }
           }];
           NSString *type = fields[@"type"];
-          // A frame that is itself a wake would loop back into a fetch.
-          if (![answerStatus isEqual:@"frame"] || type.length == 0 || [type isEqualToString:@"wake"]) {
-            NSLog(@"[CanariPush] [PUSH_WAKE] ERROR fetch failed stage=unreadable-answer - nothing acted on");
+          // A frame that is itself a wake would loop back into a fetch; each source accepts only its
+          // own answer status.
+          NSString *expected = isEnvelope ? @"push" : @"frame";
+          if (![answerStatus isEqual:expected] || type.length == 0 || [type isEqualToString:@"wake"]) {
+            NSLog(@"[CanariPush] [PUSH_WAKE] ERROR fetch failed stage=unreadable-answer source=%@ - "
+                  @"nothing acted on",
+                  isEnvelope ? @"envelope" : @"queued");
             done(UIBackgroundFetchResultFailed);
             return;
           }
-          NSLog(@"[CanariPush] [PUSH_WAKE] fetched type=%@ - handled as the full silent frame", type);
+          // An envelope brings only the kinds `sendPushToUser` sends (Android twin:
+          // `WakeAnswer.ENVELOPE_TYPES`); the background allowlist below then decides what runs, so
+          // only a salon read does anything here and every other kind says "NOT acted on".
+          if (isEnvelope && ![@[ @"channel_read", @"welcome_request_pending", @"social",
+                                 @"form_reminder", @"channel" ] containsObject:type]) {
+            NSLog(@"[CanariPush] [PUSH_WAKE] ERROR an envelope of type=%@ is not a kind of "
+                  @"sendPushToUser - refused, nothing acted on",
+                  type);
+            done(UIBackgroundFetchResultFailed);
+            return;
+          }
+          NSLog(@"[CanariPush] [PUSH_WAKE] fetched type=%@ source=%@ - handled as the full silent frame",
+                type, isEnvelope ? @"envelope" : @"queued");
           CanariHandleBackgroundFrame(fields, done);
         }] resume];
 }
