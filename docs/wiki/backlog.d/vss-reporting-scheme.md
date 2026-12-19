@@ -1,37 +1,56 @@
 ## The VSS reporting scheme in Canari - end-to-end encrypted dossiers, anonymous chat, signed referent chain (owner, 2026-12-15)
 
-target: 1.12.1
+target: 1.12.2
 
-_2026-12-17: retargeted from `1.11.0` (shipped 2026-12-16); the sealing redesigned, [vss-dossiers](../protocols/vss-dossiers.md)._
+_2026-12-17: retargeted from `1.11.0` (shipped 2026-12-16); the sealing redesigned, [vss-dossiers](../protocols/vss-dossiers.md).
+2026-12-19: retargeted from `1.12.1`, which carries the production switch-on; what is left is slice 4 and what the first real scheme owes._
 
 Designed with the owner on 2026-12-15 ([design](../vss-reporting.md),
-[decisions](../decisions/2026-12-15/the-vss-reporting-scheme-framing.md)); slices 1 and 2 are built. It replaces
+[decisions](../decisions/2026-12-15/the-vss-reporting-scheme-framing.md)). It replaces
 a hosted web form with dossiers only the named referents can read: one key per dossier,
 anonymous or identified deposit, a chat with the referents, a referent chain signed from the
-salaried referent and verified by the app, handover by cooptation, multi-campus dispositifs (one
-created).
+salaried referent and verified by the app, handover by cooptation, multi-campus dispositifs.
 
-Four slices, each behind the deploy switch `VSS_ENABLED`, OFF by default, each a DRAFT pull request,
-the crypto ones deep-reviewed: (1, BUILT) the Rust core and the server - dispositifs, the chain, the
-unauthenticated channel, proof-of-work; (2, BUILT) the bindings, the depositor's form, deposit and chat; (3a, BUILT) the referents'
-space, the team, cooptation face to face, the handover walk, the signed document; (3b, next) below; (4) the states and their
+Four slices, each a DRAFT pull request, the crypto ones deep-reviewed: (1, BUILT) the Rust core and the
+server - dispositifs, the chain, the unauthenticated channel, proof-of-work; (2, BUILT) the bindings,
+the depositor's form, deposit and chat; (3a, BUILT) the referents' space, the team, cooptation face to
+face, the handover walk, the signed document; (3b, BUILT) files in a report, the identity checked, the
+referents' notes, the neutral push, the referent key's own keystore path
+([its reading](../vss-referents-space.md#bench-reading-2026-12-19)); (4, next) the states and their
 reminder, retention, deferred erase, consented export.
 
-The owner wants an unadvertised demonstration in production; it is a flip of the switch after the
-readings pass on dev. Owed before it opens to anybody: the
-privacy policy's paragraph, the public face of register row C42. Still open: the
-numbers the referents owe (retention, erase delay, form questions, emergency resources).
+**Switched on in production with `1.12.1`, with no scheme** (owner, 2026-12-19,
+[decision](../decisions/2026-12-19/vss-switched-on-in-production-without-a-scheme.md)): nothing shows
+until an administrator creates one, and the owner creates the school's scheme himself, with the real
+referent. The owner's answers of 2026-12-19 are recorded:
+[nothing kept on the phone](../decisions/2026-12-19/vss-the-tracking-code-is-never-kept-on-the-phone.md),
+[the creator's name as written](../decisions/2026-12-19/vss-the-creator-name-stays-as-written.md),
+[the short signing hint](../decisions/2026-12-19/vss-the-signing-hint-is-the-short-one.md).
 
-Slice 3b, owed before the demonstration opens unless marked. **The owner, 2026-12-19: the demonstration
-waits for the whole of 3b**. The referent key's own keystore path shipped in `1.12.0-alpha.1` and was
-read on both bench phones on 2026-12-19 ([the reading](../vss-referents-space.md#bench-reading-2026-12-19)).
+**The checks owed before the switch, measured on 2026-12-19** (read-only):
 
-- **Waiting for the owner (asked 2026-12-19)**: keeping the code on the phone, in its secure store, if the
-  depositor asks (today it is written down; a code on the phone is what a coercer looks for), and the
-  creator's name on the welcome page (the chain holds an account, the signed names could hold it).
+- **The routes answer on one name.** `VssEnabledGuard` answers a 404 on any host but `FRONTEND_URL`'s
+  (`canari.emse.fr` in production, the name the store apps are built with). The legacy name already
+  sends every page navigation, `/vss` included, to the canonical one.
+- **PostgreSQL logs no statement**, on either estate: `log_statement` `none`, no duration or sampled
+  statement logging, no per-role or per-database override; no line names a `vss_` table in 30 days of
+  either container's log. A statement that FAILS is still logged (`log_min_error_statement` `error`),
+  without its parameters.
+- **The edge**: the legacy names cross Cloudflare (free plan, no Logpush job on the zone or the
+  account), which is why the routes refuse them. The canonical name reaches the host directly.
+- **The shared host's reverse proxy, which the school manages, writes an access line (address, time,
+  path) for every request on all three names, `/api/public/vss/` and `/vss` included.** Our own nginx
+  writes none. So the promise "no address kept for an anonymous deposit" is true of Canari's services
+  and not yet of the host.
 
-Found while reviewing slice 1, for the slices that can act on them:
+**Owed before the first REAL scheme opens** (none blocks the switch-on with no scheme, since nobody can
+deposit before a scheme exists):
 
-- **Before the switch is flipped**: check that nothing in front of our nginx writes an access line for
-  `/api/public/vss/`, and that PostgreSQL logs no statement. Check too that the pages and these routes answer
-  on the one name the protocol allows: the image serves them on whatever name reaches it.
+- **The host's reverse proxy writes no line for `/api/public/vss/` and `/vss`**: an exemption in the
+  host's virtual hosts, asked of the school's IT department in writing BEFORE (the host is theirs,
+  [durable-rules](../durable-rules.md)). The owner sends the request.
+- **Slice 4**: retention after closure, the deferred erase, the reminder, the consented export.
+- **The numbers the referents owe**: retention (5 years proposed), erase delay (14 days proposed), the
+  answer delay in the acknowledgement, the form's questions, the emergency resources.
+- **The privacy policy's retention line** for dossiers, once those numbers are fixed (it says today
+  they are not).

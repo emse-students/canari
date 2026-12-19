@@ -1,0 +1,21 @@
+# VSS: switched on in production with 1.12.1, with no scheme (2026-12-19)
+
+**Charter**: principle 6 (kindness first: everyone can report) and principle 1 (every piece of data we
+keep is declared), [principes](../../../principes.md). Owner decision, relayed by the lead session,
+recorded so it is not asked again.
+
+**`VSS_ENABLED` is `true` on production from `1.12.1`, and no scheme is created with it.** Nothing shows
+until an administrator creates one: no menu entry leads to `/vss`, the list of schemes is empty, and a
+deposit needs a scheme. The owner creates the school's scheme himself later, with the real salaried
+referent as its root.
+
+- Why now: the switch ships on its own release, apart from the day a real scheme opens, so that day
+  changes no code and no deployment.
+- What it does not open: real dossiers still need a scheme whose root's fingerprint ships in an app
+  release ([why](../../protocols/vss-dossiers.md#the-referent-chain)); a demonstration scheme accepts
+  only fictional deposits.
+- What the switch-on carries: the routes answer on `FRONTEND_URL`'s host alone
+  (`VssEnabledGuard`), and the privacy policy's paragraph, the public face of register row C42.
+- What stays owed before the first real scheme is in
+  [the backlog entry](../../backlog.d/vss-reporting-scheme.md).
+- Applied by: `infrastructure/deploy/env-manifest.tsv` (`VSS_ENABLED`, `literal:true` on both estates).
