@@ -159,6 +159,12 @@
           "scheme": [
             "fr.emse.canari"
           ],
+          "host": "activity"
+        },
+        {
+          "scheme": [
+            "fr.emse.canari"
+          ],
           "host": "admin-profile-corrections"
         },
         {

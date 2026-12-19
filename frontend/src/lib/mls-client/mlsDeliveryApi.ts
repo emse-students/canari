@@ -55,6 +55,7 @@ import { RefusedRenewedToken, renewingOn401, resendAfter401 } from '$lib/utils/r
 import { RefreshFailedError, SessionEndedByDeviceRevocationError } from '$lib/stores/auth';
 import { DEVICE_REVOKED_BY_OWNER, REVIEW_COHORT_BOUNDARY_CODE } from '$lib/utils/refusalCodes';
 import { isUnavailableStatus } from '$lib/utils/unavailableAnswer';
+import { redactRequestText } from '$lib/utils/requestPath';
 import { readBaseStoreAnswer, type BaseStoreAnswer } from './baseStoreAnswer';
 
 /**
@@ -1834,7 +1835,11 @@ export class MlsDeliveryApi {
         { headers: await this.auth() }
       );
     } catch (e) {
-      return { kind: 'unanswered', detail: `unreachable: ${String(e).slice(0, 120)}` };
+      // Redacted BEFORE the cut: a failure may quote the url, which names the signer (requestPath.ts).
+      return {
+        kind: 'unanswered',
+        detail: `unreachable: ${redactRequestText(String(e)).slice(0, 120)}`,
+      };
     }
     if (!res.ok) return { kind: 'unanswered', detail: `HTTP ${res.status}` };
     try {
@@ -1858,9 +1863,8 @@ export class MlsDeliveryApi {
         firstSeen.push({ key: fromBase64(e.signatureKey), firstSeenAt: at });
       }
       if (dropped > 0) {
-        console.error(
-          `[MLS] ${dropped} malformed key age(s) for ${deviceId.slice(0, 12)}... dropped`
-        );
+        // No device: this serves a VSS referent's check of a report's signer too (requestPath.ts).
+        console.error(`[MLS] ${dropped} malformed key age(s) dropped`);
       }
       return { kind: 'keys', keys, firstSeen };
     } catch (e) {

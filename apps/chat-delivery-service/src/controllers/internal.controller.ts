@@ -60,6 +60,7 @@ import { parsePresenceAudienceBody } from '../utils/presence-audience';
 import { describeSeat, readDeviceSeat, type DeviceSeat } from '../utils/device-seat';
 import { RouteParams } from '../common/route-params';
 import { banAndPurgeDevice } from '../utils/device-ban';
+import { isUntracedPush } from '../utils/untraced-push';
 
 /**
  * Whether a flagged 1:1's roster lets an erasure END the conversation: KNOWN (something still names
@@ -181,9 +182,12 @@ export class InternalController {
       data,
       inline
     );
-    this.logger.log(
-      `[INTERNAL_PUSH] type=${data.type ?? 'none'} user=${userId} sent=${result.sent} failed=${result.failed}`
-    );
+    // An untraced push is dated nowhere here (utils/untraced-push.ts): its line is not written.
+    if (!isUntracedPush(data)) {
+      this.logger.log(
+        `[INTERNAL_PUSH] type=${data.type ?? 'none'} user=${userId} sent=${result.sent} failed=${result.failed}`
+      );
+    }
     return result;
   }
 

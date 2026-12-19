@@ -13,12 +13,16 @@ import { timingSafeEqual } from 'node:crypto';
 import { DataSource, type EntityManager } from 'typeorm';
 import { isUniqueViolation } from '../common/pg-errors';
 import { RedisService } from '../common/redis';
+import { VssActivityService, activityRecipients } from './vss-activity';
 import { VssChain } from './vss-chain';
 import { type Hex, VssRefusal, sha256 } from './vss-codec';
 import { VssDossier, dossierIdOf } from './vss-dossier';
-import { chainTakes, dossierTakes, takesPhone } from './vss-room';
+import { chainTakes, dossierTakes, notesTakes, takesPhone } from './vss-room';
+import { BLOB_BYTES_CAP, BLOB_CHUNK_STORED_BYTES, chunkProblem, chunkVerdict } from './vss-blobs';
 import { bitsFor, isPaid, isPriceOf, mintChallenge } from './vss-work';
 import type {
+  BlobChunkDto,
+  BlobChunkRefDto,
   ChainEntryDto,
   CreateDispositifDto,
   DepositDto,
@@ -31,6 +35,9 @@ import type {
 const DEPOSITS_PER_HOUR = 500;
 /** What one read answers; the caller asks again from where it stopped. */
 const PAGE_BYTES = 1024 * 1024;
+
+/** The tables a dossier's two logs are kept in: a closed set, the only names a query interpolates. */
+type LogTable = 'vss_dossier_entries' | 'vss_dossier_notes';
 /** The longest name a chain can sign. */
 const NAME_MAX_BYTES = 200;
 
@@ -50,7 +57,7 @@ interface DossierRow {
 }
 
 /** The anonymous writes, by the name {@link VssService} gives its calls. */
-const ANONYMOUS = new Set(['deposit', 'depositorAppend']);
+const ANONYMOUS = new Set(['deposit', 'depositorAppend', 'putBlobChunk']);
 
 const hexOf = (uuid: string): Hex => uuid.replaceAll('-', '').toLowerCase();
 const bytes = (hex: Hex) => Buffer.from(hex, 'hex');
@@ -80,7 +87,8 @@ export class VssService {
 
   constructor(
     private readonly db: DataSource,
-    private readonly redis: RedisService
+    private readonly redis: RedisService,
+    private readonly activity: VssActivityService
   ) {}
 
   // --- Dispositifs and their chain --------------------------------------------------------------
@@ -163,24 +171,10 @@ export class VssService {
         const entry = Buffer.from(dto.entry, 'base64');
         if (entries.some((e) => e.equals(entry))) return { length: entries.length };
         const chain = VssChain.stored(hexOf(id), entries);
-        const { action, account: author, byRoot, need } = chain.push(entry);
-        if (action.kind === 'genesis') {
-          const asCreated =
-            action.root === account &&
-            action.root === dispositif.rootUserId &&
-            action.creator === dispositif.createdBy &&
-            action.name === dispositif.name &&
-            action.demonstration === dispositif.demonstration;
-          if (!asCreated) throw this.refused('not-as-created');
-        } else if (author !== account) {
-          throw this.refused('not-your-device');
-        }
-        if (!chainTakes(need, byRoot, chain.length, chain.writtenBy(account))) {
-          throw this.refused('full');
-        }
-        const { joined } = chain;
-        if (joined !== null && !byRoot && !takesPhone(chain.phonesOf(joined))) {
-          throw this.refused('phones');
+        const { action, writer } = this.admitChain(dispositif, chain, entry);
+        if (writer !== account) {
+          // A genesis is the named root's to sign: from anybody else it is not the scheme as created.
+          throw this.refused(action.kind === 'genesis' ? 'not-as-created' : 'not-your-device');
         }
         const content = dto.document ?? null;
         if ((action.kind === 'publish-form') !== (content !== null)) {
@@ -198,6 +192,68 @@ export class VssService {
           [id, entries.length, entry]
         );
         this.logger.log(`[VSS] chain of ${id}: ${action.kind} by ${account.slice(0, 8)}`);
+        return { length: chain.length };
+      })
+    );
+  }
+
+  /**
+   * ONE CHAIN ENTRY JUDGED as the server keeps it, whoever sends it: the chain's own verdict (`push`),
+   * then the server's policy - a genesis only as the administrator created the scheme, the room
+   * (`chainTakes`, counted against the entry's AUTHOR) and the phones an account may have. Shared by
+   * {@link appendChain} and {@link restoreChain}, so a hand-back is never a way round the room.
+   * `writer` is the account that signed: the root a genesis names (its device has no account before
+   * it), otherwise the author's account at that length.
+   */
+  private admitChain(dispositif: DispositifRow, chain: VssChain, entry: Buffer) {
+    const { action, account, byRoot, need } = chain.push(entry);
+    const writer = action.kind === 'genesis' ? action.root : account;
+    if (action.kind === 'genesis') {
+      const asCreated =
+        action.root === dispositif.rootUserId &&
+        action.creator === dispositif.createdBy &&
+        action.name === dispositif.name &&
+        action.demonstration === dispositif.demonstration;
+      if (!asCreated) throw this.refused('not-as-created');
+    }
+    if (writer === null || !chainTakes(need, byRoot, chain.length, chain.writtenBy(writer))) {
+      throw this.refused('full');
+    }
+    const { joined } = chain;
+    if (joined !== null && !byRoot && !takesPhone(chain.phonesOf(joined))) {
+      throw this.refused('phones');
+    }
+    return { action, writer };
+  }
+
+  /**
+   * HANDS BACK what a server restored from a backup lost: entries a referent's phone holds, in order,
+   * each judged as when it was first kept ({@link admitChain}: the chain's verdict and the room, so an
+   * honest entry, kept once under the same state, passes again and a forged flood does not). None needs to be the sender's own - they are signed by whoever wrote them - but the sender
+   * must be in post once they are back, so only a referent hands back. The documents of a lost
+   * `publish-form` are not handed back: the phones keep entries, and the referents publish again.
+   */
+  async restoreChain(account: string, id: string, entries64: string[]) {
+    return this.guarded('restoreChain', () =>
+      this.db.transaction(async (m) => {
+        const dispositif = await this.dispositif(m, id, 'FOR UPDATE');
+        const held = await this.chainEntries(m, id);
+        const chain = VssChain.stored(hexOf(id), held);
+        const seen = new Set(held.map((e) => e.toString('base64')));
+        let added = 0;
+        for (const entry64 of entries64) {
+          const entry = Buffer.from(entry64, 'base64');
+          if (seen.has(entry.toString('base64'))) continue;
+          this.admitChain(dispositif, chain, entry);
+          await m.query(
+            'INSERT INTO vss_chain_entries ("dispositifId", "seq", "entry") VALUES ($1, $2, $3)',
+            [id, chain.length - 1, entry]
+          );
+          seen.add(entry.toString('base64'));
+          added += 1;
+        }
+        if (chain.devicesOf(account).length === 0) throw new NotFoundException();
+        if (added > 0) this.logger.warn(`[VSS] chain of ${id}: ${added} lost entries handed back`);
         return { length: chain.length };
       })
     );
@@ -227,6 +283,7 @@ export class VssService {
       const hour = this.hourKey(id);
       this.checkFlood(id, challenge, await this.filedThisHour(id));
       let counted = false;
+      let told: string[] = [];
       try {
         await this.db.transaction(async (m) => {
           await this.dispositif(m, id, 'FOR SHARE');
@@ -246,6 +303,7 @@ export class VssService {
             [bytes(dossierId), id, bytes(access.locator), bytes(access.tokenHash), week]
           );
           await this.keep(m, dossier, entry, week);
+          told = this.toldOf(chain, dossier, null);
         });
       } catch (e) {
         if (counted) await this.uncount(hour);
@@ -254,6 +312,7 @@ export class VssService {
         if (await this.isFiled(dossierId, entry)) return;
         throw isUniqueViolation(e) ? this.refused('taken') : e;
       }
+      this.tellReferents(told);
     });
   }
 
@@ -275,14 +334,24 @@ export class VssService {
    * so an app whose answer was lost tries the new one before it believes the 404.
    */
   async depositorAppend(dto: DepositorEntryDto) {
-    return this.guarded('depositorAppend', () =>
-      this.db.transaction(async (m) => {
+    return this.guarded('depositorAppend', async () => {
+      const told: string[] = [];
+      const kept = await this.db.transaction(async (m) => {
         const { dispositifId } = await this.byCode(m, dto);
         await this.dispositif(m, dispositifId, 'FOR SHARE');
         const row = await this.byCode(m, dto, 'FOR UPDATE');
-        return this.append(m, row, dto.entry, (author, _chain, depositor) => author === depositor);
-      })
-    );
+        return this.append(
+          m,
+          row,
+          dto.entry,
+          (author, _chain, depositor) => author === depositor,
+          null,
+          told
+        );
+      });
+      this.tellReferents(told);
+      return kept;
+    });
   }
 
   // --- The referents' side ----------------------------------------------------------------------
@@ -322,18 +391,284 @@ export class VssService {
     });
   }
 
+  /**
+   * The name of the account a report of this dossier says signed it, for a referent who reads the
+   * dossier (null when no such account is left). HERE and not under `/api/users`, whose access line
+   * would name the signer at the second: `/api/vss/` keeps none, and every opening asks it once (a
+   * report naming nobody asks this phone's own account), so the requests do not sort the dossiers
+   * (docs/wiki/vss-referents-space.md, "The screens"). No line names the account.
+   */
+  async signerName(account: string, dossierId: Hex, signer: string) {
+    return this.guarded('signerName', async () => {
+      const m = this.db.manager;
+      await this.forReferent(m, account, dossierId);
+      const [row]: {
+        displayName: string | null;
+        firstName: string | null;
+        lastName: string | null;
+      }[] = await m.query(
+        `SELECT "displayName", "firstName", "lastName" FROM users WHERE id = $1`,
+        [signer]
+      );
+      const full = [row?.firstName, row?.lastName].filter(Boolean).join(' ');
+      const name = row?.displayName?.trim() || full.trim() || null;
+      this.logger.debug(`[VSS] signer name served: ${name === null ? 'none' : 'one'}`);
+      return { name };
+    });
+  }
+
   /** A referent writes: a message, an admission, a new key. */
   async referentAppend(account: string, dossierId: Hex, entry: string) {
-    return this.guarded('referentAppend', () =>
-      this.db.transaction(async (m) => {
+    return this.guarded('referentAppend', async () => {
+      const told: string[] = [];
+      const kept = await this.db.transaction(async (m) => {
         const row = await this.forReferent(m, account, dossierId, true);
         return this.append(
           m,
           row,
           entry,
-          (author, chain) => chain.accountAt(author, chain.length) === account
+          (author, chain) => chain.accountAt(author, chain.length) === account,
+          account,
+          told
+        );
+      });
+      this.tellReferents(told);
+      return kept;
+    });
+  }
+
+  /**
+   * Hands back the entries of a dossier a restored server lost, from a referent who reads it. Judged as
+   * when first kept - the log's verdict, `idle` and the room, counted against each entry's AUTHOR, so a
+   * hand-back is never a way to fill the log and stop an exclusion - save the head they quote, which is
+   * the chain's head of their own time. A restored row takes this week: the week it was first kept is
+   * in no backup.
+   */
+  async restoreDossier(account: string, dossierId: Hex, entries64: string[]) {
+    return this.guarded('restoreDossier', () =>
+      this.db.transaction(async (m) => {
+        const row = await this.forReferent(m, account, dossierId, true);
+        const dispositif = hexOf(row.dispositifId);
+        const held = await this.dossierEntries(m, row.id);
+        const chain = VssChain.stored(dispositif, await this.chainEntries(m, row.dispositifId));
+        const dossier = VssDossier.stored(dispositif, row.id.toString('hex'), chain, held);
+        const week = weekOf(new Date());
+        const seen = new Set(held.map((e) => e.toString('base64')));
+        let added = 0;
+        for (const entry64 of entries64) {
+          const entry = Buffer.from(entry64, 'base64');
+          if (seen.has(entry.toString('base64'))) continue;
+          const { action, room } = dossier.push(chain, entry);
+          if (room.need === 'idle') throw this.refused('idle');
+          if (!dossierTakes(room)) throw this.refused('full');
+          await this.keep(m, dossier, entry, week);
+          if (action.kind === 'rotate-depositor') await this.moveAccess(m, row, action.access);
+          seen.add(entry.toString('base64'));
+          added += 1;
+        }
+        if (added > 0) {
+          this.logger.warn(
+            `[VSS] a dossier of ${row.dispositifId}: ${added} lost entries handed back`
+          );
+        }
+        return { length: dossier.length };
+      })
+    );
+  }
+
+  // --- Attachments (`vss-blobs.ts`) ---------------------------------------------------------------
+
+  /**
+   * A depositor sends one chunk of a file of their report. The same chunk sent again is kept once; a
+   * file's size class is fixed by its first chunk. The dispositif's disk cap counts the chunks STORED
+   * (a reserved class would let first chunks alone fill it for good); past it a chunk is refused and
+   * an error logged, so a flood fills no disk, and a file refused midway is finished from the
+   * follow-up page once there is room. The count is serialised per dispositif (an advisory lock taken
+   * last, after the dossier's row), so two uploads cannot both take the last room.
+   */
+  async putBlobChunk(dto: BlobChunkDto): Promise<void> {
+    await this.guarded('putBlobChunk', () =>
+      this.db.transaction(async (m) => {
+        const chunk = { count: dto.count, index: dto.index, data: Buffer.from(dto.data, 'base64') };
+        const problem = chunkProblem(chunk);
+        if (problem) throw this.refused(problem);
+        const row = await this.byCode(m, dto, 'FOR UPDATE');
+        const blob = bytes(dto.blob);
+        const files: { blobId: Buffer; count: number }[] = await m.query(
+          'SELECT DISTINCT "blobId", "count" FROM vss_dossier_blobs WHERE "dossierId" = $1',
+          [row.id]
+        );
+        const file = files.find((f) => f.blobId.equals(blob));
+        const [at]: { data: Buffer }[] = file
+          ? await m.query(
+              'SELECT "data" FROM vss_dossier_blobs WHERE "dossierId" = $1 AND "blobId" = $2 AND "index" = $3',
+              [row.id, blob, dto.index]
+            )
+          : [];
+        const verdict = chunkVerdict(
+          chunk,
+          file ? { count: file.count, data: at?.data ?? null } : null,
+          files.length
+        );
+        if (verdict === 'same') return;
+        if (verdict !== 'keep') throw this.refused(verdict);
+        await m.query("SELECT pg_advisory_xact_lock(hashtext('vss-blobs:' || $1))", [
+          row.dispositifId,
+        ]);
+        const [{ chunks }]: { chunks: string }[] = await m.query(
+          `SELECT count(*) AS "chunks" FROM vss_dossier_blobs b
+             JOIN vss_dossiers d ON d."id" = b."dossierId" WHERE d."dispositifId" = $1`,
+          [row.dispositifId]
+        );
+        if ((Number(chunks) + 1) * BLOB_CHUNK_STORED_BYTES > BLOB_BYTES_CAP) {
+          this.logger.error(`[VSS] ${row.dispositifId}: attachments are at their disk cap`);
+          throw this.refused('storage-full');
+        }
+        await m.query(
+          'INSERT INTO vss_dossier_blobs ("dossierId", "blobId", "count", "index", "data", "week") VALUES ($1, $2, $3, $4, $5, $6)',
+          [row.id, blob, dto.count, dto.index, chunk.data, weekOf(new Date())]
         );
       })
+    );
+  }
+
+  /** The chunks a depositor's dossier holds, per file: what is still to send after an interruption. */
+  async heldBlobs(dto: DepositorDto) {
+    return this.guarded('heldBlobs', async () => {
+      const m = this.db.manager;
+      const row = await this.byCode(m, dto);
+      return this.blobsOf(m, row.id);
+    });
+  }
+
+  /** A chunk of a file of one's own report. */
+  async depositorBlobChunk(dto: BlobChunkRefDto) {
+    return this.guarded('depositorBlobChunk', async () => {
+      const m = this.db.manager;
+      const row = await this.byCode(m, dto);
+      return this.blobChunk(m, row.id, dto.blob, dto.index);
+    });
+  }
+
+  /** The files a referent's dossier holds, per file, and the chunks of each. */
+  async referentBlobs(account: string, dossierId: Hex) {
+    return this.guarded('referentBlobs', async () => {
+      const m = this.db.manager;
+      const row = await this.forReferent(m, account, dossierId);
+      return this.blobsOf(m, row.id);
+    });
+  }
+
+  /** A chunk of a file of a dossier this account reads. */
+  async referentBlobChunk(account: string, dossierId: Hex, blob: string, index: number) {
+    return this.guarded('referentBlobChunk', async () => {
+      const m = this.db.manager;
+      const row = await this.forReferent(m, account, dossierId);
+      return this.blobChunk(m, row.id, blob, index);
+    });
+  }
+
+  private async blobsOf(m: EntityManager, dossier: Buffer) {
+    const rows: { blobId: Buffer; count: number; held: number[] }[] = await m.query(
+      `SELECT "blobId", "count", array_agg("index" ORDER BY "index") AS "held"
+         FROM vss_dossier_blobs WHERE "dossierId" = $1 GROUP BY "blobId", "count" ORDER BY "blobId"`,
+      [dossier]
+    );
+    return rows.map((r) => ({ blob: r.blobId.toString('hex'), count: r.count, held: r.held }));
+  }
+
+  private async blobChunk(m: EntityManager, dossier: Buffer, blob: string, index: number) {
+    const [row]: { data: Buffer }[] = await m.query(
+      'SELECT "data" FROM vss_dossier_blobs WHERE "dossierId" = $1 AND "blobId" = $2 AND "index" = $3',
+      [dossier, bytes(blob), index]
+    );
+    if (!row) throw new NotFoundException();
+    return { data: row.data.toString('base64') };
+  }
+
+  // --- The referents' notes --------------------------------------------------------------------
+  // A second log per dossier (docs/wiki/protocols/vss-notes.md), read and written by the referents who
+  // read the dossier, never on the depositor's routes.
+
+  /** A referent reads a dossier's notes. */
+  async notesRead(account: string, dossierId: Hex, from = 0) {
+    return this.guarded('notesRead', async () => {
+      const m = this.db.manager;
+      const row = await this.forReferent(m, account, dossierId);
+      return this.page(m, row.id, from, 'vss_dossier_notes');
+    });
+  }
+
+  /** A referent writes in a dossier's notes: a note, a new key, a newcomer's keys. */
+  async notesAppend(account: string, dossierId: Hex, entry64: string) {
+    return this.guarded('notesAppend', () =>
+      this.db.transaction(async (m) => {
+        const row = await this.forReferent(m, account, dossierId, true);
+        const entry = Buffer.from(entry64, 'base64');
+        const { chain, main, held, notes } = await this.notesOf(m, row);
+        if (held.some((e) => e.equals(entry))) return { length: held.length };
+        const { author, room } = notes.push(chain, entry);
+        if (chain.accountAt(author, chain.length) !== account)
+          throw this.refused('not-your-device');
+        // Written under the referents and the exclusions of NOW, so nothing is sealed to somebody gone.
+        if (notes.quotedLength !== chain.length || notes.quotedMainLength !== main.length) {
+          throw new VssRefusal('broken-chain');
+        }
+        if (room.need === 'idle') throw this.refused('idle');
+        if (!notesTakes(room)) throw this.refused('full');
+        await this.keepNote(m, row.id, notes.length - 1, entry);
+        return { length: notes.length };
+      })
+    );
+  }
+
+  /**
+   * Hands back the notes a restored server lost, from a referent who reads the dossier. Judged as when
+   * first kept - the log's verdict, `idle` and the room, counted against each entry's AUTHOR, so a
+   * hand-back cannot fill the notes and stop the rekey an exclusion owes - save the heads they quote,
+   * which are those of their own time.
+   */
+  async restoreNotes(account: string, dossierId: Hex, entries64: string[]) {
+    return this.guarded('restoreNotes', () =>
+      this.db.transaction(async (m) => {
+        const row = await this.forReferent(m, account, dossierId, true);
+        const { chain, held, notes } = await this.notesOf(m, row);
+        const seen = new Set(held.map((e) => e.toString('base64')));
+        let added = 0;
+        for (const entry64 of entries64) {
+          const entry = Buffer.from(entry64, 'base64');
+          if (seen.has(entry.toString('base64'))) continue;
+          const { room } = notes.push(chain, entry);
+          if (room.need === 'idle') throw this.refused('idle');
+          if (!notesTakes(room)) throw this.refused('full');
+          await this.keepNote(m, row.id, notes.length - 1, entry);
+          seen.add(entry.toString('base64'));
+          added += 1;
+        }
+        if (added > 0) {
+          this.logger.warn(`[VSS] notes of ${row.dispositifId}: ${added} lost entries handed back`);
+        }
+        return { length: notes.length };
+      })
+    );
+  }
+
+  /** A dossier's chain, main log and notes, replayed. The caller holds the locks it needs. */
+  private async notesOf(m: EntityManager, row: DossierRow) {
+    const dispositif = hexOf(row.dispositifId);
+    const id = row.id.toString('hex');
+    const chain = VssChain.stored(dispositif, await this.chainEntries(m, row.dispositifId));
+    const mainEntries = await this.dossierEntries(m, row.id);
+    const main = VssDossier.stored(dispositif, id, chain, mainEntries);
+    const held = await this.dossierEntries(m, row.id, 'vss_dossier_notes');
+    const notes = VssDossier.storedNotes(main, chain, held);
+    return { chain, main, held, notes };
+  }
+
+  private async keepNote(m: EntityManager, id: Buffer, seq: number, entry: Buffer): Promise<void> {
+    await m.query(
+      'INSERT INTO vss_dossier_notes ("dossierId", "seq", "entry") VALUES ($1, $2, $3)',
+      [id, seq, entry]
     );
   }
 
@@ -344,7 +679,9 @@ export class VssService {
     m: EntityManager,
     row: DossierRow,
     entry64: string,
-    isTheirs: (author: Hex, chain: VssChain, depositor: Hex | null) => boolean
+    isTheirs: (author: Hex, chain: VssChain, depositor: Hex | null) => boolean,
+    writer: string | null,
+    told: string[]
   ) {
     const dispositif = hexOf(row.dispositifId);
     const entry = Buffer.from(entry64, 'base64');
@@ -360,14 +697,43 @@ export class VssService {
     if (!dossierTakes(room)) throw this.refused('full');
     const week = weekOf(new Date());
     await this.keep(m, dossier, entry, week);
-    if (action.kind === 'rotate-depositor') {
-      await m.query('UPDATE vss_dossiers SET "locator" = $2, "tokenHash" = $3 WHERE "id" = $1', [
-        row.id,
-        bytes(action.access.locator),
-        bytes(action.access.tokenHash),
-      ]);
-    }
+    if (action.kind === 'rotate-depositor') await this.moveAccess(m, row, action.access);
+    // Only a message is news to the other referents: an admission, a key, an exclusion or a new
+    // code is the scheme's own housekeeping (owner, 2026-12-19). `told` is read after the commit.
+    if (action.kind === 'message') told.push(...this.toldOf(chain, dossier, writer));
     return { length: dossier.length };
+  }
+
+  /** The accounts to tell of a kept entry (`activityRecipients`), at the chain as this write saw it. */
+  private toldOf(chain: VssChain, dossier: VssDossier, writer: string | null): string[] {
+    return activityRecipients({
+      readers: dossier.readers,
+      depositor: dossier.depositor,
+      accountOf: (device) => chain.accountAt(device, chain.length),
+      writer,
+    });
+  }
+
+  /**
+   * Tells the referents, AFTER the write committed and WITHOUT waiting: the depositor's request must
+   * not take longer for having referents. `VssActivityService.tell` never throws, so a push can
+   * neither fail the write nor go unobserved.
+   */
+  private tellReferents(accounts: string[]): void {
+    if (accounts.length > 0) void this.activity.tell(accounts);
+  }
+
+  /** A rotated code: the locator and token the depositor comes back with from now on. */
+  private async moveAccess(
+    m: EntityManager,
+    row: DossierRow,
+    access: { locator: Hex; tokenHash: Hex }
+  ): Promise<void> {
+    await m.query('UPDATE vss_dossiers SET "locator" = $2, "tokenHash" = $3 WHERE "id" = $1', [
+      row.id,
+      bytes(access.locator),
+      bytes(access.tokenHash),
+    ]);
   }
 
   private async keep(m: EntityManager, dossier: VssDossier, entry: Buffer, week: string) {
@@ -409,25 +775,34 @@ export class VssService {
     return row?.content ?? null;
   }
 
-  private async dossierEntries(m: EntityManager, id: Buffer): Promise<Buffer[]> {
+  private async dossierEntries(
+    m: EntityManager,
+    id: Buffer,
+    log: LogTable = 'vss_dossier_entries'
+  ): Promise<Buffer[]> {
     const rows: { entry: Buffer }[] = await m.query(
-      'SELECT "entry" FROM vss_dossier_entries WHERE "dossierId" = $1 ORDER BY "seq"',
+      `SELECT "entry" FROM ${log} WHERE "dossierId" = $1 ORDER BY "seq"`,
       [id]
     );
     return rows.map((r) => r.entry);
   }
 
   /** Entries from `from` on, up to {@link PAGE_BYTES}, at least one; and how long the log is. */
-  private async page(m: EntityManager, id: Buffer, from = 0) {
+  private async page(
+    m: EntityManager,
+    id: Buffer,
+    from = 0,
+    log: LogTable = 'vss_dossier_entries'
+  ) {
     const rows: { entry: Buffer }[] = await m.query(
       `SELECT "entry" FROM (
          SELECT "seq", "entry", sum(octet_length("entry")) OVER (ORDER BY "seq") - octet_length("entry") AS "before"
-           FROM vss_dossier_entries WHERE "dossierId" = $1 AND "seq" >= $2
+           FROM ${log} WHERE "dossierId" = $1 AND "seq" >= $2
        ) e WHERE "before" < $3 ORDER BY "seq"`,
       [id, from, PAGE_BYTES]
     );
     const [{ length }] = await m.query(
-      'SELECT count(*)::int AS "length" FROM vss_dossier_entries WHERE "dossierId" = $1',
+      `SELECT count(*)::int AS "length" FROM ${log} WHERE "dossierId" = $1`,
       [id]
     );
     return { entries: base64(rows.map((r) => r.entry)), length: length as number };

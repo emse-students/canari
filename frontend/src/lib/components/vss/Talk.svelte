@@ -25,9 +25,20 @@
      * referent's account in the referents' space.
      */
     me?: string | null;
+    /** The words of another log drawn the same way (the referents' notes), else the talk's own. */
+    wording?: { title: string; empty: string; field: string };
   }
 
-  let { lines, nameOf, onSend, sending, closed, text = $bindable(), me = null }: Props = $props();
+  let {
+    lines,
+    nameOf,
+    onSend,
+    sending,
+    closed,
+    text = $bindable(),
+    me = null,
+    wording = { title: m.vss_talk_title(), empty: m.vss_talk_empty(), field: m.vss_talk_field() },
+  }: Props = $props();
 
   async function send(event: SubmitEvent): Promise<void> {
     event.preventDefault();
@@ -38,9 +49,9 @@
 </script>
 
 {#if lines.length === 0}
-  <p class="text-text-muted text-sm">{m.vss_talk_empty()}</p>
+  <p class="text-text-muted text-sm">{wording.empty}</p>
 {:else}
-  <ol class="space-y-3" aria-label={m.vss_talk_title()} data-testid="vss-talk">
+  <ol class="space-y-3" aria-label={wording.title} data-testid="vss-talk">
     {#each lines as line (`${line.seq}-${line.account}`)}
       {#if line.kind === 'arrival'}
         <li class="text-text-muted text-center text-xs">
@@ -75,7 +86,7 @@
   <form class="mt-5 space-y-3" autocomplete="off" onsubmit={send}>
     <Textarea
       bind:value={text}
-      label={m.vss_talk_field()}
+      label={wording.field}
       rows={3}
       maxlength={MESSAGE_MAX_LENGTH}
       disabled={sending}

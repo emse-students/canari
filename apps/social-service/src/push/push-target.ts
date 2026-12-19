@@ -31,6 +31,14 @@ export const FORM_RESPONSES_TARGET = 'form-responses';
 export const BOOKINGS_TARGET = 'bookings';
 
 /**
+ * The `target` naming the NEUTRAL "new activity" landing, and the deep-link host for it: the tap of
+ * `social_quiet_activity` (owner, 2026-12-19). The name says nothing of where it leads - the link is
+ * in the payload, which a lock screen, FCM and APNs can read - and the app resolves it to the
+ * referents' home (`appRouteForDeepLink`). Floored at 1.12.0 with its key.
+ */
+export const ACTIVITY_TARGET = 'activity';
+
+/**
  * The `target`s naming the three global-admin queues a notice announces an item in (owner, 2026-11-18),
  * and the deep-link hosts for them: the profile corrections (`/admin/profile-corrections`), the
  * moderation reports (`/admin/moderation`) and the Alumni duplicates (`/admin/alumni-duplicates`). Floored at the build that owns the hosts, so no
@@ -118,6 +126,10 @@ export function socialDeepLink(data: Record<string, string>): string {
   // a post - its row's id is the BOOKING's.
   if (data.target === BOOKINGS_TARGET) {
     return `fr.emse.canari://${BOOKINGS_TARGET}`;
+  }
+  // The neutral "new activity" of a referent: a typed target, from a closed set.
+  if (data.target === ACTIVITY_TARGET) {
+    return `fr.emse.canari://${ACTIVITY_TARGET}`;
   }
   const postId = data.postId;
   if (postId) {

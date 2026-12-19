@@ -30,8 +30,9 @@ export interface SchemeDocument {
 const VERSION = 1;
 
 /**
- * The questions a report may hold. No file (its routes are still to come), no price, no audience: the
- * builder's other types need a server that reads the answers.
+ * The questions a report may hold. A file is encrypted on the phone and sent on routes of its own
+ * (`attachments.ts`); no price, no audience: the builder's other types need a server that reads the
+ * answers.
  */
 export const REPORT_QUESTION_TYPES: readonly string[] = [
   'short_text',
@@ -40,6 +41,7 @@ export const REPORT_QUESTION_TYPES: readonly string[] = [
   'multiple_choice',
   'dropdown',
   'linear_scale',
+  'file',
   'text_block',
 ];
 

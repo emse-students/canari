@@ -18,6 +18,9 @@ use super::{Verdict, VoidReason, VssError};
 
 /// The version of the format AND of the rules.
 pub const DOSSIER_LABEL: &[u8] = b"canari-vss-dossier-v1";
+/// The referents' notes on a dossier: the same format, plus the main log's head, under rules of its own
+/// (`docs/wiki/protocols/vss-notes.md`).
+pub const NOTES_LABEL: &[u8] = b"canari-vss-notes-v1";
 const DOSSIER_ID_LABEL: &[u8] = b"canari-vss-dossier-id-v1";
 const ROTATE_LABEL: &[u8] = b"canari-vss-rotate-v1";
 const IDENTITY_LABEL: &[u8] = b"canari-vss-identity-v1";
@@ -130,6 +133,70 @@ fn read_kept(r: &mut Reader) -> Result<BTreeSet<Bytes32>, VssError> {
     Ok(kept)
 }
 
+/// Which of a dossier's two logs a [`Dossier`] judges.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(super) enum LogKind {
+    /// The report and the talk, read by the depositor and the referents.
+    Main,
+    /// The referents' notes, never sealed to the depositor.
+    Notes,
+}
+
+impl LogKind {
+    fn label(self) -> &'static [u8] {
+        match self {
+            Self::Main => DOSSIER_LABEL,
+            Self::Notes => NOTES_LABEL,
+        }
+    }
+}
+
+/// What a notes log reads of its dossier's main log: the hash after each entry, and who was excluded
+/// after each. Taken from the main log the judge holds at every call, never kept across calls.
+#[derive(Debug, Clone, Default)]
+pub(super) struct MainLog {
+    hashes: Vec<Bytes32>,
+    exclusions: Vec<(u32, Exclusions)>,
+}
+
+impl MainLog {
+    pub(super) fn of(main: &Dossier) -> Self {
+        Self {
+            hashes: main.hashes.clone(),
+            exclusions: main.exclusions.clone(),
+        }
+    }
+
+    fn length(&self) -> u32 {
+        self.hashes.len() as u32
+    }
+
+    fn head(&self) -> Head {
+        Head {
+            length: self.length(),
+            hash: self.hashes.last().copied().unwrap_or_default(),
+        }
+    }
+
+    /// `None` when the head is past what is held, else whether it is a head of this log.
+    fn contains(&self, head: &Head) -> Option<bool> {
+        if head.length > self.length() {
+            return None;
+        }
+        Some(head.length > 0 && self.hashes[head.length as usize - 1] == head.hash)
+    }
+
+    /// Who the main log excluded once its first `length` entries were in.
+    fn excluded_at(&self, length: u32) -> Exclusions {
+        self.exclusions
+            .iter()
+            .rev()
+            .find(|(at, _)| *at <= length)
+            .map(|(_, excluded)| excluded.clone())
+            .unwrap_or_default()
+    }
+}
+
 /// What an entry does. The discriminants are the wire types.
 #[derive(Debug, Clone)]
 pub(super) enum DossierAction {
@@ -166,12 +233,16 @@ pub(super) enum DossierAction {
     SealFault {
         generation: u32,
     },
+    /// The first entry of a notes log: its first key, sealed to the referents owed, and a first note.
+    OpenNotes {
+        key: NewGeneration,
+    },
 }
 
 impl DossierAction {
     fn wire_type(&self) -> u8 {
         match self {
-            Self::Open { .. } => 1,
+            Self::Open { .. } | Self::OpenNotes { .. } => 1,
             Self::Message => 2,
             Self::Admit { .. } => 3,
             Self::Exclude { .. } => 4,
@@ -183,7 +254,10 @@ impl DossierAction {
 
     /// Whether the entry carries an encrypted text.
     fn has_text(&self) -> bool {
-        matches!(self, Self::Open { .. } | Self::Message)
+        matches!(
+            self,
+            Self::Open { .. } | Self::OpenNotes { .. } | Self::Message
+        )
     }
 
     fn clear(&self) -> Vec<u8> {
@@ -237,11 +311,14 @@ impl DossierAction {
                 history.write(&mut out);
             }
             Self::SealFault { generation } => put_u32(&mut out, *generation),
+            Self::OpenNotes { key } => key.write(&mut out),
         }
         out
     }
 
-    fn read(wire_type: u8, clear: &[u8]) -> Result<Self, VssError> {
+    /// Reads an action of `kind`'s log. A notes log has no exclusion and no depositor: those types are
+    /// malformed there, and its type 1 opens it.
+    fn read(kind: LogKind, wire_type: u8, clear: &[u8]) -> Result<Self, VssError> {
         let mut r = Reader::new(clear);
         let read_access = |r: &mut Reader| -> Result<Access, VssError> {
             Ok(Access {
@@ -249,8 +326,12 @@ impl DossierAction {
                 token_hash: r.array()?,
             })
         };
-        let action = match wire_type {
-            1 => {
+        let action = match (kind, wire_type) {
+            (LogKind::Notes, 1) => Self::OpenNotes {
+                key: NewGeneration::read(&mut r)?,
+            },
+            (LogKind::Notes, 4 | 6) => return Err(VssError::Malformed),
+            (_, 1) => {
                 let hpke = r.array()?;
                 let access = read_access(&mut r)?;
                 let form = r.array()?;
@@ -273,20 +354,20 @@ impl DossierAction {
                     key: NewGeneration::read(&mut r)?,
                 }
             }
-            2 => Self::Message,
-            3 => Self::Admit {
+            (_, 2) => Self::Message,
+            (_, 3) => Self::Admit {
                 reader: r.array()?,
                 history: History::read(&mut r)?,
             },
-            4 => Self::Exclude {
+            (_, 4) => Self::Exclude {
                 account: r.account()?,
                 kept: read_kept(&mut r)?,
                 key: NewGeneration::read(&mut r)?,
             },
-            5 => Self::Rekey {
+            (_, 5) => Self::Rekey {
                 key: NewGeneration::read(&mut r)?,
             },
-            6 => Self::RotateDepositor {
+            (_, 6) => Self::RotateDepositor {
                 id: r.array()?,
                 hpke: r.array()?,
                 access: read_access(&mut r)?,
@@ -294,7 +375,7 @@ impl DossierAction {
                 key: NewGeneration::read(&mut r)?,
                 history: History::read(&mut r)?,
             },
-            7 => Self::SealFault {
+            (_, 7) => Self::SealFault {
                 generation: r.u32()?,
             },
             _ => return Err(VssError::UpdateRequired),
@@ -350,6 +431,13 @@ pub struct Sealed {
 /// A replayed dossier.
 #[derive(Debug, Clone)]
 pub struct Dossier {
+    kind: LogKind,
+    /// For a notes log, its dossier's main log as the last call gave it.
+    main: MainLog,
+    /// For a notes log, the highest main log length quoted by an entry that stands.
+    main_quoted: u32,
+    /// For a main log, who was excluded once each exclusion was in: `(length, excluded)`.
+    exclusions: Vec<(u32, Exclusions)>,
     dispositif: DispositifId,
     id: Bytes32,
     hashes: Vec<Bytes32>,
@@ -357,6 +445,9 @@ pub struct Dossier {
     /// The highest chain length quoted by an entry that stands.
     quoted: u32,
     depositor: Option<ReaderKey>,
+    /// The key that filed the report, which the dossier's id hashes: a new code changes `depositor`,
+    /// never this, and an identity signature names this one.
+    filer: Option<Bytes32>,
     access: Option<Access>,
     form: Bytes32,
     excluded: Exclusions,
@@ -371,6 +462,8 @@ pub struct Dossier {
 
 struct Frame<'a> {
     head: Head,
+    /// The main log's head, quoted by a notes entry alone.
+    main_head: Option<Head>,
     author: Bytes32,
     generation: u32,
     wire_type: u8,
@@ -397,13 +490,22 @@ impl Dossier {
     }
 
     pub(super) fn empty(chain: &Chain, id: Bytes32) -> Self {
+        Self::empty_of(LogKind::Main, chain, id)
+    }
+
+    pub(super) fn empty_of(kind: LogKind, chain: &Chain, id: Bytes32) -> Self {
         Self {
+            kind,
+            main: MainLog::default(),
+            main_quoted: 0,
+            exclusions: Vec::new(),
             dispositif: *chain.dispositif(),
             id,
             hashes: Vec::new(),
             verdicts: Vec::new(),
             quoted: 0,
             depositor: None,
+            filer: None,
             access: None,
             form: [0; 32],
             excluded: Exclusions::default(),
@@ -422,7 +524,7 @@ impl Dossier {
         }
         let (body, signature) = entry.split_at(entry.len() - SIGNATURE_BYTES);
         let mut r = Reader::new(body);
-        if r.lp()? != DOSSIER_LABEL {
+        if r.lp()? != self.kind.label() {
             return Err(VssError::UpdateRequired);
         }
         let follows = r.array::<16>()? == self.dispositif
@@ -436,6 +538,13 @@ impl Dossier {
             length: r.u32()?,
             hash: r.array()?,
         };
+        let main_head = match self.kind {
+            LogKind::Main => None,
+            LogKind::Notes => Some(Head {
+                length: r.u32()?,
+                hash: r.array()?,
+            }),
+        };
         let author = r.array()?;
         let generation = r.u32()?;
         let wire_type = r.u8()?;
@@ -445,6 +554,7 @@ impl Dossier {
         r.finish()?;
         Ok(Frame {
             head,
+            main_head,
             author,
             generation,
             wire_type,
@@ -460,7 +570,7 @@ impl Dossier {
     /// Appends one entry and says what it did.
     pub fn push(&mut self, chain: &Chain, entry: &[u8]) -> Result<Verdict, VssError> {
         let frame = self.frame(entry)?;
-        let action = match DossierAction::read(frame.wire_type, frame.clear) {
+        let action = match DossierAction::read(self.kind, frame.wire_type, frame.clear) {
             Err(VssError::UpdateRequired) => return Err(VssError::UpdateRequired),
             other => other,
         };
@@ -481,13 +591,19 @@ impl Dossier {
                     self.forks.push(self.length());
                     Verdict::Void(VoidReason::Head)
                 }
-                Some(true) => match self.apply(chain, &frame, action) {
-                    Ok(()) => {
-                        self.quoted = frame.head.length;
-                        self.note_arrivals(chain, frame.head.length);
-                        Verdict::Applied
-                    }
-                    Err(reason) => Verdict::Void(reason),
+                Some(true) => match self.main_known(&frame)? {
+                    false => Verdict::Void(VoidReason::Head),
+                    true => match self.apply(chain, &frame, action) {
+                        Ok(()) => {
+                            self.quoted = frame.head.length;
+                            if let Some(main) = frame.main_head {
+                                self.main_quoted = main.length;
+                            }
+                            self.note_arrivals(chain, frame.head.length);
+                            Verdict::Applied
+                        }
+                        Err(reason) => Verdict::Void(reason),
+                    },
                 },
             },
         };
@@ -499,11 +615,49 @@ impl Dossier {
         Ok(verdict)
     }
 
-    /// Whether a key is the one this log was opened for, or holds the current dossier key.
+    /// For a notes entry, whether the main log head it quotes is one of the main log held: past it is
+    /// [`VssError::ChainBehind`], another history a fork. A main entry quotes none.
+    fn main_known(&mut self, frame: &Frame) -> Result<bool, VssError> {
+        let Some(head) = frame.main_head else {
+            return Ok(true);
+        };
+        match self.main.contains(&head) {
+            None => Err(VssError::ChainBehind),
+            Some(true) => Ok(true),
+            Some(false) => {
+                log::error!(
+                    "[VSS] notes entry {} quotes a main log that is not ours",
+                    self.length()
+                );
+                self.forks.push(self.length());
+                Ok(false)
+            }
+        }
+    }
+
+    /// Whether a key is the one this log was opened for, or holds the current dossier key. A notes log
+    /// is opened by a referent its first entry names: judged with the chain, in `apply`.
     fn may_write(&self, author: &Bytes32) -> bool {
-        match self.generations.last() {
-            None => dossier_id(author) == self.id,
-            Some(current) => current.readers.contains(author),
+        match (self.generations.last(), self.kind) {
+            (None, LogKind::Main) => dossier_id(author) == self.id,
+            (None, LogKind::Notes) => true,
+            (Some(current), _) => current.readers.contains(author),
+        }
+    }
+
+    /// Who the entries of this log are owed to besides the referents: the depositor of a main log.
+    fn log_reader(&self) -> Option<ReaderKey> {
+        match self.kind {
+            LogKind::Main => self.depositor,
+            LogKind::Notes => None,
+        }
+    }
+
+    /// The exclusions in force now: a main log's own, the main log's for a notes log.
+    fn excluded_now(&self) -> Exclusions {
+        match self.kind {
+            LogKind::Main => self.excluded.clone(),
+            LogKind::Notes => self.main.excluded_at(self.main.length()),
         }
     }
 
@@ -518,6 +672,15 @@ impl Dossier {
         if at < self.quoted {
             return Err(VoidReason::Head);
         }
+        // A notes entry is judged under the exclusions of the main log head it quotes, never older.
+        let main_at = frame.main_head.map(|h| h.length);
+        if main_at.is_some_and(|main_at| main_at < self.main_quoted) {
+            return Err(VoidReason::Head);
+        }
+        let excluded = match main_at {
+            Some(main_at) => self.main.excluded_at(main_at),
+            None => self.excluded.clone(),
+        };
         let empty = frame.ciphertext.is_empty() && frame.nonce == [0; NONCE_BYTES];
         if action.has_text() == empty {
             return Err(VoidReason::Payload);
@@ -546,21 +709,44 @@ impl Dossier {
                 id: frame.author,
                 hpke,
             };
-            self.check_new_key(chain, at, frame, &key, &depositor, &excluded)?;
+            self.check_new_key(chain, at, frame, &key, Some(&depositor), &excluded)?;
             // A report nobody but its author can open is refused, so they learn it before they leave.
             if key.seals.len() < 2 {
                 return Err(VoidReason::Readers);
             }
             self.depositor = Some(depositor);
+            self.filer = Some(frame.author);
             self.access = Some(access);
             self.form = form;
+            self.exclusions.push((seq + 1, excluded.clone()));
             self.excluded = excluded;
             self.generations.push(Generation::new(key));
             self.keep_text(frame, Author::Depositor);
             return Ok(());
         }
-        let depositor = self.depositor.ok_or(VoidReason::Author)?;
-        let author = if frame.author == depositor.id {
+        if let DossierAction::OpenNotes { key } = action {
+            // Opened once, by the first entry that stands: a void one before it blocks nothing.
+            if !self.generations.is_empty() {
+                return Err(VoidReason::Subject);
+            }
+            let account = chain
+                .account_at(&frame.author, at)
+                .ok_or(VoidReason::Author)?;
+            self.check_new_key(chain, at, frame, &key, None, &excluded)?;
+            // Opened by a referent the notes are owed to, never by somebody they are kept from.
+            if !key.seals.iter().any(|(id, _)| *id == frame.author) {
+                return Err(VoidReason::Author);
+            }
+            self.generations.push(Generation::new(key));
+            self.keep_text(frame, Author::Referent(account.to_string()));
+            return Ok(());
+        }
+        let depositor = match self.kind {
+            LogKind::Main => Some(self.depositor.ok_or(VoidReason::Author)?),
+            LogKind::Notes if self.generations.is_empty() => return Err(VoidReason::Author),
+            LogKind::Notes => None,
+        };
+        let author = if depositor.is_some_and(|d| frame.author == d.id) {
             Author::Depositor
         } else {
             let account = chain
@@ -579,16 +765,18 @@ impl Dossier {
             return Err(VoidReason::Generation);
         }
         match action {
-            DossierAction::Open { .. } => unreachable!("handled above"),
+            DossierAction::Open { .. } | DossierAction::OpenNotes { .. } => {
+                unreachable!("handled above")
+            }
             DossierAction::Message => {
                 // A text sealed while somebody no longer owed can still read it must not stand.
-                if self.has_stale_reader(chain, at) {
+                if self.has_stale_reader(chain, at, &excluded) {
                     return Err(VoidReason::Readers);
                 }
                 self.keep_text(frame, author);
             }
             DossierAction::Admit { reader, history } => {
-                let owed = self.owed_at(chain, at, &depositor, &self.excluded);
+                let owed = self.owed_at(chain, at, depositor.as_ref(), &excluded);
                 if !owed.iter().any(|r| r.id == reader) {
                     return Err(VoidReason::Readers);
                 }
@@ -598,9 +786,9 @@ impl Dossier {
                 self.hand_over(reader, history);
             }
             DossierAction::Exclude { account, kept, key } => {
-                if author != Author::Depositor {
+                let Some(depositor) = depositor.filter(|_| author == Author::Depositor) else {
                     return Err(VoidReason::Authority);
-                }
+                };
                 if chain.root_at(at) == Some(account.as_str())
                     || self.excluded.accounts.contains(&account)
                 {
@@ -612,12 +800,13 @@ impl Dossier {
                     return Err(VoidReason::Subject);
                 }
                 excluded.kept.extend(kept);
-                self.check_new_key(chain, at, frame, &key, &depositor, &excluded)?;
+                self.check_new_key(chain, at, frame, &key, Some(&depositor), &excluded)?;
+                self.exclusions.push((seq + 1, excluded.clone()));
                 self.excluded = excluded;
                 self.generations.push(Generation::new(key));
             }
             DossierAction::Rekey { key } => {
-                self.check_new_key(chain, at, frame, &key, &depositor, &self.excluded)?;
+                self.check_new_key(chain, at, frame, &key, depositor.as_ref(), &excluded)?;
                 self.generations.push(Generation::new(key));
             }
             DossierAction::RotateDepositor {
@@ -628,9 +817,9 @@ impl Dossier {
                 key,
                 history,
             } => {
-                if author != Author::Depositor {
+                let Some(depositor) = depositor.filter(|_| author == Author::Depositor) else {
                     return Err(VoidReason::Authority);
-                }
+                };
                 let message = rotation_bytes(&self.dispositif, &self.id, &id, &hpke);
                 if id == depositor.id || is_dead(&hpke) || !verifies(&id, &message, &accepted) {
                     return Err(VoidReason::Device);
@@ -639,7 +828,7 @@ impl Dossier {
                     return Err(VoidReason::Generation);
                 }
                 let new = ReaderKey { id, hpke };
-                self.check_new_key(chain, at, frame, &key, &new, &self.excluded)?;
+                self.check_new_key(chain, at, frame, &key, Some(&new), &excluded)?;
                 self.hand_over(id, history);
                 self.depositor = Some(new);
                 self.access = Some(access);
@@ -700,7 +889,7 @@ impl Dossier {
         at: u32,
         frame: &Frame,
         key: &NewGeneration,
-        depositor: &ReaderKey,
+        depositor: Option<&ReaderKey>,
         excluded: &Exclusions,
     ) -> Result<(), VoidReason> {
         if frame.generation != self.generations.len() as u32 {
@@ -718,25 +907,40 @@ impl Dossier {
         Ok(())
     }
 
+    /// The readers a key of this log is owed to at chain length `at`: the referents, and a main log's
+    /// depositor (`depositor`, None for a notes log).
     fn owed_at(
         &self,
         chain: &Chain,
         at: u32,
-        depositor: &ReaderKey,
+        depositor: Option<&ReaderKey>,
         excluded: &Exclusions,
     ) -> Vec<ReaderKey> {
         let mut owed = chain.owed(at, excluded);
-        owed.push(*depositor);
+        owed.extend(depositor.copied());
         owed.sort_unstable();
         owed
     }
 
-    fn has_stale_reader(&self, chain: &Chain, at: u32) -> bool {
-        let (Some(depositor), Some(current)) = (self.depositor, self.generations.last()) else {
+    /// The readers owed now, at the chain's head.
+    fn owed_now(&self, chain: &Chain) -> Vec<ReaderKey> {
+        self.owed_at(
+            chain,
+            chain.length(),
+            self.log_reader().as_ref(),
+            &self.excluded_now(),
+        )
+    }
+
+    fn has_stale_reader(&self, chain: &Chain, at: u32, excluded: &Exclusions) -> bool {
+        let Some(current) = self.generations.last() else {
             return false;
         };
+        if self.kind == LogKind::Main && self.depositor.is_none() {
+            return false;
+        }
         let owed: BTreeSet<Bytes32> = self
-            .owed_at(chain, at, &depositor, &self.excluded)
+            .owed_at(chain, at, self.log_reader().as_ref(), excluded)
             .into_iter()
             .map(|r| r.id)
             .collect();
@@ -746,17 +950,17 @@ impl Dossier {
     /// Whether somebody who should no longer read still holds the current key. Read from the state
     /// at every write, and by any referent's app that meets the dossier.
     pub fn needs_rekey(&self, chain: &Chain) -> bool {
-        self.has_stale_reader(chain, chain.length())
+        self.has_stale_reader(chain, chain.length(), &self.excluded_now())
     }
 
     /// The handover still to do by `holder`: the readers owed who lack a key `holder` has. A newcomer
     /// named by a rekey holds the last key and nothing before it, so the last one is no answer; and a key
     /// nobody has left is not asked for for ever.
     pub fn owed_admissions(&self, chain: &Chain, holder: &Bytes32) -> Vec<Bytes32> {
-        let Some(depositor) = self.depositor else {
+        if self.kind == LogKind::Main && self.depositor.is_none() {
             return Vec::new();
-        };
-        self.owed_at(chain, chain.length(), &depositor, &self.excluded)
+        }
+        self.owed_now(chain)
             .into_iter()
             .map(|r| r.id)
             .filter(|id| {
@@ -770,7 +974,7 @@ impl Dossier {
     /// Opens one key for a reader. [`VssError::SealFault`] when every seal made to them is wrong.
     pub(super) fn open_key(&self, generation: u32, reader: &VssKeys) -> Result<Secret32, VssError> {
         let place = KeyPlace {
-            log_label: DOSSIER_LABEL,
+            log_label: self.kind.label(),
             dossier: &self.id,
             generation,
         };
@@ -823,6 +1027,13 @@ impl Dossier {
         self.depositor.as_ref().map(|d| &d.id)
     }
 
+    /// What the filer's Canari device signed if the report says whose it is (identified mode), or
+    /// None before the report is in the log.
+    pub fn identity_claim(&self, account: &str, device: &str) -> Option<Vec<u8>> {
+        let filer = self.filer.as_ref()?;
+        Some(identity_bytes(&self.dispositif, filer, account, device))
+    }
+
     pub fn access(&self) -> Option<&Access> {
         self.access.as_ref()
     }
@@ -842,7 +1053,7 @@ impl Dossier {
 
     /// Whether `reader` opens the current key, without which they can write no message.
     pub fn holds_key(&self, reader: &VssKeys) -> bool {
-        self.open_key(self.current_generation(), reader).is_ok()
+        !self.generations.is_empty() && self.open_key(self.current_generation(), reader).is_ok()
     }
 
     /// The keys sealed to `reader` that do not open and that they have not told of yet.
@@ -896,7 +1107,7 @@ impl Dossier {
         action: &DossierAction,
         text: Option<(&Secret32, &[u8])>,
     ) -> Result<Vec<u8>, VssError> {
-        let mut entry = labelled(DOSSIER_LABEL);
+        let mut entry = labelled(self.kind.label());
         let head = chain.head();
         entry.extend_from_slice(&self.dispositif);
         entry.extend_from_slice(&self.id);
@@ -904,6 +1115,11 @@ impl Dossier {
         entry.extend_from_slice(&self.hashes.last().copied().unwrap_or_default());
         put_u32(&mut entry, head.length);
         entry.extend_from_slice(&head.hash);
+        if self.kind == LogKind::Notes {
+            let main = self.main.head();
+            put_u32(&mut entry, main.length);
+            entry.extend_from_slice(&main.hash);
+        }
         entry.extend_from_slice(&author.id());
         put_u32(&mut entry, generation);
         entry.push(action.wire_type());
@@ -928,11 +1144,11 @@ impl Dossier {
     pub(super) fn new_key(
         &self,
         chain: &Chain,
-        depositor: &ReaderKey,
+        depositor: Option<&ReaderKey>,
         excluded: &Exclusions,
     ) -> Result<(Secret32, NewGeneration), VssError> {
         let place = KeyPlace {
-            log_label: DOSSIER_LABEL,
+            log_label: self.kind.label(),
             dossier: &self.id,
             generation: self.generations.len() as u32,
         };
@@ -974,7 +1190,7 @@ impl Dossier {
             hpke: depositor.keys.hpke_public(),
         };
         let dossier = Self::empty(chain, dossier_id(&me.id));
-        let (secret, key) = dossier.new_key(chain, &me, excluded)?;
+        let (secret, key) = dossier.new_key(chain, Some(&me), excluded)?;
         let action = DossierAction::Open {
             hpke: me.hpke,
             access: Access {
@@ -1017,7 +1233,7 @@ impl Dossier {
             match self.open_key(generation, holder) {
                 Ok(key) => {
                     let place = KeyPlace {
-                        log_label: DOSSIER_LABEL,
+                        log_label: self.kind.label(),
                         dossier: &self.id,
                         generation,
                     };
@@ -1043,13 +1259,11 @@ impl Dossier {
         author: &VssKeys,
         reader: &Bytes32,
     ) -> Result<Vec<u8>, VssError> {
+        if self.kind == LogKind::Main {
+            self.depositor_key()?;
+        }
         let target = self
-            .owed_at(
-                chain,
-                chain.length(),
-                &self.depositor_key()?,
-                &self.excluded,
-            )
+            .owed_now(chain)
             .into_iter()
             .find(|r| r.id == *reader)
             .ok_or(VssError::WouldBeVoid(VoidReason::Readers))?;
@@ -1062,7 +1276,11 @@ impl Dossier {
 
     /// Changes the key for exactly the readers owed now.
     pub fn write_rekey(&self, chain: &Chain, author: &VssKeys) -> Result<Vec<u8>, VssError> {
-        let (_, key) = self.new_key(chain, &self.depositor_key()?, &self.excluded)?;
+        let depositor = match self.kind {
+            LogKind::Main => Some(self.depositor_key()?),
+            LogKind::Notes => None,
+        };
+        let (_, key) = self.new_key(chain, depositor.as_ref(), &self.excluded_now())?;
         let action = DossierAction::Rekey { key };
         self.finish(chain, author, self.next_generation(), &action, None)
     }
@@ -1078,7 +1296,7 @@ impl Dossier {
         let mut excluded = self.excluded.clone();
         excluded.accounts.insert(account.to_string());
         excluded.kept.extend(kept);
-        let (_, key) = self.new_key(chain, &self.depositor_key()?, &excluded)?;
+        let (_, key) = self.new_key(chain, Some(&self.depositor_key()?), &excluded)?;
         let action = DossierAction::Exclude {
             account: account.to_string(),
             kept: kept.clone(),
@@ -1098,7 +1316,7 @@ impl Dossier {
             id: new.keys.id(),
             hpke: new.keys.hpke_public(),
         };
-        let (_, key) = self.new_key(chain, &me, &self.excluded)?;
+        let (_, key) = self.new_key(chain, Some(&me), &self.excluded)?;
         let message = rotation_bytes(&self.dispositif, &self.id, &me.id, &me.hpke);
         let action = DossierAction::RotateDepositor {
             id: me.id,
@@ -1112,6 +1330,28 @@ impl Dossier {
             history: self.history_for(old, &me)?,
         };
         self.finish(chain, old, self.next_generation(), &action, None)
+    }
+
+    /// Takes the main log a notes log is judged against: its heads and its exclusions.
+    pub(super) fn see_main(&mut self, main: &Dossier) {
+        self.main = MainLog::of(main);
+    }
+
+    /// Opens a notes log with its first note, sealed to the referents owed now.
+    pub(super) fn write_open_notes(
+        &self,
+        chain: &Chain,
+        author: &VssKeys,
+        text: &[u8],
+    ) -> Result<Vec<u8>, VssError> {
+        let (secret, key) = self.new_key(chain, None, &self.excluded_now())?;
+        let action = DossierAction::OpenNotes { key };
+        self.finish(chain, author, 0, &action, Some((&secret, text)))
+    }
+
+    /// Whether the log has its first key: a notes log has none until somebody writes one.
+    pub(super) fn is_open(&self) -> bool {
+        !self.generations.is_empty()
     }
 
     /// Says that a key sealed to this reader is not the one committed to.

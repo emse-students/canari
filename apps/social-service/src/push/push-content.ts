@@ -58,6 +58,7 @@ export type PushContentKey =
   | 'social_booking_changed'
   | 'social_booking_removed'
   | 'social_booking_new'
+  | 'social_quiet_activity'
   | 'social_booking_open'
   | 'social_event_open'
   | 'form_opening_soon'
@@ -1298,6 +1299,23 @@ export function bookingNewContent(actorName: string, line: string): PushContent 
     arg: line,
     legacyTitle: `${actorName} a fait une réservation`,
     legacyBody: line || 'Retrouvez-la dans Réservations',
+  };
+}
+
+/**
+ * THE NEUTRAL "NEW ACTIVITY" OF A REFERENT (owner, 2026-12-19, docs/wiki/vss-referents-space.md).
+ * Nobody is named and nothing is said of the matter: the title is the two words and the body asks to
+ * open the app, the same fixed sentences on every device. NO WORD OF THE SUBJECT travels - not in the
+ * key, the text, the arg, nor (see `ACTIVITY_TARGET` in push-target) in the link - because a lock
+ * screen, FCM and APNs all see the payload.
+ */
+export function quietActivityContent(): PushContent {
+  return {
+    key: 'social_quiet_activity',
+    actorName: '',
+    arg: '',
+    legacyTitle: 'Nouvelle activité',
+    legacyBody: "Ouvrez l'app pour la voir.",
   };
 }
 

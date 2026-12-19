@@ -182,11 +182,13 @@ export class PushDeliveryTally {
 
   /**
    * The provider accepted the push: counted, and the device's `lastPushSentAt` is owed - except for a
-   * kind in {@link KINDS_NOT_STAMPED}.
+   * kind in {@link KINDS_NOT_STAMPED}, or when `stamp` is false: an untraced push
+   * (`utils/untraced-push.ts`) is counted in the day's tally with every other push of its kind and
+   * dates no device.
    */
-  accepted(pt: PushDestination): void {
+  accepted(pt: PushDestination, stamp = true): void {
     this.bump(pt.platform, 'accepted', '');
-    if (!KINDS_NOT_STAMPED.has(this.kind)) this.acceptedIds.add(pt.id);
+    if (stamp && !KINDS_NOT_STAMPED.has(this.kind)) this.acceptedIds.add(pt.id);
   }
 
   /** The provider refused it, under `code` ({@link pushFailureCode}, or an `APNS_VOIP_*`). */

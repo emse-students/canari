@@ -35,6 +35,13 @@ const DOSSIER_TALK: Volume = { entries: 1950, bytes: 15 * MIB };
 const TALK_TEAM: Volume = { entries: 1400, bytes: 4 * MIB };
 /** One writer, however many phones they have. A new follow-up code starts again. */
 const TALK_SHARE: Volume = { entries: 700, bytes: 2 * MIB };
+/**
+ * A dossier's notes: a log of their own, which never spends the main log's room. Past `NOTES_TALK` only
+ * what is owed goes through (a new key after an exclusion above all), and each referent has a share.
+ */
+const NOTES: Volume = { entries: 2000, bytes: 16 * MIB };
+const NOTES_TALK: Volume = { entries: 1800, bytes: 14 * MIB };
+const NOTES_SHARE: Volume = { entries: 700, bytes: 4 * MIB };
 /** Faults told and repaired, apart: a full talk must not stop a repair, nor repairs go round for ever. */
 const REPAIR_SHARE = 50;
 
@@ -96,5 +103,13 @@ export function dossierTakes({ need, byDepositor, log, mine, team }: DossierRoom
       fits(mine, TALK_SHARE) && (byDepositor ? fits(log, DOSSIER_TALK) : fits(team, TALK_TEAM))
     );
   }
+  return need === 'owed';
+}
+
+/** Whether a dossier's notes may keep their last entry. */
+export function notesTakes({ need, log, mine }: DossierRoom): boolean {
+  if (!fits(log, NOTES)) return false;
+  if (need === 'repair') return mine.entries <= REPAIR_SHARE;
+  if (need === 'ordinary') return fits(mine, NOTES_SHARE) && fits(log, NOTES_TALK);
   return need === 'owed';
 }

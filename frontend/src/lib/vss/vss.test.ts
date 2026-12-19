@@ -124,7 +124,6 @@ describe('the signed document', () => {
   };
 
   it.each([
-    ['a file question', { type: 'file' }],
     ['a picture', { imageUrl: '/api/media/public/x' }],
     ['a picture in a text', { description: 'Lis ![](https://elsewhere.test/x.png)' }],
     ['a picture by reference', { description: 'Lis ![x][a]\n\n[a]: https://elsewhere.test/x.png' }],
@@ -466,6 +465,17 @@ describe('what is sealed', () => {
   it('is unreadable, never empty, from a later version', () => {
     expect(decodeMessage('{"v":2,"text":"x"}')).toBeNull();
     expect(decodeMessage('not json')).toBeNull();
+    expect(decodeMessage('{"v":1,"check":{"account":"a","device":"d"}}')).toBeNull();
+    expect(decodeMessage('{"v":1,"check":{"account":"a","device":"d","key":null}}')).toEqual({
+      kind: 'check',
+      check: { account: 'a', device: 'd', key: null },
+    });
+    // The sight of a report that names nobody: a verdict too, so every dossier gets one.
+    expect(decodeMessage('{"v":1,"check":{"anonymous":true}}')).toEqual({
+      kind: 'check',
+      check: { anonymous: true },
+    });
+    expect(decodeMessage('{"v":1,"check":{"anonymous":false}}')).toBeNull();
     expect(decodeReport('{"v":1,"answers":[]}')).toBeNull();
   });
 });

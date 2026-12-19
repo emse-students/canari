@@ -2,7 +2,16 @@ import type { VssCode, VssDossier } from '$lib/wasm/mls_wasm.js';
 import type { Selections } from '$lib/forms/fillAnswers';
 import { ApiRefusalError } from '$lib/utils/apiRefusalError';
 import { Log } from '$lib/utils/Log';
-import { accessOf, appendEntry, readDocument, readLog } from './anonymousApi';
+import {
+  accessOf,
+  appendEntry,
+  heldBlobs,
+  putBlobChunk,
+  readBlobChunk,
+  readDocument,
+  readLog,
+} from './anonymousApi';
+import { resumeAttachment, type AttachmentRef, type ChunkSource } from './attachments';
 import { decodeMessage, decodeReport, encodeMessage, type ReportIdentity } from './content';
 import { isStale, mayHaveLanded } from './deposit';
 import { readSignedDocument, type SchemeDocument } from './document';
@@ -20,6 +29,25 @@ export type TalkLine =
       text: string | null;
     }
   | { kind: 'arrival'; seq: number; account: string };
+
+/**
+ * The talk lines of the messages of a log. In the referents' `notes`, an identity verdict is no line:
+ * the referents' page shows it beside the report.
+ */
+export function talkOf(
+  messages: { seq: number; account: string | null; text: string | null }[],
+  notes = false
+): TalkLine[] {
+  return messages.flatMap((message): TalkLine[] => {
+    const said = message.text === null ? null : decodeMessage(message.text);
+    // An identity verdict belongs to the NOTES, where it is no line of the talk. One in a dossier's
+    // main log is a defect: shown as unreadable, and said.
+    if (said?.kind === 'check' && notes) return [];
+    if (said?.kind === 'check') Log.w('VSS', 'an identity verdict in a dossier main log');
+    const text = said?.kind === 'text' ? said.text : null;
+    return [{ kind: 'message', seq: message.seq, account: message.account, text }];
+  });
+}
 
 /** The server moved on since the entry was written: read again, and decide again. */
 const isRace = isStale;
@@ -73,6 +101,21 @@ export class OwnDossier {
     return this.#read(this.#code);
   }
 
+  /** Where the report's files are read: with the code held now, which a new code replaces. */
+  readonly files: ChunkSource = {
+    held: () => heldBlobs(accessOf(this.#code)),
+    chunk: (blob, index) => readBlobChunk(accessOf(this.#code), blob, index),
+  };
+
+  /** Finishes sending a file of the report from the same file picked again ({@link resumeAttachment}). */
+  resume(ref: AttachmentRef, picked: File): Promise<void> {
+    return resumeAttachment(ref, picked, {
+      held: this.files.held,
+      put: (blob, count, index, data) =>
+        putBlobChunk(accessOf(this.#code), { blob, count, index, data }),
+    });
+  }
+
   /** Reads the log under `code`, which must be its depositor's, and changes nothing here if it fails. */
   async #read(code: VssCode): Promise<void> {
     const log = await readLog(accessOf(code), this.#entries.length);
@@ -107,12 +150,7 @@ export class OwnDossier {
     this.report = report.text === null ? null : decodeReport(report.text);
     const arrivals = dossier.arrivals() as { seq: number; account: string }[];
     this.talk = [
-      ...messages.map((message): TalkLine => ({
-        kind: 'message',
-        seq: message.seq,
-        account: message.account,
-        text: message.text === null ? null : decodeMessage(message.text),
-      })),
+      ...talkOf(messages),
       ...arrivals.map((arrival): TalkLine => ({ kind: 'arrival', ...arrival })),
     ].sort((a, b) => a.seq - b.seq);
     this.excluded = dossier.excluded();

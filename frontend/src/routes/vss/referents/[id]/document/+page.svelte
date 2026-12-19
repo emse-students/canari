@@ -195,6 +195,7 @@
           offerPricedGrid={false}
           offerChoiceNotes={false}
           onlyTypes={REPORT_QUESTION_TYPES}
+          fileHint={m.vss_builder_file_hint()}
         />
       </section>
 

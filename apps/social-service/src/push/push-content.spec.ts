@@ -1,4 +1,5 @@
 import { Logger } from '@nestjs/common';
+import { ACTIVITY_TARGET, socialDeepLink } from './push-target';
 import { readFileSync } from 'node:fs';
 import { resolve } from 'node:path';
 import {
@@ -22,6 +23,7 @@ import {
   bookingReminderContent,
   bookingChangedContent,
   bookingNewContent,
+  quietActivityContent,
   bookingRemovedContent,
   bookingOpenContent,
   eventOpenContent,
@@ -466,6 +468,7 @@ describe('the legacy sentence and the Android resource say the same thing', () =
     ['social_booking_changed', bookingChangedContent(ACTOR, '')],
     ['social_booking_removed', bookingRemovedContent(ACTOR, '')],
     ['social_booking_new', bookingNewContent(ACTOR, '')],
+    ['social_quiet_activity', quietActivityContent()],
     ['social_booking_open', bookingOpenContent(ACTOR, '')],
     ['social_event_open', eventOpenContent(ACTOR, '')],
   ];
@@ -485,6 +488,20 @@ describe('the legacy sentence and the Android resource say the same thing', () =
 
     expect(declared.length).toBeGreaterThan(3);
     expect(declared.filter((key) => !PAIRS.some(([k]) => k === key))).toEqual([]);
+  });
+
+  it('says nothing of the matter: no VSS, report or referent word in the payload (owner, 2026-12-19)', () => {
+    const content = quietActivityContent();
+    const payload = JSON.stringify({
+      ...pushContentData(content),
+      title: content.legacyTitle,
+      body: content.legacyBody,
+      deepLink: socialDeepLink({ target: ACTIVITY_TARGET }),
+      target: ACTIVITY_TARGET,
+    });
+    expect(payload).not.toMatch(/vss|report|referent|signal|dossier/i);
+    expect(content.actorName).toBe('');
+    expect(content.arg).toBe('');
   });
 
   it('has a resource for every key a builder emits', () => {

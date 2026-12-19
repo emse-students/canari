@@ -43,6 +43,7 @@
   import { showToast } from '$lib/stores/toast.svelte';
   import { releaseIosProximityOfPreviousPage } from '$lib/mobile/iosCallProximity';
   import { releaseIosIdleTimerOfPreviousPage } from '$lib/mobile/screenAwake';
+  import { setPrivacyScreen } from '$lib/mobile/privacyScreen';
   import { initScreenOrientation } from '$lib/mobile/screenOrientation.svelte';
   import { initCameraHardware } from '$lib/mobile/cameraHardware.svelte';
   import {
@@ -285,6 +286,8 @@
     // may have left set.
     if (isIosTauriRuntime()) releaseIosProximityOfPreviousPage();
     if (isIosTauriRuntime()) releaseIosIdleTimerOfPreviousPage();
+    // And the privacy screen the referents' space of the previous page may have left held.
+    setPrivacyScreen(false);
     // And the orientation a video or camera screen of the previous page may have left turned.
     const teardownOrientation = initScreenOrientation();
     // And the camera's volume-key and sensor flag a camera of the previous page may have left armed.

@@ -66,6 +66,7 @@ import {
 } from '../utils/push-delivery-records';
 import { categoryOfDataPush, pushKindOf } from './push-category';
 import { appVersionAtLeast, MIN_APP_VERSION_DATA_KEY } from '../utils/app-version';
+import { UNTRACED_DATA_KEY } from '../utils/untraced-push';
 import { readDisabledCategories, readGroupNotificationLevel } from './notification-preferences';
 import { MlsCommitLog } from '../entities/mls-commit-log.entity';
 import { MlsGroupInfo } from '../entities/mls-group-info.entity';
@@ -9800,7 +9801,8 @@ export class MessagingService {
     tokens: PushToken[],
     userId: string,
     minAppVersion: string | undefined,
-    traceId: string
+    traceId: string,
+    untraced = false
   ): Promise<PushToken[]> {
     if (!minAppVersion || tokens.length === 0) return tokens;
     const rows = await this.keyPackageRepo.find({
@@ -9817,7 +9819,7 @@ export class MessagingService {
     // Said only when the floor DID something: since every push key carries its floor (#3312), a
     // line per push where every device meets it would be noise.
     const skipped = tokens.length - kept.length;
-    if (skipped > 0 || unknown > 0) {
+    if ((skipped > 0 || unknown > 0) && !untraced) {
       this.logger.log(
         `[SOCIAL_PUSH][${traceId}] floor=${minAppVersion} user=${userId}: ${skipped} device(s) below it skipped, ${unknown} of unknown build kept`
       );
@@ -9953,7 +9955,17 @@ export class MessagingService {
   ): Promise<{ sent: number; failed: number }> {
     // The floor is read here and NEVER forwarded: it is an instruction to the server, not a field a
     // device should see.
-    const { [MIN_APP_VERSION_DATA_KEY]: minAppVersion, ...data } = rawData;
+    const {
+      [MIN_APP_VERSION_DATA_KEY]: minAppVersion,
+      [UNTRACED_DATA_KEY]: untracedFlag,
+      ...data
+    } = rawData;
+    // AN UNTRACED PUSH IS DATED NOWHERE HERE (utils/untraced-push.ts): what a working send would log
+    // is not said, and a failure names its code and never the account.
+    const untraced = untracedFlag === 'true';
+    const say = (line: string): void => {
+      if (!untraced) this.logger.log(line);
+    };
     if (getApps().length === 0) {
       // Not a quiet no-op: with Firebase uninitialised NOTHING notifies, on any platform, and the
       // caller's own log would still read as a success.
@@ -9970,9 +9982,7 @@ export class MessagingService {
     if (category) {
       const disabled = await readDisabledCategories(this.pushTokenRepo.manager, userId);
       if (disabled.has(category)) {
-        this.logger.log(
-          `[SOCIAL_PUSH][${traceId}] category=${category} disabled by user=${userId} - not sent`
-        );
+        say(`[SOCIAL_PUSH][${traceId}] category=${category} disabled by user=${userId} - not sent`);
         return { sent: 0, failed: 0 };
       }
     }
@@ -9997,14 +10007,21 @@ export class MessagingService {
     }
 
     const allTokens = await this.pushTokenRepo.find({ where: { userId } });
-    const pushTokens = await this.tokensAbleToOpen(allTokens, userId, minAppVersion, traceId);
+    const pushTokens = await this.tokensAbleToOpen(
+      allTokens,
+      userId,
+      minAppVersion,
+      traceId,
+      untraced
+    );
 
     if (pushTokens.length === 0) {
-      this.logger.log(`[SOCIAL_PUSH][${traceId}] No token for user=${userId}`);
+      say(`[SOCIAL_PUSH][${traceId}] No token for user=${userId}`);
       return { sent: 0, failed: 0 };
     }
 
-    const capableCount = pushTokens.filter(isEnvelopeCapable).length;
+    // An untraced push never takes the envelope path: an envelope row has a time.
+    const capableCount = untraced ? 0 : pushTokens.filter(isEnvelopeCapable).length;
     const mode =
       capableCount > 0
         ? await this.readEnvelopeWakeMode(
@@ -10095,15 +10112,15 @@ export class MessagingService {
             });
           }
           sent++;
-          delivery.accepted(pt);
-          this.logger.log(
+          delivery.accepted(pt, !untraced);
+          say(
             `[SOCIAL_PUSH][${traceId}] sent user=${userId} device=${pt.deviceId} platform=${pt.platform} ` +
               `mode=full kind=${pushKindOf(data)} inline=${Object.keys(inline).length === 0 ? 'none' : half.inlined} bytes=${half.bytes}`
           );
           if (Object.keys(inline).length > 0 && !half.inlined) {
             // Not a failure - the device fetches the message and draws the fallback - but a budget
             // that is routinely too small is the fixed fields growing, and nothing else watches them.
-            this.logger.log(
+            say(
               `[PUSH_SIZE][${traceId}] inline group not inlined on ${pt.platform}: ${half.bytes}B without it, ` +
                 Object.entries(inline)
                   .map(([k, v]) => `${k}=${Buffer.byteLength(v, 'utf8')}B`)
@@ -10118,7 +10135,7 @@ export class MessagingService {
             // the refusal of the old one must not delete.
             await this.pushTokenRepo.delete({ id: pt.id, token: pt.token });
             delivery.pruned(pt);
-            this.logger.log(
+            say(
               `[SOCIAL_PUSH][${traceId}] deleted invalid token user=${userId} device=${pt.deviceId} code=${fcmErrorCode(e)} (expected: the provider called the token gone)`
             );
           }
@@ -10126,7 +10143,9 @@ export class MessagingService {
           if (!isTerminalPushTokenError(e)) {
             const failure = describeFcmFailure(e);
             this.logger[failure.level](
-              `[SOCIAL_PUSH][${traceId}] FCM failed user=${userId} device=${pt.deviceId} ${failure.text}`
+              untraced
+                ? `[SOCIAL_PUSH] an untraced push failed: ${pushFailureCode(e)}`
+                : `[SOCIAL_PUSH][${traceId}] FCM failed user=${userId} device=${pt.deviceId} ${failure.text}`
             );
           }
         }

@@ -21,6 +21,11 @@ import { type DossierRoom, type Need, Shares } from './vss-room';
  */
 
 const DOSSIER_LABEL = Buffer.from('canari-vss-dossier-v1');
+/** The referents' notes on a dossier: the same format plus the main log's head (`notes.rs`). */
+const NOTES_LABEL = Buffer.from('canari-vss-notes-v1');
+
+/** Which of a dossier's two logs is judged: the report and the talk, or the referents' notes. */
+export type LogKind = 'main' | 'notes';
 const DOSSIER_ID_LABEL = 'canari-vss-dossier-id-v1';
 const ROTATE_LABEL = 'canari-vss-rotate-v1';
 /** A key sealed to one reader: the KEM output, the key and its tag. */
@@ -53,7 +58,8 @@ export type DossierAction =
       seals: Hex[];
       history: History;
     }
-  | { kind: 'seal-fault'; generation: number };
+  | { kind: 'seal-fault'; generation: number }
+  | { kind: 'open-notes'; seals: Hex[] };
 
 /** The readers a new key is sealed to; the seals themselves are the apps' business. */
 function readNewKey(r: Reader): Hex[] {
@@ -84,7 +90,10 @@ function readKept(r: Reader): Hex[] {
   return kept;
 }
 
-function readAction(type: number, r: Reader): DossierAction {
+/** Reads an action of a `log` log: a notes log has no exclusion and no depositor, and its type 1 opens it. */
+function readAction(log: LogKind, type: number, r: Reader): DossierAction {
+  if (log === 'notes' && type === 1) return { kind: 'open-notes', seals: readNewKey(r) };
+  if (log === 'notes' && (type === 4 || type === 6)) throw new VssRefusal('malformed');
   switch (type) {
     case 1: {
       const hpke = r.hex(32);
@@ -150,6 +159,12 @@ export class VssDossier {
   private readonly hashes: Hex[] = [];
   private quoted = 0;
   private excluded: Exclusions = { accounts: new Set(), kept: new Set() };
+  /** A main log's exclusions, each with the length once it was in. */
+  private readonly exclusions: [number, Exclusions][] = [];
+  /** For a notes log, its dossier's main log, as the caller holds it now. */
+  private main: VssDossier | null = null;
+  /** For a notes log, the highest main log length quoted by an entry that stands. */
+  private mainQuoted = 0;
   /** Who holds each key. */
   private readonly generations: Set<Hex>[] = [];
   /** `generation:reader` of each fault reported. */
@@ -166,7 +181,8 @@ export class VssDossier {
 
   constructor(
     private readonly dispositif: Hex,
-    readonly id: Hex
+    readonly id: Hex,
+    readonly log: LogKind = 'main'
   ) {}
 
   /** Rebuilds the state from stored entries, whose signatures were checked when they came in. */
@@ -174,6 +190,36 @@ export class VssDossier {
     const dossier = new VssDossier(dispositif, id);
     for (const entry of entries) dossier.push(chain, entry, true);
     return dossier;
+  }
+
+  /** Rebuilds a dossier's notes from stored entries, judged against its main log. */
+  static storedNotes(main: VssDossier, chain: VssChain, entries: Buffer[]): VssDossier {
+    const notes = new VssDossier(main.dispositif, main.id, 'notes').see(main);
+    for (const entry of entries) notes.push(chain, entry, true);
+    return notes;
+  }
+
+  /** Takes the main log a notes log is judged against. */
+  see(main: VssDossier): this {
+    this.main = main;
+    return this;
+  }
+
+  /** The main log length the last standing notes entry quotes. */
+  get quotedMainLength(): number {
+    return this.mainQuoted;
+  }
+
+  /** Whether a head is a point of this log; null when it is longer than what is held. */
+  private contains(length: number, hash: Hex): boolean | null {
+    if (length > this.length) return null;
+    return length > 0 && this.hashes[length - 1] === hash;
+  }
+
+  /** Who this main log excluded once its first `length` entries were in. */
+  private excludedAt(length: number): Exclusions {
+    const found = this.exclusions.filter(([at]) => at <= length).pop();
+    return found?.[1] ?? { accounts: new Set(), kept: new Set() };
   }
 
   get length(): number {
@@ -194,7 +240,10 @@ export class VssDossier {
   push(chain: VssChain, entry: Buffer, signatureChecked = false): DossierPush {
     const { body, signature } = splitEntry(entry);
     const r = new Reader(body);
-    if (!r.lp().equals(DOSSIER_LABEL)) throw new VssRefusal('update-required');
+    const notes = this.log === 'notes';
+    if (!r.lp().equals(notes ? NOTES_LABEL : DOSSIER_LABEL)) {
+      throw new VssRefusal('update-required');
+    }
     const follows = [
       r.hex(16) === this.dispositif,
       r.hex(32) === this.id,
@@ -204,6 +253,7 @@ export class VssDossier {
     if (!follows) throw new VssRefusal('broken-chain');
     const at = r.u32();
     const head = r.hex(32);
+    const mainHead = notes ? { length: r.u32(), hash: r.hex(32) } : null;
     const author = r.hex(32);
     const generation = r.u32();
     const type = r.u8();
@@ -212,19 +262,29 @@ export class VssDossier {
     const ciphertext = r.lp();
     r.finish();
     try {
-      const action = readPayload(clear, (p) => readAction(type, p));
+      const action = readPayload(clear, (p) => readAction(this.log, type, p));
       if (!signatureChecked && !verifies(author, body, signature)) throw voided('Signature');
       if (!this.mayWrite(author)) throw voided('Author');
       const known = chain.contains(at, head);
       if (known === null) throw new VssRefusal('chain-behind');
-      if (!known || at < this.quoted) throw voided('Head');
+      if (!known) throw voided('Head');
+      if (mainHead) {
+        const mainKnown = this.mainLog().contains(mainHead.length, mainHead.hash);
+        if (mainKnown === null) throw new VssRefusal('chain-behind');
+        if (!mainKnown) throw voided('Head');
+      }
+      if (at < this.quoted || (mainHead && mainHead.length < this.mainQuoted)) throw voided('Head');
+      // A notes entry is judged under the exclusions of the main log head it quotes.
+      const excluded = mainHead ? this.mainLog().excludedAt(mainHead.length) : this.excluded;
       const empty = ciphertext.length === 0 && nonce.equals(ZERO_NONCE);
-      if ((action.kind === 'open' || action.kind === 'message') === empty) throw voided('Payload');
-      const byDepositor = this.depositor === null || author === this.depositor;
+      const hasText = ['open', 'open-notes', 'message'].includes(action.kind);
+      if (hasText === empty) throw voided('Payload');
+      const byDepositor = !notes && (this.depositor === null || author === this.depositor);
       const writer = byDepositor ? author : (chain.accountAt(author, at) ?? '');
-      const need = this.needOf(chain, at, author, writer, action);
-      this.apply(chain, at, author, generation, action);
+      const need = this.needOf(chain, at, author, writer, action, excluded);
+      this.apply(chain, at, author, generation, action, excluded);
       this.quoted = at;
+      if (mainHead) this.mainQuoted = mainHead.length;
       this.hashes.push(sha256(entry));
       this.bytes += entry.length;
       if (action.kind === 'admit') this.admitted.add(`${writer}:${action.reader}`);
@@ -251,11 +311,13 @@ export class VssDossier {
     at: number,
     author: Hex,
     writer: string,
-    action: DossierAction
+    action: DossierAction,
+    excluded: Exclusions
   ): Need {
     const current = this.generations.length - 1;
     switch (action.kind) {
       case 'message':
+      case 'open-notes':
         return 'ordinary';
       case 'seal-fault':
         return this.faults.has(`${action.generation}:${author}`) ? 'idle' : 'repair';
@@ -268,7 +330,9 @@ export class VssDossier {
         return gives || faulty ? 'repair' : 'idle';
       }
       case 'rekey': {
-        const owed = this.depositor && this.owedAt(chain, at, this.depositor, this.excluded);
+        const owed =
+          (this.log === 'notes' || this.depositor) &&
+          this.owedAt(chain, at, this.depositor, excluded);
         if (owed && this.readers.some((reader) => !owed.includes(reader))) return 'owed';
         const faulty = [...this.faults].some((fault) => fault.startsWith(`${current}:`));
         return faulty ? 'repair' : 'idle';
@@ -280,9 +344,16 @@ export class VssDossier {
 
   private mayWrite(author: Hex): boolean {
     const current = this.generations[this.generations.length - 1];
-    return current
-      ? current.has(author)
-      : sha256(lp(DOSSIER_ID_LABEL), Buffer.from(author, 'hex')) === this.id;
+    if (current) return current.has(author);
+    // A notes log is opened by a referent its first entry names: judged with the chain, in `apply`.
+    return (
+      this.log === 'notes' || sha256(lp(DOSSIER_ID_LABEL), Buffer.from(author, 'hex')) === this.id
+    );
+  }
+
+  private mainLog(): VssDossier {
+    if (!this.main) throw new Error('a notes log is judged against its main log');
+    return this.main;
   }
 
   private apply(
@@ -290,7 +361,8 @@ export class VssDossier {
     at: number,
     author: Hex,
     generation: number,
-    action: DossierAction
+    action: DossierAction,
+    excluded: Exclusions
   ): void {
     if (action.kind === 'open') {
       if (this.length !== 0) throw voided('Subject');
@@ -303,25 +375,37 @@ export class VssDossier {
       if (action.seals.length < 2) throw voided('Readers');
       this.depositor = author;
       this.access = action.access;
+      this.exclusions.push([this.length + 1, excluded]);
       this.excluded = excluded;
       this.generations.push(new Set(action.seals));
       return;
     }
+    if (action.kind === 'open-notes') {
+      // Opened once, by the first entry that stands: a void one before it blocks nothing.
+      if (this.generations.length !== 0) throw voided('Subject');
+      if (chain.accountAt(author, at) === null) throw voided('Author');
+      this.checkNewKey(chain, at, generation, action.seals, null, excluded);
+      if (!action.seals.includes(author)) throw voided('Author');
+      this.generations.push(new Set(action.seals));
+      return;
+    }
     const { depositor } = this;
-    if (depositor === null) throw voided('Author');
-    const isDepositor = author === depositor;
+    if (this.log === 'main' ? depositor === null : this.generations.length === 0) {
+      throw voided('Author');
+    }
+    const isDepositor = depositor !== null && author === depositor;
     if (!isDepositor && chain.accountAt(author, at) === null) throw voided('Author');
     const current = this.generations.length - 1;
     const makesKey = 'seals' in action;
     if (!makesKey && generation !== current) throw voided('Generation');
     switch (action.kind) {
       case 'message': {
-        const owed = this.owedAt(chain, at, depositor, this.excluded);
+        const owed = this.owedAt(chain, at, depositor, excluded);
         if (this.readers.some((reader) => !owed.includes(reader))) throw voided('Readers');
         return;
       }
       case 'admit':
-        if (!this.owedAt(chain, at, depositor, this.excluded).includes(action.reader)) {
+        if (!this.owedAt(chain, at, depositor, excluded).includes(action.reader)) {
           throw voided('Readers');
         }
         if (!covers(action.history, current) || action.history.missing.includes(current)) {
@@ -330,24 +414,25 @@ export class VssDossier {
         this.handOver(action.reader, action.history);
         return;
       case 'exclude': {
-        if (!isDepositor) throw voided('Authority');
+        if (!isDepositor || depositor === null) throw voided('Authority');
         if (chain.rootAt(at) === action.account || this.excluded.accounts.has(action.account)) {
           throw voided('Subject');
         }
-        const excluded = {
+        const next = {
           accounts: new Set([...this.excluded.accounts, action.account]),
           kept: new Set([...this.excluded.kept, ...action.kept]),
         };
-        if (!chain.mayKeep(at, action.kept, excluded)) throw voided('Subject');
-        this.checkNewKey(chain, at, generation, action.seals, depositor, excluded);
-        this.excluded = excluded;
+        if (!chain.mayKeep(at, action.kept, next)) throw voided('Subject');
+        this.checkNewKey(chain, at, generation, action.seals, depositor, next);
+        this.exclusions.push([this.length + 1, next]);
+        this.excluded = next;
         break;
       }
       case 'rekey':
-        this.checkNewKey(chain, at, generation, action.seals, depositor, this.excluded);
+        this.checkNewKey(chain, at, generation, action.seals, depositor, excluded);
         break;
       case 'rotate-depositor': {
-        if (!isDepositor) throw voided('Authority');
+        if (!isDepositor || depositor === null) throw voided('Authority');
         const message = Buffer.concat([
           lp(ROTATE_LABEL),
           Buffer.from(this.dispositif + this.id + action.id + action.hpke, 'hex'),
@@ -360,7 +445,7 @@ export class VssDossier {
           throw voided('Device');
         }
         if (!covers(action.history, current)) throw voided('Generation');
-        this.checkNewKey(chain, at, generation, action.seals, action.id, this.excluded);
+        this.checkNewKey(chain, at, generation, action.seals, action.id, excluded);
         this.handOver(action.id, action.history);
         this.depositor = action.id;
         this.access = action.access;
@@ -378,8 +463,12 @@ export class VssDossier {
     for (const generation of history.generations) this.generations[generation].add(reader);
   }
 
-  private owedAt(chain: VssChain, at: number, depositor: Hex, excluded: Exclusions): Hex[] {
-    return [...chain.owed(at, excluded), depositor].sort();
+  /** The readers a key is owed to: the referents, and a main log's depositor. */
+  private owedAt(chain: VssChain, at: number, depositor: Hex | null, excluded: Exclusions): Hex[] {
+    return [
+      ...chain.owed(at, excluded),
+      ...(this.log === 'main' && depositor ? [depositor] : []),
+    ].sort();
   }
 
   private checkNewKey(
@@ -387,7 +476,7 @@ export class VssDossier {
     at: number,
     generation: number,
     seals: Hex[],
-    depositor: Hex,
+    depositor: Hex | null,
     excluded: Exclusions
   ): void {
     if (generation !== this.generations.length) throw voided('Generation');

@@ -22,24 +22,16 @@ readings pass on dev. Owed before it opens to anybody: the
 privacy policy's paragraph, the public face of register row C42. Still open: the
 numbers the referents owe (retention, erase delay, form questions, emergency resources).
 
-Slice 3b, owed before the demonstration opens unless marked:
+Slice 3b, owed before the demonstration opens unless marked. **The owner, 2026-12-19: the demonstration
+waits for the whole of 3b**, and the referent key's own keystore path ([its entry](vss-referent-key-store.md))
+is owed before real dossiers, not before the demonstration.
 
-- **Attachments**, which the owner wants in the demonstration: their own anonymous, padded blob routes.
-- **The identity signature is made and not yet CHECKED**: the dossier page shows the account it claims,
-  marked unchecked; the check runs against the account's published device keys and is recorded in the log.
-- **The referents' private tags**: the notes log, specified and not built.
-- **Neutral notifications** to a dossier's referents ("New dossier", "New message").
-- **No preview in the app switcher** while the space is open.
-- **Handing back to a restored server** the entries it lost: the phones already detect it and keep
-  theirs; the referents' routes take only an account's own entries, so a route that takes any signed
-  entry that continues the log is owed.
-- **Keeping the code on the phone**, in its secure store, if the depositor asks; today it is written down.
-- **The creator's name** on the welcome page: the chain holds an account, the signed names could hold it.
+- **Waiting for the owner (asked 2026-12-19)**: keeping the code on the phone, in its secure store, if the
+  depositor asks (today it is written down; a code on the phone is what a coercer looks for), and the
+  creator's name on the welcome page (the chain holds an account, the signed names could hold it).
 
 Found while reviewing slice 1, for the slices that can act on them:
 
-- **Slice 3b**: tell the referents when a colleague's account is deleted: the chain keeps them in post
-  until somebody removes them.
 - **Before the switch is flipped**: check that nothing in front of our nginx writes an access line for
   `/api/public/vss/`, and that PostgreSQL logs no statement. Check too that the pages and these routes answer
   on the one name the protocol allows: the image serves them on whatever name reaches it.

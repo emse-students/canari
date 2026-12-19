@@ -1,6 +1,14 @@
 import { Body, Controller, Get, HttpCode, Param, Post, UseGuards } from '@nestjs/common';
 import { RouteParams } from '../common/route-params';
-import { ChallengeDto, DepositDto, DepositorEntryDto, DepositorReadDto } from './dto/vss.dto';
+import {
+  BlobChunkDto,
+  BlobChunkRefDto,
+  ChallengeDto,
+  DepositDto,
+  DepositorDto,
+  DepositorEntryDto,
+  DepositorReadDto,
+} from './dto/vss.dto';
 import { VssEnabledGuard } from './vss-enabled.guard';
 import { hex32OrNotFound } from './vss-params';
 import { VssService } from './vss.service';
@@ -64,5 +72,28 @@ export class VssPublicController {
   @HttpCode(200)
   append(@Body() dto: DepositorEntryDto) {
     return this.vss.depositorAppend(dto);
+  }
+
+  // --- Attachments (`vss-blobs.ts`) ---------------------------------------------------------------
+
+  /** Sends one chunk of a file of one's own report. */
+  @Post('dossier/blobs/put')
+  @HttpCode(204)
+  putBlobChunk(@Body() dto: BlobChunkDto) {
+    return this.vss.putBlobChunk(dto);
+  }
+
+  /** The chunks one's own dossier holds, per file. */
+  @Post('dossier/blobs')
+  @HttpCode(200)
+  heldBlobs(@Body() dto: DepositorDto) {
+    return this.vss.heldBlobs(dto);
+  }
+
+  /** Reads one chunk of a file of one's own report. */
+  @Post('dossier/blobs/get')
+  @HttpCode(200)
+  blobChunk(@Body() dto: BlobChunkRefDto) {
+    return this.vss.depositorBlobChunk(dto);
   }
 }

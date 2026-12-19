@@ -23,11 +23,19 @@ export function failureMessage(e: unknown): string {
     if (e.code === 'bad-code') return m.vss_error_bad_code();
     if (e.code === 'dropped') return m.vss_error_dropped();
     if (e.code === 'readers-changed') return m.vss_error_readers_changed();
+    if (e.code === 'attachment-too-large') return m.vss_error_attachment_too_large();
+    if (e.code === 'too-many-files') return m.vss_error_too_many_files();
+    if (e.code === 'attachment-lost') return m.vss_error_attachment_lost();
+    if (e.code === 'attachment-broken') return m.vss_attachment_broken();
+    if (e.code === 'attachment-not-cleanable') return m.vss_error_attachment_not_cleanable();
+    if (e.code === 'attachment-not-same') return m.vss_error_attachment_not_same();
     return UNTRUSTED.has(e.code) ? m.vss_error_untrusted() : m.vss_error_generic();
   }
   if (e instanceof ApiRefusalError) {
     if (e.code === 'full') return m.vss_error_full();
     if (e.code === 'taken') return m.vss_error_taken();
+    if (e.code === 'storage-full') return m.vss_error_storage_full();
+    if (e.code === 'too-many-files') return m.vss_error_too_many_files();
     if (e.status === 429 || e.status >= 500) return m.vss_error_busy();
   }
   return m.vss_error_generic();

@@ -145,6 +145,36 @@ describe('the vectors shared with mls-core', () => {
   });
 });
 
+describe('the notes vectors shared with mls-core', () => {
+  it('gives every notes entry its verdict, judged against its main log, and the same readers', () => {
+    const notesLines = linesOf('vss-notes-vectors.txt');
+    const referents = new VssChain(dispositif);
+    for (const [kind, , hex] of notesLines) {
+      if (kind === 'chain') verdict(() => referents.push(Buffer.from(hex, 'hex')));
+    }
+    const [told, judged]: string[][] = [[], []];
+    let main = new VssDossier(dispositif, '');
+    let notes = new VssDossier(dispositif, '', 'notes');
+    for (const [kind, ...words] of notesLines) {
+      if (kind === 'dossier') main = new VssDossier(dispositif, words[0]);
+      if (kind === 'entry') main.push(referents, Buffer.from(words[1], 'hex'));
+      if (kind === 'notes') {
+        if (notes.id !== main.id) notes = new VssDossier(dispositif, main.id, 'notes').see(main);
+        told.push(words[0]);
+        judged.push(verdict(() => notes.push(referents, Buffer.from(words[1], 'hex'))));
+      }
+      if (kind === 'readers') {
+        told.push(words[0]);
+        judged.push(`[${notes.readers.join(',')}]`);
+      }
+    }
+    expect(judged).toEqual(told);
+    expect(told).toEqual(
+      expect.arrayContaining(['void:Readers', 'void:Head', 'error:update-required'])
+    );
+  });
+});
+
 describe('the proof of work of a deposit', () => {
   const saved = process.env.JWT_SECRET;
   beforeAll(() => {

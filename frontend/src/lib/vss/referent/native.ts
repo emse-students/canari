@@ -111,6 +111,24 @@ export interface DossierView {
   texts: { seq: number; account: string | null; text: string | null }[];
 }
 
+/** What a log owes from this phone: a new key, a faulty seal told, a newcomer's keys. */
+export interface OwedView {
+  needsRekey: boolean;
+  untoldFaults: number[];
+  admissions: DeviceReader[];
+}
+
+/** A dossier's notes as this phone judges them (`notes_view` in the core). */
+export interface NotesView extends OwedView {
+  length: number;
+  /** Whether anybody wrote a note yet: the first one opens the notes. */
+  open: boolean;
+  holdsKey: boolean;
+  forked: boolean;
+  /** The notes; `text` null when it does not open here. */
+  texts: { seq: number; account: string | null; text: string | null }[];
+}
+
 /** A log set against the one this phone holds. */
 export interface Synced<T> {
   view: T;
@@ -230,6 +248,25 @@ export const syncDossier = (dispositif: string, dossier: string, entries: string
 /** Writes in a dossier, judged on the logs held. */
 export const writeDossierAct = (dispositif: string, dossier: string, action: DossierAct) =>
   call<string>('vss_referent_dossier_write', { dispositif, dossier, action });
+
+/**
+ * Which of `keys` (base64, published for `device` of `account`) signed the report's claim to be theirs,
+ * judged on the log held; null when none did.
+ */
+export const identityKey = (
+  dispositif: string,
+  dossier: string,
+  claim: { account: string; device: string; signature: string },
+  keys: string[]
+) => call<string | null>('vss_referent_identity', { dispositif, dossier, ...claim, keys });
+
+/** A dossier's notes as served, set against the ones held. The dossier is read first. */
+export const syncNotes = (dispositif: string, dossier: string, entries: string[]) =>
+  call<Synced<NotesView>>('vss_referent_notes', { dispositif, dossier, entries });
+
+/** Writes in a dossier's notes, judged on the logs held: the first note opens them. */
+export const writeNotesAct = (dispositif: string, dossier: string, action: DossierAct) =>
+  call<string>('vss_referent_notes_write', { dispositif, dossier, action });
 
 /** Wipes this phone's VSS data for `account`: the key, then what it remembers. */
 export const forget = (account: string) => call<void>('vss_referent_forget', { account });

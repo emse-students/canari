@@ -4,6 +4,7 @@
   import {
     NOTIFICATION_CATEGORIES,
     PUSH_ONLY_CATEGORIES,
+    SWITCHED_ELSEWHERE_CATEGORIES,
     type NotificationCategory,
   } from '$lib/notifications/categories';
   import { m } from '$lib/paraglide/messages';
@@ -46,6 +47,8 @@
       label: m.settings_notif_booking_managers_label,
       desc: m.settings_notif_booking_managers_desc,
     },
+    // Never drawn here (`SWITCHED_ELSEWHERE_CATEGORIES`): the referents' home page owns its switch.
+    referent_activity: { label: m.vss_ref_activity_label, desc: m.vss_ref_activity_hint },
   };
 
   /** The store's own verdict: cleared by the next answered read, never kept by one call's result. */
@@ -96,6 +99,8 @@
       label: m.settings_notif_booking_managers_label,
       desc: m.settings_notif_booking_managers_desc,
     },
+    // Never drawn here either (`SWITCHED_ELSEWHERE_CATEGORIES` skips it): kept so the push copy is total.
+    referent_activity: { label: m.vss_ref_activity_label, desc: m.vss_ref_activity_hint },
   };
 </script>
 
@@ -126,30 +131,32 @@
   <div class="space-y-5">
     <PushPermissionSetting />
     {#each NOTIFICATION_CATEGORIES as category (category)}
-      {@const on = notificationPreferences.isEnabled(category)}
-      {#if !PUSH_ONLY_CATEGORIES.includes(category)}
-        <div data-category={category}>
-          <Toggle
-            layout="row"
-            checked={on}
-            label={COPY[category].label()}
-            hint={COPY[category].desc()}
-            onchange={() => void toggle(category)}
-          />
-        </div>
-      {/if}
-      {#if PUSH_COPY[category]}
-        {@const push = PUSH_COPY[category]!}
-        {@const pushOn = notificationPreferences.isPushEnabled(category)}
-        <div data-category-push={category}>
-          <Toggle
-            layout="row"
-            checked={pushOn}
-            label={push.label()}
-            hint={push.desc()}
-            onchange={() => void togglePush(category)}
-          />
-        </div>
+      {#if !SWITCHED_ELSEWHERE_CATEGORIES.includes(category)}
+        {@const on = notificationPreferences.isEnabled(category)}
+        {#if !PUSH_ONLY_CATEGORIES.includes(category)}
+          <div data-category={category}>
+            <Toggle
+              layout="row"
+              checked={on}
+              label={COPY[category].label()}
+              hint={COPY[category].desc()}
+              onchange={() => void toggle(category)}
+            />
+          </div>
+        {/if}
+        {#if PUSH_COPY[category]}
+          {@const push = PUSH_COPY[category]!}
+          {@const pushOn = notificationPreferences.isPushEnabled(category)}
+          <div data-category-push={category}>
+            <Toggle
+              layout="row"
+              checked={pushOn}
+              label={push.label()}
+              hint={push.desc()}
+              onchange={() => void togglePush(category)}
+            />
+          </div>
+        {/if}
       {/if}
     {/each}
     <MailNotificationsSetting />

@@ -17,7 +17,11 @@ vi.mock('$lib/follows/bell', () => ({
 
 import SettingsNotificationsSection from './SettingsNotificationsSection.svelte';
 import { notificationPreferences } from '$lib/stores/notificationPreferences.svelte';
-import { NOTIFICATION_CATEGORIES, PUSH_ONLY_CATEGORIES } from '$lib/notifications/categories';
+import {
+  NOTIFICATION_CATEGORIES,
+  PUSH_ONLY_CATEGORIES,
+  SWITCHED_ELSEWHERE_CATEGORIES,
+} from '$lib/notifications/categories';
 import { m } from '$lib/paraglide/messages';
 
 let component: ReturnType<typeof mount> | null = null;
@@ -62,7 +66,9 @@ async function render() {
 describe('SettingsNotificationsSection', () => {
   it('draws one switch per category, all on by default (bar the push-only ones)', async () => {
     await render();
-    const drawn = NOTIFICATION_CATEGORIES.filter((c) => !PUSH_ONLY_CATEGORIES.includes(c));
+    const drawn = NOTIFICATION_CATEGORIES.filter(
+      (c) => !PUSH_ONLY_CATEGORIES.includes(c) && !SWITCHED_ELSEWHERE_CATEGORIES.includes(c)
+    );
     expect(document.querySelectorAll('[data-category] input[type="checkbox"]')).toHaveLength(
       drawn.length
     );
@@ -137,6 +143,13 @@ describe('SettingsNotificationsSection', () => {
     push.click();
     await settle();
     expect(api.saveDisabledCategories).toHaveBeenLastCalledWith([], [], ['booking_managers']);
+  });
+
+  it('never draws the referents activity switch: it lives on their own page (owner, 2026-12-19)', async () => {
+    await render();
+    expect(SWITCHED_ELSEWHERE_CATEGORIES).toContain('referent_activity');
+    expect(document.querySelector('[data-category="referent_activity"]')).toBeNull();
+    expect(document.querySelector('[data-category-push="referent_activity"]')).toBeNull();
   });
 
   it('puts the switch back and says so when the write fails', async () => {

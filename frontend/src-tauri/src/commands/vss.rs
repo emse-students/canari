@@ -31,6 +31,7 @@ use mls_core::vss::chain::{Chain, DispositifId};
 use mls_core::vss::codec::{is_canonical_account, Bytes32};
 use mls_core::vss::dossier::Dossier;
 use mls_core::vss::keys::{random, Secret32, VssKeys};
+use mls_core::vss::notes::Notes;
 use mls_core::vss::referent::{self, Reconciled};
 use mls_core::vss::VssError;
 use serde_json::{json, Value};
@@ -215,6 +216,9 @@ impl Memory {
     }
     fn dossier(&self, id: &Bytes32) -> PathBuf {
         self.dir.join(format!("dossier-{}.bin", hex(id)))
+    }
+    fn notes(&self, id: &Bytes32) -> PathBuf {
+        self.dir.join(format!("notes-{}.bin", hex(id)))
     }
 }
 
@@ -525,6 +529,77 @@ pub(crate) async fn vss_referent_chain_write(
     .await
 }
 
+/// The chain and the main log held for a dossier, replayed: what its notes are judged against. A
+/// main log never read here is `chain-behind`: the dossier is read before its notes.
+fn held_main(
+    memory: &Memory,
+    dispositif: DispositifId,
+    id: &Bytes32,
+) -> Result<(Chain, Dossier), String> {
+    let chain = held_chain(memory, dispositif)?;
+    let entries = held(&memory.dossier(id))?;
+    if entries.is_empty() {
+        return Err(code(VssError::ChainBehind));
+    }
+    let main = Dossier::replay(&chain, *id, &entries).map_err(code)?;
+    Ok((chain, main))
+}
+
+/// A dossier's notes as served, set against the ones held, read with this device's keys:
+/// `{ view, giveBack }`. The dossier's log is read first: notes quoting a longer one are
+/// `chain-behind`.
+#[tauri::command]
+pub(crate) async fn vss_referent_notes(
+    app: tauri::AppHandle,
+    dispositif: String,
+    dossier: String,
+    entries: Vec<String>,
+) -> Result<Value, String> {
+    blocking(move || {
+        log::debug!("[VSS] vss_referent_notes");
+        let dispositif = referent::unhex::<16>(&dispositif).map_err(code)?;
+        let id = referent::unhex::<32>(&dossier).map_err(code)?;
+        let served = decode_entries(&entries)?;
+        with_session(|s| {
+            let memory = memory_of(&app, &s.account)?;
+            let (chain, main) = held_main(&memory, dispositif, &id)?;
+            let path = memory.notes(&id);
+            let candidate = referent::reconcile(&held(&path)?, &served).map_err(code)?;
+            let replayed = Notes::replay(&chain, &main, &candidate.entries).map_err(code)?;
+            let merged = remember(&path, &served)?;
+            Ok(json!({
+                "view": referent::notes_view(&chain, &main, &replayed, &s.keys),
+                "giveBack": merged.give_back.iter().map(|e| STANDARD.encode(e)).collect::<Vec<_>>(),
+            }))
+        })
+    })
+    .await
+}
+
+/// Writes in a dossier's notes, judged on the logs held: the entry to send, or why it would be void.
+#[tauri::command]
+pub(crate) async fn vss_referent_notes_write(
+    app: tauri::AppHandle,
+    dispositif: String,
+    dossier: String,
+    action: Value,
+) -> Result<String, String> {
+    blocking(move || {
+        log::debug!("[VSS] vss_referent_notes_write");
+        let dispositif = referent::unhex::<16>(&dispositif).map_err(code)?;
+        let id = referent::unhex::<32>(&dossier).map_err(code)?;
+        with_session(|s| {
+            let memory = memory_of(&app, &s.account)?;
+            let (chain, main) = held_main(&memory, dispositif, &id)?;
+            let notes = Notes::replay(&chain, &main, &held(&memory.notes(&id))?).map_err(code)?;
+            referent::notes_write(&chain, &main, &notes, &s.keys, &action)
+                .map(|e| STANDARD.encode(e))
+                .map_err(code)
+        })
+    })
+    .await
+}
+
 /// One dossier's log as served, set against the one held, read with this device's keys:
 /// `{ view, giveBack }`. The chain is synced first: a log quoting a longer one is `chain-behind`.
 #[tauri::command]
@@ -550,6 +625,39 @@ pub(crate) async fn vss_referent_dossier(
                 "view": referent::dossier_view(&chain, &replayed, &s.keys),
                 "giveBack": merged.give_back.iter().map(|e| STANDARD.encode(e)).collect::<Vec<_>>(),
             }))
+        })
+    })
+    .await
+}
+
+/// Which of `keys` (base64, the keys the server lists for `device` of `account`) signed the report's
+/// claim to be theirs, as base64; null when none did. Judged on the log held.
+#[tauri::command]
+pub(crate) async fn vss_referent_identity(
+    app: tauri::AppHandle,
+    dispositif: String,
+    dossier: String,
+    account: String,
+    device: String,
+    signature: String,
+    keys: Vec<String>,
+) -> Result<Option<String>, String> {
+    blocking(move || {
+        log::debug!("[VSS] vss_referent_identity");
+        let dispositif = referent::unhex::<16>(&dispositif).map_err(code)?;
+        let id = referent::unhex::<32>(&dossier).map_err(code)?;
+        let signature = STANDARD
+            .decode(&signature)
+            .map_err(|_| code(VssError::Malformed))?;
+        let keys = decode_entries(&keys)?;
+        with_session(|s| {
+            let memory = memory_of(&app, &s.account)?;
+            let chain = held_chain(&memory, dispositif)?;
+            let replayed =
+                Dossier::replay(&chain, id, &held(&memory.dossier(&id))?).map_err(code)?;
+            referent::identity_key(&replayed, &account, &device, &signature, &keys)
+                .map(|found| found.map(|key| STANDARD.encode(key)))
+                .map_err(code)
         })
     })
     .await

@@ -10,6 +10,7 @@
  * - Never flattens a refusal into a sentence: what `refresh()` threw is what callers catch.
  */
 
+import { isQuietRequestPath, loggedRequestPath } from './requestPath';
 import { getToken, refresh, SessionExpiredError, SignOutInProgressError } from '$lib/stores/auth';
 import { IdentitySplitError } from '$lib/stores/tokenIdentity.svelte';
 import { connectivity } from '$lib/stores/connectivity.svelte';
@@ -79,12 +80,17 @@ async function attempt(
     if (isSuspendedFailure(e)) {
       // PARKED BY THE OS, NOT STALLED: a retry now would go into the same freeze. The GET is
       // idempotent, so it is replayed once at the return to screen (immediately when already back).
-      console.info(`[API] ${e.message} - cut by the app's suspension, replayed once at the return`);
+      // Below the log ring for the scheme's routes: even redacted, a line would date a reading.
+      (isQuietRequestPath(e.path) ? console.debug : console.info)(
+        `[API] ${e.message} - cut by the app's suspension, replayed once at the return`
+      );
       await untilAppOnScreen();
       return trackedFetch(fetch, url, init, { deadlineMs });
     }
     const jitter = 250 + Math.random() * 750;
-    console.warn(`[API] ${e.message} - one retry in ${Math.round(jitter)} ms`);
+    (isQuietRequestPath(e.path) ? console.debug : console.warn)(
+      `[API] ${e.message} - one retry in ${Math.round(jitter)} ms`
+    );
     await new Promise((r) => setTimeout(r, jitter));
     return trackedFetch(fetch, url, init, { deadlineMs });
   }
@@ -114,8 +120,14 @@ export interface ApiFetchOptions extends RequestInit {
  * read by type, never by message.
  */
 export class RelativeApiUrlError extends Error {
-  constructor(readonly url: string) {
-    super(`apiFetch needs an absolute url (built from a *Url() helper), got "${url}"`);
+  /** The url refused, as a log may name it (requestPath.ts). */
+  readonly url: string;
+
+  constructor(url: string) {
+    super(
+      `apiFetch needs an absolute url (built from a *Url() helper), got "${loggedRequestPath(url)}"`
+    );
+    this.url = loggedRequestPath(url);
     this.name = 'RelativeApiUrlError';
   }
 }
@@ -131,12 +143,12 @@ function isAbsoluteUrl(url: string): boolean {
 /** Authenticated fetch wrapper: injects the Bearer token, retries once on 401, and throws on a second 401. */
 export async function apiFetch(url: string, options: ApiFetchOptions = {}): Promise<Response> {
   if (!isAbsoluteUrl(url)) {
-    console.error(`[API] refused a relative url, no request sent: ${url.split('?')[0]}`);
+    console.error(`[API] refused a relative url, no request sent: ${loggedRequestPath(url)}`);
     throw new RelativeApiUrlError(url);
   }
   const { deadlineMs, onAuthorization, ...init } = options;
   const method = (init.method ?? 'GET').toUpperCase();
-  const logUrl = url.replace(/^https?:\/\/[^/]+/, '').split('?')[0];
+  const logUrl = loggedRequestPath(url);
   const t0 = Date.now();
 
   let token: string;
@@ -178,9 +190,11 @@ export async function apiFetch(url: string, options: ApiFetchOptions = {}): Prom
     ...init.headers,
   };
 
-  // Polling routes are demoted to debug to avoid drowning the console.
+  // Polling routes are demoted to debug to avoid drowning the console; the reporting scheme's, so that
+  // no line in the log ring dates a referent's reading (`requestPath.ts`). Debug never enters it.
   const POLL_ROUTES = ['/api/presence', '/api/moderation/me/mute-status'];
-  const log = POLL_ROUTES.some((r) => logUrl.startsWith(r)) ? console.debug : console.log;
+  const quiet = POLL_ROUTES.some((r) => logUrl.startsWith(r)) || isQuietRequestPath(logUrl);
+  const log = quiet ? console.debug : console.log;
 
   log(`[API] → ${method} ${logUrl}`);
   // A 401 renews the token and sends the same request once more, a 401 on the renewed token is a

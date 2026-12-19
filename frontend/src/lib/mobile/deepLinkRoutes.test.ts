@@ -28,6 +28,8 @@ describe('appRouteForDeepLink', () => {
     expect(route('fr.emse.canari://notifications')).toBe('/notifications');
     // WP-N: the bookings' notices - the Reservations page.
     expect(route('fr.emse.canari://bookings')).toBe('/bookings');
+    // The referents' neutral push names no page: its host resolves to the referents' home.
+    expect(route('fr.emse.canari://activity')).toBe('/vss/referents');
     // A new item in a global admin's queue (2026-11-18): the queue itself.
     expect(route('fr.emse.canari://admin-profile-corrections')).toBe('/admin/profile-corrections');
     expect(route('fr.emse.canari://admin-moderation')).toBe('/admin/moderation');

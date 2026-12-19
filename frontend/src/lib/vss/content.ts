@@ -24,8 +24,21 @@ export interface Report {
   identity?: ReportIdentity;
 }
 
+/**
+ * What the first referent phone to see a report saw of its identity, kept in the referents' NOTES
+ * (docs/wiki/vss-referents-space.md, "The screens"): the published key that verified the signature,
+ * null when the device had keys and none did, `unlisted` when it listed none - or, for a report that
+ * names nobody, that it names nobody. EVERY dossier gets one, as a note like any other: the server can tell neither an
+ * identified report from an anonymous one, nor a verdict from words.
+ */
+export type IdentityCheck =
+  | { account: string; device: string; key: string | null }
+  | { account: string; device: string; unlisted: true }
+  | { anonymous: true };
+
 export const encodeReport = (report: Report): string => JSON.stringify({ v: VERSION, ...report });
 export const encodeMessage = (text: string): string => JSON.stringify({ v: VERSION, text });
+export const encodeCheck = (check: IdentityCheck): string => JSON.stringify({ v: VERSION, check });
 
 function fieldsOf(sealed: string): Record<string, unknown> | null {
   try {
@@ -48,8 +61,23 @@ export function decodeReport(sealed: string): Report | null {
   };
 }
 
-/** A message's text, or null when this build cannot read it. */
-export function decodeMessage(sealed: string): string | null {
-  const text = fieldsOf(sealed)?.text;
-  return typeof text === 'string' ? text : null;
+/** What a message entry holds: words for the talk, or a referent's check of the identity. */
+export type Said = { kind: 'text'; text: string } | { kind: 'check'; check: IdentityCheck };
+
+/** A message as it was sealed, or null when this build cannot read it. */
+export function decodeMessage(sealed: string): Said | null {
+  const fields = fieldsOf(sealed);
+  if (typeof fields?.text === 'string') return { kind: 'text', text: fields.text };
+  const check = fields?.check as Record<string, unknown> | undefined;
+  if (typeof check !== 'object' || check === null) return null;
+  if (check.anonymous === true) return { kind: 'check', check: { anonymous: true } };
+  const { account, device, key } = check;
+  if (typeof account === 'string' && typeof device === 'string' && check.unlisted === true) {
+    return { kind: 'check', check: { account, device, unlisted: true } };
+  }
+  const isCheck =
+    typeof account === 'string' &&
+    typeof device === 'string' &&
+    (typeof key === 'string' || key === null);
+  return isCheck ? { kind: 'check', check: { account, device, key } } : null;
 }
