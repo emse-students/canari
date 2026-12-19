@@ -199,9 +199,10 @@ bash "$here/apply-blueprints.sh" apply "$worker"
 # The discovery document came from the stand-in, never from the school: the gate depends on no third
 # party only if the name really resolved to it. Without this line a lost alias would fall back to the
 # real CAS and stay green until the day that server is down.
-if ! compose logs cas-stub 2>&1 | grep -q '"GET /cas/oidc/.well-known/openid-configuration HTTP/1.1" 200'; then
+stub_log="$(compose logs cas-stub 2>&1 || true)"
+if ! grep -q '"GET /cas/oidc/.well-known/openid-configuration HTTP/1.1" 200' <<<"$stub_log"; then
   echo "::error::authentik did not read the CAS discovery from the stand-in (cas-stub) - the apply is depending on the real cas.emse.fr"
-  compose logs cas-stub 2>&1 | tail -20 >&2 || true
+  tail -20 <<<"$stub_log" >&2
   exit 1
 fi
 echo "cas-stub: the CAS discovery was served by the stand-in, the school's server was not asked"
