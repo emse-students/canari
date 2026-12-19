@@ -267,9 +267,67 @@ class AdmissionHoldTest {
         assertTrue(inFlight.claim("e1"))
         assertFalse("nobody skipped it", inFlight.release("e1"))
         assertTrue(inFlight.claim("e1"))
-        inFlight.noteSkipped("e1")
+        assertTrue(inFlight.skipIfClaimed("e1", note = true))
         assertTrue("a pass skipped it: its event is owed", inFlight.release("e1"))
         assertTrue(inFlight.claim("e1"))
         assertFalse("the owed event is paid once", inFlight.release("e1"))
+    }
+
+    // ---- the extra passes terminate ----
+
+    /**
+     * THE PROOF, run. Copies A and B are claimed and both runs end in a non-throw hold. ONE event pass skips
+     * and notes both. Each release owes an extra pass; the extra pass replays the copy it finds free (its
+     * run claims it again and ends in a hold in its turn) and skips the other. Returns how many extra
+     * passes ran before nothing was owed, or [GUARD] when they kept feeding each other.
+     */
+    private fun extraPassesAfterOneEvent(noteSkipsInExtraPasses: Boolean): Int {
+        val inFlight = AdmissionHold.InFlight()
+        val copies = mapOf("A" to held(Why.UNREACHABLE, envelope = "A", group = "gA"), "B" to held(Why.UNREACHABLE, envelope = "B", group = "gB"))
+        copies.keys.forEach { assertTrue(inFlight.claim(it)) }
+        copies.values.forEach { assertEquals(Replay.IN_FLIGHT, AdmissionHold.skipAtArrival(it, "r", inFlight, noteSkips = true)) }
+        val toRelease = ArrayDeque(copies.keys.toList())
+        var extra = 0
+        while (toRelease.isNotEmpty()) {
+            if (extra >= GUARD) return GUARD
+            if (!inFlight.release(toRelease.removeFirst())) continue
+            extra++
+            copies.values.forEach { copy ->
+                if (AdmissionHold.skipAtArrival(copy, "r", inFlight, noteSkips = noteSkipsInExtraPasses) == null) {
+                    assertTrue(inFlight.claim(copy.frameKey))
+                    toRelease.add(copy.frameKey)
+                }
+            }
+        }
+        return extra
+    }
+
+    @Test
+    fun `extra passes started by a release never owe another, so two held runs cannot feed each other`() {
+        val extra = extraPassesAfterOneEvent(noteSkipsInExtraPasses = false)
+        assertTrue("it ended on its own: $extra extra pass(es), bounded by the 2 skips the one event pass noted", extra in 1..2)
+    }
+
+    /** The mutation the proof names: were extra passes to note their skips, the two runs would feed each other. */
+    @Test
+    fun `were extra passes to note their skips they would never stop`() {
+        assertEquals(GUARD, extraPassesAfterOneEvent(noteSkipsInExtraPasses = true))
+    }
+
+    @Test
+    fun `a skip is noted only when the pass says so, and only while the copy is claimed`() {
+        val inFlight = AdmissionHold.InFlight()
+        assertFalse("not claimed: replayed by this pass, nothing noted", inFlight.skipIfClaimed("e1", note = true))
+        assertFalse(inFlight.release("e1"))
+        assertTrue(inFlight.claim("e1"))
+        assertTrue(inFlight.skipIfClaimed("e1", note = false))
+        assertFalse("an extra pass notes nothing: no pass is owed", inFlight.release("e1"))
+        assertTrue(inFlight.claim("e1"))
+        assertTrue(inFlight.skipIfClaimed("e1", note = true))
+        assertTrue(inFlight.release("e1"))
+    }
+
+    private companion object {
+        const val GUARD = 100
     }
 }

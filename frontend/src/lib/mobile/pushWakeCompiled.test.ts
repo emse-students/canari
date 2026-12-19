@@ -263,13 +263,18 @@ describe('the wake-up push the registration promises', () => {
     expect(welcome).toMatch(
       /finally \{\s*if \(envelopeId != null\) releaseAdmission\(envelopeId\)/
     );
-    expect(welcome).toMatch(
-      /catch \(e: Throwable\) \{[\s\S]*?ADMISSIONS_IN_FLIGHT\.release\(envelopeId\)/
+    expect(welcome).toContain(
+      'onRefused = { if (envelopeId != null) releaseAdmission(envelopeId) }'
     );
+    expect(service).toMatch(/catch \(e: RejectedExecutionException\) \{[\s\S]*?onRefused\(\)/);
     expect(service).toContain('if (ADMISSIONS_IN_FLIGHT.release(envelopeId))');
-    expect(service).toContain('rearriveHeldWakes("in-flight")');
-    // A pass notes the copy it skipped as in flight.
-    expect(service).toContain('ADMISSIONS_IN_FLIGHT.noteSkipped(held.frameKey)');
+    expect(service).toContain('rearriveHeldWakes(AdmissionHold.EXTRA_PASS_SOURCE)');
+    // A pass notes the copy it skipped, atomically with the check - and an EXTRA pass never notes (the proof
+    // that extra passes terminate, AdmissionHold.EXTRA_PASS_SOURCE).
+    expect(service).toContain(
+      'skipAtArrival(held, HeldFrameWorker.processRun(), ADMISSIONS_IN_FLIGHT, noteSkips)'
+    );
+    expect(service).toContain('noteSkips = source != AdmissionHold.EXTRA_PASS_SOURCE');
     // Every keep is asked of AdmissionHold at the place the refusal is decided.
     const admit = service.slice(
       service.indexOf('private fun admitWelcomeRequest('),

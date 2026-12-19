@@ -5737,19 +5737,14 @@ class CanariFirebaseMessagingService : FirebaseMessagingService() {
                 Log.d(TAG, "welcome_request_pending: envelope=${envelopeId.take(8)} already on the lane in this process -> not queued again") // log-safe: the first 8 characters of an opaque envelope id
                 return
             }
-            try {
-                runSerializedWithWakeLock("welcome_bg", 90_000L) {
-                    try {
-                        processWelcomeRequestBackground(groupId, requesterUser, requesterDev, envelopeId, askOrder)
-                    } finally {
-                        if (envelopeId != null) releaseAdmission(envelopeId)
-                    }
+            // `onRefused`: the lane's executor rejected the task, so the run never starts and its `finally`
+            // never releases - the claim is given back there, through the same release as a run's end.
+            runSerializedWithWakeLock("welcome_bg", 90_000L, onRefused = { if (envelopeId != null) releaseAdmission(envelopeId) }) {
+                try {
+                    processWelcomeRequestBackground(groupId, requesterUser, requesterDev, envelopeId, askOrder)
+                } finally {
+                    if (envelopeId != null) releaseAdmission(envelopeId)
                 }
-            } catch (e: Throwable) {
-                // The lane refused the task (a shut executor): the run never starts, so its `finally` never
-                // releases - the claim is given back here, or the copy would be skipped for the rest of the run.
-                if (envelopeId != null) ADMISSIONS_IN_FLIGHT.release(envelopeId)
-                Log.e(TAG, "welcome_request_pending: the lane refused the run: ${throwableSite(e)}") // log-safe: a throw site (class and line)
             }
             return
         }
@@ -6614,6 +6609,7 @@ class CanariFirebaseMessagingService : FirebaseMessagingService() {
         timeoutMs: Long = 60_000L,
         requeueOfThisFrame: Boolean = false,
         onLane: () -> Unit = {},
+        onRefused: () -> Unit = {},
         block: () -> Unit,
     ) {
         // IN ARRIVAL ORDER WITH THE WAKE-UPS. Work entering the lane takes a [WAKE_ORDER] ticket, so
@@ -6628,10 +6624,10 @@ class CanariFirebaseMessagingService : FirebaseMessagingService() {
         // land right behind the Welcome that is ON the lane. And work queued from inside a release
         // (the fetched frame's own dispatch): [WakeOrder.inOrder] sees it is already in its turn.
         if (requeueOfThisFrame && Thread.currentThread() === mlsLaneThread) {
-            executeOnLane(name, timeoutMs, onLane, block)
+            executeOnLane(name, timeoutMs, onLane, onRefused, block)
             return
         }
-        val now = WAKE_ORDER.inOrder { executeOnLane(name, timeoutMs, onLane, block) }
+        val now = WAKE_ORDER.inOrder { executeOnLane(name, timeoutMs, onLane, onRefused, block) }
         if (!now) Log.d(TAG, "$name: waits for ${WAKE_ORDER.waiting() - 1} earlier ticket(s), a wake-up still fetching ahead of them")
     }
 
@@ -6640,13 +6636,16 @@ class CanariFirebaseMessagingService : FirebaseMessagingService() {
      * [onLane] runs first, on the calling thread, right before the task is handed to the lane: what
      * must count "this task is ON the lane" ([WELCOMES_ON_LANE]) counts from here, never earlier.
      */
-    private fun executeOnLane(name: String, timeoutMs: Long, onLane: () -> Unit, block: () -> Unit) {
+    private fun executeOnLane(name: String, timeoutMs: Long, onLane: () -> Unit, onRefused: () -> Unit, block: () -> Unit) {
         onLane()
         // Through [WakeOrder.handOff]: inside a release batch, the lane is handed this task only once
         // every action of the batch has run - so every [onLane] of the batch has counted before the
         // lane can start any of its tasks.
         WAKE_ORDER.handOff {
-            MLS_PUSH_LANE.execute {
+            // ONLY the executor's rejection is caught here: it is the one case where [block] never runs and
+            // its own `finally` cannot release what the caller claimed ([onRefused] does).
+            try {
+              MLS_PUSH_LANE.execute {
                 var wl: PowerManager.WakeLock? = null
                 try {
                     // INSIDE the try: a wake lock that cannot be taken must not skip [block], whose own
@@ -6667,6 +6666,10 @@ class CanariFirebaseMessagingService : FirebaseMessagingService() {
                 } finally {
                     if (wl?.isHeld == true) wl.release()
                 }
+              }
+            } catch (e: RejectedExecutionException) {
+                Log.e(TAG, "$name: the MLS push lane REFUSED the task: ${e.javaClass.simpleName}") // log-safe: an exception class name
+                onRefused()
             }
         }
     }
@@ -6785,14 +6788,14 @@ class CanariFirebaseMessagingService : FirebaseMessagingService() {
 
     /**
      * Ends an admission run's claim. A pass that skipped the copy while this run held it
-     * ([AdmissionHold.InFlight.noteSkipped]) used up its event on it (a network recovery, a push): one
+     * (a skip noted by [AdmissionHold.InFlight.skipIfClaimed]) used up its event on it (a network recovery, a push): one
      * more pass starts now, on the pass thread, so that event is not lost - the copy is replayed by the
      * pass itself if the run kept it, and skipped as settled if it did not.
      */
     private fun releaseAdmission(envelopeId: String) {
         if (ADMISSIONS_IN_FLIGHT.release(envelopeId)) {
             Log.d(TAG, "welcome_request_pending: a pass skipped envelope=${envelopeId.take(8)} while it ran -> one more pass") // log-safe: the first 8 characters of an opaque envelope id
-            onPassThread("in-flight-release") { if (HeldFrameWorker.holdsWakes(applicationContext)) rearriveHeldWakes("in-flight") }
+            onPassThread("in-flight-release") { if (HeldFrameWorker.holdsWakes(applicationContext)) rearriveHeldWakes(AdmissionHold.EXTRA_PASS_SOURCE) }
         }
     }
 
@@ -6946,7 +6949,7 @@ class CanariFirebaseMessagingService : FirebaseMessagingService() {
             fun settleNative(accepted: Boolean, staleBase: Long?, serverEpoch: Long?, targetRefused: Boolean) =
                 withMlsStateLock(10) {
                     val stateBytes = MlsContextLoader.loadMlsState(this)
-                        ?: return@withMlsStateLock BackgroundWelcomeAnswer.SettleReport(false, "state-absent")
+                        ?: return@withMlsStateLock BackgroundWelcomeAnswer.SettleReport(false, BackgroundWelcomeAnswer.STATE_ABSENT)
                     val json = JSONObject(nativeSettleBackgroundWelcome(
                         filesDir, stateBytes, ctx.deviceKeyB64, ctx.userId, ctx.deviceId,
                         groupId, commitPayload, baseEpoch, accepted,
@@ -7887,7 +7890,9 @@ class CanariFirebaseMessagingService : FirebaseMessagingService() {
         val userId by lazy { if (PushRegistrationEnd.isSignedOut(this)) null else MlsContextLoader.loadUserId(this) }
         return WAKE_PASSES.trigger(
             heldWakes = { HeldFrames.wakesHeld(HeldFrameWorker.heldNow(this)) },
-            arrive = { held -> arriveHeldWake(held, userId) },
+            // An EXTRA pass (started by a claim's release) never notes a skip: that is what ends the chain
+            // ([AdmissionHold.EXTRA_PASS_SOURCE]).
+            arrive = { held -> arriveHeldWake(held, userId, noteSkips = source != AdmissionHold.EXTRA_PASS_SOURCE) },
             onEnd = { report ->
                 // Said once every verdict is in - the lane's included - on the pass thread, which
                 // nothing here blocks: a pass's line never waits on the lane's thread.
@@ -7902,7 +7907,7 @@ class CanariFirebaseMessagingService : FirebaseMessagingService() {
      * keeps it (its engine owns the state); a wake that names no account signed in now - another
      * account's, or one held with none - answers nothing and is dropped, said.
      */
-    private fun arriveHeldWake(held: HeldFrame, userId: String?): WakeReplayPasses.Arrival {
+    private fun arriveHeldWake(held: HeldFrame, userId: String?, noteSkips: Boolean = true): WakeReplayPasses.Arrival {
         val settled = CompletableFuture<HeldFrames.Replay?>()
         val verdict = CompletableFuture<HeldFrames.Replay>()
         val now = when {
@@ -7910,8 +7915,7 @@ class CanariFirebaseMessagingService : FirebaseMessagingService() {
             !HeldFrames.belongsTo(held, userId) -> HeldFrames.Replay.GONE
             // A kept admission a run already holds, one that threw too often, or one a warm process refused
             // and is still warm: not fetched, not queued ([AdmissionHold.skipAtArrival]).
-            else -> AdmissionHold.skipAtArrival(held, HeldFrameWorker.processRun(), ADMISSIONS_IN_FLIGHT)
-                ?.also { if (it == HeldFrames.Replay.IN_FLIGHT) ADMISSIONS_IN_FLIGHT.noteSkipped(held.frameKey) }
+            else -> AdmissionHold.skipAtArrival(held, HeldFrameWorker.processRun(), ADMISSIONS_IN_FLIGHT, noteSkips)
         }
         if (now != null) {
             val detail = when (now) {

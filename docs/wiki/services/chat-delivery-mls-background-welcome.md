@@ -87,7 +87,7 @@ tested by `AdmissionHoldTest`) classifies them where they are decided:
   a copy a run holds on the lane is claimed per process run (`AdmissionHold.InFlight`, taken where the request is
   handed to the lane, released in the run's `finally`) and skipped by the pass (`Replay.IN_FLIGHT`): 42 copies
   and a burst of pushes queue 42 runs, not 42 per push (the shape Android killed the process for,
-  `runSerializedWithWakeLock`). A claim dies with its process run, like a draw's. A pass that skipped a claimed copy owes it one more pass when the run ends (`InFlight.release`), so a network recovery used up on a copy the lane still held is not lost; a lane that refuses the task gives the claim back.
+  `runSerializedWithWakeLock`). A claim dies with its process run, like a draw's. A pass that skipped a claimed copy owes it one more pass when the run ends (`InFlight.release`), so a network recovery used up on a copy the lane still held is not lost. **Extra passes terminate by proof:** a pass of source `in-flight` (the one a release starts) never notes a skip, so it owes no further pass - extra passes <= event passes (two copies whose runs both end in a hold would otherwise feed each other for ever). The check and the note are ONE step under one lock (`skipIfClaimed`), so a release cannot land between them. A lane whose executor refuses the task gives the claim back through the same release (`onRefused`, caught only at the executor's `execute`).
 - **The newer ask wins by arrival order, not by the order the runs end in** (`_askOrder`, the durable hold
   counter stamped where the envelope is dispatched and carried through a replay): an older run ending last cannot
   replace the newer copy, whose envelope may be the only one the server still holds.

@@ -209,14 +209,15 @@ object BackgroundWelcomeAnswer {
      * THE ONE OWNER OF THAT LINE AND OF THIS SET: the Rust prepare says its refusal at debug only
      * (`welcome_refused`, `background.rs`), since its log reaches no logger in a killed app.
      */
-    fun prepareRefusalLevel(token: String?): Level = when {
-        token in EXPECTED_PREPARE_REFUSALS -> Level.DEBUG
-        // A missing mls.bin on a device that holds a push context is a defect, never an ordinary refusal.
-        token == STATE_ABSENT -> Level.ERROR
-        else -> Level.WARN
-    }
+    fun prepareRefusalLevel(token: String?): Level =
+        if (token in EXPECTED_PREPARE_REFUSALS) Level.DEBUG else Level.WARN
 
-    /** The synthetic prepare refusal the service answers when mls.bin cannot be loaded under the lock. */
+    /**
+     * The synthetic prepare refusal the service answers when mls.bin cannot be loaded under the lock. Said
+     * at WARN, NOT ERROR: a freshly signed-in device writes its push context at sign-in and its first
+     * mls.bin at the first checkpoint (a kill before it is possible, mls-desync-prevention), so a
+     * signed-in device can ask nothing of a state that does not exist yet.
+     */
     const val STATE_ABSENT = "state-absent"
 
     /**

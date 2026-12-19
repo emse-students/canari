@@ -164,41 +164,59 @@ object AdmissionHold {
      * run: a run that dies takes its claims with it, and the next one re-takes the copy.
      */
     class InFlight {
-        private val claimed = java.util.concurrent.ConcurrentHashMap.newKeySet<String>()
+        private val lock = Any()
+        private val claimed = HashSet<String>()
+        private val skipped = HashSet<String>()
 
         /** True when this caller took the claim; false when a run already holds it. */
-        fun claim(key: String): Boolean = claimed.add(key)
+        fun claim(key: String): Boolean = synchronized(lock) { claimed.add(key) }
 
-        private val skipped = java.util.concurrent.ConcurrentHashMap.newKeySet<String>()
+        /** Whether a run holds [key] now. */
+        fun isClaimed(key: String): Boolean = synchronized(lock) { key in claimed }
 
-        /** A pass met [key] claimed and skipped it ([HeldFrames.Replay.IN_FLIGHT]): the event it carried is owed to the run's end. */
-        fun noteSkipped(key: String) {
-            skipped.add(key)
+        /**
+         * ONE ATOMIC STEP, under one lock: is [key] claimed, and - when [note] - remember that a pass
+         * skipped it. True means skip it. A release landing between a separate check and a separate note
+         * would lose the event and leave a stale note; here it lands before (the copy is then replayed by
+         * this very pass: false) or after (the note is seen by that release: true).
+         */
+        fun skipIfClaimed(key: String, note: Boolean): Boolean = synchronized(lock) {
+            if (key !in claimed) return false
+            if (note) skipped.add(key)
+            true
         }
 
         /**
-         * Ends the claim ([claim] returned true). True when a pass skipped the copy meanwhile: the event
-         * that started that pass (a network recovery, a push) was used up on a copy this run still held, so
-         * the caller starts one more pass now that the claim is free.
+         * Ends the claim ([claim] returned true). True when a pass skipped the copy meanwhile AND noted
+         * it: the event that started that pass (a network recovery, a push) was used up on a copy this run
+         * still held, so the caller starts one more pass now that the claim is free ([EXTRA_PASS_SOURCE]).
          */
-        fun release(key: String): Boolean {
+        fun release(key: String): Boolean = synchronized(lock) {
             claimed.remove(key)
-            return skipped.remove(key)
+            skipped.remove(key)
         }
-
-        /** Whether a run holds [key] now. */
-        fun isClaimed(key: String): Boolean = claimed.contains(key)
     }
 
     /**
-     * What a pass does with a held copy BEFORE fetching it, or null to fetch: an exhausted copy is not
+     * The source of the extra pass a [InFlight.release] starts. **THE PROOF THAT EXTRA PASSES TERMINATE:
+     * a pass of this source never notes a skip** ([skipAtArrival] with `noteSkips = false`), so it never
+     * owes another pass. An extra pass is owed only by a skip NOTED by an event pass (a push, the network,
+     * the job, a hand-back), and each event pass notes a copy at most once until its release pays it, so
+     * extra passes <= event passes. Without the rule two copies whose runs both end in a hold would feed
+     * each other: R_A's release pass skips B and notes it, R_B's release pass skips A (now R_A2) and notes
+     * it, for ever with no event behind it.
+     */
+    const val EXTRA_PASS_SOURCE = "in-flight"
+
+    /**
+     * What a pass does with a held copy BEFORE fetching it, or null to fetch ([noteSkips] false for an [EXTRA_PASS_SOURCE] pass): an exhausted copy is not
      * replayed; a copy a run holds on the lane is not queued a second time; a warm hold is not
      * refetched by the run that refused it.
      */
-    fun skipAtArrival(frame: HeldFrame, currentRun: String, inFlight: InFlight): HeldFrames.Replay? = when {
+    fun skipAtArrival(frame: HeldFrame, currentRun: String, inFlight: InFlight, noteSkips: Boolean = true): HeldFrames.Replay? = when {
         !isAdmission(frame) -> null
         exhausted(frame) -> HeldFrames.Replay.EXHAUSTED
-        inFlight.isClaimed(frame.frameKey) -> HeldFrames.Replay.IN_FLIGHT
+        inFlight.skipIfClaimed(frame.frameKey, noteSkips) -> HeldFrames.Replay.IN_FLIGHT
         waitsForColdProcess(frame, currentRun) -> HeldFrames.Replay.COLD_ONLY
         else -> null
     }
