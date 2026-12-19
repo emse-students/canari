@@ -15,9 +15,9 @@
 	<key>CFBundlePackageType</key>
 	<string>APPL</string>
 	<key>CFBundleShortVersionString</key>
-	<string>1.11.2</string>
+	<string>1.11.3</string>
 	<key>CFBundleVersion</key>
-	<string>101100204</string>
+	<string>101100301</string>
 	<key>LSRequiresIPhoneOS</key>
 	<true/>
 	<key>UIBackgroundModes</key>
