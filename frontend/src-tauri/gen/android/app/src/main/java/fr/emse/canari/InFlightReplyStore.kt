@@ -75,10 +75,10 @@ internal object InFlightReplyStore {
     }
 
     internal val LOGGER = object : InFlightSweep.Logger {
-        override fun d(msg: String) { Log.d(TAG, msg) }
-        override fun i(msg: String) { Log.i(TAG, msg) }
-        override fun w(msg: String) { Log.w(TAG, msg) }
-        override fun e(msg: String) { Log.e(TAG, msg) }
+        override fun d(msg: String) { Log.d(TAG, msg) } // log-safe: relays a line built by the pure InFlightSweep from a reply id prefix, a count, a ConversationRef and a throwable site, never the reply text
+        override fun i(msg: String) { Log.i(TAG, msg) } // log-safe: relays a line built by the pure InFlightSweep from a reply id prefix, a count, a ConversationRef and a throwable site, never the reply text
+        override fun w(msg: String) { Log.w(TAG, msg) } // log-safe: relays a line built by the pure InFlightSweep from a reply id prefix, a count, a ConversationRef and a throwable site, never the reply text
+        override fun e(msg: String) { Log.e(TAG, msg) } // log-safe: relays a line built by the pure InFlightSweep from a reply id prefix, a count, a ConversationRef and a throwable site, never the reply text
     }
 
     internal fun records(context: Context) = object : InFlightSweep.Records {

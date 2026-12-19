@@ -68,8 +68,8 @@ object ConversationShortcuts {
             },
             removeFromPlatform = { remove(context, it) },
             say = object : ShortcutPushFlow.Say {
-                override fun warn(msg: String) { Log.w(TAG, msg) }
-                override fun error(msg: String) { Log.e(TAG, msg) }
+                override fun warn(msg: String) { Log.w(TAG, msg) } // log-safe: relays a line built by the pure ShortcutPushFlow, which names no id and no content
+                override fun error(msg: String) { Log.e(TAG, msg) } // log-safe: relays a line built by the pure ShortcutPushFlow, which names no id and no content
             },
         ) ?: return false
         if (outcome != ShortcutPublishGuard.Outcome.PUBLISHED &&
